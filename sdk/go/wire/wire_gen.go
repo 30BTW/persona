@@ -8343,6 +8343,11 @@ type KBDetail struct {
 	Speakers *KBDetailSpeakers `json:"speakers,omitempty"`
 	// A topic's knowledge points (docs/assistant/knowledge.md "Topics").
 	Points []KBTopicPoint `json:"points,omitempty"`
+	// A topic's fingerprint for an organizing call's expected_fingerprint (docs/assistant/knowledge.md "Organizing
+	// topics").
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// The pending, applying, stale and rejected organizing batches that name a topic, merge proposals among them.
+	Organizing []KBTopicBatch `json:"organizing,omitempty"`
 	// A person's profiles by writer ("user", "ext:<id>"), as written; summary shows them too
 	// (docs/assistant/knowledge.md "Person profiles").
 	Profiles map[string]KBProfileRecord `json:"profiles,omitempty"`
@@ -8540,6 +8545,256 @@ type KBIgnoredField struct {
 	Reason string `json:"reason"`
 }
 
+// KBTopicPointID: one knowledge point of a topic, as points.json names it (p12).
+type KBTopicPointID string
+
+// String returns the ID as it is on the wire.
+func (v KBTopicPointID) String() string { return string(v) }
+
+// KBTopicBatchID: A batch of organizing edits.
+type KBTopicBatchID string
+
+// String returns the ID as it is on the wire.
+func (v KBTopicBatchID) String() string { return string(v) }
+
+// KBTopicMove: points moved to a subtopic: one that exists, or a new one at that path.
+type KBTopicMove struct {
+	Ids []KBTopicPointID `json:"ids"`
+	// The subtopic's path; empty is the topic itself.
+	To []string `json:"to,omitempty"`
+}
+
+// KBTopicRename: A subtopic given a new name for its last level; what is under it moves along.
+type KBTopicRename struct {
+	Path []string `json:"path"`
+	Name string   `json:"name"`
+}
+
+// KBTopicFold: A subtopic folded into the level above: its points and subtopics move up one level.
+type KBTopicFold struct {
+	Path []string `json:"path"`
+}
+
+// KBTopicGroup: A topic made to hold other topics: a name and one line, no points of its own. The call that makes it
+// names its slug as the topic.
+type KBTopicGroup struct {
+	// At most 40 characters, and no other topic's name, slug or alias.
+	Name string `json:"name"`
+	// One line on what the group holds.
+	Note string `json:"note,omitempty"`
+}
+
+// KBTopicOpResult: what became of one organizing edit.
+type KBTopicOpResult struct {
+	// The topic the edit is of.
+	Topic string        `json:"topic"`
+	Op    KBTopicOpKind `json:"op"`
+	// Its place in its list (0 for new_group, parent and merge_into); for an undo, the call of the batch it undoes.
+	Index   int              `json:"index"`
+	Outcome KBTopicOpOutcome `json:"outcome"`
+	Reason  KBTopicOpReason  `json:"reason,omitempty"`
+	// What the reason is about: the ids not found, who holds the parent, the batch.
+	Detail string `json:"detail,omitempty"`
+}
+
+// KBTopicOpKind: the edit an outcome is about: its list, or in an undo's answer paths (the points a topic got back),
+// new_group (a group taken away again) or topic (a topic gone or made again).
+// A value this side does not know keeps its raw string and is not Valid.
+type KBTopicOpKind string
+
+const (
+	KBTopicOpKindNewGroup   KBTopicOpKind = "new_group"
+	KBTopicOpKindParent     KBTopicOpKind = "parent"
+	KBTopicOpKindMovePoints KBTopicOpKind = "move_points"
+	KBTopicOpKindRenamePath KBTopicOpKind = "rename_path"
+	KBTopicOpKindFoldPath   KBTopicOpKind = "fold_path"
+	KBTopicOpKindMergeInto  KBTopicOpKind = "merge_into"
+	KBTopicOpKindPaths      KBTopicOpKind = "paths"
+	KBTopicOpKindTopic      KBTopicOpKind = "topic"
+)
+
+// KBTopicOpKinds are the values of KBTopicOpKind, in order.
+var KBTopicOpKinds = []KBTopicOpKind{KBTopicOpKindNewGroup, KBTopicOpKindParent, KBTopicOpKindMovePoints, KBTopicOpKindRenamePath, KBTopicOpKindFoldPath, KBTopicOpKindMergeInto, KBTopicOpKindPaths, KBTopicOpKindTopic}
+
+// Valid reports whether v is one of KBTopicOpKinds.
+func (v KBTopicOpKind) Valid() bool {
+	switch v {
+	case KBTopicOpKindNewGroup, KBTopicOpKindParent, KBTopicOpKindMovePoints, KBTopicOpKindRenamePath, KBTopicOpKindFoldPath, KBTopicOpKindMergeInto, KBTopicOpKindPaths, KBTopicOpKindTopic:
+		return true
+	}
+	return false
+}
+
+// KBTopicOpOutcome: what became of one organizing edit.
+// A value this side does not know keeps its raw string and is not Valid.
+type KBTopicOpOutcome string
+
+const (
+	KBTopicOpOutcomeApplied  KBTopicOpOutcome = "applied"
+	KBTopicOpOutcomeDropped  KBTopicOpOutcome = "dropped"
+	KBTopicOpOutcomePending  KBTopicOpOutcome = "pending"
+	KBTopicOpOutcomeProposed KBTopicOpOutcome = "proposed"
+	KBTopicOpOutcomeUndone   KBTopicOpOutcome = "undone"
+	KBTopicOpOutcomeSkipped  KBTopicOpOutcome = "skipped"
+)
+
+// KBTopicOpOutcomes are the values of KBTopicOpOutcome, in order.
+var KBTopicOpOutcomes = []KBTopicOpOutcome{KBTopicOpOutcomeApplied, KBTopicOpOutcomeDropped, KBTopicOpOutcomePending, KBTopicOpOutcomeProposed, KBTopicOpOutcomeUndone, KBTopicOpOutcomeSkipped}
+
+// Valid reports whether v is one of KBTopicOpOutcomes.
+func (v KBTopicOpOutcome) Valid() bool {
+	switch v {
+	case KBTopicOpOutcomeApplied, KBTopicOpOutcomeDropped, KBTopicOpOutcomePending, KBTopicOpOutcomeProposed, KBTopicOpOutcomeUndone, KBTopicOpOutcomeSkipped:
+		return true
+	}
+	return false
+}
+
+// KBTopicOpReason: why an organizing edit was dropped or skipped.
+// A value this side does not know keeps its raw string and is not Valid.
+type KBTopicOpReason string
+
+const (
+	KBTopicOpReasonPointNotFound  KBTopicOpReason = "point_not_found"
+	KBTopicOpReasonPathNotFound   KBTopicOpReason = "path_not_found"
+	KBTopicOpReasonBadPath        KBTopicOpReason = "bad_path"
+	KBTopicOpReasonBadName        KBTopicOpReason = "bad_name"
+	KBTopicOpReasonNoChange       KBTopicOpReason = "no_change"
+	KBTopicOpReasonParentSelf     KBTopicOpReason = "parent_self"
+	KBTopicOpReasonParentCycle    KBTopicOpReason = "parent_cycle"
+	KBTopicOpReasonParentNotFound KBTopicOpReason = "parent_not_found"
+	KBTopicOpReasonHeld           KBTopicOpReason = "held"
+	KBTopicOpReasonTooManyPoints  KBTopicOpReason = "too_many_points"
+	KBTopicOpReasonMergeSelf      KBTopicOpReason = "merge_self"
+	KBTopicOpReasonMergeNotFound  KBTopicOpReason = "merge_not_found"
+	KBTopicOpReasonRejected       KBTopicOpReason = "rejected"
+	KBTopicOpReasonStale          KBTopicOpReason = "stale"
+	KBTopicOpReasonChanged        KBTopicOpReason = "changed"
+	KBTopicOpReasonNameTaken      KBTopicOpReason = "name_taken"
+	KBTopicOpReasonSlugTaken      KBTopicOpReason = "slug_taken"
+	KBTopicOpReasonTooManyTopics  KBTopicOpReason = "too_many_topics"
+	KBTopicOpReasonNotEmpty       KBTopicOpReason = "not_empty"
+)
+
+// KBTopicOpReasons are the values of KBTopicOpReason, in order.
+var KBTopicOpReasons = []KBTopicOpReason{KBTopicOpReasonPointNotFound, KBTopicOpReasonPathNotFound, KBTopicOpReasonBadPath, KBTopicOpReasonBadName, KBTopicOpReasonNoChange, KBTopicOpReasonParentSelf, KBTopicOpReasonParentCycle, KBTopicOpReasonParentNotFound, KBTopicOpReasonHeld, KBTopicOpReasonTooManyPoints, KBTopicOpReasonMergeSelf, KBTopicOpReasonMergeNotFound, KBTopicOpReasonRejected, KBTopicOpReasonStale, KBTopicOpReasonChanged, KBTopicOpReasonNameTaken, KBTopicOpReasonSlugTaken, KBTopicOpReasonTooManyTopics, KBTopicOpReasonNotEmpty}
+
+// Valid reports whether v is one of KBTopicOpReasons.
+func (v KBTopicOpReason) Valid() bool {
+	switch v {
+	case KBTopicOpReasonPointNotFound, KBTopicOpReasonPathNotFound, KBTopicOpReasonBadPath, KBTopicOpReasonBadName, KBTopicOpReasonNoChange, KBTopicOpReasonParentSelf, KBTopicOpReasonParentCycle, KBTopicOpReasonParentNotFound, KBTopicOpReasonHeld, KBTopicOpReasonTooManyPoints, KBTopicOpReasonMergeSelf, KBTopicOpReasonMergeNotFound, KBTopicOpReasonRejected, KBTopicOpReasonStale, KBTopicOpReasonChanged, KBTopicOpReasonNameTaken, KBTopicOpReasonSlugTaken, KBTopicOpReasonTooManyTopics, KBTopicOpReasonNotEmpty:
+		return true
+	}
+	return false
+}
+
+// KBTopicHint: A soft limit a topic hits after an organizing call and did not before (the prompts' own thresholds).
+type KBTopicHint struct {
+	Code  KBTopicHintCode `json:"code"`
+	Topic string          `json:"topic"`
+	// The subtopic, for a subtopic's hint.
+	Path  []string `json:"path,omitempty"`
+	Count int      `json:"count"`
+}
+
+// KBTopicHintCode: A soft limit of the organizing prompts.
+// A value this side does not know keeps its raw string and is not Valid.
+type KBTopicHintCode string
+
+const (
+	KBTopicHintCodeManyPoints    KBTopicHintCode = "many_points"
+	KBTopicHintCodeManySubtopics KBTopicHintCode = "many_subtopics"
+	KBTopicHintCodeSmallSubtopic KBTopicHintCode = "small_subtopic"
+	KBTopicHintCodeDeepSubtopic  KBTopicHintCode = "deep_subtopic"
+	KBTopicHintCodeManyTopics    KBTopicHintCode = "many_topics"
+	KBTopicHintCodeDeepTopic     KBTopicHintCode = "deep_topic"
+)
+
+// KBTopicHintCodes are the values of KBTopicHintCode, in order.
+var KBTopicHintCodes = []KBTopicHintCode{KBTopicHintCodeManyPoints, KBTopicHintCodeManySubtopics, KBTopicHintCodeSmallSubtopic, KBTopicHintCodeDeepSubtopic, KBTopicHintCodeManyTopics, KBTopicHintCodeDeepTopic}
+
+// Valid reports whether v is one of KBTopicHintCodes.
+func (v KBTopicHintCode) Valid() bool {
+	switch v {
+	case KBTopicHintCodeManyPoints, KBTopicHintCodeManySubtopics, KBTopicHintCodeSmallSubtopic, KBTopicHintCodeDeepSubtopic, KBTopicHintCodeManyTopics, KBTopicHintCodeDeepTopic:
+		return true
+	}
+	return false
+}
+
+// KBTopicOrganizeResult: an organizing call's answer: every edit's outcome, the thresholds it left, its batch.
+type KBTopicOrganizeResult struct {
+	Batch  KBTopicBatchID `json:"batch,omitempty"`
+	DryRun bool           `json:"dry_run,omitempty"`
+	// The topic changed since expected_fingerprint (for a confirmation: a topic of the batch changed, or an edit would
+	// no longer apply): nothing was done; read the topic again.
+	Stale bool              `json:"stale,omitempty"`
+	Ops   []KBTopicOpResult `json:"ops"`
+	// Only the ones the call added.
+	Hints []KBTopicHint `json:"hints,omitempty"`
+	// The topic's after the call, for a next call without reading it again; none on a stale answer.
+	Fingerprint string `json:"fingerprint,omitempty"`
+}
+
+// KBTopicBatchEdit: one topic's part of an organizing batch.
+type KBTopicBatchEdit struct {
+	Topic string `json:"topic"`
+	// The topic itself, its parent and who holds it, when the edits were checked: a confirmation needs it unchanged.
+	// Empty for a new group, which is no topic yet: a confirmation checks that its slug and name are free still.
+	TreeFingerprint string `json:"tree_fingerprint"`
+	// Its points' ids, paths, kinds and texts, for edits that move points: a confirmation needs them unchanged too.
+	PointsFingerprint string `json:"points_fingerprint,omitempty"`
+	// When the topic parent names was made: a confirmation sets the parent only under that same topic.
+	ParentCreated time.Time `json:"parent_created,omitzero"`
+	// The topic is made as a group (a confirmation makes it before any parent is set); absent when not.
+	NewGroup *KBTopicGroup `json:"new_group,omitempty"`
+	// The parent set, empty for the top level; absent when none.
+	Parent     *string         `json:"parent,omitempty"`
+	MovePoints []KBTopicMove   `json:"move_points,omitempty"`
+	RenamePath []KBTopicRename `json:"rename_path,omitempty"`
+	FoldPath   []KBTopicFold   `json:"fold_path,omitempty"`
+	// A whole-topic merge the user is asked about, never applied by a pass.
+	MergeInto string `json:"merge_into,omitempty"`
+}
+
+// KBTopicBatch: A batch of organizing edits: who made it, when, why, where it stands, and the edits it holds.
+type KBTopicBatch struct {
+	ID KBTopicBatchID `json:"id"`
+	// persona (the built-in pipeline), ext:<extension id>, or user.
+	By    string            `json:"by"`
+	At    time.Time         `json:"at"`
+	Why   string            `json:"why,omitempty"`
+	State KBTopicBatchState `json:"state"`
+	// When it was applied, confirmed, rejected, made stale or undone.
+	Decided time.Time          `json:"decided,omitzero"`
+	Edits   []KBTopicBatchEdit `json:"edits"`
+}
+
+// KBTopicBatchState: where an organizing batch stands.
+// A value this side does not know keeps its raw string and is not Valid.
+type KBTopicBatchState string
+
+const (
+	KBTopicBatchStateApplied  KBTopicBatchState = "applied"
+	KBTopicBatchStateApplying KBTopicBatchState = "applying"
+	KBTopicBatchStatePending  KBTopicBatchState = "pending"
+	KBTopicBatchStateRejected KBTopicBatchState = "rejected"
+	KBTopicBatchStateStale    KBTopicBatchState = "stale"
+	KBTopicBatchStateUndone   KBTopicBatchState = "undone"
+)
+
+// KBTopicBatchStates are the values of KBTopicBatchState, in order.
+var KBTopicBatchStates = []KBTopicBatchState{KBTopicBatchStateApplied, KBTopicBatchStateApplying, KBTopicBatchStatePending, KBTopicBatchStateRejected, KBTopicBatchStateStale, KBTopicBatchStateUndone}
+
+// Valid reports whether v is one of KBTopicBatchStates.
+func (v KBTopicBatchState) Valid() bool {
+	switch v {
+	case KBTopicBatchStateApplied, KBTopicBatchStateApplying, KBTopicBatchStatePending, KBTopicBatchStateRejected, KBTopicBatchStateStale, KBTopicBatchStateUndone:
+		return true
+	}
+	return false
+}
+
 // KBTopicPoint: one knowledge point of a topic, under up to two levels of subtopics (path).
 type KBTopicPoint struct {
 	ID   string   `json:"id"`
@@ -8693,7 +8948,9 @@ type KBUpdateParams struct {
 	// A project's code directories, <machine>:<path>.
 	Dirs     []string `json:"dirs,omitempty"`
 	Projects []string `json:"projects,omitempty"`
-	// Refused (conflict) when the user or another extension holds anything on the project folded away; no before.
+	// Projects: refused (conflict) when the user or another extension holds anything on the project folded away; no
+	// before. Topics (an extension's, alone, with expected_fingerprint): only ever proposed, as a pending batch the user
+	// answers (docs/assistant/knowledge.md "Organizing topics").
 	MergeInto string `json:"merge_into,omitempty"`
 	// People only: this extension's own profile of the person, replacing the one it wrote before (one with no items
 	// removes it). Nobody else's profile, nor pinned or note, is touched; before.profile is the one replaced. A profile
@@ -8706,6 +8963,37 @@ type KBUpdateParams struct {
 	Evidence []KBEvidence `json:"evidence,omitempty"`
 	// Fields this extension holds, handed back to the built-in pipeline; unlocking pinned clears it.
 	Unlock []string `json:"unlock,omitempty"`
+	// Topics, organizing: make the topic id (its slug, which must be free) as a group: a name and one line, no points of
+	// its own, for other topics to sit under. It takes parent, why, dry_run, pending and batch, and no
+	// expected_fingerprint (there is no topic to read yet); in a pending batch, a later call's parent may name the
+	// group.
+	NewGroup *KBTopicGroup `json:"new_group,omitempty"`
+	// Topics, organizing: the slug of the topic to sit under, empty for the top level. Needs expected_fingerprint; a
+	// topic changed since is stale and nothing is written.
+	Parent *string `json:"parent,omitempty"`
+	// Topics, organizing: points moved to a subtopic that exists or a new one.
+	MovePoints []KBTopicMove `json:"move_points,omitempty"`
+	// Topics, organizing: a subtopic given a new name.
+	RenamePath []KBTopicRename `json:"rename_path,omitempty"`
+	// Topics, organizing: a subtopic folded into the level above.
+	FoldPath []KBTopicFold `json:"fold_path,omitempty"`
+	// Topics, organizing: one line on why, kept with the batch.
+	Why string `json:"why,omitempty"`
+	// Topics, organizing: the topic's fingerprint as kb.get showed it; the call is refused whole (stale, with no
+	// fingerprint: read the topic again) when the topic changed since.
+	ExpectedFingerprint string `json:"expected_fingerprint,omitempty"`
+	// Topics, organizing: check and answer, write nothing.
+	DryRun bool `json:"dry_run,omitempty"`
+	// Topics, organizing: check and keep the edits in a pending batch for the user to confirm; nothing is written.
+	Pending bool `json:"pending,omitempty"`
+	// Topics, organizing: add this call's edits to a batch of the same writer that is still open.
+	Batch KBTopicBatchID `json:"batch,omitempty"`
+	// Topics: the user's yes to a pending batch; kb.update cannot confirm.
+	ConfirmBatch KBTopicBatchID `json:"confirm_batch,omitempty"`
+	// Topics: the user's no to a pending batch; kb.update cannot reject.
+	RejectBatch KBTopicBatchID `json:"reject_batch,omitempty"`
+	// Topics: put back what a batch of this extension applied.
+	UndoBatch KBTopicBatchID `json:"undo_batch,omitempty"`
 }
 
 type KBUpdateResult struct {
@@ -8716,6 +9004,8 @@ type KBUpdateResult struct {
 	// Fields the update carried that its kind does not use (a person's summary and log, for one), and links to make that
 	// the user removed: not applied, each with why.
 	Ignored []KBIgnoredField `json:"ignored,omitempty"`
+	// An organizing call on a topic: every edit's outcome, the new thresholds it left, and its batch.
+	Organize *KBTopicOrganizeResult `json:"organize,omitempty"`
 }
 
 // KBRecordingID: A recording's UUID, picked by the extension so a retry lands on the same recording.
@@ -15059,6 +15349,15 @@ var newDef = map[string]func() any{
 	"KBProfileItem":                   func() any { return new(KBProfileItem) },
 	"KBProfileCommitment":             func() any { return new(KBProfileCommitment) },
 	"KBIgnoredField":                  func() any { return new(KBIgnoredField) },
+	"KBTopicMove":                     func() any { return new(KBTopicMove) },
+	"KBTopicRename":                   func() any { return new(KBTopicRename) },
+	"KBTopicFold":                     func() any { return new(KBTopicFold) },
+	"KBTopicGroup":                    func() any { return new(KBTopicGroup) },
+	"KBTopicOpResult":                 func() any { return new(KBTopicOpResult) },
+	"KBTopicHint":                     func() any { return new(KBTopicHint) },
+	"KBTopicOrganizeResult":           func() any { return new(KBTopicOrganizeResult) },
+	"KBTopicBatchEdit":                func() any { return new(KBTopicBatchEdit) },
+	"KBTopicBatch":                    func() any { return new(KBTopicBatch) },
 	"KBTopicPoint":                    func() any { return new(KBTopicPoint) },
 	"KBTopicSource":                   func() any { return new(KBTopicSource) },
 	"KBMomentRef":                     func() any { return new(KBMomentRef) },

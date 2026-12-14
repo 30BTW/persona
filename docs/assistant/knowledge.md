@@ -1102,6 +1102,125 @@ chat's progress, each Agent's last words, to-do conclusions) and chat summaries,
   column where there is room; `docs/design/DESIGN_SYSTEM.md` "Knowledge map outline"). The Android app shows them too (#7678: Knowledge › Topics, a topic's points by subtopic, a point in a sheet, and the map as an outline; `docs/android/android.md` "Inbox AI drafting and handoff; knowledge base categories, entries and tagging"), without the web's graph canvas.
 - **Deleting a source** removes the points that came only from it ("Deleting a connector's saved knowledge" above).
 
+### Organizing topics
+
+An organizing pass (the built-in pipeline, or an extension with `kb.write` over `kb.update`) changes the topics' tree and a
+topic's subtopics only through these edits (`kb/topic_organize.go`). One call names one topic (`kind: "topics"`, `id`)
+and carries its edits, without the topic's own fields (name, note, aliases, tags and pinned stay a plain `kb.update`):
+
+| Field | Edit |
+| --- | --- |
+| `new_group` | `{name, note}`: the topic `id`, which is not there yet, made as a group: a topic with a name and one line and no points of its own, for other topics to sit under (below) |
+| `parent` | The topic to sit under, by slug (or name); `""` is the top level |
+| `move_points` | `[{ids, to}]`: points filed under a subtopic that exists or a new one; `to: []` is the topic itself |
+| `rename_path` | `[{path, name}]`: a subtopic's last level renamed; what is under it moves along (onto a sibling's name, the two join) |
+| `fold_path` | `[{path}]`: a subtopic folded into the level above |
+| `merge_into` | A whole-topic merge, in a call of its own: only ever proposed (below) |
+
+- **Each edit is checked on its own** and a failing one is dropped with its reason, the others applied: ids the topic
+  does not hold (`point_not_found`, naming them: one unknown id refuses the whole move), a path with no point at or
+  under it (`path_not_found`), a bad level (`bad_path`, `bad_name`: empty, over 40 characters, over 400 in all; a
+  rename that would take a point below it past 400 too), no change, a parent that is the topic, below it or missing
+  (`parent_self`, `parent_cycle`, `parent_not_found`), and a parent someone else holds (`held`, below). No edit adds,
+  drops or changes a point beyond its path; the engine checks this before writing and reads the file back after.
+- **`expected_fingerprint`**, required: the topic's `fingerprint` from `kb.get` (which topic it is, its parent and who
+  holds it, its points' ids, paths, kinds and texts, its name, note, aliases and pinned facts). When the topic changed
+  since, the call is refused whole: `organize.stale`, every edit `stale`, nothing written, and no fingerprint back:
+  read the topic again. Edits made against an older tree can pass every other check and still undo what changed since
+  (a subtopic another pass folded away, filed into again). An applied answer gives the topic's new `fingerprint` for a
+  next call.
+- **`dry_run: true`** answers the same and writes nothing. Every answer (`organize`) lists each edit's `outcome`
+  (`applied`, `dropped`, `pending`, `proposed`) and the `hints` the call adds, never the ones already there: over 30 points
+  directly under one subtopic, over 12 subtopics or topics under one, a subtopic of fewer than 2 points in a topic of
+  20 or more, deeper than 3 levels (the same soft limits the hub refuses nothing for). `evidence`, `unlock`, `log`,
+  `source` and `profile` on an organizing call are answered in `ignored`, as is `lock` on a pending call or a batch
+  action.
+- **Batches**: an applied call opens a batch (`organize.batch`); `batch` adds a later call of the same writer to it, so
+  one pass is one batch, of at most 200 calls. `undo_batch` (that writer, or the user) puts back within 45 days what
+  the batch changed, the newest first. What is not as the batch left it stays as it is now and is named (`skipped`):
+  a point or parent changed again since (`changed`), a topic gone or made again under the same slug (`topic`,
+  `changed`), a parent that is gone or would close a cycle now (`parent_not_found`, `parent_cycle`).
+- **Kept** in `topics/.organize.json`. Every write is recorded there first (`applying`, with what puts it back), then
+  made, then marked `applied`. A stop in between is settled the next time an organizing call reads the file: the
+  user's confirmation is finished (below), any other write is put back. One that cannot be settled yet (a topic it
+  names cannot be read or written) stays `applying` and is logged; calls on its topics are refused as a conflict
+  (HTTP 409) until it is, and every other call goes on. A decided batch (applied, undone, rejected, stale) is kept 45
+  days after it was decided, and past 1,000 decided ones the oldest go; pending ones stay until answered. A file that
+  does not decode is kept aside as `.organize.json.broken-<time>`, logged, and organizing goes on without it: the
+  pending batches and the rejected merges in it are no longer offered or remembered, and the user is told nothing
+  beyond that log line. The first read that meets it does this, a topic's `kb.get` included, even on a read-only
+  knowledge base.
+- **Holders** follow "Who holds a field": a parent the user or another extension holds is not changed (`held`, with the
+  holder); an extension's parent is its own, unless it writes it with `lock: false` while nobody holds it (as
+  elsewhere, `lock: false` adds no lock and removes none, and only `undo_batch` hands back a parent the extension
+  set); the pipeline writes only a free parent and holds nothing.
+  The user's own `parent` (`PUT`, `kb_update`) takes over an extension's hold. Nobody holds a point's path: the points
+  are the curation's.
+- **New groups**: `new_group` on a topic `id` that does not exist yet makes it as a group, a topic with no points of its own
+  for others to sit under. The call carries a `parent` if the group is to sit under a topic itself, and nothing that arranges
+  points; it carries no `expected_fingerprint`, there being no topic to read (one sent is answered in `ignored`). What stands
+  in for the fingerprint is that the slug and the name are free, and a call that checks them can be dropped with its reason:
+  a slug that is not a plain one, or no name or one over 40 characters (`bad_name`), a slug a topic or a directory has
+  (`slug_taken`), a name or slug that another topic has as its name, slug or alias, read as `findTopic` reads them
+  (`name_taken`, naming that topic), and a knowledge base of 150 topics already (`too_many_topics`): the limit the pipeline
+  stops opening topics at, which counts every topic on disk, one with no points too, so a group takes a place. A group
+  dropped takes its `parent` with it. The group is written, as every edit is, with its undo recorded first.
+  Whoever makes a group holds it as one (the user, for a confirmed batch): `locked_fields` names `group` and
+  `provenance.group.by` says who, in the topic's `meta` from `kb.get`; `unlock` does not take it. The hold keeps forgetting
+  sources from removing the group: a topic left with no points and no candidates is removed, and a group that the pipeline
+  once filed a candidate under would go with the last of them, leaving the topics under it with a parent that is gone.
+  A group that is held stays, with nothing in it. A topic with no points that never had any is left alone, as ever. The
+  topic list leaves a group out, and `?groups=1` adds it once a topic with points sits under it. `undo_batch` takes a
+  group away again when it is empty, no points, no candidates and no topic under it (the batch's own parents are put
+  back first, newest first), and names it when it is not (`skipped`, `not_empty`, with what it holds), leaving it and its
+  parent as they are.
+- **Pending for the user**: `pending: true` checks the edits and keeps them in a pending batch, nothing written (a
+  knowledge base's first grouping, which the user sees before it lands); a writer keeps at most 50 waiting. The user
+  answers with `kb.update` from the hub or an app (no extension) or `PUT /api/v1/kb/topics/<id>/organizing` with
+  `{"action": "confirm" | "reject" | "undo", "batch": "<id>"}`, where the id names a topic of the batch.
+  Confirming applies the whole batch as the user's own write, so its parents are locked as the user's (as `PUT` with
+  `parent`) and later passes only propose changing them. It is all or nothing:
+  - every topic must still be the one the edits were made for, with the same parent and holder; one whose points the
+    edits move must have the same points too. New points or a reworded one line do not stop a parent edit;
+  - every edit must still apply, checked in order on the tree as the ones before it leave it, and a parent must be
+    the very topic the edit named: by its slug, not another topic that took the name, nor one made again under it. A
+    pending batch may make groups, and a call that joins it may name one as its `parent` (by slug or name; a dry run of
+    it knows the group too) before it exists. Confirming makes every group first, then sets the parents, and each group
+    must still have a free slug and name and room under the topic limit, or the batch turns stale and nothing is made;
+  - otherwise nothing is written, the batch turns `stale` and the answer names what stopped it. A write that fails
+    partway is put back and the batch waits again. A stop partway is finished instead: the user said yes, so the next
+    organizing call writes what is missing where a topic is still as the confirmation found it, counts as written what
+    already is as it would write it (the user may have set it by hand meanwhile), and leaves, in the log, a topic
+    changed otherwise, gone or made again, and a parent gone, made again or closing a cycle now. Confirming a batch
+    already confirmed answers as the first time did.
+
+  Rejecting keeps it, `rejected`. A pending batch whose topics have all been removed turns `stale`.
+- **Merges are only proposed**: an extension's `merge_into` on a topic (with `expected_fingerprint`, and only `why`
+  and `dry_run` besides) becomes a pending batch of its own (`proposed`, its id in the detail, flagged when either side
+  has confirmed facts or held fields or the reason doubts itself). It is refused past 300 points together
+  (`too_many_points`: set a parent instead), and when the same merge waits already or the user rejected it
+  (`rejected`): a rejection is remembered apart from the batches, so it outlives them. Applying a merge is not
+  available yet: the user can reject one or leave it. A proposal one side of which is removed turns `stale`.
+- **Reading back**: `kb.get` on a topic gives `organizing`, the pending, applying, stale and rejected batches that name
+  it (merge proposals into it among them), so a pass puts what waits and what the user turned down into its next prompt. `GET /api/v1/kb-organizing` lists
+  every batch kept, newest first.
+
+For example, an extension moves two points of a topic `greenhouse` into a new subtopic, checked first:
+
+```json
+{"kind": "topics", "id": "greenhouse", "expected_fingerprint": "<fingerprint from kb.get>", "dry_run": true,
+ "move_points": [{"ids": ["p5", "p6"], "to": ["Watering", "Drip lines"]}], "why": "split the large subtopic"}
+```
+
+Grouping flat topics for the user to confirm once: the group first, in a pending batch, then the topics that go under it:
+
+```json
+{"kind": "topics", "id": "workshop", "new_group": {"name": "Workshop", "note": "Tools and what is kept in the shed"},
+ "pending": true, "why": "first grouping"}
+{"kind": "topics", "id": "tools", "expected_fingerprint": "<fingerprint from kb.get>", "parent": "workshop",
+ "pending": true, "batch": "<batch from the first answer>"}
+```
+
 ## Who uses it
 
 - **Persona (main chat and other chats)**: CLAUDE.md describes the layout and requires "keep context flowing"; MCP tools `kb_search` (full text) / `kb_list` (sorted list) /
@@ -1292,7 +1411,7 @@ Every write path (`kb.update`, HTTP `PUT`, the assistant's `kb_update`) takes on
 | chats | `name`, `summary`, `projects` / `remove_projects`, `remove_people` |
 | people | `note`, `status`, `profile`, `projects` / `remove_projects`, `remove_chats` |
 | docs, meetings, events | `note`, `projects` / `remove_projects` |
-| topics | `name`, `note`, `aliases` / `remove_aliases` (`summary` is refused: it is written from the points) |
+| topics | `name`, `note`, `aliases` / `remove_aliases` (`summary` is refused: it is written from the points); organizing edits in a call of their own ("Organizing topics") |
 | recordings | `projects` / `remove_projects` |
 
 The user's paths (HTTP `PUT`, `kb_update`) also take `lock_lists` and the kind's `allow_*` lists ("Removed links" above).
@@ -1405,6 +1524,8 @@ and a disabled knowledge base (`kb.enabled: false`) returns 503 as before.
 | `GET /api/v1/kb/{kind}?tag=` | Sorted list (`items`) and common tags (`tags`); a project row also has `parent` (the parent it shows under; absent at the top level) and `milestones`; kind is projects / chats / people / docs / meetings / events / recordings / topics (topics: the most points first, `extra` is the count; docs, meetings and events: `extra` is the link and `source` the connector that supplied it, #8872; meetings leave out the other join entries of a meeting a recording carries or its connector names, #28748, [meeting-minutes.md](./meeting-minutes.md)) |
 | `GET /api/v1/kb/{kind}/{id}` | `detail` (meta, summary, project timeline, last 7 days' chat messages, a topic's `points`, the links the user removed as `removed`); projects also include `agents` and `tree` (`parent`, `ancestors`, `children`: `{id, name, status, one_line, updated, children, milestones}`, `milestones`, `parent_locked`, `depth`; "Project parents and milestones"); a chat also `inbox`, its Inbox items ("A chat's Inbox items" below) |
 | `PUT /api/v1/kb/{kind}/{id}` | Edit (fields as in `kb_update`); create a project if absent. A project's `parent` / `milestone` / `milestones` change answers `undo` and `tree` too |
+| `PUT /api/v1/kb/topics/{id}/organizing` | The user's `confirm`, `reject` or `undo` of an organizing batch that names the topic (`{"action", "batch"}`, "Organizing topics"); answers the outcomes; 404 for a batch that does not name it |
+| `GET /api/v1/kb-organizing` | Every organizing batch kept, newest first (`batches`), those no topic names any more included |
 | `DELETE /api/v1/kb/projects/{id}` | Soft-delete a project ("Deleting a project" above); returns its trash entry (`id`, `kind`, `slug`, `name`, `deleted_at`, `unlinked`); 404 for unknown or merged projects |
 | `DELETE /api/v1/kb/recordings/{id}` | Delete a stored recording (files, index row, project links; a tombstone stays for `recording_audio_days`); `{"deleted": bool}`, `false` when there was none; 400 for an id that is no UUID. The knowledge base's own route: it answers with or without the recording module ("Recordings without the recording module" above) |
 | `GET /api/v1/kb-trash` | Deleted projects, newest first (`items`: trash entries) |

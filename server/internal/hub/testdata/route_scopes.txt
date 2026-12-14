@@ -437,6 +437,7 @@ inbox.read           GET /api/v1/inbox/{id}
 agents.read          GET /api/v1/interactions
 agents.read          GET /api/v1/interactions/history
 -                    GET /api/v1/iphone
+-                    GET /api/v1/kb-organizing
 kb.read              GET /api/v1/kb-search
 -                    GET /api/v1/kb-trash
 kb.read              GET /api/v1/kb/chats/{id}/context
@@ -1342,6 +1343,7 @@ inbox.write          PUT /api/v1/inbox/{id}/parent
 kb.write             PUT /api/v1/kb/docs/{id}/content
 -                    PUT /api/v1/kb/projects/{id}/lessons/{lesson}
 -                    PUT /api/v1/kb/selection
+-                    PUT /api/v1/kb/topics/{id}/organizing
 kb.write             PUT /api/v1/kb/{kind}/{id}
 -                    PUT /api/v1/launchers/{name}
 -                    PUT /api/v1/looks/current

@@ -292,6 +292,65 @@ func (s *Component) routes() {
 		}
 		apierr.WriteJSON(w, out)
 	})
+	// A topic's organizing batch: the user's yes, no or undo. Not an extension's (kb_rpc.go); kb.update without an
+	// extension takes the same answers.
+	s.route("PUT /api/v1/kb/topics/{id}/organizing", func(w http.ResponseWriter, r *http.Request) {
+		e := engine(w, r)
+		if e == nil {
+			return
+		}
+		var u struct {
+			Action string `json:"action"` // confirm | reject | undo
+			Batch  string `json:"batch"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&u); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		}
+		var res kb.TopicOrganizeResult
+		var err error
+		now := time.Now().UTC()
+		switch {
+		case u.Action == kb.TopicBatchConfirm:
+			res, err = e.ConfirmTopicBatch(r.PathValue("id"), kb.TopicBatchID(u.Batch), now)
+		case u.Action == kb.TopicBatchReject:
+			res, err = e.RejectTopicBatch(r.PathValue("id"), kb.TopicBatchID(u.Batch), now)
+		case u.Action == kb.TopicBatchUndo:
+			res, err = e.UndoTopicBatch(r.PathValue("id"), kb.TopicBatchID(u.Batch), kb.UserWriter, now)
+		default:
+			apierr.Write(w, http.StatusBadRequest, errors.New("action is confirm, reject or undo"))
+			return
+		}
+		if errors.Is(err, kb.ErrNotFound) {
+			apierr.Write(w, http.StatusNotFound, err)
+			return
+		} else if errors.Is(err, kb.ErrInvalidOrganize) {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return
+		} else if errors.Is(err, kb.ErrConflict) { // a topic of the batch waits for a stopped write to be settled
+			apierr.Write(w, http.StatusConflict, err)
+			return
+		} else if err != nil {
+			apierr.Write(w, http.StatusInternalServerError, err)
+			return
+		}
+		apierr.WriteJSON(w, res)
+	})
+	// Every organizing batch kept, newest first: the user's list, those no topic names any more included.
+	s.route("GET /api/v1/kb-organizing", func(w http.ResponseWriter, r *http.Request) {
+		e := engine(w, r)
+		if e == nil {
+			return
+		}
+		batches, err := e.AllTopicBatches()
+		if err != nil {
+			apierr.Write(w, http.StatusInternalServerError, err)
+			return
+		}
+		apierr.WriteJSON(w, map[string]any{"batches": batches})
+	})
 	// Controlled, idempotent periodic summary document write (kb.put_doc HTTP entry).
 	s.route("PUT /api/v1/kb/docs/{id}/content", func(w http.ResponseWriter, r *http.Request) {
 		e := engine(w, r)

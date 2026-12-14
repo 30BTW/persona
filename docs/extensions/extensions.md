@@ -845,7 +845,7 @@ so the extension does not need to read the hub's or the manager's data directory
 | `kb.get` | `{kind,id,recent_chars?}` | `{detail}` | `kb.read` |
 | `kb.day` | `{id,day}`, day is `YYYY-MM-DD` | `{day,messages,prev,next,sent_origin}`; `messages[].n` is the 1-based line number in the source file | `kb.read`; `sent.read` adds origin marks |
 | `kb.search` | `{query,messages?,limit?}` | `{hits}` | `kb.read` |
-| `kb.update` | `{kind,id,...fields to update,evidence?,unlock?}` | `{id,before?,ignored?}` | `kb.write` |
+| `kb.update` | `{kind,id,...fields to update,evidence?,unlock?}`; a topic's organizing edits instead: `{kind:"topics",id,expected_fingerprint,parent?,move_points?,rename_path?,fold_path?,dry_run?,pending?,batch?}`, `{kind:"topics",id,expected_fingerprint,merge_into,dry_run?}` (a proposal only), `{kind:"topics",id,new_group:{name,note?},parent?,why?,dry_run?,pending?,batch?}` (makes the topic `id` as a group: no fingerprint, the topic is not there yet) or `{kind:"topics",id,undo_batch}` (docs/assistant/knowledge.md "Organizing topics") | `{id,before?,ignored?,organize?}` | `kb.write` |
 | `kb.owner` | `{}` | `{name,aliases,handles:[{kind,value}]}` | `kb.read` |
 | `kb.put_recording` | `{id,started_at,title?,ended_at?,language?,minutes?,transcript?,projects?,meeting?}` | `{id,revision,created?,unchanged?,minutes_version?}`: the extension's own recording ("Writing recordings and minutes" below) | `kb.write` |
 | `kb.put_doc` | `{id,title,body,summary?,category?,tags?,sensitive?,at?,projects?,expected_revision?}` | `{id,revision,created?,unchanged?,sensitive?,category?,modified_at?}`: the extension's own controlled document under `docs/` | `kb.write` |

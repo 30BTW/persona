@@ -55,6 +55,12 @@ type KBEntityID string
 // String returns the ID as it is on the wire.
 func (id KBEntityID) String() string { return string(id) }
 
+// A topic's organizing batch, the user's to confirm, reject or undo, and the user's list of every batch (the
+// assistant's kb_routes.go, docs/assistant/knowledge.md "Organizing topics").
+func init() {
+	Routes = append(Routes, "PUT /api/v1/kb/topics/{id}/organizing", "GET /api/v1/kb-organizing")
+}
+
 var (
 	KBListMethod            = buswire.Method[KBListParams, KBListResult]{Name: MethodKBList}
 	KBRecentMethod          = buswire.Method[KBRecentParams, KBRecentResult]{Name: MethodKBRecent}
@@ -175,6 +181,8 @@ type KBUpdateParams struct {
 	Kind KBEntityKind `json:"kind"`
 	ID   KBEntityID   `json:"id"`
 	kbwire.Update
+	// TopicOrganize (topics only): an organizing pass's edits of the topic and how they apply (kbwire.TopicOrganize).
+	kbwire.TopicOrganize
 	// Evidence: what the written values rest on, kept as the provenance of the fields this write holds (at most 20).
 	Evidence []kbwire.Evidence `json:"evidence,omitempty"`
 	// Unlock: fields this extension holds that it hands back to the built-in pipeline (unlocking pinned clears it).
@@ -188,6 +196,8 @@ type KBUpdateResult struct {
 	Before map[string]json.RawMessage `json:"before,omitempty"`
 	// Ignored: fields the update carried that its kind does not use, not applied, each with why.
 	Ignored []kbwire.IgnoredField `json:"ignored,omitempty"`
+	// Organize: what an organizing call on a topic did, edit by edit.
+	Organize *kbwire.TopicOrganizeResult `json:"organize,omitempty"`
 }
 
 // KBBodylessItemsParams asks for stored items carrying a URL without body content.
