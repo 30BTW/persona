@@ -204,6 +204,7 @@ internal fun LazyListScope.todoViewDueSections(
     onRestore: (String) -> Unit,
     onSeen: (Todo, Long, Boolean) -> Unit,
     bulk: TodoBulkState? = null,
+    todosById: Map<String, Todo> = emptyMap(),
 ): Set<String> {
     val sections = consumeBoardDue(due, projection.unmergedRowsById(), narrowed = narrowed)
     val drawn = HashSet<String>()
@@ -257,6 +258,7 @@ internal fun LazyListScope.todoViewDueSections(
                     { onSeen(row.todo, row.last, row.byView) }
                 } else null,
                 bulk = bulk,
+                todosById = todosById,
             )
         }
     }
@@ -287,6 +289,7 @@ internal fun LazyListScope.todoLegacyDueSections(
     onRestore: (String) -> Unit,
     onSeen: (Todo, Long) -> Unit,
     bulk: TodoBulkState? = null,
+    todosById: Map<String, Todo> = emptyMap(),
 ): Set<String> {
     val placed: Map<String, Pair<Todo, Triage>> = triaged.sections.values.flatten()
         .flatMap { group -> group.members.map { member -> member.id to (member to group.triage.getValue(member.id)) } }
@@ -344,6 +347,7 @@ internal fun LazyListScope.todoLegacyDueSections(
                     onSeen(todo, triage.last)
                 }) else null,
                 bulk = bulk,
+                todosById = todosById,
             )
         }
     }

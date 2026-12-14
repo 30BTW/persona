@@ -169,6 +169,7 @@ fun TodoDetailScreen(
     val decisionsState = remember(decisions) { TodoDecisionsState(decisions) }
     val extrasState = rememberTodoDetailExtrasState(todo, imagesSource, causalTraceSource)
     val repositoriesState = rememberTodoRepositoriesState(repositoriesSource, todo)
+    val depsState = rememberTodoDependenciesState(todo, todos)
     // The hub moves the to-do's updated_at when a decision is written, here or anywhere (an answered card too).
     LaunchedEffect(decisionsState, todoId, todo.updatedAt) {
         decisionsState.select(todoId)
@@ -242,19 +243,14 @@ fun TodoDetailScreen(
         }
     }
     TodoRepositoriesEditorHost(repositoriesState, todo, onError)
+    TodoDependenciesHost(todo, todos, tasks, open, depsState.addOpen) { depsState.addOpen = it }
 
     if (menuOpen) {
-        JActionSheet(
-            actions = listOf(
-                JAction(
-                    label = stringResource(R.string.agents_todo_delete_title),
-                    icon = PhIcons.Trash,
-                    destructive = true,
-                    onClick = { confirmDelete = true }
-                )
-            ),
+        TodoDetailActionMenu(
+            canAddBlocker = open && tasks != null,
+            onAddBlocker = { depsState.addOpen = true },
+            onDelete = { confirmDelete = true },
             onDismiss = { menuOpen = false },
-            title = stringResource(R.string.agents_todo_actions)
         )
     }
 
@@ -518,7 +514,7 @@ fun TodoDetailScreen(
 
             todo.wait?.let { wait ->
                 item(key = "wait") {
-                    TodoWaitSection(wait, now, onOpenTodo)
+                    TodoWaitSection(wait, now, onOpenTodo, todosById = depsState.todosById)
                 }
             }
 
@@ -590,6 +586,27 @@ fun TodoDetailScreen(
                 model = buildTodoRequestGraphFor(todo.id, todos, sessionLookup, pendingCards, nowMs),
                 currentTodoId = todo.id,
                 onOpenTodo = onOpenTodo,
+            )
+            // Direct prerequisite ("Blocked by") and dependent ("Blocks") links (#26774)
+            todoDependenciesSections(
+                prerequisites = depsState.prerequisites,
+                dependents = depsState.dependents,
+                canEdit = open && tasks != null,
+                busy = depsState.busy,
+                onOpenTodo = onOpenTodo,
+                onRemoveAfter = { removeId ->
+                    removeTodoAfterPrerequisite(
+                        todo = todo,
+                        removeId = removeId,
+                        tasks = tasks,
+                        scope = scope,
+                        setBusy = { depsState.busy = it },
+                        onRemoved = {},
+                        onError = onError,
+                        fallbackError = res.getString(R.string.agents_tasks_kernel_action_failed),
+                    )
+                },
+                onAddBlocker = { depsState.addOpen = true },
             )
             // Decisions made on it, under the notes as on iOS and the web (#1618)
             todoDecisionsSection(decisionsState, todo, sessionLookup, now)

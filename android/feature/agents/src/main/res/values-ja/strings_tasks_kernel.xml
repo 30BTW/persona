@@ -34,10 +34,10 @@
     <string name="agents_tasks_kernel_idle_stopped">停止</string>
     <string name="agents_tasks_kernel_idle_computer_offline">PC がオフライン</string>
 
-    <string name="agents_tasks_kernel_blocked_by_single">「%1$s」待ち</string>
-    <string name="agents_tasks_kernel_blocked_by_more">「%1$s」ほか %2$d 件待ち</string>
+    <string name="agents_tasks_kernel_blocked_by_single">「%1$s」にブロックされています</string>
+    <string name="agents_tasks_kernel_blocked_by_more">「%1$s」ほか %2$d 件にブロックされています</string>
     <string name="agents_tasks_kernel_wait_user">あなたの返答待ち</string>
-    <string name="agents_tasks_kernel_wait_dependency">ブロッカー待ち</string>
+    <string name="agents_tasks_kernel_wait_dependency">前提の完了待ち</string>
     <string name="agents_tasks_kernel_wait_date">予定時刻待ち</string>
     <string name="agents_tasks_kernel_wait_external">外部チェック待ち</string>
     <string name="agents_tasks_kernel_wait_agent">Agent 待ち</string>
@@ -104,16 +104,16 @@
     <string name="agents_tasks_kernel_accept_decide_yourself">お任せする</string>
     <string name="agents_tasks_kernel_accept_explain_first">先に説明して</string>
 
-    <string name="agents_tasks_kernel_blocked_by_title">依存している項目</string>
-    <string name="agents_tasks_kernel_blocks_title">ブロックしている項目</string>
+    <string name="agents_tasks_kernel_blocked_by_title">ブロック元</string>
+    <string name="agents_tasks_kernel_blocks_title">ブロック中</string>
     <string name="agents_tasks_kernel_blocks_hint">このタスクの完了待ち</string>
     <string name="agents_tasks_kernel_add_blocker">ブロッカーを追加</string>
     <string name="agents_tasks_kernel_remove_blocker">ブロッカーを削除</string>
-    <string name="agents_tasks_kernel_mark_blocker_done">ブロッカーを完了</string>
+    <string name="agents_tasks_kernel_mark_blocker_done">完了にする</string>
     <string name="agents_tasks_kernel_deleted_task">削除されたタスク</string>
     <string name="agents_tasks_kernel_blocker_status_open">進行中</string>
-    <string name="agents_tasks_kernel_pr_blocker_hint">Pull Request</string>
-    <string name="agents_tasks_kernel_manual_blocker_hint">手動待機</string>
+    <string name="agents_tasks_kernel_pr_blocker_hint">マージ後に開始</string>
+    <string name="agents_tasks_kernel_manual_blocker_hint">あなたが完了にします</string>
     <string name="agents_tasks_kernel_blocker_kind_task">タスク</string>
     <string name="agents_tasks_kernel_blocker_kind_pr">PR リンク</string>
     <string name="agents_tasks_kernel_blocker_kind_manual">手動</string>

@@ -62,7 +62,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import persona.core.contracts.generated.TodoBoardDue
 import persona.core.contracts.generated.TodoBoardProjection
+import persona.core.contracts.generated.TodoWaitKind
 import persona.core.domain.tasks.hasKnownDueBuckets
+import persona.core.domain.tasks.resolveUnmetTodoPrerequisites
 import persona.core.domain.tasks.moveTo
 import persona.core.domain.tasks.TodoListFilter
 import persona.core.domain.tasks.TodoListSort
@@ -398,24 +400,17 @@ fun TodosScreen(
         }
     }
 
-    if (creating) {
-        NewTodoSheet(
-            tasks = tasks,
-            onDismiss = { creating = false },
-            onError = onError,
-        )
-    }
-
-    adding?.let { CalendarSlot.parse(it) }?.let { slot ->
-        TodoQuickAddSheet(
-            slot = slot,
-            onAdd = { title, due -> tasks?.createTodo(title, "", due) },
-            onFailed = { e -> if (feedback?.failure(e) != true) onError(res.getString(R.string.agents_todo_create_failed, e.message.orEmpty())) },
-            onDismiss = { adding = null },
-        )
-    }
-
-    DecisionQueueSheet(b1.decisionQueue, b1.pendingDecisions, onOpenTodo, onOpenTerminal)
+    TodosSheetsHost(
+        creating = creating,
+        adding = adding,
+        tasks = tasks,
+        b1 = b1,
+        onDismissCreate = { creating = false },
+        onDismissAdd = { adding = null },
+        onOpenTodo = onOpenTodo,
+        onOpenTerminal = onOpenTerminal,
+        onError = onError,
+    )
 
     val listState = rememberLazyListState()
     // The view toggles stay put below the bar, inside the reach of its blurred edge: show the edge only while the
@@ -534,29 +529,16 @@ fun TodosScreen(
                     )
                 }
             }
-            if (listHistory == null && filtered.isEmpty() && searched.isNotEmpty() && listFilter != TodoListFilter.All) {
-                item(key = "empty-filter") {
-                    JEmptyState(
-                        title = listFilter.emptyTitle,
-                        description = stringResource(R.string.agents_todos_filter_empty_hint),
-                        icon = PhIcons.FunnelSimple,
-                        action = { JButton(stringResource(R.string.agents_todos_filter_show_all), { setFilter(TodoListFilter.All) }) },
-                    )
-                }
-            } else if (listHistory == null && filtered.isEmpty()) {
-                // The hub's list leaves out an assistant that is offline: its to-dos are out of reach, not none (a search that
-                // finds nothing among kept ones is "no match").
-                if (assistant?.offline != null && todos.isEmpty()) item(key = "offline") { JAssistantOffline(assistant) }
-                else item(key = "empty") {
-                    JEmptyState(
-                        title = stringResource(if (query.isBlank()) R.string.agents_todos_empty else R.string.agents_todos_no_match),
-                        description = stringResource(if (query.isBlank()) R.string.agents_todos_empty_hint else R.string.agents_todos_no_match_hint),
-                        icon = PhIcons.ListChecks,
-                        action = if (query.isBlank()) ({
-                            JButton(stringResource(R.string.agents_todo_new), { creating = true }, icon = PhIcons.Plus)
-                        }) else null,
-                    )
-                }
+            if (listHistory == null && filtered.isEmpty()) {
+                todosEmptyItems(
+                    searchedNotEmpty = searched.isNotEmpty(),
+                    listFilter = listFilter,
+                    query = query,
+                    assistant = assistant,
+                    todosEmpty = todos.isEmpty(),
+                    onShowAll = { setFilter(TodoListFilter.All) },
+                    onCreate = { creating = true },
+                )
             } else if (projection.useView) {
                 val activeDue = boardDue.takeIf { grouping == TodoListGrouping.DueDate }
                 val narrowed = query.isNotBlank() || listFilter != TodoListFilter.All
@@ -587,6 +569,7 @@ fun TodosScreen(
                     bulk = b1.bulk,
                     history = listHistory,
                     unfilteredDoneCount = unfilteredDoneCount,
+                    todosById = projected.todosById,
                 )
             } else {
                 val activeDue = boardDue.takeIf { grouping == TodoListGrouping.DueDate }
@@ -617,8 +600,72 @@ fun TodosScreen(
                     onSeen = { todo, after -> gotIt(todo, after, false) },
                     bulk = b1.bulk,
                     history = listHistory,
+                    todosById = projected.todosById,
                 )
             }
+        }
+    }
+}
+
+/** Modal sheets hosted by [TodosScreen], extracted to keep its Compose budget within the ART limit. */
+@Composable
+private fun TodosSheetsHost(
+    creating: Boolean,
+    adding: String?,
+    tasks: TasksStore?,
+    b1: TodoScreenB1Controllers,
+    onDismissCreate: () -> Unit,
+    onDismissAdd: () -> Unit,
+    onOpenTodo: (String) -> Unit,
+    onOpenTerminal: ((SessionKey) -> Unit)?,
+    onError: (String) -> Unit,
+) {
+    val feedback = LocalAppFeedback.current
+    val res = agentResources()
+    if (creating) {
+        NewTodoSheet(tasks = tasks, onDismiss = onDismissCreate, onError = onError)
+    }
+    adding?.let { CalendarSlot.parse(it) }?.let { slot ->
+        TodoQuickAddSheet(
+            slot = slot,
+            onAdd = { title, due -> tasks?.createTodo(title, "", due) },
+            onFailed = { e -> if (feedback?.failure(e) != true) onError(res.getString(R.string.agents_todo_create_failed, e.message.orEmpty())) },
+            onDismiss = onDismissAdd,
+        )
+    }
+    DecisionQueueSheet(b1.decisionQueue, b1.pendingDecisions, onOpenTodo, onOpenTerminal)
+}
+
+private fun LazyListScope.todosEmptyItems(
+    searchedNotEmpty: Boolean,
+    listFilter: TodoListFilter,
+    query: String,
+    assistant: persona.core.contracts.api.CurrentAssistant?,
+    todosEmpty: Boolean,
+    onShowAll: () -> Unit,
+    onCreate: () -> Unit,
+) {
+    if (searchedNotEmpty && listFilter != TodoListFilter.All) {
+        item(key = "empty-filter") {
+            JEmptyState(
+                title = listFilter.emptyTitle,
+                description = stringResource(R.string.agents_todos_filter_empty_hint),
+                icon = PersonaIcons.filter,
+                action = { JButton(stringResource(R.string.agents_todos_filter_show_all), onShowAll) },
+            )
+        }
+    } else if (assistant?.offline != null && todosEmpty) {
+        item(key = "offline") { JAssistantOffline(assistant) }
+    } else {
+        item(key = "empty") {
+            JEmptyState(
+                title = stringResource(if (query.isBlank()) R.string.agents_todos_empty else R.string.agents_todos_no_match),
+                description = stringResource(if (query.isBlank()) R.string.agents_todos_empty_hint else R.string.agents_todos_no_match_hint),
+                icon = PersonaIcons.todo,
+                action = if (query.isBlank()) ({
+                    JButton(stringResource(R.string.agents_todo_new), onCreate, icon = PersonaIcons.add)
+                }) else null,
+            )
         }
     }
 }
@@ -650,6 +697,7 @@ private fun LazyListScope.todoLegacyListSections(
     onSeen: (Todo, Long) -> Unit,
     bulk: TodoBulkState? = null,
     history: TodoHistoryControls? = null,
+    todosById: Map<String, Todo> = emptyMap(),
 ) {
     val drawnDueIds = if (boardDue != null) {
         val needsYouEntries = sortedRows(triaged.rows(TriageSection.Waiting), listSort, zone)
@@ -679,6 +727,7 @@ private fun LazyListScope.todoLegacyListSections(
             onRestore = onRestore,
             onSeen = onSeen,
             bulk = bulk,
+            todosById = todosById,
         )
     } else emptySet()
     val directionRows = if (boardDue != null || tree == null) emptyList() else {
@@ -730,6 +779,7 @@ private fun LazyListScope.todoLegacyListSections(
                         onSeen(todo, triage.last)
                     }) else null,
                     bulk = bulk,
+                    todosById = todosById,
                 )
             }
         }
@@ -799,6 +849,7 @@ private fun LazyListScope.todoLegacyListSections(
                         onSeen(group.lead, group.triage.getValue(group.lead.id).last)
                     }) else null,
                     bulk = bulk,
+                    todosById = todosById,
                 )
                 if (open) {
                     for (m in group.members.drop(1)) {
@@ -902,6 +953,7 @@ internal fun TodoTriageRow(
     onRestore: () -> Unit,
     onSeen: (() -> Unit)?,
     bulk: TodoBulkState? = null,
+    todosById: Map<String, Todo> = emptyMap(),
 ) {
     val res = agentResources()
     val haptics = rememberHaptics()
@@ -1028,7 +1080,14 @@ internal fun TodoTriageRow(
                     todo.hold?.takeIf { state != TodoState.Working && state != TodoState.NeedsYou }?.let {
                         TodoHoldLine(it, Modifier.padding(start = Tokens.Space.xxl))
                     }
-                    todo.wait?.let { TodoWaitLine(it, now) }
+                    todo.wait?.let { TodoWaitLine(it, now, todosById = todosById) }
+                    val unmetBlockers = resolveUnmetTodoPrerequisites(todo, todosById)
+                    val handoffDuplicatesSingle = todo.wait?.kind == TodoWaitKind.TodoHandoff &&
+                        unmetBlockers.size == 1 &&
+                        unmetBlockers.first().id == todo.wait?.handoffTodoId?.raw
+                    if (unmetBlockers.isNotEmpty() && !handoffDuplicatesSingle) {
+                        TodoBlockedByRowLine(unmetBlockers)
+                    }
                     TodoPlanLine(todo, Modifier.padding(start = Tokens.Space.xxl))
                     // A decision held for the next briefing (#4930): nothing was pushed for it, and the row says so.
                     if (todo.ask?.forBriefing == true) Text(stringResource(R.string.agents_todo_for_briefing),

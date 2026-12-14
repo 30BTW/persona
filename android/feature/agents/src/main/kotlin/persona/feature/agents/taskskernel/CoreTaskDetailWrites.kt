@@ -904,11 +904,12 @@ internal fun CoreTaskDetailOverlays(
         )
     }
     if (overlays.addBlockerOpen && detail != null) {
-        val excluding = remember(address, detail.gates) {
+        val excluding = remember(address, detail.gates, detail.blocks) {
             buildSet {
                 add(address.id)
                 detail.gates.filter { it.state == CoreTaskGate.State.Active && it.kind == CoreTaskGate.Kind.TaskDone }
                     .forEach { add(TaskID(it.target)) }
+                detail.blocks.forEach { add(it.id) }
             }
         }
         CoreTaskAddBlockerSheet(

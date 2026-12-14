@@ -623,6 +623,11 @@ class HttpTasksApi internal constructor(
     override suspend fun setTodoPlan(id: String, plan: persona.core.contracts.TodoPlan): Todo =
         stamped(JsonCodec.decodeFromJsonElement(call(path("todos", id), "PATCH", todoPlanBody(plan))["todo"] ?: error("no todo in the answer")))
 
+    override suspend fun setTodoAfter(id: String, after: List<String>): Todo =
+        stamped(JsonCodec.decodeFromJsonElement(call(path("todos", id), "PATCH", buildJsonObject {
+            put("after", JsonArray(after.map(::JsonPrimitive)))
+        })["todo"] ?: error("no todo in the answer")))
+
     override suspend fun setTodoDue(id: String, due: TodoDue): Todo =
         stamped(JsonCodec.decodeFromJsonElement(call(path("todos", id), "PATCH", buildJsonObject {
             when (due) {

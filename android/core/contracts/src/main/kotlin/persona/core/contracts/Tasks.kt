@@ -339,6 +339,8 @@ data class Todo(
     @SerialName("parent_title") val parentTitle: String? = null,
     /** Server-computed direct child summary under `todos_v2` (`child_summary` on GET /api/v1/todos); null on older hubs. */
     @SerialName("child_summary") val childSummary: TodoChildSummary? = null,
+    /** Server-classified item kind (`"task"` or `"personal"` on GET /api/v1/todos, #26743); null on older hubs. */
+    @SerialName("item_type") val itemType: String? = null,
     val prerequisites: List<TaskPrerequisite>? = null,
 ) {
     val isDone: Boolean get() = doneAt != null

@@ -34,10 +34,10 @@
     <string name="agents_tasks_kernel_idle_stopped">已停止</string>
     <string name="agents_tasks_kernel_idle_computer_offline">电脑离线</string>
 
-    <string name="agents_tasks_kernel_blocked_by_single">等待「%1$s」</string>
-    <string name="agents_tasks_kernel_blocked_by_more">等待「%1$s」等 %2$d 项</string>
+    <string name="agents_tasks_kernel_blocked_by_single">被「%1$s」阻塞</string>
+    <string name="agents_tasks_kernel_blocked_by_more">被「%1$s」等 %2$d 项阻塞</string>
     <string name="agents_tasks_kernel_wait_user">等待你的答复</string>
-    <string name="agents_tasks_kernel_wait_dependency">等待前置依赖</string>
+    <string name="agents_tasks_kernel_wait_dependency">等待前置任务</string>
     <string name="agents_tasks_kernel_wait_date">等待预定时间</string>
     <string name="agents_tasks_kernel_wait_external">等待外部检查</string>
     <string name="agents_tasks_kernel_wait_agent">等待 Agent</string>
@@ -109,11 +109,11 @@
     <string name="agents_tasks_kernel_blocks_hint">正在等待此任务</string>
     <string name="agents_tasks_kernel_add_blocker">添加阻塞项</string>
     <string name="agents_tasks_kernel_remove_blocker">移除阻塞项</string>
-    <string name="agents_tasks_kernel_mark_blocker_done">标为已满足</string>
+    <string name="agents_tasks_kernel_mark_blocker_done">标为完成</string>
     <string name="agents_tasks_kernel_deleted_task">已删除的任务</string>
     <string name="agents_tasks_kernel_blocker_status_open">进行中</string>
-    <string name="agents_tasks_kernel_pr_blocker_hint">Pull Request</string>
-    <string name="agents_tasks_kernel_manual_blocker_hint">手动等待</string>
+    <string name="agents_tasks_kernel_pr_blocker_hint">合并后开始</string>
+    <string name="agents_tasks_kernel_manual_blocker_hint">由你标为完成</string>
     <string name="agents_tasks_kernel_blocker_kind_task">任务</string>
     <string name="agents_tasks_kernel_blocker_kind_pr">PR 链接</string>
     <string name="agents_tasks_kernel_blocker_kind_manual">手动</string>

@@ -826,6 +826,14 @@ class TasksStore(
         return updated
     }
 
+    /** Replaces a to-do's prerequisite ids (`PATCH /api/v1/todos/{id}` with `after`); the list follows the hub's answer. */
+    suspend fun setTodoAfter(id: String, after: List<String>): Todo {
+        val cleaned = after.map(String::trim).filter(String::isNotEmpty).distinct()
+        val updated = api.setTodoAfter(id, cleaned)
+        _todos.update { list -> list.map { if (it.id == updated.id) updated else it } }
+        return updated
+    }
+
     suspend fun updateTodo(id: String, title: String? = null, notes: String? = null): Todo {
         val updated = api.patchTodo(id, title = title, notes = notes)
         _todos.update { list -> list.map { if (it.id == updated.id) updated else it } }

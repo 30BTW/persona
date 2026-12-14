@@ -53,6 +53,7 @@ import persona.core.contracts.generated.TodoBoardDue
 import persona.core.contracts.generated.TodoLineKey
 import persona.core.contracts.generated.TodoListSection
 import persona.core.contracts.generated.TodoReason
+import persona.core.contracts.generated.TodoWaitKind
 import persona.core.contracts.hasActiveStepView
 import persona.core.designsystem.ContentTokens
 import persona.core.designsystem.Haptic
@@ -84,6 +85,7 @@ import persona.core.domain.tasks.activeSubtaskStatus
 import persona.core.domain.tasks.directionFoldKey
 import persona.core.domain.tasks.hiddenNeedsYou
 import persona.core.domain.tasks.hold
+import persona.core.domain.tasks.resolveUnmetTodoPrerequisites
 import persona.core.domain.tasks.restStatus
 import persona.core.domain.tasks.seenCanFile
 import persona.core.domain.tasks.sortedProjectedRows
@@ -99,6 +101,7 @@ private const val NEXT_CHANGE_WAKE_CAP_MS = 3_600_000L
 internal data class TodoScreenProjectionState(
     val projection: TodoViewProjection,
     val activeParentIds: Set<String>,
+    val todosById: Map<String, Todo>,
     val hiddenWaiting: Int,
     val seenOn: Boolean,
     val effectiveNow: Instant,
@@ -177,9 +180,11 @@ internal fun rememberTodoScreenProjection(
             if (reachedMs > boundaryNowMs) boundaryNowMs = reachedMs
         },
     )
+    val todosById = remember(todos) { todos.associateBy { it.id } }
     return TodoScreenProjectionState(
         projection = projection,
         activeParentIds = activeParentIds,
+        todosById = todosById,
         hiddenWaiting = hidden,
         seenOn = seenOn,
         effectiveNow = effectiveNow,
@@ -293,6 +298,7 @@ internal fun LazyListScope.todoViewListSections(
     bulk: TodoBulkState? = null,
     history: TodoHistoryControls? = null,
     unfilteredDoneCount: Int? = null,
+    todosById: Map<String, Todo> = emptyMap(),
 ) {
     val drawnDueIds = if (boardDue != null) {
         val needsYouRows = sortedProjectedRows(projection.rows(TodoListSection.NeedsYou), listSort, zone)
@@ -317,6 +323,7 @@ internal fun LazyListScope.todoViewListSections(
             onRestore = onRestore,
             onSeen = onSeen,
             bulk = bulk,
+            todosById = todosById,
         )
     } else emptySet()
 
@@ -373,6 +380,7 @@ internal fun LazyListScope.todoViewListSections(
                         { onSeen(row.todo, row.last, row.byView) }
                     } else null,
                     bulk = bulk,
+                    todosById = todosById,
                 )
             }
         }
@@ -456,6 +464,7 @@ internal fun LazyListScope.todoViewListSections(
                         { onSeen(row.todo, row.last, row.byView) }
                     } else null,
                     bulk = bulk,
+                    todosById = todosById,
                 )
                 if (open && row.members.size > 1) {
                     for (member in row.members.drop(1)) {
@@ -490,6 +499,7 @@ internal fun TodoViewRow(
     onRestore: () -> Unit,
     onSeen: (() -> Unit)?,
     bulk: TodoBulkState? = null,
+    todosById: Map<String, Todo> = emptyMap(),
 ) {
     val todo = row.todo
     val res = agentResources()
@@ -564,6 +574,7 @@ internal fun TodoViewRow(
                     hasActiveSubtasks = hasActiveSubtasks,
                     lastMoved = lastMoved,
                     now = now,
+                    todosById = todosById,
                 )
                 TodoViewRowFooter(
                     row = row,
@@ -690,6 +701,7 @@ private fun TodoViewRowBody(
     hasActiveSubtasks: Boolean,
     lastMoved: Instant?,
     now: Instant,
+    todosById: Map<String, Todo> = emptyMap(),
 ) {
     val todo = row.todo
     val res = agentResources()
@@ -744,7 +756,14 @@ private fun TodoViewRowBody(
         todo.hold?.takeIf { row.section != TodoListSection.Working && row.section != TodoListSection.NeedsYou }?.let {
             TodoHoldLine(it, Modifier.padding(start = Tokens.Space.xxl))
         }
-        todo.wait?.let { TodoWaitLine(it, now) }
+        todo.wait?.let { TodoWaitLine(it, now, todosById = todosById) }
+        val unmetBlockers = resolveUnmetTodoPrerequisites(todo, todosById)
+        val handoffDuplicatesSingle = todo.wait?.kind == TodoWaitKind.TodoHandoff &&
+            unmetBlockers.size == 1 &&
+            unmetBlockers.first().id == todo.wait?.handoffTodoId?.raw
+        if (unmetBlockers.isNotEmpty() && !handoffDuplicatesSingle) {
+            TodoBlockedByRowLine(unmetBlockers)
+        }
         TodoPlanLine(todo, Modifier.padding(start = Tokens.Space.xxl))
         if (todo.ask?.forBriefing == true && row.view?.line?.key != TodoLineKey.DecisionDefault.raw) {
             Text(

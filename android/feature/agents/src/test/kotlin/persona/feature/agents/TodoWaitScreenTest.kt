@@ -222,7 +222,7 @@ class TodoWaitScreenTest {
     }
 
     @Test
-    fun handoffWithOnlyIdFallsBackToTheIdAndOpensTheLinkedTodo() {
+    fun handoffWithOnlyIdNeverExposesRawIdAndOpensTheLinkedTodo() {
         var opened: String? = null
         val wait = TodoWait(
             kind = TodoWaitKind.TodoHandoff,
@@ -231,7 +231,43 @@ class TodoWaitScreenTest {
         )
         showDetail(todo(wait), onOpenTodo = { opened = it })
 
-        rule.onNodeWithText("todo_api_schema", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("todo_api_schema", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithText("Deleted task", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("todo-wait-handoff", useUnmergedTree = true).performClick()
+        assertEquals("todo_api_schema", opened)
+    }
+
+    @Test
+    fun handoffResolvesTitleFromLoadedTodosWhenWaitingOnIsAbsent() {
+        var opened: String? = null
+        val prereq = Todo(id = "todo_api_schema", title = "Migrate API schema")
+        val waiting = todo(
+            TodoWait(
+                kind = TodoWaitKind.TodoHandoff,
+                reason = "Waiting for integration tests",
+                handoffTodoId = TodoID("todo_api_schema"),
+            ),
+        )
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                TodoDetailScreen(
+                    waiting.id,
+                    listOf(waiting, prereq),
+                    machines = emptyList(),
+                    sessions = emptyList(),
+                    tasks = null,
+                    onBack = {},
+                    onOpenSession = {},
+                    onHandOff = {},
+                    onOpenTodo = { opened = it },
+                    now = now,
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("todo_api_schema", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithText("Migrate API schema", useUnmergedTree = true).assertExists()
         rule.onNodeWithTag("todo-wait-handoff", useUnmergedTree = true).performClick()
         assertEquals("todo_api_schema", opened)
     }

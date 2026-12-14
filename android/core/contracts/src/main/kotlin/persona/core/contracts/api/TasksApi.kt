@@ -113,6 +113,8 @@ interface TasksApi {
     suspend fun setTodoPriority(id: String, priority: String): Todo = error("setTodoPriority not implemented")
     /** The detail page's due date, reminder and priority, all three in one PATCH (#4636). */
     suspend fun setTodoPlan(id: String, plan: persona.core.contracts.TodoPlan): Todo = error("setTodoPlan not implemented")
+    /** Replaces a to-do's prerequisite ids (`PATCH /api/v1/todos/{id}` with `{"after": [...]}`; #26743 / #26774). */
+    suspend fun setTodoAfter(id: String, after: List<String>): Todo = error("setTodoAfter not implemented")
     suspend fun deleteTodo(id: String) = Unit
     suspend fun linkTodoAgent(todoId: String, machineId: String, sessionId: String) = Unit
     suspend fun unlinkTodoAgent(todoId: String, machineId: String, sessionId: String) = Unit

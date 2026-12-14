@@ -347,7 +347,7 @@ class TasksKernelScreensTest {
         }
         rule.waitForIdle()
         rule.onNodeWithText("Ship Android Core Tasks UI").assertIsDisplayed()
-        rule.onNodeWithText("Waiting on Finish API migration").assertIsDisplayed()
+        rule.onNodeWithText("Blocked by Finish API migration").assertIsDisplayed()
         rule.onAllNodesWithText("task-raw-id-999", substring = true).assertCountEquals(0)
         rule.onNodeWithTag("core-tasks-add").assertIsDisplayed()
 
@@ -419,7 +419,11 @@ class TasksKernelScreensTest {
         list.performScrollToNode(hasText("Wait for QA sign-off"))
         rule.onNodeWithText("Wait for QA sign-off").assertIsDisplayed()
 
-        // Mark manual blocker done while it is scrolled into view.
+        // Mark manual blocker done while it is scrolled into view (and verify only manual_wait offers Mark as done).
+        rule.onNodeWithTag("core-detail-blocker-satisfy-gate-manual").assertIsDisplayed()
+        rule.onNodeWithText("Mark as done").assertIsDisplayed()
+        rule.onNodeWithTag("core-detail-blocker-satisfy-gate-task").assertDoesNotExist()
+        rule.onNodeWithTag("core-detail-blocker-satisfy-gate-pr").assertDoesNotExist()
         rule.onNodeWithTag("core-detail-blocker-satisfy-gate-manual").performClick()
         rule.waitForIdle()
         assertEquals(listOf("gate-manual"), api.satisfiedGates)

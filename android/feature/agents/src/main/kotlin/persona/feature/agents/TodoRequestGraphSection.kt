@@ -414,9 +414,13 @@ private fun PieceGraphCard(
     }
 
     val sep = stringResource(R.string.agents_todo_graph_list_sep)
+    val deletedLabel = stringResource(R.string.agents_tasks_kernel_deleted_task)
     val detailLine = when {
         node.state == GraphNodeState.Queued && node.waitsFor.isNotEmpty() ->
-            stringResource(R.string.agents_todo_graph_waits_for, node.waitsFor.joinToString(sep) { it.title })
+            stringResource(
+                R.string.agents_todo_graph_waits_for,
+                node.waitsFor.joinToString(sep) { it.title.ifBlank { deletedLabel } },
+            )
         node.detail.isNotEmpty() -> node.detail
         node.activeAgentCount > 0 ->
             pluralStringResource(R.plurals.agents_todo_agents, node.activeAgentCount, node.activeAgentCount)
