@@ -162,7 +162,7 @@ func TestTaskPlanParentPreviewAndExplicitSelection(t *testing.T) {
 	}
 }
 
-type failedParentPreviewFeedStore struct{ *db.DB }
+type failedParentPreviewFeedStore struct{}
 
 func (failedParentPreviewFeedStore) FeedConversations(context.Context, []string, []string) (map[string][]string, error) {
 	return nil, errors.New("test parent preview feed read failure")
@@ -170,7 +170,7 @@ func (failedParentPreviewFeedStore) FeedConversations(context.Context, []string,
 
 func TestTaskPlanParentPreviewFailsClosedOnReadError(t *testing.T) {
 	database := taskRecoveryDatabase(t)
-	s, f := newQuietServiceOn(t, failedParentPreviewFeedStore{database})
+	s, f := newQuietServiceOn(t, overrideDB(database, failedParentPreviewFeedStore{}))
 	todo, err := s.createTodo(t.Context(), "Repair the parser", "Existing work", "conv1", "")
 	if err != nil {
 		t.Fatal(err)

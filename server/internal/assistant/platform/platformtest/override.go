@@ -166,6 +166,15 @@ func (o DBOverride) EditTodo(ctx context.Context, id string, e db.TodoEdit, upda
 	return o.DB.EditTodo(ctx, id, e, updatedAt)
 }
 
+func (o DBOverride) FeedConversations(ctx context.Context, refs []string, kinds []string) (map[string][]string, error) {
+	if f, ok := o.over.(interface {
+		FeedConversations(context.Context, []string, []string) (map[string][]string, error)
+	}); ok {
+		return f.FeedConversations(ctx, refs, kinds)
+	}
+	return o.DB.FeedConversations(ctx, refs, kinds)
+}
+
 func (o DBOverride) FeedItem(ctx context.Context, id string) (*db.FeedRow, error) {
 	if f, ok := o.over.(interface {
 		FeedItem(context.Context, string) (*db.FeedRow, error)
@@ -566,6 +575,15 @@ func (o RepoOverride) PersonalTodoTaskIDs(ctx context.Context, ids []string) (ma
 		return f.PersonalTodoTaskIDs(ctx, ids)
 	}
 	return o.Store.PersonalTodoTaskIDs(ctx, ids)
+}
+
+func (o RepoOverride) PutTodoSupervision(ctx context.Context, r db.TodoSupervisionRow) error {
+	if f, ok := o.over.(interface {
+		PutTodoSupervision(context.Context, db.TodoSupervisionRow) error
+	}); ok {
+		return f.PutTodoSupervision(ctx, r)
+	}
+	return o.Store.PutTodoSupervision(ctx, r)
 }
 
 func (o RepoOverride) RecordPersonalTodoHandoff(ctx context.Context, id string, op string, at time.Time, limit int) (bool, error) {
