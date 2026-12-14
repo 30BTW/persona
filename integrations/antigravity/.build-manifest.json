@@ -49,6 +49,11 @@
       "out": "lib/prompt-session.js",
       "outSha256": "baef912f7a0b1048a0ad15f365f754626b0d37c7c8c601f4dc57c9cac5339fe2"
     },
+    "src/provider.js": {
+      "srcSha256": "4c62f6cf51d6102e0ef8cf99315dde43b0378110be11f6957bfcdf94e941fa38",
+      "out": "lib/provider.js",
+      "outSha256": "8c3cfc8a64cbe146595dd432535146754853526b80925e918ba82aaecec32390"
+    },
     "src/queued-inputs.ts": {
       "srcSha256": "3be4907951f8750f4ad5e85148db1faba093264f972e96b8e0b21dc27409a211",
       "out": "lib/queued-inputs.js",
