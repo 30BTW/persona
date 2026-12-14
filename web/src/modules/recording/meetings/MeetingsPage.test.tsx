@@ -322,4 +322,15 @@ describe("MeetingsPage speech setup offer", () => {
     expect(apiMock.setupPosts).toEqual([{}]);
     expect(host.querySelector('[data-testid="speech-setup-offer"]')).toBeNull();
   });
+
+  it("offers a subtle secondary action to open Settings › Integrations for another speech service", async () => {
+    window.history.replaceState(null, "", "/meetings");
+    await open();
+    const otherBtn = host.querySelector('[data-testid="speech-setup-other-service"]') as HTMLButtonElement | null;
+    expect(otherBtn).not.toBeNull();
+    await act(async () => {
+      otherBtn!.click();
+    });
+    expect(window.location.pathname + window.location.search).toBe("/settings?tab=integrations");
+  });
 });

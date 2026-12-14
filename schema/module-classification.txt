@@ -52,6 +52,7 @@ module personal-todos
 module task-workspace
 module second-opinion
 module web-publishing
+module openai-speech
 
 # Module roots, standard extensions and portable driver clients.
 go server/extensions/briefing briefing
@@ -61,6 +62,7 @@ go server/extensions/github/... github
 go server/extensions/imessage/... imessage
 go server/extensions/knowledge-history/... knowledge-history
 go server/extensions/office/... office
+go server/extensions/openai-speech openai-speech
 go server/extensions/second-opinion second-opinion
 go server/extensions/volc/... volc
 go server/extensions/web-publishing web-publishing
@@ -79,6 +81,7 @@ go sdk/go/history core
 go sdk/go/textfmt core
 go sdk/go/wire core
 go server/cmd/briefing briefing
+go server/cmd/openai-speech openai-speech
 go server/cmd/password-wasm core
 go server/cmd/persona-carrier core
 go server/cmd/persona-hub core

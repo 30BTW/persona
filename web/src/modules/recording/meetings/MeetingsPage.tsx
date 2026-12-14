@@ -10,6 +10,7 @@ import { readSpeechSetup, setUpMeetingsSpeech, type SpeechSetup, type SpeechSetu
 import { SpeechSetupOffer } from "../../../components/SpeechSetupOffer";
 import type { KBEntry, KBList } from "../../../lib/kb";
 import { navigate } from "../../../lib/router";
+import { integrationHref } from "../../../lib/settings-href";
 import { Button, cx, Dialog, Menu, Spinner, useMenu, useNow, type MenuItem } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { DictationWave } from "../../../views/chat/DictationWave";
@@ -241,6 +242,15 @@ function QuickStart({ failed, others }: { failed: string | null; others: Recordi
           <>
             <div className="-mx-4 border-t border-line" />
             <SpeechSetupOffer offer={setup} post={setUpMeetingsSpeech} onDone={takeSetup} />
+            <Button
+              tone="quiet"
+              size="sm"
+              testId="speech-setup-other-service"
+              onClick={() => navigate(integrationHref({ kind: "list" }))}
+              className="self-start"
+            >
+              {t("speech-setup.other_service")}
+            </Button>
           </>
         ) : (
           <p className="px-1 text-label text-ink-3">{effectiveMode === "device" ? t("recording.meet_device_privacy") : t("recording.meet_hub_privacy")}</p>
