@@ -5,12 +5,16 @@ package engineport
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// Driver supplies a fresh terminal host and reports availability without starting
+// a session. Host.Kind and Probe.ID must match Kind even when the engine is down.
 type Driver interface {
 	Kind() string
 	Host(logf func(string, ...any)) host.Host
@@ -19,12 +23,17 @@ type Driver interface {
 
 type Drivers struct{ byKind map[string]Driver }
 
+// NewDrivers runs at assembly time. A kind must be selectable by engine.use and
+// recognizable in saved pane IDs. The node resolves its built-ins first.
 func NewDrivers(drivers ...Driver) Drivers {
 	byKind := make(map[string]Driver, len(drivers))
 	for _, driver := range drivers {
 		kind := driver.Kind()
-		if kind == "" || byKind[kind] != nil {
-			panic("engineport: empty or duplicate driver kind: " + kind)
+		if !proto.IsEngineHost(kind) || !slices.Contains(host.Kinds, kind) {
+			panic(fmt.Sprintf("engineport: invalid driver kind %q", kind))
+		}
+		if _, exists := byKind[kind]; exists {
+			panic(fmt.Sprintf("engineport: duplicate driver kind %q", kind))
 		}
 		byKind[kind] = driver
 	}

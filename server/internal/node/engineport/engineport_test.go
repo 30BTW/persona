@@ -2,6 +2,7 @@ package engineport
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -34,10 +35,10 @@ func (stub *stubHost) Kind() string { return stub.kind }
 
 func TestDriverLookup(t *testing.T) {
 	registry := moduleswitch.NewPort[Drivers]("node/engineport/test")
-	if empty, ok := registry.Get(moduleswitch.Set{}); ok || empty.Lookup("left") != nil {
+	if empty, ok := registry.Get(moduleswitch.Set{}); ok || empty.Lookup(host.Tern) != nil {
 		t.Fatal("a build without drivers returned a host capability")
 	}
-	registry.Provide("example", NewDrivers(stubDriver("left"), stubDriver("right")))
+	registry.Provide("example", NewDrivers(stubDriver(host.Tern), stubDriver(host.Rex)))
 	for _, test := range []struct {
 		features []string
 		enabled  bool
@@ -51,7 +52,7 @@ func TestDriverLookup(t *testing.T) {
 		if on != test.enabled || drivers.Lookup("unknown") != nil {
 			t.Fatalf("features %v: enabled=%t, unknown=%v", test.features, on, drivers.Lookup("unknown"))
 		}
-		for _, kind := range []string{"left", "right"} {
+		for _, kind := range []string{host.Tern, host.Rex} {
 			driver := drivers.Lookup(kind)
 			if (driver != nil) != test.enabled {
 				t.Fatalf("features %v: lookup %s = %v", test.features, kind, driver)
@@ -71,24 +72,41 @@ func TestDriverLookup(t *testing.T) {
 	}
 }
 
-func TestDuplicateDriverRejected(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("a second driver silently replaced the first")
-		}
-	}()
-	NewDrivers(stubDriver("same"), stubDriver("same"))
+func TestDriverKindConflicts(t *testing.T) {
+	for _, test := range []struct {
+		kind   string
+		reason string
+	}{
+		{"", "invalid"},
+		{" tern", "invalid"},
+		{"unknown", "invalid"},
+		{proto.EngineHerdrBoth, "invalid"}, // a set, not a host
+		{proto.EnginePaseo, "invalid"},     // no terminal panes
+		{host.Tmux, "invalid"},             // panes, but not selectable
+		{host.Tern, "duplicate"},
+		{host.Rex, "duplicate"},
+	} {
+		t.Run(test.reason+"_"+test.kind, func(t *testing.T) {
+			defer func() {
+				want := fmt.Sprintf("engineport: %s driver kind %q", test.reason, test.kind)
+				if got := recover(); got != want {
+					t.Fatalf("registration panic = %v, want %s", got, want)
+				}
+			}()
+			NewDrivers(stubDriver(host.Tern), stubDriver(host.Rex), stubDriver(test.kind))
+		})
+	}
 }
 
 func TestConcurrentDriverLookup(t *testing.T) {
 	registry := moduleswitch.NewPort[Drivers]("node/engineport/concurrent")
-	registry.Provide("example", NewDrivers(stubDriver("test")))
+	registry.Provide("example", NewDrivers(stubDriver(host.Rex)))
 	var group sync.WaitGroup
 	for _, disabled := range []string{"example", "another"} {
 		group.Go(func() {
 			for range 100 {
 				drivers, on := registry.Get(moduleswitch.Off(disabled))
-				driver := drivers.Lookup("test")
+				driver := drivers.Lookup(host.Rex)
 				if on != (disabled != "example") || (driver != nil) != on {
 					t.Errorf("disabled %s: on=%t driver=%v", disabled, on, driver)
 					return

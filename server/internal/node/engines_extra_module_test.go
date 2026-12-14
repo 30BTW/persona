@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -216,12 +217,7 @@ func TestClaudeInATernBlockIsTerns(t *testing.T) {
 // (or excluded by build tags): node.info keeps the wire entries with Available=false without calling external
 // binaries, core engines work normally, and selecting Tern/Rex returns a clear error without panicking.
 func TestEnginesExtraDisabledDegradesCleanly(t *testing.T) {
-	prevHub, prevExtra, prevProbe := hubModules.Load(), extraEngines, probeExtraEngines
-	t.Cleanup(func() {
-		hubModules.Store(prevHub)
-		extraEngines, probeExtraEngines = prevExtra, prevProbe
-	})
-	setHubModules([]string{moduleswitch.Marker})
+	useWatchDrivers(t)
 	if _, ok := engineport.Get(nodeModules()); ok {
 		t.Fatal("engineport.Get returned ok=true with engines-extra switched off")
 	}
@@ -252,9 +248,13 @@ func TestEnginesExtraDisabledDegradesCleanly(t *testing.T) {
 		}
 	}
 
-	partial := engineport.NewDrivers(watchDriver(host.Tern))
+	// Even a conflicting provider cannot replace Orca's factory or probe.
+	partial := engineport.NewDrivers(watchDriver(host.Tern), watchDriver(host.Orca))
 	extraEngines = func() (engineport.Drivers, bool) { return partial, true }
 	rows := n.engines(ctx, "")
+	if _, ok := engineDrivers.host(host.Orca, nil).(*orcaHost); !ok || rows[3] != byID[host.Orca] {
+		t.Fatalf("extra driver shadowed Orca: %+v", rows[3])
+	}
 	if rows[4] != (proto.Engine{ID: "tern", Name: "Tern", Available: true, Version: "test"}) || rows[5] != byID[host.Rex] {
 		t.Fatalf("partial registration: %+v", rows)
 	}
@@ -313,18 +313,7 @@ func TestEnginesExtraRuntimeSwitch(t *testing.T) {
 		return core.open.Load() == 1 && tern.open.Load() == 1 && rex.open.Load() == 1
 	})
 
-	configure := func(enabled bool) {
-		t.Helper()
-		features := []string{moduleswitch.Marker}
-		if enabled {
-			features = append(features, "module."+testExtraModule)
-		}
-		if _, err := request(t, n, "node.configure", map[string]any{"hub_features": features}); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	configure(false)
+	configureNode(t, n, map[string]any{"hub_features": []string{moduleswitch.Marker}})
 	if n.hosts.Get(host.Tern) != nil || n.hosts.Get(host.Rex) != nil || n.hosts.Get(host.HerdrCore) != core {
 		t.Fatalf("off: registry has %v", n.hosts.All())
 	}
@@ -350,7 +339,7 @@ func TestEnginesExtraRuntimeSwitch(t *testing.T) {
 		}
 	}
 
-	configure(true)
+	configureNode(t, n, map[string]any{"hub_features": []string{moduleswitch.Marker, "module." + testExtraModule}})
 	for _, old := range []*watchStubHost{tern, rex} {
 		fresh, ok := n.hosts.Get(old.Kind()).(*watchStubHost)
 		if !ok || fresh == old {
@@ -487,34 +476,47 @@ func TestEnginesExtraSavedChoiceSurvivesReconnect(t *testing.T) {
 	useWatchDrivers(t)
 	n, _, _ := herdrNode(t)
 	n.sessionListingPending.Store(true)
-	hosts := []string{host.HerdrCore, host.Tern, host.Rex}
-	if _, err := request(t, n, "engine.use", map[string]any{"hosts": hosts, "default": host.HerdrCore}); err != nil {
-		t.Fatalf("restoring the saved engine choice: %v", err)
+	cwd := t.TempDir()
+	sessions := []struct{ id, kind, pane string }{{sidA, host.Tern, "tern:11"}, {sidB, host.Rex, "rex:block:old"}}
+	for _, s := range sessions {
+		n.state.put(s.id, sessionState{Pane: s.pane, Cwd: cwd, Launcher: "claude"})
+	}
+	choice := proto.EngineChoice{Hosts: []string{host.HerdrCore, host.Tern, host.Rex}, Default: host.HerdrCore}
+	if _, err := request(t, n, "engine.use", map[string]any{"hosts": choice.Hosts, "default": choice.Default}); err != nil {
+		t.Fatal(err)
 	}
 	core := n.hosts.Get(host.HerdrCore)
 	if core == nil || n.hosts.Get(host.Tern) != nil || n.hosts.Get(host.Rex) != nil {
 		t.Fatalf("hosts before the handoff = %v", n.hosts.All())
 	}
-	if _, err := request(t, n, "node.configure", map[string]any{
-		"machine_id":   "computer",
-		"hub_features": []string{moduleswitch.Marker, "module." + testExtraModule},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if n.hosts.Get(host.HerdrCore) != core || n.hosts.Get(host.Tern) == nil || n.hosts.Get(host.Rex) == nil {
-		t.Fatalf("hosts after the handoff = %v", n.hosts.All())
-	}
-	for _, kind := range []string{host.Tern, host.Rex} {
-		launcher := n.hosts.Get(kind).(*watchStubHost)
-		_, err := request(t, n, "session.start", map[string]any{"cwd": t.TempDir(), "host": kind, "prompt": "hi"})
-		if launcher.asked() != 1 {
-			t.Fatalf("start did not reach %s: %v", kind, err)
+	configureNode(t, n, map[string]any{"machine_id": "computer", "hub_features": []string{moduleswitch.Marker}})
+	for _, s := range sessions {
+		_, err := request(t, n, "session.start", map[string]any{"resume_session_id": s.id})
+		if !isRefusal(err, engineMissing) || !strings.Contains(err.Error(), proto.EngineNames[s.kind]) {
+			t.Fatalf("resume without %s: %v", s.kind, err)
 		}
-		n.state.put(sidA, sessionState{Pane: kind + ":11", Cwd: t.TempDir()})
-		_, err = request(t, n, "session.start", map[string]any{"resume_session_id": sidA})
-		if launcher.asked() != 2 {
-			t.Fatalf("resume did not reach %s: %v", kind, err)
+	}
+	configureNode(t, n, map[string]any{"hub_features": []string{moduleswitch.Marker, "module." + testExtraModule}})
+	for _, s := range sessions {
+		launcher, ok := n.hosts.Get(s.kind).(*watchStubHost)
+		start := map[string]any{"cwd": cwd, "host": s.kind, "prompt": "hi"}
+		for i, args := range []map[string]any{start, {"resume_session_id": s.id}} {
+			_, err := request(t, n, "session.start", args)
+			code, data := refusalOf(t, err)
+			if !ok || launcher.asked() != i+1 || code != engineMissing || data["engine"] != s.kind || data["reason"] != engineUnavailable {
+				t.Fatalf("%v on %s: %v, %v", args, s.kind, err, data)
+			}
 		}
+		if got, _ := n.state.get(s.id); !reflect.DeepEqual(got, sessionState{Pane: s.pane, Cwd: cwd, Launcher: "claude"}) {
+			t.Fatalf("resume changed the saved %s session: %+v", s.kind, got)
+		}
+	}
+	if !proto.SameEngineChoice(n.engineChoice(), choice) || n.machineID != "computer" || n.hosts.Get(host.HerdrCore) != core {
+		t.Fatalf("changed node configuration: choice %v, machine %q", n.engineChoice(), n.machineID)
+	}
+	n.hosts.Set(core, newSetHost(host.Tern)) // present, without host.Launcher
+	if _, err := request(t, n, "session.start", map[string]any{"resume_session_id": sidA}); !isRefusal(err, engineMissing) {
+		t.Fatalf("resume without a launcher: %v", err)
 	}
 }
 
@@ -538,9 +540,7 @@ func TestEnginesExtraRuntimeAvailabilityReports(t *testing.T) {
 	t.Cleanup(func() { cancel(); <-done })
 
 	for i, features := range [][]string{off, on} {
-		if _, err := request(t, n, "node.configure", map[string]any{"hub_features": features}); err != nil {
-			t.Fatal(err)
-		}
+		configureNode(t, n, map[string]any{"hub_features": features})
 		waitFor(t, "the changed engine availability", func() bool { return len(events()) > i })
 		var msg proto.EnginesChanged
 		if err := json.Unmarshal(events()[i], &msg); err != nil {
