@@ -246,7 +246,10 @@ def _rules(*files, shipped=frozenset({"manager/" + OLD})):
 
 
 class GapRuleTests(unittest.TestCase):
-    OLD_TABLE = ("items", "CREATE TABLE items (id text PRIMARY KEY, a text, b text);")
+    # The shipped file also creates a function and a trigger: N-1 has them, so replacing or dropping them is checked.
+    OLD_TABLE = ("items", """CREATE TABLE items (id text PRIMARY KEY, a text, b text);
+        CREATE FUNCTION touch() RETURNS trigger AS $$ BEGIN RETURN NEW; END $$ LANGUAGE plpgsql;
+        CREATE TRIGGER items_audit AFTER UPDATE ON items FOR EACH ROW EXECUTE FUNCTION touch();""")
 
     def _gap(self, sql, setup=OLD_TABLE[1]):
         return _rules((OLD, setup), (NEW, sql))
@@ -328,6 +331,38 @@ class GapRuleTests(unittest.TestCase):
     def test_plain_function_allowed(self):
         self.assertEqual([], self._gap(
             "CREATE FUNCTION fresh_fn() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;"))
+
+    def test_drop_of_what_an_earlier_migration_created_blocked(self):
+        self.assertEqual(["drop_function_or_trigger"], self._gap("DROP TRIGGER IF EXISTS items_audit ON items;"))
+        self.assertEqual(["drop_function_or_trigger"], self._gap("DROP FUNCTION IF EXISTS fresh_fn(), touch() CASCADE;"))
+
+    def test_replace_or_drop_of_what_no_earlier_migration_created_allowed(self):
+        self.assertEqual([], self._gap("""
+            CREATE OR REPLACE FUNCTION fresh_fn() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;
+            CREATE OR REPLACE FUNCTION fresh_fn() RETURNS int AS $$ SELECT 2 $$ LANGUAGE sql;"""))
+        self.assertEqual([], self._gap("""
+            DROP FUNCTION IF EXISTS fresh_fn();
+            CREATE FUNCTION fresh_fn() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;"""))
+        # A trigger is named per table: items_audit on another table is another trigger.
+        self.assertEqual([], self._gap("DROP TRIGGER IF EXISTS items_audit ON others;"))
+
+    def test_recreating_a_new_trigger_on_existing_table_still_blocked(self):
+        self.assertEqual(["create_trigger"], self._gap("""
+            DROP TRIGGER IF EXISTS items_new ON items;
+            CREATE TRIGGER items_new AFTER INSERT ON items FOR EACH ROW EXECUTE FUNCTION touch();"""))
+
+    def test_later_file_replacing_or_dropping_what_an_unshipped_file_created_is_checked(self):
+        violations = mcc.check_sql_files("manager", [
+            (NEW, """CREATE TABLE fresh (id text PRIMARY KEY);
+                CREATE OR REPLACE FUNCTION fresh_fn() RETURNS trigger AS $$ BEGIN RETURN NEW; END $$ LANGUAGE plpgsql;
+                DROP TRIGGER IF EXISTS fresh_touch ON fresh;
+                CREATE TRIGGER fresh_touch BEFORE UPDATE ON fresh FOR EACH ROW EXECUTE FUNCTION fresh_fn();"""),
+            ("20261215000002_next.sql", """
+                CREATE OR REPLACE FUNCTION fresh_fn() RETURNS trigger AS $$ BEGIN RETURN NULL; END $$ LANGUAGE plpgsql;
+                DROP TRIGGER fresh_touch ON fresh;"""),
+        ], shipped=frozenset())
+        self.assertEqual([("20261215000002_next.sql", "replace_function"),
+                          ("20261215000002_next.sql", "drop_function_or_trigger")], [(v[1], v[2]) for v in violations])
 
     def test_delete_on_existing_table_blocked(self):
         self.assertEqual(["data_delete"], self._gap("DELETE FROM items WHERE a = 'x';"))
