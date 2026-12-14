@@ -255,6 +255,21 @@ func (d *DB) FinishInteraction(ctx context.Context, id, status string, res *prot
 	return err
 }
 
+// SkippedCodexQuestion reports an explicit skip for this exact native call. A partial answer on the computer
+// changes the remaining indices and card ID, but it does not make the skipped call a new request.
+func (d *DB) SkippedCodexQuestion(ctx context.Context, ix proto.Interaction) (bool, error) {
+	var skipped bool
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM interactions
+		WHERE machine_id = $1 AND session_id = $2 AND created_at = $3
+		AND kind = 'question' AND status = 'cancelled' AND resolution = '{"cancel":true}'::jsonb
+		AND payload->>'agent' = 'codex' AND payload->>'tool_name' = 'request_user_input_async'
+		AND payload->>'tool_use_id' = $4
+		AND `+interactionOccurrenceTimeSQL("payload->>'created_at'")+` = `+interactionOccurrenceTimeSQL("$5::text")+`
+	)`, ix.MachineID, ix.SessionID, ix.CreatedAt, ix.ToolUseID, ix.CreatedAt.Format(time.RFC3339Nano)).Scan(&skipped)
+	return skipped, err
+}
+
 // FinishInteractionOccurrence finalizes only the specified occurrence. It first
 // inserts a missing pending row (needed after an earlier best-effort insert
 // failed), then conditionally finishes that exact machine/session/timestamp and,

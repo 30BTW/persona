@@ -66,7 +66,7 @@ What the clients do with what the hub declares:
 | Card | Actions |
 | --- | --- |
 | Task decision | `later` and `dismiss` in the ⋯, Put it aside (Needs you tray only); `ask_in_main` in the ⋯, Answer another way, with the fixed answers of `responses` and the options past the fourth; `write_other` a row under the options |
-| An Agent's question | `skip` in the ⋯, no groups; `hand_back` in the card's header; `write_other` the last option row |
+| An Agent's question | On web, `skip` beside the answer controls; `hand_back` in the card's header; `write_other` the last option row |
 | An Agent's other cards (plan, permission, terminal, form, command input, tool loop check) | `hand_back` under the body; `skip`, where there is one, in the ⋯ |
 | Reply draft | `later` and `dismiss` in the ⋯, Put it aside |
 | Write-back | `later` in the ⋯, Put it aside |

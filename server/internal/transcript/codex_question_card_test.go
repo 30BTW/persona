@@ -1,12 +1,12 @@
-package node
+package transcript
 
 import (
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 func TestCodexQuestionOptionsEncodeAsArray(t *testing.T) {
@@ -24,10 +24,14 @@ func TestCodexQuestionOptionsEncodeAsArray(t *testing.T) {
 				name = "async/" + tc.name
 			}
 			t.Run(name, func(t *testing.T) {
-				card := askCard(cxID, codexAgent{}, "Question", transcript.CodexAsk{
+				ask := CodexAsk{
 					CallID: "call_options", Async: async,
-					Questions: []transcript.CodexAskQuestion{{Question: "Which color?", Options: tc.options}},
-				})
+					Questions: []CodexAskQuestion{{Question: "Which color?", Options: tc.options}},
+				}
+				card := ask.QuestionCard("session", "codex", "", "Question", time.Unix(86400, 0))
+				if card.ID != "cxq_39bfffeb90917f9a" {
+					t.Fatalf("card ID changed: %s", card.ID)
+				}
 				encoded, err := json.Marshal(card)
 				if err != nil {
 					t.Fatal(err)

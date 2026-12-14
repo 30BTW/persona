@@ -732,6 +732,11 @@ Codex has no terminal hook that can answer on its behalf ("Research" below), so 
   the call is rejected (error output), and the model immediately retries. The rejected call has no item. Creating cards from `function_call` used to leave an unanswerable card forever (observed 2026-11-02).
 - Cards disappear when answered on the computer (reply envelope, or any other user message: 0.153 has no question panel, so users type answers directly), the turn is interrupted (`turn_aborted`), or the Agent exits.
   Do not restore async questions older than 12 hours (node restart rereads rollout).
+- A normal turn completion leaves an async question available for a later reply. It withdraws any remaining blocking
+  rollout question from that turn. Persona can skip a native async question with a timestamp from the source.
+  The manager records the skip for the machine, session, call and timestamp, even if a later scan changes the
+  remaining question indices. Skipping removes the question from Persona. The question may still appear in Codex.
+  A rollout-only blocking question needs the terminal's own controls for cancellation.
 - TRAE CLI shares rollout parsing (also recognizes AgentMessage / UserMessage in `history_mutation`) and screen parsing. The node determines the state from the terminal.
 - Implementation: the node scans live Codex and TRAE CLI sessions every second (`node/codexask.go`; rollout reads only appended data, initially the last 8 MB). Whenever open cards change, send the complete list to the hub
   (`codex.interactions`). The manager creates a local interaction for each card (`assistant/fleet_ix_codex.go`): push new ones, end those absent from the list, and replace generic screen cards for the same session.

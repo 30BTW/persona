@@ -165,13 +165,13 @@ export type CardKind = {
 const KIND_TONE: Record<CardKind["tone"], string> = { needs: "text-status-needs-ink", attention: "text-attention", green: "text-green", quiet: "text-ink-2" };
 
 /**
- * A card's secondary actions — Skip, View in Chat — are in a ⋯ at the end of its footer (CardMore), as a decision keeps
- * its own (#23243, #23278, #23279); why it can't be skipped, and a Skip that failed, stay in view under its body. In To
+ * View in Chat and the tool loop's Skip are in a ⋯ at the end of the footer (CardMore). Questions put Skip beside
+ * their answer controls. Why a card can't be skipped stays under its body. In To
  * decide its header also carries where the card stands in the run ("‹ 2 / 5 ›") and the task it is for, as its source.
  * Hand back stays in a question's header (#23385) wherever the hub offers it (`card.actions`, else `no_hand_back`), and under the
  * body on the other kinds. `viewSource`: the card's own way to the conversation it came from, outside To decide.
  */
-export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone, kicker, kind, onDismiss, headerHandBack = false, skip, viewSource, busy, children, footer, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; subtitleTone?: "attention"; kicker: string; kind?: CardKind; onDismiss?: () => void; headerHandBack?: boolean; skip?: { run: () => void; error?: string }; viewSource?: () => void; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean }) {
+export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone, kicker, kind, onDismiss, headerHandBack = false, skip, viewSource, busy, children, footer, footerError, scrollCue, looking = false, compact = false, dotTone = "warm", cardKeys, tapGuard, previewWhenTitleHidden }: { title: string; titleContent?: React.ReactNode; subtitle?: React.ReactNode; subtitleRole?: "status"; subtitleTone?: "attention"; kicker: string; kind?: CardKind; onDismiss?: () => void; headerHandBack?: boolean; skip?: { run: () => void; error?: string }; viewSource?: () => void; busy?: boolean; children: React.ReactNode; footer: React.ReactNode; footerError?: string; scrollCue?: boolean; looking?: boolean; compact?: boolean; dotTone?: "warm" | "needs"; cardKeys?: CardKeys; tapGuard?: { ref: RefObject<HTMLDivElement | null> }; previewWhenTitleHidden?: boolean }) {
   const marks = useContext(CardMarks);
   const sending = useContext(SendingAnswer);
   const from = useContext(AskedFrom);
@@ -277,7 +277,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone
       )}
     </>
   );
-  const answersLayout = cx("flex items-center justify-between gap-2", (sending || says) && "flex-wrap", says && "[&>:last-child]:order-2");
+  const answersLayout = cx("flex items-center justify-between gap-2", (sending || says || footerError) && "flex-wrap", says && "[&>:last-child]:order-2");
   const answersRow = (
     <>
       {says && (
@@ -287,6 +287,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone
         </button>
       )}
       {sending && <p data-card-pending role="status" className="basis-full truncate text-[12px] text-ink-2">{sending}</p>}
+      {footerError && <p role="alert" className="basis-full text-label text-attention">{footerError}</p>}
       {footer}
     </>
   );
@@ -383,6 +384,11 @@ export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone
           more.length ? "flex items-center gap-1" : answersLayout,
         )}
       >
+        {scrollCue && cut && (
+          <span aria-hidden data-question-overflow className="pointer-events-none absolute inset-x-0 bottom-full flex h-4 items-center justify-center bg-linear-to-t from-surface to-transparent">
+            <Icon name="chevron" size={12} className="text-ink-3" />
+          </span>
+        )}
         {more.length ? (
           <>
             <div data-card-footer className={cx("min-w-0 flex-1", answersLayout)}>{answersRow}</div>
@@ -799,12 +805,13 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
 
   // Skip wherever the request can be cancelled, as iOS offers it (can_cancel, not where the card sits): a question the
   // manager asks itself has no terminal behind it to hand back to, so out of To decide this is how it is put aside
-  const canSkip = cardOffer(ix.card, "skip", Boolean(ix.can_cancel)).offered && canApprove && !onAnswer;
+  const skipOffer = cardOffer(ix.card, "skip", Boolean(ix.can_cancel));
+  const showSkip = skipOffer.offered && canApprove && !onAnswer;
   // an answer of one's own wherever the hub offers it, but not on a triage card this device can't answer: what is typed
   // would go to an Agent that has stopped (#24222, as on iOS)
   const writeOther = !localOnly && cardOffer(ix.card, "write_other", true).offered;
   const skip = async () => {
-    if (!canSkip || submitting.current) return;
+    if (!showSkip || skipOffer.disabled || submitting.current) return;
     submitting.current = true;
     clearSlide();
     setBusy(true);
@@ -849,7 +856,8 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
         clearSlide();
         void resolve(ix, { dismiss: true });
       }}
-      skip={canSkip ? { run: () => void skip(), error: skipError } : undefined}
+      footerError={skipError}
+      scrollCue
       // the conversation a reply card came from, in the dock (To decide says it itself, DecisionPager)
       viewSource={fallbackSourceRoute && (() => navigate(fallbackSourceRoute))}
       busy={busy}
@@ -860,7 +868,14 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
             {q.multi_select && <span className="text-submeta text-ink-3">{t("chat-interactions.multi_select")}</span>}
             {!showSendArrow && <span data-single-choice-hint className="text-submeta text-ink-3">{t("chat-interactions.single_choice_hint")}</span>}
           </span>
-          {showSendArrow && <SendArrow ready={last ? all : answered(qi) && allowed(qi)} busy={busy} kbd={keys.focused} label={last ? t("chat-interactions.send_answer") : t("chat-interactions.next_question")} onClick={() => (last ? void send() : advance())} />}
+          {(showSkip || showSendArrow) && (
+            <span className="flex shrink-0 items-center gap-2">
+              {showSkip && <Button tone="quiet" size="sm" className="touch-hit" data-card-answer disabled={busy || skipOffer.disabled} onClick={() => void skip()}>
+                {t("chat-interactions.decision_skip_label")}
+              </Button>}
+              {showSendArrow && <SendArrow ready={last ? all : answered(qi) && allowed(qi)} busy={busy} kbd={keys.focused} label={last ? t("chat-interactions.send_answer") : t("chat-interactions.next_question")} onClick={() => (last ? void send() : advance())} />}
+            </span>
+          )}
         </>
       }
     >

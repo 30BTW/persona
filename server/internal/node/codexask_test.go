@@ -281,6 +281,37 @@ func TestCodexTimestamplessQuestionReplacementGetsANewOccurrence(t *testing.T) {
 	}
 }
 
+func TestCodexSkipPublicationRequiresAnAsyncSourceTimestamp(t *testing.T) {
+	n, f, path := codexNode(t, proto.StatusIdle, cxAsyncCall, cxAsyncOut, cxTimestamplessAsk, cxSyncCall)
+	hub := newScriptHub(t, answerWith(proto.Resolution{}), notifyOK)
+	n.peer = hub.n.peer
+	n.syncCodexCards(t.Context())
+	waitFor(t, "Codex card inventory", func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return len(hub.codexLists) == 1
+	})
+	hub.mu.Lock()
+	cards, skipIDs := hub.codexLists[0], hub.codexSkipLists[0]
+	hub.mu.Unlock()
+	if len(cards) != 3 || len(skipIDs) != 1 {
+		t.Fatalf("want three cards and one skippable card, got %+v, %v", cards, skipIDs)
+	}
+	for _, card := range cards {
+		if card.CanCancel || (card.ToolUseID == "call_a1") != (proto.CodexQuestionID(card.ID) == skipIDs[0]) {
+			t.Fatalf("unexpected cancellation capability: %+v (skip IDs %v)", card, skipIDs)
+		}
+	}
+	if err := n.codexAnswer(t.Context(), cxID, string(skipIDs[0]), proto.Resolution{Cancel: true}); err == nil {
+		t.Fatal("a direct node cancellation was accepted")
+	}
+	assertTrace(t, f.trace("pane.send_text", "pane.send_keys"), nil)
+	appendLine(t, path, `{"type":"event_msg","payload":{"type":"task_complete"}}`)
+	if cards := n.codexCardsNow(t.Context(), cxID); len(cards) != 2 {
+		t.Fatalf("turn completion did not withdraw only the blocking question: %+v", cards)
+	}
+}
+
 func TestCodexAnswerAsyncWithSingleRowFooter(t *testing.T) {
 	for _, answer := range []string{"Blue", "Use a custom color"} {
 		t.Run(answer, func(t *testing.T) {

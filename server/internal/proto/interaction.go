@@ -323,7 +323,7 @@ type Interaction struct {
 	MCPServerName   string       `json:"mcp_server_name,omitempty"`
 	MCPConfigSource string       `json:"mcp_config_source,omitempty"`
 	Elicitation     *Elicitation `json:"elicitation,omitempty"`
-	// CanCancel is advertised only by runtimes supporting question-only cancellation.
+	// CanCancel is advertised when Persona or the runtime can close the question on its own.
 	CanCancel bool `json:"can_cancel,omitempty"`
 	// CanClarify advertises an assistant-owned prepared approval whose owner may ask a question without resolving it.
 	// Only the authoritative creation path sets it; older clients ignore it and keep their existing Allow/Deny behavior.

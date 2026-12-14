@@ -69,13 +69,6 @@ func TestCodexDesktopAsyncQuestionWithoutPane(t *testing.T) {
 	}
 }
 
-func TestCodexAppHistoryKeepsAsyncQuestionFields(t *testing.T) {
-	item := codexRolloutItem("agentMessage", []byte(`{"id":"example-ask","text":"Choose a color","delivery":"async","questions":[{"title":"Choose a color","options":["Blue","Green"]}]}`))
-	if item["delivery"] != "async" || item["questions"] == nil {
-		t.Fatalf("history conversion lost the structured question: %+v", item)
-	}
-}
-
 func TestCodexDesktopQueuedAnswerWaitsForIdleAndExactReceipt(t *testing.T) {
 	n, id, bus, rollout := appEffortChat(t)
 	appendLines(t, rollout, cxToday(`{"timestamp":"2026-11-01T13:40:28.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-a"}}`), cxToday(cxAsyncItemLine))

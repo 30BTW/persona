@@ -189,7 +189,10 @@ func EvaluateResult(ix proto.Interaction, intent *db.CodexQuestionIntent, facts 
 }
 
 // DisplayInteraction overlays manager-owned delivery/source status onto a pending interaction copy.
-func DisplayInteraction(ix proto.Interaction, delivery proto.AnswerDelivery, terminalOnly, sourceUnknown bool, waitReason string, interruptRequested bool) proto.Interaction {
+func DisplayInteraction(ix proto.Interaction, delivery proto.AnswerDelivery, terminalOnly, sourceUnknown bool, waitReason string, interruptRequested, canSkip bool) proto.Interaction {
+	if ix.IsNativeCodexQuestion() {
+		ix.CanCancel = canSkip
+	}
 	ix.AnswerState = delivery
 	ix.TerminalOnly = ix.TerminalOnly || terminalOnly
 	ix.QuestionSourceUnavailable = sourceUnknown || ix.QuestionSourceUnavailable
