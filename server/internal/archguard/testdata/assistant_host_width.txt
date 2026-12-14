@@ -20,6 +20,7 @@ knowledge             30   # embeds platform.Base
 topics                28   # embeds platform.Base, platform.Routes
 webpublishadapt       27   # embeds nothing
 memorydream           25   # embeds platform.Base, platform.Routes
+agentswitch           22   # embeds nothing
 logicalhistory        22   # embeds platform.Base, platform.Routes
 convswitch            21   # embeds platform.Base, platform.Routes
 feed                  19   # embeds platform.Base

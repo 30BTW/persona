@@ -2593,6 +2593,24 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   feed, and the to-do handoff's run and record. The root's machine handoff tests move agents through a whole
   `Service` and reach the component through `hooks.go`; the request's checks, the route, the job, the loop's passes
   and a handoff's outcome are the component's own tests, on a `platformtest.FakeBase`.
+- **The agents switch** is `assistant/agentswitch` (#7891, #5973, #6008): `agent_switch` moves a running Claude Code
+  agent to another launcher and goes on with it, sending the switch with its message (or the continuation, when its
+  usage limit stopped it); `agents_switch` plans every matching agent by its state, previews or carries out the batch
+  after one confirmation, points a stopped agent's next resume at the launcher, and queues the busy ones, persisted,
+  for the end of their turns. `agent_switch.go`'s body and `agents_switch.go` moved with the codemod
+  (`server/scripts/assistant_extract/agentswitch.map` has the replay command, which runs after the commit that put the
+  set's root reads behind methods of their own, and the hand edits). Its state is the `Service`'s `switchQ` field,
+  whose type `switchQueue` is an alias of the component's `Queue`, so the `Service` gains no field: the root makes the
+  component at each use on that field through `s.agentSwitch()`. The root keeps the file's name, `agent_switch.go`,
+  which the cross-client tracking spec cites, for its side: the alias, the accessor, the `Host` adapter, the forwarders
+  `toolAgentSwitch`, `toolAgentsSwitch`, `queuedSwitchOf` and `switchQueueListed` (which keep `tools.go` and
+  `service.go` unchanged), and `switchStopped`, which root files outside the switch read too. Its `Host` embeds
+  nothing: it names the `platform.Base` methods it uses, the agent and computer lookups, the cards and unresolved
+  approvals, the phone's confirmation, the send's parameters, what counts as stopped, the launcher's scope, the task's
+  supervision, and whether the computer is connected and its node announced a switch (the root asks the physical
+  devices). The root's switch tests run it through a whole `Service` and reach the queue through `hooks.go`; both
+  tools' moves and refusals, the plans, the batch, and the queue's runs, drops, retries and load are the component's
+  own tests, on a fake `Host`.
 - **The native archive** is `assistant/nativearchive` (#7891, #88, `docs/integrations/codex.md`): an archive or
   restore the user makes in Persona is asked of the tool that owns the session too (`session.archive` /
   `session.unarchive` on its node), what the tool answered is kept per session under the `sessions.archived.native`

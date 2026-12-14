@@ -526,6 +526,18 @@ var movedClusters = []struct {
 	{"assistant", "assistant/machinehandoff", []string{"machine_handoff.go"}, []string{"machineHandoffMaxAgents",
 		"machineHandoffWait", "machineHandoffAttempt", "machineHandoffRequestIDPattern", "validMachineHandoff",
 		"sameMachineHandoff", "countMachineHandoff", "finishMachineHandoffItem"}},
+	// The agents switch (#7891, #5973, #6008): agent_switch and agents_switch, which move Claude Code agents to another
+	// launcher, and the queue of the busy ones, a component whose Host names what it uses. agents_switch.go moved whole;
+	// the root keeps the name agent_switch.go, which the cross-client tracking spec cites, for its side (switchQueue, the
+	// Service field's type, now an alias of the component's Queue; the accessor; the Host adapter; the forwarders; and
+	// switchStopped, which root files outside the switch read), so the prefix is the moved file's full name and the
+	// root's agents_switch_test.go stays. The row lists the set's own top-level names that left, which the package keeps
+	// unexported; the rest were Service methods, which the check does not read.
+	{"assistant", "assistant/agentswitch", []string{"agents_switch.go"}, []string{"switchQueueKey", "switchQueueMaxAge",
+		"switchRetryAfter", "switchParallel", "switchContinued", "switchDone", "switchOnResume", "switchQueued",
+		"switchRefused", "agentsSwitchArgs", "switchItem", "limitStopped", "switchWaits", "switchBusy", "switchReport",
+		"queuedSwitch", "switchKey", "agentSwitchWait", "agentSwitchArgs", "switchTarget", "errOnLauncherAlready",
+		"switchUnsupported"}},
 	// The usage-limit waits (#31033): when a subscription's usage limit resets, whether a session waits it out or is
 	// taken up after it, when the manager continues, and a failed scheduled run's provider recovery time. usage_limit.go
 	// moved whole; the root reads the names it calls through aliases under their old names (fleet.go), so the row lists
