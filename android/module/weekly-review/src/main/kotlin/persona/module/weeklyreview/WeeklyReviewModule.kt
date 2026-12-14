@@ -28,6 +28,7 @@ import persona.core.navigation.WeeklyReviewSettingsRoute
 object WeeklyReviewModule : PersonaModule {
     override val id = "weekly-review"
     override val feature = ModuleRegistry.moduleFeature(id)
+    override val keepsHistory = true
     override val places = setOf(WeeklyReviewSettingsRoute::class, WeeklyReviewRoute::class)
 
     override fun services(hub: ModuleHub): ModuleServices = WeeklyReviewServices(

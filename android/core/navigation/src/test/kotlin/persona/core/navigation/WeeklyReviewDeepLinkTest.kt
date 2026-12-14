@@ -25,5 +25,13 @@ class WeeklyReviewDeepLinkTest {
 
         val integrationBuiltin = HubLinks.parse("https://hub.example.com/settings/integrations/builtin:weekly-review", hubs)
         assertEquals(HubLinks.Result.Page(HubPage.Screen(WeeklyReviewSettingsRoute()), "hub1"), integrationBuiltin)
+
+        val resolved = Router().parse(RouteInput.DeepLink("persona://open?route=%2Freviews%2F2026-W49"))
+        assertEquals(AppTab.Persona, resolved?.tab)
+        assertEquals(WeeklyReviewRoute("2026-W49"), resolved?.key)
+
+        val stack = mutableListOf<androidx.navigation3.runtime.NavKey>(AssistantRoute, WeeklyReviewSettingsRoute())
+        restoreSecondaryParents(stack)
+        assertEquals(listOf(AssistantRoute, SettingsRoute, WeeklyReviewSettingsRoute()), stack)
     }
 }

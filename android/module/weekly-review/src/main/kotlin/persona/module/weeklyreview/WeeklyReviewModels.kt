@@ -23,6 +23,7 @@ data class WeeklyReviewPresenterState(
     val review: WeeklyReview? = null,
     val loading: Boolean = true,
     val loadError: String? = null,
+    val startError: String? = null,
     val pickingKey: String? = null,
     val pickError: String? = null,
     val changingSlot: Boolean = false,
@@ -31,8 +32,8 @@ data class WeeklyReviewPresenterState(
 
 /**
  * Presenter state machine for a single weekly review: loads it, polls while `preparing` (when the module is active),
- * refreshes while a review call is ringing or answered, and submits meeting slot/document/skip/call picks with
- * stale-slot recovery.
+ * refreshes while a review call is ringing or answered via [pollCall], and submits meeting slot/document/skip/call
+ * picks with stale-slot recovery.
  */
 class WeeklyReviewPresenterModel(
     private val api: WeeklyReviewApi,
@@ -45,12 +46,11 @@ class WeeklyReviewPresenterModel(
     val state: StateFlow<WeeklyReviewPresenterState> = mutableState.asStateFlow()
 
     /**
-     * Follows review [id] until cancelled. While the review is `preparing` and [pollPreparing] is true, polls every
-     * [preparingPollMs]. While a booked meeting's call is `ringing` or `answered` and [pollPreparing] is true,
-     * refreshes every [callPollMs].
+     * Loads review [id] and, while the review is `preparing` and [pollPreparing] is true, polls every
+     * [preparingPollMs] until ready, failed, or cancelled.
      */
     suspend fun follow(id: String, pollPreparing: Boolean) {
-        mutableState.update { it.copy(loading = it.review?.id != id, loadError = null) }
+        mutableState.update { it.copy(loading = it.review?.id != id, loadError = null, startError = null) }
         while (true) {
             val loaded = try {
                 api.getReview(id, manager)
@@ -66,17 +66,38 @@ class WeeklyReviewPresenterModel(
                     review = loaded,
                     loading = false,
                     loadError = null,
-                    changingSlot = if (sameReview && current.review?.meeting == loaded.meeting) current.changingSlot else false,
+                    changingSlot = if (sameReview && current.review.meeting == loaded.meeting) current.changingSlot else false,
                 )
             }
-            if (!pollPreparing) return
-            val waitMs = when {
-                loaded.state == WeeklyReviewState.Preparing -> preparingPollMs
-                loaded.meeting?.call == WeeklyReviewMeetingCall.Ringing ||
-                    loaded.meeting?.call == WeeklyReviewMeetingCall.Answered -> callPollMs
-                else -> return
+            if (!pollPreparing || loaded.state != WeeklyReviewState.Preparing) return
+            delay(preparingPollMs)
+        }
+    }
+
+    /**
+     * Silently refreshes review [id] every [callPollMs] while its booked call is `ringing` or `answered`
+     * (matching web `Meeting.tsx`). Single network errors keep the current review on screen without setting [loadError].
+     */
+    suspend fun pollCall(id: String) {
+        while (true) {
+            delay(callPollMs)
+            val loaded = try {
+                api.getReview(id, manager)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            mutableState.update { current ->
+                val sameReview = current.review?.id == loaded.id
+                current.copy(
+                    review = loaded,
+                    loading = false,
+                    changingSlot = if (sameReview && current.review.meeting == loaded.meeting) current.changingSlot else false,
+                )
             }
-            delay(waitMs)
+            val call = loaded.meeting?.call
+            if (call != WeeklyReviewMeetingCall.Ringing && call != WeeklyReviewMeetingCall.Answered) return
         }
     }
 
@@ -115,16 +136,16 @@ class WeeklyReviewPresenterModel(
     /** Starts a fresh preparation for the current week (used from the failed state's "Try again"). */
     suspend fun tryAgain(): WeeklyReview? {
         if (mutableState.value.startingAgain) return null
-        mutableState.update { it.copy(startingAgain = true, loadError = null) }
+        mutableState.update { it.copy(startingAgain = true, startError = null) }
         return try {
             val started = api.startReview(manager)
-            mutableState.update { it.copy(review = started, loading = false, startingAgain = false) }
+            mutableState.update { it.copy(review = started, loading = false, startingAgain = false, startError = null) }
             started
         } catch (cancelled: CancellationException) {
             mutableState.update { it.copy(startingAgain = false) }
             throw cancelled
         } catch (error: Exception) {
-            mutableState.update { it.copy(startingAgain = false, loadError = errorMessage(error)) }
+            mutableState.update { it.copy(startingAgain = false, startError = errorMessage(error)) }
             null
         }
     }
@@ -138,6 +159,7 @@ data class WeeklyReviewSettingsState(
     val saving: Boolean = false,
     val saveError: String? = null,
     val starting: Boolean = false,
+    val startError: String? = null,
 )
 
 /**
@@ -154,25 +176,41 @@ class WeeklyReviewSettingsModel(
 
     suspend fun load(active: Boolean) {
         mutableState.update { it.copy(loading = true, loadError = null) }
-        try {
-            coroutineScope {
-                val listDeferred = async { api.listReviews(manager) }
-                val settingsDeferred = if (active) async { api.getSettings(manager) } else null
-                val list = listDeferred.await()
-                val settings = settingsDeferred?.await()
-                mutableState.update {
-                    it.copy(
-                        settings = settings,
-                        reviews = list.reviews,
-                        loading = false,
-                        loadError = null,
-                    )
+        coroutineScope {
+            val listDeferred = async {
+                try {
+                    api.listReviews(manager) to null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    null to errorMessage(error)
                 }
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            mutableState.update { it.copy(loading = false, loadError = errorMessage(error)) }
+            val settingsDeferred = if (active) {
+                async {
+                    try {
+                        api.getSettings(manager) to null
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        null to errorMessage(error)
+                    }
+                }
+            } else {
+                null
+            }
+            val (list, listError) = listDeferred.await()
+            val settingsPair = settingsDeferred?.await()
+            val settings = settingsPair?.first
+            val settingsError = settingsPair?.second
+            mutableState.update { current ->
+                current.copy(
+                    settings = if (active) settings ?: current.settings else null,
+                    reviews = list?.reviews ?: current.reviews,
+                    loading = false,
+                    loadError = listError ?: settingsError,
+                )
+            }
         }
     }
 
@@ -196,7 +234,7 @@ class WeeklyReviewSettingsModel(
     /** Starts a review for the last seven days and returns its id so the caller can open the presenter. */
     suspend fun startReview(): String? {
         if (mutableState.value.starting) return null
-        mutableState.update { it.copy(starting = true, saveError = null) }
+        mutableState.update { it.copy(starting = true, startError = null) }
         return try {
             val started = api.startReview(manager)
             val summary = WeeklyReviewSummary(
@@ -210,14 +248,14 @@ class WeeklyReviewSettingsModel(
             )
             mutableState.update { current ->
                 val merged = listOf(summary) + current.reviews.orEmpty().filterNot { it.id == summary.id }
-                current.copy(reviews = merged, starting = false, saveError = null)
+                current.copy(reviews = merged, starting = false, startError = null)
             }
             started.id
         } catch (cancelled: CancellationException) {
             mutableState.update { it.copy(starting = false) }
             throw cancelled
         } catch (error: Exception) {
-            mutableState.update { it.copy(starting = false, saveError = errorMessage(error)) }
+            mutableState.update { it.copy(starting = false, startError = errorMessage(error)) }
             null
         }
     }

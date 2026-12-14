@@ -137,12 +137,15 @@ class WeeklyReviewModelsTest {
     }
 
     @Test
-    fun moduleRegistrationFollowsFeatureFlagAndManagerResolution() {
+    fun moduleRegistrationFollowsFeatureFlagKeepsHistoryAndManagerResolution() {
         val registry = ModuleRegistry(listOf(WeeklyReviewModule))
         assertEquals("module.weekly-review", WeeklyReviewModule.feature)
+        assertTrue(WeeklyReviewModule.keepsHistory)
         assertEquals(1, registry.settingsPages(emptySet()).size)
         assertEquals(1, registry.settingsPages(setOf("modules", "module.weekly-review")).size)
         assertTrue(registry.settingsPages(setOf("modules")).isEmpty())
+        assertTrue(registry.active(setOf("modules")).isEmpty())
+        assertEquals(listOf(WeeklyReviewModule), registry.pageModules(setOf("modules")))
 
         val defaultChoice = AssistantManagerChoice.Choice(hubId = "h1", manager = null, defaultId = "assistant")
         val workChoice = AssistantManagerChoice.Choice(hubId = "h1", manager = "work", defaultId = "assistant")
@@ -150,6 +153,84 @@ class WeeklyReviewModelsTest {
         assertNull(resolveManagerHeader("assistant", defaultChoice))
         assertEquals("work", resolveManagerHeader(null, workChoice))
         assertEquals("ops", resolveManagerHeader("ops", workChoice))
+    }
+
+    @Test
+    fun callMeNowTriggersPollCallSurvivingTransientErrorUntilEnded() = runTest {
+        val booked = sampleReadyReview(
+            meeting = WeeklyReviewMeeting(
+                rawState = "booked",
+                slots = listOf("2026-12-06T10:00:00+08:00"),
+                at = "2026-12-05T10:00:00+08:00",
+                todoId = "todo_123",
+                minutes = 30,
+                rawCall = null,
+            ),
+        )
+        var polls = 0
+        val fake = FakeWeeklyReviewApi(
+            onGet = { _, _ ->
+                polls++
+                when (polls) {
+                    1 -> booked
+                    2 -> throw IOException("brief disconnect")
+                    3 -> booked.copy(meeting = booked.meeting!!.copy(rawCall = "answered"))
+                    else -> booked.copy(meeting = booked.meeting!!.copy(rawCall = "ended"))
+                }
+            },
+            onPick = { _, pick, _ ->
+                assertEquals("call", pick.choice)
+                booked.copy(meeting = booked.meeting!!.copy(rawCall = "ringing"))
+            },
+        )
+        val model = WeeklyReviewPresenterModel(fake, callPollMs = 10L)
+        model.follow("2026-W49", pollPreparing = true)
+        assertEquals(1, polls)
+        assertNull(model.state.value.review?.meeting?.call)
+
+        model.pickMeeting(WeeklyReviewMeetingPick.call(), "call")
+        assertEquals(WeeklyReviewMeetingCall.Ringing, model.state.value.review?.meeting?.call)
+
+        model.pollCall("2026-W49")
+        assertEquals(4, polls)
+        assertEquals(WeeklyReviewMeetingCall.Ended, model.state.value.review?.meeting?.call)
+        assertNull(model.state.value.loadError)
+    }
+
+    @Test
+    fun tryAgainFailureSetsStartErrorWithoutClobberingFailedReview() = runTest {
+        val failed = samplePreparingReview().copy(rawState = "failed", problem = "Model unavailable")
+        val fake = FakeWeeklyReviewApi(
+            onGet = { _, _ -> failed },
+            onStart = { throw IOException("rate limited") },
+        )
+        val model = WeeklyReviewPresenterModel(fake)
+        model.follow("2026-W49", pollPreparing = true)
+        assertEquals(WeeklyReviewState.Failed, model.state.value.review?.state)
+
+        val started = model.tryAgain()
+        assertNull(started)
+        assertNull(model.state.value.loadError)
+        assertEquals("rate limited", model.state.value.startError)
+        assertEquals(WeeklyReviewState.Failed, model.state.value.review?.state)
+    }
+
+    @Test
+    fun settingsLoadPreservesSuccessfulPartOnPartialFailureAndStartUsesStartError() = runTest {
+        val fake = FakeWeeklyReviewApi(
+            onList = { WeeklyReviewList(listOf(sampleSummary())) },
+            onGetSettings = { throw IOException("settings offline") },
+            onStart = { throw IOException("cannot start") },
+        )
+        val model = WeeklyReviewSettingsModel(fake)
+        model.load(active = true)
+        assertEquals(1, model.state.value.reviews?.size)
+        assertNull(model.state.value.settings)
+        assertEquals("settings offline", model.state.value.loadError)
+
+        assertNull(model.startReview())
+        assertEquals("cannot start", model.state.value.startError)
+        assertNull(model.state.value.saveError)
     }
 }
 

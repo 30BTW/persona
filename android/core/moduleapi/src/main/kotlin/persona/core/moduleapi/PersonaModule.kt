@@ -33,6 +33,13 @@ interface PersonaModule {
     val feature: String? get() = null
 
     /**
+     * Whether this module's pages stay registered when [feature] is off so the user can still read retained history
+     * (`docs/architecture/core-and-modules.md`, #19128). [settingsPages], [menuActions] and [places] still follow
+     * [ModuleRegistry.active].
+     */
+    val keepsHistory: Boolean get() = false
+
+    /**
      * The client half of `hub_routes`: what the module keeps for one pairing, built once per pairing (never in demo mode).
      * Null: it keeps nothing. The shell hands it back as [ModuleNavContext.services] and [ModuleUiContext.services].
      */

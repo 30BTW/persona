@@ -130,7 +130,7 @@ internal fun WeeklyReviewSettingsContent(
                 )
             }
         }
-        if (state.loadError != null && state.settings == null && state.reviews == null) {
+        if (state.loadError != null) {
             item("load-error") {
                 JNotice(
                     text = stringResource(R.string.weekly_review_load_failed, state.loadError),
@@ -141,11 +141,12 @@ internal fun WeeklyReviewSettingsContent(
                     modifier = Modifier.padding(top = Tokens.Space.m),
                 )
             }
-        } else if (state.loading && state.reviews == null && state.settings == null) {
+        }
+        if (state.loading && state.reviews == null && state.settings == null) {
             item("loading") {
                 JLoading()
             }
-        } else {
+        } else if (state.settings != null || state.reviews != null) {
             val settings = state.settings
             if (active && settings != null) {
                 item("schedule") {
@@ -176,16 +177,19 @@ internal fun WeeklyReviewSettingsContent(
                     )
                 }
             }
-            item("past-reviews") {
-                WeeklyReviewHistorySection(
-                    reviews = state.reviews.orEmpty(),
-                    canStart = active,
-                    starting = state.starting,
-                    locale = locale,
-                    zone = zone,
-                    onStartReview = onStartReview,
-                    onOpenReview = onOpenReview,
-                )
+            if (state.reviews != null || active) {
+                item("past-reviews") {
+                    WeeklyReviewHistorySection(
+                        reviews = state.reviews.orEmpty(),
+                        canStart = active,
+                        starting = state.starting,
+                        startError = state.startError,
+                        locale = locale,
+                        zone = zone,
+                        onStartReview = onStartReview,
+                        onOpenReview = onOpenReview,
+                    )
+                }
             }
         }
     }
@@ -386,6 +390,7 @@ private fun WeeklyReviewHistorySection(
     reviews: List<WeeklyReviewSummary>,
     canStart: Boolean,
     starting: Boolean,
+    startError: String?,
     locale: Locale,
     zone: ZoneId,
     onStartReview: () -> Unit,
@@ -406,6 +411,14 @@ private fun WeeklyReviewHistorySection(
                     .fillMaxWidth()
                     .testTag("weekly-review-start"),
             )
+            if (!startError.isNullOrBlank()) {
+                JNotice(
+                    text = stringResource(R.string.weekly_review_start_failed, startError),
+                    status = Status.Error,
+                    icon = PersonaIcons.error,
+                    modifier = Modifier.testTag("weekly-review-start-error"),
+                )
+            }
         }
         if (reviews.isEmpty()) {
             Text(

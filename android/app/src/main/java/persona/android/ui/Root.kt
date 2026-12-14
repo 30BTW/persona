@@ -772,7 +772,10 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
         persona.feature.assistant.needsYouFromLines(shellNeedsYou)
     }
     // The modules on for this hub (Modules.kt): carried by the build, and offered by the hub when they need a feature.
-    val modules = remember(hubFeatures) { persona.android.Modules.carried.active(hubFeatures) }
+    // pageModules also keeps modules with keepsHistory so retained history links stay readable when switched off.
+    val (modules, pageModules) = remember(hubFeatures) {
+        persona.android.Modules.carried.active(hubFeatures) to persona.android.Modules.carried.pageModules(hubFeatures)
+    }
     // The modules' items in the assistant's title menu, asked each time the Persona tab shows while connected.
     val moduleUi = { id: String -> persona.core.moduleapi.ModuleUiContext(navigator, session.modules[id],
         active = selected == AppTab.Persona && connection == ConnectionState.Online) }
@@ -1307,7 +1310,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                 entry<MachineDetailRoute> { UnavailablePage(stringResource(R.string.app_demo_no_machines), navigator) }
             }
             settingsDetailEntries(navigator, services, askSubscriptions, composeExtensions, conversationPage)
-            registerModuleEntries(modules, session, navigator, shell, appContext, uriHandler)
+            registerModuleEntries(pageModules, session, navigator, shell, appContext, uriHandler)
             tools?.run { register(navigator) }
         }
         val panes: (NavKey, Boolean) -> NavEntry<NavKey> = { key, singleRightStack ->
@@ -1591,7 +1594,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                           ?: UnavailablePage(stringResource(R.string.app_unavailable_phone_tools), settingsNavigator) }
                       assistantEntries(settingsNavigator)
                       settingsDetailEntries(settingsNavigator, services, askSubscriptions, composeExtensions, conversationPage)
-                      registerModuleEntries(modules, session, settingsNavigator, shell, appContext, uriHandler)
+                      registerModuleEntries(pageModules, session, settingsNavigator, shell, appContext, uriHandler)
                   }
                   // In a regular window the list of settings stays beside the page it opens, as on an open iPhone Duo
                   // (its divider is not kept: the sheet starts from the usual split each time). Elsewhere one page.

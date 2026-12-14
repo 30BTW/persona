@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -185,5 +186,89 @@ class WeeklyReviewUiTest {
         rule.waitForIdle()
         assertEquals("2026-W49", requestedId)
         rule.onNodeWithText("The week in numbers").assertIsDisplayed()
+    }
+
+    @Test
+    fun callMeNowAutomaticallyPollsUntilCallEnds() {
+        val booked = sampleReadyReview(
+            meeting = WeeklyReviewMeeting(
+                rawState = "booked",
+                slots = listOf("2026-12-06T10:00:00+08:00"),
+                at = "2026-12-05T10:00:00+08:00",
+                todoId = "todo_booked",
+                minutes = 30,
+            ),
+        )
+        var reads = 0
+        val api = FakeWeeklyReviewApi(
+            onGet = { _, _ ->
+                reads++
+                if (reads == 1) booked
+                else booked.copy(meeting = booked.meeting!!.copy(rawCall = "missed"))
+            },
+            onPick = { _, _, _ ->
+                booked.copy(meeting = booked.meeting!!.copy(rawCall = "ringing"))
+            },
+        )
+        val model = WeeklyReviewPresenterModel(api, callPollMs = 50L)
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true) {
+                val state by model.state.collectAsStateWithLifecycle()
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                val isCalling = state.review?.id == "2026-W49" &&
+                    (state.review?.meeting?.call == WeeklyReviewMeetingCall.Ringing ||
+                        state.review?.meeting?.call == WeeklyReviewMeetingCall.Answered)
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    model.follow("2026-W49", pollPreparing = true)
+                }
+                androidx.compose.runtime.LaunchedEffect(isCalling) {
+                    if (isCalling) model.pollCall("2026-W49")
+                }
+                WeeklyReviewPresenterContent(
+                    state = state,
+                    active = true,
+                    onClose = {},
+                    onRetry = {},
+                    onTryAgain = {},
+                    onPickMeeting = { pick, key -> scope.launch { model.pickMeeting(pick, key) } },
+                    onChangingSlot = model::setChangingSlot,
+                    locale = Locale.US,
+                    zone = ZoneOffset.ofHours(8),
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("weekly-review-call-now").performClick()
+        rule.waitUntil(timeoutMillis = 3_000L) {
+            reads >= 2 && model.state.value.review?.meeting?.call == WeeklyReviewMeetingCall.Missed
+        }
+        rule.waitForIdle()
+        assertEquals(WeeklyReviewMeetingCall.Missed, model.state.value.review?.meeting?.call)
+    }
+
+    @Test
+    fun inactiveModuleRendersReadOnlyHistoryWithoutSettingsOrMeetingControls() {
+        var openedId: String? = null
+        val api = FakeWeeklyReviewApi(
+            onList = { WeeklyReviewList(listOf(sampleSummary("2026-W49"))) },
+            onGetSettings = { error("settings must not be fetched when inactive") },
+        )
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true) {
+                WeeklyReviewSettingsScreen(
+                    api = api,
+                    active = false,
+                    onBack = {},
+                    onOpenReview = { openedId = it },
+                    locale = Locale.US,
+                    zone = ZoneOffset.ofHours(8),
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("weekly-review-enabled").assertDoesNotExist()
+        rule.onNodeWithTag("weekly-review-start").assertDoesNotExist()
+        rule.onNodeWithTag("weekly-review-row-2026-W49").assertIsDisplayed().performClick()
+        assertEquals("2026-W49", openedId)
     }
 }

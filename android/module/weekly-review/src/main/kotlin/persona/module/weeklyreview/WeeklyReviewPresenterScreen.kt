@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,6 +84,12 @@ fun WeeklyReviewPresenterScreen(
         model.follow(reviewId, pollPreparing = active)
     }
     val state by model.state.collectAsStateWithLifecycle()
+    val isCalling = state.review?.id == reviewId &&
+        (state.review?.meeting?.call == WeeklyReviewMeetingCall.Ringing ||
+            state.review?.meeting?.call == WeeklyReviewMeetingCall.Answered)
+    LaunchedEffect(model, reviewId, active, isCalling) {
+        if (active && isCalling) model.pollCall(reviewId)
+    }
     val scope = rememberCoroutineScope()
     WeeklyReviewPresenterContent(
         state = state,
@@ -124,7 +131,10 @@ internal fun WeeklyReviewPresenterContent(
     val ready = review != null && review.state == WeeklyReviewState.Ready
     val pages = if (ready) review.pages else emptyList()
     val clampedInitial = if (pages.isEmpty()) 0 else initialPage.coerceIn(0, pages.lastIndex)
-    val pagerState = rememberPagerState(initialPage = clampedInitial, pageCount = { pages.size.coerceAtLeast(1) })
+    val pagerState = key(review?.id) {
+        rememberPagerState(initialPage = clampedInitial, pageCount = { pages.size.coerceAtLeast(1) })
+    }
+    val currentPage = pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     val scope = rememberCoroutineScope()
 
     val title = review?.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.weekly_review_title)
@@ -135,9 +145,9 @@ internal fun WeeklyReviewPresenterContent(
     }
     val subtitle = when {
         ready && pages.isNotEmpty() && !window.isNullOrBlank() ->
-            stringResource(R.string.weekly_review_window_and_page, window, pagerState.currentPage + 1, pages.size)
+            stringResource(R.string.weekly_review_window_and_page, window, currentPage + 1, pages.size)
         ready && pages.isNotEmpty() ->
-            stringResource(R.string.weekly_review_page_of, pagerState.currentPage + 1, pages.size)
+            stringResource(R.string.weekly_review_page_of, currentPage + 1, pages.size)
         else -> window
     }
 
@@ -149,7 +159,7 @@ internal fun WeeklyReviewPresenterContent(
         bottomBar = if (ready && pages.size > 1) {
             {
                 WeeklyReviewPageBar(
-                    current = pagerState.currentPage,
+                    current = currentPage,
                     pages = pages,
                     onSelect = { target -> scope.launch { pagerState.animateScrollToPage(target) } },
                 )
@@ -195,7 +205,7 @@ internal fun WeeklyReviewPresenterContent(
                             .fillMaxWidth()
                             .testTag("weekly-review-pager"),
                     ) { pageIndex ->
-                        val page = pages[pageIndex]
+                        val page = pages.getOrNull(pageIndex) ?: return@HorizontalPager
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -297,6 +307,15 @@ private fun WeeklyReviewStatusBody(
                             loading = state.startingAgain,
                             modifier = Modifier.testTag("weekly-review-try-again"),
                         )
+                        if (!state.startError.isNullOrBlank()) {
+                            Text(
+                                text = stringResource(R.string.weekly_review_start_failed, state.startError),
+                                style = type.caption,
+                                color = palette.danger.text,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.testTag("weekly-review-start-error"),
+                            )
+                        }
                     }
                 }
                 !active -> {
