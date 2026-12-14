@@ -136,11 +136,10 @@ func TestDigestTo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s.superviseTodo(ctx, todo.ID, supervisor, nil, 0)
+		mustDo(t, s.superviseTodo(ctx, todo.ID, supervisor, nil, 0))
 		if state != "" {
-			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = state; return true }); err != nil {
-				t.Fatal(err)
-			}
+			_, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = state; return true })
+			mustDo(t, err)
 		}
 		return todo.ID
 	}
@@ -165,6 +164,7 @@ func TestDigestTo(t *testing.T) {
 		{"a removed leader's failed start", none, superviseSignal{Todo: leads, Kind: sigFailed}, "conv1"},
 		{"gone", leaders, superviseSignal{Todo: "nope", Kind: sigReview}, "conv1"},
 	} {
+		setSettings(t, s, func(v *Settings) { v.Leaders = c.cfg.Leaders })
 		if got := s.digestTo(ctx, c.cfg, c.g); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
