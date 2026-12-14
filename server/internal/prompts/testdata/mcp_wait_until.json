@@ -78,7 +78,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 2048,
-              "description": "Literal substring; use match_any or match_regex for alternatives."
+              "description": "Literal substring"
             },
             "match_any": {
               "type": "array",
@@ -222,7 +222,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 2048,
-              "description": "リテラル部分文字列。複数候補は match_any / match_regex。"
+              "description": "リテラル部分文字列"
             },
             "match_any": {
               "type": "array",
@@ -366,7 +366,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 2048,
-              "description": "字面量子串；多值用 match_any / match_regex。"
+              "description": "字面量子串"
             },
             "match_any": {
               "type": "array",

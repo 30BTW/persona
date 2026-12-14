@@ -23,11 +23,11 @@
   },
   "additionalProperties": false
 }
-```{{else}}Without a task, `at` wakes a model once to recheck. On tasks prefer model-free hub watches for CI/releases/approvals/jobs. Avoid Monitor/sleep polling; Monitor only <=10m, changes-only. Wakes reset hops <=1/10m. `at`: RFC3339/30m/2h/1d. Repeat once via `every` (5m-7d) or 5-field `cron` (user zone, >=5m, aliases, 0/7=Sun, day OR; check next runs); never chain. `until`: no bare clock time.
+```{{else}}Without a task, `at` wakes a model once. On tasks prefer task_review watches. Wakes reset hops ≤1/10m. `at`: RFC3339/30m/2h/1d. Repeat once via `every` (5m-7d) or 5-field `cron` (user zone, ≥5m, aliases, 0/7=Sun, day OR; check next runs); never chain. `until`: no bare clock time.
 
 Inherit Main launcher/model/effort and permissions; overrides need `new_conversation`. `fresh_each_run`: new chat/run with state note.
 
-Link with `todo_id` (omit=keep, ""=clear). Recurring runs measure progress from run 2 and ask on stalls even with `push: asked`. `stall_policy: keep_waiting` requires `waiting_kind=external` (<=72h). Recurring (`every`/`cron`/promotion/edit) needs a phone card (75s, pending) unless explicitly asked this turn (`user_requested: true`, server-verified) or audited in `autonomous`. One-offs record the linked run without a card.{{template "shared/mcp_language" .}}
+Link with `todo_id` (omit=keep, ""=clear). Recurring runs measure progress from run 2 and ask on stalls even with `push: asked`. `stall_policy: keep_waiting` requires `waiting_kind=external` (≤72h). Recurring (`every`/`cron`/promotion/edit) needs a phone card (75s, pending) unless explicitly asked this turn (`user_requested: true`) or audited in `autonomous`. One-offs record the linked run without a card.{{template "shared/mcp_language" .}}
 
 ```json
 {

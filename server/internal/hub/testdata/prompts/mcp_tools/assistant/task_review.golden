@@ -110,12 +110,12 @@
           "properties": {
             "criterion": {
               "type": "string",
-              "description": "done_when text or unique prefix"
+              "description": "exact text or unique prefix…"
             },
             "index": {
               "type": "integer",
               "minimum": 1,
-              "description": "1-based done_when index"
+              "description": "done_when, 1-based"
             },
             "met": {
               "type": "boolean"
@@ -226,11 +226,11 @@
       },
       "until": {
         "type": "string",
-        "description": "duration/RFC3339; default 2h for URLs, else 24h"
+        "description": "duration/RFC3339"
       },
       "recheck_url_if_approval_required": {
         "type": "string",
-        "description": "Job URL for recheck; requires until."
+        "description": "job URL; set until"
       },
       "link": {
         "type": "string"
@@ -339,7 +339,7 @@
       },
       "delivery_review_key": {
         "type": "string",
-        "description": "Latest changed-delivery key; keeps owner Pass"
+        "description": "latest changed-delivery key; keeps Pass"
       },
       "user_check": {
         "type": "boolean",
@@ -388,7 +388,7 @@
               "internal",
               "owner"
             ],
-            "description": "date needs consent; owner: card or needs_user"
+            "description": "owner: card ID or needs_user"
           },
           "url": {
             "type": "string",
@@ -452,24 +452,17 @@
               "match": {
                 "type": "string",
                 "maxLength": 2048,
-                "description": "字面量子串；多值用 match_any / match_regex。"
+                "description": "字面量子串"
               },
               "match_any": {
                 "type": "array",
-                "minItems": 1,
-                "maxItems": 32,
                 "items": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 2048
-                },
-                "description": "Any literal substring"
+                  "type": "string"
+                }
               },
               "match_regex": {
                 "type": "string",
-                "minLength": 1,
-                "maxLength": 2048,
-                "description": "Go RE2; output \u003c= 1 MiB"
+                "description": "Go RE2"
               }
             },
             "description": "read-only check"
@@ -575,7 +568,7 @@
                 }
               }
             },
-            "description": "wake on reply (from req in groups)"
+            "description": "reply wake; from req in groups"
           },
           "reply": {
             "type": "object",

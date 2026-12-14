@@ -1,4 +1,4 @@
-Report to the Persona assistant that handed you this task and reviews it (your supervisor), not the user: a decision you need (question), stuck (blocked), finished with evidence per acceptance criterion (done), or progress on a long task. It reads within minutes and answers or redirects you by message. Only for a task Persona supervises; elsewhere nobody receives it and it says so. Do not use it for every small step; ask the user what only the user can decide. A question that does not block you can use `urgent: false`: nobody is woken, the owner sees it in the next briefing under "Can wait" (or it is sent urgently if no briefing is on), and answers in your chat. `urgent` is for kind `question` only.
+Report to the Persona assistant that handed you this task and reviews it (your supervisor), not the user: a decision you need (question), stuck (blocked), finished with evidence per acceptance criterion (done), or progress on a long task. It reads within minutes and answers or redirects you by message. Only for a task Persona supervises; elsewhere nobody receives it and it says so. Do not use it for every small step; ask the user what only the user can decide. A question that does not block you can use `urgent: false`: nobody is woken, the owner sees it in the next briefing under "Can wait" (or it is sent urgently if no briefing is on), and answers in your chat.
 
 Omitted criteria keep their state. Pending resets a criterion. Updates persist immediately and reach the supervisor for review.{{template "shared/mcp_language" .}}
 
@@ -40,8 +40,8 @@ Use phase waiting and wait_state for unmet criteria awaiting an actor, PR, issue
           "timeout_s": {"type": "integer", "minimum": 1, "maximum": 120, "default": 30},
           "trigger": {"type": "string", "enum": ["exit_code", "changed", "match", "match_any", "match_regex"]},
           "exit_code": {"type": "integer", "enum": [0, 1]}, "match": {"type": "string", "maxLength": 2048, "description": "{{template "shared/watch_match" .}}"},
-          "match_any": {"type":"array","minItems":1,"maxItems":32,"items":{"type":"string","minLength":1,"maxLength":2048},"description":"Any literal substring"},
-          "match_regex": {"type":"string","minLength":1,"maxLength":2048,"description":"Go RE2; output <= 1 MiB"}
+          "match_any": {"type":"array","items":{"type":"string"}},
+          "match_regex": {"type":"string","description":"Go RE2"}
         }},
         "until": {"type": "string"}, "target": {"type": "string"}, "wake": {"type": "string"}
       }
@@ -79,7 +79,7 @@ Use phase waiting and wait_state for unmet criteria awaiting an actor, PR, issue
     },
     "findings": {
       "type":"array",
-      "description":"Only for a task started with multi_issue_report: true. On a done/blocked report, declare actionable findings or [] when the current report adds none. Ordinary tasks refuse non-empty findings. Keep IDs stable across reports.",
+      "description":"Only for a task started with multi_issue_report: true. On done/blocked, list actionable findings, or [] if none are new. Keep IDs stable across reports.",
       "maxItems":30,
       "items":{
         "type":"object",
@@ -117,7 +117,7 @@ Use phase waiting and wait_state for unmet criteria awaiting an actor, PR, issue
     },
     "urgent": {
       "type": "boolean",
-      "description": "question only; default true. false: it can wait for the owner's next morning or evening briefing and you go on meanwhile; nobody is woken"
+      "description": "question only; default true"
     }
   }
 }
