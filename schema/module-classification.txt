@@ -568,6 +568,7 @@ go server/internal/hub/httpauth core
 go server/internal/hub/publicshare core
 go server/internal/hub/reviewshares core
 go server/internal/hub/reviewshares/reviewtest core
+go server/internal/hub/storeguard core
 go server/internal/hub/transcripttext core
 go server/internal/hubcli core
 go server/internal/hubclient core

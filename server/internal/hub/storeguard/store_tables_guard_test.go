@@ -1,4 +1,4 @@
-package hub
+package storeguard_test
 
 import (
 	"go/ast"
@@ -41,7 +41,7 @@ func extractCreateTables(sql string) []string {
 // setTables are the tables migrations/<part> makes.
 func setTables(t *testing.T, part string) []string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join("..", "db", "migrations", part, "*.sql"))
+	files, err := filepath.Glob(filepath.Join("..", "..", "db", "migrations", part, "*.sql"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("migrations/%s: %v", part, err)
 	}
@@ -68,7 +68,9 @@ func setTables(t *testing.T, part string) []string {
 //
 // A call through a selector (d.x(), edit.x()) is a method, of whichever type; a call of a bare name is a function, or
 // a callback the function was handed. The two are followed apart: pushGradingWrite's write(tx) is its parameter, not
-// todoStateEdit.write, which reaches the to-do tables.
+// todoStateEdit.write, which reaches the to-do tables. A call through a variable that only ever holds another package's
+// composite literal (holderPool, a sync.Pool) is that package's method, not followed: holderPool.Get() is not
+// (*ManagedSecrets).Get (#31596). A name declared or used any other way anywhere in internal/db is followed as before.
 type dbFunc struct {
 	strs    []string
 	calls   []string // bare names called
@@ -76,11 +78,36 @@ type dbFunc struct {
 	names   []string
 }
 
-func dbFuncs(t *testing.T) map[string]dbFunc {
+func dbFuncs(t *testing.T) map[string]dbFunc { return dbFuncsIn(t, filepath.Join("..", "..", "db")) }
+
+func dbFuncsIn(t *testing.T, dir string) map[string]dbFunc {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join("..", "db", "*.go"))
-	if err != nil {
-		t.Fatal(err)
+	fset, files, held := token.NewFileSet(), []*ast.File{}, map[string]int{} // held: 1 = such a variable, else a receiver
+	for _, name := range goSources(t, dir) {
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, f)
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.ValueSpec: // a variable given another package's composite literal, such as sync.Pool{...}
+				for i := range min(len(n.Names), len(n.Values)) {
+					if lit, ok := n.Values[i].(*ast.CompositeLit); ok {
+						if _, other := lit.Type.(*ast.SelectorExpr); other {
+							held[n.Names[i].Name] += 2 // its own ident counts -1 below
+						}
+					}
+				}
+			case *ast.SelectorExpr:
+				if x, ok := n.X.(*ast.Ident); ok {
+					held[x.Name]++
+				}
+			case *ast.Ident:
+				held[n.Name]--
+			}
+			return true
+		})
 	}
 	scan := func(node ast.Node) dbFunc {
 		var fn dbFunc
@@ -99,7 +126,9 @@ func dbFuncs(t *testing.T) map[string]dbFunc {
 				case *ast.Ident:
 					fn.calls = append(fn.calls, c.Name)
 				case *ast.SelectorExpr:
-					fn.methods = append(fn.methods, c.Sel.Name)
+					if x, ok := c.X.(*ast.Ident); !ok || held[x.Name] != 1 {
+						fn.methods = append(fn.methods, c.Sel.Name)
+					}
 				}
 			}
 			return true
@@ -107,15 +136,7 @@ func dbFuncs(t *testing.T) map[string]dbFunc {
 		return fn
 	}
 	out := map[string]dbFunc{}
-	fset := token.NewFileSet()
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, f := range files {
 		for _, decl := range f.Decls {
 			switch decl := decl.(type) {
 			case *ast.FuncDecl:
@@ -184,9 +205,9 @@ func tablesTouched(funcs map[string]dbFunc, m string, all []string) []string {
 	return out
 }
 
-// internalPath is dir (relative to internal/hub) as a path under internal/.
+// internalPath is dir (relative to internal/hub/storeguard) as a path under internal/.
 func internalPath(dir string) string {
-	return strings.TrimPrefix(filepath.Clean(filepath.Join("hub", dir)), "hub/")
+	return strings.TrimPrefix(filepath.Clean(filepath.Join("hub", "storeguard", dir)), "hub/")
 }
 
 // goSources are the non-test Go files of dir. A listed directory with none fails: it moved or is gone, and a scan of it
@@ -211,13 +232,13 @@ func goSources(t *testing.T, dir string) []string {
 func managerDirs(t *testing.T) []string {
 	t.Helper()
 	var dirs []string
-	err := filepath.WalkDir("../assistant", func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir("../../assistant", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return err
 		}
 		// What the go tool skips: testdata, and directories starting with "." or "_".
 		name := d.Name()
-		if path != "../assistant" && (name == "testdata" || name[0] == '.' || name[0] == '_') {
+		if path != "../../assistant" && (name == "testdata" || name[0] == '.' || name[0] == '_') {
 			return filepath.SkipDir
 		}
 		files, err := filepath.Glob(filepath.Join(path, "*.go"))
@@ -232,13 +253,13 @@ func managerDirs(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"../assistant", "../assistant/platform", "../assistant/ownerwords/source"} {
+	for _, want := range []string{"../../assistant", "../../assistant/platform", "../../assistant/ownerwords/source"} {
 		if !slices.Contains(dirs, want) {
 			t.Fatalf("the walk of internal/assistant found %d directories but not internal/%s: the walk is broken",
 				len(dirs), internalPath(want))
 		}
 	}
-	return append(dirs, "../devices", "../extmgr", "../extension", "../mailwire", "../modules/mail", "../agents")
+	return append(dirs, "../../devices", "../../extmgr", "../../extension", "../../mailwire", "../../modules/mail", "../../agents")
 }
 
 // storeMethods are the methods of *db.DB that the interfaces declared in the non-test files of dir ask for.
@@ -339,6 +360,22 @@ func TestTablesTouchedTellsACallbackFromAMethod(t *testing.T) {
 	}
 }
 
+// A call through a variable that only ever holds another package's value (holderPool.Get(), #31596) is not a db
+// method of that name; once any function uses the name another way, as a local here, calls through it are followed.
+func TestTablesTouchedSkipsAnotherPackagesValue(t *testing.T) {
+	src := "package db\nimport \"sync\"\nvar pool = sync.Pool{}\ntype edit struct{}\n" +
+		"func (e *edit) Get() any { return \"SELECT state FROM a2a_tasks\" }\nfunc (d *DB) HubTakes() { pool.Get() }\n"
+	for _, tc := range []struct{ src, want string }{{src, ""}, {src + "func f() { pool := edit{}; pool.Get() }\n", "a2a_tasks"}} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "planted.go"), []byte(tc.src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(tablesTouched(dbFuncsIn(t, dir), "HubTakes", []string{"a2a_tasks"}), ","); got != tc.want {
+			t.Errorf("HubTakes touched %q, want %q, in:\n%s", got, tc.want, tc.src)
+		}
+	}
+}
+
 // The hub's store touches only the hub's tables; the managers' stores only the manager's.
 func TestStoresTouchTheirOwnTables(t *testing.T) {
 	hubTables, managerTables := setTables(t, "hub"), setTables(t, "manager")
@@ -353,7 +390,7 @@ func TestStoresTouchTheirOwnTables(t *testing.T) {
 		tables []string
 		set    string
 	}{
-		{[]string{"."}, hubTables, "hub"},
+		{[]string{".."}, hubTables, "hub"},
 		{managerDirs(t), managerTables, "manager"},
 	} {
 		for _, dir := range side.dirs {
@@ -432,7 +469,7 @@ func settingKeys(t *testing.T, dir string) map[string]string {
 // Each side keeps its own settings (hub_settings, a manager's settings): the hub uses no key a manager does, so it
 // never reads what a manager wrote (it gets that over the bus), and the other way round.
 func TestSettingsKeysAreOneSidesOwn(t *testing.T) {
-	hub := settingKeys(t, ".")
+	hub := settingKeys(t, "..")
 	if len(hub) < 10 {
 		t.Fatalf("found only %d of the hub's setting keys: the scan is broken", len(hub))
 	}
