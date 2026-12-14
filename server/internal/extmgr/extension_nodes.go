@@ -918,9 +918,24 @@ func (h *Manager) renewMachineLeases(ctx context.Context, m *Machine, known, unk
 		}
 	}
 	renew(unknown, left) // the grant stays what it was: nothing is extended on unknown readiness
-	if m.nodePackageRetryDue() {
+	if m.nodePackageRetryDue() || h.extensions.machineHasLeaseExpired(m.cfg.ID, known) {
 		go h.syncExtensionNodes(ctx, m)
 	}
+}
+
+func (ps *extensions) machineHasLeaseExpired(machine string, ids []string) bool {
+	if ps == nil {
+		return false
+	}
+	pn := &ps.nodes
+	pn.mu.Lock()
+	defer pn.mu.Unlock()
+	for _, id := range ids {
+		if pn.states[id][machine].State == "lease_expired" {
+			return true
+		}
+	}
+	return false
 }
 
 // leaseEligibility is nodeRunsOn with the registry's readiness from memory (ready): eligible, or unknown when the

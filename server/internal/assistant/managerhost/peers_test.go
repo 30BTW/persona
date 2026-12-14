@@ -136,6 +136,8 @@ func TestLateExitCannotDetachReplacement(t *testing.T) {
 }
 
 type nodePeer struct {
+	mu           sync.Mutex
+	connected    []string
 	started      chan struct{}
 	panicOnEvent bool
 }
@@ -149,9 +151,13 @@ func (peer *nodePeer) Available() bool {
 	}
 }
 
-func (peer *nodePeer) Serving() int64       { return 1 }
-func (peer *nodePeer) BusySessions() int64  { return 2 }
-func (peer *nodePeer) NodeConnected(string) {}
+func (peer *nodePeer) Serving() int64      { return 1 }
+func (peer *nodePeer) BusySessions() int64 { return 2 }
+func (peer *nodePeer) NodeConnected(machine string) {
+	peer.mu.Lock()
+	peer.connected = append(peer.connected, machine)
+	peer.mu.Unlock()
+}
 func (peer *nodePeer) NodeEvent(string, string, json.RawMessage) bool {
 	if peer.panicOnEvent {
 		panic("bad event")
@@ -220,5 +226,24 @@ func TestNodeEventPanicFallsThrough(t *testing.T) {
 	opts := peers.devices(devices.Options{})
 	if opts.OnEvent("node", "event", nil) || failure == nil {
 		t.Fatal("panic hid the event from the assistant or went unreported")
+	}
+}
+
+func TestDevicePortsOnResumedNotifiesPeer(t *testing.T) {
+	peer := &nodePeer{started: make(chan struct{})}
+	close(peer.started)
+	peers := Peers{report: func(err error) { t.Errorf("unexpected failure: %v", err) }}
+	peers.host.Store(&generation{devicePorts: peer})
+	var resumed string
+	opts := peers.devices(devices.Options{OnResumed: func(machine string) { resumed = machine }})
+	opts.OnResumed("nas")
+	if resumed != "nas" {
+		t.Fatalf("OnResumed assistant callback got %q, want %q", resumed, "nas")
+	}
+	peer.mu.Lock()
+	got := append([]string(nil), peer.connected...)
+	peer.mu.Unlock()
+	if len(got) != 1 || got[0] != "nas" {
+		t.Fatalf("OnResumed peer NodeConnected calls = %v, want [nas]", got)
 	}
 }

@@ -323,3 +323,25 @@ func TestExtensionLeasesFanOutIsBounded(t *testing.T) {
 		t.Fatal(fmt.Sprint("bounds changed: ", extensionRenewTimeout, extensionLeaseFanOut, extensionReadinessWait))
 	}
 }
+
+func TestExtensionLeasesResyncLeaseExpiredProgram(t *testing.T) {
+	h, _ := leaseTestHub(t, "box")
+	seen := &renewSeen{}
+	leaseMachine(h, "box", seen, nil)
+	h.extensions.keepNodeState("example-helper", "1.0.0", "box", proto.PluginNodeState{
+		ID:      "example-helper",
+		Version: "1.0.0",
+		State:   "lease_expired",
+	})
+	if !h.extensions.machineHasLeaseExpired("box", []string{"example-helper"}) {
+		t.Fatal("expected machineHasLeaseExpired to detect lease_expired program")
+	}
+	h.extensions.keepNodeState("example-helper", "1.0.0", "box", proto.PluginNodeState{
+		ID:      "example-helper",
+		Version: "1.0.0",
+		State:   "running",
+	})
+	if h.extensions.machineHasLeaseExpired("box", []string{"example-helper"}) {
+		t.Fatal("running program should not be marked lease_expired")
+	}
+}
