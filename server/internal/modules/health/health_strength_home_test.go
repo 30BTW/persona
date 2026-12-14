@@ -348,7 +348,7 @@ func TestStrengthMidnightDSTAndNilLocation(t *testing.T) {
 				setSettings(t, s, func(cfg *Settings) { cfg.Timezone = zone })
 			}
 			if nilLoc {
-				s = New(nilLocationHost{Host: s.h})
+				s = New(nilLocationHost{Host: s.h}, unknownFreeBytes)
 			}
 			res, err := s.CardAction(ctx, assistantwire.HealthCardAction{
 				Key:          d.CardID,

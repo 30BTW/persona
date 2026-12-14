@@ -22,8 +22,6 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/extension"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 const testOfflineKey = "barbell_bench_press"
@@ -209,6 +207,33 @@ func TestOfflineCatalogInstallCancelUpdateAndRestart(t *testing.T) {
 	}
 }
 
+// The free space New's reading reports where the library unpacks decides before any download: too little fails the
+// install as low disk and fetches nothing.
+func TestOfflineCatalogRefusesADiskWithoutRoom(t *testing.T) {
+	version := strings.Repeat("c", 40)
+	archive, _ := catalogTestArchive(t, version, "")
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = w.Write(archive)
+	}))
+	defer server.Close()
+	c := newOfflineCatalog(filepath.Join(t.TempDir(), "catalog"))
+	c.release = catalogTestRelease(version, server.URL+"/pack", archive)
+	var asked atomic.Value
+	c.freeBytes = func(dir string) (int64, bool) {
+		asked.Store(dir)
+		return c.release.downloadBytes + c.release.unpackedLimit - 1, true
+	}
+	events := make(chan struct{}, 8)
+	c.start(t.Context(), func(context.Context) bool { return true }, func() { events <- struct{}{} })
+	awaitCatalog(t, events, c, catalogFailed)
+	dir, _ := asked.Load().(string)
+	if _, _, lowDisk := c.state(); !lowDisk || requests.Load() != 0 || !strings.HasPrefix(dir, c.dir) {
+		t.Fatalf("low disk %v after %d requests, space read for %q: want the low-disk failure before any download", lowDisk, requests.Load(), dir)
+	}
+}
+
 type offlinePageHost struct {
 	Host
 	ctx     context.Context
@@ -219,12 +244,6 @@ type offlinePageHost struct {
 func (h *offlinePageHost) UIVersion() int                            { return 15 }
 func (h *offlinePageHost) RunCtx() context.Context                   { return h.ctx }
 func (h *offlinePageHost) StrengthAtlasEnabled(context.Context) bool { return h.on.Load() }
-
-func (h *offlinePageHost) FitPage(view *wire.View, version int, l i18n.Lang) error {
-	slot, _ := extension.Slot("extension_page")
-	_, err := extension.Fit(view, slot, version, l)
-	return err
-}
 
 func (h *offlinePageHost) Event(_ context.Context, event map[string]any) {
 	if len(event) == 1 && event["type"] == "health_strength" {
@@ -344,11 +363,13 @@ func TestOfflineCatalogPageAndMedia(t *testing.T) {
 		}
 		var res wire.ActionResult
 		if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.View == nil {
-			t.Fatalf("could not decode fitted response: %v", err)
+			t.Fatalf("could not decode the page: %v", err)
 		}
+		// The module draws the muscle map for every version; the core fits it to text below UI 14 and fits the library's
+		// sections for older apps (internal/modules/all, TestHealthOfflineLibraryFitsOlderApps).
 		if !strings.Contains(w.Body.String(), "40 kg × 8") || !strings.Contains(w.Body.String(), "undo:") ||
-			!strings.Contains(w.Body.String(), "Seat 4") || strings.Contains(w.Body.String(), `"type":"diagram"`) != (uiVersion >= 14) {
-			t.Fatalf("history or muscle fallback missing at v%d", uiVersion)
+			!strings.Contains(w.Body.String(), "Seat 4") || !strings.Contains(w.Body.String(), `"type":"diagram"`) {
+			t.Fatalf("history or muscle map missing at v%d", uiVersion)
 		}
 		if uiVersion < 15 {
 			if bytes.Contains(w.Body.Bytes(), []byte(assistantwire.HealthCatalogMediaPrefix)) || bytes.Contains(w.Body.Bytes(), []byte("Hold the bar")) {

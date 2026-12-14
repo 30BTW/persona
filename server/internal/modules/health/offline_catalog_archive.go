@@ -17,7 +17,6 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
-	"github.com/nwverse/persona/server/internal/sysmon"
 )
 
 type catalogRelease struct {
@@ -81,8 +80,8 @@ type installedCatalog struct {
 	images  map[string][sha256.Size]byte
 }
 
-func downloadCatalog(ctx context.Context, client *http.Client, release catalogRelease, file *os.File, root string, verifying func()) (*installedCatalog, error) {
-	if free, known := sysmon.AvailableBytes(root); known && free < release.downloadBytes+release.unpackedLimit {
+func downloadCatalog(ctx context.Context, client *http.Client, release catalogRelease, freeBytes func(string) (int64, bool), file *os.File, root string, verifying func()) (*installedCatalog, error) {
+	if free, known := freeBytes(root); known && free < release.downloadBytes+release.unpackedLimit {
 		return nil, errCatalogDisk
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, release.url, nil)

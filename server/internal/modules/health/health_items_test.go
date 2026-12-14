@@ -42,7 +42,7 @@ func TestHealthItemsDefaults(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			st := &intakeTestStore{}
 			f := &importWaterHub{fakeHub: newFakeHub()}
-			s := New(&fakeCore{o: Options{Hub: f, Store: func() Store { return st }}})
+			s := New(&fakeCore{o: Options{Hub: f, Store: func() Store { return st }}}, unknownFreeBytes)
 			switch name {
 			case "entry", "undone":
 				_, _, err := st.HealthIntakeAdd(ctx, assistantwire.HealthIntakeRow{ID: intakeTestID, Kind: "water", Amount: 250, At: time.Now()})
@@ -300,7 +300,7 @@ func TestHealthItemsDatabasePersistence(t *testing.T) {
 		t.Fatalf("record: %d %s", w.Code, w.Body)
 	}
 	putItems(t, s, []string{}, 1)
-	s = New(s.h) // No module-local state is needed to recover the list after a restart.
+	s = New(s.h, unknownFreeBytes) // No module-local state is needed to recover the list after a restart.
 	v := itemsReply(t, intakeHTTP(s, "GET", itemsPath, "", "full"), 200)
 	if !v.Saved || v.Revision != 2 || v.Items == nil || len(v.Items) != 0 {
 		t.Fatalf("persisted state: %+v", v)

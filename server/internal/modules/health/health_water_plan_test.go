@@ -190,7 +190,7 @@ func TestWaterScheduleImportAndItemsGuards(t *testing.T) {
 		fakeHub: newFakeHub(),
 		water:   &assistantwire.WaterExtension{StorageKey: "water", Enabled: false},
 	}
-	nilStoreSvc := New(&fakeCore{o: Options{Hub: hub}})
+	nilStoreSvc := New(&fakeCore{o: Options{Hub: hub}}, unknownFreeBytes)
 	if _, err := nilStoreSvc.pendingWaterExtension(ctx); err == nil {
 		t.Fatal("expected error from pendingWaterExtension when settings store is nil")
 	}
@@ -204,7 +204,7 @@ func TestWaterScheduleImportAndItemsGuards(t *testing.T) {
 
 	// 3. addHealthItem rejects unknown/blank IDs and trims known IDs; fullRole rejects multi-value RoleHeader.
 	st := &intakeTestStore{}
-	svc := New(&fakeCore{o: Options{Hub: newFakeHub(), Store: func() Store { return st }}})
+	svc := New(&fakeCore{o: Options{Hub: newFakeHub(), Store: func() Store { return st }}}, unknownFreeBytes)
 	for _, badID := range []string{"", "   ", "unknown_widget"} {
 		if _, err := svc.addHealthItem(ctx, badID); err == nil {
 			t.Fatalf("addHealthItem(%q) succeeded, want error", badID)
