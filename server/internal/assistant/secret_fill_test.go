@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Filling secrets into a page (secret_fill.go): the extensions' browser_run asks here for its hand-off card.
+// Filling secrets into a page (secret_fill.go, internal/assistant/secretfill): browser_run asks for its hand-off card.
 
 const fillSiteForTest = "https://login.example.com"
 
@@ -131,7 +131,7 @@ func TestSecretFillReadyNeedsTheGateAndTheNode(t *testing.T) {
 		if err := r.s.SecretFillReady(context.Background(), "box"); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%v, want %q", err, c.want)
 		}
-		if f := r.s.secretFillFact(r.f.devices[1]); f.Reason() != c.fact || f.Value() == true {
+		if f := r.s.secretFill().Fact(r.f.devices[1]); f.Reason() != c.fact || f.Value() == true {
 			t.Fatalf("secret_fill %+v, want %s", f, c.fact)
 		}
 	}

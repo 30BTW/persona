@@ -49,6 +49,7 @@ readiness             11   # embeds platform.Base, platform.Routes
 healthtell            10   # embeds platform.Base, platform.Routes
 durablehistory        9    # embeds platform.Base, platform.Routes
 pageroutine           9    # embeds platform.Base
+secretfill            9    # embeds platform.Base
 ownerwords/progress   8    # embeds triage.Host
 searchindex           8    # embeds platform.Base, platform.Routes
 suggestnext           8    # embeds platform.Base

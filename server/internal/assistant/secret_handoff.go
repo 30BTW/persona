@@ -48,7 +48,7 @@ type handoffSecrets interface {
 	DescribeSecret(ctx context.Context, reference string) (extmgr.SecretDescription, error)
 	ResolveSecret(ctx context.Context, reference string, purpose wire.SecretPurpose, approvedBy string) (string, error)
 	HandoffRuleCovers(ctx context.Context, reference, launcher, machine string) bool
-	FillRuleCovers(ctx context.Context, item, site, machine string) bool // secret_fill.go
+	FillRuleCovers(ctx context.Context, item, site, machine string) bool // internal/assistant/secretfill
 	AddHandoffRules(ctx context.Context, rules []extmgr.HandoffRule) error
 }
 

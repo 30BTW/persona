@@ -381,6 +381,7 @@ go server/internal/assistant/schedulewatch core
 go server/internal/assistant/screencard core
 go server/internal/assistant/searchindex core
 go server/internal/assistant/secondopinionadapt core
+go server/internal/assistant/secretfill core
 go server/internal/assistant/secrets core
 go server/internal/assistant/segmentrotate core
 go server/internal/assistant/selfcheck core

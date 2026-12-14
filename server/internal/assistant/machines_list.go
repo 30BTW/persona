@@ -89,7 +89,7 @@ func (s *Service) collectMachineSnapshots(ctx context.Context, excludeSpaceSessi
 	for _, d := range listed.Devices {
 		m, sample, outdated := s.devs.MachineResources(d.ID)
 		now := s.machineNowTime()
-		row := placementrank.NewMachineFacts(d.ID, d.Name, s.secretFillFact(d))
+		row := placementrank.NewMachineFacts(d.ID, d.Name, s.secretFill().Fact(d))
 		sum := assistantwire.MachineResourceSummary{
 			ID:    wireids.MachineID(d.ID),
 			Name:  d.Name,

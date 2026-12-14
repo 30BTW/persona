@@ -2625,6 +2625,23 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   whether the reading extension is shown a space, one memory call, the codes of its failures and the log. The root's
   extension memory tests run `assistant.memory` through a whole `Service`; the spaces read, a track's failure, the
   main track's, the frontmatter and the bounds are the component's own tests, on a fake `Host`.
+- **The secret fill** is `assistant/secretfill` (#7891, #20352, `docs/extensions/secret-providers.md` "Filling a page
+  in the browser"): whether a computer can take a fill of secrets into a page or an app now (the hub vouches for who
+  approves hand-off cards, this manager connects the computer, and its resident node announced the fill), why a
+  computer's node cannot take a secret, for a fill and for an Agent's hand-off, `machines_list`'s `secret_fill` fact,
+  and the fill's approval: Always rules that cover every item in a turn the user sent themselves, else the hand-off
+  card, which only an approval the hub relayed with the device it vouched for answers. The body of `secret_fill.go`
+  moved with the codemod (`server/scripts/assistant_extract/secretfill.map` has the replay command and the hand edits).
+  It holds no state, so the root makes it at each use through `s.secretFill()` and the `Service` gains no field. The
+  root keeps the file's name, `secret_fill.go`, for its side: the accessor, the `Host` adapter and one-line forwarders
+  for the exported `SecretFillReady` and `ApproveSecretFill` (the manager wires them into extmgr's `Options`) and for
+  `secretNodeMissing` (`secret_handoff.go`'s). Its `Host` is `platform.Base` and methods for the nodes' word on what
+  they announced (the adapter asks the physical devices, so the type assertion stays in the root, inside
+  `TestOptionalDeviceCapabilitiesAreAskedOfThePhysicalDevices`' scan), whether this manager connects a computer, the
+  provider extensions, whether a turn is the user's, the card, the hand-off claim and push it takes, and the two card
+  waits the root's tests shorten; no root type is in it. The root's fill tests run it through a whole `Service` on the
+  hand-off rig; the cases of a computer that cannot take a fill, the facts, the rules, the card, the approvals and the
+  refusals are the component's own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

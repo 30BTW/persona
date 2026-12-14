@@ -605,6 +605,13 @@ var movedClusters = []struct {
 	// Service methods, which the check does not read (feed_wire.go keeps serveInteractionHistory as a forwarder).
 	{"assistant", "assistant/feed", []string{"interaction_history"}, []string{"historyRecord", "historyTime",
 		"reanswerable"}},
+	// The secret fill (#7891, #20352): whether a computer can take a fill of secrets into a page or an app now, why its
+	// node cannot take a secret, machines_list's secret_fill fact and the fill's card or Always rules, a component that
+	// holds no state. The root keeps the file's name, secret_fill.go, for its side (the accessor, the Host adapter and
+	// the forwarders SecretFillReady, ApproveSecretFill and secretNodeMissing), so the row has no prefix. Every name
+	// that left was a Service method, which the check does not read, so the row lists none: the root may not declare
+	// again a name the package exports.
+	{"assistant", "assistant/secretfill", nil, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

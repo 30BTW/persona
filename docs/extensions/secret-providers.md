@@ -175,7 +175,7 @@ environment variable with the reference its value comes from (`{"GITHUB_TOKEN": 
 
 The assistant signs in to a site in the browser on a user's Mac (`browser_run`, ego lite) with values from the provider, and
 never holds them (#20352). Code: `server/internal/extmgr/browser_secrets.go` (the manager),
-`server/internal/assistant/secret_fill.go` (the card), `server/internal/node/browser_fill.go` (the node).
+`server/internal/assistant/secretfill/secret_fill.go` (the card), `server/internal/node/browser_fill.go` (the node).
 
 ```js
 await page.fill("@12", {secret: "op://Personal/Example Login/username"});
@@ -254,7 +254,7 @@ whole period off (retry). Codes split over one box per digit are not filled. A s
 
 `computer_run` fills a sign-in form in an app on a user's Mac (Cua Driver's `run_steps`) the same way, and the assistant
 never holds the values either (#20352). Code: `server/internal/extmgr/computer_secrets.go` (the manager),
-`server/internal/assistant/secret_fill.go` (the card), `server/internal/node/computer_fill.go` (the node).
+`server/internal/assistant/secretfill/secret_fill.go` (the card), `server/internal/node/computer_fill.go` (the node).
 
 ```json
 {"machine": "studio", "app": "Example Sign In", "steps": [
