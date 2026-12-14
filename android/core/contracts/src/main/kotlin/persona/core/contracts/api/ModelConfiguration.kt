@@ -195,7 +195,17 @@ data class ProviderModels(
     val machine: String = "",
     @SerialName("local_default") val localDefault: LocalCLIDefault? = null,
     @SerialName("effort_rule") val effortRule: String? = null,
-)
+    @SerialName("model_policy") val modelPolicy: String? = null,
+) {
+    fun toLauncherModels(): LauncherModels = LauncherModels(
+        agent = agent,
+        models = models,
+        locked = locked,
+        localDefault = localDefault,
+        effortRule = effortRule,
+        modelPolicy = modelPolicy,
+    )
+}
 
 /** The hub predates unified model configuration (its routes answer 404 without an error body). */
 class ModelConfigurationUnsupported : CoreTextException(CoreText.of(Key.ModelConfigurationUnsupported))

@@ -571,10 +571,12 @@ class HttpModelConfigurationTest {
     }
 
     @Test fun providerModelsAskTheHubAndOlderHubsHaveNone() = withHub { server, models ->
-        server.enqueue(MockResponse().setBody("""{"agent":"claude","machine":"desk","models":[{"id":"opus","name":"Opus","default":true}]}"""))
+        server.enqueue(MockResponse().setBody("""{"agent":"claude","machine":"desk","model_policy":"passthrough","models":[{"id":"opus","name":"Opus","default":true}]}"""))
         val list = models.providerModels("launcher.work", refresh = true)
         assertEquals("/api/v1/model-config/providers/launcher.work/models?refresh=1", (server.takeRequest().path).zhAny())
         assertEquals("desk", (list?.machine).zhAny())
+        assertEquals("passthrough", list?.modelPolicy)
+        assertEquals("passthrough", list?.toLauncherModels()?.modelPolicy)
         assertEquals(listOf("opus"), (list?.models?.map { it.id }).zhAny())
         assertTrue(list?.models?.single()?.isDefault == true)
         server.enqueue(MockResponse().setResponseCode(404).setBody("404 page not found"))

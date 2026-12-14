@@ -137,6 +137,8 @@ data class SettingsServices(
     val uiPlacements: persona.core.contracts.UIPlacementEditor? = null,
     /** Whether any paired hub announces `pane_home_space` (gates the Put in terminal preference); null defaults to shown. */
     val homeTerminalAvailable: kotlinx.coroutines.flow.Flow<Boolean>? = null,
+    /** Agent creation API for machine-scoped launcher model catalog reads (`/api/v1/machines/{id}/launchers/{name}/models`). */
+    val agentCreation: AgentCreationService? = null,
 )
 
 fun EntryProviderScope<NavKey>.settingsEntries(navigator: Navigator, services: SettingsServices? = null) {

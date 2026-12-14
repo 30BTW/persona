@@ -512,4 +512,24 @@
         <item quantity="one">Choose at most %1$d file</item>
         <item quantity="other">Choose at most %1$d files</item>
     </plurals>
+    <string name="settings_ext_list_restore_defaults">Restore defaults</string>
+    <string name="settings_ext_model_use_launcher_default">Use launcher default</string>
+    <string name="settings_ext_model_pick_launcher_first">Choose a launcher first</string>
+    <string name="settings_ext_model_custom_option">Custom model ID</string>
+    <string name="settings_ext_model_custom_placeholder">Enter model ID</string>
+    <string name="settings_ext_model_use_custom">Use custom ID</string>
+    <string name="settings_ext_model_loading">Loading models…</string>
+    <string name="settings_ext_model_load_failed">Could not load models for “%1$s”. Saved value is kept.</string>
+    <string name="settings_ext_model_unavailable_option">%1$s (unavailable)</string>
+    <string name="settings_ext_model_not_offered_warning">Model “%1$s” is not offered by “%2$s”. Choose an available model or clear it to use the launcher default.</string>
+    <string name="settings_ext_model_launcher_missing_warning">Launcher “%1$s” was not found. Pick an available launcher.</string>
+    <string name="settings_ext_model_without_launcher_warning">A model is set without a launcher. Choose a launcher so this model can be verified.</string>
+    <string name="settings_ext_model_locked_warning">“%1$s” fixes its own model, so this model override will not take effect.</string>
+    <string name="settings_ext_effort_use_default">Use model/launcher default</string>
+    <string name="settings_ext_effort_default_named">Use model/launcher default · %1$s</string>
+    <string name="settings_ext_effort_row_default">Default</string>
+    <string name="settings_ext_effort_row_default_named">Default · %1$s</string>
+    <string name="settings_ext_effort_unsupported_option">%1$s (unsupported)</string>
+    <string name="settings_ext_effort_not_supported_warning">Reasoning effort “%1$s” is not supported by this model.</string>
+    <string name="settings_ext_effort_model_no_levels">This model does not take a reasoning effort setting.</string>
 </resources>

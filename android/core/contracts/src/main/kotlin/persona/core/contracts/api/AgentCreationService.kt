@@ -211,6 +211,8 @@ data class LauncherModels(
     @SerialName("local_default") val localDefault: LocalCLIDefault? = null,
     /** Server-declared effort rule ("any", "listed", or "none"). Optional; null falls back to legacy client rules. */
     @SerialName("effort_rule") val effortRule: String? = null,
+    /** How this launcher's channel treats models outside [models]: `"fixed"` (listed only) or `"passthrough"` (any ID). */
+    @SerialName("model_policy") val modelPolicy: String? = null,
 )
 
 @Serializable

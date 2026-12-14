@@ -6,6 +6,7 @@ import persona.core.contracts.generated.ExtensionScheduleView
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -108,8 +109,8 @@ interface ExtensionManagement : ExtensionUi, ExtensionMarkets {
         setConfig(id, config)
 
     /**
-     * `PUT /api/v1/extensions/{id}/-/config?entry_lists=1&preserve_entries=1`: an immediate fixed-field save that keeps
-     * the hub's current entry lists intact while still returning the opted-in detail.
+     * `PUT /api/v1/extensions/{id}/-/config?entry_lists=1&object_lists=1&preserve_entries=1`: an immediate fixed-field
+     * save that keeps the hub's current entry lists and plain object lists intact while still returning the opted-in detail.
      */
     suspend fun setConfigPreservingEntries(id: String, config: JsonObject): ExtensionDetail = setConfig(id, config)
 
@@ -214,8 +215,14 @@ data class ExtensionField(
     val default: JsonElement? = null,
     val required: Boolean? = null,
     val enum: List<ExtensionChoice>? = null,
-    /** `uri | email | hostname`, or `machine` (one of the hub's machines, of the systems in [os]) / `launcher` (one of its launchers), both picked from a list. */
+    /** `uri | email | hostname | machine | launcher | model | effort`. */
     val format: String? = null,
+    /** format `model`: sibling string field (`format: launcher`) whose models this picker lists. */
+    @SerialName("launcher_field") val launcherField: String? = null,
+    /** format `model`: optional sibling string field (`format: machine`) scoping the model catalog. */
+    @SerialName("machine_field") val machineField: String? = null,
+    /** format `effort`: sibling string field (`format: model`) whose supported effort levels this picker lists. */
+    @SerialName("model_field") val modelField: String? = null,
     /** x-os of a `machine` field: the systems its machine may run (none is any). */
     val os: List<String>? = null,
     val pattern: String? = null,
@@ -248,6 +255,14 @@ data class ExtensionField(
     val picksLauncher: Boolean get() = type == "string" && enum == null && format == "launcher"
     /** A top-level list of flat entries, each owning its own write-only secret (#9504). */
     val isEntryList: Boolean get() = type == "array" && items?.type == "object" && secret != null && !items.fields.isNullOrEmpty()
+    /** A top-level plain list of structured objects without per-entry secrets (#26266). */
+    val isObjectList: Boolean get() = type == "array" && items?.type == "object" && secret == null && !items.fields.isNullOrEmpty()
+    /** Whether this list field declares a non-empty default array (clearing all rows must serialize an explicit `[]`). */
+    val hasNonEmptyDefaultList: Boolean get() = (fallback as? JsonArray)?.isNotEmpty() == true
+    /** A string field picking a model from a sibling launcher field (`format: model`, without fixed enum choices). */
+    val picksModel: Boolean get() = type == "string" && enum.isNullOrEmpty() && format == "model" && !launcherField.isNullOrBlank()
+    /** A string field picking a reasoning effort from a sibling model field (`format: effort`, without fixed enum choices). */
+    val picksEffort: Boolean get() = type == "string" && enum.isNullOrEmpty() && format == "effort" && !modelField.isNullOrBlank()
     /** Whether flipping a switch of it asks [confirm] first: only turning one on, and only with a sentence. */
     fun asksFirst(on: Boolean): Boolean = on && !confirm.isNullOrBlank()
 }

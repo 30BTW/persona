@@ -494,4 +494,24 @@
     <plurals name="settings_ext_upload_too_many">
         <item quantity="other">一次最多选 %1$d 个文件</item>
     </plurals>
+    <string name="settings_ext_list_restore_defaults">恢复默认</string>
+    <string name="settings_ext_model_use_launcher_default">使用启动器默认</string>
+    <string name="settings_ext_model_pick_launcher_first">请先选择启动器</string>
+    <string name="settings_ext_model_custom_option">自定义模型 ID</string>
+    <string name="settings_ext_model_custom_placeholder">输入模型 ID</string>
+    <string name="settings_ext_model_use_custom">使用自定义 ID</string>
+    <string name="settings_ext_model_loading">正在加载模型列表…</string>
+    <string name="settings_ext_model_load_failed">无法读取「%1$s」的模型列表，已保留当前值。</string>
+    <string name="settings_ext_model_unavailable_option">%1$s（不可用）</string>
+    <string name="settings_ext_model_not_offered_warning">模型「%1$s」不在「%2$s」提供的列表中。请改选可用模型，或清空以使用启动器默认。</string>
+    <string name="settings_ext_model_launcher_missing_warning">找不到启动器「%1$s」，请改选可用的启动器。</string>
+    <string name="settings_ext_model_without_launcher_warning">已填写模型但未选择启动器，请选择启动器以校验可用性。</string>
+    <string name="settings_ext_model_locked_warning">「%1$s」已固定模型，此处指定的模型不会生效。</string>
+    <string name="settings_ext_effort_use_default">使用模型/启动器默认</string>
+    <string name="settings_ext_effort_default_named">使用模型/启动器默认 · %1$s</string>
+    <string name="settings_ext_effort_row_default">默认</string>
+    <string name="settings_ext_effort_row_default_named">默认 · %1$s</string>
+    <string name="settings_ext_effort_unsupported_option">%1$s（不支持）</string>
+    <string name="settings_ext_effort_not_supported_warning">当前模型不支持思考强度「%1$s」。</string>
+    <string name="settings_ext_effort_model_no_levels">该模型不支持设置思考强度。</string>
 </resources>

@@ -494,4 +494,24 @@
     <plurals name="settings_ext_upload_too_many">
         <item quantity="other">一度に選べるのは %1$d ファイルまでです</item>
     </plurals>
+    <string name="settings_ext_list_restore_defaults">デフォルトに戻す</string>
+    <string name="settings_ext_model_use_launcher_default">ランチャーの既定を使う</string>
+    <string name="settings_ext_model_pick_launcher_first">先にランチャーを選択してください</string>
+    <string name="settings_ext_model_custom_option">カスタムモデルID</string>
+    <string name="settings_ext_model_custom_placeholder">モデルIDを入力</string>
+    <string name="settings_ext_model_use_custom">このIDを使う</string>
+    <string name="settings_ext_model_loading">モデルを読み込み中…</string>
+    <string name="settings_ext_model_load_failed">「%1$s」のモデル一覧を読み込めませんでした。保存済みの値は保持されます。</string>
+    <string name="settings_ext_model_unavailable_option">%1$s（利用不可）</string>
+    <string name="settings_ext_model_not_offered_warning">モデル「%1$s」は「%2$s」の提供一覧にありません。利用可能なモデルを選ぶか、空にして既定を使ってください。</string>
+    <string name="settings_ext_model_launcher_missing_warning">ランチャー「%1$s」が見つかりません。利用可能なランチャーを選んでください。</string>
+    <string name="settings_ext_model_without_launcher_warning">ランチャー未選択のままモデルが設定されています。確認のためランチャーを選んでください。</string>
+    <string name="settings_ext_model_locked_warning">「%1$s」はモデルが固定されているため、この指定は反映されません。</string>
+    <string name="settings_ext_effort_use_default">モデル/ランチャーの既定を使う</string>
+    <string name="settings_ext_effort_default_named">モデル/ランチャーの既定を使う · %1$s</string>
+    <string name="settings_ext_effort_row_default">既定</string>
+    <string name="settings_ext_effort_row_default_named">既定 · %1$s</string>
+    <string name="settings_ext_effort_unsupported_option">%1$s（非対応）</string>
+    <string name="settings_ext_effort_not_supported_warning">このモデルは思考の強さ「%1$s」に対応していません。</string>
+    <string name="settings_ext_effort_model_no_levels">このモデルは思考の強さの設定に対応していません。</string>
 </resources>

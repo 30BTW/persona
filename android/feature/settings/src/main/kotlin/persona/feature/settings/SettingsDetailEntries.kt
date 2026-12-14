@@ -67,6 +67,9 @@ fun EntryProviderScope<NavKey>.settingsDetailEntries(navigator: Navigator, servi
             onSubscriptions = { navigator.navigate(subscriptionsRoute(subscriptionsTitle, extension = route.extensionId)) },
             trust = services.extensionTrust.takeUnless { demo },
             models = services.models.takeUnless { demo },
+            launcherModels = services.agentCreation.takeUnless { demo }?.let { creation ->
+                { machineId, launcher -> creation.launcherModels(machineId, launcher) }
+            },
             onModel = { purposeId, owner -> navigator.navigate(ModelPurposeRoute(purposeId, owner)) })
     }
     entry<ConnectorRoute> { route ->

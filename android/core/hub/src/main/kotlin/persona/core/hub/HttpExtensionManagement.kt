@@ -718,8 +718,8 @@ class HttpExtensionManagement internal constructor(
         else -> null
     }
 
-    /** Every detail-returning settings request opts into entry lists so responses never hide the entry editor. */
-    private fun withEntryLists(path: String): String = "$path${if ('?' in path) '&' else '?'}entry_lists=1"
+    /** Every detail-returning settings request opts into entry lists and plain object lists so responses never hide those editors. */
+    private fun withEntryLists(path: String): String = "$path${if ('?' in path) '&' else '?'}entry_lists=1&object_lists=1"
 
     /** `/api/v1/extensions[/id/…]` (or `/api/v1/plugins`); an empty last segment keeps the trailing slash the detail route has. */
     private fun path(id: String? = null, vararg rest: String): String {
