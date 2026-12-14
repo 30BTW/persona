@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/ownerwordstest"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/progress/progresstest"
+	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -236,6 +238,35 @@ func TestOwnerWordsWorkspaceRoutes(t *testing.T) {
 		request("full", assistantwire.AssistantID, correct, http.StatusOK)
 		if n, err := h.store.PendingOwnerUtteranceCount(t.Context(), at); n != 0 || err != nil {
 			t.Fatalf("owner correction: %d, %v", n, err)
+		}
+	}
+}
+
+// A work event can outlive its deleted conversation. It must neither appear in
+// the preview nor block another machine's live session with the same name.
+func TestOwnerWordsBackfillSkipsDeletedSources(t *testing.T) {
+	ctx, st := t.Context(), moduleSettingsStore(t)
+	at := time.Now().UTC().Truncate(time.Second)
+	for i, machine := range []string{"old", "live"} {
+		if err := st.AddWorkEvent(ctx, db.WorkEvent{MachineID: machine, SessionID: "shared", At: at.Add(time.Duration(i) * time.Second),
+			Kind: source.OwnerInputEvent, Detail: map[string]any{"text": "Review the " + machine + " itinerary."}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.PutConversationDeletion(ctx, "old", "shared", json.RawMessage(`{"session_id":"shared"}`)); err != nil {
+		t.Fatal(err)
+	}
+	for _, dry := range []bool{true, false, false} {
+		var out bytes.Buffer
+		if err := ownerwords.Backfill(ctx, st, at, at.Add(time.Minute), dry, 10, &out); err != nil {
+			t.Fatalf("dry=%t: %v", dry, err)
+		}
+		if strings.Contains(out.String(), "old itinerary") || !strings.Contains(out.String(), "live itinerary") {
+			t.Errorf("dry=%t: unexpected backfill sample: %s", dry, out.String())
+		}
+		rows, err := st.OwnerUtterances(ctx, db.OwnerUtteranceQuery{Since: at, Until: at.Add(time.Minute), Limit: 10})
+		if err != nil || dry && len(rows) != 0 || !dry && (len(rows) != 1 || rows[0].MachineID != "live") {
+			t.Fatalf("dry=%t: queue after backfill: %+v, %v", dry, rows, err)
 		}
 	}
 }

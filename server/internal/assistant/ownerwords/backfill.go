@@ -230,21 +230,29 @@ func Backfill(ctx context.Context, st BackfillStore, since, until time.Time, dry
 	if err != nil {
 		return err
 	}
-	for _, k := range w.kept {
-		if dryRun {
-			break
-		}
-		stored, err := st.PutOwnerUtterance(ctx, k.row)
-		if err != nil {
-			return fmt.Errorf("store a line of %s: %w", k.row.MachineID, err)
-		}
-		if stored {
-			w.count(k.key).stored++
-		} else {
-			w.count(k.key).present++
+	all, count := w.kept, w.count
+	if !dryRun {
+		all = all[:0]
+		for _, k := range w.kept {
+			c := count(k.key)
+			stored, err := st.PutOwnerUtterance(ctx, k.row)
+			switch {
+			case errors.Is(err, db.ErrConversationDeleted):
+				// Deletion won after the window was read. Omit the line
+				// from the sample as well as the queue.
+				c.kept--
+				c.refused++
+				continue
+			case err != nil:
+				return fmt.Errorf("store a line of %s: %w", k.row.MachineID, err)
+			case stored:
+				c.stored++
+			default:
+				c.present++
+			}
+			all = append(all, k)
 		}
 	}
-	all, count := w.kept, w.count
 
 	mode := "written"
 	if dryRun {

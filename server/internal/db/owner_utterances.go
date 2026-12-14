@@ -226,6 +226,12 @@ func (d *DB) PruneOwnerUtterances(ctx context.Context, before time.Time) error {
 // OwnerInputEventsBetween are the session_work_events of kind in [from, to), oldest first: the owner-input record's
 // events the backfill of owner_utterances reads (WorkEvents reads every kind, up to now).
 func (d *DB) OwnerInputEventsBetween(ctx context.Context, kind string, from, to time.Time) ([]WorkEvent, error) {
+	// Work events survive until age pruning. Exclude deleted sources here
+	// so read-only samples and triage previews never receive their words.
+	var deleted map[string]struct{}
+	if _, err := d.Setting(ctx, ConversationDeletionsKey, &deleted); err != nil {
+		return nil, err
+	}
 	rows, err := d.pool.Query(ctx, `SELECT at, machine_id, session_id, kind, detail FROM session_work_events
 		WHERE kind = $1 AND at >= $2 AND at < $3 ORDER BY at, id`, kind, from.UTC(), to.UTC())
 	if err != nil {
@@ -238,6 +244,9 @@ func (d *DB) OwnerInputEventsBetween(ctx context.Context, kind string, from, to 
 		var b []byte
 		if err := rows.Scan(&e.At, &e.MachineID, &e.SessionID, &e.Kind, &b); err != nil {
 			return nil, err
+		}
+		if _, gone := deleted[conversationDeletionKey(e.MachineID, e.SessionID)]; gone {
+			continue
 		}
 		_ = json.Unmarshal(b, &e.Detail)
 		out = append(out, e)

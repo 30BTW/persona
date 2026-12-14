@@ -435,3 +435,41 @@ func TestStoredNamesAreTheTables(t *testing.T) {
 		}
 	}
 }
+
+// The source may be deleted between reading the window and writing the line.
+type backfillWriteFailure struct {
+	*ownerwordstest.Store
+	err error
+}
+
+func (s backfillWriteFailure) PutOwnerUtterance(ctx context.Context, r db.OwnerUtteranceRow) (bool, error) {
+	if r.SessionID == "gone" {
+		return false, s.err
+	}
+	return s.Store.PutOwnerUtterance(ctx, r)
+}
+
+func TestBackfillDeletionDuringWrite(t *testing.T) {
+	at := time.Now().UTC()
+	st := backfillWriteFailure{Store: &ownerwordstest.Store{Lines: []db.SearchHitRow{
+		{MachineID: "hub", SessionID: "gone", ItemID: "first", Role: "user", TS: at, Body: "Private reminder."},
+		{MachineID: "hub", SessionID: "kept", ItemID: "second", Role: "user", TS: at, Body: "Plan the trip."},
+	}}}
+	var out bytes.Buffer
+	run := func() error {
+		out.Reset()
+		return ownerwords.Backfill(t.Context(), st, at, at.Add(time.Minute), false, 2, &out)
+	}
+	st.err = errors.New("store unavailable")
+	if err := run(); !errors.Is(err, st.err) {
+		t.Fatalf("unexpected store error: %v", err)
+	}
+	st.err = db.ErrConversationDeleted
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := reportRow(out.String(), "total"); !slices.Equal(got, []string{"2", "1", "1", "0", "1", "0"}) ||
+		strings.Contains(out.String(), "Private reminder") || !strings.Contains(out.String(), "Plan the trip.") {
+		t.Fatalf("unexpected report after deletion: %s", out.String())
+	}
+}
