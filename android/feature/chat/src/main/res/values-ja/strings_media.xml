@@ -14,6 +14,10 @@
     <plurals name="chat_files_more">
         <item quantity="other">ほか%1$d個のファイル</item>
     </plurals>
+    <plurals name="chat_reply_files_count">
+        <item quantity="other">%1$d件のファイル</item>
+    </plurals>
+    <string name="chat_reply_picture_actions">ファイル操作</string>
     <string name="chat_files_show_less">閉じる</string>
     <string name="chat_composer_video_placeholder">[動画]</string>
     <string name="chat_paste_image">ペースト</string>

@@ -92,9 +92,9 @@ internal fun messageModel(raw: String, from: String? = null, user: Boolean = fal
     val parts = buildList {
         var offset = 0
         fun plain(value: String) {
-            val shown = messageText(value)
+            val shown = messageText(value, files = user)
             images += shown.images
-            files += shown.files
+            files += if (user) shown.files else replyPathsInText(shown.text, shown.images)
             shown.text.takeIf { it.isNotBlank() }?.let { add(MessagePart.Text(it)) }
         }
         messageTag.findAll(text).forEach { match ->
@@ -113,7 +113,8 @@ internal fun messageModel(raw: String, from: String? = null, user: Boolean = fal
     }
     val photos = images.distinct()
     val sent = attached.map { it.path }.toSet()
-    return MessageModel(parts, photos, files.distinct().filterNot { it in photos || it in sent }.take(6), contexts, fromCard = card != null, attached = attached, cardTag = card?.second)
+    val fileLimit = if (user) 6 else REPLY_FILE_CANDIDATE_LIMIT
+    return MessageModel(parts, photos, files.distinct().filterNot { it in photos || it in sent }.take(fileLimit), contexts, fromCard = card != null, attached = attached, cardTag = card?.second)
 }
 
 internal fun messageParts(text: String, from: String? = null): List<MessagePart> = messageModel(text, from).parts

@@ -15,6 +15,11 @@
         <item quantity="one">%1$d more file</item>
         <item quantity="other">%1$d more files</item>
     </plurals>
+    <plurals name="chat_reply_files_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="chat_reply_picture_actions">File options</string>
     <string name="chat_files_show_less">Show less</string>
     <string name="chat_composer_video_placeholder">[Video]</string>
     <string name="chat_paste_image">Paste</string>

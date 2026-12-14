@@ -14,6 +14,10 @@
     <plurals name="chat_files_more">
         <item quantity="other">还有 %1$d 个文件</item>
     </plurals>
+    <plurals name="chat_reply_files_count">
+        <item quantity="other">%1$d 个文件</item>
+    </plurals>
+    <string name="chat_reply_picture_actions">文件操作</string>
     <string name="chat_files_show_less">收起</string>
     <string name="chat_composer_video_placeholder">[视频]</string>
     <string name="chat_paste_image">粘贴</string>
