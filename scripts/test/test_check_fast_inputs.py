@@ -46,7 +46,7 @@ FAKE_GOFMT = ('#!/bin/sh\nprintf "%s|%s\\n" "${PERSONA_HEAVY_SLOT_HELD:-}" "$*" 
 GUARD_PACKAGES = ("./internal/lazyre ./internal/archguard ./internal/tzguard ./plugins ./internal/i18n ./internal/prompts "
                   "./internal/hub/storeguard")
 GUARD_RUN_PACKAGES = ("./internal/hub ./internal/assistant ./internal/assistant/models ./internal/update "
-                      "./cmd/persona-hub ./cmd/persona-manager ./cmd/persona-node")
+                      "./cmd/persona-hub ./cmd/persona-manager ./cmd/persona-node ./internal/upgrade ./internal/hubcli")
 
 
 @unittest.skipUnless(shutil.which("timeout") or shutil.which("gtimeout"), "check-fast.sh needs GNU timeout")
@@ -585,7 +585,7 @@ class CheckFastServerInputsTests(unittest.TestCase):
                 self.assertEqual(1, len(self.guard_run_call()), out)
                 self.assertTrue(self.guard_run_call()[0].endswith(
                     " ./internal/hub ./internal/assistant/models ./internal/update ./cmd/persona-hub"
-                    " ./cmd/persona-manager ./cmd/persona-node"), out)
+                    " ./cmd/persona-manager ./cmd/persona-node ./internal/upgrade ./internal/hubcli"), out)
                 self.assertIn(self.ASSISTANT_INFO_COMPONENTS + " (internal/assistant/launch)", out)
                 self.assertIn("left to the PR gate (scripts/ci/affected.sh) and CI on main", out)
 

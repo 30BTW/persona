@@ -590,10 +590,11 @@ job_go() {  # $1 = a package dir (internal/foo, cmd/bar, plugins/baz) or ALL for
 GO_GUARD_PKGS=(./internal/lazyre ./internal/archguard ./internal/tzguard ./plugins ./internal/i18n ./internal/prompts
   ./internal/hub/storeguard)
 GO_GUARD_TEST_PKGS=(./internal/hub ./internal/assistant ./internal/assistant/models ./internal/update ./cmd/persona-hub
-  ./cmd/persona-manager ./cmd/persona-node)
+  ./cmd/persona-manager ./cmd/persona-node ./internal/upgrade ./internal/hubcli)
 GO_GUARD_TESTS='^(TestHubAnswersOnlyItsOwnRoutes|TestHubDoesNotImportTheManager|TestHubCallsNoModel|TestHubStoreStaysSmall'\
 '|TestTheHubOpensNoneOfTheManagersFiles'\
 '|TestTheLaunchersSealedFieldsAreReSealed'\
+'|TestPublishedHubPolicy|TestBridgePolicy.*|TestPreflightExportsCompiledDeclaration'\
 '|TestOneBuild|TestPersonaHubDoesNotLinkTheManager|TestPersonaManagerDoesNotLinkTheHub'\
 '|TestPersonaNodeDoesNotLinkTheHubOrTheManager'\
 '|TestGolden.*|TestNoWholeListMCPToolGoldens|TestWireSamples|TestRouteScopes|TestEveryExtensionRouteIsBounded'\

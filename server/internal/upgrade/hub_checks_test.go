@@ -50,13 +50,21 @@ func TestCandidatePreflightLegacyWebDevManifest(t *testing.T) {
 	}
 }
 
-func publishedCandidateRequest(t *testing.T, facts string) string {
+func publishedCandidateRequest(t *testing.T, protocol int, facts string) string {
 	t.Helper()
 	declaration, err := upgrade.PublishedHubPolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fmt.Sprintf(`{"format":1,"policy":%s,"snapshot":{"build":10,"protocol":%d%s}}`, declaration, proto.Protocol, facts)
+	// An empty installation reports one false predicate per declared rule.
+	var rules struct{ Config, Retired []json.RawMessage }
+	if err := json.Unmarshal(declaration, &rules); err != nil {
+		t.Fatal(err)
+	}
+	config, _ := json.Marshal(make([]bool, len(rules.Config)))
+	references, _ := json.Marshal(make([]bool, len(rules.Retired)))
+	return fmt.Sprintf(`{"format":1,"policy":%s,"snapshot":{"build":10,"protocol":%d,"config":%s,"references":%s%s}}`,
+		declaration, protocol, config, references, facts)
 }
 
 func TestCandidatePreflightChecksProjectedMilestones(t *testing.T) {
@@ -86,7 +94,7 @@ func TestCandidatePreflightChecksProjectedMilestones(t *testing.T) {
 		{"legacy generation-only caller", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			request := publishedCandidateRequest(t, generations+tc.facts)
+			request := publishedCandidateRequest(t, proto.Protocol, generations+tc.facts)
 			var out bytes.Buffer
 			err := upgrade.ServeHubPreflightWithChecks(t.Context(), strings.NewReader(request), &out, 10, upgrade.HubMigrationRegistry(), compatibility, nil)
 			if err != nil {
@@ -183,9 +191,9 @@ func TestPublishedPolicyAndCandidateAgree(t *testing.T) {
 		t.Fatalf("unexpected preflight or client inventory requirement: %s", declaration)
 	}
 	for _, protocol := range []int{0, proto.Protocol} {
-		payload := fmt.Sprintf(`{"format":1,"policy":%s,"snapshot":{"build":10,"protocol":%d,"clients":[
-			{"initiating":true},{"active":true,"build":%d,"protocol":%d,"min_hub_protocol":%d}]}}`,
-			declaration, protocol, proto.MinAppBuild, proto.MinClientProtocol, proto.Protocol)
+		clients := fmt.Sprintf(`,"clients":[{"initiating":true},{"active":true,"build":%d,"protocol":%d,"min_hub_protocol":%d}]`,
+			proto.MinAppBuild, proto.MinClientProtocol, proto.Protocol)
+		payload := publishedCandidateRequest(t, protocol, clients)
 		var output bytes.Buffer
 		if err := upgrade.ServeHubPreflight(t.Context(), strings.NewReader(payload), &output, 10); err != nil ||
 			strings.Contains(output.String(), "initiating_client") != enabled || strings.Contains(output.String(), "active_clients") {
@@ -211,7 +219,7 @@ func TestCandidateRejectsInconsistentDeclarations(t *testing.T) {
 		{"different build floor", fmt.Sprintf(`{"format":1,"client":{"min_app_build":%d}}`, proto.MinAppBuild+1), proto.Protocol},
 		{"different protocol floor", fmt.Sprintf(`{"format":1,"client":{"min_client_protocol":%d}}`, proto.MinClientProtocol+1), proto.Protocol},
 		{"different reverse check", `{"format":1,"client":{"check_client_hub_floor":true}}`, proto.Protocol},
-		{"different extension check", `{"format":1,"extensions":true}`, proto.Protocol},
+		{"different extension check", fmt.Sprintf(`{"format":1,"extensions":%t}`, !hubPolicy(t, string(declaration)).ReadsExtensions()), proto.Protocol},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			payload := fmt.Sprintf(`{"format":1,"policy":%s,"snapshot":{"build":10,"protocol":%d}}`, test.policy, test.protocol)
@@ -371,7 +379,7 @@ func assertHubChecks(t *testing.T, policy upgrade.HubPolicy, snapshot upgrade.Hu
 }
 
 func TestCandidatePreflightProtocolIsReadOnlyAndBounded(t *testing.T) {
-	payload := publishedCandidateRequest(t, "")
+	payload := publishedCandidateRequest(t, proto.Protocol, "")
 	var output bytes.Buffer
 	if err := upgrade.ServeHubPreflight(t.Context(), strings.NewReader(payload), &output, 10); err != nil ||
 		!strings.Contains(output.String(), `"checks":[]`) {
@@ -419,7 +427,7 @@ printf '%s' '{"format":1,"checks":[]}'`, true, false},
 }
 
 func TestCandidatePreflightChecksActiveDatabaseWrites(t *testing.T) {
-	payload := publishedCandidateRequest(t, `,"database_generations":{"hub":2,"manager":2}`)
+	payload := publishedCandidateRequest(t, proto.Protocol, `,"database_generations":{"hub":2,"manager":2}`)
 	var out bytes.Buffer
 	if err := upgrade.ServeHubPreflight(t.Context(), strings.NewReader(payload), &out, 10); err != nil {
 		t.Fatal(err)
@@ -464,7 +472,7 @@ func TestCandidatePreflightChecksActiveDatabaseWrites(t *testing.T) {
 }
 
 func TestCandidatePreflightBlocksContractMigrationDDL(t *testing.T) {
-	payload := publishedCandidateRequest(t, `,"database_generations":{"hub":1,"manager":1}`)
+	payload := publishedCandidateRequest(t, proto.Protocol, `,"database_generations":{"hub":1,"manager":1}`)
 	contractCheck := func(track db.MigrationTrack) ([]db.MigrationContractViolation, error) {
 		if track == db.ManagerMigrationTrack() {
 			return []db.MigrationContractViolation{{

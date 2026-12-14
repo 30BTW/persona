@@ -94,9 +94,11 @@ class CheckFastGoGuardListTests(unittest.TestCase):
         packages, test_packages, pattern = go_guard_lists()
         self.assertTrue({"./internal/i18n", "./internal/prompts"} <= set(packages), packages)
         self.assertTrue({"./internal/hub", "./internal/assistant", "./internal/update", "./cmd/persona-hub",
-                         "./cmd/persona-manager", "./cmd/persona-node"} <= set(test_packages), test_packages)
+                         "./cmd/persona-manager", "./cmd/persona-node", "./internal/upgrade",
+                         "./internal/hubcli"} <= set(test_packages), test_packages)
         entries = set(re.fullmatch(r"\^\((.+)\)\$", pattern).group(1).split("|"))
-        for entry in ("TestOneBuild", "TestPersonaHubDoesNotLinkTheManager", "TestPersonaManagerDoesNotLinkTheHub",
+        for entry in ("TestPublishedHubPolicy", "TestBridgePolicy.*", "TestPreflightExportsCompiledDeclaration",
+                      "TestOneBuild", "TestPersonaHubDoesNotLinkTheManager", "TestPersonaManagerDoesNotLinkTheHub",
                       "TestPersonaNodeDoesNotLinkTheHubOrTheManager", "TestGolden.*", "TestNoWholeListMCPToolGoldens",
                       "TestWireSamples", "TestRouteScopes", "TestEveryExtensionRouteIsBounded", "TestPromptSizeRatchet",
                       "TestSupervisionPolicySizeBudget", "TestModelPurposesDescribeThemselves"):
