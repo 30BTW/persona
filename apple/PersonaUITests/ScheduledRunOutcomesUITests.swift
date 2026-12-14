@@ -54,13 +54,13 @@ final class ScheduledRunOutcomesUITests: XCTestCase {
         let app = launch()
         openRoutines(app)
 
-        // Task list distinguishes accepted ("已接收"), running ("运行中"), and unconfirmed ("结果未确认").
+        // Task list distinguishes accepted (「已接收」), running (「运行中」), and unconfirmed ("Result unconfirmed").
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已接收")).firstMatch.waitForExistence(timeout: 5),
                       "accepted phase not shown on Scheduled Tasks:\n\(app.debugDescription)")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "运行中")).firstMatch.exists,
                       "running phase not shown on Scheduled Tasks:\n\(app.debugDescription)")
 
-        // Open Run History ("全部运行记录") and verify all phases: accepted, running, unconfirmed (with source chat label),
+        // Open Run History (「全部运行记录」) and verify all phases: accepted, running, unconfirmed (with source chat label),
         // unknown future phase (unconfirmed), confirmed succeeded, failed, and owner-skipped.
         let allRuns = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "全部运行记录")).firstMatch
         reach(allRuns, in: app, swipes: 8)
@@ -125,7 +125,7 @@ final class ScheduledRunOutcomesUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已完成")).firstMatch.waitForExistence(timeout: 5),
                       "delayed completion did not update task summary to 已完成:\n\(app.debugDescription)")
 
-        // Legacy hub fallback: omit run_states and verify legacy runs render as "已运行" without crashing or false completion.
+        // Legacy hub fallback: omit run_states and verify legacy runs render as "Ran" without crashing or false completion.
         try setMode("legacy")
         app.terminate()
         let legacyApp = launch()

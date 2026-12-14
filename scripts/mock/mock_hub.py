@@ -2960,8 +2960,7 @@ def apply_schedule_outcomes_mode(mode):
     return {"ok": False, "mode": mode}
 
 
-if os.environ.get("MOCK_SCHEDULE_OUTCOMES") in ("1", "phases", "settled", "legacy"):
-    apply_schedule_outcomes_mode("phases" if os.environ.get("MOCK_SCHEDULE_OUTCOMES") == "1" else os.environ.get("MOCK_SCHEDULE_OUTCOMES"))
+# MOCK_SCHEDULE_OUTCOMES, which starts the hub in one of these modes, is scripts/mock/schedule_outcomes_mock.py's (#32067).
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
