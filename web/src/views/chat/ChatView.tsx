@@ -15,6 +15,7 @@ import { conversationPage } from "../../lib/conversation-page";
 import { navigate, subscribeRoute, syncRouteAfterReplace, type SessionView } from "../../lib/router";
 import { canShowTerminal, composerSlot, otherView, terminalWaits, useSessionView, viewOnlyRow } from "../../lib/session-view";
 import { invalidateOverviewPanel } from "../../lib/use-shortcuts";
+import { runShortcut } from "../../lib/shortcuts";
 import { resumeInTerminal, terminalResume } from "../../lib/agent-resume";
 import { openLink } from "../../lib/links";
 import { closePanel, getPanel, openPanel, togglePanel, usePanel, useSidePanelHeader, type Panel } from "../../lib/panel";
@@ -76,7 +77,7 @@ import { Icon } from "../../ui/icons";
 import { subscribe as subscribeLook } from "../../ui/look";
 import { warmMarkdown } from "../../ui/MarkdownOnDemand";
 import { CodeTerminal } from "../../ui/code-terminal";
-import { useSidebarDerivedNav } from "../../lib/labs";
+import { useSidebarDerivedNav, workspaceLab } from "../../lib/labs";
 import { locateInSidebar, sidebarLocateTarget, type SidebarLocateTarget } from "../../lib/sidebar-api";
 import { HOME_FEATURE } from "../../lib/shell-entry";
 const SessionRelationBar = lazy(() => import("./SessionRelationBar").then((m) => ({ default: m.SessionRelationBar })));
@@ -5397,6 +5398,18 @@ export const Header = memo(function Header({
     ? () => openSideTerminal(session.machine_id, session.session_id)
     : undefined;
   const showFiles = Boolean(session && !assistant && session.cwd);
+  // Settings › Labs › "Right-hand workspace" (#30419): the side panel's own buttons fold into one Workspace button, in an
+  // Agent chat Files' place, in a Persona chat Tasks'; Screen and Terminal are its tabs (⌘J and ⋯ still switch the middle).
+  // As ⌘B it closes the panel or brings back the one closed last, else Files or Tasks.
+  const workspaceAgent = !chrome && showFiles && workspaceLab();
+  const workspace = workspaceAgent || Boolean(!chrome && assistant && placement && workspaceLab());
+  const toWorkspace = (first: () => void) => ({
+    label: t("chat-chatview.workspace"),
+    icon: "workspace" as const,
+    pressed: Boolean(panel),
+    checked: Boolean(panel),
+    onSelect: () => { if (!runShortcut("right-panel")) first(); },
+  });
   const flipView = () => view && onView?.(otherView(view));
   const openFiles = () => session && togglePanel({ kind: "files", mid: session.machine_id, sid: session.session_id, cwd: session.cwd });
   const openGit = () => session && togglePanel({ kind: "git", mid: session.machine_id, sid: session.session_id, cwd: session.current_cwd || session.current_worktree || session.cwd });
@@ -5496,11 +5509,13 @@ export const Header = memo(function Header({
         : undefined;
   const offeredHeaderActions: ChatHeaderOfferedAction[] = [];
   if (placement) {
+    const tasks = () => placement.onSelect(CONVERSATION_TASKS);
     offeredHeaderActions.push({
       id: CONVERSATION_TASKS,
       pressed: placement.checked,
       checked: placement.checked,
-      onSelect: () => placement.onSelect(CONVERSATION_TASKS),
+      onSelect: tasks,
+      ...(workspace && assistant && toWorkspace(tasks)),
     });
   }
   if (resolvedLocateTarget) {
@@ -5538,6 +5553,8 @@ export const Header = memo(function Header({
       active: here("files") || here("git"),
       checked: here("files"),
       onSelect: openFiles,
+      // with the terminal's dot while it waits on a dialog
+      ...(workspaceAgent && { ...toWorkspace(openFiles), attentionDot: termDot ? { terminalWaits: true } : undefined }),
     });
   }
   if (showNewChatButton) {
@@ -5609,7 +5626,7 @@ export const Header = memo(function Header({
       onSelect: () => { if (agentArchiveOffer !== "busy") void archiveAgent(session, false, appArchiveDeps); },
     });
   }
-  if (showTerminal && phone && !(isAgentMenu && !chrome && terminalVisible)) {
+  if (showTerminal && (phone || workspaceAgent) && !(isAgentMenu && !chrome && terminalVisible)) {
     offeredHeaderActions.push({
       id: CONVERSATION_TERMINAL,
       menuKey: "terminal",
@@ -5994,9 +6011,9 @@ export const Header = memo(function Header({
         </span>
       )}
       {/* at every width, a press away (the owner, 2026-12-04): on a phone too, beside the ⋯ rather than in it */}
-      {screenOffered && <IconButton icon="monitor" label={t("chat-chatview.screen")} onClick={openScreen} active={screenOpen} />}
+      {screenOffered && !workspace && <IconButton icon="monitor" label={t("chat-chatview.screen")} onClick={openScreen} active={screenOpen} />}
       {/* the terminal: one button to the other view at every width (cindy's terminal is one of its right sidebar's tabs) */}
-      {view && onView && !toolbarHasTerminal && (terminalVariant === "icon-label" ? (
+      {view && onView && !toolbarHasTerminal && !workspaceAgent && (terminalVariant === "icon-label" ? (
         <ChatHeaderActions action={{
           key: CONVERSATION_TERMINAL,
           icon: view === "chat" ? "terminal" : "chat",

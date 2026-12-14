@@ -56,6 +56,7 @@
   "link_todo": "ToDoにリンク…",
   "attach": "ライブ接続",
   "files": "ファイル",
+  "workspace": "ワークスペース",
   "review_changes": "変更をレビュー",
   "interrupt": "中断",
   "session_overview": "セッションの概要",

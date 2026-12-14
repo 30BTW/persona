@@ -3,14 +3,16 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { parseDocument } from "./configuration/contract";
 import { WORKSPACE_LAB_KEY, workspaceLabsSource } from "./labs-workspace";
+import * as header from "./labs";
 import * as sidePanel from "./workspace";
 
 const workspaceLab = sidePanel.workspaceLab;
 
 afterEach(() => localStorage.clear());
 
-it("writes the key the side panel reads", () => {
+it("writes the key the side panel and the chat header read", () => {
   expect(WORKSPACE_LAB_KEY).toBe(sidePanel.WORKSPACE_LAB_KEY);
+  expect(WORKSPACE_LAB_KEY).toBe(header.WORKSPACE_LAB_KEY);
 });
 
 it("offers a browser-local trial that starts off and can be saved and reset", async () => {
