@@ -431,7 +431,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		UpdateHandoffGrace:     func() time.Duration { return nodeupdate.HandoffGrace(svc.hello(context.Background())) },
 		PromptLanguage:         func() string { return answerLanguage(svc.hello(context.Background()).Locale) },
 		OnConnected:            func(machine string) { svc.NodeConnected(ctx, machine) },
-		OnResumed:              func(machine string) { svc.startNodeReachable(ctx, machine) },
+		OnResumed:              func(machine string) { svc.NodeConnected(ctx, machine) },
 		// The messages held for a machine's Agents changed (devices held.go): its rows again, nothing else of a list.
 		HeldChanged: func(machine string) { svc.publishSessions(machine) },
 		NodeUpdateFailed: func(machine, name, from, target string) { // an automatic update failed for good (#24921): the owner is pushed
