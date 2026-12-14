@@ -47,6 +47,7 @@
     "@xterm/xterm": "6.0.0",
     "docx-preview": "^0.4.1",
     "dompurify": "^3.4.17",
+    "es-module-lexer": "2.3.2",
     "html-to-image": "1.11.13",
     "jszip": "^3.10.1",
     "katex": "0.18.10",

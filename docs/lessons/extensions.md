@@ -135,6 +135,10 @@
 
 ## Custom Web page authorization
 
+- A sandboxed frame can still navigate itself. Its own `connect-src` does not cover that navigation. On Web,
+  put the guest `srcdoc` inside a second opaque document with `frame-src 'none'` so the embedding policy blocks
+  the request. Verified Electron already blocks the navigation and refuses nested sandbox launches. Bind the
+  private bridge port to the actual guest window, not just the `null` origin shared by opaque frames.
 - Check the size of a page before encoding and the size of its response after encoding. Go's JSON encoder can turn
   a single `<` into six bytes. Relative imports and `url()` belong to the file that refers to them; resolve them
   against the seal before the stylesheet loses its directory in the sandbox. Never copy an arbitrary URL into the frame.
@@ -151,8 +155,8 @@
   off until explicitly enabled. Revocations imported from old grants have no consent digest or provenance. Treat
   a missing match as false and read the revocation separately: a SQL `NULL` cannot scan into a Go `bool` (#31301).
 - Keep a custom page's declarative alias on the declarative renderer and action route. Dispatch its privileged
-  actions only with the running instance's exact grant. A frame's browser-trusted click can authorize one
-  synchronous worker callback. Startup, hover, timers and promise continuations cannot borrow it.
+  actions only with the running instance's exact grant. A browser-trusted click can authorize one call during
+  event dispatch. Startup, hover and timers cannot borrow it.
 - Use the manager's full discovery list to resolve a pushed Web bundle by extension and page ID. The sidebar
   projection only has `nav_page` places. Handle the push in both Web renderers so a custom subpage opens with the
   same authorization gate.
