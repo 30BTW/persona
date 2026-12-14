@@ -497,6 +497,12 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		seenPerson  = map[string]bool{}
 		absorbed    = map[string]bool{}
 		contractTxt []string
+		// Pass-scoped contract bigram cache (bounded by contractBigramCacheMaxEntries / residentBigramCacheMaxBytes).
+		contractSets      []norm.BigramSet
+		contractSetsBytes int
+		contractSetsFull  bool
+		// Strictly pass-scoped polarity and class cache; discarded on return.
+		classifyCache standingClassifyCache
 		// Tracks confirmed-hard ledger items excluded before resident selection so runtime absence alerts fire once.
 		confirmedHardPreExcluded = map[string]entry.ExitTraceItem{}
 	)
@@ -523,6 +529,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		WireApplicabilityActive:     opts.WireApplicabilityActive,
 		NonMainEntityRecallVerified: opts.NonMainEntityRecallVerified,
 		YieldStats:                  opts.YieldStats,
+		classifyCache:               &classifyCache,
 	}
 	if effOpts.AllocMode == "" {
 		effOpts.AllocMode = views.allocMode
@@ -746,7 +753,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 			l1LatestDay = lastDay
 		}
 		isUserOrSeed := r.UserEdited || strings.EqualFold(r.Origin, "user_authored") || strings.EqualFold(r.Origin, "seed_confirmed")
-		effPermPol := entry.ClassifyPermissionPolarity(rawText, r.PermissionPolarity)
+		effPermPol := classifyCache.permissionPolarity(rawText, r.PermissionPolarity)
 		if (r.GuardrailExempt || bucket == BucketGuardrail) && effPermPol == "" {
 			effPermPol = entry.PermissionNeutral
 		}
@@ -1401,9 +1408,9 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		if e == nil || !idRe.MatchString(e.ID) {
 			continue
 		}
-		hc, ok := HotSlotCandidate(st, e, tpl, now)
+		hc, ok := hotSlotCandidateCached(st, e, tpl, now, &classifyCache)
 		if !ok && hasMainContract && l1LatestDay != "" {
-			hc, ok = UnabsorbedRuleHotCandidate(st, e, tpl, l1LatestDay, now)
+			hc, ok = unabsorbedRuleHotCandidateCached(st, e, tpl, l1LatestDay, now, &classifyCache)
 		}
 		if ok {
 			if effOpts.UnifiedLine {
@@ -1415,7 +1422,39 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 			}
 			if !hc.Pinned {
 				refAbsorbed := e.LedgerRef != "" && inCands[strings.TrimSpace(e.LedgerRef)]
-				if absorbed[baseLineageID(e.ID)] || refAbsorbed || slices.ContainsFunc(contractTxt, func(t string) bool { return norm.Jaccard(StripStandingTag(t), StripStandingTag(hc.Text)) >= sameRule }) {
+				textAbsorbed := false
+				if !absorbed[baseLineageID(e.ID)] && !refAbsorbed && len(contractTxt) > 0 {
+					for !contractSetsFull && len(contractSets) < len(contractTxt) {
+						if len(contractSets) >= contractBigramCacheMaxEntries {
+							contractSetsFull = true
+							break
+						}
+						bs := norm.NewBigramSet(StripStandingTag(contractTxt[len(contractSets)]))
+						sz := estimateBigramSetBytes("", bs)
+						if contractSetsBytes+sz > residentBigramCacheMaxBytes {
+							contractSetsFull = true
+							break
+						}
+						contractSets = append(contractSets, bs)
+						contractSetsBytes += sz
+					}
+					hcSet := norm.NewBigramSet(StripStandingTag(hc.Text))
+					for i := range contractSets {
+						if norm.JaccardSetsAtLeast(contractSets[i], hcSet, sameRule) {
+							textAbsorbed = true
+							break
+						}
+					}
+					if !textAbsorbed && len(contractSets) < len(contractTxt) {
+						for i := len(contractSets); i < len(contractTxt); i++ {
+							if norm.JaccardSetsAtLeast(norm.NewBigramSet(StripStandingTag(contractTxt[i])), hcSet, sameRule) {
+								textAbsorbed = true
+								break
+							}
+						}
+					}
+				}
+				if absorbed[baseLineageID(e.ID)] || refAbsorbed || textAbsorbed {
 					if wantTrace {
 						deferredImportant = append(deferredImportant, e)
 					}
@@ -1432,7 +1471,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		isGuard := entry.IsGuardrailExempt(e) && entry.CanExemptGuardrail(e)
 		isHighPri := entry.IsTrueUserOwned(e) || isSeedConfirmedEntry(e) || isGuard
 		if isHighPri {
-			if c, ok := curatedCandidateWithMode(st, e, tpl, effOpts.UnifiedLine); ok {
+			if c, ok := curatedCandidateWithModeCached(st, e, tpl, effOpts.UnifiedLine, &classifyCache); ok {
 				if isAppProfile && c.Bucket == BucketProfile {
 					if portraitCovered[baseLineageID(e.ID)] {
 						continue
@@ -1465,7 +1504,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 		// L0 entries not already covered by a portrait claim participate in the
 		// personal-detail retention gate even when hasMainProfile is true.
 		if isAppProfile && !portraitCovered[baseLineageID(e.ID)] && isPersonalDetailEntry(e) && (e.Status == entry.Stable || entry.IsTrueUserOwned(e) || isSeedConfirmedEntry(e)) {
-			if c, ok := curatedCandidateWithMode(st, e, tpl, true); ok {
+			if c, ok := curatedCandidateWithModeCached(st, e, tpl, true, &classifyCache); ok {
 				c.BasicIdentity = isBasicIdentityEntry(e)
 				c.PersonalDetail = !c.BasicIdentity
 				it := entryToExitItemWithResolvedSource(e, c.Bucket, "", candidateIdentity(c), effOpts.UnifiedLineContext, effSrc)
@@ -1484,7 +1523,7 @@ func compileStandingWithOptions(st *store.State, extras []Extra, room int, wantT
 				(e.Facet == entry.Persona && (entry.IsTrueUserOwned(e) || (e.Status == entry.Stable && e.Count >= 2))) ||
 				(e.Facet == entry.Interaction && (entry.IsTrueUserOwned(e) || (e.Status == entry.Stable && e.Count >= 2)) && !entry.IsOpsRunbookEntry(e))
 			if coldOK {
-				if c, ok := curatedCandidateWithMode(st, e, tpl, effOpts.UnifiedLine); ok {
+				if c, ok := curatedCandidateWithModeCached(st, e, tpl, effOpts.UnifiedLine, &classifyCache); ok {
 					if (c.Bucket == BucketProfile && !hasMainProfile) ||
 						(c.Bucket == BucketPrinciple && !hasMainPrinciple) ||
 						(c.Bucket == BucketContract && !hasMainContract) ||
