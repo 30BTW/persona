@@ -6,7 +6,8 @@
 import { StrictMode, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import "../styles.css";
-import { Icon, iconNodes, iconStroke, loadLaterIcons, type CanonicalIconName } from "../ui/icon-library/Icon";
+import { DisclosureSection } from "../ui/DisclosureSection";
+import { Icon,iconNodes, iconStroke, loadLaterIcons, type CanonicalIconName } from "../ui/icon-library/Icon";
 import meta from "../ui/icon-library/icons.json";
 
 type Meta = { name: CanonicalIconName; category: string; aliases: string[]; tags: string[]; filled: "never" | "state" | "always"; hugeicons: string | null };
@@ -70,7 +71,7 @@ function Pixels({ name }: { name: CanonicalIconName }) {
 
 function Cell({ icon }: { icon: Meta }) {
   return (
-    <div className="rounded-[10px] border border-line bg-surface px-3 py-2.5" data-icon={icon.name}>
+    <div className="rounded-card border border-line bg-surface px-3 py-2.5" data-icon={icon.name}>
       <div className="flex items-end gap-3 text-ink">
         {SIZES.map((s) => (
           <span key={s} className="flex flex-col items-center gap-1">
@@ -88,10 +89,9 @@ function Cell({ icon }: { icon: Meta }) {
       <div className="mt-2 font-mono text-submeta leading-4 text-ink">{icon.name}</div>
       <div className="font-mono text-submeta leading-4 text-ink-2">{icon.hugeicons ? `Hugeicons ${icon.hugeicons}` : "own drawing (svg/)"}</div>
       <div className="min-h-4 font-mono text-submeta leading-4 text-ink-3">{icon.aliases.length ? icon.aliases.join(" · ") : " "}</div>
-      <details className="mt-1 text-submeta text-ink-3">
-        <summary className="cursor-pointer select-none">8× (16 px @1x)</summary>
+      <DisclosureSection lazy className="mt-1 text-submeta text-ink-3" headerClassName="flex min-w-0 items-center gap-1 select-none" header="8× (16 px @1x)">
         <Pixels name={icon.name} />
-      </details>
+      </DisclosureSection>
     </div>
   );
 }
@@ -118,7 +118,7 @@ function Column({ dark }: { dark: boolean }) {
         <p className="mb-3 text-label text-ink-3">The inventory marks three pairs; both shapes are drawn, at the sizes they are used.</p>
         <div className="grid gap-2" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))" }}>
           {MERGES.map(([a, b, what]) => (
-            <div key={a} className="rounded-[10px] border border-line bg-surface p-3">
+            <div key={a} className="rounded-card border border-line bg-surface p-3">
               <div className="mb-2 text-label text-ink-2">{what}</div>
               {[a, b].map((n) => (
                 <div key={n} className="flex items-center gap-3 py-1 text-ink">
