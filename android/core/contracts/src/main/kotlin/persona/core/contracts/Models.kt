@@ -1494,6 +1494,8 @@ data class QuestionOption(
     @SerialName("description") val description: String? = null,
     /** A manager-local answer (`defer`); absent from older hubs and from choices that message the Agent. */
     @SerialName("action") val action: String? = null,
+    /** What the option would look like (a mockup, snippet or config; Claude Code AskUserQuestion `preview`). */
+    @SerialName("preview") val preview: String? = null,
 )
 
 @KeepGeneratedSerializer

@@ -544,10 +544,7 @@ internal fun InteractionForm(
                 questions.forEachIndexed { index, past ->
                     key(interaction.id, interaction.createdAt, index) { QuestionText(past, interaction.format) }
                     if (index == 0) QuestionEvidence(interaction.contextView)
-                    past.options.forEach { option ->
-                        Text(AnswerBuilder.display(option.label).text, style = PersonaTheme.type.callout)
-                        option.description?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2) }
-                    }
+                    ReadOnlyQuestionOptions(interaction, index, past)
                 }
             } else if (question != null) {
                 // The question's header and "Multiple choice", numbered options: as the terminal shows them (iOS QuestionForm).
@@ -555,15 +552,8 @@ internal fun InteractionForm(
                 if (tags.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) { tags.forEach { JTag(it) } }
                 key(interaction.id, interaction.createdAt, draft.page) { QuestionText(question, interaction.format) }
                 QuestionEvidence(interaction.contextView)
-                question.options.forEachIndexed { index, option ->
-                    val display = AnswerBuilder.display(option.label)
-                    val assistantPick = option.label in recommendations.getOrNull(draft.page).orEmpty()
-                    DecisionOption(numberedOption("${index + 1}", display.text), { act(AnswerAction.PickOption, draft.copy(optionIndex = index)) },
-                        detail = option.description, recommended = display.recommended || assistantPick,
-                        recommendedText = if (assistantPick) stringResource(R.string.chat_delegate_recommended) else null,
-                        selected = option.label in draft.picks[question.question].orEmpty(),
-                        enabled = editable && (!stoppedWork || question.isDeferChoice(option.label)),
-                        multiSelect = question.multiSelect, position = index + 1 to question.options.size, fullText = full)
+                ActiveQuestionOptions(interaction, question, draft, recommendations, editable, stoppedWork, full) { index ->
+                    act(AnswerAction.PickOption, draft.copy(optionIndex = index))
                 }
                 var otherOpen by rememberSaveable(interaction.id, question.question) { mutableStateOf(false) }
                 if (otherOpen || question.question in draft.other) {
@@ -946,7 +936,7 @@ private fun CommandAskContent(ask: CommandAsk, now: Instant) {
 internal val Interaction.isManagerWorkCard: Boolean
     get() = kind == "question" && toolName == "persona_triage"
 
-private fun Question.isDeferChoice(label: String): Boolean =
+internal fun Question.isDeferChoice(label: String): Boolean =
     !multiSelect && options.any { it.label == label && it.action == "defer" }
 
 /** The stopped-Agent subset of Web's workCardLocalResolution: bare dismiss, or answers made only from explicit,

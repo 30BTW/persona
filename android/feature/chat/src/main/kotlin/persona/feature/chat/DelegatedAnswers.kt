@@ -26,6 +26,7 @@ import persona.core.designsystem.icons.PersonaIcons
 import persona.core.domain.answer.AnswerBuilder
 import persona.core.domain.answer.Delegated
 import persona.core.domain.answer.ReanswerForm
+import persona.core.domain.answer.normalizedPreview
 
 /**
  * The latest question the assistant answered for this Agent, over its chat's composer until put away (iOS `DelegatedCard`,
@@ -112,15 +113,36 @@ internal fun ReanswerSheet(answer: DelegatedAnswer, before: Map<String, String>,
             JSectionHeader(question.question)
             question.options.forEachIndexed { j, option ->
                 val on = option.label in form.picked[i].orEmpty()
+                val display = AnswerBuilder.display(option.label)
+                val preview = option.normalizedPreview
                 JGroupItem(GroupPosition.of(j, question.options.size)) {
-                    JRow(Modifier.semantics { selected = on }, onClick = { form = form.toggle(i, question, option.label) },
-                        role = if (question.multiSelect) Role.Checkbox else Role.RadioButton, chevron = false,
-                        trailing = if (on) ({ JIcon(PersonaIcons.done, null, tint = palette.accent, decorative = true) }) else null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-                            Text(AnswerBuilder.display(option.label).text, style = PersonaTheme.type.body, color = palette.ink)
-                            option.description?.takeIf(String::isNotBlank)?.let {
-                                Text(it, style = PersonaTheme.type.caption, color = palette.ink2)
+                    val row: @Composable () -> Unit = {
+                        JRow(Modifier.semantics { selected = on }, onClick = { form = form.toggle(i, question, option.label) },
+                            role = if (question.multiSelect) Role.Checkbox else Role.RadioButton, chevron = false,
+                            trailing = if (on) ({ JIcon(PersonaIcons.done, null, tint = palette.accent, decorative = true) }) else null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+                                Text(display.text, style = PersonaTheme.type.body, color = palette.ink)
+                                option.description?.takeIf(String::isNotBlank)?.let {
+                                    Text(it, style = PersonaTheme.type.caption, color = palette.ink2)
+                                }
                             }
+                        }
+                    }
+                    if (preview == null) {
+                        row()
+                    } else {
+                        Column(Modifier.fillMaxWidth()) {
+                            row()
+                            QuestionOptionPreview(
+                                preview = preview,
+                                optionLabel = display.text,
+                                identity = "reanswer:${answer.id}:$i:$j",
+                                modifier = Modifier.padding(
+                                    start = Tokens.Space.l,
+                                    end = Tokens.Space.l,
+                                    bottom = Tokens.Space.s,
+                                ),
+                            )
                         }
                     }
                 }
