@@ -687,6 +687,11 @@ func claimsReadingCacheKey(src *ClaimsSource, id string, entries []*entry.Entry,
 type ClaimsSource struct {
 	Mode               string
 	Lookup             func(id string) *entry.Entry
+	// LookupUncached marks that Lookup is a bare uncached fallback (such as
+	// store.EntryLookup) rather than a caller-supplied custom or cached lookup.
+	// Scoped pass helpers wrap cold lookups in a pass-scoped EntryLookupCache
+	// whenever Lookup is nil or LookupUncached is true.
+	LookupUncached     bool
 	Corrections        []settle.ApplicabilityLogEvent
 	CorrectionIndex    *settle.ApplicabilityCorrectionIndex
 	CorrectionsLoaded  bool
@@ -795,8 +800,8 @@ func (s *ClaimsSource) Active() bool {
 	return s.EffectiveMode() == ClaimsReadOn
 }
 
-// WithLookup returns a ClaimsSource carrying fn as Lookup when s is non-nil
-// and its Lookup is unset. When s is nil it returns nil.
+// WithLookup returns a ClaimsSource carrying fn as Lookup (marked cached/custom)
+// when s is non-nil and its Lookup is unset. When s is nil it returns nil.
 func (s *ClaimsSource) WithLookup(fn func(id string) *entry.Entry) *ClaimsSource {
 	if fn == nil || s == nil {
 		return s
@@ -806,6 +811,23 @@ func (s *ClaimsSource) WithLookup(fn func(id string) *entry.Entry) *ClaimsSource
 	}
 	cp := *s
 	cp.Lookup = fn
+	cp.LookupUncached = false
+	return &cp
+}
+
+// WithUncachedLookup returns a ClaimsSource carrying fn as a bare uncached
+// fallback Lookup (LookupUncached=true) when s is non-nil and its Lookup is
+// unset, ensuring downstream scoped cache helpers still wrap cold lookups.
+func (s *ClaimsSource) WithUncachedLookup(fn func(id string) *entry.Entry) *ClaimsSource {
+	if fn == nil || s == nil {
+		return s
+	}
+	if s.Lookup != nil {
+		return s
+	}
+	cp := *s
+	cp.Lookup = fn
+	cp.LookupUncached = true
 	return &cp
 }
 

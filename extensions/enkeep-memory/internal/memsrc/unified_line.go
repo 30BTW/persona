@@ -196,7 +196,7 @@ func memsrcClaimsSource(st *store.State, src *exitline.ClaimsSource) *exitline.C
 	if st == nil {
 		return src
 	}
-	out := src.WithLookup(store.EntryLookup(st))
+	out := src.WithUncachedLookup(store.EntryLookup(st))
 	if out != nil {
 		needKP := len(out.KnownProjects) == 0 && st.Exits != nil && len(st.Exits.Projects) > 0
 		needKPSet := (needKP || len(out.KnownProjects) > 0) && !out.KnownProjectSet.ValidFor(out.KnownProjects)
@@ -229,26 +229,38 @@ func withScopedReadCaches(st *store.State, src *exitline.ClaimsSource) (*exitlin
 
 func withScopedReadCachesForSize(st *store.State, src *exitline.ClaimsSource, sizeHint int) (*exitline.ClaimsSource, func()) {
 	eff := memsrcClaimsSource(st, src)
-	if eff == nil || !eff.Active() || eff.ReadCache != nil {
+	if eff == nil || !eff.Active() {
+		return eff, func() {}
+	}
+	needReadCache := eff.ReadCache == nil
+	needLookupCache := st != nil && st.HasColdStore() && (src == nil || src.Lookup == nil || src.LookupUncached)
+	if !needReadCache && !needLookupCache {
 		return eff, func() {}
 	}
 	cp := *eff
-	maxEntries := exitline.DefaultClaimsReadCacheMaxEntries
-	if sizeHint > maxEntries {
-		const maxPassReadCacheEntries = 131072
-		maxEntries = min(sizeHint, maxPassReadCacheEntries)
+	var rc *exitline.ClaimsReadCache
+	if needReadCache {
+		maxEntries := exitline.DefaultClaimsReadCacheMaxEntries
+		if sizeHint > maxEntries {
+			const maxPassReadCacheEntries = 131072
+			maxEntries = min(sizeHint, maxPassReadCacheEntries)
+		}
+		rc = exitline.NewClaimsReadCache(maxEntries)
+		cp.ReadCache = rc
 	}
-	rc := exitline.NewClaimsReadCache(maxEntries)
-	cp.ReadCache = rc
-	var lc *store.EntryLookupCache
-	if st != nil && st.HasColdStore() && (src == nil || src.Lookup == nil) {
-		lc = store.NewEntryLookupCache(st)
+	var releaseLC func()
+	if needLookupCache {
+		var lc *store.EntryLookupCache
+		lc, releaseLC = store.AcquireScopedEntryLookupCache(st)
 		cp.Lookup = lc.Func()
+		cp.LookupUncached = false
 	}
 	return &cp, func() {
-		rc.Clear()
-		if lc != nil {
-			lc.Close()
+		if rc != nil {
+			rc.Clear()
+		}
+		if releaseLC != nil {
+			releaseLC()
 		}
 	}
 }

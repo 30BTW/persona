@@ -460,6 +460,7 @@ func runExitAuditWithLoadedState(o exitAuditOpts, st *store.State, dir string, u
 		defer readCache.Clear()
 		if claimsIn.Source != nil {
 			claimsIn.Source.Lookup = lookupFn
+			claimsIn.Source.LookupUncached = false
 			claimsIn.Source.ReadCache = readCache
 		}
 	}
@@ -595,6 +596,7 @@ func runExitAuditWithLoadedState(o exitAuditOpts, st *store.State, dir string, u
 				shadowOn.CorrectionsVersion = shadowOn.Source.CorrectionsVersion
 				if useSharedCaches {
 					shadowOn.Source.Lookup = lookupFn
+					shadowOn.Source.LookupUncached = false
 					shadowOn.Source.ReadCache = readCache
 				}
 			}
@@ -681,6 +683,7 @@ func runExitAuditWithLoadedState(o exitAuditOpts, st *store.State, dir string, u
 		lookupCache = nil
 		if claimsIn.Source != nil {
 			claimsIn.Source.Lookup = store.EntryLookup(st)
+			claimsIn.Source.LookupUncached = true
 			claimsIn.Source.ReadCache = nil
 		}
 	}
