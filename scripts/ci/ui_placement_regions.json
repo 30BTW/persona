@@ -780,6 +780,8 @@
       ],
       "android": [
         "android/feature/inbox/src/main/kotlin/persona/feature/inbox/LarkMessagesScreen.kt",
+        "android/feature/inbox/src/main/kotlin/persona/feature/inbox/collab/CollabGroupsScreen.kt",
+        "android/feature/inbox/src/main/kotlin/persona/feature/inbox/collab/CollabComposer.kt",
         "android/feature/assistant/src/main/kotlin/persona/feature/assistant/StarredMessagesScreen.kt"
       ],
       "harmony": [

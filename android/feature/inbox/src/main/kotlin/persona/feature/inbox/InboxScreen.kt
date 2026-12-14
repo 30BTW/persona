@@ -2,6 +2,7 @@ package persona.feature.inbox
 
 import persona.core.moduleapi.SecondaryAction.*
 import persona.core.moduleapi.SecondaryPlacement
+import persona.feature.inbox.collab.CollabGroupsRoute
 import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.contracts.InboxFolders
@@ -68,6 +69,8 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
     var filters by remember(repository) { mutableStateOf<InboxPreferences?>(null) }
     val currentFilters = filters ?: savedPreferences
     val (placement, searchRevealed) = inboxPlacementControls()
+    val collaboration by repository.collaboration.collectAsStateWithLifecycle()
+    val collabRoute = collaboration?.takeIf { it.isCurrent() }?.let { CollabGroupsRoute(it.owner) }
     var revealSearch by searchRevealed
     val showSearch = placement.pinned(InboxSearch) || placement.more(InboxSearch) && revealSearch
     val query = currentFilters.query.takeIf { showSearch }.orEmpty()
@@ -474,13 +477,16 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
     if (showMore) {
         // Clean up all keeps its scope whatever the bar shows: every open item under the filters and search.
         val bulkCount = if (offerFolded) null else allTargets(displayGroups).size
-        val movedActions = placement.order(listOf(InboxFilters, InboxSearch, InboxSources, InboxSelection))
+        val movedActions = placement.order(listOf(InboxFilters, InboxSearch, InboxSources, InboxSelection, InboxCollaboration))
             .filter(placement::more).mapNotNull { action ->
                 when (action) {
                     InboxFilters -> JAction(stringResource(R.string.inbox_filter), PersonaIcons.filter) { showFilters = true }
                     InboxSearch -> JAction(stringResource(R.string.inbox_search_hint), PersonaIcons.search, checked = revealSearch) {
                         if (revealSearch) filter(currentFilters.copy(query = ""))
                         revealSearch = !revealSearch
+                    }
+                    InboxCollaboration -> collabRoute?.let { route ->
+                        JAction(stringResource(R.string.inbox_collab_title), PersonaIcons.groupChat) { navigator.navigate(route) }
                     }
                     InboxSources -> JAction(stringResource(R.string.inbox_source), PersonaIcons.inbox) { filterPage = "source" }
                     InboxSelection -> JAction(stringResource(R.string.inbox_select_items), PersonaIcons.handledElsewhere) {
@@ -588,8 +594,13 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
                 }
                 // The dot is color only: TalkBack hears the active filter in the description (#3729).
                 val filtered = source.isNotEmpty() || kind.isNotEmpty()
-                if (placement.pinned(InboxFilters)) JIconButton(PhIcons.FunnelSimple, stringResource(if (filtered) R.string.inbox_filter_on else R.string.inbox_filter),
-                    { showFilters = true }, badge = filtered)
+                placement.order(listOf(InboxFilters, InboxCollaboration)).filter(placement::pinned).forEach { action ->
+                    if (action == InboxFilters) JIconButton(PhIcons.FunnelSimple,
+                        stringResource(if (filtered) R.string.inbox_filter_on else R.string.inbox_filter),
+                        { showFilters = true }, badge = filtered)
+                    else if (collabRoute != null) JIconButton(PersonaIcons.groupChat, stringResource(R.string.inbox_collab_title),
+                        { navigator.navigate(collabRoute) })
+                }
                 JIconButton(PhIcons.DotsThree, stringResource(R.string.inbox_more), { showMore = true })
             }),
         ) {

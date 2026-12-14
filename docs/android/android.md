@@ -2142,6 +2142,37 @@ The and-inbox batch of #2919; iOS is the reference throughout.
 - **Group @mentions** (G122, #576, iOS `LarkMentions`): typing @ in a known group or topic composer's reply box opens the existing `JRow` / `JAvatar` people-picker pattern (also in a group's thread sheet), reading `GET /api/v1/lark/conversations/{feed}/members?q=<typed>&limit=30` after the same 250 ms debounce as document comments. **Everyone** (`user_id: "all"`) comes first when it matches, then up to five members; a pick replaces the query with `@name `. Direct chats do not query or open the picker. Editing prunes picked recipients whose literal `@name` is gone (longest names first, duplicates by user id), and restoring characters cannot resurrect them. `ReplyDraft`, `ReplyRequest` and `InboxStoredDraft` retain the ordered mentions through draft/outbox JSON and legacy thread-pending recovery, so initial sends and retries are identical; the normal message and thread-reply transports add `mentions` only when non-empty, keeping their existing routes and other fields. Tests `LarkMentionsTest`, `LarkMentionComposerTest`, `LarkMentionReplyStateTest`, `LarkMentionTransportTest`, `InboxReplyMentionsJournalTest`, `InboxStoredDraftMentionsTest`; captures `LarkMentionPickerShotsTest` (three styles × light / dark, `build/lark-mention-shots/`).
 - **Not done**: sending Lark images / files (G121) still requires the attachment outbox and upload routes; it is not part of the mention change.
 
+## Collaboration groups (#27518)
+
+People who already use several Agents can opt in without configuring Lark. The three Android actions start
+hidden. Open **Settings › Appearance › Interface layout** and find **Inbox**. Under **Inbox list**, set
+**Collaboration groups** to **Show in More**. Under **Collaboration groups**, choose **Pin to top bar** or
+**Show in More** for **New group** and **Mention members**. Compact and regular windows save separate choices.
+
+Now open **Inbox › More › Collaboration groups**. Changing the layout only changes which controls you see.
+The page reads the selected manager's shared setting. Opening it never enables collaboration. An older server gets
+an availability message. Turning the feature off hides groups across the manager's devices and keeps their history.
+End a running discussion before switching it off.
+
+**New group** binds existing Persona conversations and coding sessions from the same manager. The picker reads its
+own pages, independent of filters in Agents. It verifies the seats again before creation. A chat that has moved
+shows its current execution computer and retains its logical identity. Coding targets keep both machine and
+session IDs, while a Persona binding carries a conversation ID. The server adds the owner. The four
+seats follow the web editor. An architect chairs roundtables, which need another eligible speaker.
+
+The thread reads the latest group detail. A plain message stays in the group. Choose members with **@** to request
+turns. The composer checks additional mentions in the text and rechecks the selected endpoints before sending.
+A receipt confirms storage. Look for each member's reply in the thread to confirm execution. A stopped run may
+report completion even when dispatch failed. The thread calls this out if the loaded messages show a stop notice
+without a matching reply. The feedback window can stay open after all speakers finish. **End discussion** targets
+the run the owner confirmed.
+
+Drafts retain the original pairing, storage scope, manager and group, including an uncertain send's client ID.
+The app checks the next snapshot for that ID. Editing starts a new request. A conflicting editor keeps its text
+until the user chooses to load the saved revision. After an uncertain group creation,
+check the refreshed list before trying again. Messaging events invalidate only the matching manager and source.
+Returning to the page or reconnecting without replay refreshes the current view.
+
 ## Optional Lark Messages on home (#511)
 
 Settings › Connectors › Lark has **Show messages on home**, off by default. It is a device-local preference (`AppStyleStore`, key `integrations.lark.enabled`), independent of the interface style and pairing. The row appears only with the existing Lark connector. Turning it on adds **Messages** to the shared Assistant sidebar when the selected hub has native Lark chats. A real pairing's initial null repository is loading, not unavailability: the entry and any process-restored Messages/chat route stay in place, showing the loading row until DI publishes the repository. Losing the Lark capability hides the destination without erasing the saved choice. Demo mode has no repository, so it offers neither the switch nor an unusable destination. Assistant and Agents remain the only primary destinations. While off, every existing destination and screen is unchanged apart from this switch.

@@ -10,6 +10,7 @@ import persona.core.contracts.UIPlacementSnapshot
 import persona.core.contracts.generated.UIPlacementID
 import persona.core.contracts.generated.UIPlacementRegionID
 import persona.core.contracts.generated.UIPlacementVisibility
+import persona.core.contracts.generated.UIPlacementVisibility.Hidden
 import persona.core.contracts.generated.UIPlacementVisibility.More
 import persona.core.contracts.generated.UIPlacementVisibility.Pinned
 import persona.core.designsystem.LocalWindowLayout
@@ -17,6 +18,7 @@ import persona.core.designsystem.LocalWindowLayout
 enum class SecondaryPlacementRegion(private val surface: String) {
     InboxList("inbox.list-toolbar"),
     InboxDetail("inbox.detail-toolbar"),
+    Messages("messages.workspace-toolbar"),
     TasksBoard("tasks.board-toolbar"),
     TaskDetail("tasks.detail-toolbar"),
     AgentsDirectory("agents.directory-actions"),
@@ -45,9 +47,12 @@ enum class SecondaryAction(
     InboxSearch(SecondaryPlacementRegion.InboxList, "search", Pinned),
     InboxSources(SecondaryPlacementRegion.InboxList, "source-scopes", Pinned),
     InboxSelection(SecondaryPlacementRegion.InboxList, "selection-actions", Pinned),
+    InboxCollaboration(SecondaryPlacementRegion.InboxList, "collaboration-groups", Hidden),
     InboxHandOff(SecondaryPlacementRegion.InboxDetail, "hand-off", Pinned),
     InboxStatus(SecondaryPlacementRegion.InboxDetail, "detail-status", Pinned),
     InboxReplyQuote(SecondaryPlacementRegion.InboxDetail, "reply-quote", Pinned),
+    NewCollaboration(SecondaryPlacementRegion.Messages, "new-collaboration", Hidden),
+    CollaborationMentions(SecondaryPlacementRegion.Messages, "collaboration-mentions", Hidden),
     TaskFind(SecondaryPlacementRegion.TasksBoard, "board-find", Pinned),
     TaskOpen(SecondaryPlacementRegion.TasksBoard, "open-detail", Pinned),
     TaskDoneCheck(SecondaryPlacementRegion.TaskDetail, "done-check", Pinned),
@@ -118,7 +123,7 @@ class SecondaryPlacement(snapshot: UIPlacementSnapshot?, form: UIPlacementFormFa
     fun choice(action: SecondaryAction): UIPlacementVisibility = choices[action.id] ?: action.defaultVisibility
     fun pinned(action: SecondaryAction) = choice(action) == Pinned
     fun more(action: SecondaryAction) = choice(action) == More
-    fun shown(action: SecondaryAction) = choice(action) != UIPlacementVisibility.Hidden
+    fun shown(action: SecondaryAction) = choice(action) != Hidden
 
     fun order(actions: List<SecondaryAction>) = projection?.order(actions) { it.id } ?: actions
 

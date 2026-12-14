@@ -711,6 +711,14 @@ The bar uses one row, 13 px medium text, 8 px horizontal and 6 px vertical paddi
 
 ### 3.2 Message bubbles
 
+- **Collaboration groups on Android** (#27518). People working with Agents across computers use a secondary Inbox
+  page. In compact and regular windows, the Inbox entry, New group and Mention members start hidden. People can
+  show each action in Interface layout. These preferences are independent of the manager's shared group switch.
+  Keep the computer visible in the seat picker and the speaker visible beside each reply. Use the shared
+  composer with removable mention chips. When the text addresses more members, show those names before sending.
+  Acknowledge message storage separately from a member's response. System events and late replies keep distinct
+  labels. Keep End discussion accessible during the feedback window, including when nobody holds the turn.
+
 - User bubble: trailing, radius 20, padding 16 x 12, `ChatBox.user` fill in the unified layout, otherwise the theme's bubble gradient (`apple/Persona/DesignSystem/QuoteViews.swift:295-345`, `apple/Persona/Views/Chat/MessageViews.swift:151`).
 - Assistant text: unboxed in Agents chats; boxed in `ChatBox.persona` in Assistant chats. Streaming text re-parses only the tail.
 - Quotes sit above the words and jump to the original on tap.

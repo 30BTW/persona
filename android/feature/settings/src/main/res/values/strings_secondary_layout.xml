@@ -21,6 +21,9 @@
     <string name="settings_layout_action_inbox_filters">Filter items</string>
     <string name="settings_layout_action_inbox_search">Search Inbox</string>
     <string name="settings_layout_action_inbox_sources">Filter by source</string>
+    <string name="settings_layout_area_collaboration">Collaboration groups</string>
+    <string name="settings_layout_action_new_collaboration">New group</string>
+    <string name="settings_layout_action_collaboration_mentions">Mention members</string>
     <string name="settings_layout_action_inbox_selection">Select items</string>
     <string name="settings_layout_action_inbox_hand_off">Hand to AI</string>
     <string name="settings_layout_action_inbox_status">Mark done or reopen</string>

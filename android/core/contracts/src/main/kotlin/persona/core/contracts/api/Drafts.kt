@@ -1,6 +1,7 @@
 package persona.core.contracts.api
 
 import persona.core.contracts.HubScope
+import persona.core.contracts.generated.GroupID
 import persona.core.contracts.SessionKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
@@ -12,6 +13,8 @@ sealed interface DraftKey {
     data class Share(val id: String) : DraftKey
     data class LarkReply(val feedId: String, val threadId: String = "") : DraftKey
     data class InboxReply(val itemId: String) : DraftKey
+    /** The original pairing stays part of the id when meshes merge. A null group tracks an unresolved creation. */
+    data class Collab(val origin: HubScope, val storage: HubScope, val manager: String, val group: GroupID?) : DraftKey
 }
 
 /** [Video]: a video from the photo picker, sent as a `<persona-file kind="video">` tag (docs/protocol/protocol.md "Sending videos"). */

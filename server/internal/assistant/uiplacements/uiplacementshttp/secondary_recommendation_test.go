@@ -140,7 +140,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 	}{
 		{
 			region:  "core/inbox.list-toolbar",
-			android: "filters=pinned search=pinned source-scopes=pinned selection-actions=pinned",
+			android: "filters=pinned search=pinned source-scopes=pinned selection-actions=pinned collaboration-groups=hidden",
 			harmony: `
 				filters=pinned search=pinned folders=pinned source-scopes=pinned history=pinned
 				history-refresh=pinned selection-actions=pinned`,
@@ -269,7 +269,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 		{region: "core/schedules.automation-toolbar"},
 		{region: "core/devices.actions"},
 		{region: "core/projects.spaces-actions"},
-		{region: "core/messages.workspace-toolbar"},
+		{region: "core/messages.workspace-toolbar", android: "new-collaboration=hidden collaboration-mentions=hidden"},
 	} {
 		t.Run(tc.region.String(), func(t *testing.T) {
 			harmonyRegular := tc.harmony

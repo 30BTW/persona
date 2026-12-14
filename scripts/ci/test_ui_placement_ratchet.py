@@ -627,8 +627,18 @@ class InventoryTests(unittest.TestCase):
         triples = {(key.host, key.region, key.entry_id) for key in expected}
         self.assertIn(("web", "core/conversation.header", "core/conversation.chat-width"), triples)
         self.assertEqual(len({region for _, region, _ in triples}), 35)
-        self.assertEqual(len({(region, entry) for _, region, entry in triples}), 280)
-        self.assertEqual(len(triples), 580)
+        self.assertEqual(len({(region, entry) for _, region, entry in triples}), 281)
+        self.assertEqual(len(triples), 583)
+
+    def test_collaboration_is_opt_in_on_android_and_keeps_the_web_toolbar(self):
+        defaults = parity.server_projection(catalog_sources(ROOT))
+        for size in ("compact", "regular"):
+            inbox = parity.Key("core/inbox.list-toolbar", "core/inbox.collaboration-groups", "android", size)
+            self.assertEqual(defaults[inbox], parity.Default(True, "hidden"))
+            for action in ("new-collaboration", "collaboration-mentions"):
+                for host, visibility in (("android", "hidden"), ("web", "pinned")):
+                    key = parity.Key("core/messages.workspace-toolbar", f"core/messages.{action}", host, size)
+                    self.assertEqual(defaults[key], parity.Default(True, visibility), key)
 
     def test_policy_uses_the_effective_scope_not_the_global_declaration(self):
         def project(global_default, compact_default, hosts='"web"'):

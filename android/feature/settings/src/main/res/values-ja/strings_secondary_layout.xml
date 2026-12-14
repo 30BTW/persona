@@ -21,6 +21,9 @@
     <string name="settings_layout_action_inbox_filters">項目を絞り込む</string>
     <string name="settings_layout_action_inbox_search">受信トレイを検索</string>
     <string name="settings_layout_action_inbox_sources">受信元で絞り込む</string>
+    <string name="settings_layout_area_collaboration">共同作業グループ</string>
+    <string name="settings_layout_action_new_collaboration">グループを作成</string>
+    <string name="settings_layout_action_collaboration_mentions">メンバーをメンション</string>
     <string name="settings_layout_action_inbox_selection">項目を選択</string>
     <string name="settings_layout_action_inbox_hand_off">AI に引き継ぐ</string>
     <string name="settings_layout_action_inbox_status">完了または再開</string>

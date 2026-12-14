@@ -36,6 +36,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import persona.core.inbox.*
 import persona.feature.inbox.InboxRepository
+import persona.feature.inbox.collab.CollabWorkspace
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -65,13 +66,15 @@ class InboxDataOwner @Inject constructor(
     interactions: InteractionCenter,
     preferences: HubPreferences,
     stacks: GroupStacks,
+    managers: ManagerRosterSource,
 ) {
     private val app = application as PersonaApp
     private data class Repositories(val data: ScopedHubData, val inbox: persona.feature.inbox.InboxRepository,
         val handOffInbox: persona.feature.inbox.InboxRepository,
         val assistant: AssistantConversations, val mail: StateFlow<MailTransport?>,
         val composers: ReplyComposers, val handOffBars: InboxHandOffBars, val reading: LarkReadingStore, val names: GroupNames,
-        val conversations: InboxConversations, val larkMessages: LarkMessagesRepository)
+        val conversations: InboxConversations, val larkMessages: LarkMessagesRepository,
+        val collaboration: Flow<CollabWorkspace?>)
     // The inbox and Persona are the selected group's (docs/android/android.md "Multiple hubs"): its own transports speak its plain
     // ids, which are moved into the merged lists' ids on the way out. Agent requests in the inbox stay merged.
     private val current = runtime.scopedData.mapLatest { data ->
@@ -177,7 +180,7 @@ class InboxDataOwner @Inject constructor(
             val handOffBars = InboxHandOffBars(data.coroutineScope, app.resources, handOffInbox)
             Repositories(data, wrapped, handOffInbox, checkNotNull(persona), mail,
                 composers, handOffBars, reading, names, InboxConversations(wrapped, data.scope.path, data.coroutineScope, composers),
-                RealLarkMessagesRepository(data.scope.path, transport))
+                RealLarkMessagesRepository(data.scope.path, transport), collabWorkspaces(stack, assistant, managers, runtime))
         }?.await()
     }.stateIn(app.scope, SharingStarted.Eagerly, null)
 
@@ -242,6 +245,7 @@ class InboxDataOwner @Inject constructor(
         override val supportsThreadOutbox = true
         override val conversationInbox = observe<InboxConversations?>(null) { flowOf(it.conversations) }
         override val larkMessages = observe<LarkMessagesRepository?>(null) { flowOf(it.larkMessages) }
+        override val collaboration = observe<CollabWorkspace?>(null) { it.collaboration }
         override val messageReads = observe(emptySet<InboxMessageRead>()) { it.inbox.messageReads }
         override val replyComposers = observe<ReplyComposers?>(null) { flowOf(it.composers) }
         override val handOffBars = observe<InboxHandOffBars?>(null) { flowOf(it.handOffBars) }

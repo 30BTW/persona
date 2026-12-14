@@ -9,6 +9,7 @@ import persona.core.contracts.api.NavigationWire
 import persona.core.contracts.api.SidebarPrefs
 import persona.core.contracts.stream.NativeStreamSchema
 import persona.core.contracts.generated.CountsView
+import persona.core.contracts.generated.ExtensionMessagingChanged
 import persona.core.contracts.generated.ExtensionNotification
 import persona.core.contracts.generated.ExtensionUIStreamServerEnvelope
 import kotlinx.serialization.KSerializer
@@ -540,6 +541,14 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             "hook_event" -> input.json.decodeFromJsonElement<HookEvent>(obj)
             "lark" -> input.json.decodeFromJsonElement<LarkEvent>(obj)
             "inbox" -> input.json.decodeFromJsonElement<InboxEvent>(obj)
+            "messaging" -> {
+                val manager = obj["manager"]?.let {
+                    (it as? JsonPrimitive)?.takeIf { id -> id.isString && id.content.isNotBlank() }?.content
+                        ?: return UnknownEvent
+                }
+                val change = input.json.decodeFromJsonElement<ExtensionMessagingChanged>(obj)
+                if (change.source.isBlank()) UnknownEvent else MessagingEvent(change, manager)
+            }
             "todos" -> input.json.decodeFromJsonElement<TodosEvent>(obj)
             "assistant_feed" -> input.json.decodeFromJsonElement<AssistantFeedEvent>(obj)
             "assistant_saved_prompts" -> input.json.decodeFromJsonElement<SavedPromptsEvent>(obj)
@@ -628,6 +637,10 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             is HookEvent -> "hook_event" to output.json.encodeToJsonElement(value)
             is LarkEvent -> "lark" to output.json.encodeToJsonElement(value)
             is InboxEvent -> "inbox" to output.json.encodeToJsonElement(value)
+            is MessagingEvent -> "messaging" to buildJsonObject {
+                output.json.encodeToJsonElement(value.change).jsonObject.forEach { (name, field) -> put(name, field) }
+                value.manager?.let { put("manager", it) }
+            }
             is TodosEvent -> "todos" to output.json.encodeToJsonElement(value)
             is AssistantFeedEvent -> "assistant_feed" to output.json.encodeToJsonElement(value)
             is SavedPromptsEvent -> "assistant_saved_prompts" to output.json.encodeToJsonElement(value)

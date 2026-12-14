@@ -21,6 +21,9 @@
     <string name="settings_layout_action_inbox_filters">筛选项目</string>
     <string name="settings_layout_action_inbox_search">搜索收件箱</string>
     <string name="settings_layout_action_inbox_sources">按来源筛选</string>
+    <string name="settings_layout_area_collaboration">协作群</string>
+    <string name="settings_layout_action_new_collaboration">新建协作群</string>
+    <string name="settings_layout_action_collaboration_mentions">提及成员</string>
     <string name="settings_layout_action_inbox_selection">选择项目</string>
     <string name="settings_layout_action_inbox_hand_off">交给 AI</string>
     <string name="settings_layout_action_inbox_status">标记完成或重新打开</string>

@@ -26,8 +26,9 @@ import persona.core.contracts.generated.UIPlacementVisibility.Pinned
 class SecondaryPlacementTest {
     // Android-specific defaults in the Hub's Phase 6-0 recommendation.
     private val defaults = listOf(
-        "inbox.list-toolbar" to "filters search source-scopes selection-actions",
+        "inbox.list-toolbar" to "filters search source-scopes selection-actions || collaboration-groups",
         "inbox.detail-toolbar" to "hand-off detail-status reply-quote",
+        "messages.workspace-toolbar" to "|| new-collaboration collaboration-mentions",
         "tasks.board-toolbar" to "board-find open-detail",
         "tasks.detail-toolbar" to "done-check | quiet delete",
         "agents.directory-actions" to """
@@ -55,7 +56,7 @@ class SecondaryPlacementTest {
             words.split('|').forEachIndexed { bucket, actions ->
                 actions.trim().split(Regex("\\s+")).filter(String::isNotEmpty).forEach { action ->
                     add(UIPlacementEntry(UIPlacementID("core/${name.substringBefore('.')}.$action"), host,
-                        if (bucket == 0) Pinned else More))
+                        listOf(Pinned, More, Hidden)[bucket]))
                 }
             }
         })
@@ -97,13 +98,40 @@ class SecondaryPlacementTest {
             assertTrue(compact.pinned(second))
             assertEquals(listOf("second", "back or retry", "another contextual choice", "first"), compact.menu(native))
             val regular = SecondaryPlacement(configured, UIPlacementFormFactor.Regular, surface)
-            assertEquals(native.map { it.second }, regular.menu(native))
+            val expected = if (surface == SecondaryPlacementRegion.Messages) listOf("back or retry") else native.map { it.second }
+            assertEquals(expected, regular.menu(native))
             val hidden = SecondaryPlacement(snapshot(overrides = listOf(override.copy(entries = surface.actions.map {
                 UIPlacementEntry(it.id, visibility = Hidden)
             }))), UIPlacementFormFactor.Compact, surface)
             assertFalse(hidden.shown(first))
             assertEquals(listOf("back or retry"), hidden.menu(native))
             assertTrue(hidden.menu(native.filter { it.first != null }).isEmpty())
+        }
+    }
+
+    @Test fun collaborationIsOptInForEachWindowEvenWithAnExistingWebLayout() {
+        val actions = listOf(SecondaryAction.InboxCollaboration, SecondaryAction.NewCollaboration, SecondaryAction.CollaborationMentions)
+        for (action in actions) {
+            val region = action.surface.region
+            val web = UIPlacementBucket(UIPlacementScope("global"), region.id, entries = listOf(
+                UIPlacementEntry(action.id, UIPlacementBinding(hosts = listOf("web")), Pinned),
+            ))
+            for (form in UIPlacementFormFactor.entries) {
+                val legacy = snapshot(baseline = listOf(web))
+                assertFalse(SecondaryPlacement(legacy, form, action.surface).shown(action))
+                val target = requireNotNull(legacy.visibilityTarget(region, form, action.id))
+                val edit = target.change(More).patch(legacy)
+                val adopt = edit.operations.first() as UIPlacementAdoptRecommendation
+                assertEquals(setOf(UIPlacementLeaf.Binding, UIPlacementLeaf.Visibility), adopt.confirmed.map { it.leaf }.toSet())
+
+                val selected = snapshot(overrides = listOf(UIPlacementBucket(form.clientScope, region.id,
+                    entries = listOf(UIPlacementEntry(action.id, visibility = More)))))
+                for (window in UIPlacementFormFactor.entries) {
+                    val placement = SecondaryPlacement(selected, window, action.surface)
+                    assertEquals(window == form, placement.more(action))
+                    assertEquals(window == form, placement.shown(action))
+                }
+            }
         }
     }
 
