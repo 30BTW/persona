@@ -76,11 +76,10 @@ func (l *Layer) Chats(ctx context.Context, data, source string) ([]connectorwire
 	t := l.tools()
 	if _, stopped := kbhistory.ReadStop(data); stopped || t.BusyElsewhere(data) {
 		if p, ok, err := kbhistory.LoadPlan(data, source); err == nil && ok {
-			for _, c := range p.Chats {
-				chats = append(chats, connectorwire.HistoryChat{ID: c.ID, Name: c.Name, Kind: c.Kind, Muted: c.Muted, Collapsed: c.Collapsed,
-					Done: c.Done, Bot: c.Bot, Estimate: c.Estimate, Source: c.FiledAs})
+			for c := range p.Chats() {
+				chats = append(chats, c)
 			}
-			listedAt = p.GeneratedAt
+			listedAt = p.GeneratedAt()
 		}
 		cached = true
 	} else {
@@ -105,11 +104,6 @@ func (l *Layer) ChatsProblem(err error, lang i18n.Lang) (string, string) {
 		return "stopped", h.ReasonText(lang)
 	}
 	return "failed", kbhistory.ErrCode(err)
-}
-
-// Need is what the import reads of chat c now (kbhistory.NeedHistoryChat).
-func (l *Layer) Need(sel *kb.Selection, ret kb.Retention, connector string, c connectorwire.HistoryChat) kb.ReadPlan {
-	return kbhistory.NeedHistoryChat(sel, ret, connector, c)
 }
 
 // tools are the assistant's history import tools.

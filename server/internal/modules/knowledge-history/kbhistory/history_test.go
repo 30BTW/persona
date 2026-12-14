@@ -294,18 +294,15 @@ func (ht *historyTest) plan(approve bool, modes map[string]string) *Plan {
 		ht.t.Fatal(err)
 	}
 	if !ok {
-		p = &Plan{Source: testSource}
+		p = kb.NewHistoryPlan(testSource)
 	}
-	mustRegenerate(ht.t, p, ht.src.chats, ht.clock.Now())
 	for id, m := range modes {
 		ht.item(id, m)
 	}
 	if approve {
+		mustRegenerate(ht.t, p, ht.src.chats, ht.clock.Now())
 		ht.approve(p)
-	} else {
-		mustRevoke(ht.t, p)
-	}
-	if err := SavePlan(ht.data, p); err != nil {
+	} else if err := p.RecordChats(ht.data, ht.src.chats, ht.clock.Now()); err != nil {
 		ht.t.Fatal(err)
 	}
 	return p
@@ -314,8 +311,9 @@ func (ht *historyTest) plan(approve bool, modes map[string]string) *Plan {
 // approve approves p as the selection reads it now.
 func (ht *historyTest) approve(p *Plan) {
 	ht.t.Helper()
-	sel, ret := Selection(ht.e)
-	mustApprove(ht.t, p, sel, ret, ht.clock.Now())
+	if _, _, err := ht.e.ApproveHistory(p, ht.clock.Now()); err != nil {
+		ht.t.Fatal(err)
+	}
 }
 
 func (ht *historyTest) run() {
@@ -386,7 +384,7 @@ func recentStart(n int, step time.Duration) time.Time {
 // longer has.
 func TestHistoryPlanByTheSelection(t *testing.T) {
 	now := time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)
-	p := &Plan{Source: "x"}
+	p := kb.NewHistoryPlan("x")
 	mustRegenerate(t, p, []connectorwire.HistoryChat{
 		{ID: "d", Name: "D", Kind: "dm", Estimate: 120},
 		{ID: "g", Name: "G", Kind: "group", Estimate: 9000},
@@ -422,8 +420,8 @@ func TestHistoryPlanByTheSelection(t *testing.T) {
 	if m := chatOf(p, "m"); m.Name != "M renamed" || m.Estimate != 5 || !m.Collapsed || read("m") != "whole" {
 		t.Fatalf("m %+v %s", m, read("m"))
 	}
-	if read("d") != "none" || read("n") != "whole" || chatOf(p, "g").Estimate != 9100 || len(p.Chats) != 8 {
-		t.Fatalf("d %s n %s chats %d", read("d"), read("n"), len(p.Chats))
+	if read("d") != "none" || read("n") != "whole" || chatOf(p, "g").Estimate != 9100 || p.ChatCount() != 8 {
+		t.Fatalf("d %s n %s chats %d", read("d"), read("n"), p.ChatCount())
 	}
 	g := groupPlan(*p, &sel, ret)
 	if len(g.whole) != 2 || g.whole[0].ID != "m" || len(g.none) != 1 || len(g.personal) != 5 || g.personal[0].ID != "g" { // m (5) before n (0)
@@ -701,16 +699,13 @@ func TestHistoryUnreadableChatKeepsTheHits(t *testing.T) {
 	// nothing of it is read before the owner approves the plan with it.
 	p, _, _ := LoadPlan(ht.data, testSource)
 	sel, ret := Selection(ht.e)
-	if c := chatOf(p, "gone"); c == nil || c.Kind != Unlisted || !Need(sel, ret, testSource, *c).Personal || p.ApprovedAt != nil {
+	if c := chatOf(p, "gone"); c == nil || c.Kind != Unlisted || !Need(sel, ret, testSource, *c).Personal || p.ApprovedAt() != nil {
 		t.Fatalf("plan %+v", p)
 	}
 	if src.count("page") != 0 || len(ht.notices) != 1 || !strings.Contains(ht.notices[0], "plan_changed") {
 		t.Fatalf("read before approval: %v, notices %v", src.calls, ht.notices)
 	}
 	ht.approve(p)
-	if err := SavePlan(ht.data, p); err != nil {
-		t.Fatal(err)
-	}
 	ht.notices = nil
 	ht.run()
 	if got := ht.kept("gone"); !slices.Equal(got, []int{120}) {

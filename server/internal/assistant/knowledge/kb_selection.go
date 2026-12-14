@@ -382,7 +382,7 @@ func (s *Component) getKBSelectionCandidates(w http.ResponseWriter, r *http.Requ
 			cp := *it
 			cand.Item = &cp
 		}
-		switch need := s.ui.Need(sel, ret, source, c); {
+		switch need := sel.HistoryNeed(ret, source, kb.HistoryChatFacts(source, c)); {
 		case need.Whole:
 			cand.Read, cand.Days = "whole", need.Days
 		case need.Read:

@@ -87,7 +87,7 @@ func TestWholeWritesBeforeAnchorsFinish(t *testing.T) {
 				t.Fatalf("unlisted personal read without a completed search and window: %+v, %v", q, err)
 			}
 			p, ok, err := LoadPlan(ht.data, testSource)
-			if err != nil || !ok || p.ApprovedAt == nil || chatOf(p, "excluded") == nil || chatOf(p, "excluded").Kind != Unlisted {
+			if err != nil || !ok || p.ApprovedAt() == nil || chatOf(p, "excluded") == nil || chatOf(p, "excluded").Kind != Unlisted {
 				t.Fatalf("missing plan update before unlisted personal read: %+v, %v", p, err)
 			}
 		}
@@ -140,15 +140,12 @@ func TestAnchorDiscoveryStillRequiresApproval(t *testing.T) {
 	p, ok, err := LoadPlan(ht.data, testSource)
 	// Listed chat g was already approved and may read its discovered anchor window incrementally (still running,
 	// not done), while the newly discovered unlisted chat "new" must never be read before owner approval.
-	if err != nil || !ok || p.ApprovedAt != nil || chatOf(p, "new") == nil || chatOf(p, "new").Kind != Unlisted ||
+	if err != nil || !ok || p.ApprovedAt() != nil || chatOf(p, "new") == nil || chatOf(p, "new").Kind != Unlisted ||
 		ht.src.count("page a") == 0 || ht.src.count("page new") != 0 || ht.state("g").State != kb.HistoryRunning {
 		t.Fatalf("new chat must wait for approval and g must not finish early: %+v, g=%+v, %v, %v", p, ht.state("g"), err, ht.src.calls)
 	}
 	ht.src.convs["new"] = ht.src.convs["g"]
 	ht.approve(p)
-	if err := SavePlan(ht.data, p); err != nil {
-		t.Fatal(err)
-	}
 	ht.run()
 	if st := ht.state("a"); st.State != kb.HistoryDone || !slices.Equal(ht.kept("a"), span(0, 44)) {
 		t.Fatalf("chat a incomplete after approval: %+v", st)
@@ -367,7 +364,7 @@ func TestCompletedSearchRecoversMissingChat(t *testing.T) {
 			saveAnchorJournalTestCache(t, ht.data, cache, 0)
 			ht.run()
 			p, ok, err := LoadPlan(ht.data, testSource)
-			if err != nil || !ok || p.ApprovedAt != nil || chatOf(p, "missing") == nil || chatOf(p, "missing").Kind != Unlisted ||
+			if err != nil || !ok || p.ApprovedAt() != nil || chatOf(p, "missing") == nil || chatOf(p, "missing").Kind != Unlisted ||
 				len(ht.notices) != 1 || src.pages != 0 || src.count("anchors") != 0 || ht.state("a").Cursor != st.Cursor {
 				t.Fatalf("missing approval check on restart: %+v, %v, %v", p, err, src.calls)
 			}

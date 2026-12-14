@@ -29,6 +29,3 @@ recording internal/kb
 # (internal/kb/historyconsent with its adapter); the module's driver imports that slice and its adapter as it does
 # internal/kb, so the consent rules have one definition and the checkpoint answers without the module.
 knowledge-history internal/kb
-knowledge-history internal/domainkit/instant
-knowledge-history internal/kb/historyconsent
-knowledge-history internal/kb/historyconsent/historyconsentadapt

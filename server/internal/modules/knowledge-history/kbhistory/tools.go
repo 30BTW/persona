@@ -185,7 +185,7 @@ func (s *Tools) historyPlanText(ctx context.Context, l i18n.Lang, e *kb.Engine, 
 		return i18n.T(l, "assistant-kb_history.plan_unreadable", i18n.Args{"source": src.Name})
 	}
 	if !ok {
-		p = &Plan{Source: src.Name}
+		p = kb.NewHistoryPlan(src.Name)
 	}
 	_, stopped := ReadStop(data)
 	status := ReadStatus(data)[src.Name]
@@ -212,29 +212,23 @@ func (s *Tools) historyPlanText(ctx context.Context, l i18n.Lang, e *kb.Engine, 
 		}
 	}
 	sel, ret := Selection(e)
-	revoked := false
-	if w, err := widening(*p, sel, ret); err == nil && w.Changed {
-		if err := revokePlan(p); err != nil {
-			return i18n.T(l, "assistant-kb_history.plan_unreadable", i18n.Args{"source": src.Name})
-		}
-		notes = append(notes, i18n.T(l, "assistant-kb_history.plan_changed", i18n.Args{"count": max(w.Count, 1)}))
-		revoked = true
+	n, err := p.Review(data, sel, ret, refreshed)
+	if err != nil {
+		return i18n.T(l, "assistant-kb_history.plan_unreadable", i18n.Args{"source": src.Name})
 	}
-	if refreshed || revoked {
-		if err := SavePlan(data, p); err != nil {
-			return i18n.T(l, "assistant-kb_history.plan_unreadable", i18n.Args{"source": src.Name})
-		}
+	if n > 0 {
+		notes = append(notes, i18n.T(l, "assistant-kb_history.plan_changed", i18n.Args{"count": n}))
 	}
-	if len(p.Chats) == 0 && p.GeneratedAt.IsZero() {
+	if p.ChatCount() == 0 && p.GeneratedAt().IsZero() {
 		return strings.Join(append(notes, i18n.T(l, "assistant-kb_history.no_plan", i18n.Args{"source": src.Name})), "\n")
 	}
 	loc := s.Host.Location(ctx)
 	var b strings.Builder
-	b.WriteString(i18n.T(l, "assistant-kb_history.plan_header", i18n.Args{"source": src.Name, "chats": len(p.Chats),
-		"generated": p.GeneratedAt.In(loc).Format("2006-01-02 15:04")}))
+	b.WriteString(i18n.T(l, "assistant-kb_history.plan_header", i18n.Args{"source": src.Name, "chats": p.ChatCount(),
+		"generated": p.GeneratedAt().In(loc).Format("2006-01-02 15:04")}))
 	b.WriteString("\n")
-	if p.ApprovedAt != nil {
-		b.WriteString(i18n.T(l, "assistant-kb_history.plan_approved", i18n.Args{"at": p.ApprovedAt.In(loc).Format("2006-01-02 15:04")}))
+	if approved := p.ApprovedAt(); approved != nil {
+		b.WriteString(i18n.T(l, "assistant-kb_history.plan_approved", i18n.Args{"at": approved.In(loc).Format("2006-01-02 15:04")}))
 	} else {
 		b.WriteString(i18n.T(l, "assistant-kb_history.plan_not_approved"))
 	}
@@ -382,7 +376,7 @@ func (s *Tools) historyRefresh(ctx context.Context, data, source string, p *Plan
 	if err != nil {
 		return err
 	}
-	if err := regeneratePlan(p, chats, time.Now()); err != nil {
+	if err := p.Regenerate(chats, time.Now()); err != nil {
 		return err
 	}
 	s.Host.RefreshNames(ctx, source, chats)
@@ -500,13 +494,9 @@ func (s *Tools) historySetItems(ctx context.Context, l i18n.Lang, e *kb.Engine, 
 	}
 	// The engine reads the stored document: what it reads now decides whether the approval still holds.
 	sel, ret := Selection(e)
-	if w, err := widening(*p, sel, ret); err == nil && !sel.Stopgap() && w.Changed {
-		if err := revokePlan(p); err != nil {
-			return "", err
-		}
-		if err := SavePlan(data, p); err != nil {
-			return "", err
-		}
+	if n, err := p.Review(data, sel, ret, false); err != nil {
+		return "", err
+	} else if n > 0 {
 		out = append(out, i18n.T(l, "assistant-kb_history.set_revoked"))
 	}
 	return strings.Join(out, "\n"), nil
@@ -543,18 +533,15 @@ func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e *kb.Engine, sr
 	if err != nil {
 		return "", err
 	}
-	if !ok || len(p.Chats) == 0 {
+	if !ok || p.ChatCount() == 0 {
 		return i18n.T(l, "assistant-kb_history.resume_no_plan", i18n.Args{"source": src.Name}), nil
 	}
-	sel, ret := Selection(e)
-	if sel.Stopgap() { // an approval records what the selection reads: not known now
+	now := time.Now().UTC()
+	sel, ret, err := e.ApproveHistory(p, now)
+	if errors.Is(err, kb.ErrHistorySelectionUnavailable) {
 		return i18n.T(l, "assistant-kb_history.selection_unavailable"), nil
 	}
-	now := time.Now().UTC()
-	if err := approvePlan(p, sel, ret, now); err != nil {
-		return "", err
-	}
-	if err := SavePlan(data, p); err != nil {
+	if err != nil {
 		return "", err
 	}
 	requeued := 0
@@ -734,8 +721,8 @@ func (s *Tools) historyStatusText(ctx context.Context, l i18n.Lang, e *kb.Engine
 			b.WriteString(i18n.T(l, "assistant-kb_history.needs_index") + "\n")
 		}
 		if p != nil {
-			if p.ApprovedAt != nil && why != "widened" {
-				b.WriteString(i18n.T(l, "assistant-kb_history.plan_approved", i18n.Args{"at": at(*p.ApprovedAt)}) + "\n")
+			if approved := p.ApprovedAt(); approved != nil && why != "widened" {
+				b.WriteString(i18n.T(l, "assistant-kb_history.plan_approved", i18n.Args{"at": at(*approved)}) + "\n")
 			} else {
 				b.WriteString(i18n.T(l, "assistant-kb_history.plan_not_approved") + "\n")
 			}

@@ -10,9 +10,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/domainkit/instant"
 	"github.com/nwverse/persona/server/internal/kb"
-	"github.com/nwverse/persona/server/internal/kb/historyconsent/historyconsentadapt"
 )
 
 // The installed import provider's checkpoint and sent markers (kb_provider.go), moved from the root package
@@ -86,18 +84,11 @@ func (h *kbCheckpointHarness) archiveSentDay() string {
 // writeApprovedPlan writes an approved plan listing the bound chat with the selection's current reads.
 func (h *kbCheckpointHarness) writeApprovedPlan(chats []connectorwire.HistoryChat, at time.Time) {
 	h.t.Helper()
-	rec := historyconsentadapt.Record{Source: h.b.Connector.String()}
-	rec, err := historyconsentadapt.Apply(rec, historyconsentadapt.RegenerateCommand(chats, instant.At(at)))
-	if err != nil {
+	p := kb.NewHistoryPlan(h.b.Connector.String())
+	if err := p.Regenerate(chats, at); err != nil {
 		h.t.Fatal(err)
 	}
-	sel, ret := consentSelection(h.e)
-	reads := consentCurrentReads(rec, sel, ret, h.b.Connector.String())
-	rec, err = historyconsentadapt.Apply(rec, historyconsentadapt.ApproveCommand(reads, instant.At(at)))
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	if err := historyconsentadapt.SaveRecord(h.data, rec); err != nil {
+	if _, _, err := h.e.ApproveHistory(p, at); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -206,13 +197,13 @@ func TestHistoryCheckpointProjectionGates(t *testing.T) {
 	if cp, ok := lookupHistoryCheckpoint(h.e, cfg, h.b, "", now); !ok || cp.State != "pending" || len(cp.Approval) != 64 {
 		t.Fatalf("pending projection %+v ok=%v", cp, ok)
 	}
-	if err := historyconsentadapt.WriteStop(h.data, assistantwire.KBHistoryStop{Code: "asked", By: "tool"}); err != nil {
+	if err := kb.WriteHistoryStop(h.data, assistantwire.KBHistoryStop{Code: "asked", By: "tool"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := lookupHistoryCheckpoint(h.e, cfg, h.b, "", now); ok {
 		t.Fatal("STOP must withdraw the projection")
 	}
-	if err := historyconsentadapt.RemoveStop(h.data); err != nil {
+	if err := kb.RemoveHistoryStop(h.data); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := lookupHistoryCheckpoint(h.e, cfg, h.b, "1900-01-01", now); ok {

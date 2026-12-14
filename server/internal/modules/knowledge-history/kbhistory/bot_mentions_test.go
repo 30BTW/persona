@@ -156,7 +156,7 @@ func TestHistoryBotFilterToggleOffWidensRevokesAndReapproves(t *testing.T) {
 	setFilter(false)
 	ht.run()
 	p, _, _ := LoadPlan(ht.data, testSource)
-	if p == nil || p.ApprovedAt != nil {
+	if p == nil || p.ApprovedAt() != nil {
 		t.Fatalf("expected the approval revoked after the filter toggle: %+v", p)
 	}
 	if src.count("page") != 0 {

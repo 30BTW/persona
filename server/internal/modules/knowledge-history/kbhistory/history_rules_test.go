@@ -161,7 +161,7 @@ func TestHistoryMentionContextWideningRevokesAndReapproves(t *testing.T) {
 	})
 	ht.run()
 	p, _, _ := LoadPlan(ht.data, testSource)
-	if p == nil || p.ApprovedAt != nil {
+	if p == nil || p.ApprovedAt() != nil {
 		t.Fatalf("expected the approval revoked after mention-context widening: %+v", p)
 	}
 	if src.count("page") != 0 {

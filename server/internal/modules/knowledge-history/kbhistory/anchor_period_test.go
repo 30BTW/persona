@@ -525,9 +525,6 @@ func TestHistoryUnreadableChatWritesDuplicateSearchHitsOnce(t *testing.T) {
 		t.Fatalf("unlisted chat not added: %+v", p)
 	}
 	ht.approve(p)
-	if err := SavePlan(ht.data, p); err != nil {
-		t.Fatal(err)
-	}
 	ht.run()
 	if got := ht.kept("gone"); len(got) != 1 || got[0] != 120 {
 		t.Fatalf("kept %v, want one copy of 120", got)

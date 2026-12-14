@@ -66,7 +66,7 @@ func TestHistoryWidenBackDaysSearchesOlderUnlistedAnchors(t *testing.T) {
 
 		setBack(ht, 100)
 		ht.run() // revokes approval because selection widened
-		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt != nil {
+		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt() != nil {
 			t.Fatalf("expected approval revoked after widening: %+v", p)
 		}
 		ht.plan(true, nil)
@@ -78,9 +78,6 @@ func TestHistoryWidenBackDaysSearchesOlderUnlistedAnchors(t *testing.T) {
 		}
 		// Approving the plan with the newly discovered unlisted chat imports its window.
 		ht.approve(p)
-		if err := SavePlan(ht.data, p); err != nil {
-			t.Fatal(err)
-		}
 		ht.run()
 		if got := ht.kept("gone"); !slices.Contains(got, 49) {
 			t.Fatalf("unlisted chat anchor pos 49 (%s) not imported: kept %v", anchorMsg.At, got)
@@ -94,7 +91,7 @@ func TestHistoryWidenBackDaysSearchesOlderUnlistedAnchors(t *testing.T) {
 		// Widening back_days leaves DM "a" done (per-item 30d), while Unlisted widens to 100d.
 		setBack(ht, 100)
 		ht.run() // revokes approval because Unlisted widened
-		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt != nil {
+		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt() != nil {
 			t.Fatalf("expected approval revoked after widening unlisted window: %+v", p)
 		}
 		ht.plan(true, nil)
@@ -105,9 +102,6 @@ func TestHistoryWidenBackDaysSearchesOlderUnlistedAnchors(t *testing.T) {
 			t.Fatalf("finished() skipped anchor search after widening unlisted window: %+v", p)
 		}
 		ht.approve(p)
-		if err := SavePlan(ht.data, p); err != nil {
-			t.Fatal(err)
-		}
 		ht.run()
 		if got := ht.kept("gone"); !slices.Contains(got, 49) {
 			t.Fatalf("unlisted chat anchor pos 49 (%s) not imported: kept %v", anchorMsg.At, got)

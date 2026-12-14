@@ -1,17 +1,16 @@
 // Package knowledgehistory is the knowledge history import's module, id knowledge-history
 // (docs/architecture/core-and-modules.md "Knowledge history import", #14407, #16266): the import of the connectors'
 // older chat history (kbhistory, the kb_history_* tools and its driver, docs/assistant/knowledge.md). The owner's
-// consent plan, approval/widening rules, STOP record and the provider checkpoint are the core slice
-// internal/kb/historyconsent (with historyconsentadapt for the JSON files); this driver imports that slice through
-// kbhistory/consent.go so the rules have one definition. The knowledge pages' flag, module.knowledge-ui, is a
+// consent plan, STOP record and provider checkpoint stay in the core. The driver uses the host's history
+// decisions and chat listings through internal/kb. The knowledge pages' flag, module.knowledge-ui, is a
 // client-only module's (modapi.ClientModules): switching it off switches this module off too (modapi.ImpliedOff).
 // The memory itself, its files and search and the kb_* tools that read and write it, stays in the core, and so do
 // the marks of the lines a knowledge base day shows that the owner sent from Persona (internal/assistant/kbsent,
 // #16266).
 //
 // The core reaches it through internal/knowledgeuihost, filled by internal/modules/all; it reaches the core through
-// its Host (layer.go), the knowledge base (internal/kb) and the consent slice (internal/kb/historyconsent and its
-// adapter): declared core-service dependencies in archguard's testdata/module_services.txt.
+// its Host (layer.go) and the knowledge base (internal/kb), the remaining core-service dependency in
+// archguard's testdata/module_services.txt.
 package knowledgehistory
 
 import (

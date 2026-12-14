@@ -22,8 +22,8 @@ import (
 // (persona_without_knowledge_history, persona_without_knowledge_ui, persona_core_only) or switched off (the modules
 // row, as knowledge-history or as knowledge-ui, modapi.ImpliedOff), and then knowledgeuihost.Tools is empty, the core
 // offers no kb_history_* tool, the call answers unknown tool, no import runs, the selection page's chat list answers as
-// a source without history and an installed provider's kb.import_checkpoint and kb.sent_markers are refused
-// (kb_provider.go: there is no importer to report on). The knowledge base itself stays in the core, and so do the
+// a source without history and kb.sent_markers is refused. The host still answers kb.import_checkpoint from
+// the saved import plan and progress. The knowledge base itself stays in the core, and so do the
 // marks of what the owner sent from Persona on a knowledge base day (internal/assistant/kbsent).
 
 // LoadUI makes the module's layer when the build has the module and the modules row does not switch it off

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -46,16 +47,20 @@ func (d *historyDriver) gate(ctx context.Context) error {
 	if err != nil {
 		return halt(false, "kb_unavailable")
 	}
-	if p, ok, err := LoadPlan(d.data, d.source); err != nil || !ok || p.ApprovedAt == nil {
+	p, ok, err := LoadPlan(d.data, d.source)
+	if err != nil || !ok {
 		return halt(false, "not_approved")
 	}
 	sel, ret := Selection(e)
-	if sel.Stopgap() { // the document does not read now: the approval is kept, and the next round tries again
+	n, err := p.RevokeIfWidened(d.data, sel, ret)
+	switch {
+	case errors.Is(err, kb.ErrHistoryNotApproved):
+		return halt(false, "not_approved")
+	case errors.Is(err, kb.ErrHistorySelectionUnavailable):
 		return halt(false, "selection_unavailable")
-	}
-	if n, err := d.revokeWidened(d.source, sel, ret); err != nil {
+	case err != nil:
 		return failed(ctx, "plan_save_failed", err)
-	} else if n > 0 {
+	case n > 0:
 		return halt(false, "plan_changed", "count", strconv.Itoa(n))
 	}
 	return d.beat(false)

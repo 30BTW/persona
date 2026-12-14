@@ -47,8 +47,6 @@ type Layer interface {
 	// ChatsProblem says why Chats failed: "no_history" (the source offers no history now), "stopped" (the import
 	// stopped; text is why, in l) or "failed" (text is the error's code).
 	ChatsProblem(err error, l i18n.Lang) (problem, text string)
-	// Need is what the import reads of chat c of the connector now, by the selection.
-	Need(sel *kb.Selection, ret kb.Retention, connector string, c connectorwire.HistoryChat) kb.ReadPlan
 }
 
 // Host is what the module asks of the core: the same methods as the module's own Host.

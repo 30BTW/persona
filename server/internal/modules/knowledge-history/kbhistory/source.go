@@ -28,13 +28,14 @@ func (d *historyDriver) historyBlock(src assistantwire.KBHistorySource, info *as
 		return "plan_unreadable", nil
 	case !ok:
 		return "no_plan", nil
-	case p.ApprovedAt == nil:
-		return "not_approved", p
-	case sel.Stopgap(): // what the selection reads is not known now: it waits, the approval kept
-		return "selection_unavailable", p
 	}
-	w, err := widening(*p, sel, ret)
-	if err != nil {
+	w, err := p.Check(sel, ret)
+	switch {
+	case errors.Is(err, kb.ErrHistoryNotApproved):
+		return "not_approved", p
+	case errors.Is(err, kb.ErrHistorySelectionUnavailable):
+		return "selection_unavailable", p
+	case err != nil:
 		return "plan_unreadable", nil
 	}
 	if w.Changed {
@@ -129,20 +130,7 @@ func (d *historyDriver) revokeWidened(source string, sel *kb.Selection, ret kb.R
 	if err != nil || !ok {
 		return 0, err
 	}
-	w, err := widening(*p, sel, ret)
-	if err != nil {
-		return 0, err
-	}
-	if !w.Changed {
-		return 0, nil
-	}
-	if err := revokePlan(p); err != nil {
-		return 0, err
-	}
-	if err := SavePlan(d.data, p); err != nil {
-		return 0, err
-	}
-	return max(w.Count, 1), nil
+	return p.RevokeIfWidened(d.data, sel, ret)
 }
 
 // runOnce runs the sources that can run now, one after another under one lock and one backup, until none can.
@@ -493,7 +481,7 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 			return false, err
 		}
 		p, ok, err := LoadPlan(d.data, name)
-		if err != nil || !ok || p.ApprovedAt == nil {
+		if err != nil || !ok || p.ApprovedAt() == nil {
 			return false, halt(false, "plan_gone")
 		}
 		sel, ret := Selection(e)

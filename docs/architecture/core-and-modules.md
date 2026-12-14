@@ -892,9 +892,10 @@ The owner's consent and the checkpoint are the core's since K2 (#16266): the dec
 entity and its listed chats, the approve/revoke/widen decider, the read-widening rule and back-days cap, the `STOP`
 record and the checkpoint consent decisions; `historyconsentadapt` owns the unchanged `history/plan-<source>.json`
 and `history/STOP` shapes and the core↔record conversions, so existing plans/approvals and hand-written STOP files
-stay readable and a rollback to the built-in driver reads what the slice writes. The module's `kbhistory` bridge
-(`consent.go`) imports the slice and its adapter — the same direct core boundary as its `internal/kb` use, listed in
-`testdata/module_services.txt` — so the consent rules have one definition and nothing is copied into the assistant.
+stay readable and a rollback to the built-in driver reads what the slice writes. The host
+(`server/internal/kb/history_consent.go`) uses the same selection, retention and consent decisions for the importer
+and provider. A checkpoint query withholds a widened plan without changing it. The next import check withdraws
+approval before another source call, and only a new approval can resume the import.
 The assistant hosts the `kb.import_checkpoint` projection (`internal/assistant/knowledge/kb_provider_checkpoint.go`) on the
 core slice; `kb.sent_markers` still rechecks through the module seam until K3–K5 move the driver to an installed
 provider. The marks of the lines a knowledge base day shows that the owner sent from Persona are the core's
@@ -915,15 +916,14 @@ both core data, and the evolution guide keeps reading existing data in the core.
   exactly as the switch says; the names are reserved against kernel modules in `reservedCoreToolNames`. The layer keeps
   the import's shared state (one call in flight, the source running, the process's instance); the core keeps the loop
   that wakes it on the knowledge base's schedule (`kbhistory_service.go`), the selection itself and its candidates
-  route, which asks the layer for the chats and what each would be read as.
+  route, which asks the layer for the chats and uses the host's read plan for each.
 - **The switch**: `disabled: ["knowledge-history"]` switches off the import alone. `disabled: ["knowledge-ui"]`, what an
   owner wrote before the split, keeps switching off both the pages' flag and the import (`modapi.ImpliedOff`); the
   stored row is not rewritten (`TestModulesRowKnowledgeUIAlsoSwitchesOffTheHistoryImport`). A row a newer manager saved
   with `knowledge-history` alone means nothing to an older one: rolled back, that manager runs the import again.
-- **Shared with the core**: the knowledge base (`knowledge-history internal/kb`, "Guards" above) and, since K2, the
-  consent slice (`knowledge-history internal/kb/historyconsent` and its `historyconsentadapt`, plus
-  `internal/domainkit/instant` for the clock value), all listed in `testdata/module_services.txt`. Prompts
-  (`mcp/kb_history_*`) and strings stay where they were.
+- **Shared with the core**: the knowledge base (`knowledge-history internal/kb`, "Guards" above) is the importer's
+  only remaining exception in `testdata/module_services.txt`. The host keeps the approval fingerprints private and
+  returns the listing, approval status and widening verdict to the driver.
 - **Tests**: the import's own tests moved with it (`kbhistory`); the assistant's tests of the tools and the
   candidates route through the Service stay in `internal/assistant`, read the import's files from the knowledge
   base's directory and skip without the module (`needsKnowledgeUIModule`). The consent slice and its adapter have

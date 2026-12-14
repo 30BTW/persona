@@ -361,13 +361,13 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 			t.Fatal(err)
 		}
 		endedWithoutStop(t, ht, err)
-		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt == nil {
+		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt() == nil {
 			t.Fatalf("plan %+v", p)
 		}
 		// The next start takes the approval back and tells the owner, without a stop.
 		ht.d.instance = "test-2"
 		ht.run()
-		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt != nil {
+		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt() != nil {
 			t.Fatalf("approval kept: %+v", p)
 		}
 		if len(ht.notices) != 1 || !strings.Contains(ht.notices[0], "plan_changed") {

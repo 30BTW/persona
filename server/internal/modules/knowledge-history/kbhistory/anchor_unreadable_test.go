@@ -37,9 +37,6 @@ func TestHistoryUnreadableChatMentionAndCutoff(t *testing.T) {
 			t.Fatalf("unlisted chat not added to plan: %+v", p)
 		}
 		ht.approve(p)
-		if err := SavePlan(ht.data, p); err != nil {
-			t.Fatal(err)
-		}
 		ht.run()
 
 		if got := ht.kept("gone"); !slices.Equal(got, []int{120}) {

@@ -780,14 +780,11 @@ func (d *historyDriver) addUnlisted(ctx context.Context, cache *historyAnchorsCa
 	if err != nil || !ok {
 		return halt(false, "plan_gone")
 	}
-	added, err := addUnlistedChats(p, cache.Anchors)
-	if err != nil {
-		return failed(ctx, "plan_save_failed", err)
-	}
+	added := unlistedChats(p, cache.Anchors)
 	if len(added) == 0 {
 		return nil
 	}
-	if err := SavePlan(d.data, p); err != nil {
+	if err := p.RecordChats(d.data, added, time.Now().UTC()); err != nil {
 		return failed(ctx, "plan_save_failed", err)
 	}
 	return d.gate(ctx)
