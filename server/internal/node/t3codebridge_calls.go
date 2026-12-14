@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -488,24 +489,23 @@ func t3codeTitleOf(prompt string) string {
 
 // t3codeTimelineItem is an item of a thread's timeline as t3_thread_read answers it (OrchestratorMcpThreadTimelineItem).
 type t3codeTimelineItem struct {
-	Position      int     `json:"position"`
-	Visibility    string  `json:"visibility"`
-	ItemID        string  `json:"itemId"`
-	Type          string  `json:"type"`
-	Status        string  `json:"status"`
-	Title         *string `json:"title"`
-	Text          *string `json:"text"`
-	TextTruncated bool    `json:"textTruncated"`
-	UpdatedAt     string  `json:"updatedAt"`
+	Position       int     `json:"position"`
+	Visibility     string  `json:"visibility"`
+	ItemID         string  `json:"itemId"`
+	Type           string  `json:"type"`
+	Status         string  `json:"status"`
+	Title          *string `json:"title"`
+	Text           *string `json:"text"`
+	TextTruncated  bool    `json:"textTruncated"`
+	NextTextOffset int     `json:"nextTextOffset"`
+	UpdatedAt      string  `json:"updatedAt"`
 }
 
 type t3codeReadResult struct {
 	Thread struct {
 		ItemCount int `json:"itemCount"`
 	} `json:"thread"`
-	Items        []t3codeTimelineItem `json:"items"`
-	NextPosition *int                 `json:"nextPosition"`
-	HasMore      bool                 `json:"hasMore"`
+	Items []t3codeTimelineItem `json:"items"`
 }
 
 // t3codeToolTypes are the timeline items that show as a tool's call.
@@ -678,8 +678,39 @@ func t3codeAnswerText(raw json.RawMessage) string {
 	return string(raw)
 }
 
+// A single message can span several reads. T3 supplies the offset into the original text.
+func (b *t3codeBridge) messageText(ctx context.Context, threadID string, it t3codeTimelineItem) (string, error) {
+	var text strings.Builder
+	offset := 0
+	for page := 0; ; page++ {
+		if it.Text != nil {
+			text.WriteString(*it.Text)
+		}
+		if !it.TextTruncated {
+			return text.String(), nil
+		}
+		if it.NextTextOffset <= offset || page+1 >= t3codeReadPages {
+			break
+		}
+		offset = it.NextTextOffset
+		args := map[string]any{
+			"threadId": threadID, "itemId": it.ItemID, "textOffset": offset,
+			"view": "activity", "maxCharsPerItem": 20000, "runLimit": 1, "limit": 1,
+		}
+		var res t3codeReadResult
+		if err := b.mcp.call(ctx, "t3_thread_read", args, &res); err != nil {
+			return "", err
+		}
+		if len(res.Items) != 1 || res.Items[0].ItemID != it.ItemID {
+			break
+		}
+		it = res.Items[0]
+	}
+	return text.String() + "…", nil
+}
+
 // sessionItems reads a page of a thread's timeline. Seq is a timeline position plus one, so to_seq is the thread's item
-// count; the page holds the positions of the last limit (before before_seq), or those after after_seq.
+// count for history and the last position read plus one for an incremental update.
 func (b *t3codeBridge) sessionItems(ctx context.Context, threadID string, limit int, beforeSeq, afterSeq *int) (any, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 200
@@ -697,38 +728,65 @@ func (b *t3codeBridge) sessionItems(ctx context.Context, threadID string, limit 
 		end = min(max(0, *beforeSeq-1), total)
 		start = max(0, end-limit)
 	}
+	// T3 may cut a page short to fit a large item. Read history from the newest end and
+	// updates from the oldest, so reaching the page budget always leaves a resumable range.
+	forward := afterSeq != nil
 	items := []proto.Item{}
-	after := start - 1
-	for page := 0; page < t3codeReadPages && after < end-1; page++ {
-		var res t3codeReadResult
-		args := map[string]any{"threadId": threadID, "view": "activity", "limit": 100, "maxCharsPerItem": 20000, "runLimit": 1}
-		if after >= 0 {
-			args["afterPosition"] = after
+	for page := 0; page < t3codeReadPages && start < end; page++ {
+		args := map[string]any{
+			"threadId": threadID, "view": "activity", "limit": min(100, end-start),
+			"maxCharsPerItem": 20000, "runLimit": 1,
 		}
+		if forward {
+			args["afterPosition"] = start - 1
+		} else {
+			args["beforePosition"] = end
+		}
+		var res t3codeReadResult
 		if err := b.mcp.call(ctx, "t3_thread_read", args, &res); err != nil {
 			return nil, err
 		}
-		total = max(total, res.Thread.ItemCount)
-		if afterSeq != nil {
-			end = total
+		if forward {
+			end = max(end, res.Thread.ItemCount)
+		} else {
+			slices.Reverse(res.Items)
 		}
+		advanced := false
 		for _, it := range res.Items {
 			if it.Position < start || it.Position >= end {
 				continue
 			}
+			// Even a hidden checkpoint advances the cursor.
+			if forward {
+				start = it.Position + 1
+			} else {
+				end = it.Position
+			}
+			advanced = true
 			if pi, ok := t3codeItem(it); ok {
+				if pi.Kind == proto.KindText && it.TextTruncated {
+					full, err := b.messageText(ctx, threadID, it)
+					if err != nil {
+						return nil, err
+					}
+					pi.Text = full
+				}
 				items = append(items, pi)
 			}
 		}
-		if !res.HasMore || res.NextPosition == nil || *res.NextPosition <= after {
+		if !advanced {
 			break
 		}
-		after = *res.NextPosition
+	}
+	if forward {
+		total = start
+	} else {
+		slices.Reverse(items)
 	}
 	return map[string]any{
 		"items":    items,
 		"to_seq":   total,
-		"has_more": start > 0 && afterSeq == nil,
+		"has_more": !forward && end > 0,
 		"history":  "t3code:" + threadID,
 	}, nil
 }
