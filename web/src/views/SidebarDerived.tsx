@@ -5,7 +5,7 @@ import { SidebarRowDisplayButton } from "./SidebarDisplayControls";
 import { storedValue, storeValue } from "../lib/compatibility";
 // Beautiful UI's Sidebar Nav: workspace row, quick search, sections, one gliding highlight. Persona's main conversation
 // is the first entry (the app opens on the assistant); a new conversation and a new agent are the "+" of their sections (#1239).
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { t } from "../i18n";
 import { NARROW, useMedia } from "../lib/viewport";
 import { reportBoundary } from "../lib/error-hook";
@@ -81,6 +81,7 @@ import { ShellLive } from "../core/ShellSlots";
 import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../lib/ui-placements-client";
 import {
   DEFAULT_SIDEBAR_AGENTS,
+  DEFAULT_SIDEBAR_CONVERSATION_INDENT,
   NAV_CONVERSATION_DISPLAY,
   NAV_CONVERSATION_PINNED_SECTION,
   NAV_CONVERSATION_RECENT_SECTION,
@@ -520,6 +521,12 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
   const showTagGroups = convPlacement.showTagGroups && hasPinnedTags;
   const showRecent = convPlacement.showRecentSection;
   const hasSubgroups = hasPinnedSection || showTagGroups;
+  const convIndent = convPlacement.indent;
+  const customIndent = convIndent !== DEFAULT_SIDEBAR_CONVERSATION_INDENT;
+  const useConvIndent = hasSubgroups || customIndent;
+  const convIndentStyle = useConvIndent
+    ? ({ "--conv-heading-u": convIndent.heading_units, "--conv-row-u": convIndent.row_units } as CSSProperties)
+    : undefined;
   const hasMineRows = hasPinnedSection || showTagGroups || (showRecent && recent.length > 0);
   const [recentFolded, toggleRecent] = useFolded("recent-chats", false, { holds: recent.some((c) => revealKey === `j:${c.session_id}`), locateGen: locate.locateGen });
   const unreadRecent = recent.filter(unreadShown).length;
@@ -761,6 +768,11 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
                     {hasMineRows ? (
                       <InGroupFill.Provider value>
                         <div className={GROUP_FILL} onPointerDown={arrangeDown} onPointerEnter={preloadHoldArrange}>
+                          <div
+                            className="flex flex-col gap-px"
+                            data-conv-indent={useConvIndent ? convIndent.anchor : undefined}
+                            style={convIndentStyle}
+                          >
                           {convPlacement.sectionOrder.map((sectionId) => {
                             if (sectionId === NAV_CONVERSATION_PINNED_SECTION) {
                               return hasPinnedSection ? (
@@ -825,20 +837,21 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
                                       />
                                     </div>
                                     <Collapse open={!recentFolded} sidebarFold>
-                                      <div className="sidebar-indent" inert={recentFolded || undefined} data-arrange-group="">
+                                      <div className="sidebar-indent" data-conv-rows="" inert={recentFolded || undefined} data-arrange-group="">
                                         {recent.map((c) => conversationRow(c, recentSlots))}
                                       </div>
                                     </Collapse>
                                   </div>
                                 ) : null
                               ) : (
-                                <div key={sectionId} data-ui-placement={sectionId}>
+                                <div key={sectionId} data-ui-placement={sectionId} data-conv-rows={customIndent ? "" : undefined}>
                                   {recent.map((c) => conversationRow(c, recentSlots))}
                                 </div>
                               );
                             }
                             return null;
                           })}
+                          </div>
                         </div>
                       </InGroupFill.Provider>
                     ) : (

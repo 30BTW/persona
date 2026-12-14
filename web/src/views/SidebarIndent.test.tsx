@@ -79,6 +79,7 @@ vi.mock("../lib/store", async (original) => {
 import { initI18n } from "../i18n";
 import { normalizeTree, type DirectionTree } from "../lib/direction-tree";
 import { Sidebar } from "./Sidebar";
+import { SidebarDerived } from "./SidebarDerived";
 import {
   DEFAULT_SIDEBAR_CONVERSATION_INDENT,
   NAV_CONVERSATION_DIRECTION_TODOS,
@@ -278,7 +279,9 @@ describe("Sidebar real conversation indent grid DOM & CSS contract", () => {
     const dirPlain = host.querySelector<HTMLElement>('[data-row-key="j:dir-plain"]')!;
     const recentRow = host.querySelector<HTMLElement>('[data-row-key="j:rec-1"]')!;
     expect(dirWithTasks.hasAttribute("data-conv-leading")).toBe(true);
+    expect(dirWithTasks.classList.contains("w-full")).toBe(false);
     expect(dirPlain.hasAttribute("data-conv-leading")).toBe(false);
+    expect(dirPlain.classList.contains("w-full")).toBe(true);
     expect(recentRow.hasAttribute("data-conv-leading")).toBe(false);
 
     // Hiding direction todos removes [data-conv-leading] so its dot still shares the exact baseline.
@@ -352,11 +355,94 @@ describe("Sidebar real conversation indent grid DOM & CSS contract", () => {
     expect(emptyRecentFooter!.closest("[data-conv-rows]")).not.toBeNull();
   });
 
+  it("keeps [data-conv-leading] free of w-full across 0u-8u in both disclosure and dot modes", () => {
+    for (const anchor of ["disclosure", "dot"] as const) {
+      for (const rowUnits of [0, 3, 4, 6, 8]) {
+        state.placements = makePlacements([
+          {
+            scope: WEB_REGULAR,
+            region_id: CONV_REGION,
+            indent: { heading_units: 2, row_units: rowUnits, anchor },
+          },
+        ]);
+        act(() => {
+          root.render(<Sidebar route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
+        });
+        const container = host.querySelector<HTMLElement>("[data-conv-indent]")!;
+        expect(container.dataset.convIndent).toBe(anchor);
+        expect(container.style.getPropertyValue("--conv-row-u")).toBe(String(rowUnits));
+        const leadingRows = [...container.querySelectorAll<HTMLElement>("[data-conv-leading]")];
+        expect(leadingRows.length).toBeGreaterThan(0);
+        for (const row of leadingRows) {
+          expect(row.classList.contains("w-full")).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("wires data-conv-indent, CSS variables, and recent data-conv-rows in SidebarDerived (Labs)", () => {
+    localStorage.setItem("persona.sidebarPrimaryTab", "chats");
+    state.placements = makePlacements([
+      {
+        scope: WEB_REGULAR,
+        region_id: CONV_REGION,
+        indent: { heading_units: 2, row_units: 4, anchor: "dot" },
+      },
+    ]);
+    act(() => {
+      root.render(<SidebarDerived route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
+    });
+
+    const panel = host.querySelector<HTMLElement>("[data-sidebar-chats-panel]")!;
+    expect(panel).not.toBeNull();
+    const container = panel.querySelector<HTMLElement>("[data-conv-indent]")!;
+    expect(container).not.toBeNull();
+    expect(container.dataset.convIndent).toBe("dot");
+    expect(container.style.getPropertyValue("--conv-heading-u")).toBe("2");
+    expect(container.style.getPropertyValue("--conv-row-u")).toBe("4");
+    // Preserve GROUP_FILL's padding by keeping data-conv-indent on the inner wrapper.
+    expect(container.classList.contains("p-1")).toBe(false);
+
+    const recentSection = container.querySelector<HTMLElement>(
+      `[data-ui-placement="${NAV_CONVERSATION_RECENT_SECTION}"]`,
+    )!;
+    expect(recentSection).not.toBeNull();
+    expect(recentSection.querySelector("[data-conv-rows]")).not.toBeNull();
+
+    const dirWithTasks = container.querySelector<HTMLElement>('[data-row-key="j:dir-1"]')!;
+    expect(dirWithTasks.hasAttribute("data-conv-leading")).toBe(true);
+    expect(dirWithTasks.classList.contains("w-full")).toBe(false);
+
+    // Flat recent-only list with custom indent also mounts [data-conv-indent] and [data-conv-rows].
+    state.assistant = {
+      machine_id: "m1",
+      main: "main-chat",
+      leaders: [],
+      conversations: [
+        { machine_id: "m1", session_id: "main-chat", title: "Main", status: "idle", state: "idle", assistant: true, updated_at: "2026-12-13T10:00:00Z" },
+        { machine_id: "m1", session_id: "rec-1", title: "Recent Chat", status: "idle", state: "idle", assistant: true, updated_at: "2026-12-13T09:20:00Z" },
+      ],
+    };
+    act(() => {
+      root.render(<SidebarDerived route={{ name: "persona" }} onSearch={() => {}} onNewAgent={() => {}} />);
+    });
+    const flatContainer = host.querySelector<HTMLElement>("[data-sidebar-chats-panel] [data-conv-indent]")!;
+    expect(flatContainer).not.toBeNull();
+    expect(flatContainer.dataset.convIndent).toBe("dot");
+    expect(flatContainer.style.getPropertyValue("--conv-row-u")).toBe("4");
+    const flatRecent = flatContainer.querySelector<HTMLElement>(
+      `[data-ui-placement="${NAV_CONVERSATION_RECENT_SECTION}"]`,
+    )!;
+    expect(flatRecent.hasAttribute("data-conv-rows")).toBe(true);
+    localStorage.clear();
+  });
+
   it("defines --space-indent-unit: 4px, anchors --sidebar-indent to 3u, and clamps dot anchor safely in styles.css", () => {
     const css = readFileSync(resolve(__dirname, "../styles.css"), "utf8");
     expect(css).toContain("--space-indent-unit: 4px;");
     expect(css).toContain("--sidebar-indent: calc(var(--space-indent-unit) * 3);");
     expect(css).toContain('[data-conv-indent="dot"] { --conv-row-indent: max(var(--sidebar-indent), calc(var(--space-indent-unit) * var(--conv-row-u, 6))); }');
+    expect(css).toContain('[data-conv-indent="dot"] [data-conv-leading] { width: auto; margin-inline-start: calc(var(--sidebar-indent) * -1); }');
     expect(css).toContain('[data-conv-indent="dot"] .sidebar-conversation-children');
   });
 });

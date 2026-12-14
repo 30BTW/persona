@@ -312,6 +312,7 @@ describe("Studio UI indentation controls & 1:1 PreviewSidebar", () => {
     const waitingRow = grid.querySelector<HTMLElement>('[data-preview-conv-row="waiting"]')!;
     const recentRow = grid.querySelector<HTMLElement>('[data-preview-conv-row="recent-c1"]')!;
     expect(pinnedDir.hasAttribute("data-conv-leading")).toBe(true);
+    expect(pinnedDir.classList.contains("w-full")).toBe(false);
     expect(pinnedPlain.hasAttribute("data-conv-leading")).toBe(false);
     expect(waitingRow.querySelector("[data-preview-conv-dot]")).not.toBeNull();
     expect(recentRow.querySelector("[data-preview-conv-dot]")).not.toBeNull();

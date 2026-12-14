@@ -1055,7 +1055,8 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         onFocus={() => hover(k)}
         onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hover(null); }}
         className={cx(
-          "group/row relative z-10 flex w-full items-center rounded-row",
+          "group/row relative z-10 flex items-center rounded-row",
+          !leading && "w-full",
           leading ? "pl-1.5" : "pl-2",
           onMenu ? "pr-1.5 [@media(pointer:coarse)_and_(width<64rem)]:pr-2" : "pr-2",
           active && CURRENT_ROW,
