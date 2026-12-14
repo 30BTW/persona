@@ -33,9 +33,9 @@ const terminal: Panel = { kind: "terminal", mid: "m1", sid: "s1" };
 let host: HTMLDivElement;
 let root: Root;
 
-const render = () => act(async () => {
+const render = (narrow?: boolean) => act(async () => {
   root.render(
-    <SidePanel deps={{ renderPanel: (p, { onClose }) => <div data-kind={p.kind}><PanelHeader icon="folder" title={p.kind} onClose={onClose} /></div> }} />,
+    <SidePanel deps={{ narrow, renderPanel: (p, { onClose }) => <div data-kind={p.kind}><PanelHeader icon="folder" title={p.kind} onClose={onClose} /></div> }} />,
   );
   // the tab row loads apart from the panel (views/WorkspaceRow.tsx)
   await import("./WorkspaceRow");
@@ -147,6 +147,37 @@ it("marks the Terminal tab while the terminal waits on a dialog, until it is cho
   expect(tab("files").querySelector('[data-needs-dot="terminal"]')).toBeNull();
   act(() => tab("terminal").click());
   expect(tab("terminal").querySelector('[data-needs-dot="terminal"]')).toBeNull();
+});
+
+it("is one segmented control where the panel covers the page (a phone): the same tabs and dots, × at its end", async () => {
+  localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+  waits.on = true;
+  act(() => openPanel(files));
+  await render(true);
+  expect(host.querySelector('[role="tablist"]')).toBeNull();
+  const segs = () => [...host.querySelectorAll<HTMLButtonElement>('[data-workspace-segments] [role="radiogroup"] > [role="radio"]')];
+  const seg = (id: string) => segs().find((b) => b.dataset.workspaceSegment === id)!;
+  expect(segs().map((b) => b.dataset.workspaceSegment)).toEqual(["overview", "files", "terminal"]);
+  expect(seg("files").getAttribute("aria-checked")).toBe("true");
+  // one keyboard stop, the chosen segment
+  expect(segs().map((b) => b.tabIndex)).toEqual([-1, 0, -1]);
+  expect(seg("terminal").querySelector('[data-needs-dot="terminal"]')).not.toBeNull();
+  // × once, at the row's end (no ⤢ where the panel covers the page)
+  const close = host.querySelectorAll(`button[aria-label="${t("sidepanel.close")}"]`);
+  expect(close).toHaveLength(1);
+  expect(host.querySelector("[data-workspace-segments]")!.contains(close[0]!)).toBe(true);
+  expect(host.querySelector(`button[aria-label="${t("sidepanel.expand_fullscreen")}"]`)).toBeNull();
+  act(() => seg("terminal").click());
+  expect(getPanel()).toEqual(terminal);
+  expect(seg("terminal").getAttribute("aria-checked")).toBe("true");
+  // the arrow keys choose the segment they reach
+  act(() => { seg("terminal").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true })); });
+  expect(getPanel()).toEqual(files);
+  // what a message opens is the temporary segment, chosen
+  act(() => openPanel({ kind: "link", url: "https://example.com/notes" }));
+  expect(segs().map((b) => b.dataset.workspaceSegment)).toEqual(["overview", "files", "terminal", "temp"]);
+  expect(seg("temp").getAttribute("aria-checked")).toBe("true");
+  expect(seg("temp").textContent).toBe("example.com");
 });
 
 it("keeps the Screen tab's screen connected for 30 seconds after another tab is chosen, then lets it go", async () => {

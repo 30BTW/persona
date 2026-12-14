@@ -9,18 +9,22 @@ import type { WorkspaceTab } from "../lib/workspace";
 import { cx, Menu, useMenu, type MenuItem } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { PANEL_TITLE_TEXT } from "../ui/PanelHeader";
+import { onSegmentKey, SegmentedTrack } from "../ui/Segmented";
 import { StatusMark } from "../ui/StatusMark";
 import { Tabs, type TabItem } from "../ui/Tabs";
+import { useSidewaysRow } from "../ui/use-sideways-row";
 // types only from WorkspaceTabs: a value imported from it would make that module a chunk shared by two lazy parts
 import type { ChatAgent } from "./WorkspaceTabs";
 
-export function WorkspaceTabRow({ items, value, onChange, onClose, end }: {
+export function WorkspaceTabRow({ items, value, onChange, onClose, end, narrow }: {
   items: TabItem<WorkspaceTab>[];
   value: WorkspaceTab;
   onChange: (id: WorkspaceTab) => void;
   onClose: () => void;
   end: ReactNode;
+  narrow?: boolean;
 }) {
+  if (narrow) return <WorkspaceSegments items={items} value={value} onChange={onChange} end={end} />;
   return (
     <Tabs
       items={items}
@@ -33,6 +37,55 @@ export function WorkspaceTabRow({ items, value, onChange, onClose, end }: {
       data-workspace-tabs=""
       className="shrink-0 flex-nowrap px-3 pt-2"
     />
+  );
+}
+
+/** Where the panel covers the page (below lg, a phone's whole screen): the same tabs as one segmented control, the
+ *  panel's × at its end (#30419, the plan's phone layout). A radio group on SegmentedTrack (docs/design/DESIGN_SYSTEM.md
+ *  3.7.1.1; a page writes no tab list of its own), words without marks so four fit a phone's width, each as wide as the
+ *  others while they fit and the row scrolling sideways when they do not, the chosen one kept in view. The temporary one
+ *  has no × of its own here: the panel's × closes it with the panel, as it does on a wide screen. */
+function WorkspaceSegments({ items, value, onChange, end }: {
+  items: TabItem<WorkspaceTab>[];
+  value: WorkspaceTab;
+  onChange: (id: WorkspaceTab) => void;
+  end: ReactNode;
+}) {
+  const row = useSidewaysRow({ chosen: value });
+  const choose = (i: number) => {
+    const id = items[i]?.id;
+    if (id && id !== value) onChange(id);
+  };
+  return (
+    <div data-workspace-tabs="" data-workspace-segments="" className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
+      <SegmentedTrack ref={row} role="radiogroup" label={t("sidepanel.workspace")} className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto rounded-control p-0.5 scrollbar-none" thumbClassName="rounded-chip">
+        {items.map((it, i) => {
+          const on = it.id === value;
+          return (
+            <button
+              key={it.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              data-selected={on}
+              data-workspace-segment={it.id}
+              data-testid={it.testId}
+              tabIndex={on ? 0 : -1}
+              onClick={() => choose(i)}
+              onKeyDown={(e) => onSegmentKey(e, i, items.length, choose)}
+              className={cx(
+                "touch-hit relative z-[1] flex h-8 min-w-fit flex-1 items-center justify-center gap-1 rounded-chip px-2.5 text-meta whitespace-nowrap transition-colors motion-reduce:transition-none",
+                on ? "font-medium text-ink" : "text-ink-3",
+              )}
+            >
+              <span className={it.id === "temp" ? "max-w-28 truncate" : undefined}>{it.label}</span>
+              {it.trailing}
+            </button>
+          );
+        })}
+      </SegmentedTrack>
+      {end}
+    </div>
   );
 }
 

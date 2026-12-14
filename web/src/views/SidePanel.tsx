@@ -806,7 +806,7 @@ function SidePanelBody({
   };
 
   // the workspace's tabs (#30419): only for the store's panel (not a controlled one), while the Labs trial is on
-  const workspace = useWorkspaceRow(deps?.panel !== undefined ? null : drawn);
+  const workspace = useWorkspaceRow(deps?.panel !== undefined ? null : drawn, narrow);
   const target = drawn?.kind === "extension-conversation" ? drawn.conversation.key : drawn;
   const pageKey = target ? (hasScope ? JSON.stringify([scopeEpoch, target]) : JSON.stringify(target)) : undefined;
   const viewProps: SidePanelViewProps = {
