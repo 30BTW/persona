@@ -164,6 +164,17 @@ type RegisterTicket struct {
 	ErrorText string
 }
 
+// TokenSource is where an app's tokens come from when the owner chose an extension to supply them instead of the
+// app secret (docs/extensions/lark-token-providers.md). The bot's client asks it for every tenant token it would
+// otherwise exchange the secret for, and for every long connection's address; it keeps what comes back for as long as
+// it lasts, as with the secret. A failure is final for that call: nothing falls back to a secret.
+type TokenSource interface {
+	// TenantToken is a new tenant access token and how long it lasts.
+	TenantToken(ctx context.Context) (token string, lifetime time.Duration, err error)
+	// Endpoint is the long connection's address and the ping interval the platform asked for (0: its default).
+	Endpoint(ctx context.Context) (url string, ping time.Duration, err error)
+}
+
 // Handler takes one event's payload (the JSON Feishu would POST to a webhook) and returns what to answer: nil for an
 // event, the toast / new card for a card callback. It must return quickly: slow work goes on in its own goroutine.
 type Handler func(ctx context.Context, payload []byte) (any, error)

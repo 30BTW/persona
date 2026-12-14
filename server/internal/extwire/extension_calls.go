@@ -16,17 +16,21 @@ const (
 	MethodSecretsDescribe   = "secrets.describe"
 	MethodSecretsResolve    = "secrets.resolve"
 	MethodSecretsStore      = "secrets.store"
-	MethodUIAction          = "ui.action"
-	MethodUIQuery           = "ui.query"
-	MethodUIImage           = "ui.image"
-	MethodSettingsCheck     = "settings.check"
-	MethodShortcutRun       = "shortcut.run"
-	MethodOffloadCancel     = "offload.cancel"
-	MethodMemoryEntries     = "memory.entries"
-	EventMemoryChanged      = "memory.changed"
-	MethodAuthStatus        = "auth.status"
-	MethodAuthStep          = "auth.step"
-	MethodAuthLogout        = "auth.logout"
+	// The lark_token_providers calls (docs/extensions/lark-token-providers.md): only the manager makes them.
+	MethodLarkTokensTenant   = "lark_tokens.tenant"
+	MethodLarkTokensUser     = "lark_tokens.user"
+	MethodLarkTokensEndpoint = "lark_tokens.endpoint"
+	MethodUIAction           = "ui.action"
+	MethodUIQuery            = "ui.query"
+	MethodUIImage            = "ui.image"
+	MethodSettingsCheck      = "settings.check"
+	MethodShortcutRun        = "shortcut.run"
+	MethodOffloadCancel      = "offload.cancel"
+	MethodMemoryEntries      = "memory.entries"
+	EventMemoryChanged       = "memory.changed"
+	MethodAuthStatus         = "auth.status"
+	MethodAuthStep           = "auth.step"
+	MethodAuthLogout         = "auth.logout"
 
 	MethodUIPageDispose        = "ui.page.dispose"
 	MethodUIPageSuspend        = "ui.page.suspend"
@@ -52,11 +56,15 @@ var (
 	SecretsDescribeMethod   = buswire.Method[wire.SecretsDescribeParams, wire.SecretsDescribeResult]{Name: MethodSecretsDescribe}
 	SecretsResolveMethod    = buswire.Method[wire.SecretsResolveParams, wire.SecretsResolveResult]{Name: MethodSecretsResolve}
 	SecretStoreMethod       = buswire.Method[wire.SecretStoreParams, wire.SecretStoreResult]{Name: MethodSecretsStore}
-	UIImageMethod           = buswire.Method[wire.UIImageParams, wire.UIImage]{Name: MethodUIImage}
-	UIQueryMethod           = buswire.Method[wire.UIQueryParams, wire.UIQueryResult]{Name: MethodUIQuery}
-	SettingsCheckMethod     = buswire.Method[wire.SettingsCheckParams, wire.SettingsCheckResult]{Name: MethodSettingsCheck}
-	ShortcutRunMethod       = buswire.Method[wire.ShortcutRunParams, wire.ShortcutResult]{Name: MethodShortcutRun}
-	OffloadCancelMethod     = buswire.Method[wire.OffloadJobParams, buswire.None]{Name: MethodOffloadCancel}
+
+	LarkTokensTenantMethod   = buswire.Method[wire.LarkTenantTokenParams, wire.LarkTenantTokenResult]{Name: MethodLarkTokensTenant}
+	LarkTokensUserMethod     = buswire.Method[wire.LarkUserTokenParams, wire.LarkUserTokenResult]{Name: MethodLarkTokensUser}
+	LarkTokensEndpointMethod = buswire.Method[wire.LarkEndpointParams, wire.LarkEndpointResult]{Name: MethodLarkTokensEndpoint}
+	UIImageMethod            = buswire.Method[wire.UIImageParams, wire.UIImage]{Name: MethodUIImage}
+	UIQueryMethod            = buswire.Method[wire.UIQueryParams, wire.UIQueryResult]{Name: MethodUIQuery}
+	SettingsCheckMethod      = buswire.Method[wire.SettingsCheckParams, wire.SettingsCheckResult]{Name: MethodSettingsCheck}
+	ShortcutRunMethod        = buswire.Method[wire.ShortcutRunParams, wire.ShortcutResult]{Name: MethodShortcutRun}
+	OffloadCancelMethod      = buswire.Method[wire.OffloadJobParams, buswire.None]{Name: MethodOffloadCancel}
 	// The caller checks the raw page size and shape before decoding entries.
 	MemoryEntriesMethod = buswire.Method[wire.MemoryEntriesParams, json.RawMessage]{Name: MethodMemoryEntries}
 

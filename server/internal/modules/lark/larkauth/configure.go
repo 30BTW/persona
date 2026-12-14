@@ -24,7 +24,11 @@ func (u *UserAuth) ConfigureRedirect(ctx context.Context, app larksyncwire.App, 
 		out.ConsoleURL = page + consoleSecurityPage
 	}
 	// The console follows the app's cloud even when the calls go elsewhere (u.open, tests).
-	c := feishubot.New(app.AppID, app.AppSecret, u.openBase(app)).WithHTTP(u.http).WithConsole(botcard.ConsoleURL(app.Domain))
+	c := feishubot.New(app.AppID, app.AppSecret, u.openBase(app))
+	if app.Tokens != nil {
+		c = feishubot.NewWithTokens(app.AppID, app.Tokens, u.openBase(app))
+	}
+	c = c.WithHTTP(u.http).WithConsole(botcard.ConsoleURL(app.Domain))
 	rep := c.ConfigureUserAccess(ctx, redirectURI, scopes)
 	switch {
 	case rep.Skipped && rep.Issue == botcard.IssueNoApp:

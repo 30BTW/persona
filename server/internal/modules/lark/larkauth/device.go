@@ -18,8 +18,17 @@ import (
 
 const deviceGrant = "urn:ietf:params:oauth:grant-type:device_code"
 
+// errDeviceNeedsSecret refuses the device flow of an app whose tokens an extension supplies (larksyncwire.App.Tokens):
+// the flow authenticates with the app secret, which the hub does not have then. The caller's next fallback, adding
+// the redirect URL by hand, still works.
+var errDeviceNeedsSecret = &larksyncwire.Error{Kind: larksyncwire.ErrKindOther, Op: "device",
+	Msg: "device authorization needs the app secret; this app's tokens come from an extension"}
+
 // DeviceBegin starts a device authorization of app for scopes.
 func (u *UserAuth) DeviceBegin(ctx context.Context, app larksyncwire.App, scopes []string) (larksyncwire.DeviceChallenge, error) {
+	if app.Tokens != nil {
+		return larksyncwire.DeviceChallenge{}, errDeviceNeedsSecret
+	}
 	form := url.Values{"client_id": {app.AppID}, "scope": {joinScopes(scopes)}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.accountsBase(app)+devicePath, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -96,6 +105,9 @@ func validHTTPURL(raw string) bool {
 // ran out and a refusal are statuses, not errors; err is only a call that got no answer or a token whose owner could
 // not be read.
 func (u *UserAuth) DevicePoll(ctx context.Context, app larksyncwire.App, deviceCode string) (larksyncwire.DevicePoll, error) {
+	if app.Tokens != nil {
+		return larksyncwire.DevicePoll{}, errDeviceNeedsSecret
+	}
 	ans, status, h, err := u.postToken(ctx, app, map[string]string{
 		"grant_type":    deviceGrant,
 		"device_code":   deviceCode,

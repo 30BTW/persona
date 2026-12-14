@@ -964,6 +964,16 @@ var Points = map[string]Point{
 		}
 		return p.ID, nil
 	}},
+	// lark_token_providers: the access tokens of the user's Feishu / Lark apps instead of the app secret, for the apps
+	// whose token source is the contribution (lark_tokens.tenant / lark_tokens.user / lark_tokens.endpoint,
+	// docs/extensions/lark-token-providers.md).
+	"lark_token_providers": {Name: "lark_token_providers", Namespace: "lark_tokens", Version: 1, NeedsRPC: true, Item: func(raw json.RawMessage) (string, error) {
+		var p LarkTokenProviderItem
+		if err := strict(raw, &p); err != nil {
+			return "", err
+		}
+		return string(p.ID), checkLarkTokenProvider(p)
+	}},
 	// repository_providers: a code-hosting source for the repository catalog and a to-do's repositories and links on the
 	// exact hosts it names (repo.parse / repo.check / repo.link / repo.describe, docs/extensions/repository-providers.md).
 	// disk_offload: a provider that moves items from a computer to storage elsewhere and back (DiskOffloadItem,

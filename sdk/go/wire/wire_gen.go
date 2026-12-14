@@ -395,6 +395,7 @@ type Contributes struct {
 	ErrorReports           []ErrorReportsItem         `json:"error_reports,omitempty"`
 	AuthRelay              []AuthRelayItem            `json:"auth_relay,omitempty"`
 	SecretProviders        []SecretProviderItem       `json:"secret_providers,omitempty"`
+	LarkTokenProviders     []LarkTokenProviderItem    `json:"lark_token_providers,omitempty"`
 	RepositoryProviders    []RepositoryProviderItem   `json:"repository_providers,omitempty"`
 	TextLookup             []TextLookupItem           `json:"text_lookup,omitempty"`
 	MemorySources          []MemorySourceItem         `json:"memory_sources,omitempty"`
@@ -414,7 +415,7 @@ func (v *Contributes) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	declared := map[string]json.RawMessage{}
-	for _, key := range []string{"connectors", "voice", "transcription", "meeting_audio", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "messaging"} {
+	for _, key := range []string{"connectors", "voice", "transcription", "meeting_audio", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "lark_token_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "messaging"} {
 		if value, ok := extra[key]; ok {
 			declared[key] = value
 			delete(extra, key)
@@ -446,7 +447,7 @@ func (v Contributes) MarshalJSON() ([]byte, error) {
 	}
 	for key, value := range v.AdditionalProperties {
 		switch key {
-		case "connectors", "voice", "transcription", "meeting_audio", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "messaging":
+		case "connectors", "voice", "transcription", "meeting_audio", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "lark_token_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "messaging":
 			continue
 		}
 		fields[key] = value
@@ -815,6 +816,48 @@ type SecretProviderItem struct {
 	Name string `json:"name"`
 	// The reference schemes it resolves, without :// (op).
 	Schemes []string `json:"schemes"`
+}
+
+// LarkTokenProviderItem: access tokens for the user's Feishu / Lark apps, supplied instead of the app secret: when an
+// app's token source is this contribution, the manager calls lark_tokens.tenant, lark_tokens.user and
+// lark_tokens.endpoint (protocol.schema.json) for that app and the hub never reads or sends its secret. The install's
+// permission summary says that Persona gives it the authorization codes and refresh tokens of the accounts the user
+// connects; a kind added on upgrade asks again. Needs the program to speak the protocol.
+type LarkTokenProviderItem struct {
+	ID LarkTokenContributionID `json:"id"`
+	// Whose tokens these are, in a few words: the bot's settings list it by this name.
+	Name string `json:"name"`
+	// The clouds whose apps it supplies tokens for: feishu (Feishu and private deployments) and lark (Lark).
+	Kinds []LarkTokenKind `json:"kinds"`
+}
+
+// LarkTokenContributionID: identifies one lark_token_providers contribution within its extension; a setting names it
+// <extension id>/<contribution id>.
+type LarkTokenContributionID string
+
+// String returns the ID as it is on the wire.
+func (v LarkTokenContributionID) String() string { return string(v) }
+
+// LarkTokenKind: A cloud a lark_token_providers contribution supplies tokens for: feishu (Feishu, and an app on a
+// private deployment) or lark (Lark).
+// A value this side does not know keeps its raw string and is not Valid.
+type LarkTokenKind string
+
+const (
+	LarkTokenKindFeishu LarkTokenKind = "feishu"
+	LarkTokenKindLark   LarkTokenKind = "lark"
+)
+
+// LarkTokenKinds are the values of LarkTokenKind, in order.
+var LarkTokenKinds = []LarkTokenKind{LarkTokenKindFeishu, LarkTokenKindLark}
+
+// Valid reports whether v is one of LarkTokenKinds.
+func (v LarkTokenKind) Valid() bool {
+	switch v {
+	case LarkTokenKindFeishu, LarkTokenKindLark:
+		return true
+	}
+	return false
 }
 
 // RepositoryProviderItem: A code-hosting source on the exact hosts it names, for the repository catalog and a to-do's
@@ -2798,6 +2841,128 @@ type SecretsResolveParams struct {
 // rate_limited (data.retry_after), refused.
 type SecretsResolveResult struct {
 	Value string `json:"value"`
+}
+
+// LarkAppID: A Feishu / Lark app's id on its open platform (its client id).
+type LarkAppID string
+
+// String returns the ID as it is on the wire.
+func (v LarkAppID) String() string { return string(v) }
+
+// LarkTokenType: the kind of token the platform's token endpoint answered: Bearer.
+// A value this side does not know keeps its raw string and is not Valid.
+type LarkTokenType string
+
+const (
+	LarkTokenTypeBearer LarkTokenType = "Bearer"
+)
+
+// LarkTokenTypes are the values of LarkTokenType, in order.
+var LarkTokenTypes = []LarkTokenType{LarkTokenTypeBearer}
+
+// Valid reports whether v is one of LarkTokenTypes.
+func (v LarkTokenType) Valid() bool {
+	switch v {
+	case LarkTokenTypeBearer:
+		return true
+	}
+	return false
+}
+
+// LarkTenantTokenParams: lark_tokens.tenant's parameters: the app whose tenant access token the hub needs now (it
+// keeps the answer until expires_in runs out, then asks again). Only the manager calls it. domain is the open
+// platform's base URL the hub calls with the token: https://open.feishu.cn, https://open.larksuite.com or a private
+// deployment's.
+type LarkTenantTokenParams struct {
+	Contribution string    `json:"contribution"`
+	AppID        LarkAppID `json:"app_id"`
+	Domain       string    `json:"domain"`
+}
+
+// LarkTenantTokenResult: what lark_tokens.tenant answers: a tenant access token and its lifetime in seconds. Errors:
+// rate_limited (data.retry_after), refused, unavailable.
+type LarkTenantTokenResult struct {
+	AccessToken string `json:"access_token"`
+	ExpiresIn   int    `json:"expires_in"`
+}
+
+// LarkUserGrantType: what a lark_tokens.user call trades: an authorization code the authorization page redirected
+// with, or a refresh token.
+// A value this side does not know keeps its raw string and is not Valid.
+type LarkUserGrantType string
+
+const (
+	LarkUserGrantTypeAuthorizationCode LarkUserGrantType = "authorization_code"
+	LarkUserGrantTypeRefreshToken      LarkUserGrantType = "refresh_token"
+)
+
+// LarkUserGrantTypes are the values of LarkUserGrantType, in order.
+var LarkUserGrantTypes = []LarkUserGrantType{LarkUserGrantTypeAuthorizationCode, LarkUserGrantTypeRefreshToken}
+
+// Valid reports whether v is one of LarkUserGrantTypes.
+func (v LarkUserGrantType) Valid() bool {
+	switch v {
+	case LarkUserGrantTypeAuthorizationCode, LarkUserGrantTypeRefreshToken:
+		return true
+	}
+	return false
+}
+
+// LarkUserTokenParams: lark_tokens.user's parameters: trade an authorization code (with the redirect_uri and PKCE
+// code_verifier the hub used) or a refresh token for the user's access token. The platform rotates refresh tokens, so
+// the hub calls it once per code or refresh token and never retries. Only the manager calls it.
+type LarkUserTokenParams struct {
+	Contribution string            `json:"contribution"`
+	AppID        LarkAppID         `json:"app_id"`
+	Domain       string            `json:"domain"`
+	GrantType    LarkUserGrantType `json:"grant_type"`
+	// authorization_code only.
+	Code string `json:"code,omitempty"`
+	// authorization_code only: the redirect URL the authorization page was opened with.
+	RedirectUri string `json:"redirect_uri,omitempty"`
+	// authorization_code only, when the page was opened with PKCE.
+	CodeVerifier string `json:"code_verifier,omitempty"`
+	// refresh_token only.
+	RefreshToken string `json:"refresh_token,omitempty"`
+}
+
+// LarkUserTokenResult: what lark_tokens.user answers: the user's token as the platform's token endpoint answers it. A
+// refresh_token absent keeps the old one; refresh_token_expires_in absent or 0 is unknown. Errors: invalid_grant (the
+// code or refresh token is no longer valid: the user authorizes again), rate_limited (data.retry_after), refused,
+// unavailable.
+type LarkUserTokenResult struct {
+	AccessToken           string `json:"access_token"`
+	ExpiresIn             int    `json:"expires_in"`
+	RefreshToken          string `json:"refresh_token,omitempty"`
+	RefreshTokenExpiresIn int    `json:"refresh_token_expires_in,omitempty"`
+	// The granted scopes, space-separated.
+	Scope     string        `json:"scope,omitempty"`
+	TokenType LarkTokenType `json:"token_type,omitempty"`
+}
+
+// LarkEndpointParams: lark_tokens.endpoint's parameters: the app whose event long connection the hub opens now (at
+// start and on every reconnect). Only the manager calls it.
+type LarkEndpointParams struct {
+	Contribution string    `json:"contribution"`
+	AppID        LarkAppID `json:"app_id"`
+	Domain       string    `json:"domain"`
+}
+
+// LarkEndpointResult: what lark_tokens.endpoint answers: the long connection's address (wss://) as the platform's
+// endpoint call gives it, and the client settings that came with it. Errors: rate_limited (data.retry_after),
+// refused, unavailable.
+type LarkEndpointResult struct {
+	URL          string                    `json:"url"`
+	ClientConfig *LarkEndpointClientConfig `json:"client_config,omitempty"`
+}
+
+// LarkEndpointClientConfig: the long connection's client settings the platform hands out with its address, in seconds
+// (counts for reconnect_count); 0 or absent: the hub's own.
+type LarkEndpointClientConfig struct {
+	ReconnectCount    int `json:"reconnect_count,omitempty"`
+	ReconnectInterval int `json:"reconnect_interval,omitempty"`
+	ReconnectNonce    int `json:"reconnect_nonce,omitempty"`
+	PingInterval      int `json:"ping_interval,omitempty"`
 }
 
 // SecretStoreField: A public field name/type or edit action (delete, keep_value); never a value or source path.
@@ -15106,6 +15271,7 @@ var newDef = map[string]func() any{
 	"TriageTemplateItem":                  func() any { return new(TriageTemplateItem) },
 	"AuthRelayItem":                       func() any { return new(AuthRelayItem) },
 	"SecretProviderItem":                  func() any { return new(SecretProviderItem) },
+	"LarkTokenProviderItem":               func() any { return new(LarkTokenProviderItem) },
 	"RepositoryProviderItem":              func() any { return new(RepositoryProviderItem) },
 	"TextLookupItem":                      func() any { return new(TextLookupItem) },
 	"CodeIntelligenceItem":                func() any { return new(CodeIntelligenceItem) },
@@ -15230,6 +15396,13 @@ var newDef = map[string]func() any{
 	"SecretsDescribeResult":               func() any { return new(SecretsDescribeResult) },
 	"SecretsResolveParams":                func() any { return new(SecretsResolveParams) },
 	"SecretsResolveResult":                func() any { return new(SecretsResolveResult) },
+	"LarkTenantTokenParams":               func() any { return new(LarkTenantTokenParams) },
+	"LarkTenantTokenResult":               func() any { return new(LarkTenantTokenResult) },
+	"LarkUserTokenParams":                 func() any { return new(LarkUserTokenParams) },
+	"LarkUserTokenResult":                 func() any { return new(LarkUserTokenResult) },
+	"LarkEndpointParams":                  func() any { return new(LarkEndpointParams) },
+	"LarkEndpointResult":                  func() any { return new(LarkEndpointResult) },
+	"LarkEndpointClientConfig":            func() any { return new(LarkEndpointClientConfig) },
 	"SecretStoreField":                    func() any { return new(SecretStoreField) },
 	"SecretStoreTarget":                   func() any { return new(SecretStoreTarget) },
 	"SecretStoreParams":                   func() any { return new(SecretStoreParams) },
@@ -15896,6 +16069,9 @@ type Call struct {
 var Calls = map[string]Call{
 	"activity.read":                    {Name: "activity.read", From: "program", Params: "ActivityReadParams", Result: "ActivityReadResult"},
 	"ui.query":                         {Name: "ui.query", From: "hub", Params: "UIQueryParams", Result: "UIQueryResult"},
+	"lark_tokens.tenant":               {Name: "lark_tokens.tenant", From: "hub", Params: "LarkTenantTokenParams", Result: "LarkTenantTokenResult"},
+	"lark_tokens.user":                 {Name: "lark_tokens.user", From: "hub", Params: "LarkUserTokenParams", Result: "LarkUserTokenResult"},
+	"lark_tokens.endpoint":             {Name: "lark_tokens.endpoint", From: "hub", Params: "LarkEndpointParams", Result: "LarkEndpointResult"},
 	"secrets.get":                      {Name: "secrets.get", From: "program", Params: "SecretsKeyParams", Result: "SecretsGetResult"},
 	"secrets.put":                      {Name: "secrets.put", From: "program", Params: "SecretsPutParams", Result: "SecretsPutResult"},
 	"secrets.delete":                   {Name: "secrets.delete", From: "program", Params: "SecretsKeyParams", Result: "SecretsDeleteResult"},

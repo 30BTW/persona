@@ -224,8 +224,12 @@ func digestWithWebBundles(m *Manifest, pages []webBundleCapability) string {
 		// Uploads: the files each page takes from the user (contributes.ui[].upload, #29546) are agreed to like a
 		// permission (nil when no page takes any, so every other digest stays byte-identical).
 		Uploads []string `json:"uploads,omitempty"`
+		// LarkTokenKinds: supplying the access tokens of the user's Feishu / Lark apps (contributes.lark_token_providers)
+		// is agreed to like a permission (nil for any other extension, so every other digest stays byte-identical).
+		LarkTokenKinds []string `json:"lark_token_kinds,omitempty"`
 	}{m.Runtime != nil, m.Permissions.normalized(), m.Topics(), m.Surfaces(), m.NodeProgram().consent(), m.ToolsConsent(), sendsAsUserIDs(m), outboundSenderIDs(m),
-		hostIntegrationConsent(m), sortedSchemes(m), sortedRepositoryHosts(m), sortedWebShellIDs(m), agentSkillIDs(m), mcpToolConsent(m), scheduleIDs(m), pages, uploadConsent(m)})
+		hostIntegrationConsent(m), sortedSchemes(m), sortedRepositoryHosts(m), sortedWebShellIDs(m), agentSkillIDs(m), mcpToolConsent(m), scheduleIDs(m), pages, uploadConsent(m),
+		m.LarkTokenKinds()})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -386,6 +390,22 @@ func webBundlesLine(lang i18n.Lang, title string, pages []webBundleCapability) P
 	return PermissionLine{Key: "web_bundles", Title: permissionText(lang, title), Detail: strings.Join(details, permissionText(lang, "sentence_separator"))}
 }
 
+// newLarkTokenKinds are the clouds m's lark_token_providers supply tokens for that old's did not (old nil: all of
+// them).
+func newLarkTokenKinds(old, m *Manifest) []string {
+	var had []string
+	if old != nil {
+		had = old.LarkTokenKinds()
+	}
+	var out []string
+	for _, k := range m.LarkTokenKinds() {
+		if !slices.Contains(had, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // newRepositoryHosts are the hosts m's repository_providers claim that old's did not (old nil: all of them).
 func newRepositoryHosts(old, m *Manifest) []string {
 	var had, out []string
@@ -529,6 +549,18 @@ func secretProviderLine(l i18n.Lang, title string, schemes []string) PermissionL
 	}
 	return PermissionLine{Key: "secret_provider", Title: permissionText(l, title),
 		Detail: permissionText(l, "secret_provider_detail", i18n.Args{"schemes": strings.Join(shown, permissionText(l, "list_separator"))})}
+}
+
+// larkTokenProviderLine is the line for an extension that supplies the access tokens of the user's apps on these
+// clouds (lark_token_providers): Persona gives it the authorization codes and refresh tokens of the accounts the user
+// connects, so it can act as those apps and accounts.
+func larkTokenProviderLine(l i18n.Lang, title string, kinds []string) PermissionLine {
+	shown := make([]string, len(kinds))
+	for i, k := range kinds {
+		shown[i] = permissionText(l, "lark_token_kind_"+k)
+	}
+	return PermissionLine{Key: "lark_token_provider", Title: permissionText(l, title),
+		Detail: permissionText(l, "lark_token_provider_detail", i18n.Args{"kinds": strings.Join(shown, permissionText(l, "list_separator"))})}
 }
 
 // repositoryProviderLine is the line for an extension that is a code-hosting source on these hosts
@@ -724,6 +756,9 @@ func explainWith(l i18n.Lang, m *Manifest, config json.RawMessage, ts Translatio
 	}
 	if schemes := m.Schemes(); len(schemes) > 0 {
 		out = append(out, secretProviderLine(l, "secret_provider_title", schemes))
+	}
+	if kinds := m.LarkTokenKinds(); len(kinds) > 0 {
+		out = append(out, larkTokenProviderLine(l, "lark_token_provider_title", kinds))
 	}
 	if hosts := newRepositoryHosts(nil, m); len(hosts) > 0 {
 		out = append(out, repositoryProviderLine(l, "repository_provider_title", hosts))
@@ -957,6 +992,9 @@ func addedWith(l i18n.Lang, old, m *Manifest, config json.RawMessage, ts Transla
 	}
 	if len(schemes) > 0 {
 		out = append(out, secretProviderLine(l, "secret_provider_more_title", schemes))
+	}
+	if kinds := newLarkTokenKinds(old, m); len(kinds) > 0 {
+		out = append(out, larkTokenProviderLine(l, "lark_token_provider_more_title", kinds))
 	}
 	if hosts := newRepositoryHosts(old, m); len(hosts) > 0 {
 		out = append(out, repositoryProviderLine(l, "repository_provider_more_title", hosts))

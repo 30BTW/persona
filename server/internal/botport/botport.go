@@ -101,6 +101,9 @@ type SyncHost interface {
 	SealSecret(plain string) (string, error)
 	OpenSecret(sealed string) (string, error)
 	PrimaryApp(ctx context.Context) (appID, secret, domain string)
+	// PrimaryTokens is the token source of the primary app when an extension supplies its tokens (secret is "" then),
+	// nil when it uses its app secret.
+	PrimaryTokens(ctx context.Context) larksyncwire.TokenSource
 	Registrar() SyncRegistrar
 	RegisteredDomain(region string) string
 	CanWrite(r *http.Request) bool
@@ -194,6 +197,9 @@ type Provider struct {
 	// New is a client of the app on domain ("", "feishu", "lark" or a URL); httpClient replaces its HTTP client when
 	// not nil (tests).
 	New func(appID, appSecret, domain string, httpClient *http.Client) Client
+	// NewWithTokens is a client of the app whose tokens come from tokens instead of an app secret
+	// (docs/extensions/lark-token-providers.md); httpClient as New's.
+	NewWithTokens func(appID string, tokens botcard.TokenSource, domain string, httpClient *http.Client) Client
 	// NewConn is the long connection of a client New made, delivering events to handler.
 	NewConn func(api Client, handler botcard.Handler, logf func(string, ...any)) Conn
 	// NewRegistrar is a registrar of the clouds' accounts sites; host, when not "", replaces every region's (tests).
@@ -246,6 +252,15 @@ func NewWithHTTP(appID, appSecret, domain string, httpClient *http.Client) Clien
 		return nil
 	}
 	return provided.New(appID, appSecret, domain, httpClient)
+}
+
+// NewWithTokens is a client of the app whose tokens come from tokens (Provider.NewWithTokens); nil when the build has
+// none. httpClient, when not nil, replaces its HTTP client (tests).
+func NewWithTokens(appID string, tokens botcard.TokenSource, domain string, httpClient *http.Client) Client {
+	if provided == nil {
+		return nil
+	}
+	return provided.NewWithTokens(appID, tokens, domain, httpClient)
 }
 
 // NewConn is the long connection of api; nil when the build has none.

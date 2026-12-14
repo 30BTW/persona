@@ -289,6 +289,10 @@ type AuthRelayItem = wire.AuthRelayItem
 // (docs/extensions/secret-providers.md).
 type SecretProviderItem = wire.SecretProviderItem
 
+// LarkTokenProviderItem is a contribution to lark_token_providers: the clouds (feishu, lark) whose apps' access tokens
+// it supplies instead of the app secret (docs/extensions/lark-token-providers.md).
+type LarkTokenProviderItem = wire.LarkTokenProviderItem
+
 // RepositoryProviderItem is a contribution to repository_providers: a code-hosting source on the exact hosts it names
 // (docs/extensions/repository-providers.md).
 type RepositoryProviderItem = wire.RepositoryProviderItem

@@ -94,6 +94,11 @@ func (h *Manager) beginFeishuRegistration(ctx context.Context, errText string) (
 		b.mu.Unlock()
 		return connector.Prompt{}, false
 	}
+	if _, fromExtension := h.botTokenProviderLocked(); fromExtension {
+		// Registering makes an app with a new secret: not while an extension supplies this app's tokens.
+		b.mu.Unlock()
+		return connector.Prompt{Error: i18n.T(h.botLang(ctx), "hub-bots.token_source_no_register")}, false
+	}
 	reg := b.set.registration()
 	now := b.clock()
 	b.mu.Unlock()
@@ -192,7 +197,7 @@ func (h *Manager) pollFeishuRegistration(ctx context.Context, credentials func(s
 	now := b.clock()
 	b.mu.Unlock()
 	if !live {
-		if v := h.botView(ctx); v.HasSecret {
+		if v := h.botView(ctx); v.Configured {
 			return h.bindFeishuStep(ctx, "", nil, false)
 		}
 		return credentials(""), nil

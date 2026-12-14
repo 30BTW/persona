@@ -78,6 +78,7 @@
 | [assistant-direction-mentions](#assistant-direction-mentions) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `experiment` |
 | [assistant-conversation-pins](#assistant-conversation-pins) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [new-conversation-call](#new-conversation-call) | `P2` | `feature` | `shipped` | `experiment` | `shipped` | `gap` | `gap` |
+| [lark-bot-token-source](#lark-bot-token-source) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 
 ## Item profiles
 
@@ -1296,3 +1297,23 @@
 6. **Evidence**:
    - Issues: [#31254](https://github.com/nwverse/persona/issues/31254), [#31271](https://github.com/nwverse/persona/issues/31271), [#31272](https://github.com/nwverse/persona/issues/31272), [#31273](https://github.com/nwverse/persona/issues/31273)
    - Paths: `server/internal/assistant/start_voice_test.go`, `server/internal/modules/voice/empty_target_test.go`, `apple/PersonaTests/StarterCallTests.swift`, `apple/PersonaUITests/StarterCallUITests.swift`, `web/src/modules/voice/dialing.ts`, `web/src/views/PersonaAssistant.tsx`, `docs/assistant/voice.md`
+
+### lark-bot-token-source
+
+**Title:** Lark bot tokens from an extension instead of the App Secret · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Offer a token source choice (App Secret, or an installed extension declaring the app's cloud) in the Lark bot's folded credentials, disabled with a hint when none is installed.
+   - Test and switch through the hub; show the provider and its last result and time, never a value; switching back means entering an App Secret.
+2. **Impact**: An organization that does not hand out app secrets can still run the Lark bot, the daily sync and meeting audio through an extension that supplies the tokens.
+3. **Rollout**: Additive bot view fields and one route; App Secret stays the default and existing configurations are unchanged. An older hub omits the fields and clients show the secret form as before. Not deployed.
+4. **Client status**:
+   - **Server** (`experiment`): The lark_token_providers extension point, the token source of the bot's app with no fallback to a secret, configured / secret_stored in the bot view, and POST /api/v1/bots/feishu/token-source and …/test (#31910).
+   - **Web** (`experiment`): Token source choice, provider picker, test-and-switch and status in the bot's credentials; en, zh-Hans and ja strings (#31910).
+   - **iOS** (`gap`): No token source choice; has_secret stays true in extension mode, so the bot still shows as set up.
+   - **Android** (`gap`): No token source choice; has_secret stays true in extension mode, so the bot still shows as set up (#31924).
+   - **Harmony** (`gap`): No Lark bot credentials page and no token source choice (#31925).
+5. **Exit bar**: Every client shows and switches the token source, and a bot on an extension counts as set up everywhere.
+6. **Evidence**:
+   - Issues: [#31910](https://github.com/nwverse/persona/issues/31910), [#31924](https://github.com/nwverse/persona/issues/31924), [#31925](https://github.com/nwverse/persona/issues/31925)
+   - Paths: `server/internal/extmgr/bots_tokens.go`, `server/internal/extmgr/token_providers.go`, `web/src/views/settings/integrations/FeishuBotTokenSource.tsx`, `docs/extensions/lark-token-providers.md`

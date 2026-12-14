@@ -1,0 +1,12 @@
+{
+  "no_provider": "このアプリがトークンを取得する拡張機能（{provider}）がインストールされていないか、オフになっています。「設定 › 拡張機能」でオンにするか、アプリを App Secret に戻してください",
+  "provider_off": "{provider} が実行されていません。「設定 › 拡張機能」でオンにしてから、もう一度お試しください",
+  "wrong_kind": "{provider} は {kind} のアプリにトークンを提供しません",
+  "rate_limited": "{provider} へのトークン要求が多すぎます。しばらくしてからお試しください",
+  "invalid_grant": "{provider}：認可が無効になりました。もう一度認可してください",
+  "refused": "{provider} が拒否しました：{why}",
+  "unavailable": "{provider} は今トークンを提供できません：{why}",
+  "failed": "{provider} はトークンを提供できませんでした：{why}",
+  "too_long": "{provider} の応答が上限を超えています",
+  "bad_answer": "{provider} の応答は Persona で使えません：{why}"
+}

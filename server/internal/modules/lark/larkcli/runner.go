@@ -214,6 +214,17 @@ func (r *Runner) InitProfile(ctx context.Context, name, appID, secret, brand str
 	return err
 }
 
+// RemoveProfile removes the named profile (lark-cli profile remove), with the app secret and logins lark-cli keeps
+// for it. lark-cli refuses to remove its only profile.
+func (r *Runner) RemoveProfile(ctx context.Context, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("lark-cli profile removal needs a name")
+	}
+	_, err := r.executeNoProfile(ctx, []string{"profile", "remove", name}, outputRaw)
+	r.invalidateAuth()
+	return err
+}
+
 // AuthLogout signs the selected profile out. lark-cli owns the credential
 // store; this method only asks it to remove the login.
 func (r *Runner) AuthLogout(ctx context.Context) error {

@@ -20,10 +20,10 @@ import {
   type ConnectorTone, type HubConnector,
 } from "../../../lib/connectors";
 import {
-  botStateText, botStatus, botTone, configureBotMeeting, credentialsChanged, credentialsOf, credentialsUpdate,
+  botConfigured, botStateText, botStatus, botTone, configureBotMeeting, credentialsChanged, credentialsOf, credentialsUpdate, secretStored,
   DEFAULT_FEATURES, DEFAULT_NUDGE_AFTER, featureEdit, livePairing, nudgeChoices,
-  nudgeLabel, pairBot, pairingLeft, testBot, unpairBot, updateBot,
-  type BotCredentials, type BotFeatures, type FeishuBotStatus, type MeetingConfigureResult,
+  nudgeLabel, pairBot, pairingLeft, testBot, tokenSourceOf, unpairBot, updateBot,
+  type BotCredentials, type BotFeatures, type FeishuBotStatus, type MeetingConfigureResult, type TokenSource,
 } from "../../../lib/feishu-bot";
 import { ago, safeWebURL } from "../../../lib/format";
 import { ownedAssistant, type ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
@@ -47,6 +47,7 @@ import {
 } from "./DetailShell";
 import { FEATURES, STEPS, TopicGroups } from "./FeishuBotControls";
 import { FeishuGroupAccess } from "./FeishuGroupAccess";
+import { TokenProviderRows, TokenSourceChoiceRow } from "./FeishuBotTokenSource";
 import { type IntegrationTarget } from "./model";
 import { DangerZone, DisclosureRow, SectionHeading } from "./primitives";
 import { withChannelAccess, type IntegrationDetailModel } from "./detailModel";
@@ -540,6 +541,13 @@ export function FeishuBotDetail({
   const [deletedNotice, setDeletedNotice] = useState("");
   const [configuringMeetings, setConfiguringMeetings] = useState(false);
   const [meetingConfigResult, setMeetingConfigResult] = useState<MeetingConfigureResult | null>(null);
+  // Where the app's tokens come from (FeishuBotTokenSource.tsx): the choice follows the hub's until the user picks the other.
+  const tokenView = useMemo(() => tokenSourceOf(status), [status]);
+  const [sourceChoice, setSourceChoice] = useState<TokenSource>(tokenView.source);
+  // While an extension supplies the tokens, the app and its platform stay as they are: another app is chosen by switching back
+  // to its App Secret (a test then never moves the bot to another app or ends its pairing).
+  const appLocked = tokenView.source === "extension" && sourceChoice === "extension";
+  useEffect(() => setSourceChoice(tokenView.source), [tokenView.source]);
 
   const runMeetingConfigure = async () => {
     setConfiguringMeetings(true);
@@ -571,7 +579,8 @@ export function FeishuBotDetail({
   const title = target.name ?? status?.bot_name ?? t("settings-feishubot.title");
   const description = target.description ?? t("settings-integrations.feishu_bot_description");
   const pairing = livePairing(status, now);
-  const noApp = Boolean(botEditable && status && !status.has_secret && !credentialsReadOnly);
+  const configured = botConfigured(status);
+  const noApp = Boolean(botEditable && status && !configured && !credentialsReadOnly);
   const serviceReadOnly = showService && !botEditable;
 
   // Determine channel settings link (avoid self-link back to feishu-bot).
@@ -632,8 +641,8 @@ export function FeishuBotDetail({
   const larkcliLacksPerm = Boolean(larkcli && (larkcli.status === "no_permission" || larkcliScopes.length > 0));
   const larkcliNeedsAuth = Boolean(larkcli && isEnabled(larkcli) && larkcli.status === "not_signed_in" && !noApp);
   const botErrorText = error || (status?.enabled && !status.connected && status.error ? status.error : "");
-  const showQuickTest = Boolean(botEditable && status?.has_secret && status.owner);
-  const showQuickPair = Boolean(botEditable && status?.has_secret && !status.owner && !pairing);
+  const showQuickTest = Boolean(botEditable && configured && status?.owner);
+  const showQuickPair = Boolean(botEditable && configured && !status?.owner && !pairing);
   const showQuickScan = Boolean(noApp && !scanStarted);
 
   const hasHeroStrip = Boolean(botErrorText || larkcliLacksPerm || larkcliNeedsAuth || showQuickTest || showQuickPair || showQuickScan);
@@ -713,7 +722,7 @@ export function FeishuBotDetail({
   const showSetupConnection = Boolean(
     connectorError ||
     (noApp && scanStarted) ||
-    (botEditable && status?.has_secret && !status.owner && pairing) ||
+    (botEditable && configured && !status?.owner && pairing) ||
     (!botEditable && larkcli),
   );
 
@@ -736,7 +745,7 @@ export function FeishuBotDetail({
           }}
         />
       )}
-      {botEditable && status?.has_secret && !status.owner && pairing && (
+      {botEditable && configured && !status?.owner && pairing && (
         <Group title={t("settings-feishubot.pairing")}>
           <div className="flex items-end gap-3 px-4 py-3">
             <div className="min-w-0 flex-1">
@@ -802,9 +811,9 @@ export function FeishuBotDetail({
   };
 
   const hasTargetControl = Boolean(channelDetail && !channelDetail.read_only && channelDetail.source !== "market" && channelDetail.target);
-  const hasTopics = Boolean(canDeliver && status?.has_secret && status.owner);
+  const hasTopics = Boolean(canDeliver && configured && status?.owner);
 
-  const channelSlot = (channelId && (hasTargetControl || hasTopics || (canDeliver && status?.has_secret) || channelCtl.error)) ? (
+  const channelSlot = (channelId && (hasTargetControl || hasTopics || (canDeliver && configured) || channelCtl.error)) ? (
     <>
       {channelCtl.error && (
         <Group>
@@ -831,7 +840,7 @@ export function FeishuBotDetail({
       {hasTopics && status && <FeishuGroupAccess status={status} saving={saving} client={client} />}
 
       {/* Card 3: Core notifications & interaction (6 core toggles + folded advanced tuning DisclosureRow) */}
-      {canDeliver && status?.has_secret && (
+      {canDeliver && configured && (
         <Group
           anchor="feishu-core-features"
           title={t("settings-integrations.feishu_card_core_features")}
@@ -1091,6 +1100,7 @@ export function FeishuBotDetail({
 
   const credSummary = [
     status?.app_id ? shortAppID(status.app_id) : "",
+    tokenView.source === "extension" ? t("settings-feishubot.token_summary", { provider: tokenView.providerName }) : "",
     profileInUse ? t("settings-feishubot.larkcli_profile_using", { name: profileInUse }) : "",
   ].filter(Boolean).join(" · ");
 
@@ -1106,7 +1116,7 @@ export function FeishuBotDetail({
         <Row label="App ID">
           <input
             value={form.appID}
-            disabled={credentialsReadOnly}
+            disabled={credentialsReadOnly || appLocked}
             onChange={(e) => edit({ ...form, appID: e.target.value })}
             placeholder={t("settings-feishubot.required")}
             aria-label="App ID"
@@ -1115,22 +1125,31 @@ export function FeishuBotDetail({
             className={cx(settingsInputClass, "max-w-[240px] font-mono")}
           />
         </Row>
-        <Row label="App Secret">
+        <TokenSourceChoiceRow
+          choice={sourceChoice}
+          onChoice={(next) => { setCredError(""); setSourceChoice(next); }}
+          view={tokenView}
+          disabled={credentialsReadOnly || saving}
+        />
+        {sourceChoice === "secret" && <Row label="App Secret">
           <input
             type="password"
             value={form.appSecret}
             disabled={credentialsReadOnly}
             onChange={(e) => edit({ ...form, appSecret: e.target.value })}
-            placeholder={status?.has_secret ? t("settings-feishubot.secret_saved") : t("settings-feishubot.required")}
+            placeholder={secretStored(status) ? t("settings-feishubot.secret_saved") : t("settings-feishubot.required")}
             aria-label="App Secret"
             autoComplete="new-password"
             className={cx(settingsInputClass, "max-w-[240px]")}
           />
-        </Row>
+        </Row>}
+        {sourceChoice === "secret" && tokenView.source === "extension" && (
+          <SettingsHint>{t("settings-feishubot.token_back_to_secret")}</SettingsHint>
+        )}
         <Row label={t("settings-feishubot.platform")}>
           <select
             value={form.domain}
-            disabled={credentialsReadOnly}
+            disabled={credentialsReadOnly || appLocked}
             onChange={(e) => edit({ ...form, domain: e.target.value })}
             aria-label={t("settings-feishubot.platform")}
             className={cx(settingsInputClass, "max-w-[240px]")}
@@ -1140,12 +1159,26 @@ export function FeishuBotDetail({
             {form.domain !== "feishu" && form.domain !== "lark" && <option value={form.domain}>{form.domain}</option>}
           </select>
         </Row>
+        {appLocked && <SettingsHint>{t("settings-feishubot.token_app_locked")}</SettingsHint>}
+        {sourceChoice === "extension" && (
+          <TokenProviderRows
+            view={tokenView}
+            form={form}
+            client={client}
+            savedAppID={status?.app_id ?? ""}
+            paired={Boolean(status?.owner)}
+            larkcli={Boolean(larkcli)}
+            disabled={credentialsReadOnly || saving}
+            run={feishuCtl.run}
+            reloadAll={() => feishuCtl.reloadAll()}
+          />
+        )}
         {credError && <SettingsHint alert>{credError}</SettingsHint>}
-        <div className="flex justify-end px-4 py-2.5">
+        {sourceChoice === "secret" && <div className="flex justify-end px-4 py-2.5">
           <Button
             tone="accent"
             busy={saving && changed}
-            disabled={credentialsReadOnly || !changed || !form.appID.trim() || saving}
+            disabled={credentialsReadOnly || !changed || !form.appID.trim() || saving || (tokenView.source === "extension" && !form.appSecret.trim())}
             onClick={() => {
               setCredError("");
               void run(
@@ -1165,11 +1198,14 @@ export function FeishuBotDetail({
           >
             {t("settings-feishubot.verify_save")}
           </Button>
-        </div>
+        </div>}
         <p className="px-4 py-2 text-submeta leading-relaxed text-ink-3">
-          {t(credentialsReadOnly
-            ? "settings-feishubot.credentials_managed"
-            : "settings-feishubot.credentials_secret_note")}
+          {/* With manager.json still holding a secret, "no App Secret is stored" would be wrong: the caution above says so instead. */}
+          {credentialsReadOnly
+            ? t("settings-feishubot.credentials_managed")
+            : sourceChoice === "extension"
+              ? (tokenView.configSecretIgnored ? "" : t("settings-feishubot.token_extension_secret_note"))
+              : t("settings-feishubot.credentials_secret_note")}
           {larkcli && (
             <>
               <br />
@@ -1215,7 +1251,7 @@ export function FeishuBotDetail({
     </DisclosureRow>
   ) : undefined;
 
-  const canUnpair = Boolean(botEditable && status?.has_secret && status.owner);
+  const canUnpair = Boolean(botEditable && configured && status?.owner);
   const canDeleteData = Boolean(botEditable && larkcli && storesData(larkcli));
   const canDeleteArchive = Boolean(botEditable && larkcli && larkcli.archive !== undefined);
   const showDanger = canUnpair || canDeleteData || canDeleteArchive;

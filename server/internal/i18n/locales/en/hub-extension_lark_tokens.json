@@ -1,0 +1,12 @@
+{
+  "no_provider": "The extension this app gets its tokens from ({provider}) is not installed or is switched off. Turn it on in Settings › Extensions, or switch the app back to its App Secret",
+  "provider_off": "{provider} is not running. Turn it on in Settings › Extensions, then try again",
+  "wrong_kind": "{provider} does not supply tokens for {kind} apps",
+  "rate_limited": "{provider} is getting too many token requests. Try again later",
+  "invalid_grant": "{provider}: the authorization is no longer valid. Authorize again",
+  "refused": "{provider} refused: {why}",
+  "unavailable": "{provider} cannot supply tokens right now: {why}",
+  "failed": "{provider} could not supply a token: {why}",
+  "too_long": "{provider} gave an answer longer than the limit",
+  "bad_answer": "{provider} gave an answer Persona cannot use: {why}"
+}

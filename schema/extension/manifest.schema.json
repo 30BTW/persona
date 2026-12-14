@@ -470,6 +470,7 @@
         "error_reports": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ErrorReportsItem"}},
         "auth_relay": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/AuthRelayItem"}},
         "secret_providers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/SecretProviderItem"}},
+        "lark_token_providers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/LarkTokenProviderItem"}},
         "repository_providers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/RepositoryProviderItem"}},
         "text_lookup": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/TextLookupItem"}},
         "memory_sources": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/MemorySourceItem"}},
@@ -805,6 +806,30 @@
           "items": {"type": "string", "pattern": "^[a-z][a-z0-9+.-]{0,15}$", "not": {"enum": ["http", "https", "file", "data", "persona", "about", "javascript"]}}}
       },
       "required": ["id", "name", "schemes"]
+    },
+    "LarkTokenProviderItem": {
+      "description": "Access tokens for the user's Feishu / Lark apps, supplied instead of the app secret: when an app's token source is this contribution, the manager calls lark_tokens.tenant, lark_tokens.user and lark_tokens.endpoint (protocol.schema.json) for that app and the hub never reads or sends its secret. The install's permission summary says that Persona gives it the authorization codes and refresh tokens of the accounts the user connects; a kind added on upgrade asks again. Needs the program to speak the protocol.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/LarkTokenContributionID"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]*[^\\x00-\\x20\\x7f-\\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000][^\\x00-\\x1f\\x7f-\\x9f]*$", "description": "Whose tokens these are, in a few words: the bot's settings list it by this name."},
+        "kinds": {"type": "array", "description": "The clouds whose apps it supplies tokens for: feishu (Feishu and private deployments) and lark (Lark).", "minItems": 1, "maxItems": 2, "uniqueItems": true,
+          "items": {"$ref": "#/$defs/LarkTokenKind"}}
+      },
+      "required": ["id", "name", "kinds"]
+    },
+    "LarkTokenContributionID": {
+      "type": "string",
+      "x-id": "LarkTokenContributionID",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+      "description": "Identifies one lark_token_providers contribution within its extension; a setting names it <extension id>/<contribution id>."
+    },
+    "LarkTokenKind": {
+      "description": "A cloud a lark_token_providers contribution supplies tokens for: feishu (Feishu, and an app on a private deployment) or lark (Lark).",
+      "type": "string",
+      "enum": ["feishu", "lark"],
+      "x-enum": "closed"
     },
     "RepositoryProviderItem": {
       "description": "A code-hosting source on the exact hosts it names, for the repository catalog and a to-do's repositories and links there: the manager asks the program (repo.parse, repo.check, repo.link, repo.describe; repository.schema.json) and re-checks every answer. Needs the program to speak the protocol. A host another installed extension claims, on or off, fails the install, and so does one host in two items.",

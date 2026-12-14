@@ -120,6 +120,50 @@ The two complement each other and have separate switches.
   The owner and consumed code must be saved before pairing is acknowledged or messages are authorized. If saving fails, the bot asks you to send the same code again before it expires; the previous code, expiry and attempt count stay unchanged. A later failure to save the optional contact name keeps the committed binding and its previous display name.
 - Names: reading contacts needs `contact:user.base:readonly`; without that permission the owner is called by `assistant.owner` in the manager's `manager.json`, and others "someone".
 
+### Token source
+
+By default the hub exchanges the app's App Secret for every token it needs. The owner can choose instead to have an installed
+extension supply the app's tokens (`server/internal/extmgr/bots_tokens.go`, the `lark_token_providers` extension point in
+`docs/extensions/lark-token-providers.md`), for an organization that does not hand out app secrets or that obtains tokens its own way.
+The hub holds no exchange logic for that case: how the extension gets a token is its own business.
+
+- **Choosing it**: on the Lark bot's settings page, under the folded credentials, **Token source** offers **App Secret** and
+  **From an extension**. The extension option lists the installed, enabled extensions whose contribution declares the app's cloud
+  (`feishu` for Feishu and private deployments, `lark` for Lark); with none installed it is disabled and says to install one.
+  **Test and switch** (`POST /api/v1/bots/feishu/token-source`) asks the extension for one tenant token and calls
+  `GET /open-apis/bot/v3/info` once with it. Only when both work is the choice saved, the sealed App Secret deleted and the bot
+  reconnected; a failure changes nothing and shows the extension's own words (never a value).
+- **What then goes through the extension**: the tenant token (`lark_tokens.tenant`, kept by its `expires_in` like one exchanged with
+  the secret), the long connection's address on every connect and reconnect (`lark_tokens.endpoint`), and the daily sync's and
+  meeting audio's user tokens from an authorization code or a refresh token (`lark_tokens.user`; the sync keeps and rotates the pair
+  as before). Every other call uses the tokens it returned. The long connection's address counts as the official endpoint's (which
+  lets card buttons and to-do confirmations through as the owner's) only on the two clouds and only for a host of the app's own cloud
+  (`feishu.cn` or Lark's domain, or a name under it); a private deployment's never does.
+- **Set up**: the app counts as set up (`configured` in the bot view; the channel, the binding flow and the integration catalog all
+  read it) with an App ID and either a stored secret or an extension. `has_secret` keeps its old meaning, "the credentials are
+  ready", so it stays true in extension mode for apps from before the token source; `secret_stored` says whether a secret is kept.
+- **No fallback**: a failing extension fails the call. The hub never reads or sends an app secret in this mode, not even one left in
+  `manager.json`; the page says when `manager.json` still holds one (whichever of the two chose the extension), which can be removed.
+  A failure that asking again cannot change (no provider, the wrong cloud, a refusal, an unusable answer, the hub's own rate limit)
+  ends the bot's call at once instead of being retried with backoff.
+- **Refused in this mode**: the device-code authorization (it authenticates with the secret: authorizing falls back to adding the
+  redirect URL by hand in the developer console), app registration (it issues a new secret), and the lark-cli managed profile (it is
+  given the secret). When lark-cli follows the bot's app, switching removes the managed `persona` profile of that app
+  (`lark-cli profile remove persona`), which held the secret, and lark-cli then uses its own default profile; lark-cli refuses to
+  remove its only profile, which the manager's log then says.
+- **Status and test**: the page shows the mode, the extension and the time and outcome of its last answer (memory only, said again
+  after a restart by the next call). **Test again** (`POST /api/v1/bots/feishu/token-source/test`) asks the saved extension for a new
+  tenant token on a client of its own and calls bot info once: nothing is saved, the bot is not reconnected and no credentials change
+  is recorded. While an extension supplies the tokens the App ID and platform cannot be changed, on the page or through the switch
+  (a 409): another app comes through its App Secret, or after clearing the app (`app_id: ""`).
+- **Switching back**: enter the App Secret again; it is checked as any new secret is and switches the app back. Saving the same
+  App ID and platform (compared as the cloud they name) keeps the extension; another App ID or platform needs the source chosen
+  again. Switching to an extension with another App ID moves the bot to that app and ends its pairing, as new credentials always do;
+  the page warns first.
+- **Rolling back the manager**: a manager from before the token source does not know `token_source`. It sees an App ID without a
+  stored secret and uses `bots.feishu.app_secret` from `manager.json` if one is still there, else it has no credentials. Switch back
+  to the App Secret before rolling back if the bot must keep working.
+
 ## Reading as you: daily sync
 
 The bot reads and writes as itself (a tenant token). Separately, the owner can let a bot's app read **as them** once, and
@@ -805,7 +849,13 @@ The Feishu bot can listen for online meeting invitations (`vc.bot.meeting_invite
 "bots": { "feishu": { "app_id": "cli_…", "app_secret": "…", "domain": "feishu" } }
 ```
 
-The Lark app is one app used in two ways. The built-in bot uses its sealed App ID and secret for the long connection and bot messages. When `lark.cli` is configured without an explicit profile, the manager binds lark-cli's managed `persona` profile to that same App ID and keeps it synchronized when bot credentials change; lark-cli then provides the “read as me” user identity. An explicit `lark.cli.profile` remains an advanced compatibility override. The bot secret is passed to `lark-cli config init` on stdin and is never exposed in arguments, logs or status.
+or, with tokens from an extension ("Token source" above):
+
+```json
+"bots": { "feishu": { "app_id": "cli_…", "domain": "feishu", "token_source": "extension", "token_provider": "<extension id>/<contribution id>" } }
+```
+
+The Lark app is one app used in two ways. The built-in bot uses its sealed App ID and secret for the long connection and bot messages. When `lark.cli` is configured without an explicit profile, the manager binds lark-cli's managed `persona` profile to that same App ID and keeps it synchronized when bot credentials change; lark-cli then provides the “read as me” user identity. An explicit `lark.cli.profile` remains an advanced compatibility override. The bot secret is passed to `lark-cli config init` on stdin and is never exposed in arguments, logs or status. With tokens from an extension there is no secret to pass: the managed profile is not used.
 
 `domain`: `feishu` (default), `lark`, or the Open Platform address of a private deployment. Switches, features and pairing are configured in the App and stored in settings `bots.feishu` (read / written by the hub); chat state (current target, thread bindings, processed messages, and which message each still-open question / approval card is in: only ids and the conversation it belongs to, never the card's content, at most 100 cards for 7 days, #4358) is stored in `bots.feishu.state` (read / written by the assistant), and pending answers in `channels.state`.
 
@@ -813,8 +863,8 @@ These routes belong to the hub; `target` and `agents` in the response are querie
 
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/api/v1/bots/feishu` | `{enabled, app_id, domain, has_secret, from_config, features{main,cards,all_cards,pushes,agent_done,sync,agents,reports,board,only_conclusions,report_steps,answer_new_card,topic_cot,dm_cot,cot_answer,read_group,read_group_direct,meetings}, connected, error, last_event_at, bot_name, owner{name,paired_at}, pairing{code,expires_at}, topic_chats[{chat_id,name,added_at,home?,require_owner_mention,todo_mode,space?}], nudge_after, target, agents[{title,machine_id,session_id}], larkcli?:{profile,app_id?,same_app,mode,choice,profiles:[{name,app_id?,user?,token_status?}]}}`. `mode` is `config` when `manager.json` fixes `lark.cli.profile`, `chosen` for the app setting, `bot` for the managed bot profile, or `default`; `choice` is the saved app setting. Profiles contain no secrets. |
-| PUT | `/api/v1/bots/feishu` | Changes only supplied fields: `enabled`, `app_id` + `app_secret` (validated first) + `domain`, `features` (merged over the current ones), `topic_chats` (the opted-in group chats, replaced as a whole, "Topic group chats"), `nudge_after` (minutes before the ordinary nudge under an unanswered card, 0 turns both ordinary and deadline nudges off, "Nudging a card nobody answered"), `larkcli_profile` (empty for automatic selection, or an existing `lark-cli profile list` name). A non-empty choice is rejected with 400 when it does not exist and with 409 when `manager.json` fixes `lark.cli.profile`; changing it rebuilds the lark-cli connector while retaining its feed switches. `app_id: ""` clears the credentials saved in the App (falls back to manager.json). `handoff` sets the proxy-reply policy (`{off?, direct_chats?, blocked_chats?, launcher?}`, an absent key leaves it and `[]` clears a list; "Proxy replies handed off from a group"). The source reply settings are `source_report_delay_minutes` (whole minutes from 0 to 60) and `source_report_full_reply` (boolean). |
+| GET | `/api/v1/bots/feishu` | `{enabled, app_id, domain, has_secret, configured, secret_stored, from_config, features{main,cards,all_cards,pushes,agent_done,sync,agents,reports,board,only_conclusions,report_steps,answer_new_card,topic_cot,dm_cot,cot_answer,read_group,read_group_direct,meetings}, connected, error, last_event_at, bot_name, owner{name,paired_at}, pairing{code,expires_at}, topic_chats[{chat_id,name,added_at,home?,require_owner_mention,todo_mode,space?}], nudge_after, target, agents[{title,machine_id,session_id}], larkcli?:{profile,app_id?,same_app,mode,choice,profiles:[{name,app_id?,user?,token_status?}]}, token_source, token_provider?, token_provider_name?, token_providers[{id,name,extension}], token_status?{at,ok,call,error?}, config_secret_ignored?}`. `token_source` is `secret` or `extension` ("Token source"); `token_providers` are the installed providers for the app's cloud; `token_status` is the extension's last answer (`call`: `tenant`, `user`, `endpoint` or `test`), never a value. `configured` is whether the app can get its tokens (a stored secret or an extension); `has_secret` says the same for clients from before, and `secret_stored` whether a secret is actually kept. `mode` is `config` when `manager.json` fixes `lark.cli.profile`, `chosen` for the app setting, `bot` for the managed bot profile, or `default`; `choice` is the saved app setting. Profiles contain no secrets. |
+| PUT | `/api/v1/bots/feishu` | Changes only supplied fields: `enabled`, `app_id` + `app_secret` (validated first) + `domain`, `features` (merged over the current ones), `topic_chats` (the opted-in group chats, replaced as a whole, "Topic group chats"), `nudge_after` (minutes before the ordinary nudge under an unanswered card, 0 turns both ordinary and deadline nudges off, "Nudging a card nobody answered"), `larkcli_profile` (empty for automatic selection, or an existing `lark-cli profile list` name). A non-empty choice is rejected with 400 when it does not exist and with 409 when `manager.json` fixes `lark.cli.profile`; changing it rebuilds the lark-cli connector while retaining its feed switches. `app_id: ""` clears the credentials saved in the App (falls back to manager.json). With tokens from an extension, an `app_secret` switches back to it, the same `app_id` and `domain` keep the extension, and another app or domain without a secret is refused. `handoff` sets the proxy-reply policy (`{off?, direct_chats?, blocked_chats?, launcher?}`, an absent key leaves it and `[]` clears a list; "Proxy replies handed off from a group"). The source reply settings are `source_report_delay_minutes` (whole minutes from 0 to 60) and `source_report_full_reply` (boolean). |
 | GET | `/api/v1/bots/feishu/identity` | The bot's public identity (`bots.feishu.identity`): `{enabled, paired, ready, app_id?, bot_open_id?, bot_name?, domain?, capabilities}`. No secrets. |
 | POST | `/api/v1/bots/feishu/handoffs` | Hand a group question to the bot (`bots.feishu.handoff`): "Proxy replies handed off from a group". |
 | GET | `/api/v1/bots/feishu/group-access` | The group-access policy (`server/internal/extmgr/bots_group_access.go`): mode, the allow and block lists, `guest_tools`, `per_chat_hourly`, and the revision. Full credentials only. |
@@ -822,6 +872,8 @@ These routes belong to the hub; `target` and `agents` in the response are querie
 | POST | `/api/v1/bots/feishu/pair` | Generate a pairing code |
 | DELETE | `/api/v1/bots/feishu/owner` | Unpair (also clears chat state and the opted-in group chats) |
 | POST | `/api/v1/bots/feishu/test` | Send the owner a test message |
+| POST | `/api/v1/bots/feishu/token-source/test` | Test the extension in use: a new tenant token through it and bot info once, on a client of its own. Changes nothing (no save, no reconnect, no credentials record); answers the bot view with `token_status` (`call: test`), a 502 `{error}` when it fails, or a 409 when the app uses its App Secret. Full credentials only. |
+| POST | `/api/v1/bots/feishu/token-source` | `{provider, app_id?, domain?}`: switch the app to tokens from that extension ("Token source"): one tenant token through it and the bot's info first, then saved with the secret deleted; answers the bot view, or a 4xx/502 `{error}` with nothing changed. Full credentials only. |
 | POST | `/api/v1/bots/feishu/meetings/configure` | Owner-triggered application `PATCH .../config` + `POST .../publish` to add meeting scopes and events on an already-paired bot. Returns `{ok, configured, published, skipped?, version_id?, issue?, reason?, apply_url?, console_url?}` (409 when off or unpaired). Full credentials only. |
 
 ## What to do on the Open Platform

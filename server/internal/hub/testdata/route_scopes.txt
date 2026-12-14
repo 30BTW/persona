@@ -902,6 +902,8 @@ bots.feishu.handoff  POST /api/v1/bots/feishu/handoffs
 -                    POST /api/v1/bots/feishu/pair
 -                    POST /api/v1/bots/feishu/test
 decisions.raise      POST /api/v1/bots/feishu/todo-confirmations
+-                    POST /api/v1/bots/feishu/token-source
+-                    POST /api/v1/bots/feishu/token-source/test
 -                    POST /api/v1/channels/{id}/bind
 -                    POST /api/v1/channels/{id}/test
 -                    POST /api/v1/collab/groups

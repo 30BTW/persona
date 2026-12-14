@@ -245,6 +245,13 @@ var goTypes = map[string]any{
 	"RepoPRStatusParams": wire.RepoPRStatusParams{},
 	"RepoPRStatusResult": wire.RepoPRStatusResult{},
 
+	"LarkTenantTokenParams": wire.LarkTenantTokenParams{},
+	"LarkTenantTokenResult": wire.LarkTenantTokenResult{},
+	"LarkUserTokenParams":   wire.LarkUserTokenParams{},
+	"LarkUserTokenResult":   wire.LarkUserTokenResult{},
+	"LarkEndpointParams":    wire.LarkEndpointParams{},
+	"LarkEndpointResult":    wire.LarkEndpointResult{},
+
 	// The manager calls a disk_offload provider with the generated wire types and reads its answers into them
 	// (extmgr/extension_offload.go), re-checking each answer before it is used.
 	"OffloadInventoryParams": wire.OffloadInventoryParams{},

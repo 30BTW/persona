@@ -154,6 +154,7 @@ func loadConfig(dir, file string) (*Config, error) {
 		}
 		return cfg, fmt.Errorf("%s: connector_auto_confirm: %w", where, err)
 	}
+	cfg.Bots.Feishu.checkTokenSource(&cfg.warnings)
 	if err := cfg.Lark.Validate(); err != nil { // was the hub's check at start; now the manager's, which uses it
 		cfg.warnings = append(cfg.warnings, err.Error()+": lark is not read")
 		cfg.Lark = lark.Config{}

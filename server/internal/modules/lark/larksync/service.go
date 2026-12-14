@@ -46,6 +46,7 @@ type Host interface {
 	SealSecret(plain string) (string, error)
 	OpenSecret(sealed string) (string, error)
 	PrimaryApp(ctx context.Context) (appID, secret, domain string)
+	PrimaryTokens(ctx context.Context) larksyncwire.TokenSource
 	Registrar() syncRegistrar
 	RegisteredDomain(region string) string
 	CanWrite(r *http.Request) bool
@@ -430,7 +431,10 @@ var (
 	errNoBot        = i18n.Err("hub-larksync.no_bot")
 	errNoBinding    = i18n.Err("hub-larksync.no_binding")
 	errNoApp        = i18n.Err("hub-larksync.no_app")
-	errRunning      = errors.New("lark sync: the binding is running")
+	// errTokensFromExtension refuses what needs the app secret (registration, device authorization) on an app whose
+	// tokens an extension supplies (docs/extensions/lark-token-providers.md).
+	errTokensFromExtension = i18n.Err("hub-larksync.tokens_from_extension")
+	errRunning             = errors.New("lark sync: the binding is running")
 )
 
 // seal seals plain with the manager's secret.key through Host: every value the sync seals goes through here, kept in
@@ -577,6 +581,10 @@ func (st syncState) clone() syncState {
 func (s *Service) app(ctx context.Context, st *syncState, botID string) (larksyncwire.App, error) {
 	if botID == larksyncwire.PrimaryBot {
 		id, secret, domain := s.host.PrimaryApp(ctx)
+		if tokens := s.host.PrimaryTokens(ctx); id != "" && tokens != nil {
+			// An extension supplies its tokens: no secret is read or sent, whatever else is configured.
+			return larksyncwire.App{AppID: id, Domain: domain, Tokens: tokens}, nil
+		}
 		if id == "" || secret == "" {
 			return larksyncwire.App{}, errNoApp
 		}

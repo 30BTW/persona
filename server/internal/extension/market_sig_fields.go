@@ -154,6 +154,7 @@ var catalogItemTypes = map[string]reflect.Type{
 	"iphone":           reflect.TypeFor[ComputerItem](),
 
 	"repository_providers": reflect.TypeFor[RepositoryProviderItem](),
+	"lark_token_providers": reflect.TypeFor[LarkTokenProviderItem](),
 	"disk_offload":         reflect.TypeFor[DiskOffloadItem](),
 	"web_shells":           reflect.TypeFor[WebShellItem](),
 	"web_surfaces":         reflect.TypeFor[WebSurfaceItem](),

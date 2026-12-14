@@ -564,6 +564,7 @@ data class ExtensionContributes(
     @SerialName("error_reports") val errorReports: List<ExtensionErrorReportsItem>? = null,
     @SerialName("auth_relay") val authRelay: List<ExtensionAuthRelayItem>? = null,
     @SerialName("secret_providers") val secretProviders: List<ExtensionSecretProviderItem>? = null,
+    @SerialName("lark_token_providers") val larkTokenProviders: List<ExtensionLarkTokenProviderItem>? = null,
     @SerialName("repository_providers") val repositoryProviders: List<ExtensionRepositoryProviderItem>? = null,
     @SerialName("text_lookup") val textLookup: List<ExtensionTextLookupItem>? = null,
     @SerialName("memory_sources") val memorySources: List<ExtensionMemorySourceItem>? = null,
@@ -616,6 +617,7 @@ private data class ExtensionContributesKnown(
     @SerialName("error_reports") val errorReports: List<ExtensionErrorReportsItem>? = null,
     @SerialName("auth_relay") val authRelay: List<ExtensionAuthRelayItem>? = null,
     @SerialName("secret_providers") val secretProviders: List<ExtensionSecretProviderItem>? = null,
+    @SerialName("lark_token_providers") val larkTokenProviders: List<ExtensionLarkTokenProviderItem>? = null,
     @SerialName("repository_providers") val repositoryProviders: List<ExtensionRepositoryProviderItem>? = null,
     @SerialName("text_lookup") val textLookup: List<ExtensionTextLookupItem>? = null,
     @SerialName("memory_sources") val memorySources: List<ExtensionMemorySourceItem>? = null,
@@ -629,7 +631,7 @@ private data class ExtensionContributesKnown(
 
 object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
     private val known = ExtensionContributesKnown.serializer()
-    private val keys = setOf<String>("connectors", "voice", "transcription", "meeting_audio", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "messaging")
+    private val keys = setOf<String>("connectors", "voice", "transcription", "meeting_audio", "speech", "computer", "browser", "iphone", "quota", "usage", "providers", "model_channels", "api", "assistant", "mcp_servers", "mcp_tools", "prompt_sections", "ui", "track_kinds", "agent_sources", "channel", "events", "shortcuts", "skills", "prompts", "themes", "looks", "triage_templates", "agent_filters", "tunnels", "routine_facts", "schedules", "notification_categories", "inbox_scopes", "error_reports", "auth_relay", "secret_providers", "lark_token_providers", "repository_providers", "text_lookup", "memory_sources", "disk_offload", "web_shells", "web_surfaces", "cloud_hosts", "code_intelligence", "messaging")
     override val descriptor: SerialDescriptor = known.descriptor
 
     override fun deserialize(decoder: Decoder): ExtensionContributes {
@@ -675,6 +677,7 @@ object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
             errorReports = fields.errorReports,
             authRelay = fields.authRelay,
             secretProviders = fields.secretProviders,
+            larkTokenProviders = fields.larkTokenProviders,
             repositoryProviders = fields.repositoryProviders,
             textLookup = fields.textLookup,
             memorySources = fields.memorySources,
@@ -728,6 +731,7 @@ object ExtensionContributesSerializer : KSerializer<ExtensionContributes> {
             errorReports = value.errorReports,
             authRelay = value.authRelay,
             secretProviders = value.secretProviders,
+            larkTokenProviders = value.larkTokenProviders,
             repositoryProviders = value.repositoryProviders,
             textLookup = value.textLookup,
             memorySources = value.memorySources,
@@ -1204,6 +1208,76 @@ data class ExtensionSecretProviderItem(
      */
     val schemes: List<String> = emptyList(),
 )
+
+/**
+ * Access tokens for the user's Feishu / Lark apps, supplied instead of the app secret: when an app's token source is
+ * this contribution, the manager calls lark_tokens.tenant, lark_tokens.user and lark_tokens.endpoint
+ * (protocol.schema.json) for that app and the hub never reads or sends its secret. The install's permission summary
+ * says that Persona gives it the authorization codes and refresh tokens of the accounts the user connects; a kind
+ * added on upgrade asks again. Needs the program to speak the protocol.
+ */
+@Serializable
+data class ExtensionLarkTokenProviderItem(
+    val id: ExtensionLarkTokenContributionID = ExtensionLarkTokenContributionID(""),
+    /**
+     * Whose tokens these are, in a few words: the bot's settings list it by this name.
+     */
+    val name: String = "",
+    /**
+     * The clouds whose apps it supplies tokens for: feishu (Feishu and private deployments) and lark (Lark).
+     */
+    val kinds: List<ExtensionLarkTokenKind> = emptyList(),
+)
+
+/**
+ * Identifies one lark_token_providers contribution within its extension; a setting names it <extension
+ * id>/<contribution id>. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionLarkTokenContributionID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * A cloud a lark_token_providers contribution supplies tokens for: feishu (Feishu, and an app on a private
+ * deployment) or lark (Lark). A value this app does not know decodes to Unknown with the raw value, and encodes back
+ * as it came.
+ */
+@Serializable(with = ExtensionLarkTokenKindSerializer::class)
+sealed interface ExtensionLarkTokenKind {
+    val raw: String
+
+    data object Feishu : ExtensionLarkTokenKind { override val raw: String = "feishu" }
+    data object Lark : ExtensionLarkTokenKind { override val raw: String = "lark" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionLarkTokenKind
+
+    companion object {
+        val ALL: List<ExtensionLarkTokenKind> = listOf(ExtensionLarkTokenKind.Feishu, ExtensionLarkTokenKind.Lark)
+
+        fun of(raw: String): ExtensionLarkTokenKind = when (raw) {
+            "feishu" -> ExtensionLarkTokenKind.Feishu
+            "lark" -> ExtensionLarkTokenKind.Lark
+            else -> ExtensionLarkTokenKind.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionLarkTokenKindSerializer : KSerializer<ExtensionLarkTokenKind> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionLarkTokenKind", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionLarkTokenKind {
+        val raw = decoder.decodeString()
+        val value = ExtensionLarkTokenKind.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionLarkTokenKind) {
+        encoder.encodeString(value.raw)
+    }
+}
 
 /**
  * A code-hosting source on the exact hosts it names, for the repository catalog and a to-do's repositories and links
@@ -3628,6 +3702,193 @@ data class ExtensionSecretsResolveParams(
 @Serializable
 data class ExtensionSecretsResolveResult(
     val value: String = "",
+)
+
+/**
+ * A Feishu / Lark app's id on its open platform (its client id). It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ExtensionLarkAppID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * The kind of token the platform's token endpoint answered: Bearer. A value this app does not know decodes to Unknown
+ * with the raw value, and encodes back as it came.
+ */
+@Serializable(with = ExtensionLarkTokenTypeSerializer::class)
+sealed interface ExtensionLarkTokenType {
+    val raw: String
+
+    data object Bearer : ExtensionLarkTokenType { override val raw: String = "Bearer" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionLarkTokenType
+
+    companion object {
+        val ALL: List<ExtensionLarkTokenType> = listOf(ExtensionLarkTokenType.Bearer)
+
+        fun of(raw: String): ExtensionLarkTokenType = when (raw) {
+            "Bearer" -> ExtensionLarkTokenType.Bearer
+            else -> ExtensionLarkTokenType.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionLarkTokenTypeSerializer : KSerializer<ExtensionLarkTokenType> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionLarkTokenType", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionLarkTokenType {
+        val raw = decoder.decodeString()
+        val value = ExtensionLarkTokenType.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionLarkTokenType) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * lark_tokens.tenant's parameters: the app whose tenant access token the hub needs now (it keeps the answer until
+ * expires_in runs out, then asks again). Only the manager calls it. domain is the open platform's base URL the hub
+ * calls with the token: https://open.feishu.cn, https://open.larksuite.com or a private deployment's.
+ */
+@Serializable
+data class ExtensionLarkTenantTokenParams(
+    val contribution: String = "",
+    @SerialName("app_id") val appId: ExtensionLarkAppID = ExtensionLarkAppID(""),
+    val domain: String = "",
+)
+
+/**
+ * What lark_tokens.tenant answers: a tenant access token and its lifetime in seconds. Errors: rate_limited
+ * (data.retry_after), refused, unavailable.
+ */
+@Serializable
+data class ExtensionLarkTenantTokenResult(
+    @SerialName("access_token") val accessToken: String = "",
+    @SerialName("expires_in") val expiresIn: Int = 0,
+)
+
+/**
+ * What a lark_tokens.user call trades: an authorization code the authorization page redirected with, or a refresh
+ * token. A value this app does not know decodes to Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = ExtensionLarkUserGrantTypeSerializer::class)
+sealed interface ExtensionLarkUserGrantType {
+    val raw: String
+
+    data object AuthorizationCode : ExtensionLarkUserGrantType { override val raw: String = "authorization_code" }
+    data object RefreshToken : ExtensionLarkUserGrantType { override val raw: String = "refresh_token" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionLarkUserGrantType
+
+    companion object {
+        val ALL: List<ExtensionLarkUserGrantType> = listOf(ExtensionLarkUserGrantType.AuthorizationCode, ExtensionLarkUserGrantType.RefreshToken)
+
+        fun of(raw: String): ExtensionLarkUserGrantType = when (raw) {
+            "authorization_code" -> ExtensionLarkUserGrantType.AuthorizationCode
+            "refresh_token" -> ExtensionLarkUserGrantType.RefreshToken
+            else -> ExtensionLarkUserGrantType.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionLarkUserGrantTypeSerializer : KSerializer<ExtensionLarkUserGrantType> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionLarkUserGrantType", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionLarkUserGrantType {
+        val raw = decoder.decodeString()
+        val value = ExtensionLarkUserGrantType.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionLarkUserGrantType) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * lark_tokens.user's parameters: trade an authorization code (with the redirect_uri and PKCE code_verifier the hub
+ * used) or a refresh token for the user's access token. The platform rotates refresh tokens, so the hub calls it once
+ * per code or refresh token and never retries. Only the manager calls it.
+ */
+@Serializable
+data class ExtensionLarkUserTokenParams(
+    val contribution: String = "",
+    @SerialName("app_id") val appId: ExtensionLarkAppID = ExtensionLarkAppID(""),
+    val domain: String = "",
+    @SerialName("grant_type") val grantType: ExtensionLarkUserGrantType = ExtensionLarkUserGrantType.Unknown(""),
+    /**
+     * authorization_code only.
+     */
+    val code: String? = null,
+    /**
+     * authorization_code only: the redirect URL the authorization page was opened with.
+     */
+    @SerialName("redirect_uri") val redirectUri: String? = null,
+    /**
+     * authorization_code only, when the page was opened with PKCE.
+     */
+    @SerialName("code_verifier") val codeVerifier: String? = null,
+    /**
+     * refresh_token only.
+     */
+    @SerialName("refresh_token") val refreshToken: String? = null,
+)
+
+/**
+ * What lark_tokens.user answers: the user's token as the platform's token endpoint answers it. A refresh_token absent
+ * keeps the old one; refresh_token_expires_in absent or 0 is unknown. Errors: invalid_grant (the code or refresh
+ * token is no longer valid: the user authorizes again), rate_limited (data.retry_after), refused, unavailable.
+ */
+@Serializable
+data class ExtensionLarkUserTokenResult(
+    @SerialName("access_token") val accessToken: String = "",
+    @SerialName("expires_in") val expiresIn: Int = 0,
+    @SerialName("refresh_token") val refreshToken: String? = null,
+    @SerialName("refresh_token_expires_in") val refreshTokenExpiresIn: Int? = null,
+    /**
+     * The granted scopes, space-separated.
+     */
+    val scope: String? = null,
+    @SerialName("token_type") val tokenType: ExtensionLarkTokenType? = null,
+)
+
+/**
+ * lark_tokens.endpoint's parameters: the app whose event long connection the hub opens now (at start and on every
+ * reconnect). Only the manager calls it.
+ */
+@Serializable
+data class ExtensionLarkEndpointParams(
+    val contribution: String = "",
+    @SerialName("app_id") val appId: ExtensionLarkAppID = ExtensionLarkAppID(""),
+    val domain: String = "",
+)
+
+/**
+ * What lark_tokens.endpoint answers: the long connection's address (wss://) as the platform's endpoint call gives it,
+ * and the client settings that came with it. Errors: rate_limited (data.retry_after), refused, unavailable.
+ */
+@Serializable
+data class ExtensionLarkEndpointResult(
+    val url: String = "",
+    @SerialName("client_config") val clientConfig: ExtensionLarkEndpointClientConfig? = null,
+)
+
+/**
+ * The long connection's client settings the platform hands out with its address, in seconds (counts for
+ * reconnect_count); 0 or absent: the hub's own.
+ */
+@Serializable
+data class ExtensionLarkEndpointClientConfig(
+    @SerialName("reconnect_count") val reconnectCount: Int? = null,
+    @SerialName("reconnect_interval") val reconnectInterval: Int? = null,
+    @SerialName("reconnect_nonce") val reconnectNonce: Int? = null,
+    @SerialName("ping_interval") val pingInterval: Int? = null,
 )
 
 /**

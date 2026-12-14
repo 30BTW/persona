@@ -48,6 +48,10 @@ type FeishuBotConfig struct {
 	AppID     string `json:"app_id,omitempty"`
 	AppSecret string `json:"app_secret,omitempty"`
 	Domain    string `json:"domain,omitempty"` // feishu (default) | lark | the open platform's URL
+	// TokenSource is "secret" (the default) or "extension": the app's tokens come from TokenProvider, an installed
+	// lark_token_providers contribution ("<extension>/<contribution>"), and AppSecret is ignored (bots_tokens.go).
+	TokenSource   string `json:"token_source,omitempty"`
+	TokenProvider string `json:"token_provider,omitempty"`
 }
 
 // FeishuBotSettings is what the app set, in settings (botSettingsKey).
@@ -56,6 +60,11 @@ type FeishuBotSettings struct {
 	AppID     string `json:"app_id,omitempty"`
 	SecretEnc string `json:"secret_enc,omitempty"` // sealed with secret.key (secretkey.go sealKey)
 	Domain    string `json:"domain,omitempty"`
+	// TokenSource is "" or "secret" (the app secret above) or "extension": an installed lark_token_providers
+	// contribution, TokenProvider ("<extension>/<contribution>"), supplies the app's tokens and no secret is kept
+	// (bots_tokens.go).
+	TokenSource   string `json:"token_source,omitempty"`
+	TokenProvider string `json:"token_provider,omitempty"`
 	// LarkCLIProfile is the app's optional profile choice. An empty value keeps
 	// the automatic manager rule; manager.json lark.cli.profile still wins.
 	LarkCLIProfile string      `json:"larkcli_profile,omitempty"`
@@ -247,6 +256,10 @@ type botHub struct {
 	// meeting is the meeting session service provided by the lark module (larkmeeting_host.go).
 	meetingMu sync.Mutex
 	meeting   botport.MeetingService
+	// tokenStatus is the last answer of the extension that supplies the app's tokens, if one does (bots_tokens.go).
+	tokenStatus botTokenStatus
+	// tokenCalls replaces the provider calls of that extension (tests); nil: the installed extensions'.
+	tokenCalls larkTokenCalls
 }
 
 func (b *botHub) clock() time.Time {
@@ -337,13 +350,22 @@ func (h *Manager) saveBotSettingsLocked() error {
 }
 
 // botCredentialsLocked: the app's id, secret and domain, from the app's settings, else hub.json (h.bots.mu held).
+//
+// When an extension supplies the app's tokens (botTokenProviderLocked) the secret is "": none is read, even one left
+// in hub.json.
 func (h *Manager) botCredentialsLocked() (appID, secret, domain string, fromConfig bool, err error) {
 	s := h.bots.set
+	if s.AppID != "" && s.TokenSource == botTokenSourceExtension {
+		return s.AppID, "", s.Domain, false, nil
+	}
 	if s.AppID != "" && s.SecretEnc != "" {
 		secret, err = h.openKey(s.SecretEnc)
 		return s.AppID, secret, s.Domain, false, err
 	}
 	c := h.cfg.Bots.Feishu
+	if c.AppID != "" && c.TokenSource == botTokenSourceExtension {
+		return c.AppID, "", c.Domain, true, nil
+	}
 	if c.AppID != "" && c.AppSecret != "" {
 		return c.AppID, c.AppSecret, c.Domain, true, nil
 	}
@@ -398,7 +420,11 @@ func (h *Manager) restartBotLocked() {
 		b.api = nil
 		return
 	}
-	b.api = botport.New(appID, secret, domain)
+	if provider, ok := h.botTokenProviderLocked(); ok {
+		b.api = botport.NewWithTokens(appID, h.botTokenSource(provider, appID, domain), domain, nil)
+	} else {
+		b.api = botport.New(appID, secret, domain)
+	}
 	b.conn = botport.NewConn(b.api, h.botEventHandler(b.api), h.logf)
 	ctx, cancel := context.WithCancel(b.base)
 	b.stop = cancel
@@ -499,7 +525,7 @@ type feishuBotView struct {
 	Enabled     bool          `json:"enabled"`
 	AppID       string        `json:"app_id"`
 	Domain      string        `json:"domain"`
-	HasSecret   bool          `json:"has_secret"`
+	HasSecret   bool          `json:"has_secret"`  // the credentials are ready: Configured, under its old name (bots_tokens.go)
 	FromConfig  bool          `json:"from_config"` // the credentials are manager.json's
 	Features    BotFeatures   `json:"features"`
 	Connected   bool          `json:"connected"`
@@ -520,6 +546,7 @@ type feishuBotView struct {
 	Target  string                      `json:"target,omitempty"`
 	Agents  []assistantwire.FeishuAgent `json:"agents,omitempty"`
 	LarkCLI *larkCLIBotView             `json:"larkcli,omitempty"`
+	botTokenFields
 }
 
 type botOwnerView struct {
@@ -538,10 +565,15 @@ func (h *Manager) botView(ctx context.Context) feishuBotView {
 	loadErr := h.loadBotsLocked(ctx)
 	s := b.set
 	appID, _, domain, fromConfig, _ := h.botCredentialsLocked()
-	v := feishuBotView{Enabled: s.Enabled, AppID: appID, Domain: botcard.ResolveDomain(domain), HasSecret: appID != "",
+	provider, fromExtension := h.botTokenProviderLocked()
+	// botCredentialsLocked names an app only with a secret or with tokens from an extension.
+	secretStored := appID != "" && !fromExtension
+	configured := botConfigured(appID, secretStored, fromExtension)
+	v := feishuBotView{Enabled: s.Enabled, AppID: appID, Domain: botcard.ResolveDomain(domain), HasSecret: configured,
 		FromConfig: fromConfig, Features: s.Features, BotName: b.info.Name, NudgeAfter: s.nudgeAfter(),
 		SourceReportDelayMinutes: s.sourceReportDelayMinutes(), SourceReportFullReply: s.SourceReportFullReply,
 		Handoff: s.handoffView()}
+	v.Configured, v.SecretStored = configured, secretStored
 	if loadErr != nil {
 		v.Error = i18n.Localize(loadErr, h.botLang(ctx))
 	} else if b.conn != nil {
@@ -563,7 +595,10 @@ func (h *Manager) botView(ctx context.Context) feishuBotView {
 		v.TopicChats = append(v.TopicChats, botChatView{ChatID: c.ChatID, Name: c.Name, AddedAt: c.At.Unix(), Home: c.ChatID == s.homeChat(), RequireOwnerMention: c.RequireOwnerMention, TodoMode: c.TodoMode.Effective(), Space: c.Space})
 	}
 	botAppID := appID
+	// manager.json still holds an app secret the extension mode ignores, whichever of the two chose the extension.
+	configSecret := fromExtension && h.cfg.Bots.Feishu.AppSecret != ""
 	b.mu.Unlock()
+	h.botTokenView(ctx, &v, provider, fromExtension, domain, configSecret)
 	v.LarkCLI = h.larkCLIView(ctx, botAppID)
 	if chat, err := h.feishuChatView(ctx); err == nil {
 		v.Target, v.Agents = chat.Target, chat.Agents
@@ -613,6 +648,7 @@ func (h *Manager) botRoutes(api *http.ServeMux) {
 		}
 		writeJSON(w, h.botView(r.Context()))
 	})
+	h.botTokenRoutes(api)
 	api.HandleFunc("PUT /api/v1/bots/feishu", func(w http.ResponseWriter, r *http.Request) {
 		if err := h.loadBotSettings(r.Context()); err != nil {
 			writeErr(w, http.StatusServiceUnavailable, err)
@@ -915,6 +951,24 @@ func (h *Manager) applyBotUpdateWithReceipt(ctx context.Context, enabled *bool, 
 			dom = strings.TrimSpace(*domain)
 		}
 		newSecret := secret != nil && strings.TrimSpace(*secret) != ""
+		if next.TokenSource == botTokenSourceExtension && !newSecret && id != "" {
+			// An extension supplies the tokens: only an app secret switches back (bots_tokens.go). Saving the same app
+			// leaves it as it is; another app or domain needs the token source chosen again for it.
+			if id != next.AppID || botcard.ResolveDomain(dom) != botcard.ResolveDomain(next.Domain) {
+				return botConfigureReceipt{}, i18n.Err("hub-bots.token_source_choose_again")
+			}
+			appID, secret, domain = nil, nil, nil
+		}
+	}
+	if appID != nil || secret != nil || domain != nil {
+		id, dom := next.AppID, next.Domain
+		if appID != nil {
+			id = strings.TrimSpace(*appID)
+		}
+		if domain != nil {
+			dom = strings.TrimSpace(*domain)
+		}
+		newSecret := secret != nil && strings.TrimSpace(*secret) != ""
 		// The secret kept now: what a new one is compared with (for the audit), and what is used without one.
 		var prev string
 		if next.SecretEnc != "" {
@@ -928,6 +982,10 @@ func (h *Manager) applyBotUpdateWithReceipt(ctx context.Context, enabled *bool, 
 			plain = strings.TrimSpace(*secret)
 		}
 		credsChanged = id != next.AppID || dom != next.Domain || (id != "" && plain != prev)
+		if next.TokenSource == botTokenSourceExtension {
+			credsChanged = true // a secret entered, or the app cleared: the token source changes either way
+		}
+		next.TokenSource, next.TokenProvider = "", ""
 		if id == "" {
 			// Cleared: back to hub.json's, if any.
 			next.AppID, next.SecretEnc, next.Domain = "", "", ""
@@ -993,6 +1051,7 @@ func (h *Manager) applyBotUpdateWithReceipt(ctx context.Context, enabled *bool, 
 		}
 		h.clearBotConfigureOnChangeLocked(next)
 		cur.AppID, cur.SecretEnc, cur.Domain = next.AppID, next.SecretEnc, next.Domain
+		cur.TokenSource, cur.TokenProvider = next.TokenSource, next.TokenProvider
 	}
 	if enabled != nil && *enabled != cur.Enabled {
 		cur.Enabled = *enabled

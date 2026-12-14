@@ -129,6 +129,9 @@ func (s *Service) AskOwner(ctx context.Context, ownerOpenID, scope string, done 
 			}
 		}
 	}
+	if app.Tokens != nil {
+		return "", errTokensFromExtension
+	}
 	callCtx, cancel := context.WithTimeout(ctx, settingsReadTimeout*3)
 	ch, err := s.getUserAuth().DeviceBegin(callCtx, app, scopes)
 	cancel()

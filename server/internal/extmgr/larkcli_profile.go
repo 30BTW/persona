@@ -119,7 +119,10 @@ func (h *Manager) resolveLarkCLIProfile(ctx context.Context) (string, error) {
 	if profile := strings.TrimSpace(b.set.LarkCLIProfile); profile != "" {
 		return profile, nil
 	}
-	if b.set.AppID != "" && b.set.SecretEnc != "" || h.cfg.Bots.Feishu.AppID != "" && h.cfg.Bots.Feishu.AppSecret != "" {
+	// The managed profile holds the bot app's secret; with tokens from an extension (bots_tokens.go) there is none to
+	// give it, so lark-cli keeps its own default.
+	if _, fromExtension := h.botTokenProviderLocked(); !fromExtension &&
+		(b.set.AppID != "" && b.set.SecretEnc != "" || h.cfg.Bots.Feishu.AppID != "" && h.cfg.Bots.Feishu.AppSecret != "") {
 		return managedLarkCLIProfile, nil
 	}
 	return "", nil
@@ -195,6 +198,7 @@ func (h *Manager) syncLarkCLIProfile(ctx context.Context) error {
 	if h == nil || h.cfg == nil || h.cfg.Lark.CLI == nil || h.configuredLarkCLIProfile() != "" || h.larkCLIProfileChoice(ctx) != "" {
 		return nil
 	}
+	// No secret, which is also the case when an extension supplies the app's tokens (bots_tokens.go): nothing to sync.
 	appID, secret, domain := h.botAppCredentials(ctx)
 	if appID == "" || secret == "" {
 		return nil

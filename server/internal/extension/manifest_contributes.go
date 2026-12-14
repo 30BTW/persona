@@ -168,6 +168,33 @@ func (m *Manifest) Schemes() []string {
 	return out
 }
 
+// LarkTokenProviders are the manifest's contributions to lark_token_providers that hold to the point's rules. Parse
+// refuses a manifest with any other; a stored one loaded loosely keeps only the items that do, so the registry's
+// lookups and the permission digest never see one that breaks a rule.
+func (m *Manifest) LarkTokenProviders() []LarkTokenProviderItem {
+	var items []LarkTokenProviderItem
+	_ = json.Unmarshal(m.Contributes["lark_token_providers"], &items)
+	var out []LarkTokenProviderItem
+	for _, it := range items {
+		if checkLarkTokenProvider(it) == nil {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// LarkTokenKinds are the clouds the manifest's lark_token_providers contributions supply tokens for, sorted, each once.
+func (m *Manifest) LarkTokenKinds() []string {
+	var out []string
+	for _, p := range m.LarkTokenProviders() {
+		for _, k := range p.Kinds {
+			out = append(out, string(k))
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // RepositoryProviders are the manifest's contributions to repository_providers that hold to the point's rules. Parse
 // refuses a manifest with any other, but a stored one that no longer parses is loaded loosely (fromRow), unchecked: its
 // items that break a rule (a built-in GitHub or GitLab host, an upper-case one) claim nothing, so the registry's
@@ -332,7 +359,8 @@ var catalogCategoryRules = []struct {
 	{"models_engines", "model", []string{"providers", "model_channels", "agent_sources"}},
 	{"appearance", "lightMode", []string{"themes", "looks", "web_shells"}},
 	{"devices_infra", "machine", []string{
-		"iphone", "computer", "browser", "tunnels", "cloud_hosts", "secret_providers", "repository_providers", "disk_offload", "auth_relay",
+		"iphone", "computer", "browser", "tunnels", "cloud_hosts", "secret_providers", "lark_token_providers", "repository_providers", "disk_offload",
+		"auth_relay",
 	}},
 	{"governance_ops", "diagnostics", []string{"error_reports", "quota", "usage"}},
 }

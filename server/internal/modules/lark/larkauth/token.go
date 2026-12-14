@@ -63,6 +63,21 @@ func (a tokenAnswer) failed(status int) bool {
 // Exchange trades the code the authorization page redirected with for a token, then reads whose it is. The code works
 // once; a failure is not retried here.
 func (u *UserAuth) Exchange(ctx context.Context, app larksyncwire.App, code, redirectURI, verifier string) (larksyncwire.Token, error) {
+	if app.Tokens != nil {
+		ans, status, err := u.sourceToken(ctx, app, larksyncwire.UserTokenGrant{GrantType: larksyncwire.GrantAuthorizationCode,
+			Code: code, RedirectURI: redirectURI, CodeVerifier: verifier})
+		if err != nil {
+			return larksyncwire.Token{}, err
+		}
+		if ans.failed(status) {
+			return larksyncwire.Token{}, u.tokenError("exchange", status, nil, ans)
+		}
+		tok := u.tokenFrom(ans, "")
+		if err := u.identify(ctx, app, &tok); err != nil {
+			return larksyncwire.Token{}, err
+		}
+		return tok, nil
+	}
 	body := map[string]string{
 		"grant_type":    "authorization_code",
 		"client_id":     app.AppID,
@@ -93,6 +108,19 @@ func (u *UserAuth) Exchange(ctx context.Context, app larksyncwire.App, code, red
 // refresh token keeps the old one. Who the token belongs to is read again when the platform answers; a failed
 // read never fails the refresh (the new pair must not be lost over it).
 func (u *UserAuth) Refresh(ctx context.Context, app larksyncwire.App, refreshToken string) (larksyncwire.Token, error) {
+	if app.Tokens != nil {
+		ans, status, err := u.sourceToken(ctx, app, larksyncwire.UserTokenGrant{GrantType: larksyncwire.GrantRefreshToken,
+			RefreshToken: refreshToken})
+		if err != nil {
+			return larksyncwire.Token{}, err
+		}
+		if ans.failed(status) {
+			return larksyncwire.Token{}, u.tokenError("refresh", status, nil, ans)
+		}
+		tok := u.tokenFrom(ans, refreshToken)
+		_ = u.identify(ctx, app, &tok)
+		return tok, nil
+	}
 	ans, status, h, err := u.postToken(ctx, app, map[string]string{
 		"grant_type":    "refresh_token",
 		"client_id":     app.AppID,
@@ -108,6 +136,22 @@ func (u *UserAuth) Refresh(ctx context.Context, app larksyncwire.App, refreshTok
 	tok := u.tokenFrom(ans, refreshToken)
 	_ = u.identify(ctx, app, &tok)
 	return tok, nil
+}
+
+// sourceToken asks the app's token source (an extension) for a user token instead of the token endpoint: the hub
+// sends no secret anywhere. Its answer is read as the endpoint's would be (a 200 with the same fields); its failure is
+// already an *larksyncwire.Error of the kind that says what to do, and nothing is tried instead.
+func (u *UserAuth) sourceToken(ctx context.Context, app larksyncwire.App, grant larksyncwire.UserTokenGrant) (tokenAnswer, int, error) {
+	a, err := app.Tokens.UserToken(ctx, grant)
+	if err != nil {
+		var e *larksyncwire.Error
+		if errors.As(err, &e) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return tokenAnswer{}, 0, err
+		}
+		return tokenAnswer{}, 0, &larksyncwire.Error{Kind: larksyncwire.ErrKindOther, Op: "token", Msg: err.Error()}
+	}
+	return tokenAnswer{AccessToken: a.AccessToken, ExpiresIn: a.ExpiresIn, RefreshToken: a.RefreshToken,
+		RefreshExpiresIn: a.RefreshExpiresIn, Scope: a.Scope, TokenType: string(a.TokenType)}, http.StatusOK, nil
 }
 
 // tokenFrom is the answer as a Token: expiries from now, a refresh expiry of 0 unknown (the zero time), and

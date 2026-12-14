@@ -455,6 +455,7 @@ export interface Contributes {
   error_reports?: ErrorReportsItem[];
   auth_relay?: AuthRelayItem[];
   secret_providers?: SecretProviderItem[];
+  lark_token_providers?: LarkTokenProviderItem[];
   repository_providers?: RepositoryProviderItem[];
   text_lookup?: TextLookupItem[];
   memory_sources?: MemorySourceItem[];
@@ -788,6 +789,53 @@ export interface SecretProviderItem {
   name: string;
   /** The reference schemes it resolves, without :// (op). */
   schemes: string[];
+}
+
+/**
+ * Access tokens for the user's Feishu / Lark apps, supplied instead of the app secret: when an app's token source is
+ * this contribution, the manager calls lark_tokens.tenant, lark_tokens.user and lark_tokens.endpoint
+ * (protocol.schema.json) for that app and the hub never reads or sends its secret. The install's permission summary
+ * says that Persona gives it the authorization codes and refresh tokens of the accounts the user connects; a kind
+ * added on upgrade asks again. Needs the program to speak the protocol.
+ */
+export interface LarkTokenProviderItem {
+  id: LarkTokenContributionID;
+  /** Whose tokens these are, in a few words: the bot's settings list it by this name. */
+  name: string;
+  /** The clouds whose apps it supplies tokens for: feishu (Feishu and private deployments) and lark (Lark). */
+  kinds: LarkTokenKind[];
+}
+
+/**
+ * Identifies one lark_token_providers contribution within its extension; a setting names it <extension
+ * id>/<contribution id>.
+ */
+export type LarkTokenContributionID = string & { readonly __brand: "LarkTokenContributionID" };
+/** A LarkTokenContributionID from its raw string. */
+export function larkTokenContributionID(raw: string): LarkTokenContributionID {
+  return raw as LarkTokenContributionID;
+}
+
+/**
+ * A cloud a lark_token_providers contribution supplies tokens for: feishu (Feishu, and an app on a private
+ * deployment) or lark (Lark).
+ */
+export type LarkTokenKind = "feishu" | "lark";
+export const LARK_TOKEN_KINDS: readonly LarkTokenKind[] = ["feishu", "lark"];
+
+/** A LarkTokenKind this app does not know, kept as it came. */
+export interface UnknownLarkTokenKind {
+  unknown: string;
+}
+
+/** A raw LarkTokenKind: one this app knows, or UnknownLarkTokenKind with the raw value. */
+export function parseLarkTokenKind(raw: string): LarkTokenKind | UnknownLarkTokenKind {
+  const known = LARK_TOKEN_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownLarkTokenKind = { unknown: raw };
+  return unknown;
 }
 
 /**
@@ -2825,6 +2873,143 @@ export interface SecretsResolveParams {
  */
 export interface SecretsResolveResult {
   value: string;
+}
+
+/**
+ * A Feishu / Lark app's id on its open platform (its client id).
+ */
+export type LarkAppID = string & { readonly __brand: "LarkAppID" };
+/** A LarkAppID from its raw string. */
+export function larkAppID(raw: string): LarkAppID {
+  return raw as LarkAppID;
+}
+
+/**
+ * The kind of token the platform's token endpoint answered: Bearer.
+ */
+export type LarkTokenType = "Bearer";
+export const LARK_TOKEN_TYPES: readonly LarkTokenType[] = ["Bearer"];
+
+/** A LarkTokenType this app does not know, kept as it came. */
+export interface UnknownLarkTokenType {
+  unknown: string;
+}
+
+/** A raw LarkTokenType: one this app knows, or UnknownLarkTokenType with the raw value. */
+export function parseLarkTokenType(raw: string): LarkTokenType | UnknownLarkTokenType {
+  const known = LARK_TOKEN_TYPES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownLarkTokenType = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * lark_tokens.tenant's parameters: the app whose tenant access token the hub needs now (it keeps the answer until
+ * expires_in runs out, then asks again). Only the manager calls it. domain is the open platform's base URL the hub
+ * calls with the token: https://open.feishu.cn, https://open.larksuite.com or a private deployment's.
+ */
+export interface LarkTenantTokenParams {
+  contribution: string;
+  app_id: LarkAppID;
+  domain: string;
+}
+
+/**
+ * What lark_tokens.tenant answers: a tenant access token and its lifetime in seconds. Errors: rate_limited
+ * (data.retry_after), refused, unavailable.
+ */
+export interface LarkTenantTokenResult {
+  access_token: string;
+  expires_in: number;
+}
+
+/**
+ * What a lark_tokens.user call trades: an authorization code the authorization page redirected with, or a refresh
+ * token.
+ */
+export type LarkUserGrantType = "authorization_code" | "refresh_token";
+export const LARK_USER_GRANT_TYPES: readonly LarkUserGrantType[] = ["authorization_code", "refresh_token"];
+
+/** A LarkUserGrantType this app does not know, kept as it came. */
+export interface UnknownLarkUserGrantType {
+  unknown: string;
+}
+
+/** A raw LarkUserGrantType: one this app knows, or UnknownLarkUserGrantType with the raw value. */
+export function parseLarkUserGrantType(raw: string): LarkUserGrantType | UnknownLarkUserGrantType {
+  const known = LARK_USER_GRANT_TYPES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownLarkUserGrantType = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * lark_tokens.user's parameters: trade an authorization code (with the redirect_uri and PKCE code_verifier the hub
+ * used) or a refresh token for the user's access token. The platform rotates refresh tokens, so the hub calls it once
+ * per code or refresh token and never retries. Only the manager calls it.
+ */
+export interface LarkUserTokenParams {
+  contribution: string;
+  app_id: LarkAppID;
+  domain: string;
+  grant_type: LarkUserGrantType;
+  /** authorization_code only. */
+  code?: string;
+  /** authorization_code only: the redirect URL the authorization page was opened with. */
+  redirect_uri?: string;
+  /** authorization_code only, when the page was opened with PKCE. */
+  code_verifier?: string;
+  /** refresh_token only. */
+  refresh_token?: string;
+}
+
+/**
+ * What lark_tokens.user answers: the user's token as the platform's token endpoint answers it. A refresh_token absent
+ * keeps the old one; refresh_token_expires_in absent or 0 is unknown. Errors: invalid_grant (the code or refresh
+ * token is no longer valid: the user authorizes again), rate_limited (data.retry_after), refused, unavailable.
+ */
+export interface LarkUserTokenResult {
+  access_token: string;
+  expires_in: number;
+  refresh_token?: string;
+  refresh_token_expires_in?: number;
+  /** The granted scopes, space-separated. */
+  scope?: string;
+  token_type?: LarkTokenType;
+}
+
+/**
+ * lark_tokens.endpoint's parameters: the app whose event long connection the hub opens now (at start and on every
+ * reconnect). Only the manager calls it.
+ */
+export interface LarkEndpointParams {
+  contribution: string;
+  app_id: LarkAppID;
+  domain: string;
+}
+
+/**
+ * What lark_tokens.endpoint answers: the long connection's address (wss://) as the platform's endpoint call gives it,
+ * and the client settings that came with it. Errors: rate_limited (data.retry_after), refused, unavailable.
+ */
+export interface LarkEndpointResult {
+  url: string;
+  client_config?: LarkEndpointClientConfig;
+}
+
+/**
+ * The long connection's client settings the platform hands out with its address, in seconds (counts for
+ * reconnect_count); 0 or absent: the hub's own.
+ */
+export interface LarkEndpointClientConfig {
+  reconnect_count?: number;
+  reconnect_interval?: number;
+  reconnect_nonce?: number;
+  ping_interval?: number;
 }
 
 /**
@@ -14887,6 +15072,9 @@ export interface Call {
 export const CALLS: Record<string, Call> = {
   "activity.read": { from: "program", params: "ActivityReadParams", result: "ActivityReadResult" },
   "ui.query": { from: "hub", params: "UIQueryParams", result: "UIQueryResult" },
+  "lark_tokens.tenant": { from: "hub", params: "LarkTenantTokenParams", result: "LarkTenantTokenResult" },
+  "lark_tokens.user": { from: "hub", params: "LarkUserTokenParams", result: "LarkUserTokenResult" },
+  "lark_tokens.endpoint": { from: "hub", params: "LarkEndpointParams", result: "LarkEndpointResult" },
   "secrets.get": { from: "program", params: "SecretsKeyParams", result: "SecretsGetResult" },
   "secrets.put": { from: "program", params: "SecretsPutParams", result: "SecretsPutResult" },
   "secrets.delete": { from: "program", params: "SecretsKeyParams", result: "SecretsDeleteResult" },
