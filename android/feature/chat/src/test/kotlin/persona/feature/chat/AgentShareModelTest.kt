@@ -695,4 +695,60 @@ class AgentShareModelTest {
         assertTrue(model.sealedMessages.isEmpty())
         model.close()
     }
+
+    @Test fun moreSealedVersionMismatchClearsSealedStateAndSurfacesRevisionConflict() = runTest {
+        val cases = listOf(
+            "revision mismatch" to Pair(4L, 4L),
+            "contentVersion mismatch" to Pair(3L, 5L),
+        )
+        for ((label, conflictVersion) in cases) {
+            val saved = syntheticShare().copy(shareId = "saved-conflict", revision = 3L, contentVersion = 4L)
+            val api = ShareModelApi().apply {
+                targetKind = ShareTargetKind.Assistant
+                share = saved
+                liveShares = listOf(saved)
+                siteResponse = SharingSite(origin = "https://persona.example.com", ready = true)
+                messagesHandler = { _, cursor ->
+                    if (cursor == null) {
+                        ShareMessages(
+                            revision = 3L,
+                            contentVersion = 4L,
+                            messages = listOf(ShareMessage("m-1", "assistant", "Frozen reply")),
+                            nextCursor = "page-2",
+                            agentLabel = "Nova",
+                        )
+                    } else {
+                        ShareMessages(
+                            revision = conflictVersion.first,
+                            contentVersion = conflictVersion.second,
+                            messages = listOf(ShareMessage("m-2", "assistant", "Conflicting page")),
+                            nextCursor = null,
+                            agentLabel = "Other",
+                        )
+                    }
+                }
+            }
+            val model = AgentShareModel(api, SessionKey("machine", "asst-session"), this)
+            model.open()
+            runCurrent()
+            model.edit("saved-conflict")
+            runCurrent()
+            model.toggleRemove("m-1")
+            assertEquals(setOf("m-1"), model.removed)
+            assertEquals("Nova", model.sealedAgentLabel)
+            assertEquals("page-2", model.sealedCursor)
+
+            model.moreSealed()
+            runCurrent()
+
+            assertEquals("Expected revision_conflict for $label", "revision_conflict", model.errorCode)
+            assertEquals(UiText.Res(R.string.chat_agent_share_conflict), model.errorText)
+            assertFalse("Expected loadingMoreSealed=false for $label", model.loadingMoreSealed)
+            assertTrue("Expected sealedMessages cleared for $label", model.sealedMessages.isEmpty())
+            assertNull("Expected sealedCursor cleared for $label", model.sealedCursor)
+            assertNull("Expected sealedAgentLabel cleared for $label", model.sealedAgentLabel)
+            assertTrue("Expected removed cleared for $label", model.removed.isEmpty())
+            model.close()
+        }
+    }
 }

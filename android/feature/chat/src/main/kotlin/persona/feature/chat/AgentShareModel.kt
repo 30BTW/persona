@@ -529,8 +529,8 @@ class AgentShareModel(
         transportWarning = null
     }
 
-    private fun clearSealedState() {
-        sealedGeneration++
+    private fun clearSealedState(advanceGeneration: Boolean = true) {
+        if (advanceGeneration) sealedGeneration++
         sealedMessages = emptyList()
         sealedCursor = null
         sealedAgentLabel = null
@@ -965,7 +965,7 @@ class AgentShareModel(
                     return@launch
                 }
                 if (page.revision != current.revision || page.contentVersion != current.contentVersion) {
-                    clearSealedState()
+                    clearSealedState(advanceGeneration = false)
                     removed = emptySet()
                     throw AgentShareFailure("revision_conflict")
                 }
