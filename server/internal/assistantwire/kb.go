@@ -3,6 +3,7 @@ package assistantwire
 import (
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/history"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -54,28 +55,7 @@ type Archives struct {
 	Items    []string        `json:"items"` // the ids of the connectors with documents, meetings and events
 }
 
-// ArchiveSource is a connector whose conversations the knowledge base reads now.
-type ArchiveSource struct {
-	ID string `json:"id"`
-	// FenceVersion identifies the commit protocol required by this source; zero is the legacy protocol.
-	FenceVersion int `json:"fence_version,omitempty"`
-	// PollMS is how often it wants to be asked (its manifest's Poll); 0: the knowledge base's own default.
-	PollMS int64 `json:"poll_ms,omitempty"`
-	// Sources are the other names its batches may be filed under: its manifest's ArchiveSources, minus the ids of the
-	// other connectors (one connector never writes into another's chats).
-	Sources []string `json:"sources,omitempty"`
-	// Media: it hands over its messages' attachments (connectors.archive_media).
-	Media bool `json:"media,omitempty"`
-	// History: it can import a conversation's older history (connectors.history_chats, connectors.history).
-	History bool `json:"history,omitempty"`
-	// HistoryAnchors: it can search for the owner's messages to read around (connectors.history_anchors).
-	HistoryAnchors bool `json:"history_anchors,omitempty"`
-	// HistoryLocalAnchors: it supports fast local-only anchor seeding via connectors.history_anchors with fill "local".
-	HistoryLocalAnchors bool `json:"history_local_anchors,omitempty"`
-	// HistoryFill is the source's current history read mode, when it reports one (for example "local" or
-	// "ephemeral"). A change lets the import try conversations it deferred in the previous mode again.
-	HistoryFill string `json:"history_fill,omitempty"`
-}
+type ArchiveSource = history.ArchiveSource
 
 // HistoryChatsResult is connectors.history_chats' answer.
 type HistoryChatsResult struct {
@@ -224,8 +204,7 @@ type KBSettings struct {
 	ProjectsExistingOnly bool `json:"projects_existing_only,omitempty"`
 }
 
-// KBSourceChatID identifies a chat in its connector account, before filing in the knowledge base.
-type KBSourceChatID string
+type KBSourceChatID = history.KBSourceChatID
 
 // KBImportProvider pins one installation to an exact connector chat and filing namespace.
 type KBImportProvider struct {

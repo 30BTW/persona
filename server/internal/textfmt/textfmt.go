@@ -13,17 +13,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/sdk/go/textfmt"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Clip is s cut to its first n runes plus an ellipsis; a string of at most n runes comes back as it is, without a copy.
-func Clip(s string, n int) string {
-	if head, cut := runePrefix(s, n); cut {
-		return head + "…"
-	}
-	return s
-}
+func Clip(s string, n int) string { return textfmt.Clip(s, n) }
 
 // ClipMiddle is s's first and last n runes with an ellipsis line between them: a last answer says what was done first
 // and what is left last. Text of at most 2n runes comes back as it is.
@@ -53,31 +49,7 @@ func ClipBytes(s string, maxBytes int) string {
 
 // Cut is s cut to its first n runes, without an ellipsis; a string of at most n runes comes back as it is, without a
 // copy.
-func Cut(s string, n int) string {
-	head, _ := runePrefix(s, n)
-	return head
-}
-
-// runePrefix is s's first n runes, and whether that left anything off. Ranging over s steps through the same runes as
-// []rune(s) (one U+FFFD per invalid byte), so the cut lands where string([]rune(s)[:n]) puts it: a valid prefix is cut
-// at its byte offset, and one with invalid bytes still has them replaced. An uncut s is kept as it is, invalid bytes
-// and all.
-func runePrefix(s string, n int) (string, bool) {
-	if len(s) <= n { // n bytes are at most n runes
-		return s, false
-	}
-	runes := 0
-	for i := range s {
-		if runes == n { // rune n+1 starts at i
-			if utf8.ValidString(s[:i]) {
-				return s[:i], true
-			}
-			return string([]rune(s[:i])), true
-		}
-		runes++
-	}
-	return s, false
-}
+func Cut(s string, n int) string { return textfmt.Cut(s, n) }
 
 // OneLine is s with every run of white space (line breaks among them) one space, trimmed.
 func OneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

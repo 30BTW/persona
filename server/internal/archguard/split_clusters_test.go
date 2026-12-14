@@ -29,7 +29,8 @@ var movedClusters = []struct {
 		"IsClaudeCmd", "AgentOfCmd", "FillSpaceDirectories", "PasteGap", "ProgName"}},
 	{"assistant", "chatsearch", []string{"search_text"}, nil},
 	{"assistant", "assistant/saved", []string{"saved_"}, nil},
-	{"assistant", "modules/knowledge-history/kbhistory", []string{"kb_history"}, nil}, // moved on into the history import module (#14407, #16266)
+	{"assistant", "../extensions/knowledge-history", []string{"kb_history"}, nil}, // moved on into the portable driver (#31852)
+	{"modules/knowledge-history/kbhistory", "../extensions/knowledge-history", []string{"pace", "retry", "media_staging", "status", "tools", "call", "source", "anchor", "run"}, nil},
 	{"assistant", "assistant/archiverecovery", []string{"kb_archive_recovery"}, nil},
 	{"assistant", "assistant/kbsent", []string{"kb_sent"}, nil}, // into the knowledge-ui module, now knowledge-history (#14407), back to the core as its own package (#16266)
 	{"db", "assistant/repositorystore", []string{"todo_repositories", "workspace_naming", "task_workspaces"}, nil},

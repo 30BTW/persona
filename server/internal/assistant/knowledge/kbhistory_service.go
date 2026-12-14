@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// kbHistoryPoll is how often the import's loop looks for something to run (the module's kbhistory.Poll).
+// kbHistoryPoll is how often the import's loop looks for something to run.
 const kbHistoryPoll = time.Minute
 
 // kbHistoryShared is the import's part of the Service: what the loop is woken by. The import itself is the

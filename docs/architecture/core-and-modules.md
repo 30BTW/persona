@@ -589,12 +589,9 @@ platform compiles cannot hide a violation (`TestModuleGuardsSeeEveryBuild` prove
   through the kernel, never imported. Each module directory has a `module.json` whose id is the directory's name.
   Known exceptions are debt in `testdata/module_services.txt`, which only shrinks (a stale line fails): `<module id>
   <core package>` for any of the module's files, `<module id> (test) <core package>` for its tests only, no wildcards.
-  The lines are the GitHub connector's tests, which run it through the connector registry and gate, the
-  conformance suite and the subscription service with the module's own fixtures, the Health module's water import
-  test on the real SQL (`health (test) internal/db`), `recording internal/kb`: the recordings'
-  storage (the `kb.Recording` model with its `Engine` and `Store`) stays in the knowledge base until it offers a
-  recording port, and `knowledge-history internal/kb`: the history import writes into the knowledge base, the core's memory. A declared core-service dependency is a known debt, not a precedent: the assistant, the hub and the
-  extension host are never listed.
+  The Health module exercises the real water intake SQL in tests (`health (test) internal/db`). Recording
+  still uses the knowledge base's storage handle (`recording internal/kb`). The assistant, hub and extension
+  host are never listed.
 - **`TestLibrariesAreLeaves`**: the leaf libraries (`testdata/libraries.txt`) are the core's packages a module may use
   that hold no state and own no feature (localization, the extension SDK, small helpers). Each depends only on the
   standard library, third-party packages, the contracts and the other libraries, so a module that uses one reaches no
@@ -935,7 +932,7 @@ both core data, and the evolution guide keeps reading existing data in the core.
   `knowledgeuihost.Tools(switch)` in `assistant/tools.go` and routes each call to the layer via the knowledge
   component's `HistoryTool` (the space `NoKBWrite` guard runs first and still refuses the three writes). `Tools` is
   static per build and switch and needs no layer, so tool discovery before `New` builds the layer lists the tools
-  exactly as the switch says; the names are reserved against kernel modules in `reservedCoreToolNames`. The layer keeps
+  exactly as the switch says; the names are reserved against kernel modules in `reservedCoreToolNames`. The driver keeps
   the import's shared state (one call in flight, the source running, the process's instance); the core keeps the loop
   that wakes it on the knowledge base's schedule (`kbhistory_service.go`), the selection itself and its candidates
   route, which asks the layer for the chats and uses the host's read plan for each.
@@ -943,9 +940,14 @@ both core data, and the evolution guide keeps reading existing data in the core.
   owner wrote before the split, keeps switching off both the pages' flag and the import (`modapi.ImpliedOff`); the
   stored row is not rewritten (`TestModulesRowKnowledgeUIAlsoSwitchesOffTheHistoryImport`). A row a newer manager saved
   with `knowledge-history` alone means nothing to an older one: rolled back, that manager runs the import again.
-- **Shared with the core**: the knowledge base (`knowledge-history internal/kb`, "Guards" above) is the importer's
-  only remaining exception in `testdata/module_services.txt`. The host keeps the approval fingerprints private and
-  returns the listing, approval status and widening verdict to the driver.
+- **Driver and host** (#31852). The layer creates one `server/extensions/knowledge-history` driver per manager
+  for the tools and the scheduled runs. The driver chooses sources and pages, paces calls, retries deferred
+  work and resumes from the existing status, anchor journal and temporary media cache. Its Go module depends
+  on the shared `sdk/go/history` records and `sdk/go/textfmt` helpers. The server's wire packages alias those
+  records so the host and driver see identical cursors, message identities and checkpoint JSON.
+  The module adapts `assistantwire.KBHistoryAssets` and backs up the open archive. The host alone resolves
+  consent, enforces retention, rechecks each write and publishes day files and attachments. The driver has
+  no core service exception.
 - **Tests**: the import's own tests moved with it (`kbhistory`); the assistant's tests of the tools and the
   candidates route through the Service stay in `internal/assistant`, read the import's files from the knowledge
   base's directory and skip without the module (`needsKnowledgeUIModule`). The consent slice and its adapter have

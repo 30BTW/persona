@@ -26,6 +26,7 @@ internal/tokenuse
 internal/transcript
 internal/visiblewrite
 internal/voicelint
+github.com/nwverse/persona/sdk/go/textfmt
 github.com/nwverse/persona/sdk/go/ext
 internal/apierr
 internal/deeplink

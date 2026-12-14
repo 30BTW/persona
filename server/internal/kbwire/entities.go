@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/history"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -246,7 +247,7 @@ type Entry struct {
 // return and test them without importing the knowledge base.
 var (
 	ErrNotFound = errors.New("not found")
-	ErrReadOnly = errors.New("the knowledge base is read-only")
+	ErrReadOnly = history.ErrReadOnly
 )
 
 // TaggingFieldLocked: the user set field of t by hand, so no automatic writer changes it.

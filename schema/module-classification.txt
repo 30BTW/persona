@@ -58,6 +58,7 @@ go server/extensions/briefing briefing
 go server/extensions/cache-monitor cache-monitor
 go server/extensions/github/... github
 go server/extensions/imessage/... imessage
+go server/extensions/knowledge-history knowledge-history
 go server/extensions/office/... office
 go server/extensions/second-opinion second-opinion
 go server/extensions/volc/... volc
@@ -73,6 +74,8 @@ gradle :module:* *
 go sdk/go core
 go sdk/go/ext core
 go sdk/go/exttest core
+go sdk/go/history core
+go sdk/go/textfmt core
 go sdk/go/wire core
 go server/cmd/briefing briefing
 go server/cmd/password-wasm core

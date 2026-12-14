@@ -610,7 +610,8 @@ A chat source that can read a conversation backwards hands its older history to 
 so a chat's messages from before it began come in through this separate, read-only import (connector side: `docs/protocol/connector-protocol.md` "History"). The host writes
 the imported pages through `server/internal/kb/history.go`. It uses `server/internal/kb/history_consent.go` for both the driver's consent checks and the provider checkpoint.
 The approval, revocation and widening rules stay in `server/internal/kb/historyconsent`, and its adapter owns the plan and STOP files.
-The knowledge-history module's `server/internal/modules/knowledge-history/kbhistory` picks chats, paces reads and stops on errors.
+The module runs the driver in `server/extensions/knowledge-history` to pick chats, pace reads and resume interrupted imports.
+The host adapter in `server/internal/modules/knowledge-history/kbhistory` backs up the open archive before each run.
 The assistant's `kb_history_*` tools control the import. It is **off by default**.
 
 #### Writing
