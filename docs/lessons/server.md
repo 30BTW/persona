@@ -2354,7 +2354,7 @@ Hub startup takes sockets from `LISTEN_FDS`, then clears the environment. `net.F
 So self-update `syscall.Exec` leaves the new process without either fd or environment; it tries to `bind`, but `personad.socket` owns the port, causing `address already in use`.
 Reproduced on Linux with a minimal program (same `listen.go`, simulating systemd → hub → exec).
 
-Hub now runs behind an entry process that keeps the port; version changes no longer exec (`docs/operations/hub-restart.md` ("Blue-green switching")). Without an entry process, retain systemd fds marked close-on-exec,
+Hub slot switches run behind an entry process that keeps the port (`docs/operations/hub-restart.md` ("Blue-green switching")). When the entry process itself execs, duplicate all live listeners before stopping the accept loops, including ports it bound itself. Holding only systemd's descriptors loses the others; accepting until exec loses connections already taken out of the backlog. Without an entry process, retain systemd fds marked close-on-exec,
 then clear the flag and provide `LISTEN_FDS` / `LISTEN_PID` before exec (`execListenEnv`).
 Don't get fd numbers with `os.File.Fd()`: it switches fds to blocking mode; duplicates share a file description, making the listener blocking too. Record fd numbers beforehand.
 

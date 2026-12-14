@@ -25,12 +25,19 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Symlink names select the fake slot behavior when the edge launches the test binary.
-const envTestPort = "HUBEDGE_TEST_PORT"
-
 func TestMain(m *testing.M) {
 	if os.Getenv(EnvSlot) != "" {
+		if os.Getenv(edgeHelperEnv) != "" {
+			os.Exit(fakeSlot(helperVersion()))
+		}
 		os.Exit(fakeSlot(filepath.Base(os.Args[0])))
+	}
+	if control := os.Getenv(edgeHelperEnv); control != "" {
+		if err := runEdgeHelper(control); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
@@ -77,11 +84,6 @@ func fakeSlot(name string) int {
 		<-s.Released()
 		return 0
 	}
-	ln, err := s.Listen("127.0.0.1:" + os.Getenv(envTestPort))
-	if err != nil {
-		s.Failed(err.Error())
-		return 1
-	}
 	var busy atomic.Bool
 	s.SetIdle(func() bool { return !busy.Load() })
 	var websockets sync.WaitGroup
@@ -103,6 +105,15 @@ func fakeSlot(name string) int {
 			return
 		case "/crash":
 			os.Exit(1)
+		case "/pid":
+			fmt.Fprintf(w, "%s %d %d", name, os.Getppid(), os.Getpid())
+			return
+		case "/refresh":
+			if r.URL.Query().Get("confirm") == "1" {
+				s.Confirmed()
+			}
+			fmt.Fprint(w, s.RefreshEdge(r.Context(), filepath.Join(filepath.Dir(os.Args[0]), "control.sock")))
+			return
 		case "/busy":
 			busy.Store(r.URL.Query().Get("on") == "1")
 			fmt.Fprintf(w, "busy=%v", busy.Load())
@@ -125,7 +136,14 @@ func fakeSlot(name string) int {
 		}
 		fmt.Fprintf(w, "%s %s %s %s", name, s.Name, r.RemoteAddr, r.Context().Value(localKey{}))
 	})
-	go func() { _ = srv.Serve(ln) }()
+	for port := range s.sockets {
+		listener, err := s.Listen("127.0.0.1:" + port)
+		if err != nil {
+			s.Failed(err.Error())
+			return 1
+		}
+		go srv.Serve(listener)
+	}
 	s.Ready()
 	<-s.Released()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -175,8 +193,6 @@ func edgeFixture(t *testing.T, first string) (*testEdge, Options) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	requireNoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
-	_, port, _ := net.SplitHostPort(ln.Addr().String())
-	t.Setenv(envTestPort, port)
 	te := &testEdge{t: t, dir: dir, url: "http://" + ln.Addr().String(), control: filepath.Join(dir, "control.sock"),
 		done: make(chan struct{}), logs: &strings.Builder{}}
 	o := Options{Listeners: []net.Listener{ln}, Binary: te.binary(first), RunDir: filepath.Join(dir, "run"),

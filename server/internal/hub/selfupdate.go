@@ -133,6 +133,7 @@ type updater struct {
 	handover func(ctx context.Context, target string, build int64) error
 	// edgeConfirmed tells the edge the update this slot is the result of is confirmed (a slot only, else nil).
 	edgeConfirmed func()
+	edgeRefresh   func(context.Context, string) error
 	startWatch    func(prev, pendingPath string) error
 	target        func() (string, error)
 	// self is the binary this hub runs as (runningBinary): persona-hub goes on as the persona-hub the update
@@ -233,6 +234,7 @@ func newUpdater(h *Hub) *updater {
 			return h.slot.SwitchIfIdle(ctx, target, "", hubedge.KindUpdate, build)
 		}
 		u.edgeConfirmed = h.slot.Confirmed
+		u.edgeRefresh = h.slot.RefreshEdge
 	}
 	return u
 }
@@ -240,7 +242,7 @@ func newUpdater(h *Hub) *updater {
 // canHandoverIdle answers the edge's last-moment idle recheck before releasing this slot for an update.
 func (u *updater) canHandoverIdle() bool {
 	u.mu.Lock()
-	now := u.now
+	now := u.running && u.now
 	u.mu.Unlock()
 	if now {
 		return true
@@ -769,6 +771,37 @@ func (u *updater) finishConfirmation(ctx context.Context, p update.Pending) {
 	if nodeErr == nil {
 		u.removeDownloads(u.stagedDir(p.ToBuild))
 	} // retain failed package preparation for recovery
+	if u.edgeRefresh != nil {
+		go u.refreshEdgeWhenIdle(ctx)
+	}
+}
+
+func (u *updater) refreshEdgeWhenIdle(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(u.idleEvery):
+		}
+		u.mu.Lock()
+		if u.updateActiveLocked() || u.checking {
+			u.mu.Unlock()
+			continue
+		}
+		u.checking = true
+		u.opGen++
+		u.mu.Unlock()
+		err := u.edgeRefresh(ctx, ControlPath())
+		u.mu.Lock()
+		u.checking = false
+		u.mu.Unlock()
+		if !errors.Is(err, hubedge.ErrBusy) {
+			if err != nil && ctx.Err() == nil {
+				u.h.logf("update: edge refresh: %v", err)
+			}
+			return
+		}
+	}
 }
 
 // pruneStaleDeployedCommits drops deployed-commits.txt manifests left over from an earlier direct deploy whose head

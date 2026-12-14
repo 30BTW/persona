@@ -409,8 +409,8 @@ func (h *Hub) serveHTTP(ctx context.Context) error {
 	} else {
 		logUnclaimedInherited(h.logf) // behind the edge, the edge took the passed sockets (hub_edge.go Serve)
 	}
-	if h.upd != nil && h.upd.controlledBoot != nil {
-		h.upd.start(ctx) // a controlled attempt confirms only after the new listeners are ready
+	if h.upd != nil && (h.slot != nil || h.upd.controlledBoot != nil) {
+		h.upd.start(ctx)
 	}
 	select {
 	case <-ctx.Done():

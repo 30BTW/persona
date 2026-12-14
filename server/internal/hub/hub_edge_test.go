@@ -36,14 +36,8 @@ func TestUpdateHandsOverToTheEdge(t *testing.T) {
 	ctx := context.Background()
 	requireNoError(t, resultError(h.upd.check(ctx)))
 	requireNoError(t, h.upd.begin(ctx, false))
-	select {
-	case c := <-calls:
-		if c.target != target || c.build != 202611021700 {
-			t.Fatalf("handed over to %s build %d", c.target, c.build)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("never handed over")
-	}
+	receipt := receiveWithin(t, calls, 5*time.Second, "never handed over")
+	requireThat(t, receipt.target == target && receipt.build == 202611021700, "unexpected handoff: %+v", receipt)
 	if len(execs()) != 0 {
 		t.Fatalf("exec'd %v behind the edge", execs())
 	}
@@ -83,10 +77,22 @@ func TestUpdateConfirmTellsTheEdge(t *testing.T) {
 	h.build = update.Make("v2-202611021700", "release", "202611021700", p.srv.URL+"/dl")
 	told := 0
 	h.upd.edgeConfirmed = func() { told++ }
+	var attempts atomic.Int32
+	h.upd.edgeRefresh = func(context.Context, string) error {
+		_, err := os.Stat(update.PendingPath(h.upd.dir))
+		if !os.IsNotExist(err) || h.upd.view().State != "updated" {
+			t.Error("edge refresh before confirmation cleanup")
+		}
+		if attempts.Add(1) == 1 {
+			return hubedge.ErrBusy
+		}
+		return nil
+	}
 	pending := update.Pending{FromBuild: 202611021500, ToBuild: 202611021700, Target: target, Prev: target + ".prev", Online: []string{"box"}}
-	update.Save(update.PendingPath(h.upd.dir), pending)
-	h.upd.confirm(context.Background(), pending)
+	requireNoError(t, update.Save(update.PendingPath(h.upd.dir), pending))
+	h.upd.confirm(t.Context(), pending)
 	requireThat(t, told == 1, "the edge was told %d times", told)
+	waitFor(t, "idle edge retry", func() bool { return attempts.Load() == 2 })
 }
 
 // Only the pending build can restore its prior binaries and record rollback.
@@ -138,12 +144,7 @@ func TestRestoreUpdateRunsTheHubsProgram(t *testing.T) {
 }
 
 func TestEdgeOffAllowsDockerAndKeepsWindowsAndEnvOptOut(t *testing.T) {
-	home, err := os.MkdirTemp("", "pedge") // short path under maxSocketPath
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(home) })
-	t.Setenv("PERSONA_HOME", home)
+	t.Setenv("PERSONA_HOME", shortTempDir(t))
 	t.Setenv(EnvEdge, "")
 
 	why := edgeOff(update.Build{Version: "test", Channel: update.Docker})
@@ -275,11 +276,7 @@ func TestUpdateHandoverBusyRespectsLimitsAndUpdateNow(t *testing.T) {
 		if !h.upd.canHandoverIdle() {
 			t.Fatal("canHandoverIdle should be true once Update now is requested")
 		}
-		select {
-		case <-second:
-		case <-time.After(5 * time.Second):
-			t.Fatal("Update now did not retry handover")
-		}
+		receiveWithin(t, second, 5*time.Second, "Update now did not retry handover")
 	})
 }
 

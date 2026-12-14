@@ -141,7 +141,7 @@ func (e *edge) status() Msg {
 	defer e.mu.Unlock()
 	gate := e.o.AdmitStart != nil && e.o.AdmitSwitch != nil
 	st := Msg{T: MsgStatus, Proto: Proto, Edge: e.o.Version, EdgeReplaced: replaced, RecoveryGate: gate, Controlled: gate,
-		ExternalSlots: e.o.ExternalSlots, Held: e.held}
+		EdgeRefresh: e.canRefresh(), ExternalSlots: e.o.ExternalSlots, Held: e.held}
 	if gate && e.o.ClaimActivationRollback != nil && e.o.RestoreUpdate != nil {
 		st.CutoverProto = CutoverProto
 	}

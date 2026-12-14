@@ -223,6 +223,20 @@ func (s *Slot) Failed(reason string) { s.send(Msg{T: MsgFailed, Reason: reason})
 // Confirmed says the update this slot is the result of is confirmed: the edge's own check of it ends.
 func (s *Slot) Confirmed() { s.send(Msg{T: MsgConfirmed}) }
 
+func (s *Slot) RefreshEdge(ctx context.Context, control string) error {
+	status, err := Status(control)
+	if err != nil {
+		return err
+	}
+	if !status.EdgeRefresh || !status.EdgeReplaced || status.ExternalSlots || status.PID != os.Getpid() {
+		return nil
+	}
+	if !s.isIdle() {
+		return ErrBusy
+	}
+	return s.switchRequest(ctx, Msg{T: MsgRefreshEdge})
+}
+
 // StandbyReady says a standby slot checked itself, then waits for activate. ErrReleased: told to stop instead.
 func (s *Slot) StandbyReady(ctx context.Context) error {
 	s.send(Msg{T: MsgStandby})

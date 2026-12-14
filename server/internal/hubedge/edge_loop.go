@@ -67,6 +67,8 @@ type edge struct {
 	o         Options
 	ctx       context.Context
 	startFile os.FileInfo // the resident edge, independent of the slot currently serving
+	attempted os.FileInfo
+	handoff   []*os.File
 
 	mu             sync.Mutex
 	active         *proc
@@ -111,13 +113,34 @@ func Run(ctx context.Context, o Options) (err error) {
 	o.ReleaseWait = budget(o.ReleaseWait, defaultReleaseWait)
 	o.ActivateWait = budget(o.ActivateWait, defaultActivateWait)
 	o.ConfirmWait = budget(o.ConfirmWait, defaultConfirmWait)
-	runCtx, cancel := context.WithCancel(ctx)
-	relayCtx, cancelRelays := context.WithCancel(context.WithoutCancel(ctx))
-	e := &edge{o: o, ctx: runCtx, gate: make(chan struct{}), held: true,
-		reqs: make(chan switchReq), holds: make(chan holdReq)}
+	var startFile, attempted os.FileInfo
 	if !o.ExternalSlots {
-		e.startFile, _ = os.Stat(o.Binary)
+		startFile, _ = os.Stat(o.Binary)
 	}
+	for {
+		e := &edge{o: o, startFile: startFile, attempted: attempted, gate: make(chan struct{}), held: true,
+			reqs: make(chan switchReq), holds: make(chan holdReq)}
+		err = e.run(ctx)
+		if len(e.handoff) == 0 {
+			return err
+		}
+		if err != nil || ctx.Err() != nil {
+			closeFiles(e.handoff)
+			return err
+		}
+		o.Listeners, err = e.execOrRecover()
+		if err != nil {
+			return err
+		}
+		attempted = e.attempted
+	}
+}
+
+func (e *edge) run(ctx context.Context) (err error) {
+	o := e.o
+	runCtx, cancel := context.WithCancel(ctx)
+	e.ctx = runCtx
+	relayCtx, cancelRelays := context.WithCancel(context.WithoutCancel(ctx))
 	defer func() {
 		cancel()
 		drain := time.AfterFunc(o.ReleaseWait, cancelRelays)
@@ -177,7 +200,7 @@ func (e *edge) startAgain(binary string, failures int) {
 
 func (e *edge) supervise() error {
 	var err error
-	for err == nil && e.ctx.Err() == nil {
+	for err == nil && e.ctx.Err() == nil && len(e.handoff) == 0 {
 		p := e.current()
 		var msgs <-chan Msg
 		var exited <-chan struct{}
@@ -320,8 +343,13 @@ func backoff(failures int) time.Duration {
 // fromActive handles what the serving slot says on its own.
 func (e *edge) fromActive(p *proc, m Msg) error {
 	switch m.T {
-	case MsgSwitch:
-		err := e.requestSwitch(switchReq{m: m})
+	case MsgSwitch, MsgRefreshEdge:
+		var err error
+		if m.T == MsgRefreshEdge {
+			err = e.refreshEdge(p)
+		} else {
+			err = e.requestSwitch(switchReq{m: m})
+		}
 		if err == nil || errors.Is(err, errUpdateRecovery) {
 			return err
 		}
@@ -786,6 +814,7 @@ func validBinary(path string) error {
 // proc tracks one slot, controlled over subprocess pipes or an external registration socket.
 type proc struct {
 	name, binary string
+	image        os.FileInfo
 	cmd          *exec.Cmd
 	conn         net.Conn           // external control transport
 	cancelRead   context.CancelFunc // unblocks a full external mailbox on forced close
@@ -906,6 +935,9 @@ func (e *edge) spawn(binary string, standby bool) (*proc, error) {
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.ExtraFiles = []*os.File{toSlotR, fromSlotW}       // fds 3 and 4 (slot.go)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // its own group: what it started goes with it (kill)
+	if e.canRefresh() {
+		p.image, _ = os.Stat(binary)
+	}
 	if err = e.ctx.Err(); err == nil {
 		err = cmd.Start()
 	}
