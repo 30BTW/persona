@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- A signed package can supply a settings switch without inheriting a built-in installation (#31852).
+  Verify its declared contributions and market before projecting or writing the switch. Keep archive access
+  tied to the original installation, and check for a local rollback target even after a verified handoff.
+
 - A reserved skill name can outlive its built-in command (#31852). Keep the name reserved for verified
   packages even on trimmed nodes. Include the available built-ins in the Agent plugin version so a different
   build never reuses a directory that still contains a script it cannot run.

@@ -172,6 +172,9 @@ type Registry struct {
 	build      int64
 	platform   string
 
+	// VerifyContribution checks a fresh package against the host's alias
+	// contract and signed market. Called outside mu, like CanEnable.
+	VerifyContribution func(context.Context, *Extension) VerifiedProvenance
 	// OnChange is called after each change, outside the registry's lock.
 	OnChange func(Change)
 	// Logf is the hub's log (what Load did about an interrupted uninstall); nil: nothing is logged.

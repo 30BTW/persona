@@ -613,6 +613,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	reg.CanEnable = h.canEnableExtension // the inbox's rules (extension_inbox.go)
 	reg.PlanCandidates = h.extensionPlanCandidates
 	reg.PlanGuard = h.guardExtensionPlan
+	reg.VerifyContribution = h.verifyContribution
 	// A direct usage source's key goes with its HTTPS address (extension_usage_query.go). The voice extension's keys
 	// do not: they stay when its addresses change (#28946).
 	reg.BoundSecrets = directUsageKeysToClear

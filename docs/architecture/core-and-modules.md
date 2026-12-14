@@ -634,6 +634,12 @@ then the built-in module's flag stands as before.
 
 ### Modules from extensions
 
+For owners using an existing settings switch on a build without its built-in, `modapi.ExtensionAliases`
+keeps the required contributions and runtime available as a contract. The manager checks the installed
+package against that contract and the signed official catalog. The switch follows the installation,
+and the module flag still waits for its runtime. A fresh provider has its own grants and storage.
+Only a verified handoff carries built-in identity, and restoring built-in code requires a local predecessor.
+
 An installed extension may supply a module's flag (#16254), so a module can move out of the binary into an
 extension package without its clients noticing. Only the host decides which: `modapi.ExtensionModules`
 (`server/internal/modapi/modapi.go`) lists the module ids an extension may supply and the contributions

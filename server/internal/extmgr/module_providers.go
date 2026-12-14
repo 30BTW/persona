@@ -18,6 +18,31 @@ import (
 // installation is the official one. What the package's manifest says never counts: it cannot name a module, and the
 // reserved features are dropped from what it publishes (extension_api.go).
 
+// Match the full declaration, including contributions the owner switched off.
+// The effective manifest and runtime continue to enforce those choices.
+func (h *Manager) verifyContribution(ctx context.Context, p *extension.Extension) extension.VerifiedProvenance {
+	m := p.Full
+	if !slices.Contains(h.opts.BuiltinModuleAliases, m.ID) || !m.Runtime.SpeaksRPC() {
+		return extension.VerifiedProvenance{}
+	}
+	for _, alias := range modapi.ExtensionAliases() {
+		if string(alias.ID) != m.ID {
+			continue
+		}
+		if alias.RequiresHTTP && !m.Runtime.HTTP {
+			return extension.VerifiedProvenance{}
+		}
+		for _, required := range alias.Contributions {
+			point, id, _ := strings.Cut(required, "/")
+			if !slices.Contains(m.Items(point), id) {
+				return extension.VerifiedProvenance{}
+			}
+		}
+		return h.verifiedProvenance(ctx, p.Record)
+	}
+	return extension.VerifiedProvenance{}
+}
+
 // moduleMarketWait bounds reading the markets for the report: the first report after a start may be the one that
 // reads them from the database.
 const moduleMarketWait = 10 * time.Second

@@ -138,7 +138,7 @@ func (h *Manager) SnapshotModuleAliases(ctx context.Context, view *assistantwire
 			}
 			return values
 		}
-		slot, reason := h.snapshotBuiltinInstallation(id)
+		slot, reason := h.snapshotBuiltinInstallation(ctx, id)
 		if reason != "" {
 			if approved != nil {
 				return extension.ErrIdentity
@@ -169,7 +169,7 @@ func (h *Manager) SnapshotModuleAliases(ctx context.Context, view *assistantwire
 
 func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Extension) assistantwire.IntegrationModuleProvider {
 	row := p.Record
-	if slices.Contains(h.opts.BuiltinModuleAliases, row.ID) && row.TrustedBuiltin() && p.Full != nil && p.Problem == "" {
+	if slices.Contains(h.opts.BuiltinModuleAliases, row.ID) && h.extensions.reg.ContributionProvider(ctx, p) {
 		return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(row.ID), Official: true, Loaded: h.aliasRuntime(row) != nil, HotAlias: true}
 	}
 	switch row.Source {

@@ -33,6 +33,10 @@ func (r *Registry) ReplaceBuiltinSwitches(ctx context.Context, approved BuiltinS
 	var pending []enabledChange
 	var writes []Record
 	for _, old := range approved.rows {
+		// Check unchanged providers too. Market lookup must precede taking mu.
+		if !r.ContributionProvider(ctx, r.SnapshotExact(old.ID)) {
+			return ErrSettingsMoved
+		}
 		on, changed := changes[old.ID]
 		if !changed {
 			continue
@@ -71,7 +75,7 @@ func (r *Registry) commitBuiltinSwitches(approved BuiltinSwitches, pending []ena
 	defer r.mu.Unlock()
 	for _, old := range approved.rows {
 		p, epoch := r.extensions[old.ID], approved.epochs[old.ID]
-		if p == nil || p.Problem != "" || !p.Record.TrustedBuiltin() || epoch%2 != 0 || r.settingsEpoch[old.ID] != epoch ||
+		if p == nil || p.Problem != "" || epoch%2 != 0 || r.settingsEpoch[old.ID] != epoch ||
 			p.Record.Enabled != old.Enabled || !p.Record.InstalledAt.Equal(old.InstalledAt) || !p.Record.UpdatedAt.Equal(old.UpdatedAt) {
 			return ErrSettingsMoved
 		}

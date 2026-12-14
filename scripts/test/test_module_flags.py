@@ -4,7 +4,7 @@
 A hub that publishes module flags sends the marker "modules"; a client then turns a module with feature module.<id> off
 when the flag is missing. So each id a client gates needs a built-in server module whose module.json declares the
 feature, a place in modapi.ClientModules (server/internal/modapi/modapi.go), or a built-in module alias whose flag the
-manager adds while the alias's standard built-in extension runs (settings.BuiltinModuleAliases: weekly-review, whose
+manager adds while the alias's verified provider runs (settings.BuiltinModuleAliases: weekly-review, whose
 server half is a built-in extension since #30745). Without one the module vanishes from every client of a current hub.
 """
 import json
@@ -64,19 +64,9 @@ def go_body(text, signature):
     return m.group(1) if m else None
 
 
-def go_const(directory, name):
-    """The string value of the Go constant name declared in a package directory's non-test files, or None."""
-    for path in sorted((ROOT / directory).glob("*.go")):
-        if not path.name.endswith("_test.go"):
-            m = re.search(r"\b" + re.escape(name) + r'\s*=\s*"([a-z0-9-]+)"', path.read_text(encoding="utf-8"))
-            if m:
-                return m.group(1)
-    return None
-
-
 def alias_projected():
-    """({ids}, [unread]): the built-in module aliases whose module.<id> flag the manager adds while the alias's standard
-    built-in extension runs (#30917). moduleFeatures (assistant/modules.go) passes its features through
+    """({ids}, [unread]): the built-in module aliases whose module.<id> flag the manager adds while the alias's verified
+    provider runs (#30917). moduleFeatures (assistant/modules.go) passes its features through
     ModuleChanges.Features (settings/module_projection.go), which appends "module."+id for every alias the extension
     manager reports loaded; that manager projects settings.BuiltinModuleAliases, handed to it in assistant/main.go.
     With a link of that chain gone, no id comes from here; unread names list entries the scan could not resolve."""
@@ -88,17 +78,20 @@ def alias_projected():
             or not re.search(r"range view\.Loaded\b", projection) or not re.search(r'"module\."\s*\+\s*id\b', projection) \
             or not re.search(r"BuiltinModuleAliases:\s*settings\.BuiltinModuleAliases\(\)", read("server/internal/assistant/main.go")):
         return set(), []
-    body = re.search(r"\nfunc BuiltinModuleAliases\(\) \[\]string \{\s*return \[\]string\{([^}]*)\}", read(SETTINGS + "/module_switch.go"))
-    if not body:
+    aliases = go_body(read(SETTINGS + "/module_switch.go"), r"BuiltinModuleAliases\(") or ""
+    if not re.search(r"for _, (\w+) := range modapi\.ExtensionAliases\(\) \{\s*ids = append\(ids, string\(\1\.ID\)\)", aliases):
         return set(), ["BuiltinModuleAliases in " + SETTINGS + "/module_switch.go"]
+    body = go_body(read("server/internal/modapi/modapi.go"), r"ExtensionAliases\(") or ""
+    entries = re.findall(r"\{ID:\s*([^,]+),", body)
     ids, unread = set(), []
-    for entry in (e.strip() for e in body.group(1).split(",")):
+    for entry in entries:
         literal = re.fullmatch(r'"([a-z0-9-]+)"', entry)
-        value = literal.group(1) if literal else go_const(SETTINGS, entry) if re.fullmatch(r"\w+", entry) else None
-        if value:
-            ids.add(value)
-        elif entry:
+        if literal:
+            ids.add(literal.group(1))
+        else:
             unread.append(entry)
+    if not entries:
+        unread.append("modapi.ExtensionAliases")
     return ids, unread
 
 

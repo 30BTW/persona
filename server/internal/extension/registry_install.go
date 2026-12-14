@@ -52,11 +52,10 @@ func (r *Registry) prune(id string, keep ...string) {
 	r.pruneTools(id, keep...)
 }
 
-// hasYielded: a built-in of id is put aside for the installed plugin that took its place.
-func (r *Registry) hasYielded(id string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.yielded[id] != nil
+// A handoff may lose its version anchor after package rollback in a build
+// without the built-in. Only a yielded program can satisfy either case.
+func (row Record) rollbackToBuiltin() bool {
+	return row.BuiltinPredecessor && (row.PreviousOrigin == builtinOrigin(row.ID) || row.PreviousVersion == "")
 }
 
 // RollbackTargetFor is the server-computed rollback affordance for a detail response: it reports
@@ -79,11 +78,7 @@ func (r *Registry) RollbackTargetFor(p *Extension) (version string, builtin bool
 		return "", false, false
 	}
 	id := p.Record.ID
-	anchored := p.Record.PreviousOrigin == builtinOrigin(id)
-	anchorlessWithYield := p.Record.PreviousVersion == "" && r.hasYielded(id)
-	if p.Record.BuiltinPredecessor && (anchored || anchorlessWithYield) {
-		// Exactly Registry.Rollback's built-in branch: rollbackBuiltin accepts only a verified
-		// predecessor with a yielded snapshot of this build; otherwise it returns ErrIdentity.
+	if p.Record.rollbackToBuiltin() {
 		if p.Record.VerifiedBuiltinPredecessor() {
 			if back := r.yieldedSnapshot(id); back != nil && (!back.Record.standardBuiltin || !MorePermissions(p, back.Full)) {
 				return back.Record.Version, true, true
@@ -105,6 +100,9 @@ func (r *Registry) yieldedSnapshot(id string) *Extension {
 	return snapshotExtension(r.yielded[id])
 }
 
+// ErrNoRollback means there is no earlier package or built-in to restore.
+var ErrNoRollback = i18n.Err("extension-identity.no_rollback")
+
 // Rollback goes back to the version installed before the last upgrade.
 func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, error) {
 	unlock, err := r.beginOperation()
@@ -123,17 +121,15 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 	if old.Record.AttachedPackage() {
 		return nil, i18n.Err("extension-status.attached_detach_first", i18n.Args{"id": id})
 	}
-	if old.Record.BuiltinPredecessor && (old.Record.PreviousOrigin == builtinOrigin(id) || old.Record.PreviousVersion == "" && r.hasYielded(id)) {
+	if old.Record.rollbackToBuiltin() {
 		if back := r.yieldedSnapshot(id); back != nil && back.Record.standardBuiltin && MorePermissions(old, back.Full) {
 			return nil, errPlanDigest
 		}
-		// The second case: a build without the built-in rolled the package back to its first version, which dropped
-		// the anchor (no built-in to name); a build with it put the built-in aside again at Load (#16263).
 		return r.rollbackBuiltin(ctx, old, actor, unlock)
 	}
 	prev := old.Record.PreviousVersion
 	if prev == "" || prev == old.Record.Version || old.Record.Remote != nil {
-		return nil, errors.New("没有可以回到的上一个版本")
+		return nil, ErrNoRollback
 	}
 	data, err := os.ReadFile(ManifestPath(r.installedDir(old.Record.StorageKey(), prev)))
 	if err != nil {

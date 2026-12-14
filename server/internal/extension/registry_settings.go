@@ -169,6 +169,9 @@ func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff [
 		return err
 	}
 	defer unlock()
+	if expected != nil && !r.ContributionProvider(ctx, r.SnapshotExact(id)) {
+		return ErrSettingsMoved
+	}
 	change, err := r.prepareSwitch(ctx, id, on, packOff, expected)
 	if err != nil {
 		return err
@@ -204,7 +207,9 @@ func (r *Registry) prepareSwitch(ctx context.Context, id string, on bool, packOf
 	if err != nil {
 		return enabledChange{}, err
 	}
-	if expected != nil && (!p.Record.TrustedBuiltin() || p.Record.ID != expected.ID || !p.Record.InstalledAt.Equal(expected.InstalledAt) || !p.Record.UpdatedAt.Equal(expected.UpdatedAt)) {
+	if expected != nil && (p.Record.ID != expected.ID || p.Record.Source != expected.Source ||
+		p.Record.BuiltinPredecessor != expected.BuiltinPredecessor ||
+		!p.Record.InstalledAt.Equal(expected.InstalledAt) || !p.Record.UpdatedAt.Equal(expected.UpdatedAt)) {
 		return enabledChange{}, ErrSettingsMoved
 	}
 	id = p.Record.ID
