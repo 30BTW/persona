@@ -97,8 +97,11 @@ func (role Role) CanGovern(self SeatConversationID, jurisdiction Space, t Target
 type Chain struct{ self, lead, main SeatConversationID }
 type ChainVisitor interface{ VisitSeatConversationID(id SeatConversationID) }
 
+// EscalationChain is where a card self hands up goes: self, then lead (the supervisor of self's space) when that is
+// another conversation, then main. A side conversation and a direction leader in a supervised space both go through
+// that space's supervisor first; main and the background supervisor go straight to main.
 func EscalationChain(role Role, self, lead, main SeatConversationID) Chain {
-	if role != RoleSide() || lead == self || lead == main {
+	if role == RoleMain() || role == RoleBackground() || lead == self || lead == main {
 		lead = SeatConversationID{}
 	}
 	if self == main {

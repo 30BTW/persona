@@ -61,4 +61,19 @@ func TestSupervisorPolicy(t *testing.T) {
 	if !slices.Equal(got, hops{side, main}) {
 		t.Fatal(got)
 	}
+	// A direction leader whose conversation is in a supervised space hands its cards up through that space's
+	// supervisor before main, as a side conversation does.
+	direction := id("direction-1")
+	directionSeat := outcome.Must("test", s.NewSeat(direction, s.ScopeDirection(), home))
+	role := s.RoleOf(direction, main, bg, opt.Some(directionSeat))
+	got = nil
+	s.EscalationChain(role, direction, lead, main).Accept(&got)
+	if role != s.RoleLeader() || !slices.Equal(got, hops{direction, lead, main}) {
+		t.Fatalf("direction leader in a supervised space: %v %v", role, got)
+	}
+	got = nil
+	s.EscalationChain(role, direction, absent, main).Accept(&got)
+	if !slices.Equal(got, hops{direction, main}) {
+		t.Fatalf("direction leader in an unsupervised space: %v", got)
+	}
 }

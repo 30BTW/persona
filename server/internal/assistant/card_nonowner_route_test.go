@@ -1922,7 +1922,6 @@ func TestSupervisionHoldDeferNeverResurrectsClearedLeaseAndPreservesLiveState(t 
 func TestSpaceChainTaskAskEscalateStaysInternalAndFoldable(t *testing.T) {
 	t.Run("internal_space_chain_climb_stays_silent", func(t *testing.T) {
 		s := custodyWorld(t)
-		setSettings(t, s, func(v *Settings) { v.Leaders = nil }) // writing is a space member for this climb
 		ix := chainPermission("ix_space_climb", "by-writing")
 		p := pendingCard(s, ix)
 		if !s.routeAsk(ix) {
