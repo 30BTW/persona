@@ -1,10 +1,9 @@
 package github
 
 import (
-	"cmp"
 	"context"
-	"net/url"
-	"strings"
+
+	gh "github.com/nwverse/persona/server/extensions/github"
 )
 
 // An inbox row's picture (#10931, docs/assistant/inbox.md "Connector: GitHub"). A pull request or an issue has none of
@@ -39,18 +38,15 @@ func (c *Connector) ownerAvatar(ctx context.Context, n notification) string {
 
 // someoneElse: login is a person (or an app), not the user's own account. A deleted account has no login.
 func someoneElse(login, me string) bool {
-	return login != "" && !strings.EqualFold(login, me)
+	return login != "" && !gh.SameAccount(login, me)
 }
 
 // avatarRef is login's avatar as a media ref ("avatar:<login>:<version>", the version GitHub's avatar address
 // carries), "" without a login or an address. The address is kept for Media under ctx's bound account epoch;
 // one it does not know (the hub started or switched accounts since) it asks GitHub for by the login.
 func (c *Connector) avatarRef(ctx context.Context, login, address string) string {
-	if login == "" || address == "" {
-		return ""
-	}
-	u, err := url.Parse(address)
-	if err != nil {
+	ref := gh.AvatarRef(login, address)
+	if ref == "" {
 		return ""
 	}
 	if ctx != nil {
@@ -58,5 +54,5 @@ func (c *Connector) avatarRef(ctx context.Context, login, address string) string
 			c.etags.putAvatar(epoch, login, address)
 		}
 	}
-	return "avatar:" + login + ":" + cmp.Or(u.Query().Get("v"), "1")
+	return ref
 }

@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
+
+	gh "github.com/nwverse/persona/server/extensions/github"
 )
 
 const messageLastPrefix = "gh-message:"
@@ -22,19 +23,10 @@ type inboxMessageRecord struct {
 	Seen time.Time `json:"seen"`
 }
 
-func unmarkedLast(last string) string {
-	if i := strings.LastIndexByte(last, '#'); i >= 0 {
-		if _, err := strconv.ParseUint(last[i+1:], 10, 64); err == nil {
-			return last[:i]
-		}
-	}
-	return last
-}
-
 // Keep the IDs at the newest message time, including ones subsequently deleted. A timestamp alone loses same-second
 // messages; recomputing from only surviving messages replays older ones. IDs are scoped by kind, not compared across APIs.
 func newestMessageLast(messages []move, previous string) (last, newestID string) {
-	previous = unmarkedLast(previous)
+	previous = gh.UnmarkedLast(previous)
 	var head messageHead
 	if strings.HasPrefix(previous, messageLastPrefix) {
 		_ = json.Unmarshal([]byte(strings.TrimPrefix(previous, messageLastPrefix)), &head)
@@ -82,7 +74,7 @@ func (c *Connector) previousMessageLast(ctx context.Context, thread string) stri
 	c.deviceState(ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if record, ok := c.dev.InboxMessages[thread]; ok && lastEpoch(record.Last) == epoch {
+	if record, ok := c.dev.InboxMessages[thread]; ok && gh.LastEpoch(record.Last) == epoch {
 		return record.Last
 	}
 	return ""
@@ -115,7 +107,7 @@ func (c *Connector) saveMessageCursors(ctx context.Context, updates map[string]i
 			d.InboxMessages[thread] = record
 		}
 		for key, record := range d.InboxMessages {
-			if lastEpoch(record.Last) != epoch || record.Seen.Before(cutoff) {
+			if gh.LastEpoch(record.Last) != epoch || record.Seen.Before(cutoff) {
 				delete(d.InboxMessages, key)
 			}
 		}

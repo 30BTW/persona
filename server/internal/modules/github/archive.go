@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/kbwire"
 )
@@ -129,7 +130,7 @@ func (c *Connector) Changes(ctx context.Context, cursor string, limit int) ([]co
 			if cur.Partial != nil && !cur.Partial.At.IsZero() {
 				at = cur.Partial.At
 			}
-			cur.Partial = &archivePartial{Repo: it.repo(), Number: it.Number, At: at}
+			cur.Partial = &archivePartial{Repo: it.Repo(), Number: it.Number, At: at}
 			return false, nil
 		}
 		cur.Partial = nil
@@ -351,7 +352,7 @@ func encode(cur archiveCursor) string {
 // page; should that leave nothing, the messages up to that second are taken, and a list without since (reviews) gets
 // no further.
 func (c *Connector) threadMessages(ctx context.Context, it issue, after time.Time, me string) (out []kbwire.SourceMessage, upTo time.Time, whole bool, err error) {
-	repo, n := it.repo(), it.Number
+	repo, n := it.Repo(), it.Number
 	add := func(id string, u user, at time.Time, text string) {
 		text = strings.TrimSpace(text)
 		if !at.After(after) || text == "" {
@@ -360,7 +361,7 @@ func (c *Connector) threadMessages(ctx context.Context, it issue, after time.Tim
 		if r := []rune(text); len(r) > archiveText {
 			text = string(r[:archiveText]) + "…"
 		}
-		out = append(out, kbwire.SourceMessage{ID: id, SenderID: u.Login, SenderName: who(u), Mine: me != "" && strings.EqualFold(u.Login, me),
+		out = append(out, kbwire.SourceMessage{ID: id, SenderID: u.Login, SenderName: who(u), Mine: gh.Mine(u.Login, me),
 			Type: "TEXT", Text: text, At: at, SenderHandles: []kbwire.Handle{{Kind: kbwire.HandleGitHub, Value: u.Login}}})
 	}
 	var cut time.Time // the earliest end of a list read in part, among those past after

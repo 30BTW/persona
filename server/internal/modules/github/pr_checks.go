@@ -11,7 +11,7 @@ import (
 // result, including a changed PR head, so callers never mistake truncation for completion.
 func (c *Connector) PRChecks(ctx context.Context, repo string, number int) (PRCheckSnapshot, error) {
 	var result PRCheckSnapshot
-	if !validRepo(repo) || number <= 0 {
+	if !ValidRepo(repo) || number <= 0 {
 		return result, fmt.Errorf("invalid pull request")
 	}
 	if c.ratesLow() {

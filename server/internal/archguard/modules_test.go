@@ -145,6 +145,36 @@ func TestStandardExtensionImports(t *testing.T) {
 	}
 }
 
+// A nested Go module is outside the server's ./... pattern. Check its full
+// test dependency graph offline as well as the direct imports in every build.
+func TestStandardExtensionsArePortable(t *testing.T) {
+	mods, err := filepath.Glob(filepath.Join("..", "..", "extensions", "*", "go.mod"))
+	if err != nil || len(mods) == 0 {
+		t.Fatalf("find standalone standard extensions: %v, %v", mods, err)
+	}
+	for _, mod := range mods {
+		dir := filepath.Dir(mod)
+		t.Run(filepath.Base(dir), func(t *testing.T) {
+			run := func(args ...string) string {
+				t.Helper()
+				cmd := exec.CommandContext(t.Context(), "go", args...)
+				cmd.Dir = dir
+				cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
+				}
+				return string(out)
+			}
+			deps := run("list", "-mod=readonly", "-deps", "-test", "./...")
+			if strings.Contains(deps, modulePath+"internal/") {
+				t.Fatal("standalone extension depends on a private server package")
+			}
+			run("test", "-mod=readonly", "-count=1", "./...")
+		})
+	}
+}
+
 // coreModuleImports are the core's imports of a module, as "<package> <module package>" (a test file's as
 // "<package> (test) <module package>"), and the roots that import internal/modules/all. A root's code may import
 // internal/modules/all; so may any core package's tests, to run as the manager does, and a module's stand-in

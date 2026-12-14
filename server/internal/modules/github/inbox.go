@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // The inbox (docs/plans/plan-connectors.md "Inbox"): GitHub's unread notifications that ask something of the user —
@@ -274,18 +274,18 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, c
 	pending := map[string]*connectorwire.InboxThing{}
 	ciUpdates := map[string]*ciMeta{}
 	recheckCI := map[string]bool{}
-	o := c.options()
+	o := rulesFor(c.options())
 	for _, n := range ns {
 		kind, label := classify(n)
-		thread, run, parsed := threadOf(n), ciRun{}, false
+		thread, run, parsed := gh.NotificationThread(n.Subject.URL, n.ID), gh.CIRun{}, false
 		if kind == "ci_failed" {
-			if run, parsed = parseCI(n.Subject.Title); parsed {
-				thread = ciThread(n.Repository.FullName, run.branch)
+			if run, parsed = gh.ParseCI(n.Subject.Title); parsed {
+				thread = gh.CIThread(n.Repository.FullName, run.Branch())
 			}
 		}
 		// Unread on GitHub, whatever the inbox makes of it below (a reason it leaves out, a muted repository).
 		unread[thread] = true
-		if kind == "" || mutedIn(o, n.Repository.FullName) || kind == "ci_failed" && (!parsed || ignoredBranch(o, run.branch) || ciOf(o) == CIOff) {
+		if kind == "" || o.Muted(n.Repository.FullName) || kind == "ci_failed" && (!parsed || o.BranchExclusion(run.Branch()) != gh.Included) {
 			continue
 		}
 		stamp := n.UpdatedAt.UTC().Format(time.RFC3339)
@@ -320,11 +320,11 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, c
 		var thing connectorwire.InboxThing
 		var err error
 		switch {
-		case kind == "ci_failed" && !run.failed():
+		case kind == "ci_failed" && !run.Failed():
 			// A run of the branch that did not fail (succeeded, cancelled): after a success the follow-up checks in
 			// this poll whether the branch's item is over (followUpCI: every workflow's newest run).
 			seen[n.ID] = stamp
-			if run.status == "succeeded" {
+			if run.Succeeded() {
 				recheckCI[thread] = true
 			}
 			continue
@@ -354,7 +354,7 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, c
 		if last == "" {
 			last = stamp
 		}
-		thing.Last = markLast(last, epoch)
+		thing.Last = gh.MarkLast(last, epoch)
 		thing.Tags = append(tagsOf(n, run, kind, thing.Sender), thing.Tags...)
 		seen[n.ID] = stamp
 		pending[thread] = &thing
@@ -367,7 +367,7 @@ func (c *Connector) applyNotifications(ctx context.Context, ns []notification, c
 		if previous := st.things[thread]; previous != nil && previous.Last == thing.Last {
 			continue
 		}
-		if strings.HasPrefix(unmarkedLast(thing.Last), messageLastPrefix) {
+		if strings.HasPrefix(gh.UnmarkedLast(thing.Last), messageLastPrefix) {
 			cursors[thread] = inboxMessageRecord{Last: thing.Last, Seen: thing.At}
 		}
 	}
@@ -451,11 +451,11 @@ func (st *inboxState) unsure() bool {
 
 // tagsOf is what a notification's thing is about: its repository, who made the newest move (a person's PR / issue
 // move; CI has nobody), a CI failure's branch.
-func tagsOf(n notification, run ciRun, kind, sender string) []connectorwire.Tag {
+func tagsOf(n notification, run gh.CIRun, kind, sender string) []connectorwire.Tag {
 	repo := n.Repository.FullName
 	tags := []connectorwire.Tag{{Key: connectorwire.TagRepo, Value: strings.ToLower(repo), Name: repo}}
 	if kind == "ci_failed" {
-		return append(tags, connectorwire.Tag{Key: connectorwire.TagBranch, Value: run.branch, Name: run.branch})
+		return append(tags, connectorwire.Tag{Key: connectorwire.TagBranch, Value: run.Branch(), Name: run.Branch()})
 	}
 	if sender != "" {
 		tags = append(tags, connectorwire.Tag{Key: connectorwire.TagSender, Value: strings.ToLower(sender), Name: sender})
@@ -490,17 +490,6 @@ func classify(n notification) (kind, label string) {
 	return "", ""
 }
 
-var subjectURL = lazyre.New(`/repos/([^/]+/[^/]+)/(?:issues|pulls)/(\d+)$`)
-
-// threadOf is the PR / issue a notification is about ("example-org/example-repo#12"), so a review request and an @
-// on the same PR are one thing; anything else is its own notification.
-func threadOf(n notification) string {
-	if m := subjectURL.FindStringSubmatch(n.Subject.URL); m != nil {
-		return m[1] + "#" + m[2]
-	}
-	return "notification:" + n.ID
-}
-
 // move is a comment or a review, for the preview and the context.
 type move struct {
 	id              string
@@ -511,21 +500,17 @@ type move struct {
 	by              user   // who made it, for the row's picture (rowAvatar)
 }
 
-// isBot: an app's account (dependabot[bot], a CI bot).
-func isBot(u user) bool { return u.Type == "Bot" || strings.HasSuffix(u.Login, "[bot]") }
-
 // describe reads what the notification is about: the PR / issue, its newest comments and reviews, whether it is
 // over (merged, closed, the review request withdrawn) or the user has answered.
 func (c *Connector) describe(ctx context.Context, n notification, me, previousLast string) (connectorwire.InboxThing, error) {
 	t := connectorwire.InboxThing{Title: n.Subject.Title, At: n.UpdatedAt}
-	m := subjectURL.FindStringSubmatch(n.Subject.URL)
-	if m == nil { // a CI run: there is nothing to read or answer, only the failure to look at
+	repo, number, ok := gh.Subject(n.Subject.URL)
+	if !ok { // a CI run: there is nothing to read or answer, only the failure to look at
 		t.Sender, t.Preview, t.URL = "GitHub Actions", n.Subject.Title, n.Repository.HTMLURL+"/actions"
 		t.Context = fmt.Sprintf("仓库 %s 的 CI（GitHub Actions）：%s", n.Repository.FullName, n.Subject.Title)
 		t.Avatar = c.ownerAvatar(ctx, n)
 		return t, nil
 	}
-	repo, number := m[1], m[2]
 	var it struct {
 		Title string `json:"title"`
 		State string `json:"state"`
@@ -567,7 +552,7 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 		return t, err
 	}
 	for _, cm := range cs {
-		message := move{id: fmt.Sprintf("comment:%d", cm.ID), who: who(cm.User), text: strings.TrimSpace(cm.Body), at: cm.CreatedAt, bot: isBot(cm.User), by: cm.User}
+		message := move{id: fmt.Sprintf("comment:%d", cm.ID), who: who(cm.User), text: strings.TrimSpace(cm.Body), at: cm.CreatedAt, bot: cm.User.IsBot(), by: cm.User}
 		moves = append(moves, message)
 		messages = append(messages, message)
 	}
@@ -579,7 +564,7 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 		if err != nil {
 			return t, err
 		}
-		last, err := listLastPage(strings.Join(h.Values("Link"), ", "))
+		last, err := gh.ListLastPage(strings.Join(h.Values("Link"), ", "))
 		if err != nil {
 			return t, err
 		}
@@ -595,9 +580,9 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 			if verb == "" || r.SubmittedAt.IsZero() {
 				continue
 			}
-			message := move{id: fmt.Sprintf("review:%d", r.ID), who: who(r.User), verb: verb, text: strings.TrimSpace(r.Body), at: r.SubmittedAt, bot: isBot(r.User), state: r.State, by: r.User}
+			message := move{id: fmt.Sprintf("review:%d", r.ID), who: who(r.User), verb: verb, text: strings.TrimSpace(r.Body), at: r.SubmittedAt, bot: r.User.IsBot(), state: r.State, by: r.User}
 			messages = append(messages, message)
-			if me != "" && strings.EqualFold(r.User.Login, me) {
+			if gh.Mine(r.User.Login, me) {
 				reviewed = true
 			}
 			if r.State == "COMMENTED" && strings.TrimSpace(r.Body) == "" {
@@ -614,7 +599,7 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 			}
 			for _, cm := range lines {
 				if text := strings.TrimSpace(cm.Body); text != "" && !cm.CreatedAt.IsZero() {
-					message := move{id: fmt.Sprintf("review-comment:%d", cm.ID), who: who(cm.User), text: text, at: cm.CreatedAt, bot: isBot(cm.User), by: cm.User}
+					message := move{id: fmt.Sprintf("review-comment:%d", cm.ID), who: who(cm.User), text: text, at: cm.CreatedAt, bot: cm.User.IsBot(), by: cm.User}
 					moves, messages = append(moves, message), append(messages, message)
 				}
 			}
@@ -627,15 +612,15 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 	if pr {
 		what = "PR"
 	}
-	ref := repo + "#" + number
+	ref := gh.ThreadRef(repo, number)
 	t.Title, t.URL = it.Title, it.HTMLURL
 	if pr {
 		t.HeadOID = connectorwire.ConnectorCommitOID(it.Head.SHA)
 	}
 	t.ReplyTo, t.CanReply = "评论到 "+ref+"（仓库可见的人都能看到）", !it.Locked
 	t.Sender, t.Preview = it.User.String(), firstLine(it.Body)
-	if !strings.HasPrefix(unmarkedLast(previousLast), messageLastPrefix) {
-		previousLast = c.previousMessageLast(ctx, threadOf(n))
+	if !strings.HasPrefix(gh.UnmarkedLast(previousLast), messageLastPrefix) {
+		previousLast = c.previousMessageLast(ctx, ref)
 	}
 	lastStamp, newestID := newestMessageLast(messages, previousLast)
 	t.Last = lastStamp
@@ -654,7 +639,7 @@ func (c *Connector) describe(ctx context.Context, n notification, me, previousLa
 	switch {
 	case it.Merged || it.State == "closed":
 		t.Done = connectorwire.DoneRead
-	case len(moves) > 0 && strings.EqualFold(strings.TrimSuffix(last.who, " (bot)"), me):
+	case len(moves) > 0 && gh.SameAccount(strings.TrimSuffix(last.who, " (bot)"), me):
 		t.Done = connectorwire.DoneReplied
 	case n.Reason == "review_requested" && len(it.Teams) == 0 && !hasLogin(it.Reviewers, me):
 		// no longer asked: reviewed (answered) or the request withdrawn
@@ -710,7 +695,7 @@ func (c *Connector) latestIssueComments(ctx context.Context, repo, number string
 	if err != nil {
 		return nil, err
 	}
-	last, err := listLastPage(strings.Join(h.Values("Link"), ", "))
+	last, err := gh.ListLastPage(strings.Join(h.Values("Link"), ", "))
 	if err != nil {
 		return nil, err
 	}
@@ -729,7 +714,7 @@ func (c *Connector) latestIssueComments(ctx context.Context, repo, number string
 		if err != nil {
 			return nil, err
 		}
-		last1, err := listLastPage(strings.Join(h1.Values("Link"), ", "))
+		last1, err := gh.ListLastPage(strings.Join(h1.Values("Link"), ", "))
 		if err != nil {
 			return nil, err
 		}
@@ -758,7 +743,7 @@ func (c *Connector) latestIssueComments(ctx context.Context, repo, number string
 
 func hasLogin(us []user, login string) bool {
 	for _, u := range us {
-		if strings.EqualFold(u.Login, login) {
+		if gh.SameAccount(u.Login, login) {
 			return true
 		}
 	}
@@ -795,17 +780,15 @@ func (c *Connector) Collect(context.Context) ([]connectorwire.InboxThing, error)
 	return out, nil
 }
 
-var threadRef = lazyre.New(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+)$`)
-
 // Reply comments the text on the PR / issue (the user pressed send on it).
 func (c *Connector) Reply(ctx context.Context, r connectorwire.InboxReply) error {
 	thread, text := r.Thread, r.Text
-	m := threadRef.FindStringSubmatch(thread)
-	if m == nil || !validRepo(m[1]) {
+	repo, number, ok := gh.ParseThread(thread, ValidRepo)
+	if !ok {
 		return fmt.Errorf("%s cannot be replied to", thread)
 	}
 	// The reply goes out as the account its item was read as, or not at all. The item's move says which that was
-	// (markLast), with or without the thing still held here, so the thread alone is never taken for it: both
+	// (gh.MarkLast), with or without the thing still held here, so the thread alone is never taken for it: both
 	// accounts may have it. Then the request is bound to the epoch (asEpoch): an account that changes before it
 	// is sent refuses it.
 	c.restore(ctx)
@@ -813,16 +796,16 @@ func (c *Connector) Reply(ctx context.Context, r connectorwire.InboxReply) error
 	st.mu.Lock()
 	epoch := st.epoch
 	st.mu.Unlock()
-	if lastEpoch(r.Last) != epoch {
+	if gh.LastEpoch(r.Last) != epoch {
 		return fmt.Errorf("%s was read as another GitHub account than the one in use: open it on GitHub", thread)
 	}
 	ctx = asEpoch(ctx, epoch)
 	body, _ := json.Marshal(map[string]string{"body": text})
-	if _, _, err := c.request(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%s/comments", m[1], m[2]), nil, body, nil); err != nil {
+	if _, _, err := c.request(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%s/comments", repo, number), nil, body, nil); err != nil {
 		return err
 	}
-	n, _ := strconv.Atoi(m[2])
-	c.forget(m[1], n)
+	n, _ := strconv.Atoi(number)
+	c.forget(repo, n)
 	if st.enter(epoch) {
 		if t := st.things[thread]; t != nil {
 			t.Done = connectorwire.DoneReplied
@@ -843,13 +826,13 @@ func tierOf(reason string, author user, moves []move) (tier connectorwire.Tier, 
 }
 
 func tierOfMove(reason string, author user, last *move) (tier connectorwire.Tier, why string) {
-	byBot := isBot(author)
+	byBot := author.IsBot()
 	if last != nil {
 		byBot = last.bot
 	}
 	switch reason {
 	case "review_requested":
-		if isBot(author) {
+		if author.IsBot() {
 			return connectorwire.TierFYI, "规则：机器人的 PR 请你 review"
 		}
 		return connectorwire.TierAction, "规则：请你 review"

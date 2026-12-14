@@ -7,8 +7,8 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
@@ -75,16 +75,16 @@ func (c *Connector) kickCheck() {
 // everything the connector does — reading private repositories' PRs, issues, comments, checks and CI logs, searching,
 // commenting and reviewing — and notifications; without it, notifications alone keeps the inbox.
 func MissingScopes(granted []string) []RequiredScope {
-	has := func(s string) bool { return slices.Contains(granted, s) }
-	if has("repo") {
+	repo, public, notifications := gh.ScopeCoverage(granted)
+	if repo {
 		return nil
 	}
 	write := "评论和 review 发不了"
-	if has("public_repo") {
+	if public {
 		write = "评论和 review 只能发到公开仓库"
 	}
 	out := []RequiredScope{{Scope: "repo", Affects: []string{"私有仓库的 PR、issue、评论、代码搜索读不到", "私有仓库的 CI 失败和日志读不到", write}}}
-	if !has("notifications") {
+	if !notifications {
 		out = append(out, RequiredScope{Scope: "notifications", Affects: []string{"收件箱收不到 GitHub 的通知"}})
 	}
 	return out
@@ -101,23 +101,9 @@ func (c *Connector) Scopes() (scopes []string, known bool) {
 	return slices.Clone(c.scopes), c.scopesKnown
 }
 
-// scopesOf reads X-OAuth-Scopes ("repo, read:org"); known is false when GitHub did not send it.
-func scopesOf(h http.Header) ([]string, bool) {
-	if h == nil || len(h.Values("X-OAuth-Scopes")) == 0 {
-		return nil, false
-	}
-	var out []string
-	for _, s := range strings.Split(h.Get("X-OAuth-Scopes"), ",") {
-		if s = strings.TrimSpace(s); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out, true
-}
-
 // Probe asks a computer for its gh login (fetch) and GitHub who it is and what it may do; the token goes nowhere.
 func (c *Connector) Probe(ctx context.Context, fetch TokenSource) MachineLogin {
-	tok, err := fetch(ctx, c.cfg.Host())
+	tok, err := fetch(ctx, gh.Host(c.cfg.Auth.Host))
 	switch {
 	case errors.Is(err, ErrOffline), errors.Is(err, ErrNoMachine):
 		return MachineLogin{State: "offline"}
@@ -145,7 +131,7 @@ func (c *Connector) Probe(ctx context.Context, fetch TokenSource) MachineLogin {
 		return MachineLogin{State: "error", Error: resp.Status}
 	}
 	m := MachineLogin{State: "signed_in", Account: u.Login}
-	if scopes, known := scopesOf(resp.Header); known {
+	if scopes, known := gh.ScopesOf(resp.Header); known {
 		m.Scopes, m.Missing = scopes, MissingScopes(scopes)
 	}
 	return m

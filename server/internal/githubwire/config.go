@@ -1,7 +1,5 @@
 package githubwire
 
-import "strings"
-
 // ID is the GitHub connector's id: its key in manager.json and the prefix of its tools.
 const ID = "github"
 
@@ -29,14 +27,6 @@ type AuthConfig struct {
 
 // Configured says whether the hub should run the connector at all.
 func (c *Config) Configured() bool { return c != nil && c.Auth.FromMachine != "" }
-
-// Host is the GitHub host the connector reads: github.com when Auth.Host is empty.
-func (c *Config) Host() string {
-	if c.Auth.Host == "" {
-		return "github.com"
-	}
-	return strings.ToLower(c.Auth.Host)
-}
 
 // InboxOptions are the user's choices for GitHub's inbox.
 type InboxOptions struct {

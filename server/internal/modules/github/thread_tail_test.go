@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
@@ -876,7 +877,7 @@ func TestThreadForgetDropsStaleInFlightRead(t *testing.T) {
 			c.inbox.mu.Unlock()
 			if err := c.Reply(ctx, connectorwire.InboxReply{
 				Thread: "example-org/example-repo#7",
-				Last:   markLast("1", epoch),
+				Last:   gh.MarkLast("1", epoch),
 				Text:   "Fresh reply",
 			}); err != nil {
 				t.Fatalf("Reply: %v", err)

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -250,19 +251,13 @@ func (c *Connector) searchQuotaLow() bool {
 
 // New is the connector for cfg, reading the token of machine (its display name) through fetch.
 func New(cfg Config, machine string, fetch TokenSource) *Connector {
-	api := "https://api.github.com"
-	if h := cfg.Host(); h != "github.com" {
-		api = "https://" + h + "/api/v3"
-	}
-	if cfg.APIRoot != "" {
-		api = cfg.APIRoot
-	}
+	api, web := gh.Endpoints(cfg.Auth.Host, cfg.APIRoot)
 	waiting, source := "正在读取 "+machine+" 上的 gh 登录…", SourceMachine
 	if fetch == nil {
 		waiting, source = notSignedIn, SourceDevice
 	}
 	return &Connector{cfg: cfg, machine: machine, machineID: cfg.Auth.FromMachine, fetch: fetch, source: source, api: api,
-		web: "https://" + cfg.Host(), client: httpClient(cfg), opts: cfg.Inbox,
+		web: web, client: httpClient(cfg), opts: cfg.Inbox,
 		status: connectorwire.Status{State: connectorwire.StateNotSignedIn, Reason: reasonForInitial(fetch), Error: waiting}, poke: make(chan struct{}, 1),
 		repoll: make(chan struct{}, 1)}
 }
@@ -295,7 +290,7 @@ func (c *Connector) Manifest() connectorwire.Manifest {
 		Capabilities: []connectorwire.Capability{connectorwire.CapStatus, connectorwire.CapTools, connectorwire.CapActions, connectorwire.CapEvents,
 			connectorwire.CapInbox, connectorwire.CapSettle, connectorwire.CapArchive, connectorwire.CapLogin, connectorwire.CapOptions, connectorwire.CapThreads,
 			connectorwire.CapMachines},
-		Hosts:     []string{c.cfg.Host()},
+		Hosts:     []string{gh.Host(c.cfg.Auth.Host)},
 		Kinds:     []string{"review_requested", "mention", "team_mention", "assign", "author", "ci_failed"},
 		Autolinks: []string{"#"},
 		VisibleWrites: []connectorwire.VisibleWritePolicy{
@@ -430,7 +425,7 @@ func (c *Connector) explain(err error) (state, reason, message string) {
 	case errors.Is(err, ErrNoGh):
 		return connectorwire.StateNotSignedIn, connectorwire.ReasonMissingDependency, m + " 上没有 gh：在那台机器上装好 gh 并运行 gh auth login"
 	case errors.Is(err, ErrNotSignedIn):
-		return connectorwire.StateNotSignedIn, connectorwire.ReasonSignedOut, m + " 上的 gh 没有登录 " + c.cfg.Host() + "，或者登录存在钥匙串里、经 ssh 读不到：" +
+		return connectorwire.StateNotSignedIn, connectorwire.ReasonSignedOut, m + " 上的 gh 没有登录 " + gh.Host(c.cfg.Auth.Host) + "，或者登录存在钥匙串里、经 ssh 读不到：" +
 			"在那台机器上运行 gh auth login --insecure-storage"
 	case errors.Is(err, errUnauthorized):
 		return connectorwire.StateNotSignedIn, connectorwire.ReasonUnauthorized, m + " 上的 gh 登录失效了：在那台机器上运行 gh auth login"

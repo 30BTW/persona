@@ -7,6 +7,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	gh "github.com/nwverse/persona/server/extensions/github"
 )
 
 func cursorSaveFixture(t *testing.T) (*fakeNotifications, *Connector) {
@@ -50,7 +52,7 @@ func TestPollBatchesMessageCursorSaves(t *testing.T) {
 	}
 	for thread, thing := range got {
 		record := saved.InboxMessages[thread]
-		if record.Last != thing.Last || lastEpoch(record.Last) != 2 || !record.Seen.Equal(thing.At) {
+		if record.Last != thing.Last || gh.LastEpoch(record.Last) != 2 || !record.Seen.Equal(thing.At) {
 			t.Fatalf("saved cursor for %s does not match its item and epoch: %+v", thread, record)
 		}
 	}
@@ -99,7 +101,7 @@ func TestPollReplayedMessageCursorsSkipSaveAfterRestart(t *testing.T) {
 		t.Fatalf("restart did not reconstruct both items: %+v", got)
 	}
 	for thread, thing := range got {
-		if thing.Last != before[thread].Last || lastEpoch(thing.Last) != 2 {
+		if thing.Last != before[thread].Last || gh.LastEpoch(thing.Last) != 2 {
 			t.Fatalf("restart lost the cursor for %s: %q -> %q", thread, before[thread].Last, thing.Last)
 		}
 	}
@@ -198,7 +200,7 @@ func TestPollSavesMessageCursorPruneOnReplay(t *testing.T) {
 	last := saved.InboxMessages[newestMessageThread].Last
 	saved.InboxMessages[expired] = inboxMessageRecord{Last: last, Seen: now.Add(-forgetAfter - time.Hour)}
 	saved.InboxMessages[fresh] = inboxMessageRecord{Last: last, Seen: now.Add(-forgetAfter + time.Hour)}
-	saved.InboxMessages[oldEpoch] = inboxMessageRecord{Last: markLast(unmarkedLast(last), 1), Seen: now}
+	saved.InboxMessages[oldEpoch] = inboxMessageRecord{Last: gh.MarkLast(gh.UnmarkedLast(last), 1), Seen: now}
 	raw, err := json.Marshal(saved)
 	if err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
@@ -250,7 +251,7 @@ func TestInboxOptionsAndSettle(t *testing.T) {
 	c := New(Config{Auth: AuthConfig{FromMachine: "mac"}}, "Mac", nil)
 	var o InboxOptions
 	_ = json.Unmarshal(c.Options(), &o)
-	if o.CI != CIMine || len(o.IgnoreBranches) != 1 || o.IgnoreBranches[0] != "train/*" {
+	if o.CI != gh.CIMine || len(o.IgnoreBranches) != 1 || o.IgnoreBranches[0] != "train/*" {
 		t.Fatalf("defaults %s", c.Options())
 	}
 	for _, bad := range []string{`{"ci":"sometimes"}`, `{"muted_repos":["../x"]}`, `{"ignore_branches":["["]}`} {

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	gh "github.com/nwverse/persona/server/extensions/github"
 )
 
 const (
@@ -26,7 +28,7 @@ type archiveSearchResult struct {
 	QuotaKnown bool    `json:"-"`
 }
 
-func archiveThread(it issue) string { return fmt.Sprintf("%s#%d", it.repo(), it.Number) }
+func archiveThread(it issue) string { return gh.ThreadID(it.Repo(), it.Number) }
 
 func (c *Connector) archiveSearch(ctx context.Context, updated string, page int) (archiveSearchResult, error) {
 	var res archiveSearchResult
@@ -50,7 +52,7 @@ func (c *Connector) archiveSearch(ctx context.Context, updated string, page int)
 	seen := make(map[string]bool, len(res.Items))
 	for i, it := range res.Items {
 		thread := archiveThread(it)
-		if it.Number <= 0 || it.UpdatedAt.IsZero() || !validArchiveRepo(it.repo()) || seen[thread] ||
+		if it.Number <= 0 || it.UpdatedAt.IsZero() || !validArchiveRepo(it.Repo()) || seen[thread] ||
 			i > 0 && it.UpdatedAt.Before(res.Items[i-1].UpdatedAt) {
 			return res, errors.New("GitHub archive search returned inconsistent results; retry")
 		}
@@ -75,7 +77,7 @@ func (c *Connector) archivePartialIssue(ctx context.Context, partial archivePart
 	if _, err := c.Get(ctx, path, &it); err != nil {
 		return it, err
 	}
-	if it.Number != partial.Number || it.repo() != partial.Repo || it.UpdatedAt.IsZero() {
+	if it.Number != partial.Number || it.Repo() != partial.Repo || it.UpdatedAt.IsZero() {
 		return it, errors.New("GitHub returned a different partial archive thread; retry")
 	}
 	return it, nil

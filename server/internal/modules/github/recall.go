@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
@@ -112,10 +113,8 @@ func recallTarget(raw json.RawMessage) (string, int, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if dec.Decode(&t) == nil && dec.Decode(&struct{}{}) == io.EOF {
-		if m := threadRef.FindStringSubmatch(t.Ref); m != nil && validRepo(m[1]) {
-			if n, err := strconv.Atoi(m[2]); err == nil && n > 0 && strconv.Itoa(n) == m[2] {
-				return m[1], n, nil
-			}
+		if repo, n, ok := gh.CanonicalThread(t.Ref, ValidRepo); ok {
+			return repo, n, nil
 		}
 	}
 	return "", 0, fmt.Errorf("%w: the ledger row does not say which repository and issue the comment is on", connectorwire.ErrCannotRecall)

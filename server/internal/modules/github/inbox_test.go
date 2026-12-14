@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/modules/github/githubtest"
 )
@@ -327,8 +328,8 @@ func TestNewestReviewBeyondTheFirstPage(t *testing.T) {
 func messageLastTime(t *testing.T, last string) string {
 	t.Helper()
 	var head messageHead
-	if !strings.HasPrefix(unmarkedLast(last), messageLastPrefix) ||
-		json.Unmarshal([]byte(strings.TrimPrefix(unmarkedLast(last), messageLastPrefix)), &head) != nil {
+	if !strings.HasPrefix(gh.UnmarkedLast(last), messageLastPrefix) ||
+		json.Unmarshal([]byte(strings.TrimPrefix(gh.UnmarkedLast(last), messageLastPrefix)), &head) != nil {
 		t.Fatalf("invalid message identity: %q", last)
 	}
 	return head.At.UTC().Format(time.RFC3339)
@@ -583,8 +584,8 @@ func TestApplyNotificationsPrunesExpiredCIState(t *testing.T) {
 	c := f.server(t)
 
 	now := time.Now().UTC()
-	expiredThread := ciThread("example-org/example-repo", "old-branch")
-	freshThread := ciThread("example-org/example-repo", "active-branch")
+	expiredThread := gh.CIThread("example-org/example-repo", "old-branch")
+	freshThread := gh.CIThread("example-org/example-repo", "active-branch")
 
 	c.inbox.mu.Lock()
 	c.inbox.things = map[string]*connectorwire.InboxThing{

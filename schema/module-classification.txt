@@ -56,6 +56,7 @@ module web-publishing
 # Module roots and independently packaged standard extensions.
 go server/extensions/briefing briefing
 go server/extensions/cache-monitor cache-monitor
+go server/extensions/github/... github
 go server/extensions/imessage/... imessage
 go server/extensions/office/... office
 go server/extensions/second-opinion second-opinion

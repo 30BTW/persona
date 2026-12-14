@@ -5,11 +5,29 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/server/extensions/github/internal/wire"
 )
 
-// The read tools' answers as JSON, for source subscriptions (connectorwire.ReadJSON, docs/extensions/subscriptions.md
-// "Existing connectors"): an object with one top-level list, whose items carry the names a recipe maps (id, thread,
-// title, author, time, body, link). The models read the text (tools.go); these are the same answers.
+// Each tool projects one REST answer into the JSON consumed by subscriptions.
+// The text renderer uses the same API values.
+type (
+	User     = wire.User
+	Issue    = wire.Issue
+	CodeHit  = wire.CodeHit
+	Comment  = wire.Comment
+	Remark   = wire.Remark
+	PullInfo = wire.PullInfo
+	DiffFile = wire.DiffFile
+	CheckRun = wire.CheckRun
+	JobLog   = wire.JobLog
+)
+
+const (
+	BodyCap    = 4000
+	CommentCap = 1500
+	PatchCap   = 20000
+)
 
 // excerptCap is how much of an issue's or pull request's description a search result carries.
 const excerptCap = 1000
@@ -32,8 +50,8 @@ type issueJSON struct {
 	Body      string   `json:"body,omitempty"`
 }
 
-func issueData(it issue, repo string, body int) issueJSON {
-	out := issueJSON{ID: repo + "#" + strconv.Itoa(it.Number), Repo: repo, Number: it.Number, Type: "issue", State: it.state(),
+func issueData(it Issue, repo string, body int) issueJSON {
+	out := issueJSON{ID: ThreadID(repo, it.Number), Repo: repo, Number: it.Number, Type: "issue", State: it.DisplayState(),
 		Title: it.Title, Author: it.User.Login, Time: rfc3339(it.UpdatedAt), Opened: rfc3339(it.CreatedAt), Comments: it.Comments,
 		Link: it.HTMLURL, Body: excerpt(it.Body, body)}
 	if it.PullRequest != nil {
@@ -66,20 +84,20 @@ type searchJSON struct {
 	Items any    `json:"items"`
 }
 
-func (a searchAnswer) data() any {
-	if a.code {
-		items := make([]codeJSON, 0, len(a.hits))
-		for _, h := range a.hits {
+func SearchData(code bool, total int, issues []Issue, hits []CodeHit) any {
+	if code {
+		items := make([]codeJSON, 0, len(hits))
+		for _, h := range hits {
 			repo := h.Repository.FullName
 			items = append(items, codeJSON{ID: repo + ":" + h.Path, Repo: repo, Path: h.Path, Title: h.Path, Link: h.HTMLURL})
 		}
-		return searchJSON{Kind: "code", Total: a.total, More: a.total > len(items), Items: items}
+		return searchJSON{Kind: "code", Total: total, More: total > len(items), Items: items}
 	}
-	items := make([]issueJSON, 0, len(a.issues))
-	for _, it := range a.issues {
-		items = append(items, issueData(it, it.repo(), excerptCap))
+	items := make([]issueJSON, 0, len(issues))
+	for _, it := range issues {
+		items = append(items, issueData(it, it.Repo(), excerptCap))
 	}
-	return searchJSON{Kind: "issues", Total: a.total, More: a.total > len(items), Items: items}
+	return searchJSON{Kind: "issues", Total: total, More: total > len(items), Items: items}
 }
 
 type pullJSON struct {
@@ -116,12 +134,12 @@ type readJSON struct {
 	Comments []noteJSON `json:"comments"`
 }
 
-func (a readAnswer) data() any {
-	out := readJSON{Issue: issueData(a.it, a.repo, bodyCap), Total: a.total, More: a.total > len(a.notes), Comments: []noteJSON{}}
-	if a.comments == 0 {
+func ReadData(repo string, it Issue, pr *PullInfo, comments int, notes []Remark, total int) any {
+	out := readJSON{Issue: issueData(it, repo, BodyCap), Total: total, More: total > len(notes), Comments: []noteJSON{}}
+	if comments == 0 {
 		out.More = false
 	}
-	if pr := a.pr; pr != nil {
+	if pr != nil {
 		p := &pullJSON{Branch: pr.Head.Ref, Base: pr.Base.Ref, Head: pr.Head.SHA, Files: pr.ChangedFiles, Additions: pr.Additions,
 			Deletions: pr.Deletions, Mergeable: pr.MergeableState}
 		for _, u := range pr.Reviewers {
@@ -132,10 +150,10 @@ func (a readAnswer) data() any {
 		}
 		out.Pull = p
 	}
-	for _, n := range a.notes {
-		j := noteJSON{Thread: out.Issue.ID, Kind: "comment", Title: a.it.Title, Author: n.User.Login, Bot: isBot(n.User),
-			Time: rfc3339(n.at()), Body: excerpt(n.Body, commentCap), Link: n.HTMLURL}
-		if n.review {
+	for _, n := range notes {
+		j := noteJSON{Thread: out.Issue.ID, Kind: "comment", Title: it.Title, Author: n.User.Login, Bot: n.User.IsBot(),
+			Time: rfc3339(n.At()), Body: excerpt(n.Body, CommentCap), Link: n.HTMLURL}
+		if n.Review {
 			j.Kind, j.State = "review", strings.ToLower(n.State)
 		}
 		if n.ID != 0 {
@@ -156,7 +174,7 @@ type fileJSON struct {
 	Deletions int    `json:"deletions"`
 }
 
-func fileData(f diffFile) fileJSON {
+func fileData(f DiffFile) fileJSON {
 	return fileJSON{ID: f.Filename, Title: f.Filename, Path: f.Filename, Previous: f.Previous, Status: f.Status,
 		Additions: f.Additions, Deletions: f.Deletions}
 }
@@ -179,12 +197,12 @@ type patchJSON struct {
 	NoPatch bool   `json:"no_patch,omitempty"` // binary, or too big for GitHub to show
 }
 
-func (a diffAnswer) data() any {
-	if f := a.one; f != nil {
-		return patchJSON{Repo: a.repo, Number: a.number, fileJSON: fileData(*f), Patch: excerpt(f.Patch, patchCap), NoPatch: f.Patch == ""}
+func DiffData(repo string, number int, files []DiffFile, one *DiffFile) any {
+	if f := one; f != nil {
+		return patchJSON{Repo: repo, Number: number, fileJSON: fileData(*f), Patch: excerpt(f.Patch, PatchCap), NoPatch: f.Patch == ""}
 	}
-	out := diffJSON{Repo: a.repo, Number: a.number, Changed: len(a.files), Files: make([]fileJSON, 0, len(a.files))}
-	for _, f := range a.files {
+	out := diffJSON{Repo: repo, Number: number, Changed: len(files), Files: make([]fileJSON, 0, len(files))}
+	for _, f := range files {
 		out.Additions, out.Deletions = out.Additions+f.Additions, out.Deletions+f.Deletions
 		out.Files = append(out.Files, fileData(f))
 	}
@@ -211,10 +229,10 @@ type checksJSON struct {
 	Checks []checkJSON `json:"checks"`
 }
 
-func (a checksAnswer) data() any {
-	out := checksJSON{Repo: a.repo, Ref: a.ref, Total: a.total, Checks: make([]checkJSON, 0, len(a.runs))}
-	for i, r := range a.runs {
-		j := checkJSON{Title: r.Name, App: r.App.Slug, State: r.state(), Status: r.Status, Conclusion: r.Conclusion, Link: r.HTMLURL,
+func ChecksData(repo, ref string, total int, runs []CheckRun, logs map[int]JobLog) any {
+	out := checksJSON{Repo: repo, Ref: ref, Total: total, Checks: make([]checkJSON, 0, len(runs))}
+	for i, r := range runs {
+		j := checkJSON{Title: r.Name, App: r.App.Slug, State: r.DisplayState(), Status: r.Status, Conclusion: r.Conclusion, Link: r.HTMLURL,
 			Summary: strings.TrimSpace(r.Output.Title)}
 		if r.ID != 0 {
 			j.ID = strconv.FormatInt(r.ID, 10)
@@ -225,10 +243,10 @@ func (a checksAnswer) data() any {
 		case r.StartedAt != nil:
 			j.Time = rfc3339(*r.StartedAt)
 		}
-		if r.failed() {
+		if r.Failed() {
 			j.Body = j.Summary
-			if l, ok := a.logs[i]; ok && l.err == nil {
-				j.Body = strings.TrimSpace(j.Body + "\n\n" + l.tail)
+			if l, ok := logs[i]; ok && l.Err == nil {
+				j.Body = strings.TrimSpace(j.Body + "\n\n" + l.Tail)
 			}
 		}
 		out.Checks = append(out.Checks, j)

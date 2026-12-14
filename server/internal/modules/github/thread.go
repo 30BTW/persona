@@ -3,11 +3,9 @@ package github
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
@@ -157,7 +156,7 @@ func (c *Connector) cachedPageSince(ctx context.Context, path string, out any, d
 		if known && time.Since(old.at) < threadFresh && old.read >= freshSince {
 			body, link, read := old.body, old.link, old.read
 			e.mu.Unlock()
-			return link, read, decodeBody(path, body, out)
+			return link, read, gh.DecodeBody(path, body, out)
 		}
 		hdr = http.Header{"If-None-Match": {old.etag}}
 	}
@@ -228,7 +227,7 @@ func (c *Connector) cachedPageSince(ctx context.Context, path string, out any, d
 		}
 	}
 	e.mu.Unlock()
-	return link, read, decodeBody(path, body, out)
+	return link, read, gh.DecodeBody(path, body, out)
 }
 
 func hasThreadCachePrefix(path, prefix string) bool {
@@ -281,57 +280,6 @@ func (c *Connector) forget(repo string, number int) {
 	}
 }
 
-func decodeBody(path string, body []byte, out any) error {
-	if err := json.Unmarshal(body, out); err != nil {
-		return fmt.Errorf("GitHub GET %s: %v", path, err)
-	}
-	return nil
-}
-
-// listLastPage reads only page numbers from GitHub's Link header. Link targets may use
-// canonical repository paths; requests always keep the caller's original endpoint.
-func listLastPage(link string) (int, error) {
-	last, next := 1, false
-	for _, part := range strings.Split(link, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		end := strings.IndexByte(part, '>')
-		if !strings.HasPrefix(part, "<") || end < 1 {
-			return 0, errors.New("GitHub list has malformed pagination")
-		}
-		_, params, err := mime.ParseMediaType("link" + part[end+1:])
-		if err != nil {
-			return 0, errors.New("GitHub list has malformed pagination")
-		}
-		rels := strings.Fields(params["rel"])
-		if slices.Contains(rels, "next") {
-			next = true
-		}
-		if !slices.Contains(rels, "last") {
-			continue
-		}
-		u, err := url.Parse(part[1:end])
-		if err != nil {
-			return 0, errors.New("GitHub list has malformed last page")
-		}
-		pages := u.Query()["page"]
-		if len(pages) != 1 {
-			return 0, errors.New("GitHub list has malformed last page")
-		}
-		n, err := strconv.Atoi(pages[0])
-		if err != nil || n < 1 {
-			return 0, errors.New("GitHub list has malformed last page")
-		}
-		last = max(last, n)
-	}
-	if next && last == 1 {
-		return 0, errors.New("GitHub list pagination has no last page")
-	}
-	return last, nil
-}
-
 // cachedList reads a bounded tail of GitHub's ascending lists. A partial final
 // page needs up to six physical pages before trimming to the newest 500 entries.
 func cachedList[T any](c *Connector, ctx context.Context, path string) ([]T, error) {
@@ -339,19 +287,12 @@ func cachedList[T any](c *Connector, ctx context.Context, path string) ([]T, err
 	if err != nil {
 		return nil, err
 	}
-	pagePath := func(page int) string {
-		q := u.Query()
-		q.Set("per_page", "100")
-		q.Set("page", strconv.Itoa(page))
-		u.RawQuery = q.Encode()
-		return u.String()
-	}
 	var first []T
-	link, discoveredAt, err := c.cachedPageSince(ctx, pagePath(1), &first, true, 0)
+	link, discoveredAt, err := c.cachedPageSince(ctx, gh.ListPage(*u, 1), &first, true, 0)
 	if err != nil {
 		return nil, err
 	}
-	last, err := listLastPage(link)
+	last, err := gh.ListLastPage(link)
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +300,7 @@ func cachedList[T any](c *Connector, ctx context.Context, path string) ([]T, err
 		return first, nil
 	}
 	var tail []T
-	if _, _, err := c.cachedPageSince(ctx, pagePath(last), &tail, false, discoveredAt); err != nil {
+	if _, _, err := c.cachedPageSince(ctx, gh.ListPage(*u, last), &tail, false, discoveredAt); err != nil {
 		return nil, err
 	}
 	const window = threadListPages * 100
@@ -369,7 +310,7 @@ func cachedList[T any](c *Connector, ctx context.Context, path string) ([]T, err
 		var batch []T
 		if page == 1 {
 			batch = first
-		} else if _, _, err := c.cachedPageSince(ctx, pagePath(page), &batch, false, discoveredAt); err != nil {
+		} else if _, _, err := c.cachedPageSince(ctx, gh.ListPage(*u, page), &batch, false, discoveredAt); err != nil {
 			return nil, err
 		}
 		all = append(all, batch...)
@@ -469,11 +410,10 @@ type threadCheckRun struct {
 // Thread is a page of a PR's or issue's timeline ("example-org/example-repo#12"), oldest first: the newest limit
 // entries for before "", else those before the entry before names.
 func (c *Connector) Thread(ctx context.Context, thread, before string, limit int) (connectorwire.ThreadPage, error) {
-	m := threadRef.FindStringSubmatch(thread)
-	if m == nil || !validRepo(m[1]) {
+	repo, number, ok := gh.ParseThread(thread, ValidRepo)
+	if !ok {
 		return connectorwire.ThreadPage{}, fmt.Errorf("%s is not a pull request or an issue", thread)
 	}
-	repo, number := m[1], m[2]
 	// The page is one account's: every list below is read under the epoch it began in, or the page fails.
 	epoch := c.epochNow(ctx)
 	ctx = asEpoch(ctx, epoch)
@@ -500,7 +440,7 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 	}
 	for _, cm := range comments {
 		add(connectorwire.ThreadMessage{ID: "c" + strconv.FormatInt(cm.ID, 10), At: cm.CreatedAt, Sender: *c.threadPerson(ctx, cm.User),
-			Mine: mine(cm.User, me), Text: cm.Body, Format: "markdown", Edited: edited(cm), URL: cm.HTMLURL})
+			Mine: gh.Mine(cm.User.Login, me), Text: cm.Body, Format: "markdown", Edited: edited(cm), URL: cm.HTMLURL})
 	}
 	events, err := cachedList[threadEvent](c, ctx, base+"/events")
 	if err != nil {
@@ -518,7 +458,7 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 		}
 		if text := eventText(ev); text != "" {
 			add(connectorwire.ThreadMessage{ID: "e" + strconv.FormatInt(ev.ID, 10), At: ev.CreatedAt, Sender: *c.threadPerson(ctx, ev.Actor),
-				Mine: mine(ev.Actor, me), Event: true, Text: text})
+				Mine: gh.Mine(ev.Actor.Login, me), Event: true, Text: text})
 		}
 	}
 
@@ -584,7 +524,7 @@ func (c *Connector) reviewMessages(ctx context.Context, pulls, me string) ([]con
 			continue
 		}
 		out = append(out, connectorwire.ThreadMessage{ID: "r" + strconv.FormatInt(r.ID, 10), At: r.SubmittedAt, Sender: *c.threadPerson(ctx, r.User),
-			Mine: mine(r.User, me), Kind: "review", Review: state, Text: r.Body, Format: "markdown", URL: r.HTMLURL})
+			Mine: gh.Mine(r.User.Login, me), Kind: "review", Review: state, Text: r.Body, Format: "markdown", URL: r.HTMLURL})
 	}
 	lines, err := cachedList[threadComment](c, ctx, pulls+"/comments")
 	if err != nil {
@@ -600,7 +540,7 @@ func (c *Connector) reviewMessages(ctx context.Context, pulls, me string) ([]con
 			line = cm.OriginalLine // on a line the PR no longer has
 		}
 		msg := connectorwire.ThreadMessage{ID: "rc" + strconv.FormatInt(cm.ID, 10), At: cm.CreatedAt, Sender: *c.threadPerson(ctx, cm.User),
-			Mine: mine(cm.User, me), Kind: "code", Text: cm.Body, Format: "markdown", Edited: edited(cm), URL: cm.HTMLURL,
+			Mine: gh.Mine(cm.User.Login, me), Kind: "code", Text: cm.Body, Format: "markdown", Edited: edited(cm), URL: cm.HTMLURL,
 			Code: &connectorwire.ThreadCode{Path: cm.Path, Line: line}}
 		if q, ok := byID[cm.InReplyTo]; ok {
 			msg.ReplyTo = &connectorwire.ThreadQuote{ID: "rc" + strconv.FormatInt(q.ID, 10), From: q.User.Login, Text: firstLine(q.Body)}
@@ -759,14 +699,13 @@ func (c *Connector) accountKnownEpoch(ctx context.Context) (uint64, bool) {
 
 // Media is an avatar ("avatar:<login>:<version>"), small; GitHub's avatar host gets no token.
 func (c *Connector) Media(ctx context.Context, ref string) (connectorwire.Media, error) {
-	parts := strings.Split(ref, ":")
-	if len(parts) != 3 || parts[0] != "avatar" || parts[1] == "" {
+	login, ok := gh.AvatarLogin(ref)
+	if !ok {
 		return connectorwire.Media{}, fmt.Errorf("no media %q", ref)
 	}
 	if err := ctx.Err(); err != nil {
 		return connectorwire.Media{}, err
 	}
-	login := parts[1]
 	acctEpoch, known := c.accountKnownEpoch(ctx) // before e.mu: c.mu is never taken under it (adopt)
 	e := &c.etags
 	e.mu.Lock()
@@ -829,8 +768,6 @@ func (c *Connector) Media(ctx context.Context, ref string) (connectorwire.Media,
 	e.mu.Unlock()
 	return connectorwire.Media{Mime: resp.Header.Get("Content-Type"), Data: data}, nil
 }
-
-func mine(p person, me string) bool { return me != "" && strings.EqualFold(p.Login, me) }
 
 func edited(cm threadComment) bool { return cm.UpdatedAt.Sub(cm.CreatedAt) > time.Minute }
 

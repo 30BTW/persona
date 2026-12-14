@@ -8,12 +8,11 @@ import (
 	"net/url"
 	"path"
 	"slices"
-	"strings"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // What of GitHub's notifications reaches the inbox, and how urgent it is (docs/assistant/inbox.md "Connector: GitHub"): the
@@ -21,59 +20,8 @@ import (
 // one item per repository and branch; branches pushed by automation are left out; the user picks which CI failures
 // they want and mutes repositories (Options: Settings › Connectors › GitHub, or hub.json github.inbox).
 
-// CI modes (InboxOptions.CI).
-const (
-	CIDefaultBranch = "default_branch" // only the default branch's failures
-	CIMine          = "mine"           // and those of my own open PRs (the default); other branches as FYI
-	CIAll           = "all"            // every branch's, as needing me
-	CIOff           = "off"            // none
-)
-
-// DefaultIgnoreBranches are branches automation pushes all day (a training loop's train/<timestamp>).
-var DefaultIgnoreBranches = []string{"train/*"}
-
-// ciOf is o.CI, the default when empty.
-func ciOf(o InboxOptions) string {
-	if o.CI == "" {
-		return CIMine
-	}
-	return o.CI
-}
-
-func mutedIn(o InboxOptions, repo string) bool {
-	return slices.ContainsFunc(o.MutedRepos, func(m string) bool { return strings.EqualFold(m, repo) })
-}
-
-func ignoredBranch(o InboxOptions, branch string) bool {
-	patterns := o.IgnoreBranches
-	if patterns == nil {
-		patterns = DefaultIgnoreBranches
-	}
-	for _, p := range patterns {
-		if ok, _ := path.Match(p, branch); ok {
-			return true
-		}
-	}
-	return false
-}
-
-func checkOptions(o InboxOptions) error {
-	switch o.CI {
-	case "", CIDefaultBranch, CIMine, CIAll, CIOff:
-	default:
-		return fmt.Errorf("ci must be %s, %s, %s or %s", CIDefaultBranch, CIMine, CIAll, CIOff)
-	}
-	for _, r := range o.MutedRepos {
-		if !validRepo(r) {
-			return fmt.Errorf("muted repository %q is not owner/name", r)
-		}
-	}
-	for _, p := range o.IgnoreBranches {
-		if _, err := path.Match(p, ""); err != nil || p == "" {
-			return fmt.Errorf("bad branch pattern %q", p)
-		}
-	}
-	return nil
+func rulesFor(o InboxOptions) gh.Rules {
+	return gh.NewRules(o.CI, o.MutedRepos, o.IgnoreBranches)
 }
 
 func (c *Connector) options() InboxOptions {
@@ -85,10 +33,9 @@ func (c *Connector) options() InboxOptions {
 // Options are the inbox's choices as the app shows them (defaults filled in).
 func (c *Connector) Options() json.RawMessage {
 	o := c.options()
-	o.CI = ciOf(o)
-	if o.IgnoreBranches == nil {
-		o.IgnoreBranches = DefaultIgnoreBranches
-	}
+	rules := rulesFor(o)
+	o.CI = rules.CI()
+	o.IgnoreBranches = rules.BranchPatterns()
 	if o.MutedRepos == nil {
 		o.MutedRepos = []string{}
 	}
@@ -114,7 +61,7 @@ func (c *Connector) PrepareOptions(raw json.RawMessage) (json.RawMessage, func()
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return nil, nil, fmt.Errorf("options: %v", err)
 	}
-	if err := checkOptions(o); err != nil {
+	if err := rulesFor(o).Validate(ValidRepo); err != nil {
 		return nil, nil, err
 	}
 	return raw, func() { c.applyOptions(o) }, nil
@@ -136,38 +83,6 @@ func (c *Connector) applyOptions(o InboxOptions) {
 }
 
 // ---- CI ----
-
-// ciTitle is a CheckSuite notification's title: "<workflow> workflow run[, Attempt #N] <status> for <branch> branch"
-// (it has no URL: the branch is only in the title).
-var ciTitle = lazyre.New(`^(.+) workflow run(?:, Attempt #\d+)? (.+?) for (.+) branch$`)
-
-type ciRun struct {
-	workflow, status, branch string
-}
-
-func parseCI(title string) (ciRun, bool) {
-	m := ciTitle.FindStringSubmatch(strings.TrimSpace(title))
-	if m == nil {
-		return ciRun{}, false
-	}
-	return ciRun{workflow: m[1], status: strings.ToLower(m[2]), branch: m[3]}, true
-}
-
-func (r ciRun) failed() bool {
-	return r.status == "failed" || r.status == "timed out" || r.status == "failure"
-}
-
-// ciThread is the one item of a repository's branch: reruns and later failures join it.
-func ciThread(repo, branch string) string { return "ci:" + repo + "@" + branch }
-
-func splitCIThread(thread string) (repo, branch string, ok bool) {
-	rest, ok := strings.CutPrefix(thread, "ci:")
-	if !ok {
-		return "", "", false
-	}
-	repo, branch, ok = strings.Cut(rest, "@")
-	return repo, branch, ok
-}
 
 // ciItemTitle names the repository as well as the branch: the items of several repositories' main differ.
 func ciItemTitle(repo, branch string) string {
@@ -233,17 +148,15 @@ func (c *Connector) defaultBranch(ctx context.Context, repo string) (string, err
 
 // myOpenPR is my open PR from branch in repo, 0 when there is none.
 func (c *Connector) myOpenPR(ctx context.Context, repo, branch, me string) (int, error) {
-	owner, _, _ := strings.Cut(repo, "/")
 	var prs []struct {
 		Number int  `json:"number"`
 		User   user `json:"user"`
 	}
-	q := url.Values{"head": {owner + ":" + branch}, "state": {"open"}}
-	if _, err := c.Get(ctx, "/repos/"+repo+"/pulls?"+q.Encode(), &prs); err != nil {
+	if _, err := c.Get(ctx, gh.OpenPullsPath(repo, branch), &prs); err != nil {
 		return 0, err
 	}
 	for _, p := range prs {
-		if strings.EqualFold(p.User.Login, me) {
+		if gh.SameAccount(p.User.Login, me) {
 			return p.Number, nil
 		}
 	}
@@ -252,10 +165,10 @@ func (c *Connector) myOpenPR(ctx context.Context, repo, branch, me string) (int,
 
 // describeCI makes a failed CI run into its branch's item and follow-up metadata. A nil meta means the branch
 // is excluded by the inbox options.
-func (c *Connector) describeCI(ctx context.Context, n notification, run ciRun, me string, o InboxOptions) (connectorwire.InboxThing, *ciMeta, error) {
-	repo := n.Repository.FullName
+func (c *Connector) describeCI(ctx context.Context, n notification, run gh.CIRun, me string, o gh.Rules) (connectorwire.InboxThing, *ciMeta, error) {
+	repo, branch := n.Repository.FullName, run.Branch()
 	t := connectorwire.InboxThing{Kind: "ci_failed", Label: "CI 失败", Sender: "GitHub Actions", Preview: n.Subject.Title, At: n.UpdatedAt,
-		Title: ciItemTitle(repo, run.branch), URL: n.Repository.HTMLURL + "/actions?query=" + url.QueryEscape("branch:"+run.branch),
+		Title: ciItemTitle(repo, branch), URL: gh.ActionsURL(n.Repository.HTMLURL, branch),
 		Avatar: c.ownerAvatar(ctx, n)}
 	def, err := c.defaultBranch(ctx, repo)
 	if err != nil {
@@ -263,14 +176,14 @@ func (c *Connector) describeCI(ctx context.Context, n notification, run ciRun, m
 	}
 	pr := 0
 	switch {
-	case run.branch == def:
+	case branch == def:
 		t.Tier, t.Why = connectorwire.TierAction, "规则：默认分支的 CI 失败"
-	case ciOf(o) == CIDefaultBranch:
+	case o.CI() == gh.CIDefaultBranch:
 		return t, nil, nil
-	case ciOf(o) == CIAll:
+	case o.CI() == gh.CIAll:
 		t.Tier, t.Why = connectorwire.TierAction, "规则：CI 失败（设置为全部提醒）"
 	default: // mine
-		if pr, err = c.myOpenPR(ctx, repo, run.branch, me); err != nil {
+		if pr, err = c.myOpenPR(ctx, repo, branch, me); err != nil {
 			return t, nil, err
 		}
 		if pr > 0 {
@@ -279,12 +192,12 @@ func (c *Connector) describeCI(ctx context.Context, n notification, run ciRun, m
 			t.Tier, t.Why = connectorwire.TierFYI, "规则：功能分支的 CI 失败"
 		}
 	}
-	t.Context = ciContext(repo, run.branch, pr, n.Subject.Title)
+	t.Context = ciContext(repo, branch, pr, n.Subject.Title)
 	if pr > 0 {
 		t.Tags = append(t.Tags, connectorwire.Tag{Key: connectorwire.TagExternalObject,
 			Value: fmt.Sprintf("%s/pull/%d", n.Repository.HTMLURL, pr)})
 	}
-	return t, &ciMeta{repo: repo, branch: run.branch, pr: pr, checked: time.Now()}, nil
+	return t, &ciMeta{repo: repo, branch: branch, pr: pr, checked: time.Now()}, nil
 }
 
 // followUpCI checks open CI items (at most ciChecks, each every ciRecheck). The branch green again (no workflow's
@@ -328,7 +241,7 @@ func (c *Connector) followUpCI(ctx context.Context) bool {
 				t.Done, t.Why, moved = connectorwire.DoneRead, check.over, true
 			case check.failed.at.After(t.At):
 				// News the user has not seen, even if they read the item's notification: GitHub sent none of this run.
-				t.At, t.Last, t.Read = check.failed.at, markLast(check.failed.at.UTC().Format(time.RFC3339), epoch), false
+				t.At, t.Last, t.Read = check.failed.at, gh.MarkLast(check.failed.at.UTC().Format(time.RFC3339), epoch), false
 				t.Preview = check.failed.workflow + " workflow run failed for " + m.branch + " branch" // as GitHub titles its notification
 				t.Context = ciContext(m.repo, m.branch, m.pr, t.Preview)
 				moved = true
@@ -370,34 +283,14 @@ func (c *Connector) ciCheck(ctx context.Context, m ciMeta, now time.Time) (ciSta
 		}
 	}
 	var runs struct {
-		Runs []struct {
-			Name       string    `json:"name"`
-			Status     string    `json:"status"`
-			Conclusion string    `json:"conclusion"`
-			UpdatedAt  time.Time `json:"updated_at"`
-		} `json:"workflow_runs"`
+		Runs []gh.WorkflowRun `json:"workflow_runs"`
 	}
-	if _, err := c.Get(ctx, "/repos/"+m.repo+"/actions/runs?"+url.Values{"branch": {m.branch}, "per_page": {"20"}}.Encode(), &runs); err != nil {
+	if _, err := c.Get(ctx, gh.RunsPath(m.repo, m.branch), &runs); err != nil {
 		return s, err
 	}
-	// Each workflow stands where its newest run that succeeded or failed left it (newest first; runs still going,
-	// cancelled or skipped say neither).
-	settled, failing := map[string]bool{}, false
-	for _, r := range runs.Runs {
-		if settled[r.Name] || r.Status != "completed" {
-			continue
-		}
-		switch r.Conclusion {
-		case "success":
-			settled[r.Name] = true
-		case "failure", "timed_out", "startup_failure":
-			settled[r.Name], failing = true, true
-			if r.UpdatedAt.After(s.failed.at) && now.Sub(r.UpdatedAt) >= ciFoldAfter {
-				s.failed.workflow, s.failed.at = r.Name, r.UpdatedAt
-			}
-		}
-	}
-	if len(settled) > 0 && !failing {
+	var green bool
+	s.failed.workflow, s.failed.at, green = gh.LatestFailure(runs.Runs, now, ciFoldAfter)
+	if green {
 		s.over = "GitHub：后来成功了"
 		return s, nil
 	}
@@ -414,24 +307,16 @@ func (c *Connector) ciCheck(ctx context.Context, m ciMeta, now time.Time) (ciSta
 
 // ---- settling what the hub still has open ----
 
-// over says why a thread is out of the inbox under the options without asking GitHub ("" while it is in).
+// over maps the matching rule to the existing Inbox explanation.
 func (c *Connector) over(thread string, o InboxOptions) string {
-	if strings.HasPrefix(thread, "notification:") {
+	switch rulesFor(o).Exclusion(thread) {
+	case gh.LegacyNotification:
 		return "GitHub 降噪：CI 失败改为按分支合并成一条"
-	}
-	repo := thread
-	if r, branch, ok := splitCIThread(thread); ok {
-		repo = r
-		switch {
-		case ignoredBranch(o, branch):
-			return "GitHub：自动分支的 CI 不提醒"
-		case ciOf(o) == CIOff:
-			return "GitHub：CI 失败已设为不提醒"
-		}
-	} else if r, _, ok := strings.Cut(thread, "#"); ok {
-		repo = r
-	}
-	if mutedIn(o, repo) {
+	case gh.IgnoredBranch:
+		return "GitHub：自动分支的 CI 不提醒"
+	case gh.DisabledCI:
+		return "GitHub：CI 失败已设为不提醒"
+	case gh.MutedRepo:
 		return "GitHub：仓库已静音"
 	}
 	return ""
@@ -445,7 +330,7 @@ func (c *Connector) over(thread string, o InboxOptions) string {
 // it asks in the same round it takes them, so an item of the account in use has its thing here when the hub first
 // asks, and whatever has none was read as the account before: answered through Persona, older than things are
 // kept, or from before a restart. A thread both accounts have is held, so its item stays: the hub gives it the
-// new account's thing as a new move (markLast).
+// new account's thing as a new move (gh.MarkLast).
 //
 // That it is done is saved before the hub is told (keepSettled), and it is done once. So whatever goes wrong
 // around it (the save fails, the manager stops, the answer is lost) leaves items of the account before open,

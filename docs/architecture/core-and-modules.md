@@ -419,6 +419,12 @@ workers before another module change can start them again. Switching on restores
 options and token source before the new connector can run. An installed extension holding the `github` connector id
 keeps it through either change. When that extension gives up the id, the built-in connector returns if its module is on.
 
+The built-in GitHub connector uses `server/extensions/github` for host and account identities, notification rules,
+thread references, search queries and read-tool JSON. The module supplies `githubwire.ValidRepo` so the manager can
+validate repositories even in builds without GitHub. Credentials, HTTP requests and stored state stay in the connector.
+The extension has its own Go module. Run `GOWORK=off GOPROXY=off go test -race -count=1 ./...` from its directory.
+`TestStandardExtensionsArePortable` checks standalone modules that the server's `./...` pattern skips.
+
 The iMessage connector (`server/internal/modules/imessage`, #13936) is the same kind of connector, with a second side:
 the reader of a Mac's Messages runs in that Mac's node. The manager reaches the connector through the contract
 `server/internal/imessagewire` (the id, manager.json's `imessage` section, the `Caller` and its errors, the `Remote`

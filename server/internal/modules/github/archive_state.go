@@ -65,7 +65,7 @@ func archiveChat(it issue) kbwire.SourceChat {
 	if it.PullRequest != nil {
 		kind = "pr"
 	}
-	owner, name, _ := strings.Cut(it.repo(), "/")
+	owner, name, _ := strings.Cut(it.Repo(), "/")
 	state, at := archiveState(it)
 	return kbwire.SourceChat{ID: fmt.Sprintf("%s-%s-%d", owner, name, it.Number), Name: fmt.Sprintf("%s#%d %s", name, it.Number, it.Title),
 		Kind: kind, UpdatedAt: it.UpdatedAt, State: state, StateAt: at, SourceURL: it.HTMLURL}
@@ -82,7 +82,7 @@ func (c *Connector) archiveIssue(ctx context.Context, repo string, number int) (
 	if code, h, err = c.request(ctx, http.MethodGet, path, nil, nil, &it); err != nil {
 		return it, code, h, err
 	}
-	if it.Number != number || !strings.EqualFold(it.repo(), repo) || it.UpdatedAt.IsZero() {
+	if it.Number != number || !strings.EqualFold(it.Repo(), repo) || it.UpdatedAt.IsZero() {
 		return it, code, h, errArchiveMoved
 	}
 	return it, code, h, nil

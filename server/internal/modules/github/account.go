@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
@@ -24,7 +23,7 @@ import (
 //
 // The hub keeps the inbox's items longer than this process lives, and gives back only an item's thread and the
 // move it holds (InboxThing.Last). So the login and the epoch are kept across restarts (accountRecord), and every
-// move read after the first change of account carries its epoch (markLast): a reply is admitted by the epoch of
+// move read after the first change of account carries its epoch (gh.MarkLast): a reply is admitted by the epoch of
 // the move it answers, whether or not the connector still holds the thing, and the items of the account before
 // are closed through Settle (inboxState.unsettled).
 
@@ -89,7 +88,7 @@ func (c *Connector) restore(ctx context.Context) {
 		c.acct.login, c.acct.epoch, c.acct.known = r.Login, r.Epoch, false
 		c.inbox.reset(r.Epoch, r.Unsettled)
 		c.etags.reset(r.Epoch)
-	case r.Epoch == c.acct.epoch && !strings.EqualFold(r.Login, c.acct.login):
+	case r.Epoch == c.acct.epoch && !gh.SameAccount(r.Login, c.acct.login):
 		// This process named an account without knowing the one kept: asked again, GitHub's answer is a change.
 		c.acct.login, c.acct.known = r.Login, false
 	}
@@ -184,7 +183,7 @@ func (c *Connector) tokenNow(ctx context.Context, refused string) (string, uint6
 			return "", cred, ErrNoMachine
 		default:
 			var err error
-			if fresh, err = fetch(ctx, c.cfg.Host()); err != nil {
+			if fresh, err = fetch(ctx, gh.Host(c.cfg.Auth.Host)); err != nil {
 				if tok != "" && tok == refused && errors.Is(err, ErrOffline) {
 					// The host cannot refresh an explicitly rejected credential.
 					// Keep both facts for callers that need to distinguish them.
@@ -278,7 +277,7 @@ func (c *Connector) adopt(cred uint64, login string, h http.Header) bool {
 		return false
 	}
 	now := time.Now()
-	if c.acct.login != "" && !strings.EqualFold(c.acct.login, login) {
+	if c.acct.login != "" && !gh.SameAccount(c.acct.login, login) {
 		c.acct.epoch++
 		c.inbox.retire(c.acct.epoch)
 		c.etags.reset(c.acct.epoch)
@@ -288,7 +287,7 @@ func (c *Connector) adopt(cred uint64, login string, h http.Header) bool {
 		}
 	}
 	c.acct.login, c.acct.known = login, true
-	c.scopes, c.scopesKnown = scopesOf(h)
+	c.scopes, c.scopesKnown = gh.ScopesOf(h)
 	c.status = connectorwire.Status{State: connectorwire.StateOK, Account: login, LastSync: now.UTC(), LastEvent: c.status.LastEvent}
 	return true
 }
@@ -308,26 +307,6 @@ func (c *Connector) epochNow(ctx context.Context) uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.acct.epoch
-}
-
-// markLast is the move stamp as the hub keeps it (InboxThing.Last), read under epoch: as it is while the connector
-// has only ever read as one account (nothing changes for a hub that never changes account), and with the epoch
-// after it from the first change on. The hub hands a reply the move its item holds: lastEpoch reads whose it is.
-func markLast(stamp string, epoch uint64) string {
-	if epoch == 0 {
-		return stamp
-	}
-	return stamp + "#" + strconv.FormatUint(epoch, 10)
-}
-
-// lastEpoch is the epoch a move was read under (markLast); a move with no mark is the first account's.
-func lastEpoch(last string) uint64 {
-	if i := strings.LastIndexByte(last, '#'); i >= 0 {
-		if epoch, err := strconv.ParseUint(last[i+1:], 10, 64); err == nil {
-			return epoch
-		}
-	}
-	return 0
 }
 
 type epochKey struct{}

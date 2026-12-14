@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -31,17 +32,27 @@ func (c *Connector) Tools() []proto.Tool {
 
 // Limits of what a tool returns, so one answer does not fill the model's context.
 const (
-	bodyCap    = 4000  // a description
-	commentCap = 1500  // one comment or review
-	patchCap   = 20000 // one file's patch
-	logTail    = 6000  // the end of a failed job's log
-	failedLogs = 3     // jobs whose log is read
+	bodyCap    = gh.BodyCap    // a description
+	commentCap = gh.CommentCap // one comment or review
+	patchCap   = gh.PatchCap   // one file's patch
+	logTail    = 6000          // the end of a failed job's log
+	failedLogs = 3             // jobs whose log is read
 )
 
 // ValidRepo reports whether r is a safe GitHub owner/name pair.
 func ValidRepo(r string) bool { return githubwire.ValidRepo(r) }
 
-func validRepo(r string) bool { return githubwire.ValidRepo(r) }
+type (
+	user     = gh.User
+	issue    = gh.Issue
+	codeHit  = gh.CodeHit
+	comment  = gh.Comment
+	remark   = gh.Remark
+	pullInfo = gh.PullInfo
+	diffFile = gh.DiffFile
+	checkRun = gh.CheckRun
+	jobLog   = gh.JobLog
+)
 
 func (c *Connector) Call(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	a, err := c.answer(ctx, name, args)
@@ -54,7 +65,7 @@ func (c *Connector) Call(ctx context.Context, name string, args json.RawMessage)
 var _ connectorwire.ReadJSON = (*Connector)(nil)
 
 // CallJSON is connectorwire.ReadJSON: every read tool's answer for subscriptions, as JSON with an id on each item
-// (tools_json.go). The models get the text Call writes from the same answer.
+// (extensions/github/tools_json.go). The models get the text Call writes from the same answer.
 func (c *Connector) CallJSON(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, bool, error) {
 	if !slices.Contains(readTools, name) {
 		return nil, false, nil
@@ -74,98 +85,21 @@ type answer interface {
 }
 
 func (c *Connector) answer(ctx context.Context, name string, args json.RawMessage) (answer, error) {
-	var a struct {
-		Query    string `json:"query"`
-		Kind     string `json:"kind"`
-		Limit    int    `json:"limit"`
-		Repo     string `json:"repo"`
-		Number   int    `json:"number"`
-		Comments *int   `json:"comments"`
-		Path     string `json:"path"`
-		Ref      string `json:"ref"`
-	}
-	if err := json.Unmarshal(args, &a); err != nil {
-		return nil, fmt.Errorf("invalid arguments: %v", err)
-	}
-	if name != "github_search" && !validRepo(a.Repo) {
-		return nil, fmt.Errorf("repo must be owner/name, not %q", a.Repo)
+	a, err := gh.ParseReadArgs(name, args, ValidRepo)
+	if err != nil {
+		return nil, err
 	}
 	switch name {
 	case "github_search":
-		return c.search(ctx, a.Query, a.Kind, a.Limit)
+		return c.search(ctx, a.SearchPath, a.Code)
 	case "github_read":
-		n := 15
-		if a.Comments != nil {
-			n = min(max(*a.Comments, 0), 50)
-		}
-		return c.read(ctx, a.Repo, a.Number, n)
+		return c.read(ctx, a.Repo, a.Number, a.Comments)
 	case "github_diff":
 		return c.diff(ctx, a.Repo, a.Number, a.Path)
 	case "github_checks":
 		return c.checks(ctx, a.Repo, a.Number, a.Ref)
 	}
 	return nil, fmt.Errorf("unknown tool %s", name)
-}
-
-type user struct {
-	Login     string `json:"login"`
-	Type      string `json:"type"`       // User | Bot
-	AvatarURL string `json:"avatar_url"` // for the inbox row's picture (inbox_avatar.go)
-}
-
-func (u user) String() string {
-	if u.Login == "" {
-		return "(deleted user)"
-	}
-	return u.Login
-}
-
-type issue struct {
-	Number      int                     `json:"number"`
-	Title       string                  `json:"title"`
-	State       string                  `json:"state"`
-	User        user                    `json:"user"`
-	Body        string                  `json:"body"`
-	HTMLURL     string                  `json:"html_url"`
-	RepoURL     string                  `json:"repository_url"`
-	CreatedAt   time.Time               `json:"created_at"`
-	UpdatedAt   time.Time               `json:"updated_at"`
-	ClosedAt    *time.Time              `json:"closed_at"`
-	Comments    int                     `json:"comments"`
-	Draft       bool                    `json:"draft"`
-	Labels      []struct{ Name string } `json:"labels"`
-	Assignees   []user                  `json:"assignees"`
-	PullRequest *struct {
-		MergedAt *time.Time `json:"merged_at"`
-	} `json:"pull_request"`
-}
-
-// repo is "owner/name" of a search result (its repository_url ends with it).
-func (it issue) repo() string {
-	parts := strings.Split(it.RepoURL, "/")
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[len(parts)-2] + "/" + parts[len(parts)-1]
-}
-
-func (it issue) state() string {
-	switch {
-	case it.PullRequest != nil && it.PullRequest.MergedAt != nil:
-		return "merged"
-	case it.Draft && it.State == "open":
-		return "draft"
-	}
-	return it.State
-}
-
-// codeHit is one file a code search found.
-type codeHit struct {
-	Path       string `json:"path"`
-	HTMLURL    string `json:"html_url"`
-	Repository struct {
-		FullName string `json:"full_name"`
-	} `json:"repository"`
 }
 
 // searchAnswer is github_search's: issues and pull requests, or code.
@@ -176,20 +110,13 @@ type searchAnswer struct {
 	hits   []codeHit
 }
 
-func (c *Connector) search(ctx context.Context, query, kind string, limit int) (searchAnswer, error) {
-	if strings.TrimSpace(query) == "" {
-		return searchAnswer{}, fmt.Errorf("query is required")
-	}
-	if limit <= 0 || limit > 50 {
-		limit = 20
-	}
-	q := url.Values{"q": {query}, "per_page": {fmt.Sprint(limit)}}
-	if kind == "code" {
+func (c *Connector) search(ctx context.Context, path string, code bool) (searchAnswer, error) {
+	if code {
 		var res struct {
 			Total int       `json:"total_count"`
 			Items []codeHit `json:"items"`
 		}
-		if _, err := c.Get(ctx, "/search/code?"+q.Encode(), &res); err != nil {
+		if _, err := c.Get(ctx, path, &res); err != nil {
 			return searchAnswer{}, err
 		}
 		return searchAnswer{code: true, total: res.Total, hits: res.Items}, nil
@@ -198,11 +125,13 @@ func (c *Connector) search(ctx context.Context, query, kind string, limit int) (
 		Total int     `json:"total_count"`
 		Items []issue `json:"items"`
 	}
-	if _, err := c.Get(ctx, "/search/issues?"+q.Encode()+"&sort=updated", &res); err != nil {
+	if _, err := c.Get(ctx, path, &res); err != nil {
 		return searchAnswer{}, err
 	}
 	return searchAnswer{total: res.Total, issues: res.Items}, nil
 }
+
+func (a searchAnswer) data() any { return gh.SearchData(a.code, a.total, a.issues, a.hits) }
 
 func (a searchAnswer) text() string {
 	var b strings.Builder
@@ -221,60 +150,15 @@ func (a searchAnswer) text() string {
 		if it.PullRequest != nil {
 			what = "PR"
 		}
-		fmt.Fprintf(&b, "\n%s#%d [%s %s] %s — %s, updated %s, %d comments %s", it.repo(), it.Number, what, it.state(),
+		fmt.Fprintf(&b, "\n%s#%d [%s %s] %s — %s, updated %s, %d comments %s", it.Repo(), it.Number, what, it.DisplayState(),
 			it.Title, it.User, day(it.UpdatedAt), it.Comments, it.HTMLURL)
 	}
 	return b.String()
 }
 
-type comment struct {
-	User      user      `json:"user"`
-	Body      string    `json:"body"`
-	CreatedAt time.Time `json:"created_at"`
-	// reviews
-	State       string    `json:"state"`
-	SubmittedAt time.Time `json:"submitted_at"`
-}
-
-// remark is a comment or a review as github_read lists it, with its id and link.
-type remark struct {
-	ID      int64  `json:"id"`
-	HTMLURL string `json:"html_url"`
-	comment
-	review bool
-}
-
-// at is when it was written (a review: submitted).
-func (n remark) at() time.Time {
-	if n.review {
-		return n.SubmittedAt
-	}
-	return n.CreatedAt
-}
-
 // reviewVerbs are the review states github_read lists, as its text says them.
 var reviewVerbs = map[string]string{"APPROVED": "approved", "CHANGES_REQUESTED": "requested changes", "COMMENTED": "reviewed",
 	"DISMISSED": "review dismissed"}
-
-// pullInfo is what a pull request adds to its issue.
-type pullInfo struct {
-	Head struct {
-		Ref string `json:"ref"`
-		SHA string `json:"sha"`
-	} `json:"head"`
-	Base struct {
-		Ref string `json:"ref"`
-	} `json:"base"`
-	Mergeable      *bool  `json:"mergeable"`
-	MergeableState string `json:"mergeable_state"`
-	Additions      int    `json:"additions"`
-	Deletions      int    `json:"deletions"`
-	ChangedFiles   int    `json:"changed_files"`
-	Reviewers      []user `json:"requested_reviewers"`
-	Teams          []struct {
-		Slug string `json:"slug"`
-	} `json:"requested_teams"`
-}
 
 // readAnswer is github_read's: the issue or pull request, and with comments > 0 its newest comments and reviews.
 type readAnswer struct {
@@ -307,7 +191,7 @@ func (c *Connector) read(ctx context.Context, repo string, number, comments int)
 			if err != nil {
 				return readAnswer{}, err
 			}
-			last, err := listLastPage(strings.Join(h.Values("Link"), ", "))
+			last, err := gh.ListLastPage(strings.Join(h.Values("Link"), ", "))
 			if err != nil {
 				return readAnswer{}, err
 			}
@@ -336,7 +220,7 @@ func (c *Connector) read(ctx context.Context, repo string, number, comments int)
 	if err != nil {
 		return readAnswer{}, err
 	}
-	last, err := listLastPage(strings.Join(h.Values("Link"), ", "))
+	last, err := gh.ListLastPage(strings.Join(h.Values("Link"), ", "))
 	if err != nil {
 		return readAnswer{}, err
 	}
@@ -355,7 +239,7 @@ func (c *Connector) read(ctx context.Context, repo string, number, comments int)
 		if err != nil {
 			return readAnswer{}, err
 		}
-		last1, err := listLastPage(strings.Join(h1.Values("Link"), ", "))
+		last1, err := gh.ListLastPage(strings.Join(h1.Values("Link"), ", "))
 		if err != nil {
 			return readAnswer{}, err
 		}
@@ -386,13 +270,13 @@ func (c *Connector) read(ctx context.Context, repo string, number, comments int)
 		if reviewVerbs[r.State] == "" || (r.State == "COMMENTED" && strings.TrimSpace(r.Body) == "") {
 			continue
 		}
-		r.review = true
+		r.Review = true
 		all = append(all, r)
 		keptReviews++
 	}
 	// newest first
 	for i := 1; i < len(all); i++ {
-		for j := i; j > 0 && all[j].at().After(all[j-1].at()); j-- {
+		for j := i; j > 0 && all[j].At().After(all[j-1].At()); j-- {
 			all[j], all[j-1] = all[j-1], all[j]
 		}
 	}
@@ -404,6 +288,8 @@ func (c *Connector) read(ctx context.Context, repo string, number, comments int)
 	return a, nil
 }
 
+func (a readAnswer) data() any { return gh.ReadData(a.repo, a.it, a.pr, a.comments, a.notes, a.total) }
+
 func (a readAnswer) text() string {
 	it := a.it
 	var b strings.Builder
@@ -411,7 +297,7 @@ func (a readAnswer) text() string {
 	if it.PullRequest != nil {
 		what = "Pull request"
 	}
-	fmt.Fprintf(&b, "%s %s#%d: %s\nState: %s · by %s · opened %s · updated %s\n%s\n", what, a.repo, a.number, it.Title, it.state(),
+	fmt.Fprintf(&b, "%s %s#%d: %s\nState: %s · by %s · opened %s · updated %s\n%s\n", what, a.repo, a.number, it.Title, it.DisplayState(),
 		it.User, day(it.CreatedAt), day(it.UpdatedAt), it.HTMLURL)
 	if len(it.Labels) > 0 {
 		names := make([]string, len(it.Labels))
@@ -448,7 +334,7 @@ func (a readAnswer) text() string {
 	}
 	for _, n := range a.notes {
 		var text string
-		if n.review {
+		if n.Review {
 			text = fmt.Sprintf("%s %s %s", day(n.SubmittedAt), who(n.User), reviewVerbs[n.State])
 			if body := strings.TrimSpace(n.Body); body != "" {
 				text += ":\n" + cut(body, commentCap, "")
@@ -459,16 +345,6 @@ func (a readAnswer) text() string {
 		fmt.Fprintf(&b, "\n\n%s", text)
 	}
 	return b.String()
-}
-
-// diffFile is one file a pull request changes.
-type diffFile struct {
-	Filename  string `json:"filename"`
-	Status    string `json:"status"`
-	Additions int    `json:"additions"`
-	Deletions int    `json:"deletions"`
-	Patch     string `json:"patch"`
-	Previous  string `json:"previous_filename"`
 }
 
 // diffAnswer is github_diff's: the files a pull request changes, or the one file asked for with its patch.
@@ -507,6 +383,8 @@ func (c *Connector) diff(ctx context.Context, repo string, number int, path stri
 	return a, nil
 }
 
+func (a diffAnswer) data() any { return gh.DiffData(a.repo, a.number, a.files, a.one) }
+
 func (a diffAnswer) text() string {
 	if f := a.one; f != nil {
 		head := fmt.Sprintf("%s (%s, +%d −%d)\n", f.Filename, f.Status, f.Additions, f.Deletions)
@@ -538,45 +416,6 @@ func containsFile[T any](list []T, path string, name func(T) string) bool {
 		}
 	}
 	return false
-}
-
-// checkRun is one check of a commit.
-type checkRun struct {
-	ID          int64      `json:"id"`
-	Name        string     `json:"name"`
-	Status      string     `json:"status"`
-	Conclusion  string     `json:"conclusion"`
-	HTMLURL     string     `json:"html_url"`
-	StartedAt   *time.Time `json:"started_at"`
-	CompletedAt *time.Time `json:"completed_at"`
-	App         struct {
-		Slug string `json:"slug"`
-	} `json:"app"`
-	Output struct {
-		Title   string `json:"title"`
-		Summary string `json:"summary"`
-	} `json:"output"`
-}
-
-func (r checkRun) state() string {
-	if r.Status == "completed" {
-		return r.Conclusion
-	}
-	return r.Status
-}
-
-func (r checkRun) failed() bool {
-	switch r.Conclusion {
-	case "failure", "timed_out", "startup_failure", "action_required":
-		return true
-	}
-	return false
-}
-
-// jobLog is the end of a failed Actions job's log, or why it could not be read.
-type jobLog struct {
-	tail string
-	err  error
 }
 
 // checksAnswer is github_checks': the checks of one commit, with the end of the log of the first failed Actions jobs.
@@ -633,27 +472,29 @@ func (c *Connector) checks(ctx context.Context, repo string, number int, ref str
 	}
 	a := checksAnswer{repo: repo, ref: ref, total: total, runs: runs, logs: map[int]jobLog{}}
 	for i, r := range runs {
-		if !r.failed() || len(a.logs) >= failedLogs || r.App.Slug != "github-actions" {
+		if !r.Failed() || len(a.logs) >= failedLogs || r.App.Slug != "github-actions" {
 			continue
 		}
 		// An Actions check run's id is its job's id; the log comes as a redirect to a short-lived URL (no token
 		// goes there: Go drops Authorization on a redirect to another host).
 		log, err := c.raw(ctx, fmt.Sprintf("/repos/%s/actions/jobs/%d/logs", repo, r.ID))
 		if err != nil {
-			a.logs[i] = jobLog{err: err}
+			a.logs[i] = jobLog{Err: err}
 			continue
 		}
-		a.logs[i] = jobLog{tail: tail(log, logTail)}
+		a.logs[i] = jobLog{Tail: tail(log, logTail)}
 	}
 	return a, nil
 }
+
+func (a checksAnswer) data() any { return gh.ChecksData(a.repo, a.ref, a.total, a.runs, a.logs) }
 
 func (a checksAnswer) text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d checks on %s", a.total, short(a.ref))
 	for i, r := range a.runs {
-		fmt.Fprintf(&b, "\n%s: %s %s", r.Name, r.state(), r.HTMLURL)
-		if !r.failed() {
+		fmt.Fprintf(&b, "\n%s: %s %s", r.Name, r.DisplayState(), r.HTMLURL)
+		if !r.Failed() {
 			continue
 		}
 		if t := strings.TrimSpace(r.Output.Title); t != "" {
@@ -662,10 +503,10 @@ func (a checksAnswer) text() string {
 		l, read := a.logs[i]
 		switch {
 		case !read:
-		case l.err != nil:
-			fmt.Fprintf(&b, "\n  (log not readable: %v)", l.err)
+		case l.Err != nil:
+			fmt.Fprintf(&b, "\n  (log not readable: %v)", l.Err)
 		default:
-			fmt.Fprintf(&b, "\n  --- the end of the log:\n%s", l.tail)
+			fmt.Fprintf(&b, "\n  --- the end of the log:\n%s", l.Tail)
 		}
 	}
 	return b.String()
@@ -681,7 +522,7 @@ func logins(us []user) string {
 
 // who is a commenter, with bots marked.
 func who(u user) string {
-	if u.Type == "Bot" || strings.HasSuffix(u.Login, "[bot]") {
+	if u.IsBot() {
 		return u.String() + " (bot)"
 	}
 	return u.String()

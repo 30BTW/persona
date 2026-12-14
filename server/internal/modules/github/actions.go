@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -38,15 +39,7 @@ type writeArgs struct {
 	Text string `json:"text"`
 }
 
-func positiveDecimal(s string) int {
-	n, err := strconv.Atoi(s)
-	if err != nil || n <= 0 || strconv.Itoa(n) != s {
-		return 0
-	}
-	return n
-}
-
-func (a writeArgs) ref() string { return fmt.Sprintf("%s#%d", a.Repo, a.Number) }
+func (a writeArgs) ref() string { return gh.ThreadID(a.Repo, a.Number) }
 
 func parseWrite(name string, args json.RawMessage) (writeArgs, error) {
 	var a writeArgs
@@ -60,25 +53,21 @@ func parseWrite(name string, args json.RawMessage) (writeArgs, error) {
 	a.Event = strings.TrimSpace(a.Event)
 	a.Chat = strings.TrimSpace(a.Chat)
 	if a.Chat != "" {
-		m := threadRef.FindStringSubmatch(a.Chat)
-		num := 0
-		if m != nil {
-			num = positiveDecimal(m[2])
-		}
-		if m == nil || num <= 0 || !validRepo(m[1]) {
+		repo, num, ok := gh.CanonicalThread(a.Chat, ValidRepo)
+		if !ok {
 			return a, fmt.Errorf("chat must be owner/name#<number>")
 		}
-		if (a.Repo != "" && a.Repo != m[1]) || (a.Number != 0 && a.Number != num) {
+		if (a.Repo != "" && a.Repo != repo) || (a.Number != 0 && a.Number != num) {
 			return a, fmt.Errorf("chat and repo/number disagree")
 		}
-		a.Repo, a.Number = m[1], num
+		a.Repo, a.Number = repo, num
 	}
 	if a.Body == "" {
 		a.Body = a.Text
 	}
 	a.Body = strings.TrimSpace(a.Body)
 	switch {
-	case !validRepo(a.Repo) || a.Number <= 0:
+	case !ValidRepo(a.Repo) || a.Number <= 0:
 		return a, fmt.Errorf("repo must be owner/name and number a PR / issue number")
 	case name == "github_comment" && a.Body == "":
 		return a, fmt.Errorf("body is required")
