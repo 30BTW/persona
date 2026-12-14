@@ -1588,6 +1588,12 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	if driftCheck != "" && !triedQueued && !s.driftCheckStillValid(ctx, "", t, prompts.SuperviseEntry{}, g) {
 		driftCheck = ""
 	}
+	if g.Kind == sigEscalated || g.Kind == sigLeaderStuck || g.Unreachable || g.Kind == sigStuckEscalated {
+		seat, _ := s.activeSupervisor(ctx, v.Supervisor)
+		if s.privateSupervisor(ctx, cmp.Or(g.SpaceSlug, seat.Space)) {
+			return prompts.SuperviseEntry{ID: t.ID, Kind: g.Kind, Title: s.privateSpaceName(ctx), Detail: g.Kind, SupervisorGone: g.Unreachable}, true
+		}
+	}
 	e := prompts.SuperviseEntry{ID: t.ID, Title: t.Title, Kind: g.Kind, Detail: g.Detail, Minutes: g.Minutes, DoneWhen: v.DoneWhen,
 		Round: v.Round, Link: todoLink(web, t.ID), Quiet: t.Quiet, DriftCheck: driftCheck}
 	if g.Kind == sigOutageRecovery {

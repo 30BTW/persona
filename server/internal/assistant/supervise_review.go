@@ -1267,7 +1267,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		// A leader's or the background supervisor's: the main conversation hears of it too (supervise_leader.go); of one
 		// that is held, when it is pushed.
 		if !held && escalates {
-			s.escalateToMain(t, v.Round, cmp.Or(conclusion.Headline, conclusion.Reason, note), decision.Recommend)
+			s.escalateToMain(ctx, self, t, v.Round, cmp.Or(conclusion.Headline, conclusion.Reason, note), decision.Recommend)
 		}
 		// A recommendation is also pushed to their phone, whose OK takes it (todo_ask.go), with the bot on or off. The hub
 		// taking the push does not say a device got it, nor that the app shows its OK: without a card the supervisor still

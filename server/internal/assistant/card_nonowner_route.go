@@ -253,7 +253,7 @@ func (s *Service) closeUnavailableInternalReviewer(ix proto.Interaction, src, to
 // task. Raw node UI before Assistant setup and purely manual work machines retain their established owner fallback.
 func (s *Service) internalAgentReviewExpected(ctx context.Context, ix proto.Interaction) bool {
 	cfg := s.settings(ctx)
-	if cfg.Main != "" || cfg.BackgroundSupervisor != "" || len(cfg.Leaders) > 0 {
+	if cfg.Main != "" || cfg.BackgroundSupervisor != "" || len(s.supervisors(ctx).ActiveIDs(ctx)) > 0 {
 		return true
 	}
 	return s.openTaskSupervises(ctx, ix)

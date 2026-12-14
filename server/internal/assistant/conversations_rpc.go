@@ -235,7 +235,7 @@ func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchive
 		}
 		leaders := map[string]string{}
 		for _, id := range ids {
-			if s.isLeader(ctx, id) {
+			if s.supervisionRoleOf(ctx, id).IsLeader() {
 				leaders[id], _ = s.leaderBoundProject(ctx, id)
 			}
 		}

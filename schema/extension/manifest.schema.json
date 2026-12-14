@@ -1193,6 +1193,7 @@
         "tag_focus": {"type": "array", "items": {"type": "string", "enum": ["health", "finance", "relationships", "emotion", "legal_id"]}},
         "rhythms": {"type": "array", "items": {"type": "object"}},
         "attention": {"$ref": "#/$defs/TrackAttention"},
+        "space_privacy": {"type": "boolean", "x-side": "plugin"},
         "supervision": {"type": "string", "enum": ["leaders", "routine", "none"]},
         "usage": {"type": "array", "items": {"type": "object"}},
         "assembly": {"type": "string", "enum": ["assistant", "track"]},

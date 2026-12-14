@@ -482,11 +482,8 @@ func TestLeaderStuckTargetHasItsPolicy(t *testing.T) {
 	s.todos.mu.Unlock()
 	cfg := s.settings(context.Background())
 	to := s.digestTo(context.Background(), cfg, superviseSignal{Todo: todo.ID, Kind: sigLeaderStuck})
-	if to != "lead1" {
-		t.Fatalf("digestTo(leader_stuck) = %q, want lead1", to)
-	}
-	if !strings.Contains(supervisionPolicy(supervisionrole.RoleLeader()), "- `leader_stuck`:") {
-		t.Fatalf("leader_stuck goes to %q (a leader), whose policy has no leader_stuck rule", to)
+	if to != cfg.Main || !strings.Contains(supervisionPolicy(supervisionrole.RoleMain()), "- `leader_stuck`:") {
+		t.Fatalf("leader_stuck must reach main with a matching policy, got %q", to)
 	}
 }
 

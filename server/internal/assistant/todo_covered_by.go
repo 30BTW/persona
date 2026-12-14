@@ -248,7 +248,7 @@ func (s *Service) coveredByLookbackRecipient(ctx context.Context, src Todo) stri
 		if s.isLeaderRef(sup) {
 			return "" // leader Agent: route to it
 		}
-		if sup == cfg.Main || s.isLeader(ctx, sup) {
+		if sup == cfg.Main || s.supervisionRoleOf(ctx, sup).IsLeader() {
 			return sup
 		}
 		if m := s.directionMachine(ctx, cfg, sup); m != "" {

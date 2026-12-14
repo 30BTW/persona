@@ -37,6 +37,8 @@ func ApplyOverride(c assistantwire.TrackKindConfig, override []byte, normalKindC
 	for name, raw := range fields {
 		var err error
 		switch name {
+		case "space_privacy":
+			err = strict(raw, &out.SpacePrivacy)
 		case "tag_focus":
 			err = strict(raw, &out.TagFocus)
 		case "rhythms":

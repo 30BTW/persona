@@ -627,3 +627,50 @@ func DeleteNested[V any](m map[string]map[string]V, outer, inner string) {
 		}
 	}
 }
+
+// MissingSupervisors distinguishes an absent conversation from a failed inventory read.
+// A logical conversation may move between its home and its current execution node.
+func MissingSupervisors(ctx context.Context, primary string, machines, ids []string, sessions func(context.Context, string) ([]proto.Session, error), canonical func(string) string, resolve func(string) (string, string)) ([]proto.Session, map[string]bool) {
+	list, err := sessions(ctx, primary)
+	if err != nil {
+		return nil, nil
+	}
+	listed := map[string]bool{}
+	for _, row := range list {
+		listed[row.SessionID] = row.Status != proto.StatusOffline
+	}
+	homes := map[string][2]string{}
+	for _, id := range ids {
+		if _, ok := homes[id]; ok {
+			continue
+		}
+		home, execution := resolve(id)
+		homes[id] = [2]string{canonical(home), canonical(execution)}
+		machines = append(machines, home)
+		if home != execution {
+			machines = append(machines, execution)
+		}
+	}
+	seen := map[string]bool{canonical(primary): true}
+	unknown := map[string]bool{}
+	for _, mid := range machines {
+		key := canonical(mid)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		rows, err := sessions(ctx, mid)
+		if err != nil {
+			unknown[key] = !errors.Is(err, apierr.ErrOffline)
+			continue
+		}
+		for _, row := range rows {
+			listed[row.SessionID] = listed[row.SessionID] || row.Status != proto.StatusOffline
+		}
+	}
+	missing := map[string]bool{}
+	for id, pair := range homes {
+		missing[id] = !listed[id] && !unknown[pair[0]] && !unknown[pair[1]]
+	}
+	return list, missing
+}

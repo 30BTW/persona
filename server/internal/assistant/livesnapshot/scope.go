@@ -102,3 +102,26 @@ func MarkAskedBy(asked []prompts.SnapshotAsked, machine, self string) []prompts.
 	}
 	return out
 }
+
+// Visible applies the current privacy policy to a shared snapshot before either
+// prompt profile selects rows. A policy change can outlive the source read.
+func Visible(s prompts.Snapshot, hidden map[string]bool, privateSpace func(string) bool) prompts.Snapshot {
+	if len(hidden) == 0 && privateSpace == nil {
+		return s
+	}
+	visible := func(o prompts.SnapshotOwner) bool { return !hidden[o.Origin] && !hidden[o.Supervisor] }
+	s.Tasks, _ = firstOf(s.Tasks, len(s.Tasks), func(t prompts.SnapshotTask) bool { return visible(t.Owner) })
+	s.OpenTodos, _ = firstOf(s.OpenTodos, len(s.OpenTodos), func(t prompts.SnapshotOpenTodo) bool { return visible(t.Owner) })
+	s.Approvals, _ = firstOf(s.Approvals, len(s.Approvals), func(a prompts.SnapshotApproval) bool { return visible(a.Owner) })
+	s.Unaccepted, _ = firstOf(s.Unaccepted, len(s.Unaccepted), func(a prompts.SnapshotAccept) bool { return visible(a.Owner) })
+	s.Asked, _ = firstOf(s.Asked, len(s.Asked), func(a prompts.SnapshotAsked) bool { return !hidden[a.Asker] })
+	s.Plans, _ = firstOf(s.Plans, len(s.Plans), func(p prompts.SnapshotPlan) bool {
+		return !slices.ContainsFunc(p.Supervisors, func(id string) bool { return hidden[id] })
+	})
+	if privateSpace != nil {
+		for _, rows := range []*[]prompts.SnapshotAgent{&s.Needs, &s.Unread, &s.Awaiting, &s.Waiting, &s.Done, &s.Muted, &s.Working} {
+			*rows, _ = firstOf(*rows, len(*rows), func(a prompts.SnapshotAgent) bool { return a.Space == "" || !privateSpace(a.Space) })
+		}
+	}
+	return s
+}

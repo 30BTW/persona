@@ -27,6 +27,8 @@
       "properties": {
         "id": {"type": "string"},
         "leader": {"type": "string"},
+        "scope": {"type": "string"},
+        "space_slug": {"type": "string"},
         "kind": {"type": "string", "enum": ["reached", "decision", "stuck", "progress"]},
         "todo": {"type": "string"},
         "plan": {"type": "string"},

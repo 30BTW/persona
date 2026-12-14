@@ -496,7 +496,7 @@ func TestTodoUpdateTransferSupervision(t *testing.T) {
 		}{
 			{"a lead on main's task", "lead0001", "work0001", "conv1", map[string]any{"direction_id": "lead0001", "notes": "mine now", "transfer_supervision": true}, []string{"supervised by the main conversation (conv1)", "only the main conversation or the owner can move it"}},
 			{"a lead on another lead's task", "lead0001", "lead2001", "lead0002", map[string]any{"direction_id": "lead0001", "transfer_supervision": true}, []string{"supervised by the direction lead lead0002", "only that supervisor, the main conversation, or the owner can move it"}},
-			{"neither main nor lead", "side0001", "sidew001", "side0001", map[string]any{"direction_id": "lead0001", "notes": "take it", "transfer_supervision": true}, []string{"only the main conversation or a direction's lead transfers supervision", "nothing changed"}},
+			{"neither main nor lead", "side0001", "sidew001", "side0001", map[string]any{"direction_id": "lead0001", "notes": "take it", "transfer_supervision": true}, []string{"only the main conversation or a supervisor transfers supervision", "nothing changed"}},
 			{"owner's own to-do", "conv1", "ownr0001", "", map[string]any{"direction_id": "lead0001", "transfer_supervision": true}, []string{"is the owner's own: it stays theirs"}},
 			{"no label to go by", "conv1", "work0001", "conv1", map[string]any{"transfer_supervision": true}, []string{"is filed under no direction", "direction_id"}},
 			{"non-current direction", "conv1", "work0001", "conv1", map[string]any{"direction_id": "side0001", "transfer_supervision": true}, []string{`direction_id "side0001" is not a current direction`}},

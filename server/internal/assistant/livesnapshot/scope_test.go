@@ -74,3 +74,23 @@ func TestScopeSnapshotLeavesOutPersonalTodos(t *testing.T) {
 	}
 
 }
+
+func TestVisibleRechecksPrivateSpaceWithoutChangingCache(t *testing.T) {
+	owner := prompts.SnapshotOwner{Supervisor: "lead"}
+	cached := prompts.Snapshot{Tasks: []prompts.SnapshotTask{{Owner: owner}, {Title: "public"}}, OpenTodos: []prompts.SnapshotOpenTodo{{Owner: owner}}, Approvals: []prompts.SnapshotApproval{{Owner: owner}}, Unaccepted: []prompts.SnapshotAccept{{Owner: owner}}, Asked: []prompts.SnapshotAsked{{Asker: "lead"}}, Plans: []prompts.SnapshotPlan{{Supervisors: []string{"lead"}}}, Needs: []prompts.SnapshotAgent{{Space: "space-alpha"}}}
+	out := Visible(cached, map[string]bool{"lead": true}, func(space string) bool { return space == "space-alpha" })
+	if len(out.Tasks) != 1 || out.Tasks[0].Title != "public" || len(out.OpenTodos)+len(out.Approvals)+len(out.Unaccepted)+len(out.Asked)+len(out.Plans)+len(out.Needs) != 0 {
+		t.Fatal(out)
+	}
+	if got := Visible(cached, nil, nil); len(got.Tasks) != 2 || got.Tasks[0].Owner != owner || len(got.Needs) != 1 {
+		t.Fatal("privacy filter changed cached rows")
+	}
+}
+
+func TestVisiblePrivateAgentWithoutSupervisor(t *testing.T) {
+	cached := prompts.Snapshot{Needs: []prompts.SnapshotAgent{{Space: "private"}, {Space: "public"}}, Working: []prompts.SnapshotAgent{{Space: "private"}}}
+	got := Visible(cached, nil, func(slug string) bool { return slug == "private" })
+	if len(got.Needs) != 1 || got.Needs[0].Space != "public" || len(got.Working) != 0 || len(cached.Needs) != 2 {
+		t.Fatal(got)
+	}
+}

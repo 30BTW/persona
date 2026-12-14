@@ -55,8 +55,9 @@ type leaderReportBook struct {
 }
 
 type leaderReportsTold struct {
-	Reviews map[string]time.Time `json:"reviews"`
-	Stuck   map[string]time.Time `json:"stuck"`
+	Progress map[string]leaderProgress `json:"space_progress,omitempty"`
+	Reviews  map[string]time.Time      `json:"reviews"`
+	Stuck    map[string]time.Time      `json:"stuck"`
 	// Since: when reports started on this hub; a review from before it is history, not news.
 	Since time.Time `json:"since"`
 }
@@ -123,7 +124,7 @@ func (s *Service) leaderReportsLoop(ctx context.Context) {
 // leaderReportsSync tells what the leaders' tasks reached or need since the ledger was last read, and with stuckToo
 // which are stuck (that asks the agents' machines for their sessions: the loop's, not each change's).
 func (s *Service) leaderReportsSync(ctx context.Context, now time.Time, stuckToo bool) {
-	if !s.todoEventsOn() || !s.todosLoaded() {
+	if !s.todosLoaded() {
 		return
 	}
 	b := &s.lreports
@@ -136,11 +137,12 @@ func (s *Service) leaderReportsSync(ctx context.Context, now time.Time, stuckToo
 		return
 	}
 	cfg := s.settings(ctx)
+	seats, _ := s.supervisors(ctx).ActiveSupervisors(ctx)
 	var leads []string
-	for _, id := range cfg.Leaders {
-		if id != "" && id != cfg.Main {
-			leads = append(leads, id)
-		}
+	spaces := map[string]string{}
+	for _, v := range seats {
+		leads = append(leads, v.ID)
+		spaces[v.ID] = v.Space
 	}
 	if len(leads) == 0 {
 		return
@@ -268,7 +270,10 @@ func (s *Service) leaderReportsSync(ctx context.Context, now time.Time, stuckToo
 			key := "stuck|" + t.ID + "|" + now.UTC().Format(time.RFC3339Nano)
 			text := leaderReportText(l, assistantwire.LeaderStuck, t, "", tr.Section)
 			out = append(out, leaderReport(key, lead, assistantwire.LeaderStuck, t, text, now))
-			stuckSigs = append(stuckSigs, superviseSignal{Todo: t.ID, Kind: sigLeaderStuck, Key: key,
+			if s.privateSupervisor(ctx, spaces[lead]) {
+				text = sigLeaderStuck
+			}
+			stuckSigs = append(stuckSigs, superviseSignal{To: cfg.Main, RaisedBy: lead, SpaceSlug: spaces[lead], Todo: t.ID, Kind: sigLeaderStuck, Key: key,
 				Detail: clip(names[lead]+" · "+oneLine(text), 200)})
 		}
 	}
@@ -308,6 +313,15 @@ func (s *Service) leaderReportsSync(ctx context.Context, now time.Time, stuckToo
 		return
 	}
 	for _, r := range out {
+		if !s.todoEventsOn() {
+			break
+		}
+		if slug := spaces[r.Leader]; slug != "" {
+			r.Scope, r.SpaceSlug = "space", slug
+			if s.privateSupervisor(ctx, slug) {
+				r.Text, r.Link = r.Kind, ""
+			}
+		}
 		r.Level = s.leaderReportLevel(ctx, r.Kind)
 		if r.Plan != "" && r.Level == assistantwire.LevelP0 {
 			r.Level = assistantwire.LevelP1 // a plan waiting for Start is P1, as its own push (tasks_plan.go)

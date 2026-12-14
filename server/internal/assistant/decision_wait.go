@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -165,7 +166,7 @@ func (s *Service) sweepWaitingDecisions(now time.Time) {
 		}
 		s.logf("task %s: its decision could wait, but %s: pushed", id, why)
 		if s.heldEscalates(ctx, t, &a) { // held back when it was raised (supervise_review.go)
-			s.escalateToMain(t, t.Supervision.Round, a.Reason, a.Recommend)
+			s.escalateToMain(ctx, cmp.Or(a.RaisedBy, t.Supervision.Supervisor), t, t.Supervision.Round, a.Reason, a.Recommend)
 		}
 	}
 }
@@ -178,10 +179,8 @@ func (s *Service) heldEscalates(ctx context.Context, t Todo, a *acceptAsk) bool 
 	if t.Supervision == nil {
 		return false
 	}
-	if a.RaisedBy != "" {
-		return !s.isMain(ctx, a.RaisedBy)
-	}
-	return s.isLeader(ctx, t.Supervision.Supervisor)
+	role := s.supervisionRoleOf(ctx, cmp.Or(a.RaisedBy, t.Supervision.Supervisor))
+	return role.IsLeader() || role.IsBackground()
 }
 
 // heldForBriefing: a is a decision that waits for a briefing to bring it to the owner.

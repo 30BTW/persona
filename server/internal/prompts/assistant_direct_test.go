@@ -286,3 +286,21 @@ func TestSupervisionPointerReplacesOnlyTheDirectMainPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestContextSpaceSupervisors(t *testing.T) {
+	for _, lang := range directLanguages {
+		for _, direct := range []bool{false, true} {
+			c := AssistantContext{Main: true, Direct: direct, Language: lang.lang, SpaceSupervisors: []BriefLeader{{ID: "lead-space", Name: "Sample", SpaceSlug: "space-alpha", Open: 2, Waiting: 1, Doing: "Review changes"}}}
+			got := RenderAssistantContext(c)
+			for _, part := range []string{"lead-space", "space_slug=space-alpha", "open=2", "waiting=1", "Review changes"} {
+				if !strings.Contains(got, part) {
+					t.Errorf("%s direct=%v missing %s in %q", lang.name, direct, part, got)
+				}
+			}
+			c.Main = false
+			if got := RenderAssistantContext(c); strings.Contains(got, "space-alpha") {
+				t.Error("main snapshot escaped its audience")
+			}
+		}
+	}
+}

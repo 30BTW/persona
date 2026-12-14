@@ -72,7 +72,9 @@ func (b *organizationBuild) makeSupervisorNodes() {
 	main.Drift = orgNoValue[string](orgUnknown, "authoritative_drift_producer_missing", "organization_snapshot")
 	b.addNode(main)
 
-	for _, id := range b.tb.leads {
+	seats, _ := b.s.supervisors(b.ctx).ActiveSupervisors(b.ctx)
+	for _, seat := range seats {
+		id := seat.ID
 		name := strings.TrimSpace(b.names[id])
 		if name == "" {
 			name = strings.TrimSpace(b.titles[id].title)
@@ -81,6 +83,13 @@ func (b *organizationBuild) makeSupervisorNodes() {
 			name = "Direction"
 		}
 		node := orgBaseNode(orgDirectionNodeID(id), "direction", name)
+		if seat.IsSpace() {
+			node.Scope, node.SpaceSlug = "space", seat.Space
+			node.DisplayName = cmp.Or(seat.Name, seat.Space)
+			if b.s.privateSupervisor(b.ctx, seat.Space) {
+				node.DisplayName = b.s.privateSpaceName(b.ctx)
+			}
+		}
 		node.ParentID = orgString(mainID)
 		node.ParentAvailability = orgObserved(orgAvailable, "", "current_direction", nil)
 		node.Conversation = b.link(deeplink.Conversation(id))
@@ -153,6 +162,9 @@ func (b *organizationBuild) todoRuntimeScope(t listedTodo) (string, string, orgA
 	sup := t.Supervision.Supervisor
 	if sup == b.cfg.Main {
 		return mainID, sup, orgObserved(orgAvailable, "", "supervision_supervisor", nil)
+	}
+	if seat, _ := b.s.activeSupervisor(b.ctx, sup); seat.IsSpace() {
+		return orgDirectionNodeID(sup), sup, orgObserved(orgAvailable, "", "supervision_supervisor", nil)
 	}
 	if lead, _, ok := b.s.directionForTodo(b.ctx, t.Todo); ok {
 		return orgDirectionNodeID(lead), lead, orgObserved(orgAvailable, "", "supervision_supervisor", nil)

@@ -302,30 +302,38 @@ func TestHeldDecisionsCardIsRetriedFromThePush(t *testing.T) {
 
 // A lead's decision that can wait stays quiet until its deferred push, then escalates to main once.
 func TestLeaderConversationHeldDecisionEscalatesWhenPushed(t *testing.T) {
-	s, f, todo := newLeaderService(t)
-	briefingOn(s, true)
-	waitsForReview(t, s, f, todo.ID, "两种走法。")
-	args := waitingDecision()
-	args["todo_id"] = todo.ID
-	res, err := runJSON(t, s, "lead1", "task_review", args)
-	if a := askOf(s, todo.ID); err != nil || a == nil || !a.ForBriefing {
-		t.Fatalf("main's needs_user: %s %v, ask %+v", res, err, a)
+	for _, space := range []bool{false, true} {
+		t.Run(map[bool]string{false: "original", true: "USM03"}[space], func(t *testing.T) {
+			s, f, todo := newLeaderService(t)
+			if space {
+				setSettings(t, s, func(v *Settings) { v.Leaders = nil })
+				spaceSupervised(s, "space-alpha", "lead1")
+			}
+			briefingOn(s, true)
+			waitsForReview(t, s, f, todo.ID, "两种走法。")
+			args := waitingDecision()
+			args["todo_id"] = todo.ID
+			res, err := runJSON(t, s, "lead1", "task_review", args)
+			if a := askOf(s, todo.ID); err != nil || a == nil || !a.ForBriefing || a.RaisedBy != "lead1" {
+				t.Fatalf("leader's needs_user: %s %v, ask %+v", res, err, a)
+			}
+			escalated := func() bool {
+				id := superviseSignal{Todo: todo.ID, Kind: sigEscalated}.id()
+				s.supervise.mu.Lock()
+				defer s.supervise.mu.Unlock()
+				_, waits := s.supervise.pending[id]
+				return waits || s.supervise.sent[id] != ""
+			}
+			if escalated() || len(f.noticesTo("conv1")) != 0 {
+				t.Fatalf("a held decision added a supervision stream: %q", f.noticesTo("conv1"))
+			}
+			s.sweepWaitingDecisions(time.Now().Add(decisionWaitFor))
+			if n := deadlinePushes(f, todo.ID); n != 1 {
+				t.Fatalf("%d pushes, want 1", n)
+			}
+			waitFor(t, "the deferred escalation", func() bool { return escalated() && len(f.noticesTo("conv1")) == 1 })
+		})
 	}
-	escalated := func() bool {
-		id := superviseSignal{Todo: todo.ID, Kind: sigEscalated}.id()
-		s.supervise.mu.Lock()
-		defer s.supervise.mu.Unlock()
-		_, waits := s.supervise.pending[id]
-		return waits || s.supervise.sent[id] != ""
-	}
-	if escalated() || len(f.noticesTo("conv1")) != 0 {
-		t.Fatalf("a held decision added a supervision stream: %q", f.noticesTo("conv1"))
-	}
-	s.sweepWaitingDecisions(time.Now().Add(decisionWaitFor))
-	if n := deadlinePushes(f, todo.ID); n != 1 {
-		t.Fatalf("%d pushes, want 1", n)
-	}
-	waitFor(t, "the deferred escalation", func() bool { return escalated() && len(f.noticesTo("conv1")) == 1 })
 }
 
 // A held decision that no briefing brought to the owner is pushed while they still have 11 hours to answer, and its
@@ -553,5 +561,21 @@ func TestMainConversationsHeldDecisionIsNotEscalated(t *testing.T) {
 	defer s.supervise.mu.Unlock()
 	if _, waits := s.supervise.pending[id]; waits || s.supervise.sent[id] != "" {
 		t.Fatal("the main conversation is told of its own decision")
+	}
+}
+
+func TestUSM03Immediate(t *testing.T) {
+	s, f, todo := newLeaderService(t)
+	setSettings(t, s, func(v *Settings) { v.Leaders = nil })
+	spaceSupervised(s, "space-alpha", "lead1")
+	waitsForReview(t, s, f, todo.ID, "Choose a release.")
+	args := rolloutDecision()
+	args["todo_id"] = todo.ID
+	if _, err := runJSON(t, s, "lead1", "task_review", args); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "escalation to main", func() bool { return strings.Contains(strings.Join(f.noticesTo("conv1"), " "), "space-alpha") })
+	if len(f.noticesTo("lead1")) != 0 {
+		t.Fatal("unexpected side delivery")
 	}
 }

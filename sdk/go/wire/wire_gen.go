@@ -1271,6 +1271,7 @@ type TrackKindConfig struct {
 	TagFocus          []string                     `json:"tag_focus"`
 	Rhythms           []map[string]json.RawMessage `json:"rhythms"`
 	Attention         TrackAttention               `json:"attention"`
+	SpacePrivacy      bool                         `json:"space_privacy,omitempty"`
 	Supervision       string                       `json:"supervision"`
 	Usage             []map[string]json.RawMessage `json:"usage"`
 	Assembly          string                       `json:"assembly"`
@@ -9472,18 +9473,20 @@ type LeaderChangedEvent struct {
 // most 300 characters in the owner's language, link the task's PR or delivery link when it has one, at when what it
 // reports happened.
 type LeaderReportEvent struct {
-	ID       string    `json:"id"`
-	Leader   string    `json:"leader"`
-	Kind     string    `json:"kind"`
-	Todo     string    `json:"todo"`
-	Plan     string    `json:"plan,omitempty"`
-	Text     string    `json:"text"`
-	Link     string    `json:"link,omitempty"`
-	At       time.Time `json:"at"`
-	Reached  string    `json:"reached,omitempty"`
-	Doing    string    `json:"doing,omitempty"`
-	NeedsYou string    `json:"needs_you,omitempty"`
-	Links    []string  `json:"links,omitempty"`
+	ID        string    `json:"id"`
+	Leader    string    `json:"leader"`
+	Scope     string    `json:"scope,omitempty"`
+	SpaceSlug string    `json:"space_slug,omitempty"`
+	Kind      string    `json:"kind"`
+	Todo      string    `json:"todo"`
+	Plan      string    `json:"plan,omitempty"`
+	Text      string    `json:"text"`
+	Link      string    `json:"link,omitempty"`
+	At        time.Time `json:"at"`
+	Reached   string    `json:"reached,omitempty"`
+	Doing     string    `json:"doing,omitempty"`
+	NeedsYou  string    `json:"needs_you,omitempty"`
+	Links     []string  `json:"links,omitempty"`
 	// set only while the hub's push tiering (low-distraction switch) is on: P1 for progress, reached and stuck (keep it
 	// in the log and the briefing, alert nobody), P0 for a decision
 	Level string `json:"level,omitempty"`

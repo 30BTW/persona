@@ -499,7 +499,7 @@ func (s *Service) todoReadySupervisor(ctx context.Context, cfg Settings, candida
 		if id == "" || id == cfg.Main || id == cfg.BackgroundSupervisor || s.isLeaderRef(id) {
 			return false
 		}
-		if s.isLeader(ctx, id) {
+		if s.supervisionRoleOf(ctx, id).IsLeader() {
 			return true
 		}
 		if m := s.directionMachine(ctx, cfg, id); m != "" {
@@ -534,10 +534,10 @@ func (s *Service) todoReadySupervisor(ctx context.Context, cfg Settings, candida
 	}
 	if candidate.PartOf != "" {
 		if root, ok := s.todoNow(candidate.PartOf); ok {
-			if sup := supervisorOf(root); s.isLeader(ctx, sup) {
+			if sup := supervisorOf(root); s.supervisionRoleOf(ctx, sup).IsLeader() {
 				return sup
 			}
-			if s.isLeader(ctx, root.Origin) {
+			if s.supervisionRoleOf(ctx, root.Origin).IsLeader() {
 				return root.Origin
 			}
 		}
@@ -551,9 +551,9 @@ func (s *Service) todoReadySupervisor(ctx context.Context, cfg Settings, candida
 			continue
 		}
 		lead := ""
-		if sup := supervisorOf(dep); s.isLeader(ctx, sup) {
+		if sup := supervisorOf(dep); s.supervisionRoleOf(ctx, sup).IsLeader() {
 			lead = sup
-		} else if s.isLeader(ctx, dep.Origin) {
+		} else if s.supervisionRoleOf(ctx, dep.Origin).IsLeader() {
 			lead = dep.Origin
 		}
 		if lead == "" {

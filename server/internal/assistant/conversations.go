@@ -1583,7 +1583,9 @@ func (s *Service) toolConversationsList(ctx context.Context, self string, args j
 		if c.Agent == "codex" {
 			marks = append(marks, "codex")
 		}
-		if sp := spaceOf(c); sp != callerSpace {
+		if seat, ok := s.activeSupervisor(ctx, c.SessionID); ok && seat.IsSpace() {
+			marks = append(marks, "leader", "space:"+seat.Space)
+		} else if sp := spaceOf(c); sp != callerSpace {
 			marks = append(marks, "space:"+cmp.Or(sp, "main"))
 		}
 		fmt.Fprintf(&b, "- %s 「%s」", c.SessionID, name)

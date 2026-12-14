@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .names import camel, go_field, lower_camel
@@ -38,6 +38,7 @@ class Field:
     nullable: bool = False  # a property accepting an explicit null
     legacy_type: str = ""  # x-legacy-type: preserve legacy Go/Swift/Kotlin field type while schema accepts Bindable*
     go_field_name: str = ""  # x-go-field: disambiguate colliding JSON property names in Go's flat union struct
+    side: str = ""  # Optional properties used only by the plugin protocol.
 
 
 def legacy_type_ref(legacy: str) -> TypeRef:
@@ -302,7 +303,9 @@ def load(schema_dir: Path, schema_files: list[str], *, shared: tuple[str, ...] =
                     raise SchemaError(f"{name}.{fname}: required nullable fields support booleans")
                 field = Field(fname, field_type, fname in req, fs.get("description", ""),
                               bool(fs.get("x-go-pointer")), fs.get("const"), nullable,
-                              fs.get("x-legacy-type", ""), fs.get("x-go-field", ""))
+                              fs.get("x-legacy-type", ""), fs.get("x-go-field", ""), fs.get("x-side", ""))
+                if field.side and (field.side not in SIDES or field.required):
+                    raise SchemaError(f"{name}.{fname}: x-side must be plugin and the field must be optional")
                 if field_type.kind == "bool" and field_type.ref and (field.pointer or (field.required and not nullable)):
                     raise SchemaError(f"{name}.{fname}: an x-tristate field is optional or explicitly nullable "
                                       "and takes no x-go-pointer")
@@ -473,7 +476,7 @@ def reserved_keys(defs: dict[str, Def], d: Def) -> list[str]:
 
 def for_apps(defs: dict[str, Def]) -> dict[str, Def]:
     """The definitions the apps read: none of a plugin-side file's, which the apps' own may not refer to."""
-    apps = {n: d for n, d in defs.items() if not d.side}
+    apps = {n: replace(d, fields=[f for f in d.fields if not f.side]) for n, d in defs.items() if not d.side}
 
     def refs(t: TypeRef):
         while t is not None:

@@ -85,6 +85,8 @@ type orgConcurrency struct {
 }
 
 type orgNode struct {
+	Scope                 string                     `json:"scope,omitempty"`
+	SpaceSlug             string                     `json:"space_slug,omitempty"`
 	ID                    string                     `json:"id"`
 	ParentID              *string                    `json:"parent_id"`
 	ParentAvailability    orgAvailability            `json:"parent_availability"`

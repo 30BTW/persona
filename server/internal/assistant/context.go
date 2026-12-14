@@ -103,6 +103,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 				c.Directions = append(c.Directions, prompts.ContextDirection{ID: id, Name: names[id]})
 			}
 		}
+		c.SpaceSupervisors = s.supervisorSummaries(ctx, time.Now(), true)
 	case c.Leader:
 		c.LeaderName = s.leaderNames(ctx, []string{p.SessionID})[p.SessionID]
 		c.LeaderStatus = s.directionStatus(ctx, p.SessionID)
@@ -140,6 +141,7 @@ func (s *Service) directionClearSnapshotWith(ctx context.Context, machine, sessi
 	if s.isMain(ctx, session) {
 		s.addSourceSyncToSnapshot(ctx, &snapshot)
 	}
+	snapshot = livesnapshot.Visible(snapshot, s.privateSeats(ctx, session), nil)
 	text := livesnapshot.Fit(livesnapshot.Scope(snapshot, session), autonomy.SnapshotBudget(cfg.OrchestrationPolicy, snapshotBudget))
 	text = appendSnapshotSection(text, prompts.RenderDirectionNotes(s.directionPrompt(ctx, session)))
 	text = appendSnapshotSection(text, s.leaderRulebooksSectionWith(ctx, machine, session, dedup))
@@ -261,7 +263,8 @@ func (s *Service) contextSnapshotRev(ctx context.Context, scope string, backgrou
 		return "", 0
 	}
 	cfg := s.settings(ctx)
-	out := *snap
+	viewer, _ := s.activeSupervisor(ctx, self)
+	out := livesnapshot.Visible(*snap, s.privateSeats(ctx, self), func(slug string) bool { return slug != viewer.Space && s.privateSupervisor(ctx, slug) })
 	out.Now = time.Now().In(zoneOf(cfg.Timezone))
 	out.Language = answerLanguage(s.hello(ctx).Locale)
 	// The recently notified list is read live (the cached snapshot may be 45 s behind), from the log's in-memory view
@@ -547,7 +550,7 @@ func (s *Service) snapshotAgents(ctx context.Context, devices []Device, web stri
 				continue
 			}
 			c.State = c.FoldedState()
-			a := prompts.SnapshotAgent{Label: agentLabel(c), Machine: m.ID, Session: short(c.SessionID),
+			a := prompts.SnapshotAgent{Space: runSpace(c), Label: agentLabel(c), Machine: m.ID, Session: short(c.SessionID),
 				Link: sessionLink(web, m.ID, c.SessionID, false), Ultracode: ultracodeState(c.Ultracode), Plan: snapshotPlan(c)}
 			w := c.Work
 			if w != nil && w.Phase != proto.WorkWorking {
@@ -606,47 +609,11 @@ func (s *Service) connectorSnapshots(ctx context.Context) []connector.SnapshotDa
 	return res.Snapshots
 }
 
-// snapshotChats is the unread chats in the connectors' live states, nil when none answered.
 func snapshotChats(live []connector.SnapshotData) *prompts.SnapshotChats {
-	var out *prompts.SnapshotChats
-	for _, d := range live {
-		if d.Chats == nil {
-			continue
-		}
-		if out == nil {
-			out = &prompts.SnapshotChats{}
-		}
-		for _, c := range d.Chats.AtMe {
-			out.AtMe = append(out.AtMe, prompts.SnapshotChat{Name: c.Name, Unread: c.Unread, Preview: clip(oneLine(c.Preview), 40)})
-		}
-		for _, c := range d.Chats.Other {
-			out.Other = append(out.Other, prompts.SnapshotChat{Name: c.Name, Unread: c.Unread})
-		}
-	}
-	return out
+	return livesnapshot.Chats(live)
 }
-
-// snapshotCalendar is the rest of today's meetings in the connectors' live states, nil when none answered.
 func snapshotCalendar(live []connector.SnapshotData, now time.Time) *prompts.SnapshotCalendar {
-	var out *prompts.SnapshotCalendar
-	for _, d := range live {
-		if d.Meetings == nil {
-			continue
-		}
-		if out == nil {
-			out = &prompts.SnapshotCalendar{}
-		}
-		for _, m := range d.Meetings {
-			if m.End.After(now) {
-				out.Events = append(out.Events, prompts.SnapshotEvent{Start: m.Start.In(now.Location()), End: m.End.In(now.Location()),
-					Title: clip(oneLine(m.Title), 40)})
-			}
-		}
-	}
-	if out != nil {
-		sort.SliceStable(out.Events, func(i, j int) bool { return out.Events[i].Start.Before(out.Events[j].Start) })
-	}
-	return out
+	return livesnapshot.Calendar(live, now)
 }
 
 // followingInboxItems returns listed copies of the open matters waiting on the other side or back with the user for a
@@ -796,18 +763,7 @@ func (s *Service) snapshotPlans(ctx context.Context, loc *time.Location, now tim
 			continue
 		}
 		seen[it.Ref] = true
-		sp := prompts.SnapshotPlan{ID: p.ID, At: p.CreatedAt.In(loc), Tasks: len(p.Tasks)}
-		for _, t := range p.Tasks {
-			if len(sp.Titles) == 3 {
-				break
-			}
-			title := clip(oneLine(t.Title), 30)
-			if t.AgyMode != nil && *t.AgyMode != "" {
-				title += " [agy:" + *t.AgyMode + "]"
-			}
-			sp.Titles = append(sp.Titles, title)
-		}
-		out = append(out, sp)
+		out = append(out, planSnapshotRow(p, loc))
 	}
 	total := len(out)
 	if len(out) > 5 {
@@ -825,4 +781,22 @@ func ultracodeState(v *bool) string {
 		return "on"
 	}
 	return "off"
+}
+
+// Keep every supervisor for privacy checks even when only three titles are shown.
+func planSnapshotRow(p *TaskPlan, loc *time.Location) prompts.SnapshotPlan {
+	sp := prompts.SnapshotPlan{ID: p.ID, At: p.CreatedAt.In(loc), Tasks: len(p.Tasks)}
+	for _, t := range p.Tasks {
+		if t.Supervisor != "" {
+			sp.Supervisors = append(sp.Supervisors, t.Supervisor)
+		}
+		if len(sp.Titles) < 3 {
+			title := clip(oneLine(t.Title), 30)
+			if t.AgyMode != nil && *t.AgyMode != "" {
+				title += " [agy:" + *t.AgyMode + "]"
+			}
+			sp.Titles = append(sp.Titles, title)
+		}
+	}
+	return sp
 }

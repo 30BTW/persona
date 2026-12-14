@@ -24,11 +24,11 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 	if !ok { // the briefing module is off: no wait rows to work out
 		return nil, nil
 	}
-	ids := make([]string, 0, len(cfg.Leaders)+1)
+	var ids []string
 	if cfg.Main != "" {
 		ids = append(ids, cfg.Main)
 	}
-	for _, id := range cfg.Leaders {
+	for _, id := range s.supervisors(ctx).ActiveIDs(ctx) {
 		if id != "" && !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
@@ -45,6 +45,9 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 	byID := make(map[string]int, len(ids))
 	for i, id := range ids {
 		dirs[i] = prompts.BriefDirection{ID: id, Name: names[id], Owner: id == cfg.Main, Link: sessionLink(web, s.directionMachine(ctx, cfg, id), id, true)}
+		if seat, _ := s.activeSupervisor(ctx, id); seat.IsSpace() {
+			dirs[i].Scope, dirs[i].SpaceSlug = "space", seat.Space
+		}
 		byID[id] = i
 	}
 	directionOf := func(t Todo) (int, bool) {
@@ -184,6 +187,12 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 		dirs[i].Waits = append(dirs[i].Waits, w)
 	}
 	for i := range dirs {
+		if s.privateSupervisor(ctx, dirs[i].SpaceSlug) {
+			dirs[i].More = len(dirs[i].Waits)
+			dirs[i].Waits = nil
+			dirs[i].Link = ""
+			continue
+		}
 		waits.FoldDirection(&dirs[i])
 	}
 	return dirs, s.briefDisabledRoutines(ctx, now, l, names)

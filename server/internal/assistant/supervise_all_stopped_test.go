@@ -276,8 +276,8 @@ func TestGoldenAllStopped(t *testing.T) {
 		Detail: "box/leader: agent: waiting for the worker\nbox/worker: agent: waiting for the leader"}}
 	worker := prompts.RenderWorkerSupervise(entries)
 	golden(t, "task_leader.all_stopped", worker)
-	// Both recipients keep the same facts and action. Supervisors receive the
-	// action in their stable system policy, not on every supervision event.
+	// Both recipients keep the same diagnosis. The worker golden above and the
+	// supervisor policy below use different wording for the same recovery steps.
 	_, clause, ok := strings.Cut(worker, ": all participants")
 	if !ok {
 		t.Fatal("missing diagnosis")
@@ -295,8 +295,9 @@ func TestGoldenAllStopped(t *testing.T) {
 	if strings.Contains(supervisor, action) {
 		t.Fatal("supervision event repeated the handling policy")
 	}
-	if !strings.Contains(prompts.RenderSupervisionInstructions(), action) {
-		t.Fatal("supervisor system policy lost the task-leader action")
+	const policy = "Check each stated wait below. Resolve missing handoffs or decisions via task tools. Waiting on another stopped participant makes no progress. Verify before restarting."
+	if !strings.Contains(prompts.RenderSupervisionInstructions(), "`all_stopped`: "+policy) || strings.Contains(supervisor, policy) {
+		t.Fatal("all_stopped recovery steps must appear only in the supervisor system policy")
 	}
 }
 

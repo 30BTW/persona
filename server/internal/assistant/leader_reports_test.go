@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -72,38 +73,54 @@ func TestLeaderReportsReachedAndDecisionOncePerReview(t *testing.T) {
 }
 
 func TestLeaderReportsStuckOncePerDay(t *testing.T) {
-	e := directionEnv(t, &memStore{})
-	e.leaders("conv_lead_a")
-	e.f.setSessions("mac", proto.Session{MachineID: "mac", SessionID: "s-idle", State: proto.StateIdle},
-		proto.Session{MachineID: "mac", SessionID: "s-run", State: proto.StateWorking})
-	idle := e.leaderTask("Stopped unfinished", "conv_lead_a")
-	running := e.leaderTask("Running for days", "conv_lead_a")
-	offline := e.leaderTask("On a machine that does not answer", "conv_lead_a")
-	e.s.todos.mu.Lock()
-	e.s.todos.todos[idle].Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-idle"}}
-	e.s.todos.todos[running].Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-run"}}
-	e.s.todos.todos[offline].Agents = []TodoAgent{{MachineID: "gone", SessionID: "s-x"}}
-	e.s.todos.mu.Unlock()
-	start := time.Now()
+	for _, space := range []bool{false, true} {
+		t.Run(map[bool]string{false: "original", true: "USM04"}[space], func(t *testing.T) {
+			e := directionEnv(t, &memStore{})
+			if space {
+				setSettings(t, e.s, func(v *Settings) { v.Main = "conv_main" })
+				spaceSupervised(e.s, "space-alpha", "conv_lead_a")
+				e.s.noteConversationSpaces(t.Context(), []db.ConversationSpace{{MachineID: e.s.settings(t.Context()).MachineID, SessionID: "conv_lead_a", Space: "space-alpha"}})
+			} else {
+				e.leaders("conv_lead_a")
+			}
+			e.f.setSessions("mac", proto.Session{MachineID: "mac", SessionID: "s-idle", State: proto.StateIdle},
+				proto.Session{MachineID: "mac", SessionID: "s-run", State: proto.StateWorking})
+			idle := e.leaderTask("Stopped unfinished", "conv_lead_a")
+			running := e.leaderTask("Running for days", "conv_lead_a")
+			offline := e.leaderTask("On a machine that does not answer", "conv_lead_a")
+			e.s.todos.mu.Lock()
+			e.s.todos.todos[idle].Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-idle"}}
+			e.s.todos.todos[running].Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-run"}}
+			e.s.todos.todos[offline].Agents = []TodoAgent{{MachineID: "gone", SessionID: "s-x"}}
+			e.s.todos.mu.Unlock()
+			start := time.Now()
 
-	if got := e.reports(start.Add(119*time.Minute), true); len(got) != 0 {
-		t.Fatalf("under two hours: %+v", got)
-	}
-	got := e.reports(start.Add(121*time.Minute), true)
-	if len(got) != 1 || got[0].Todo != idle || got[0].Kind != "stuck" || !strings.Contains(got[0].Text, "Stopped unfinished") {
-		t.Fatalf("stuck: %+v", got)
-	}
-	first := got[0].ID
-	if got = e.reports(start.Add(3*time.Hour), true); len(got) != 0 {
-		t.Fatalf("stuck again within the day: %+v", got)
-	}
-	// Only the loop reads stuck tasks (it asks the machines): a change's read does not.
-	if got = e.reports(start.Add(60*time.Hour), false); len(got) != 0 {
-		t.Fatalf("a change's read told stuck: %+v", got)
-	}
-	got = e.reports(start.Add(50*time.Hour), true)
-	if len(got) != 1 || got[0].Todo != idle || got[0].ID == first {
-		t.Fatalf("the next day: %+v", got)
+			if got := e.reports(start.Add(119*time.Minute), true); len(got) != 0 {
+				t.Fatalf("under two hours: %+v", got)
+			}
+			got := e.reports(start.Add(121*time.Minute), true)
+			if len(got) != 1 || got[0].Todo != idle || got[0].Kind != "stuck" || !strings.Contains(got[0].Text, "Stopped unfinished") {
+				t.Fatalf("stuck: %+v", got)
+			}
+			if space && got[0].SpaceSlug != "space-alpha" {
+				t.Fatal(got)
+			}
+			if space {
+				waitForLeaderStuck(t, e.s, idle, "[space:space-alpha]")
+			}
+			first := got[0].ID
+			if got = e.reports(start.Add(3*time.Hour), true); len(got) != 0 {
+				t.Fatalf("stuck again within the day: %+v", got)
+			}
+			// Only the loop reads stuck tasks (it asks the machines): a change's read does not.
+			if got = e.reports(start.Add(60*time.Hour), false); len(got) != 0 {
+				t.Fatalf("a change's read told stuck: %+v", got)
+			}
+			got = e.reports(start.Add(50*time.Hour), true)
+			if len(got) != 1 || got[0].Todo != idle || got[0].ID == first {
+				t.Fatalf("the next day: %+v", got)
+			}
+		})
 	}
 }
 

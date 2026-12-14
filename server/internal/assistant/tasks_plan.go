@@ -986,15 +986,16 @@ func samePendingWork(pending, release PlanTask) bool {
 		reflect.DeepEqual(pending.Workspace, release.Workspace)
 }
 
-// planSupervisor validates an optional initial leader assignment. A lead may name itself; main may choose
-// a current lead explicitly. Omission uses the planning lead, or main for an ordinary conversation.
+// Main and active supervisors can delegate to each other. Omission keeps the default assignment.
 func (s *Service) planSupervisor(ctx context.Context, self, lead string) (string, error) {
 	lead = strings.TrimSpace(lead)
 	switch {
 	case lead == "" || lead == self:
 		return "", nil
-	case !s.isMain(ctx, self):
-		return "", errors.New("supervisor: only the main conversation may name another leader; omit it to keep this direction lead as supervisor")
+	case !s.supervises(ctx, self):
+		return "", errors.New("supervisor: only the main conversation or a supervisor may delegate")
+	case s.isMain(ctx, lead):
+		return lead, nil
 	}
 	if err := s.validateSupervisorLead(ctx, lead); err != nil {
 		return "", fmt.Errorf("supervisor: %w", err)

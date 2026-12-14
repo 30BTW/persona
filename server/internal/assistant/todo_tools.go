@@ -559,7 +559,7 @@ func (s *Service) toolTodoCreate(ctx context.Context, machine, self string, args
 		if ok, outcome, err := s.confirmOutbound(ctx, machine, self, "todo_create", "", title, args); err != nil || !ok {
 			return todoNotAllowed(outcome, err)
 		}
-		leader = s.isLeader(ctx, self)
+		leader = s.supervisionRoleOf(ctx, self).IsLeader()
 		piece = !leader && row.PartOf != "" && self != "" && s.workerRefusal(ctx, machine, self) == nil
 		if leader || piece {
 			row.Origin, row.Quiet = self, s.quietTask(ctx, self)
@@ -635,6 +635,9 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 	if !ok {
 		return "", fmt.Errorf("no to-do %q: todo_list has their ids", a.ID)
 	}
+	if seat, _ := s.activeSupervisor(ctx, self); seat.IsSpace() && supervisorOf(t) != "" && supervisorOf(t) != self && !s.governsSpaceTask(ctx, self, t) {
+		return "", errors.New("the task is supervised by another conversation")
+	}
 	now, loc := time.Now(), s.location(ctx)
 	var outward outboundReply
 	if a.OutwardReply != nil {
@@ -668,6 +671,9 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 		{"direction_id", a.DirectionID, func(v string) error {
 			dir := strings.TrimSpace(v)
 			e.DirectionID = &dir
+			if seat, _ := s.activeSupervisor(ctx, dir); a.TransferSupervision && (seat.IsSpace() || s.isMain(ctx, dir)) {
+				return nil
+			}
 			return s.checkTodoDirectionLabel(ctx, dir)
 		}},
 		{"conversation_id", a.ConversationID, func(v string) error {
@@ -722,6 +728,11 @@ func (s *Service) toolTodoUpdate(ctx context.Context, machine, self string, args
 			return "", err
 		}
 	}
+	if e.DirectionID != nil {
+		if seat, _ := s.activeSupervisor(ctx, *e.DirectionID); seat.IsSpace() || s.isMain(ctx, *e.DirectionID) {
+			*e.DirectionID = ""
+		}
+	}
 	if ok, outcome, err := s.confirmOutbound(ctx, machine, self, "todo_update", "", t.Title, args); err != nil || !ok {
 		return todoNotAllowed(outcome, err)
 	}
@@ -774,9 +785,9 @@ func (s *Service) checkTodoDirectionLabel(ctx context.Context, dir string) error
 
 func (s *Service) planTodoSupervisionMove(ctx context.Context, self string, t Todo, label *string) (tododir.MovePlan, error) {
 	cfg := s.settings(ctx)
-	return tododir.PlanSupervisionMove(self, cfg.Main, todoDirRef(t), label,
+	return tododir.PlanSupervisionMove(self, cfg.Main, todoDirRef(t).WithinScope(s.governsSpaceTask(ctx, self, t)), label,
 		func(id string) bool { return s.isMain(ctx, id) },
-		func(id string) bool { return s.isLeader(ctx, id) },
+		func(id string) bool { return s.supervisionRoleOf(ctx, id).IsLeader() },
 		func(id string) string { return s.conversationPhrase(ctx, id) },
 		func(target string) error { return s.transferTarget(ctx, cfg, target) })
 }

@@ -1310,6 +1310,7 @@ export interface TrackKindConfig {
   tag_focus: string[];
   rhythms: (Record<string, unknown>)[];
   attention: TrackAttention;
+  space_privacy?: boolean;
   supervision: string;
   usage: (Record<string, unknown>)[];
   assembly: string;
@@ -9876,6 +9877,8 @@ export interface LeaderChangedEvent {
 export interface LeaderReportEvent {
   id: string;
   leader: string;
+  scope?: string;
+  space_slug?: string;
   kind: string;
   todo: string;
   plan?: string;
