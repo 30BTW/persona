@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -906,7 +907,27 @@ func (t *sshTunnel) dialBudget(ctx context.Context) (context.Context, context.Ca
 	return context.WithTimeout(ctx, dialTimeout)
 }
 
+const (
+	sshForwardPortMin    = 49152
+	sshForwardPortMax    = 65535
+	sshForwardPortProbes = 16
+)
+
+// freeLoopbackAddr picks a free loopback TCP address for the local forward.
+// Probing random dynamic ports avoids OS bind(0) allocators (such as Linux's
+// first-free odd-port scan) handing the just-closed port right back to a
+// concurrent listener while the tunnel starts and authenticates.
 func freeLoopbackAddr() (string, error) {
+	for range sshForwardPortProbes {
+		port := sshForwardPortMin + rand.N(sshForwardPortMax-sshForwardPortMin+1)
+		ln, err := osproc.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			continue
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+		return addr, nil
+	}
 	ln, err := osproc.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", err
@@ -998,7 +1019,7 @@ func (t *sshTunnel) close() {
 
 func (t *sshTunnel) localBindBusy() bool {
 	low := strings.ToLower(t.stderr.String())
-	return strings.Contains(low, "address already in use")
+	return strings.Contains(low, "address already in use") || strings.Contains(low, "only one usage of each socket address")
 }
 
 // dialTCP connects to ssh's local -L listener, waiting briefly while ssh finishes authenticating and binds the port.
@@ -1158,7 +1179,7 @@ func withSSHTunnel[T any](c *Config, cfg SSH, bin string, keep bool, run func(*s
 		if keep && err == nil {
 			return result, nil
 		}
-		retry := err != nil && attempt == 1 && channelClosed(t.done) && t.localBindBusy()
+		retry := err != nil && attempt == 1 && t.localBindBusy()
 		client.CloseIdleConnections()
 		t.close()
 		if !retry {
