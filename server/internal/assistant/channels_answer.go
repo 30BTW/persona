@@ -14,10 +14,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// heldBy is the card that holds the conversation's turn, if any. Not one asked without waiting (its turn ended when it
-// went up, and its closing words are the answer: ask_later.go), nor a prepared approval whose original tool call was
-// released (kept waiting a day after its initial wait: a detachable command or message_send card, #29260) or ended. In
-// its initial wait, or with no local coordinator state (a restart before journal restoration), a card holds the run.
+// heldBy is the card that holds the conversation's turn, if any: not one asked without waiting (its closing words are
+// the answer: ask_later.go), nor a released prepared approval (#29260) or an ended one; an initial wait holds the run.
 func (s *Service) heldBy(ctx context.Context, machine, session string) *proto.Interaction {
 	var res struct {
 		Interactions []proto.Interaction `json:"interactions"`
@@ -148,6 +146,9 @@ func (s *Service) checkChannelRun(id string) (unrelated bool) {
 	}
 	res := snap.Decide(rd, look)
 	if res == nil {
+		c.mu.Lock()
+		prog.unsettled = time.Time{} // still waiting: a settle mark from before the wait must not end the turn early
+		c.mu.Unlock()
 		return
 	}
 	if res.Note != "" && channel.Placeholder(res.Answer) {
@@ -183,9 +184,8 @@ func (s *Service) checkChannelRun(id string) (unrelated bool) {
 	return s.finishChannelRun(r, res)
 }
 
-// askAgain sends the conversation of a turn that ended without an answer (nothing, or a placeholder like "No
-// response requested.") a message asking for it, once; the run then waits for that turn. False when it was not
-// sent (a coding agent's conversation is not asked: the message would land in its work).
+// askAgain asks the conversation of a turn that ended without an answer (nothing, or a placeholder) for one, once;
+// the run waits for that turn. False when not sent (a coding agent's conversation: the message would land in its work).
 func (s *Service) askAgain(ctx context.Context, r *channel.Run, prog *chanLive, last int, history string, renumbered bool) bool {
 	if r.TargetKind == channel.TargetAgent {
 		return false
@@ -461,8 +461,7 @@ func (s *Service) channelTurnEnded(ctx context.Context, machine, session string)
 	}
 }
 
-// emptyAnswer is what a channel is told of a turn that ended without words: why it stopped, when the conversation
-// says (an API error, an interruption), so the owner need not open the app to find out.
+// emptyAnswer tells a channel of a turn that ended without words, with why it stopped when the conversation says.
 func emptyAnswer(l i18n.Lang, stopped string) string {
 	if stopped = strings.TrimSpace(stopped); stopped != "" {
 		return i18n.T(l, "assistant-channels_runs.no_text_stopped", i18n.Args{"reason": stopped})
