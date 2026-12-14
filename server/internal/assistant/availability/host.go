@@ -47,8 +47,8 @@ type Host interface {
 	OpenTasks() int
 	// QueuedConversations is Service.availabilityQueued: the conversations with system messages waiting now (1 uses).
 	QueuedConversations(ctx context.Context, now time.Time) []QueuedNow
-	// RenameRound is Service.availRoundRenamed: the open round of machine's conversation session is to's when it is
-	// from's (1 uses).
+	// RenameRound is Service.availRoundRenamed: the round of machine's new conversation session (the open one, else the
+	// latest that ended) is to's when it is from's (1 uses).
 	RenameRound(machine string, session string, from string, to string) bool
 	// StartRound is Service.availRoundStarts (1 uses).
 	StartRound(machine string, session string, source string, at time.Time)

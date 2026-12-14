@@ -163,9 +163,10 @@ func (c *Component) AvailInput(machine, session, source string, now time.Time) {
 	b.inputs[k] = availInput{source: source, until: now.Add(AvailInputFor)}
 }
 
-// AvailStartedBy: the manager itself started machine's assistant conversation session for source (the background
-// supervisor, supervise_background.go). Its first round is that source's, not RoundOther as a new conversation's
-// is: the id is known only once the start answered, by when the round may already have been seen starting.
+// AvailStartedBy: machine's assistant conversation session was just started for source: by the manager itself (the
+// background supervisor, supervise_background.go) or for the owner (RoundOwner, start.go launchAppConversation). Its
+// first round is that source's, not RoundOther as a new conversation's is: the id is known only once the start
+// answered, by when the round may already have been seen starting, or even ending.
 func (c *Component) AvailStartedBy(machine, session, source string, now time.Time) {
 	if machine == "" || session == "" || source == "" {
 		return

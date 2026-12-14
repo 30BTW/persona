@@ -10,6 +10,8 @@
   "launcher_no_substitute": "{launcher} is unavailable on {machine}, and no configured substitute can run this assistant chat there, so this message wasn’t sent. Choose a launcher in Model configuration › Main chat.",
   "launcher_swapped": "{launcher} can’t run assistant chats on {machine}, so this runs on {to}",
   "launcher_swapped_model": "{launcher} can’t run assistant chats on {machine}, so this runs on {to} with its default model ({model} isn’t in its list)",
+  "launcher_limit_backup": "{launcher} has reached its usage limit, so this new chat runs on the backup {to}",
+  "launcher_unavailable_backup": "{launcher} is unavailable right now, so this new chat runs on the backup {to}",
   "model_missing": "{model} is no longer available from {launcher}, so this message uses its default model",
   "model_quota_unavailable": "{model} has reached its usage limit. Choose another model or try again after its quota resets.",
   "manual_quota_no_launcher": "No reachable Antigravity launcher is available to check.",

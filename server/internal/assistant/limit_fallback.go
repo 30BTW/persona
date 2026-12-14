@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -217,15 +218,9 @@ func (s *Service) limitFallbackTarget(ctx context.Context, machine, sid string, 
 		if name == current.Launcher {
 			continue
 		}
-		if h, found := s.models().LauncherHealth(ctx, current.Machine, name); found && h.Unusable() && !h.AgyQuota() {
-			skipped = append(skipped, name+": "+cmp.Or(h.Kind, h.State))
+		if why := s.limitFallbackPassedOver(ctx, current.Machine, name, current.Model); why != "" {
+			skipped = append(skipped, name+": "+why)
 			continue
-		}
-		if current.Model != "" {
-			if until, cooling := s.models().ModelCapacityCooldown(ctx, current.Machine, name, "", current.Model, time.Now()); cooling {
-				skipped = append(skipped, name+": capacity_cooldown until "+until.UTC().Format(time.RFC3339))
-				continue
-			}
 		}
 		target, err := s.logicalTarget(ctx, current.Machine, name)
 		if err != nil {
@@ -239,6 +234,84 @@ func (s *Service) limitFallbackTarget(ctx context.Context, machine, sid string, 
 		return name, strings.Join(skipped, "; ")
 	}
 	return "", strings.Join(skipped, "; ")
+}
+
+// limitFallbackPassedOver says why launcher name on machine cannot take a conversation running model now: its health
+// there shows it unusable (an Antigravity quota is per model and is left to its own checks), or model is cooling down
+// on it. "" when it can.
+func (s *Service) limitFallbackPassedOver(ctx context.Context, machine, name, model string) string {
+	if h, found := s.models().LauncherHealth(ctx, machine, name); found && h.Unusable() && !h.AgyQuota() {
+		return cmp.Or(h.Kind, h.State)
+	}
+	if model != "" {
+		if until, cooling := s.models().ModelCapacityCooldown(ctx, machine, name, "", model, time.Now()); cooling {
+			return "capacity_cooldown until " + until.UTC().Format(time.RFC3339)
+		}
+	}
+	return ""
+}
+
+// limitFallbackStartLauncher: params are a new conversation's start on machine, resolved for purpose from Model
+// configuration, not picked by the owner (startOnResult says when). When the launcher they resolved to is one its
+// health already shows unusable there (a usage limit until its reset, a failing gateway), the conversation starts on
+// the first launcher of assistant.limit_fallbacks that can take it, with that launcher's default model and effort,
+// rather than sending its first message into a refusal it would then have to fall back from. Nothing is moved back
+// later (its launcher note names a usage limit only when that is what the health shows, and otherwise just says the
+// launcher is unavailable): the conversation stays where it started, as one moved by an explicit switch does, and the next new
+// conversation reads the health again, so one started after the reset runs on the configured launcher. With the
+// setting off, no launcher able to take it, or an Antigravity quota (per model: FinishMainChatModel's own check),
+// params are left as they are.
+func (s *Service) limitFallbackStartLauncher(ctx context.Context, machine, purpose string, params map[string]any) {
+	name, _ := params["launcher"].(string)
+	if name == "" || proto.IsExternalLauncher(name) {
+		return
+	}
+	h, found := s.models().LauncherHealth(ctx, machine, name)
+	if !found || !h.Unusable() || h.AgyQuota() {
+		return
+	}
+	v := s.settings(ctx)
+	if !autonomy.LimitFallbacksOn(v.OrchestrationPolicy, v.LimitFallbacksOff, v.LimitFallbacks) {
+		return
+	}
+	auto := autonomy.LimitFallbacksAuto(v.OrchestrationPolicy, v.LimitFallbacksOff, v.LimitFallbacks)
+	model, _ := params["model"].(string)
+	current := models.ConversationExecution{Machine: machine, Launcher: name, Model: model}
+	var skipped []string
+	for _, to := range s.models().LimitFallbackOrder(ctx, current, limitFallbacksOf(v), h.Kind == models.ErrKindUsageLimit, auto, maxLimitFallbacks, s.launchers) {
+		if to == name || proto.IsExternalLauncher(to) {
+			continue
+		}
+		if why := s.limitFallbackPassedOver(ctx, machine, to, ""); why != "" {
+			skipped = append(skipped, to+": "+why)
+			continue
+		}
+		next := maps.Clone(params)
+		next["launcher"] = to
+		delete(next, "model")
+		delete(next, "effort")
+		delete(next, "service_tier")
+		if err := s.models().ApplyModel(ctx, purpose, next); err != nil {
+			skipped = append(skipped, to+": "+err.Error())
+			continue
+		}
+		if _, err := s.models().FinishMainChatModel(ctx, machine, purpose, next, false); err != nil {
+			skipped = append(skipped, to+": "+err.Error())
+			continue
+		}
+		clear(params)
+		maps.Copy(params, next)
+		used, _ := params["launcher"].(string)
+		s.logf("limit fallback: new conversation on %s: %s is %s, starting on %s", machine, name, cmp.Or(h.Kind, h.State), used)
+		note := "assistant-start.launcher_unavailable_backup"
+		if h.Kind == models.ErrKindUsageLimit {
+			note = "assistant-start.launcher_limit_backup"
+		}
+		models.LeaveLauncherNote(ctx, i18n.T(s.lang(ctx), note, i18n.Args{"launcher": name, "to": used}))
+		return
+	}
+	s.logf("limit fallback: new conversation on %s: %s is %s, and no backup launcher can take it (%s)", machine, name,
+		cmp.Or(h.Kind, h.State), cmp.Or(strings.Join(skipped, "; "), "none listed but its own"))
 }
 
 // limitFallbackStart moves a stopped conversation to a backup launcher in a durable FirstTurn batch. The continuation

@@ -161,20 +161,26 @@ func (s *Service) availRoundStarts(machine, session, source string, at time.Time
 	b.rounds[[2]string{machine, session}] = availRound{source: source, started: at}
 }
 
-// availRoundRenamed makes the open round of machine's conversation session to's when it is from's (a round seen
-// starting before its source was known); false when none is open or it has another source.
+// availRoundRenamed makes the round of machine's new conversation session to's when it is from's (a round seen
+// starting before its source was known): the open one, else, with none open, the latest that ended (a first message
+// a usage limit refused at once can end before its start answers); false when there is none or it has another source.
 func (s *Service) availRoundRenamed(machine, session, from, to string) bool {
 	b := &s.avail
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.init()
 	k := [2]string{machine, session}
-	round, open := b.rounds[k]
-	if !open || round.source != from {
+	book := b.rounds
+	round, found := book[k]
+	if !found {
+		book = b.ended
+		round, found = book[k]
+	}
+	if !found || round.source != from {
 		return false
 	}
 	round.source = to
-	b.rounds[k] = round
+	book[k] = round
 	return true
 }
 
