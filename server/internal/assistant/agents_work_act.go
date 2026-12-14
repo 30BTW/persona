@@ -474,17 +474,11 @@ func workResolutionSends(ix proto.Interaction, r proto.Resolution) bool {
 		return false
 	}
 	items, only := parseWorkResolution(ix, r)
-	if len(items) == 0 {
-		return false
-	}
-	if len(only) == 1 {
-		for _, a := range []string{answerSkip, answerNotNow, answerStop, answerHold, answerWait} {
-			if only[a] {
-				return false
-			}
-		}
-	}
-	return true
+	return len(items) > 0 && !workDefers(only) && !(len(only) == 1 && only[answerWait])
+}
+
+func workDefers(only map[string]bool) bool {
+	return len(only) == 1 && (only[answerSkip] || only[answerNotNow] || only[answerStop] || only[answerHold])
 }
 
 // openCard puts w's questions on a card for c (the next snapshot carries it). Returns the card's id.
@@ -608,7 +602,7 @@ func (s *Service) workAnswerCommit(ctx context.Context, id string, r proto.Resol
 	case len(items) == 0:
 		done(nil)
 		return true, nil
-	case len(only) == 1 && (only[answerSkip] || only[answerNotNow] || only[answerStop] || only[answerHold]):
+	case workDefers(only):
 		line := workT(s.lang(ctx), "you_skipped")
 		if err := s.deferWorkCard(ctx, ix, line); err != nil {
 			return true, err

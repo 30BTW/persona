@@ -1385,6 +1385,10 @@ func (e *interactionExpectation) attribute() {
 }
 
 func (s *Service) resolveAttributed(ctx context.Context, ix proto.Interaction, r proto.Resolution, remember, steer bool) (bool, error) {
+	// A standalone receipt is itself a turn. Keep manager-only decisions local.
+	if ix.ToolName == workCardTool && !workResolutionSends(ix, r) {
+		r.ReceiptMessage, r.AttachReceipt = "", false
+	}
 	resolve := func(beforeRelease func()) error {
 		expected := &interactionExpectation{occurrence: &ix, supervisorDecision: r.Allow != nil || r.Approve != nil, beforeRelease: beforeRelease}
 		return s.resolveAnswerAt(context.Background(), ix.ID, r, remember, nil, nil, expected)

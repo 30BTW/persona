@@ -1104,22 +1104,21 @@ func brokenModelCardFixture(t *testing.T, supervised bool) (*Service, *fakeHub, 
 		putTodo(s, todo)
 	}
 
-	question := workT("en", "model_error_ask", map[string]any{"error": testBrokenModelRouteError})
-	w := proto.WorkState{
-		Phase:  proto.WorkBlocked,
-		On:     proto.WaitUser,
-		TurnAt: turn,
-		Questions: []proto.Question{{
-			Question: question,
-			Options:  []proto.QuestionOption{{Label: answerLabel("en", answerHandled)}, {Label: answerLabel("en", answerSkip)}},
-		}},
+	return s, f, todo, pendingModelCard(t, s, row)
+}
+
+func pendingModelCard(t *testing.T, s *Service, row proto.Session) proto.Interaction {
+	t.Helper()
+	w, _, _ := triageRules(row, time.UTC, "en")
+	if w == nil || len(w.Questions) != 1 {
+		t.Fatalf("missing model question: %+v", w)
 	}
-	ix := workCard("mac", row, w, "work_broken_model")
+	w.TurnAt = row.UpdatedAt
+	ix := workCard("mac", row, *w, "work_broken_model")
 	w.InteractionID = wireids.InteractionID(ix.ID)
-	entry := db.SessionWork{MachineID: "mac", SessionID: row.SessionID, TurnAt: turn, InteractionID: ix.ID, Work: w}
 	s.work.mu.Lock()
 	s.work.init()
-	s.work.entries[[2]string{"mac", row.SessionID}] = &entry
+	s.work.entries[[2]string{"mac", row.SessionID}] = &db.SessionWork{MachineID: "mac", SessionID: row.SessionID, TurnAt: w.TurnAt, InteractionID: ix.ID, Work: *w}
 	s.work.cards[ix.ID] = ix
 	s.work.loaded = true
 	s.work.mu.Unlock()
@@ -1127,7 +1126,41 @@ func brokenModelCardFixture(t *testing.T, supervised bool) (*Service, *fakeHub, 
 		_, err := s.workAnswer(ctx, ix.ID, r)
 		return err
 	}})
-	return s, f, todo, ix
+	return ix
+}
+
+func TestModelFailureTriageSupervisorReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		option  int
+		receipt bool
+	}{
+		{"defer", 1, false}, {"continue", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, todo, ix := brokenModelCardFixture(t, true)
+			q := ix.Questions[0]
+			if ix.ToolName != workCardTool || len(q.Options) != 2 || q.Options[1].Action != proto.QuestionOptionDefer {
+				t.Fatalf("unexpected triage: %+v", ix)
+			}
+			ok, sent, err := s.answerQuestion(t.Context(), ix.MachineID, ix.SessionID, ix.ID, map[string]string{q.Question: q.Options[tc.option].Label}, "", todo.Origin)
+			if err != nil || !ok || sent != tc.receipt || len(s.workCards()) != 0 {
+				t.Fatalf("answered=%v receipt=%v err=%v sends=%v", ok, sent, err, f.sentToAgents())
+			}
+			if !tc.receipt {
+				e, found := s.workEntry([2]string{ix.MachineID, ix.SessionID})
+				if !found || !e.Work.Deferred || e.WakeAt != nil || len(f.sentToAgents()) != 0 {
+					t.Fatalf("dismissal woke child: %+v sends=%v", e, f.sentToAgents())
+				}
+				return
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if len(f.agentSent) != 2 || !strings.HasPrefix(stringOf(f.agentSent[0]["client_msg_id"]), "work-answer:") || !strings.HasPrefix(stringOf(f.agentSent[1]["client_msg_id"]), "card-receipt-") {
+				t.Fatalf("expected answer then attribution: %v", f.agentSent)
+			}
+		})
+	}
 }
 
 func TestModelRouteCustomAnswerHandsOffToSupervisor(t *testing.T) {
@@ -1270,29 +1303,8 @@ func TestModelRouteFallbackUnavailableRefusesTypedContinue(t *testing.T) {
 	ft.d.setSessions("mac", []proto.Session{row})
 	f.setSessions("mac", row)
 
-	question := workT("en", "model_error_ask", map[string]any{"error": fallbackRouteError})
-	w := proto.WorkState{
-		Phase:  proto.WorkBlocked,
-		On:     proto.WaitUser,
-		TurnAt: turn,
-		Questions: []proto.Question{{
-			Question: question,
-			Options:  []proto.QuestionOption{{Label: answerLabel("en", answerSkip)}},
-		}},
-	}
-	ix := workCard("mac", row, w, "work_fallback_unavailable")
-	w.InteractionID = wireids.InteractionID(ix.ID)
-	s.work.mu.Lock()
-	s.work.init()
-	s.work.entries[[2]string{"mac", row.SessionID}] = &db.SessionWork{MachineID: "mac", SessionID: row.SessionID, TurnAt: turn, InteractionID: ix.ID, Work: w}
-	s.work.cards[ix.ID] = ix
-	s.work.loaded = true
-	s.work.mu.Unlock()
-	putPending(s, &pending{ix: ix, local: func(ctx context.Context, r proto.Resolution) error {
-		_, err := s.workAnswer(ctx, ix.ID, r)
-		return err
-	}})
-
+	ix := pendingModelCard(t, s, row)
+	question := ix.Questions[0].Question
 	err := s.resolve(ix.ID, proto.Resolution{Answers: map[string]string{question: answerLabel("en", answerHandled)}})
 	var rpcErr *rpc.Error
 	if !errors.As(err, &rpcErr) || rpcErr.Code != errModelRouteUnavailable.Code {
@@ -1309,35 +1321,18 @@ func TestStoppedAgentWorkCardDismissClearsNeedsYou(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	s := ft.s
 	turn := time.Now().UTC().Truncate(time.Second)
-	row := stopped("s1", "API Error: model unavailable")
+	row := apiErrorTurn("s1", "API Error: model unavailable")
 	row.MachineID, row.Status, row.State = "mac", proto.StatusOffline, proto.StateOffline
 	row.UpdatedAt = turn
 	row.Capabilities = &proto.SessionCapabilities{Read: true, Terminal: true}
 	row.ReadOnlyReason = "stopped"
 	ft.d.setSessions("mac", []proto.Session{row})
 
-	question := "The model service failed. What next?"
-	w := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, TurnAt: turn, Questions: []proto.Question{{
-		Question: question,
-		Options:  []proto.QuestionOption{{Label: answerLabel("en", answerHandled)}, {Label: answerLabel("en", answerSkip)}},
-	}}}
-	ix := workCard("mac", row, w, "work_stopped")
+	ix := pendingModelCard(t, s, row)
+	question := ix.Questions[0].Question
 	if ix.Questions[0].Options[0].Action != "" || ix.Questions[0].Options[1].Action != proto.QuestionOptionDefer {
 		t.Fatalf("work-card actions were not explicit: %+v", ix.Questions[0].Options)
 	}
-	w.InteractionID = wireids.InteractionID(ix.ID)
-	entry := db.SessionWork{MachineID: "mac", SessionID: row.SessionID, TurnAt: turn, InteractionID: ix.ID, Work: w}
-	s.work.mu.Lock()
-	s.work.init()
-	s.work.entries[[2]string{"mac", row.SessionID}] = &entry
-	s.work.cards[ix.ID] = ix
-	s.work.loaded = true
-	s.work.mu.Unlock()
-	putPending(s, &pending{ix: ix, local: func(_ context.Context, r proto.Resolution) error {
-		_, err := s.workAnswer(context.Background(), ix.ID, r)
-		return err
-	}})
-
 	before := listed(t, s, "mac", row.SessionID)
 	if before.State != proto.StateNeedsYou || before.PendingInteractions != 1 || !agentArchiveBusy(before) {
 		t.Fatalf("pending stopped session: state %s, pending %d, busy %v", before.State, before.PendingInteractions, agentArchiveBusy(before))
