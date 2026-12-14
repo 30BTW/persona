@@ -602,7 +602,7 @@ final class LiveConnection {
     /// Round trip of the last answered ping.
     private(set) var rtt: TimeInterval?
     /// The hub turned the socket's credential down (401 on the handshake): a revoked device, or a pairing token past its
-    /// grace (docs/protocol/protocol.md「临时配对」). Retrying alone will not fix it; the app says Pairing Expired (ConnectionStatus) and
+    /// grace (docs/protocol/protocol.md「Temporary pairing」). Retrying alone will not fix it; the app says Pairing Expired (ConnectionStatus) and
     /// tries again only slowly (`rejectedRetry`). Cleared once a socket opens, and by `connect` (paired again).
     private(set) var rejected = false { didSet { if rejected != oldValue { onChange?() } } }
     static let rejectedRetry: TimeInterval = 60
@@ -722,7 +722,7 @@ final class LiveConnection {
         open()
     }
 
-    /// The device traded the token this socket uses (`old`, its pairing token) for its own (docs/protocol/protocol.md「临时配对」):
+    /// The device traded the token this socket uses (`old`, its pairing token) for its own (docs/protocol/protocol.md「Temporary pairing」):
     /// the same address or route goes on with `new`, at once while it is up (the hub cuts the old one's sockets after a
     /// short grace). The broadcast stream stays ours: it is the same hub. False when the socket is not on `old`.
     @discardableResult

@@ -5,7 +5,7 @@ Last reviewed: 2026-10-31, against the routes, event emission and database recor
 All JSON fields are snake_case. Times are RFC3339 (UTC). HTTP `listen` defaults to `:18660`; TLS is turned on explicitly with `public.tls_listen` and serves HTTPS / WSS. Over the public internet IPv6 is preferred; see [network.md](../operations/network.md) for configuration and firewall rules.
 
 
-### 客户端密码登录
+### Client password sign-in
 
 An administrator sets the connection password and turns on password sign-in in the admin console's Devices page, under Client password sign-in. The connection password is separate from the administrator password and uses RFC 9807 OPAQUE;
 the password participates in the computation only in the browser where it is entered, and both the registration and sign-in endpoints reject a `password` field. The server stores the OPAQUE registration record and the server key material,
@@ -157,7 +157,7 @@ The client may send `"replaces":"<this device's previous credential id>"` on `PO
   a link code `jx_…` can only `POST /api/v1/peer/pair`; every other API is 403. In a group only the **primary hub** accepts App credentials: a member forwards App requests unchanged (with `Authorization`)
   to the primary, and when it joins it hands the credentials it has issued (hashes) to the primary, so devices paired with the member keep working. When the primary is unreachable, the member returns
   `503 {"code":"center_unreachable","center":{"hub_id","name"}}`.
-- Public authentication failures are counted per IPv4 address and per IPv6 /64, and the ban check runs before the database lookup; `429 rate_limited` carries `Retry-After` in seconds. LAN / VPN is not counted. Parameters are in [network configuration](../operations/network.md#hubjson-网络配置).
+- Public authentication failures are counted per IPv4 address and per IPv6 /64, and the ban check runs before the database lookup; `429 rate_limited` carries `Retry-After` in seconds. LAN / VPN is not counted. Parameters are in [network configuration](../operations/network.md#hubjson-network-configuration).
 - Services (separate processes such as the assistant) connect to the hub's bus with a different token (`jb_…`), which can only open `GET /api/v1/bus`. See "Bus" below.
 - Requests may send `Accept-Language: zh-Hans|en|ja` (the full list a browser sends is also accepted; the first entry is taken and falls back per [i18n.md](i18n.md)): human-readable text in that response (`error`, status descriptions) uses that language. `code` does not change; clients still branch on `code`. Without it, the user's language is used (see `client_hello.locale` in "Client capabilities and heartbeat").
 - Every response carries `X-Request-Id`. A request may send `X-Client-Request-Id` (4–32 hex characters / `-`), and the hub then uses it (`docs/server/server.md`, "Operations").
@@ -514,8 +514,6 @@ Persona Link's active `link` / passive `service` machines, and nodes forwarded t
 
 `POST /api/v1/machines/{mid}/link-switch` (#10662): a signed-in full device switches an ssh computer to Persona Link; the admin page's `POST /api/v1/admin/machines/{mid}/link-switch` does the same. Both answer 202 `{link_switch}` at once, 409 `{code}` when it cannot start (`in_progress`, or the reason below) and 403 for any other device, including one signed in with a pairing code it has not traded yet. Each machine in the list carries `link_switch` `{available, reason?, phase?, error?, rollback_unconfirmed?, at?}` for an ssh computer its manager connects itself, and for an hour after a switch ended: `phase` is `checking` / `installing` / `connecting` / `rolling_back` / `succeeded` / `failed`; `reason` (why not available) and `error` (why a switch failed) are codes the clients put in their own words (`offline`, `unsupported_os`, `link_unavailable`, `hub_old`, `pending`, `custom_node`, `busy`, `in_progress`, `no_systemd`, `linger_off`, `existing_link`, `no_node`, `unsafe_permissions`, `no_package`, `hub_unanswered`, `transfer_failed`, `install_failed`, `link_timeout`, `config_changed`, `interrupted`, `unknown`). An older manager leaves the field out and clients offer nothing. The steps, what runs on the computer and the rollback are in [link.md](../operations/link.md) "Switching from SSH".
 
-<a id="临时配对"></a>
-
 ### Temporary pairing
 
 `POST /api/v1/auth/pair-codes` accepts two kinds of callers: **loopback source + master token** (`personad hub pair`), or **a signed-in `full` device token** (any source, #2731: the web client's **Settings › Devices › Connect a new device**).
@@ -671,8 +669,6 @@ Errors include `400 invalid_ssh_host`, `invalid_id` and `invalid_name`, `502 ssh
 `ssh_resolve`, `ssh_refused`, `ssh_unreachable` and `ssh_failed`, `503 ssh_unavailable` (the built-in manager is
 away or too old) and `ssh_missing` (SSH client missing), and `504 ssh_timeout`. The `error` gives a localized reason.
 Hub Admin offers the same setup through its session and CSRF boundary ([admin.md](../operations/admin.md) "API").
-
-<a id="候选地址"></a>
 
 ### Candidate addresses
 
@@ -2155,8 +2151,6 @@ Delivery and fallback rules:
 - Compatibility of the pushes: an app that doesn't register the feature gets none and isn't waited for, so with only such apps a request is handed back as before; an older hub drops the unknown feature name, so nothing waits and nothing is pushed; `fleet.clients` keeps `elicitation` meaning a connected app and adds `elicitation_push`, which a manager from before it ignores (it hands such a request back as before) and an older hub never sends.
 
 The new fields are stored in the existing interaction JSON payload; no database migration is needed. In-package protocol checks and items not yet signed off are in the [Claude integration doc](../integrations/claude-integration.md#mcp-elicitation-hooks).
-
-<a id="工作区看板"></a>
 
 ## Saved Agent searches
 
@@ -7068,7 +7062,7 @@ The interaction-queue methods of `app.call` (`interactions.answer`…) only move
 The Inbox belongs to the assistant (2026-11-04, `docs/assistant/inbox.md` ("Ownership: the manager owns the Inbox")); the hub only handles its sources, and the message shapes are in `assistantwire/inbox.go`.
 Since 2026-11-04 the knowledge base belongs to the assistant (`docs/assistant/knowledge.md` ("Who owns what")): the hub only provides sources (`app.call connectors.*`), and when its own features need to read the knowledge base it asks the assistant (`kb.*`).
 Extensions can also call six public knowledge base methods through their own RPC (#1908): the hub first checks the `kb.read` / `kb.write` actually granted, then asks the assistant on their behalf.
-This does not bring back the assistant's old `app.call kb.*` tool chain. Fields, paging and permissions are in the [extensions doc](../extensions/extensions.md#知识库-rpc1908).
+This does not bring back the assistant's old `app.call kb.*` tool chain. Fields, paging and permissions are in the [extensions doc](../extensions/extensions.md#knowledge-base-rpc-1908).
 The assistant uses `app.call connectors.owner {}` to get minimal metadata about the owner's own sources, `{sources:[{source,handles:[{kind,value}]}]}`; currently the hub provides the configured email addresses, and returns no account credentials.
 The assistant's dedicated one-way events `kb.changed {kind,id,what}` and `kb.forgotten {source}` are sent only by the current assistant connection; the hub turns them into `event.kb.*` only for extension subscribers granted `kb.read`, and doesn't broadcast them to the App.
 `assistant.entries.changed` follows the same private extension-event path with `assistant.entries.read`; it carries only the entry ID, the appended record ID and the status (wrong, or a managed rulebook write's active or superseded with its `rulebook`) (see [extensions.md](../extensions/extensions.md) "Unified entries ledger").
@@ -8345,7 +8339,7 @@ On a Lark gateway error, the plugin returns 502 `{"error"}`; when the gateway it
 | POST | `/api/v1/lark/conversations/{id}/settings` | `{"done"?,"pinned"?,"flagged"?,"muted"?,"label_ids"?}` → gateway `PATCH settings` (isArchived / isShortcut / isFlagged / isMuted / labelIds; labelIds is the full set) |
 | POST | `/api/v1/lark/conversations/{id}/unread` | `{"unread":true}` marks unread / `false` clears unread |
 | GET | `/api/v1/lark/conversations/{id}/messages?before=&after=&around=&limit=&topic=` | `{"messages":[LarkMessage],"has_older","has_newer","older_cursor","newer_cursor"}`, oldest→newest; no cursor = latest page; `around=<read position+1>` opens from the first unread message; `topic=1` fetches a topic group's topic list (backward paging only) |
-| GET | `/api/v1/lark/messages/{id}/thread?before=&limit=` | messages in a topic / reply thread, same format as above; supports only backward paging with `before`, reading the latest page without a cursor; no `after`, since upstream provides no forward pagination or cursor; see [Topic pagination limits](../extensions/feishu.md#话题分页限制h06) |
+| GET | `/api/v1/lark/messages/{id}/thread?before=&limit=` | messages in a topic / reply thread, same format as above; supports only backward paging with `before`, reading the latest page without a cursor; no `after`, since upstream provides no forward pagination or cursor; see [Topic pagination limits](../extensions/feishu.md#topic-pagination-limit-h06) |
 | POST | `/api/v1/lark/conversations/{id}/messages` | `{"text","client_id"?,"mentions"?}` sends as the user, returning `{"ok":true,"message_id"?}`. `client_id` is an App-generated UUID passed as is to the gateway's `clientId` and stored with a receipt on the hub: resending the same message with the same id sends only one; missing or non-UUID values are generated by the hub. `mentions` is `[{"user_id","name"}]` (at most 100; exceeding the limit or missing `user_id` / `name` returns 400); `text` must contain literal `@name`; the hub doesn't rewrite text and passes it as is to the gateway's `mentions`; @everyone is `{"user_id":"all","name":"所有人"}` ("everyone") |
 | POST | `/api/v1/lark/messages/{id}/replies` | `{"text","thread"?,"client_id"?,"mentions"?}` replies to this message as the user, returning `{"ok":true,"message_id"?}`. `thread=false` (default) quotes it in the original chat; `thread=true` sends into its topic (a top-level message in a regular group becomes the root of a new topic; in a topic group it goes into its topic). Proxies gateway `POST /messages/{id}/replies`, passing `client_id` as is as `clientId` and saving a receipt; `mentions` as in the previous row. The target may be a root message or a reply in a topic; upstream resolves topic ownership. Empty `text` returns 400 |
 | GET | `/api/v1/lark/conversations/{id}/members?q=&limit=` | members for @mentions: `{"members":[{"user_id","name","avatar"?}]}`. Empty `q` lists members; non-empty searches names / group nicknames / pinyin; `limit` defaults to 50, at most 200; `name` prefers the group nickname, falling back to display name |

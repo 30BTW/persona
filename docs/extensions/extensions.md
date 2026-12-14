@@ -786,8 +786,6 @@ Scopes cover what an extension calls with its token. The owner's own answers tha
   The `hub_api` grant covers every scope but those named-only scopes: upgrading from `hub_api` to a new version that asks for only a few scopes needs no new consent, unless one of them is one of those named-only scopes (which `added_permissions` then lists); the reverse does.
 - The permission summary includes the scopes (normalized: sorted, deduplicated); for extensions without `hub` the summary is the same as before. An upgrade that adds scopes needs consent again, and `added_permissions` shows "Use more of the hub's features".
 
-<a id="知识库-rpc1908"></a>
-
 ### Knowledge base RPC (#1908)
 
 An extension's program can call the methods below directly, without passing a token over HTTP. Permissions are still declared only in `permissions.hub`; the hub checks against the permissions actually granted,
@@ -895,7 +893,7 @@ The person's summary.md shows it under its own headings, every line labelled wit
   "inferences":[{"text":"Prefers written updates","basis":"asked for a written summary after three of four calls","sources":["chats/<dm id>"]}],
   "commitments":[{"text":"Send the review notes","owes":"user","due":"2026-11-20","sources":["chats/<dm id>/messages/2026-11-04.md"]}]}}
 ```
-Protection rules, which entities they apply to, encryption of the owner's identity and history limits are in [Knowledge base](../assistant/knowledge.md#扩展整理知识库1908). The owner's aliases are edited by the user in the assistant settings;
+Protection rules, which entities they apply to, encryption of the owner's identity and history limits are in [Knowledge base](../assistant/knowledge.md#extensions-organizing-the-knowledge-base-1908). The owner's aliases are edited by the user in the assistant settings;
 there is no separate RPC for extensions to write the owner's identity.
 
 Subscription example:

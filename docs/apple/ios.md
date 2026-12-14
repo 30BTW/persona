@@ -1,6 +1,6 @@
 # iOS / watchOS App
 
-The "Connect Persona Server" sheet offers password login by default: enter the HTTPS address, then in the system login window type the connection password the administrator set; a one-time authorization code and PKCE bring you back to the App. The password is verified with OPAQUE and the plaintext is never uploaded; device credentials keep the existing independent revocation mechanism. QR-code scanning and the manual token entry remain available. See the [protocol](../protocol/protocol.md#客户端密码登录). <!-- i18n-ignore -->
+The "Connect Persona Server" sheet offers password login by default: enter the HTTPS address, then in the system login window type the connection password the administrator set; a one-time authorization code and PKCE bring you back to the App. The password is verified with OPAQUE and the plaintext is never uploaded; device credentials keep the existing independent revocation mechanism. QR-code scanning and the manual token entry remain available. See the [protocol](../protocol/protocol.md#client-password-sign-in).
 
 XcodeGen source is `apple/project.yml`, generating `apple/Persona.xcodeproj` (generated files are not committed). iOS 18.6 / watchOS 10 (iOS 26-only APIs fall back before iOS 26, #6730: `apple/Persona/DesignSystem/SystemCompat.swift`, `docs/lessons/ios.md` "iOS 18.6 floor"; the watch App must install on older watches stuck on watchOS 10), Swift 6, default MainActor isolation. Depends on MarkdownUI.
 Performance rules, budgets and how to measure: `docs/apple/performance.md` (read before changing `apple/` code).
@@ -3445,11 +3445,9 @@ Like Telegram: network trouble shows no banner; **the page title becomes "small 
   `-showConnectionAddresses YES` to give the hub-level group's addresses every outcome in turn, made up and kept (screenshots; real tries are not taken while it is on);
   `-simulateOffline YES` makes NWPathMonitor treat the network as unavailable (the simulator always has the Mac's network). Mock slow / offline switches are in `docs/operations/testing.md`.
 
-<a id="ssh-隧道直连不通时的后备891"></a>
-
 ## SSH tunnels (fallback when direct connections fail, #891)
 
-When a device cannot reach the hub address, connect through an SSH server. For the mechanism, server setup and security, see [network.md, "Connecting to hub through SSH"](../operations/network.md#经-ssh-隧道连-hub直连不通时的后备); this section covers the App side.
+When a device cannot reach the hub address, connect through an SSH server. For the mechanism, server setup and security, see [network.md, "Connecting to hub through SSH"](../operations/network.md#connecting-to-hub-through-ssh-fallback-when-direct-access-fails); this section covers the App side.
 
 - **Code**: the tunnel itself is in the shared package `apple/Packages/PersonaSSH` (swift-nio-ssh + Network.framework, shared by iOS and Mac, not linked into the watch);
   App-side `Persona/App/SSHTunnels.swift` (one tunnel per hub, `SSHKeys`; routing via `AppModel.routePicker(_:)` in

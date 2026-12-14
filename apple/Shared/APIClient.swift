@@ -1770,7 +1770,7 @@ nonisolated struct APIClient: Sendable {
 
     /// A QR code's modules as the hub draws them: rows of "0" / "1".
     struct QRRows: Decodable, Hashable, Sendable { var size: Int; var rows: [String] }
-    /// A one-time pairing code (`jp_…`, ten minutes, traded once) for another device (docs/protocol/protocol.md「临时配对」).
+    /// A one-time pairing code (`jp_…`, ten minutes, traded once) for another device (docs/protocol/protocol.md「Temporary pairing」).
     struct PairCode: Decodable, Hashable, Sendable {
         var token: String
         var expiresAt: Date

@@ -2311,7 +2311,7 @@ TEST_RUNNER_PERSONA_MOCK_HUB=http://127.0.0.1:<port> TEST_RUNNER_PERSONA_SHOTS=<
 - Covered: the Today section's switch mirroring the watch and today's day listed once, paused by a call, the consent sheet before the first start (Not Now, the switch asking first, Agree), Erase Last 10 Minutes reaching the hub as an erased gap, the recap ready (a time chip opening the transcript at its line), being written and failed with Retry, the largest text size, a page without all-day recording unchanged, and a hub without the flag. Screenshots go to `TEST_RUNNER_PERSONA_SHOTS` as `allday-<appearance>-<name>.png`; run once per appearance (switch it with `simctl ui`).
 - The watch's side has no UI test: screenshot it with the watch arguments in the End-to-end table's Watch row. `RecordingDayStreamTests` (unit tests) runs the watch-to-phone stream in process.
 
-## SSH tunnels (`apple/Packages/PersonaSSH`, [network.md](network.md#经-ssh-隧道连-hub直连不通时的后备))
+## SSH tunnels (`apple/Packages/PersonaSSH`, [network.md](network.md#connecting-to-hub-through-ssh-fallback-when-direct-access-fails))
 
 **Package tests** (real sshd + mock hub, no root, no local SSH-config changes):
 
@@ -2693,7 +2693,9 @@ hosting controller for compatible desktop composers (`LayoutIsland`, `DesignSyst
 iOS shell and regular-width card inputs retain their original tree: single-line→key-bar card, separate hosting controller makes long-text accessibility snapshots hang, so this isolation optimization does not apply.
 `ComposerGrowTests` verifies multiline growth, above keyboard, shrink to one line, compact and regular-width iOS navigation.
 
-### 全页面性能 UI 测试（#5730）
+<a id="全页面性能-ui-测试5730"></a>
+
+### Performance UI tests for every page (the previous tracker's #5730)
 
 `./scripts/app/perf-test.sh [launch|agents|assistant|composer|inbox|settings|machines|sidebar …]` runs with an optimized Debug build, an independent mock per suite and a shared simulator lock. Point `PERF_SIM` at an existing dedicated simulator; `PERF_ONLY=PerfMachinesTests/testMachineDetailScroll` runs a single case; use `PERF_SKIP_BUILD=1` only after confirming DerivedData matches the current source. Both compilation and execution go through `xcode-slot`; the script refuses to overwrite an existing output directory.
 

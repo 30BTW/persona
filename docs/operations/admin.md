@@ -15,7 +15,7 @@ The desktop app opens it in its own window beside the Assistant window, so follo
 The **Devices** page (「设备」) lets you set a separate client connection password and enable password sign-in for the web and mobile clients. Setup and sign-in use OPAQUE; the connection password plaintext is never uploaded; <!-- i18n-ignore -->
 the admin password still uses the existing admin-console sign-in, and the two are not shared. Password sign-in requires trusted HTTPS; loopback on the local machine is usable for development.
 When changing the password or toggling the switch, you can check **Also sign out all devices** (「同时退出所有设备」) to revoke the device credentials of phones, watches, browsers and computer links; leaving it unchecked keeps the existing sign-ins. <!-- i18n-ignore -->
-After password sign-in is turned off, QR scanning or a pairing link still works. For the detailed endpoints and the mobile authorization flow, see [Protocol](../protocol/protocol.md#客户端密码登录). <!-- i18n-ignore -->
+After password sign-in is turned off, QR scanning or a pairing link still works. For the detailed endpoints and the mobile authorization flow, see [Protocol](../protocol/protocol.md#client-password-sign-in).
 
 ## Access scope `admin.access`
 

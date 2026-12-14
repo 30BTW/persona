@@ -1155,14 +1155,12 @@ If `kb.ai` is omitted, use `inbox.triage_ai`, then `ai`. `attachment_days_by_sou
 `kb.history` turns on the history import (off when missing; `docs/operations/config.md`). `kb.lark_minutes` turns on the Lark minutes and document-title import ("Lark minutes and documents" above; off when missing).
 `enabled: false` disables everything. Only the manager reads this section ("Who owns what" above; the hub neither reads it nor hands it over), and its model configuration takes `kb.ai` as the default for the `kb.*` purposes.
 
-<a id="扩展整理知识库1908"></a>
-
 ## Extensions organizing the knowledge base (#1908)
 
 Extensions can call `kb.list`, `kb.recent`, `kb.get`, `kb.day`, `kb.search`, `kb.update`, `kb.owner` directly over RPC without a full hub token.
 The hub checks the extension's actually granted `kb.read` / `kb.write`, then forwards to the manager owning the knowledge base, including when it runs on another machine.
 `kb.write` does not include read permission. Legacy `hub_api` HTTP and RPC remain available, but internal calls such as `kb.forget` and `kb.posts_*` are not exposed to extensions.
-For parameters, pagination, errors and event subscriptions, see [Extensions](../extensions/extensions.md#知识库-rpc1908).
+For parameters, pagination, errors and event subscriptions, see [Extensions](../extensions/extensions.md#knowledge-base-rpc-1908).
 
 ### Corrections, locks and unlinking
 

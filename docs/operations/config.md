@@ -241,7 +241,7 @@ The sections that are a manager's (whose assistant it is, `ai`, `agents`, `inbox
 
 - First run writes only the local machine (`kind: local`, id is the host name); the generated `public_url` is the HTTP address for that host name, only a private-network compatibility endpoint. TLS is off by default; the example explicitly enables `:18662` (an example port, changeable). Configure other machines and domains yourself.
 - `listen` is the retained HTTP listener, default `:18660`; `public_url` goes into the QR code's `url` and the candidate list. Existing iOS / Watch clients still need it to point to a reachable private-network / VPN address.
-- For each `public` and `security` setting, its defaults, and how to allow traffic, see [network configuration](network.md#hubjson-网络配置). Candidate addresses are sent only after authentication.
+- For each `public` and `security` setting, its defaults, and how to allow traffic, see [network configuration](network.md#hubjson-network-configuration). Candidate addresses are sent only after authentication.
 - `security.private_network_only` (optional, off): office network mode, where nothing of the hub reaches or answers the internet and pushes go only through the hub's own APNs key, content-free; see [Office network mode](network.md#office-network-mode).
 - `security.proxy_protocol` (optional, omitted by default): with same-machine port forwarding, a reverse tunnel, or nginx `stream` passthrough in front of the hub, public connections all look like loopback to the hub.
   Set `{"from": ["127.0.0.1/32"]}`: connections from these upstreams must carry a PROXY header (v1 / v2), and the hub checks the real source in the header; `listeners` defaults to only `tls`.
