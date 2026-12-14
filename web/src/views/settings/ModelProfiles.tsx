@@ -1268,7 +1268,7 @@ function ModelProfilesForOwner({
           )}
           {!profile.active && profile.trial && (
             <div data-testid="model-profile-trial" className="mb-4 rounded-control bg-inset px-3 py-2 text-label">
-              <p className="font-medium text-ink">
+              <p className="text-ink">
                 {t("settings-modelprofiles.trial_summary", {
                   days: profile.trial.days,
                   dispatches: profile.trial.dispatches,

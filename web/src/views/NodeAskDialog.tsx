@@ -80,7 +80,7 @@ function ConfirmAsk({ ask }: { ask: Extract<NodeAsk, { kind: "confirm" }> }) {
         </>
       }
     >
-      <p className="text-sm leading-relaxed text-ink-2">{ask.body}</p>
+      <p className="text-meta leading-relaxed text-ink-2">{ask.body}</p>
     </Dialog>
   );
 }

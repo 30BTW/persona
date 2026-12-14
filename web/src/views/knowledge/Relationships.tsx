@@ -184,7 +184,7 @@ function RemovalDialog({ intent, open, auth, current, onRefreshed, onClose, onCo
     {(phase === "confirm" || phase === "retry-write") && <Button tone="danger" onClick={() => void remove()}>{t(phase === "confirm" ? "knowledge-relationships.remove" : "knowledge-relationships.retry_remove")}</Button>}
     {(phase === "read-error" || phase === "unconfirmed") && <Button onClick={retryRead}>{t("knowledge-relationships.retry_read")}</Button>}
   </>}>
-    <div className="space-y-3 break-words text-sm leading-relaxed text-ink-2">
+    <div className="space-y-3 break-words text-meta leading-relaxed text-ink-2">
       <p>{t("knowledge-relationships.confirm", { first: intent.ends[0].name, second: intent.ends[1].name })}</p>
       <p>{t("knowledge-relationships.keep")}</p>
       <div className="rounded-control bg-field p-3">

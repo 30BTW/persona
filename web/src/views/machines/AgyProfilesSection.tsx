@@ -73,7 +73,7 @@ export function AgyProfilesSection({ mid, heading }: { mid: string; heading: Rea
       {login && <AgyProfileWizard mid={mid} initialProfile={login === true ? undefined : login} onChange={setData} onClose={() => setLogin(undefined)} />}
       {confirm && (
         <Dialog open title={t("agy-profiles.cross_account_title")} onClose={() => { if (!busy) setConfirm(undefined); }}>
-          <p className="text-sm text-orange">{t("agy-profiles.cross_account_warning")}</p>
+          <p className="text-meta text-orange">{t("agy-profiles.cross_account_warning")}</p>
           <div className="mt-3 flex justify-end gap-2">
             <Button onClick={() => setConfirm(undefined)} disabled={busy}>{t("agy-profiles.cancel")}</Button>
             <Button tone="primary" data-cross-confirm busy={busy} onClick={async () => {
@@ -84,7 +84,7 @@ export function AgyProfilesSection({ mid, heading }: { mid: string; heading: Rea
       )}
       {remove?.id && (
         <Dialog open title={t("agy-profiles.remove_title")} onClose={() => { if (!busy) setRemove(undefined); }}>
-          <p className="text-sm text-ink-2">{t("agy-profiles.remove_confirm", { id: remove.id })}</p>
+          <p className="text-meta text-ink-2">{t("agy-profiles.remove_confirm", { id: remove.id })}</p>
           <div className="mt-3 flex justify-end gap-2">
             <Button onClick={() => setRemove(undefined)} disabled={busy}>{t("agy-profiles.cancel")}</Button>
             <Button tone="danger" data-remove-confirm busy={busy} onClick={async () => {

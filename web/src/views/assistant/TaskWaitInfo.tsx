@@ -169,11 +169,11 @@ function RecordedWaitInfo({ todo, merges: legacyMerges, expanded }: { todo: Todo
         });
       }}>{t("task-wait.copy_draft")}</Button>
     </>}>
-      <p className="mb-3 text-sm text-ink-2">{t("task-wait.draft_note")}</p>
+      <p className="mb-3 text-meta text-ink-2">{t("task-wait.draft_note")}</p>
       <label htmlFor={draftId} className="mb-1 block text-xs text-ink-2">{t("task-wait.message")}</label>
       <textarea id={draftId} value={draft} rows={5} onChange={(event) => setDraft(event.target.value)}
         className="w-full resize-y rounded-control border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-accent" />
-      {contact && contactURL && <a data-reminder-source href={contactURL} target="_blank" rel="noreferrer noopener" className="touch-hit mt-3 inline-block text-sm text-accent-ink hover:underline">{t("task-wait.open_channel", { channel: contact.channel })}</a>}
+      {contact && contactURL && <a data-reminder-source href={contactURL} target="_blank" rel="noreferrer noopener" className="touch-hit mt-3 inline-block text-meta text-accent-ink hover:underline">{t("task-wait.open_channel", { channel: contact.channel })}</a>}
     </Dialog>}
   </div>;
 }

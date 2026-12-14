@@ -270,8 +270,9 @@ function ConnectedPage(props: Props & {
         confirm={confirm} navigate={jump} readResult={adapter.readResult} onGap={fail} onError={error} />
       <HostConfirmation adapter={adapter} active={props.active} />
     </> : props.placeholder ?? <Loading />}
-    <Dialog open={!!confirmation} onClose={() => finish(false)} title={t("settings-extensionview.confirm_title")}>
-      <p>{confirmation?.action.confirm}</p><div className="flex gap-2"><Button tone="quiet" onClick={() => finish(false)}>{t("common.cancel")}</Button><Button onClick={() => finish(true)}>{t("settings-extensionview.ok")}</Button></div>
+    <Dialog open={!!confirmation} onClose={() => finish(false)} title={t("settings-extensionview.confirm_title")}
+      footer={<><Button tone="quiet" onClick={() => finish(false)}>{t("common.cancel")}</Button><Button tone="primary" onClick={() => finish(true)}>{t("settings-extensionview.ok")}</Button></>}>
+      <p className="leading-relaxed text-ink-2">{confirmation?.action.confirm}</p>
     </Dialog>
   </>;
 }
@@ -297,8 +298,8 @@ export function PagePermission({ adapter, ix }: { adapter: AppUIStreamPage; ix: 
   };
   return <Dialog open onClose={() => { void answer(false); }} title={t("settings-extensionview.confirm_title")}
     footer={<><Button tone="quiet" disabled={busy} onClick={() => { void answer(false); }}>{t("chat-interactions.deny")}</Button>
-      <Button busy={busy} onClick={() => { void answer(true); }}>{t("settings-extensionview.ok")}</Button></>}>
-    <p>{ix.summary}</p>
+      <Button tone="primary" busy={busy} onClick={() => { void answer(true); }}>{t("settings-extensionview.ok")}</Button></>}>
+    <p className="leading-relaxed text-ink-2">{ix.summary}</p>
   </Dialog>;
 }
 /** The page as drawn, for its next opening (ExtensionUI's `remember`), unless a field holds what was typed and not sent. */

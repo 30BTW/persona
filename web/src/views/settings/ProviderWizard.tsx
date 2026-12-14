@@ -1177,22 +1177,22 @@ function DoneStep({ added, readiness }: { added: Added; readiness: Readiness | n
       <span className="flex size-10 items-center justify-center rounded-full bg-green-tint text-green">
         <Icon name="check" size={18} stroke={2.6} />
       </span>
-      <p className="text-[15px] font-semibold text-ink">{t("settings-providerwizard.done_title", { name })}</p>
-      {s.assigned && <p className="text-[13px] text-ink-2">{s.assigned}</p>}
+      <p className="text-card-title font-semibold text-ink">{t("settings-providerwizard.done_title", { name })}</p>
+      {s.assigned && <p className="text-meta text-ink-2">{s.assigned}</p>}
       {s.kept.map((k) => (
-        <p key={k} className="max-w-[420px] text-[12.5px] leading-relaxed text-ink-3">
+        <p key={k} className="max-w-[420px] text-meta leading-relaxed text-ink-3">
           {k}
         </p>
       ))}
       {!s.assigned && (
-        <p className="max-w-[420px] text-[12.5px] leading-relaxed text-ink-3">
+        <p className="max-w-[420px] text-meta leading-relaxed text-ink-3">
           {added.direct ? t("settings-providerwizard.direct_note") : t("settings-providerwizard.done_pick_later")}
         </p>
       )}
       {noClaude && (
         <div data-testid="wizard-no-claude" className="mt-2 flex w-full max-w-[460px] items-start gap-2.5 rounded-card bg-orange-tint p-3 text-left">
           <Icon name="warning" size={14} stroke={2.2} className="mt-0.5 shrink-0 text-orange" />
-          <span className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-ink">
+          <span className="min-w-0 flex-1 text-meta leading-relaxed text-ink">
             {toMain
               ? machine ? t("settings-providerwizard.done_no_claude", { machine }) : t("settings-providerwizard.done_no_claude_any")
               : machine ? t("settings-providerwizard.done_no_claude_kept", { machine }) : t("settings-providerwizard.done_no_claude_kept_any")}

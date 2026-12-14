@@ -399,7 +399,7 @@ export function TaskEditor({
                 </div>
               </div>
             ) : draft.permission_mode === BYPASS ? (
-              <p className="mt-1.5 flex items-center gap-1.5 px-1 text-[11.5px] font-medium text-red">
+              <p className="mt-1.5 flex items-center gap-1.5 px-1 text-[11.5px] text-red">
                 <Icon name="info" size={13} />
                 {t("assistant-taskeditor.bypass_on")}
               </p>

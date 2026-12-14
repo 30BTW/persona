@@ -49,7 +49,7 @@ export function GoalReturn({ todo, disabled, option, onBusyChange }: { todo: Tod
       : <Button size="sm" tone="secondary" className="touch-hit font-normal!" disabled={disabled || busy} onClick={openReturn}>{t("criterion-review.acceptance_return_short")}</Button>}
     <Dialog open={!!target} onClose={() => { if (!busy) setTarget(undefined); }} title={t("criterion-review.goal_return_title")} footer={<>
       <Button disabled={busy} onClick={() => setTarget(undefined)}>{t("common.cancel")}</Button>
-      <Button busy={busy} disabled={!reason.trim()} onClick={() => void submit()}>{t("criterion-review.acceptance_return_short")}</Button>
+      <Button tone="primary" busy={busy} disabled={!reason.trim()} onClick={() => void submit()}>{t("criterion-review.acceptance_return_short")}</Button>
     </>}>
       <label className="block text-meta text-ink-2">{t("criterion-review.acceptance_reason")}
         <textarea value={reason} onChange={(e) => setReason(e.target.value)} disabled={busy} maxLength={1000} className="mt-2 min-h-24 w-full rounded-control border border-line bg-field p-3 text-body text-ink" />

@@ -387,7 +387,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
         <div id="draft-panel-agent">
           {agentStarted ? (
             <div role="status" className={cx(NOTE, "px-3.5 py-3 text-xs leading-relaxed text-ink")} data-testid="draft-agent-started">
-              <p className="font-medium text-accent-ink"><Spark />{t("inbox-inboxdialogs.agent_started")}</p>
+              <p className="text-accent-ink"><Spark />{t("inbox-inboxdialogs.agent_started")}</p>
               <p className="mt-1 text-ink-2">{t("inbox-inboxdialogs.agent_started_hint")}</p>
             </div>
           ) : (

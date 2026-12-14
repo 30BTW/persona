@@ -340,7 +340,7 @@ function Board({ onToggleSidebar }: { onToggleSidebar?: () => void }) {
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (!edit?.title.trim()) return; void mutate({ action: edit.kind === "card" ? "update_card" : edit.id ? "update_column" : "add_column", id: edit.id, title: edit.title.trim() }).then((ok) => { if (ok) setEdit(null); }); }}><input autoFocus aria-label={t("workspaceboard.name")} maxLength={120} className={field} value={edit?.title ?? ""} onChange={(e) => setEdit((v) => v && { ...v, title: e.target.value })} /><div className="flex justify-end gap-2"><Button onClick={() => setEdit(null)}>{t("common.cancel")}</Button><Button type="submit" tone="primary" disabled={disabled || !edit?.title.trim()} busy={state.busy}>{t("common.save")}</Button></div></form>
     </Dialog>
     <Dialog open={Boolean(deleting)} onClose={() => setDeleting(null)} title={t("workspaceboard.delete_column_title", { column: deleting?.title ?? "" })}>
-      <p className="mb-3 text-sm text-ink-2">{t("workspaceboard.delete_column_body")}</p>
+      <p className="mb-3 text-meta text-ink-2">{t("workspaceboard.delete_column_body")}</p>
       {board?.cards.some((c) => c.column_id === deleting?.id) && <select aria-label={t("workspaceboard.move_cards_to")} className={field} value={moveTo} onChange={(e) => setMoveTo(e.target.value)}><option value="">{t("workspaceboard.pick_target_column")}</option>{board.columns.filter((c) => c.id !== deleting?.id).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select>}
       <div className="mt-4 flex justify-end gap-2">
         {/* ui-placement-ok: dialog cancel button */}
@@ -461,8 +461,8 @@ function WorkspaceDetail({ card, column, machine, sessions, readonly, activity, 
     </div>
     <div className="border-t border-line pt-3"><h3 className="mb-2 text-xs font-medium text-ink-3">{t("workspaceboard.agents_here")}</h3>{sessions.length ? <div className="space-y-1">{sessions.map((s) => (
       /* ui-placement-ok: host-protected open agent row inside detail dialog */
-      <button type="button" key={s.session_id} className="flex w-full items-center gap-2 rounded-control px-2 py-2 text-left hover:bg-hover" onClick={() => { onClose(); openAgent(s.machine_id, s.session_id); }}><Icon name="agent" size={14} className="text-ink-3" /><span className="min-w-0 flex-1 truncate text-sm text-ink">{sessionTitle(s)}</span><StatePill state={stateOf(s)} /></button>
-    ))}</div> : <p className="text-sm text-ink-3">{t("workspaceboard.no_agents_detail")}</p>}</div>
+      <button type="button" key={s.session_id} className="flex w-full items-center gap-2 rounded-control px-2 py-2 text-left hover:bg-hover" onClick={() => { onClose(); openAgent(s.machine_id, s.session_id); }}><Icon name="agent" size={14} className="text-ink-3" /><span className="min-w-0 flex-1 truncate text-meta text-ink">{sessionTitle(s)}</span><StatePill state={stateOf(s)} /></button>
+    ))}</div> : <p className="text-meta text-ink-3">{t("workspaceboard.no_agents_detail")}</p>}</div>
     {activity && <section className="min-w-0 border-t border-line pt-3">
       {/* ui-placement-ok: host-protected card activity toggle */}
       <Button icon="history" expanded={showActivity} onClick={() => setShowActivity(!showActivity)}>{t("workspaceboard.activity")}</Button>
@@ -490,7 +490,7 @@ export function BindWorkspace({ column, board, workspaces, machines, busy, disab
       ...(!w && mode === "project" ? { title: title.trim(), create_directory: true } : {}) })) onClose();
   };
   return <Dialog open title={t("workspaceboard.bind_workspace")} onClose={onClose}>
-    {failure && <p role="alert" className="mb-3 text-sm text-red">{failure}</p>}
+    {failure && <p role="alert" className="mb-3 text-meta text-red">{failure}</p>}
     <div className="mb-4 flex flex-wrap gap-2">
       {/* ui-placement-ok: dialog mode switch to existing workspaces */}
       <Button tone={mode === "existing" ? "primary" : "quiet"} onClick={() => setMode("existing")}>{t("workspaceboard.mode_existing")}</Button>
@@ -501,14 +501,14 @@ export function BindWorkspace({ column, board, workspaces, machines, busy, disab
     </div>
     {mode === "existing" ? <div className="space-y-3"><input aria-label={t("workspaceboard.search_bindable")} className={field} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("workspaceboard.search_label")} /><div className="max-h-80 space-y-2 overflow-y-auto">{workspaces.filter((w) => `${w.title} ${w.cwd}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map((w) => {
       const bound = boundCard(board, w), online = machines.find((m) => m.id === w.machine_id)?.online !== false && w.online !== false;
-      return <div key={w.id} className="flex items-center gap-2 rounded-control bg-inset p-3"><div className="min-w-0 flex-1"><p className="truncate text-sm text-ink">{w.title}</p><p className="truncate text-xs text-ink-3" title={w.cwd}>{machines.find((m) => m.id === w.machine_id)?.name || w.machine_id} · {w.cwd || t("workspaceboard.no_directory")}</p></div>{bound ? (
+      return <div key={w.id} className="flex items-center gap-2 rounded-control bg-inset p-3"><div className="min-w-0 flex-1"><p className="truncate text-meta text-ink">{w.title}</p><p className="truncate text-xs text-ink-3" title={w.cwd}>{machines.find((m) => m.id === w.machine_id)?.name || w.machine_id} · {w.cwd || t("workspaceboard.no_directory")}</p></div>{bound ? (
         /* ui-placement-ok: dialog restore bound workspace button */
         <Button disabled={disabled || busy || !bound.archived} onClick={() => void onBind({ action: "update_card", id: bound.id, archived: false }).then((ok) => { if (ok) onClose(); })}>{bound.archived ? t("workspaceboard.restore") : t("workspaceboard.bound")}</Button>
       ) : (
         /* ui-placement-ok: dialog bind workspace button */
         <Button disabled={disabled || busy || !w.cwd || !online || w.available === false} onClick={() => void bind(w)}>{online ? t("workspaceboard.bind") : t("workspaceboard.offline")}</Button>
       )}</div>;
-    })}{!workspaces.length && <p className="text-sm text-ink-3">{t("workspaceboard.none_discovered")}</p>}</div></div> : <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void bind(); }}>
+    })}{!workspaces.length && <p className="text-meta text-ink-3">{t("workspaceboard.none_discovered")}</p>}</div></div> : <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void bind(); }}>
       {mode === "project" && <>
         <label className="block space-y-1"><span className="text-xs text-ink-2">{t("workspaceboard.project_name")}</span><input aria-label={t("workspaceboard.project_name")} className={field} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} /></label>
         <label className="block space-y-1"><span className="text-xs text-ink-2">{t("workspaceboard.project_app")}</span><select aria-label={t("workspaceboard.project_app")} aria-describedby="desktop-project-unavailable" className={field} value={desktopApp} onChange={(e) => setDesktopApp(e.target.value as typeof desktopApp)}><option value="">{t("workspaceboard.project_persona")}</option><option value="codex_app" disabled>Codex</option><option value="claude_desktop" disabled>Claude</option></select></label>
@@ -516,7 +516,7 @@ export function BindWorkspace({ column, board, workspaces, machines, busy, disab
       </>}
       <select aria-label={t("workspaceboard.directory_machine")} className={field} value={mid} onChange={(e) => { setMid(e.target.value); setBrowse(""); setPath(""); }}><option value="">{t("workspaceboard.pick_online_machine")}</option>{machines.filter((m) => m.online).map((m) => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}</select><input aria-label={t("workspaceboard.directory_label")} className={field} value={path} onChange={(e) => setPath(e.target.value)} placeholder={t(mode === "project" ? "workspaceboard.project_directory_placeholder" : "workspaceboard.directory_placeholder")} />
       {error && <p role="alert" className="text-xs text-red">{error}</p>}{loading && <Loading label={t("workspaceboard.reading_directory")} />}
-      {dirs && <div className="max-h-64 overflow-y-auto rounded-control border border-line"><div className="flex items-center gap-2 border-b border-line p-2"><IconButton icon="chevronLeft" label={t("workspaceboard.parent_directory")} disabled={!dirs.parent} onClick={() => setBrowse(dirs.parent!)} /><button type="button" className="min-w-0 flex-1 truncate text-left font-mono text-xs text-ink-2" onClick={() => setPath(dirs.path)} title={dirs.path}>{dirs.path}</button><Button tone="quiet" onClick={() => setPath(dirs.path)}>{t("workspaceboard.choose_this")}</Button></div>{dirs.entries.map((d) => <div key={d.path} className="flex items-center gap-2 px-3 py-1"><button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left text-sm text-ink" onClick={() => setBrowse(d.path)}><Icon name="folder" size={14} className="text-ink-3" /><span className="truncate">{d.name}</span></button><Button tone="quiet" onClick={() => setPath(d.path)}>{t("workspaceboard.choose")}</Button></div>)}</div>}
+      {dirs && <div className="max-h-64 overflow-y-auto rounded-control border border-line"><div className="flex items-center gap-2 border-b border-line p-2"><IconButton icon="chevronLeft" label={t("workspaceboard.parent_directory")} disabled={!dirs.parent} onClick={() => setBrowse(dirs.parent!)} /><button type="button" className="min-w-0 flex-1 truncate text-left font-mono text-xs text-ink-2" onClick={() => setPath(dirs.path)} title={dirs.path}>{dirs.path}</button><Button tone="quiet" onClick={() => setPath(dirs.path)}>{t("workspaceboard.choose_this")}</Button></div>{dirs.entries.map((d) => <div key={d.path} className="flex items-center gap-2 px-3 py-1"><button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left text-meta text-ink" onClick={() => setBrowse(d.path)}><Icon name="folder" size={14} className="text-ink-3" /><span className="truncate">{d.name}</span></button><Button tone="quiet" onClick={() => setPath(d.path)}>{t("workspaceboard.choose")}</Button></div>)}</div>}
       <p className="text-xs text-ink-3">{t(mode === "project" ? "workspaceboard.create_project_hint" : "workspaceboard.bind_directory_hint")}</p>
       <div className="flex justify-end"><Button type="submit" tone="primary" disabled={disabled || busy || !mid || !path.trim() || (mode === "project" && (!title.trim() || Boolean(desktopApp)))} busy={busy}>{t(mode === "project" ? "workspaceboard.create_project" : "workspaceboard.bind_directory")}</Button></div>
     </form>}

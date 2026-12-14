@@ -153,6 +153,13 @@ describe("dialog", () => {
     expect(renderDialog()).toContain("max-sm:pb-[calc(16px+env(safe-area-inset-bottom))]");
   });
 
+  it("sizes its body a step under the title, so words that set no size never read larger than it", () => {
+    const html = renderDialog();
+    // the title is 14 px semibold; the body's own default is text-meta (13 px), not the page's 16 px
+    expect(html).toMatch(/<h2 [^>]*class="text-\[14px\] font-semibold/);
+    expect(html).toMatch(/<div data-dialog-body="true" class="[^"]*\btext-meta\b/);
+  });
+
   it("is a column on a wide screen too, no taller than the room under its 12vh and above the pb-8", () => {
     const html = renderDialog(<button type="button">启动</button>);
     expect(html).toMatch(/role="dialog"[^>]*class="flex max-h-\[calc\(88vh-\(--spacing\(8\)\)\)\] [^"]*flex-col/);

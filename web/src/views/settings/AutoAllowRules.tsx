@@ -68,7 +68,7 @@ export function AutoAllowRules({ client, ownerCurrent }: { client: ScopedAssista
       <Button tone="quiet" disabled={busy !== null} onClick={() => setConfirmAll(false)}>{t("common.cancel")}</Button>
       <Button tone="primary" busy={busy === "all"} onClick={() => { void revoke(null); }}>{t("settings-sent.auto_rules_revoke_all")}</Button>
     </>}>
-      <p className="text-sm text-ink-2">{t("settings-sent.auto_rules_revoke_all_confirm")}</p>
+      <p className="text-meta text-ink-2">{t("settings-sent.auto_rules_revoke_all_confirm")}</p>
     </Dialog>
   </>;
 }
