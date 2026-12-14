@@ -1,6 +1,7 @@
 package upgrade
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -380,8 +382,18 @@ func (s InstallState) MarkQuiesced(id AttemptID) error {
 	return s.transition(id, quiesced, prepared)
 }
 
-func (s InstallState) markCutoverMayCommit(id AttemptID) error {
-	return s.transition(id, mayCommit, quiesced)
+// Compare the complete intent after waiting for the journal lock. A supervisor
+// may have claimed rollback or rewritten the record while the dump was running.
+func (s InstallState) markCutoverMayCommit(ctx context.Context, expected InstallStatus) error {
+	return s.withAttempt(expected.AttemptID(), func(r installRecord) error {
+		if r.Phase != quiesced || !reflect.DeepEqual(r.installMaterial, expected.record.installMaterial) {
+			return ErrInstallTransition
+		}
+		if err := checkCommitBudget(ctx); err != nil {
+			return err
+		}
+		return s.savePhase(r, mayCommit)
+	})
 }
 
 // RecordCommitted records proof that the controlled database work committed.
@@ -406,6 +418,21 @@ func (s InstallState) Resolve(id AttemptID) error {
 }
 
 func (s InstallState) transition(id AttemptID, next string, allowed ...string) error {
+	return s.withAttempt(id, func(r installRecord) error {
+		if !slices.Contains(allowed, r.Phase) {
+			return ErrInstallTransition
+		}
+		if (next == quiesced && len(r.Changes) == 0) || (next == mayCommit && len(r.Changes) != 0) {
+			return ErrInstallTransition
+		}
+		if next == recoveryBlocked && r.Manager == nil {
+			return ErrInstallTransition
+		}
+		return s.savePhase(r, next)
+	})
+}
+
+func (s InstallState) withAttempt(id AttemptID, fn func(installRecord) error) error {
 	unlock, err := s.lock(false)
 	if err != nil {
 		return err
@@ -418,21 +445,30 @@ func (s InstallState) transition(id AttemptID, next string, allowed ...string) e
 	if err != nil {
 		return err
 	}
-	if id.id == "" || id.id != r.AttemptID || !slices.Contains(allowed, r.Phase) {
+	if id.id == "" || id.id != r.AttemptID {
 		return ErrInstallTransition
 	}
-	if (next == quiesced && len(r.Changes) == 0) || (next == mayCommit && len(r.Changes) != 0 && r.Phase != quiesced) {
-		return ErrInstallTransition
-	}
-	if next == recoveryBlocked && r.Manager == nil {
-		return ErrInstallTransition
-	}
-	return s.savePhase(r, next)
+	return fn(r)
+}
+
+// Record only the failed operation alongside the recovery material. Receipt
+// history stays in PostgreSQL, and SQL errors can contain private row data.
+func (s InstallState) recordCutoverFailure(id AttemptID, operation string) error {
+	return s.withAttempt(id, func(r installRecord) error {
+		if r.Phase != mayCommit && r.Phase != commitUnknown {
+			return ErrInstallTransition
+		}
+		return s.saveDiagnostic(r, commitUnknown, commitUnknown+": "+operation)
+	})
 }
 
 func (s InstallState) savePhase(r installRecord, next string) error {
+	return s.saveDiagnostic(r, next, recoveryReason(next))
+}
+
+func (s InstallState) saveDiagnostic(r installRecord, next, reason string) error {
 	r.Phase = next
-	r.Reason = recoveryReason(next)
+	r.Reason = reason
 	r.NextSteps = nil
 	if r.Reason != "" {
 		r.NextSteps = []string{

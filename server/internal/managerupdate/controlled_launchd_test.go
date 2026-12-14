@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/db"
@@ -55,7 +56,7 @@ func TestLaunchdManagerCutoverRollbackVerdict(t *testing.T) {
 			}
 			prepare(t, p)
 			state := managerInstallState(p.Dir)
-			ctx, cancel := context.WithCancel(t.Context())
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			loaded, oldRestarts, stops := true, 0, 0
 			override := c.Command
@@ -132,7 +133,7 @@ func TestLaunchdManagerCutoverRollbackVerdict(t *testing.T) {
 								}
 							}
 						}
-						if err := state.ExecuteCutover(ctx, status.AttemptID(), referenceManagerRegistry("complete"), referenceManagerCompatibility, []backup.Target{target}, archive, []update.Swapped{{Target: p.Binary, Prev: filepath.Join(txDir(p), "previous")}}, nil, atCommit, nil); err != nil {
+						if err := state.ExecuteCutover(ctx, status.AttemptID(), referenceManagerRegistry("complete"), standalonePublishedPolicy, referenceManagerCompatibility, []backup.Target{target}, archive, []update.Swapped{{Target: p.Binary, Prev: filepath.Join(txDir(p), "previous")}}, nil, atCommit, nil); err != nil {
 							t.Fatal(err)
 						}
 						loaded = true

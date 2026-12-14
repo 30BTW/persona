@@ -91,7 +91,7 @@ func TestBootstrapMatchesControlledUpgrade(t *testing.T) {
 			}
 			var want []MigrationReceipt
 			for _, step := range steps {
-				receipt, err := ApplyControlledMigration(ctx, old, step)
+				receipt, err := ApplyControlledMigration(ctx, old, step, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

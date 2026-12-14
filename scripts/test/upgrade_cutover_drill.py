@@ -898,7 +898,8 @@ class Lab:
         table = "upgrade_drill_bodies" if migrated else "upgrade_drill_entries"
         rows = self.sql(database, f"SELECT id, body FROM {table} ORDER BY id")
         require(rows == f"1|{database}-first\n2|{database}-last", "exact seeded rows survived in " + database)
-        receipt = f"part = 'upgrade:{DATABASES[database]}' AND name = 'upgrade:split-drill-entries'"
+        unit = "retire-web-bundle-reviews" if database == "hub" else "split-drill-entries"
+        receipt = f"part = 'upgrade:{DATABASES[database]}' AND name = 'upgrade:{unit}'"
         if migrated:
             self.verify_target_layout(database)
             same = self.sql(database, f"""SELECT count(*) FROM upgrade_drill_bodies b

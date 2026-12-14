@@ -59,7 +59,7 @@ func TestControlledBackupRotationKeepsThreeCompleteSnapshots(t *testing.T) {
 			}
 		}
 	}
-	if err := RotateControlledBackups(root); err != nil {
+	if err := RotateControlledBackups(root, ""); err != nil {
 		fatal(t, err)
 	}
 	entries, err := os.ReadDir(root)
@@ -73,5 +73,27 @@ func TestControlledBackupRotationKeepsThreeCompleteSnapshots(t *testing.T) {
 	want := []string{".partial-owned", "snapshot-02", "snapshot-03", "snapshot-04", "unrelated"}
 	if !reflect.DeepEqual(got, want) {
 		fatalf(t, "remaining backups: %v, want %v", got, want)
+	}
+}
+
+func TestControlledBackupRotationProtectsActiveSnapshotAfterClockRollback(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	active := filepath.Join(root, "snapshot-01")
+	writeFixtureFile(t, filepath.Join(active, manifestPath), []byte("{}"))
+	for _, name := range []string{"snapshot-04", "snapshot-06", "snapshot-03", "snapshot-05", "snapshot-02"} {
+		writeFixtureFile(t, filepath.Join(root, name, manifestPath), []byte("{}"))
+		if err := RotateControlledBackups(root, active); err != nil {
+			fatal(t, err)
+		}
+		if _, err := os.Stat(filepath.Join(active, manifestPath)); err != nil {
+			fatalf(t, "active recovery set lost while rotating %s: %v", name, err)
+		}
+	}
+	if err := RotateControlledBackups(root, ""); err != nil {
+		fatal(t, err)
+	}
+	if _, err := os.Stat(active); !errors.Is(err, os.ErrNotExist) {
+		fatalf(t, "retired snapshot was not rotated: %v", err)
 	}
 }

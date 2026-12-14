@@ -1312,17 +1312,17 @@ but retains the verified packages for that commit. Confirmation rechecks those p
 without rebuilding. Applying a retained program backup checks its saved declaration against the live
 installation. Neither path can skip a required backup or the check after it.
 The updater checks each active track's read and write windows and required ordinary migration milestones at
-its expected startup generation. A selected track uses its predecessor plus one. Other active tracks use their
-current generations, including generation one. Generation-only callers retain the window check. Historical releases
-without a declaration use the generation-one compatibility contract.
+its expected startup generation. A selected track targets the release's declared predecessor plus one. Other active
+tracks use their current generations, including generation one. Generation-only callers retain the window check.
+Historical releases without a declaration use the generation-one compatibility contract.
 
 A transition can declare `hub_from_generation` or `manager_from_generation`. When the active database matches,
 the Hub refuses a legacy shared database, an Edge below the required controlled cutover protocol version, a local Node sharing the Hub's
 program, missing PostgreSQL client tools, or unverified backup space or restore permissions. The existing
 [built-in manager database move](../server/server.md#the-default-managers-own-database) is the way to split the
 legacy database. The installer reads the active database identities and, for a moved built-in Manager, the
-corresponding `MovedIn` and `MovedOut` records. Only the databases at their declared predecessor generation are
-dumped. The PostgreSQL role needs permission to create and rename the selected databases on the primary, and
+corresponding `MovedIn` and `MovedOut` records. The candidate dumps each affected database once, regardless of how many
+generations it crosses. The PostgreSQL role needs permission to create and rename the selected databases on the primary, and
 the Hub machine needs `pg_dump`, `pg_restore`, and `psql`.
 
 ### Stopped database backup and recovery
@@ -1338,9 +1338,19 @@ on the new version if one is configured. Node reconnects are recorded separately
 Managers can then obtain the confirmed package and act on their local install journals.
 See [Standalone Manager controlled updates](../assistant/managers.md#standalone-manager-controlled-updates).
 
-The Edge gives both a hot handoff and a cold controlled start the maintenance window. After the backup, the candidate
-checks the remaining time and applies the same ledger compatibility rules as database startup to every active track
-before acquiring `may_commit`. A standalone Manager uses the same commit gate.
+The Edge gives both a hot handoff and a cold controlled start the maintenance window.
+The Hub and standalone Manager candidates use the same commit gate. The backup and every step on every database
+share one deadline. The candidate checks the remaining budget after acquiring the backup lock and again under the
+journal lock before entering `may_commit`. It resolves the range from the live ledger and its own release declaration.
+A journal entry without `to_generation` permits only the single hop from `from_generation` to the next generation.
+If the range differs or any active track would be unwritable, the supervisor can still roll back the programs.
+
+One `may_commit` covers the whole recovery set. Each step takes its own PostgreSQL transaction and migration lock,
+checks its prerequisites and writes its receipt in that transaction. The final step on each changed track also runs
+remaining ordinary SQL and checks the write window and schema before recording its receipt. On failure, look for
+the track and unit ID in the `commit_unknown` diagnostic. Keep writers stopped and inspect the database receipts.
+Never resume from a partially committed range automatically.
+
 The Watchdog reads the journal before claiming the pending record. When activation times out, the Edge checks and
 claims rollback before stopping a candidate. If the commit fence denies rollback, the Edge waits for readiness or exit.
 If the confirmation timer expires and the journal refuses rollback, the Edge keeps a healthy committed slot serving
@@ -1350,7 +1360,8 @@ without rerunning the controlled migrations. Release and Web development install
 `update/development/adopting.json` when claiming the pending record. The attempt is resolved after readiness succeeds
 and the receipt can finish package publication and history recording after another restart.
 
-The private `controlled-upgrade/backups/` directory retains the three newest complete cutover backups. Each
+The private `controlled-upgrade/backups/` directory retains the three newest complete cutover backups and protects
+the active attempt's snapshot even if its timestamp falls outside that set. Each
 snapshot has one custom-format PostgreSQL archive per affected database, the predecessor executables, the local
 configuration and key files, and restricted restore connection files. The `manifest.json` lists versions, database
 identities, generations, and SHA-256 checksums. A controlled snapshot stops if an affected database has enabled

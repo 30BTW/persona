@@ -7,12 +7,19 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 )
 
+func validatePredecessor(track db.MigrationTrack, from int64) error {
+	if from < 0 || from == math.MaxInt64 {
+		return fmt.Errorf("%w: invalid %s predecessor %d", db.ErrMigrationPrerequisite, track, from)
+	}
+	return nil
+}
+
 // ResolveMigrationRange plans one track from a read snapshot. The release declares
 // the last predecessor, or zero for direct startup. Selection grants no permission
 // to execute a step. Each step still needs its own locked prerequisite check.
 func (r Registry) ResolveMigrationRange(policy db.CompatibilityPolicy, fromGeneration int64, ledger db.MigrationLedger) ([]MigrationUnit, error) {
-	if fromGeneration < 0 || fromGeneration == math.MaxInt64 {
-		return nil, fmt.Errorf("%w: invalid %s predecessor %d", db.ErrMigrationPrerequisite, policy.Track, fromGeneration)
+	if err := validatePredecessor(policy.Track, fromGeneration); err != nil {
+		return nil, err
 	}
 	live := ledger.Generation(policy.Track)
 	target := max(live, fromGeneration+1)

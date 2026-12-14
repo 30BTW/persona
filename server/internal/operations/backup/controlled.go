@@ -430,8 +430,9 @@ func CheckControlledClients() error {
 	return nil
 }
 
-// RotateControlledBackups keeps the three most recent published snapshots in the private cutover directory.
-func RotateControlledBackups(root string) error {
+// RotateControlledBackups keeps the newest three published snapshots and the unfinished attempt's recovery set.
+// Its timestamp can predate all three if the clock moved backwards.
+func RotateControlledBackups(root, active string) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return err
@@ -447,8 +448,10 @@ func RotateControlledBackups(root string) error {
 		}
 		if keep > 0 {
 			keep--
-		} else if err := os.RemoveAll(dir); err != nil {
-			return err
+		} else if dir != filepath.Clean(active) {
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
 		}
 	}
 	return secretkey.SyncDir(root)

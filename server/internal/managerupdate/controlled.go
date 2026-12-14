@@ -217,7 +217,7 @@ func AdmitManagerStartup(ctx context.Context, dir string, build update.Build, ur
 	// package. Its supervisor can still stop it and claim rollback before it acquires may_commit.
 	ctx, cancel := context.WithTimeout(ctx, controlledStartupWait-upgrade.CutoverStartupReserve)
 	defer cancel()
-	if err := state.ExecuteCutover(ctx, status.AttemptID(), standaloneRegistry(), standaloneCompatibility, []backup.Target{database}, archive, programs, nil, nil, nil); err != nil {
+	if err := state.ExecuteCutover(ctx, status.AttemptID(), standaloneRegistry(), standalonePublishedPolicy, standaloneCompatibility, []backup.Target{database}, archive, programs, nil, nil, nil); err != nil {
 		return false, fmt.Errorf("standalone Manager cutover: %w", err)
 	}
 	return true, nil

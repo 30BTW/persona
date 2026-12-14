@@ -90,7 +90,7 @@ func TestOpenUsesLedgerInSecondSearchPathSchema(t *testing.T) {
 			return err
 		},
 	}
-	receipt, err := ApplyControlledMigration(ctx, d, unit)
+	receipt, err := ApplyControlledMigration(ctx, d, unit, nil)
 	if err != nil {
 		t.Fatalf("apply controlled migration: %v", err)
 	}

@@ -46,7 +46,7 @@ func TestControlledStepCutoff(t *testing.T) {
 	}
 	want := MigrationReceipt{m.Track, m.ID, 2}
 	for range 2 {
-		if got, err := ApplyControlledMigration(ctx, d, m); err != nil || got != want {
+		if got, err := ApplyControlledMigration(ctx, d, m, nil); err != nil || got != want {
 			t.Fatalf("apply = %+v, %v, want %+v", got, err, want)
 		}
 	}
@@ -79,7 +79,7 @@ func TestControlledStepHistoricalRecords(t *testing.T) {
 	}
 	m := RetireWebBundleReviews()
 	m.RequiredMigrations = []string{"0111_pair_tokens.sql", "0031_device_tokens.sql"}
-	if _, err := ApplyControlledMigration(ctx, d, m); err != nil {
+	if _, err := ApplyControlledMigration(ctx, d, m, nil); err != nil {
 		t.Fatal(err)
 	}
 	var preserved bool
@@ -115,7 +115,7 @@ func TestControlledStepCommutesWithLaterSQL(t *testing.T) {
 			runOrdinary()
 		}
 		m := RetireWebBundleReviews()
-		if got, err := ApplyControlledMigration(ctx, d, m); err != nil || got != (MigrationReceipt{m.Track, m.ID, 2}) {
+		if got, err := ApplyControlledMigration(ctx, d, m, nil); err != nil || got != (MigrationReceipt{m.Track, m.ID, 2}) {
 			t.Fatalf("ordinary first=%t: receipt=%+v, error=%v", ordinaryFirst, got, err)
 		}
 		if !ordinaryFirst {
@@ -159,12 +159,52 @@ func TestControlledStepRollback(t *testing.T) {
 				}
 				return fail
 			}
-			if receipt, err := ApplyControlledMigration(ctx, d, m); !errors.Is(err, fail) || receipt != (MigrationReceipt{}) {
+			if receipt, err := ApplyControlledMigration(ctx, d, m, nil); !errors.Is(err, fail) || receipt != (MigrationReceipt{}) {
 				t.Fatalf("expected injected failure and no receipt, got %+v, %v", receipt, err)
 			}
 			if after := startupDatabaseSnapshot(t, conn); after != before {
 				t.Fatalf("failed step changed schema=%t, ledger=%t", after.schema != before.schema, after.ledger != before.ledger)
 			}
 		})
+	}
+}
+
+func TestFinalControlledStepOwnsStartupSQL(t *testing.T) {
+	ctx := t.Context()
+	d := beforeReviewMigrations(t)
+	policy := CurrentCompatibility(HubMigrationTrack())
+	step := ControlledMigration{
+		Track: policy.Track, ID: "final-step", FromGeneration: 1, CutoffVersion: 20261213181023,
+		Transform: func(ctx context.Context, sql MigrationSQL) error {
+			var early bool
+			if err := sql.QueryRow(ctx, "SELECT EXISTS (SELECT FROM schema_migrations WHERE version > 20261213181023)").Scan(&early); err != nil {
+				return err
+			}
+			if early {
+				return errors.New("ordinary tail ran before the transform")
+			}
+			return nil
+		},
+		Assert: func(ctx context.Context, sql MigrationSQL) error {
+			var ready bool
+			err := sql.QueryRow(ctx, `SELECT EXISTS (SELECT FROM schema_migrations WHERE version=20261213201708 AND part='hub')
+				AND NOT EXISTS (SELECT FROM schema_migrations WHERE version < 0)`).Scan(&ready)
+			if err == nil && !ready {
+				return errors.New("expected the ordinary tail before the final receipt")
+			}
+			return err
+		},
+	}
+	invalid := policy
+	invalid.Write.Max = 1
+	if _, err := ApplyControlledMigration(ctx, d, step, &invalid); !errors.Is(err, ErrUnsupportedGeneration) {
+		t.Fatalf("final write window: %v", err)
+	}
+	ledger, err := ReadMigrationLedger(ctx, d)
+	if err != nil || ledger.Generation(step.Track) != 1 || ledger.latestMigration(step.Track) >= step.CutoffVersion {
+		t.Fatalf("failed final check left changes: %v, %v", ledger.Generation(step.Track), err)
+	}
+	if _, err := ApplyControlledMigration(ctx, d, step, &policy); err != nil {
+		t.Fatal(err)
 	}
 }

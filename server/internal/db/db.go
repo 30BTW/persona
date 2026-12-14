@@ -496,7 +496,7 @@ func (d *DB) migrateFrom(ctx context.Context, fsys fs.FS) error {
 	}
 	for _, part := range parts {
 		for _, step := range bootstrapSteps[part] {
-			if err := applyStepTx(ctx, bootstrapTx, layout, &ledger, step); err != nil {
+			if err := applyStepTx(ctx, bootstrapTx, layout, &ledger, step, nil); err != nil {
 				return fmt.Errorf("bootstrap %s/%s: %w", part, step.ID, err)
 			}
 		}

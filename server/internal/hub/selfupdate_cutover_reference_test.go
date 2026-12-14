@@ -69,7 +69,7 @@ func runCutoverFixture() (int, bool) {
 	var err error
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	hubCutoverRegistry = referenceSplitRegistry
+	hubCutoverRegistry, hubCutoverPolicy = referenceSplitRegistry, func() (json.RawMessage, error) { return []byte(os.Getenv(cutoverPolicy)), nil }
 	hubCutoverCompatibility = referenceSplitCompatibility
 	assistantCommand = func(ctx context.Context) (*exec.Cmd, error) {
 		program, err := os.Executable()

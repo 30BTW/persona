@@ -106,6 +106,9 @@ func referenceManagerCompatibility(track db.MigrationTrack) db.CompatibilityPoli
 func runReferenceManager(ctx context.Context, dir, scenario string, candidate bool) error {
 	target := referenceManagerTarget(candidate)
 	build := developmentBuild(&DevelopmentImage{Target: target})
+	standalonePublishedPolicy = func() (json.RawMessage, error) {
+		return json.RawMessage(`{"format":1,"manager_from_generation":1}`), nil
+	}
 	standaloneRegistry = func() upgrade.Registry { return referenceManagerRegistry(scenario) }
 	if candidate && scenario != "candidate_window_refused" {
 		standaloneCompatibility = referenceManagerCompatibility

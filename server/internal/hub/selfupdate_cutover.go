@@ -19,7 +19,7 @@ import (
 	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
 
-var hubCutoverRegistry = installupgrade.HubMigrationRegistry
+var hubCutoverRegistry, hubCutoverPolicy = installupgrade.HubMigrationRegistry, installupgrade.PublishedHubPolicy
 var hubCutoverCompatibility = db.CurrentCompatibility
 
 var publishedManagerPredecessor = sync.OnceValue(func() int64 {
@@ -203,7 +203,7 @@ func (u *updater) executeControlled(ctx context.Context, p update.Pending) (func
 	// Hub's event log, so clients that were disconnected can see the completed backup and the new phase.
 	var progress []int
 	programs := append([]update.Swapped{{Target: p.Target, Prev: p.Prev}}, p.Programs...)
-	err = state.ExecuteCutover(ctx, status.AttemptID(), hubCutoverRegistry(), hubCutoverCompatibility, targets, archive, programs, func(percent int) {
+	err = state.ExecuteCutover(ctx, status.AttemptID(), hubCutoverRegistry(), hubCutoverPolicy, hubCutoverCompatibility, targets, archive, programs, func(percent int) {
 		progress = append(progress, percent)
 	}, nil, u.h.logf)
 	if err != nil {

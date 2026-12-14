@@ -69,10 +69,14 @@ var ErrMigrationPrerequisite = errors.New("controlled migration prerequisites ar
 
 // ApplyControlledMigration is the database half of opt-in migration execution. The caller supplies installation
 // permission and any required writer stop and backup before invoking it. The lock, recheck, transform, assertion and
-// receipt all belong to one transaction. A repeat with the same unit ID and generation returns the durable receipt.
-func ApplyControlledMigration(ctx context.Context, d *DB, m ControlledMigration) (MigrationReceipt, error) {
+// receipt all belong to one transaction. Supply the candidate policy only on the final step to finish ordinary SQL
+// and verify writable startup. A repeat with the same unit ID and generation returns the durable receipt.
+func ApplyControlledMigration(ctx context.Context, d *DB, m ControlledMigration, final *CompatibilityPolicy) (MigrationReceipt, error) {
 	if err := m.Validate(); err != nil {
 		return MigrationReceipt{}, err
+	}
+	if final != nil && final.Track != m.Track {
+		return MigrationReceipt{}, ErrMigrationPrerequisite
 	}
 	receipt := m.receipt()
 	// Use a fresh statement snapshot after waiting for a concurrent migration to commit.
@@ -100,7 +104,7 @@ func ApplyControlledMigration(ctx context.Context, d *DB, m ControlledMigration)
 		if !m.Matches(l.normalizedCopy()) {
 			return ErrMigrationPrerequisite
 		}
-		return applyStepTx(ctx, tx, layout, &l, m)
+		return applyStepTx(ctx, tx, layout, &l, m, final)
 	})
 	if err != nil {
 		return MigrationReceipt{}, fmt.Errorf("controlled migration %s/%s: %w", m.Track, m.ID, err)

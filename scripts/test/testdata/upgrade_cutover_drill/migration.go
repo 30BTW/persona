@@ -25,6 +25,12 @@ func drillRegistry() Registry {
 			Transform: drillSplit,
 			Assert:    drillAssert,
 		}
+		// The Hub fixture wraps the real retirement below. Keep its catalog
+		// identity and SQL prefix when the candidate resolves the live range.
+		if track == db.HubMigrationTrack() {
+			retirement := db.RetireWebBundleReviews()
+			unit.ID, unit.CutoffVersion = retirement.ID, retirement.CutoffVersion
+		}
 		if err := registry.RegisterMigration(NewMigrationUnit(unit, true)); err != nil {
 			panic(err)
 		}
