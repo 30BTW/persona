@@ -121,8 +121,7 @@ class QuietRelayDeliverShotsTest {
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithContentDescription("2 messages from other conversations are waiting").performClick()
-        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Item 1", substring = true).assertExists()
         save("en-light-queue.png")
 
         rule.onNodeWithTag("queue-deliver-now").performClick()
@@ -173,8 +172,7 @@ class QuietRelayDeliverShotsTest {
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithContentDescription("还有 2 条别的对话在排队").performClick()
-        rule.waitForIdle()
+        rule.onNodeWithContentDescription("第 1 条", substring = true).assertExists()
         save("zh-dark-queue.png")
 
         rule.onNodeWithTag("queue-deliver-now").performClick()

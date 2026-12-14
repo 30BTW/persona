@@ -341,14 +341,15 @@ internal fun ChatQueueStrip(
         }
         RelayedQueueItem(text, note)
     }
-    val relayedSummary = relayedItems.takeIf { it.isNotEmpty() }?.let {
+    val relayedSummary = relayedItems.takeIf { it.isNotEmpty() && ownItems.isNotEmpty() }?.let {
         resources.getQuantityString(R.plurals.chat_queue_relayed_summary, it.size, it.size)
     }
     val shownTotal = visibleOwnIndices.size + relayedItems.size
     val title = if (relaysSummary.hasDeliverable) resources.getString(R.string.chat_queue_count, shownTotal)
         else queueTitle(shownTotal, persona ?: session.agentLabel, resources)
     // A new session's queue starts folded across every style, as each chat's does on iOS. The title counts everything waiting;
-    // inside, the owner's own rows stay editable and the relayed backlog is the collapsed summary line (#6394).
+    // when both own and relayed rows exist, own rows stay editable and the relayed backlog folds behind its summary line
+    // (#6394); when only relayed rows exist, opening the outer strip reveals them directly without a second nested fold.
     key(session.key) {
         QueueStrip(title,
             ownItems,

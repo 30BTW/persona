@@ -201,14 +201,21 @@ class ChatQueueStripDeliverNowTest {
         assertTrue("touch height >= 48dp", deliverTouch.height >= minTouchPx - 0.5f)
         assertTrue("fits within 360dp viewport", deliverBounds.right <= containerRightPx + 0.5f)
 
-        // Rapid double click triggers only one in-flight call and does not open the relayed list.
+        // Relayed-only expanded strip flattens rows directly without a nested summary line and shows quiet/deferred notes.
+        rule.onAllNodesWithText("还有 2 条别的对话在排队").assertCountEquals(0)
+        rule.onNodeWithContentDescription("第 1 条", substring = true).assertExists()
+        rule.onNodeWithText(res.getString(R.string.chat_queue_relayed_note_no_wake)).assertExists()
+        rule.onNodeWithText(res.getString(R.string.chat_queue_relayed_note_deferred)).assertExists()
+
+        // Rapid double click triggers only one in-flight call and keeps the expanded strip open.
         deliverNode.performClick()
         deliverNode.performClick()
         rule.waitForIdle()
         assertEquals(listOf(SessionKey("box", "conv-1")), management.deliveredKeys)
         rule.onNodeWithTag("queue-deliver-now").assertIsNotEnabled()
         rule.onNodeWithText("正在入队…").assertExists()
-        rule.onNodeWithContentDescription("第 1 条", substring = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription("排队中 2 条，已展开").assertExists()
+        rule.onNodeWithContentDescription("第 1 条", substring = true).assertExists()
 
         // Complete admission: shows queued feedback, keeps rows visible until hub clears them.
         gate.complete(QuietRelayDeliveryResult.Admitted(2))
@@ -218,10 +225,6 @@ class ChatQueueStripDeliverNowTest {
         assertEquals(listOf(expectedFeedback), notices)
         rule.onNodeWithTag("queue-relay-feedback").assertExists()
         rule.onNodeWithText(expectedFeedback).assertExists()
-
-        // Expand relayed summary to verify quiet vs deferred status labels.
-        rule.onNodeWithContentDescription("还有 2 条别的对话在排队").performClick()
-        rule.waitForIdle()
         rule.onNodeWithText(res.getString(R.string.chat_queue_relayed_note_no_wake)).assertExists()
         rule.onNodeWithText(res.getString(R.string.chat_queue_relayed_note_deferred)).assertExists()
 

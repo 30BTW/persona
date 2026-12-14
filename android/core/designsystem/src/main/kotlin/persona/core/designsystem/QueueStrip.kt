@@ -70,10 +70,13 @@ fun queueListCap(rowsHeight: Int, count: Int): Int? =
  * (by index) says it in the caption size under its words, and [photos] (by index) shows "N images" with the photo mark
  * under the words; a row whose [items] words are empty draws just that.
  *
- * Messages relayed from other conversations are not mixed into [items]: since #6394 they arrive as [relayedItems] and
- * collapse into one summary line ("N messages from other conversations are waiting") in every style. Tapping the line
- * expands them, read-only; tapping one hands its index in the whole queue (the owner's count plus its position) to
- * [onRelayedItem], whose sheet offers copy only.
+ * Messages relayed from other conversations are not mixed into [items]: since #6394 they arrive as [relayedItems].
+ * When the owner also has queued messages ([items] non-empty), [relayedItems] collapse into one summary line
+ * ("N messages from other conversations are waiting") inside the expanded strip; tapping that line expands them,
+ * read-only. When only [relayedItems] are waiting ([items] empty), the outer strip stays folded by default and opening
+ * it once shows the read-only relayed rows directly (bounded by [queueListCap] so long lists scroll) without a
+ * redundant inner fold, keeping Deliver now and relay feedback on the outer header. Tapping a relayed row hands its
+ * index in the whole queue (the owner's count plus its position) to [onRelayedItem], whose sheet offers copy only.
  */
 @Composable
 fun QueueStrip(
@@ -113,6 +116,8 @@ fun QueueStrip(
     val sendNowStyle = if (glass) headerLine else type.labelSmall
     val showDeliverRelays = deliverRelays != null || deliverRelaysBusy
     val deliverLabel = if (deliverRelaysBusy) deliverRelaysBusyLabel ?: deliverRelays.orEmpty() else deliverRelays.orEmpty()
+    val relayedOnly = items.isEmpty() && relayedItems.isNotEmpty()
+    val showHeaderDeliverRelays = showDeliverRelays && (!expanded || relayedOnly)
     val outer = queueStripContainerModifier(style, palette)
     Column(modifier.fillMaxWidth().then(outer).animateContentSize(PersonaTheme.motion.size())) {
         Row(
@@ -125,7 +130,7 @@ fun QueueStrip(
             JIcon(PhIcons.Tray, null, size = Tokens.Space.l, tint = palette.ink2)
             Text(title, style = headerLine, color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             when {
-                deliverRelaysBusy && !expanded && showDeliverRelays -> DeliverRelaysButton(
+                deliverRelaysBusy && showHeaderDeliverRelays -> DeliverRelaysButton(
                     label = deliverLabel,
                     description = deliverRelaysDescription,
                     style = sendNowStyle,
@@ -135,7 +140,7 @@ fun QueueStrip(
                 )
                 busy -> JSpinner(Modifier.size(Tokens.Space.Standard.m), stroke = Tokens.Space.Standard.xxs)
                 enabled && sendNow != null -> SendNowButton(sendNow, sendNowDescription, sendNowStyle, onSendNow)
-                !expanded && showDeliverRelays -> DeliverRelaysButton(
+                showHeaderDeliverRelays -> DeliverRelaysButton(
                     label = deliverLabel,
                     description = deliverRelaysDescription,
                     style = sendNowStyle,
@@ -146,68 +151,77 @@ fun QueueStrip(
             }
             JIcon(if (expanded) PersonaIcons.expand else PhIcons.CaretRight, null, size = Tokens.Space.m, tint = palette.ink3)
         }
-        if (!expanded && relayFeedback != null) {
+        if ((!expanded || relayedOnly) && relayFeedback != null) {
             RelayFeedbackRow(relayFeedback)
         }
         if (expanded) {
-            val hasRelayed = relayedItems.isNotEmpty() && relayedSummary != null
-            if (items.isNotEmpty()) {
-                var rowsHeight by remember { mutableIntStateOf(0) }
-                // The cap bounds the owner's own rows; the relayed block stays outside the scroll so its rows are always
-                // reachable, and its own summary line folds them (#6394).
-                val cap = queueListCap(rowsHeight, items.size)?.let { with(LocalDensity.current) { it.toDp() } }
-                val bottomPadding = when {
-                    hasRelayed -> Tokens.Space.xs
-                    glass -> Tokens.Space.s
-                    else -> Tokens.Space.xxs
-                }
-                Box(
-                    Modifier.fillMaxWidth().padding(bottom = bottomPadding)
-                        .then(if (cap != null) Modifier.heightIn(max = cap) else Modifier)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .then(if (glass) Modifier.padding(horizontal = Tokens.Space.m) else Modifier)
-                            .onSizeChanged { rowsHeight = it.height },
-                        verticalArrangement = if (glass) Arrangement.spacedBy(Tokens.Space.xs) else Arrangement.Top,
+            if (relayedOnly) {
+                RelayedRowsList(
+                    relayedItems = relayedItems,
+                    ownCount = 0,
+                    onRelayedItem = onRelayedItem,
+                    modifier = Modifier.padding(bottom = if (glass) Tokens.Space.s else Tokens.Space.xs),
+                )
+            } else {
+                val hasRelayed = relayedItems.isNotEmpty() && relayedSummary != null
+                if (items.isNotEmpty()) {
+                    var rowsHeight by remember { mutableIntStateOf(0) }
+                    // The cap bounds the owner's own rows; the relayed block stays outside the scroll so its rows are always
+                    // reachable, and its own summary line folds them (#6394).
+                    val cap = queueListCap(rowsHeight, items.size)?.let { with(LocalDensity.current) { it.toDp() } }
+                    val bottomPadding = when {
+                        hasRelayed -> Tokens.Space.xs
+                        glass -> Tokens.Space.s
+                        else -> Tokens.Space.xxs
+                    }
+                    Box(
+                        Modifier.fillMaxWidth().padding(bottom = bottomPadding)
+                            .then(if (cap != null) Modifier.heightIn(max = cap) else Modifier)
+                            .verticalScroll(rememberScrollState()),
                     ) {
-                        val itemActions = stringResource(R.string.designsystem_queue_actions)
-                        items.forEachIndexed { index, text ->
-                            if (!glass && index > 0) {
-                                JDivider(Modifier.padding(start = Tokens.Space.m + Tokens.Size.icon + Tokens.Space.s, end = Tokens.Space.m))
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .then(if (glass) Modifier.padding(horizontal = Tokens.Space.m) else Modifier)
+                                .onSizeChanged { rowsHeight = it.height },
+                            verticalArrangement = if (glass) Arrangement.spacedBy(Tokens.Space.xs) else Arrangement.Top,
+                        ) {
+                            val itemActions = stringResource(R.string.designsystem_queue_actions)
+                            items.forEachIndexed { index, text ->
+                                if (!glass && index > 0) {
+                                    JDivider(Modifier.padding(start = Tokens.Space.m + Tokens.Size.icon + Tokens.Space.s, end = Tokens.Space.m))
+                                }
+                                QueueStripRow(
+                                    index = index,
+                                    text = text,
+                                    note = notes.getOrNull(index),
+                                    photoCount = photos.getOrNull(index) ?: 0,
+                                    glass = glass,
+                                    enabled = enabled,
+                                    active = active,
+                                    itemActions = itemActions,
+                                    onClick = { onItem(index) },
+                                )
                             }
-                            QueueStripRow(
-                                index = index,
-                                text = text,
-                                note = notes.getOrNull(index),
-                                photoCount = photos.getOrNull(index) ?: 0,
-                                glass = glass,
-                                enabled = enabled,
-                                active = active,
-                                itemActions = itemActions,
-                                onClick = { onItem(index) },
-                            )
                         }
                     }
                 }
+                RelayedBlock(
+                    relayedItems = relayedItems,
+                    relayedSummary = relayedSummary,
+                    ownCount = items.size,
+                    glass = glass,
+                    expanded = relayedExpanded,
+                    deliverLabel = deliverLabel.takeIf { showDeliverRelays },
+                    deliverDescription = deliverRelaysDescription,
+                    deliverStyle = sendNowStyle,
+                    deliverBusy = deliverRelaysBusy,
+                    deliverEnabled = !busy && !deliverRelaysBusy,
+                    relayFeedback = relayFeedback,
+                    onToggle = { relayedExpanded = it },
+                    onDeliverRelays = onDeliverRelays,
+                    onRelayedItem = onRelayedItem,
+                )
             }
-            RelayedBlock(
-                relayedItems = relayedItems,
-                relayedSummary = relayedSummary,
-                ownCount = items.size,
-                glass = glass,
-                expanded = relayedExpanded,
-                deliverLabel = deliverLabel.takeIf { showDeliverRelays },
-                deliverDescription = deliverRelaysDescription,
-                deliverStyle = sendNowStyle,
-                deliverBusy = deliverRelaysBusy,
-                deliverEnabled = !busy && !deliverRelaysBusy,
-                relayFeedback = relayFeedback,
-                onToggle = { relayedExpanded = it },
-                onDeliverRelays = onDeliverRelays,
-                onRelayedItem = onRelayedItem,
-            )
         }
     }
 }
@@ -343,17 +357,53 @@ private fun RelayedBlock(
         }
         relayFeedback?.let { RelayFeedbackRow(it) }
         if (expanded) {
+            RelayedRowsList(
+                relayedItems = relayedItems,
+                ownCount = ownCount,
+                onRelayedItem = onRelayedItem,
+            )
+        }
+    }
+}
+
+/**
+ * Scroll-capped read-only list of relayed rows shared by flattened relayed-only strips and expanded mixed-queue
+ * [RelayedBlock] sections so long backlogs stay bounded at roughly [QUEUE_VISIBLE_ROWS] rows above the composer.
+ */
+@Composable
+private fun RelayedRowsList(
+    relayedItems: List<RelayedQueueItem>,
+    ownCount: Int,
+    onRelayedItem: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = PersonaTheme.palette
+    var rowsHeight by remember { mutableIntStateOf(0) }
+    val cap = queueListCap(rowsHeight, relayedItems.size)?.let { with(LocalDensity.current) { it.toDp() } }
+    Box(
+        modifier.testTag("queue-relayed-list")
+            .fillMaxWidth()
+            .then(if (cap != null) Modifier.heightIn(max = cap) else Modifier)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .padding(horizontal = Tokens.Space.m)
+                .onSizeChanged { rowsHeight = it.height },
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+        ) {
             relayedItems.forEachIndexed { pos, (text, note) ->
                 val index = ownCount + pos
                 val spoken = if (note == null) stringResource(R.string.designsystem_queue_item, index + 1, text)
                     else stringResource(R.string.designsystem_queue_item_note, index + 1, text, note)
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.m)
+                    Modifier.fillMaxWidth()
                         .heightIn(min = JChipTokens.height).clip(RoundedCornerShape(Tokens.Radius.card)).background(palette.sunken)
                         .clickable(role = Role.Button) { onRelayedItem(index) }
                         .semantics(mergeDescendants = true) { contentDescription = spoken }
                         .padding(horizontal = Tokens.Space.m, vertical = Tokens.Space.sm),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
                 ) {
                     QueueNumber(index + 1)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
