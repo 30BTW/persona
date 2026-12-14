@@ -559,6 +559,13 @@ var movedClusters = []struct {
 	{"assistant", "assistant/nativearchive", nil, []string{"agentNativeArchivesKey", "nativeArchiveIdentityConflict",
 		"nativeArchiveCallTimeout", "nativeArchiveAwait", "nativeArchiveRetry", "nativeArchiveRetryMost", "agentNativeArchive",
 		"nativeArchiveRefusal", "nativeArchiveBackoff"}},
+	// The weekly setup block's tier line (#7891, #5805): the tier below the background supervisor's model, what its
+	// provider calls a model, what the supervisor's purpose runs on and the count of its settled and reopened
+	// acceptances joined the availability component (scripts/assistant_extract/setuptier.map). The root keeps the
+	// file's name, setup_suggest_tier.go, for its side (the line's number and the two thresholds as aliases), so the
+	// row has no prefix. It lists the root's top-level names that left; setupTierOf was a Service method, which the
+	// check does not read.
+	{"assistant", "assistant/availability", nil, []string{"tierBelow", "tierModelName", "supervisorTier", "setupTierCount"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

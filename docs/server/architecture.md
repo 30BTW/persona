@@ -1548,7 +1548,13 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   them go once those files can name the component, and with them the two comments there that still give the old paths
   (`supervise_background.go`, `supervise_review.go`). The root's integration tests of the metrics stay in the root
   while they build a `Service`, reading the waits through its `hooks.go`; the two tests that need no root production
-  code (the availability and the supervision read over a window of work events) are the component's own.
+  code (the availability and the supervision read over a window of work events) are the component's own. The weekly
+  setup block's tier line joined it later (`server/scripts/assistant_extract/setuptier.map`): the tier below the
+  background supervisor's model and the count of its settled and reopened acceptances
+  (`server/internal/assistant/availability/setup_suggest_tier.go`), read through the `Models()` its `Host` already
+  had. The root's `setup_suggest_tier.go` keeps the line's number (`setupTier`), which reads from the settings whether
+  the background supervisor is on, and the line's two thresholds under their old names, which `setup_suggest.go`
+  judges with; the tests of the tier ladder and the count are the component's.
 - **The outbound text checks** are the library `assistant/outboundtext`: the @mention parsing and validation of a
   `message_send` (the wire text, the owner's editable text and the bindings between them), the sanitizing of remote
   metadata and owner notes before a card shows them, and the message size limits, moved with the same codemod
