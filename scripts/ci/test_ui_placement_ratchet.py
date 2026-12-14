@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HOST = "web/src/views/ConversationActions.tsx"
 PUBLISHER = "server/internal/extmgr/builtin_ui.go"
 MANIFEST = "integrations/example/persona-extension.json"
+CACHE_MONITOR = "server/extensions/cache-monitor/manifest.json"
 CATALOG = parity.CATALOG
 FROZEN = "spec/ui-governance/legacy_exemptions.json"
 CLASSIFICATION = "schema/module-classification.txt"
@@ -136,6 +137,7 @@ class GuardTests(unittest.TestCase):
         self.write(ratchet.SIDEBAR_CATALOG, 'const selected = { k: "tasks", top: true };\n')
         for path, name in ratchet.LEGACY_CONSTANTS.items():
             self.write(path, f'const {name} = "original";\n')
+        self.write(CACHE_MONITOR, (ROOT / CACHE_MONITOR).read_text(encoding="utf-8"))
         self.write(PUBLISHER, 'var entries = []UIPlace{{ID: "original", Placement: "overview_card"}}\n')
         self.regions("pending")
         self.baseline = {
@@ -556,19 +558,53 @@ class GuardTests(unittest.TestCase):
         self.assertNotIn("ordinary-page", out)
         self.assertNotIn("_test.go", out)
 
+    def test_both_gates_report_removed_declared_sources(self):
+        self.git("init", "-qb", "main")
+        base = self.commit("Keep the declared placement sources")
+        for path in ("web/src/lib/personal-todos-address.ts", CACHE_MONITOR):
+            with self.subTest(path=path):
+                (self.root / path).unlink()
+                code, out = self.run_guard("--update")
+                self.assertEqual(code, 2, out)
+                self.assertIn(path, out)
+                failures, _, _ = changed_ratchets.check(self.root, base, self.commit("Remove a required source"))
+                self.assertTrue(any(path in line and "required" in line for line in failures), failures)
+                self.git("restore", "--source", base, path)
+
+    def test_cache_monitor_requires_one_summary_card(self):
+        manifest = json.loads((self.root / CACHE_MONITOR).read_text())
+        ui = manifest["contributes"]["ui"]
+        card = next(entry for entry in ui if entry["placement"] == "overview_card")
+        extra = dict(card, id="extra")
+        for cards, expected in (([extra], "summary"), ([card, card], "summary"), ([card, extra], "extra")):
+            with self.subTest(cards=cards):
+                manifest["contributes"]["ui"] = cards
+                self.write(CACHE_MONITOR, json.dumps(manifest))
+                code, out = self.run_guard()
+                self.assertNotEqual(code, 0)
+                self.assertIn(f"overview_card/cache-monitor/{expected}", out)
+
     def test_shipped_manifest_cards_and_grouped_navigation_are_visible(self):
-        self.write(MANIFEST, json.dumps({"id": "example", "contributes": {"ui": [
+        self.git("init", "-qb", "main")
+        base = self.commit("Keep the shipped placements")
+        data = json.dumps({"id": "example", "contributes": {"ui": [
             {"id": "summary", "placement": "overview_card"},
             {"id": "tools", "placement": "nav_page", "group": {"id": "example-tools"}},
             {"id": "discover", "placement": "nav_page"},
             {"id": "new-placement", "placement": "settings_panel"},
-        ]}}))
+        ]}})
+        paths = (MANIFEST, "server/extensions/example/manifest.json")
+        for path in paths:
+            self.write(path, data)
         code, out = self.run_guard()
         self.assertEqual(code, 1)
-        self.assertIn("overview_card/example/summary", out)
-        self.assertIn("nav_page/example/tools", out)
-        self.assertNotIn("discover", out)
-        self.assertNotIn("new-placement", out)
+        failures, _, _ = changed_ratchets.check(self.root, base, self.commit("Publish new defaults"))
+        for output in (out, "\n".join(failures)):
+            for path in paths:
+                self.assertIn(f"{path}:1: overview_card/example/summary", output)
+                self.assertIn(f"{path}:1: nav_page/example/tools", output)
+            self.assertNotIn("discover", output)
+            self.assertNotIn("new-placement", output)
 
     def test_update_drops_stale_allowances_and_legacy_removals(self):
         self.write(ratchet.OVERVIEW, 'const SECTIONS = [] as const;\nconst ALWAYS_SHOWN = [];\n')

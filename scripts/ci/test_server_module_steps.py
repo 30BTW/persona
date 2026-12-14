@@ -30,8 +30,8 @@ ci_run_step() {
             docker.write_text('#!/bin/sh\ntest "$1" = rm\n')
             docker.chmod(0o700)
             modules = root / "server/internal/modules"
-            for module in ("briefing", "mail", "voice", "volc"):
-                (modules / module).mkdir(parents=True)
+            (root / "server/extensions/volc").mkdir(parents=True)
+            modules.mkdir(parents=True)
             steps = root / "scheduled"
             env = {**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
                    "TEST_STEPS": str(steps), "PERSONA_CI_FULL_JOBS": "1"}
@@ -80,16 +80,16 @@ ci_run_step() {
                     self.assertEqual(where["Core-only install from packages"], "core-other")
                     self.assertEqual(where["Builds without each module"], "build")
                     self.assertEqual(where["Non-root extension container isolation"], "other")
-                    for label, lane in (("Builds without the node modules", "node"),
-                                        ("Builds without the recording module", "node"),
+                    node_step = "Builds without the node modules"
+                    self.assertEqual(where.get(node_step), "node")
+                    command, = [cmd for _, label, _, _, cmd in remote if label == node_step]
+                    for tag in ("persona_core_only", "persona_without_office", "persona_without_screen_share",
+                                "persona_without_phone_extra", "persona_without_engines_extra"):
+                        self.assertRegex(command, rf"\b{tag}\b")
+                    for label, lane in (("Builds without the recording module", "node"),
                                         ("Builds without the Lark module", "core-node"),
                                         ("Builds without the connector modules", "core-node")):
                         self.assertEqual(where.get(label), lane if expanded else None)
-                    if not expanded:
-                        (modules / "office").mkdir()
-                        labels = [row[1] for row in trace("server.sh", "node")]
-                        self.assertIn("Builds without the node modules", labels)
-                        (modules / "office").rmdir()
                     for rows in (remote, local):
                         self.assertEqual(sum(label == "Postgres readiness" for _, label, *_ in rows), 6)
                         self.assertEqual(sum(label == "Browser runner resources" for _, label, *_ in rows), 2)

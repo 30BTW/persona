@@ -27,10 +27,10 @@ LEGACY_LISTS = {
     OVERVIEW: {"SECTIONS": r"({array})(?:\s+as\s+const)?", "ALWAYS_SHOWN": r"({array})"},
 }
 LEGACY_CONSTANTS = {
-    "server/internal/builtinext/cache_monitor.go": "CacheMonitorID",
-    "server/internal/modules/cache-monitor/view.go": "OverviewID",
     "web/src/lib/personal-todos-address.ts": "PERSONAL_TODOS_PAGE",
 }
+EXTENSIONS = "server/extensions"
+CACHE_MONITOR = f"{EXTENSIONS}/cache-monitor/manifest.json"
 GO_ROOT = "server/internal"
 MANIFEST_ROOT = "integrations"
 MANIFEST_NAMES = {"persona-extension.json", "persona-plugin.json"}
@@ -90,7 +90,7 @@ def migrated_hosts(regions):
 
 
 def required_sources(active):
-    return set(LEGACY_LISTS) | active | {SIDEBAR_CATALOG}
+    return active | {*LEGACY_LISTS, *LEGACY_CONSTANTS, SIDEBAR_CATALOG, CACHE_MONITOR}
 
 
 def legacy_list(source, path, name, shape):
@@ -105,13 +105,14 @@ def legacy_list(source, path, name, shape):
 def legacy_source(path):
     if path in LEGACY_LISTS or path in LEGACY_CONSTANTS or path == SIDEBAR_CATALOG:
         return True
-    parts = Path(path).parts
-    if {"testdata", "vendor", "node_modules"}.intersection(parts):
+    file = Path(path)
+    if {"testdata", "vendor", "node_modules"}.intersection(file.parts):
         return False
     return (
         (path.startswith(GO_ROOT + "/") and path.endswith(".go")
          and not path.endswith("_test.go"))
-        or (path.startswith(MANIFEST_ROOT + "/") and parts[-1] in MANIFEST_NAMES)
+        or (path.startswith(MANIFEST_ROOT + "/") and file.name in MANIFEST_NAMES)
+        or (file.name == "manifest.json" and file.parent.parent.as_posix() == EXTENSIONS)
     )
 
 
@@ -157,6 +158,11 @@ def legacy_defaults(path, text):
             # A legacy sidebar promotes grouped extension pages. Ungrouped pages stay under More.
             if placement == "overview_card" or (placement == "nav_page" and entry.get("group")):
                 findings[f"{placement}/{manifest['id']}/{entry['id']}"].append(1)
+        if path == CACHE_MONITOR:
+            # The migrated card (#31072) must keep its identity. Any other default still counts.
+            card = "overview_card/cache-monitor/summary"
+            if len(findings.pop(card, [])) != 1:
+                raise PlacementError(f"{path}: expected exactly one {card}")
     return findings
 
 
@@ -197,10 +203,10 @@ def baseline_raises(before, after):
 
 
 def scan(root, active, covers, limits):
-    paths = required_sources(active) | {p for p in LEGACY_CONSTANTS if (root / p).is_file()}
+    paths = required_sources(active)
     paths.update(rel for file in (root / "web/src").rglob("*") if covers(rel := file.relative_to(root).as_posix()))
-    for directory, pattern in [(GO_ROOT, "*.go"), (MANIFEST_ROOT, "persona-*.json")]:
-        paths.update(rel for p in (root / directory).rglob(pattern)
+    for pattern in (f"{GO_ROOT}/**/*.go", f"{MANIFEST_ROOT}/**/persona-*.json", f"{EXTENSIONS}/*/manifest.json"):
+        paths.update(rel for p in root.glob(pattern)
                      if legacy_source(rel := p.relative_to(root).as_posix()))
     return {path: findings_for(path, (root / path).read_text(encoding="utf-8"), active, covers, limits.get(path, {}))
             for path in sorted(paths)}
