@@ -963,7 +963,7 @@ function CodeView({ doc, file, text, line, lineTo, note, where, source, keep }: 
 
   return (
     <>
-      <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line px-3 py-1 text-[11.5px] text-ink-3">
+      <div className="flex min-h-8 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line px-3 py-1 text-submeta text-ink-3">
         <span className="whitespace-nowrap tabular-nums">{t("session-files-fileview.lines", { count: lines.length, n: formatNumber(lines.length) })}</span>
         <span>·</span>
         <span className="whitespace-nowrap">{bytes(file.size)}</span>
@@ -1000,7 +1000,7 @@ function CodeView({ doc, file, text, line, lineTo, note, where, source, keep }: 
       ) : (
         <div
           ref={scroller}
-          className="min-h-0 flex-1 overflow-auto bg-inset font-mono text-[12px]"
+          className="min-h-0 flex-1 overflow-auto bg-inset font-mono text-label"
           style={{ lineHeight: `${LH}px` }}
           data-testid="file-code"
           data-wrap={wrapped ? "true" : undefined}
@@ -1093,7 +1093,7 @@ function MoreButton({ doc, file }: { doc: FileDoc; file: FileContent }) {
       <Button icon="arrowDown" onClick={() => void doc.more()} busy={doc.loadingMore}>
         {t("session-files-fileview.load_more")}
       </Button>
-      <span className="text-[11.5px] whitespace-nowrap text-ink-3">
+      <span className="text-submeta whitespace-nowrap text-ink-3">
         {t("session-files-fileview.read_progress", { read: bytes(doc.next), size: bytes(file.size) })}
       </span>
     </div>
@@ -1257,7 +1257,7 @@ function MarkdownView({ doc, file, mid, onOpenPath, comment, jump, keep }: {
                 <Button icon="arrowDown" onClick={() => void doc.more()} busy={doc.loadingMore}>
                   {t("session-files-fileview.load_more")}
                 </Button>
-                <span className="text-[11.5px] whitespace-nowrap text-ink-3">
+                <span className="text-submeta whitespace-nowrap text-ink-3">
                   {t("session-files-fileview.read_progress", { read: bytes(doc.next), size: bytes(file.size) })}
                 </span>
               </div>
@@ -1293,7 +1293,7 @@ export function ImageView({ file, src: original, fallback }: { file: FileContent
   const scale = dims ? Math.max(1, Math.min(8, Math.floor(160 / Math.max(dims[0], dims[1])))) : 1;
   return (
     <>
-      <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-line px-3 py-1.5 text-[11.5px] whitespace-nowrap text-ink-3 tabular-nums">
+      <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-line px-3 py-1.5 text-submeta whitespace-nowrap text-ink-3 tabular-nums">
         {dims && (
           <>
             <span>
@@ -1365,7 +1365,7 @@ function MediaView({ mid, cwd, requestedPath, file, kind }: { mid: string; cwd?:
     return <Empty icon="info" title={t("session-files-fileview.hub_too_old_media")} detail={t("session-files-fileview.hub_too_old_media_detail", { size: bytes(file.size) })} />;
   return (
     <>
-      <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-line px-3 py-1.5 text-[11.5px] whitespace-nowrap text-ink-3 tabular-nums">
+      <div className="flex min-h-8 shrink-0 items-center gap-2 border-b border-line px-3 py-1.5 text-submeta whitespace-nowrap text-ink-3 tabular-nums">
         <span>{bytes(file.size)}</span>
         <span>·</span>
         <span>{file.mime}</span>
@@ -1416,14 +1416,14 @@ function FolderList({ file, onOpen }: { file: FileContent; onOpen: (p: string) =
             key={e}
             type="button"
             onClick={() => onOpen(joinPath(file.path, n))}
-            className="flex h-10 w-full items-center gap-3 px-4 text-left text-[13px] text-ink transition-colors hover:bg-hover"
+            className="flex h-10 w-full items-center gap-3 px-4 text-left text-meta text-ink transition-colors hover:bg-hover"
           >
             <FileGlyph name={n} dir={dir} />
             <span className="min-w-0 flex-1 truncate">{n}</span>
           </button>
         );
       })}
-      {entries.length >= 500 && <p className="px-4 py-2 text-[11.5px] text-ink-3">{t("session-files-fileview.folder_truncated")}</p>}
+      {entries.length >= 500 && <p className="px-4 py-2 text-submeta text-ink-3">{t("session-files-fileview.folder_truncated")}</p>}
     </div>
   );
 }

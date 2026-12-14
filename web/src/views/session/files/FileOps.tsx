@@ -813,7 +813,7 @@ function UploadTray({ uploads, operations, onCancel, onCancelRemote, onRetry }: 
   const remoteLeft = remoteShown.filter((op) => op.state === "running").length;
   return (
     <section aria-label={shown.length ? t("files-ops.uploads") : t("files-ops.file_operations")} className="shrink-0 border-t border-line bg-inset px-3 py-2">
-      <p className="pb-1 text-[11.5px] font-medium text-ink-2" aria-live="polite">
+      <p className="pb-1 text-submeta font-medium text-ink-2" aria-live="polite">
         {left ? t("files-ops.uploading", { count: left }) : remoteLeft ? t("files-ops.operations_running", { count: remoteLeft }) : t("files-ops.uploads_done")}
       </p>
       <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto">
@@ -824,7 +824,7 @@ function UploadTray({ uploads, operations, onCancel, onCancelRemote, onRetry }: 
               <FileGlyph name={u.file.name} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline gap-2">
-                  <span className="truncate text-[12.5px] text-ink" title={joinPath(u.dir, u.file.name)}>
+                  <span className="truncate text-tree-row text-ink" title={joinPath(u.dir, u.file.name)}>
                     {u.file.name}
                   </span>
                   <span className="ml-auto shrink-0 text-[11px] text-ink-3 tabular-nums">
@@ -832,7 +832,7 @@ function UploadTray({ uploads, operations, onCancel, onCancelRemote, onRetry }: 
                   </span>
                 </span>
                 {u.state === "failed" ? (
-                  <span className="block truncate text-[11.5px] text-red" title={u.error}>
+                  <span className="block truncate text-submeta text-red" title={u.error}>
                     {u.error}
                   </span>
                 ) : (
@@ -931,7 +931,7 @@ function PanelNotice({ notice, onDone }: { notice: Notice | null; onDone: (id: n
           onMouseLeave={() => setHeld(false)}
           onFocus={() => setHeld(true)}
           onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setHeld(false)}
-          className="flex items-center gap-2 border-t border-line bg-inset px-3 py-2 text-[12.5px] text-ink"
+          className="flex items-center gap-2 border-t border-line bg-inset px-3 py-2 text-tree-row text-ink"
           style={{ animation: "fade-in 160ms ease-out both" }}
         >
           <Icon name={notice.tone === "error" ? "warning" : "check"} size={13} stroke={2.4} className={cx("shrink-0", notice.tone === "error" ? "text-red" : "text-green")} />
@@ -983,9 +983,9 @@ function NameDialog({ ask }: { ask: NameAsk | null }) {
         </>
       }
     >
-      <p className="text-[13px] leading-relaxed text-ink-2">{ask && t("files-ops.exists_body", { name: ask.name, dir: shortPath(ask.dir) })}</p>
+      <p className="text-meta leading-relaxed text-ink-2">{ask && t("files-ops.exists_body", { name: ask.name, dir: shortPath(ask.dir) })}</p>
       {ask && ask.more > 0 && (
-        <label className="mt-3 flex items-center gap-2 text-[12.5px] text-ink-2">
+        <label className="mt-3 flex items-center gap-2 text-tree-row text-ink-2">
           <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} className="accent-[var(--accent)]" />
           {t("files-ops.same_for_rest", { count: ask.more })}
         </label>
@@ -1056,7 +1056,7 @@ function MoveDialog({
       <div className="flex items-center gap-1 pb-2">
         {/* ui-placement-ok: navigates to parent folder inside destination picker dialog */}
         <IconButton icon="chevronLeft" label={t("files-ops.up")} onClick={() => setAt(parentOf(at))} disabled={at === "/"} iconSize={16} />
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-ink" title={at} aria-live="polite">
+        <span className="min-w-0 flex-1 truncate text-tree-row font-medium text-ink" title={at} aria-live="polite">
           {shortPath(at) || "/"}
         </span>
       </div>
@@ -1066,9 +1066,9 @@ function MoveDialog({
             <Loading label={t("files-ops.reading")} />
           </div>
         ) : listing.error ? (
-          <p className="p-3 text-[12.5px] text-red">{listing.error}</p>
+          <p className="p-3 text-tree-row text-red">{listing.error}</p>
         ) : listing.dirs!.length === 0 ? (
-          <p className="p-3 text-[12.5px] text-ink-3">{t("files-ops.no_folders")}</p>
+          <p className="p-3 text-tree-row text-ink-3">{t("files-ops.no_folders")}</p>
         ) : (
           listing.dirs!.map((name) => {
             const path = joinPath(at, name);
@@ -1080,7 +1080,7 @@ function MoveDialog({
                 type="button"
                 disabled={self}
                 onClick={() => setAt(path)}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] text-ink transition-colors hover:bg-hover disabled:opacity-40"
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-meta text-ink transition-colors hover:bg-hover disabled:opacity-40"
               >
                 <FileGlyph name={name} dir />
                 <span className="min-w-0 flex-1 truncate">{name}</span>
@@ -1091,7 +1091,7 @@ function MoveDialog({
         )}
       </div>
       {failure && (
-        <p role="alert" className="pt-2 text-[12px] text-red">
+        <p role="alert" className="pt-2 text-label text-red">
           {failure}
         </p>
       )}
@@ -1121,9 +1121,9 @@ function TrashDialog({ targets, busy, onClose, onTrash }: { targets: OpTarget[] 
         </>
       }
     >
-      <p className="text-[13px] leading-relaxed text-ink-2">{one?.dir ? t("files-ops.trash_folder_body") : t("files-ops.trash_body")}</p>
+      <p className="text-meta leading-relaxed text-ink-2">{one?.dir ? t("files-ops.trash_folder_body") : t("files-ops.trash_body")}</p>
       {targets && targets.length > 1 && (
-        <ul className="mt-2 max-h-32 overflow-y-auto text-[12.5px] text-ink">
+        <ul className="mt-2 max-h-32 overflow-y-auto text-tree-row text-ink">
           {targets.map((x) => (
             <li key={x.path} className="flex items-center gap-2 py-0.5">
               <FileGlyph name={x.name} dir={x.dir} />
@@ -1184,7 +1184,7 @@ export function SelectionBar({ ops, selected, onClear }: { ops: FileOps; selecte
     <div role="toolbar" aria-label={t("files-ops.selection")} className="flex h-10 shrink-0 items-center gap-1 border-b border-line bg-inset px-2">
       {/* ui-placement-ok: exits multi-selection mode */}
       <IconButton icon="x" label={t("files-ops.clear_selection")} onClick={onClear} iconSize={14} />
-      <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-ink" aria-live="polite">
+      <span className="min-w-0 flex-1 truncate text-tree-row font-medium text-ink" aria-live="polite">
         {t("files-ops.selected", { count: selected.length })}
       </span>
       {placement.order.map((id) => governedButtons[id])}
@@ -1200,7 +1200,7 @@ export function SelectionBar({ ops, selected, onClear }: { ops: FileOps; selecte
 export function DropHint({ dir }: { dir: string }) {
   return (
     <div aria-hidden className="pointer-events-none absolute inset-1 z-10 flex items-center justify-center rounded-[12px] border-2 border-dashed border-accent bg-accent-tint/50">
-      <span className="flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink shadow-btn">
+      <span className="flex items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-tree-row font-medium text-ink shadow-btn">
         <Icon name="upload" size={14} />
         {t("files-ops.drop_here", { dir: baseName(dir) || dir })}
       </span>
