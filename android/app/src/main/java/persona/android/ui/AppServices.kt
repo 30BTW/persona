@@ -83,6 +83,7 @@ class ShellSession(
     val personalTodosApi: PersonalTodosApi? = null,
     val assistantModulesApi: AssistantModulesApi? = null,
     val capabilitiesCatalogApi: CapabilitiesCatalogApi? = null,
+    val integrationsProjectionApi: IntegrationsProjectionApi? = null,
     /** Terminal panes across every hub group (Open Terminal Here, #5832); null in demo mode. */
     val panes: TerminalPanes? = null,
     /** Selected hub group standing authorizations (for Core Task communication grants); null in demo mode. */
@@ -238,7 +239,8 @@ class AppServices @Inject constructor(
                     countsViews = stack.countsViews, assistantManagement = stack.bindings.assistantManagement,
                     review = stack.bindings.review, coreTasksApi = stack.coreTasksApi,
                     personalTodosApi = stack.personalTodosApi, assistantModulesApi = stack.assistantModulesApi,
-                    capabilitiesCatalogApi = stack.capabilitiesCatalogApi, panes = shell.panes,
+                    capabilitiesCatalogApi = stack.capabilitiesCatalogApi,
+                    integrationsProjectionApi = stack.integrationsProjectionApi, panes = shell.panes,
                     standingAuthorizations = standingAuthorizations)
                 try {
                     coroutineScope {

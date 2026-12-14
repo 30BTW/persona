@@ -7,6 +7,7 @@ import persona.core.contracts.api.SubscriptionSummaryLine
 import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.ExtensionCatalog
 import persona.core.contracts.api.ExtensionConfigRejected
+import persona.core.contracts.api.ExtensionSettingsMoved
 import persona.core.contracts.api.ExtensionDependent
 import persona.core.contracts.api.ExtensionHasDependents
 import persona.core.contracts.api.ExtensionFailedMember
@@ -139,11 +140,21 @@ class HttpExtensionManagement internal constructor(
         if (failure.status == 404) emptyList() else throw failure
     }
 
-    override suspend fun setConfig(id: String, config: JsonObject) =
-        detail(call(withEntryLists(path(id, "-", "config")), "PUT", buildJsonObject { put("config", config) }))
+    override suspend fun setConfig(id: String, config: JsonObject) = setConfig(id, config, expectedRevision = null)
+
+    override suspend fun setConfig(id: String, config: JsonObject, expectedRevision: String?) =
+        detail(call(withEntryLists(path(id, "-", "config")), "PUT", configPutBody(config, expectedRevision)))
 
     override suspend fun setConfigPreservingEntries(id: String, config: JsonObject) =
-        detail(call("${withEntryLists(path(id, "-", "config"))}&preserve_entries=1", "PUT", buildJsonObject { put("config", config) }))
+        setConfigPreservingEntries(id, config, expectedRevision = null)
+
+    override suspend fun setConfigPreservingEntries(id: String, config: JsonObject, expectedRevision: String?) =
+        detail(call("${withEntryLists(path(id, "-", "config"))}&preserve_entries=1", "PUT", configPutBody(config, expectedRevision)))
+
+    private fun configPutBody(config: JsonObject, expectedRevision: String?): JsonObject = buildJsonObject {
+        put("config", config)
+        expectedRevision?.trim()?.takeIf { it.isNotEmpty() }?.let { put("expected_revision", it) }
+    }
 
     override suspend fun setSecret(id: String, name: String, value: String) =
         detail(call(withEntryLists(path(id, "-", "secrets", secret(name))), "PUT", buildJsonObject { put("value", value) }))
@@ -531,6 +542,14 @@ class HttpExtensionManagement internal constructor(
     private fun rejected(failure: HubFailure): Exception? = when {
         failure.status == 400 && failure.code == "invalid_config" ->
             ExtensionConfigRejected(failure.field.orEmpty(), failure.detail?.takeIf { it.isNotBlank() } ?: failure.message)
+        failure.status == 409 && (failure.code == "settings_moved" || failure.code == "configuration_conflict") -> {
+            val current = runCatching {
+                (JsonCodec.parseToJsonElement(failure.body.orEmpty()) as? JsonObject)?.get("current") as? JsonObject
+            }.getOrNull()
+            val revision = (current?.get("revision") as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val config = current?.get("config") as? JsonObject
+            ExtensionSettingsMoved(failure.message, currentRevision = revision, currentConfig = config)
+        }
         failure.status == 409 && failure.code == "has_dependents" -> {
             val list = runCatching { (JsonCodec.parseToJsonElement(failure.body.orEmpty()) as? JsonObject)?.get("dependents") as? JsonArray }.getOrNull()
             ExtensionHasDependents(list?.let { runCatching { JsonCodec.decodeFromJsonElement(ListSerializer(ExtensionDependent.serializer()), it) }.getOrNull() }.orEmpty(),

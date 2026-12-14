@@ -101,10 +101,23 @@ interface ExtensionManagement : ExtensionUi, ExtensionMarkets {
     suspend fun setConfig(id: String, config: JsonObject): ExtensionDetail
 
     /**
+     * `PUT /api/v1/extensions/{id}/-/config` carrying [expectedRevision] when known for optimistic concurrency
+     * (`409 settings_moved` surfaces as [ExtensionSettingsMoved]). Omitted when talking to older hubs without revisions.
+     */
+    suspend fun setConfig(id: String, config: JsonObject, expectedRevision: String?): ExtensionDetail =
+        setConfig(id, config)
+
+    /**
      * `PUT /api/v1/extensions/{id}/-/config?entry_lists=1&preserve_entries=1`: an immediate fixed-field save that keeps
      * the hub's current entry lists intact while still returning the opted-in detail.
      */
     suspend fun setConfigPreservingEntries(id: String, config: JsonObject): ExtensionDetail = setConfig(id, config)
+
+    /**
+     * Immediate fixed-field save carrying [expectedRevision] when known for optimistic concurrency.
+     */
+    suspend fun setConfigPreservingEntries(id: String, config: JsonObject, expectedRevision: String?): ExtensionDetail =
+        setConfigPreservingEntries(id, config)
 
     /** Whether this hub accepts explicit references in extension secret fields (`extension_secret_references`). */
     val secretReferencesAvailable: Flow<Boolean> get() = kotlinx.coroutines.flow.flowOf(false)
@@ -158,6 +171,16 @@ interface ExtensionManagement : ExtensionUi, ExtensionMarkets {
 
 /** The hub refused the configuration (400 `invalid_config`): [field] is its dotted path (`proxy.host`). */
 class ExtensionConfigRejected(val field: String, message: String) : Exception(message)
+
+/**
+ * 409 `settings_moved`: the extension's configuration changed elsewhere while this draft was being edited.
+ * [currentRevision] and [currentConfig] carry the server's latest non-secret snapshot when supplied.
+ */
+class ExtensionSettingsMoved(
+    message: String,
+    val currentRevision: String? = null,
+    val currentConfig: JsonObject? = null,
+) : Exception(message)
 
 /** 409 `has_dependents`: enabled extensions depend on it (deepest first); asked, the call goes on with `cascade`. */
 class ExtensionHasDependents(val dependents: List<ExtensionDependent>, message: String) : Exception(message)
@@ -323,6 +346,8 @@ data class ExtensionDetail(
     val readOnly: Boolean = false,
     val form: List<ExtensionField> = emptyList(),
     val config: JsonObject = JsonObject(emptyMap()),
+    /** Opaque revision of the saved configuration returned by the manager; null on older hubs. */
+    val revision: String? = null,
     val secrets: List<ExtensionSecret> = emptyList(),
     val permissions: List<ExtensionPermission> = emptyList(),
     /** The pages it draws: its `extension_page` and `nav_page` UI (both whole pages, opened from its settings too). */
@@ -361,6 +386,7 @@ data class ExtensionDetail(
         @SerialName("read_only") val readOnly: Boolean = false,
         val form: Form? = null,
         val config: JsonObject? = null,
+        val revision: String? = null,
         val secrets: List<ExtensionSecret> = emptyList(),
         val permissions: List<ExtensionPermission> = emptyList(),
         val ui: List<ExtensionUiPlace> = emptyList(),
@@ -386,7 +412,7 @@ data class ExtensionDetail(
             val extra = JsonCodec.decodeFromJsonElement(Extra.serializer(), json)
             return ExtensionDetail(
                 extension, extra.publisher, extra.homepage, extra.origin, extra.previousVersion, extra.readOnly,
-                extra.form?.fields.orEmpty(), extra.config ?: JsonObject(emptyMap()), extra.secrets, extra.permissions,
+                extra.form?.fields.orEmpty(), extra.config ?: JsonObject(emptyMap()), extra.revision?.takeIf { it.isNotBlank() }, extra.secrets, extra.permissions,
                 extra.ui.filter { it.placement.isEmpty() || it.placement == "extension_page" || it.placement == "plugin_page" || it.placement == "nav_page" },
                 extra.contributions, extra.nodeMachines?.takeIf { it.isNotBlank() },
                 extra.depends, extra.extensionPack, extra.packMembersFollow, extra.packOn, extra.packOff,

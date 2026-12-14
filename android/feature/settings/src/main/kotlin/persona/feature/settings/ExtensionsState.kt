@@ -9,6 +9,7 @@ import persona.core.contracts.api.ManagerRoster
 import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.HubLauncher
 import persona.core.contracts.api.ExtensionConfigRejected
+import persona.core.contracts.api.ExtensionSettingsMoved
 import persona.core.contracts.api.ExtensionAuth
 import persona.core.contracts.api.ExtensionDetail
 import persona.core.contracts.api.ExtensionField
@@ -608,6 +609,35 @@ internal object ExtensionDraft {
         if (integer && !whole) return null to res.getString(R.string.settings_ext_number_integer)
         return (if (whole) JsonPrimitive(n.toLong()) else JsonPrimitive(n)) to null
     }
+
+    /**
+     * Applies every field edited between [base] and [draft] onto [fresh], keeping user edits intact while
+     * picking up unrelated fields updated on another device.
+     */
+    fun rebase(
+        base: JsonObject,
+        draft: JsonObject,
+        fresh: JsonObject,
+        requiredEntryLists: Set<String> = emptySet(),
+    ): JsonObject {
+        val baseCompact = compact(base, requiredEntryLists)
+        val draftCompact = compact(draft, requiredEntryLists)
+        if (baseCompact == draftCompact) return fresh
+        val edits = mutableListOf<Pair<List<String>, JsonElement?>>()
+        fun walk(a: JsonObject, b: JsonObject, at: List<String>) {
+            for (k in (a.keys + b.keys)) {
+                val x = a[k]
+                val y = b[k]
+                if ((x is JsonObject || x == null) && (y is JsonObject || y == null)) {
+                    walk(x ?: JsonObject(emptyMap()), y ?: JsonObject(emptyMap()), at + k)
+                } else if (x != y) {
+                    edits += (at + k) to x
+                }
+            }
+        }
+        walk(draftCompact, baseCompact, emptyList())
+        return edits.fold(fresh) { acc, (path, value) -> set(acc, path, value) }
+    }
 }
 
 internal data class ExtensionListState(
@@ -686,6 +716,15 @@ internal data class ExtensionSettingsUpdates(
     val globalAuto: Boolean? = null,
 )
 
+/** Preserved extension settings conflict state after `409 settings_moved`. */
+internal data class ExtensionConfigConflict(
+    val latestRevision: String? = null,
+    val latestConfig: JsonObject? = null,
+    val latestLoaded: Boolean = false,
+    val immediatePath: List<String>? = null,
+    val immediateValue: JsonElement? = null,
+)
+
 internal data class ExtensionState(
     val detail: ExtensionDetail? = null,
     /** A failed canonical read retains the page but blocks lifecycle writes until a successful retry. */
@@ -701,6 +740,8 @@ internal data class ExtensionState(
     val numberProblems: Map<String, String> = emptyMap(),
     /** The hub's word on a field it refused, by its dotted path. */
     val fieldErrors: Map<String, String> = emptyMap(),
+    /** Concurrent edit conflict (`409 settings_moved`): draft stays intact until the user applies or discards it. */
+    val configConflict: ExtensionConfigConflict? = null,
     val loading: Boolean = false,
     val saving: Boolean = false,
     /** A switch or secret call is on its way. */
@@ -720,7 +761,7 @@ internal data class ExtensionState(
         get() = detail?.form.orEmpty().filter { it.isEntryList && it.required == true }.mapTo(mutableSetOf()) { it.name }
     val dirty: Boolean
         get() = detail != null && (ExtensionDraft.compact(draft, requiredEntryLists) != ExtensionDraft.compact(detail.config, requiredEntryLists) || numberProblems.isNotEmpty())
-    val canSave: Boolean get() = editable && dirty && numberProblems.isEmpty() && !saving && !busy && !loading && !loadFailed && !updates.checking
+    val canSave: Boolean get() = editable && (dirty || configConflict != null) && numberProblems.isEmpty() && !saving && !busy && !loading && !loadFailed && !updates.checking
 
     fun value(path: List<String>): JsonElement? = ExtensionDraft.value(draft, path)
 
@@ -899,14 +940,216 @@ internal class ExtensionModel(
         )
     }
 
+    /**
+     * Ensures that when resolving a `409 settings_moved` conflict we have both the latest server
+     * revision AND latest server configuration before any write, rebasing the user's draft onto
+     * the fresh server configuration so unrelated edits made elsewhere are never clobbered.
+     */
+    private suspend fun refreshConflictBaseIfNeeded(conflict: ExtensionConfigConflict): String? {
+        if (conflict.latestLoaded && conflict.latestConfig != null && conflict.latestRevision != null) {
+            return conflict.latestRevision
+        }
+        val fresh = api.extension(id)
+        mutable.update { prev ->
+            val base = prev.detail?.config ?: JsonObject(emptyMap())
+            val rebased = ExtensionDraft.rebase(base, prev.draft, fresh.config, prev.requiredEntryLists)
+            prev.copy(
+                detail = fresh,
+                loadFailed = false,
+                draft = rebased,
+                entryKeys = keysFor(fresh, rebased),
+                configConflict = prev.configConflict?.copy(
+                    latestRevision = fresh.revision,
+                    latestConfig = fresh.config,
+                    latestLoaded = true,
+                ),
+            )
+        }
+        return fresh.revision
+    }
+
     /** Saves the whole draft; a field the hub refuses keeps the draft and shows beside that field. */
     suspend fun save(): Boolean {
         if (!state.value.canSave) return false
         mutable.update { it.copy(saving = true, fieldErrors = emptyMap(), error = null) }
         return try {
-            val payload = ExtensionDraft.compact(state.value.draft, state.value.requiredEntryLists)
-            run(saved = true) { api.setConfig(id, payload) }.also { if (it) ExtensionChanges.changed(api) }
+            val existingConflict = state.value.configConflict
+            val expectedRevision = if (existingConflict != null) {
+                refreshConflictBaseIfNeeded(existingConflict)
+            } else {
+                state.value.detail?.revision
+            }
+            val current = state.value
+            val payload = ExtensionDraft.compact(current.draft, current.requiredEntryLists)
+            run(saved = true) { api.setConfig(id, payload, expectedRevision) }.also { if (it) ExtensionChanges.changed(api) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            mutable.update { it.copy(error = res.getString(R.string.settings_ext_not_changed, failureReasonText(error).resolve(res))) }
+            false
         } finally { mutable.update { it.copy(saving = false) } }
+    }
+
+    /** Reloads the latest server configuration while keeping the user's unsaved edits intact. */
+    suspend fun reloadKeepingDraft(): Boolean {
+        if (state.value.loading || state.value.saving || state.value.busy) return false
+        mutable.update { it.copy(loading = true, error = null) }
+        return try {
+            val fresh = api.extension(id)
+            mutable.update { prev ->
+                val base = prev.detail?.config ?: JsonObject(emptyMap())
+                val rebased = ExtensionDraft.rebase(base, prev.draft, fresh.config, prev.requiredEntryLists)
+                prev.copy(
+                    detail = fresh,
+                    loadFailed = false,
+                    draft = rebased,
+                    entryKeys = keysFor(fresh, rebased),
+                    configConflict = (prev.configConflict ?: ExtensionConfigConflict()).copy(
+                        latestRevision = fresh.revision,
+                        latestConfig = fresh.config,
+                        latestLoaded = true,
+                    ),
+                    error = null,
+                )
+            }
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            mutable.update { it.copy(error = res.getString(R.string.settings_ext_load_failed, failureReasonText(error).resolve(res))) }
+            false
+        } finally {
+            mutable.update { it.copy(loading = false) }
+        }
+    }
+
+    /** Applies the preserved extension draft onto the latest server revision. */
+    suspend fun applyDraftToLatest(): Boolean {
+        val conflict = state.value.configConflict ?: return save()
+        if (state.value.saving || state.value.busy || state.value.loading || state.value.numberProblems.isNotEmpty()) return false
+        mutable.update { it.copy(saving = true, fieldErrors = emptyMap(), error = null) }
+        return try {
+            val latestRev = refreshConflictBaseIfNeeded(conflict)
+            val current = state.value
+            val immediatePath = conflict.immediatePath
+            val savedDetail = if (immediatePath != null) {
+                val base = current.configConflict?.latestConfig ?: current.detail?.config ?: JsonObject(emptyMap())
+                val next = ExtensionDraft.compact(ExtensionDraft.set(base, immediatePath, conflict.immediateValue), current.requiredEntryLists)
+                api.setConfigPreservingEntries(id, next, latestRev)
+            } else {
+                val payload = ExtensionDraft.compact(current.draft, current.requiredEntryLists)
+                api.setConfig(id, payload, latestRev)
+            }
+            mutable.update { prev ->
+                val keepOtherEdits = immediatePath != null &&
+                    ExtensionDraft.compact(ExtensionDraft.set(prev.draft, immediatePath, ExtensionDraft.value(savedDetail.config, immediatePath)), prev.requiredEntryLists) !=
+                    ExtensionDraft.compact(savedDetail.config, prev.requiredEntryLists)
+                val nextDraft = if (keepOtherEdits) {
+                    ExtensionDraft.set(prev.draft, immediatePath, ExtensionDraft.value(savedDetail.config, immediatePath))
+                } else savedDetail.config
+                prev.copy(
+                    detail = savedDetail,
+                    loadFailed = false,
+                    draft = nextDraft,
+                    entryKeys = keysFor(savedDetail, nextDraft),
+                    numberText = if (keepOtherEdits) prev.numberText else emptyMap(),
+                    numberProblems = if (keepOtherEdits) prev.numberProblems else emptyMap(),
+                    fieldErrors = emptyMap(),
+                    configConflict = null,
+                    error = null,
+                )
+            }
+            ExtensionChanges.changed(api)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (moved: ExtensionSettingsMoved) {
+            applyConfigConflict(moved, conflict.immediatePath, conflict.immediateValue)
+            false
+        } catch (refused: ExtensionConfigRejected) {
+            val reason = refused.message ?: res.getString(R.string.settings_ext_config_wrong)
+            val drawn = refused.field in ExtensionDraft.paths(state.value.detail?.form.orEmpty(), state.value.draft)
+            mutable.update {
+                if (drawn) it.copy(fieldErrors = mapOf(refused.field to reason), error = null)
+                else it.copy(fieldErrors = emptyMap(), error = res.getString(R.string.settings_ext_not_saved,
+                    listOf(refused.field, reason).filter { f -> f.isNotBlank() }.joinToString(res.getString(R.string.settings_ext_colon))))
+            }
+            false
+        } catch (error: Exception) {
+            mutable.update { it.copy(error = res.getString(R.string.settings_ext_not_changed, failureReasonText(error).resolve(res))) }
+            false
+        } finally {
+            mutable.update { it.copy(saving = false) }
+        }
+    }
+
+    /** Discards the unsaved draft and adopts the latest configuration from the hub. */
+    suspend fun discardDraftAndUseLatest(): Boolean {
+        if (state.value.loading || state.value.saving || state.value.busy) return false
+        mutable.update { it.copy(loading = true, error = null, fieldErrors = emptyMap()) }
+        return try {
+            val fresh = api.extension(id)
+            mutable.update {
+                it.copy(
+                    detail = fresh,
+                    loadFailed = false,
+                    draft = fresh.config,
+                    entryKeys = keysFor(fresh, fresh.config),
+                    numberText = emptyMap(),
+                    numberProblems = emptyMap(),
+                    fieldErrors = emptyMap(),
+                    configConflict = null,
+                    error = null,
+                )
+            }
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            mutable.update { it.copy(error = res.getString(R.string.settings_ext_load_failed, failureReasonText(error).resolve(res))) }
+            false
+        } finally {
+            mutable.update { it.copy(loading = false) }
+        }
+    }
+
+    private fun applyConfigConflict(
+        moved: ExtensionSettingsMoved,
+        immediatePath: List<String>? = null,
+        immediateValue: JsonElement? = null,
+    ) {
+        val remoteConfig = moved.currentConfig
+        val remoteRevision = moved.currentRevision
+        val latestLoaded = remoteRevision != null && remoteConfig != null
+        mutable.update { prev ->
+            // Keep detail's config and revision paired: only advance detail when the server sent a
+            // complete config snapshot; otherwise preserve the pre-conflict base for later rebase.
+            val updatedDetail = prev.detail?.let { d ->
+                if (remoteConfig != null) {
+                    d.copy(
+                        config = remoteConfig,
+                        revision = remoteRevision ?: d.revision,
+                    )
+                } else d
+            }
+            val nextDraft = if (remoteConfig != null && prev.detail != null) {
+                ExtensionDraft.rebase(prev.detail.config, prev.draft, remoteConfig, prev.requiredEntryLists)
+            } else prev.draft
+            prev.copy(
+                detail = updatedDetail,
+                draft = nextDraft,
+                entryKeys = if (updatedDetail != null) keysFor(updatedDetail, nextDraft) else prev.entryKeys,
+                fieldErrors = emptyMap(),
+                configConflict = ExtensionConfigConflict(
+                    latestRevision = remoteRevision,
+                    latestConfig = remoteConfig,
+                    latestLoaded = latestLoaded,
+                    immediatePath = immediatePath,
+                    immediateValue = immediateValue,
+                ),
+                error = null,
+            )
+        }
     }
 
     suspend fun setSecret(name: String, value: String): Boolean {
@@ -937,24 +1180,48 @@ internal class ExtensionModel(
      * elsewhere; any other edit stays in the draft, unsaved. Refused, the switch goes back.
      */
     suspend fun saveNow(path: List<String>, value: JsonElement?): Boolean {
-        val saved = state.value.detail?.config ?: return false
-        if (state.value.busy || state.value.saving || state.value.loading || state.value.loadFailed || state.value.updates.checking) return false
-        val requiredLists = state.value.requiredEntryLists
-        val wasDirty = state.value.dirty
-        mutable.update { it.copy(busy = true, error = null, draft = ExtensionDraft.set(it.draft, path, value)) }
+        val initial = state.value
+        if (initial.configConflict?.latestConfig == null && initial.detail?.config == null) return false
+        if (initial.busy || initial.saving || initial.loading || initial.loadFailed || initial.updates.checking) return false
+        mutable.update { it.copy(busy = true, error = null) }
+        var rollbackBase: JsonObject? = null
         return try {
-            val detail = api.setConfigPreservingEntries(id, ExtensionDraft.compact(ExtensionDraft.set(saved, path, value), requiredLists))
+            val existingConflict = state.value.configConflict
+            val expectedRevision = if (existingConflict != null) {
+                refreshConflictBaseIfNeeded(existingConflict)
+            } else {
+                state.value.detail?.revision
+            }
+            val current = state.value
+            val saved = current.configConflict?.latestConfig ?: current.detail?.config ?: return false
+            val requiredLists = current.requiredEntryLists
+            val wasDirty = current.dirty
+            rollbackBase = saved
+            mutable.update { it.copy(draft = ExtensionDraft.set(it.draft, path, value)) }
+            val detail = api.setConfigPreservingEntries(
+                id,
+                ExtensionDraft.compact(ExtensionDraft.set(saved, path, value), requiredLists),
+                expectedRevision,
+            )
             mutable.update {
-                if (wasDirty) it.copy(detail = detail, draft = ExtensionDraft.set(it.draft, path, ExtensionDraft.value(detail.config, path)))
-                else it.copy(detail = detail, draft = detail.config, entryKeys = keysFor(detail, detail.config))
+                if (wasDirty) it.copy(detail = detail, configConflict = null, draft = ExtensionDraft.set(it.draft, path, ExtensionDraft.value(detail.config, path)))
+                else it.copy(detail = detail, configConflict = null, draft = detail.config, entryKeys = keysFor(detail, detail.config))
             }
             ExtensionChanges.changed(api)
             true
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) {
+        catch (moved: ExtensionSettingsMoved) {
+            applyConfigConflict(moved, immediatePath = path, immediateValue = value)
+            false
+        } catch (error: Exception) {
             val reason = (error as? ExtensionConfigRejected)?.message ?: failureReasonText(error).resolve(res)
-            mutable.update { it.copy(draft = ExtensionDraft.set(it.draft, path, ExtensionDraft.value(saved, path)),
-                error = res.getString(R.string.settings_ext_not_saved, reason)) }
+            val restoreFrom = rollbackBase
+            mutable.update {
+                it.copy(
+                    draft = if (restoreFrom != null) ExtensionDraft.set(it.draft, path, ExtensionDraft.value(restoreFrom, path)) else it.draft,
+                    error = res.getString(R.string.settings_ext_not_saved, reason),
+                )
+            }
             false
         } finally { mutable.update { it.copy(busy = false) } }
     }
@@ -1007,19 +1274,38 @@ internal class ExtensionModel(
     private suspend fun run(saved: Boolean = false, failed: Int? = null, call: suspend () -> ExtensionDetail): Boolean = try {
         val detail = call()
         mutable.update {
-            val follow = saved || !it.dirty
+            val follow = saved || (!it.dirty && it.configConflict == null)
+            val nextDraft = when {
+                follow -> detail.config
+                it.configConflict != null && it.detail != null ->
+                    ExtensionDraft.rebase(it.detail.config, it.draft, detail.config, it.requiredEntryLists)
+                else -> it.draft
+            }
+            val nextConflict = when {
+                saved -> null
+                it.configConflict != null -> it.configConflict.copy(
+                    latestRevision = detail.revision,
+                    latestConfig = detail.config,
+                    latestLoaded = true,
+                )
+                else -> null
+            }
             it.copy(
                 detail = detail, error = null,
                 updates = if (it.detail?.extension?.version != detail.extension.version) it.updates.copy(checked = false, candidate = null) else it.updates,
-                draft = if (follow) detail.config else it.draft,
-                entryKeys = if (follow) keysFor(detail, detail.config) else it.entryKeys,
+                draft = nextDraft,
+                entryKeys = if (follow || it.configConflict != null) keysFor(detail, nextDraft) else it.entryKeys,
                 numberText = if (follow) emptyMap() else it.numberText,
                 numberProblems = if (follow) emptyMap() else it.numberProblems,
+                configConflict = nextConflict,
             )
         }
         true
     } catch (cancelled: CancellationException) { throw cancelled }
-    catch (refused: ExtensionConfigRejected) {
+    catch (moved: ExtensionSettingsMoved) {
+        applyConfigConflict(moved)
+        false
+    } catch (refused: ExtensionConfigRejected) {
         val reason = refused.message ?: res.getString(R.string.settings_ext_config_wrong)
         // A field the form does not draw (an older form, a whole-object rule) has nowhere to show: it goes on top.
         val drawn = refused.field in ExtensionDraft.paths(state.value.detail?.form.orEmpty(), state.value.draft)

@@ -332,7 +332,11 @@ object MachineManagementModule {
         override suspend fun autoUpgrades() = api().autoUpgrades()
         override suspend fun setAutoUpgrades(auto: Boolean) = changed { api().setAutoUpgrades(auto) }
         override suspend fun setConfig(id: String, config: JsonObject) = api().setConfig(id, config)
+        override suspend fun setConfig(id: String, config: JsonObject, expectedRevision: String?) =
+            api().setConfig(id, config, expectedRevision)
         override suspend fun setConfigPreservingEntries(id: String, config: JsonObject) = api().setConfigPreservingEntries(id, config)
+        override suspend fun setConfigPreservingEntries(id: String, config: JsonObject, expectedRevision: String?) =
+            api().setConfigPreservingEntries(id, config, expectedRevision)
         override suspend fun setSecret(id: String, name: String, value: String) = api().setSecret(id, name, value)
         override suspend fun setSecretReference(id: String, name: String, reference: String) = api().setSecretReference(id, name, reference)
         override suspend fun clearSecret(id: String, name: String) = api().clearSecret(id, name)

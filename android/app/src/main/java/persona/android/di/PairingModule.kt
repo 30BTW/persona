@@ -57,6 +57,7 @@ object PairingModule {
         desktops = (application as PersonaApp).desktops, clearCacheFiles = { files -> persona.core.data.CacheClearing.delete(files) },
         assistantManagement = SelectedGroupAssistantSettings(stacks),
         capabilitiesCatalog = SelectedGroupCapabilitiesCatalog(stacks),
+        integrationsProjection = SelectedGroupIntegrationsProjection(stacks),
         assistantModules = SelectedGroupAssistantModules(stacks),
         readSettings = preferences)
 }
@@ -125,6 +126,21 @@ private class SelectedGroupCapabilitiesCatalog(private val stacks: GroupStacks) 
 
     override suspend fun detail(manager: persona.core.contracts.generated.TaskManagerID, kind: String, id: String, lang: String) =
         api().detail(manager, kind, id, lang)
+}
+
+/** Selected-group fallback [IntegrationsProjectionApi] for standalone Settings entries outside [persona.android.ui.PersonaShell]. */
+private class SelectedGroupIntegrationsProjection(private val stacks: GroupStacks) : IntegrationsProjectionApi {
+    private fun api(): IntegrationsProjectionApi =
+        stacks.selected.value?.integrationsProjectionApi ?: throw HubFailure(HubError.NoNetwork)
+
+    override suspend fun catalog(manager: persona.core.contracts.generated.TaskManagerID) =
+        api().catalog(manager)
+
+    override suspend fun detail(
+        manager: persona.core.contracts.generated.TaskManagerID,
+        kind: persona.core.contracts.generated.IntegrationKind,
+        id: String,
+    ) = api().detail(manager, kind, id)
 }
 
 /** Selected-group fallback [AssistantModulesApi] for standalone Settings entries outside [persona.android.ui.PersonaShell]. */

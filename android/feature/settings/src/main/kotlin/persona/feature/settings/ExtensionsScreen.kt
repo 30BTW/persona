@@ -375,6 +375,27 @@ fun ExtensionPage(
                         }
                     }
                 }
+                state.configConflict?.let { conflict ->
+                    item("configuration-conflict") {
+                        SettingsConflictRecoveryCard(
+                            bodyText = stringResource(R.string.settings_integ_v2_conflict_extension_body),
+                            latestLoaded = conflict.latestLoaded,
+                            busy = state.saving || state.busy || state.loading,
+                            onApplyMine = {
+                                scope.launch {
+                                    if (model.applyDraftToLatest()) feedback?.notice(res.getString(R.string.settings_ext_saved_restart))
+                                }
+                            },
+                            onReloadKeepDraft = { scope.launch { model.reloadKeepingDraft() } },
+                            onDiscardUseLatest = {
+                                scope.launch {
+                                    if (model.discardDraftAndUseLatest()) feedback?.notice(res.getString(R.string.settings_integ_v2_extension_discarded))
+                                }
+                            },
+                            testTagPrefix = "extension-conflict",
+                        )
+                    }
+                }
                 if (hasForm) form(detail, state, model, lists, onChoose = { field, path -> choosing = field to path },
                     onSecret = { secret, entryTitle ->
                         scope.launch {
