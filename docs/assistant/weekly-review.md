@@ -278,6 +278,19 @@ settings and meeting controls need the module to be active.
 The installation's private storage holds settings, the index, complete reviews, digests, scheduling and notification
 markers, and the meeting clock. The manager owns the personal to-do, appointment and call receipt.
 
+### Meeting changes during rollback (#31852)
+
+People who move, finish or delete a meeting on v0.17.0 keep that change when the current Manager returns.
+During Phase A the Manager writes the appointment and its personal reminder together. Availability uses the
+reminder's current slot even before the first read of that booking. On read, the Manager verifies its writer
+lease and the installation before repairing a changed projection. The original binding and call receipts survive.
+
+The expected reminder ID in `todo_appointments.projected_todo_id` survives a deletion that clears `todo_id`.
+An empty string identifies an explicitly standalone booking. NULL means the writer predates the marker.
+If both IDs are NULL and a due time remains, the Manager withholds the call and keeps the row for diagnosis.
+A live personal reminder with a changed revision can supply a rollback edit. At equal revisions, divergent
+values require an already verified link. An unverified pair cannot authorize a call.
+
 ### Extension cutover (#30447)
 
 People upgrading keep their reviews, preferences and booked meetings, including when using an older app. The new

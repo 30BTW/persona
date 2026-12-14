@@ -490,7 +490,7 @@ func CreateTodoTx(ctx context.Context, tx pgx.Tx, t TodoRow) error {
 	if err := createTodo(ctx, tx, t); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE todo_appointments SET todo_id=$2 WHERE binding=$1`, appointment.Binding, t.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE todo_appointments SET todo_id=$2, projected_todo_id=$2 WHERE binding=$1`, appointment.Binding, t.ID); err != nil {
 		return err
 	}
 	return checkAppointmentCaller(ctx, appointment.Owner)
