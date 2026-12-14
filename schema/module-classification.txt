@@ -59,7 +59,7 @@ go server/extensions/cache-monitor cache-monitor
 go server/extensions/engines-extra/... engines-extra
 go server/extensions/github/... github
 go server/extensions/imessage/... imessage
-go server/extensions/knowledge-history knowledge-history
+go server/extensions/knowledge-history/... knowledge-history
 go server/extensions/office/... office
 go server/extensions/second-opinion second-opinion
 go server/extensions/volc/... volc
@@ -600,6 +600,7 @@ go server/internal/kb/historyconsent/historyconsentadapt core
 go server/internal/kbcli core
 go server/internal/kbwire core
 go server/internal/knowledgeuihost core
+go server/internal/knowledgeuihost/historyadapt knowledge-history
 go server/internal/larkhost core
 go server/internal/larkmeetingwire core
 go server/internal/larksyncwire core

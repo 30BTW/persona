@@ -6,6 +6,7 @@ package kbhistory
 
 import (
 	"context"
+	"encoding/json"
 	mrand "math/rand/v2"
 	"sync"
 	"sync/atomic"
@@ -45,6 +46,7 @@ type historySource interface {
 
 // historyDriver is one import: its dependencies, and the state of the run it is in.
 type historyDriver struct {
+	prepare   func(context.Context, json.RawMessage, *[]int) error
 	data      string
 	src       historySource
 	assets    func(context.Context) (Assets, error) // the knowledge base, open and writable

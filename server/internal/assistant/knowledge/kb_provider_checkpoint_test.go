@@ -303,7 +303,7 @@ func TestKBProviderMarkerPages(t *testing.T) {
 }
 
 func TestKBProviderRechecksMarkerAccessAfterLedger(t *testing.T) {
-	for _, change := range []string{"source removed", "read only", "shorter retention", "STOP", "new approval"} {
+	for _, change := range []string{"source removed", "read only", "shorter retention", "STOP", "new approval", "importer removed"} {
 		t.Run(change, func(t *testing.T) {
 			h := newKBCheckpointHarness(t)
 			h.s.ui = stubUI{}
@@ -320,6 +320,8 @@ func TestKBProviderRechecksMarkerAccessAfterLedger(t *testing.T) {
 			h.f.daySent = func(p assistantwire.KBDayParams) (assistantwire.KBDayResult, error) {
 				result, err := ledger(p)
 				switch change {
+				case "importer removed":
+					h.s.ui = nil
 				case "source removed", "read only", "shorter retention":
 					h.f.mu.Lock()
 					set := *h.f.hello.KB

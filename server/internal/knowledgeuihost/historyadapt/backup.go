@@ -1,8 +1,8 @@
-// Package kbhistory binds the history driver to host services and backs up
+// Package historyadapt binds the history driver to host services and backs up
 // the open archive before a run. Only the host walks or prunes KB backups.
 //
 //persona:layer application
-package kbhistory
+package historyadapt
 
 import (
 	"archive/tar"

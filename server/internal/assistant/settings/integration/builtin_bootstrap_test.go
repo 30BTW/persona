@@ -1,4 +1,4 @@
-//go:build !persona_core_only && !persona_without_weekly_review && !persona_without_cache_monitor && !persona_without_second_opinion && !persona_without_web_publishing && !persona_without_briefing
+//go:build !persona_core_only && !persona_without_weekly_review && !persona_without_cache_monitor && !persona_without_second_opinion && !persona_without_web_publishing && !persona_without_briefing && !persona_without_knowledge_ui && !persona_without_knowledge_history
 
 package integration_test
 
@@ -96,7 +96,7 @@ func TestWeeklyBuiltinPermutations(t *testing.T) {
 		})
 	}
 	permute(0)
-	if count != 120 {
+	if count != 720 {
 		t.Fatalf("ran %d permutations", count)
 	}
 }

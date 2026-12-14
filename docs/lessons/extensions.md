@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- A disabled alias in the saved modules row may fence a retired producer (#31852). Filter those entries
+  before expanding parent switches. Filtering afterwards also drops a real disable inherited from the
+  parent, such as turning off the knowledge pages and their history importer together.
+
 - A signed package can supply a settings switch without inheriting a built-in installation (#31852).
   Verify its declared contributions and market before projecting or writing the switch. Keep archive access
   tied to the original installation, and check for a local rollback target even after a verified handoff.

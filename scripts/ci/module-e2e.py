@@ -97,7 +97,7 @@ SERVER = {
     # The history import (its id was knowledge-ui until #16266) shows nothing over HTTP on a hub with no connector: its
     # tools reach the MCP through a node, and the selection page's chat list answers 404 for a source without history
     # either way. Its absence is TestKnowledgeUIFollowsItsModule's; here, its flag and the manager's line.
-    "knowledge-history": {},
+    "knowledge-history": {"hot_alias": True},
     "recording": {
         "features": ["meeting_speakers"],
         "routes": ["/api/v1/recordings",

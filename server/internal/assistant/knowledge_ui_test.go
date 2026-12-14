@@ -61,7 +61,7 @@ func needsKnowledgeUIModule(t testing.TB) {
 	}
 }
 
-// wantHistoryTools are the four tools the knowledge-history module declares in its module.json mcp_tools and lists
+// wantHistoryTools are the four tools the history importer lists
 // through knowledgeuihost.Tools, in that order.
 var wantHistoryTools = []string{"kb_history_plan", "kb_history_status", "kb_history_stop", "kb_history_resume"}
 
@@ -345,9 +345,8 @@ func TestImportedHistoryStaysReadableWithoutTheModule(t *testing.T) {
 	}
 }
 
-// An owner's modules row written before the history import had its own id keeps its meaning: disabled knowledge-ui
-// switches the import off as well, the stored row is left as written (an older manager reads it as before), and
-// knowledge-history on its own switches off only the import.
+// The old pages switch remains authoritative. Direct history choices are
+// adopted by the installation during bootstrap (TestHistoryHandoffPostgres).
 func TestModulesRowKnowledgeUIAlsoSwitchesOffTheHistoryImport(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -355,7 +354,7 @@ func TestModulesRowKnowledgeUIAlsoSwitchesOffTheHistoryImport(t *testing.T) {
 		off      []string
 	}{
 		{[]string{knowledgeuihost.PagesModuleID}, []string{knowledgeuihost.PagesModuleID, knowledgeuihost.ModuleID}},
-		{[]string{knowledgeuihost.ModuleID}, []string{knowledgeuihost.ModuleID}},
+		{[]string{knowledgeuihost.PagesModuleID, knowledgeuihost.ModuleID}, []string{knowledgeuihost.PagesModuleID, knowledgeuihost.ModuleID}},
 	} {
 		st := &memStore{}
 		if err := st.PutSetting(ctx, modulesKey, ModuleSwitch{Disabled: c.disabled}); err != nil {

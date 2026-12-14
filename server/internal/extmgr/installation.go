@@ -111,6 +111,20 @@ func (manager *Manager) ReplaceModuleAliases(ctx context.Context, approved exten
 	return nil
 }
 
+// BindAPI scopes work using an active API contribution to its current process.
+// The manifest here is the effective one, after the owner's switches.
+func (slot Installation) BindAPI(ctx context.Context, id string) (context.Context, context.CancelFunc, bool) {
+	p := slot.provider
+	if p == nil || p.Manifest == nil || !slices.Contains(p.Manifest.Items("api"), id) || slot.host.extensions.reg.SettingsMoved(p.Record.ID, slot.epoch) {
+		return nil, nil, false
+	}
+	runtime := slot.host.aliasRuntime(p.Record)
+	if runtime == nil {
+		return nil, nil, false
+	}
+	return runtime.proc.BindRun(ctx)
+}
+
 func (slot Installation) SetEnabled(ctx context.Context, enabled bool, actor string) error {
 	programs := slot.host.extensions
 	if err := programs.reg.SetBuiltinEnabled(ctx, slot.provider.Record, enabled, actor); err != nil || !enabled {

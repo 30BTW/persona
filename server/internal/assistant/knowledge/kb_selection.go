@@ -350,10 +350,12 @@ func (s *Component) getKBSelectionCandidates(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	out := selectionCandidates{Source: source, Chats: []selectionCandidate{}}
-	if s.ui == nil { // without the knowledge-history module no source offers its history here
+	ctx, done, _, ok := s.historyRun(ctx)
+	if !ok {
 		apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-kb_selection.no_history", i18n.Args{"source": source}))
 		return
 	}
+	defer done()
 	chats, listedAt, cached, err := s.ui.Chats(ctx, e.Store.Dir, source)
 	if err != nil {
 		switch problem, text := s.ui.ChatsProblem(err, i18n.From(ctx).Or(s.host.Lang(ctx))); problem {
@@ -437,7 +439,7 @@ func (c *Component) getKBSelectionSources(w http.ResponseWriter, r *http.Request
 		}
 	}
 	out := selectionSources{Available: false, Reason: selectionSourcesReasonHistoryUnavailable, Sources: []kbSelectionSource{}}
-	if c.ui == nil { // without the knowledge-history module no source offers its history import here
+	if !c.HistoryAvailable(ctx) {
 		apierr.WriteJSON(w, out)
 		return
 	}

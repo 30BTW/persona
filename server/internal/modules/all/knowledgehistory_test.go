@@ -79,7 +79,7 @@ func TestHistoryImportUsesHostRulesAndFiles(t *testing.T) {
 		host.page.Messages = append(host.page.Messages, kbwire.SourceMessage{ID: id, Type: "TEXT", Text: "line-" + id, At: start.Add(time.Duration(i) * time.Minute), Mentioned: i == 3})
 	}
 	for range 2 {
-		if err := layer.RunOnce(t.Context(), store.Dir); err != nil {
+		if err := layer.RunScheduled(t.Context(), store.Dir, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

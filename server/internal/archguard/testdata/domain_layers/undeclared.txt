@@ -119,7 +119,6 @@ internal/modules/all/node
 internal/modules/github
 internal/modules/health
 internal/modules/imessage
-internal/modules/knowledge-history
 internal/modules/lark
 internal/modules/lark/connector/larkcli
 internal/modules/lark/feishubot

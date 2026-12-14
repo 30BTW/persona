@@ -1,4 +1,4 @@
-package kbhistory
+package historyadapt
 
 import (
 	"strings"
@@ -17,12 +17,12 @@ func TestHistoryReasonsHaveWords(t *testing.T) {
 		for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 			r := driver.NewReason(code, "method", "history", "code", "x", "ms", "1", "limit", "1", "minutes", "1", "hours", "2", "class", "error",
 				"chat", "abc", "count", "3", "of", "20", "mult", "2.0", "seconds", "60")
-			if got := driver.ReasonText(Catalog(l), r); got == r.String() || strings.Contains(got, "{") {
+			if got := driver.ReasonText(catalog(l), r); got == r.String() || strings.Contains(got, "{") {
 				t.Fatalf("%s in %s: %q", code, l, got)
 			}
 		}
 	}
-	if got := driver.ReasonText(Catalog("en"), driver.Reason{Code: "asked", Text: "my words"}); !strings.Contains(got, "my words") {
+	if got := driver.ReasonText(catalog("en"), driver.Reason{Code: "asked", Text: "my words"}); !strings.Contains(got, "my words") {
 		t.Fatalf("text: %q", got)
 	}
 }
@@ -33,7 +33,7 @@ func TestReasonTextPreservation(t *testing.T) {
 		Args: map[string]string{"text": "clobbered"},
 		Text: "rate limited",
 	}
-	if got := driver.ReasonText(Catalog(i18n.En), r); got != "the source asked to stop: rate limited" {
+	if got := driver.ReasonText(catalog(i18n.En), r); got != "the source asked to stop: rate limited" {
 		t.Fatalf("historyReasonText = %q, want %q", got, "the source asked to stop: rate limited")
 	}
 }

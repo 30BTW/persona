@@ -604,8 +604,8 @@ import's own files). The checkpoint therefore answers in a build without the kno
 (`persona_without_knowledge_history`, the legacy `persona_without_knowledge_ui`, `persona_core_only`) or with the
 module switched off (as `knowledge-history`, or as `knowledge-ui`, which switches the import off too) for an import
 the host still holds on disk; with no binding, plan or approval it answers `permission_denied` as for an unselected
-provider. `kb.sent_markers` still goes through the built-in importer's seam while the driver is the in-tree module,
-so it refuses without that module until the import runs as an installed provider (K3–K5 of #16266). Lines an import
+provider. `kb.sent_markers` requires the importer to remain active through the ledger read.
+Lines an import
 already wrote stay in the day files and are read like any other. The marks themselves are the core's: they come from
 the sent ledger and the day files, so an extension's `kb.day` with `sent.read` is marked with or without the module
 (`docs/extensions/extensions.md`, "Messages sent as the user").
@@ -616,8 +616,12 @@ A chat source that can read a conversation backwards hands its older history to 
 so a chat's messages from before it began come in through this separate, read-only import (connector side: `docs/protocol/connector-protocol.md` "History"). The host writes
 the imported pages through `server/internal/kb/history.go`. It uses `server/internal/kb/history_consent.go` for both the driver's consent checks and the provider checkpoint.
 The approval, revocation and widening rules stay in `server/internal/kb/historyconsent`, and its adapter owns the plan and STOP files.
-The module runs the driver in `server/extensions/knowledge-history` to pick chats, pace reads and resume interrupted imports.
-The host adapter in `server/internal/modules/knowledge-history/kbhistory` backs up the open archive before each run.
+The built-in and signed package run the same scheduling program from `server/extensions/knowledge-history`.
+The program chooses the next sources from anonymous status records. It has no KB grant.
+The manager runs the shared driver for pacing, chat selection and recovery, using the trusted adapter in
+`server/internal/knowledgeuihost/historyadapt` to back up the open archive. A replacement process must
+start a new round from the saved plan, anchor journal and chat checkpoints. Disabling or removing the
+program cancels its work and leaves the archive and sent ledger in place.
 The assistant's `kb_history_*` tools control the import. It is **off by default**.
 
 #### Writing

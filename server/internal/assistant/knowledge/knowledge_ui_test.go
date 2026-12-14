@@ -13,7 +13,7 @@ import (
 // toolUI is the knowledge-history module's layer answering its tools with the tool's name.
 type toolUI struct{ knowledgeuihost.Layer }
 
-func (toolUI) Tool(_ context.Context, name string, _ json.RawMessage) (string, error) {
+func (toolUI) Call(_ context.Context, name string, _ json.RawMessage) (string, error) {
 	return "ran " + name, nil
 }
 

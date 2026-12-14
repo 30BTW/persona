@@ -227,9 +227,10 @@ func (r refused) Unwrap() error { return r.error }
 
 // session is one run's protocol connection.
 type session struct {
-	run    string // host-minted identity of callbacks from this exact process attempt
-	peer   *rpc.Peer
-	result extension.InitializeResult
+	lifetime context.Context
+	run      string // host-minted identity of callbacks from this exact process attempt
+	peer     *rpc.Peer
+	result   extension.InitializeResult
 }
 
 // RestartHealth summarizes recent crash / SIGKILL / suspected OOM supervision state for a managed process.
@@ -341,6 +342,19 @@ func (p *Proc) OwnsInvocation(ctx context.Context) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return run != "" && ctx.Err() == nil && p.ready && p.sess != nil && p.sess.run == run
+}
+
+// BindRun cancels host work when this exact initialized process exits,
+// including a restart of the same installation.
+func (p *Proc) BindRun(ctx context.Context) (context.Context, context.CancelFunc, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.ready || p.sess == nil || p.sess.lifetime.Err() != nil {
+		return nil, nil, false
+	}
+	work, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(p.sess.lifetime, cancel)
+	return work, func() { stop(); cancel() }, true
 }
 
 // Generation identifies the active initialized process run, never a source claim.
@@ -1165,7 +1179,7 @@ func (p *Proc) runOnce(ctx context.Context, onReset func()) (wasUp bool, _ error
 		} else {
 			go func() { _ = peer.Serve(context.Background(), out) }()
 		}
-		s = &session{peer: peer, run: InvocationRun(runCtx)}
+		s = &session{peer: peer, run: InvocationRun(runCtx), lifetime: runCtx}
 		if err := p.initialize(runCtx, s); err != nil {
 			wasCanceled := runCtx.Err() != nil
 			stopRun()

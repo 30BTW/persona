@@ -1,4 +1,4 @@
-package kbhistory
+package historyadapt
 
 import (
 	"archive/tar"

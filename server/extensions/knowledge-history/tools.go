@@ -859,3 +859,38 @@ func historySpeed(data string, loc *time.Location, now time.Time) map[string]his
 	}
 	return out
 }
+
+// Chats are the source's chats for the selection page. The import's calls are paced: the list is not asked for
+// between them, nor while it is stopped; then they are the chats its plan listed.
+func (t *Driver) Chats(ctx context.Context, data, source string) ([]history.HistoryChat, time.Time, bool, error) {
+	var chats []history.HistoryChat
+	var listedAt time.Time
+	cached := false
+	a, err := t.host.Assets(ctx)
+	if err != nil {
+		return nil, time.Time{}, false, err
+	}
+	if _, stopped := a.ReadStop(); stopped || t.BusyElsewhere(data) {
+		if p, ok, err := a.LoadPlan(source); err == nil && ok {
+			for c := range p.Chats() {
+				chats = append(chats, c)
+			}
+			listedAt = p.GeneratedAt()
+		}
+		cached = true
+	} else {
+		list, err := t.ListChats(ctx, data, source)
+		if err != nil {
+			return nil, time.Time{}, false, err
+		}
+		t.host.RefreshNames(ctx, source, list)
+		chats = ListedChats(list)
+		listedAt = time.Now()
+	}
+	return chats, listedAt, cached, nil
+}
+
+// Tools are the assistant's existing owner-facing commands.
+func Tools() []string {
+	return []string{"kb_history_plan", "kb_history_status", "kb_history_stop", "kb_history_resume"}
+}

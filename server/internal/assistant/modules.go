@@ -104,9 +104,7 @@ func reservedCoreToolNames() map[string]bool {
 		"resource_acquire", "resource_get", "resource_renew", "resource_release", "resource_cancel", assistantwire.ResourceLaneTool, assistantwire.ResourceLaneControlTool, expandEventTool, channelroute.ReplyTool) {
 		out[name] = true
 	}
-	// Names a provider seam serves are not a kernel module's to take: the knowledge-history module's four
-	// kb_history_* tools are declared in its module.json mcp_tools and listed through knowledgeuihost.Tools. In a
-	// build without the seam the list is empty.
+	// Reserve the original history tools before installation discovery.
 	for _, name := range knowledgeuihost.Tools(moduleswitch.Set{}) {
 		out[name] = true
 	}
@@ -129,7 +127,11 @@ func (weekly weeklySettings) PrepareChange(ctx context.Context, raw json.RawMess
 }
 
 func (s *Service) moduleFeatures() []string {
-	return s.moduleChanges.Features(s.runCtx(), s.moduleRuntime.Current().Features())
+	features := s.moduleRuntime.Current().Features()
+	if s.ext == nil && knowledgeuihost.InBuild(s.moduleSwitch) {
+		return append(features, "module."+knowledgeuihost.ModuleID)
+	}
+	return s.moduleChanges.Features(s.runCtx(), features)
 }
 
 // moduleTools are the loaded modules' MCP definitions. Off modules and unavailable tools contribute none.

@@ -113,7 +113,7 @@ missing quietly.
 | `settings` | Yes | `Host.AddSetting(modapi.Setting)`: the module says what a value means (`Value`, `Check`, `Describe`); the core keeps it stored, lists it in `persona_settings` and asks the owner to approve a change |
 | `feature` | Yes | The manifest value is `module.<id>`. While the module is loaded it joins the manager hello's `features`; the hub forwards it while that default manager is connected. Every built-in module declares it, and the manager announces the client-only modules' flags itself (below) |
 | `hub_routes` | Yes | `Host.AddHubRoute(pattern, handler)`: the assistant serves the declared `METHOD /api/v1/…` route only while the module is loaded |
-| `mcp_tools` | Yes | `Host.AddMCPTool(modapi.MCPTool)`: the assistant lists and dispatches the declared tool only while the module is loaded ("Assistant tools" below). A module whose tools run through its own provider seam instead passes the manifest names to that seam's `Provide` and lists them through the seam's switch-aware `Tools` (the knowledge-history module's `kb_history_*` via `knowledgeuihost.Tools`) |
+| `mcp_tools` | Yes | `Host.AddMCPTool(modapi.MCPTool)`: the assistant lists and dispatches the declared tool only while the module is loaded ("Assistant tools" below). The history import retains its existing host commands through `knowledgeuihost.Tools` |
 | `background_jobs` | Yes | `Host.AddBackgroundJob(name, run)`: all jobs of one module share a child context of `Service.Run`. When a module is unloaded, the manager withdraws its contributions, cancels the jobs, and waits for them to exit before it can start that owner again |
 | `schedules`: `facts` | No | The daily briefing is a standard extension. The existing scheduler supplies occurrences, not a module registration. |
 | `schedules` (others), `prompt_sections`, `db_migrations`, `i18n_namespaces`, `node_programs`, `channel_kinds`, `frame_handlers`, `push_categories`, `shell_places`, `chat_card_kinds`, `composer_actions`, `chat_accessories` | Not yet | Declared but not served: each gets a `Host` method when its first module moves (#13408 remaining work, #13400 to #13403) |
@@ -903,70 +903,36 @@ which the kernel announces while it is loaded (it left `modapi.ClientModules` wi
 
 ### Knowledge history import
 
-`knowledge-history` (`server/internal/modules/knowledge-history`, Go package `knowledgehistory`, #14407, #16266) is the
-knowledge pages' pipeline that is not the core's memory (#13430 section 2): the import of the connectors' older chat
-history (`kbhistory`: the `kb_history_plan`, `kb_history_status`, `kb_history_stop` and `kb_history_resume` tools, the
-driver its loop runs, and the chat lists of the selection page). Its manifest declares `feature: module.knowledge-history`.
-Until #16266 its id was `knowledge-ui`, and its flag was the one Android gates the whole Knowledge browser on; that
-flag is now a client-only module's (`modapi.ClientModules`), so a full build announces `module.knowledge-ui` whether
-or not the import is in the build or switched on, and installed Android builds keep Knowledge when the import moves
-to an installed provider. Persona Core alone announces neither, as before (`modapi.FullEditionClientModules`);
-whether Knowledge is core on every client is a separate decision (#16266).
-The owner's consent and the checkpoint are the core's since K2 (#16266): the declared domain slice
-`server/internal/kb/historyconsent` (scaffolded with `new_domain_slice.py`, `//persona:layer core`) holds the plan
-entity and its listed chats, the approve/revoke/widen decider, the read-widening rule and back-days cap, the `STOP`
-record and the checkpoint consent decisions; `historyconsentadapt` owns the unchanged `history/plan-<source>.json`
-and `history/STOP` shapes and the core↔record conversions, so existing plans/approvals and hand-written STOP files
-stay readable and a rollback to the built-in driver reads what the slice writes. The host
-(`server/internal/kb/history_consent.go`) uses the same selection, retention and consent decisions for the importer
-and provider. A checkpoint query withholds a widened plan without changing it. The next import check withdraws
-approval before another source call, and only a new approval can resume the import.
-The assistant hosts the `kb.import_checkpoint` projection (`internal/assistant/knowledge/kb_provider_checkpoint.go`) on the
-core slice; `kb.sent_markers` still rechecks through the module seam until K3–K5 move the driver to an installed
-provider. The marks of the lines a knowledge base day shows that the owner sent from Persona are the core's
-(`server/internal/assistant/kbsent`, K0 of #16266): they read only the sent-as-user ledger and the day files,
-both core data, and the evolution guide keeps reading existing data in the core.
+People can bring earlier conversations into the knowledge base and stop the import without losing the
+conversations they already have. History collection stays off until configured and approved. The standard
+extension and its host binding share the ID `knowledge-history` (#31852).
 
-- **The seam**: `server/internal/knowledgeuihost`, as recording's (`Layer`: core -> module; `Host`: module -> core,
-  in the standard library's, the knowledge base's and the contracts' types). `server/internal/modules/all/knowledgehistory.go`
-  provides it under `!persona_without_knowledge_history && !persona_without_knowledge_ui && !persona_core_only` (the
-  old tag still leaves it out), through a `moduleswitch.Port`; the assistant's knowledge component makes one layer
-  per manager (`internal/assistant/knowledge/knowledge_ui.go`, `LoadUI`) unless the `modules` row switches it off.
-  The module declares its four assistant tools (`kb_history_plan`, `kb_history_status`, `kb_history_stop`,
-  `kb_history_resume`) in its `module.json` `mcp_tools`; the composition root passes those names to
-  `knowledgeuihost.Provide`, and the core lists their unchanged prompt definitions through
-  `knowledgeuihost.Tools(switch)` in `assistant/tools.go` and routes each call to the layer via the knowledge
-  component's `HistoryTool` (the space `NoKBWrite` guard runs first and still refuses the three writes). `Tools` is
-  static per build and switch and needs no layer, so tool discovery before `New` builds the layer lists the tools
-  exactly as the switch says; the names are reserved against kernel modules in `reservedCoreToolNames`. The driver keeps
-  the import's shared state (one call in flight, the source running, the process's instance); the core keeps the loop
-  that wakes it on the knowledge base's schedule (`kbhistory_service.go`), the selection itself and its candidates
-  route, which asks the layer for the chats and uses the host's read plan for each.
-- **The switch**: `disabled: ["knowledge-history"]` switches off the import alone. `disabled: ["knowledge-ui"]`, what an
-  owner wrote before the split, keeps switching off both the pages' flag and the import (`modapi.ImpliedOff`); the
-  stored row is not rewritten (`TestModulesRowKnowledgeUIAlsoSwitchesOffTheHistoryImport`). A row a newer manager saved
-  with `knowledge-history` alone means nothing to an older one: rolled back, that manager runs the import again.
-- **Driver and host** (#31852). The layer creates one `server/extensions/knowledge-history` driver per manager
-  for the tools and the scheduled runs. The driver chooses sources and pages, paces calls, retries deferred
-  work and resumes from the existing status, anchor journal and temporary media cache. Its Go module depends
-  on the shared `sdk/go/history` records and `sdk/go/textfmt` helpers. The server's wire packages alias those
-  records so the host and driver see identical cursors, message identities and checkpoint JSON.
-  The module adapts `assistantwire.KBHistoryAssets` and backs up the open archive. The host alone resolves
-  consent, enforces retention, rechecks each write and publishes day files and attachments. The driver has
-  no core service exception.
-- **Tests**: the import's own tests moved with it (`kbhistory`); the assistant's tests of the tools and the
-  candidates route through the Service stay in `internal/assistant`, read the import's files from the knowledge
-  base's directory and skip without the module (`needsKnowledgeUIModule`). The consent slice and its adapter have
-  their own rule hooks and JSON-compatibility tests; the checkpoint projection's module-off behavior is tested in
-  `internal/assistant`. The marks' tests are the assistant's and run in every build.
-- **With the module absent** (`persona_without_knowledge_history`, the legacy `persona_without_knowledge_ui`,
-  `persona_core_only`, or switched off) the four `kb_history_*` tools are not offered and answer as unknown, no
-  import runs, `GET /api/v1/kb/selection/candidates` answers that the source has no history (404) without asking it,
-  and `module.knowledge-history` is not announced (`TestKnowledgeUIFollowsItsModule`). The core-owned
-  `kb.import_checkpoint` still answers from the host-held plan and state (K2,
-  `TestKBProviderCheckpointCoreOwnedWithoutModule`); `kb.sent_markers` answers `permission_denied` without the
-  importer seam until K3–K5. An extension's `kb.day` with `sent.read` keeps its marks, and what an import wrote
-  stays in the knowledge base.
+- **One installation.** `server/internal/modules/all/knowledge_history.go` registers the program from
+  `server/extensions/knowledge-history` and its trusted driver binding. The standalone command in
+  `server/extensions/knowledge-history/cmd/knowledge-history` runs the same program. The first bootstrap
+  honors the old module choice and records a disabled entry for older managers. Later switches resolve
+  the verified installation. The legacy `knowledge-ui` switch still turns both off. The independent
+  `module.knowledge-ui` flag keeps the Knowledge browser available when just the import is off.
+- **Scheduling.** The manager wakes on the existing timer or an approval. The active program receives
+  anonymous source states, including deferred retries and changes in read mode. It returns source positions
+  for this round. The host rejects duplicate and out-of-range positions and rechecks consent and progress
+  after backup. The process receives no file paths, names, messages, credentials or KB permissions.
+  A verified official package can replace the program in its slot. Work is cancelled when its process ends,
+  including on replacement, disable and uninstall. Restoring a built-in after uninstall requires enabling it.
+- **Archive.** One driver from the same Go module runs inside the manager against
+  `server/internal/knowledgeuihost/historyadapt`. It shares one call lock across the four existing
+  `kb_history_*` tools, selection requests and import rounds. The adapter backs up the open archive.
+  The host checks selection, retention, revocation and widening through `server/internal/kb/historyconsent`
+  and revalidates each write in `server/internal/kb/history_assets.go`. Day files, attachments, plans,
+  STOP, cursors, anchor snapshots and journal, pacing and staged media stay in place. No extension
+  storage operation can erase them.
+- **When off or omitted.** `persona_without_knowledge_history`, the older `persona_without_knowledge_ui`
+  and `persona_core_only` omit the binding. Without the importer the tools disappear, selection candidates
+  return 404 and the ordinary knowledge base keeps working. The host still answers `kb.import_checkpoint`
+  for a bound, approved import. `kb.sent_markers` requires the active importer and an approved binding.
+  The sent ledger and day annotations remain readable independently through `server/internal/assistant/kbsent`.
+  `TestKnowledgeUIFollowsItsModule`, `TestHistoryHandoffPostgres` and
+  `TestScheduledHistoryResumesExistingAssets` exercise these boundaries.
 
 ### Lark
 

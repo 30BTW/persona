@@ -40,42 +40,41 @@ func (d *historyDriver) historyBlock(src history.KBHistorySource, info *history.
 	if w.Changed {
 		return "widened", p
 	}
-	if state := d.completion(src.Name, p, info, e, sel); state != "" {
-		if state == "deferred" {
-			if info != nil && d.deferredReleaseDue(src.Name, p, e, sel, info) {
-				return "", p
-			}
-			return "deferred", p
-		}
-		return state, p
-	}
-	return "", p
+	return d.completion(src.Name, p, info, e, sel), p
 }
 
-// deferredReleaseDue says whether waiting conversations should be tried again now: a person asked for it, or the
+func (d *historyDriver) sourceState(src history.KBHistorySource, info *history.ArchiveSource, e Assets, sel Rules) sourceState {
+	why, p := d.historyBlock(src, info, e, sel)
+	if why != "deferred" {
+		return sourceState{State: why}
+	}
+	return d.deferredState(src.Name, p, e, sel, info)
+}
+
+// deferredState records whether a person requested another try or the
 // source reports a read mode different from the one recorded when they were deferred. It checks both the source's
 // last reported mode and each chat's own DeferredFill: a process that stopped after changing the source status but
 // before requeuing every chat must not strand the ones still carrying the old mode.
-func (d *historyDriver) deferredReleaseDue(source string, p Plan, e Assets, sel Rules, info *history.ArchiveSource) bool {
+func (d *historyDriver) deferredState(source string, p Plan, e Assets, sel Rules, info *history.ArchiveSource) sourceState {
 	st := readStatus(d.data)[source]
-	if st.RequeueDeferred {
-		return true
-	}
-	if info == nil || info.HistoryFill == "" {
-		return false
+	state := sourceState{State: "deferred", Requeue: st.RequeueDeferred}
+	if state.Requeue || info.HistoryFill == "" {
+		return state
 	}
 	if st.HistoryFill != "" && st.HistoryFill != info.HistoryFill {
-		return true
+		state.ModeChanged = true
+		return state
 	}
 	for _, r := range planReading(p, sel) {
 		id := archiveID(r.chat.FiledAs, r.chat.ID)
 		hs, ok, err := e.HistoryState(id)
 		if err == nil && ok && hs.State == history.HistoryDeferred && Covers(hs.Plan, r.need) &&
 			hs.DeferredFill != "" && hs.DeferredFill != info.HistoryFill {
-			return true
+			state.ModeChanged = true
+			return state
 		}
 	}
-	return false
+	return state
 }
 
 // completion reads the authoritative checkpoints. Errors end scheduling without claiming
@@ -172,19 +171,19 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 			infos[a.ID] = a
 		}
 	}
-	var runnable []history.KBHistorySource
-	for _, src := range approved {
+	states := make([]sourceState, len(approved))
+	for i, src := range approved {
 		info, ok := infos[src.Name]
 		if !ok {
 			d.setStatus(src.Name, func(st *sourceStatus) { st.State = "unavailable" })
+			states[i].State = "unavailable"
 			continue
 		}
-		if why, _ := d.historyBlock(src, &info, e, sel); why == "" {
-			runnable = append(runnable, src)
-		}
+		states[i] = d.sourceState(src, &info, e, sel)
 	}
-	if len(runnable) == 0 {
-		return nil
+	order, err := d.schedule(ctx, states)
+	if err != nil || len(order) == 0 {
+		return err
 	}
 	d.zone = e.Zone()
 	if d.key, err = logKey(d.data); err != nil {
@@ -220,10 +219,11 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 			infos[info.ID] = info
 		}
 	}
-	for _, src := range runnable {
+	for _, i := range order {
+		src := approved[i]
 		info := infos[src.Name]
-		sel := e.Selection()
-		if why, _ := d.historyBlock(src, &info, e, sel); why != "" { // the plan or the selection changed while another source ran
+		// Recheck consent and completion after backup and any preceding source.
+		if !d.sourceState(src, &info, e, e.Selection()).due() {
 			continue
 		}
 		err := d.runSource(ctx, src, info)

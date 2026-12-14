@@ -1,4 +1,4 @@
-package kbhistory
+package historyadapt
 
 import (
 	"errors"
@@ -10,9 +10,9 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Open adapts the host's opaque archive and plan handles. Every operation
+// open adapts the host's opaque archive and plan handles. Every operation
 // resolves against the same open archive, including the pre-import backup.
-func Open(a assistantwire.KBHistoryAssets, err error) (driver.Assets, error) {
+func open(a assistantwire.KBHistoryAssets, err error) (driver.Assets, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -33,8 +33,8 @@ func (a archive) LoadPlan(source string) (driver.Plan, bool, error) {
 }
 func (p plan) Approve(at time.Time) (driver.Rules, error) { return p.KBHistoryPlan.Approve(at) }
 
-// Catalog renders each request through the host's existing catalogs.
-func Catalog(l i18n.Lang) driver.Language { return language{l} }
+// catalog renders each request through the host's existing catalogs.
+func catalog(l i18n.Lang) driver.Language { return language{l} }
 
 type language struct{ lang i18n.Lang }
 
@@ -46,9 +46,9 @@ func (l language) T(key string, args ...driver.Args) string {
 	return i18n.T(l.lang, key, i18n.Args(args[0]))
 }
 
-// Result preserves wire errors and flags an interrupted connection even
+// result preserves wire errors and flags an interrupted connection even
 // when the hub cannot tell whether the connector completed the request.
-func Result[T any](value T, err error) (T, error) {
+func result[T any](value T, err error) (T, error) {
 	if errors.Is(err, rpc.ErrClosed) {
 		err = errors.Join(err, driver.ErrConnectionClosed)
 	}

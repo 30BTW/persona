@@ -33,11 +33,12 @@ func BuiltinModuleAliases() []string {
 
 func BuiltinBootstraps(weekly extension.BuiltinBootstrap) map[string]extension.BuiltinBootstrap {
 	return map[string]extension.BuiltinBootstrap{
-		"weekly-review":   weekly,
-		cacheMonitorAlias: db.BootstrapOptInBuiltin,
-		"second-opinion":  db.BootstrapDefaultOnBuiltin,
-		"web-publishing":  db.BootstrapDefaultOnBuiltin,
-		"briefing":        db.BootstrapDefaultOnBuiltin,
+		"weekly-review":     weekly,
+		cacheMonitorAlias:   db.BootstrapOptInBuiltin,
+		"second-opinion":    db.BootstrapDefaultOnBuiltin,
+		"web-publishing":    db.BootstrapDefaultOnBuiltin,
+		"briefing":          db.BootstrapDefaultOnBuiltin,
+		"knowledge-history": db.BootstrapDefaultOnBuiltin,
 	}
 }
 
@@ -65,13 +66,15 @@ func (sw ModuleSwitch) Off(mods []modapi.Module) []string {
 
 // OffFor expands choices that imply other modules are off and includes opt-ins the owner did not enable.
 func (sw ModuleSwitch) OffFor(optIn []string) []string {
-	off := modapi.WithImpliedOff(sw.Disabled)
+	off := slices.Clone(sw.Disabled)
 	for _, id := range optIn {
 		if !slices.Contains(sw.Enabled, id) && !slices.Contains(off, id) {
 			off = append(off, id)
 		}
 	}
-	return slices.DeleteFunc(off, func(id string) bool { return slices.Contains(BuiltinModuleAliases(), id) })
+	// Remove migration fences first. A disabled parent (knowledge-ui)
+	// still switches off its child even when that child is now an alias.
+	return modapi.WithImpliedOff(slices.DeleteFunc(off, func(id string) bool { return slices.Contains(BuiltinModuleAliases(), id) }))
 }
 
 func (sw ModuleSwitch) canonical() ModuleSwitch {

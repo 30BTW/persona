@@ -276,7 +276,7 @@ func TestHistoryDeferredReleaseChecksChatFill(t *testing.T) {
 	}
 	sel := ht.e.Selection()
 	d := &historyDriver{data: ht.data}
-	if !d.deferredReleaseDue(testSource, p, ht.e, sel, &history.ArchiveSource{HistoryFill: "ephemeral"}) {
+	if !d.deferredState(testSource, p, ht.e, sel, &history.ArchiveSource{HistoryFill: "ephemeral"}).ModeChanged {
 		t.Fatal("the chat's own deferred fill was ignored")
 	}
 }

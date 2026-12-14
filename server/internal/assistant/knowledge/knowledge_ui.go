@@ -13,36 +13,22 @@ import (
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 )
 
-// The knowledge history import's module (internal/modules/knowledge-history, docs/architecture/core-and-modules.md
-// "Knowledge history import"): the import of the connectors' older chat history (the kb_history_* tools, its loop's
-// rounds and the selection page's chat lists). The four tools are declared in the module's module.json mcp_tools and
-// the core lists and routes them through the provider seam's knowledgeuihost.Tools (tools.go): static per build and
-// switch, so discovery before the layer is built lists them exactly as the switch says. The core reaches the module's
-// layer only through internal/knowledgeuihost; c.ui is nil when the module is left out of the build
-// (persona_without_knowledge_history, persona_without_knowledge_ui, persona_core_only) or switched off (the modules
-// row, as knowledge-history or as knowledge-ui, modapi.ImpliedOff), and then knowledgeuihost.Tools is empty, the core
-// offers no kb_history_* tool, the call answers unknown tool, no import runs, the selection page's chat list answers as
-// a source without history and kb.sent_markers is refused. The host still answers kb.import_checkpoint from
-// the saved import plan and progress. The knowledge base itself stays in the core, and so do the
-// marks of what the owner sent from Persona on a knowledge base day (internal/assistant/kbsent).
-
-// LoadUI makes the module's layer when the build has the module and the modules row does not switch it off
-// (the port asks the switch, moduleswitch, as every provider seam does). The assistant calls it once as it starts
-// (the root's New), before the knowledge base runs.
+// LoadUI binds the existing assistant tools and selection routes to the
+// trusted driver once. The active installation is resolved per operation.
 func (c *Component) LoadUI() {
 	if ui, ok := knowledgeuihost.New(c.host.ModuleSwitch(), knowledgeUIHost{c}); ok {
 		c.ui = ui
 	}
 }
 
-// HistoryTool runs one of the module's tools; without it the tool is unknown. The caller (the root's runTool) only
-// reaches this for a name knowledgeuihost.Tools lists for the service's switch, so a nil layer here means the layer
-// failed to build after discovery listed the tool.
+// HistoryTool keeps the original tool wire and the host's owner checks.
 func (c *Component) HistoryTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
-	if c.ui == nil {
+	ctx, done, _, ok := c.historyRun(ctx)
+	if !ok {
 		return "", errors.New("unknown tool " + name)
 	}
-	return c.ui.Tool(ctx, name, args)
+	defer done()
+	return c.ui.Call(ctx, name, args)
 }
 
 // knowledgeUIHost is the component as the module reaches it (knowledgeuihost.Host).
@@ -58,7 +44,7 @@ func (h knowledgeUIHost) HistoryAssets(ctx context.Context) (assistantwire.KBHis
 	}
 	return e.HistoryAssets(func(ctx context.Context, source string, media bool) bool {
 		cfg := h.History(ctx)
-		if h.c.ui == nil || !cfg.On() {
+		if ctx.Err() != nil || !h.c.HistoryAvailable(ctx) || !cfg.On() {
 			return false
 		}
 		src, ok := cfg.Source(source)
@@ -101,7 +87,7 @@ func (h knowledgeUIHost) EditHistory(ctx context.Context, source string, edit as
 		return kb.ErrReadOnly
 	}
 	cfg := h.History(ctx)
-	if _, ok := cfg.Source(source); h.c.ui == nil || !cfg.On() || !ok {
+	if _, ok := cfg.Source(source); ctx.Err() != nil || !h.c.HistoryAvailable(ctx) || !cfg.On() || !ok {
 		return kb.ErrHistoryNotApproved
 	}
 	p, ok, err := a.LoadPlan(source)

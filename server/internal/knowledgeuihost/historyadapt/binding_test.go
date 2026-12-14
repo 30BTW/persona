@@ -1,4 +1,4 @@
-package knowledgehistory
+package historyadapt
 
 import (
 	"context"
@@ -16,12 +16,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	host "github.com/nwverse/persona/server/internal/modules/knowledge-history/kbhistory"
+	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 type fakeHost struct {
-	Host
+	knowledgeuihost.Host
 	assets stoppedArchive
 }
 type stoppedArchive struct {
@@ -68,7 +68,7 @@ func TestChatsProblem(t *testing.T) {
 		t.Fatalf("unavailable: %s %q", p, text)
 	}
 	halt := kbhistory.HaltWhy(true, kbhistory.NewReason("asked"))
-	if p, text := l.ChatsProblem(halt, i18n.Lang("en")); p != "stopped" || text != halt.ReasonText(host.Catalog(i18n.En)) || text == "" {
+	if p, text := l.ChatsProblem(halt, i18n.Lang("en")); p != "stopped" || text != halt.ReasonText(catalog(i18n.En)) || text == "" {
 		t.Fatalf("halt: %s %q", p, text)
 	}
 	other := errors.New("boom")
@@ -80,7 +80,7 @@ func TestChatsProblem(t *testing.T) {
 // A manager starting with an older status file must render the recorded
 // tracks through its own catalogs, including the last slow request once.
 type statusHost struct {
-	Host
+	knowledgeuihost.Host
 	lang i18n.Lang
 	data string
 }
@@ -117,7 +117,7 @@ func TestToolRendersExistingPaceStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		got, err := New(statusHost{lang: lang, data: data}).Tool(t.Context(), "kb_history_status", nil)
+		got, err := New(statusHost{lang: lang, data: data}).Call(t.Context(), "kb_history_status", nil)
 		if err != nil || strings.ContainsAny(got, "{}") || strings.Contains(got, "assistant-kb_history.") || strings.Count(got, "6500") != 1 {
 			t.Fatalf("incomplete or duplicate event in %s: %s (%v)", lang, got, err)
 		}
@@ -129,7 +129,7 @@ func TestToolRendersExistingPaceStatus(t *testing.T) {
 
 func TestHistoryConnectorErrorCodes(t *testing.T) {
 	for want, err := range map[string]error{"connection_closed": rpc.ErrClosed, "rate_limited": &rpc.Error{Code: "RATE-LIMITED"}, "query": connectorwire.ErrQuery, "timeout": context.DeadlineExceeded} {
-		_, got := host.Result(connectorwire.HistoryPage{}, fmt.Errorf("wrapped: %w", err))
+		_, got := result(connectorwire.HistoryPage{}, fmt.Errorf("wrapped: %w", err))
 		if !errors.Is(got, err) || kbhistory.ErrCode(got) != want {
 			t.Fatalf("error %v lost code %s", got, want)
 		}
