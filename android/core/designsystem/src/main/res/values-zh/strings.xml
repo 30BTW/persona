@@ -267,6 +267,7 @@
     <string name="designsystem_model_search">搜索名称或 ID</string>
     <string name="designsystem_model_refresh_failed">没有刷新：%1$s</string>
     <string name="designsystem_model_default">默认</string>
+    <string name="designsystem_model_current_default">当前默认</string>
     <string name="designsystem_model_unlisted">当前配置，列表里没有</string>
     <string name="designsystem_model_all">全部模型</string>
     <string name="designsystem_model_results">搜索结果</string>

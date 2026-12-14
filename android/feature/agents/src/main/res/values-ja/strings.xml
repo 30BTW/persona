@@ -357,6 +357,8 @@
     <string name="agents_model">モデル</string>
     <string name="agents_model_locked">選択できません</string>
     <string name="agents_model_default">デフォルト</string>
+    <string name="agents_model_follow_launcher">ランチャーのデフォルトに従う</string>
+    <string name="agents_model_follow_agents">Agents 設定に従う</string>
     <string name="agents_model_loading">モデルを読み込み中…</string>
     <string name="agents_model_loading_detail">「%1$s」のモデル一覧</string>
     <string name="agents_model_failed">モデル一覧を読み込めません</string>

@@ -267,6 +267,7 @@
     <string name="designsystem_model_search">名前またはIDで検索</string>
     <string name="designsystem_model_refresh_failed">更新できませんでした：%1$s</string>
     <string name="designsystem_model_default">デフォルト</string>
+    <string name="designsystem_model_current_default">現在のデフォルト</string>
     <string name="designsystem_model_unlisted">現在の設定（一覧にありません）</string>
     <string name="designsystem_model_all">すべてのモデル</string>
     <string name="designsystem_model_results">検索結果</string>

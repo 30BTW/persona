@@ -8,7 +8,9 @@ import persona.core.contracts.PaseoAgent
 import persona.core.contracts.ProtocolCompatibility
 import persona.core.contracts.Session
 import persona.core.contracts.api.*
+import persona.core.designsystem.LauncherDefaultModelId
 import persona.core.designsystem.UiText
+import persona.core.designsystem.defaultCatalogModel
 import persona.core.designsystem.failureReasonText
 import persona.core.domain.engines.Engines
 import persona.core.domain.models.ModelPanel
@@ -285,12 +287,15 @@ internal data class NewAgentState(
         ?.let { id -> modelList?.models?.firstOrNull { it.id == id } ?: modelList?.models?.firstOrNull { id in it.aliases } }
     fun typedModel(id: String): String? = if (ompStart && canPickModel) ModelPanel.typedModelId(id) else null
     /**
-     * The `model` a start sends: a manual pick omits the default, while a preset's default stays explicit so Model
-     * Settings cannot silently replace it. A model the launcher cannot take is left out and explained by [presetLeftOut].
+     * The `model` a start sends: follow-default (`""`) omits `model`, while any explicitly picked concrete model
+     * (including one marked [AgentModel.isDefault]) sends its concrete ID so Model Settings changes cannot drift it.
+     * The synthetic `"default"` placeholder only goes out when a preset names it or it overrides [configuredModel].
+     * A model the launcher cannot take is left out and explained by [presetLeftOut].
      */
     val sentModel: String? get() {
         val listed = pickedModel ?: return typedModel(model)
-        return listed.id.takeIf { !listed.isDefault || !pickedTier?.model.isNullOrEmpty() }
+        if (listed.id != LauncherDefaultModelId) return listed.id
+        return listed.id.takeIf { !pickedTier?.model.isNullOrEmpty() || (configuredModel.isNotEmpty() && configuredModel != listed.id) }
     }
     /** Model configuration › New Agent's model: what runs with no pick when its launcher is the one that runs. */
     val configuredModel: String get() = follow?.takeIf { configuredLauncher?.name == modelLauncher && (!ompCli || following) }
@@ -299,7 +304,7 @@ internal data class NewAgentState(
     val modelEfforts: List<String>? get() {
         val list = modelList ?: return null
         if (list.effortRule == "none") return emptyList()
-        val running = pickedModel ?: if (configuredModel.isEmpty()) list.models.firstOrNull { it.isDefault }
+        val running = pickedModel ?: if (configuredModel.isEmpty()) list.models.defaultCatalogModel()
             else list.models.firstOrNull { it.id == configuredModel } ?: list.models.firstOrNull { configuredModel in it.aliases }
         if (running == null || running.custom) return null
         return running.selectableEfforts
@@ -321,7 +326,7 @@ internal data class NewAgentState(
         if (explicit.isNotEmpty()) return explicit
         configuredModel.trim().takeIf(String::isNotEmpty)?.let { return it }
         modelList?.localDefault?.model?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
-        modelList?.models?.firstOrNull { it.isDefault }?.id?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
+        modelList?.models?.defaultCatalogModel()?.id?.trim()?.takeIf { it.isNotEmpty() && it != LauncherDefaultModelId }?.let { return it }
         return runningLauncher?.model?.trim().orEmpty()
     }
     val isOrchestratorActive: Boolean get() =
@@ -392,7 +397,7 @@ private fun NewAgentState.settled(): NewAgentState {
     if (pickedTier != null) return this
     val list = modelList
     val lostOmpOverride = ompCli && !models.loading && models.error == null && !canPickModel
-    if (model.isNotEmpty() && (lostOmpOverride || (list != null && list.models.none { it.id == model } && typedModel(model) == null)))
+    if (model.isNotEmpty() && (lostOmpOverride || (list != null && list.models.none { it.id == model || model in it.aliases } && typedModel(model) == null)))
         next = next.copy(model = "")
     val efforts = next.modelEfforts
     if (efforts != null && next.selection.effort.isNotEmpty() && next.selection.effort !in efforts) {
@@ -754,16 +759,23 @@ internal class NewAgentViewModel(
         loadModels()
     }
 
-    /** Picks the model for this start; the default entry, or "", is no pick. */
+    /** Picks the model for this start; "" or the synthetic `default` placeholder follows the default, while concrete default models stay pinned. */
     fun pickModel(id: String) {
         val current = state.value
         if (current.locked || !current.canPickModel) return
-        val entry = current.modelList?.models?.firstOrNull { it.id == id }
-        val model = if (entry == null) current.typedModel(id).orEmpty() else entry.id.takeUnless { entry.isDefault }.orEmpty()
+        val entry = id.takeIf(String::isNotEmpty)?.let { target ->
+            current.modelList?.models?.firstOrNull { it.id == target }
+                ?: current.modelList?.models?.firstOrNull { target in it.aliases }
+        }
+        val model = when {
+            entry == null -> current.typedModel(id).orEmpty()
+            entry.id == LauncherDefaultModelId -> ""
+            else -> entry.id
+        }
         val targetModelId = model.ifEmpty {
             current.configuredModel.ifEmpty {
                 current.modelList?.localDefault?.model
-                    ?: current.modelList?.models?.firstOrNull { it.isDefault }?.id
+                    ?: current.modelList?.models?.defaultCatalogModel()?.id?.takeUnless { it == LauncherDefaultModelId }
                     ?: current.runningLauncher?.model.orEmpty()
             }
         }

@@ -378,6 +378,8 @@
     <string name="agents_model">Model</string>
     <string name="agents_model_locked">Can\'t choose</string>
     <string name="agents_model_default">Default</string>
+    <string name="agents_model_follow_launcher">Follow launcher default</string>
+    <string name="agents_model_follow_agents">Follow Agents setting</string>
     <string name="agents_model_loading">Loading models…</string>
     <string name="agents_model_loading_detail">Models of “%1$s”</string>
     <string name="agents_model_failed">Couldn\'t read the model list</string>
