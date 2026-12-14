@@ -334,10 +334,8 @@
 .tasks-core-list-item:last-child::after,
 .tasks-core-list-item:hover::after,
 .tasks-core-list-item:has(> .tasks-core-row[data-selected="true"])::after,
-.tasks-core-list-item:has(> .tasks-core-row[data-needs-you="true"])::after,
 .tasks-core-list-item:has(+ .tasks-core-list-item:hover)::after,
-.tasks-core-list-item:has(+ .tasks-core-list-item > .tasks-core-row[data-selected="true"])::after,
-.tasks-core-list-item:has(+ .tasks-core-list-item > .tasks-core-row[data-needs-you="true"])::after {
+.tasks-core-list-item:has(+ .tasks-core-list-item > .tasks-core-row[data-selected="true"])::after {
   opacity: 0;
 }
 
@@ -359,42 +357,12 @@
   background: var(--hover);
 }
 
-.tasks-core-row[data-needs-you="true"] {
-  padding-left: 14px;
-  background: color-mix(in srgb, var(--orange-tint) 42%, transparent);
-}
-
-.tasks-core-row[data-needs-you="true"]::before {
-  content: "";
-  position: absolute;
-  left: 4px;
-  top: 9px;
-  bottom: 9px;
-  width: 2.5px;
-  border-radius: 9999px;
-  background: var(--attention);
-}
-
-.tasks-core-row[data-needs-you="true"]:hover {
-  background: color-mix(in srgb, var(--orange-tint) 68%, var(--hover));
-}
-
 .tasks-core-row[data-selected="true"] {
   background: var(--surface);
   box-shadow: var(--shadow-btn);
 }
 
 .dark .tasks-core-row[data-selected="true"] {
-  background: var(--hover-2);
-  box-shadow: var(--shadow-hairline);
-}
-
-.tasks-core-row[data-needs-you="true"][data-selected="true"] {
-  background: var(--surface);
-  box-shadow: var(--shadow-btn);
-}
-
-.dark .tasks-core-row[data-needs-you="true"][data-selected="true"] {
   background: var(--hover-2);
   box-shadow: var(--shadow-hairline);
 }

@@ -840,11 +840,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                                 <span
                                   className={cx(
                                     "tasks-core-row-title truncate text-meta",
-                                    isTerminal
-                                      ? "font-normal text-ink-2"
-                                      : isNeedsYou
-                                        ? "font-semibold text-ink"
-                                        : "font-medium text-ink",
+                                    isTerminal ? "font-normal text-ink-2" : "font-medium text-ink",
                                   )}
                                 >
                                   {task.title}

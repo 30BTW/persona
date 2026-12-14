@@ -44,6 +44,10 @@
     background: var(--page);
   }
 
+  .dark [data-app-shell]:not([data-sidebar-hidden]) > main {
+    border-left-color: var(--line-strong);
+  }
+
   /* not the aside: its resize handle sits in the gutter outside it; its content div clips the corners below */
   [data-app-shell] > main {
     overflow: clip;
@@ -1012,10 +1016,19 @@ body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 /* Subtle thin scrollbar for sidebars and directory trees: transparent track, muted thumb. */
 @utility scrollbar-thin {
   scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-color: var(--tree-thumb, var(--line-strong)) transparent;
   &::-webkit-scrollbar { width: 6px; height: 6px; }
   &::-webkit-scrollbar-track { background: transparent; }
-  &::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 9999px; }
+  &::-webkit-scrollbar-thumb { background: var(--tree-thumb, var(--line-strong)); border-radius: 9999px; }
+}
+[data-sidebar-scroller] { @apply scrollbar-thin; }
+.dark :is([data-sidebar-scroller], .scrollbar-thin) {
+  --tree-thumb: color-mix(in srgb, var(--ink-3) 78%, var(--canvas));
+  /* Chromium ignores the 6px WebKit rules when standard scrollbar properties are non-auto. */
+  @supports selector(::-webkit-scrollbar) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
 }
 /* Conversation chrome: retain the native hit strip and drag behavior, with no opaque track or layout shift.
    Only enhanced browsers fade the thumb; forced colors and unsupported browsers keep the native bar. */
@@ -1096,7 +1109,11 @@ a.path-link { text-decoration-color: transparent; }
 .prose-j pre code { font-family: var(--font-mono); font-size: inherit; }
 /* A code block with its title bar (#2984, CodeBar): the box is the wrap's, the pre sits in it. */
 .prose-j .code-block { margin: .7em 0; background: var(--inset); border-radius: 10px; box-shadow: var(--shadow-hairline); overflow: clip; }
-.prose-j .code-block > pre { margin: 0; background: none; border-radius: 0; box-shadow: none; }
+:where(.dark) .prose-j :is(pre, .code-block) {
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+.prose-j .code-block > pre { margin: 0; border: 0; background: none; border-radius: 0; box-shadow: none; }
 /* Its head (the bar, and Put in terminal's notice under it) stays at the top of the area that scrolls while a long block
    passes under it, and leaves with the block's bottom edge (#25133). The block clips rather than hides its overflow: a box
    that hides it is a scroll box, the one a sticky child would stick to. The head is filled with the block's own color, so
@@ -1479,6 +1496,7 @@ select:not([multiple], [size], .appearance-none) {
   --ink-2: #383840;
 }
 .dark [data-sidebar-column] {
+  border-right-color: var(--line-strong);
   --ink-2: #c8c8d0;
 }
 

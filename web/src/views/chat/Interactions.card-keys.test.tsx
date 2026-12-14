@@ -169,6 +169,7 @@ describe("a card answering from the keyboard", () => {
 
   it("Enter allows a permission: the main action, never a deny", async () => {
     act(() => root.render(<InteractionCard ix={permission} />));
+    expect(Array.from(cardRoot().classList)).toEqual(expect.arrayContaining(["dark:border", "dark:border-line"]));
     act(() => cardRoot().focus());
     await press("Enter");
     await flush();
