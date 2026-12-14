@@ -4,8 +4,9 @@
 // puts its panels back as they were, and switching tabs is never a step on the back stack.
 //
 // Where a panel goes: one drilled into from inside the panel (pushed, popped or replaced in place) stays in the tab it
-// was opened from; one opened from outside goes to its kind's tab: the Agent's Files (and Git), its Terminal, the screen
-// of the computer it runs on, else the one temporary tab, which the next such panel replaces. A terminal or screen
+// was opened from; one opened from outside goes to its kind's tab: the Agent's Overview (the session overview and a
+// detail it opened, D3), its Files (and Git), its Terminal, the screen of the computer it runs on, else the one temporary
+// tab, which the next such panel replaces. A terminal or screen
 // pushed from inside another tab (an Agent's panel's terminal button) moves to its own tab. Closing the panel closes the
 // temporary tab; the other tabs keep where they were for the rest of the page's life.
 //
@@ -47,7 +48,7 @@ export function useWorkspaceLab(): boolean {
   return useSyncExternalStore(subscribeWorkspaceLab, workspaceLab, () => false);
 }
 
-export type WorkspaceTab = "tasks" | "chat" | "files" | "terminal" | "screen" | "temp";
+export type WorkspaceTab = "tasks" | "chat" | "overview" | "files" | "terminal" | "screen" | "temp";
 
 /** The conversation a page shows, the one the workspace belongs to: an Agent's chat, or a Persona chat (`persona`, `sid`
  *  its id, "" for the main chat; `mid` ""). */
@@ -104,6 +105,8 @@ export function homeTab(page: WorkspacePage, p: Panel): WorkspaceTab {
     return "temp";
   }
   const own = "sid" in p && p.mid === page.mid && p.sid === page.sid;
+  // the overview and a detail it opened (#30419, D3): the Overview tab
+  if (own && (p.kind === "overview" || ((p.kind === "background" || p.kind === "subagent") && p.from === "overview"))) return "overview";
   if ((p.kind === "files" || p.kind === "git") && own) return "files";
   if (p.kind === "terminal" && own) return "terminal";
   if (p.kind === "screen" && p.mid === screenMachine(page)) return "screen";

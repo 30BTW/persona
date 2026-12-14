@@ -60,6 +60,7 @@
   "workspace": "工作台",
   "screen_reconnecting": "正在重新连接，先显示上一次的画面",
   "tab_tasks": "任务",
+  "tab_overview": "概览",
   "pick_agent": "选择这些标签显示的 Agent",
   "agent_needs_you": "有 Agent 在等你"
 }

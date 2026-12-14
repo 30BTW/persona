@@ -157,7 +157,7 @@ export function forgetPanels() {
 export function belongsTo(p: Panel | null, pane: { mid: string; sid: string } | null | undefined): p is SessionPanel {
   if (!p || !pane) return false;
   if (p.kind === "file") return true; // a file opened from this conversation (its links, its tool rows)
-  return (p.kind === "files" || p.kind === "git" || p.kind === "review" || p.kind === "changes" || p.kind === "preview" || p.kind === "background" || p.kind === "message") && p.mid === pane.mid && p.sid === pane.sid;
+  return (p.kind === "files" || p.kind === "git" || p.kind === "review" || p.kind === "changes" || p.kind === "preview" || p.kind === "background" || p.kind === "message" || p.kind === "overview") && p.mid === pane.mid && p.sid === pane.sid;
 }
 
 /** Panels no conversation owns: they stay across pages and are never kept with one. */

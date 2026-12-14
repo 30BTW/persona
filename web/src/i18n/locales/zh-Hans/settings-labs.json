@@ -163,7 +163,7 @@
   "verify_drawer_rollback": "关闭后恢复原来的抽屉，任务和验收记录会保留。",
   "area_side_panel": "右侧面板",
   "side_workspace_title": "右侧工作台",
-  "side_workspace_hint": "在对话旁，右侧面板变成一行标签：Agent 对话是它的文件、终端、屏幕；Persona 对话是任务，以及它所跟随的 Agent 的对话、终端、屏幕。再加一个放从消息里点开的内容。切换标签时，各自停在原来的地方。对话头部只留一个「工作台」按钮打开它。",
+  "side_workspace_hint": "在对话旁，右侧面板变成一行标签：Agent 对话是它的概览、文件、终端、屏幕；Persona 对话是任务，以及它所跟随的 Agent 的对话、终端、屏幕。再加一个放从消息里点开的内容。切换标签时，各自停在原来的地方。对话头部只留一个「工作台」按钮打开它。",
   "side_workspace_activation": "立即生效：下次右侧面板在对话旁打开时就是标签。",
   "side_workspace_rollback": "关掉即回到一次一个面板，打开过的内容不会丢。",
   "visual_answers_group": "智能可视化卡片",

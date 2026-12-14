@@ -7,6 +7,7 @@ import { ReviewSourceContext } from "../../ui/review-source-context";
 import { decisionLaterKey } from "../../lib/assistant-entries";
 import { usePromptCacheExpired } from "../../lib/prompt-cache";
 import { lazy, memo, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
+import { createPortal } from "react-dom";
 import { api, ApiError, errorText, sessionPath } from "../../lib/api";
 import type { TextAnchor } from "../../lib/comments";
 import { attentionReason, copyableSessionId, externalLink, failureReason, isStoppedAgent, resumeCommand, sessionCan, sessionCanRename, sessionDisplayTab, sessionHasRenameTitle, sessionMenuActions, sourceSubtitle, sessionTitle, sessionTitleDetail, shortPath, activityOf, stateOf, tabLabel, uuid, viewOf } from "../../lib/format";
@@ -3344,8 +3345,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     return Boolean(c && c.total > (c.sides ?? 0));
   });
   const [overviewOpen, setOverviewOpen] = useState(false);
+  // the right-hand workspace's Overview tab (#30419, D3, Settings › Labs): the overview drawn into the side panel's place
+  // for it (views/SidePanel.tsx OverviewSlot) instead of beside the chat
+  const overviewTab = panel?.kind === "overview" && panel.mid === mid && panel.sid === sid;
+  const overviewSlot = useOverviewSlot(overviewTab, mid, sid);
   const [focusSubagents, setFocusSubagents] = useState(0);
-  const kids = useChildSessions(mid, sid, (sideParent ? sideKids : Boolean(session?.children?.total) || Boolean(session?.archived) || overviewOpen) || Boolean(linkedChild), true, sideParent);
+  const kids = useChildSessions(mid, sid, (sideParent ? sideKids : Boolean(session?.children?.total) || Boolean(session?.archived) || overviewOpen || overviewTab) || Boolean(linkedChild), true, sideParent);
   // a lead's workers (#5180) are in its Team panel, not cards in its chat, and so are a parent's side sessions in its Side
   // sessions panel (#7944); the rest of what folds under it are child cards
   const childRows = useMemo(() => (kids.rows.some((c) => isWorker(c) || isSide(c)) ? kids.rows.filter((c) => !isWorker(c) && !isSide(c)) : kids.rows), [kids.rows]);
@@ -4207,7 +4212,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     if (activePanel && (activePanel.kind === "background" || activePanel.kind === "subagent") && activePanel.from === "overview") {
       openPanel(null);
     }
-    setOverviewOpen(true);
+    if (workspaceLab()) openPanel({ kind: "overview", mid, sid });
+    else setOverviewOpen(true);
     setFocusSubagents((n) => n + 1);
   }, [overviewSubagentsAsk, showOverview, mid, sid]);
   const subagentPanelAsk = useSubagentPanelAsk(mid, sid);
@@ -5035,6 +5041,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       {decisionDrill && (
         <DecisionSourceDialog key={decisionKey(decisionDrill)} open card={decisionDrill} onClose={() => setDecisionDrill(null)} />
       )}
+      {session && showOverview && overviewSlot && createPortal(
+        <PageBoundary page={`overview:${mid}/${sid}`}>
+          <Suspense fallback={null}>
+            <SessionOverview inPanel id={overviewId} session={session} machineName={machineName} items={tr.items} tasks={tasks}
+              children={kids.rows} onJumpToCall={jump} focusSubagents={focusSubagents} />
+          </Suspense>
+        </PageBoundary>,
+        overviewSlot,
+      )}
       {session && overview && overviewMounted && (
         <PageBoundary page={`overview:${mid}/${sid}`}>
           {/* no stand-in while it loads: one taking room in the chat made it jump twice (it moves in once it is in) */}
@@ -5399,9 +5414,10 @@ export const Header = memo(function Header({
     : undefined;
   const showFiles = Boolean(session && !assistant && session.cwd);
   // Settings › Labs › "Right-hand workspace" (#30419): the side panel's own buttons fold into one Workspace button, in an
-  // Agent chat Files' place, in a Persona chat Tasks'; Screen and Terminal are its tabs (⌘J and ⋯ still switch the middle).
-  // As ⌘B it closes the panel or brings back the one closed last, else Files or Tasks.
-  const workspaceAgent = !chrome && showFiles && workspaceLab();
+  // Agent chat Session overview's place (its first tab, D3), in a Persona chat Tasks'; Files, Screen and Terminal are its
+  // tabs (⌘J and ⋯ still switch the middle). As ⌘B it closes the panel or brings back the one closed last, else the
+  // overview or the tasks.
+  const workspaceAgent = !chrome && Boolean(overview) && workspaceLab();
   const workspace = workspaceAgent || Boolean(!chrome && assistant && placement && workspaceLab());
   const toWorkspace = (first: () => void) => ({
     label: t("chat-chatview.workspace"),
@@ -5544,17 +5560,20 @@ export const Header = memo(function Header({
         if (showingSubagent) closePanel();
         if (!showingSubagent || !overview.open) overview.toggle();
       },
+      // with the running count it had, and the terminal's dot while the terminal waits on a dialog
+      ...(workspaceAgent && session && {
+        ...toWorkspace(() => openPanel({ kind: "overview", mid: session.machine_id, sid: session.session_id })),
+        attentionDot: termDot ? { terminalWaits: true } : undefined,
+      }),
     });
   }
-  if (showFiles) {
+  if (showFiles && !workspaceAgent) {
     offeredHeaderActions.push({
       id: CONVERSATION_FILES,
       menuKey: "files",
       active: here("files") || here("git"),
       checked: here("files"),
       onSelect: openFiles,
-      // with the terminal's dot while it waits on a dialog
-      ...(workspaceAgent && { ...toWorkspace(openFiles), attentionDot: termDot ? { terminalWaits: true } : undefined }),
     });
   }
   if (showNewChatButton) {
@@ -6127,6 +6146,19 @@ function LoopMark({ session, now, onOpen }: { session: Session; now: number; onO
       <Icon name="loop" size={13} />
     </button>
   );
+}
+
+/** The side panel's place for the session overview while the workspace's Overview tab shows it (#30419): OverviewSlot in
+ *  views/SidePanel.tsx tells the window when it comes and goes. */
+function useOverviewSlot(on: boolean, mid: string, sid: string): HTMLElement | null {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const find = () => setSlot(on ? document.querySelector<HTMLElement>(`[data-overview-slot=${JSON.stringify(`${mid}/${sid}`)}]`) : null);
+    find();
+    window.addEventListener("persona:overview-slot", find);
+    return () => window.removeEventListener("persona:overview-slot", find);
+  }, [on, mid, sid]);
+  return slot;
 }
 
 /** The title being renamed in place (#5421, cindy's SessionRenameInput): Enter or leaving the field saves, Esc cancels

@@ -60,6 +60,7 @@
   "workspace": "Workspace",
   "screen_reconnecting": "Reconnecting · showing the last picture",
   "tab_tasks": "Tasks",
+  "tab_overview": "Overview",
   "pick_agent": "Choose the Agent these tabs show",
   "agent_needs_you": "An Agent needs you"
 }

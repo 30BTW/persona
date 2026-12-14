@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// Settings › Labs › "Right-hand workspace" (#30419, step 5): the chat header's side panel buttons fold into one Workspace
-// button, in an Agent chat Files' place and in a Persona chat Tasks'. Screen and Terminal are the workspace's tabs, so
-// their header buttons go; ⌘J and ⋯ still switch the middle to the terminal. Off, the header is as before.
+// Settings › Labs › "Right-hand workspace" (#30419, steps 5 and 6): the chat header's side panel buttons fold into one
+// Workspace button, in an Agent chat Session overview's place (its first tab, D3) and in a Persona chat Tasks'. Files,
+// Screen and Terminal are the workspace's tabs, so their header buttons go; ⌘J and ⋯ still switch the middle to the
+// terminal. Off, the header is as before.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,6 +51,7 @@ const button = (label: string) => header().querySelector<HTMLButtonElement>(`but
 const workspace = () => button(t("chat-chatview.workspace"));
 const files = () => button(t("chat-chatview.files"));
 const screen = () => button(t("chat-chatview.screen"));
+const overviewButton = () => button(t("chat-chatview.session_overview"));
 const terminal = () => button(t("lib-terminals.terminal"));
 const moreRows = async () => {
   act(() => button(t("chat-chatview.more_actions"))!.click());
@@ -57,9 +59,10 @@ const moreRows = async () => {
   const more = openAgentMore();
   return [...document.querySelectorAll<HTMLElement>('[role="menu"] [role^="menuitem"]'), ...more.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
 };
+const overview = { id: "overview", open: false, toggle: () => {} };
 const drawAgent = (props: { termDot?: boolean; onView?: (v: "chat" | "term") => void } = {}) =>
   act(() => root.render(
-    <Header session={agent} title="Checks" machineName="Mac Studio" siblings={[]} onInterrupt={() => {}} view="chat" onView={props.onView ?? (() => {})} termDot={props.termDot} />,
+    <Header session={agent} title="Checks" machineName="Mac Studio" siblings={[]} onInterrupt={() => {}} view="chat" onView={props.onView ?? (() => {})} termDot={props.termDot} overview={overview} />,
   ));
 
 beforeEach(async () => {
@@ -91,26 +94,28 @@ afterEach(() => {
 });
 
 describe("an Agent chat's header", () => {
-  it("keeps Files, Screen and the terminal switch while the trial is off", async () => {
+  it("keeps Session overview, Files, Screen and the terminal switch while the trial is off", async () => {
     drawAgent();
     await flush();
+    expect(overviewButton()).not.toBeNull();
     expect(files()).not.toBeNull();
     expect(screen()).not.toBeNull();
     expect(terminal()).not.toBeNull();
     expect(workspace()).toBeNull();
   });
 
-  it("has one Workspace button in Files' place while the trial is on, opening and closing the side panel", async () => {
+  it("has one Workspace button in Session overview's place while the trial is on, opening the side panel at the overview", async () => {
     localStorage.setItem(WORKSPACE_LAB_KEY, "1");
     drawAgent();
     await flush();
     expect(workspace()).not.toBeNull();
+    expect(overviewButton()).toBeNull();
     expect(files()).toBeNull();
     expect(screen()).toBeNull();
     expect(terminal()).toBeNull();
-    // no ⌘B handler is registered here (App registers it): the button falls back to the Agent's files
+    // no ⌘B handler is registered here (App registers it): the button falls back to the overview, the first tab
     act(() => workspace()!.click());
-    expect(getPanel()).toMatchObject({ kind: "files", mid: "mac", sid: "s1", cwd: "/code" });
+    expect(getPanel()).toEqual({ kind: "overview", mid: "mac", sid: "s1" });
     drawAgent();
     expect(workspace()!.getAttribute("aria-pressed")).toBe("true");
   });
@@ -119,7 +124,7 @@ describe("an Agent chat's header", () => {
     localStorage.setItem(WORKSPACE_LAB_KEY, "1");
     drawAgent({ termDot: true });
     await flush();
-    expect(workspace()!.parentElement!.querySelector("[data-terminal-waits]")).not.toBeNull();
+    expect(workspace()!.querySelector("[data-terminal-waits]") ?? workspace()!.parentElement!.querySelector("[data-terminal-waits]")).not.toBeNull();
   });
 
   it("keeps the switch to the terminal in ⋯", async () => {

@@ -31,7 +31,8 @@ const SubjectPicker = lazy(() => loadRow().then((m) => ({ default: m.SubjectPick
 
 type Fixed = Exclude<WorkspaceTab, "temp">;
 
-const AGENT_TABS: readonly Fixed[] = ["files", "terminal", "screen"];
+// an Agent chat's overview first (#30419, D3): ⌥⌘3 is the terminal and ⌥⌘4 the screen in both kinds of chat
+const AGENT_TABS: readonly Fixed[] = ["overview", "files", "terminal", "screen"];
 const PERSONA_TABS: readonly Fixed[] = ["tasks", "chat", "terminal", "screen"];
 
 /** What a panel is called (the side panel's label, the temporary tab's fallback words). */
@@ -46,6 +47,7 @@ export function panelLabel(p: Panel) {
   if (p.kind === "message") return t("chat-messagepins.panel_title");
   if (p.kind === "screen") return t("sidepanel.screen");
   if (p.kind === "terminal") return t("session-terminalpanel.title");
+  if (p.kind === "overview") return t("chat-chatview.session_overview");
   return p.kind === "files" ? t("sidepanel.files") : p.kind === "git" ? "Git" : p.kind === "review" ? t("sidepanel.review") : p.kind === "changes" ? t("sidepanel.changes") : p.kind === "file" ? t("sidepanel.files") : p.kind === "preview" ? t("sidepanel.preview") : p.kind === "team" ? t("sidepanel.team") : p.kind === "sides" ? t("sidepanel.sides") : p.kind === "background" ? t("sidepanel.background") : p.kind === "task" ? t("sidepanel.task") : p.kind === "agent" ? t("sidepanel.agent") : t("sidepanel.link");
 }
 
@@ -64,6 +66,7 @@ function tempLabel(p: Panel): string {
 }
 
 const TEMP_ICON: Partial<Record<Panel["kind"], IconName>> = {
+  overview: "list",
   file: "file", link: "link", review: "git", changes: "git", git: "git", files: "folder", preview: "web", background: "history",
   subagent: "robot", task: "todo", agent: "robot", team: "users", sides: "sideSessions", message: "pin",
   "conversation-tasks": "todo", "inbox-chat": "inbox", "extension-conversation": "chat", extension: "extension", usage: "gauge", terminal: "terminal", screen: "monitor", "card-details": "info",
@@ -196,6 +199,7 @@ export function useWorkspaceRow(panel: Panel | null): WorkspaceView | undefined 
   if (shown && persona) {
     own = { tasks: { kind: "conversation-tasks", mid: assistant?.machine_id ?? "", sid: chatSid, manager: chatManager }, ...subjectPanels(subject, session, screenOffered) };
   } else if (shown && session) {
+    own.overview = { kind: "overview", mid: session.machine_id, sid: session.session_id };
     if (session.cwd) own.files = { kind: "files", mid: session.machine_id, sid: session.session_id, cwd: session.cwd };
     if (canShowTerminal(session)) own.terminal = { kind: "terminal", mid: session.machine_id, sid: session.session_id };
     if (screenOffered) own.screen = { kind: "screen", mid: screenMid };
@@ -204,6 +208,7 @@ export function useWorkspaceRow(panel: Panel | null): WorkspaceView | undefined 
   const words: Record<Fixed, [string, IconName]> = {
     tasks: [t("sidepanel.tab_tasks"), "todo"],
     chat: [t("chat-chatview.chat"), "chat"],
+    overview: [t("sidepanel.tab_overview"), "list"],
     files: [t("sidepanel.files"), "folder"],
     terminal: [t("session-terminalpanel.title"), "terminal"],
     screen: [t("chat-chatview.screen"), "monitor"],

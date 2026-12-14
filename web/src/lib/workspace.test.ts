@@ -45,6 +45,11 @@ describe("workspace", () => {
     expect(homeTab(page, git)).toBe("files");
     expect(homeTab(page, terminal)).toBe("terminal");
     expect(homeTab(page, screen)).toBe("screen");
+    // the overview and a detail it opened (D3); the same detail opened from elsewhere is the temporary tab's
+    expect(homeTab(page, { kind: "overview", mid: page.mid, sid: page.sid })).toBe("overview");
+    expect(homeTab(page, { kind: "subagent", mid: page.mid, sid: page.sid, from: "overview" })).toBe("overview");
+    expect(homeTab(page, { kind: "background", mid: page.mid, sid: page.sid, run: "r1", from: "overview" })).toBe("overview");
+    expect(homeTab(page, { kind: "background", mid: page.mid, sid: page.sid, run: "r1" })).toBe("temp");
     expect(homeTab(page, { kind: "terminal", mid: "m1", sid: "other" })).toBe("temp");
     expect(homeTab(page, { kind: "screen", mid: "m2" })).toBe("temp");
     expect(homeTab(page, link)).toBe("temp");

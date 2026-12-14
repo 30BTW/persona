@@ -7,6 +7,7 @@ import { AGENT_GROUPINGS, type AgentGrouping } from "./agent-groups";
 import { adjacentTab, machineAt, panelToggle, terminalChat, type PaneRef } from "./shortcut-nav";
 import { closeHelp, toggleHelp } from "./shortcut-help";
 import { focusInColumn, toggleMaximized, toggleSidebarColumn } from "./layout";
+import { workspaceLab } from "./labs";
 import { closePalette, getPalette, togglePalette, type PaletteMode } from "./palette";
 import { closePanel, getPanel, openPanel, type Panel } from "./panel";
 import { splitSubagentLink } from "./subagent-link";
@@ -147,7 +148,8 @@ export function useShortcuts(ctx: ShortcutContext) {
       registerShortcut("right-panel", () => {
         const current = getPanel();
         const pane = at.current.pane;
-        const to = panelToggle(current, lastPanel, pane, pane ? getSession(pane.mid, pane.sid)?.cwd : undefined);
+        const session = pane ? getSession(pane.mid, pane.sid) : undefined;
+        const to = panelToggle(current, lastPanel, pane, session?.cwd, Boolean(session && !session.assistant) && workspaceLab());
         if (!to) return false;
         if ("close" in to) {
           lastPanel = current;

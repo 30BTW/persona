@@ -41,6 +41,7 @@ const render = () => act(async () => {
   await import("./WorkspaceRow");
 });
 const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+const tab = (id: string) => tabs().find((b) => b.dataset.tab === id)!;
 
 beforeEach(() => {
   history.replaceState(null, "", "/s/m1/s1");
@@ -72,19 +73,37 @@ it("puts the panel under a row of tabs beside an Agent chat", async () => {
   localStorage.setItem(WORKSPACE_LAB_KEY, "1");
   act(() => openPanel(files));
   await render();
-  expect(tabs().map((b) => b.dataset.tab)).toEqual(["files", "terminal"]);
-  expect(tabs()[0]!.getAttribute("aria-selected")).toBe("true");
+  // the overview first (D3): ⌥⌘3 is the terminal, as beside a Persona chat
+  expect(tabs().map((b) => b.dataset.tab)).toEqual(["overview", "files", "terminal"]);
+  expect(tab("files").getAttribute("aria-selected")).toBe("true");
   expect(host.querySelector('[data-panel-header="compact"]')).not.toBeNull();
   // ⤢ and × sit once, at the row's end
   expect(host.querySelectorAll(`button[aria-label="${t("sidepanel.close")}"]`)).toHaveLength(1);
   expect(host.querySelector("[data-workspace-tabs]")!.contains(host.querySelector(`button[aria-label="${t("sidepanel.close")}"]`))).toBe(true);
-  act(() => tabs()[1]!.click());
+  act(() => tab("terminal").click());
   expect(getPanel()).toEqual(terminal);
-  expect(tabs()[1]!.getAttribute("aria-selected")).toBe("true");
-  // ⌥⌘1 (Ctrl+Alt+1 off a Mac) chooses the first tab again
+  expect(tab("terminal").getAttribute("aria-selected")).toBe("true");
+  // ⌥⌘1 (Ctrl+Alt+1 off a Mac) chooses the first tab, the overview; ⌥⌘2 Files again
   const mac = currentPlatform() === "mac";
-  act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { code: "Digit1", key: "1", altKey: true, metaKey: mac, ctrlKey: !mac, bubbles: true })); });
+  const chord = (n: number) => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { code: `Digit${n}`, key: String(n), altKey: true, metaKey: mac, ctrlKey: !mac, bubbles: true })); });
+  chord(1);
+  expect(getPanel()).toEqual({ kind: "overview", mid: "m1", sid: "s1" });
+  chord(2);
   expect(getPanel()).toEqual(files);
+});
+
+it("files the session overview and a detail it opened under the Overview tab (D3)", async () => {
+  localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+  act(() => openPanel({ kind: "overview", mid: "m1", sid: "s1" }));
+  await render();
+  expect(tab("overview").getAttribute("aria-selected")).toBe("true");
+  expect(host.querySelector('[data-kind="overview"]')).not.toBeNull();
+  act(() => openPanel({ kind: "background", mid: "m1", sid: "s1", run: "r1", from: "overview" }));
+  expect(tab("overview").getAttribute("aria-selected")).toBe("true");
+  expect(host.querySelector('[data-kind="background"]')).not.toBeNull();
+  // the same detail opened from elsewhere is the temporary tab's
+  act(() => openPanel({ kind: "background", mid: "m1", sid: "s1", run: "r1" }));
+  expect(tab("temp").getAttribute("aria-selected")).toBe("true");
 });
 
 it("shows no tabs beside a page that is not an Agent chat", async () => {
@@ -99,11 +118,11 @@ it("keeps the Terminal tab's terminal mounted, out of sight and reach, while ano
   localStorage.setItem(WORKSPACE_LAB_KEY, "1");
   act(() => openPanel(files));
   await render();
-  act(() => tabs()[1]!.click());
+  act(() => tab("terminal").click());
   const term = host.querySelector('[data-kind="terminal"]');
   expect(term).not.toBeNull();
   expect(host.querySelector('[data-kept-panel="terminal"]')!.getAttribute("data-workspace-kept")).toBe("shown");
-  act(() => tabs()[0]!.click());
+  act(() => tab("files").click());
   const layer = host.querySelector('[data-kept-panel="terminal"]')!;
   expect(layer.getAttribute("data-workspace-kept")).toBe("kept");
   expect(layer.hasAttribute("inert")).toBe(true);
@@ -111,7 +130,7 @@ it("keeps the Terminal tab's terminal mounted, out of sight and reach, while ano
   expect(host.querySelector('[data-kind="files"]')).not.toBeNull();
   // the same terminal, never mounted again
   expect(host.querySelector('[data-kind="terminal"]')).toBe(term);
-  act(() => tabs()[1]!.click());
+  act(() => tab("terminal").click());
   expect(host.querySelector('[data-kind="terminal"]')).toBe(term);
   expect(host.querySelectorAll('[data-kind="terminal"]')).toHaveLength(1);
   // closing the panel lets it go
@@ -124,10 +143,10 @@ it("marks the Terminal tab while the terminal waits on a dialog, until it is cho
   waits.on = true;
   act(() => openPanel(files));
   await render();
-  expect(tabs()[1]!.querySelector('[data-needs-dot="terminal"]')).not.toBeNull();
-  expect(tabs()[0]!.querySelector('[data-needs-dot="terminal"]')).toBeNull();
-  act(() => tabs()[1]!.click());
-  expect(tabs()[1]!.querySelector('[data-needs-dot="terminal"]')).toBeNull();
+  expect(tab("terminal").querySelector('[data-needs-dot="terminal"]')).not.toBeNull();
+  expect(tab("files").querySelector('[data-needs-dot="terminal"]')).toBeNull();
+  act(() => tab("terminal").click());
+  expect(tab("terminal").querySelector('[data-needs-dot="terminal"]')).toBeNull();
 });
 
 it("keeps the Screen tab's screen connected for 30 seconds after another tab is chosen, then lets it go", async () => {

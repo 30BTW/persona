@@ -163,7 +163,7 @@
   "verify_drawer_rollback": "Turn it off to restore the original drawer. Your tasks and reviews are kept.",
   "area_side_panel": "Side panel",
   "side_workspace_title": "Right-hand workspace",
-  "side_workspace_hint": "Beside a chat, the right-hand panel gets a row of tabs: an Agent chat's files, terminal and screen; a Persona chat's tasks, then the chat, terminal and screen of the Agent it follows. One more tab holds what you open from a message. Each tab stays where you left it when you switch. The chat's header has one Workspace button for it.",
+  "side_workspace_hint": "Beside a chat, the right-hand panel gets a row of tabs: an Agent chat's overview, files, terminal and screen; a Persona chat's tasks, then the chat, terminal and screen of the Agent it follows. One more tab holds what you open from a message. Each tab stays where you left it when you switch. The chat's header has one Workspace button for it.",
   "side_workspace_activation": "Immediately, the next time the right-hand panel shows beside a chat.",
   "side_workspace_rollback": "Turn this off to go back to one panel at a time. Nothing you opened is lost.",
   "visual_answers_group": "Visual answers",

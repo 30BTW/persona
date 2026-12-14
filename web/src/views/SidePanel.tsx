@@ -900,6 +900,18 @@ export function SidePanel({ deps }: SidePanelProps = {}) {
 }
 
 
+/** The right-hand workspace's Overview tab (#30419, D3): the place the Agent's chat (views/chat/ChatView.tsx) draws its
+ *  session overview into, so the overview keeps the chat's transcript and its jumps. It tells the window when it comes and
+ *  goes; the chat looks for it by its session. */
+function OverviewSlot({ mid, sid }: { mid: string; sid: string }) {
+  useEffect(() => {
+    const told = () => void window.dispatchEvent(new Event("persona:overview-slot"));
+    told();
+    return told;
+  }, []);
+  return <div data-overview-slot={`${mid}/${sid}`} className="flex min-h-0 flex-1 flex-col" />;
+}
+
 function body(p: Panel, onClose: () => void) {
   switch (p.kind) {
     case "extension-conversation":
@@ -925,6 +937,8 @@ function body(p: Panel, onClose: () => void) {
       return <AgentPanel key={`${p.mid}/${p.sid}`} mid={p.mid} sid={p.sid} onClose={onClose} />;
     case "terminal":
       return <TerminalPanel key={`${p.mid}/${p.sid}`} mid={p.mid} sid={p.sid} onClose={onClose} />;
+    case "overview":
+      return <OverviewSlot key={`${p.mid}/${p.sid}`} mid={p.mid} sid={p.sid} />;
     case "team":
       return <TeamPanel key={`${p.mid}/${p.sid}`} mid={p.mid} sid={p.sid} worker={p.worker} at={p.at} onClose={onClose} />;
     case "sides":

@@ -27,7 +27,10 @@ function ChatHeaderActionItem({ action }: { action: ChatHeaderAction }) {
         )}
       >
         <Icon name={action.icon} size={15} />
-        {action.badgeCount !== undefined && action.badgeCount > 0 && !action.pressed && (
+        {/* the right-hand workspace's button in its place (#30419): the terminal's dot, more pressing than the count */}
+        {action.attentionDot ? (
+          <span aria-hidden data-terminal-waits={action.attentionDot.terminalWaits || undefined} className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-status-needs" />
+        ) : action.badgeCount !== undefined && action.badgeCount > 0 && !action.pressed && (
           <span
             aria-hidden
             data-background-count
