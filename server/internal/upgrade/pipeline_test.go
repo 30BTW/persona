@@ -144,8 +144,8 @@ func TestPipelineCatalogIsHistoryOnly(t *testing.T) {
 	}
 }
 
-// Use real snapshots to exercise the same split-ledger and milestone checks as MatchMigration.
-func TestResolveMigrationRange(t *testing.T) {
+func pipelineDatabase(t *testing.T) string {
+	t.Helper()
 	ctx := t.Context()
 	base := os.Getenv(dbtest.Env)
 	if base == "" {
@@ -155,11 +155,40 @@ func TestResolveMigrationRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer drop()
+	t.Cleanup(drop)
 	if url == base {
 		t.Skip("migration history fixtures require an isolated database")
 	}
-	d, err := db.Open(ctx, url, db.AllSets)
+	return url
+}
+
+func TestResolveFreshBootstrapReceipts(t *testing.T) {
+	ctx := t.Context()
+	track := db.HubMigrationTrack()
+	window := db.GenerationRange{Min: 2, Max: 2}
+	policy := db.CompatibilityPolicy{Track: track, Read: window, Write: window}
+	d, err := db.Open(ctx, pipelineDatabase(t), db.HubSet, db.WithMigrationCompatibility(policy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ledger, err := db.ReadMigrationLedger(ctx, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []db.MigrationReceipt{{Track: track, Generation: 2, UnitID: "retire-web-bundle-reviews"}}
+	if got := ledger.Receipts(track); !slices.Equal(got, want) {
+		t.Fatalf("fresh receipts = %+v, want %+v", got, want)
+	}
+	if units, err := HubMigrationRegistry().ResolveMigrationRange(policy, 0, ledger); err != nil || len(units) != 0 {
+		t.Fatalf("direct startup after bootstrap returned %d steps, %v", len(units), err)
+	}
+}
+
+// Use real snapshots to exercise the same split-ledger and milestone checks as MatchMigration.
+func TestResolveMigrationRange(t *testing.T) {
+	ctx := t.Context()
+	d, err := db.Open(ctx, pipelineDatabase(t), db.AllSets)
 	if err != nil {
 		t.Fatal(err)
 	}

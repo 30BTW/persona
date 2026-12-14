@@ -243,6 +243,7 @@ type openConfig struct {
 	logf                func(string, ...any)
 	pids                *pidSet
 	compatibility       CompatibilityPolicy
+	stepCatalog         func(MigrationTrack) []ControlledMigration
 }
 
 // WithMigrationCompatibility checks the given track before any schema changes, under the migration lock.
@@ -296,7 +297,7 @@ func WithHolderReportAfter(d time.Duration) OpenOption {
 func WithLogf(logf func(string, ...any)) OpenOption { return func(c *openConfig) { c.logf = logf } }
 
 func newOpenConfig(opts []OpenOption) *openConfig {
-	c := &openConfig{maxConns: 8, acquireWait: defaultAcquireWait, reportAfter: holderReportAfter}
+	c := &openConfig{maxConns: 8, acquireWait: defaultAcquireWait, reportAfter: holderReportAfter, stepCatalog: MigrationSteps}
 	for _, o := range opts {
 		if o != nil {
 			o(c)

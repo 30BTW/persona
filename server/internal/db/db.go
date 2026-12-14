@@ -52,6 +52,7 @@ type DB struct {
 	pool          *guardedPool // the pools and their guards (guardedpool.go)
 	sets          Sets
 	compatibility CompatibilityPolicy
+	stepCatalog   func(MigrationTrack) []ControlledMigration
 	todoStateOnce sync.Once
 	todoState     TodoStateMachine
 	// olderHub: the hub's database is shared with the default manager's settings table, which a hub build from before
@@ -178,7 +179,7 @@ func attach(ctx context.Context, url string, sets Sets, opts []OpenOption) (*DB,
 	if err != nil {
 		return nil, err
 	}
-	return &DB{pool: pool, sets: sets, pids: pids, compatibility: cfg.compatibility}, nil
+	return &DB{pool: pool, sets: sets, pids: pids, compatibility: cfg.compatibility, stepCatalog: cfg.stepCatalog}, nil
 }
 
 // Check connects the way Open does and lets go again, migrating nothing: a new hub binary waiting to take over
@@ -362,8 +363,8 @@ func (d *DB) CloseContext(ctx context.Context) error {
 	}
 }
 
-// migrate runs the pending migrations of the database's sets, in order, each in its own transaction, recording them
-// in schema_migrations.
+// migrate runs pending migrations in order, each in its own transaction unless a
+// fresh database needs controlled steps to reach its first writable generation.
 func (d *DB) migrate(ctx context.Context) error {
 	return d.migrateFrom(ctx, migrations)
 }
@@ -438,7 +439,7 @@ func (d *DB) migrateFrom(ctx context.Context, fsys fs.FS) error {
 	// Compatibility recognizes historical aliases before the actual ledger is rewritten.
 	candidate := ledger.normalizedCopy()
 	fresh := ledger.Fresh()
-	var initialReceipts []MigrationReceipt
+	var bootstrapSteps map[string][]ControlledMigration
 	for _, part := range parts {
 		track := MigrationTrack{part}
 		policy := CurrentCompatibility(track)
@@ -457,14 +458,26 @@ func (d *DB) migrateFrom(ctx context.Context, fsys fs.FS) error {
 			return incompatibleMigration(policy, result)
 		}
 		if fresh && policy.Write.Min > BaselineGeneration {
-			initialReceipts = append(initialReceipts, MigrationReceipt{track, freshInstallReceiptID, policy.Write.Min})
+			steps := d.stepCatalog(track)
+			n := policy.Write.Min - BaselineGeneration
+			if n > int64(len(steps)) {
+				return fmt.Errorf("%w: bootstrap %s to generation %d: missing step from generation %d",
+					ErrMigrationPrerequisite, track, policy.Write.Min, BaselineGeneration+len(steps))
+			}
+			if err := validateMigrationSteps(track, steps[:n]); err != nil {
+				return fmt.Errorf("%w: bootstrap %s: %v", ErrMigrationPrerequisite, track, err)
+			}
+			if bootstrapSteps == nil {
+				bootstrapSteps = make(map[string][]ControlledMigration)
+			}
+			bootstrapSteps[part] = steps[:n]
 		}
 	}
 	// Publish a high-generation layout and its receipts atomically. If startup is interrupted,
 	// a retry must still see an empty database instead of a partially initialized baseline.
 	var writer migrationConn = conn
 	var bootstrapTx pgx.Tx
-	if len(initialReceipts) != 0 {
+	if len(bootstrapSteps) != 0 {
 		bootstrapTx, err = conn.Begin(ctx)
 		if err != nil {
 			return err
@@ -482,17 +495,17 @@ func (d *DB) migrateFrom(ctx context.Context, fsys fs.FS) error {
 		return err
 	}
 	for _, part := range parts {
+		for _, step := range bootstrapSteps[part] {
+			if err := applyStepTx(ctx, bootstrapTx, layout, &ledger, step); err != nil {
+				return fmt.Errorf("bootstrap %s/%s: %w", part, step.ID, err)
+			}
+		}
+		// Each step recorded its ordinary prefix in ledger.records. Only the tail remains.
 		if err := migrateSet(ctx, writer, layout, fsys, part, plan[part], ledger.records); err != nil {
 			return err
 		}
 	}
 	if bootstrapTx != nil {
-		for _, receipt := range initialReceipts {
-			if err := recordMigration(ctx, bootstrapTx, relation, upgradePrefix+receipt.Track.part,
-				migrationFile{upgradePrefix + receipt.UnitID, -receipt.Generation}); err != nil {
-				return fmt.Errorf("record fresh database generation for %s: %w", receipt.Track, err)
-			}
-		}
 		return bootstrapTx.Commit(ctx)
 	}
 	return nil
