@@ -1,5 +1,11 @@
 # Lessons: assistant (headless Claude / Codex)
 
+- Supervisor privacy must cover every projection of the same work (#31969). Redacting only
+  `space_supervisors` leaves private tasks, sessions or nested Agents visible through legacy direction,
+  conversation and secretary groups. Filter those groups before deriving the legacy response and recompute
+  counts and running state. Supervisor membership comes from `assistant_supervisors`; kind-level
+  `supervision: none` controls background patrols and must not become an appointment gate.
+
 - Check both `hooks/list` views before moving a Codex hook (#31306). On 0.177.4 and 0.178.0-alpha.5 a thread-only
   declaration also reports `sessionFlags` **after** start, but the directory lookup before start cannot see it to
   attest its hash. Keep the declaration at startup and add `hooks.state` to the thread config without replacing it.
