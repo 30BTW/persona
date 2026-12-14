@@ -223,10 +223,19 @@ internal fun ChannelPage(channels: ChannelManagement?, channelId: String, onBack
     }
     EmbeddedExternalSourcesOverlays(externalHost, onOpenTodo = onOpenTodo)
     if (picking && detail != null) {
-        val options = remember(detail, assistant) { targetOptions(detail, assistant) }
-        JActionSheet(options.map { option ->
-            JAction(option.label ?: ChannelText.targetText(res, option.target), checked = option.selected, onClick = { scope.launch { model.setTarget(option.target) } })
-        }, { picking = false }, title = stringResource(R.string.settings_src_channel_target_title), note = stringResource(R.string.settings_src_channel_target_note))
+        val effectiveTarget = state.effectiveTarget
+        val options = remember(detail, assistant, effectiveTarget) {
+            targetOptions(detail, assistant, selectedTarget = effectiveTarget)
+        }
+        JActionSheet(
+            actions = options.map { option ->
+                JAction(option.label ?: ChannelText.targetText(res, option.target), checked = option.selected, onClick = { scope.launch { model.setTarget(option.target) } })
+            },
+            onDismiss = { picking = false },
+            title = stringResource(R.string.settings_src_channel_target_title),
+            note = stringResource(R.string.settings_src_channel_target_note),
+            multilineActions = true,
+        )
     }
     if (unbinding && channel != null) JDialog(
         onDismiss = { unbinding = false }, title = stringResource(R.string.settings_src_channel_unbind_title, channel.label),

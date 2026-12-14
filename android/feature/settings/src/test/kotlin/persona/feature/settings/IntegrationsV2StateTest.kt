@@ -593,4 +593,45 @@ class IntegrationsV2StateTest {
         assertNull(model.state.value.conflict)
         assertEquals("rev-3", model.state.value.detail?.revision)
     }
+
+    @Test
+    fun targetOptionsSelectsEffectiveDraftTargetAndKeepsUnlistedDraftConversation() {
+        val baseChannel = HubChannel(
+            id = "feishu",
+            name = "Feishu",
+            kind = "im",
+            source = "builtin",
+            installed = true,
+            enabled = true,
+            state = "connected",
+            target = ChannelTarget.Main,
+            revision = "rev-1",
+        )
+        val detailMain = ChannelDetail(baseChannel)
+
+        // When a draft changes target to New while detail still says Main, New must be selected.
+        val newOptions = targetOptions(detailMain, emptyList(), selectedTarget = ChannelTarget.New)
+        assertFalse(newOptions.first { it.target == ChannelTarget.Main }.selected)
+        assertTrue(newOptions.first { it.target == ChannelTarget.New }.selected)
+
+        // When a draft picks an unlisted conversation different from the server's conversation,
+        // both remain present and only the draft conversation is marked selected.
+        val serverConv = ChannelTarget.conversation("m-server", "s-server").copy(title = "Server Chat")
+        val draftConv = ChannelTarget.conversation("m-draft", "s-draft").copy(title = "Draft Chat")
+        val convOptions = targetOptions(
+            detail = ChannelDetail(baseChannel.copy(target = serverConv)),
+            assistant = emptyList(),
+            selectedTarget = draftConv,
+        )
+        val draftOption = convOptions.firstOrNull { it.target == ChannelTarget.conversation("m-draft", "s-draft") }
+        val serverOption = convOptions.firstOrNull { it.target == ChannelTarget.conversation("m-server", "s-server") }
+        assertNotNull(draftOption)
+        assertNotNull(serverOption)
+        assertEquals("Draft Chat", draftOption!!.label)
+        assertTrue(draftOption.selected)
+        assertEquals("Server Chat", serverOption!!.label)
+        assertFalse(serverOption.selected)
+        assertFalse(convOptions.first { it.target == ChannelTarget.Main }.selected)
+        assertFalse(convOptions.first { it.target == ChannelTarget.New }.selected)
+    }
 }

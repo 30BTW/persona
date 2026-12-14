@@ -172,17 +172,23 @@ internal data class TargetOption(val target: ChannelTarget, val label: String?, 
  * "Send messages to"'s choices: the main conversation, a new one, then the conversations this channel's messages went to
  * lately, then the assistant's other ones (newest first, [limit] in all). [assistant] is in the hub's own ids.
  */
-internal fun targetOptions(detail: ChannelDetail, assistant: List<Session>, limit: Int = 20): List<TargetOption> {
-    val current = detail.channel.target
+internal fun targetOptions(
+    detail: ChannelDetail,
+    assistant: List<Session>,
+    limit: Int = 20,
+    selectedTarget: ChannelTarget? = detail.channel.target,
+): List<TargetOption> {
+    val current = selectedTarget ?: detail.channel.target
     fun isCurrent(machine: String, session: String) =
         current?.kind == "conversation" && current.machineId == machine && current.sessionId == session
     val recent = detail.conversations.filter { it.machineId.isNotBlank() && it.sessionId.isNotBlank() }
         .map { Triple(it.machineId, it.sessionId, it.title?.takeIf(String::isNotBlank)) }
     val others = assistant.filter { it.assistant }.sortedByDescending { it.updated }
         .map { Triple(it.machineId, it.sessionId, it.title.takeIf(String::isNotBlank) ?: it.lastText?.takeIf(String::isNotBlank)?.take(40)) }
-    // The current conversation is always a choice, even when it is neither recent nor listed (another machine's).
-    val chosen = current?.takeIf { it.kind == "conversation" && !it.machineId.isNullOrBlank() && !it.sessionId.isNullOrBlank() }
-        ?.let { listOf(Triple(it.machineId!!, it.sessionId!!, it.title?.takeIf(String::isNotBlank))) }.orEmpty()
+    // The effective conversation (and server conversation, when different) stays selectable even if neither recent nor listed.
+    val chosen = listOfNotNull(current, detail.channel.target)
+        .filter { it.kind == "conversation" && !it.machineId.isNullOrBlank() && !it.sessionId.isNullOrBlank() }
+        .map { Triple(it.machineId!!, it.sessionId!!, it.title?.takeIf(String::isNotBlank)) }
     val conversations = (chosen + recent + others)
         .groupBy { it.first to it.second }.values.map { same -> same.first().copy(third = same.firstNotNullOfOrNull { it.third }) }
         .take(limit)

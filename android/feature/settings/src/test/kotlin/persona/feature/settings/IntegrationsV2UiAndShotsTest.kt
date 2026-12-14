@@ -12,8 +12,12 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -321,6 +325,44 @@ class IntegrationsV2UiAndShotsTest {
         // Clicking Apply my changes resolves the conflict against the refreshed revision.
         rule.onNodeWithTag("channel-conflict-apply").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("channel-conflict-card").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "en-w360dp-h840dp-xhdpi")
+    fun channelTargetPickerMarksEffectiveDraftTargetInConflictSheet() {
+        val api = conflictChannelsApi()
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                Box(
+                    Modifier
+                        .width(360.dp)
+                        .height(820.dp)
+                        .background(PersonaTheme.palette.background),
+                ) {
+                    ChannelPage(channels = api, channelId = "feishu", onBack = {})
+                }
+            }
+        }
+        val mainChat = "Main chat"
+        val newChat = "New chat (starts with the next message)"
+
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Send to").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Send to").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(isSelectable() and hasText(newChat)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(isSelectable() and hasText(mainChat)).assertIsSelected()
+        rule.onNode(isSelectable() and hasText(newChat)).assertIsNotSelected()
+
+        // Selecting New chat triggers 409 settings_moved and keeps New chat as the draft target.
+        rule.onNode(isSelectable() and hasText(newChat)).performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("channel-conflict-card").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(newChat).assertExists()
+
+        // Reopening the target picker while in conflict MUST check the draft target (New chat),
+        // not the stale server target (Main chat).
+        rule.onNodeWithText("Send to").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodes(isSelectable() and hasText(newChat)).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(isSelectable() and hasText(newChat)).assertIsSelected()
+        rule.onNode(isSelectable() and hasText(mainChat)).assertIsNotSelected()
     }
 
     @Test
