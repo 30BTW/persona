@@ -1421,7 +1421,8 @@
         "families": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "view.schema.json#/$defs/WidgetFamily"}, "description": "widget only (and needed there): the sizes it can be drawn at."},
         "refresh_minutes": {"type": "integer", "minimum": 15, "maximum": 1440, "description": "widget only: how often the widget is drawn again on its own (30 when not said)."},
         "group": {"$ref": "#/$defs/UIGroup", "description": "nav_page only: the sidebar group the page goes in unless the user put it elsewhere (#9071). Title translated in l10n's groups."},
-        "web_bundle": {"$ref": "#/$defs/WebBundle", "description": "An optional custom Web page for a full-page placement. A static-only page needs no RPC runtime."}
+        "web_bundle": {"$ref": "#/$defs/WebBundle", "description": "An optional custom Web page for a full-page placement. A static-only page needs no RPC runtime."},
+        "upload": {"$ref": "#/$defs/UIUpload", "description": "Full pages and side panels only: the files a button of this page (action.upload) may take from the user."}
       },
       "required": ["id", "title", "placement"],
       "anyOf": [
@@ -1432,6 +1433,17 @@
         "anyOf": [{"required": ["fallback_ui"]}, {"required": ["web_bundle"]}],
         "properties": {"placement": {"not": {"enum": ["nav_page", "extension_page", "plugin_page"]}}}
       }
+    },
+    "UIUpload": {
+      "description": "The files a page takes from the user (docs \"Files from the user\"): the hub refuses any other type, a larger file and more files at once, and hands the rest to ui.action as files.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "accept": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"type": "string", "pattern": "^\\.[a-z0-9]{1,15}$"}, "description": "File name extensions, lowercase with the dot (\".epub\")."},
+        "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1073741824, "description": "The most one file may be, in bytes (at most 1 GiB)."},
+        "max_files": {"type": "integer", "minimum": 1, "maximum": 20, "description": "The most files one press takes (1 when not said)."}
+      },
+      "required": ["accept", "max_bytes"]
     },
     "WebBundleTier": {
       "description": "Static pages have no data or action bridge. Privileged pages may declare named queries and actions.",

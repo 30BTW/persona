@@ -6,6 +6,8 @@
 // browser's back pops it on a full page); the view's search box and filter and a section's "Load more" go to the
 // extension; extension_ui {invalidate} draws the view on screen again (one off screen when it comes back). A view with
 // refresh_after is drawn again while it is on screen. Logic in lib/extension-ui.ts.
+import { pickFiles, uploadFiles, uploadProblem, type UploadProgress } from "../../lib/extension-upload";
+import { knownPlace } from "../../lib/extension-slots";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ApiError, credentialOwner, errorText, getToken, onCredentialChange, subscribeCredentialOwner } from "../../lib/api";
 import { browserStorage } from "../../lib/compatibility";
@@ -518,6 +520,7 @@ export function LegacyExtensionUI({
   const [loading, setLoading] = useState(false);
   const values = useMemo(() => ({ ...fieldValues(view), ...edits }), [view, edits]);
   const [busy, setBusy] = useState("");
+  const [uploading, setUploading] = useState<UploadProgress | null>(null);
   const busyReqRef = useRef(0);
   const loadReqRef = useRef(0);
   // `done`: told whether the action asked about was done (a code component's act waits for it)
@@ -846,9 +849,40 @@ export function LegacyExtensionUI({
     }
   };
 
+  // an action with upload (docs/extensions/extensions.md "Files from the user"): the picker opens inside the press, the
+  // files are checked against the page's declaration, uploaded with their progress shown, then the action goes with them
+  const pickAndUpload = async (action: UIAction, extra?: Record<string, string>): Promise<boolean> => {
+    const spec = knownPlace(extension, top.ui, viewManager)?.upload;
+    if (!spec) {
+      toast(t("settings-extensionview.upload_unavailable"), "error");
+      return false;
+    }
+    const files = await pickFiles(spec);
+    if (!files.length || !mountedRef.current) return false;
+    const problem = uploadProblem(spec, files);
+    if (problem) {
+      toast(problem, "error");
+      return false;
+    }
+    setBusy(action.id);
+    let ids: string[];
+    try {
+      ids = await uploadFiles(extension, top.ui, files, { manager: viewManager, onProgress: (p) => { if (mountedRef.current) setUploading(p); } });
+    } catch (e) {
+      if (mountedRef.current) toast(t("settings-extensionview.upload_failed", { error: errorText(e) }), "error");
+      return false;
+    } finally {
+      if (mountedRef.current) {
+        setUploading(null);
+        setBusy("");
+      }
+    }
+    return run(action, extra, ids);
+  };
   // resolves to whether the action was done: false when it did not go (a field not a number) or failed
-  const run = async (action: UIAction, extra?: Record<string, string>): Promise<boolean> => {
+  const run = async (action: UIAction, extra?: Record<string, string>, uploads?: string[]): Promise<boolean> => {
     if (action.copy) return triggerCopy(action);
+    if (action.upload && !uploads) return pickAndUpload(action, extra);
     const selected = ++selection.current;
     if (action.set) return applyModel(action.set);
     // A full page may open an existing Persona session or to-do (#14617): route locally, like an assistant card.
@@ -886,7 +920,7 @@ export function LegacyExtensionUI({
     const expectedVisit = visitRef.current;
     const expectedTarget = targetKey;
     try {
-      const r = pageOutcome(await actUI(extension, top.ui, action.id, { context, state: stateRef.current, values: sent, manager: viewManager, client }), context?.item, extension);
+      const r = pageOutcome(await actUI(extension, top.ui, action.id, { context, state: stateRef.current, values: sent, manager: viewManager, client, uploads }), context?.item, extension);
       // Do not apply view updates or trigger navigation/open/pop/reload side effects after unmount or page switch.
       const sameEntry = isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget);
       if (!sameEntry || (r.conversation && selected !== selection.current)) return false;
@@ -1135,6 +1169,16 @@ export function LegacyExtensionUI({
     <div ref={pageRoot} data-form-layout={formRestrained ? "restrained" : undefined} className={cx("flex flex-col", compact ? "gap-1" : embedded ? "gap-3" : "gap-6", formRestrained && "mx-auto w-full max-w-[760px]")}>
       <RefreshAnchor root={pageRoot} view={view} />
       {back}
+      {uploading && (
+        <div role="status" data-upload-progress className="flex flex-col gap-1.5 rounded-card bg-surface px-4 py-3 shadow-card">
+          <p className="truncate text-label text-ink-2">
+            {t("settings-extensionview.uploading", { name: uploading.name, percent: uploading.total ? Math.floor((uploading.sent / uploading.total) * 100) : 100 })}
+          </p>
+          <div className="h-1 overflow-hidden rounded-full bg-field">
+            <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${uploading.total ? (uploading.sent / uploading.total) * 100 : 100}%` }} />
+          </div>
+        </div>
+      )}
       {!light && (!bare || depth > 1) && heading && (
         <div className="flex items-center gap-2 px-1">
           <h2 className="min-w-0 flex-1 truncate text-card-title font-semibold text-ink">{heading}</h2>

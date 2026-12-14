@@ -221,8 +221,11 @@ func digestWithWebBundles(m *Manifest, pages []webBundleCapability) string {
 		// permission (nil when there are none, so every other digest stays byte-identical).
 		Schedules  []string              `json:"schedules,omitempty"`
 		WebBundles []webBundleCapability `json:"web_bundles,omitempty"`
+		// Uploads: the files each page takes from the user (contributes.ui[].upload, #29546) are agreed to like a
+		// permission (nil when no page takes any, so every other digest stays byte-identical).
+		Uploads []string `json:"uploads,omitempty"`
 	}{m.Runtime != nil, m.Permissions.normalized(), m.Topics(), m.Surfaces(), m.NodeProgram().consent(), m.ToolsConsent(), sendsAsUserIDs(m), outboundSenderIDs(m),
-		hostIntegrationConsent(m), sortedSchemes(m), sortedRepositoryHosts(m), sortedWebShellIDs(m), agentSkillIDs(m), mcpToolConsent(m), scheduleIDs(m), pages})
+		hostIntegrationConsent(m), sortedSchemes(m), sortedRepositoryHosts(m), sortedWebShellIDs(m), agentSkillIDs(m), mcpToolConsent(m), scheduleIDs(m), pages, uploadConsent(m)})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -794,6 +797,9 @@ func explainWith(l i18n.Lang, m *Manifest, config json.RawMessage, ts Translatio
 	if shells := m.WebShells(); len(shells) > 0 {
 		out = append(out, webShellsLine(l, permissionText(l, "web_shells_title"), shells))
 	}
+	if ups := uploadItems(m, nil); len(ups) > 0 {
+		out = append(out, uploadsLine(l, permissionText(l, "uploads_title"), ups))
+	}
 	if skills := m.AgentSkills(); len(skills) > 0 {
 		out = append(out, agentSkillsLine(l, permissionText(l, "skills_agents_title"), skills))
 	}
@@ -1003,6 +1009,9 @@ func addedWith(l i18n.Lang, old, m *Manifest, config json.RawMessage, ts Transla
 	if shells := newWebShells(old, m); len(shells) > 0 {
 		out = append(out, webShellsLine(l, permissionText(l, "web_shells_more_title"), shells))
 	}
+	if ups := uploadItems(m, old); len(ups) > 0 {
+		out = append(out, uploadsLine(l, permissionText(l, "uploads_more_title"), ups))
+	}
 	if skills := newAgentSkills(old, m); len(skills) > 0 {
 		out = append(out, agentSkillsLine(l, permissionText(l, "skills_agents_more_title"), skills))
 	}
@@ -1166,4 +1175,65 @@ func configuredLines(l i18n.Lang, m *Manifest, cs []ConfiguredNetwork, config js
 			Detail: permissionText(l, key, args)})
 	}
 	return out
+}
+
+// uploadConsent is what the digest holds of the files m's pages take: each page's id, extensions, size limit and file
+// count, sorted (nil when none takes any).
+func uploadConsent(m *Manifest) []string {
+	var out []string
+	for _, u := range uploadItems(m, nil) {
+		out = append(out, fmt.Sprintf("%s:%s:%d:%d", u.ID, strings.Join(u.Upload.Accept, ","), u.Upload.MaxBytes, UploadFiles(u.Upload)))
+	}
+	slices.Sort(out)
+	return out
+}
+
+// uploadItems are m's ui contributions that take files, leaving out those old already took as they are now (nil: all).
+func uploadItems(m *Manifest, old *Manifest) []UIItem {
+	var out []UIItem
+	for _, u := range m.UIs() {
+		if u.Upload == nil {
+			continue
+		}
+		if old != nil && slices.ContainsFunc(old.UIs(), func(o UIItem) bool {
+			return o.ID == u.ID && o.Upload != nil && uploadCovers(o.Upload, u.Upload)
+		}) {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+// uploadCovers says whether agreeing to was takes in now: the same or more extensions, no smaller limits.
+func uploadCovers(was, now *UIUpload) bool {
+	for _, a := range now.Accept {
+		if !slices.Contains(was.Accept, a) {
+			return false
+		}
+	}
+	return now.MaxBytes <= was.MaxBytes && UploadFiles(now) <= UploadFiles(was)
+}
+
+// uploadsLine says which files each page takes: its title, the extensions and the size limit.
+func uploadsLine(l i18n.Lang, title string, items []UIItem) PermissionLine {
+	var parts []string
+	for _, u := range items {
+		parts = append(parts, permissionText(l, "uploads_item", i18n.Args{"page": u.Title,
+			"types": strings.Join(u.Upload.Accept, permissionText(l, "list_separator")), "size": uploadSize(u.Upload.MaxBytes)}))
+	}
+	return PermissionLine{Key: "uploads", Title: title, Detail: strings.Join(parts, permissionText(l, "sentence_separator"))}
+}
+
+// uploadSize is a size limit in the largest whole unit (200 MB, 1 GB, 512 KB, 12 bytes as "12 B").
+func uploadSize(n int) string {
+	switch {
+	case n >= 1<<30 && n%(1<<30) == 0:
+		return fmt.Sprintf("%d GB", n>>30)
+	case n >= 1<<20:
+		return fmt.Sprintf("%d MB", (n+(1<<20)-1)>>20)
+	case n >= 1<<10:
+		return fmt.Sprintf("%d KB", (n+(1<<10)-1)>>10)
+	}
+	return fmt.Sprintf("%d B", n)
 }

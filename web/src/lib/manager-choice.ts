@@ -226,6 +226,9 @@ const subscribeDefault = (l: () => void) => onDefaultManager(() => l());
 
 /** The roster's default once known, "" before; re-renders when it becomes known or moves. A view about one manager's
  *  thing waits for it, so nothing it asks goes by the placeholder. */
+/** The default manager as known now (useKnownDefault's value, read outside a render). */
+export const knownDefaultManager = (): string => defaultSnapshot();
+
 export function useKnownDefault(): string {
   return useSyncExternalStore(subscribeDefault, defaultSnapshot, defaultSnapshot);
 }

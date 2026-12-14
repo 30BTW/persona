@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [extension-page-uploads](#extension-page-uploads) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [extension-side-panel](#extension-side-panel) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [scheduled-run-outcomes](#scheduled-run-outcomes) | `P1` | `sync-fix` | `experiment` | `experiment` | `gap` | `experiment` | `gap` |
 | [scheduled-task-tags](#scheduled-task-tags) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
@@ -79,6 +80,26 @@
 | [new-conversation-call](#new-conversation-call) | `P2` | `feature` | `shipped` | `experiment` | `shipped` | `gap` | `gap` |
 
 ## Item profiles
+
+### extension-page-uploads
+
+**Title:** Files from the user on extension pages · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Open the file picker for an action with upload and check the files against the page declaration.
+   - Upload them in the manager's chunks with progress, then send the action with the uploads.
+2. **Impact**: People hand files such as books or exports to an extension page instead of copying them onto the server.
+3. **Rollout**: Additive manifest field, action flag and routes; older clients send the action without files. Not deployed.
+4. **Client status**:
+   - **Server** (`experiment`): Declaration, consent, chunked upload routes with limits and expiry, hand-off to ui.action.
+   - **Web** (`experiment`): Picker, client checks, chunked upload and progress on pages drawn over HTTP; en, zh-Hans and ja strings.
+   - **iOS** (`gap`): Sends the action without files; no document picker yet.
+   - **Android** (`gap`): Sends the action without files; no document picker yet.
+   - **Harmony** (`gap`): Sends the action without files; no document picker yet.
+5. **Exit bar**: Verify and ship server and Web; add the native document pickers and the native stream path.
+6. **Evidence**:
+   - Issues: [#29546](https://github.com/nwverse/persona/issues/29546)
+   - Paths: `server/internal/extmgr/extension_uploads.go`, `web/src/lib/extension-upload.ts`, `docs/extensions/extensions.md`
 
 ### extension-side-panel
 

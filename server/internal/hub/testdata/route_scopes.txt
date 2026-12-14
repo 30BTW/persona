@@ -111,6 +111,7 @@ agents.control       DELETE /api/v1/entities/resources/{id}
 -                    DELETE /api/v1/extensions/{id}/-/implied-events
 -                    DELETE /api/v1/extensions/{id}/-/offload/{cid}/jobs/{job}
 -                    DELETE /api/v1/extensions/{id}/-/secrets/{name}
+-                    DELETE /api/v1/extensions/{id}/-/uploads/{upload}
 -                    DELETE /api/v1/extensions/{id}/-/{$}
 -                    DELETE /api/v1/imessage/data
 inbox.write          DELETE /api/v1/inbox/mutes/{id}
@@ -951,6 +952,7 @@ market.refresh_own   POST /api/v1/extensions/-/self/market/refresh
 -                    POST /api/v1/extensions/{id}/-/storage/restore
 -                    POST /api/v1/extensions/{id}/-/ui/{ui}
 -                    POST /api/v1/extensions/{id}/-/ui/{ui}/conversation/{action}
+-                    POST /api/v1/extensions/{id}/-/ui/{ui}/uploads
 -                    POST /api/v1/extensions/{id}/-/upgrade
 -                    POST /api/v1/extensions/{id}/-/web-bundles/{page}/authorize
 -                    POST /api/v1/extensions/{id}/-/web-bundles/{page}/revoke
@@ -1328,6 +1330,7 @@ agents.control       PUT /api/v1/entities/resources/{id}
 -                    PUT /api/v1/extensions/{id}/-/enabled
 -                    PUT /api/v1/extensions/{id}/-/sandbox
 -                    PUT /api/v1/extensions/{id}/-/secrets/{name}
+-                    PUT /api/v1/extensions/{id}/-/uploads/{upload}
 -                    PUT /api/v1/hub/changelog/settings
 -                    PUT /api/v1/hub/update/settings
 -                    PUT /api/v1/imessage/settings

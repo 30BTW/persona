@@ -134,7 +134,7 @@ What an extension contributes where is written in the manifest's `contributes`: 
 | `mcp_servers` (version 1) | `mcp.` | `id` (`a-z0-9_-`, cannot be `persona` or the legacy server name), `title?` (≤ 40 characters, for the contribution switch), `command`, `env?`, `args?`, `requires?`, `allow?`, `deny?` | Declarative is enough; the command is installed on the computer that runs the assistant | One more MCP server for the Claude assistant (tool names `mcp__<id>__*`), see "MCP servers" below |
 | `mcp_tools` (version 1) | `mcp_tools.` | `id` (the tool's name, prefix rule), `description`, `input_schema`, `access` (`read`/`write`), `sensitivity?` (`normal`/`outward`/`high`), `agents?` | Process speaks the protocol | Assistant tools; see "Assistant tools (`mcp_tools`, #13401)" |
 | `prompt_sections` (version 1) | `prompt_sections.` | `id`, `files` (language → an `.md` file in the package; `zh-Hans` or `en` at least; each UTF-8 and at most 6 KB), `tools?` (names of this extension's `mcp_tools`); at most 3 sections | Declarative is enough; the files exist in the package and pass the install checks | Sections rendered into the main assistant directory's `CLAUDE.md` / `AGENTS.md` in the owner's language; see "Assistant prompt sections (`prompt_sections`, #13401)" |
-| `ui` (version 18) | `ui.` | `id`, `title`, `placement` (slot, see "UI slots": `extension_page` (old name `plugin_page`) / `launcher_section` / `nav_page` / `overview_card` / `capsule_card` / `machine_section` / `inbox_item` / `widget` / `side_panel`), `hosts?` (only for `launcher_section`: gateway host names, may start with `*.`; omitted means any launcher, the extension decides), `icon?` and `icon_color?` (only `nav_page`), `opens?` (only `overview_card`, `capsule_card` and `widget`), `connector?` (only `inbox_item`, and required: the id of a connector contributed by the same extension), `group?` (only `nav_page`: `{"id", "title"}`, the sidebar group the page goes in, see "UI slots"), `families` / `refresh_minutes?` (only `widget`; `families` is required, see "System-level placements") | Process speaks the protocol; `launcher_section` needs permission `launcher_keys` | A page in the extension's details, a section on the launcher page, main navigation, overview, machine details, the details of an Inbox item, widgets and watch faces outside the App; see "Declarative UI", "UI slots", "System-level placements" below |
+| `ui` (version 18) | `ui.` | `id`, `title`, `placement` (slot, see "UI slots": `extension_page` (old name `plugin_page`) / `launcher_section` / `nav_page` / `overview_card` / `capsule_card` / `machine_section` / `inbox_item` / `widget` / `side_panel`), `hosts?` (only for `launcher_section`: gateway host names, may start with `*.`; omitted means any launcher, the extension decides), `icon?` and `icon_color?` (only `nav_page`), `opens?` (only `overview_card`, `capsule_card` and `widget`), `connector?` (only `inbox_item`, and required: the id of a connector contributed by the same extension), `group?` (only `nav_page`: `{"id", "title"}`, the sidebar group the page goes in, see "UI slots"), `upload?` (only full pages and `side_panel`: `{accept, max_bytes, max_files?}`, the files its buttons may take from the user, see "Files from the user"), `families` / `refresh_minutes?` (only `widget`; `families` is required, see "System-level placements") | Process speaks the protocol; `launcher_section` needs permission `launcher_keys` | A page in the extension's details, a section on the launcher page, main navigation, overview, machine details, the details of an Inbox item, widgets and watch faces outside the App; see "Declarative UI", "UI slots", "System-level placements" below |
 | `agent_sources` (version 1) | `agentsrc.` | `id` (`a-z0-9_-`, also the source segment of session ids `<id>:<sessionKey>`), `name`, `providers?` (`a-z0-9_`, e.g. `grok_bot`) | Process speaks the protocol, `on_startup` | Personal Agents on the Agents page (the hub has no sources of its own; all come from extensions), see "Personal Agent sources" below |
 | `channel` (version 1) | `channel.` | `id` (`^[a-z][a-z0-9_]{0,31}$`, cannot be 8 hex digits), `name`, `kind` (`im` / `mention`), `connector?` (binding and status come from this connector of the same extension), `bind?` (`qr` / `code` / `fields`), `description?`, `capabilities` (receive images / files / voice, `format`, `max_text`, `asks`, `push`, `typing`, `progress`, `threads`) | Process speaks the protocol; `on_startup` when there is no `connector` | A channel for talking to Persona: the hub runs the shared pipeline (into the chat, tracking the turn, sending the answer back, questions), and the extension only talks to the IM; see [channels.md](channels.md) |
 | `events` (version 1) | `event.` | `id`, `subscribe` (a list of event names, see "Events") | Process speaks the protocol, `on_startup` | Only tells the extension what happened on the hub, see "Events" below |
@@ -4439,6 +4439,47 @@ is a declarative View drawn exactly like a `nav_page` (the same components, `ui.
   the web"), and an upgrade that adds one asks again. A hub from before rejects the placement at install: set
   `engines.persona` to the first build that has it. A full manifest example is in
   `schema/extension/examples/Manifest.side-panel.json`.
+
+### Files from the user
+
+A page can take files the user picks (#29546): a book to import, a statement to read. Its `ui` contribution declares
+what it takes, and a button (or a row) whose action has `upload: true` asks for them:
+
+```json
+"contributes": {"ui": [
+  {"id": "shelf", "title": "Books", "placement": "nav_page",
+   "upload": {"accept": [".epub", ".txt"], "max_bytes": 209715200, "max_files": 10}}
+]}
+```
+
+```json
+{"type": "button", "title": "Import", "action": {"id": "import", "upload": true}}
+```
+
+- **The declaration.** `accept` is 1–16 file name extensions, lowercase with the dot, each once. `max_bytes` is the
+  most one file may be (at most 1 GiB), and `max_files` the most files one press takes (1–20, 1 when omitted). Only full
+  pages (`nav_page`, `extension_page`) and `side_panel`s take files. The install preview lists each page's types and limit
+  ("Takes files you choose"), the permission digest holds them, and an upgrade that adds a type, raises a limit or adds a
+  page asks again; narrowing needs no consent.
+- **The app.** On the press it opens the system's file picker for those types, checks the files against the
+  declaration and says why it refuses one, then uploads each file and shows the progress above the page. An app that
+  does not know `upload` sends the action without files: the extension answers it anyway (a toast saying where to
+  upload, for example). Only the web does this for now, on pages drawn over HTTP; pages drawn over the native UI stream
+  (component pages) do not offer it yet.
+- **The upload.** `POST /api/v1/extensions/{id}/-/ui/{ui}/uploads` `{name, size}` → `{id, name, chunk_bytes, expires_at}`
+  creates an upload, then `PUT /api/v1/extensions/{id}/-/uploads/{upload}?offset=N` sends the file in order, each body
+  at most `chunk_bytes` (8 MiB) and starting at what has come so far; a body at another offset answers `409`
+  `upload_offset` with `Upload-Offset` saying where to go on. `DELETE` on the same path drops it. A device with full
+  access only. The manager refuses another type (`415` `upload_type`), a larger file (`413` `upload_too_large`), and,
+  past 32 unfinished or unused uploads or 4 GiB of them for one extension (8 GiB for all), a new one (`429`
+  `upload_quota`). An upload not used within an hour is deleted. The name keeps only its last path element, without
+  control characters or leading dots, at most 255 bytes.
+- **The action.** The app then sends the action with `uploads: [<id>…]` on the usual `POST …/-/ui/{ui}`. The manager
+  checks that each is finished, for this page, and within `max_files` (`409` `upload_unfinished`, `404`, `400`
+  `upload_count`), moves each into a directory of its own in the extension's data directory, and calls `ui.action` with
+  `files: [{name, size, path}]` in the order picked. When `ui.action` returns, those directories are deleted: the
+  extension moves or copies what it keeps (a rename within its data directory is enough). An extension in the sandbox can
+  read them, since they are in its own data directory.
 
 ### Android floating capsule (#2124)
 

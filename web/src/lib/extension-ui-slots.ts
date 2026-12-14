@@ -32,6 +32,8 @@ export interface UIPlace {
   nav_icon_url?: string;
   web_bundle?: { tier: WebBundleTier; entry: string };
   fallback_ui?: string;
+  /** The files a button of the page (action.upload) may take from the user (docs/extensions/extensions.md "Files from the user"). */
+  upload?: { accept: string[]; max_bytes: number; max_files?: number };
 }
 
 export interface UIBadge {

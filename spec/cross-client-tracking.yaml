@@ -1,5 +1,37 @@
 schema_version: 1
 items:
+  - id: extension-page-uploads
+    title: Files from the user on extension pages
+    priority: P2
+    kind: feature
+    client_changes:
+      - Open the file picker for an action with upload and check the files against the page declaration.
+      - Upload them in the manager's chunks with progress, then send the action with the uploads.
+    impact: People hand files such as books or exports to an extension page instead of copying them onto the server.
+    rollout: Additive manifest field, action flag and routes; older clients send the action without files. Not deployed.
+    clients:
+      server:
+        status: experiment
+        note: Declaration, consent, chunked upload routes with limits and expiry, hand-off to ui.action.
+      web:
+        status: experiment
+        note: Picker, client checks, chunked upload and progress on pages drawn over HTTP; en, zh-Hans and ja strings.
+      ios:
+        status: gap
+        note: Sends the action without files; no document picker yet.
+      android:
+        status: gap
+        note: Sends the action without files; no document picker yet.
+      harmony:
+        status: gap
+        note: Sends the action without files; no document picker yet.
+    exit_bar: Verify and ship server and Web; add the native document pickers and the native stream path.
+    evidence:
+      issues: [29546]
+      paths:
+        - server/internal/extmgr/extension_uploads.go
+        - web/src/lib/extension-upload.ts
+        - docs/extensions/extensions.md
   - id: extension-side-panel
     title: Extension side panel pages
     priority: P2

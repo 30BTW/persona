@@ -1504,6 +1504,19 @@ type UIItem struct {
 	Group *UIGroup `json:"group,omitempty"`
 	// An optional custom Web page for a full-page placement. A static-only page needs no RPC runtime.
 	WebBundle *WebBundle `json:"web_bundle,omitempty"`
+	// Full pages and side panels only: the files a button of this page (action.upload) may take from the user.
+	Upload *UIUpload `json:"upload,omitempty"`
+}
+
+// UIUpload: the files a page takes from the user (docs "Files from the user"): the hub refuses any other type, a
+// larger file and more files at once, and hands the rest to ui.action as files.
+type UIUpload struct {
+	// File name extensions, lowercase with the dot (".epub").
+	Accept []string `json:"accept"`
+	// The most one file may be, in bytes (at most 1 GiB).
+	MaxBytes int `json:"max_bytes"`
+	// The most files one press takes (1 when not said).
+	MaxFiles int `json:"max_files,omitempty"`
 }
 
 // WebBundleTier: static pages have no data or action bridge. Privileged pages may declare named queries and actions.
@@ -2172,6 +2185,17 @@ type UIParams struct {
 	Machine                   *UIMachine              `json:"machine,omitempty"`
 	Launcher                  *UILauncher             `json:"launcher,omitempty"`
 	Item                      *UIInboxItem            `json:"item,omitempty"`
+	// ui.action only, for an action with upload: the files the user picked, in the order picked.
+	Files []UIFile `json:"files,omitempty"`
+}
+
+// UIFile: A file the user uploaded for an action (docs "Files from the user"): its name as the user's file was called
+// (no directories), its size in bytes, and where it is now, inside the extension's own data directory. The hub
+// deletes it when ui.action returns: move or copy it to keep it.
+type UIFile struct {
+	Name string `json:"name"`
+	Size int    `json:"size"`
+	Path string `json:"path"`
 }
 
 // ProtectedCopy: A privileged Web bundle action's host-only clipboard result. Value is limited to 4096 UTF-8 bytes.
@@ -4240,6 +4264,10 @@ type Action struct {
 	// Local DataModel mutation map (UI version 14). Mutually exclusive with reply/open/push/pop; cannot combine with
 	// confirm or submit; never consumes persistent reply.
 	Set *SetActionTarget `json:"set,omitempty"`
+	// Ask the user for files first: the app offers the files the page's ui contribution declares in upload (manifest),
+	// uploads them to the hub, and sends this action with them; the extension gets them as files. An app that does not
+	// know it sends the action without files.
+	Upload bool `json:"upload,omitempty"`
 	// Local clipboard action only. The id identifies the action, never an RPC. Do not combine with other actions,
 	// confirm, submit or values.
 	Copy *CopyAction `json:"copy,omitempty"`
@@ -14560,6 +14588,7 @@ var newDef = map[string]func() any{
 	"MCPToolItem":                     func() any { return new(MCPToolItem) },
 	"PromptSectionItem":               func() any { return new(PromptSectionItem) },
 	"UIItem":                          func() any { return new(UIItem) },
+	"UIUpload":                        func() any { return new(UIUpload) },
 	"WebBundle":                       func() any { return new(WebBundle) },
 	"WebBundleActionMetadata":         func() any { return new(WebBundleActionMetadata) },
 	"WebBundleFile":                   func() any { return new(WebBundleFile) },
@@ -14593,6 +14622,7 @@ var newDef = map[string]func() any{
 	"ExtensionInfo":                   func() any { return new(ExtensionInfo) },
 	"InitializeResult":                func() any { return new(InitializeResult) },
 	"UIParams":                        func() any { return new(UIParams) },
+	"UIFile":                          func() any { return new(UIFile) },
 	"ProtectedCopy":                   func() any { return new(ProtectedCopy) },
 	"UIBundleActionResult":            func() any { return new(UIBundleActionResult) },
 	"UIQueryParams":                   func() any { return new(UIQueryParams) },

@@ -51,7 +51,24 @@ type UIItem struct {
 	// "UI slots"): pages of any extension naming the same id share it. Its title is translated in l10n's groups.
 	Group     *UIGroup      `json:"group,omitempty"`
 	WebBundle WebBundleSpec `json:"web_bundle,omitzero"`
+	// Upload is the files a button of this page (action.upload) may take from the user: a full page's or a side
+	// panel's only (docs/extensions/extensions.md "Files from the user").
+	Upload *UIUpload `json:"upload,omitempty"`
 }
+
+// UIUpload is what a page takes from the user: file name extensions (".epub"), the most bytes one file may be, and
+// the most files one press takes (1 when 0).
+type UIUpload = wire.UIUpload
+
+// UploadMost is the most a page may declare one file to be (max_bytes); UploadFilesMost the most files one press may
+// take (max_files).
+const (
+	UploadMost      = 1 << 30
+	UploadFilesMost = 20
+)
+
+// UploadFiles is the most files one press of a page declaring u takes.
+func UploadFiles(u *UIUpload) int { return max(u.MaxFiles, 1) }
 
 // UIGroup is a sidebar group a nav_page names: its id (a-z, 0-9, -) and its title in the manifest's language.
 type UIGroup struct {
@@ -228,6 +245,9 @@ type UIParams struct {
 	Machine                   *UIMachine                   `json:"machine,omitempty"`
 	Launcher                  *UILauncher                  `json:"launcher,omitempty"`
 	Item                      *UIInboxItem                 `json:"item,omitempty"`
+	// Files are the files the user uploaded for this action (Upload, action.upload), in the order picked: each in the
+	// extension's own data directory until ui.action returns.
+	Files []wire.UIFile `json:"files,omitempty"`
 }
 
 // BadgeEvent is ui.badge, sent by a plugin: the badge on its nav_page's entry (no text clears it).

@@ -830,6 +830,9 @@ var Points = map[string]Point{
 		if g := u.Group; g != nil && (u.Placement != "nav_page" || !uiGroupID.MatchString(g.ID) || g.Title == "" || utf8.RuneCountInString(g.Title) > 40) {
 			return u.ID, fmt.Errorf("ui %s: only a nav_page names a group, its id a-z0-9- (at most 32) and its title 1 to 40 characters", u.ID)
 		}
+		if err := checkUpload(u); err != nil {
+			return u.ID, err
+		}
 		if u.Opens != "" && u.Placement != "overview_card" && u.Placement != "capsule_card" && u.Placement != "widget" {
 			return u.ID, fmt.Errorf("ui %s: only an overview_card, capsule_card or widget opens a page", u.ID)
 		}
@@ -1101,4 +1104,35 @@ func PointVersions() map[string]int {
 		out[name] = p.Version
 	}
 	return out
+}
+
+// uploadAccept is one file name extension a page takes: lowercase, with its dot.
+var uploadAccept = lazyre.New(`^\.[a-z0-9]{1,15}$`)
+
+// checkUpload holds a ui contribution's upload to what the hub takes (docs/extensions/extensions.md "Files from the
+// user"): on a full page or a side panel, 1 to 16 distinct extensions, a size limit up to UploadMost and at most
+// UploadFilesMost files at once.
+func checkUpload(u UIItem) error {
+	up := u.Upload
+	if up == nil {
+		return nil
+	}
+	if !StackPage(u.Placement) {
+		return fmt.Errorf("ui %s: only a full page or a side panel takes files (upload)", u.ID)
+	}
+	if len(up.Accept) == 0 || len(up.Accept) > 16 {
+		return fmt.Errorf("ui %s: upload.accept lists 1 to 16 file name extensions", u.ID)
+	}
+	for i, a := range up.Accept {
+		if !uploadAccept.MatchString(a) || slices.Contains(up.Accept[:i], a) {
+			return fmt.Errorf("ui %s: upload.accept %q: a lowercase file name extension with its dot (\".epub\"), each once", u.ID, a)
+		}
+	}
+	if up.MaxBytes < 1 || up.MaxBytes > UploadMost {
+		return fmt.Errorf("ui %s: upload.max_bytes is 1 to %d", u.ID, UploadMost)
+	}
+	if up.MaxFiles < 0 || up.MaxFiles > UploadFilesMost {
+		return fmt.Errorf("ui %s: upload.max_files is 1 to %d", u.ID, UploadFilesMost)
+	}
+	return nil
 }

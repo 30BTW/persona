@@ -70,6 +70,8 @@ type UIPlace struct {
 	FallbackUI string                  `json:"fallback_ui,omitempty"`
 	// DefaultHidden is a producer annotation for new entries that are discovered through the placement protocol.
 	DefaultHidden bool `json:"-"`
+	// Upload: the files a button of the page (action.upload) may take from the user (extension_uploads.go).
+	Upload *extension.UIUpload `json:"upload,omitempty"`
 }
 
 // uiPlaces are the plugins' UI of placement (every slot's but launcher sections' when it is empty); for launcher
@@ -151,7 +153,7 @@ func (ps *extensions) uiPlaces(placement, base, platform string, caps extwire.UI
 			}
 			// The saved navigation entry and route keep the primary page's ID.
 			place := UIPlace{Extension: p.Record.ID, ExtensionName: p.Manifest.Name, ID: u.ID, Title: u.Title, Placement: u.Placement,
-				Size: slot.Size, Icon: u.Icon, Opens: u.Opens, Connector: u.Connector, Group: u.Group, IconColor: u.IconColor}
+				Size: slot.Size, Icon: u.Icon, Opens: u.Opens, Connector: u.Connector, Group: u.Group, IconColor: u.IconColor, Upload: u.Upload}
 			if custom {
 				place.WebBundle = &extwire.WebBundlePlace{Tier: extwire.WebBundleTier(selected.WebBundle.Tier), Entry: selected.WebBundle.Entry}
 				if fallback, ok := p.Manifest.DeclarativeUIFor(items, u, platform); ok && hasUI {
@@ -265,6 +267,8 @@ type uiRequest struct {
 	State  string            `json:"state,omitempty"`
 	Action string            `json:"action,omitempty"`
 	Values map[string]string `json:"values,omitempty"`
+	// Uploads are the finished uploads an action with upload sends (extension_uploads.go).
+	Uploads []string `json:"uploads,omitempty"`
 }
 
 func requestUIPlatform(r *http.Request, uiContext string) string {
@@ -459,6 +463,17 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 			if err := onePasswordUIActionGate(p.Record.ID, item.ID, in.Action, p.Record.Version); err != nil {
 				return res, err
 			}
+		}
+		if len(in.Uploads) > 0 {
+			if in.Action == "" {
+				return res, uploadRefused(http.StatusBadRequest, "bad_request", "only an action takes files")
+			}
+			files, done, err := h.claimUploads(p.Record.ID, item, in.Uploads)
+			if err != nil {
+				return res, err
+			}
+			defer done()
+			params.Files = files
 		}
 		if result, handled, err := h.pageLegacy(ctx, p, hp, item, slot, params, in); handled {
 			return result, err
@@ -732,7 +747,10 @@ func (h *Manager) extensionUIRoutes(api *http.ServeMux) {
 		var nativeResult json.RawMessage
 		in.nativeResult = &nativeResult
 		res, err := h.uiCall(r.Context(), r.PathValue("id"), r.PathValue("ui"), in)
+		var refused *uploadError
 		switch {
+		case errors.As(err, &refused):
+			writeExtensionResponseError(w, r, refused.status, refused.code, refused)
 		case errors.Is(err, errNoExtension), errors.Is(err, errNoMachine), errors.Is(err, errNoItem):
 			writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", err)
 		case errors.Is(err, errUnsupportedClient):
