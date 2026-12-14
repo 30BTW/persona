@@ -577,7 +577,8 @@ class HttpAssistantManagement private constructor(
             else -> throw failure
         }
     }
-    override suspend fun runs(): List<Run> = assistant("GET", "runs").list("runs")
+    override suspend fun runs(): List<Run> =
+        JsonCodec.decodeFromJsonElement<RunHistory>(assistant("GET", "runs")).effectiveRuns()
     override suspend fun notes(): AssistantNotes = JsonCodec.decodeFromJsonElement(assistant())
     override suspend fun setNotes(text: String) { assistant("PUT", body = buildJsonObject { put("notes", text) }) }
     override suspend fun memory(): List<MemoryFile> = assistant("GET", "memory").list("files")

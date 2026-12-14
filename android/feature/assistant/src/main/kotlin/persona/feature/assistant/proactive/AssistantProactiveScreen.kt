@@ -223,6 +223,17 @@ internal fun ProactiveScreen(
     )
     taskMenu?.let { task ->
         val skipTarget = skipNextTarget(task)
+        val lastRun = state.lastRunOf(task)
+        val lastTarget = lastRun?.chatTarget
+        val chatAction = when {
+            lastRun != null && lastTarget != null && lastTarget.isSource ->
+                stringResource(R.string.assistant_proactive_open_source_chat) to lastTarget.session
+            lastRun != null && lastTarget != null && lastRun.phase.isUnresolved ->
+                stringResource(R.string.assistant_proactive_open_run_chat) to lastTarget.session
+            else -> (task.origin ?: task.ownConversation)?.let { key ->
+                stringResource(R.string.assistant_proactive_open_chat) to key
+            }
+        }
         JActionSheet(
             title = task.displayTitle(say), note = say.rule(task, now, zone), onDismiss = { taskMenu = null },
             actions = listOfNotNull(
@@ -237,7 +248,7 @@ internal fun ProactiveScreen(
                     ) { store.launch { changeSkip(task.id, target) } }
                 },
                 JAction(stringResource(R.string.assistant_proactive_edit), PhIcons.PencilSimple) { push(ProactivePage.EditRoutine(task.id)) },
-                (task.origin ?: task.ownConversation)?.let { key -> JAction(stringResource(R.string.assistant_proactive_open_chat), PhIcons.ChatCircle) { onOpenConversation(key) } },
+                chatAction?.let { (label, key) -> JAction(label, PhIcons.ChatCircle) { onOpenConversation(key) } },
                 JAction(stringResource(R.string.assistant_proactive_delete), PhIcons.Trash, destructive = true, enabled = !state.busy(task.id)) { deleting = task },
             ),
         )

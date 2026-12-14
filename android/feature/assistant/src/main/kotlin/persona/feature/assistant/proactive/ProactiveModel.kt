@@ -10,6 +10,7 @@ import persona.core.contracts.api.LauncherModels
 import persona.core.contracts.api.Run
 import persona.core.contracts.api.ScheduleSkipConflictException
 import persona.core.contracts.api.ScheduleSkipUnsupportedException
+import persona.core.contracts.api.ScheduledRunPhase
 import persona.core.contracts.api.ScheduledTask
 import persona.feature.assistant.R
 import kotlinx.coroutines.CancellationException
@@ -451,8 +452,19 @@ internal data class PendingChange(val token: Long, val change: TaskChange.Toggle
 
 /** A task's last run, from the history when there is one (the hub's "Run now" does not move `last_run`). */
 internal data class LastRun(
-    val at: Instant?, val outcome: RunOutcome, val error: String?, val conversation: SessionKey?, val manual: Boolean = false,
-)
+    val at: Instant?,
+    val phase: ScheduledRunPhase,
+    val error: String?,
+    val chatTarget: RunChatTarget?,
+    val manual: Boolean = false,
+    val quiet: Boolean = false,
+    val ownerSkipped: Boolean = false,
+    val summary: String? = null,
+) {
+    val conversation: SessionKey? get() = chatTarget?.session
+    val isSourceChat: Boolean get() = chatTarget?.isSource == true
+    val failed: Boolean get() = phase.isDefiniteFailure
+}
 
 internal data class ProactiveState(
     val tasks: Loadable<List<ScheduledTask>> = Loadable(),
@@ -489,12 +501,32 @@ internal data class ProactiveState(
 
     fun lastRunOf(task: ScheduledTask): LastRun? {
         runsOf(task.id)?.firstOrNull()?.let { run ->
-            return LastRun(parseTime(run.at), run.outcome, run.error, run.conversation(assistantMachine), run.manual)
+            return LastRun(
+                at = parseTime(run.at),
+                phase = run.resolvedPhase,
+                error = run.error,
+                chatTarget = run.chatTarget(assistantMachine),
+                manual = run.manual,
+                quiet = run.quiet,
+                ownerSkipped = run.ownerSkipped,
+                summary = run.summary,
+            )
         }
-        val at = parseTime(task.lastRun) ?: return null
-        val session = task.lastSessionId?.takeIf { it.isNotBlank() }
-        return LastRun(at, outcomeOf(task.lastStatus), task.lastError,
-            session?.let { id -> assistantMachine?.let { SessionKey(it, id) } })
+        val at = parseTime(task.lastPhaseAt) ?: parseTime(task.lastRun) ?: return null
+        val phase = task.resolvedLastPhase
+        val execTarget = task.lastSessionId?.takeIf { it.isNotBlank() }?.let { sid ->
+            val machine = (if (sid == task.sessionId) task.machineId else task.runMachineId)
+                ?.takeIf { it.isNotBlank() }
+                ?: assistantMachine?.takeIf { it.isNotBlank() }
+            machine?.let { RunChatTarget(SessionKey(it, sid), isSource = false) }
+        }
+        val target = execTarget ?: task.origin?.takeIf { phase.isUnresolved }?.let { RunChatTarget(it, isSource = true) }
+        return LastRun(
+            at = at,
+            phase = phase,
+            error = task.lastError,
+            chatTarget = target,
+        )
     }
 }
 

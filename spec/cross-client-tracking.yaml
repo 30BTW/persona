@@ -20,19 +20,30 @@ items:
         status: gap
         note: The profile, settings, history and Inbox need native phase handling and simulator verification.
       android:
-        status: gap
-        note: Check native history and unknown phase handling before rollout.
+        status: experiment
+        note: >-
+          Decodes `run_states` with legacy `runs` fallback, closed-set `ScheduledRunPhase` with explicit unknown-phase
+          handling, and `last_phase` / `last_phase_at`. Proactive overview, run history and task editor separate
+          confirmed completion from receipt, running, unconfirmed and legacy states, and keep execution or labeled
+          source chats openable in en, zh and ja; verified with MockWebServer, Compose/Robolectric tests and 360dp
+          light/dark captures (pending live hub rollout).
       harmony:
         status: gap
         note: Verify support for the additive history and summary fields.
     exit_bar: Verify receipt, delayed completion, failure, uncertainty and chat navigation with mixed client versions.
     evidence:
-      issues: [30116, 30117]
+      issues: [30116, 30117, 31559]
       paths:
         - server/internal/assistant/schedule/schedule_lifecycle.go
         - server/internal/assistant/schedule/schedule_lifecycle_test.go
         - server/internal/assistantwire/schedule_phase.go
         - docs/protocol/protocol.md
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/AssistantManagement.kt
+        - android/core/hub/src/main/kotlin/persona/core/hub/HttpAssistantManagement.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/ProactiveModel.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/ProactiveText.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/ProactiveComponents.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/TaskEditor.kt
   - id: scheduled-task-tags
     title: Scheduled task tags and tag filtering
     priority: P2

@@ -78,7 +78,18 @@ class GroupRoutingTest {
                 capturedGrant = id to kind
                 return ScheduledTask(id = id, machineId = "mac", runMachineId = "mac")
             }
-            override suspend fun runs(): List<Run> = emptyList()
+            override suspend fun runs(): List<Run> = listOf(
+                Run(
+                    id = "r_origin",
+                    status = "failed",
+                    phase = "unconfirmed",
+                    deliveryUnknown = true,
+                    machineId = "",
+                    originMachineId = "mac",
+                    originSessionId = "src-1",
+                    execution = TaskExecution(machineId = "mac", launcher = "claude"),
+                ),
+            )
             override suspend fun notes() = AssistantNotes(machineId = "mac")
             override suspend fun setNotes(text: String) {}
             override suspend fun memory(): List<MemoryFile> = emptyList()
@@ -93,6 +104,10 @@ class GroupRoutingTest {
         assertEquals("t1" to "mac|/repo|edit", capturedGrant)
         assertEquals("mac~g0a1b2c3d", revoked.machineId)
         assertEquals("mac~g0a1b2c3d", revoked.runMachineId)
+        val translatedRun = grouped.runs().single()
+        assertNull(translatedRun.machineId)
+        assertEquals("mac~g0a1b2c3d", translatedRun.originMachineId)
+        assertEquals("mac~g0a1b2c3d", translatedRun.execution?.machineId)
 
         var capturedTier: String? = null
         val convoSource = object : AssistantConversations {

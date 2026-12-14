@@ -352,9 +352,12 @@ internal fun TaskEditorPage(
         if (task == null && !isNew) return@JListPage
         val runs = task?.let { state.runsOf(it.id) }.orEmpty()
         val last = task?.let(state::lastRunOf)
-        // The task's own conversation has its own row above.
+        // The task's own conversation has its own row above, except during an unresolved run or source-chat fallback
+        // where the user needs a direct jump to inspect progress without re-tapping "Run now".
         val ownConversation = task?.ownConversation
-        val lastKey = last?.conversation?.takeIf { it != ownConversation }
+        val lastTarget = last?.chatTarget?.takeIf { target ->
+            target.isSource || last.phase.isUnresolved || target.session != ownConversation
+        }
         val lastLine = last?.line(say, now, zone)
         val skipTarget = task?.takeIf { !dirty }?.let(::skipNextTarget)
         val runRows = 1 + (if (skipTarget != null) 1 else 0) + (if (lastLine != null) 1 else 0)
@@ -391,13 +394,27 @@ internal fun TaskEditorPage(
                 }
             }
         }
-        if (lastLine != null) {
+        if (last != null && lastLine != null) {
             val lastIndex = runRowIndex
             item("last") {
+                val palette = PersonaTheme.palette
+                val visual = runPhaseVisual(last.phase, palette)
+                val statusWord = phaseStatusWord(say, last.phase, quiet = last.quiet, ownerSkipped = last.ownerSkipped)
+                val rowTitle = when {
+                    lastTarget?.isSource == true -> stringResource(R.string.assistant_proactive_open_source_chat)
+                    lastTarget != null && last.phase.isUnresolved -> stringResource(R.string.assistant_proactive_open_run_chat)
+                    lastTarget != null -> stringResource(R.string.assistant_proactive_last_result)
+                    else -> stringResource(R.string.assistant_proactive_last_run_title)
+                }
                 JGroupItem(GroupPosition.of(lastIndex, runRows)) {
-                    JRow(if (lastKey != null) stringResource(R.string.assistant_proactive_last_result) else stringResource(R.string.assistant_proactive_last_run_title), subtitle = lastLine, subtitleLines = 3,
-                        leadingIcon = if (last.failed) PhIcons.WarningCircle else PhIcons.ChatTeardropText,
-                        onClick = lastKey?.let { key -> { onOpenConversation(key) } })
+                    JRow(
+                        title = rowTitle,
+                        modifier = Modifier.testTag("task-editor-last-run"),
+                        subtitle = lastLine,
+                        subtitleLines = 3,
+                        leading = { JIcon(visual.icon, statusWord, size = Tokens.Space.xl, tint = visual.tint, selected = true) },
+                        onClick = lastTarget?.session?.let { key -> { onOpenConversation(key) } },
+                    )
                 }
             }
         }
@@ -408,7 +425,7 @@ internal fun TaskEditorPage(
             val more = runs.size > HistoryShown
             itemsIndexed(shown, key = { index, run -> "history-$index-${run.id}" }) { index, run ->
                 RunRow(run, parseTime(run.at)?.let { say.moment(it, now, zone) } ?: run.displayTitle(say), "",
-                    GroupPosition(first = index == 0, last = index == shown.lastIndex && !more), run.conversation(state.assistantMachine), say, onOpenConversation)
+                    GroupPosition(first = index == 0, last = index == shown.lastIndex && !more), run.chatTarget(state.assistantMachine), say, onOpenConversation)
             }
             if (more) item("history-more") { MoreRow(pluralStringResource(R.plurals.assistant_proactive_all_times, runs.size, runs.size), GroupPosition(first = false, last = true)) { onAllRuns(task.id) } }
         }

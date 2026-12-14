@@ -122,7 +122,7 @@ internal fun OverviewPage(
             val latest = runs.take(RunsShown)
             itemsIndexed(latest, key = { index, run -> "run-$index-${run.id}" }) { index, run ->
                 RunRow(run, run.displayTitle(say), parseTime(run.at)?.let { say.moment(it, now, zone) }.orEmpty(),
-                    GroupPosition(first = index == 0, last = false), run.conversation(state.assistantMachine), say, actions.openConversation)
+                    GroupPosition(first = index == 0, last = false), run.chatTarget(state.assistantMachine), say, actions.openConversation)
             }
             item("runs-more") { MoreRow(stringResource(R.string.assistant_proactive_all_runs), GroupPosition(first = false, last = true)) { actions.allRuns(null) } }
         } else state.runs.error?.let { error ->
@@ -202,7 +202,7 @@ internal fun RunsPage(
                 itemsIndexed(list, key = { index, run -> "run-$day-$index-${run.id}" }) { index, run ->
                     val time = parseTime(run.at)?.let { say.hm(it, zone) }.orEmpty()
                     RunRow(run, if (ref == null) run.displayTitle(say) else time.ifBlank { run.displayTitle(say) }, if (ref == null) time else "",
-                        GroupPosition.of(index, list.size), run.conversation(state.assistantMachine), say, actions.openConversation)
+                        GroupPosition.of(index, list.size), run.chatTarget(state.assistantMachine), say, actions.openConversation)
                 }
             }
         }
