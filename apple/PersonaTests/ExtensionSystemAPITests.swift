@@ -131,6 +131,27 @@ import PersonaWire
         }
     }
 
+    @Test func privateWidgetAnswerEvictsTheOldPageAndState() throws {
+        try withStore { store in
+            let group = try seed(store)
+            var record = cache()
+            record.answer.view.state = "cached state"
+            try store.save(record, expected: group)
+            let url = try #require(store.root).appendingPathComponent("snapshot.json")
+            #expect(try String(contentsOf: url, encoding: .utf8).contains("cached state"))
+            let nested = #"{"pages":{"extra":{"sections":[{"items":[{"type":"row","title":"Access","actions":[{"title":"Copy","action":{"id":"local","copy":{"text":"sample private text","sensitive":true}}}]}]}]}},"sections":[],"state":"private state"}"#
+            record.answer.view = try JSONDecoder().decode(ExtensionView.self, from: Data(nested.utf8))
+            for view in [record.answer.view, ExtensionView(state: "private state", noCache: true)] {
+                record.answer.view = view
+                try store.save(record, expected: group)
+                let bytes = try String(contentsOf: url, encoding: .utf8)
+                #expect(!bytes.contains("sample private text"))
+                #expect(!bytes.contains("private state") && !bytes.contains("cached state"))
+                #expect(store.read().groups[""]?.cache.isEmpty == true)
+            }
+        }
+    }
+
     private func withAsyncStore(_ body: (ExtensionSurfaceStore) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -10,6 +10,22 @@ struct ChatStoreTests {
         Item(id: "\(seq)#0", seq: seq, ts: nil, role: role, kind: kind, text: text, toolUseID: id, toolName: tool, toolInput: nil, isError: nil, image: nil)
     }
 
+    @Test func cachedTranscriptKeepsOnlyPublicExtensionViews() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = SessionKey(machineID: "fixture", sessionID: "cards")
+        let copy = #"{"sections":[{"items":[{"type":"button","title":"Copy","action":{"id":"copy","copy":{"sensitive":true,"text":"private fixture"}}}]}]}"#
+        let safe = ExtensionView(title: "Public view")
+        var message = item(1, .text, text: "Before\n```persona-view\n" + copy + "\n```\nAfter")
+        message.toolViews = [try JSONDecoder().decode(ExtensionView.self, from: Data(copy.utf8)), safe]
+        ChatCache.save(key, items: [message], hasMore: false, in: root)
+        let saved = try #require(ChatCache.load(key, in: root)?.items.first)
+        #expect(saved.toolViews == [safe])
+        #expect(saved.text?.hasPrefix("Before") == true && saved.text?.hasSuffix("After") == true)
+        let file = root.appending(path: ChatCache.folder).appending(path: "fixture_cards.json")
+        #expect(try !String(contentsOf: file, encoding: .utf8).contains("private fixture"))
+    }
+
     @Test func liveTextPresenceDoesNotPublishEveryDelta() {
         let store = ChatStore(key: SessionKey(machineID: "test", sessionID: "reply-presence"))
         store.showLive("A")

@@ -112,25 +112,20 @@ struct CodeBlockStack: View {
 
     @ViewBuilder private func block(_ b: CodePageBlock) -> some View {
         switch b {
-        case .legacy(_, let title, let footer, let items, let more):
+        case .fold(_, let section, let index):
+            ExtensionSectionHead(section: section, title: section.title, index: index, folds: model.sectionFolds,
+                                 place: .stack, model: model, link: $link)
+                .padding(.horizontal, Theme.Space.page)
+        case .legacy(_, let section, let index, let positions):
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                if let title, !title.isEmpty {
+                if let title = section.title, !title.isEmpty {
                     Text(title).font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
                         .padding(.horizontal, Theme.Space.xs)
                 }
-                VStack(alignment: .leading, spacing: Theme.Space.m) {
-                    ForEach(items.enumerated().map { offset, item in
-                        ExtensionParts.Item(id: item.key ?? String(offset), component: item)
-                    }) { entry in
-                        if case .divider = entry.component { Divider() } else {
-                            ExtensionItemRow(item: entry.component, model: model, link: $link).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    if let more { ExtensionMoreRow(more: more, model: model, link: $link) }
-                }
-                .environment(\.extensionCardInset, CardStyle.padding)
-                .card()
-                if let footer, !footer.isEmpty {
+                ExtensionSectionItems(section: section, index: index, positions: positions, model: model, link: $link)
+                    .environment(\.extensionCardInset, CardStyle.padding)
+                    .card()
+                if let footer = section.footer, !footer.isEmpty {
                     Text(footer).font(Theme.Font.label).foregroundStyle(.secondary).padding(.horizontal, Theme.Space.xs)
                 }
             }

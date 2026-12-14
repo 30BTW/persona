@@ -209318,6 +209318,28 @@
         }
       }
     },
+    "Section details": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Section details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セクションの詳細"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分区详情"
+          }
+        }
+      }
+    },
     "Security accessory: check before you allow it.": {
       "extractionState": "manual",
       "localizations": {

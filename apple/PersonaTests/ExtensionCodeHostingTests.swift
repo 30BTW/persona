@@ -201,16 +201,16 @@ struct ExtensionCodeHostingTests {
         let reply = ExtensionAction(id: "reply", values: ["thread": "t1"])
         _ = await m.perform(reply, with: ["body": "ok", "thread": "other"])
         let sent = try bodies(hub)
-        #expect(sent.first?["context"]?["ui_version"] == .number(17))
+        #expect(sent.first?["context"]?["ui_version"] == .number(18))
         #expect(sent.last?["action"] == .string("reply"))
         #expect(sent.last?["values"] == .object(["body": .string("ok"), "thread": .string("t1")]))
     }
 
     @Test func pagesAndCardsSayVersion17AndWidgetsStayOnTheSharedVersion() {
         #expect(ExtensionUIContext.here().forPage().uiVersion == ExtensionUIContext.pageVersion)
-        #expect(ExtensionUIContext.here(size: "full").forPage().uiVersion == 17)
+        #expect(ExtensionUIContext.here(size: "full").forPage().uiVersion == 18)
         // A card is drawn by the app's renderer too (version 4–5's code components read-only).
-        #expect(ExtensionViewModel(plugin: "p", ui: "u", context: .here(size: "compact")).context.uiVersion == 17)
+        #expect(ExtensionViewModel(plugin: "p", ui: "u", context: .here(size: "compact")).context.uiVersion == 18)
         // Widgets, the watch and the system extensions draw none of it: the Shared version.
         #expect(ExtensionUIContext.here().uiVersion == ExtensionUIContext.version && ExtensionUIContext.version == 3)
     }

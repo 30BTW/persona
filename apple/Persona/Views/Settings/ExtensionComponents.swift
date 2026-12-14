@@ -556,7 +556,7 @@ struct ExtensionMoreRow: View {
             .frame(maxWidth: .infinity)
         }
         .disabled(model.loadingMore != nil || (model.managesConfirmation && !model.isEnabled(more.action)))
-        .onAppear { if !model.managesConfirmation { load() } }
+        .onAppear { if !model.managesConfirmation && more.action.copy == nil { load() } }
         .accessibilityIdentifier("plugin-ui-more")
     }
 
@@ -1049,7 +1049,7 @@ struct ExtensionFieldItem: View {
         if field.kind == "secret", privateInput {
             return Binding(get: { secretDraft }, set: { secretDraft = $0 })
         }
-        return Binding(get: { model.values[name] ?? "" }, set: { model.values[name] = $0 })
+        return Binding(get: { model.fieldValue(field) }, set: { model.edit(field, to: $0) })
     }
 
     var body: some View {
@@ -1086,13 +1086,13 @@ struct ExtensionFieldItem: View {
                         .modifier(ExtensionFieldFocus(binding: focus, key: field.key ?? name))
                 }
             case "toggle":
-                Toggle(isOn: Binding(get: { model.values[name] == "true" }, set: { model.values[name] = $0 ? "true" : "false" })) {
+                Toggle(isOn: Binding(get: { model.fieldValue(field) == "true" }, set: { model.edit(field, to: $0 ? "true" : "false") })) {
                     Text(label).lineLimit(2)
                 }
             case "choice":
                 Picker(selection: text) {
-                    if !(field.choices ?? []).contains(where: { $0.value == (model.values[name] ?? "") }) {
-                        Text(field.placeholder ?? String(localized: "None [Extension Components 3005ea]")).tag(model.values[name] ?? "")
+                    if !(field.choices ?? []).contains(where: { $0.value == model.fieldValue(field) }) {
+                        Text(field.placeholder ?? String(localized: "None [Extension Components 3005ea]")).tag(model.fieldValue(field))
                     }
                     ForEach(field.choices ?? []) { c in Text(c.label).tag(c.value) }
                 } label: {

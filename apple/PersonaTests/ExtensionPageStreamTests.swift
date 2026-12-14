@@ -119,7 +119,7 @@ import PersonaWire
         let (connection, page) = setup(socket, context: context); defer { page.close(); connection.disconnect() }
         #expect(socket.request?["request"]?.string == "open")
         #expect(socket.request?["state"] == .string(""))
-        #expect(ExtensionPageStream.uiVersion == 8)
+        #expect(ExtensionPageStream.uiVersion == 18)
         #expect(socket.request?["context"]?["ui_version"] == .number("\(ExtensionPageStream.uiVersion)"))
         #expect(context.uiVersion == 3 && ExtensionUIContext.here().uiVersion == 3)
         #expect(socket.request?["context"]?["launcher"] == .string("test-launcher"))
