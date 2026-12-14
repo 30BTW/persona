@@ -11,8 +11,8 @@ stopped at 0561: a numbered file outside the frozen set (NUMBERED) fails, whatev
 one in it passes even against a base from before it merged.
 
 Controlled SQL and generation fixtures are byte-for-byte immutable. A step's track, ID, predecessor
-and cutoff stay fixed, and each track's catalog may only grow at the end. Only ordinary SQL gets
-the naming, normalization and collision rules.
+and cutoff stay fixed, and each track's catalog may only grow at the end. New ordinary SQL must
+sort after every cutoff already published on its track, including steps added since the branch forked.
 
 The ordinary files are the .sql files directly under server/internal/db/migrations/hub and
 server/internal/db/migrations/manager at the merge base of HEAD and the base ref. The base ref
@@ -225,14 +225,35 @@ def changes_against(base, views):
     return [(path, kinds[path]) for path in sorted(kinds)]
 
 
+def sealed_cutoffs(base):
+    """Only published steps seal a prefix. A new step can ship with its own prerequisites."""
+    cutoffs = {}
+    for path, source in base.items():
+        if not STEP_PATH.match(path):
+            continue
+        header = STEP_HEADER.search(source)
+        if not header:
+            raise FreezeError(f"migration freeze: cannot read the published cutoff in {path}")
+        track = header[2].lower()
+        cutoffs[track] = max(cutoffs.get(track, 0), int(header[5]))
+    return cutoffs
+
+
 def addition_problems(base, views, now, frozen=NUMBERED):
-    """(path, problem) for each new path (in a view, not on the base), once: a numbered file outside the frozen set, or
-    a name that is not a timestamp a migration written now may have. problem is None for a numbered file."""
+    """Report each new ordinary migration with a sealed version or invalid name once."""
+    cutoffs = sealed_cutoffs(base)
     found = []
     for path in sorted({path for view in views for path in view if path not in base}):
-        if not MIGRATION_PATH.match(path):
+        ordinary = MIGRATION_PATH.match(path)
+        if not ordinary:
             continue
         name = path.rsplit("/", 1)[-1]
+        track = ordinary[1]
+        cutoff = cutoffs.get(track)
+        version = VERSIONED_NAME.match(name)
+        if cutoff and version and int(version[1]) <= cutoff:
+            found.append((path, f"must be newer than the sealed {track} cutoff {cutoff}"))
+            continue
         if NUMBERED_NAME.match(name):
             if path[len(MIGRATIONS):] not in frozen:
                 found.append((path, None))
@@ -284,16 +305,15 @@ def _default_ref(root):
     return None
 
 
-def resolve_base_commit(root, base=None, env=None):
-    """The commit whose migrations are already on the base branch (merge-base of HEAD and the ref)."""
+def resolve_base_tip(root, base=None, env=None):
+    """Resolve the published branch once for both the history and cutoff checks."""
     env = os.environ if env is None else env
     ref = base or env.get("CI_BASE_SHA") or _default_ref(root)
     if not ref:
         raise FreezeError(
             "migration freeze: no base commit (set CI_BASE_SHA, pass --base, or fetch origin: "
             "origin/HEAD, else origin/main)")
-    sha = _git(root, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]).stdout.decode().strip()
-    return _git(root, ["merge-base", "HEAD", sha]).stdout.decode().strip()
+    return _git(root, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]).stdout.decode().strip()
 
 
 def _blobs(root, specs):
@@ -381,13 +401,15 @@ def check(root, base=None, env=None, now=None):
     """Return (commit, frozen count, violation lines). Raises FreezeError when the base cannot be resolved."""
     root = Path(root)
     now = datetime.now(timezone.utc) if now is None else now
-    commit = resolve_base_commit(root, base, env)
+    tip = resolve_base_tip(root, base, env)
+    commit = _git(root, ["merge-base", "HEAD", tip]).stdout.decode().strip()
     base_files = tree_migrations(root, commit)
     views = [index_migrations(root), worktree_migrations(root)]
     renamable = colliding(base_files)
     violations = [describe(path, kind) for path, kind in changes_against(base_files, views)
                   if not (kind == "deleted" and path in renamable)]
-    violations += [describe_addition(path, problem) for path, problem in addition_problems(base_files, views, now)]
+    published = base_files if tip == commit else tree_migrations(root, tip)
+    violations += [describe_addition(path, problem) for path, problem in addition_problems(published, views, now)]
     violations += sorted({line for view in views for line in new_step_problems(base_files, view)})
     return commit, len(base_files), violations
 

@@ -21,24 +21,6 @@ func RetireWebBundleReviews() ControlledMigration {
 }
 
 func retireWebBundleReviews(ctx context.Context, sql MigrationSQL) error {
-	if err := sql.layout.useMigrationSchema(ctx, sql.tx); err != nil {
-		return err
-	}
-	var prerequisites []migrationFile
-	for _, name := range []string{
-		"20261204124637_web_bundle_authorization.sql",
-		"20261213181023_web_bundle_consent.sql",
-		"20261213201708_web_bundle_page_default.sql",
-	} {
-		version, err := migrationVersion(name)
-		if err != nil {
-			return err
-		}
-		prerequisites = append(prerequisites, migrationFile{name, version})
-	}
-	if err := migrateSet(ctx, sql.tx, sql.layout, migrations, "hub", prerequisites, sql.records); err != nil {
-		return err
-	}
 	_, err := sql.Exec(ctx, retireWebBundleReviewsSQL)
 	return err
 }

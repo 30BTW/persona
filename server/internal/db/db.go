@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	neturl "net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -477,16 +478,8 @@ func (d *DB) migrateFrom(ctx context.Context, fsys fs.FS) error {
 			return err
 		}
 	}
-	for _, r := range renumbered {
-		if !ledger.records.named(r.from) {
-			continue // renumberMigration would change no row
-		}
-		if err := renumberMigration(ctx, writer, relation, r.from, r.to); err != nil {
-			return fmt.Errorf("renumber migration %s: %w", r.from, err)
-		}
-		if ledger, err = readSchemaRecords(ctx, writer, true, relation); err != nil {
-			return err
-		}
+	if err := ledger.renumberMigrations(ctx, writer, relation, nil); err != nil {
+		return err
 	}
 	for _, part := range parts {
 		if err := migrateSet(ctx, writer, layout, fsys, part, plan[part], ledger.records); err != nil {
@@ -678,6 +671,28 @@ func migrationVersion(name string) (int64, error) {
 		}
 	}
 	return strconv.ParseInt(prefix, 10, 64)
+}
+
+// Free reused version slots before inserting ordinary rows. Open repairs the whole
+// ledger (nil files). A controlled step only repairs aliases for its own track.
+func (l *MigrationLedger) renumberMigrations(ctx context.Context, conn migrationConn, relation string, files []migrationFile) error {
+	for _, r := range renumbered {
+		if !l.records.named(r.from) {
+			continue // renumberMigration would change no row
+		}
+		if files != nil && !slices.ContainsFunc(files, func(f migrationFile) bool { return f.name == r.to }) {
+			continue
+		}
+		if err := renumberMigration(ctx, conn, relation, r.from, r.to); err != nil {
+			return fmt.Errorf("renumber migration %s: %w", r.from, err)
+		}
+		ledger, err := readSchemaRecords(ctx, conn, true, relation)
+		if err != nil {
+			return err
+		}
+		l.records = ledger.records
+	}
+	return nil
 }
 
 // renumberMigration moves a database's record of migration from (applied under its old number) to to's name and

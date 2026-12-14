@@ -281,6 +281,42 @@ class GitFreezeTests(unittest.TestCase):
         self.freeze_current_tree()
         return source, entries
 
+    def test_sealed_prefix_rejects_earlier_and_equal_versions_in_either_view(self):
+        self.write(STAMPED, ORIGINAL)
+        self.publish_step()
+        hub = "server/internal/db/migrations/hub/"
+        earlier = hub + "20261213201707_earlier.sql"
+        equal = hub + "20261213201708_equal.sql"
+        self.write(earlier, ORIGINAL)
+        self.git("add", earlier)
+        (self.repo / earlier).unlink()
+        self.write(equal, ORIGINAL)
+        code, err = self.run_check_err()
+        self.assertEqual(1, code)
+        for path in (earlier, equal):
+            self.assertIn(path, err)
+        self.assertEqual(2, err.count("sealed hub cutoff 20261213201708"), err)
+        self.assertNotIn(STAMPED, err)
+
+    def test_only_the_highest_published_cutoff_of_the_same_track_applies(self):
+        source, entries = self.publish_step()
+        hub = "server/internal/db/migrations/hub/"
+        self.write(hub + "20261213201710_next.sql", ORIGINAL)
+        self.write(STAMPED.replace("/hub/", "/manager/"), OTHER)
+        self.write(hub + "controlled/20261213201707_retire.sql", "DROP TABLE old;")
+        self.write("server/internal/db/step_hub_g0002_to_g0003_next.go",
+                   source.replace("RetireWebBundleReviews", "NextStep").replace("retire-web-bundle-reviews", "next")
+                   .replace("FromGeneration: 1", "FromGeneration: 2").replace("20261213201708", "20261213201710"))
+        self.write(CATALOG, entries.replace("RetireWebBundleReviews(),", "RetireWebBundleReviews(),\n\t\t\tNextStep(),"))
+        self.assertEqual(0, self.run_check())
+        self.freeze_current_tree()
+        self.write(hub + "20261213201711_after.sql", ORIGINAL)
+        self.assertEqual(0, self.run_check())
+        self.write(hub + "20261213201709_between.sql", ORIGINAL)
+        code, err = self.run_check_err()
+        self.assertEqual(1, code)
+        self.assertIn("sealed hub cutoff 20261213201710", err)
+
     def test_published_step_identity_and_registration_are_frozen(self):
         source, entries = self.publish_step()
         for before, after in (("retire-web-bundle-reviews", "different-id"),
@@ -434,6 +470,16 @@ class GitFreezeTests(unittest.TestCase):
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         self.git("checkout", "-q", "topic")
         self.assertEqual(0, self.run_check())
+
+    def test_a_step_published_after_the_fork_seals_the_prefix(self):
+        self.git("branch", "topic")
+        self.publish_step()
+        self.git("checkout", "-q", "topic")
+        self.assertEqual(0, self.run_check())
+        self.write(STAMPED, ORIGINAL)
+        code, err = self.run_check_err()
+        self.assertEqual(1, code)
+        self.assertIn("sealed hub cutoff 20261213201708", err)
 
     def test_origin_head_wins_over_a_moved_origin_main(self):
         # HEAD is the rewritten migration. The default branch (origin/HEAD) is still the parent, so the rewrite is
