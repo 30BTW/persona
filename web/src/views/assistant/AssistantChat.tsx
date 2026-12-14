@@ -51,6 +51,7 @@ export function AssistantFace({ session, last }: { session?: Session; last?: Pic
  *  (when the hub can), "Copy info"; `dialogs` goes with them. Empty for an agent. The menu draws them in the phone's
  *  sections and order (views/agent-menu-layout.ts groupAssistantMenu). */
 const NewMainDialog = lazyDialog(() => import("./NewMainDialog").then((m) => m.NewMainDialog));
+const ConversationProjectDialog = lazyDialog(() => import("./ConversationProjectDialog").then((m) => m.ConversationProjectDialog));
 
 export function useAssistantMenu(session: Session | undefined): { items: MenuItem[]; dialogs: React.ReactNode } {
   const assistant = useStore((s) => s.assistant);
@@ -71,6 +72,7 @@ export function useAssistantMenu(session: Session | undefined): { items: MenuIte
   const [newMainState, setNewMainState] = useState<{ epoch: number; open: boolean }>({ epoch: mainEpoch, open: false });
   const newMain = newMainState.epoch === mainEpoch && newMainState.open;
   const setNewMain = (open: boolean) => setNewMainState({ epoch: mainEpoch, open });
+  const [projectOpen, setProjectOpen] = useState(false);
   if (!session) return { items: [], dialogs: null };
   const launcher = effectiveLauncher({ isMain, picked: session.model_pick?.launcher || picked, session: session.launcher, config: assistant?.launcher });
   const cwd = session.cwd || assistant?.cwd || "~/.persona/assistant";
@@ -80,6 +82,8 @@ export function useAssistantMenu(session: Session | undefined): { items: MenuIte
     { key: "kb", label: t("assistant-assistantchat.knowledge"), icon: "book", onSelect: () => navigate({ name: "kb" }) },
     ...(assistant?.main && !isMain ? [{ key: "main", label: t("assistant-assistantchat.back_to_main"), icon: "home" as const, onSelect: () => navigate(conversationPage(assistant.main!, assistant.machine_id, shownManager())) }] : []),
     ...(!isMain && !isBackgroundSupervisor(assistant, session.session_id) ? [conversationArchiveItem(session)] : []),
+    // The knowledge-base project its new tasks go into (#31854); the main chat hands out every kind of work, so it has none.
+    ...(!isMain && !isBackgroundSupervisor(assistant, session.session_id) ? [{ key: "conversation-project", label: t("assistant-conversation-project.menu"), icon: "folder" as const, onSelect: () => setProjectOpen(true) }] : []),
     ...assistantContextItems(session, {
       canCompact, canClearMain: isMain && canClear, canNewMain: isMain && canNewMain,
       clearingMain: clearing, onNewMain: () => setNewMain(true),
@@ -91,7 +95,12 @@ export function useAssistantMenu(session: Session | undefined): { items: MenuIte
       onSelect: () => void copyText(assistantInfoText({ title, isMain, sessionId: session.session_id, machine, machineId: runningMachineId, cwd, launcher, model: shortModel(session.model) || undefined })),
     },
   ];
-  const dialogs = isMain && canNewMain ? <NewMainDialog open={newMain} onClose={() => setNewMain(false)} session={session} scopeKey={`${mainEpoch}:${mainScope}`} /> : null;
+  const dialogs = (
+    <>
+      {isMain && canNewMain && <NewMainDialog open={newMain} onClose={() => setNewMain(false)} session={session} scopeKey={`${mainEpoch}:${mainScope}`} />}
+      <ConversationProjectDialog open={projectOpen} conversationId={session.session_id} onClose={() => setProjectOpen(false)} />
+    </>
+  );
   return { items, dialogs };
 }
 

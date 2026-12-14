@@ -3226,12 +3226,11 @@
   },
   {
     "name": "conversation_tags_set",
-    "description": "Replace a conversation's tags; [] clears them. These user-defined labels group conversations in apps and lists. They are trimmed and de-duplicated, at most 10 of 32 characters each. Tag only conversations in your own space when the user asks for tags or grouping; never invent them. This conversation is a valid id.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Replace a conversation's tags; [] clears them. These user-defined labels group conversations in apps and lists. They are trimmed and de-duplicated, at most 10 of 32 characters each. Tag only conversations in your own space when the user asks for tags or grouping; never invent them. `project` puts it in a knowledge-base project its new tasks and to-dos inherit; only when the user asks. This conversation is a valid id.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
-        "id",
-        "tags"
+        "id"
       ],
       "properties": {
         "id": {
@@ -3243,7 +3242,11 @@
           "items": {
             "type": "string"
           },
-          "description": "complete replacement list; [] clears all"
+          "description": "complete replacement list; [] clears all; omit to keep"
+        },
+        "project": {
+          "type": "string",
+          "description": "slug or name; \"\" unbinds; omit to keep"
         }
       }
     },

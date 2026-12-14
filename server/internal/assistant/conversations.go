@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
+	"github.com/nwverse/persona/server/internal/assistant/convproject"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -75,9 +76,10 @@ type convArchived struct {
 	By        string    `json:"by"` // user | assistant
 }
 type archiveBook struct {
-	mu     sync.Mutex
-	loaded bool
-	m      map[string]*convArchived // by session id
+	projects convproject.Book // each conversation's knowledge-base project (#31854), under its own lock
+	mu       sync.Mutex
+	loaded   bool
+	m        map[string]*convArchived // by session id
 }
 
 // archivedLocked reads the set once; b.mu is held. A failed read leaves it unloaded (nothing is saved over it).
@@ -1594,6 +1596,9 @@ func (s *Service) toolConversationsList(ctx context.Context, self string, args j
 		}
 		if c.Tags != nil && len(*c.Tags) > 0 {
 			fmt.Fprintf(&b, " · tags: %s", strings.Join(*c.Tags, ", "))
+		}
+		if p := s.archived.projects.Project(ctx, s.store(), c.SessionID); p != "" {
+			fmt.Fprintf(&b, " · project: %s", p)
 		}
 		if !c.UpdatedAt.IsZero() {
 			fmt.Fprintf(&b, " · last active %s (%s)", c.UpdatedAt.In(loc).Format("01-02 15:04"), ago(c.UpdatedAt))

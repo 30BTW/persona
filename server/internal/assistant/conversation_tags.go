@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/convproject"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/kb"
 )
 
 type tagsHost struct {
@@ -146,17 +148,27 @@ func (s *Service) setConversationTags(ctx context.Context, machine, id string, t
 // toolConversationTagsSet is the conversation_tags_set MCP tool. It reaches accessible conversations across spaces
 // (with cross-space mutations confirmed via privacy.Decide), replaces the whole tag set after normalization, and
 // records the change as the assistant's.
-func (s *Service) toolConversationTagsSet(ctx context.Context, self string, args json.RawMessage) (string, error) {
+func (s *Service) toolConversationTagsSet(ctx context.Context, self string, args json.RawMessage) (out string, err error) {
 	var a struct {
-		ID   string   `json:"id"`
-		Tags []string `json:"tags"`
+		ID      string          `json:"id"`
+		Tags    []string        `json:"tags"`
+		Project json.RawMessage `json:"project"` // its knowledge-base project (convproject, #31854)
 	}
-	if err := json.Unmarshal(args, &a); err != nil {
-		return "", fmt.Errorf("arguments: %v", err)
+	if err := json.Unmarshal(args, &a); err != nil || a.Tags == nil && a.Project == nil {
+		return "", fmt.Errorf("arguments: give tags, project or both (%v)", err)
 	}
 	c, err := s.accessibleConversation(ctx, self, strings.TrimSpace(a.ID))
 	if err != nil {
 		return "", err
+	}
+	if a.Project != nil {
+		line, err := s.archived.projects.Tool(ctx, convProjectHost{s}, c.MachineID, c.SessionID, a.Project, func(p string) error {
+			return s.confirmCrossSpaceMutation(ctx, self, c, "conversation_tags_set", p, "project of "+conversationName(c, s.settings(ctx).Main), args, "nothing changed")
+		})
+		if err != nil || a.Tags == nil {
+			return line, err
+		}
+		defer func() { out += " " + line }()
 	}
 	name := conversationName(c, s.settings(ctx).Main)
 	var kept []string
@@ -196,4 +208,19 @@ func (s *Service) toolConversationTagsSet(ctx context.Context, self string, args
 		// i18n-ignore: MCP tool output for the model; 「」 quotes conversation names like the neighboring conversation tools
 		return fmt.Sprintf("Set the tags of 「%s」 (%s) to: %s.%s", name, c.SessionID, strings.Join(kept, ", "), oneGroup), nil
 	}
+}
+
+type convProjectHost struct{ s *Service } // convproject's Host
+
+func (h convProjectHost) Store() convproject.Store                     { return h.s.store() }
+func (h convProjectHost) Engine(c context.Context) (*kb.Engine, error) { return h.s.knowledge.Get(c) }
+func (h convProjectHost) Conversation(ctx context.Context, id string) (string, []string, error) {
+	titles, _ := h.s.conversationTitles()
+	tags, _ := h.s.conversationTagsRecords()
+	words := []string{titles[id].title}
+	if tags[id] != nil {
+		words = append(words, tags[id].Tags...)
+	}
+	machine := h.s.directionMachineNow(ctx, id)
+	return machine, words, h.s.conversationAvailable(ctx, machine, id)
 }
