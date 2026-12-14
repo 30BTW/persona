@@ -9,7 +9,6 @@ struct WebBundlePage<Standard: View>: View {
     let socket: LiveConnection?
     let title: String
     @ViewBuilder let standard: (String) -> Standard
-    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
     @Environment(AppModel.self) private var app
     @State private var session: WebBundleSession?
@@ -56,10 +55,7 @@ struct WebBundlePage<Standard: View>: View {
     }
 
     private func header(_ page: WebBundleSession) -> some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.s))
-            : AnyLayout(HStackLayout(spacing: Theme.Space.s))
-        return layout {
+        HStack(spacing: Theme.Space.s) {
             Group {
                 if let status = page.status {
                     WebBundleSource(status: status)
