@@ -645,6 +645,15 @@ var movedClusters = []struct {
 		"spaceClosePlan", "spaceCloseUndo", "spaceCloseError", "spaceCloseRefusal", "spaceCloseListed", "spaceCloseRunning",
 		"inSpaceWorkspace", "spaceCloseBusyKey", "workspaceOutsiders", "compactSessionIDs", "spaceCloseWorkspaceFailed",
 		"newSpaceCloseToken"}},
+	// The tracks and track kinds API (#7891, #13472): the lists of the tracks and the kinds, a track's or a kind's
+	// creation and change, a space's supervisor and a new track's rhythms, a component whose Host names what it uses.
+	// track_rhythms.go left whole, so it is the row's prefix, by its full name. The root keeps tracks_api.go for its
+	// side (the forwarder trackRoutes; trackTitleMax, trackRhythmCreatedBy and wireTrack under their old names;
+	// trackRow and kindRow, the registry's rows as the components read them; and the Host adapter), so the row lists
+	// the set's own top-level names that left, which the package keeps unexported; the rest were Service methods, which
+	// the check does not read.
+	{"assistant", "assistant/trackapi", []string{"track_rhythms.go"}, []string{"trackWriteStore", "trackDescriptionMax",
+		"trackBodyMax", "wireKind", "checkTrackText", "decodeTrackBody", "rhythmTask"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

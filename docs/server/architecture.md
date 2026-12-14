@@ -2553,14 +2553,14 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   (`server/scripts/assistant_extract/captures.map` has the replay command and the hand edits). The root keeps
   `capture_sort.go` for its side: the `Service`'s `captures` field, the loop's wake, whose type is now an alias of the
   package's `Work`, so the `Service` gains no field; `s.quickCaptures()`, which makes the component on each use from
-  that wake and the `Host` adapter; the forwarders `service.go` and `service_run.go` call; and `trackRow`, a registered
-  track as the component reads it. Its `Host` names the six methods of `platform.Base` it uses rather than embedding
-  the base, embeds `platform.Routes`, and asks in its own words: the models, the settings' machine, the tracks (as its
-  `Track` interface, not the root's `trackEntry`), the categories, the full-access check, whether a node writes into a
-  track's `inbox/` (the root keeps the capability check) and the push (the root keeps its card source). The root's
-  quick capture tests run it through a whole `Service` and reach a round and its limits through `hooks.go`, as the
-  storage checks test reaches the kinds and statuses; the prompt's golden stays in the root, and the sorting call is
-  the component's own test.
+  that wake and the `Host` adapter; and the forwarders `service.go` and `service_run.go` call. A registered track as
+  the component reads it is `tracks_api.go`'s `trackRow` (the tracks API's). Its `Host` names the six methods of
+  `platform.Base` it uses rather than embedding the base, embeds `platform.Routes`, and asks in its own words: the
+  models, the settings' machine, the tracks (as its `Track` interface, not the root's `trackEntry`), the categories, the
+  full-access check, whether a node writes into a track's `inbox/` (the root keeps the capability check) and the push
+  (the root keeps its card source). The root's quick capture tests run it through a whole `Service` and reach a round
+  and its limits through `hooks.go`, as the storage checks test reaches the kinds and statuses; the prompt's golden
+  stays in the root, and the sorting call is the component's own test.
 - **The attention mode** is `assistant/attentionmode` (#7891, #13503, `docs/server/server.md` "Attention modes"): the
   mode the user sets for a while (fragment, immersive, quiet) under the `assistant.attention` setting, its cache, its
   end by itself (stored as normal again by the system), the mode in force that the hub reads in the profile, whether
@@ -2691,6 +2691,25 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   source. The list timeout and the three archive-and-close outcomes it reads are `New`'s arguments, not copies. The
   root's space close tests run the route through a whole `Service`; the tokens' expiry, the outcomes of the preview, the
   confirmation and the undo, the workspace's close and the refusals are the component's own tests, on a fake `Host`.
+- **The tracks and track kinds API** is `assistant/trackapi` (#7891, #13472, `docs/assistant/health.md` "Tracks and
+  kinds"): `GET` and `POST /api/v1/assistant/tracks` and `PUT /api/v1/assistant/tracks/{slug}`, the same for
+  `/api/v1/assistant/track-kinds`, a space's supervisor (`PUT` and `DELETE /api/v1/assistant/spaces/{slug}/supervisor`,
+  through `supervisionstore`), and a new track's rhythms, which become its scheduled tasks once, when it is created.
+  `track_rhythms.go` moved whole and `tracks_api.go`'s body with it, with the codemod
+  (`server/scripts/assistant_extract/trackapi.map` has the replay command and the hand edits). It holds no state, so
+  the `Service` gains no field: the forwarder `trackRoutes` makes the component once and binds its routes, then the
+  tracks' other routes (`SPACE.md`, the conversations, the messages). The root keeps `tracks_api.go` for its side: the
+  forwarder (which keeps `service.go` unchanged); `trackTitleMax` and `trackRhythmCreatedBy` as aliases of the
+  component's `TitleMax` and `RhythmCreatedBy`, and `wireTrack` as a forwarder to its `WireTrack`, under the names
+  `space_context.go` and the root's tests read; `trackRow` and `kindRow`, a registered track and a kind as the
+  components read them (`track_registry.go`'s `trackEntry` and `track_kinds.go`'s `kindEntry`, each field as it is, so
+  quick capture's `Track` reads the same row); and the `Host` adapter. Its `Host` embeds nothing: it names the
+  `platform.Base` methods it uses (`Store`, `Logf`, `Location`), the route, the tracks and the kinds (as its `Track`
+  and `Kind` interfaces, not the root's types), the registry's invalidation, a new track's directory and its
+  preparation, the kinds' and the categories' rules, which stay in `track_kinds.go` and the tagging, the spaces'
+  writer check, the supervisors and the schedule. The registry itself stays in the root. The root's tests run the
+  routes through a whole `Service`; the lists as the apps see them, every refusal, what each write stores, the
+  supervisor's routes and the rhythms' scheduled tasks are the component's own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

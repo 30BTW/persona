@@ -479,6 +479,7 @@ go server/internal/assistant/toolnodewait core
 go server/internal/assistant/tooltelemetry core
 go server/internal/assistant/topics core
 go server/internal/assistant/topicsnapshot core
+go server/internal/assistant/trackapi core
 go server/internal/assistant/trackdispatch core
 go server/internal/assistant/trackdispatch/integration core
 go server/internal/assistant/translatesegment core

@@ -23,6 +23,7 @@ memorydream           25   # embeds platform.Base, platform.Routes
 agentswitch           22   # embeds nothing
 logicalhistory        22   # embeds platform.Base, platform.Routes
 convswitch            21   # embeds platform.Base, platform.Routes
+trackapi              20   # embeds nothing
 feed                  19   # embeds platform.Base
 approvaldurable       18   # embeds platform.Base
 autofresh             18   # embeds platform.Base
