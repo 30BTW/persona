@@ -71,3 +71,13 @@ func TestBatchApprovalDiffKeepsLegacyEntriesAndRedactsSensitiveBatches(t *testin
 		}
 	}
 }
+
+func TestSensitiveCardOmitsStructuredAndExactDetails(t *testing.T) {
+	diff := CompactCardDiff(i18n.En, "Credential", "private-before", "private-after", "")
+	preview := WithCardDiff(NewDetailsPreview(json.RawMessage(`{"value":"private-detail"}`)), diff, "")
+	input := string(CardToolInput(ToolName, "provider.api_key", "Credential", "set", nil, preview, true))
+	if !strings.Contains(input, `"redacted":true`) || strings.Contains(input, "private-") ||
+		strings.Contains(input, "settings_diff") || strings.Contains(input, "details") {
+		t.Fatalf("unexpected sensitive card payload: %s", input)
+	}
+}

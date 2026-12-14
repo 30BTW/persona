@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/runtimebusy"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -917,7 +919,13 @@ func (s *Service) setAdmission(ctx context.Context, v json.RawMessage) (*ownChan
 	if bytes.Equal(before, after) {
 		return &ownChange{summary: "assistant.admission did not change"}, nil
 	}
-	hubMachine := s.settings(ctx).MachineID
+	cfg := s.settings(ctx)
+	machines := s.machineApprovalNames(ctx, append(slices.Collect(maps.Keys(was.Machines)), slices.Collect(maps.Keys(in.Machines))...))
+	directions := s.directionApprovalNames(ctx, cfg, slices.Collect(maps.Keys(was.DirectionCapByDirection)), slices.Collect(maps.Keys(in.DirectionCapByDirection)))
+	projects, _ := s.projectNames(ctx, append(slices.Collect(maps.Keys(was.DirectionCapByProject)), slices.Collect(maps.Keys(in.DirectionCapByProject))...)...)
+	cardText := func(l i18n.Lang) string {
+		return admissionline.NamedChangeCard(l, was, in, cfg.MachineID, machines, directions, projects)
+	}
 	applyFn := func(ctx context.Context) (string, error) {
 		saved, err := s.compareAdmissionSetting(ctx, was.Revision, in)
 		if err != nil {
@@ -934,9 +942,13 @@ func (s *Service) setAdmission(ctx context.Context, v json.RawMessage) (*ownChan
 			after:  redactJSONForPreview(after),
 		},
 		proposalDigest: settingProposalDigest(admissionSettingsKey, "set", string(before), string(after)),
-		cardText:       func(l i18n.Lang) string { return admissionline.ChangeCard(l, was, in, hubMachine) },
-		apply:          applyFn,
-		reversible:     &reversibleSetting{before: before, after: after, customSave: applyFn},
+		cardText:       cardText,
+		cardDiff: func(l i18n.Lang) *settings.CardDiff {
+			title, note, _ := strings.Cut(cardText(l), "\n")
+			return settings.NewCardDiff(l, []settings.CardDiffGroup{{Title: title, Note: note}})
+		},
+		apply:      applyFn,
+		reversible: &reversibleSetting{before: before, after: after, customSave: applyFn},
 	}, nil
 }
 

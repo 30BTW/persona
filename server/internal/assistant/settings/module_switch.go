@@ -116,6 +116,7 @@ type ModuleReplacement struct {
 	stored ModuleSwitch
 	before ModuleSwitch
 	after  ModuleSwitch
+	names  map[string]string
 }
 
 // PrepareModuleReplacement validates the requested full value and captures the state to approve.
@@ -154,11 +155,53 @@ func PrepareModuleReplacement(ctx context.Context, st platform.Store, catalog mo
 // Unchanged reports whether the requested replacement already matches the saved choices.
 func (p ModuleReplacement) Unchanged() bool { return p.before.equal(p.after) }
 
-// CardText renders the full saved and proposed values.
+// CardText describes the resulting changes to readers without a structured approval view.
 func (p ModuleReplacement) CardText(l i18n.Lang) string {
+	group := p.cardGroup(l)
+	lines := []string{group.Title}
+	for _, field := range group.Fields {
+		lines = append(lines, field.Label+" · "+field.Before+" → "+*field.After)
+	}
+	return strings.Join(append(lines, group.Note), "\n")
+}
+
+func (p ModuleReplacement) CardDiff(l i18n.Lang) *CardDiff {
+	return NewCardDiff(l, []CardDiffGroup{p.cardGroup(l)})
+}
+
+func (p ModuleReplacement) ApprovalImages() (json.RawMessage, json.RawMessage) {
 	before, _ := json.Marshal(p.before)
 	after, _ := json.Marshal(p.after)
-	return i18n.T(l, "assistant-settings_tool.change_modules", i18n.Args{"before": string(before), "after": string(after)})
+	return before, after
+}
+
+func (p ModuleReplacement) cardGroup(l i18n.Lang) CardDiffGroup {
+	ids := append(slices.Clone(p.before.Disabled), p.before.Enabled...)
+	ids = append(ids, p.after.Disabled...)
+	ids = append(ids, p.after.Enabled...)
+	slices.Sort(ids)
+	state := func(sw ModuleSwitch, id string) string {
+		switch {
+		case slices.Contains(sw.Disabled, id):
+			return DiffLabel(l, "module_disabled")
+		case slices.Contains(sw.Enabled, id):
+			return DiffLabel(l, "module_enabled")
+		default:
+			return DiffLabel(l, "module_default")
+		}
+	}
+	group := CardDiffGroup{Title: i18n.T(l, "assistant-settings_tool.title_modules"), Note: DiffLabel(l, "module_restart")}
+	for _, id := range slices.Compact(ids) {
+		from, to := state(p.before, id), state(p.after, id)
+		if from != to {
+			name := p.names[id]
+			if name == "" {
+				name = id
+			}
+			group.Fields = append(group.Fields, DiffField(name, from, to))
+		}
+	}
+	return group
 }
 
 // SavedSwitch returns the approved choices for comparison with the runtime.

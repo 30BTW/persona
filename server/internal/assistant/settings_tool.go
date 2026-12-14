@@ -98,6 +98,7 @@ type settingChangePreview struct {
 	after    string
 	note     string
 	redacted bool
+	details  json.RawMessage
 }
 
 func settingProposalDigest(key, action, before, after string) string {
@@ -131,14 +132,18 @@ func (c *ownChange) approvalPreview(l i18n.Lang, title, footer string, sensitive
 		return nil
 	}
 	var p *settings.Preview
-	if c.preview != nil {
+	if c.preview != nil && c.preview.details != nil {
+		p = settings.NewDetailsPreview(c.preview.details)
+	} else if c.preview != nil {
 		p = settings.NewPreview(c.preview.before, c.preview.after, c.preview.note)
 	}
+	// The groups already name the setting. Keep the title in the plain summary for older clients.
+	_, context, _ := strings.Cut(strings.TrimSpace(footer), "\n")
 	if c.cardDiff != nil {
-		return settings.WithCardDiff(p, c.cardDiff(l), footer)
+		return settings.WithCardDiff(p, c.cardDiff(l), context)
 	}
 	if c.preview != nil {
-		return settings.WithCardDiff(p, settings.CompactCardDiff(l, title, c.preview.before, c.preview.after, c.preview.note), footer)
+		return settings.WithCardDiff(p, settings.CompactCardDiff(l, title, c.preview.before, c.preview.after, c.preview.note), context)
 	}
 	return p
 }
@@ -242,9 +247,16 @@ func (s *Service) setModuleSwitch(ctx context.Context, raw json.RawMessage) (*ow
 	if replacement == nil {
 		return &ownChange{summary: summary}, nil
 	}
-	return &ownChange{applyChecksProposal: true, cardText: replacement.CardText, apply: func(ctx context.Context) (string, error) {
-		return s.moduleChanges.ApplySwitch(ctx, host, *replacement)
-	}}, nil
+	before, after := replacement.ApprovalImages()
+	details, _ := json.Marshal(map[string]json.RawMessage{"before": before, "after": after})
+	return &ownChange{
+		applyChecksProposal: true, cardText: replacement.CardText, cardDiff: replacement.CardDiff,
+		preview:        &settingChangePreview{details: details},
+		proposalDigest: settingProposalDigest(modulesKey, "set", string(before), string(after)),
+		apply: func(ctx context.Context) (string, error) {
+			return s.moduleChanges.ApplySwitch(ctx, host, *replacement)
+		},
+	}, nil
 }
 
 func (s *Service) allOwnSettings() []ownSetting {
@@ -589,7 +601,16 @@ func (s *Service) allOwnSettings() []ownSetting {
 				if !p.HasApply() {
 					return &ownChange{summary: p.Summary()}, nil
 				}
-				return &ownChange{cardText: p.CardText, apply: p.Apply, preview: &settingChangePreview{before: p.PreviewBefore(), after: p.PreviewAfter(), note: p.PreviewNote()}}, nil
+				return &ownChange{
+					cardText: p.CardText, apply: p.Apply,
+					preview: &settingChangePreview{before: p.PreviewBefore(), after: p.PreviewAfter(), note: p.PreviewNote()},
+					cardDiff: func(l i18n.Lang) *settings.CardDiff {
+						return settings.NewCardDiff(l, []settings.CardDiffGroup{{
+							Title: i18n.T(l, "assistant-settings_tool.title_execution_discovered_opt_in"),
+							Note:  strings.TrimSpace(p.CardText(l) + "\n" + p.PreviewNote()),
+						}})
+					},
+				}, nil
 			}},
 		{Setting: settings.ManagerEntry(admissionSettingsKey, getSet), get: s.getAdmission, set: s.setAdmission},
 		// Dashboards (#15017, views/pages_tool.go): read only. The owner turns it on in Settings › Assistant; a change from
@@ -1058,12 +1079,24 @@ func (s *Service) setCapabilityPinning(ctx context.Context, raw json.RawMessage)
 		s.capabilityPinningChanged(ctx)
 		return string(reversibleSettingJSON(map[string]any{"overrides": p.Overrides, "reversible": true, "restore": undo})), nil
 	}
+	group := func(l i18n.Lang) settings.CardDiffGroup {
+		titleKey := "pinning_change"
+		if edit.Reset() {
+			titleKey = "pinning_reset"
+		}
+		return settings.CardDiffGroup{Title: i18n.T(l, "assistant-capabilities."+titleKey), Fields: edit.CardFields(l)}
+	}
 	return &ownChange{applyChecksProposal: true, apply: apply, preview: &settingChangePreview{before: before, after: after},
+		cardDiff: func(l i18n.Lang) *settings.CardDiff {
+			return settings.NewCardDiff(l, []settings.CardDiffGroup{group(l)})
+		},
 		cardText: func(l i18n.Lang) string {
-			if edit.Reset() {
-				return i18n.T(l, "assistant-capabilities.pinning_reset")
+			content := group(l)
+			lines := []string{content.Title}
+			for _, field := range content.Fields {
+				lines = append(lines, field.Label+" · "+field.Before+" → "+*field.After)
 			}
-			return i18n.T(l, "assistant-capabilities.pinning_change")
+			return strings.Join(lines, "\n")
 		}, reversible: &reversibleSetting{before: json.RawMessage(before), after: json.RawMessage(after), customSave: apply,
 			restoreTool: settings.ToolName, restoreArgs: reversibleSettingJSON(undo)}}, nil
 }

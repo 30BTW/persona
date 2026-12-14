@@ -21,11 +21,17 @@ type Preview struct {
 	before, after, note string
 	hasText             bool
 	diff                *CardDiff
+	details             json.RawMessage
 }
 
 // NewPreview creates the before and after content shown for a setting change.
 func NewPreview(before, after, note string) *Preview {
 	return &Preview{before: before, after: after, note: note, hasText: true}
+}
+
+// NewDetailsPreview keeps exact values in Original without offering a line diff.
+func NewDetailsPreview(details json.RawMessage) *Preview {
+	return &Preview{details: details}
 }
 
 const maxSettingPreviewBytes = 64 * 1024
@@ -163,6 +169,12 @@ func cardToolInputPayload(key, title, action string, value json.RawMessage, prev
 		}
 		if cutBefore || cutAfter {
 			payload["truncated"] = true
+		}
+	} else if preview != nil && preview.details != nil {
+		if len(preview.details) <= maxSettingPreviewBytes {
+			if redacted := proto.RedactArgs(preview.details); redacted != "" {
+				payload["details"] = json.RawMessage(redacted)
+			}
 		}
 	} else if len(bytes.TrimSpace(value)) > 0 {
 		if redacted := proto.RedactArgs(value); redacted != "" {

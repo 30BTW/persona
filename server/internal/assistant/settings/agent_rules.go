@@ -128,8 +128,8 @@ func (p *AgentRulePlan[T]) CheckedEdit(now T) (T, error) { return p.checkedEdit(
 // PlanBlockedHerdrChange builds the change plan for blocking or unblocking one named herdr session.
 func PlanBlockedHerdrChange(action, machineID, machineName, session string, blocked []string) (*AgentRulePlan[[]string], error) {
 	listed := slices.Contains(blocked, session)
-	if machineName == "" {
-		machineName = machineID
+	if machineName == "" || machineName == machineID {
+		machineName = ShortApprovalID(machineID)
 	}
 	args := i18n.Args{"machine": machineName, "session": session}
 	switch action {
@@ -234,8 +234,8 @@ func ParseHiddenAgentDirInput(action string, v json.RawMessage) (HiddenAgentDirI
 // PlanHiddenAgentDirChange computes the rule edit, card metadata, and reversible snapshot for agents.hidden_dirs.
 func PlanHiddenAgentDirChange(action, machineID, machineName, pattern string, in HiddenAgentDirInput, rules []proto.HiddenAgentDir) (*AgentRulePlan[[]proto.HiddenAgentDir], error) {
 	at := slices.IndexFunc(rules, func(r proto.HiddenAgentDir) bool { return r.Pattern == pattern })
-	if machineName == "" {
-		machineName = machineID
+	if machineName == "" || machineName == machineID {
+		machineName = ShortApprovalID(machineID)
 	}
 	args := i18n.Args{"machine": machineName, "path": pattern}
 	want := in.ruleAction

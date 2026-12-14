@@ -211,6 +211,7 @@ type selfChange struct {
 }
 
 type settingPreview struct {
+	diff     *assistantwire.CardDiff
 	before   string
 	after    string
 	note     string
@@ -331,6 +332,11 @@ func settingCardToolInput(key, title, action string, value json.RawMessage, prev
 		}
 		if cutBefore || cutAfter {
 			payload["truncated"] = true
+		}
+		if diff := preview.diff; diff != nil {
+			if raw, err := json.Marshal(diff); err == nil && len(raw) <= maxSettingPreviewBytes {
+				payload["settings_diff"] = json.RawMessage(raw)
+			}
 		}
 	} else if len(bytes.TrimSpace(value)) > 0 {
 		if redacted := proto.RedactArgs(value); redacted != "" {

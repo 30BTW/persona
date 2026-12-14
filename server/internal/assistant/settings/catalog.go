@@ -404,7 +404,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Value: "true or false",
 		},
 		"assistant.main_compact_window": {
-			Title: "Compaction window for the main chat and leader conversations",
+			Title: "Compaction window for the main chat and directions",
 			About: "400000 (the default): the main conversation and each leader conversation (a direction's lead, " +
 				"assistant.leaders) are compacted at about this many tokens (and sent /compact when idle at 75% of it) instead " +
 				"of their model's whole window, when they run on a launcher Persona manages that declares a larger one; fewer " +
@@ -461,7 +461,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Value: "a whole number, 0–100",
 		},
 		"assistant.leaders": {
-			Title: "Leader conversations",
+			Title: "Directions",
 			About: "empty (the default): ordinary conversations use main for supervision. A direction lead supervises the tasks it " +
 				"plans or starts, and Agents explicitly assigned to it: ordinary signals, question cards, failed starts, retries, " +
 				"task_review and cancellation stay with that lead. Only needs_user escalations go to the main conversation. " +

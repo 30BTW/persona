@@ -10,6 +10,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -36,12 +37,10 @@ func (s *Service) directionOwnSettings(ctx context.Context) []ownSetting {
 		}
 	}
 	names := s.leaderNames(ctx, ids)
+	disambiguateApprovalNames(names)
 	out := make([]ownSetting, 0, len(ids))
 	for _, id := range ids {
 		id, name := id, names[id]
-		if name == "" {
-			name = id
-		}
 		out = append(out, ownSetting{Setting: Setting{
 			Key:   directionPromptSettingKey(id),
 			Title: "Direction notes: " + name,
@@ -106,7 +105,8 @@ func directionPromptChanged(before, after string) (string, string) {
 // under the direction lock.
 func (s *Service) setDirectionPromptSetting(ctx context.Context, id, name string, raw json.RawMessage) (*ownChange, error) {
 	d := s.directionOf(id)
-	if d == nil || !slices.Contains(s.settings(ctx).Leaders, id) {
+	cfg := s.settings(ctx)
+	if d == nil || !slices.Contains(cfg.Leaders, id) {
 		return nil, errNoDirection
 	}
 	before, beforeAt := d.Notes, d.NotesAt
@@ -120,6 +120,9 @@ func (s *Service) setDirectionPromptSetting(ctx context.Context, id, name string
 	}
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
+	}
+	if name == settings.ShortApprovalID(id) {
+		name = s.directionApprovalNames(ctx, cfg, []string{id}, nil)[id]
 	}
 	shownBefore, shownAfter := directionPromptChanged(before, after)
 	applyFn := func(ctx context.Context) (string, error) {
@@ -137,6 +140,12 @@ func (s *Service) setDirectionPromptSetting(ctx context.Context, id, name string
 		applyChecksProposal: true,
 		preview:             &settingChangePreview{before: before, after: after},
 		proposalDigest:      settingProposalDigest(key, "set", before, after),
+		cardDiff: func(l i18n.Lang) *settings.CardDiff {
+			title := i18n.T(l, "assistant-settings_tool.title_direction_prompt", i18n.Args{"name": name})
+			return settings.NewCardDiff(l, []settings.CardDiffGroup{{Title: title, Fields: []settings.CardDiffField{
+				settings.DiffField(settings.DiffLabel(l, "prompt"), settings.DiffDefault(l, before), settings.DiffDefault(l, after)),
+			}}})
+		},
 		cardText: func(l i18n.Lang) string {
 			return i18n.T(l, "assistant-settings_tool.change_direction_prompt", i18n.Args{
 				"name": name, "before": clipped(l, shownBefore), "after": clipped(l, shownAfter),
@@ -149,7 +158,8 @@ func (s *Service) setDirectionPromptSetting(ctx context.Context, id, name string
 
 func (s *Service) setDirectionAutoReviewPolicySetting(ctx context.Context, id, name string, raw json.RawMessage) (*ownChange, error) {
 	d := s.directionOf(id)
-	if d == nil || !slices.Contains(s.settings(ctx).Leaders, id) {
+	cfg := s.settings(ctx)
+	if d == nil || !slices.Contains(cfg.Leaders, id) {
 		return nil, errNoDirection
 	}
 	before := d.AutoReviewPolicy
@@ -163,6 +173,9 @@ func (s *Service) setDirectionAutoReviewPolicySetting(ctx context.Context, id, n
 	}
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
+	}
+	if name == settings.ShortApprovalID(id) {
+		name = s.directionApprovalNames(ctx, cfg, []string{id}, nil)[id]
 	}
 	shownBefore, shownAfter := codereview.DisplayDirectionPolicy(before), codereview.DisplayDirectionPolicy(after)
 	applyFn := func(ctx context.Context) (string, error) {
@@ -178,12 +191,31 @@ func (s *Service) setDirectionAutoReviewPolicySetting(ctx context.Context, id, n
 		applyChecksProposal: true,
 		preview:             &settingChangePreview{before: shownBefore, after: shownAfter},
 		proposalDigest:      settingProposalDigest(key, "set", shownBefore, shownAfter),
+		cardDiff: func(l i18n.Lang) *settings.CardDiff {
+			title := i18n.T(l, "assistant-settings_tool.title_direction_auto_review_policy", i18n.Args{"name": name})
+			return settings.CompactCardDiff(l, title, directionPolicyLabel(l, before), directionPolicyLabel(l, after), "")
+		},
 		cardText: func(l i18n.Lang) string {
 			return i18n.T(l, "assistant-settings_tool.change_direction_auto_review_policy", i18n.Args{
-				"name": name, "before": shownBefore, "after": shownAfter,
+				"name": name, "before": directionPolicyLabel(l, before), "after": directionPolicyLabel(l, after),
 			})
 		},
 		apply:      applyFn,
 		reversible: &reversibleSetting{before: reversibleSettingJSON(shownBefore), after: reversibleSettingJSON(shownAfter), customSave: applyFn},
 	}, nil
+}
+
+func directionPolicyLabel(l i18n.Lang, p assistantwire.AutoReviewPolicy) string {
+	switch p {
+	case assistantwire.AutoReviewPolicyOff:
+		return settings.DiffLabel(l, "direction_review_off")
+	case assistantwire.AutoReviewPolicyOnDemand:
+		return settings.DiffLabel(l, "direction_review_on_demand")
+	case assistantwire.AutoReviewPolicyBeforeLeader:
+		return settings.DiffLabel(l, "direction_review_before_leader")
+	case assistantwire.AutoReviewPolicyInherit:
+		return settings.DiffLabel(l, "direction_review_inherit")
+	default:
+		return settings.DiffLabel(l, "unspecified")
+	}
 }

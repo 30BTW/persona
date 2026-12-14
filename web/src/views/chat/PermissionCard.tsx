@@ -211,11 +211,16 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
   // Opening confirmation is deliberate. Keep the guard for the incoming request, so its first confirmation tap lands.
   const tapGuard = useChatCardTapGuard(ix);
   const gated = ix.gated_command;
-  const title = action.verbs[0] === "unknown" && !gated && (!ix.tool_input || impactLine === "local_change")
-    ? t("chat-interactions.permission_title", { tool: cardToolName(ix) })
-    : t("approval-action.sentence", { actions: formatList(sentenceCaseActions(action.verbs.map(verb => t(`approval-action.action_${verb}`)))) });
-  const subtitleParts = [impactLine === "local_read" || impactLine === "local_change"
-    ? t(`approval-action.${impactLine}`) : t(`approval-impact.${impactLine}`)];
+  const settings = ix.tool_name === "persona_settings";
+  const title = settings && action.verbs.length === 1
+    ? t("approval-action.action_settings")
+    : action.verbs[0] === "unknown" && !gated && (!ix.tool_input || impactLine === "local_change")
+      ? t("chat-interactions.permission_title", { tool: cardToolName(ix) })
+      : t("approval-action.sentence", { actions: formatList(sentenceCaseActions(action.verbs.map(verb => t(`approval-action.action_${verb}`)))) });
+  const subtitleParts = settings && impactLine === "local_change" ? [] : [
+    impactLine === "local_read" || impactLine === "local_change"
+      ? t(`approval-action.${impactLine}`) : t(`approval-impact.${impactLine}`),
+  ];
   if (gated?.risk === "unknown" && impactLine !== "unknown") subtitleParts.push(t("chat-interactions.gated_script_unknown"));
   if (gated?.local_files) subtitleParts.push(t("chat-interactions.gated_local_files"));
   const dangerousConfirm = isDangerousConfirmImpact(review.impact);
@@ -666,6 +671,7 @@ function ToolPermissionDetails({ ix }: { ix: Interaction }) {
   const inputText = hasInput ? JSON.stringify(originalInput, null, 2) : "";
   // the card's Details hold the whole lead with the raw input: the lead offers none of its own then
   const leadInDetails = Boolean(lead) && (hasInput || look === "markdown");
+  const structuredPreview = approvalDiff && <SettingsApprovalDiff diff={approvalDiff} />;
   return (
     <>
       {reason && <p className="text-meta leading-relaxed whitespace-pre-wrap text-ink-2">{reason}</p>}
@@ -676,7 +682,16 @@ function ToolPermissionDetails({ ix }: { ix: Interaction }) {
           <CardText id={`${ix.id}:field:${f.label}`} title={title} text={f.value} look="code" lines={4} />
         </div>
       ))}
-      {approvalDiff && <SettingsApprovalDiff diff={approvalDiff} />}
+      {structuredPreview && (
+        <CardFold id={`${ix.id}:structured-settings`} title={title} always whole={
+          <>
+            {structuredPreview}
+            <Original text={inputText} testId="permission-input-original" />
+          </>
+        }>
+          {structuredPreview}
+        </CardFold>
+      )}
       {settingsChange && settingsDiffs && (
         <div className="flex flex-col gap-2" data-settings-change>
           {(settingsChange.setting || (settingsStats && (settingsStats.add > 0 || settingsStats.del > 0))) && (
@@ -721,7 +736,7 @@ function ToolPermissionDetails({ ix }: { ix: Interaction }) {
       {/* nothing else says what it asks: its parameters, a few lines of them */}
       {!hasPreview && hasInput && <CardText id={`${ix.id}:input`} title={title} text={inputText} look="code" lines={4} data-permission-input="" />}
       {/* the raw parameters (and a Markdown text's source) under Details, where there is something to say beside them */}
-      {hasPreview && !settingsChange && (hasInput || (lead && look === "markdown")) && (
+      {hasPreview && !approvalDiff && !settingsChange && (hasInput || (lead && look === "markdown")) && (
         <CardDetails id={`${ix.id}:details`} title={title} testId="permission-details-toggle">
           {lead && <WholeText text={lead} look={look} outward={outward} />}
           {hasInput && <Original text={inputText} testId="permission-input-original" />}

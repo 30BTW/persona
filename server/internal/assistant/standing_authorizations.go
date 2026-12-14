@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/agentcomm"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -216,6 +217,33 @@ func (s *Service) getStandingAuthorizations(ctx context.Context) (string, error)
 	return string(raw), err
 }
 
+func standingAuthorizationCard(l i18n.Lang, removed, added []StandingAuthorization, names map[string]string) settings.CardDiffGroup {
+	group := settings.CardDiffGroup{
+		Title: i18n.T(l, "assistant-settings_tool.title_standing_authorizations"),
+		Note:  i18n.T(l, "assistant-standing_authorizations.impact"),
+	}
+	show := func(grant StandingAuthorization) string {
+		if grant.Messages != nil {
+			return messageScopeText(l, *grant.Messages) + "\n" + grant.Quote
+		}
+		return i18n.T(l, "assistant-standing_authorizations.folder_grant", i18n.Args{
+			"computer": names[grant.MachineID], "folder": grant.Directory,
+			"actions": strings.Join(grant.Actions, ", "), "conditions": strings.Join(grant.Conditions, ", "),
+			"quote": grant.Quote,
+		})
+	}
+	for _, grant := range removed {
+		group.Fields = append(group.Fields, settings.CardDiffField{Label: settings.DiffLabel(l, "removed"), Before: show(grant)})
+	}
+	for _, grant := range added {
+		group.Fields = append(group.Fields, settings.CardDiffField{Label: settings.DiffLabel(l, "added"), Before: show(grant)})
+	}
+	if len(group.Fields) == 0 {
+		group.Note += "\n" + i18n.T(l, "assistant-standing_authorizations.reordered")
+	}
+	return group
+}
+
 func (s *Service) setStandingAuthorizations(ctx context.Context, value json.RawMessage) (*ownChange, error) {
 	var wire struct {
 		Revision       *int64                   `json:"revision"`
@@ -244,14 +272,26 @@ func (s *Service) setStandingAuthorizations(ctx context.Context, value json.RawM
 	}
 	oldJSON, _ := json.MarshalIndent(before, "", "  ")
 	newJSON, _ := json.MarshalIndent(after, "", "  ")
-	scopeText := func(l i18n.Lang) string {
-		var parts []string
-		for _, grant := range after.Authorizations {
-			if grant.Messages != nil && !slices.ContainsFunc(before.Authorizations, func(old StandingAuthorization) bool { return old.ID == grant.ID }) {
-				parts = append(parts, messageScopeText(l, *grant.Messages))
-			}
+	machines := make([]string, 0, len(before.Authorizations)+len(after.Authorizations))
+	for _, grant := range append(slices.Clone(before.Authorizations), after.Authorizations...) {
+		if grant.MachineID != "" {
+			machines = append(machines, grant.MachineID)
 		}
-		return strings.Join(parts, "\n\n")
+	}
+	names := s.machineApprovalNames(ctx, machines)
+	var removed, added []StandingAuthorization
+	for _, grant := range before.Authorizations {
+		if !slices.ContainsFunc(after.Authorizations, func(g StandingAuthorization) bool { return g.ID == grant.ID }) {
+			removed = append(removed, grant)
+		}
+	}
+	for _, grant := range after.Authorizations {
+		if !slices.ContainsFunc(before.Authorizations, func(g StandingAuthorization) bool { return g.ID == grant.ID }) {
+			added = append(added, grant)
+		}
+	}
+	cardGroup := func(l i18n.Lang) settings.CardDiffGroup {
+		return standingAuthorizationCard(l, removed, added, names)
 	}
 	return &ownChange{
 		applyChecksProposal: true,
@@ -259,15 +299,31 @@ func (s *Service) setStandingAuthorizations(ctx context.Context, value json.RawM
 		preview: &settingChangePreview{
 			before: redactJSONForPreview(oldJSON),
 			after:  redactJSONForPreview(newJSON),
-			note:   scopeText(s.lang(ctx)),
 		},
 		proposalDigest: settingProposalDigest(standingAuthorizationsKey, "set", string(oldJSON), string(newJSON)),
+		cardDiff: func(l i18n.Lang) *settings.CardDiff {
+			return settings.NewCardDiff(l, []settings.CardDiffGroup{cardGroup(l)})
+		},
 		cardText: func(l i18n.Lang) string {
-			text := scopeText(l)
-			if text != "" {
-				text += "\n\n"
+			group := cardGroup(l)
+			var lines []string
+			messageQuotes := make(map[string]string)
+			for _, grant := range added {
+				if grant.Messages != nil {
+					scope := messageScopeText(l, *grant.Messages)
+					lines = append(lines, scope, "")
+					messageQuotes[scope+"\n"+grant.Quote] = grant.Quote
+				}
 			}
-			return text + i18n.T(l, "assistant-standing_authorizations.change", i18n.Args{"before": string(oldJSON), "after": string(newJSON)})
+			lines = append(lines, group.Title, group.Note)
+			for _, f := range group.Fields {
+				value := f.Before
+				if quote, ok := messageQuotes[value]; ok && f.Label == settings.DiffLabel(l, "added") {
+					value = quote
+				}
+				lines = append(lines, f.Label+" · "+value)
+			}
+			return strings.Join(lines, "\n")
 		}, apply: func(ctx context.Context) (string, error) {
 			s.standingMu.Lock()
 			defer s.standingMu.Unlock()

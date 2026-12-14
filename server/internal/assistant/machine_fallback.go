@@ -548,16 +548,38 @@ func (s *Service) setMachineFallbacks(ctx context.Context, raw json.RawMessage) 
 		return nil, errors.New("no database on this hub")
 	}
 	savedMsg := i18n.T(s.lang(ctx), "assistant-settings_tool.machine_fallbacks_saved", i18n.Args{"value": settings.FormatFallbackList(s.lang(ctx), value)})
-	return &ownChange{cardText: func(l i18n.Lang) string {
-		return i18n.T(l, "assistant-settings_tool.change_machine_fallbacks", i18n.Args{"before": settings.FormatFallbackList(l, before), "after": settings.FormatFallbackList(l, value)})
-	}, apply: func(ctx context.Context) (string, error) {
-		if _, err := s.updateSettings(ctx, func(v *Settings) error { v.MachineFallbacks = value; return nil }); err != nil {
-			return "", err
+	namesByID := s.machineApprovalNames(ctx, append(slices.Clone(before), value...))
+	show := func(l i18n.Lang, ids []string) string {
+		names := make([]string, 0, len(ids))
+		for _, id := range ids {
+			names = append(names, namesByID[id])
 		}
-		s.settingsChanged(ctx)
-		return savedMsg, nil
-	}, reversible: s.settingsReversible(ctx, settings.NonNilStrings(before), settings.NonNilStrings(value), func(v Settings) any { return v.MachineFallbacks },
-		func(v *Settings) error { v.MachineFallbacks = value; return nil }, savedMsg, nil)}, nil
+		if len(names) == 0 {
+			return i18n.T(l, "assistant-settings_tool.none")
+		}
+		return strings.Join(names, " · ")
+	}
+	details, _ := json.Marshal(map[string][]string{"before": settings.NonNilStrings(before), "after": settings.NonNilStrings(value)})
+	return &ownChange{
+		preview:        &settingChangePreview{details: details},
+		proposalDigest: settingProposalDigest("assistant.machine_fallbacks", "set", strings.Join(before, "\n"), strings.Join(value, "\n")),
+		cardText: func(l i18n.Lang) string {
+			return i18n.T(l, "assistant-settings_tool.change_machine_fallbacks", i18n.Args{"before": show(l, before), "after": show(l, value)})
+		},
+		cardDiff: func(l i18n.Lang) *settings.CardDiff {
+			return settings.NewCardDiff(l, []settings.CardDiffGroup{{
+				Title:  i18n.T(l, "assistant-settings_tool.title_machine_fallbacks"),
+				Fields: []settings.CardDiffField{settings.DiffField(settings.DiffLabel(l, "order"), show(l, before), show(l, value))},
+			}})
+		},
+		apply: func(ctx context.Context) (string, error) {
+			if _, err := s.updateSettings(ctx, func(v *Settings) error { v.MachineFallbacks = value; return nil }); err != nil {
+				return "", err
+			}
+			s.settingsChanged(ctx)
+			return savedMsg, nil
+		}, reversible: s.settingsReversible(ctx, settings.NonNilStrings(before), settings.NonNilStrings(value), func(v Settings) any { return v.MachineFallbacks },
+			func(v *Settings) error { v.MachineFallbacks = value; return nil }, savedMsg, nil)}, nil
 }
 
 func (s *Service) setMachineFallbackMinutes(ctx context.Context, raw json.RawMessage) (*ownChange, error) {

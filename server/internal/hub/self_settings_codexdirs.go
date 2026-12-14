@@ -74,7 +74,7 @@ func (h *Hub) addBlockedCodexDir(ctx context.Context, v json.RawMessage) (*selfC
 		return &selfChange{summary: p + " is already blocked on " + m.cfg.ID + "."}, nil
 	}
 	return &selfChange{
-		summary: i18n.T(h.userLang(), "hub-self_settings_codexdirs.block", i18n.Args{"machine": m.name(), "path": p}),
+		summary: i18n.T(h.userLang(), "hub-self_settings_codexdirs.block", i18n.Args{"machine": m.settingComputerName(), "path": p}),
 		apply: func(ctx context.Context, _ map[string]string) (string, error) {
 			now, err := m.readBlockedCodexDirs(ctx)
 			if err != nil {
@@ -106,7 +106,7 @@ func (h *Hub) removeBlockedCodexDir(ctx context.Context, id string) (*selfChange
 		return nil, fmt.Errorf("%s is not blocked on %s (get lists the patterns)", p, m.cfg.ID)
 	}
 	return &selfChange{
-		summary: i18n.T(h.userLang(), "hub-self_settings_codexdirs.unblock", i18n.Args{"machine": m.name(), "path": p}),
+		summary: i18n.T(h.userLang(), "hub-self_settings_codexdirs.unblock", i18n.Args{"machine": m.settingComputerName(), "path": p}),
 		apply: func(ctx context.Context, _ map[string]string) (string, error) {
 			now, err := m.readBlockedCodexDirs(ctx)
 			if err != nil {
