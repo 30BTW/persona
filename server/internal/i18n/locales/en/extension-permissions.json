@@ -99,7 +99,7 @@
   "scope_notify": "Send notifications to your devices",
   "scope_push_grading": "Manage its push grading layer and preview grading decisions",
   "scope_assistant_ask": "Start Persona chats and read chat activity",
-  "scope_spaces": "Manage your spaces and SPACE.md, and list their chats (title and latest message)",
+  "scope_spaces": "Manage your spaces and SPACE.md, list their chats (title and latest message), and appoint a space's supervisor (this gives that chat the supervisor role and its tools)",
   "scope_assistant_read": "Read your Persona chats (your messages and its replies)",
   "scope_activity_owner_activity": "Read hourly counts of your messages to Persona",
   "scope_activity_owner_words": "Read messages you wrote to Persona",

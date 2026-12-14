@@ -99,7 +99,7 @@
   "scope_notify": "デバイスに通知を送信",
   "scope_push_grading": "自身の通知グレーディングレイヤーを管理し、判定をプレビュー",
   "scope_assistant_ask": "Persona の会話を開始して会話の動きを読み取り",
-  "scope_spaces": "スペースと SPACE.md を管理し、スペース内のチャット（タイトルと最新メッセージ）を一覧表示",
+  "scope_spaces": "スペースと SPACE.md を管理し、スペース内のチャット（タイトルと最新メッセージ）を一覧表示し、スペースの担当を任命（そのチャットに担当の役割とツールを付与）",
   "scope_assistant_read": "Persona との会話を読み取り（あなたのメッセージとその返信）",
   "scope_activity_owner_activity": "Persona に送ったメッセージの時間別件数を読み取る",
   "scope_activity_owner_words": "あなたが Persona に書いたメッセージを読み取る",

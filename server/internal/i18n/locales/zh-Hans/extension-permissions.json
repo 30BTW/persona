@@ -99,7 +99,7 @@
   "scope_notify": "给你的设备发通知",
   "scope_push_grading": "管理自己的推送分级配置层，并预演分级结果",
   "scope_assistant_ask": "给 Persona 开对话、读对话动态",
-  "scope_spaces": "管理你的空间和 SPACE.md，并列出空间里的对话（标题和最新消息）",
+  "scope_spaces": "管理你的空间和 SPACE.md，列出空间里的对话（标题和最新消息），并任命空间主管（会给该对话主管角色和工具）",
   "scope_assistant_read": "读你和 Persona 的对话（你的消息和它的回复）",
   "scope_activity_owner_activity": "读取你每小时向 Persona 发送的消息数",
   "scope_activity_owner_words": "读取你写给 Persona 的消息",
