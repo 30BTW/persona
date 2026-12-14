@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -42,13 +43,6 @@ var (
 	// unknown risk falls back here: what lark-cli reports wins. Each is "Risk: read" in lark-cli 1.0.54.
 	larkCLIKnownReads = map[string]bool{"docs/+fetch": true, "contact/+search-user": true, "im/+chat-messages-list": true, "im/+messages-search": true,
 		"im/+messages-mget": true, "im/+threads-messages-list": true, "im/+chat-search": true}
-	// larkCLIReadVerbs name what a command does when lark-cli cannot be asked (#11193): a shortcut (`calendar +agenda`,
-	// `task +get-my-tasks`, `im +chat-messages-list`) or a generated method (`calendar events list`) named by one of them
-	// only reads. A shortcut may carry the verb as its whole name or after its last "-"; only get and list also lead a
-	// name. Any other name, a send / reply / create / update / delete included, stays a write.
-	larkCLIReadVerbs      = map[string]bool{"fetch": true, "agenda": true, "search": true, "list": true, "get": true, "mget": true}
-	larkCLILeadReadVerbs  = map[string]bool{"get": true, "list": true}
-	larkCLIMethodReadVerb = map[string]bool{"list": true, "get": true, "search": true, "mget": true, "batch_get": true}
 	// larkCLILocalDownloads read message resources and save them to disk. The CLI rates the save a write.
 	larkCLILocalDownloads = map[string]bool{"im/+messages-resources-download": true}
 	larkCLIDownloadOutput = lazyre.New(`^(?:/tmp/)?lark-im-resources/[A-Za-z0-9_][A-Za-z0-9._-]{0,199}$`)
@@ -318,27 +312,7 @@ func larkCLIQRCodeOutputSafe(out string, opts larkDownloadOpts) bool {
 	return filepath.Dir(filepath.Dir(out)) == "/tmp" && safeLarkCLITempOutput(out)
 }
 
-// larkCLINamedRead says a lark-cli command's name marks it a read (larkCLIReadVerbs), for when lark-cli gives no risk
-// level: `<service> +<shortcut>` or `<service> <resource…> <method>`. Only the fallback: what lark-cli reports wins.
-func larkCLINamedRead(words []string) bool {
-	if len(words) < 2 {
-		return false
-	}
-	last := words[len(words)-1]
-	if name, shortcut := strings.CutPrefix(last, "+"); shortcut {
-		if len(words) != 2 || name == "" {
-			return false
-		}
-		parts := strings.Split(name, "-")
-		return larkCLIReadVerbs[parts[len(parts)-1]] || len(parts) > 1 && larkCLILeadReadVerbs[parts[0]]
-	}
-	for _, w := range words {
-		if strings.HasPrefix(w, "+") {
-			return false
-		}
-	}
-	return len(words) >= 3 && larkCLIMethodReadVerb[last]
-}
+func larkCLINamedRead(words []string) bool { return larkgateport.NamedRead(words) }
 
 // larkCLIDownloadFlags are the flags of `im +messages-resources-download` (lark-cli 1.0.91 --help), true for those
 // that take a value. The command has no -o: lark-cli rejects it today, but a later version may add one, so a word the

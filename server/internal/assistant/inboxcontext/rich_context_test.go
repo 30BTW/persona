@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -186,5 +187,166 @@ func TestBuildRichContextReturnsNilWhenEmpty(t *testing.T) {
 	snap := NewItemSnapshot("mail:1", "mail", "mail", "Hello", "Sam", "Hi there", "Hi there", "", "", "", "", time.Now())
 	if got := BuildRichContext(nil, snap, nil, nil, "Alex", "", time.UTC, time.Now(), false, AgentSends{}); got != nil {
 		t.Fatalf("expected nil when no enrichment exists, got %+v", got)
+	}
+}
+
+func TestBuildRichContextPeerLexiconGrounding(t *testing.T) {
+	store, err := kb.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := &kb.Engine{Store: store}
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)
+
+	longProjSummary := strings.Repeat("Detailed compressed project summary line for peer lexicon grounding test.\n", 8)
+	_ = store.PutProject(&kb.Project{
+		Slug: "sync-core", Name: "Sync Core", Status: "active",
+	})
+	_ = store.PutSummary(kb.KindProject, "sync-core", longProjSummary)
+
+	activeChat := &kb.Chat{
+		ID: kb.ChatID("chatconn", "rich_active"), Source: "chatconn", SourceID: "rich_active",
+		Kind: "group", Name: "Sync Core Room", Projects: []string{"sync-core"},
+	}
+	absentChat := &kb.Chat{
+		ID: kb.ChatID("chatconn", "rich_absent"), Source: "chatconn", SourceID: "rich_absent",
+		Kind: "dm", Name: "Quiet Peer", Projects: []string{"sync-core"},
+	}
+	_ = store.PutChat(activeChat)
+	_ = store.PutChat(absentChat)
+	_ = store.AppendMessages(activeChat, []kb.Line{
+		{At: now.Add(-12 * time.Hour), Sender: "Sam", Text: "Old sync-core keyword match line 1"},
+		{At: now.Add(-11 * time.Hour), Sender: "Sam", Text: "Old sync-core keyword match line 2"},
+		{At: now.Add(-10 * time.Hour), Sender: "Sam", Text: "Old sync-core keyword match line 3"},
+		{At: now.Add(-9 * time.Hour), Sender: "Sam", Text: "Old sync-core keyword match line 4"},
+		{At: now.Add(-8 * time.Hour), Sender: "Sam", Text: "Old sync-core keyword match line 5"},
+		{At: now.Add(-7 * time.Hour), Sender: "Sam", Text: "Old sync-core keyword match line 6"},
+		{At: now.Add(-4 * time.Hour), Sender: "Mia", Text: "Recent casual peer wording one"},
+		{At: now.Add(-3 * time.Hour), Sender: "Leo", Text: "Recent casual peer wording two"},
+		{At: now.Add(-2 * time.Hour), Sender: "Mia", Text: "Recent casual peer wording three"},
+		{At: now.Add(-1 * time.Hour), Sender: "Alex", Text: "Recent casual owner wording four"},
+	})
+
+	// Active peer chat: newest 4 peer turns are always retained alongside keyword matches (up to 10 lines),
+	// and KB Project summary budget tightens from 450 to 280 runes.
+	snapActive := NewItemSnapshot(
+		"chatconn:ra1", "chatconn", "group", "Sync Core Room", "Mia",
+		"sync-core check?", "14:55 Mia: sync-core check?", activeChat.ID, "", "", "", now,
+	)
+	gotActive := BuildRichContext(eng, snapActive, nil, nil, "Alex", "English", time.UTC, now, false, NewAgentSends(nil, true))
+	if gotActive == nil {
+		t.Fatal("expected non-nil active rich context")
+	}
+	for _, want := range []string{
+		"Recent casual peer wording one",
+		"Recent casual peer wording two",
+		"Recent casual peer wording three",
+		"Recent casual owner wording four",
+		"Old sync-core keyword match line 6",
+	} {
+		if !strings.Contains(gotActive.ExtraHistory, want) {
+			t.Errorf("RichContext ExtraHistory missing %q:\n%s", want, gotActive.ExtraHistory)
+		}
+	}
+	if len(gotActive.Projects) != 1 {
+		t.Fatalf("expected 1 project, got %+v", gotActive.Projects)
+	}
+	if rc := utf8.RuneCountInString(gotActive.Projects[0].Summary); rc > richProjectSummaryLimitPeer {
+		t.Errorf("active rich Project Summary = %d runes, want <= %d", rc, richProjectSummaryLimitPeer)
+	}
+
+	// Absent peer chat: full 450-rune project summary budget preserved as fallback.
+	snapAbsent := NewItemSnapshot(
+		"chatconn:ra2", "chatconn", "dm", "Quiet Peer", "Sam",
+		"sync-core check?", "14:55 Sam: sync-core check?", absentChat.ID, "", "", "", now,
+	)
+	gotAbsent := BuildRichContext(eng, snapAbsent, nil, nil, "Alex", "English", time.UTC, now, false, NewAgentSends(nil, true))
+	if gotAbsent == nil || len(gotAbsent.Projects) != 1 {
+		t.Fatalf("expected 1 fallback project, got %+v", gotAbsent)
+	}
+	if rc := utf8.RuneCountInString(gotAbsent.Projects[0].Summary); rc <= richProjectSummaryLimitPeer || rc > richProjectSummaryLimit {
+		t.Errorf("fallback rich Project Summary = %d runes, want (%d, %d]", rc, richProjectSummaryLimitPeer, richProjectSummaryLimit)
+	}
+
+	// Trivial acks ("ok", "收到") or unreadable sent-as-user ledger (agentSent.unread) MUST NOT
+	// tighten rich project summaries, and short acks already in itemContext are deduplicated.
+	trivialChat := &kb.Chat{
+		ID: kb.ChatID("chatconn", "rich_trivial"), Source: "chatconn", SourceID: "rich_trivial",
+		Kind: "dm", Name: "Trivial Peer", Projects: []string{"sync-core"},
+	}
+	_ = store.PutChat(trivialChat)
+	_ = store.AppendMessages(trivialChat, []kb.Line{
+		{At: now.Add(-2 * time.Hour), Sender: "Sam", Text: "收到"},
+		{At: now.Add(-1 * time.Hour), Sender: "Sam", Text: "ok"},
+	})
+	snapTrivial := NewItemSnapshot(
+		"chatconn:ra3", "chatconn", "dm", "Trivial Peer", "Sam",
+		"sync-core check?", "14:50 Sam: ok\n14:55 Sam: sync-core check?", trivialChat.ID, "", "", "", now,
+	)
+	gotTrivial := BuildRichContext(eng, snapTrivial, nil, nil, "Alex", "English", time.UTC, now, false, NewAgentSends(nil, true))
+	if gotTrivial == nil || len(gotTrivial.Projects) != 1 {
+		t.Fatalf("expected trivial rich context, got %+v", gotTrivial)
+	}
+	if strings.Contains(gotTrivial.ExtraHistory, "Sam: ok") {
+		t.Errorf("short \"ok\" already in itemContext must be deduplicated from ExtraHistory:\n%s", gotTrivial.ExtraHistory)
+	}
+	if rc := utf8.RuneCountInString(gotTrivial.Projects[0].Summary); rc <= richProjectSummaryLimitPeer || rc > richProjectSummaryLimit {
+		t.Errorf("trivial ack rich Project Summary must keep full budget, got %d runes", rc)
+	}
+	gotUnread := BuildRichContext(eng, snapActive, nil, nil, "Alex", "English", time.UTC, now, false, NewAgentSends(nil, false))
+	if gotUnread == nil || len(gotUnread.Projects) != 1 {
+		t.Fatalf("expected unread-ledger rich context, got %+v", gotUnread)
+	}
+	if rc := utf8.RuneCountInString(gotUnread.Projects[0].Summary); rc <= richProjectSummaryLimitPeer || rc > richProjectSummaryLimit {
+		t.Errorf("unread-ledger rich Project Summary must keep full budget, got %d runes", rc)
+	}
+
+	// Rune budget priority: 6 long old keyword-matched lines + 4 newest peer turns must preserve
+	// all 4 newest peer turns in chronological order within richExtraHistoryLimit.
+	budgetChat := &kb.Chat{
+		ID: kb.ChatID("chatconn", "rich_budget"), Source: "chatconn", SourceID: "rich_budget",
+		Kind: "group", Name: "Rich Budget Room", Projects: []string{"sync-core"},
+	}
+	_ = store.PutChat(budgetChat)
+	longPad := strings.Repeat("detailed sync-core benchmark trace ", 5) // ~175 runes
+	_ = store.AppendMessages(budgetChat, []kb.Line{
+		{At: now.Add(-12 * time.Hour), Sender: "Sam", Text: "Old rich-kw-1 " + longPad},
+		{At: now.Add(-11 * time.Hour), Sender: "Sam", Text: "Old rich-kw-2 " + longPad},
+		{At: now.Add(-10 * time.Hour), Sender: "Sam", Text: "Old rich-kw-3 " + longPad},
+		{At: now.Add(-9 * time.Hour), Sender: "Sam", Text: "Old rich-kw-4 " + longPad},
+		{At: now.Add(-8 * time.Hour), Sender: "Sam", Text: "Old rich-kw-5 " + longPad},
+		{At: now.Add(-7 * time.Hour), Sender: "Sam", Text: "Old rich-kw-6 " + longPad},
+		{At: now.Add(-4 * time.Hour), Sender: "Mia", Text: "Latest rich peer turn 1: canary is looking green now."},
+		{At: now.Add(-3 * time.Hour), Sender: "Leo", Text: "Latest rich peer turn 2: queue depth dropped back to baseline."},
+		{At: now.Add(-2 * time.Hour), Sender: "Mia", Text: "Latest rich peer turn 3: ready to cut the release tag."},
+		{At: now.Add(-1 * time.Hour), Sender: "Alex", Text: "Latest rich peer turn 4: tagging right after smoke passes."},
+	})
+	snapBudget := NewItemSnapshot(
+		"chatconn:ra4", "chatconn", "group", "Rich Budget Room", "Mia",
+		"sync-core benchmark?", "14:55 Mia: sync-core benchmark?", budgetChat.ID, "", "", "", now,
+	)
+	gotBudget := BuildRichContext(eng, snapBudget, nil, nil, "Alex", "English", time.UTC, now, false, NewAgentSends(nil, true))
+	if gotBudget == nil {
+		t.Fatal("expected non-nil rich budget context")
+	}
+	if rc := utf8.RuneCountInString(gotBudget.ExtraHistory); rc > richExtraHistoryLimit {
+		t.Errorf("Rich ExtraHistory exceeded rune cap: %d > %d", rc, richExtraHistoryLimit)
+	}
+	lastPos := -1
+	for _, want := range []string{
+		"Old rich-kw-6",
+		"Latest rich peer turn 1:",
+		"Latest rich peer turn 2:",
+		"Latest rich peer turn 3:",
+		"Latest rich peer turn 4:",
+	} {
+		idx := strings.Index(gotBudget.ExtraHistory, want)
+		if idx < 0 {
+			t.Fatalf("Rich ExtraHistory dropped %q:\n%s", want, gotBudget.ExtraHistory)
+		}
+		if idx <= lastPos {
+			t.Fatalf("Rich ExtraHistory is not in chronological order around %q:\n%s", want, gotBudget.ExtraHistory)
+		}
+		lastPos = idx
 	}
 }

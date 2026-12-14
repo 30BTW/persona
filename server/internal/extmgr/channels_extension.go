@@ -105,7 +105,7 @@ func (h *Manager) channelSendPiece(ctx context.Context, id string, p channel.Sen
 	if errors.Is(err, errCannotSend) {
 		return out, &rpc.Error{Code: assistantwire.CodeCannotSend, Message: err.Error()}
 	}
-	if err == nil && ok {
+	if err == nil && ok && pc.item.Kind == channel.KindMention {
 		h.recordMentionSent(ctx, pc, p, out, card) // a mention channel answers as the owner (#28305)
 	}
 	return out, err

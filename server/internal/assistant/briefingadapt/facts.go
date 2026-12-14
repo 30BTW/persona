@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/todohandoff"
+	"github.com/nwverse/persona/server/internal/entityref"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -213,7 +215,9 @@ func (r *Runner) ModelText(f *modapi.BriefSnapshot) string {
 	b.ProgressTotal, b.Leaders = f.ProgressTotal, f.Leaders
 	b.Directions, b.DisabledRoutines = f.Directions, f.DisabledRoutines
 	b.InboxWaiting, b.InboxDue = f.InboxWaiting, f.InboxDue
-	b.Briefs, b.BriefsDone, b.Day = f.Briefs, f.BriefsDone, f.Day
+	b.Briefs = r.projectBriefTasksForHuman(f.Briefs)
+	b.BriefsDone = r.projectBriefTasksForHuman(f.BriefsDone)
+	b.Day = f.Day
 	b.Setup = f.Setup.Lines()
 	b.Captures = f.Captures
 	if len(f.DeferredSupervision) > 0 {
@@ -233,6 +237,43 @@ func (r *Runner) ModelText(f *modapi.BriefSnapshot) string {
 		text += "\n" + incomplete(f.Lang)
 	}
 	return text
+}
+
+// ProjectHandoffForHuman formats a sub-agent or stage report for human-facing briefings while
+// keeping raw machine evidence/IDs out and logging anonymous internal-key leak counts when detected.
+func (r *Runner) ProjectHandoffForHuman(summary string, evidence []string, refs []entityref.Ref) (string, int) {
+	human, leaks := todohandoff.ProjectReportForHuman(summary, evidence, refs)
+	if leaks > 0 && r != nil && r.logf != nil {
+		r.logf("briefing: visiblewrite handoff internal_key_leaks=%d", leaks)
+	}
+	return human, leaks
+}
+
+func (r *Runner) projectBriefTasksForHuman(tasks []modapi.BriefTask) []modapi.BriefTask {
+	if len(tasks) == 0 {
+		return tasks
+	}
+	var out []modapi.BriefTask
+	totalLeaks := 0
+	for i, t := range tasks {
+		words, wLeaks := todohandoff.ProjectBriefWordsForHuman(t.Words)
+		nowText, nLeaks := todohandoff.ProjectBriefLineForHuman(t.Now)
+		totalLeaks += wLeaks + nLeaks
+		if words != t.Words || nowText != t.Now {
+			if out == nil {
+				out = slices.Clone(tasks)
+			}
+			out[i].Words = words
+			out[i].Now = nowText
+		}
+	}
+	if totalLeaks > 0 && r != nil && r.logf != nil {
+		r.logf("briefing: visiblewrite handoff internal_key_leaks=%d", totalLeaks)
+	}
+	if out != nil {
+		return out
+	}
+	return tasks
 }
 
 func (r *Runner) confirmationSummary(lang string, c modapi.BriefConfirmations) string {

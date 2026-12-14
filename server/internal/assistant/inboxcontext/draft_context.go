@@ -17,24 +17,28 @@ import (
 // Bounded context budgets for on-demand AI draft replies (POST /api/v1/inbox/{id}/draft).
 // Kept strictly local (KB files + in-memory todos) and token-bounded so latency stays low.
 const (
-	draftChatSummaryLimit     = 1600
-	draftPersonInfoLimit      = 400
-	draftProjectSummaryBroad  = 450
-	draftProjectSummaryFocus  = 500
-	draftProjectMaxBroad      = 4
-	draftProjectMaxFocus      = 3
-	draftProjectMaxSmallChat  = 2
-	draftProjectLogLines      = 2
-	draftTaskMax              = 6
-	draftTaskDetailLimit      = 120
-	draftHistoryWindowDays    = 21
-	draftHistoryReadBytes     = 16 << 10
-	draftExtraHistoryLimit    = 1000
-	draftExtraHistoryMaxLines = 6
-	draftOwnerStyleMaxSamples = 6
-	draftOwnerStyleSampleMax  = 90
-	draftOwnerStyleTotalLimit = 450
-	draftRecentDoneWindow     = 72 * time.Hour
+	draftChatSummaryLimit           = 1600
+	draftChatSummaryLimitPeerActive = 700
+	draftPersonInfoLimit            = 400
+	draftProjectSummaryBroad        = 450
+	draftProjectSummaryBroadPeer    = 280
+	draftProjectSummaryFocus        = 500
+	draftProjectSummaryFocusPeer    = 300
+	draftProjectMaxBroad            = 4
+	draftProjectMaxFocus            = 3
+	draftProjectMaxSmallChat        = 2
+	draftProjectLogLines            = 2
+	draftTaskMax                    = 6
+	draftTaskDetailLimit            = 120
+	draftHistoryWindowDays          = 21
+	draftHistoryReadBytes           = 16 << 10
+	draftExtraHistoryLimit          = 1400
+	draftExtraHistoryMaxLines       = 10
+	draftPeerRecentMinTurns         = 4
+	draftOwnerStyleMaxSamples       = 6
+	draftOwnerStyleSampleMax        = 90
+	draftOwnerStyleTotalLimit       = 450
+	draftRecentDoneWindow           = 72 * time.Hour
 )
 
 var (
@@ -154,10 +158,24 @@ func BuildDraftContext(
 			person = nil
 		}
 
+		if chat != nil && chat.ID != "" && !agentSent.unread && !anchor.IsZero() {
+			wantStyle := includeOwnerStyle && exactChatID && chat.Kind != "bot"
+			extraHistory, ownerStyle := extractDraftHistoryAndStyle(
+				e.Store, chat.ID, snap.contextText, queryText, owner, language, anchor, wantStyle, agentSent,
+			)
+			bg.ExtraHistory = extraHistory
+			bg.OwnerStyle = ownerStyle
+		}
+		hasPeerLexicon := hasSubstantialPeerLexicon(bg.ExtraHistory, snap.contextText, agentSent.unread)
+
 		if chat != nil {
 			if sum := SanitizeContextText(e.Store.Summary(kb.KindChat, chat.ID)); sum != "" {
+				chatLimit := draftChatSummaryLimit
+				if hasPeerLexicon {
+					chatLimit = draftChatSummaryLimitPeerActive
+				}
 				bg.ChatName = SanitizeContextLine(chat.Name)
-				bg.ChatSummary = clipLines(sum, draftChatSummaryLimit)
+				bg.ChatSummary = clipLines(sum, chatLimit)
 			}
 		}
 
@@ -168,18 +186,9 @@ func BuildDraftContext(
 			}
 		}
 
-		projects, slugs := selectDraftProjects(e.Store, chat, person, queryText, snap.contextText, anchor, broad, language)
+		projects, slugs := selectDraftProjects(e.Store, chat, person, queryText, snap.contextText, anchor, broad, hasPeerLexicon, language)
 		bg.Projects = projects
 		selectedProjectSlugs = slugs
-
-		if chat != nil && chat.ID != "" && !agentSent.unread && !anchor.IsZero() {
-			wantStyle := includeOwnerStyle && exactChatID && chat.Kind != "bot"
-			extraHistory, ownerStyle := extractDraftHistoryAndStyle(
-				e.Store, chat.ID, snap.contextText, queryText, owner, language, anchor, wantStyle, agentSent,
-			)
-			bg.ExtraHistory = extraHistory
-			bg.OwnerStyle = ownerStyle
-		}
 	}
 
 	bg.Tasks = selectDraftTasks(tasks, enrichOpenTask, snap.linkedTodoID, selectedProjectSlugs, queryText, anchor, broad, language)
@@ -409,7 +418,7 @@ func selectDraftProjects(
 	person *kb.Person,
 	queryText, contextText string,
 	anchor time.Time,
-	broad bool,
+	broad, hasPeerLexicon bool,
 	language string,
 ) ([]prompts.InboxDraftProject, map[string]bool) {
 	chatProjects := map[string]bool{}
@@ -494,10 +503,17 @@ func selectDraftProjects(
 
 	maxProjects := draftProjectMaxSmallChat
 	sumLimit := draftProjectSummaryFocus
+	if hasPeerLexicon {
+		sumLimit = draftProjectSummaryFocusPeer
+	}
 	switch {
 	case broad:
 		maxProjects = draftProjectMaxBroad
-		sumLimit = draftProjectSummaryBroad
+		if hasPeerLexicon {
+			sumLimit = draftProjectSummaryBroadPeer
+		} else {
+			sumLimit = draftProjectSummaryBroad
+		}
 	case cands[0].directHit || cands[0].contextHit:
 		maxProjects = draftProjectMaxFocus
 	}
@@ -807,9 +823,9 @@ func extractDraftHistoryAndStyle(
 		slices.Reverse(style)
 	}
 
-	// 2. Supplement earlier messages from THIS same chat when:
-	//    (a) query mentions a distinctive term not present in the earlier lines of itemContext, or
-	//    (b) itemContext is sparse (< 4 message lines, e.g. connector history fetch failed/502).
+	// 2. Peer-lexicon grounding: always collect recent non-agent human turns from THIS same chat
+	//    not already verbatim in itemContext, combined with keyword-matched earlier messages so
+	//    live peer wording leads the model's lexical window.
 	earlierContext := stripLastLine(itemContext)
 	earlierLower := strings.ToLower(earlierContext)
 	var missingKeywords []string
@@ -820,46 +836,21 @@ func extractDraftHistoryAndStyle(
 	}
 
 	ctxLineCount := countContextMessages(itemContext)
-	var picked []kbChatEntry
-	if len(missingKeywords) > 0 {
-		for _, en := range entries {
-			if isAgentSent(en) || entryAlreadyInContext(en.text, itemContext) || isDraftNoisePlaceholder(en.text) || aiSelfIntroRe.MatchString(en.text) {
-				continue
-			}
-			low := strings.ToLower(en.text)
-			matched := false
-			for _, kw := range missingKeywords {
-				if containsTerm(low, kw) {
-					matched = true
-					break
-				}
-			}
-			if matched {
-				picked = append(picked, en)
-			}
-		}
-		if len(picked) > draftExtraHistoryMaxLines {
-			picked = picked[len(picked)-draftExtraHistoryMaxLines:]
-		}
-	}
-	if len(picked) == 0 && ctxLineCount < 4 {
-		for i := len(entries) - 1; i >= 0 && len(picked) < 5; i-- {
-			en := entries[i]
-			if isAgentSent(en) || entryAlreadyInContext(en.text, itemContext) || isDraftNoisePlaceholder(en.text) || aiSelfIntroRe.MatchString(en.text) {
-				continue
-			}
-			picked = append(picked, en)
-		}
-		slices.Reverse(picked)
-	}
-	if len(picked) == 0 {
-		return "", style
-	}
-
+	ctxBodies := contextBodySet(itemContext)
+	existingNorm := normalizeForContains(itemContext)
 	sep := draftColonSep(language)
-	var b strings.Builder
-	usedRunes := 0
-	for _, en := range picked {
+
+	type formattedDraftEntry struct {
+		ordinal int
+		line    string
+		runes   int
+		text    string
+	}
+	formatted := make([]formattedDraftEntry, 0, len(entries))
+	for _, en := range entries {
+		if isAgentSent(en) || entryAlreadyInContext(en.text, itemContext, ctxBodies, existingNorm) || isDraftNoisePlaceholder(en.text) || aiSelfIntroRe.MatchString(en.text) {
+			continue
+		}
 		cleanText := sanitizeDraftStyleTags(clipRunes(SanitizeContextLine(en.text), 200))
 		if cleanText == "" {
 			continue
@@ -873,18 +864,79 @@ func extractDraftHistoryAndStyle(
 			sender = en.sender
 		}
 		line := fmt.Sprintf("[%s] %s%s%s", stamp, sender, sep, cleanText)
-		addRunes := utf8.RuneCountInString(line)
-		if b.Len() > 0 {
-			addRunes++ // '\n'
+		formatted = append(formatted, formattedDraftEntry{
+			ordinal: len(formatted),
+			line:    line,
+			runes:   utf8.RuneCountInString(line),
+			text:    en.text,
+		})
+	}
+	if len(formatted) == 0 {
+		return "", style
+	}
+
+	// Reserve rune budget for the newest non-agent human peer turns FIRST, then allocate remaining
+	// line and rune budget to earlier keyword-matched lines, and finally sort chronologically.
+	used := make(map[int]bool, draftExtraHistoryMaxLines)
+	chosen := make([]formattedDraftEntry, 0, min(len(formatted), draftExtraHistoryMaxLines))
+	usedRunes := 0
+	tryPick := func(idx int) bool {
+		if used[idx] || len(chosen) >= draftExtraHistoryMaxLines {
+			return false
 		}
-		if usedRunes+addRunes > draftExtraHistoryLimit {
-			break
+		add := formatted[idx].runes
+		if len(chosen) > 0 {
+			add++ // '\n'
 		}
-		if b.Len() > 0 {
+		if usedRunes+add > draftExtraHistoryLimit {
+			return false
+		}
+		used[idx] = true
+		chosen = append(chosen, formatted[idx])
+		usedRunes += add
+		return true
+	}
+
+	recentTarget := draftPeerRecentMinTurns
+	if ctxLineCount < 4 {
+		recentTarget = 5
+	}
+	recentPicked := 0
+	for i := len(formatted) - 1; i >= 0 && recentPicked < recentTarget; i-- {
+		if tryPick(i) {
+			recentPicked++
+		}
+	}
+	if len(missingKeywords) > 0 && len(chosen) < draftExtraHistoryMaxLines {
+		for i := len(formatted) - 1; i >= 0 && len(chosen) < draftExtraHistoryMaxLines; i-- {
+			if used[i] {
+				continue
+			}
+			low := strings.ToLower(formatted[i].text)
+			matched := false
+			for _, kw := range missingKeywords {
+				if containsTerm(low, kw) {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				tryPick(i)
+			}
+		}
+	}
+	if len(chosen) == 0 {
+		return "", style
+	}
+	slices.SortFunc(chosen, func(a, b formattedDraftEntry) int {
+		return cmp.Compare(a.ordinal, b.ordinal)
+	})
+	var b strings.Builder
+	for i, fe := range chosen {
+		if i > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(line)
-		usedRunes += addRunes
+		b.WriteString(fe.line)
 	}
 	return strings.TrimSpace(b.String()), style
 }
@@ -937,10 +989,7 @@ func countContextMessages(ctx string) int {
 	n := 0
 	for _, line := range strings.Split(ctx, "\n") {
 		l := strings.TrimSpace(line)
-		if l == "" ||
-			strings.HasPrefix(l, "飞书会话：") || strings.HasPrefix(l, "（已编辑）") || // i18n-ignore: Chinese connector context metadata prefix
-			strings.HasPrefix(l, "Lark chat:") || strings.HasPrefix(l, "(edited)") ||
-			strings.HasPrefix(l, "（編集済み）") { // i18n-ignore: Japanese connector context metadata prefix
+		if isContextMetadataLine(l) {
 			continue
 		}
 		if strings.HasPrefix(l, "[") || strings.Contains(l, "：") || strings.Contains(l, ": ") { // i18n-ignore: message speaker separator
@@ -948,19 +997,4 @@ func countContextMessages(ctx string) int {
 		}
 	}
 	return n
-}
-
-func entryAlreadyInContext(text, itemContext string) bool {
-	first := collapseSpaces(text)
-	if utf8.RuneCountInString(first) < 4 {
-		return false
-	}
-	probe := clipRunes(first, 40)
-	if probe == "" {
-		return false
-	}
-	if strings.Contains(itemContext, probe) {
-		return true
-	}
-	return strings.Contains(normalizeForContains(itemContext), normalizeForContains(probe))
 }

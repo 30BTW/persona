@@ -143,7 +143,11 @@ func (slot Installation) ReadTool(ctx context.Context, name string) (proto.Tool,
 func (slot Installation) CallReadTool(ctx context.Context, machine, session, name string, args json.RawMessage, assistant bool) proto.ToolResult {
 	tool, runtime := slot.readTool(name)
 	if runtime != nil && (assistant || tool.agents) && slot.host.extensionCallAllowed(ctx, assistant) {
-		return runtime.invokeMCPTool(ctx, asker{machine, session}, tool, args, assistant)
+		res := runtime.invokeMCPTool(ctx, asker{machine, session}, tool, args, assistant)
+		if !res.IsError {
+			observeMCPToolWrite(string(tool.item.ID), tool.item, tool.item.Access == wire.MCPToolAccessWrite, args, slot.host.logf)
+		}
+		return res
 	}
 	return proto.TextResult("extension tool unavailable", true)
 }
@@ -187,7 +191,11 @@ func (h *Manager) ExtensionAssistantTool(name string) bool {
 // held and woken (Hold + Wait) before the call; the call itself is bounded by mcpToolCallTimeout. Errors are mapped
 // to model-facing text with the tool name, as connector errors are; nothing here retries.
 func (h *Manager) callMCPTool(ctx context.Context, by asker, t offeredTool, args json.RawMessage, assistant bool) proto.ToolResult {
-	return h.extensions.get(t.ext.Record.ID).invokeMCPTool(ctx, by, t, args, assistant)
+	res := h.extensions.get(t.ext.Record.ID).invokeMCPTool(ctx, by, t, args, assistant)
+	if !res.IsError {
+		observeMCPToolWrite(string(t.item.ID), t.item, t.item.Access == wire.MCPToolAccessWrite, args, h.logf)
+	}
+	return res
 }
 
 func (hp *hubExtension) invokeMCPTool(ctx context.Context, by asker, t offeredTool, args json.RawMessage, assistant bool) proto.ToolResult {

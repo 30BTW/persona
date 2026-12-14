@@ -323,3 +323,42 @@ func TestStampSentVoiceMetaAttachesAnonymousObservationsDecoupledFromGate(t *tes
 		t.Fatalf("github connector observations = %+v, want only BARE_MR_REF:1", ghRow.LintHits)
 	}
 }
+
+func TestMergeAndMetaObservations(t *testing.T) {
+	// AttachObservationsWithMeta honors connector-supplied HandlePrefixes and Autolinks without mutating caller slices.
+	prefixes := []string{"ch_", "usr_"}
+	autolinks := []string{"!"}
+	got := AttachObservationsWithMeta(nil, "Check ch_9f8e7d6c and !258 for task 305132802.", "examplechat", prefixes, autolinks)
+	if got == nil || len(got.Observations) != 2 {
+		t.Fatalf("AttachObservationsWithMeta = %+v, want 2 observations (OPAQUE_HANDLE + BARE_LABELED_ENTITY_ID, !258 exempted)", got)
+	}
+	if got.Observations[0].Code != proto.VoiceLintObservationCodeBARELABELEDENTITYID ||
+		got.Observations[1].Code != proto.VoiceLintObservationCodeRAWINTERNALHANDLE {
+		t.Fatalf("unexpected observation codes: %+v", got.Observations)
+	}
+
+	// Clean text preserves nil.
+	if clean := AttachObservationsWithMeta(nil, "All clear!", "examplechat", prefixes, autolinks); clean != nil {
+		t.Fatalf("clean text must keep LintHits nil, got %+v", clean)
+	}
+
+	// MergeObservations is idempotent and does not mutate input report.
+	base := &proto.VoiceLintReport{
+		Lang: proto.VoiceLintLangEn,
+		Observations: []proto.VoiceLintObservation{
+			{Code: proto.VoiceLintObservationCodeBAREMRREF, Count: 1},
+		},
+	}
+	merged := MergeObservations(base, proto.VoiceLintLangEn, []proto.VoiceLintObservation{
+		{Code: proto.VoiceLintObservationCodeBAREMRREF, Count: 1},
+		{Code: proto.VoiceLintObservationCodeRAWINTERNALHANDLE, Count: 2},
+	})
+	if len(base.Observations) != 1 {
+		t.Fatalf("MergeObservations mutated input base report: %+v", base.Observations)
+	}
+	if merged == nil || len(merged.Observations) != 2 ||
+		merged.Observations[0].Code != proto.VoiceLintObservationCodeBAREMRREF || merged.Observations[0].Count != 1 ||
+		merged.Observations[1].Code != proto.VoiceLintObservationCodeRAWINTERNALHANDLE || merged.Observations[1].Count != 2 {
+		t.Fatalf("MergeObservations = %+v", merged)
+	}
+}

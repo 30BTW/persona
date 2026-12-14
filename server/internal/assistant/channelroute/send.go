@@ -2,9 +2,18 @@ package channelroute
 
 import (
 	"fmt"
+	"log"
+	"strings"
+	"sync"
 
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/visiblewrite"
+)
+
+var (
+	channelObserveMu   sync.RWMutex
+	channelObserveLogf = log.Printf
 )
 
 // SendPieces delivers the answer in the pieces the channel can hold and attaches images to the last piece.
@@ -16,6 +25,13 @@ func SendPieces(view channel.View, reply channel.SendParams, card proto.ToneCard
 	}
 	if text == "" && len(images) == 0 {
 		return nil
+	}
+	// Evaluate Layer 1 visible-write observation once on the full unsplit text before channel.Split
+	// so cross-piece tokens, code fences, and URLs are never broken across piece boundaries.
+	// KindMention replies are recorded and observed with connector metadata via extmgr.recordMentionSent.
+	var obsRes visiblewrite.Result
+	if view.Kind != channel.KindMention && reply.Kind == channel.OutAnswer && text != "" {
+		obsRes = ObserveReplyText(text, nil, nil)
 	}
 	pieces := channel.Split(text, view.Capabilities.MaxText)
 	for index, piece := range pieces {
@@ -31,5 +47,23 @@ func SendPieces(view channel.View, reply channel.SendParams, card proto.ToneCard
 			return err
 		}
 	}
+	if obsRes.HasFindings() {
+		logChannelObservation(obsRes)
+	}
 	return nil
+}
+
+func logChannelObservation(res visiblewrite.Result) {
+	channelObserveMu.RLock()
+	logf := channelObserveLogf
+	channelObserveMu.RUnlock()
+	if logf == nil {
+		return
+	}
+	obs := res.Observations()
+	codes := make([]string, 0, len(obs))
+	for _, o := range obs {
+		codes = append(codes, fmt.Sprintf("%s:%d", o.Code, o.Count))
+	}
+	logf("visiblewrite: surface=channel_reply tool=%s observations=%s", ReplyTool, strings.Join(codes, ","))
 }

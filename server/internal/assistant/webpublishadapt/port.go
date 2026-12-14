@@ -134,9 +134,10 @@ func (w *stateWaiter) get() (assistantwire.ArtifactStateSettledEvent, bool) {
 
 // Port retains admitted confirmation waiters across program and settings changes.
 type Port struct {
-	host       Host
-	extensions func() any
-	appCall    func(context.Context, string, string, any, any) error
+	host        Host
+	extensions  func() any
+	appCall     func(context.Context, string, string, any, any) error
+	observeLogf func(string, ...any)
 
 	cfgMu       sync.Mutex
 	cfgCached   assistantwire.ArtifactBusConfig
@@ -494,7 +495,11 @@ func (p *Port) execute(ctx context.Context, caller assistantwire.WebPublishCalle
 		}, nil
 
 	case assistantwire.WebPublishActionPublish:
-		return p.executePublish(ctx, hub, cfg, caller, resolved, req)
+		res, err := p.executePublish(ctx, hub, cfg, caller, resolved, req)
+		if err == nil && res.Status != assistantwire.WebPublishOutcomeDeclined && res.Status != assistantwire.WebPublishOutcomeCancelled {
+			p.observePublishVisibleWrite(req)
+		}
+		return res, err
 	case assistantwire.WebPublishActionStateList:
 		return p.executeStateList(ctx, hub, resolved, req)
 	case assistantwire.WebPublishActionStateGet:

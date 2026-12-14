@@ -266,6 +266,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 			!customRuleTightens() &&
 			!writeRestricted && access.LocalNonInbox() &&
 			mode != proto.ModePlan && v.deny == "" && !v.other && len(v.calls) == 1:
+			n.observeCLIWrites(session, cfg.Gates, v.calls)
 			return larkCheckOutcome{
 				decision:   "allow",
 				reason:     gv.humanReason,
@@ -435,6 +436,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		action, grant := access.Mixed(gatewayTier2 == nil && safe, needsApproval, hasUserMessageSend, v.suspectOutbound)
 		switch action {
 		case proto.CommandGateActionAllow:
+			n.observeCLIWrites(session, cfg.Gates, v.calls)
 			if grant {
 				n.grantGateCalls(cfg, session, v.calls, proto.LarkLetThrough{Kind: proto.LarkThroughBypass})
 				return larkCheckOutcome{decision: "allow", reason: "Full access allows this command."}, nil
@@ -464,7 +466,11 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 			if gatewayTier2 != nil && strings.TrimSpace(ix.Summary) == "" {
 				ix.Summary = i18n.T(i18n.From(ctx), "node-larkgate.gateway_approval_needed")
 			}
-			return n.confirmLark(ctx, session, ix, nil, confirmWrites, cfg.OutboundVoiceGate == proto.OutboundVoiceGateModeStrict, title)
+			out, err := n.confirmLark(ctx, session, ix, nil, confirmWrites, cfg.OutboundVoiceGate == proto.OutboundVoiceGateModeStrict, title)
+			if out.decision == "allow" {
+				n.observeCLIWrites(session, cfg.Gates, v.calls)
+			}
+			return out, err
 		}
 		if effectivePolicy.AllowInboxLocalReadOnlyBash &&
 			access.InboxReadOnly() &&
@@ -516,6 +522,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		if v.unsure && !bypass {
 			return larkCheckOutcome{}, nil // reads, but $(…) could run anything: the usual flow asks about the whole command
 		}
+		n.observeCLIWrites(session, cfg.Gates, v.calls)
 		if len(bypassed) > 0 {
 			return larkCheckOutcome{decision: "allow", reason: "Conversation permission mode allows these classified calls."}, nil
 		}
@@ -583,6 +590,7 @@ func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command strin
 		}
 		n.grantGateCalls(cfg, session, bypassed, proto.LarkLetThrough{Kind: proto.LarkThroughBypass})
 		n.grantGateCalls(cfg, session, covered, proto.LarkLetThrough{Kind: proto.LarkThroughAlways})
+		n.observeCLIWrites(session, cfg.Gates, v.calls)
 	}
 	return out, err
 }
@@ -630,7 +638,19 @@ func (n *Node) confirmCustomRule(
 			n.grantGateCalls(cfg, session, v.calls, out.card)
 		}
 	}
+	n.observeCLIWrites(session, cfg.Gates, v.calls)
 	return out, nil
+}
+
+func (n *Node) observeCLIWrites(session string, gates []proto.CommandGate, calls []larkCall) {
+	if n.larkCLIRuntimeSession(session) {
+		return
+	}
+	for _, c := range calls {
+		if c.CLI && !larkCallRead(gates, c) {
+			larkgateport.ObserveLarkCLIWrite(c.Method, c.Path, c.Args, c.Body, n.logf)
+		}
+	}
 }
 
 // grantGateCalls lets calls larkCheck let through for session go once through the gate proxy: those of gates with

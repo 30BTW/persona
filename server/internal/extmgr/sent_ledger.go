@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/larkfamily"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/serve"
@@ -21,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/visiblewrite"
 	"github.com/nwverse/persona/server/internal/voicelint"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -86,12 +88,19 @@ func (h *Manager) recordSent(ctx context.Context, s connector.Sent) {
 	if s.Connector == "mail" && s.Action == mailwire.ToolMove {
 		return // Moving a message between mailboxes does not send anything as the owner.
 	}
+	var c connector.Connector
+	if h.connectors != nil {
+		c = h.connectors.Get(s.Connector)
+	}
+	trace, _ := ctx.Value(sentTraceKey{}).(*sentTrace)
+	row, obsRes := sentRowWithConnector(s, trace, c)
+	if obsRes.HasFindings() {
+		h.logf("visiblewrite: %s", formatVisibleWriteLog("connector", s.Connector, s.Action, obsRes))
+	}
 	st, _ := h.store.(sentStore)
 	if st == nil {
 		return
 	}
-	trace, _ := ctx.Value(sentTraceKey{}).(*sentTrace)
-	row := sentRow(s, trace)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if _, err := st.RecordSentAsUser(ctx, row); err != nil {
@@ -102,6 +111,11 @@ func (h *Manager) recordSent(ctx context.Context, s connector.Sent) {
 // sentRow is the ledger's row for s: what the connector's arguments say of where it went and what it said, who asked
 // and how the gate let it through.
 func sentRow(s connector.Sent, trace *sentTrace) db.SentAsUser {
+	row, _ := sentRowWithConnector(s, trace, nil)
+	return row
+}
+
+func sentRowWithConnector(s connector.Sent, trace *sentTrace, c connector.Connector) (db.SentAsUser, visiblewrite.Result) {
 	target, brief := sentTarget(s.Action, s.Args)
 	row := db.SentAsUser{At: s.At, Connector: s.Connector, Action: s.Action, Target: mustJSON(target), Text: cleanText(s.Text),
 		MessageRef: proto.CleanMessageRef(s.MessageRef)}
@@ -174,16 +188,19 @@ func sentRow(s connector.Sent, trace *sentTrace) db.SentAsUser {
 	}
 	if strings.TrimSpace(row.Text) != "" {
 		row.Lang = voicelint.DetectLanguage(row.Text)
-		var obsOpts []voicelint.EntityOption
-		switch s.Action {
-		case "github_comment", "github_review":
-			obsOpts = append(obsOpts, voicelint.WithEntityAudience("code_review"), voicelint.WithAutolinks([]string{"#"}))
-		case mailwire.ToolSend:
-			obsOpts = append(obsOpts, voicelint.WithEntityAudience("email"))
-		}
-		row.LintHits = outboundvoice.AttachObservations(row.LintHits, row.Text, obsOpts...)
 	}
-	return row
+	var obsRes visiblewrite.Result
+	if row.Authored.ByModel() && !outboundvoice.IsBotIdentitySend(row) {
+		var sample string
+		obsRes, sample = observeConnectorSent(c, s.Action, s.Args, row.Text)
+		if obsRes.Checked() && len(obsRes.Observations()) > 0 {
+			if row.Lang == "" {
+				row.Lang = voicelint.DetectLanguage(sample)
+			}
+			row.LintHits = outboundvoice.MergeObservations(row.LintHits, row.Lang, obsRes.Observations())
+		}
+	}
+	return row, obsRes
 }
 
 // sentSummary is a row's one line: the first line of the card's words when the user was asked, else the action and
@@ -453,7 +470,12 @@ func (ps *extensions) extensionSentRecord(ctx context.Context, id string, raw js
 	if strings.TrimSpace(row.Text) != "" {
 		row.Lang = voicelint.DetectLanguage(row.Text)
 		if row.Authored.ByModel() && !outboundvoice.IsBotIdentitySend(row) {
-			row.LintHits = outboundvoice.AttachObservations(row.LintHits, row.Text)
+			prefixes, autolinks := connectorVisibleMeta(ps.h, ps.reg, id, p.Contribution)
+			obsRes := observeExtensionSentText(p.Contribution, row.Text, prefixes, autolinks)
+			if obsRes.HasFindings() {
+				row.LintHits = outboundvoice.MergeObservations(row.LintHits, row.Lang, obsRes.Observations())
+				ps.logf("visiblewrite: %s", formatVisibleWriteLog("sent_record", p.Contribution, sentRecordAction, obsRes))
+			}
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -593,12 +615,34 @@ func (h *Manager) RecordNodeSent(ctx context.Context, machineID string, raw json
 			}
 		}
 	}
+	// Who wrote it (#28305): the conversation's model, model_edited when the card the owner allowed it on says the text
+	// was something else before (edited_from, the node's word like the rest of the row).
+	draft := ""
+	if p.LetThrough.Kind == proto.LarkThroughCard {
+		draft = cutRunes(cleanText(p.LetThrough.EditedFrom), connector.SentTextMost)
+	}
+	row.Authored = outboundvoice.AuthoredBy("", "", draft, row.Text)
 	if !hasCardRecord && !(hasMeta && meta.SkipVoiceLint) && row.LintHits == nil && strings.TrimSpace(row.Text) != "" && isNodeMessageTextRoute(method, path) {
 		rep := voicelint.LintMessage(row.Text)
 		row.LintHits = cloneVoiceLintReport(&rep)
 	}
-	if isNodeMessageTextRoute(method, path) && strings.TrimSpace(row.Text) != "" {
-		row.LintHits = outboundvoice.AttachObservations(row.LintHits, row.Text, voicelint.WithEntityAudience("im"))
+	if strings.TrimSpace(row.Text) != "" && row.Authored.ByModel() && !outboundvoice.IsBotIdentitySend(row) {
+		if pol, ok := nodeSentVisiblePolicy(method, path); ok {
+			prefixes, autolinks := connectorVisibleMeta(h, nil, "", larkfamily.ConnectorCLI)
+			if len(prefixes) == 0 && len(autolinks) == 0 {
+				prefixes, autolinks = connectorVisibleMeta(h, nil, "", row.Connector)
+			}
+			obsRes := visiblewrite.PrepareVisibleWrite(
+				pol,
+				visiblewrite.WithDeltaText(row.Text),
+				visiblewrite.WithHandlePrefixes(prefixes),
+				visiblewrite.WithAutolinks(autolinks),
+			)
+			if obsRes.HasFindings() {
+				row.LintHits = outboundvoice.MergeObservations(row.LintHits, row.Lang, obsRes.Observations())
+				h.logf("visiblewrite: %s", formatVisibleWriteLog("node_sent", row.Connector, pol.ToolName(), obsRes))
+			}
+		}
 	}
 	if isNodeMessageTextRoute(method, path) || row.LintHits != nil {
 		row.PipelineVersion = connectorwire.SentVoicePipelineVersion
@@ -611,13 +655,6 @@ func (h *Manager) RecordNodeSent(ctx context.Context, machineID string, raw json
 			row.EditReason = attestedEditReason
 		}
 	}
-	// Who wrote it (#28305): the conversation's model, model_edited when the card the owner allowed it on says the text
-	// was something else before (edited_from, the node's word like the rest of the row).
-	draft := ""
-	if p.LetThrough.Kind == proto.LarkThroughCard {
-		draft = cutRunes(cleanText(p.LetThrough.EditedFrom), connector.SentTextMost)
-	}
-	row.Authored = outboundvoice.AuthoredBy("", "", draft, row.Text)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if _, err := st.RecordSentAsUser(ctx, row); err != nil {

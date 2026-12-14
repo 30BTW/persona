@@ -119,4 +119,89 @@ func TestTwoLayerStageHandoff(t *testing.T) {
 			t.Fatal("expected error when summary only had reasoning tags")
 		}
 	})
+
+	t.Run("ProjectReportForHuman hides raw machine evidence while ProjectReportForMachine preserves it", func(t *testing.T) {
+		evidence := []string{
+			"ran kubectl drain --cluster-id=501410382",
+			"queue job_id=918273645 exit=0",
+		}
+		human, leaks := ProjectReportForHuman(
+			"<think>internal 501410382</think>\nProduction Cluster finished draining cleanly.",
+			evidence,
+			[]entityref.Ref{clusterRef, rawInternalTask},
+		)
+		if leaks != 0 {
+			t.Fatalf("expected 0 internal key leaks, got %d", leaks)
+		}
+		if !strings.Contains(human, "Production Cluster finished draining cleanly.") ||
+			!strings.Contains(human, "[Production Cluster](https://ops.example.com/clusters/501410382)") {
+			t.Fatalf("human projection missing display-first summary/link:\n%s", human)
+		}
+		for _, rawMachine := range []string{"kubectl drain", "918273645", "job_id="} {
+			if strings.Contains(human, rawMachine) {
+				t.Fatalf("human projection leaked raw machine evidence/key %q:\n%s", rawMachine, human)
+			}
+		}
+
+		machine := ProjectReportForMachine(
+			"Production Cluster finished draining cleanly.",
+			evidence,
+			[]entityref.Ref{clusterRef, rawInternalTask},
+		)
+		for _, want := range []string{"Entity Refs (JSON):", `"id": "501410382"`, `"id": "918273645"`, "Evidence:", "kubectl drain"} {
+			if !strings.Contains(machine, want) {
+				t.Fatalf("machine projection missing %q:\n%s", want, machine)
+			}
+		}
+
+		// Internal key leaked into summary is anonymously counted.
+		_, dirtyLeaks := ProjectReportForHuman("Cluster 501410382 finished draining.", evidence, []entityref.Ref{clusterRef})
+		if dirtyLeaks != 1 {
+			t.Fatalf("expected leakCount=1 for raw internal key in summary, got %d", dirtyLeaks)
+		}
+
+		// ProjectBriefTextForHuman decodes JSON HandoffPayload, strips reasoning tags, and preserves plain text.
+		p, err := BuildStageHandoffPayload("Cluster 501410382 drained.", []entityref.Ref{clusterRef, rawInternalTask})
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projJSON, jsonLeaks := ProjectBriefTextForHuman(string(encoded))
+		if jsonLeaks != 1 || strings.Contains(projJSON, "918273645") || !strings.Contains(projJSON, "[Production Cluster]") {
+			t.Fatalf("ProjectBriefTextForHuman(JSON) = (%q, %d)", projJSON, jsonLeaks)
+		}
+		plain := "Shipped v2 release cleanly."
+		gotPlain, plainLeaks := ProjectBriefTextForHuman(plain)
+		if gotPlain != plain || plainLeaks != 0 {
+			t.Fatalf("ProjectBriefTextForHuman(plain) mutated plain summary: (%q, %d)", gotPlain, plainLeaks)
+		}
+
+		// ProjectBriefWordsForHuman keeps owner prose containing literal <analysis>/<think> intact,
+		// while still projecting JSON HandoffPayload or handoffStartMarker into a single line.
+		ownerProse := "Please check how the parser handles <analysis> tags in XML."
+		gotWords, wordsLeaks := ProjectBriefWordsForHuman(ownerProse)
+		if gotWords != ownerProse || wordsLeaks != 0 {
+			t.Fatalf("ProjectBriefWordsForHuman mutated owner prose: (%q, %d)", gotWords, wordsLeaks)
+		}
+		wordsJSON, wordsJSONLeaks := ProjectBriefWordsForHuman(string(encoded))
+		if wordsJSONLeaks != 1 || strings.Contains(wordsJSON, "\n") || strings.Contains(wordsJSON, "918273645") ||
+			!strings.Contains(wordsJSON, "[Production Cluster](https://ops.example.com/clusters/501410382)") {
+			t.Fatalf("ProjectBriefWordsForHuman(JSON) = (%q, %d)", wordsJSON, wordsJSONLeaks)
+		}
+
+		// ProjectBriefLineForHuman renders JSON HandoffPayload and reasoning-wrapped status on a single line.
+		lineJSON, lineLeaks := ProjectBriefLineForHuman(string(encoded))
+		if lineLeaks != 1 || strings.Contains(lineJSON, "\n") || strings.Contains(lineJSON, "Links / References:") ||
+			strings.Contains(lineJSON, "918273645") ||
+			!strings.Contains(lineJSON, "[Production Cluster](https://ops.example.com/clusters/501410382)") {
+			t.Fatalf("ProjectBriefLineForHuman(JSON) = (%q, %d)", lineJSON, lineLeaks)
+		}
+		lineWrapped, lineWrapLeaks := ProjectBriefLineForHuman("<think>scratch</think>\nDrain finished cleanly.")
+		if lineWrapLeaks != 0 || lineWrapped != "Drain finished cleanly." || strings.Contains(lineWrapped, "\n") {
+			t.Fatalf("ProjectBriefLineForHuman(wrapped) = (%q, %d)", lineWrapped, lineWrapLeaks)
+		}
+	})
 }

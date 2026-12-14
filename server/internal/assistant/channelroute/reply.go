@@ -11,9 +11,27 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
 
 const ReplyTool = "channel_reply"
+
+// ObserveReplyText evaluates a full, unsplit channel_reply text against Persona's Layer 1
+// observation-only visible-write boundary using optional connector-manifest prefixes and autolinks.
+func ObserveReplyText(text string, handlePrefixes, autolinks []string) visiblewrite.Result {
+	policy, ok := visiblewrite.LookupBuiltin(ReplyTool)
+	if !ok {
+		return visiblewrite.Result{}
+	}
+	opts := []visiblewrite.PrepareOption{visiblewrite.WithDeltaText(text)}
+	if len(handlePrefixes) > 0 {
+		opts = append(opts, visiblewrite.WithHandlePrefixes(handlePrefixes))
+	}
+	if len(autolinks) > 0 {
+		opts = append(opts, visiblewrite.WithAutolinks(autolinks))
+	}
+	return visiblewrite.PrepareVisibleWrite(policy, opts...)
+}
 
 func (anchors Anchors) SendReply(machine, session string, args []byte, send func(assistantwire.ChannelAnchor, string, channel.SendParams) error) (string, error) {
 	text, ref, id, err := parseReply(args)

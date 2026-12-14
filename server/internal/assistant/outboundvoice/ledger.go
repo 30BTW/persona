@@ -1,7 +1,9 @@
 package outboundvoice
 
 import (
+	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -107,22 +109,79 @@ func CloneLintReport(rep *proto.VoiceLintReport) *proto.VoiceLintReport {
 	return out
 }
 
-// AttachObservations scans text for anonymous entity-presentation observations and returns a deep copy of rep
-// with Observations attached. Clean text leaves rep unchanged (preserving nil -> SQL NULL in sent_as_user.lint_hits).
-func AttachObservations(rep *proto.VoiceLintReport, text string, opts ...voicelint.EntityOption) *proto.VoiceLintReport {
+// MergeObservations returns a deep copy of rep merged with anonymous entity-presentation observations.
+// Empty obs leaves rep unchanged (preserving nil -> SQL NULL in sent_as_user.lint_hits) and never mutates caller slices.
+func MergeObservations(rep *proto.VoiceLintReport, lang proto.VoiceLintLang, obs []proto.VoiceLintObservation) *proto.VoiceLintReport {
 	out := CloneLintReport(rep)
-	obs := voicelint.ScanEntityIDs(text, opts...)
 	if len(obs) == 0 {
 		return out
 	}
+	byCode := make(map[proto.VoiceLintObservationCode]int, len(obs))
+	if out != nil {
+		for _, existing := range out.Observations {
+			if existing.Code.Valid() && existing.Count > 0 {
+				byCode[existing.Code] = max(byCode[existing.Code], existing.Count)
+			}
+		}
+	}
+	added := false
+	for _, item := range obs {
+		if !item.Code.Valid() || item.Count <= 0 {
+			continue
+		}
+		if item.Count > byCode[item.Code] {
+			byCode[item.Code] = item.Count
+		}
+		added = true
+	}
+	if !added {
+		return out
+	}
 	if out == nil {
-		out = &proto.VoiceLintReport{Lang: voicelint.DetectLanguage(text)}
+		out = &proto.VoiceLintReport{Lang: lang}
 	}
-	if !out.Lang.Valid() && strings.TrimSpace(text) != "" {
-		out.Lang = voicelint.DetectLanguage(text)
+	if !out.Lang.Valid() && lang.Valid() {
+		out.Lang = lang
 	}
-	out.Observations = obs
+	merged := make([]proto.VoiceLintObservation, 0, len(byCode))
+	for code, count := range byCode {
+		merged = append(merged, proto.VoiceLintObservation{Code: code, Count: count})
+	}
+	slices.SortFunc(merged, func(a, b proto.VoiceLintObservation) int {
+		return cmp.Compare(string(a.Code), string(b.Code))
+	})
+	out.Observations = merged
 	return out
+}
+
+// AttachObservations scans text for anonymous entity-presentation observations and returns a deep copy of rep
+// with Observations attached. Clean text leaves rep unchanged (preserving nil -> SQL NULL in sent_as_user.lint_hits).
+func AttachObservations(rep *proto.VoiceLintReport, text string, opts ...voicelint.EntityOption) *proto.VoiceLintReport {
+	obs := voicelint.ScanEntityIDs(text, opts...)
+	var lang proto.VoiceLintLang
+	if strings.TrimSpace(text) != "" {
+		lang = voicelint.DetectLanguage(text)
+	}
+	return MergeObservations(rep, lang, obs)
+}
+
+// EntityOptionsForConnector builds voicelint entity scan options for a connector, combining connector audience
+// defaults with optional connector-manifest handle prefixes and platform autolink prefixes.
+func EntityOptionsForConnector(connector string, handlePrefixes, autolinks []string) []voicelint.EntityOption {
+	opts := entityOptionsForConnector(connector)
+	if len(handlePrefixes) > 0 {
+		opts = append(opts, voicelint.WithHandlePrefixes(handlePrefixes))
+	}
+	if len(autolinks) > 0 {
+		opts = append(opts, voicelint.WithAutolinks(autolinks))
+	}
+	return opts
+}
+
+// AttachObservationsWithMeta scans text with connector audience defaults plus optional connector-manifest
+// handle prefixes and autolink prefixes, preserving nil on clean text.
+func AttachObservationsWithMeta(rep *proto.VoiceLintReport, text, connector string, handlePrefixes, autolinks []string) *proto.VoiceLintReport {
+	return AttachObservations(rep, text, EntityOptionsForConnector(connector, handlePrefixes, autolinks)...)
 }
 
 // StampSentVoiceMeta populates the 7 expand-only voice-gate observability fields on row.

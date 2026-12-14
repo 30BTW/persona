@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -133,13 +134,9 @@ func (n *Node) serveLarkCLIApproval(w http.ResponseWriter, r *http.Request, key 
 	reply.Bin = n.larkCLIBin(cfg.CLI)
 	reply.Prefix = larkCLIProfile(cfg.CLI)
 	reply.Allow = reply.Bin != "" && r.Context().Err() == nil
+	if reply.Allow && !larkCallRead(cfg.Gates, c) {
+		larkgateport.ObserveLarkCLIWrite(c.Method, c.Path, in.Args, c.Body, n.logf)
+	}
 }
 
-// shellJoinCLI is display only; execution carries the original argv array.
-func shellJoinCLI(args []string) string {
-	words := make([]string, len(args))
-	for i, arg := range args {
-		words[i] = shellQuote(arg)
-	}
-	return strings.Join(words, " ")
-}
+func shellJoinCLI(args []string) string { return larkgateport.ShellJoinCLI(args, shellQuote) }

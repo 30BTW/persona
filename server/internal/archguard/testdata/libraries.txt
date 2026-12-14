@@ -9,6 +9,7 @@ internal/botcard/overviewcard
 internal/channel
 internal/clitext
 internal/compat
+internal/entityref
 internal/host
 internal/i18n
 internal/identity
@@ -23,6 +24,8 @@ internal/secretkey
 internal/textfmt
 internal/tokenuse
 internal/transcript
+internal/visiblewrite
+internal/voicelint
 github.com/nwverse/persona/sdk/go/ext
 internal/apierr
 internal/deeplink

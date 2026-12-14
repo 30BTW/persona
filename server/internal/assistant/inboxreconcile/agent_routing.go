@@ -158,6 +158,9 @@ func CheckSuggestCore(kind, text, outcome, machine, session, item, due, recap, t
 			return
 		}
 	}
+	if normKind == "reply" && normText != "" {
+		observeSuggestDraftLive(normKind, normText)
+	}
 	return
 }
 

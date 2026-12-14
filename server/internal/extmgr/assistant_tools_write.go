@@ -184,6 +184,7 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 				return "", err
 			}
 			recordApply(func() { doSucceeded = true; doText = result.Text })
+			observeMCPToolWrite(name, t.item, true, args, h.logf)
 			return result.Text, nil
 		},
 	})
