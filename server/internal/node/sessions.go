@@ -18,9 +18,13 @@ import (
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
+
+// listKey computes the same key when there is no previous size to reuse.
+func listKey(list []proto.Session) string { return nodekit.ListKey(list, 0) }
 
 // workingRowDropLog throttles the "a working row was dropped" line to one per conversation a minute (session id -> last log).
 var workingRowDropLog sync.Map
@@ -1191,7 +1195,7 @@ func (n *Node) publishChecked(list []proto.Session, checkGen bool, gen uint64) m
 	n.mu.Lock()
 	size := len(n.lastList)
 	n.mu.Unlock()
-	key := listKeySized(list, size)
+	key := nodekit.ListKey(list, size)
 	n.mu.Lock()
 	if checkGen && n.outsideListGen.Load() != gen {
 		n.mu.Unlock()

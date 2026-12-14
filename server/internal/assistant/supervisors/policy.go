@@ -37,8 +37,8 @@ func RoleLeader() Role     { return Role{role: 3} }
 func RoleSide() Role       { return Role{role: 4} }
 
 // RoleOf keeps the four existing roles. Reserved conversations cannot be promoted.
-func RoleOf(self, main, background ConversationID, active opt.Option[Seat]) Role {
-	if self != (ConversationID{}) {
+func RoleOf(self, main, background SeatConversationID, active opt.Option[Seat]) Role {
+	if self != (SeatConversationID{}) {
 		if self == main {
 			return RoleMain()
 		}
@@ -66,16 +66,16 @@ func ValidateAssign(candidate Seat, role Role, home Space) (out outcome.Of[Seat,
 // The zero Target is unclaimed work in the main space.
 type Target struct {
 	space              Space
-	origin, supervisor ConversationID
+	origin, supervisor SeatConversationID
 }
 
-func NewTarget(space Space, origin, supervisor ConversationID) Target {
+func NewTarget(space Space, origin, supervisor SeatConversationID) Target {
 	return Target{space: space, origin: origin, supervisor: supervisor}
 }
 
 // CanGovern assumes the caller has applied any explicit space privacy restriction.
-func (role Role) CanGovern(self ConversationID, jurisdiction Space, t Target) bool {
-	if self == (ConversationID{}) {
+func (role Role) CanGovern(self SeatConversationID, jurisdiction Space, t Target) bool {
+	if self == (SeatConversationID{}) {
 		return false
 	}
 	owned := self == t.origin || self == t.supervisor
@@ -86,7 +86,7 @@ func (role Role) CanGovern(self ConversationID, jurisdiction Space, t Target) bo
 		if jurisdiction != (Space{}) {
 			return owned || jurisdiction == t.space
 		}
-		return owned || (t.space == Space{} && t.supervisor == ConversationID{})
+		return owned || (t.space == Space{} && t.supervisor == SeatConversationID{})
 	case RoleSide(), RoleBackground():
 		return owned
 	}
@@ -94,23 +94,23 @@ func (role Role) CanGovern(self ConversationID, jurisdiction Space, t Target) bo
 }
 
 // Chain is visited nearest first. The zero Chain is empty.
-type Chain struct{ self, lead, main ConversationID }
-type ChainVisitor interface{ VisitConversationID(id ConversationID) }
+type Chain struct{ self, lead, main SeatConversationID }
+type ChainVisitor interface{ VisitSeatConversationID(id SeatConversationID) }
 
-func EscalationChain(role Role, self, lead, main ConversationID) Chain {
+func EscalationChain(role Role, self, lead, main SeatConversationID) Chain {
 	if role != RoleSide() || lead == self || lead == main {
-		lead = ConversationID{}
+		lead = SeatConversationID{}
 	}
 	if self == main {
-		self = ConversationID{}
+		self = SeatConversationID{}
 	}
 	return Chain{self: self, lead: lead, main: main}
 }
 
 func (c Chain) Accept(v ChainVisitor) {
-	for _, id := range []ConversationID{c.self, c.lead, c.main} {
-		if id != (ConversationID{}) {
-			v.VisitConversationID(id)
+	for _, id := range []SeatConversationID{c.self, c.lead, c.main} {
+		if id != (SeatConversationID{}) {
+			v.VisitSeatConversationID(id)
 		}
 	}
 }

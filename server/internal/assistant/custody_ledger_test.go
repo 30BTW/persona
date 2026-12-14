@@ -31,7 +31,7 @@ func TestCustodyChainClimbsToMainThroughTheSpaceLead(t *testing.T) {
 	dir, _ := s.activeSupervisor(ctx, "writing")
 	track, _ := s.trackEntryOf(ctx, "trip")
 	if !lead.IsSpace() || !dir.IsDirection() || !s.supervisionRoleOf(ctx, lead.ID).IsLeader() ||
-		!s.canGovern(ctx, lead.ID, supervisionstore.NewTarget("trip", "research", "")) || wireTrack(track).Supervisor == nil || wireTrack(track).Supervisor.ConversationID != lead.ID ||
+		!s.canGovern(ctx, lead.ID, supervisionstore.NewTarget("trip", "research", "")) || wireTrack(track).Supervisor == nil || string(wireTrack(track).Supervisor.ConversationID) != lead.ID ||
 		!slices.Equal(s.supervisionChainAbove(ctx, "research"), []string{"research", "lead", "main"}) {
 		t.Fatal("in-memory supervisor projection", lead, dir)
 	}

@@ -99,7 +99,7 @@ func snapshotFailedStartsWithConfig(failed []Todo, all []listedTodo, now time.Ti
 }
 
 // askedInSnapshot are the question to-dos the snapshot's own line (snapshotAsked) shows. Only those stay out of the
-// roster and the task list: one whose ask record was pruned (askTodoKeep, askTodoMax), or that line no longer shows, is
+// roster and the task list: one whose ask record was pruned (askround.Keep, askround.Max), or that line no longer shows, is
 // an ordinary to-do and is listed like any other, so no open to-do drops out of both.
 func (s *Service) askedInSnapshot(ctx context.Context) map[string]bool {
 	out := map[string]bool{}

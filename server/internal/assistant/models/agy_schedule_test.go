@@ -38,7 +38,7 @@ func TestAgyProfileFallbackOrderAndRevalidation(t *testing.T) {
 	profiles := assistantwire.AgyProfiles{}
 	for _, id := range []proto.AgyProfileID{"work", "home", "spare"} {
 		profiles.Profiles = append(profiles.Profiles, assistantwire.AgyProfileView{
-			ID: id, Launcher: "agy@" + string(id), Enabled: new(true), SignedIn: new(true),
+			ID: id, Launcher: "agy@" + string(id), Enabled: proto.BoolTrue, SignedIn: proto.BoolTrue,
 		})
 	}
 	node.call = func(method string, _ json.RawMessage) (any, error) {

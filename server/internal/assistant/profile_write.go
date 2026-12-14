@@ -135,7 +135,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	_, hasExpectedIcons := in.ExpectedUILabs["rpg_role_icons"]
 	resetIcons := hasExpectedIcons && in.RPGRoleIcons == assistantwire.LabUnset && jsonHasKey(raw, "rpg_role_icons")
 	_, hasExpectedFocus := in.ExpectedUILabs["focused_directions"]
-	resetFocus := hasExpectedFocus && in.FocusedDirections == nil && jsonHasKey(raw, "focused_directions")
+	resetFocus := hasExpectedFocus && in.FocusedDirections == assistantwire.LabUnset && jsonHasKey(raw, "focused_directions")
 	if (in.Permission != nil || in.WorkGuide != nil || in.PromptRuntimeSlim != nil || in.ConversationTopicsContext != nil || in.ConversationTopicsAuto != nil ||
 		in.AgentNotesDispatch != nil || in.AgentNotesDispatchBytes != nil || in.AgentBackgroundSearch != nil ||
 		in.TodosV2 != nil || in.RestartAutoResume != nil || in.TasksKernel != nil || jsonHasKey(raw, "tasks_kernel") || in.SettingsV2.isSet() ||

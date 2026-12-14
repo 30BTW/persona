@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func TestSupervisorRoutes(t *testing.T) {
@@ -64,7 +65,7 @@ func TestSupervisorRoutes(t *testing.T) {
 	check(json.Unmarshal([]byte(body), &track))
 	assertSupervisor := func(track assistantwire.Track, id string) {
 		t.Helper()
-		want := assistantwire.TrackSupervisor{ConversationID: id, Name: "Alpha", State: "active"}
+		want := assistantwire.TrackSupervisor{ConversationID: wireids.ConversationID(id), Name: "Alpha", State: "active"}
 		if track.Supervisor == nil || *track.Supervisor != want {
 			t.Fatalf("supervisor: got %+v, want %+v", track.Supervisor, want)
 		}

@@ -7857,6 +7857,12 @@ type ConnectorChangedEvent struct {
 	Scope        string `json:"scope"`
 }
 
+// ChannelMachineID is an ID.
+type ChannelMachineID string
+
+// String returns the ID as it is on the wire.
+func (v ChannelMachineID) String() string { return string(v) }
+
 // ChannelErrorCode: error.code a program answers besides the base ErrorCode: cannot_send, nowhere to send to yet
 // (before the owner's first message). Another failure of channel.send is tried again after 1, 2 and 4 seconds with
 // the same ref.
@@ -7956,7 +7962,7 @@ type ChannelMessage struct {
 	Tier string `json:"tier,omitempty"`
 	// Preferred online computer for a newly opened non-main conversation. If unavailable, the hub tries
 	// candidate_machines before the normal default computer.
-	MachineID string `json:"machine_id,omitempty"`
+	MachineID ChannelMachineID `json:"machine_id,omitempty"`
 	// Candidate computers for a newly opened non-main conversation. The hub prefers the eligible online computer with
 	// the most headroom, and uses the normal default computer if no candidate can be used.
 	CandidateMachines []string `json:"candidate_machines,omitempty"`

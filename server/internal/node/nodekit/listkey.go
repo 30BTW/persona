@@ -1,4 +1,4 @@
-package node
+package nodekit
 
 import (
 	"fmt"
@@ -9,12 +9,9 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// listKey ignores fields that churn without meaning (updated_at of live sessions).
-func listKey(list []proto.Session) string { return listKeySized(list, 0) }
-
-// listKeySized is listKey with the builder grown to size first (the last key's length: lists change little). It runs
-// on every publish, so the common fields go straight into the builder; fmt only writes the rare composite ones.
-func listKeySized(list []proto.Session, size int) string {
+// ListKey ignores fields that churn without meaning. Preallocate the previous key's length
+// when known. Lists change little between publishes.
+func ListKey(list []proto.Session, size int) string {
 	var w keyWriter
 	w.b.Grow(size)
 	for i := range list {
@@ -253,7 +250,7 @@ func listKeySized(list []proto.Session, size int) string {
 	return w.b.String()
 }
 
-// keyWriter writes listKey's fields, each followed by its separator; tmp is the scratch numbers and quotes go
+// keyWriter writes ListKey's fields, each followed by its separator; tmp is the scratch numbers and quotes go
 // through.
 type keyWriter struct {
 	b   strings.Builder
@@ -350,6 +347,29 @@ func writeContextBreakdownKey(w *keyWriter, bd *proto.ContextBreakdown) {
 		} else {
 			w.int(int64(*p), '/')
 		}
+	}
+	w.b.WriteByte('\n')
+}
+
+func writeUltracodeKey(w *keyWriter, s *proto.Session) {
+	if s.Ultracode == nil && s.UltracodeNote == "" && !s.UltracodePending && s.UltracodeLostAt == nil {
+		return
+	}
+	w.b.WriteString("ultracode:")
+	switch {
+	case s.Ultracode == nil:
+		w.str("unknown", '/')
+	case *s.Ultracode:
+		w.str("on", '/')
+	default:
+		w.str("off", '/')
+	}
+	w.quote(s.UltracodeNote, '/')
+	if s.UltracodePending {
+		w.b.WriteByte('p')
+	}
+	if s.UltracodeLostAt != nil {
+		w.int(s.UltracodeLostAt.UnixNano(), '/')
 	}
 	w.b.WriteByte('\n')
 }

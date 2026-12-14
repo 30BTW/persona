@@ -1,4 +1,4 @@
-package node
+package nodekit
 
 import (
 	"strconv"
@@ -11,7 +11,7 @@ import (
 // session. It is memory-only by construction (no file or rule writes).
 
 func TestFoldGrantTableScopingAndCleanup(t *testing.T) {
-	var g foldGrantTable
+	var g FoldGrantTable
 	const s1, s2 = "session-1", "session-2"
 
 	if g.Allow(s1, "mail_send") {
@@ -57,7 +57,7 @@ func TestFoldGrantTableScopingAndCleanup(t *testing.T) {
 	}
 
 	// Nil receiver and empty keys never panic.
-	var nilTable *foldGrantTable
+	var nilTable *FoldGrantTable
 	nilTable.Grant(s1, "mail_send")
 	if nilTable.Allow(s1, "mail_send") || nilTable.Len() != 0 || len(nilTable.Names(s1)) != 0 {
 		t.Fatal("nil table must be a safe no-op")
@@ -70,7 +70,7 @@ func TestFoldGrantTableScopingAndCleanup(t *testing.T) {
 }
 
 func TestFoldGrantTableConcurrent(t *testing.T) {
-	var g foldGrantTable
+	var g FoldGrantTable
 	const sessions, goroutines, grants = 16, 8, 64
 	var wg sync.WaitGroup
 	for i := 0; i < goroutines; i++ {
@@ -97,7 +97,7 @@ func TestFoldGrantTableConcurrent(t *testing.T) {
 }
 
 func TestFoldGrantTableBounds(t *testing.T) {
-	var g foldGrantTable
+	var g FoldGrantTable
 	// Per-session name cap fails closed: beyond foldGrantMaxNames new names are
 	// not stored (existing grants still work).
 	session := "bounded"

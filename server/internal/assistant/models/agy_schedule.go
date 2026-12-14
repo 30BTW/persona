@@ -134,7 +134,7 @@ func (c *Component) RankAgyAccounts(ctx context.Context, machine, model string, 
 		name := profile.Launcher
 		priority := slices.Index(allowed, name)
 		if !proto.IsAgyAccountLauncher(name) || priority < 0 ||
-			profile.Enabled == nil || !*profile.Enabled || profile.SignedIn == nil || !*profile.SignedIn || profile.DuplicateOf != "" {
+			profile.Enabled != proto.BoolTrue || profile.SignedIn != proto.BoolTrue || profile.DuplicateOf != "" {
 			continue
 		}
 		target := proto.Launcher{Name: name, Agent: "agy", QuotaScope: proto.AgyAccountScope(name, "")}

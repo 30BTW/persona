@@ -1,6 +1,6 @@
 //go:build !windows
 
-package node
+package managedworkspace
 
 import (
 	"context"
@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"github.com/nwverse/persona/server/internal/node/managedworkspace"
 )
 
 // Git before 2.36 has no `worktree list -z` and exits 129 on it (Debian 11 ships 2.30): the listing still names
@@ -40,7 +38,7 @@ func TestWorkspaceWorktreeListWithoutZ(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	fields, err := managedworkspace.WorktreeList(context.Background(), repo)
+	fields, err := WorktreeList(context.Background(), repo)
 	if err != nil {
 		t.Fatal(err)
 	}

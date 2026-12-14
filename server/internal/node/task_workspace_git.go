@@ -108,7 +108,7 @@ func (e *workspaceExecutor) materialize(ctx context.Context, r *taskworkspace.In
 
 // An object can also disappear between the preflight and checkout.
 func (e *workspaceExecutor) checkoutFailure(r *taskworkspace.Instance, fallback string) string {
-	if r.Input.Local != nil && workspaceMissingObjectDiagnostic(e.journal.LastGitStderrSummary) != "" {
+	if r.Input.Local != nil && managedworkspace.MissingObjectDiagnostic(e.journal.LastGitStderrSummary) != "" {
 		return "local_objects_missing"
 	}
 	return fallback

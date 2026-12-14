@@ -9,13 +9,13 @@ import (
 // Seat is one seat as supervisors knows it. The zero Seat is no seat; only NewSeat and RestoreSeat make one, and every
 // method raises a defect on it.
 type Seat struct {
-	id    ConversationID
+	id    SeatConversationID
 	scope Scope
 	space Space
 }
 
 // NewSeat is a new seat; it refuses a part that is no value, and reports every one, in order.
-func NewSeat(id ConversationID, scope Scope, space Space) (out outcome.Of[Seat, Fail]) {
+func NewSeat(id SeatConversationID, scope Scope, space Space) (out outcome.Of[Seat, Fail]) {
 	x := Seat{id: id, scope: scope, space: space}
 	if parts := x.wrongParts(); len(parts) > 0 {
 		return out.Err(invalidParts(parts))
@@ -24,7 +24,7 @@ func NewSeat(id ConversationID, scope Scope, space Space) (out outcome.Of[Seat, 
 }
 
 // RestoreSeat is a stored seat, from its parts: only adapters call it, and it refuses what NewSeat refuses.
-func RestoreSeat(id ConversationID, scope Scope, space Space) (out outcome.Of[Seat, Fail]) {
+func RestoreSeat(id SeatConversationID, scope Scope, space Space) (out outcome.Of[Seat, Fail]) {
 	x := Seat{id: id, scope: scope, space: space}
 	if parts := x.wrongParts(); len(parts) > 0 {
 		return out.Err(invalidParts(parts))
@@ -34,10 +34,10 @@ func RestoreSeat(id ConversationID, scope Scope, space Space) (out outcome.Of[Se
 
 // wrongParts is every part of x a rule refuses, in order.
 func (x Seat) wrongParts() []fail.Invalid {
-	var noConversationID ConversationID
+	var noSeatConversationID SeatConversationID
 	var noScope Scope
 	var parts []fail.Invalid
-	parts = wrong(parts, x.id != noConversationID, "supervisors.seat.no_id", "id")
+	parts = wrong(parts, x.id != noSeatConversationID, "supervisors.seat.no_id", "id")
 	parts = wrong(parts, x.scope != noScope, "supervisors.seat.no_scope", "scope")
 	parts = wrong(parts, x.scope == noScope || (x.scope == ScopeSpace()) == (x.space != Space{}), "supervisors.seat.jurisdiction", "space")
 	return parts
@@ -46,13 +46,13 @@ func (x Seat) wrongParts() []fail.Invalid {
 // known raises a defect when x is the zero Seat, which no function takes; op names the function it was handed to. Every
 // constructor refuses a zero identity, so the identity tells.
 func (x Seat) known(op string) {
-	if x.id == (ConversationID{}) {
+	if x.id == (SeatConversationID{}) {
 		defect.Raise(op, "the zero Seat")
 	}
 }
 
 // ID is the seat's identity, which stores and other seats refer to it by.
-func (x Seat) ID() ConversationID {
+func (x Seat) ID() SeatConversationID {
 	x.known("supervisors.Seat.ID")
 	return x.id
 }
@@ -66,7 +66,7 @@ func (x Seat) IsSame(other Seat) bool {
 
 // SeatVisitor is told the seat's identity and parts.
 type SeatVisitor interface {
-	VisitConversationID(id ConversationID)
+	VisitSeatConversationID(id SeatConversationID)
 	VisitScope(scope Scope)
 	VisitSpace(space Space)
 }
@@ -74,7 +74,7 @@ type SeatVisitor interface {
 // Accept tells v the seat's identity and parts.
 func (x Seat) Accept(v SeatVisitor) {
 	x.known("supervisors.Seat.Accept")
-	v.VisitConversationID(x.id)
+	v.VisitSeatConversationID(x.id)
 	v.VisitScope(x.scope)
 	v.VisitSpace(x.space)
 }

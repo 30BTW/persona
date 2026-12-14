@@ -38,14 +38,19 @@ func Open(store any, main, background string, restricted func(context.Context, s
 	return Directory{repo: repo, main: main, background: background, restricted: restricted, cache: new(Cache)}
 }
 
-func conversation(raw string) s.ConversationID {
-	id, _ := outcome.Unpack(supervisorsadapt.Conversation(raw))
+func conversation(raw string) s.SeatConversationID {
+	id, failure := outcome.Unpack(supervisorsadapt.Conversation(raw))
+	if failure != nil {
+		// An absent assignment has no place in the chain and grants no authority.
+		var absent s.SeatConversationID
+		return absent
+	}
 	return id
 }
 
-func (d Directory) role(id string, v supervisorsadapt.Record) s.Role {
+func (d Directory) role(id string, v Record) s.Role {
 	var active opt.Option[s.Seat]
-	if seat, f := outcome.Unpack(supervisorsadapt.Restore(v)); f == nil {
+	if seat, f := outcome.Unpack(supervisorsadapt.Restore(supervisorsadapt.Record(v))); f == nil {
 		active = opt.Some(seat)
 	}
 	return s.RoleOf(conversation(id), conversation(d.main), conversation(d.background), active)
@@ -54,7 +59,7 @@ func (d Directory) role(id string, v supervisorsadapt.Record) s.Role {
 func (d Directory) SupervisionRoleOf(ctx context.Context, id string) supervisionrole.Role {
 	snap, _ := d.read(ctx)
 	v := snap.byID[id]
-	switch d.role(id, v.Record) {
+	switch d.role(id, v) {
 	case s.RoleMain():
 		return supervisionrole.RoleMain()
 	case s.RoleLeader():
@@ -70,7 +75,7 @@ func (d Directory) SupervisionChainAbove(ctx context.Context, id, slug string) [
 	snap, _ := d.read(ctx)
 	v, lead := snap.byID[id], snap.bySpace[slug]
 	var p []string
-	chain := s.EscalationChain(d.role(id, v.Record), conversation(id), conversation(lead.ID), conversation(d.main))
+	chain := s.EscalationChain(d.role(id, v), conversation(id), conversation(lead.ID), conversation(d.main))
 	for _, hop := range supervisorsadapt.StoreChain(chain) {
 		p = append(p, hop.ID)
 	}
@@ -99,7 +104,7 @@ func (d Directory) CanGovern(ctx context.Context, id string, t Target) bool {
 	v := snap.byID[id]
 	home, f := outcome.Unpack(supervisorsadapt.Jurisdiction(v.Space))
 	space, g := outcome.Unpack(supervisorsadapt.Jurisdiction(t.space))
-	return f == nil && g == nil && d.role(id, v.Record).CanGovern(conversation(id), home, s.NewTarget(space, conversation(t.origin), conversation(t.supervisor)))
+	return f == nil && g == nil && d.role(id, v).CanGovern(conversation(id), home, s.NewTarget(space, conversation(t.origin), conversation(t.supervisor)))
 }
 
 var ErrAssignment = i18n.Err("assistant-supervisors.invalid")
@@ -145,7 +150,7 @@ func (d Directory) validate(ctx context.Context, tx pgx.Tx, slug, id string) err
 		return err
 	}
 	home, h := outcome.Unpack(supervisorsadapt.Jurisdiction(space))
-	if blocked || RestrictedOrigin(origin) || h != nil || !s.ValidateAssign(seat, d.role(id, supervisorsadapt.Record{}), home).IsOk() {
+	if blocked || RestrictedOrigin(origin) || h != nil || !s.ValidateAssign(seat, d.role(id, Record{}), home).IsOk() {
 		return ErrAssignment
 	}
 	return nil
@@ -314,8 +319,8 @@ func (d Directory) change(ctx context.Context, slug, id string, edit *db.Track, 
 	return invalid
 }
 
-// DirectionTerm is the authoritative part of a legacy leader view.
-type DirectionTerm struct {
+// directionTerm is the authoritative part of a legacy leader view.
+type directionTerm struct {
 	ID, Name, Notes, MachineID string
 	Binding                    *db.OutsideDirection
 	CreatedAt                  time.Time
@@ -325,7 +330,7 @@ type DirectionTerm struct {
 // Directions returns one term per conversation for the legacy leader list.
 // Historical terms remain in storage even after a conversation returns to office.
 // A nil map identifies a store without a supervisor table.
-func (d Directory) Directions(ctx context.Context, legacy []string) (map[string]DirectionTerm, map[string]int, error) {
+func (d Directory) Directions(ctx context.Context, legacy []string) (map[string]directionTerm, map[string]int, error) {
 	rank := make(map[string]int)
 	if d.repo == nil {
 		for _, id := range legacy {
@@ -335,7 +340,7 @@ func (d Directory) Directions(ctx context.Context, legacy []string) (map[string]
 		}
 		return nil, rank, nil
 	}
-	terms := make(map[string]DirectionTerm)
+	terms := make(map[string]directionTerm)
 	err := d.repo.Transaction(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT conversation_id,name,notes,machine_id,outside_json,created_at,ended_at
  FROM (SELECT DISTINCT ON (conversation_id) conversation_id,name,notes,machine_id,outside_json,created_at,ended_at,sort_order,seat_id
@@ -346,7 +351,7 @@ func (d Directory) Directions(ctx context.Context, legacy []string) (map[string]
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var v DirectionTerm
+			var v directionTerm
 			if err := rows.Scan(&v.ID, &v.Name, &v.Notes, &v.MachineID, &v.Binding, &v.CreatedAt, &v.EndedAt); err != nil {
 				return err
 			}

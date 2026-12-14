@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // trackRoutes are the assistant's tracks and track kinds (#13472, docs/assistant/health.md "Tracks and kinds"): only
@@ -167,18 +169,24 @@ type TrackSidebar struct {
 	Icon  string `json:"icon,omitempty"`
 }
 
+type TrackSupervisorState string
+
+const TrackSupervisorActive TrackSupervisorState = "active"
+
+func (s TrackSupervisorState) Valid() bool { return s == TrackSupervisorActive }
+
 // TrackSupervisor is the current read-only assignment.
 type TrackSupervisor struct {
-	ConversationID string `json:"conversation_id"`
-	Name           string `json:"name"`
-	State          string `json:"state"`
+	ConversationID wireids.ConversationID `json:"conversation_id"`
+	Name           string                 `json:"name"`
+	State          TrackSupervisorState   `json:"state"`
 }
 
 func ActiveTrackSupervisor(id, name string) *TrackSupervisor {
 	if id == "" {
 		return nil
 	}
-	return &TrackSupervisor{ConversationID: id, Name: name, State: "active"}
+	return &TrackSupervisor{ConversationID: wireids.ConversationID(id), Name: name, State: TrackSupervisorActive}
 }
 
 // Track is one track as the user's apps see it: its kind and its effective config (the kind's, with what the track

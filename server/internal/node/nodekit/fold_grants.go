@@ -1,11 +1,11 @@
-package node
+package nodekit
 
 import (
 	"sync"
 	"time"
 )
 
-// foldGrantTable is the node process-memory "session × original tool name"
+// FoldGrantTable is the node process-memory "session × original tool name"
 // grant table for folded MCP tool calls (#23568).
 //
 // When a Claude Code Agent's PermissionRequest card for the
@@ -34,9 +34,9 @@ const (
 	foldGrantStale = 7 * 24 * time.Hour
 )
 
-// foldGrantTable is safe for concurrent use by hook goroutines. The zero value
+// FoldGrantTable is safe for concurrent use by hook goroutines. The zero value
 // is ready to use (a Node embeds it by value).
-type foldGrantTable struct {
+type FoldGrantTable struct {
 	mu       sync.Mutex
 	sessions map[string]map[string]struct{}
 	touched  map[string]time.Time
@@ -44,7 +44,7 @@ type foldGrantTable struct {
 
 // Grant records that sessionID may call innerName through a fold meta-tool
 // without another card.
-func (g *foldGrantTable) Grant(sessionID, innerName string) {
+func (g *FoldGrantTable) Grant(sessionID, innerName string) {
 	if g == nil || sessionID == "" || innerName == "" {
 		return
 	}
@@ -74,7 +74,7 @@ func (g *foldGrantTable) Grant(sessionID, innerName string) {
 }
 
 // Allow reports whether sessionID has an "Always" grant for innerName.
-func (g *foldGrantTable) Allow(sessionID, innerName string) bool {
+func (g *FoldGrantTable) Allow(sessionID, innerName string) bool {
 	if g == nil || sessionID == "" || innerName == "" {
 		return false
 	}
@@ -93,7 +93,7 @@ func (g *foldGrantTable) Allow(sessionID, innerName string) bool {
 
 // ClearSession drops every grant for one session (session clear/retire/exit).
 // It is safe to call for an unknown session.
-func (g *foldGrantTable) ClearSession(sessionID string) {
+func (g *FoldGrantTable) ClearSession(sessionID string) {
 	if g == nil || sessionID == "" {
 		return
 	}
@@ -104,7 +104,7 @@ func (g *foldGrantTable) ClearSession(sessionID string) {
 }
 
 // Clear drops every grant (tests and node shutdown).
-func (g *foldGrantTable) Clear() {
+func (g *FoldGrantTable) Clear() {
 	if g == nil {
 		return
 	}
@@ -115,7 +115,7 @@ func (g *foldGrantTable) Clear() {
 }
 
 // Len reports the number of tracked sessions (tests).
-func (g *foldGrantTable) Len() int {
+func (g *FoldGrantTable) Len() int {
 	if g == nil {
 		return 0
 	}
@@ -125,7 +125,7 @@ func (g *foldGrantTable) Len() int {
 }
 
 // Names returns a copy of the granted inner names for one session (tests).
-func (g *foldGrantTable) Names(sessionID string) []string {
+func (g *FoldGrantTable) Names(sessionID string) []string {
 	if g == nil {
 		return nil
 	}
@@ -140,7 +140,7 @@ func (g *foldGrantTable) Names(sessionID string) []string {
 }
 
 // evictStaleLocked removes sessions quiet for longer than foldGrantStale.
-func (g *foldGrantTable) evictStaleLocked(now time.Time) {
+func (g *FoldGrantTable) evictStaleLocked(now time.Time) {
 	for id, at := range g.touched {
 		if now.Sub(at) > foldGrantStale {
 			delete(g.sessions, id)
@@ -150,7 +150,7 @@ func (g *foldGrantTable) evictStaleLocked(now time.Time) {
 }
 
 // evictOldestLocked removes the least recently touched session.
-func (g *foldGrantTable) evictOldestLocked() {
+func (g *FoldGrantTable) evictOldestLocked() {
 	var oldestID string
 	var oldestAt time.Time
 	for id, at := range g.touched {

@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_task
-
-package assistant
+package models
 
 import (
 	"context"
@@ -10,7 +8,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -20,15 +17,15 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 	ctx := context.Background()
 
 	// Seed 4 legacy managed launchers including a legacy kind=null API launcher (no kind, no api) plus tuned aliases.
-	sealedKey, err := s.models().SealKey("sk-hub-secret-never-exposed")
+	sealedKey, err := s.SealKey("sk-hub-secret-never-exposed")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealedHeaders, err := s.models().SealKey("X-Trace: kept")
+	sealedHeaders, err := s.SealKey("X-Trace: kept")
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := []models.StoredLauncher{
+	legacy := []StoredLauncher{
 		{
 			ManagedLauncher: proto.ManagedLauncher{
 				Name:          "gw",
@@ -40,7 +37,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 			},
 			KeySealed:     sealedKey,
 			HeadersSealed: sealedHeaders,
-			Share:         models.ShareSelected,
+			Share:         ShareSelected,
 			ScopeMachines: []string{"box-a", "box-b"},
 		},
 		{
@@ -71,7 +68,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 			KeySealed: sealedKey,
 		},
 	}
-	if err := s.store().PutSetting(ctx, models.LaunchersManagedKey, legacy); err != nil {
+	if err := s.host.Store().PutSetting(ctx, LaunchersManagedKey, legacy); err != nil {
 		t.Fatal(err)
 	}
 
@@ -137,7 +134,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 		},
 	}
 
-	hub.answerApp(AppPlugins, assistantwire.PluginsModelChannels, func(raw json.RawMessage) (any, error) {
+	hub.modelChannels = func(raw json.RawMessage) (any, error) {
 		var p assistantwire.PluginsModelChannelsParams
 		_ = json.Unmarshal(raw, &p)
 		if strings.Contains(string(raw), "sk-hub-secret") || strings.Contains(string(raw), sealedKey) {
@@ -147,7 +144,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 		d := currentDesc
 		mu.Unlock()
 		return assistantwire.PluginsModelChannelsResult{Channels: []assistantwire.ExtensionModelChannelDescriptor{d}}, nil
-	})
+	}
 
 	// 1. Adopt all 4 legacy launchers into one live channel using replace_slots for kind=null gw_api.
 	adoptBody := `{
@@ -158,7 +155,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 		"replace_launchers": ["gw", "gw_api", "gw-codex", "agy-gw"],
 		"replace_slots": {"gw_api": {"api": "messages"}}
 	}`
-	code, raw := launcherCall(t, s, "POST", "/api/v1/execution/channels/gw/adopt-extension", adoptBody)
+	code, raw := launcherCall(t, hub, "POST", "/api/v1/execution/channels/gw/adopt-extension", adoptBody)
 	if code != 200 {
 		t.Fatalf("adopt-extension failed: %d %s", code, raw)
 	}
@@ -167,7 +164,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 	}
 
 	// Verify channel, inherited key/scope/headers, preserved aliases/tuning, and DisplayName pass-through to aliases.
-	catalog, err := s.models().ReadChannelCatalog(ctx)
+	catalog, err := s.ReadChannelCatalog(ctx)
 	if err != nil || len(catalog) != 1 {
 		t.Fatalf("catalog = %+v, err = %v", catalog, err)
 	}
@@ -175,7 +172,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 	if ch.KeySealed != sealedKey || ch.HeadersSealed != sealedHeaders {
 		t.Fatalf("adopt did not inherit sealed key/headers")
 	}
-	if ch.Share != models.ShareSelected || !slices.Equal(ch.ScopeMachines, []string{"box-a", "box-b"}) || ch.Proxy != "http://proxy.internal:8080" {
+	if ch.Share != ShareSelected || !slices.Equal(ch.ScopeMachines, []string{"box-a", "box-b"}) || ch.Proxy != "http://proxy.internal:8080" {
 		t.Fatalf("operational settings not preserved: share=%s scope=%v proxy=%s", ch.Share, ch.ScopeMachines, ch.Proxy)
 	}
 	if ch.Extension == nil || ch.Extension.Mode != proto.ChannelExtensionLive || ch.Extension.HealthState != proto.ChannelExtensionHealthLive || ch.Extension.SnapshotVersion != "2.12.0" {
@@ -185,7 +182,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 		t.Fatalf("quota = %+v", ch.Quota)
 	}
 	// Verify storedChannel.alias passes DisplayName through to storedLauncher.
-	launchers := s.models().StoredLaunchers(ctx)
+	launchers := s.StoredLaunchers(ctx)
 	var sawClaude, sawAPI, sawCodex, sawAgy bool
 	for _, l := range launchers {
 		if l.ChannelAlias != "gw" {
@@ -229,19 +226,19 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 		"model_policy": {"mode": "passthrough"},
 		"quota": {"source": "example-gw-ext", "provider": "auto"}
 	}`
-	if code, raw := launcherCall(t, s, "PUT", "/api/v1/execution/channels/gw", manualEdit); code != 200 {
+	if code, raw := launcherCall(t, hub, "PUT", "/api/v1/execution/channels/gw", manualEdit); code != 200 {
 		t.Fatalf("manual edit failed: %d %s", code, raw)
 	}
 
 	// 2. Sync with unchanged snapshot_hash: must NOT bump catalog revision or add a rollback point.
-	viewBefore, err := s.models().ChannelCatalogView(ctx)
+	viewBefore, err := s.ChannelCatalogView(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, raw := launcherCall(t, s, "POST", "/api/v1/execution/channels/gw/sync-extension", `{}`); code != 200 || !strings.Contains(raw, `"changed":false`) {
+	if code, raw := launcherCall(t, hub, "POST", "/api/v1/execution/channels/gw/sync-extension", `{}`); code != 200 || !strings.Contains(raw, `"changed":false`) {
 		t.Fatalf("unchanged sync = %d %s", code, raw)
 	}
-	viewAfterUnchanged, _ := s.models().ChannelCatalogView(ctx)
+	viewAfterUnchanged, _ := s.ChannelCatalogView(ctx)
 	if viewAfterUnchanged.Revision != viewBefore.Revision || len(viewAfterUnchanged.Rollbacks) != len(viewBefore.Rollbacks) {
 		t.Fatalf("unchanged sync bumped revision/ledger: before=%d/%d after=%d/%d",
 			viewBefore.Revision, len(viewBefore.Rollbacks), viewAfterUnchanged.Revision, len(viewAfterUnchanged.Rollbacks))
@@ -267,19 +264,19 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 	})
 	mu.Unlock()
 
-	if _, err := s.models().SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
+	if _, err := s.SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
 		Extension: "example-gw-ext",
 		Event:     assistantwire.ExtensionChannelEventUpgraded,
 	}); err != nil {
 		t.Fatalf("syncExtensionChannels upgrade: %v", err)
 	}
 
-	catalog, _ = s.models().ReadChannelCatalog(ctx)
+	catalog, _ = s.ReadChannelCatalog(ctx)
 	ch = catalog[0]
 	if ch.BaseURL != "https://gw-v2.example.com" || ch.DisplayName != "Unified Gateway v2" || ch.Extension.SnapshotVersion != "2.13.0" {
 		t.Fatalf("upgrade did not apply plugin-authoritative fields: %+v", ch)
 	}
-	if ch.KeySealed != sealedKey || ch.HeadersSealed != sealedHeaders || ch.Share != models.ShareSelected || ch.Proxy != "http://proxy.internal:8080" {
+	if ch.KeySealed != sealedKey || ch.HeadersSealed != sealedHeaders || ch.Share != ShareSelected || ch.Proxy != "http://proxy.internal:8080" {
 		t.Fatalf("upgrade overwrote user/hub-owned fields!")
 	}
 	// Manual override on claude-opus-5-5 efforts (["low", "max"]) must survive upgrade, and new model gpt-6.1-sol is added.
@@ -309,7 +306,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 	if !hasRespAlias {
 		t.Fatalf("upgrade did not append new responses alias slot: %+v", ch.AliasNames)
 	}
-	viewAfterUpgrade, _ := s.models().ChannelCatalogView(ctx)
+	viewAfterUpgrade, _ := s.ChannelCatalogView(ctx)
 	if viewAfterUpgrade.Revision != viewBefore.Revision+1 {
 		t.Fatalf("expected revision to advance on snapshot_hash change: got %d want %d", viewAfterUpgrade.Revision, viewBefore.Revision+1)
 	}
@@ -324,7 +321,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 		{
 			name: "plugin crashed",
 			apply: func() {
-				_, _ = s.models().SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
+				_, _ = s.SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
 					Extension: "example-gw-ext", Event: assistantwire.ExtensionChannelEventProcessCrashed, Reason: "exit status 2 Bearer sk-secret",
 				})
 			},
@@ -333,7 +330,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 		{
 			name: "plugin disabled",
 			apply: func() {
-				_, _ = s.models().SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
+				_, _ = s.SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
 					Extension: "example-gw-ext", Event: assistantwire.ExtensionChannelEventDisabled,
 				})
 			},
@@ -342,7 +339,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 		{
 			name: "upgrade failed",
 			apply: func() {
-				_, _ = s.models().SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
+				_, _ = s.SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
 					Extension: "example-gw-ext", Event: assistantwire.ExtensionChannelEventUpgradeFailed, Reason: "health check failed",
 				})
 			},
@@ -358,7 +355,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 					Endpoints: []proto.ChannelEndpoint{{Protocol: proto.ProtocolAnthropicMessages}},
 				}
 				mu.Unlock()
-				_, _, _ = s.models().SyncExtensionChannel(ctx, "gw", nil)
+				_, _, _ = s.SyncExtensionChannel(ctx, "gw", nil)
 			},
 			reason: proto.ChannelDegradedInvalidSpec,
 		},
@@ -369,7 +366,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 				currentDesc.Availability = assistantwire.ExtensionChannelUnconfigured
 				currentDesc.Spec = nil
 				mu.Unlock()
-				_, _, _ = s.models().SyncExtensionChannel(ctx, "gw", nil)
+				_, _, _ = s.SyncExtensionChannel(ctx, "gw", nil)
 			},
 			reason: proto.ChannelDegradedUnconfigured,
 		},
@@ -381,14 +378,14 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 				currentDesc.Detail = "deadline exceeded"
 				currentDesc.Spec = nil
 				mu.Unlock()
-				_, _, _ = s.models().SyncExtensionChannel(ctx, "gw", nil)
+				_, _, _ = s.SyncExtensionChannel(ctx, "gw", nil)
 			},
 			reason: proto.ChannelDegradedRPCTimeout,
 		},
 		{
 			name: "uninstall protection",
 			apply: func() {
-				_, _ = s.models().SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
+				_, _ = s.SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
 					Extension: "example-gw-ext", Event: assistantwire.ExtensionChannelEventRemoved,
 				})
 			},
@@ -398,7 +395,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 	for _, tc := range failureCases {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.apply()
-			cat, _ := s.models().ReadChannelCatalog(ctx)
+			cat, _ := s.ReadChannelCatalog(ctx)
 			if len(cat) != 1 || cat[0].BaseURL != "https://gw-v2.example.com" || cat[0].KeySealed != sealedKey || len(cat[0].Endpoints) != 3 {
 				t.Fatalf("channel snapshot corrupted during %s: %+v", tc.name, cat)
 			}
@@ -410,7 +407,7 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 				t.Fatalf("last_error leaked secret: %q", ext.LastError)
 			}
 			// Projected launchers and catalog remain 100% available while degraded.
-			if len(s.models().StoredLaunchers(ctx)) == 0 {
+			if len(s.StoredLaunchers(ctx)) == 0 {
 				t.Fatalf("projected launchers vanished during %s", tc.name)
 			}
 		})
@@ -439,29 +436,29 @@ func TestExtensionLiveChannelAdoptUpgradeDegradeRecoverAndDetach(t *testing.T) {
 		Quota: &proto.ChannelQuota{Source: "example-gw-ext", Provider: "auto"},
 	}
 	mu.Unlock()
-	if _, err := s.models().SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
+	if _, err := s.SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
 		Extension: "example-gw-ext", Event: assistantwire.ExtensionChannelEventProcessRunning,
 	}); err != nil {
 		t.Fatalf("recovery sync: %v", err)
 	}
-	catalog, _ = s.models().ReadChannelCatalog(ctx)
+	catalog, _ = s.ReadChannelCatalog(ctx)
 	if catalog[0].Extension.HealthState != proto.ChannelExtensionHealthLive || catalog[0].Extension.DegradedReason != "" {
 		t.Fatalf("expected recovery to live, got %+v", catalog[0].Extension)
 	}
 
 	// Verify GET /api/v1/execution/catalog exposes extension_source.
-	if code, body := launcherCall(t, s, "GET", "/api/v1/execution/catalog", ""); code != 200 || !strings.Contains(body, `"extension_source"`) || !strings.Contains(body, `"example-gw-ext"`) {
+	if code, body := launcherCall(t, hub, "GET", "/api/v1/execution/catalog", ""); code != 200 || !strings.Contains(body, `"extension_source"`) || !strings.Contains(body, `"example-gw-ext"`) {
 		t.Fatalf("catalog missing extension_source: %d %s", code, body)
 	}
 
 	// 6. Detach converts channel to manual management; subsequent extension removal does not touch it.
-	if code, raw := launcherCall(t, s, "POST", "/api/v1/execution/channels/gw/detach-extension", `{}`); code != 200 {
+	if code, raw := launcherCall(t, hub, "POST", "/api/v1/execution/channels/gw/detach-extension", `{}`); code != 200 {
 		t.Fatalf("detach failed: %d %s", code, raw)
 	}
-	_, _ = s.models().SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
+	_, _ = s.SyncExtensionChannels(ctx, assistantwire.ModelsExtensionChannelsChangedParams{
 		Extension: "example-gw-ext", Event: assistantwire.ExtensionChannelEventRemoved,
 	})
-	catalog, _ = s.models().ReadChannelCatalog(ctx)
+	catalog, _ = s.ReadChannelCatalog(ctx)
 	if catalog[0].Extension.Mode != proto.ChannelExtensionDetached || catalog[0].Extension.HealthState != "" || catalog[0].BaseURL != "https://gw-v2.example.com" {
 		t.Fatalf("detached channel altered: %+v", catalog[0].Extension)
 	}
@@ -479,7 +476,7 @@ func TestGatewayQuotaPoolAllowsAntigravityAndAuto(t *testing.T) {
 		{"unknown", false},
 		{"", false},
 	} {
-		got := (models.GatewayQuotaPool{Source: "example-gw", Provider: tc.provider}).Valid()
+		got := (GatewayQuotaPool{Source: "example-gw", Provider: tc.provider}).Valid()
 		if got != tc.want {
 			t.Errorf("GatewayQuotaPool(provider=%q).valid() = %v, want %v", tc.provider, got, tc.want)
 		}
@@ -498,7 +495,7 @@ func TestGatewayQuotaPoolAllowsAntigravityAndAuto(t *testing.T) {
 func TestExtensionLiveChannelConcurrentSyncRace(t *testing.T) {
 	s, hub, _ := modelService(t)
 	ctx := context.Background()
-	hub.answerApp(AppPlugins, assistantwire.PluginsModelChannels, func(_ json.RawMessage) (any, error) {
+	hub.modelChannels = func(_ json.RawMessage) (any, error) {
 		return assistantwire.PluginsModelChannelsResult{
 			Channels: []assistantwire.ExtensionModelChannelDescriptor{{
 				Extension:    "race-ext",
@@ -514,8 +511,8 @@ func TestExtensionLiveChannelConcurrentSyncRace(t *testing.T) {
 				},
 			}},
 		}, nil
-	})
-	if err := s.models().AdoptExtensionChannel(ctx, "race-gw", assistantwire.AdoptExtensionChannelRequest{
+	}
+	if err := s.AdoptExtensionChannel(ctx, "race-gw", assistantwire.AdoptExtensionChannelRequest{
 		ExtensionID:    "race-ext",
 		ContributionID: "gw",
 	}); err != nil {
@@ -526,8 +523,8 @@ func TestExtensionLiveChannelConcurrentSyncRace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _, _ = s.models().SyncExtensionChannel(ctx, "race-gw", nil)
-			_, _ = s.models().ChannelCatalogView(ctx)
+			_, _, _ = s.SyncExtensionChannel(ctx, "race-gw", nil)
+			_, _ = s.ChannelCatalogView(ctx)
 		}()
 	}
 	wg.Wait()

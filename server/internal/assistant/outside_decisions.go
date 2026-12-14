@@ -290,7 +290,7 @@ func (s *Service) raiseOutsideDecision(ctx context.Context, caller *outsideCalle
 	var action *outsideAction
 	if len(in.TypedAction) != 0 {
 		var err error
-		in, action, err = s.prepareOutsideAction(ctx, in.TypedAction)
+		in, action, err = s.prepareOutsideAction(ctx, json.RawMessage(in.TypedAction))
 		if err != nil {
 			return nil, false, err
 		}

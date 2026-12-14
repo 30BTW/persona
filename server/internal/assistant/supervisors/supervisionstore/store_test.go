@@ -20,6 +20,17 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
 
+func TestMissingConversationHasNoAuthority(t *testing.T) {
+	d := a.Open(nil, "main", "", nil)
+	ctx := context.Background()
+	if d.CanGovern(ctx, " ", a.NewTarget("", "", "")) {
+		t.Fatal("a missing conversation governed an unassigned task")
+	}
+	if got := d.SupervisionChainAbove(ctx, " ", ""); !slices.Equal(got, []string{"main"}) {
+		t.Fatalf("chain with no conversation or lead = %v", got)
+	}
+}
+
 func TestSupervisorMigrationAndAPI(t *testing.T) {
 	ctx := context.Background()
 	url := os.Getenv("PERSONA_TEST_DATABASE_URL")

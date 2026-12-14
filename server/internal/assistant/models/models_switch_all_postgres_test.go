@@ -44,7 +44,7 @@ func (r *overrideRig) switchResult(w *httptest.ResponseRecorder) assistantwire.M
 }
 
 func switchChange(out assistantwire.ModelSwitchAllResult, kind assistantwire.ModelSwitchTargetKind, id string) (assistantwire.ModelSwitchChange, bool) {
-	i := slices.IndexFunc(out.Changes, func(c assistantwire.ModelSwitchChange) bool { return c.Kind == kind && c.ID == id })
+	i := slices.IndexFunc(out.Changes, func(c assistantwire.ModelSwitchChange) bool { return c.Kind == kind && string(c.ID) == id })
 	if i < 0 {
 		return assistantwire.ModelSwitchChange{}, false
 	}
@@ -52,7 +52,7 @@ func switchChange(out assistantwire.ModelSwitchAllResult, kind assistantwire.Mod
 }
 
 func switchSkip(out assistantwire.ModelSwitchAllResult, kind assistantwire.ModelSwitchTargetKind, id string) (assistantwire.ModelSwitchSkipped, bool) {
-	i := slices.IndexFunc(out.Skipped, func(c assistantwire.ModelSwitchSkipped) bool { return c.Kind == kind && c.ID == id })
+	i := slices.IndexFunc(out.Skipped, func(c assistantwire.ModelSwitchSkipped) bool { return c.Kind == kind && string(c.ID) == id })
 	if i < 0 {
 		return assistantwire.ModelSwitchSkipped{}, false
 	}

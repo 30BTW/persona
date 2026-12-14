@@ -55,6 +55,17 @@ func uploadRefused(status int, code, format string, args ...any) error {
 	return &uploadError{status: status, code: code, msg: fmt.Sprintf(format, args...)}
 }
 
+type uploadStarted struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	ChunkBytes int       `json:"chunk_bytes"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+type uploadProgress struct {
+	Received int64 `json:"received"`
+}
+
 // pendingUpload is one file on its way: whose page it is for, its name and size, how much has come.
 type pendingUpload struct {
 	id, extension, ui, name string
@@ -374,7 +385,7 @@ func (h *Manager) extensionUploadRoutes(api *http.ServeMux) {
 			}
 			return
 		}
-		writeJSON(w, map[string]any{"id": u.id, "name": u.name, "chunk_bytes": uploadChunkMost, "expires_at": u.created.Add(uploadExpiry).UTC()})
+		writeJSON(w, uploadStarted{ID: u.id, Name: u.name, ChunkBytes: uploadChunkMost, ExpiresAt: u.created.Add(uploadExpiry).UTC()})
 	})
 	api.HandleFunc("PUT /api/v1/extensions/{id}/-/uploads/{upload}", func(w http.ResponseWriter, r *http.Request) {
 		if !full(w, r) {
@@ -396,7 +407,7 @@ func (h *Manager) extensionUploadRoutes(api *http.ServeMux) {
 			}
 			return
 		}
-		writeJSON(w, map[string]any{"received": received})
+		writeJSON(w, uploadProgress{Received: received})
 	})
 	api.HandleFunc("DELETE /api/v1/extensions/{id}/-/uploads/{upload}", func(w http.ResponseWriter, r *http.Request) {
 		if !full(w, r) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // ErrTodoStateConflict means the to-do, its supervision round, or its repository associations changed after the
@@ -355,10 +356,7 @@ func (e todoStateEdit) completed() bool {
 }
 
 // TodoRun identifies the to-do round and execution attempt a caller observed before starting work.
-type TodoRun struct {
-	ReopenEpoch int64 `json:"reopen_epoch"`
-	RunEpoch    int64 `json:"run_epoch"`
-}
+type TodoRun = assistantwire.TodoRun
 
 func (e todoStateEdit) run() TodoRun {
 	return TodoRun{ReopenEpoch: e.record.ReopenEpoch, RunEpoch: e.record.RunEpoch}

@@ -8116,6 +8116,15 @@ export interface ConnectorChangedEvent {
 }
 
 /**
+ * An ID: ChannelMachineID.
+ */
+export type ChannelMachineID = string & { readonly __brand: "ChannelMachineID" };
+/** A ChannelMachineID from its raw string. */
+export function channelMachineID(raw: string): ChannelMachineID {
+  return raw as ChannelMachineID;
+}
+
+/**
  * error.code a program answers besides the base ErrorCode: cannot_send, nowhere to send to yet (before the owner's
  * first message). Another failure of channel.send is tried again after 1, 2 and 4 seconds with the same ref.
  */
@@ -8216,7 +8225,7 @@ export interface ChannelMessage {
    * Preferred online computer for a newly opened non-main conversation. If unavailable, the hub tries
    * candidate_machines before the normal default computer.
    */
-  machine_id?: string;
+  machine_id?: ChannelMachineID;
   /**
    * Candidate computers for a newly opened non-main conversation. The hub prefers the eligible online computer with
    * the most headroom, and uses the normal default computer if no candidate can be used.

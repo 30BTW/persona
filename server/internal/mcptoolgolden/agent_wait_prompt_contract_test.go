@@ -1,4 +1,4 @@
-package hub
+package mcptoolgolden
 
 import (
 	"encoding/json"
@@ -6,16 +6,14 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/nwverse/persona/server/internal/mcptoolgolden"
 )
 
 // TestAgentWaitPromptContract checks the meaning of the inline-observation guidance, not its current prose. The
 // goldens hold the final tool list whose wire form TestGoldenMCPTools compares with the hub's actual tools.
 func TestAgentWaitPromptContract(t *testing.T) {
-	dir := mcptoolgolden.Dir
+	dir := filepath.Join("..", "hub", Dir)
 	path := filepath.Join(dir, "assistant") // for messages: the list's index and tool files
-	raw, err := mcptoolgolden.Load(dir, "assistant")
+	raw, err := Load(dir, "assistant")
 	if err != nil {
 		t.Fatal(err)
 	}

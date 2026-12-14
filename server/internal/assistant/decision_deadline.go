@@ -268,7 +268,7 @@ func (s *Service) sweepAskDeadlines(now time.Time) {
 	for _, a := range b.List() {
 		// A sweep's period after the deadline: until then ask_user, if it still waits, answers it itself (askExpiredResult).
 		if askTodoDeadlineDue(a, now) && !now.Before(a.Deadline.Add(decisionSweepEvery)) {
-			due = append(due, a.TodoID)
+			due = append(due, string(a.TodoID))
 		}
 	}
 	b.Unlock()
@@ -296,7 +296,7 @@ func (s *Service) askTodoDue(ctx context.Context, id string, inline bool, now ti
 		return nil
 	}
 	records := b.List()
-	i := slices.IndexFunc(records, func(a askTodo) bool { return a.TodoID == id })
+	i := slices.IndexFunc(records, func(a askTodo) bool { return string(a.TodoID) == id })
 	if i < 0 || !askTodoDeadlineDue(records[i], now) {
 		b.Unlock()
 		return nil
@@ -412,7 +412,7 @@ func askDeadlineCardSource(a askTodo) string {
 func (s *Service) askDefaultFailed(ctx context.Context, id string) {
 	b := &s.askTodos
 	b.Lock()
-	if i := slices.IndexFunc(b.List(), func(a askTodo) bool { return a.TodoID == id }); i >= 0 {
+	if i := slices.IndexFunc(b.List(), func(a askTodo) bool { return string(a.TodoID) == id }); i >= 0 {
 		records := b.List()
 		records[i].ByDefault = false
 	}

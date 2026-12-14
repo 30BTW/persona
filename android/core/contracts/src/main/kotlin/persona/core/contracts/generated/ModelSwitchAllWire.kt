@@ -13,6 +13,42 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
+ * ModelSwitchModelID: an ID. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ModelSwitchModelID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * ModelSwitchTargetID: an ID. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ModelSwitchTargetID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * ModelRoutineID: an ID. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ModelRoutineID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * ModelSwitchProfileID: an ID. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class ModelSwitchProfileID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
  * Where a source runs: a launcher on one of your computers, a managed channel, or a direct API or extension
  * connection. A value this app does not know decodes to Unknown with the raw value, and encodes back as it came.
  */
@@ -98,7 +134,7 @@ object ModelSwitchSourceHealthSerializer : KSerializer<ModelSwitchSourceHealth> 
 
 @Serializable
 data class ModelSwitchSourceModel(
-    val id: String,
+    val id: ModelSwitchModelID,
     val name: String? = null,
     /**
      * The thinking levels the model takes, weakest first. Empty when the model takes none or they are not known.
@@ -322,7 +358,7 @@ data class ModelSwitchChange(
     /**
      * The purpose id, or the preset's name.
      */
-    val id: String,
+    val id: ModelSwitchTargetID,
     val name: String,
     val before: ModelSwitchBinding,
     val after: ModelSwitchBinding,
@@ -396,7 +432,7 @@ object ModelSwitchSkipCodeSerializer : KSerializer<ModelSwitchSkipCode> {
 @Serializable
 data class ModelSwitchSkipped(
     val kind: ModelSwitchTargetKind,
-    val id: String,
+    val id: ModelSwitchTargetID,
     val name: String,
     val code: ModelSwitchSkipCode,
     /**
@@ -526,7 +562,7 @@ data class ModelConversationPick(
 
 @Serializable
 data class ModelRoutinePick(
-    @SerialName("task_id") val taskId: String,
+    @SerialName("task_id") val taskId: ModelRoutineID,
     val title: String,
     val current: ModelSwitchBinding,
 )
@@ -553,7 +589,7 @@ data class ModelSwitchAllResult(
      * The resolved sources of a balanced switch, in order. Absent for a single-source switch.
      */
     val sources: List<ModelSwitchBinding>? = null,
-    @SerialName("active_profile_id") val activeProfileId: String? = null,
+    @SerialName("active_profile_id") val activeProfileId: ModelSwitchProfileID? = null,
     @SerialName("active_profile_name") val activeProfileName: String? = null,
     /**
      * True when no model profile is active and a balanced switch creates and activates one.

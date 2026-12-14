@@ -1,4 +1,4 @@
-package node
+package nodekit
 
 import (
 	"fmt"
@@ -8,6 +8,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func listKey(list []proto.Session) string { return ListKey(list, 0) }
 
 // listKeyFmt is the formatting reference for the fields tracked by listKey.
 func listKeyFmt(list []proto.Session) string {
@@ -424,7 +426,7 @@ func BenchmarkListKey(b *testing.B) {
 	size := len(listKey(list))
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = listKeySized(list, size)
+		_ = ListKey(list, size)
 	}
 }
 

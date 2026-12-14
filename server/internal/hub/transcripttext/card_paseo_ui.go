@@ -1,4 +1,4 @@
-package hub
+package transcripttext
 
 import (
 	"bytes"
@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/hub/transcripttext"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -29,8 +28,8 @@ import (
 //     with.
 const paseoUILanguage = "paseo-ui"
 
-// paseoUIConverted is md with each complete, readable paseo-ui block written as a persona-view (or its fallback).
-func paseoUIConverted(l i18n.Lang, md string) string {
+// ConvertPaseoUI is md with each complete, readable paseo-ui block written as a persona-view (or its fallback).
+func ConvertPaseoUI(l i18n.Lang, md string) string {
 	if !containsFoldASCII(md, paseoUILanguage) {
 		return md
 	}
@@ -114,14 +113,14 @@ type paseoSeries struct {
 }
 
 // paseoText is a string, or a number or a boolean written as text; null and anything else are empty.
-type paseoText string
+type paseoText struct{ text string }
 
 func (t *paseoText) UnmarshalJSON(raw []byte) error {
-	*t = paseoText(cellText(raw))
+	t.text = cellText(raw)
 	return nil
 }
 
-func (t paseoText) String() string { return strings.TrimSpace(string(t)) }
+func (t paseoText) String() string { return strings.TrimSpace(t.text) }
 
 // paseoNum is a number, or numeric text ("1,234", "12.5%", "¥3,000") with that text kept to show; null is not ok.
 type paseoNum struct {
@@ -212,7 +211,7 @@ func paseoUIView(l i18n.Lang, raw json.RawMessage) *wire.View {
 		fallback = string([]rune(fallback)[:1999]) + "…"
 	}
 	if strings.TrimSpace(fallback) == "" {
-		fallback = transcripttext.T(l, "paseo_ui_card")
+		fallback = T(l, "paseo_ui_card")
 	}
 	return &wire.View{Sections: []wire.Section{c.section}, Fallback: fallback}
 }
@@ -238,7 +237,7 @@ func (c *paseoCard) table() bool {
 			Align string    `json:"align"`
 		}
 		if json.Unmarshal(raw, &col) != nil {
-			col.Label = paseoText(cellText(raw))
+			col.Label.text = cellText(raw)
 		}
 		label := firstOf(col.Label.String(), col.Title.String())
 		align := ""
@@ -290,14 +289,14 @@ func (c *paseoCard) table() bool {
 	}
 	var notes []string
 	if len(cols) > 8 {
-		notes = append(notes, transcripttext.T(c.l, "paseo_ui_columns_cut", i18n.Args{"shown": 8, "total": len(cols)}))
+		notes = append(notes, T(c.l, "paseo_ui_columns_cut", i18n.Args{"shown": 8, "total": len(cols)}))
 		cols = cols[:8]
 		for i := range cells {
 			cells[i] = cells[i][:8]
 		}
 	}
 	if len(cells) > 100 {
-		notes = append(notes, transcripttext.T(c.l, "paseo_ui_rows_cut", i18n.Args{"shown": 100, "total": len(cells)}))
+		notes = append(notes, T(c.l, "paseo_ui_rows_cut", i18n.Args{"shown": 100, "total": len(cells)}))
 		cells = cells[:100]
 	}
 	if cells == nil {
@@ -339,7 +338,7 @@ func (c *paseoCard) chart(kind string) bool {
 	}
 	var notes []string
 	if len(series) > 4 {
-		notes = append(notes, transcripttext.T(c.l, "paseo_ui_series_cut", i18n.Args{"shown": 4, "total": len(series)}))
+		notes = append(notes, T(c.l, "paseo_ui_series_cut", i18n.Args{"shown": 4, "total": len(series)}))
 		series = series[:4]
 	}
 	// A point any series leaves out (null) is left out of all of them: every series has the same labels.
@@ -356,7 +355,7 @@ func (c *paseoCard) chart(kind string) bool {
 		}
 	}
 	if len(keep) > 120 {
-		notes = append(notes, transcripttext.T(c.l, "paseo_ui_points_cut", i18n.Args{"shown": 120, "total": len(keep)}))
+		notes = append(notes, T(c.l, "paseo_ui_points_cut", i18n.Args{"shown": 120, "total": len(keep)}))
 		keep = keep[:120]
 	}
 	if len(keep) == 0 {
@@ -367,7 +366,7 @@ func (c *paseoCard) chart(kind string) bool {
 	for n, s := range series {
 		name := s.Name.String()
 		if name == "" && len(series) > 1 {
-			name = transcripttext.T(c.l, "paseo_ui_series", i18n.Args{"n": n + 1})
+			name = T(c.l, "paseo_ui_series", i18n.Args{"n": n + 1})
 		}
 		cs := wire.ChartSeries{Name: cut(name, 40)}
 		cs.Tone, cs.Color = paseoTone(s.Tone)
@@ -436,7 +435,7 @@ func (c *paseoCard) pie(kind string) bool {
 		for _, d := range slices[7:] {
 			other += d.Value.value
 		}
-		slices = append(append([]paseoPoint{}, slices[:7]...), paseoPoint{Label: paseoText(transcripttext.T(c.l, "card_other")), Value: paseoNum{value: other, ok: true}})
+		slices = append(append([]paseoPoint{}, slices[:7]...), paseoPoint{Label: paseoText{T(c.l, "card_other")}, Value: paseoNum{value: other, ok: true}})
 	}
 	s := wire.ChartSeries{}
 	for _, d := range slices {
@@ -619,7 +618,7 @@ func (c *paseoCard) steps() bool {
 			if json.Unmarshal(raw, &line) != nil {
 				continue
 			}
-			it.Title = paseoText(line)
+			it.Title.text = line
 		}
 		title := firstOf(it.Title.String(), it.Text.String())
 		if title == "" {
@@ -638,7 +637,7 @@ func (c *paseoCard) stateRow(title, note, value, state string) {
 		"todo": wire.ToneNeutral, "skipped": wire.ToneNeutral}
 	words := ""
 	if tone, ok := tones[state]; ok {
-		words = transcripttext.T(c.l, "paseo_ui_state_"+state)
+		words = T(c.l, "paseo_ui_state_"+state)
 		row.Badge = &wire.Badge{Text: words, Tone: tone}
 	}
 	c.add(row)
@@ -672,7 +671,7 @@ func (c *paseoCard) buttons() bool {
 	if len(rows) == 0 {
 		return false
 	}
-	reply := transcripttext.T(c.l, "paseo_ui_reply_with")
+	reply := T(c.l, "paseo_ui_reply_with")
 	c.add(wire.Component{Type: wire.ComponentText, Text: reply, Style: wire.TextStyleSecondary})
 	c.add(rows...)
 	c.words = append(append(c.words, reply), words...)

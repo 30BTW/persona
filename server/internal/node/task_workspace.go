@@ -146,7 +146,7 @@ func (e *workspaceExecutor) gitWithTimeout(ctx context.Context, timeout time.Dur
 	defer cancel()
 	cmd := e.workspaceGitCommand(ctx, dir, args...)
 	var out managedworkspace.GitOutput
-	stderr := keptOutput{tailMost: workspaceGitStderrTail}
+	stderr := keptOutput{tailMost: managedworkspace.GitStderrTail}
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr
 	err, inFlight := runWorkspaceGit(cmd, len(args) != 0 && args[0] == "fetch")
@@ -155,7 +155,7 @@ func (e *workspaceExecutor) gitWithTimeout(ctx context.Context, timeout time.Dur
 		err = ctx.Err()
 	}
 	if err != nil {
-		e.journal.LastGitStderrSummary = workspaceGitFailureSummary(stderr.String(), timedOut)
+		e.journal.LastGitStderrSummary = managedworkspace.GitFailureSummary(stderr.String(), timedOut)
 		if e.n != nil {
 			e.n.logGitFailure("task workspace", args, e.journal.WorkspaceID, e.journal.OperationID, ctx.Err(), err, stderr.String())
 		}

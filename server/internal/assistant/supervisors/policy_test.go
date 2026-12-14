@@ -9,19 +9,19 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
 )
 
-type hops []s.ConversationID
+type hops []s.SeatConversationID
 
-func (h *hops) VisitConversationID(id s.ConversationID) { *h = append(*h, id) }
+func (h *hops) VisitSeatConversationID(id s.SeatConversationID) { *h = append(*h, id) }
 func TestSupervisorPolicy(t *testing.T) {
-	id := func(raw string) s.ConversationID { return outcome.Must("test", s.ParseConversationID(raw)) }
+	id := func(raw string) s.SeatConversationID { return outcome.Must("test", s.ParseSeatConversationID(raw)) }
 	main, lead, side, bg := id("main-1"), id("lead-space-1"), id("side-1"), id("background-1")
 	alpha := outcome.Must("test", s.ParseSpace("space-alpha"))
 	beta := outcome.Must("test", s.ParseSpace("space-beta"))
 	seat := outcome.Must("test", s.NewSeat(lead, s.ScopeSpace(), alpha))
 	for _, tc := range []struct {
-		self  s.ConversationID
+		self  s.SeatConversationID
 		role  s.Role
-		want  []s.ConversationID
+		want  []s.SeatConversationID
 		other bool
 	}{
 		{main, s.RoleMain(), hops{main}, true},
@@ -46,13 +46,13 @@ func TestSupervisorPolicy(t *testing.T) {
 		t.Fatal("owned work denied")
 	}
 	for _, raw := range []string{" a", "a ", "a b", "a\tb", "a\u2003b"} {
-		if s.ParseConversationID(raw).IsOk() {
+		if s.ParseSeatConversationID(raw).IsOk() {
 			t.Fatal(raw)
 		}
 	}
 	var home s.Space
 	var work s.Target
-	var absent s.ConversationID
+	var absent s.SeatConversationID
 	if !s.RoleSide().CanGovern(side, alpha, s.NewTarget(alpha, side, lead)) || !s.RoleLeader().CanGovern(lead, home, work) {
 		t.Fatal("owned or adoptable work")
 	}

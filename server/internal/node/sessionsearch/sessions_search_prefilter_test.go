@@ -1,4 +1,4 @@
-package node
+package sessionsearch
 
 import (
 	"math/rand"
@@ -8,7 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/chatsearch"
 )
 
-// prefilterLineHolds may only say a line cannot hold every word; it must never rule out a line whose real,
+// PrefilterLineHolds may only say a line cannot hold every word; it must never rule out a line whose real,
 // Markdown-aware match (chatsearch.IndexText + chatsearch.Fold/Holds) would find every word. These two cases are
 // the ones docs/plans/plan-session-search.md names by name: "foo**bar**" for the query "foobar" (the reduction
 // strips the emphasis markers) and "[foo](u)bar" for "foobar" (a link target's "](" spares the whole line from the
@@ -26,8 +26,8 @@ func TestPrefilterLineHoldsNamedCases(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			words := chatsearch.Words(c.query)
-			if !prefilterLineHolds(c.line, words) {
-				t.Errorf("prefilterLineHolds(%q, %q) = false, want true (must never rule out a real match)", c.line, c.query)
+			if !PrefilterLineHolds(c.line, words) {
+				t.Errorf("PrefilterLineHolds(%q, %q) = false, want true (must never rule out a real match)", c.line, c.query)
 			}
 		})
 	}
@@ -37,8 +37,8 @@ func TestPrefilterLineHoldsNamedCases(t *testing.T) {
 // saves work; otherwise it would be a no-op and sessions.search's scan would parse every candidate regardless.
 func TestPrefilterLineHoldsRulesOutAClearMiss(t *testing.T) {
 	words := chatsearch.Words("zzzznotpresent")
-	if prefilterLineHolds(`{"type":"user","message":{"content":"hello world, nothing like that here"}}`, words) {
-		t.Fatal("prefilterLineHolds ruled nothing out for a line with no letters in common with the query")
+	if PrefilterLineHolds(`{"type":"user","message":{"content":"hello world, nothing like that here"}}`, words) {
+		t.Fatal("PrefilterLineHolds ruled nothing out for a line with no letters in common with the query")
 	}
 }
 
@@ -54,8 +54,8 @@ func TestPrefilterLineHoldsFoldsLikeTheRealMatch(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			words := chatsearch.Words(c.query)
-			if !prefilterLineHolds(c.line, words) {
-				t.Errorf("prefilterLineHolds(%q, %q) = false, want true", c.line, c.query)
+			if !PrefilterLineHolds(c.line, words) {
+				t.Errorf("PrefilterLineHolds(%q, %q) = false, want true", c.line, c.query)
 			}
 		})
 	}
@@ -66,24 +66,24 @@ func TestPrefilterLineHoldsFoldsLikeTheRealMatch(t *testing.T) {
 func TestPrefilterLineHoldsUnescapesJSON(t *testing.T) {
 	raw := `{"text":"line one\nthe RELAY_RETRY_BUDGET fix\nline three"}`
 	words := chatsearch.Words("RELAY_RETRY_BUDGET")
-	if !prefilterLineHolds(raw, words) {
-		t.Fatalf("prefilterLineHolds did not see the word across a JSON-escaped newline/\\u escape: %q", raw)
+	if !PrefilterLineHolds(raw, words) {
+		t.Fatalf("PrefilterLineHolds did not see the word across a JSON-escaped newline/\\u escape: %q", raw)
 	}
 }
 
 // No words at all (an empty or all-stopword-like query) holds trivially: there is nothing to rule out.
 func TestPrefilterLineHoldsEmptyWords(t *testing.T) {
-	if !prefilterLineHolds("anything at all", nil) {
-		t.Fatal("prefilterLineHolds with no words must hold")
+	if !PrefilterLineHolds("anything at all", nil) {
+		t.Fatal("PrefilterLineHolds with no words must hold")
 	}
 }
 
 // Property test: over many generated lines mixing the Markdown/HTML/JSON-escape constructs the plan calls out
 // (emphasis, code spans, links, images, reference links, fullwidth letters, JSON escapes) and a literal query drawn
-// from the same line, prefilterLineHolds must never rule the line out when the real index
+// from the same line, PrefilterLineHolds must never rule the line out when the real index
 // (chatsearch.IndexText-equivalent fold+substring, via chatsearch.Fold/Holds on the line taken as plain text) would
 // still find the word somewhere in it. This does not reproduce searchPlain's full Markdown stripping (that is
-// chatsearch's own contract, tested there); it checks prefilterLineHolds's own promise: it only rules out what
+// chatsearch's own contract, tested there); it checks PrefilterLineHolds's own promise: it only rules out what
 // plainly cannot match after the same fold+letters-only reduction, and it never does so across the markup
 // carve-out constructs.
 func TestPrefilterLineHoldsPropertyNeverFalseNegative(t *testing.T) {
@@ -108,8 +108,8 @@ func TestPrefilterLineHoldsPropertyNeverFalseNegative(t *testing.T) {
 		tmpl := templates[rng.Intn(len(templates))]
 		line := strings.Replace(tmpl, "%s", w, 1)
 		q := chatsearch.Words(w)
-		if !prefilterLineHolds(line, q) {
-			t.Fatalf("prefilterLineHolds ruled out a line that contains its own query literally: line=%q query=%q", line, w)
+		if !PrefilterLineHolds(line, q) {
+			t.Fatalf("PrefilterLineHolds ruled out a line that contains its own query literally: line=%q query=%q", line, w)
 		}
 	}
 }

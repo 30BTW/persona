@@ -239,7 +239,7 @@ func (s *switchAllPlan) skip(kind assistantwire.ModelSwitchTargetKind, id, name 
 	if reason == "" {
 		reason = Mc(s.lang, "switch_skip_"+string(code))
 	}
-	s.out.Skipped = append(s.out.Skipped, assistantwire.ModelSwitchSkipped{Kind: kind, ID: id, Name: name, Code: code, Reason: reason})
+	s.out.Skipped = append(s.out.Skipped, assistantwire.ModelSwitchSkipped{Kind: kind, ID: assistantwire.ModelSwitchTargetID(id), Name: name, Code: code, Reason: reason})
 }
 
 // planPurposes plans the three defaults first, then (when asked) the explicit overrides under them parent first, then
@@ -415,7 +415,7 @@ func (s *switchAllPlan) trySwitchRow(row ModelPurpose, kind assistantwire.ModelS
 	}
 	s.rowIDs = append(s.rowIDs, assistantwire.ModelPurposeID(id))
 	s.out.Changes = append(s.out.Changes, assistantwire.ModelSwitchChange{
-		Kind: kind, ID: id, Name: row.Name, Before: s.summary(row.Effective), After: s.summary(proposed.effective),
+		Kind: kind, ID: assistantwire.ModelSwitchTargetID(id), Name: row.Name, Before: s.summary(row.Effective), After: s.summary(proposed.effective),
 	})
 	return "", "", true, nil
 }
@@ -489,7 +489,7 @@ func (s *switchAllPlan) resetRoutine(row ModelPurpose) error {
 	p.changes[row.ID] = overrideChange{row: next, before: before}
 	s.rowIDs = append(s.rowIDs, assistantwire.ModelPurposeID(row.ID))
 	s.out.Changes = append(s.out.Changes, assistantwire.ModelSwitchChange{
-		Kind: assistantwire.ModelSwitchTargetKindRoutine, ID: row.ID, Name: row.Name, Before: s.summary(row.Effective), After: s.summary(proposed.effective),
+		Kind: assistantwire.ModelSwitchTargetKindRoutine, ID: assistantwire.ModelSwitchTargetID(row.ID), Name: row.Name, Before: s.summary(row.Effective), After: s.summary(proposed.effective),
 	})
 	return nil
 }

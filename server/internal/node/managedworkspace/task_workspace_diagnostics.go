@@ -1,19 +1,19 @@
-package node
+package managedworkspace
 
 import "strings"
 
 const (
-	workspaceGitStderrTail         = 8 << 10
+	GitStderrTail                  = 8 << 10
 	workspaceGitStderrSummaryLimit = 384
 	// workspaceGitTimeoutSummary is the receipt label for a Git command cut by the executor timeout.
 	// It is a fixed, path-free phrase so a timeout is never collapsed into "unrecognized git diagnostic".
 	workspaceGitTimeoutSummary = "git command timed out"
 )
 
-// workspaceGitFailureSummary builds the bounded receipt summary for a failed Git command. A context
+// GitFailureSummary builds the bounded receipt summary for a failed Git command. A context
 // deadline (the executor's command timeout) is reported with an explicit label first; the captured
 // stderr is still scanned for recognized local worktree/checkout phrases.
-func workspaceGitFailureSummary(stderr string, timedOut bool) string {
+func GitFailureSummary(stderr string, timedOut bool) string {
 	summary := workspaceGitStderrSummary(stderr)
 	if !timedOut {
 		return summary
@@ -29,7 +29,7 @@ func workspaceGitFailureSummary(stderr string, timedOut bool) string {
 
 // Use fixed labels for object failures even when Git puts a path or object ID
 // between the words of the diagnostic.
-func workspaceMissingObjectDiagnostic(text string) string {
+func MissingObjectDiagnostic(text string) string {
 	for _, phrase := range [...]string{
 		"promisor remote",
 		"promisor object",
@@ -74,7 +74,7 @@ func workspaceGitStderrSummary(stderr string) string {
 		return ""
 	}
 	var summary strings.Builder
-	summary.WriteString(workspaceMissingObjectDiagnostic(normalized))
+	summary.WriteString(MissingObjectDiagnostic(normalized))
 	// Protocol names can be arbitrary remote helpers. Never copy them into the receipt.
 	if strings.Contains(normalized, "transport '") && strings.Contains(normalized, "' not allowed") {
 		if summary.Len() != 0 {

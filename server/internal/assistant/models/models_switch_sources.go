@@ -44,7 +44,7 @@ func (c *Component) switchSource(p ModelProvider, group assistantwire.ModelSwitc
 		out.Health = assistantwire.ModelSwitchSourceHealthOk
 	}
 	for _, m := range p.Models {
-		row := assistantwire.ModelSwitchSourceModel{ID: m.ID, Name: m.Name, DefaultEffort: m.DefaultEffort}
+		row := assistantwire.ModelSwitchSourceModel{ID: assistantwire.ModelSwitchModelID(m.ID), Name: m.Name, DefaultEffort: m.DefaultEffort}
 		if !m.NoEffort {
 			row.Efforts = slices.Clone(m.Efforts)
 		}

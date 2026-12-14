@@ -319,7 +319,7 @@ sites named in the design — tool-view correlation (`node/tool_views.go`), runt
 empty names or non-object arguments.
 
 For an Agent session, choosing "Always" on such a card records only `foldGrants[sessionID][innerName]` in the
-node's process-memory table (`node/fold_grants.go`): a later meta-call wrapping the same original name is allowed
+node's process-memory table (`node/nodekit/fold_grants.go`): a later meta-call wrapping the same original name is allowed
 by the hook without another card, while a different inner name still gets its own card. The hook never emits an
 `addRules` rule for `persona_tool_call` (or `persona_call`), so "Always" cannot widen into a wildcard over every
 folded tool; a malformed envelope grants nothing and also writes no meta rule. The table is memory-only, bounded

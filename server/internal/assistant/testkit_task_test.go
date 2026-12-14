@@ -20,7 +20,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -298,62 +297,6 @@ func toolListed(tools []proto.Tool, name string) bool {
 		}
 	}
 	return false
-}
-
-func discoveredTestService(t *testing.T) (*Service, *fakeHub) {
-	t.Helper()
-	f := newFakeHub().withMachine()
-	f.devices = []Device{
-		{ID: "box-a", Name: "Workstation A", Online: true, Reachable: true, ClaudeVersion: "2.1.0"},
-		{ID: "box-b", Name: "Worker B", Online: true, Reachable: true, ClaudeVersion: "2.1.0"},
-	}
-	boxALaunchers := []proto.Launcher{
-		{Name: "claude", Source: "builtin", Agent: "claude"},
-		{Name: "codex", Source: "zshrc", Agent: "codex"},
-		{Name: "cursor", Source: "zshrc", Agent: "cursor", DisplayName: "Cursor"},
-		{Name: "agy", Source: "agy", Agent: "agy", BuiltinCompanion: true, Assistant: true},
-		{Name: "dsh", Source: "dsh", Agent: "dsh"},
-		{Name: "provider-a", Source: "dsh", Agent: "dsh"},
-		{Name: "embedded-rt", Source: "embedded-rt", Agent: "dsh"},
-		{Name: "pi-web", Source: "pi-files", Agent: "pi"},
-		{Name: "pi", Source: "zshrc", Agent: "pi"},
-		{Name: "claude-desktop", Source: proto.SourceClaudeDesktop, Agent: "claude"},
-		{Name: "codex-app", Source: proto.SourceCodexApp, Agent: "codex"},
-		{Name: "work-shell", Source: "zshrc"},
-	}
-	boxBLaunchers := []proto.Launcher{
-		{Name: "claude", Source: "builtin", Agent: "claude"},
-		{Name: "codex", Source: "zshrc", Agent: "codex"},
-		{Name: "pi", Source: "zshrc", Agent: "pi"},
-		{Name: "provider-b", Source: "dsh", Agent: "dsh"},
-	}
-	f.zshrc = map[string][]proto.Launcher{
-		"box-a": boxALaunchers,
-		"box-b": boxBLaunchers,
-	}
-	s := newServiceOn(t, f, &memStore{})
-	s.models().AllowAllDiscovered(false) // exercise production opt-in gate
-	if New(Options{}).models().DiscoveredAllowsAll() {
-		t.Fatal("production Service must enforce discovered opt-in by default")
-	}
-	ctx := context.Background()
-	if err := s.store().PutSetting(ctx, models.LaunchersZshrcKey, f.zshrc); err != nil {
-		t.Fatal(err)
-	}
-	// Add one Persona-managed launcher to verify Core managed entries always stay visible.
-	managed := []models.StoredLauncher{{
-		ManagedLauncher: proto.ManagedLauncher{
-			Name:    "gw-primary",
-			Agent:   "claude",
-			BaseURL: "https://gw.example.com",
-			Model:   "claude-opus-5-5",
-		},
-		Share: models.ShareAll,
-	}}
-	if err := s.store().PutSetting(ctx, models.LaunchersManagedKey, managed); err != nil {
-		t.Fatal(err)
-	}
-	return s, f
 }
 
 // withOptIn is the switched-off list ReadModuleSwitch returns for disabled on a switch that enables nothing.

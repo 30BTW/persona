@@ -56,7 +56,7 @@ func (n *Node) agyProfilesCall(method string, raw json.RawMessage) (any, error) 
 
 func (n *Node) changeAgyProfiles(method string, change assistantwire.AgyProfileChange) error {
 	if change.PoolMode != "" {
-		if method != assistantwire.AgyProfilesPatchRPC || change.ID != "" || change.DisplayName != nil || change.Enabled != nil ||
+		if method != assistantwire.AgyProfilesPatchRPC || change.ID != "" || change.DisplayName != nil || change.Enabled != proto.BoolUnset ||
 			(change.PoolMode != assistantwire.AgyPoolExplicit && !change.PoolMode.CrossAccount()) {
 			return agyProfilesRefusal("invalid_request", "Invalid Antigravity scheduling mode change.")
 		}
@@ -133,8 +133,8 @@ func patchAgyProfiles(home string, change assistantwire.AgyProfileChange) error 
 	if change.DisplayName != nil {
 		profiles[idx].DisplayName = cmp.Or(agyProfileLabel(change.DisplayName), string(change.ID))
 	}
-	if change.Enabled != nil {
-		profiles[idx].Enabled = *change.Enabled
+	if change.Enabled != proto.BoolUnset {
+		profiles[idx].Enabled = change.Enabled == proto.BoolTrue
 	}
 	return writeAgyProfiles(root, profiles)
 }
@@ -155,9 +155,8 @@ func (n *Node) agyProfilesView() (assistantwire.AgyProfiles, error) {
 			identity, signedIn, isolation = keychain, true, "keychain"
 		}
 	}
-	isEnabled := true
 	out.Profiles = append(out.Profiles, assistantwire.AgyProfileView{
-		Launcher: "agy", Enabled: &isEnabled, SignedIn: &signedIn, PoolMode: mode, IsolationMode: isolation,
+		Launcher: "agy", Enabled: proto.BoolTrue, SignedIn: proto.BoolOf(signedIn), PoolMode: mode, IsolationMode: isolation,
 	})
 	if key := agyProfileBinding(identity, signedIn); key != "" {
 		seen[key] = "agy"
@@ -170,8 +169,8 @@ func (n *Node) agyProfilesView() (assistantwire.AgyProfiles, error) {
 		name := agyProfilePrefix + profile.ID
 		login := "personad node agy-profile login " + profile.ID
 		view := assistantwire.AgyProfileView{
-			ID: proto.AgyProfileID(profile.ID), DisplayName: profile.DisplayName, Launcher: name, Enabled: &profile.Enabled,
-			SignedIn: &signedIn, PoolMode: mode, IsolationMode: "file", LoginCommand: login,
+			ID: proto.AgyProfileID(profile.ID), DisplayName: profile.DisplayName, Launcher: name, Enabled: proto.BoolOf(profile.Enabled),
+			SignedIn: proto.BoolOf(signedIn), PoolMode: mode, IsolationMode: "file", LoginCommand: login,
 			HeadlessLoginCommand: login + " --no-browser",
 		}
 		if key := agyProfileBinding(identity, signedIn); key != "" {

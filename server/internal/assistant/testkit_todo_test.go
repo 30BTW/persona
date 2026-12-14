@@ -26,6 +26,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -47,6 +48,13 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/workspaceboard"
 )
+
+const (
+	askTodoKeep   = askround.Keep
+	askTodoPrefix = askround.Prefix
+)
+
+var askClaimHold = askround.ClaimHold
 
 // testSpaceKindOwner is the extension the hub says contributes the space kind (extmgr/track_kinds.go).
 const testSpaceKindOwner = "space-conversations"

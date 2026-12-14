@@ -17,8 +17,11 @@ func pageSlotSchema(base json.RawMessage, id string) json.RawMessage {
 		return nil
 	}
 	props := schema["properties"].(map[string]any)
-	props["id"] = map[string]any{"type": "string", "const": id}
-	props["expected_version"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 9007199254740990}
+	props["id"] = struct {
+		Const string `json:"const"`
+		Type  string `json:"type"`
+	}{id, "string"}
+	props["expected_version"] = json.RawMessage(`{"maximum":9007199254740990,"minimum":1,"type":"integer"}`)
 	for _, name := range []string{"note", "alert_text"} {
 		prop := props[name].(map[string]any)
 		prop["minLength"], prop["pattern"] = 1, `\S`

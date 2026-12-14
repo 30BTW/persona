@@ -9,10 +9,10 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/domaintest"
 )
 
-// someConversationID is a valid conversation id.
-func someConversationID(t *testing.T) supervisors.ConversationID {
+// someSeatConversationID is a valid conversation id.
+func someSeatConversationID(t *testing.T) supervisors.SeatConversationID {
 	t.Helper()
-	return domaintest.Ok(t, supervisors.ParseConversationID("conversation-1"))
+	return domaintest.Ok(t, supervisors.ParseSeatConversationID("conversation-1"))
 }
 
 // raises fails the test unless do raises the defect want ("<op>: <cause>").
@@ -28,15 +28,15 @@ func raises(t *testing.T, want string, do func()) {
 	do()
 }
 
-func TestParseConversationIDNeverMakesTheZeroConversationID(t *testing.T) {
-	var zero supervisors.ConversationID
-	if someConversationID(t) == zero {
-		t.Error("ParseConversationID made the zero ConversationID")
+func TestParseSeatConversationIDNeverMakesTheZeroSeatConversationID(t *testing.T) {
+	var zero supervisors.SeatConversationID
+	if someSeatConversationID(t) == zero {
+		t.Error("ParseSeatConversationID made the zero SeatConversationID")
 	}
 }
 
-func TestParseConversationIDRefusesInvalidInput(t *testing.T) {
-	got := domaintest.Fails(t, supervisors.ParseConversationID(" "))
+func TestParseSeatConversationIDRefusesInvalidInput(t *testing.T) {
+	got := domaintest.Fails(t, supervisors.ParseSeatConversationID(" "))
 	if want := "invalid supervisors.conversation.empty conversation"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -66,8 +66,8 @@ func TestScopeAcceptTellsEachScope(t *testing.T) {
 var mainSpace supervisors.Space
 
 func TestNewSeatRefusesSeatWithoutID(t *testing.T) {
-	var noConversationID supervisors.ConversationID
-	got := domaintest.Fails(t, supervisors.NewSeat(noConversationID, supervisors.ScopeDirection(), mainSpace))
+	var noSeatConversationID supervisors.SeatConversationID
+	got := domaintest.Fails(t, supervisors.NewSeat(noSeatConversationID, supervisors.ScopeDirection(), mainSpace))
 	if want := "invalid supervisors.seat.no_id id"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -75,7 +75,7 @@ func TestNewSeatRefusesSeatWithoutID(t *testing.T) {
 
 func TestNewSeatRefusesSeatWithoutScope(t *testing.T) {
 	var noScope supervisors.Scope
-	got := domaintest.Fails(t, supervisors.NewSeat(someConversationID(t), noScope, mainSpace))
+	got := domaintest.Fails(t, supervisors.NewSeat(someSeatConversationID(t), noScope, mainSpace))
 	if want := "invalid supervisors.seat.no_scope scope"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -83,7 +83,7 @@ func TestNewSeatRefusesSeatWithoutScope(t *testing.T) {
 
 func TestTheZeroSeatIsADefect(t *testing.T) {
 	var zero supervisors.Seat
-	some := domaintest.Ok(t, supervisors.NewSeat(someConversationID(t), supervisors.ScopeDirection(), mainSpace))
+	some := domaintest.Ok(t, supervisors.NewSeat(someSeatConversationID(t), supervisors.ScopeDirection(), mainSpace))
 	raises(t, "supervisors.Seat.ID: the zero Seat", func() { zero.ID() })
 	raises(t, "supervisors.Seat.IsSame: the zero Seat", func() { zero.IsSame(some) })
 	raises(t, "supervisors.Seat.IsSame: the zero Seat", func() { some.IsSame(zero) })
@@ -91,25 +91,25 @@ func TestTheZeroSeatIsADefect(t *testing.T) {
 }
 
 func TestTwoSeatsOfOneIdentityAreTheSame(t *testing.T) {
-	a := domaintest.Ok(t, supervisors.NewSeat(someConversationID(t), supervisors.ScopeDirection(), mainSpace))
-	if !a.IsSame(domaintest.Ok(t, supervisors.NewSeat(someConversationID(t), supervisors.ScopeDirection(), mainSpace))) {
+	a := domaintest.Ok(t, supervisors.NewSeat(someSeatConversationID(t), supervisors.ScopeDirection(), mainSpace))
+	if !a.IsSame(domaintest.Ok(t, supervisors.NewSeat(someSeatConversationID(t), supervisors.ScopeDirection(), mainSpace))) {
 		t.Error("two seats of one identity are not the same")
 	}
 }
 
 // seatParts is the test's own visitor: it keeps the identity it is told.
 type seatParts struct {
-	id supervisors.ConversationID
+	id supervisors.SeatConversationID
 }
 
-func (r *seatParts) VisitConversationID(id supervisors.ConversationID) { r.id = id }
-func (*seatParts) VisitSpace(supervisors.Space)                        {}
-func (r *seatParts) VisitScope(supervisors.Scope)                      {}
+func (r *seatParts) VisitSeatConversationID(id supervisors.SeatConversationID) { r.id = id }
+func (*seatParts) VisitSpace(supervisors.Space)                                {}
+func (r *seatParts) VisitScope(supervisors.Scope)                              {}
 
 func TestSeatAcceptTellsItsIdentity(t *testing.T) {
 	var got seatParts
-	domaintest.Ok(t, supervisors.NewSeat(someConversationID(t), supervisors.ScopeDirection(), mainSpace)).Accept(&got)
-	if got.id != someConversationID(t) {
+	domaintest.Ok(t, supervisors.NewSeat(someSeatConversationID(t), supervisors.ScopeDirection(), mainSpace)).Accept(&got)
+	if got.id != someSeatConversationID(t) {
 		t.Error("Accept told another identity")
 	}
 }

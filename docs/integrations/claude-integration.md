@@ -454,7 +454,7 @@ usage record is bypassed — the MCP server unpacks the envelope and runs the or
   canonical name drives tool-view correlation, runtime permission cards and the Codex live-tool status row. A
   malformed envelope or empty inner name falls back to the meta name instead of guessing.
 - **"Always" remembers the original tool, not the meta-tool.** On an Agent card, choosing "Always allow" writes a
-  grant in the node's process-memory table `fold_grants[sessionID][innerName]` (`server/internal/node/fold_grants.go`)
+  grant in the node's process-memory table `fold_grants[sessionID][innerName]` (`server/internal/node/nodekit/fold_grants.go`)
   and deliberately writes **no** `addRules` rule for `persona_tool_call`: a meta-tool rule would match every folded
   tool and become a wildcard. The next meta-call wrapping the same original name is allowed by the hook without a
   card; a call wrapping a different original name still shows its own card, and choosing Always for it grants only

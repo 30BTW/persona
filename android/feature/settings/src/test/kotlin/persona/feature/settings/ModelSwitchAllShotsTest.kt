@@ -19,6 +19,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.ModelRestoreOutcome
+import persona.core.contracts.generated.ModelSwitchProfileID
+import persona.core.contracts.generated.ModelSwitchTargetID
 import persona.core.designsystem.*
 import java.io.File
 
@@ -103,7 +105,7 @@ abstract class ModelSwitchAllShotsBase(private val lang: String) {
                 persona.core.contracts.api.ModelSwitchAllOutcome.Done(switchResult(request.dryRun).copy(
                     conversations = followingPicks,
                     skipped = listOf(persona.core.contracts.generated.ModelSwitchSkipped(persona.core.contracts.generated.ModelSwitchTargetKind.Conversation,
-                        "pinned-1", "Budget review", persona.core.contracts.generated.ModelSwitchSkipCode.PinnedConversation, "Pinned")),
+                        ModelSwitchTargetID("pinned-1"), "Budget review", persona.core.contracts.generated.ModelSwitchSkipCode.PinnedConversation, "Pinned")),
                 ))
             }
         }
@@ -155,12 +157,12 @@ abstract class ModelSwitchAllShotsBase(private val lang: String) {
             switchAnswer = { request ->
                 persona.core.contracts.api.ModelSwitchAllOutcome.Done(switchResult(request.dryRun).copy(
                     willCreateProfile = true,
-                    activeProfileId = "balanced",
+                    activeProfileId = ModelSwitchProfileID("balanced"),
                     activeProfileName = "Balanced",
                     changes = listOf(
                         persona.core.contracts.generated.ModelSwitchChange(
                             persona.core.contracts.generated.ModelSwitchTargetKind.Preset,
-                            "core", "core",
+                            ModelSwitchTargetID("core"), "core",
                             persona.core.contracts.generated.ModelSwitchBinding("launcher.claude", "Claude Code", "claude-old", "high"),
                             persona.core.contracts.generated.ModelSwitchBinding("launcher.claude", "Claude Code", "claude-default", "xhigh"),
                             afterCandidates = listOf(
@@ -232,7 +234,7 @@ abstract class ModelSwitchAllShotsBase(private val lang: String) {
                 val changes = if (request.tiersMode == persona.core.contracts.generated.ModelSwitchTiersMode.All) {
                     base.changes + persona.core.contracts.generated.ModelSwitchChange(
                         persona.core.contracts.generated.ModelSwitchTargetKind.Preset,
-                        "economy", "economy",
+                        ModelSwitchTargetID("economy"), "economy",
                         persona.core.contracts.generated.ModelSwitchBinding("launcher.codex", "Codex", "codex-model", "low"),
                         persona.core.contracts.generated.ModelSwitchBinding("launcher.claude", "Claude Code", "claude-default", "low"),
                     )

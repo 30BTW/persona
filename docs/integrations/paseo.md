@@ -586,7 +586,7 @@ launcher ran on another account, and a provider added in Persona never applied i
 
 - **Rich answers** (#8855): Paseo tells the agents it runs to draw tables, charts, stats, progress, checklists, steps
   and choices as ```` ```paseo-ui ```` blocks of one JSON object. The hub writes each complete, readable block as a
-  ```` ```persona-view ```` of the same parts on its way out (`server/internal/hub/card_paseo_ui.go`, beside the ring
+  ```` ```persona-view ```` of the same parts on its way out (`server/internal/hub/transcripttext/card_paseo_ui.go`, beside the ring
   downgrade in `cardCompatItems`), so every app draws it in any chat with no release; the transcript keeps the block.
   Past the apps' three cards a reply, or before one of the reply's own `persona-view` blocks, a block becomes its
   plain-text fallback; an unreadable or unclosed one stays code, as Paseo shows it. Buttons are drawn as the choices to

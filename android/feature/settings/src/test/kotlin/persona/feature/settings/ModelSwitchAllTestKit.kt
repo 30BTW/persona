@@ -81,23 +81,23 @@ internal class SwitchAllFakeHub(var revision: String = "rev-1") : ModelConfigura
 internal val switchSourcesFixture = ModelSwitchSources(listOf(
     ModelSwitchSource("launcher.claude", "Claude Code", ModelSwitchSourceGroup.Launcher, agent = "claude",
         health = ModelSwitchSourceHealth.Ok, quotaLeftPercent = 62, defaultModel = "claude-default",
-        models = listOf(ModelSwitchSourceModel("claude-default", "Claude default", efforts = listOf("low", "medium", "high")))),
+        models = listOf(ModelSwitchSourceModel(ModelSwitchModelID("claude-default"), "Claude default", efforts = listOf("low", "medium", "high")))),
     ModelSwitchSource("launcher.codex", "Codex", ModelSwitchSourceGroup.Launcher, agent = "codex",
-        health = ModelSwitchSourceHealth.Limited, healthNote = "Quota 12% left", models = listOf(ModelSwitchSourceModel("codex-model"))),
+        health = ModelSwitchSourceHealth.Limited, healthNote = "Quota 12% left", models = listOf(ModelSwitchSourceModel(ModelSwitchModelID("codex-model")))),
     ModelSwitchSource("api.fixture", "Fixture API", ModelSwitchSourceGroup.API, health = ModelSwitchSourceHealth.Down,
-        models = listOf(ModelSwitchSourceModel("api-model"))),
+        models = listOf(ModelSwitchSourceModel(ModelSwitchModelID("api-model")))),
 ), balanced = true)
 
 internal fun switchResult(dryRun: Boolean) = ModelSwitchAllResult(
     dryRun = dryRun, applied = !dryRun, revision = "rev-after",
     target = ModelSwitchBinding("launcher.claude", "Claude Code"),
     changes = listOf(
-        ModelSwitchChange(ModelSwitchTargetKind.Default, "assistant", "Persona chat default",
+        ModelSwitchChange(ModelSwitchTargetKind.Default, ModelSwitchTargetID("assistant"), "Persona chat default",
             ModelSwitchBinding("api.fixture", "Fixture API", "api-model"), ModelSwitchBinding("launcher.claude", "Claude Code", "claude-default")),
-        ModelSwitchChange(ModelSwitchTargetKind.Default, "agent.new", "Coding and execution Agent default",
+        ModelSwitchChange(ModelSwitchTargetKind.Default, ModelSwitchTargetID("agent.new"), "Coding and execution Agent default",
             ModelSwitchBinding("launcher.codex", "Codex", "codex-model", "xhigh"), ModelSwitchBinding("launcher.claude", "Claude Code", "claude-default", "high")),
     ),
-    skipped = listOf(ModelSwitchSkipped(ModelSwitchTargetKind.Default, "kb", "Lightweight background processing default",
+    skipped = listOf(ModelSwitchSkipped(ModelSwitchTargetKind.Default, ModelSwitchTargetID("kb"), "Lightweight background processing default",
         ModelSwitchSkipCode.AlreadyMatches, "Already uses this model.")),
     conversations = emptyList(),
     undoReceipt = if (dryRun) null else ModelOverrideUndoReceipt("receipt-1"),

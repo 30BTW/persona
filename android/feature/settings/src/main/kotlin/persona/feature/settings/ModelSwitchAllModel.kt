@@ -313,7 +313,7 @@ internal data class ModelSwitchAllState(
         choice.provider.isNotBlank()
     }
     val source: ModelSwitchSource? get() = sources?.firstOrNull { it.provider == choice.provider }
-    val efforts: List<String> get() = source?.models?.firstOrNull { it.id == choice.model }?.efforts.orEmpty()
+    val efforts: List<String> get() = source?.models?.firstOrNull { it.id.raw == choice.model }?.efforts.orEmpty()
     val canApply: Boolean get() = busy == null && preview != null &&
         (preview.changes.isNotEmpty() || preview.conversations.isNotEmpty() || preview.willCreateProfile == true)
     val showsReplaceBalancedPreview: Boolean get() = previewReplacesBalanced &&

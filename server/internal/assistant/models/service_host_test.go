@@ -95,8 +95,9 @@ type serviceHost struct {
 	checked   []string
 	checkWait func(ctx context.Context) error
 	// The hub's plugins app: the launcher presets and the extensions granted models.
-	presets   []LauncherPreset
-	modelExts []assistantwire.ModelExtension
+	presets       []LauncherPreset
+	modelExts     []assistantwire.ModelExtension
+	modelChannels func(json.RawMessage) (any, error)
 	// quotas: plugins.quota's answer by launcher name, a report or an error (none: no extension knows it)
 	quotas map[string]any
 	// ownModels: the test sets the hello's models itself, so it gets no fake model.
@@ -263,6 +264,7 @@ func discoveredTestService(t *testing.T) (*Component, *serviceHost) {
 	boxALaunchers := []proto.Launcher{
 		{Name: "claude", Source: "builtin", Agent: "claude"},
 		{Name: "codex", Source: "zshrc", Agent: "codex"},
+		{Name: "cursor", Source: "zshrc", Agent: "cursor", DisplayName: "Cursor"},
 		{Name: "agy", Source: "agy", Agent: "agy", BuiltinCompanion: true, Assistant: true},
 		{Name: "dsh", Source: "dsh", Agent: "dsh"},
 		{Name: "provider-a", Source: "dsh", Agent: "dsh"},
@@ -562,6 +564,25 @@ func (h *serviceHost) AppCall(_ context.Context, app, method string, params any,
 		res = map[string]any{"presets": h.presets}
 	case assistantwire.AppPlugins + " " + assistantwire.PluginsVoice:
 		res = map[string]any{"plugins": nil}
+	case assistantwire.AppPlugins + " " + assistantwire.PluginsModelChannels:
+		answer := h.modelChannels
+		h.mu.Unlock()
+		if answer == nil {
+			return fmt.Errorf("unexpected %s %s", app, method)
+		}
+		raw, err := json.Marshal(params)
+		if err != nil {
+			return err
+		}
+		channels, err := answer(raw)
+		if err != nil {
+			return err
+		}
+		raw, err = json.Marshal(channels)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, out)
 	case assistantwire.AppPlugins + " " + assistantwire.PluginsModels:
 		res = map[string]any{"extensions": h.modelExts}
 	case assistantwire.AppPlugins + " " + assistantwire.PluginsNeedTriage:
@@ -579,6 +600,14 @@ func (h *serviceHost) AppCall(_ context.Context, app, method string, params any,
 }
 
 // The models' own Host methods, as the root's modelsHost answers them for its tests' Service.
+
+func (*serviceHost) AgyNodeConfigureCall(context.Context, string) (devicewire.NodeCall, bool) {
+	return devicewire.NodeCall{}, false
+}
+
+func (*serviceHost) BotmuxOwnerNodeCall(context.Context, string) (devicewire.NodeCall, bool) {
+	return devicewire.NodeCall{}, false
+}
 
 func (h *serviceHost) AssistantID() string { return "" }
 

@@ -12,14 +12,10 @@ import (
 	a "github.com/nwverse/persona/server/internal/assistant/supervisors/supervisorsadapt"
 )
 
-// Record pairs the storage representation with its domain scope for callers.
-type Record struct {
-	a.Record
-	kind supervisors.Scope
-}
+type Record a.Record
 
-func (r Record) IsDirection() bool { return r.kind == supervisors.ScopeDirection() }
-func (r Record) IsSpace() bool     { return r.kind == supervisors.ScopeSpace() }
+func (r Record) IsDirection() bool { return a.Record(r).Kind() == supervisors.ScopeDirection() }
+func (r Record) IsSpace() bool     { return a.Record(r).Kind() == supervisors.ScopeSpace() }
 
 // Cache belongs to one service. Published maps are immutable.
 // Only refreshers wait for I/O. A commit advances generation under mu.
@@ -53,14 +49,14 @@ func (c *Cache) ProfileChanged(main, background string, leaders []string) {
 			continue
 		}
 		if old := c.last.byID[id]; old.IsDirection() {
-			next.add(old.Record)
+			next.add(old)
 		} else {
-			next.add(a.Record{ID: id, Scope: "direction"})
+			next.add(Record{ID: id, Scope: "direction"})
 		}
 	}
 	for _, v := range c.last.all {
 		if v.IsSpace() && v.ID != main && v.ID != background {
-			next.add(v.Record)
+			next.add(v)
 		}
 	}
 	c.last = next
@@ -73,14 +69,8 @@ func (d Directory) Shared(c *Cache, leaders []string, tracks func(context.Contex
 	return d
 }
 
-func (s *snapshot) add(row a.Record) {
-	v := Record{Record: row}
-	switch row.Scope {
-	case "direction":
-		v.kind = supervisors.ScopeDirection()
-	case "space":
-		v.kind = supervisors.ScopeSpace()
-	default:
+func (s *snapshot) add(v Record) {
+	if !v.IsDirection() && !v.IsSpace() {
 		return
 	}
 	if v.ID == "" {
@@ -100,7 +90,7 @@ func (d Directory) load(ctx context.Context, s *snapshot) error {
 	if d.repo == nil {
 		for _, id := range d.leaders {
 			if id != d.main && id != d.background {
-				s.add(a.Record{ID: id, Scope: "direction"})
+				s.add(Record{ID: id, Scope: "direction"})
 			}
 		}
 		if d.tracks != nil {
@@ -109,7 +99,7 @@ func (d Directory) load(ctx context.Context, s *snapshot) error {
 					if name == "" {
 						name = slug
 					}
-					s.add(a.Record{ID: id, Space: slug, Scope: "space", Name: name})
+					s.add(Record{ID: id, Space: slug, Scope: "space", Name: name})
 				}
 			})
 		}
@@ -127,7 +117,7 @@ func (d Directory) load(ctx context.Context, s *snapshot) error {
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var v a.Record
+			var v Record
 			if err := rows.Scan(&v.ID, &v.Scope, &v.Space, &v.Name, &v.MachineID, &v.Outside, &v.Projects, &v.Notes, &v.CreatedAt); err != nil {
 				return err
 			}
@@ -263,7 +253,7 @@ func (c *Cache) Forget(ids ...string) {
 	next := newSnapshot()
 	for _, v := range c.last.all {
 		if !slices.Contains(ids, v.ID) {
-			next.add(v.Record)
+			next.add(v)
 		}
 	}
 	c.last = next

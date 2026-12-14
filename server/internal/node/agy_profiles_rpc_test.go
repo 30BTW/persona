@@ -160,7 +160,7 @@ func TestAgyProfilesRPC(t *testing.T) {
 	}
 	view := call(assistantwire.AgyProfilesPatchRPC, `{"id":"beta","display_name":"Work","enabled":false}`)
 	beta := view.Profiles[2]
-	if beta.Enabled == nil || *beta.Enabled || beta.SignedIn == nil || !*beta.SignedIn ||
+	if beta.Enabled != proto.BoolFalse || beta.SignedIn != proto.BoolTrue ||
 		beta.DuplicateOf != "agy@alpha" || beta.DisplayName != "Work" || !strings.HasSuffix(beta.HeadlessLoginCommand, "beta --no-browser") {
 		t.Fatalf("unexpected profile: %+v", beta)
 	}

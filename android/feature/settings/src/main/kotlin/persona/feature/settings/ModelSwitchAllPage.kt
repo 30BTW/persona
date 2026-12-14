@@ -133,7 +133,7 @@ internal fun ModelSwitchAllPage(model: ModelSwitchAllModel, onBack: () -> Unit) 
                     if (state.isBalanced) {
                         val picked = choice.balancedSources.firstOrNull { it.provider == source.provider }
                         if (picked != null && source.models.isNotEmpty()) {
-                            val models = listOf("" to sourceDefault) + source.models.map { it.id to (it.name ?: it.id) }
+                            val models = listOf("" to sourceDefault) + source.models.map { it.id.raw to (it.name ?: it.id.raw) }
                             item("balanced-model-header-${source.provider}") {
                                 JSectionHeader("${source.name} · ${stringResource(R.string.settings_switch_all_model)}")
                             }
@@ -159,7 +159,7 @@ internal fun ModelSwitchAllPage(model: ModelSwitchAllModel, onBack: () -> Unit) 
             if (!state.isBalanced) state.source?.let { source ->
                 item("model-header") { JSectionHeader(stringResource(R.string.settings_switch_all_model)) }
                 val models = listOf("" to sourceDefault) +
-                    source.models.map { it.id to (it.name ?: it.id) }
+                    source.models.map { it.id.raw to (it.name ?: it.id.raw) }
                 models.forEachIndexed { index, (id, name) ->
                     item("model-$id") {
                         JGroupItem(GroupPosition.of(index, models.size)) {
@@ -209,7 +209,7 @@ internal fun ModelSwitchAllPage(model: ModelSwitchAllModel, onBack: () -> Unit) 
             if (preview.willCreateProfile == true) {
                 item("will-create-profile") {
                     JNotice(
-                        stringResource(R.string.settings_switch_all_will_create_profile, preview.activeProfileName ?: preview.activeProfileId.orEmpty()),
+                        stringResource(R.string.settings_switch_all_will_create_profile, preview.activeProfileName ?: preview.activeProfileId?.raw.orEmpty()),
                         Modifier.padding(bottom = Tokens.Space.s).testTag("switch-all-will-create-profile"),
                     )
                 }
@@ -486,7 +486,7 @@ private fun LazyListScope.directionPins(
                     }
                 }
                 val models = listOf("" to sourceDefault) +
-                    state.pinSources.firstOrNull { it.provider == draft.provider }?.models.orEmpty().map { it.id to (it.name ?: it.id) }
+                    state.pinSources.firstOrNull { it.provider == draft.provider }?.models.orEmpty().map { it.id.raw to (it.name ?: it.id.raw) }
                 JSectionHeader(stringResource(R.string.settings_switch_all_model))
                 models.forEachIndexed { i, (modelId, name) ->
                     JGroupItem(GroupPosition.of(i, models.size)) {

@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_models
-
-package assistant
+package models
 
 import (
 	"context"
@@ -16,9 +14,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func modelProbeTestService(t *testing.T, api, baseURL string) (*Service, http.Handler) {
+func modelProbeTestService(t *testing.T, api, baseURL string) (*Component, http.Handler) {
 	t.Helper()
 	s, mux := launcherTestService(t)
 	saved, err := json.Marshal(map[string]any{
@@ -324,7 +323,7 @@ func TestModelProbeSerialAndConcurrentOrder(t *testing.T) {
 			}
 			done := make(chan answer, 1)
 			go func() {
-				raw, err := s.runTool(context.Background(), "server", "main", "model_probe", json.RawMessage(
+				raw, err := s.ToolModelProbe(context.Background(), json.RawMessage(
 					fmt.Sprintf(`{"provider":"managed","concurrency":%d,"samples":[{"id":"a","user":"one"},{"id":"b","user":"two"},{"id":"c","user":"three"},{"id":"d","user":"four"}]}`, concurrency)))
 				if err != nil {
 					done <- answer{err: err}
@@ -467,7 +466,7 @@ func TestModelProbeValidatesEverythingBeforeSending(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if raw, err := s.runTool(context.Background(), "server", "main", "model_probe", json.RawMessage(tc.args)); err == nil {
+			if raw, err := s.ToolModelProbe(context.Background(), json.RawMessage(tc.args)); err == nil {
 				t.Fatalf("invalid input succeeded: %s", raw)
 			}
 		})
@@ -535,5 +534,104 @@ func TestModelProbeTextIsRedactedAndUTF8Truncated(t *testing.T) {
 	got := out.Results[0]
 	if !got.OK || !got.TextTruncated || len(got.Text) > 32<<10 || !utf8.ValidString(got.Text) || !strings.HasPrefix(got.Text, "***:") {
 		t.Fatalf("bounded text: bytes=%d valid=%v truncated=%v text=%q", len(got.Text), utf8.ValidString(got.Text), got.Text, got.Text)
+	}
+}
+
+type modelProbeTestResult struct {
+	Index               int            `json:"index"`
+	ID                  string         `json:"id"`
+	Label               string         `json:"label"`
+	OK                  bool           `json:"ok"`
+	MS                  int64          `json:"ms"`
+	HTTPStatus          int            `json:"http_status"`
+	Error               string         `json:"error"`
+	RetryAfter          string         `json:"retry_after"`
+	BlockTypes          []string       `json:"block_types"`
+	Text                string         `json:"text"`
+	TextTruncated       bool           `json:"text_truncated"`
+	GenerationTruncated bool           `json:"generation_truncated"`
+	Usage               map[string]int `json:"usage"`
+	Attempts            int            `json:"attempts"`
+	Effort              string         `json:"effort"`
+}
+type modelProbeTestOutput struct {
+	Provider              string                 `json:"provider"`
+	API                   string                 `json:"api"`
+	Model                 string                 `json:"model"`
+	Effort                string                 `json:"effort"`
+	RuntimeEffortEncoding string                 `json:"runtime_effort_encoding"`
+	Results               []modelProbeTestResult `json:"results"`
+	Total                 int                    `json:"total"`
+	Succeeded             int                    `json:"succeeded"`
+	Failed                int                    `json:"failed"`
+	TotalMS               int64                  `json:"total_ms"`
+}
+
+func runModelProbeTest(t *testing.T, s *Component, args string) (modelProbeTestOutput, string) {
+	t.Helper()
+	raw, err := s.ToolModelProbe(context.Background(), json.RawMessage(args))
+	if err != nil {
+		t.Fatalf("model_probe: %v", err)
+	}
+	if strings.Contains(raw, fakeKey) || strings.Contains(raw, "hdr-secret-value") {
+		t.Fatalf("model_probe leaked a credential: %s", raw)
+	}
+	var out modelProbeTestOutput
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatalf("decode model_probe result: %v: %s", err, raw)
+	}
+	return out, raw
+}
+
+func TestModelProbeReportsRuntimeEffortEncodingWhileKeepingDiagnosticOff(t *testing.T) {
+	var body map[string]any
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body = nil
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"type":"message","content":[{"type":"text","text":"ok"}]}`))
+	}))
+	defer gateway.Close()
+
+	s, mux := launcherTestService(t)
+	saved, _ := json.Marshal(map[string]any{
+		"name": "managed", "kind": "api", "api": "messages", "base_url": gateway.URL, "model": "gpt-6-astra", "api_key": fakeKey,
+		"models": []proto.ProviderModel{
+			{ID: "gpt-6-astra", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
+			{ID: "gpt-no-effort", NoEffort: true},
+			{ID: "acme/chat-off", Efforts: []string{"low", "high"}, AllEfforts: []string{"none", "low", "high"}},
+		},
+	})
+	if code, raw := launcherCall(t, mux, http.MethodPost, "/api/v1/launchers", string(saved)); code != http.StatusOK {
+		t.Fatal(raw)
+	}
+
+	for _, tc := range []struct {
+		model               string
+		wantRuntimeEncoding string
+	}{
+		{"gpt-6-astra", "output_config.effort=low"},
+		{"gpt-no-effort", "omitted"},
+		{"acme/chat-off", "thinking.type=disabled"},
+		{"gpt-unlisted", "thinking.type=disabled"},
+		{"claude-haiku-5-5", "thinking.type=disabled"},
+		{"claude-sonnet-5-5", "thinking.type=between_tools,output_config.effort=low"},
+		{"claude-opus-5-5", "output_config.effort=low"},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			args := fmt.Sprintf(`{"provider":"managed","model":%q,"effort":"off","samples":[{"user":"ping"}]}`, tc.model)
+			out, _ := runModelProbeTest(t, s, args)
+			if len(out.Results) != 1 || !out.Results[0].OK {
+				t.Fatalf("model_probe result = %+v", out)
+			}
+			// Diagnostic semantics preserved: Messages effort="off" always sends thinking.type=disabled on the wire.
+			if thinking, _ := body["thinking"].(map[string]any); thinking["type"] != "disabled" {
+				t.Fatalf("model_probe wire body did not send thinking.disabled: %v", body)
+			}
+			if out.RuntimeEffortEncoding != tc.wantRuntimeEncoding {
+				t.Fatalf("RuntimeEffortEncoding = %q, want %q", out.RuntimeEffortEncoding, tc.wantRuntimeEncoding)
+			}
+		})
 	}
 }

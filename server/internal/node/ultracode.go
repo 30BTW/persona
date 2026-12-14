@@ -421,29 +421,6 @@ func (n *Node) retryUltracode(id, pane string) {
 	_ = n.applyPendingUltracode(ctx, id, pane)
 }
 
-func writeUltracodeKey(w *keyWriter, s *proto.Session) {
-	if s.Ultracode == nil && s.UltracodeNote == "" && !s.UltracodePending && s.UltracodeLostAt == nil {
-		return
-	}
-	w.b.WriteString("ultracode:")
-	switch {
-	case s.Ultracode == nil:
-		w.str("unknown", '/')
-	case *s.Ultracode:
-		w.str("on", '/')
-	default:
-		w.str("off", '/')
-	}
-	w.quote(s.UltracodeNote, '/')
-	if s.UltracodePending {
-		w.b.WriteByte('p')
-	}
-	if s.UltracodeLostAt != nil {
-		w.int(s.UltracodeLostAt.UnixNano(), '/')
-	}
-	w.b.WriteByte('\n')
-}
-
 // setUltracode queues a busy agent's request; a resting agent takes it now. A request that has to wait (a turn at
 // work, a draft or a dialog in the way) is accepted and shows as ultracode_pending, with the reason in its note.
 func (n *Node) setUltracode(ctx context.Context, id string, on *bool, dismiss bool) error {

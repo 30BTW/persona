@@ -212,7 +212,7 @@ class ModelSwitchAllModelTest {
         val hub = SwitchAllFakeHub().apply {
             switchAnswer = { req ->
                 persona.core.contracts.api.ModelSwitchAllOutcome.Done(
-                    switchResult(req.dryRun).copy(willCreateProfile = true, activeProfileId = "balanced", activeProfileName = "Balanced"),
+                    switchResult(req.dryRun).copy(willCreateProfile = true, activeProfileId = ModelSwitchProfileID("balanced"), activeProfileName = "Balanced"),
                 )
             }
         }
@@ -256,7 +256,7 @@ class ModelSwitchAllModelTest {
                 val base = switchResult(req.dryRun)
                 val changes = if (req.tiersMode == ModelSwitchTiersMode.All) {
                     base.changes + ModelSwitchChange(
-                        ModelSwitchTargetKind.Preset, "economy", "economy",
+                        ModelSwitchTargetKind.Preset, ModelSwitchTargetID("economy"), "economy",
                         ModelSwitchBinding("launcher.codex", "Codex", "codex-model", "low"),
                         ModelSwitchBinding("launcher.claude", "Claude Code", "claude-default", "low"),
                     )

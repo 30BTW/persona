@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_task
-
-package assistant
+package models
 
 import (
 	"context"
@@ -13,7 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
-	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -22,11 +20,11 @@ func TestDiscoveredDefaultShieldingAcrossAllFourHooks(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. launcherViewsFrom
-	zshrc := []models.ZshrcLaunchers{
+	zshrc := []ZshrcLaunchers{
 		{MachineID: "box-a", Launchers: f.zshrc["box-a"]},
 		{MachineID: "box-b", Launchers: f.zshrc["box-b"]},
 	}
-	views := s.models().LauncherViewsFrom(ctx, zshrc, s.models().StoredLaunchers(ctx))
+	views := s.LauncherViewsFrom(ctx, zshrc, s.StoredLaunchers(ctx))
 	viewNames := make([]string, 0, len(views))
 	for _, v := range views {
 		viewNames = append(viewNames, v.Name)
@@ -47,7 +45,7 @@ func TestDiscoveredDefaultShieldingAcrossAllFourHooks(t *testing.T) {
 	for _, l := range f.zshrc["box-a"] {
 		envelopes = append(envelopes, proto.LauncherEnvelope(l))
 	}
-	ml, _ := s.models().MachineLaunchersFrom(ctx, "box-a", models.MachineLauncherListing{Launchers: envelopes}, false)
+	ml, _ := s.MachineLaunchersFrom(ctx, "box-a", MachineLauncherListing{Launchers: envelopes}, false)
 	mlNames := make([]string, 0, len(ml))
 	for _, l := range ml {
 		mlNames = append(mlNames, l.Name)
@@ -64,7 +62,7 @@ func TestDiscoveredDefaultShieldingAcrossAllFourHooks(t *testing.T) {
 	}
 
 	// 3. execDeclOf (must not pollute mr.Runtimes or mr.Channels)
-	decl := s.models().ExecDeclOf(ctx, true, "", nil)
+	decl := s.ExecDeclOf(ctx, true, "", nil)
 	mr := decl.Machines["box-a"]
 	for _, coreRT := range []string{"claude", "codex", "cursor", "agy"} {
 		if !slices.Contains(mr.Runtimes, coreRT) {
@@ -88,7 +86,7 @@ func TestDiscoveredDefaultShieldingAcrossAllFourHooks(t *testing.T) {
 	}
 
 	// 4. healthLaunchersOf
-	hNames, _, hRuntimes := s.models().HealthLaunchersOf(ctx, "box-a", f.zshrc["box-a"], true)
+	hNames, _, hRuntimes := s.HealthLaunchersOf(ctx, "box-a", f.zshrc["box-a"], true)
 	for _, core := range []string{"claude", "codex", "cursor", "agy"} {
 		if !slices.Contains(hNames, core) {
 			t.Errorf("healthLaunchersOf missing Core %q: names=%v runtimes=%v", core, hNames, hRuntimes)
@@ -110,29 +108,29 @@ func TestDiscoveredAutoGrandfatherAndNoResurrection(t *testing.T) {
 	// - model_config.assistant referencing launcher.work-shell
 	// - model_profiles referencing pi-web
 	// - dormant retired model_config.task.rt_dormant referencing launcher.embedded-rt (MUST NOT be grandfathered)
-	if err := s.store().PutSetting(ctx, "model_config.overrides.v1.task.rt_demo_001", models.ModelRecord{
+	if err := s.host.Store().PutSetting(ctx, "model_config.overrides.v1.task.rt_demo_001", ModelRecord{
 		Revision: 1,
-		Binding:  ModelBinding{Provider: "launcher.dsh"},
+		Binding:  assistantwire.ModelBinding{Provider: "launcher.dsh"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store().PutSetting(ctx, "model_config.assistant", models.ModelRecord{
+	if err := s.host.Store().PutSetting(ctx, "model_config.assistant", ModelRecord{
 		Revision: 1,
-		Binding:  ModelBinding{Provider: "launcher.work-shell"},
+		Binding:  assistantwire.ModelBinding{Provider: "launcher.work-shell"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store().PutSetting(ctx, "model_config.task.rt_dormant", models.ModelRecord{
+	if err := s.host.Store().PutSetting(ctx, "model_config.task.rt_dormant", ModelRecord{
 		Revision: 1,
-		Binding:  ModelBinding{Provider: "launcher.embedded-rt"},
+		Binding:  assistantwire.ModelBinding{Provider: "launcher.embedded-rt"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store().PutSetting(ctx, models.ModelProfilesKey, models.ModelProfiles{
-		Profiles: []models.ModelProfile{{
+	if err := s.host.Store().PutSetting(ctx, ModelProfilesKey, ModelProfiles{
+		Profiles: []ModelProfile{{
 			ID:   "mixed",
 			Name: "Mixed",
-			Tiers: map[string]models.ModelTier{
+			Tiers: map[string]ModelTier{
 				"dev": {Launcher: "pi-web"},
 			},
 		}},
@@ -141,7 +139,7 @@ func TestDiscoveredAutoGrandfatherAndNoResurrection(t *testing.T) {
 	}
 
 	// First read triggers seedGrandfatheredDiscovered(ctx).
-	resp := s.models().DiscoveredToolsView(ctx, "")
+	resp := s.DiscoveredToolsView(ctx, "")
 	byKey := map[string]proto.DiscoveredToolView{}
 	for _, tool := range resp.Tools {
 		byKey[tool.Machine+"/"+tool.Launcher] = tool
@@ -184,7 +182,7 @@ func TestDiscoveredAutoGrandfatherAndNoResurrection(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT disable dsh: %d %s", rec.Code, rec.Body.String())
 	}
-	if s.models().IsDiscoveredAllowed(ctx, "box-a", proto.Launcher{Name: "dsh", Source: "dsh", Agent: "dsh"}) {
+	if s.IsDiscoveredAllowed(ctx, "box-a", proto.Launcher{Name: "dsh", Source: "dsh", Agent: "dsh"}) {
 		t.Fatalf("dsh should stay disabled after explicit disable")
 	}
 
@@ -198,7 +196,7 @@ func TestDiscoveredAutoGrandfatherAndNoResurrection(t *testing.T) {
 		{Name: "pi-web", Source: "pi-files", Agent: "pi"},
 		{Name: "work-shell", Source: "zshrc"},
 	} {
-		if s.models().IsDiscoveredAllowed(ctx, "box-a", l) {
+		if s.IsDiscoveredAllowed(ctx, "box-a", l) {
 			t.Errorf("%s resurrected after explicit clear", l.Name)
 		}
 	}
@@ -216,7 +214,7 @@ func TestDiscoveredHiddenTakesPrecedenceAndWildcardOverride(t *testing.T) {
 	dshL := proto.Launcher{Name: "dsh", Source: "dsh", Agent: "dsh"}
 	provA := proto.Launcher{Name: "provider-a", Source: "dsh", Agent: "dsh"}
 	provB := proto.Launcher{Name: "provider-b", Source: "dsh", Agent: "dsh"}
-	if !s.models().IsDiscoveredAllowed(ctx, "box-a", dshL) || !s.models().IsDiscoveredAllowed(ctx, "box-a", provA) || !s.models().IsDiscoveredAllowed(ctx, "box-b", provB) {
+	if !s.IsDiscoveredAllowed(ctx, "box-a", dshL) || !s.IsDiscoveredAllowed(ctx, "box-a", provA) || !s.IsDiscoveredAllowed(ctx, "box-b", provB) {
 		t.Fatalf("wildcard source=dsh should enable dsh and sub-providers on all machines")
 	}
 
@@ -225,21 +223,21 @@ func TestDiscoveredHiddenTakesPrecedenceAndWildcardOverride(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT disable box-a provider-a: %d %s", rec.Code, rec.Body.String())
 	}
-	if s.models().IsDiscoveredAllowed(ctx, "box-a", provA) {
+	if s.IsDiscoveredAllowed(ctx, "box-a", provA) {
 		t.Errorf("box-a provider-a should be denied by specific override")
 	}
-	if !s.models().IsDiscoveredAllowed(ctx, "box-a", dshL) || !s.models().IsDiscoveredAllowed(ctx, "box-b", provB) {
+	if !s.IsDiscoveredAllowed(ctx, "box-a", dshL) || !s.IsDiscoveredAllowed(ctx, "box-b", provB) {
 		t.Errorf("other dsh launchers should remain enabled")
 	}
 
 	// launchers.hidden has higher priority than opt-in.
-	if err := s.store().PutSetting(ctx, models.LaunchersHiddenKey, []string{"dsh"}); err != nil {
+	if err := s.host.Store().PutSetting(ctx, LaunchersHiddenKey, []string{"dsh"}); err != nil {
 		t.Fatal(err)
 	}
-	if s.models().IsDiscoveredAllowed(ctx, "box-a", dshL) {
+	if s.IsDiscoveredAllowed(ctx, "box-a", dshL) {
 		t.Errorf("launchers.hidden should take precedence over opt-in")
 	}
-	view := s.models().DiscoveredToolsView(ctx, "box-a")
+	view := s.DiscoveredToolsView(ctx, "box-a")
 	found := false
 	for _, tv := range view.Tools {
 		if tv.Launcher == "dsh" {
@@ -259,19 +257,19 @@ func TestDiscoveredPrunesLegacyHealthRecordsAndRoutes(t *testing.T) {
 	ctx := context.Background()
 
 	// Seed legacy health records including un-opted-in pi/dsh and Core claude.
-	legacy := models.HealthStore{
-		Records: []models.LauncherHealth{
-			{Machine: "box-b", Launcher: "pi", Agent: "pi", State: models.HealthFailing, Kind: models.ErrKindAuth, Error: "missing key", CheckedAt: time.Now()},
-			{Machine: "box-a", Launcher: "dsh", Agent: "dsh", State: models.HealthFailing, Kind: models.ErrKindOther, Error: "broken", CheckedAt: time.Now()},
-			{Machine: "box-b", Launcher: "claude", Agent: "claude", State: models.HealthOK, CheckedAt: time.Now()},
+	legacy := HealthStore{
+		Records: []LauncherHealth{
+			{Machine: "box-b", Launcher: "pi", Agent: "pi", State: HealthFailing, Kind: ErrKindAuth, Error: "missing key", CheckedAt: time.Now()},
+			{Machine: "box-a", Launcher: "dsh", Agent: "dsh", State: HealthFailing, Kind: ErrKindOther, Error: "broken", CheckedAt: time.Now()},
+			{Machine: "box-b", Launcher: "claude", Agent: "claude", State: HealthOK, CheckedAt: time.Now()},
 		},
 	}
-	if err := s.store().PutSetting(ctx, models.LaunchersHealthKey, legacy); err != nil {
+	if err := s.host.Store().PutSetting(ctx, LaunchersHealthKey, legacy); err != nil {
 		t.Fatal(err)
 	}
 
 	// Reading health records prunes un-opted-in legacy entries while keeping Core claude.
-	recs := s.models().HealthRecords(ctx, "", "")
+	recs := s.HealthRecords(ctx, "", "")
 	if len(recs) != 1 || recs[0].Machine != "box-b" || recs[0].Launcher != "claude" {
 		t.Fatalf("expected only Core box-b/claude to remain, got %+v", recs)
 	}
@@ -281,22 +279,22 @@ func TestDiscoveredPrunesLegacyHealthRecordsAndRoutes(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT enable box-b/pi: %d %s", rec.Code, rec.Body.String())
 	}
-	s.models().RecordHealth(ctx, "box-b", "pi", models.HealthResult{Err: "auth failed", Source: models.HealthSourceCheck})
-	if _, ok := s.models().LauncherHealth(ctx, "box-b", "pi"); !ok {
+	s.RecordHealth(ctx, "box-b", "pi", HealthResult{Err: "auth failed", Source: HealthSourceCheck})
+	if _, ok := s.LauncherHealth(ctx, "box-b", "pi"); !ok {
 		t.Fatalf("expected opted-in box-b/pi health record to exist")
 	}
 	// Populate launcher list cache to verify PUT invalidates it.
-	s.models().ModelsConfigState().LauncherLists.Invalidate("")
-	s.models().ModelsConfigState().LauncherLists.Seed(launcherlist.KeyOf("box-b", ""), json.RawMessage(`{"launchers":[]}`), time.Now(), time.Time{})
+	s.ModelsConfigState().LauncherLists.Invalidate("")
+	s.ModelsConfigState().LauncherLists.Seed(launcherlist.KeyOf("box-b", ""), json.RawMessage(`{"launchers":[]}`), time.Now(), time.Time{})
 
 	rec = request(s, http.MethodPut, "/api/v1/execution/discovered", `{"machine":"box-b","source":"zshrc","launcher":"pi","enabled":false}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT disable box-b/pi: %d %s", rec.Code, rec.Body.String())
 	}
-	if _, ok := s.models().LauncherHealth(ctx, "box-b", "pi"); ok {
+	if _, ok := s.LauncherHealth(ctx, "box-b", "pi"); ok {
 		t.Fatalf("disabling box-b/pi must prune its health record immediately")
 	}
-	cacheLen := s.models().ModelsConfigState().LauncherLists.Len()
+	cacheLen := s.ModelsConfigState().LauncherLists.Len()
 	if cacheLen != 0 {
 		t.Errorf("PUT /api/v1/execution/discovered did not invalidate launcher cache (entries=%d)", cacheLen)
 	}
@@ -324,9 +322,9 @@ func TestDiscoveredPrunesLegacyHealthRecordsAndRoutes(t *testing.T) {
 
 	// Read-only role gets 403 on PUT.
 	roReq := httptest.NewRequest(http.MethodPut, "/api/v1/execution/discovered", strings.NewReader(`{"enabled":[]}`))
-	roReq.Header.Set(RoleHeader, "readonly")
+	roReq.Header.Set(assistantwire.RoleHeader, "readonly")
 	roW := httptest.NewRecorder()
-	s.ServeHTTP(roW, roReq)
+	s.host.(*serviceHost).ServeHTTP(roW, roReq)
 	if roW.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for readonly PUT, got %d %s", roW.Code, roW.Body.String())
 	}

@@ -1,4 +1,4 @@
-package node
+package managedworkspace
 
 import (
 	"strings"
@@ -78,16 +78,16 @@ func TestWorkspaceGitStderrSummaryRecognizesLocalWorktreeDiagnostics(t *testing.
 }
 
 func TestWorkspaceGitFailureSummaryTimeoutLabel(t *testing.T) {
-	if got := workspaceGitFailureSummary("some local failure: already exists", true); !strings.Contains(got, "git command timed out") {
+	if got := GitFailureSummary("some local failure: already exists", true); !strings.Contains(got, "git command timed out") {
 		t.Fatalf("timed-out summary %q must lead with the timeout label", got)
 	}
-	if got := workspaceGitFailureSummary("", true); got != "git command timed out" {
+	if got := GitFailureSummary("", true); got != "git command timed out" {
 		t.Fatalf("empty stderr on timeout = %q, want the timeout label", got)
 	}
-	if got := workspaceGitFailureSummary("totally unknown noise", true); !strings.Contains(got, "git command timed out") {
+	if got := GitFailureSummary("totally unknown noise", true); !strings.Contains(got, "git command timed out") {
 		t.Fatalf("unknown stderr on timeout %q must still carry the timeout label", got)
 	}
-	if got := workspaceGitFailureSummary("fatal: already exists", false); strings.Contains(got, "git command timed out") {
+	if got := GitFailureSummary("fatal: already exists", false); strings.Contains(got, "git command timed out") {
 		t.Fatalf("non-timeout summary %q must not carry the timeout label", got)
 	}
 }
@@ -103,7 +103,7 @@ func TestWorkspaceGitObjectDiagnostics(t *testing.T) {
 		"fatal: transport 'ext' not allowed":                                                                "transport not allowed",
 		"fatal: transport 'private-helper' not allowed\nfatal: could not fetch abc123 from promisor remote": "promisor remote, transport not allowed",
 	} {
-		if got := workspaceGitFailureSummary(stderr, false); got != want {
+		if got := GitFailureSummary(stderr, false); got != want {
 			t.Errorf("summary = %q, want %q", got, want)
 		}
 	}

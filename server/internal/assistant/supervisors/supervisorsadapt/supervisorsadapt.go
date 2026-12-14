@@ -23,10 +23,13 @@ type Record struct {
 	CreatedAt *time.Time      `json:"at,omitempty"`
 }
 
+// Kind decodes a stored scope, retaining the zero value for unknown words.
+func (r Record) Kind() supervisors.Scope { return storedScope(r.Scope) }
+
 // Restore is the stored seat r holds: a part that does not parse fails with supervisors's failure, and a stored word
 // this adapter does not know goes in as the zero value, which supervisors refuses.
 func Restore(r Record) (out outcome.Of[supervisors.Seat, fail.Fail]) {
-	id, f := outcome.Unpack(supervisors.ParseConversationID(r.ID))
+	id, f := outcome.Unpack(supervisors.ParseSeatConversationID(r.ID))
 	if f != nil {
 		return out.Err(f)
 	}
@@ -34,7 +37,7 @@ func Restore(r Record) (out outcome.Of[supervisors.Seat, fail.Fail]) {
 	if invalid != nil {
 		return out.Err(invalid)
 	}
-	return outcome.Widen(supervisors.RestoreSeat(id, storedScope(r.Scope), space))
+	return outcome.Widen(supervisors.RestoreSeat(id, r.Kind(), space))
 }
 
 // Store is x as stored.
@@ -51,7 +54,9 @@ type recorder struct {
 	scope  scopeWord
 }
 
-func (r *recorder) VisitConversationID(id supervisors.ConversationID) { r.record.ID = id.Wire() }
+func (r *recorder) VisitSeatConversationID(id supervisors.SeatConversationID) {
+	r.record.ID = id.Wire()
+}
 
 func (r *recorder) VisitSpace(space supervisors.Space) { r.record.Space = space.Wire() }
 func (r *recorder) VisitScope(x supervisors.Scope) {
@@ -83,7 +88,7 @@ func (x *scopeWord) VisitSpace()     { x.word = "space" }
 
 type hops []Record
 
-func (h *hops) VisitConversationID(id supervisors.ConversationID) {
+func (h *hops) VisitSeatConversationID(id supervisors.SeatConversationID) {
 	*h = append(*h, Record{ID: id.Wire()})
 }
 
@@ -95,8 +100,8 @@ func StoreChain(chain supervisors.Chain) []Record {
 }
 
 // Conversation parses the session reference at the storage boundary.
-func Conversation(raw string) outcome.Of[supervisors.ConversationID, supervisors.Fail] {
-	return supervisors.ParseConversationID(raw)
+func Conversation(raw string) outcome.Of[supervisors.SeatConversationID, supervisors.Fail] {
+	return supervisors.ParseSeatConversationID(raw)
 }
 
 // Jurisdiction accepts the empty slug for the main space.

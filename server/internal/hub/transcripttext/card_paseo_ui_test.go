@@ -1,4 +1,4 @@
-package hub
+package transcripttext
 
 import (
 	"encoding/json"
@@ -7,7 +7,6 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // paseoCards is the persona-view blocks md now holds, each checked as the apps check one.
@@ -46,7 +45,7 @@ func TestPaseoUITableBecomesATableCard(t *testing.T) {
   ],
   "caption": "跨机器新建 Agent 时，还要看目标机器的启动器配置。"
 }` + "\n```\n\nThe rest is on."
-	got := paseoUIConverted(i18n.ZhHans, md)
+	got := ConvertPaseoUI(i18n.ZhHans, md)
 	if strings.Contains(got, "paseo-ui") || !strings.HasPrefix(got, "Two features are still off.\n\n```persona-view\n") || !strings.HasSuffix(got, "```\n\nThe rest is on.") {
 		t.Fatalf("text = %q", got)
 	}
@@ -204,7 +203,7 @@ func TestPaseoUIUnreadableStaysCode(t *testing.T) {
 		"```json\n{\"type\":\"table\",\"columns\":[\"A\"],\"rows\":[]}\n```",
 		"````md\n```paseo-ui\n{\"type\":\"bar\",\"data\":[{\"label\":\"a\",\"value\":1}]}\n```\n````", // an example
 	} {
-		if got := paseoUIConverted(i18n.En, md); got != md {
+		if got := ConvertPaseoUI(i18n.En, md); got != md {
 			t.Errorf("%q became %q", md, got)
 		}
 	}
@@ -214,32 +213,14 @@ func TestPaseoUIKeepsTheReplysOwnCardsWhereTheyAre(t *testing.T) {
 	bar := "```paseo-ui\n{\"type\":\"bar\",\"title\":\"T\",\"data\":[{\"label\":\"a\",\"value\":1}]}\n```\n"
 	own := "```persona-view\n{\"fallback\":\"own\",\"sections\":[{\"items\":[{\"type\":\"text\",\"text\":\"own\"}]}]}\n```\n"
 	// Before one of the reply's own cards: its words, so the own card keeps index 0.
-	got := paseoUIConverted(i18n.En, bar+own+bar)
+	got := ConvertPaseoUI(i18n.En, bar+own+bar)
 	blocks := wire.AssistantViewBlocks(got)
 	if len(blocks) != 2 || !strings.HasPrefix(got, "T\na 1\n```persona-view\n{\"fallback\":\"own\"") || !strings.Contains(string(blocks[1].Raw), `"kind":"bar"`) {
 		t.Fatalf("text = %q", got)
 	}
 	// Past three cards a reply: words.
-	got = paseoUIConverted(i18n.En, own+own+bar+bar)
+	got = ConvertPaseoUI(i18n.En, own+own+bar+bar)
 	if n := len(wire.AssistantViewBlocks(got)); n != 3 || !strings.HasSuffix(got, "T\na 1\n") {
 		t.Fatalf("%d cards: %q", n, got)
-	}
-}
-
-func TestCardCompatItemsConvertsPaseoUIForEveryClient(t *testing.T) {
-	md := "```Paseo-UI\n{\"type\":\"stat\",\"items\":[{\"label\":\"Users\",\"value\":\"12\"}]}\n```"
-	items := []proto.Item{
-		{ID: "u", Kind: proto.KindText, Role: "user", Text: md},
-		{ID: "a", Kind: proto.KindText, Role: "assistant", Text: md},
-	}
-	for _, ring := range []bool{true, false} {
-		got := cardCompatItems(i18n.En, ring, true, items)
-		if got[0].Text != md || !strings.HasPrefix(got[1].Text, "```persona-view\n") || items[1].Text != md {
-			t.Fatalf("ring %v: %+v", ring, got)
-		}
-	}
-	plain := []proto.Item{{ID: "a", Kind: proto.KindText, Role: "assistant", Text: "no cards"}}
-	if got := cardCompatItems(i18n.En, true, true, plain); &got[0] != &plain[0] {
-		t.Fatal("a reply without blocks was copied")
 	}
 }

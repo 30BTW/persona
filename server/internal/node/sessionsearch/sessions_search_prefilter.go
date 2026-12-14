@@ -1,4 +1,7 @@
-package node
+// Package sessionsearch prefilters transcript lines and prepares redacted session search hits.
+//
+//persona:layer application
+package sessionsearch
 
 import (
 	"strconv"
@@ -12,7 +15,7 @@ import (
 
 // A sessions.search scan reads every candidate transcript's raw bytes before it ever asks transcript.File to parse
 // one (docs/plans/plan-session-search.md "The prefilter"): parsing and chatsearch.IndexText-ing every candidate
-// line by line, on every search, would cost far more than the budget allows. prefilterLineHolds is the one check
+// line by line, on every search, would cost far more than the budget allows. PrefilterLineHolds is the one check
 // that stands between a raw line and that full parse: it may only say a line *cannot* hold every word of the
 // query, never that it does. A line it cannot clear that way is read and matched for real; one it clears is
 // skipped without ever reaching transcript.File.
@@ -22,11 +25,11 @@ import (
 // "foobar" against the raw line would miss it. The same reduction has to apply to the raw line and to the query's
 // words alike, or the prefilter would rule out matches the real index would still find.
 
-// prefilterLineHolds reports whether raw, one line of a transcript file as written on disk (still JSON: the whole
+// PrefilterLineHolds reports whether raw, one line of a transcript file as written on disk (still JSON: the whole
 // line is one JSON object, and a message's text is a JSON string inside it, backslash escapes and all), might hold
 // every word in words after the same reduction a real match uses. A nil or empty words always holds (nothing to
 // rule out).
-func prefilterLineHolds(raw string, words []string) bool {
+func PrefilterLineHolds(raw string, words []string) bool {
 	if len(words) == 0 {
 		return true
 	}

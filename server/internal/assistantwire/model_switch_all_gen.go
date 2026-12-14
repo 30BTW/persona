@@ -9,6 +9,30 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
+// ModelSwitchModelID is an ID.
+type ModelSwitchModelID string
+
+// String returns the ID as it is on the wire.
+func (v ModelSwitchModelID) String() string { return string(v) }
+
+// ModelSwitchTargetID is an ID.
+type ModelSwitchTargetID string
+
+// String returns the ID as it is on the wire.
+func (v ModelSwitchTargetID) String() string { return string(v) }
+
+// ModelRoutineID is an ID.
+type ModelRoutineID string
+
+// String returns the ID as it is on the wire.
+func (v ModelRoutineID) String() string { return string(v) }
+
+// ModelSwitchProfileID is an ID.
+type ModelSwitchProfileID string
+
+// String returns the ID as it is on the wire.
+func (v ModelSwitchProfileID) String() string { return string(v) }
+
 // ModelSwitchSourceGroup: where a source runs: a launcher on one of your computers, a managed channel, or a direct
 // API or extension connection.
 // A value this side does not know keeps its raw string and is not Valid.
@@ -56,8 +80,8 @@ func (v ModelSwitchSourceHealth) Valid() bool {
 }
 
 type ModelSwitchSourceModel struct {
-	ID   string `json:"id"`
-	Name string `json:"name,omitempty"`
+	ID   ModelSwitchModelID `json:"id"`
+	Name string             `json:"name,omitempty"`
 	// The thinking levels the model takes, weakest first. Empty when the model takes none or they are not known.
 	Efforts       []string `json:"efforts,omitempty"`
 	DefaultEffort string   `json:"default_effort,omitempty"`
@@ -188,10 +212,10 @@ func (v ModelSwitchTargetKind) Valid() bool {
 type ModelSwitchChange struct {
 	Kind ModelSwitchTargetKind `json:"kind"`
 	// The purpose id, or the preset's name.
-	ID     string             `json:"id"`
-	Name   string             `json:"name"`
-	Before ModelSwitchBinding `json:"before"`
-	After  ModelSwitchBinding `json:"after"`
+	ID     ModelSwitchTargetID `json:"id"`
+	Name   string              `json:"name"`
+	Before ModelSwitchBinding  `json:"before"`
+	After  ModelSwitchBinding  `json:"after"`
 	// The candidates of a balanced preset pool, in order, when this change writes one.
 	AfterCandidates []ModelSwitchBinding `json:"after_candidates,omitempty"`
 	// True when this change writes a cross-family, remaining-quota-paced balanced pool.
@@ -230,7 +254,7 @@ func (v ModelSwitchSkipCode) Valid() bool {
 
 type ModelSwitchSkipped struct {
 	Kind ModelSwitchTargetKind `json:"kind"`
-	ID   string                `json:"id"`
+	ID   ModelSwitchTargetID   `json:"id"`
 	Name string                `json:"name"`
 	Code ModelSwitchSkipCode   `json:"code"`
 	// Localized in the request language.
@@ -306,7 +330,7 @@ type ModelConversationPick struct {
 }
 
 type ModelRoutinePick struct {
-	TaskID  string             `json:"task_id"`
+	TaskID  ModelRoutineID     `json:"task_id"`
 	Title   string             `json:"title"`
 	Current ModelSwitchBinding `json:"current"`
 }
@@ -325,7 +349,7 @@ type ModelSwitchAllResult struct {
 	Target   ModelSwitchBinding `json:"target"`
 	// The resolved sources of a balanced switch, in order. Absent for a single-source switch.
 	Sources           []ModelSwitchBinding `json:"sources,omitempty"`
-	ActiveProfileID   string               `json:"active_profile_id,omitempty"`
+	ActiveProfileID   ModelSwitchProfileID `json:"active_profile_id,omitempty"`
 	ActiveProfileName string               `json:"active_profile_name,omitempty"`
 	// True when no model profile is active and a balanced switch creates and activates one.
 	WillCreateProfile bool `json:"will_create_profile,omitempty"`
