@@ -100,13 +100,16 @@ func modelRunLauncherSupported(l proto.Launcher) bool {
 	return modelRunSourceSupported(l.Source, agent, l.BuiltinCompanion || l.ModelRun) && !l.RemoteAgent
 }
 
-type modelRunViewStatus uint8
+// The zero modelRunViewStatus is a refusal.
+type modelRunViewStatus struct {
+	value string
+}
 
-const (
-	modelRunViewRefused modelRunViewStatus = iota
-	modelRunViewSupported
-	modelRunViewUnavailable
-	modelRunViewUnlisted
+var (
+	modelRunViewRefused     = modelRunViewStatus{}
+	modelRunViewSupported   = modelRunViewStatus{value: "supported"}
+	modelRunViewUnavailable = modelRunViewStatus{value: "unavailable"}
+	modelRunViewUnlisted    = modelRunViewStatus{value: "unlisted"}
 )
 
 // modelRunView reports whether the target can run the launcher or needs a fresh launcher list.
