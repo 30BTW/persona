@@ -212,7 +212,7 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
   // add.manager), said on the screens that wait for it
   const under = code ? addedUnder(asked, code, listed.find((m) => m.id === code.machine)?.manager) : null;
   const underNote = under ? (
-    <p role="status" data-added-under={under} className="rounded-[8px] bg-orange-tint px-3 py-2 text-[12.5px] leading-relaxed text-ink">
+    <p role="status" data-added-under={under} className="rounded-[8px] bg-orange-tint px-3 py-2 text-tree-row leading-relaxed text-ink">
       {t("machines-addcomputer.added_under", { name: roster?.managers.find((m) => m.id === under)?.name ?? under })}
     </p>
   ) : null;
@@ -238,7 +238,7 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
         <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-field text-ink-3">
           <Icon name="machine" size={19} />
         </span>
-        <p className="max-w-[340px] text-[13px] leading-relaxed text-ink-2">{t("machines-addcomputer.assistant_offline", { name: offline.manager.name })}</p>
+        <p className="max-w-[340px] text-meta leading-relaxed text-ink-2">{t("machines-addcomputer.assistant_offline", { name: offline.manager.name })}</p>
       </div>
     );
   } else if (!code && !confirm) {
@@ -253,7 +253,7 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
         }}
       >
         <div>
-          <span className="mb-1 block text-[12px] font-medium text-ink-2">{t("machines-addcomputer.os")}</span>
+          <span className="mb-1 block text-label font-medium text-ink-2">{t("machines-addcomputer.os")}</span>
           <Segmented<ComputerOS> label={t("machines-addcomputer.os")} value={os} onChange={setOS} options={COMPUTER_OSES.map((v) => ({ v, label: t(`machines-addcomputer.os_${v}`) }))} />
         </div>
         <Field label={t("machines-addcomputer.name")} note={t("machines-addcomputer.name_note")}>
@@ -270,7 +270,7 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
           <TooMany machines={blocking} removing={removing} onRemove={(m) => void remove(m)} />
         ) : (
           error && (
-            <p role="alert" className="rounded-[8px] bg-red-tint px-3 py-2 text-[12.5px] leading-relaxed text-red">
+            <p role="alert" className="rounded-[8px] bg-red-tint px-3 py-2 text-tree-row leading-relaxed text-red">
               {error}
             </p>
           )
@@ -317,10 +317,10 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
           <Icon name="machine" size={19} />
         </span>
         <p className="text-[14px] font-medium text-ink">{t("machines-addcomputer.joined", { name: shown })}</p>
-        {about && <p className="text-[12px] text-ink-3">{about}</p>}
+        {about && <p className="text-label text-ink-3">{about}</p>}
         {underNote}
-        <p className="max-w-[340px] text-[12.5px] leading-relaxed text-ink-2">{t("machines-addcomputer.joined_hint")}</p>
-        {error && <p role="alert" className="text-[12.5px] text-red">{error}</p>}
+        <p className="max-w-[340px] text-tree-row leading-relaxed text-ink-2">{t("machines-addcomputer.joined_hint")}</p>
+        {error && <p role="alert" className="text-tree-row text-red">{error}</p>}
       </div>
     );
     footer = (
@@ -342,8 +342,8 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
           <Icon name="machine" size={19} />
         </span>
         <p className="text-[14px] font-medium text-ink">{t("machines-addcomputer.offline", { name: shown })}</p>
-        <p className="max-w-[340px] text-[12.5px] leading-relaxed text-ink-2">{t(canAdd ? "machines-addcomputer.offline_hint" : "machines-addcomputer.offline_hint_old")}</p>
-        {error && <p role="alert" className="text-[12.5px] text-red">{error}</p>}
+        <p className="max-w-[340px] text-tree-row leading-relaxed text-ink-2">{t(canAdd ? "machines-addcomputer.offline_hint" : "machines-addcomputer.offline_hint_old")}</p>
+        {error && <p role="alert" className="text-tree-row text-red">{error}</p>}
       </div>
     );
     footer = (
@@ -367,8 +367,8 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
   } else if (stage === "expired") {
     body = (
       <div className="flex flex-col items-center gap-3 py-8 text-center">
-        <p className="text-[13px] text-ink-2">{t("machines-addcomputer.expired")}</p>
-        {error && <p role="alert" className="text-[12.5px] text-red">{error}</p>}
+        <p className="text-meta text-ink-2">{t("machines-addcomputer.expired")}</p>
+        {error && <p role="alert" className="text-tree-row text-red">{error}</p>}
         {/* ui-placement-ok: generates a replacement pairing code after expiry */}
         <Button tone="primary" busy={busy} onClick={() => void make({ machine: id })}>
           {t("machines-addcomputer.new_code")}
@@ -393,7 +393,7 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
           pinnedOrder={devicesPlacement.pinned}
           moreOrder={devicesPlacement.more}
         />
-        <div className="flex items-center justify-between gap-3 rounded-[10px] bg-field px-3 py-2.5 text-[12.5px] text-ink-2">
+        <div className="flex items-center justify-between gap-3 rounded-[10px] bg-field px-3 py-2.5 text-tree-row text-ink-2">
           <span className="flex min-w-0 items-center gap-2">
             <Spinner />
             <span className="truncate">{t("machines-addcomputer.waiting", { name: shown })}</span>
@@ -474,7 +474,7 @@ function Instructions({
         <Step n={1}>{t("machines-addcomputer.windows_step_get")}</Step>
         <Step n={2}>{t("machines-addcomputer.windows_step_run")}</Step>
         <Command line={windowsCommand(code.pair_url)} label={t("machines-addcomputer.copy_command")} copyVis={copyVis} />
-        <p className="pl-7 text-[11.5px] leading-relaxed text-ink-3">{t("machines-addcomputer.windows_note")}</p>
+        <p className="pl-7 text-submeta leading-relaxed text-ink-3">{t("machines-addcomputer.windows_note")}</p>
       </Steps>
     );
   }
@@ -548,7 +548,7 @@ function Steps({ children }: { children: React.ReactNode }) {
 
 function Step({ n, children }: { n: number; children: React.ReactNode }) {
   return (
-    <div className="flex items-start gap-2.5 text-[13px] leading-relaxed text-ink">
+    <div className="flex items-start gap-2.5 text-meta leading-relaxed text-ink">
       <span className="mt-px flex size-[18px] shrink-0 items-center justify-center rounded-full bg-accent-tint text-[11px] font-semibold text-accent-ink tabular-nums">{n}</span>
       <span className="min-w-0">{children}</span>
     </div>
@@ -560,7 +560,7 @@ function Command({ line, label, copyVis }: { line: string; label: string; copyVi
   const menu = useMenu();
   return (
     <div className="ml-7 flex items-start gap-2 rounded-[16px] bg-inset p-2 pl-3">
-      <code className="min-w-0 flex-1 select-all break-all py-1 font-mono text-[11.5px] leading-relaxed text-ink">{line}</code>
+      <code className="min-w-0 flex-1 select-all break-all py-1 font-mono text-submeta leading-relaxed text-ink">{line}</code>
       {copyVis === "pinned" && (
         <span data-ui-placement={DEVICES_COPY_SETUP} className="inline-flex">
           {/* ui-placement-ok: projected copy-setup command action */}
@@ -597,15 +597,15 @@ function TooMany({ machines, removing, onRemove }: { machines: Machine[]; removi
   const never = machines.every(neverConnected);
   return (
     <div role="alert" className="flex flex-col gap-2 rounded-[8px] bg-orange-tint px-3 py-2.5" data-too-many>
-      <p className="text-[12.5px] leading-relaxed text-ink">
+      <p className="text-tree-row leading-relaxed text-ink">
         {t(never ? "machines-addcomputer.too_many_never" : "machines-addcomputer.too_many_waiting", { count: machines.length })}
       </p>
       <ul className="flex flex-col gap-1">
         {machines.map((m) => (
           <li key={m.id} className="flex min-h-8 items-center gap-2">
             <Icon name="machine" size={13} className="shrink-0 text-ink-3" />
-            <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{m.name}</span>
-            <span className="shrink-0 text-[11.5px] whitespace-nowrap text-ink-3">
+            <span className="min-w-0 flex-1 truncate text-tree-row text-ink">{m.name}</span>
+            <span className="shrink-0 text-submeta whitespace-nowrap text-ink-3">
               {neverConnected(m) ? t("machines-addcomputer.never_connected") : m.online ? t("machines-addcomputer.waiting_confirm") : t("machines-addcomputer.offline_short")}
             </span>
             {/* ui-placement-ok: removes a blocking pending computer from the too-many-pending recovery list */}
@@ -624,7 +624,7 @@ function Result({ icon, tone, title, hint }: { icon: "check" | "trash"; tone: st
     <div className="flex flex-col items-center gap-2 py-8 text-center">
       <Icon name={icon} size={28} stroke={2.2} className={tone} />
       <p className="text-[14px] font-medium text-ink">{title}</p>
-      <p className="max-w-[340px] text-[12px] leading-relaxed text-ink-3">{hint}</p>
+      <p className="max-w-[340px] text-label leading-relaxed text-ink-3">{hint}</p>
     </div>
   );
 }
@@ -640,7 +640,7 @@ function Busy() {
 function Failure({ text, onRetry }: { text: string; onRetry: () => void }) {
   return (
     <div className="flex flex-col items-center gap-3 py-6 text-center">
-      <p role="alert" className="text-[13px] text-red">{text}</p>
+      <p role="alert" className="text-meta text-red">{text}</p>
       {/* ui-placement-ok: retries failed pairing code request */}
       <Button onClick={onRetry}>{t("machines-addcomputer.retry")}</Button>
     </div>
