@@ -81,3 +81,19 @@ func TestSensitiveCardOmitsStructuredAndExactDetails(t *testing.T) {
 		t.Fatalf("unexpected sensitive card payload: %s", input)
 	}
 }
+
+func TestDirectionsApprovalDoesNotTreatInsertionAsReordering(t *testing.T) {
+	names := map[string]string{"a": "A", "b": "B", "c": "C"}
+	diff := DirectionApprovalGroup(i18n.En, []string{"a", "b"}, []string{"a", "c", "b"}, names)
+	if len(diff.Fields) != 1 || diff.Fields[0].Label != "Added" || diff.Note != "" {
+		t.Fatalf("unexpected direction changes: %+v", diff)
+	}
+}
+
+func TestDirectionsApprovalHandlesRepeatedLegacyEntries(t *testing.T) {
+	names := map[string]string{"a": "A", "b": "B"}
+	diff := DirectionApprovalGroup(i18n.En, []string{"a", "a", "", "b"}, []string{"a", "b"}, names)
+	if len(diff.Fields) != 0 || !strings.Contains(diff.Note, "stay the same") {
+		t.Fatalf("legacy cleanup must keep the visible directions and order: %+v", diff)
+	}
+}

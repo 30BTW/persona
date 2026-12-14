@@ -595,7 +595,7 @@ func directionLeaderView(id string, d *direction, title string, pnames map[strin
 // told of (installed after they were made); the events keep it up to date from then on.
 func (s *Service) directionRoutes() {
 	s.handle("GET /api/v1/assistant/leaders", func(w http.ResponseWriter, r *http.Request) {
-		supervisionstore.Leaders(s.supervisors(r.Context()), w, r, s.directionList)
+		supervisionstore.Leaders(s.supervisors(r.Context()), w, r, s.directionList, s.privateSupervisor)
 	})
 }
 

@@ -36,7 +36,10 @@ const schemaDir = "../../../../schema/extension"
 // goTypes are the Go types each definition a call names is on the wire. Params under the plugin protocol carry the
 // contribution besides (extension.Targeted adds it).
 var goTypes = map[string]any{
-	"Empty": struct{}{},
+	"SupervisorProjectionTrackSupervisor": assistantwire.TrackSupervisor{},
+	"SpaceSupervisorProjection":           wire.SpaceSupervisorProjection{},
+	"ScopedSupervisorProjection":          wire.ScopedSupervisorProjection{},
+	"Empty":                               struct{}{},
 
 	"UIQueryParams": wire.UIQueryParams{},
 	"UIQueryResult": wire.UIQueryResult{},
@@ -521,6 +524,9 @@ func TestPluginSchemasFollowTheGoTypes(t *testing.T) {
 	}
 	defs["ConnectorInitParams"] = true
 	defs["SpeechProvider"] = true
+	defs["SpaceSupervisorProjection"] = true
+	defs["SupervisorProjectionTrackSupervisor"] = true
+	defs["ScopedSupervisorProjection"] = true
 	defs["SpeechInfo"] = true
 	defs["SpeechSpeakParams"] = true
 	names := make([]string, 0, len(defs))

@@ -321,6 +321,7 @@ func kindOf(kinds []kindEntry, slug string) (kindEntry, bool) {
 
 // tracksChanged drops what the manager read of the registry, so the next lookup reads it again.
 func (s *Service) tracksChanged() {
+	s.directionTreeSoon()
 	s.directions.seats.Invalidate()
 	r := &s.trackReg
 	r.mu.Lock()

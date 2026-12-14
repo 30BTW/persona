@@ -84,6 +84,7 @@ extensions.call:{id} /api/v1/extensions/{id}/
 -                    DELETE /api/v1/assistant/repositories/{id}
 -                    DELETE /api/v1/assistant/repositories/{id}/mirrors/{machine_id}
 -                    DELETE /api/v1/assistant/saved-prompts/{id}
+spaces               DELETE /api/v1/assistant/spaces/{slug}/supervisor
 -                    DELETE /api/v1/assistant/standing-authorizations/{id}
 -                    DELETE /api/v1/assistant/starred/{id}
 -                    DELETE /api/v1/assistant/tasks/{id}

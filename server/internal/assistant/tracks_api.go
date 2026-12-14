@@ -40,15 +40,9 @@ const (
 )
 
 func (s *Service) trackRoutes() {
-	s.handle("PUT /api/v1/assistant/spaces/{slug}/supervisor", func(w http.ResponseWriter, r *http.Request) {
-		if spacesWriter(w, r) {
-			e, ok := s.trackEntryOf(r.Context(), r.PathValue("slug"))
-			if !ok || e.Builtin {
-				apierr.Write(w, http.StatusNotFound, db.ErrTrackNotFound)
-				return
-			}
-			s.supervisors(r.Context()).Put(w, r)
-		}
+	supervisionstore.Routes(s.handle, s.supervisors, spacesWriter, func(ctx context.Context, slug string) bool {
+		e, ok := s.trackEntryOf(ctx, slug)
+		return ok && !e.Builtin
 	})
 	s.handle("GET /api/v1/assistant/tracks", s.trackList)
 	s.handle("POST /api/v1/assistant/tracks", s.trackCreate)

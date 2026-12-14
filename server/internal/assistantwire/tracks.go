@@ -11,6 +11,7 @@ import (
 // trackRoutes are the assistant's tracks and track kinds (#13472, docs/assistant/health.md "Tracks and kinds"): only
 // a full-access client (the user in the app) creates or changes either.
 var trackRoutes = []string{
+	"DELETE /api/v1/assistant/spaces/{slug}/supervisor",
 	"PUT /api/v1/assistant/spaces/{slug}/supervisor",
 	"GET /api/v1/assistant/tracks",
 	"POST /api/v1/assistant/tracks",

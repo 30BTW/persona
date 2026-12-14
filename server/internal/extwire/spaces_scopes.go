@@ -12,6 +12,7 @@ func init() {
 	addRouteScopes(map[string]string{
 		"GET /api/v1/assistant/tracks":                                     ScopeSpaces,
 		"POST /api/v1/assistant/tracks":                                    ScopeSpaces,
+		"DELETE /api/v1/assistant/spaces/{slug}/supervisor":                ScopeSpaces,
 		"PUT /api/v1/assistant/spaces/{slug}/supervisor":                   ScopeSpaces,
 		"PUT /api/v1/assistant/tracks/{slug}":                              ScopeSpaces,
 		"GET /api/v1/assistant/track-kinds":                                ScopeSpaces,

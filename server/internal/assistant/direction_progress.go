@@ -133,6 +133,7 @@ func (s *Service) leaderProgressReport(ctx context.Context, lead string, p leade
 		if b.told.Progress == nil {
 			b.told.Progress = map[string]leaderProgress{}
 		}
+		s.directionTreeSoon()
 		b.told.Progress[seat.Space+"/"+lead] = p
 		err := s.saveLeaderReportsLocked(ctx)
 		if err != nil {
@@ -411,7 +412,7 @@ func (s *Service) privateSupervisor(ctx context.Context, slug string) bool {
 		return false
 	}
 	track, ok := s.trackEntryOf(ctx, slug)
-	return ok && track.Config.SpacePrivacy
+	return !ok || track.Config.SpacePrivacy
 }
 
 func (s *Service) privateSpaceName(ctx context.Context) string {

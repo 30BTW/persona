@@ -122,6 +122,9 @@ def outputs(defs: dict[str, Def]) -> dict[Path, str]:
     for f in SCHEMA_FILES:
         out[GO_SCHEMA_DIR / f] = (SCHEMA_DIR / f).read_text()
     out[GO_SCHEMA_DIR / "stored-web-bundle.schema.json"] = stored_web_bundle_schema()
+    # These HTTP projections are plugin-side SDK contracts, also consumed by the Web owner overview.
+    projection = {name: d for name, d in defs.items() if name.startswith(("SupervisorProjection", "SpaceSupervisorProjection", "ScopedSupervisorProjection"))}
+    out[ROOT / "web/src/lib/supervisor-projection-wire.ts"] = gen_ts(projection)
     out.update(wire_outputs())
     return {p: (s.rstrip("\n") + "\n") for p, s in out.items()}
 

@@ -38,6 +38,8 @@ import { FollowUps, Today, Yesterday } from "./overview/MorningStory";
 import { AttentionCard } from "./overview/attention/AttentionCard.lazy";
 import { OverviewDigest } from "./overview/digest/OverviewDigest";
 
+const SupervisorProgress = lazyPage(() => import("./overview/SupervisorProgress").then((m) => m.default));
+
 const OverviewNeedsYouDecisions = lazyPage(() => import("./OverviewNeedsYouDecisions").then((m) => m.default));
 const DecisionRevalidationGroup = lazyPage(() => import("./OverviewNeedsYouDecisions").then((m) => m.DecisionRevalidationGroup));
 
@@ -177,6 +179,7 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
               <OverviewBody editing={arranging} onDone={() => setArranging(false)} sections={sections} />
             </div>
           </div>
+          <Suspense fallback={null}><SupervisorProgress /></Suspense>
           <OverviewDigest />
           <Suspense fallback={null}>
             <AttentionCard />

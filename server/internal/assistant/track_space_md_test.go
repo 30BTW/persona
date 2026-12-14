@@ -22,7 +22,7 @@ func TestTrackSpaceMDRoutes(t *testing.T) {
 	trackDir := path.Join(compat.StateDir, "tracks/qa-plain")
 
 	w := serve(s, http.MethodGet, "/api/v1/assistant/tracks/qa-plain/space-md", "")
-	got := decodeTrackJSON[assistantwire.SpaceMD](t, w.Body.Bytes())
+	got := pureCoreJSON[assistantwire.SpaceMD](t, w.Body.Bytes())
 	if w.Code != http.StatusOK || got.Content != n.content || got.Digest == "" || strings.Contains(w.Body.String(), "refused") {
 		t.Fatalf("get: %d %s", w.Code, w.Body)
 	}
@@ -69,7 +69,7 @@ func TestTrackSpaceMDRoutes(t *testing.T) {
 	}
 
 	w = serve(s, http.MethodPut, "/api/v1/assistant/tracks/qa-plain/space-md", body(edited, got.Digest))
-	put := decodeTrackJSON[assistantwire.SpaceMD](t, w.Body.Bytes())
+	put := pureCoreJSON[assistantwire.SpaceMD](t, w.Body.Bytes())
 	if w.Code != http.StatusOK || put.Content != edited || n.content != edited {
 		t.Fatalf("put: %d %s", w.Code, w.Body)
 	}

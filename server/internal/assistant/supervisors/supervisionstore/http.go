@@ -8,10 +8,14 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -91,11 +95,20 @@ func WriteError(w http.ResponseWriter, err error) {
 	}
 }
 
-func Leaders[T any](d Directory, w http.ResponseWriter, r *http.Request, directions func(context.Context) ([]T, error)) {
+func Leaders[T any](d Directory, w http.ResponseWriter, r *http.Request, directions func(context.Context) ([]T, error), privacy ...func(context.Context, string) bool) {
 	scope := r.URL.Query().Get("scope")
 	if scope != "" && scope != "direction" && scope != "space" && scope != "all" {
 		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-supervisors.scope"))
 		return
+	}
+	if scope == "space" || scope == "all" {
+		owner := requestrole.Full(r) && r.Header.Get(extwire.HeaderExtension) == ""
+		granted := r.Header.Get(extwire.HeaderRole) == "extension" && r.Header.Get(extwire.HeaderExtension) != "" &&
+			slices.Contains(strings.Split(r.Header.Get(extwire.HeaderScopes), ","), extwire.ScopeSpaces)
+		if !owner && !granted {
+			apierr.Write(w, http.StatusForbidden, i18n.Err("http-status.forbidden"))
+			return
+		}
 	}
 	out := []any{}
 	if scope != "space" {
@@ -104,7 +117,11 @@ func Leaders[T any](d Directory, w http.ResponseWriter, r *http.Request, directi
 			WriteError(w, err)
 			return
 		}
-		if scope == "" {
+		if scope == "" || scope == "direction" {
+			if _, err := json.Marshal(list); err != nil {
+				WriteError(w, err)
+				return
+			}
 			apierr.WriteJSON(w, map[string]any{"leaders": list})
 			return
 		}
@@ -115,13 +132,13 @@ func Leaders[T any](d Directory, w http.ResponseWriter, r *http.Request, directi
 				WriteError(w, i18n.Err("http-status.unavailable"))
 				return
 			}
+			if string(record["ended"]) == "true" {
+				continue
+			}
 			record["scope"] = json.RawMessage(`"direction"`)
+			record["space_slug"] = json.RawMessage(`""`)
 			out = append(out, record)
 		}
-	}
-	if scope == "direction" {
-		apierr.WriteJSON(w, map[string]any{"leaders": out})
-		return
 	}
 	spaces, err := d.Spaces(r.Context())
 	if err != nil {
@@ -129,7 +146,8 @@ func Leaders[T any](d Directory, w http.ResponseWriter, r *http.Request, directi
 		return
 	}
 	for _, item := range spaces {
-		out = append(out, map[string]any{"id": item.ID, "scope": item.Scope, "space_slug": item.Space, "name": item.Name, "title": item.Name, "by": "", "at": item.CreatedAt, "notes_at": nil})
+		hidden := len(privacy) > 0 && privacy[0](r.Context(), item.Space)
+		out = append(out, SpaceLeader(item, hidden))
 	}
 	apierr.WriteJSON(w, map[string]any{"leaders": out})
 }
@@ -159,4 +177,30 @@ func SortLeaders[T any](list []T, rank map[string]int, key func(T) (string, bool
 		}
 		return cmp.Or(at.Compare(bt), cmp.Compare(ai, bi))
 	})
+}
+
+// Routes shares the explicit assignment and removal boundary, including its write and space guards.
+func Routes(handle func(string, http.HandlerFunc), directory func(context.Context) Directory,
+	writer func(http.ResponseWriter, *http.Request) bool, exists func(context.Context, string) bool) {
+	for _, method := range []string{"PUT", "DELETE"} {
+		handle(method+" /api/v1/assistant/spaces/{slug}/supervisor", func(w http.ResponseWriter, r *http.Request) {
+			if !writer(w, r) {
+				return
+			}
+			if !exists(r.Context(), r.PathValue("slug")) {
+				apierr.Write(w, http.StatusNotFound, db.ErrTrackNotFound)
+				return
+			}
+			d := directory(r.Context())
+			if r.Method == http.MethodPut {
+				d.Put(w, r)
+				return
+			}
+			if err := d.SetSpaceSupervisor(r.Context(), r.PathValue("slug"), "", nil); err != nil {
+				WriteError(w, err)
+				return
+			}
+			apierr.WriteJSON(w, wire.SupervisorProjectionAssignment{})
+		})
+	}
 }

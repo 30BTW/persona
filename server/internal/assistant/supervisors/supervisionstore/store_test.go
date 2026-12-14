@@ -131,7 +131,7 @@ func TestSupervisorMigrationAndAPI(t *testing.T) {
 		if len(body.Leaders) != want {
 			t.Fatal(w.Body.String())
 		}
-		if scope != "" && body.Leaders[0]["scope"] == nil {
+		if (scope == "space" || scope == "all") && body.Leaders[0]["scope"] == nil {
 			t.Fatal(w.Body.String())
 		}
 		if scope == "space" && (body.Leaders[0]["name"] != "space-alpha" || body.Leaders[0]["title"] != "space-alpha") {

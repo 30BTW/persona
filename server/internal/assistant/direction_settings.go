@@ -219,3 +219,49 @@ func directionPolicyLabel(l i18n.Lang, p assistantwire.AutoReviewPolicy) string 
 		return settings.DiffLabel(l, "unspecified")
 	}
 }
+
+func (s *Service) directionApprovalNames(ctx context.Context, cfg Settings, before, after []string) map[string]string {
+	ids := append(slices.Clone(before), after...)
+	names := s.leaderNames(ctx, ids)
+	for id, name := range names {
+		if name != id && slices.Contains(cfg.Leaders, id) {
+			continue
+		}
+		session, machine, ok := s.leaderCandidateSession(ctx, cfg, id)
+		if !ok {
+			continue
+		}
+		space := runSpace(session)
+		if s.justMeNow(machine, id) || session.HiddenByDirectory() || s.hiddenByDirectory(machine, session) ||
+			space != "" && interactionTrackPolicyBlocked(s.trackPolicy(ctx, space)) {
+			names[id] = id
+		} else if name == id && session.Title != id {
+			names[id] = clip(oneLine(session.Title), 40)
+		}
+	}
+	disambiguateApprovalNames(names)
+	return names
+}
+
+func (s *Service) machineApprovalNames(ctx context.Context, ids []string) map[string]string {
+	names := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return names
+	}
+	for _, id := range ids {
+		names[id] = id
+	}
+	for _, d := range s.devices(ctx) {
+		if _, ok := names[d.ID]; ok && d.Name != "" {
+			names[d.ID] = d.Name
+		}
+	}
+	disambiguateApprovalNames(names)
+	return names
+}
+
+func disambiguateApprovalNames(names map[string]string) { settings.DisambiguateApprovalNames(names) }
+
+func directionApprovalGroup(l i18n.Lang, before, after []string, names map[string]string) settings.CardDiffGroup {
+	return settings.DirectionApprovalGroup(l, before, after, names)
+}

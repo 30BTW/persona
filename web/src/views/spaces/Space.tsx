@@ -35,6 +35,7 @@ import { HealthReadOnlyData } from "./HealthReadOnlyData";
 import { ConversationCategories } from "./ConversationCategories";
 import { categoryLabel } from "./labels";
 import { SpaceMdEditor } from "./SpaceMdEditor";
+import { SpaceSupervisor } from "./SpaceSupervisor";
 import { SpaceEntriesSection } from "./entries/SpaceEntriesSection";
 import {
   PROJECTS_SPACE_ARCHIVE,
@@ -201,7 +202,15 @@ function SpaceConversation({ slug, sid, track, readOnly, at, onToggleSidebar }: 
     );
   }
   if (!mid) return <Centered />;
-  const history = <SpaceChatActions slug={slug} sid={sid} list={list} readOnly={readOnly} />;
+  const supervisorConversation = list?.find((conversation) => conversation.session_id === track?.supervisor?.conversation_id);
+  const history = <>
+    {!readOnly && track && !track.builtin && (
+      <span data-space-supervisor-entry title={t("spaces.supervisor")} className="max-w-28 truncate rounded-control bg-field px-2 py-1 text-label text-ink-2 sm:max-w-40">
+        {track.supervisor ? t("spaces.supervisor_open", { name: supervisorConversation ? conversationTitle(supervisorConversation) : track.supervisor.name || t("spaces.supervisor_assigned") }) : t("spaces.supervisor_unset")}
+      </span>
+    )}
+    <SpaceChatActions slug={slug} sid={sid} list={list} readOnly={readOnly} />
+  </>;
   if (readOnly) return <ReadOnlyChatView key={sid} mid={mid} sid={sid} landAt={at} onToggleSidebar={onToggleSidebar} headerActions={history} />;
   return <ChatView key={sid} mid={mid} sid={sid} assistant placeholder={t("spaces.ask_placeholder", { name: track?.title || slug })} landAt={at} onToggleSidebar={onToggleSidebar} headerActions={history} />;
 }
@@ -325,6 +334,8 @@ function SpaceHome({ track, readOnly, onToggleSidebar }: { track: Track; readOnl
             <h2 className="text-2xl font-semibold tracking-tight text-ink">{track.title || slug}</h2>
             {track.description && <p className="mt-1.5 max-w-[520px] text-meta leading-relaxed text-ink-2">{track.description}</p>}
           </div>
+
+          {!readOnly && !track.builtin && <SpaceSupervisor key={slug} track={track} conversations={list} loadError={error} onReload={reload} />}
 
           {readOnly ? (
             <p role="status" data-testid="health-readonly-note" className="mb-5 flex items-start gap-2 rounded-card bg-inset px-4 py-3 text-meta leading-relaxed text-ink-2">

@@ -1786,6 +1786,30 @@ Each direction (a leader conversation, or an outside direction created for repor
 - **Lifecycle**: permanently deleting an assistant conversation deletes its filing with its other per-conversation records, whichever computer it is on. The hub's reversible Agent deletion hides the session from manager reads (above) without removing its direction filing, so that filing survives. Ending a direction keeps its filings and its ended read; filing another session into it is refused while ended, and making the same conversation a direction again restores the placements. While it is ended its sessions are not kept listed and the automatic archive may take its filed Agents again. Made a direction again, its sessions are kept again (Kept listed, above): the ones that only dropped out of a computer's list are listed again, while a filed Agent the automatic archive took while the direction was ended, or before #11515, stays archived until the owner restores it. A deleted filing never decides placement by folder or project afterward.
 - **Push**: `{"type":"directions"}` whenever the tree's content changed: a to-do, the sessions of a computer one of its Agents, a filed session or a conversation a current direction's leader opened is on, such a computer disconnecting or no longer being shown as before, a direction, its name or the leader list changed, an owner filing or leader-opened placement changed, or (every 10 minutes) a task may have become stuck; gathered for one second, compared with a digest of the last tree told, so an unchanged tree tells nothing. Clients read the tree again on it and on (re)connect; a hub without the route answers 404 and the clients keep the flat direction rows.
 
+
+#### Space supervisor overview
+
+Audience: everyday Assistant users who want optional supervision inside a space and one place to see its progress.
+New spaces have no supervisor. Web's space page lets the owner assign an eligible conversation, replace it or remove
+its assignment through the existing `PUT` / `DELETE /api/v1/assistant/spaces/{slug}/supervisor` endpoints. A pending
+write disables duplicate actions, failures remain retryable, and success refreshes the track and progress tree.
+The sidebar Directions section continues to contain only main-space directions.
+
+`GET /api/v1/assistant/leaders` without a scope, or with `scope=direction`, preserves the existing direction response,
+including direction history. `scope=space` returns only active space supervisors; `scope=all` returns active supervisors
+in both scopes. The opt-in combined response adds `scope` and `space_slug` (empty for a main-space direction).
+Other scope values return 400. A space whose `space_privacy` is on exposes no name or title in this global projection.
+
+The tree keeps its existing `directions` and `conversations` projections and adds optional `space_supervisors` rows.
+Each active space supervisor carries its opaque ID, scope, space slug, server-computed display counts, activity mark,
+open task and Agent tree, and latest reported progress when present. Space work uses the same task-state builder
+and governance rules as the existing tree. It is an additional scoped overview, so consumers must not sum counts
+across the old and new projections. Private rows retain only routing identities and aggregate state; their name is
+empty, tasks are empty and progress is omitted. Extension-scoped tree reads retain their existing projection.
+Web Overview renders Directions followed by Spaces when this optional list is present and nonempty; older hubs
+and spaces without an assigned supervisor add no empty placeholder. The SDK contract is defined in
+`schema/extension/leaders.schema.json` and generated for Go, TypeScript and Web from the same definitions.
+
 ## Data and APIs (hub)
 
 ### Task = to-do

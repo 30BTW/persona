@@ -6586,3 +6586,17 @@ unsupported browsers stay visually identical.
   New strings (`avatar_mode`, `avatar_mode_full`, `avatar_mode_side`, `avatar_mode_voice`) ship in `en`, `zh-Hans` and
   `ja` in the lazy `voice` namespace; the stage, the switch and the layout maths are in the call's chunk, and the chat
   page adds only its column and cover hosts to the first screen. No new token.
+
+
+## Space supervisor controls and progress (Web)
+
+Audience: everyday Assistant users who choose whether a space needs supervision. Reuse the space page's existing
+cards, conversation selector, quiet badges, one-line action buttons and inline retryable errors. Show the current
+assignment or an unset state inside the space. Assignment, replacement and removal are explicit and reversible;
+new spaces start without an assignment. Disable repeated writes immediately and refresh authoritative track and
+progress data after success. Keep the sidebar's Directions section unchanged.
+
+Overview reuses its section rule, text roles, borders and status words for Directions followed by Spaces. Render
+server counts and task/Agent nesting; never calculate supervision state in the client. Omit the new section when
+older hubs omit its data or no space supervisor exists. Private rows show a generic private-space label and counts,
+without names, task trees, progress text or links. Existing light/dark theme tokens apply without a new visual style.
