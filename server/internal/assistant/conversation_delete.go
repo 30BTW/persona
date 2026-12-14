@@ -370,11 +370,12 @@ func (s *Service) deleteConversation(ctx context.Context, machine, id string) er
 // finishDeletedConversation is what a deletion takes along once its tombstone is committed: the conversation's chat
 // search index entries, the owner's queued lines, its tags and direction filing. A retry finishes it too.
 func (s *Service) finishDeletedConversation(ctx context.Context, machine, id string) error {
-	if _, err := s.editPin(ctx, convpins.Cleanup(id)); err != nil {
-		if errors.Is(err, settings.ErrProfileConflict) {
+	if pins := slices.Clone(s.settings(ctx).PinnedConversations); convpins.DropPin(&pins, id) { // no pin: profile and cache stay as they are
+		if _, err := s.editPin(ctx, convpins.Cleanup(id)); errors.Is(err, settings.ErrProfileConflict) {
 			return &rpc.Error{Code: "cleanup_conflict", Message: i18n.T(s.lang(ctx), "extension-status.settings_moved")}
+		} else if err != nil {
+			return err
 		}
-		return err
 	}
 	s.invalidateSpaceCatalog()
 	s.clearConversationOriginDevice(id)
@@ -384,10 +385,9 @@ func (s *Service) finishDeletedConversation(ctx context.Context, machine, id str
 		return err
 	}
 	// A deleted conversation takes its user-defined tags and direction filing with it; a missing record is fine.
-	if err := s.tagEditor().Drop(ctx, id); err != nil {
-		if errors.Is(err, convtags.ErrGroupsChanged) {
-			return &rpc.Error{Code: "cleanup_conflict", Message: i18n.T(s.lang(ctx), "assistant-conversation_delete.tags_changed")}
-		}
+	if err := s.tagEditor().Drop(ctx, id); errors.Is(err, convtags.ErrGroupsChanged) {
+		return &rpc.Error{Code: "cleanup_conflict", Message: i18n.T(s.lang(ctx), "assistant-conversation_delete.tags_changed")}
+	} else if err != nil {
 		return err
 	}
 	if err := s.dropDirectionSession(ctx, machine, id); err != nil {
