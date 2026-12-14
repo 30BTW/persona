@@ -1,4 +1,4 @@
-package nodekit
+package host
 
 import (
 	"path"
@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	"github.com/nwverse/persona/server/internal/host"
 )
 
 const (
@@ -85,7 +83,7 @@ func AgentOfCmd(argv []string) string {
 }
 
 // FillSpaceDirectories sets each space's Cwd when all of its panes with a working directory agree.
-func FillSpaceDirectories(spaces []host.Space, panes []host.Agent) {
+func FillSpaceDirectories(spaces []Space, panes []Agent) {
 	dirs := map[string]string{}
 	conflict := map[string]bool{}
 	for _, p := range panes {

@@ -338,15 +338,13 @@ func TestRexHostLaunchRenameSplitClose(t *testing.T) {
 
 func TestRexProbe(t *testing.T) {
 	f := sampleRex()
-	e := Probe(context.Background(), f.client())
-	if e.ID != proto.EngineRex || e.Name != "Rex" || !e.Available || e.Version != "0.1.0-preview.21" {
-		t.Fatalf("Probe available = %+v", e)
+	if available, version := probe(t.Context(), f.client()); !available || version != "0.1.0-preview.21" {
+		t.Fatalf("running: available=%t version=%q", available, version)
 	}
 
 	f.errs = map[string]error{"server.status": errors.New("exit status 1: Error: no Rex server is running, and autostart is disabled")}
-	e2 := Probe(context.Background(), f.client())
-	if e2.Available || e2.Version != "0.1.0-preview.21" {
-		t.Fatalf("Probe stopped = %+v", e2)
+	if available, version := probe(t.Context(), f.client()); available || version != "0.1.0-preview.21" {
+		t.Fatalf("stopped: available=%t version=%q", available, version)
 	}
 }
 

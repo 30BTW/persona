@@ -44,10 +44,10 @@ func (drivers engineRegistry) host(kind string, logf engineLog) host.Host {
 		if driver.newHost != nil {
 			return driver.newHost(logf)
 		}
-	} else if extra := extraDriver(kind); extra != nil {
-		return extra.Host(logf)
+		return nil
 	}
-	return nil
+	extra, _ := extraEngines()
+	return extra.Open(kind, logf)
 }
 
 func (drivers engineRegistry) hosts(choice proto.EngineChoice, logf engineLog) []host.Host {
@@ -74,7 +74,7 @@ func (drivers engineRegistry) check(choice proto.EngineChoice) error {
 		if !on {
 			return fmt.Errorf("engine %q is unavailable: module engines-extra is disabled", kind)
 		}
-		if extra.Lookup(kind) == nil {
+		if !extra.Has(kind) {
 			return fmt.Errorf("engine %q is unavailable: no driver registered", kind)
 		}
 	}
@@ -539,20 +539,16 @@ var extraEngines = func() (engineport.Drivers, bool) {
 	return engineport.Get(nodeModules())
 }
 
-func extraDriver(kind string) engineport.Driver {
-	drivers, _ := extraEngines()
-	return drivers.Lookup(kind)
-}
-
 // probeExtraEngines controls whether node.info probes external Tern/Rex binaries; TestMain disables it so unrelated
 // tests never invoke binaries installed on a developer's machine.
 var probeExtraEngines = true
 
 func probeExtraEngine(ctx context.Context, kind string) proto.Engine {
-	if driver := extraDriver(kind); driver != nil && probeExtraEngines {
-		return driver.Probe(ctx)
+	var extra engineport.Drivers
+	if probeExtraEngines {
+		extra, _ = extraEngines()
 	}
-	return proto.Engine{ID: kind, Name: proto.EngineNames[kind]}
+	return extra.Probe(ctx, kind)
 }
 
 func ternEngine(ctx context.Context) proto.Engine { return probeExtraEngine(ctx, proto.EngineTern) }

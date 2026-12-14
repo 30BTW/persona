@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/procinfo"
@@ -411,7 +410,7 @@ func (v *orcaView) layout() *host.Layout {
 		}
 		seen[tab.ID] = true
 		perSpace[tab.WorktreeID]++
-		label := nodekit.StripSpinner(tab.Title)
+		label := host.StripSpinner(tab.Title)
 		if label == "" {
 			label = strconv.Itoa(perSpace[tab.WorktreeID])
 		}
@@ -592,7 +591,7 @@ func (v *orcaView) agent(t orcart.Terminal) host.Agent {
 	key := t.PaneKey()
 	a := host.Agent{
 		PaneID: host.PaneRef{Kind: host.Orca, ID: key}.String(), WorkspaceID: t.WorktreeID, TabID: t.TabID,
-		Cwd: t.WorktreePath, Title: nodekit.StripSpinner(t.Title), RawTitle: t.Title,
+		Cwd: t.WorktreePath, Title: host.StripSpinner(t.Title), RawTitle: t.Title,
 	}
 	row, hasRow := v.rows[key]
 	ps := v.procs[key]

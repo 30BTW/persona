@@ -23,37 +23,42 @@ func TestExtraEngineDrivers(t *testing.T) {
 		t.Fatal("missing extra drivers")
 	}
 	for _, kind := range proto.EngineHostIDs {
-		driver := drivers.Lookup(kind)
+		opened := drivers.Open(kind, nil)
 		if kind != host.Tern && kind != host.Rex {
-			if driver != nil {
+			if drivers.Has(kind) || opened != nil {
 				t.Errorf("extra driver registered for core engine %q", kind)
 			}
 			continue
 		}
-		if driver == nil || driver.Kind() != kind {
-			t.Fatalf("missing %s driver", kind)
+		if !drivers.Has(kind) || opened == nil || opened.Kind() != kind || opened == drivers.Open(kind, nil) {
+			t.Fatalf("%s: expected a fresh host, got %T", kind, opened)
 		}
-		opened := driver.Host(nil)
 		_, launches := opened.(host.Launcher)
 		_, watches := opened.(host.Watcher)
-		if !launches || !watches || opened.Kind() != kind || opened == driver.Host(nil) {
-			t.Errorf("%s: expected a fresh launcher and watcher, got %T", kind, opened)
+		_, organizes := opened.(host.Organizer)
+		_, foreground := opened.(host.ForegroundNamer)
+		if !launches || !watches || !organizes || !foreground {
+			t.Errorf("%s lost a shared terminal capability", kind)
+		}
+		_, splits := opened.(host.Splitter)
+		_, closesSlot := opened.(host.SlotCloser)
+		if want := kind == host.Rex; splits != want || closesSlot != want {
+			t.Errorf("%s: split=%t close slot=%t, want both %t", kind, splits, closesSlot, want)
 		}
 	}
 }
 
 func TestExtraEngineProviderConflict(t *testing.T) {
-	drivers, _ := engineport.Get(moduleswitch.Set{})
 	defer func() {
 		if got := recover(); got != "moduleswitch: port node/engineport provided twice" {
 			t.Fatalf("second provider: %v", got)
 		}
 		current, on := engineport.Get(moduleswitch.Set{})
-		if !on || current.Lookup(host.Rex) == nil || current.Lookup(host.Tern) == nil {
+		if !on || !current.Has(host.Rex) || !current.Has(host.Tern) {
 			t.Fatal("the rejected provider displaced a registered driver")
 		}
 	}()
-	engineport.Provide("another", drivers.Lookup(host.Tern))
+	engineport.Provide("another")
 }
 
 func TestExtraEngineProbeAndLaunch(t *testing.T) {
@@ -90,23 +95,22 @@ esac`},
 		if err := os.WriteFile(filepath.Join(bin, test.row.ID), []byte("#!/bin/sh\n"+test.script+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		driver := drivers.Lookup(test.row.ID)
 		actions := filepath.Join(bin, test.row.ID+".log")
 		t.Setenv("ACTIONS", actions)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if got := driver.Probe(ctx); got != (proto.Engine{ID: test.row.ID, Name: test.row.Name}) {
+		if got := drivers.Probe(ctx, test.row.ID); got != (proto.Engine{ID: test.row.ID, Name: test.row.Name}) {
 			t.Errorf("canceled probe = %+v", got)
 		}
 		for _, down := range []string{"1", "0"} {
 			t.Setenv("DOWN", down)
 			want := test.row
 			want.Available = down == "0"
-			if got := driver.Probe(t.Context()); got != want {
+			if got := drivers.Probe(t.Context(), test.row.ID); got != want {
 				t.Errorf("probe = %+v, want %+v", got, want)
 			}
 		}
-		launch := driver.Host(nil).(host.Launcher)
+		launch := drivers.Open(test.row.ID, nil).(host.Launcher)
 		created, err := launch.CreateSpace(t.Context(), "/work/app", "app")
 		if err != nil || created.Pane.String() != test.pane {
 			t.Fatalf("%s create: %+v, %v", test.row.ID, created, err)

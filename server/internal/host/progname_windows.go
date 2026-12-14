@@ -1,6 +1,6 @@
 //go:build windows
 
-package nodekit
+package host
 
 import (
 	"path/filepath"

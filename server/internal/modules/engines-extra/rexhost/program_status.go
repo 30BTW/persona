@@ -8,7 +8,6 @@ import (
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modules/engines-extra/rexcli"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -19,8 +18,8 @@ func (h *Host) applyProgramStatus(ctx context.Context, sessionID, blockID string
 		return
 	}
 	for _, program := range []string{fg.Name(), fg.Argv0(), fg.Path(), fg.InvokedPath()} {
-		name := nodekit.ProgName(program)
-		if nodekit.ShellProgram(program) || name == "powershell" || name == "herdr" {
+		name := host.ProgName(program)
+		if host.ShellProgram(program) || name == "powershell" || name == "herdr" {
 			return
 		}
 	}

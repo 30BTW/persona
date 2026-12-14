@@ -11,7 +11,6 @@ import (
 	"unicode"
 
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/orcart"
 )
 
@@ -237,7 +236,7 @@ func (h *Host) layoutShows(ctx context.Context, slot, expected string) (bool, er
 		if tab.ID != slot {
 			continue
 		}
-		label := nodekit.StripSpinner(tab.Title)
+		label := host.StripSpinner(tab.Title)
 		if label == "" {
 			label = strconv.Itoa(perSpace[tab.WorktreeID])
 		}

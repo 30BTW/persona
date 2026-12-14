@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/orcart"
 )
 
@@ -109,7 +108,7 @@ func (h *Host) shellInFront(ctx context.Context, t orcart.Terminal) error {
 		return orcaInputErr(err)
 	case !p.Known():
 		return host.Mark(fmt.Errorf("%w in %s (%s)", errOrcaCannotTell, t.PaneKey(), p.Unverified()), host.ErrNotDelivered)
-	case p.HasChildren() || p.Foreground() != "" && !nodekit.ShellProgram(p.Foreground()):
+	case p.HasChildren() || p.Foreground() != "" && !host.ShellProgram(p.Foreground()):
 		what := p.Foreground()
 		if what == "" {
 			what = "a program"

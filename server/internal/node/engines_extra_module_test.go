@@ -355,12 +355,9 @@ func TestEnginesExtraRuntimeSwitch(t *testing.T) {
 	}
 }
 
-type watchDriver string
-
-func (kind watchDriver) Kind() string             { return string(kind) }
-func (kind watchDriver) Host(engineLog) host.Host { return newWatchHost(kind.Kind()) }
-func (kind watchDriver) Probe(context.Context) proto.Engine {
-	return proto.Engine{ID: kind.Kind(), Name: proto.EngineNames[kind.Kind()], Available: true, Version: "test"}
+func watchDriver(kind string) engineport.Driver {
+	return engineport.NewDriver(kind, func(engineLog) *watchStubHost { return newWatchHost(kind) },
+		func(context.Context) (bool, string) { return true, "test" })
 }
 
 // gatedTernHost is a Tern stub whose Snapshot waits on release once entered is closed, so a test can change the

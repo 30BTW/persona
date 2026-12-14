@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/orcart"
 )
 
@@ -185,7 +184,7 @@ func (h *Host) typeGate(ctx context.Context, pane host.PaneRef) (orcart.Terminal
 	if h.local.TypingPane(ctx) == pane.String() && h.openedHere(t) {
 		return t, nil
 	}
-	if fg, ok := h.programInFront(ctx, pane.ID); ok && !nodekit.ShellProgram(fg) {
+	if fg, ok := h.programInFront(ctx, pane.ID); ok && !host.ShellProgram(fg) {
 		return t, nil
 	}
 	return t, err
@@ -287,7 +286,7 @@ const (
 func (h *Host) Prompt(ctx context.Context, pane host.PaneRef, text string) error {
 	t, err := h.front(ctx, pane.ID, true)
 	if errors.Is(err, errNotInFront) {
-		if fg, ok := h.programInFront(ctx, pane.ID); ok && !nodekit.ShellProgram(fg) {
+		if fg, ok := h.programInFront(ctx, pane.ID); ok && !host.ShellProgram(fg) {
 			return host.Mark(err, host.ErrNoAgent)
 		}
 	}

@@ -500,9 +500,9 @@ needs in its own terms:
 - the built-in program `iphone` (phone control): `server/internal/node/iphoneport` (`Provide`, `Get`, the `Bridge`
   interface of its methods over `proto` types). Without it `node.info` lists no `iphone` program, so the hub offers no
   phone control on that computer, and the program's methods are unknown.
-- optional terminal engines (Tern, Rex): `server/internal/node/engineport` (`Provide`, `Get`, the `Provider`
-  interface). The `engines-extra` module (`server/internal/modules/engines-extra`) supplies `ternhost`/`terncli` and
-  `rexhost`/`rexcli` through `server/internal/modules/all/node/enginesextra.go`; without it or when switched off,
+- optional terminal engines (Tern, Rex) use [in-process drivers](../integrations/engines.md#optional-terminal-drivers).
+  The composition root in `server/internal/modules/all/node/enginesextra.go` binds each factory and probe with
+  `engineport.NewDriver` and provides both through `server/internal/node/engineport`. With `engines-extra` absent or off,
   `node.info` reports Tern and Rex as unavailable without calling external binaries, selecting Tern or Rex returns an
   error, and core engines keep working.
 

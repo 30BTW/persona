@@ -11,12 +11,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode"
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -533,7 +531,7 @@ func isShell(fg *herdrcore.Foreground) bool {
 func hcShell(name string) bool { return shellProgram(name) || windowsPowerShellProgram(name) }
 
 // shellProgram reports whether a foreground program's name or path identifies a shell.
-func shellProgram(name string) bool { return nodekit.ShellProgram(name) }
+func shellProgram(name string) bool { return host.ShellProgram(name) }
 
 // nestedHerdr: the terminal's foreground program is classic herdr's client. The claude in one of herdr's panes may
 // report its OSC 7501 state through it, so this terminal would look like claude's own; it is not an agent here.
@@ -545,10 +543,4 @@ func nestedHerdr(fg *herdrcore.Foreground) bool {
 }
 
 // stripSpinner drops the glyph a busy TUI puts before its title ("✳ fix the build", "⠸ fix the build").
-func stripSpinner(title string) string {
-	r := []rune(title)
-	if len(r) >= 2 && r[1] == ' ' && !unicode.IsLetter(r[0]) && !unicode.IsDigit(r[0]) && r[0] > unicode.MaxASCII {
-		return strings.TrimSpace(string(r[2:]))
-	}
-	return title
-}
+func stripSpinner(title string) string { return host.StripSpinner(title) }

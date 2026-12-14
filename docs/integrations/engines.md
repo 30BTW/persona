@@ -489,6 +489,34 @@ required evidence still opens the tab and leaves it open. Git worktrees, branche
 - **Who closes a terminal**: the user (**Close** on a session, **Archive and close**, force archive of an Agent blocked on a confirmation, closing a pane or tab from the terminal list), the grace period above for a finished Agent's terminal, and a finished review's reviewer, an internal helper, which closes with its worktree copy.
 - **Checks**: `server/internal/archguard/terminal_guard_test.go` pins the manager functions that ask a node to close something, `server/internal/node/terminal_guard_test.go` the node functions that close a pane or tab; `TestHerdrStopKeepsTheTerminal`, `TestOrcaRetireKeepsTheTerminal` and `TestStartStartsHerdrFirst` cover the behavior; `TestOrcaGraceCloseOnlyAnIdleShell`, `TestOrcaFinishedTerminalsByHand`, `TestOrcaResumeInTheKeptShell` and `TestOrcaAdoptedRunIsGuarded` (`server/internal/node/hostorca_foreground_test.go`, `server/internal/node/orcahost/foreground_test.go`) cover Orca's.
 
+## Optional terminal drivers
+
+For maintainers packaging Tern and Rex, each CLI and its host form an independent, trusted driver package shipped
+inside the node. Both are omitted with `persona_without_engines_extra` or `persona_core_only`. **Neither counts as
+a zero-glue marketplace extension.** Orca remains a core engine.
+
+The composition root in `server/internal/modules/all/node/enginesextra.go` registers two functions per kind through
+`server/internal/node/engineport`. The driver packages have no dependency on the node.
+
+- `Probe(ctx)` returns availability and the binary version without opening a host or starting a session. Tern checks
+  `inspect` and Rex checks `server.status` with autostart disabled. The port supplies the registered ID and display
+  name, including when a driver is missing or disabled. In that case no CLI runs and the row is unavailable.
+- `Open(logf)` creates a fresh concrete host. Only the node uses the resulting internal `host.Host` and discovers
+  capabilities on the original instance. Both drivers watch changes, launch commands in panes, rename spaces and
+  slots, close panes and identify foreground programs. Only Rex can also split panes and close whole slots.
+
+The node chooses the host for start and resume, retains saved `tern:` and `rex:block:` pane IDs and refuses a missing
+engine without redirecting input. Its per-host context cancels the watcher when the module is disabled. Detaching
+views and streams leaves saved sessions and other hosts intact. Older nodes need no new feature or wire message.
+
+The public `NodeRuntime` in `sdk/go/wire/wire_gen.go` describes a packaged program. The node manages its lease,
+RPC and events in `server/internal/node/plugins_run.go` and allows only the hub callbacks listed by
+`PluginNodeHubMethod` in `server/internal/proto/plugin_node.go`. A session lifecycle API alone cannot preserve
+interactive access to existing panes. The node needs layout snapshots, screen contents, raw text and key input,
+foreground process IDs and pane environment names. Launching also passes a command to a terminal shell. These
+operations stay inside the trusted terminal host layer. The extension protocol grants no new terminal, shell or
+process-control methods.
+
 ## Tern
 
 [Tern](https://stencil.so) is Stencil's multiplexing terminal. The node drives it through its `tern` command line (`server/internal/modules/engines-extra/terncli`,
