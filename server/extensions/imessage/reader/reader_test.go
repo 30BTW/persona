@@ -1,4 +1,4 @@
-package imessage
+package reader
 
 import (
 	"context"
@@ -14,8 +14,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
 // sqlite3WithJSON is the sqlite3 on PATH when it can print JSON rows: the reader asks it for "-json", which SQLite
@@ -40,7 +38,7 @@ func sqlite3WithJSON(t *testing.T) string {
 // every row synthetic. It needs the sqlite3 command line, which macOS has; elsewhere the test is skipped.
 func fixture(t *testing.T) *Reader {
 	t.Helper()
-	return &Reader{Home: "testdata/home", SQLite: sqlite3WithJSON(t), Via: "ssh"}
+	return &Reader{home: "testdata/home", sqlitePath: sqlite3WithJSON(t), via: "ssh"}
 }
 
 func TestChatsAreConversationsNewestFirst(t *testing.T) {
@@ -82,7 +80,7 @@ func TestChatsAreConversationsNewestFirst(t *testing.T) {
 		t.Errorf("last = %s", zhang.Last)
 	}
 	for _, c := range page.Chats {
-		if !strings.HasPrefix(c.ID, "imessage-") || len(c.ID) != len("imessage-")+12 || strings.ContainsAny(c.ID[9:], "+@") {
+		if !strings.HasPrefix(string(c.ID), "imessage-") || len(c.ID) != len("imessage-")+12 || strings.ContainsAny(string(c.ID[9:]), "+@") {
 			t.Errorf("id %q", c.ID)
 		}
 	}
@@ -161,10 +159,10 @@ INSERT INTO message (ROWID, guid, text, handle_id, service, date, is_from_me, is
   VALUES (900, 'msg-900', 'OTP 654321', 900, 'SMS', 1000, 0, 0, 0, 0);
 INSERT INTO chat_handle_join (chat_id, handle_id) VALUES (900, 900);
 INSERT INTO chat_message_join (chat_id, message_id, message_date) VALUES (900, 900, 1000);`
-	if out, err := exec.CommandContext(ctx, r.SQLite, db, sql).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, r.sqlitePath, db, sql).CombinedOutput(); err != nil {
 		t.Fatalf("insert trailing unkept chat: %v: %s", err, out)
 	}
-	r2 := &Reader{Home: home, SQLite: r.SQLite, Via: "ssh"}
+	r2 := &Reader{home: home, sqlitePath: r.sqlitePath, via: "ssh"}
 	trailing, err := r2.Chats(ctx, 4, "", KeepContacts)
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +181,7 @@ func TestMessagesOfAConversation(t *testing.T) {
 	}
 	byName := map[string]string{}
 	for _, c := range chats.Chats {
-		byName[c.Name] = c.ID
+		byName[c.Name] = string(c.ID)
 	}
 
 	page, err := r.Messages(ctx, byName["张三"], 50, "", "")
@@ -226,7 +224,7 @@ func TestMessagesOfAConversation(t *testing.T) {
 		}
 		var ids []string
 		for _, m := range p.Messages {
-			ids = append(ids, m.ID)
+			ids = append(ids, string(m.ID))
 		}
 		paged = append([]string{strings.Join(ids, ",")}, paged...)
 		if !p.More {
@@ -246,11 +244,11 @@ func TestMessagesOfAConversation(t *testing.T) {
 	for _, m := range group.Messages {
 		who := "我"
 		if m.Sender != nil {
-			who = shown(*m.Sender)
+			who = DisplayName(*m.Sender)
 		}
-		line := m.Kind + " " + who + "：" + m.Text
+		line := string(m.Kind) + " " + who + "：" + m.Text
 		for _, a := range m.Attachments {
-			line += " [" + a.Kind + " " + a.Name + "]"
+			line += " [" + string(a.Kind) + " " + a.Name + "]"
 		}
 		lines = append(lines, line)
 	}
@@ -286,7 +284,7 @@ func TestMessagesOfAConversation(t *testing.T) {
 
 func TestStatus(t *testing.T) {
 	ctx := context.Background()
-	if st := (&Reader{Home: t.TempDir()}).Status(ctx); st.State != connectorwire.StateNotConfigured {
+	if st := (&Reader{home: t.TempDir()}).Status(ctx); st.State != StateNotConfigured {
 		t.Errorf("no Messages: %+v", st)
 	}
 
@@ -294,19 +292,19 @@ func TestStatus(t *testing.T) {
 	dir := t.TempDir()
 	denied := filepath.Join(dir, "sqlite3")
 	_ = os.WriteFile(denied, []byte("#!/bin/sh\necho 'Error: unable to open database \"chat.db\": unable to open database file' >&2\nexit 1\n"), 0o755)
-	ssh := (&Reader{Home: "testdata/home", SQLite: denied, Via: "ssh"}).Status(ctx)
-	if ssh.State != connectorwire.StateNoPermission || len(ssh.Guide) != 3 || !strings.Contains(ssh.Guide[1], "允许远程用户完全访问磁盘") {
+	ssh := (&Reader{home: "testdata/home", sqlitePath: denied, via: "ssh"}).Status(ctx)
+	if ssh.State != StateNoPermission || len(ssh.Guide) != 3 || !strings.Contains(ssh.Guide[1], "允许远程用户完全访问磁盘") {
 		t.Errorf("ssh: %+v", ssh)
 	}
-	launchd := (&Reader{Home: "testdata/home", SQLite: denied, Via: "launchd", Executable: "/opt/persona/personad"}).Status(ctx)
-	if launchd.State != connectorwire.StateNoPermission || !strings.Contains(launchd.Guide[1], "/opt/persona/personad") {
+	launchd := (&Reader{home: "testdata/home", sqlitePath: denied, via: "launchd", executable: "/opt/persona/personad"}).Status(ctx)
+	if launchd.State != StateNoPermission || !strings.Contains(launchd.Guide[1], "/opt/persona/personad") {
 		t.Errorf("launchd: %+v", launchd)
 	}
-	if _, err := (&Reader{Home: "testdata/home", SQLite: denied}).Chats(ctx, 10, "", ""); !errors.Is(err, ErrNoPermission) {
+	if _, err := (&Reader{home: "testdata/home", sqlitePath: denied}).Chats(ctx, 10, "", ""); !errors.Is(err, ErrNoPermission) {
 		t.Errorf("chats without permission: %v", err)
 	}
 
-	if st := fixture(t).Status(ctx); st.State != connectorwire.StateOK || st.Error != "" {
+	if st := fixture(t).Status(ctx); st.State != StateOK || st.Error != "" {
 		t.Errorf("fixture: %+v", st)
 	}
 }
@@ -481,15 +479,15 @@ func TestContactsCancelDoesNotPoisonCache(t *testing.T) {
 		cctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		r := &Reader{
-			Home:   home,
-			SQLite: makeCancelSQLiteWrapper(t, realSQLite, "AddressBook-v22.abcddb", cancel),
-			Via:    "ssh",
+			home:       home,
+			sqlitePath: makeCancelSQLiteWrapper(t, realSQLite, "AddressBook-v22.abcddb", cancel),
+			via:        "ssh",
 		}
 		if _, err := r.Changes(cctx, "949", 50, time.Time{}, KeepContacts); !errors.Is(err, context.Canceled) {
 			t.Errorf("canceled Changes = %v, want context.Canceled", err)
 		}
 		// Switch back to real sqlite3 and verify the cache was not poisoned with an empty map.
-		r.SQLite = realSQLite
+		r.sqlitePath = realSQLite
 		page, err := r.Changes(context.Background(), "949", 50, time.Time{}, KeepContacts)
 		if err != nil {
 			t.Fatalf("healthy Changes after cancel: %v", err)
@@ -504,14 +502,14 @@ func TestContactsCancelDoesNotPoisonCache(t *testing.T) {
 		cctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		r := &Reader{
-			Home:   home,
-			SQLite: makeCancelSQLiteWrapper(t, realSQLite, filepath.Join("Sources", "S1", "AddressBook-v22.abcddb"), cancel),
-			Via:    "ssh",
+			home:       home,
+			sqlitePath: makeCancelSQLiteWrapper(t, realSQLite, filepath.Join("Sources", "S1", "AddressBook-v22.abcddb"), cancel),
+			via:        "ssh",
 		}
 		if _, err := r.Changes(cctx, "949", 50, time.Time{}, KeepContacts); !errors.Is(err, context.Canceled) {
 			t.Errorf("mid-multibook canceled Changes = %v, want context.Canceled", err)
 		}
-		r.SQLite = realSQLite
+		r.sqlitePath = realSQLite
 		page, err := r.Changes(context.Background(), "949", 50, time.Time{}, KeepContacts)
 		if err != nil {
 			t.Fatalf("healthy Changes after mid-multibook cancel: %v", err)
@@ -523,7 +521,7 @@ func TestContactsCancelDoesNotPoisonCache(t *testing.T) {
 
 	t.Run("expired_cache_refresh_cancel_preserves_existing_contacts", func(t *testing.T) {
 		home := copyHomeWithInboundContact(t, realSQLite, false)
-		r := &Reader{Home: home, SQLite: realSQLite, Via: "ssh"}
+		r := &Reader{home: home, sqlitePath: realSQLite, via: "ssh"}
 		if _, err := r.Chats(context.Background(), 50, "", KeepContacts); err != nil {
 			t.Fatalf("warm Chats: %v", err)
 		}
@@ -533,7 +531,7 @@ func TestContactsCancelDoesNotPoisonCache(t *testing.T) {
 
 		cctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		r.SQLite = makeCancelSQLiteWrapper(t, realSQLite, "AddressBook-v22.abcddb", cancel)
+		r.sqlitePath = makeCancelSQLiteWrapper(t, realSQLite, "AddressBook-v22.abcddb", cancel)
 		if _, err := r.Chats(cctx, 50, "", KeepContacts); !errors.Is(err, context.Canceled) {
 			t.Errorf("canceled refresh Chats = %v, want context.Canceled", err)
 		}
@@ -544,4 +542,26 @@ func TestContactsCancelDoesNotPoisonCache(t *testing.T) {
 			t.Fatalf("canceled refresh wiped cached contacts: %+v", cached)
 		}
 	})
+}
+
+func TestContactsAreaCodeAmbiguity(t *testing.T) {
+	// 10-digit stored contact must NOT match a 10+-digit handle from another area code;
+	// shared 10-digit numbers across two contacts must resolve to "" (ambiguous).
+	c := &contacts{byNumber: map[string]string{}, bySeven: map[string]string{}, byEmail: map[string]string{}}
+	c.addNumber("(415) 555-0100", "Example B")
+	c.addNumber("555 0101", "Example Seven")
+	if got := c.name("+12125550100"); got != "" {
+		t.Fatalf("cross-area-code 10-digit handle matched %q, want empty", got)
+	}
+	if got := c.name("5550100"); got != "Example B" {
+		t.Fatalf("7-digit handle = %q, want Example B", got)
+	}
+	if got := c.name("+12125550101"); got != "Example Seven" {
+		t.Fatalf("area-code handle for 7-digit contact = %q, want Example Seven", got)
+	}
+	c.addNumber("(415) 555-0142", "Alice Example")
+	c.addNumber("+1 415 555 0142", "Bob Example")
+	if got := c.name("+14155550142"); got != "" {
+		t.Fatalf("shared 10-digit number = %q, want empty (ambiguous)", got)
+	}
 }

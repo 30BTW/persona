@@ -1,4 +1,4 @@
-package imessage
+package reader
 
 import (
 	"bytes"
@@ -83,5 +83,17 @@ func TestBodyTextRefusesBrokenArchives(t *testing.T) {
 		if _, err := bodyText(plain[:i]); err == nil && i < at+1+int(plain[at]) {
 			t.Fatalf("cut at %d decoded", i)
 		}
+	}
+}
+
+func TestBodyTextSkipsEarlierClassSymbol(t *testing.T) {
+	// Scan past an earlier \x08NSString symbol in class metadata that has no cStringType within 16 bytes.
+	plain := blobs(t)["plain"]
+	prefixed := append([]byte{}, typedMagic...)
+	prefixed = append(prefixed, "\x08NSString"...)
+	prefixed = append(prefixed, make([]byte, 24)...) // >16 bytes without cStringType
+	prefixed = append(prefixed, plain[len(typedMagic):]...)
+	if got, err := bodyText(prefixed); err != nil || got != "示例消息：周五下午三点见" { // i18n-ignore: synthetic archive fixture
+		t.Fatalf("bodyText after earlier NSString symbol = %q, err=%v", got, err)
 	}
 }

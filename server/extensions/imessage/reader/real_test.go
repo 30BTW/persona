@@ -1,4 +1,4 @@
-package imessage
+package reader
 
 import (
 	"context"
@@ -12,14 +12,14 @@ import (
 // messages, what did not decode, how long it took): never a name, a number or a word of a message. Opt-in, on the
 // Mac whose data it is:
 //
-//	PERSONA_IMESSAGE_HOME=$HOME ./imessage.test -test.run RealMessagesCounts -test.v
+//	PERSONA_IMESSAGE_HOME=$HOME ./reader.test -test.run RealMessagesCounts -test.v
 func TestRealMessagesCounts(t *testing.T) {
 	home := os.Getenv("PERSONA_IMESSAGE_HOME")
 	if home == "" {
 		t.Skip("set PERSONA_IMESSAGE_HOME to a Mac home to count its messages")
 	}
 	ctx := context.Background()
-	r := &Reader{Home: home, SQLite: sqlite3WithJSON(t)}
+	r := &Reader{home: home, sqlitePath: sqlite3WithJSON(t)}
 	if st := r.Status(ctx); st.State != "ok" {
 		t.Fatalf("status %s", st.State)
 	}
@@ -38,7 +38,7 @@ func TestRealMessagesCounts(t *testing.T) {
 		}
 		for _, c := range p.Chats {
 			convs++
-			ids = append(ids, c.ID)
+			ids = append(ids, string(c.ID))
 			if c.Group {
 				groups++
 			}

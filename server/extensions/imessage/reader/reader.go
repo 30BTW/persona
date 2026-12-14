@@ -1,11 +1,13 @@
-// Package imessage reads the Messages app's data on a Mac (docs/plans/plan-connectors.md "5. iMessage connector"):
+// Package reader reads the Messages app's data on a Mac (docs/plans/plan-connectors.md "5. iMessage connector"):
 // ~/Library/Messages/chat.db and the address book for names, read-only, through macOS's own /usr/bin/sqlite3
 // (personad is built without cgo). It runs in the node of the Mac the hub was told to read (imessage.machine): the
 // files are protected by macOS (Full Disk Access), and nothing here writes to them, marks anything read or sends.
 //
 // Conversations are what the user sees in Messages: a person's chats over iMessage, SMS and RCS are one, a group is
 // its own. Their ids are hashes (imessage-<12 hex>): no phone number in an id, a URL or a log line.
-package imessage
+//
+//persona:layer application
+package reader
 
 import (
 	"bytes"
@@ -22,74 +24,71 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/imessagewire"
-	"github.com/nwverse/persona/server/internal/textfmt"
+	"github.com/nwverse/persona/server/extensions/imessage/reader/internal/wire"
 )
 
-// ID is the connector's id: the key in hub.json, the RPCs' "id".
-const ID = imessagewire.ID
+// ID is the connector ID and the prefix of every conversation ID.
+const ID = "imessage"
 
 // Reader reads one home's Messages data.
 type Reader struct {
-	Home string
-	// SQLite is the sqlite3 to run; macOS's own when empty.
-	SQLite string
-	// Via is how this node runs, for the permission guide: "launchd" (a resident node: Full Disk Access goes to
-	// personad) or "ssh" (it goes to sshd-keygen-wrapper, through the "Remote Login" switch).
-	Via string
-	// Executable is this personad's path, for the launchd guide.
-	Executable string
+	home, sqlitePath string
+	via, executable  string
 
 	mu       sync.Mutex
 	contacts *contacts
 	loaded   time.Time
 }
 
-// The reader's page and status shapes are the pure contract imessagewire (docs/architecture/core-and-modules.md
-// "Provider seams"); these aliases keep the module's code and tests on the old names. The tags are the contract's, so
-// the JSON the Mac's reader answers is byte-identical.
+// New creates a reader for home using sqlitePath (the system sqlite3 when empty).
+// The permission guide uses via ("launchd" or "ssh") and the node executable.
+func New(home, sqlitePath, via, executable string) *Reader {
+	return &Reader{home: home, sqlitePath: sqlitePath, via: via, executable: executable}
+}
+
+// The reader exposes its own result types. Only the reader can import the private wire package.
 type (
-	// Status is whether this Mac's messages can be read, and if not, how to fix it.
-	Status = imessagewire.ReaderStatus
-	// Person is someone in a conversation: their number or address, and their name in this Mac's contacts.
-	Person = imessagewire.Person
-	// Chat is a conversation as the list shows it.
-	Chat = imessagewire.Chat
-	// Message is one message, or a line about the group (Kind event).
-	Message = imessagewire.Message
-	// Attachment is described, not copied: its file stays on the Mac.
-	Attachment = imessagewire.Attachment
-	// ChatsPage is a page of conversations, newest first; Before asks for the next one.
-	ChatsPage = imessagewire.ChatsPage
-	// MessagesPage is a page of one conversation's messages, oldest first; Before asks for the older ones.
-	MessagesPage = imessagewire.MessagesPage
+	Status       = wire.Status
+	Person       = wire.Person
+	Chat         = wire.Chat
+	Message      = wire.Message
+	Attachment   = wire.Attachment
+	ChatsPage    = wire.ChatsPage
+	MessagesPage = wire.MessagesPage
+	Batch        = wire.Batch
+	ChangesPage  = wire.ChangesPage
+	Hit          = wire.Hit
 )
 
-// Why a read failed (errors.Is); defined in the contract package imessagewire, so the manager names them too.
+const (
+	StateOK            wire.State = "ok"
+	StateNotConfigured wire.State = "not_configured"
+	StateNoPermission  wire.State = "no_permission"
+	StateError         wire.State = "error"
+)
+
 var (
-	// ErrNoPermission: macOS does not let this process read the Messages data (Full Disk Access).
-	ErrNoPermission = imessagewire.ErrNoPermission
-	// ErrNoChat: no conversation has that id.
-	ErrNoChat = imessagewire.ErrNoChat
+	ErrNoPermission = errors.New("no permission to read the Messages data")
+	ErrNoChat       = errors.New("no such conversation")
 )
 
-func (r *Reader) chatDB() string { return filepath.Join(r.Home, "Library", "Messages", "chat.db") }
+func (r *Reader) chatDB() string { return filepath.Join(r.home, "Library", "Messages", "chat.db") }
 
 func (r *Reader) sqlite() string {
-	if r.SQLite != "" {
-		return r.SQLite
+	if r.sqlitePath != "" {
+		return r.sqlitePath
 	}
 	return "/usr/bin/sqlite3"
 }
 
 // Status checks that chat.db is there and readable.
 func (r *Reader) Status(ctx context.Context) Status {
-	st := Status{State: imessagewire.ReaderStateOK, Via: r.Via}
+	st := Status{State: StateOK, Via: r.via}
 	if _, err := os.Stat(r.chatDB()); err != nil {
 		if errors.Is(err, fs.ErrPermission) {
 			return r.denied(st)
 		}
-		st.State, st.Error = imessagewire.ReaderStateNotConfigured, imessagewire.ReaderError("这台电脑上没有「信息」的数据")
+		st.State, st.Error = StateNotConfigured, "这台电脑上没有「信息」的数据"
 		return st
 	}
 	var rows []struct{ N int }
@@ -97,17 +96,17 @@ func (r *Reader) Status(ctx context.Context) Status {
 		if errors.Is(err, ErrNoPermission) {
 			return r.denied(st)
 		}
-		st.State, st.Error = imessagewire.ReaderStateError,
-			imessagewire.ReaderError("读不了「信息」的数据："+err.Error())
+		st.State, st.Error = StateError,
+			wire.Failure("读不了「信息」的数据："+err.Error())
 	}
 	return st
 }
 
 func (r *Reader) denied(st Status) Status {
-	st.State = imessagewire.ReaderStateNoPermission
-	st.Error = imessagewire.ReaderError("macOS 不让 Persona 读这台 Mac 上的「信息」：要给它「完全磁盘访问权限」")
-	if r.Via == "launchd" {
-		exe := r.Executable
+	st.State = StateNoPermission
+	st.Error = "macOS 不让 Persona 读这台 Mac 上的「信息」：要给它「完全磁盘访问权限」"
+	if r.via == "launchd" {
+		exe := r.executable
 		if exe == "" {
 			exe = "personad"
 		}
@@ -163,7 +162,14 @@ func firstLine(s string, err error) string {
 	if s == "" {
 		s = err.Error()
 	}
-	return textfmt.Cut(s, 200)
+	n := 0
+	for i := range s {
+		if n == 200 {
+			return string([]rune(s[:i]))
+		}
+		n++
+	}
+	return s
 }
 
 // appleEpoch is 2001-01-01 UTC, where Messages counts its dates from: nanoseconds since macOS 10.13, seconds before.

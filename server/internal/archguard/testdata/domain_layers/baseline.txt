@@ -183,7 +183,7 @@ internal/managerconf app-exported-record 6
 internal/managerupdate app-exported-record 7
 internal/mdns app-exported-record 3
 internal/modelhttp app-exported-record 1
-internal/modules/imessage app-exported-record 5
+internal/modules/imessage app-exported-record 1
 internal/modules/knowledge-history/kbhistory app-exported-record 7
 internal/modules/knowledge-history/kbhistory app-named-primitive 1
 internal/modules/lark app-exported-record 1

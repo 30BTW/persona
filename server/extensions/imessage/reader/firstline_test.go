@@ -1,4 +1,4 @@
-package imessage
+package reader
 
 import (
 	"strings"

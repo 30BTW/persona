@@ -212,10 +212,10 @@ type moduleManifest struct {
 // moduleImportProblems checks the modules under root/internal/modules: each directory but all has a module.json whose
 // id is its name, and every file in it (tests and every build constraint included) imports only the standard library,
 // third-party packages, internal/modapi and the other contract packages, the leaf libraries (testdata/libraries.txt),
-// its own packages, and the modules its manifest needs. A module it only wants may be left out of the build
-// (persona_without_<id>), so it is reached through the kernel, never imported. The known exceptions (services, from
-// testdata/module_services.txt) are "<module id> <core package>" for any file of the module and "<module id> (test)
-// <core package>" for its tests only; used says which were needed.
+// its own packages (including its standard extension), and the modules its manifest needs. A module it only wants
+// may be left out of the build (persona_without_<id>), so it is reached through the kernel, never imported.
+// The known exceptions in testdata/module_services.txt are "<module id> <core package>" for any file of the module
+// and "<module id> (test) <core package>" for its tests only. The used map records which were needed.
 // Task Workspace uses only modapi from Persona and shares no imports with other modules.
 func moduleImportProblems(t *testing.T, root string, files []goFile, contracts, libraries, services []string) (problems []string, checked int, used map[string]bool) {
 	used = map[string]bool{}
@@ -255,6 +255,10 @@ func moduleImportProblems(t *testing.T, root string, files []goFile, contracts, 
 					problems = append(problems, f.pkg+"/"+f.name+" imports "+rel+": task-workspace reaches Persona only through internal/modapi")
 				case own != taskWorkspaceDir && under(rel, taskWorkspaceDir):
 					problems = append(problems, f.pkg+"/"+f.name+" imports "+rel+": modules must not import task-workspace")
+				case inServer && under(rel, "extensions"):
+					if !under(rel, "extensions/"+id) {
+						problems = append(problems, f.pkg+"/"+f.name+" imports "+rel+": a module may reuse only its own standard extension")
+					}
 				case !inServer && !strings.Contains(strings.SplitN(imp, "/", 2)[0], "."): // the standard library
 				case !inServer && (slices.Contains(contracts, imp) || slices.Contains(libraries, imp)):
 				case !inServer && !strings.HasPrefix(imp, repoPath): // a third-party package: not Persona's core
@@ -390,6 +394,24 @@ _ "github.com/nwverse/persona/server/extensions/sample/other"
 	if p := standInProblems(files, []string{"internal/modapi"}, nil); len(p) != 1 || !strings.Contains(p[0], "voicetest") {
 		t.Fatalf("stand-in problems %q", p)
 	}
+
+	t.Run("a module can use only its own standard extension", func(t *testing.T) {
+		for _, tc := range []struct {
+			dep     string
+			allowed bool
+		}{
+			{"extensions/briefing/reader", true},
+			{"extensions/briefing-extra/reader", false},
+			{"extensions/voice/reader", false},
+			{"extensions/voice/internal/wire", false},
+		} {
+			file := goFile{pkg: "internal/modules/briefing", name: "read.go", imports: []string{modulePath + tc.dep}}
+			problems, _, _ := moduleImportProblems(t, root, []goFile{file}, []string{"extensions/voice/internal/wire"}, nil, nil)
+			if (len(problems) == 0) != tc.allowed {
+				t.Errorf("briefing importing %s, allowed=%t, problems=%q", tc.dep, tc.allowed, problems)
+			}
+		}
+	})
 
 	t.Run("task workspace stays independent", func(t *testing.T) {
 		write("internal/modules/personal-todos/module.json", `{"id":"personal-todos","needs":["task-workspace"]}`)

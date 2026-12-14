@@ -1,4 +1,4 @@
-package imessage
+package reader
 
 import (
 	"context"
@@ -35,7 +35,7 @@ func multiChatFixture(t *testing.T) *Reader {
 			t.Fatal(err)
 		}
 	}
-	r := &Reader{Home: home, SQLite: sqlite3WithJSON(t), Via: "ssh"}
+	r := &Reader{home: home, sqlitePath: sqlite3WithJSON(t), via: "ssh"}
 	modifyMultiChatFixture(t, r, `
 INSERT INTO chat_message_join(chat_id, message_id, message_date)
   SELECT 2, ROWID, date FROM message WHERE ROWID IN (3, 5, 6, 9);
@@ -55,7 +55,7 @@ UPDATE message SET text = 'shared needle new' WHERE ROWID = 9;
 
 func modifyMultiChatFixture(t *testing.T, r *Reader, sql string) {
 	t.Helper()
-	if out, err := exec.Command(r.SQLite, r.chatDB(), sql).CombinedOutput(); err != nil {
+	if out, err := exec.Command(r.sqlitePath, r.chatDB(), sql).CombinedOutput(); err != nil {
 		t.Fatalf("synthetic fixture setup: %v: %s", err, out)
 	}
 }
@@ -63,7 +63,7 @@ func modifyMultiChatFixture(t *testing.T, r *Reader, sql string) {
 func messageIDs(messages []Message) []string {
 	var ids []string
 	for _, m := range messages {
-		ids = append(ids, m.ID)
+		ids = append(ids, string(m.ID))
 	}
 	return ids
 }
@@ -128,7 +128,7 @@ func TestMultiChatMessagesPagesAndUnread(t *testing.T) {
 	}
 	counts := map[string]int{}
 	for _, chat := range chats.Chats {
-		counts[chat.ID] = chat.Unread
+		counts[string(chat.ID)] = chat.Unread
 	}
 	if counts[a] != 1 || counts[b] != 1 {
 		t.Fatalf("unread counts by conversation = %v, want 1 in each", counts)
@@ -177,7 +177,7 @@ UPDATE chat_message_join SET message_date = (SELECT date FROM message WHERE ROWI
 		})
 	}
 	// A saved date.ROWID cursor remains valid after restarting the reader, with ROWID breaking ties.
-	restarted := &Reader{Home: r.Home, SQLite: r.SQLite, Via: r.Via}
+	restarted := &Reader{home: r.home, sqlitePath: r.sqlitePath, via: r.via}
 	legacy := fmt.Sprintf("%d.6", at)
 	page, err := restarted.Messages(ctx, conversation, 3, legacy, KeepContacts)
 	if err != nil || !reflect.DeepEqual(messageIDs(page.Messages), []string{"2", "3", "5"}) ||
@@ -198,13 +198,13 @@ func TestMultiChatChangesPagesAndLegacyCursor(t *testing.T) {
 	}
 	got := map[string][]string{}
 	for _, batch := range boundary.Batches {
-		got[batch.Chat.ID] = messageIDs(batch.Messages)
+		got[string(batch.Chat.ID)] = messageIDs(batch.Messages)
 	}
 	if boundary.Next != "9" || !boundary.More || !reflect.DeepEqual(got[a], []string{"9"}) || !reflect.DeepEqual(got[b], []string{"9"}) || len(got) != 2 {
 		t.Fatalf("limit-1 boundary = %+v, ids %v", boundary, got)
 	}
 	// A numeric cursor saved by an older version remains valid on a fresh Reader.
-	restarted := &Reader{Home: r.Home, SQLite: r.SQLite, Via: r.Via}
+	restarted := &Reader{home: r.home, sqlitePath: r.sqlitePath, via: r.via}
 	again, err := restarted.Changes(ctx, "8", 1, fixtureSince, KeepContacts)
 	if err != nil || !reflect.DeepEqual(boundary, again) {
 		t.Fatalf("restart at legacy cursor = %+v, %v", again, err)
@@ -230,7 +230,7 @@ func TestMultiChatChangesPagesAndLegacyCursor(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, batch := range page.Batches {
-					collected[batch.Chat.ID] = append(collected[batch.Chat.ID], messageIDs(batch.Messages)...)
+					collected[string(batch.Chat.ID)] = append(collected[string(batch.Chat.ID)], messageIDs(batch.Messages)...)
 				}
 				if page.Next == cursor {
 					t.Fatalf("cursor did not advance: %+v", page)
@@ -273,8 +273,8 @@ func TestMultiChatSearch(t *testing.T) {
 	if err != nil || len(hits) != 3 {
 		t.Fatalf("hits = %+v, %v", hits, err)
 	}
-	if hits[0].Message.ID != "9" || hits[1].Message.ID != "9" || hits[0].Chat.ID != a || hits[1].Chat.ID != b ||
-		hits[2].Message.ID != "7" || hits[2].Chat.ID != a {
+	if hits[0].Message.ID != "9" || hits[1].Message.ID != "9" || string(hits[0].Chat.ID) != a || string(hits[1].Chat.ID) != b ||
+		hits[2].Message.ID != "7" || string(hits[2].Chat.ID) != a {
 		t.Fatalf("distinct conversation hits = %+v", hits)
 	}
 	code, err := r.Search(ctx, "code", 2, fixtureSince, KeepContacts)
@@ -325,7 +325,7 @@ INSERT INTO chat_message_join(chat_id, message_id, message_date)
 
 func TestMultiChatChangesDoesNotAdvanceIfChatDisappears(t *testing.T) {
 	r := multiChatFixture(t)
-	t.Setenv("ISSUE4440_TEST_SQLITE", r.SQLite)
+	t.Setenv("ISSUE4440_TEST_SQLITE", r.sqlitePath)
 	t.Setenv("ISSUE4440_TEST_DB", r.chatDB())
 	wrapper := filepath.Join(t.TempDir(), "sqlite-wrapper")
 	script := `#!/bin/sh
@@ -340,13 +340,13 @@ esac
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	r.SQLite = wrapper
+	r.sqlitePath = wrapper
 	page, err := r.Changes(context.Background(), "8", 1, fixtureSince, KeepAll)
 	if err == nil || !strings.Contains(err.Error(), "chat changed") || page.Next != "" || page.More || len(page.Batches) != 0 {
 		t.Fatalf("chat disappeared between reads: page %+v, error %v", page, err)
 	}
 	// A later snapshot sees an already-orphaned join row; keep the existing behavior of filtering it out.
-	r.SQLite = os.Getenv("ISSUE4440_TEST_SQLITE")
+	r.sqlitePath = os.Getenv("ISSUE4440_TEST_SQLITE")
 	page, err = r.Changes(context.Background(), "8", 1, fixtureSince, KeepAll)
 	if err != nil || page.Next != "9" || len(page.Batches) != 1 || !reflect.DeepEqual(messageIDs(page.Batches[0].Messages), []string{"9"}) {
 		t.Fatalf("retry with an orphan join = %+v, %v", page, err)

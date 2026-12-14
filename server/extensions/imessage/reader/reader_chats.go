@@ -1,4 +1,4 @@
-package imessage
+package reader
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/server/extensions/imessage/reader/internal/wire"
 )
 
 // chatRow is one row of Messages' chat table with its newest message's date.
@@ -201,7 +203,7 @@ func parseChatCursor(s string) (int64, string, bool) {
 
 // chat is a conversation as the app shows it: a group's name, or else its people's names.
 func (r *Reader) chat(cv *conversation, members []Person, names *contacts) Chat {
-	c := Chat{ID: cv.id, Group: cv.group, Members: members, Services: cv.service, Last: appleTime(cv.last), Name: cv.name}
+	c := Chat{ID: wire.ChatID(cv.id), Group: cv.group, Members: members, Services: cv.service, Last: appleTime(cv.last), Name: cv.name}
 	if c.Members == nil {
 		c.Members = []Person{}
 	}
@@ -211,7 +213,7 @@ func (r *Reader) chat(cv *conversation, members []Person, names *contacts) Chat 
 	if c.Name == "" {
 		var shownNames []string
 		for _, p := range members {
-			shownNames = append(shownNames, shown(p))
+			shownNames = append(shownNames, DisplayName(p))
 		}
 		switch {
 		case len(shownNames) == 0 && !cv.group && cv.ident != "":
@@ -230,8 +232,8 @@ func (r *Reader) chat(cv *conversation, members []Person, names *contacts) Chat 
 	return c
 }
 
-// shown is the person's display name: their contact name, or their number/address.
-func shown(p Person) string {
+// DisplayName is the person's display name: their contact name, or their number/address.
+func DisplayName(p Person) string {
 	if p.Name != "" {
 		return p.Name
 	}
@@ -351,7 +353,7 @@ func preview(m msgRow, names *contacts, handles map[int64]string, files []Attach
 	}
 	prefix := ""
 	if group && msg.Kind == "message" && !msg.FromMe && msg.Sender != nil {
-		prefix = shown(*msg.Sender) + "："
+		prefix = DisplayName(*msg.Sender) + "："
 	}
 	if utf8.RuneCountInString(prefix)+utf8.RuneCountInString(text) > 80 {
 		if maskTruncated {

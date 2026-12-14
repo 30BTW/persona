@@ -16,6 +16,12 @@ import (
 // (persona.go) the real ones also go to the knowledge base, the inbox and the assistant.
 
 // Defined in the contract package imessagewire (docs/architecture/core-and-modules.md "Provider seams"); the old names stay.
+const (
+	ID           = imessagewire.ID
+	KeepContacts = imessagewire.KeepContacts
+	KeepAll      = imessagewire.KeepAll
+)
+
 type (
 	Config = imessagewire.Config
 	Caller = imessagewire.Caller
@@ -24,8 +30,10 @@ type (
 
 // Why the Mac could not be asked (Caller's errors, errors.Is); ErrNoPermission and ErrNoChat come through too.
 var (
-	ErrOffline    = imessagewire.ErrOffline
-	ErrNodeTooOld = imessagewire.ErrNodeTooOld
+	ErrOffline      = imessagewire.ErrOffline
+	ErrNodeTooOld   = imessagewire.ErrNodeTooOld
+	ErrNoPermission = imessagewire.ErrNoPermission
+	ErrNoChat       = imessagewire.ErrNoChat
 )
 
 // Remote is the connector on the hub.
@@ -157,7 +165,7 @@ func (c *Remote) Check(ctx context.Context) {
 	var list struct {
 		Connectors []struct {
 			ID string `json:"id"`
-			Status
+			imessagewire.ReaderStatus
 		} `json:"connectors"`
 	}
 	err := c.call(ctx, imessagewire.MethodList, map[string]any{}, &list)
@@ -204,18 +212,18 @@ func (c *Remote) Explain(err error) string { return c.explain(err) }
 func ValidChat(id string) bool { return imessagewire.ValidChat(id) }
 
 // Chats is a page of the Mac's conversations (Reader.Chats there).
-func (c *Remote) Chats(ctx context.Context, limit int, before string) (ChatsPage, error) {
-	var page ChatsPage
+func (c *Remote) Chats(ctx context.Context, limit int, before string) (imessagewire.ChatsPage, error) {
+	var page imessagewire.ChatsPage
 	err := c.read(ctx, imessagewire.MethodChats, map[string]any{"id": ID, "limit": limit, "before": before}, &page)
 	return page, err
 }
 
 // Messages is a page of one conversation (Reader.Messages there).
-func (c *Remote) Messages(ctx context.Context, chat string, limit int, before string) (MessagesPage, error) {
+func (c *Remote) Messages(ctx context.Context, chat string, limit int, before string) (imessagewire.MessagesPage, error) {
 	if !ValidChat(chat) {
-		return MessagesPage{}, ErrNoChat
+		return imessagewire.MessagesPage{}, ErrNoChat
 	}
-	var page MessagesPage
+	var page imessagewire.MessagesPage
 	err := c.read(ctx, imessagewire.MethodOlder, map[string]any{"id": ID, "chat": chat, "limit": limit, "before": before}, &page)
 	return page, err
 }

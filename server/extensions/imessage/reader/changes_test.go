@@ -1,4 +1,4 @@
-package imessage
+package reader
 
 import (
 	"context"
@@ -23,7 +23,7 @@ func TestChangesFromTheStart(t *testing.T) {
 	for _, b := range page.Batches {
 		var ids []string
 		for _, m := range b.Messages {
-			ids = append(ids, m.ID)
+			ids = append(ids, string(m.ID))
 		}
 		got = append(got, b.Chat.Name+":"+strings.Join(ids, ","))
 	}
@@ -72,7 +72,7 @@ func TestChangesPage(t *testing.T) {
 		}
 		for _, b := range page.Batches {
 			for _, m := range b.Messages {
-				ids = append(ids, m.ID)
+				ids = append(ids, string(m.ID))
 			}
 		}
 		cursor = page.Next
@@ -205,7 +205,7 @@ func TestChatsAndMessagesKept(t *testing.T) {
 	}
 	for _, c := range all.Chats {
 		if c.Name == "12345" {
-			code = c.ID
+			code = string(c.ID)
 		}
 	}
 	if len(all.Chats) != 5 || strings.Join(names, "|") != "张三|李四、+15550102|周末徒步|Alice Example" {

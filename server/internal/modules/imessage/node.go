@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/imessage/reader"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -20,7 +21,7 @@ import (
 // MCP does not route here — and nothing is logged: no number, no message. The node reaches ServeLocal through its port
 // (internal/node/imessageport), which the node's composition root fills.
 
-var messagesReader = sync.OnceValue(func() *Reader {
+var messagesReader = sync.OnceValue(func() *reader.Reader {
 	home, _ := os.UserHomeDir()
 	exe, _ := os.Executable()
 	// A resident node is started by launchd and has no ssh in its environment: Full Disk Access is then its own.
@@ -28,7 +29,7 @@ var messagesReader = sync.OnceValue(func() *Reader {
 	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_CLIENT") != "" {
 		via = "ssh"
 	}
-	return &Reader{Home: home, Via: via, Executable: exe}
+	return reader.New(home, "", via, exe)
 })
 
 // ServeLocal answers the hub's connector.* RPCs on this computer (imessagewire.LocalConnector).
@@ -55,7 +56,7 @@ func localReadScope(mac bool, method, id, keep string) error {
 }
 
 // serveLocalConnector answers connector.list, .chats, .older, .changes and .search with r (mac: this is a Mac).
-func serveLocalConnector(ctx context.Context, r *Reader, mac bool, method string, params json.RawMessage) (any, error) {
+func serveLocalConnector(ctx context.Context, r *reader.Reader, mac bool, method string, params json.RawMessage) (any, error) {
 	var p struct {
 		ID     string `json:"id"`
 		Chat   string `json:"chat"`
@@ -74,7 +75,10 @@ func serveLocalConnector(ctx context.Context, r *Reader, mac bool, method string
 	if method == imessagewire.MethodList {
 		list := []imessagewire.ReaderEntry{}
 		if mac {
-			list = append(list, imessagewire.ReaderEntry{ID: ID, ReaderStatus: r.Status(ctx)})
+			st := r.Status(ctx)
+			list = append(list, imessagewire.ReaderEntry{ID: ID, ReaderStatus: imessagewire.ReaderStatus{
+				State: imessagewire.ReaderState(st.State), Error: imessagewire.ReaderError(st.Error), Guide: st.Guide, Via: st.Via,
+			}})
 		}
 		return map[string]any{"connectors": list}, nil
 	}
@@ -100,14 +104,14 @@ func serveLocalConnector(ctx context.Context, r *Reader, mac bool, method string
 	case imessagewire.MethodChanges:
 		res, err = r.Changes(ctx, p.Cursor, p.Limit, since, p.Keep)
 	case imessagewire.MethodSearch:
-		var hits []Hit
+		var hits []reader.Hit
 		hits, err = r.Search(ctx, p.Query, p.Limit, since, p.Keep)
 		res = map[string]any{"hits": hits}
 	}
 	switch {
-	case errors.Is(err, ErrNoPermission):
+	case errors.Is(err, reader.ErrNoPermission):
 		return nil, &rpc.Error{Code: proto.CodeNoPermission, Message: string(r.Status(ctx).Error)}
-	case errors.Is(err, ErrNoChat):
+	case errors.Is(err, reader.ErrNoChat):
 		return nil, &rpc.Error{Code: proto.CodeNoChat, Message: "no such conversation"}
 	case err != nil:
 		return nil, err

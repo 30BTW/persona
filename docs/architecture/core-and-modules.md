@@ -420,7 +420,10 @@ The iMessage connector (`server/internal/modules/imessage`, #13936) is the same 
 the reader of a Mac's Messages runs in that Mac's node. The manager reaches the connector through the contract
 `server/internal/imessagewire` (the id, manager.json's `imessage` section, the `Caller` and its errors, the `Remote`
 interface it drives) and the port `server/internal/extmgr/imessageport`, which `server/internal/modules/all` fills.
-`imessagewire` also holds the reader's page and status shapes (`reader.go`), which the manager decodes.
+The built-in module reads Messages through `server/extensions/imessage/reader`. The reader owns SQLite access,
+contact matching, typedstream decoding and cursors. It has no server-internal dependencies. The manager still
+decodes the page and status shapes in `imessagewire`. `TestReaderPagesMatchHostContract` checks the reader's
+output against those shapes on synthetic data.
 The node reaches the module's handler of the hub's `connector.*` RPCs (`imessage.ServeLocal`) through the port
 `server/internal/node/imessageport`, which the node's composition root `server/internal/modules/all/node` fills;
 `server/internal/nodecmd` links that root (it is listed in `testdata/module_roots.txt`, and a root may import either
@@ -566,12 +569,13 @@ platform compiles cannot hide a violation (`TestModuleGuardsSeeEveryBuild` prove
   (a stale line fails); it is empty.
 - **`TestModulesUseOnlyTheSPI`**: every file of a module, tests included, imports only the standard library, third-party
   packages, `modapi` and the other contract packages (pure, so nothing more comes with them), the leaf libraries, its
-  own packages, and the modules its `module.json` needs. A module it only wants may be left out of the build (`persona_without_<id>`), so it is reached
+  own packages (including `server/extensions/<id>` under the same ID), and the modules its `module.json` needs.
+  A module it only wants may be left out of the build (`persona_without_<id>`), so it is reached
   through the kernel, never imported. Each module directory has a `module.json` whose id is the directory's name.
   Known exceptions are debt in `testdata/module_services.txt`, which only shrinks (a stale line fails): `<module id>
   <core package>` for any of the module's files, `<module id> (test) <core package>` for its tests only, no wildcards.
-  The lines are the GitHub and iMessage connectors' tests, which run them through the connector registry and gate, the
-  conformance suite and the subscription service with the modules' own fixtures, the Health module's water import
+  The lines are the GitHub connector's tests, which run it through the connector registry and gate, the
+  conformance suite and the subscription service with the module's own fixtures, the Health module's water import
   test on the real SQL (`health (test) internal/db`), `recording internal/kb`: the recordings'
   storage (the `kb.Recording` model with its `Engine` and `Store`) stays in the knowledge base until it offers a
   recording port, and `knowledge-history internal/kb`: the history import writes into the knowledge base, the core's memory. A declared core-service dependency is a known debt, not a precedent: the assistant, the hub and the

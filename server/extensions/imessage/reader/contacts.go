@@ -1,4 +1,4 @@
-package imessage
+package reader
 
 import (
 	"context"
@@ -18,7 +18,7 @@ type contacts struct {
 }
 
 func (r *Reader) addressBooks() []string {
-	dir := filepath.Join(r.Home, "Library", "Application Support", "AddressBook")
+	dir := filepath.Join(r.home, "Library", "Application Support", "AddressBook")
 	books, _ := filepath.Glob(filepath.Join(dir, "Sources", "*", "AddressBook-v22.abcddb"))
 	return append([]string{filepath.Join(dir, "AddressBook-v22.abcddb")}, books...)
 }

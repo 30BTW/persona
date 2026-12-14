@@ -21,7 +21,7 @@ package node
 // The test is opt-in and skips unless both variables are set:
 //
 //	PERSONA_IMESSAGE_PACKAGE  path to the official imessage package .tar.gz downloaded from the official registry
-//	PERSONA_IMESSAGE_HOME     a copy of server/internal/modules/imessage/testdata/home (the synthetic Mac home)
+//	PERSONA_IMESSAGE_HOME     a copy of server/extensions/imessage/reader/testdata/home (the synthetic Mac home)
 //
 // It needs no Xcode, hub or database; macOS ships /usr/bin/sqlite3, which the reader uses read-only. Cross-compile
 // from Linux and run the binary on the Mac:
@@ -129,7 +129,7 @@ func TestIMessagePackageAnswersLikeTheBuiltin(t *testing.T) {
 	home := os.Getenv(imessageHomeEnv)
 	if pkgPath == "" || home == "" {
 		t.Skipf("opt-in Mac parity harness: set %s to the official imessage package .tar.gz and %s to a copy of "+
-			"server/internal/modules/imessage/testdata/home, cross-compile this package for darwin and run the test "+
+			"server/extensions/imessage/reader/testdata/home, cross-compile this package for darwin and run the test "+
 			"binary on a Mac (see the comment at the top of this file)", imessagePackageEnv, imessageHomeEnv)
 	}
 	if imessageport.Serve(nodeModules()) == nil {

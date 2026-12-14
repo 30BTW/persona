@@ -1,4 +1,4 @@
-package imessage
+package reader
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/server/extensions/imessage/reader/internal/wire"
 )
 
 // msgRow is one message as the queries select it.
@@ -206,7 +208,7 @@ WHERE j.chat_id = %d AND m.associated_message_type = 0%s ORDER BY j.message_date
 
 // message turns a row into what the app shows.
 func message(m msgRow, names *contacts, handles map[int64]string, files []Attachment) Message {
-	out := Message{ID: strconv.FormatInt(m.RowID, 10), At: appleTime(m.Date), Kind: "message", FromMe: m.FromMe == 1,
+	out := Message{ID: wire.MessageID(strconv.FormatInt(m.RowID, 10)), At: appleTime(m.Date), Kind: "message", FromMe: m.FromMe == 1,
 		Service: str(m.Service), Edited: m.Edited != 0, Unsent: m.Retracted != 0, Unread: m.FromMe == 0 && m.Read == 0,
 		Attachments: files}
 	if !out.FromMe {
@@ -216,7 +218,7 @@ func message(m msgRow, names *contacts, handles map[int64]string, files []Attach
 	}
 	who := "你"
 	if out.Sender != nil {
-		who = shown(*out.Sender)
+		who = DisplayName(*out.Sender)
 	} else if !out.FromMe {
 		who = "有人"
 	}
@@ -226,7 +228,7 @@ func message(m msgRow, names *contacts, handles map[int64]string, files []Attach
 		out.Kind = "event"
 		other := "有人"
 		if h, ok := handles[m.Other]; ok {
-			other = shown(Person{Handle: h, Name: names.name(h)})
+			other = DisplayName(Person{Handle: h, Name: names.name(h)})
 		}
 		if m.Action == 1 {
 			out.Text = who + "把" + other + "移出了群聊"
@@ -296,7 +298,7 @@ WHERE j.message_id IN (`+ints(messages)+`) AND a.hide_attachment = 0 ORDER BY j.
 	}
 	for _, row := range rows {
 		mime := str(row.Mime)
-		kind := "file"
+		kind := wire.AttachmentKind("file")
 		switch {
 		case strings.HasPrefix(mime, "image/"):
 			kind = "image"

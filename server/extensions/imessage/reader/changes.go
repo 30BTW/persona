@@ -1,33 +1,19 @@
-package imessage
+package reader
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/imessagewire"
-	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
-// What goes to Persona' knowledge base, inbox and assistant (the user's "Hand to Persona" switch, on the hub): new
+// What goes to Persona's knowledge base, inbox and assistant (the user's "Hand to Persona" switch, on the hub): new
 // messages by ROWID, and a search. Only real conversations go (Keep), and codes are masked (MaskCodes); the app's
 // own view of a conversation (Messages) shows everything as it is.
-
-// Batch is one conversation's new messages in a Changes page, oldest first.
-type Batch struct {
-	Chat     Chat      `json:"chat"`
-	Messages []Message `json:"messages"`
-}
-
-// ChangesPage is what came in after a cursor (a message ROWID), and the cursor to go on from.
-type ChangesPage struct {
-	Batches []Batch `json:"batches"`
-	Next    string  `json:"next"`
-	More    bool    `json:"more,omitempty"`
-}
 
 func changePosition(cursor string) (int64, error) {
 	position, err := strconv.ParseInt(cursor, 10, 64)
@@ -37,7 +23,8 @@ func changePosition(cursor string) (int64, error) {
 	return position, nil
 }
 
-func (page ChangesPage) follows(cursor string) bool {
+// Follows checks a returned cursor, allowing the final page to be delivered again.
+func Follows(page ChangesPage, cursor string) bool {
 	next, err := changePosition(page.Next)
 	if err != nil {
 		return false
@@ -49,14 +36,13 @@ func (page ChangesPage) follows(cursor string) bool {
 	return err == nil && (next > previous || next == previous && !page.More)
 }
 
-// Keep modes: which conversations go to Persona. The values are the imessagewire contract constants, so the Mac
-// reader and the manager's scoped calls speak the same strings; the old module names stay as aliases.
+// Keep modes select conversations for Persona or the owner's full view.
 const (
 	// KeepContacts: one where someone is in this Mac's contacts, or the user has written: what a person would call a
 	// conversation, without the codes, banks and parcels that come from numbers nobody saved.
-	KeepContacts = imessagewire.KeepContacts
+	KeepContacts = "contacts"
 	// KeepAll lists every conversation (the app's own view).
-	KeepAll = imessagewire.KeepAll
+	KeepAll = "all"
 )
 
 // ErrTooManyAssociations means a read would exceed its bounded expansion of message-to-chat associations.
@@ -250,23 +236,19 @@ WHERE j.chat_id IN (`+ints(chats)+`) AND m.is_from_me = 1`, &rows); err != nil {
 func appleNanos(t time.Time) int64 { return (t.Unix() - appleEpoch) * 1e9 }
 
 var (
-	codeWords = lazyre.New(`(?i)验证码|校验码|动态码|确认码|动态密码|安全码|激活码|\bcode\b|\botp\b|passcode|\bpin\b`)
-	codeDigit = lazyre.New(`\b\d{4,8}\b`)
+	codeWords = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)验证码|校验码|动态码|确认码|动态密码|安全码|激活码|\bcode\b|\botp\b|passcode|\bpin\b`)
+	})
+	codeDigit = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b\d{4,8}\b`) })
 )
 
 // MaskCodes hides the digits of a message that is about a code (verification code 123456 → verification code ••••): what Persona keeps
 // and gives to models does not carry one-time codes.
 func MaskCodes(s string) string {
-	if !codeWords.MatchString(s) {
+	if !codeWords().MatchString(s) {
 		return s
 	}
-	return codeDigit.ReplaceAllString(s, "••••")
-}
-
-// Hit is a message a search found, with its conversation.
-type Hit struct {
-	Chat    Chat    `json:"chat"`
-	Message Message `json:"message"`
+	return codeDigit().ReplaceAllString(s, "••••")
 }
 
 // searchScan is how many distinct newest messages a search reads: the texts only in attributedBody have to be

@@ -2,7 +2,7 @@
 
 This directory holds the **writer**, not the generated goldens. `parity_writer_test.go`
 (`TestWriteParityGoldens`) is an opt-in test that records what the built-in iMessage connector answers on the
-synthetic `testdata/home` Mac home and what the built-in hub-side `Remote` produces from canned node answers. The
+reader's synthetic Mac home and what the built-in hub-side `Remote` produces from canned node answers. The
 official `imessage` package in `nwverse/persona-extensions` commits the tree the writer produces, pinned to the
 persona commit it was generated from, and its parity tests replay every file against the ported reader and hub
 program. This repository never commits generated goldens.
@@ -24,8 +24,8 @@ the same commit as its source. Without `PERSONA_IMESSAGE_PARITY_OUT` the test sk
 run is unaffected. With the output variable set but `PERSONA_IMESSAGE_PARITY_COMMIT` empty, or without a usable
 sqlite3, the test fails (the writer must not silently skip the reader cases).
 
-Only `testdata/home` (the synthetic fixture built by `testdata/gen/make.py`) is read; no real Messages home is
-touched.
+The writer reads only `server/extensions/imessage/reader/testdata/home`, the synthetic fixture built by
+`server/extensions/imessage/reader/testdata/gen/make.py`.
 
 ## Tree
 
@@ -56,8 +56,8 @@ their time-relative canned chat pages (the package replays its injectable clock 
 
 One file per reader case, each `{method, params, mac, result}` on success or
 `{method, params, mac, error: {code, message}}` on failure. The cases call the same `serveLocalConnector` the node
-dispatches, with `Reader{Home: <absolute testdata/home>, SQLite: <sqlite3>, Via: "launchd", Executable:
-"/Applications/Persona.app/Contents/MacOS/personad"}` and `mac` as recorded:
+dispatches, with `reader.New(<absolute fixture home>, <sqlite3>, "launchd", "/Applications/Persona.app/Contents/MacOS/personad")`
+and `mac` as recorded:
 
 - `list_mac`, `list_not_mac`: `connector.list` on a Mac and off a Mac;
 - `chats_all` (`limit 50`), `chats_small` (`limit 2`) with `chats_small_next` using its returned `before`,
