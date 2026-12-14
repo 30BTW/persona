@@ -29,8 +29,10 @@ internal class ExtensionClipboard(private val scope: CoroutineScope) {
         val clip = ClipData.newPlainText(action.label ?: "Persona", action.text)
         clip.description.extras = PersistableBundle().apply {
             if (marker != null) putString(CopyId, marker)
-            if (action.sensitive == true && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+            if (action.sensitive == true) {
+                val key = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) ClipDescription.EXTRA_IS_SENSITIVE
+                    else "android.content.extra.IS_SENSITIVE"
+                putBoolean(key, true)
             }
         }
         try {

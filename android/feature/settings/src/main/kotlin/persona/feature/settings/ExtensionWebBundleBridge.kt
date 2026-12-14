@@ -8,7 +8,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
-import persona.core.contracts.JsonCodec
 import persona.core.contracts.api.*
 import persona.core.contracts.generated.ExtensionCopyAction
 import persona.core.contracts.generated.WebBundleLimits
@@ -32,6 +31,8 @@ internal class WebBundleBridge(
     private val nonce: String,
     private val copy: (ExtensionCopyAction) -> Boolean,
     private val confirm: suspend (String, Boolean) -> Boolean,
+    private val biometrics: WebBundleBiometrics,
+    private val reportError: (Int) -> Unit,
     private val onInvalid: () -> Unit,
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
@@ -75,7 +76,7 @@ internal class WebBundleBridge(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (failure is HubCodedFailure && failure.status in setOf(403, 404, 409)) {
+                if (failure is HubCodedFailure && failure.status in setOf(403, 404, 409) && failure.code != "web_bundle_copy_ref_gone") {
                     stop()
                     onInvalid()
                     return@launch
@@ -113,11 +114,71 @@ internal class WebBundleBridge(
             value.jsonPrimitive.content
         } else null
         val destructive = name in status.actions.destructive
-        val needsConfirmation = destructive || name in status.actions.confirm
-        if (needsConfirmation) require(confirm(name, destructive))
+        val method = when (name) {
+            in status.biometricActions -> verify(name, destructive, allowConfirmation = false)
+            in status.biometricOrConfirmActions -> verify(name, destructive, allowConfirmation = true)
+            else -> null
+        }
+        val confirmed = method != null || destructive || name in status.actions.confirm
+        if (confirmed && method == null) require(confirm(name, destructive))
         scope.ensureActive()
-        val request = WebBundleAction(binding, userGesture = true, confirmed = needsConfirmation, params.takeIf { payload == null }, payload)
-        return JsonCodec.encodeToJsonElement(api.invokeWebBundleAction(extension, page, name, request, manager))
+        val request = WebBundleAction(binding, userGesture = true, confirmed = confirmed,
+            params = params.takeIf { payload == null }, payload = payload, verificationMethod = method)
+        val result = api.invokeWebBundleAction(extension, page, name, request, manager)
+        result.protectedCopy?.let { return applyProtectedCopy(binding, it.ref) }
+        return buildJsonObject {
+            result.toast?.let { put("toast", it) }
+            result.state?.let { put("state", it) }
+            result.data?.let { put("data", it) }
+        }
+    }
+
+    private suspend fun applyProtectedCopy(binding: WebBundleBinding, ref: String): JsonObject {
+        scope.ensureActive()
+        val (extension, page, manager) = status.identity
+        return try {
+            val delivery = api.consumeWebBundleCopyRef(extension, page, ref, binding, manager)
+            scope.ensureActive()
+            require(delivery.sensitive == true && delivery.clearAfterSeconds in 5..300 && delivery.text.encodeToByteArray().size in 1..4096)
+            require(listOfNotNull(delivery.label, delivery.toast).none { delivery.text in it || ref in it })
+            check(copy(delivery))
+            buildJsonObject {
+                put("copied", true)
+                put("protectedCopyApplied", true)
+                delivery.label?.let { put("label", it) }
+                delivery.toast?.let { put("toast", it) }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            reportError(R.string.settings_ext_copy_failed)
+            throw failure
+        }
+    }
+
+    private suspend fun verify(name: String, destructive: Boolean, allowConfirmation: Boolean): WebBundleVerificationMethod {
+        val outcome = try {
+            biometrics.verify(name)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            BiometricOutcome.Failed
+        }
+        scope.ensureActive()
+        val reason = when (outcome) {
+            BiometricOutcome.Verified -> return WebBundleVerificationMethod.Biometric
+            BiometricOutcome.Unavailable -> {
+                if (allowConfirmation) {
+                    require(confirm(name, destructive))
+                    return WebBundleVerificationMethod.OwnerConfirm
+                }
+                R.string.settings_bundle_biometric_unavailable
+            }
+            BiometricOutcome.Cancelled -> R.string.settings_bundle_biometric_cancelled
+            BiometricOutcome.Failed -> R.string.settings_bundle_biometric_failed
+        }
+        reportError(reason)
+        error("Verification declined")
     }
 
     fun updateTheme(next: HtmlThemeTokens) {

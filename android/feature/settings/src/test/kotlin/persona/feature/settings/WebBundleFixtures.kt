@@ -38,4 +38,6 @@ internal open class BundleApi(var status: WebBundleStatus = bundleStatus()) : Ex
         actions.add(req)
         return WebBundleResult(data = req.params)
     }
+    override suspend fun consumeWebBundleCopyRef(extensionId: String, pageId: String, ref: String, binding: WebBundleBinding, manager: String?): ExtensionCopyAction =
+        error("unexpected copy")
 }

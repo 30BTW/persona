@@ -90,7 +90,61 @@ class HttpExtensionWebBundleTest {
             assertEquals(params, sent["params"])
             assertEquals(JsonPrimitive(true), sent["user_gesture"])
             assertEquals(JsonPrimitive(true), sent["confirmed"])
+            assertFalse("verification_method" in sent)
             assertEquals(JsonPrimitive("value"), sent["payload"]?.jsonObject?.get("key"))
+        }
+    }
+
+    @Test fun verificationAndConsumptionUseSeparateBoundPosts() = runBlocking {
+        ProtocolCompatibilityMockServer().use { server ->
+            val api = api(server)
+            for ((method, wire) in listOf(WebBundleVerificationMethod.Biometric to "biometric", WebBundleVerificationMethod.OwnerConfirm to "owner_confirm")) {
+                server.enqueue(json("""{"protected_copy":{"ref":"opaque","expires_at":"later","clear_after_seconds":30}}"""))
+                val request = WebBundleAction(binding, true, true, verificationMethod = method)
+                val result = api.invokeWebBundleAction("notes", "report", "copy", request, "work")
+                val sent = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+                assertEquals(JsonPrimitive(wire), sent["verification_method"])
+                assertEquals(JsonPrimitive(true), sent["confirmed"])
+                server.enqueue(json("""{"text":"sample","sensitive":true,"clear_after_seconds":30}"""))
+                val copy = api.consumeWebBundleCopyRef("notes", "report", result.protectedCopy!!.ref, binding, "work")
+                assertEquals("sample", copy.text)
+                val post = server.takeRequest()
+                assertEquals("POST", post.method)
+                assertEquals("/api/v1/extensions/notes/web-bundles/report/copy-refs/opaque/consume", post.path)
+                assertEquals("work", post.getHeader(ManagerHeader))
+                assertEquals("no-store", post.getHeader("Cache-Control"))
+                assertEquals(Json.parseToJsonElement("""{"digest":"hash","page_revision":"rev","activation_id":"active",
+                    "grant_id":"grant","backend_artifact_digest":"backend"}"""), Json.parseToJsonElement(post.body.readUtf8()))
+            }
+        }
+    }
+
+    @Test fun consumptionRejectsIncompleteOrOversizedInstancesAndBoundsChunkedReplies() = runBlocking {
+        ProtocolCompatibilityMockServer().use { server ->
+            val api = api(server)
+            suspend fun consume(instance: WebBundleBinding, ref: String = "opaque") =
+                api.consumeWebBundleCopyRef("notes", "report", ref, instance)
+            for (invalid in listOf<() -> WebBundleBinding>({ binding.copy(digest = "") }, { binding.copy(revision = " ") },
+                { binding.copy(activationId = "") }, { binding.copy(grantId = "") }, { binding.copy(backendDigest = "") },
+                { binding.copy(revision = "é".repeat(2048)) })) {
+                assertTrue(runCatching { consume(invalid()) }.exceptionOrNull() is IllegalArgumentException)
+            }
+            assertTrue(runCatching { consume(binding, "../other") }.exceptionOrNull() is IllegalArgumentException)
+            server.enqueue(json("").setChunkedBody(" ".repeat(WebBundleLimits.ACTION_BYTES_MOST + 6 * 4096 + 1), 8192))
+            val failure = runCatching { consume(binding) }.exceptionOrNull()
+            assertEquals(HubError.Protocol, (failure as HubFailure).kind)
+        }
+    }
+
+    @Test fun cancellingConsumptionClosesTheUnderlyingCall() = runBlocking {
+        ProtocolCompatibilityMockServer().use { server ->
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val api = api(server)
+            val pending = launch(start = CoroutineStart.UNDISPATCHED) { api.consumeWebBundleCopyRef("notes", "report", "opaque", binding) }
+            assertTrue(server.takeRequest().path!!.endsWith("/copy-refs/opaque/consume"))
+            val call = http.dispatcher.runningCalls().single()
+            pending.cancelAndJoin()
+            assertTrue(call.isCanceled())
         }
     }
 

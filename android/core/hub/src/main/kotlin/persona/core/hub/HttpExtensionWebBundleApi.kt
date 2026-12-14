@@ -18,6 +18,7 @@ import okhttp3.Response
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.WebBundleGrantRevoked
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.ExtensionCopyAction
 import persona.core.contracts.generated.ExtensionUIQueryResult
 import persona.core.contracts.generated.ExtensionWebBundleTier
 import persona.core.contracts.generated.WebBundleLimits
@@ -61,15 +62,21 @@ internal class HttpExtensionWebBundleApi(
     }
 
     override suspend fun invokeWebBundleAction(extensionId: String, pageId: String, action: String, req: WebBundleAction, manager: String?): WebBundleResult {
-        require(req.userGesture)
+        require(req.userGesture && (req.verificationMethod == null || req.confirmed))
         val path = root(extensionId, pageId).addPathSegment("actions").addPathSegment(segment(action))
         val json = buildJsonObject {
             body(req.binding, req.params).forEach { (key, value) -> put(key, value) }
             put("user_gesture", req.userGesture)
             put("confirmed", req.confirmed)
+            req.verificationMethod?.let { put("verification_method", JsonCodec.encodeToJsonElement(it)) }
             req.payload?.let { put("payload", JsonCodec.encodeToJsonElement(it)) }
         }
         return request(path, manager, WebBundleLimits.ACTION_BYTES_MOST, json)
+    }
+
+    override suspend fun consumeWebBundleCopyRef(extensionId: String, pageId: String, ref: String, binding: WebBundleBinding, manager: String?): ExtensionCopyAction {
+        val path = root(extensionId, pageId).addPathSegment("copy-refs").addPathSegment(segment(ref)).addPathSegment("consume")
+        return request(path, manager, WebBundleLimits.ACTION_BYTES_MOST + 6 * 4096, JsonCodec.encodeToJsonElement(binding), 4096)
     }
 
     private fun body(binding: WebBundleBinding, params: JsonElement?): JsonObject = buildJsonObject {
@@ -87,7 +94,10 @@ internal class HttpExtensionWebBundleApi(
         path: HttpUrl.Builder, manager: String?, responseLimit: Int, json: JsonElement? = null, requestLimit: Int = responseLimit,
     ): Result = withContext(Dispatchers.Default) {
         val url = path.build()
-        val headers = if (manager.isNullOrBlank()) emptyMap() else mapOf(ManagerHeader to manager)
+        val headers = buildMap {
+            put("Cache-Control", "no-store")
+            if (!manager.isNullOrBlank()) put(ManagerHeader, manager)
+        }
         val body = json?.toString()?.encodeToByteArray()?.also { require(it.size <= requestLimit) }
             ?.toRequestBody("application/json; charset=utf-8".toMediaType())
         val raw = consume(url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: ""), headers, if (body == null) "GET" else "POST", body) { response ->

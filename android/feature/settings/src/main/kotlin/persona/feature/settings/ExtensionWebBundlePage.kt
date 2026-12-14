@@ -20,6 +20,8 @@ internal class WebBundlePage(
     private val manager: String?,
     private val assemble: suspend (WebBundleStatus) -> ExtensionWebBundleDocument,
     private val copy: (ExtensionCopyAction) -> Boolean,
+    private val biometrics: WebBundleBiometrics,
+    private val reportError: (Int) -> Unit,
 ) {
     class Confirmation(val name: String, val destructive: Boolean, val answer: CompletableDeferred<Boolean>)
     class Run(val document: ExtensionWebBundleDocument, val bridge: WebBundleBridge) {
@@ -129,7 +131,7 @@ internal class WebBundlePage(
             try {
                 val document = assemble(current)
                 ensureActive()
-                run = Run(document, WebBundleBridge(scope, api, current, document.nonce, copy, ::confirm, ::failed))
+                run = Run(document, WebBundleBridge(scope, api, current, document.nonce, copy, ::confirm, biometrics, reportError, ::failed))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

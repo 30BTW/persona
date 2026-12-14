@@ -24,6 +24,7 @@ class ExtensionClipboardTest {
     private val clipboard get() = requireNotNull(ApplicationProvider.getApplicationContext<Context>()
         .getSystemService(ClipboardManager::class.java))
 
+    @Config(sdk = [30, 35])
     @Test fun sensitiveCopyIsLocalMarkedAndClearedOnlyAtExpiry() = runTest {
         val model = ExtensionViewModel(object : ExtensionApiStub() {}, "demo", "home")
         val action = ExtensionCopyAction("sample", true, 5, "Code", "Done")

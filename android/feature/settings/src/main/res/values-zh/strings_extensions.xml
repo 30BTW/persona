@@ -11,6 +11,12 @@
     <string name="settings_bundle_risk">此页面能读取扩展数据，还能在你点按时请求执行操作。请先确认你信任页面来源。</string>
     <string name="settings_bundle_queries">可读取的数据</string>
     <string name="settings_bundle_actions">可请求的操作</string>
+    <string name="settings_bundle_biometric">必须通过生物识别</string>
+    <string name="settings_bundle_biometric_or_confirm">需要生物识别，不可用时由你确认</string>
+    <string name="settings_bundle_verify">验证你的身份</string>
+    <string name="settings_bundle_biometric_unavailable">此操作需要生物识别。请检查设备的生物识别设置。</string>
+    <string name="settings_bundle_biometric_cancelled">已取消验证，未执行操作。</string>
+    <string name="settings_bundle_biometric_failed">身份验证失败，请重试。</string>
     <string name="settings_bundle_files">页面文件</string>
     <string name="settings_bundle_allow">授权并打开</string>
     <string name="settings_bundle_confirm">允许这次操作吗？</string>

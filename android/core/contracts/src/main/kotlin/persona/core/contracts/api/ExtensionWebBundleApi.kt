@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonTransformingSerializer
 import persona.core.contracts.WebBundleGrantRevoked
+import persona.core.contracts.generated.ExtensionCopyAction
 import persona.core.contracts.generated.ExtensionUIQueryResult
 import persona.core.contracts.generated.ExtensionWebBundleFile
 import persona.core.contracts.generated.ExtensionWebBundleTier
@@ -20,6 +21,7 @@ interface ExtensionWebBundleApi {
     suspend fun loadWebBundlePayload(extensionId: String, pageId: String, digest: String, manager: String? = null): WebBundlePayload
     suspend fun queryWebBundleData(extensionId: String, pageId: String, query: String, req: WebBundleQuery, manager: String? = null): ExtensionUIQueryResult
     suspend fun invokeWebBundleAction(extensionId: String, pageId: String, action: String, req: WebBundleAction, manager: String? = null): WebBundleResult
+    suspend fun consumeWebBundleCopyRef(extensionId: String, pageId: String, ref: String, binding: WebBundleBinding, manager: String? = null): ExtensionCopyAction
 }
 
 @Serializable
@@ -43,6 +45,8 @@ data class WebBundleActions(
     @SerialName("allowed_actions") val allowed: List<String> = emptyList(),
     @SerialName("confirm_actions") val confirm: List<String> = emptyList(),
     @SerialName("destructive_actions") val destructive: List<String> = emptyList(),
+    @SerialName("biometric_actions") val biometric: List<String> = emptyList(),
+    @SerialName("biometric_or_confirm_actions") val biometricOrConfirm: List<String> = emptyList(),
 )
 
 object WebBundleActionsSerializer : JsonTransformingSerializer<WebBundleActions>(WebBundleActions.serializer()) {
@@ -85,6 +89,8 @@ data class WebBundleStatus(
     @SerialName("backend_artifact_digest") val backendDigest: String? = null,
 ) {
     val intent get() = WebBundleIntent(digest, revision)
+    val biometricActions get() = actions.biometric
+    val biometricOrConfirmActions get() = actions.biometricOrConfirm
     val enabled get() = state == WebBundleState.Enabled && !revoked && grant != null && grant.id.isNotBlank() &&
         grant.grantedAt.isNotBlank() && grant.digest == digest && grant.revision == revision
 
@@ -104,9 +110,19 @@ data class WebBundleBinding(
     @SerialName("activation_id") val activationId: String,
     @SerialName("grant_id") val grantId: String,
     @SerialName("backend_artifact_digest") val backendDigest: String,
-)
+) {
+    init {
+        require(digest.isNotBlank() && revision.isNotBlank() && activationId.isNotBlank() && grantId.isNotBlank() && backendDigest.isNotBlank())
+    }
+}
 
 data class WebBundleQuery(val binding: WebBundleBinding, val params: JsonElement?)
+
+@Serializable
+enum class WebBundleVerificationMethod {
+    @SerialName("biometric") Biometric,
+    @SerialName("owner_confirm") OwnerConfirm,
+}
 
 data class WebBundleAction(
     val binding: WebBundleBinding,
@@ -114,10 +130,25 @@ data class WebBundleAction(
     val confirmed: Boolean,
     val params: JsonElement? = null,
     val payload: Map<String, String>? = null,
+    val verificationMethod: WebBundleVerificationMethod? = null,
 )
 
 @Serializable
-data class WebBundleResult(val toast: String? = null, val state: String? = null, val data: JsonElement? = null)
+data class WebBundleResult(
+    val toast: String? = null,
+    val state: String? = null,
+    val data: JsonElement? = null,
+    @SerialName("protected_copy") val protectedCopy: WebBundleProtectedCopyRef? = null,
+)
+
+@Serializable
+data class WebBundleProtectedCopyRef(
+    val ref: String,
+    @SerialName("expires_at") val expiresAt: String,
+    @SerialName("clear_after_seconds") val clearAfterSeconds: Int,
+    val label: String? = null,
+    val toast: String? = null,
+)
 
 @Serializable
 data class WebBundleResources(val scripts: Map<String, String> = emptyMap(), val styles: Map<String, String> = emptyMap())

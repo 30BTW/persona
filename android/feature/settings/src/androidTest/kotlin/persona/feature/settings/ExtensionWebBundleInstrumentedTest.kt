@@ -54,7 +54,8 @@ class ExtensionWebBundleInstrumentedTest {
                     val doc = WebBundleAssembler(payload).build(status, light, script)
                     sandbox = WebBundleSandbox(screen)
                     screen.setContentView(sandbox)
-                    bridge = WebBundleBridge(CoroutineScope(Dispatchers.Main.immediate), api, status, doc.nonce, { false }, { _, _ -> false }) { stopped.set("Bridge closed") }
+                    bridge = WebBundleBridge(CoroutineScope(Dispatchers.Main.immediate), api, status, doc.nonce, { false }, { _, _ -> false },
+                        AndroidWebBundleBiometrics(screen, "Notes"), { stopped.set("Unexpected refusal") }) { stopped.set("Bridge closed") }
                     sandbox.open(doc, bridge) { stopped.set("Renderer lost") }
                     guest = sandbox.getChildAt(0) as WebView
                     assertTrue(guest.settings.blockNetworkLoads && !guest.settings.allowContentAccess && !guest.settings.allowFileAccess)

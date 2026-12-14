@@ -12,6 +12,12 @@
     <string name="settings_bundle_risk">This page can read data from the extension and request actions when you tap. Only allow it if you trust its source.</string>
     <string name="settings_bundle_queries">Can read</string>
     <string name="settings_bundle_actions">Can request</string>
+    <string name="settings_bundle_biometric">Requires biometrics</string>
+    <string name="settings_bundle_biometric_or_confirm">Requires biometrics, or your confirmation if unavailable</string>
+    <string name="settings_bundle_verify">Verify your identity</string>
+    <string name="settings_bundle_biometric_unavailable">This action requires biometrics. Check your device settings.</string>
+    <string name="settings_bundle_biometric_cancelled">Verification canceled. The action didn’t run.</string>
+    <string name="settings_bundle_biometric_failed">Couldn’t verify your identity. Try again.</string>
     <string name="settings_bundle_files">Page files</string>
     <string name="settings_bundle_allow">Allow and open</string>
     <string name="settings_bundle_confirm">Allow this action?</string>

@@ -1,6 +1,7 @@
 package persona.feature.settings
 
 import android.content.ClipboardManager
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -51,13 +52,14 @@ internal fun ExtensionWebBundleHost(
     onBack: (() -> Unit)?,
     onFallback: (() -> Unit)?,
 ) {
-    val context = LocalContext.current.applicationContext
+    val hostContext = LocalContext.current
+    val context = hostContext.applicationContext
     val scope = rememberCoroutineScope()
     val palette = PersonaTheme.palette
     val shapes = PersonaTheme.shapes
     val theme = remember(palette, shapes) { HtmlThemeTokens.from(palette, shapes) }
     val latestTheme by rememberUpdatedState(theme)
-    val page = remember(api, place.extension, place.id, place.webBundle, manager) {
+    val page = remember(api, place.extension, place.id, place.webBundle, manager, hostContext, title) {
         WebBundlePage(scope, api, place, manager, assemble = { status ->
             val payload = api.loadWebBundlePayload(place.extension, place.id, status.digest, status.identity.manager)
             withContext(Dispatchers.Default) {
@@ -67,6 +69,8 @@ internal fun ExtensionWebBundleHost(
         }, copy = { action ->
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             clipboard != null && ExtensionClipboard.shared.write(clipboard, action)
+        }, biometrics = AndroidWebBundleBiometrics(hostContext, title), reportError = { message ->
+            Toast.makeText(hostContext, message, Toast.LENGTH_SHORT).show()
         })
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -155,6 +159,8 @@ internal fun WebBundleReview(status: WebBundleStatus, busy: Boolean, allow: () -
                 Modifier.padding(top = Tokens.Space.s), style = type.body, color = palette.ink2)
             if (status.queries.isNotEmpty()) WebBundleDetail(stringResource(R.string.settings_bundle_queries), status.queries)
             if (status.actions.allowed.isNotEmpty()) WebBundleDetail(stringResource(R.string.settings_bundle_actions), status.actions.allowed)
+            if (status.biometricActions.isNotEmpty()) WebBundleDetail(stringResource(R.string.settings_bundle_biometric), status.biometricActions)
+            if (status.biometricOrConfirmActions.isNotEmpty()) WebBundleDetail(stringResource(R.string.settings_bundle_biometric_or_confirm), status.biometricOrConfirmActions)
             WebBundleDetail(stringResource(R.string.settings_bundle_files), status.files.map { it.path })
         }
         JButton(stringResource(R.string.settings_bundle_allow), allow, Modifier.fillMaxWidth(), enabled = !busy, loading = busy)

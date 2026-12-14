@@ -11,6 +11,12 @@
     <string name="settings_bundle_risk">このページは拡張機能のデータを読み取り、タップしたときに操作を要求できます。信頼できる提供元の場合のみ許可してください。</string>
     <string name="settings_bundle_queries">読み取れるデータ</string>
     <string name="settings_bundle_actions">要求できる操作</string>
+    <string name="settings_bundle_biometric">生体認証が必要な操作</string>
+    <string name="settings_bundle_biometric_or_confirm">生体認証が使えない場合は本人の確認で許可できる操作</string>
+    <string name="settings_bundle_verify">本人確認を行います</string>
+    <string name="settings_bundle_biometric_unavailable">この操作には生体認証が必要です。端末の設定を確認してください。</string>
+    <string name="settings_bundle_biometric_cancelled">認証をキャンセルしたため、操作は実行されませんでした。</string>
+    <string name="settings_bundle_biometric_failed">本人確認ができませんでした。もう一度お試しください。</string>
     <string name="settings_bundle_files">ページのファイル</string>
     <string name="settings_bundle_allow">許可して開く</string>
     <string name="settings_bundle_confirm">この操作を許可しますか？</string>

@@ -31,7 +31,10 @@ import persona.core.designsystem.*
 class ExtensionWebBundleShotsTest {
     @get:Rule val rule = createComposeRule()
 
-    private val pending = bundleStatus().copy(state = WebBundleState.Pending, grant = null)
+    private val pending = bundleStatus().let { status ->
+        status.copy(state = WebBundleState.Pending, grant = null,
+            actions = status.actions.copy(biometric = listOf("delete"), biometricOrConfirm = listOf("share")))
+    }
 
     @Test fun discoveryRoutesToNativeReviewAndStandardViewWithoutRunningGuestCode() {
         val bundles = BundleApi(pending)
@@ -48,6 +51,8 @@ class ExtensionWebBundleShotsTest {
         }
         rule.setContent { PersonaTheme { ExtensionUiPage(extensions, "notes", "report", "Notes", {}, manager = "work") } }
         rule.onNodeWithText("Allow and open").assertExists()
+        rule.onNodeWithText("Requires biometrics").assertExists()
+        rule.onNodeWithText("Requires biometrics, or your confirmation if unavailable").assertExists()
         assertNull(rendered)
         rule.onNodeWithText("Standard view").performClick()
         rule.waitForIdle()
