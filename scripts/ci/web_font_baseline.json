@@ -129,7 +129,6 @@
  "web/src/views/assistant/Tasks.tsx": 8,
  "web/src/views/assistant/parts.tsx": 9,
  "web/src/views/chat/AlwaysPermissions.tsx": 8,
- "web/src/views/chat/AssistantModelPanel.tsx": 1,
  "web/src/views/chat/BackgroundPanel.tsx": 7,
  "web/src/views/chat/ChatSearch.tsx": 6,
  "web/src/views/chat/ChatView.tsx": 17,
