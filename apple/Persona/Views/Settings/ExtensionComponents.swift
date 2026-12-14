@@ -673,7 +673,13 @@ enum ExtensionOutcome {
 /// series' tone is a role color, without one it takes the next data hue; values the extension did not write are compact
 /// numbers with its unit. Compact (a card) when the environment says so.
 struct ExtensionChartItem: View {
-    var item: ExtensionChartComponent
+    let item: ExtensionChartComponent
+    private let geometry: ExtensionChartGeometry?
+
+    init(item: ExtensionChartComponent) {
+        self.item = item
+        geometry = ExtensionChartGeometry(item)
+    }
     @Environment(\.pluginUICompact) private var compact
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -704,10 +710,10 @@ struct ExtensionChartItem: View {
     }
 
     var body: some View {
-        if !labels.isEmpty {
+        if item.series.first?.points.isEmpty == false {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 if let t = item.title, !t.isEmpty {
-                    Text(t).font(compact ? Theme.Font.labelStrong : Theme.Font.secondaryStrong).foregroundStyle(compact ? .secondary : .primary).lineLimit(1)
+                    Text(t).font(compact ? Theme.Font.labelStrong : Theme.Font.secondaryStrong).foregroundStyle(compact ? .secondary : .primary).lineLimit(geometry == nil ? 1 : nil)
                 }
                 if item.kind == ExtensionChartKind.donut || item.kind == ExtensionChartKind.pie, let s = series.first {
                     RingChart(parts: s.points.map { RingChart.Part(label: $0.label, value: $0.value, display: $0.display ?? format($0.value)) },
@@ -723,6 +729,8 @@ struct ExtensionChartItem: View {
                                 },
                                 rising: up, falling: down, format: format, compact: compact)
                         .animation(reduceMotion ? nil : Theme.Motion.layout, value: item.series)
+                } else if let geometry {
+                    ExtensionChartV17(item: item, geometry: geometry, compact: compact)
                 } else if let shares = singleShare {
                     if series.count > 1 { shareLegend }
                     SegmentedShareBar(shares: shares)

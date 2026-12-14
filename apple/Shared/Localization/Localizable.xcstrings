@@ -7334,6 +7334,28 @@
       },
       "extractionState": "manual"
     },
+    "%@–%@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@–%@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@〜%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 至 %2$@"
+          }
+        }
+      }
+    },
     "%@’s engine isn’t on that computer; it can’t be sent": {
       "localizations": {
         "en": {
@@ -123894,6 +123916,28 @@
       },
       "extractionState": "manual"
     },
+    "Left axis": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left axis"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左軸"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左轴"
+          }
+        }
+      }
+    },
     "Left unchanged [Model Profiles]": {
       "localizations": {
         "en": {
@@ -136859,6 +136903,28 @@
         }
       }
     },
+    "No reading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No reading"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測定値なし"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无读数"
+          }
+        }
+      }
+    },
     "No recent progress [Supervision Trigger]": {
       "localizations": {
         "en": {
@@ -137647,6 +137713,50 @@
         }
       }
     },
+    "Reference line at %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reference line at %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基準線、%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参考线：%@"
+          }
+        }
+      }
+    },
+    "Reference range from %@ to %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reference range from %@ to %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基準範囲、%1$@ から %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参考区间：%1$@ 至 %2$@"
+          }
+        }
+      }
+    },
     "Release Notes [Lock Screen Preview]": {
       "extractionState": "manual",
       "localizations": {
@@ -137937,6 +138047,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "要撤销对此页面的授权吗？"
+          }
+        }
+      }
+    },
+    "Right axis": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Right axis"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右軸"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右轴"
           }
         }
       }
@@ -138368,6 +138500,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "オンにすると、対応するカードは時間切れや再起動の後も回答するまで残ります。オフにすると通常どおり期限切れになります。返信での承認がオフでも使えます。"
+          }
+        }
+      }
+    },
+    "Swipe up or down to hear each reading.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swipe up or down to hear each reading."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下にスワイプすると、各測定値を読み上げます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下轻扫以听取各项读数。"
           }
         }
       }

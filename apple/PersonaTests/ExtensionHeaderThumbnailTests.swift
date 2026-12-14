@@ -99,11 +99,11 @@ struct ExtensionHeaderThumbnailTests {
         #expect(missing == nil, "hub error must return nil so the header collapses to text")
     }
 
-    @Test func advertisesVersion16WhilePreservingStreamAndSharedBoundaries() {
-        #expect(ExtensionUIContext.pageVersion == 16)
-        #expect(ExtensionUIContext.cardVersion == 16)
-        #expect(ExtensionUIContext.here().forPage().uiVersion == 16)
-        #expect(ExtensionUIContext.here(size: "compact").drawnByApp().uiVersion == 16)
+    @Test func advertisesVersion17WhilePreservingStreamAndSharedBoundaries() {
+        #expect(ExtensionUIContext.pageVersion == 17)
+        #expect(ExtensionUIContext.cardVersion == 17)
+        #expect(ExtensionUIContext.here().forPage().uiVersion == 17)
+        #expect(ExtensionUIContext.here(size: "compact").drawnByApp().uiVersion == 17)
         #expect(ExtensionPageStream.uiVersion == 8)
         #expect(ExtensionSurfaceStreamReducer.uiVersion == 15)
         #expect(ExtensionUIContext.here().uiVersion == 3)

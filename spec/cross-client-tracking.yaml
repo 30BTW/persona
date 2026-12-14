@@ -507,8 +507,10 @@ items:
           axes and units, and missing-point gaps with dash readouts. Legacy single-axis charts keep their existing
           renderer and right-side tick layout.
       ios:
-        status: gap
-        note: Receives fitted charts until the renderer advertises UI v17.
+        status: shipped
+        note: >-
+          iPhone and iPad pages and cards advertise v17 and draw mixed series, independent axes and units,
+          reference lines and bands, and gaps with accessible touch readouts. Legacy charts keep their renderer.
       android:
         status: shipped
         note: >-

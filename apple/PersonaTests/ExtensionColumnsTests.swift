@@ -208,10 +208,10 @@ struct ExtensionColumnsTests {
 
     // MARK: Versions
 
-    @Test func pagesAndCardsSay16WhileTheStreamStaysAt8() {
-        #expect(ExtensionUIContext.pageVersion == 16 && ExtensionUIContext.cardVersion == 16)
-        #expect(ExtensionUIContext.here().forPage().uiVersion == 16)
-        #expect(ExtensionUIContext.here(size: "compact").drawnByApp().uiVersion == 16)
+    @Test func pagesAndCardsSay17WhileTheStreamStaysAt8() {
+        #expect(ExtensionUIContext.pageVersion == 17 && ExtensionUIContext.cardVersion == 17)
+        #expect(ExtensionUIContext.here().forPage().uiVersion == 17)
+        #expect(ExtensionUIContext.here(size: "compact").drawnByApp().uiVersion == 17)
         #expect(ExtensionPageStream.uiVersion == 8)
         #expect(ExtensionSurfaceStreamReducer.uiVersion == 15)
         // Widgets, the watch and the system extensions draw none of it.
