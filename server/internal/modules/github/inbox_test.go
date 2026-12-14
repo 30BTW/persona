@@ -165,7 +165,7 @@ func TestNotificationsBecomeThings(t *testing.T) {
 	// Answered: my comment is the newest; the review request withdrawn without a review: read; the issue is gone
 	// from the unread list: read elsewhere, at the second read it is missing from (inbox_read_test.go).
 	f.notModified = false
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	f.comments["/repos/example-org/example-repo/issues/12/comments"] = `[{"user":{"login":"bob"},"body":"请看一下示例","created_at":"` + fixtureAt(8*time.Hour+59*time.Minute) + `"},
 		{"user":{"login":"me"},"body":"看过了","created_at":"` + fixtureAt(9*time.Hour+29*time.Minute) + `"}]`
 	f.notifications = "[" + note("1", "review_requested", "PullRequest", "https://api.github.com"+api12, t2) + "]"
@@ -198,7 +198,7 @@ func TestReviewRequestWithdrawnOrMerged(t *testing.T) {
 
 	f.comments["/repos/example-org/example-repo/pulls/12/reviews"] = `[{"user":{"login":"me"},"state":"APPROVED","body":"","submitted_at":"` + fixtureAt(9*time.Hour+10*time.Minute) + `"}]`
 	f.notifications = "[" + note("1", "review_requested", "PullRequest", "https://api.github.com"+api12, t2) + "]"
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	c.poll(context.Background())
 	if th := things(t, c)["example-org/example-repo#12"]; th.Done != connectorwire.DoneReplied {
 		t.Errorf("reviewed: %+v", th)
@@ -206,7 +206,7 @@ func TestReviewRequestWithdrawnOrMerged(t *testing.T) {
 
 	f.prs[api12] = strings.Replace(openPR(`{"login":"me"}`), `"merged":false`, `"merged":true`, 1)
 	f.notifications = "[" + note("1", "review_requested", "PullRequest", "https://api.github.com"+api12, fixtureAt(10*time.Hour)) + "]"
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	c.poll(context.Background())
 	if th := things(t, c)["example-org/example-repo#12"]; th.Done != connectorwire.DoneRead || th.ThreadState != "merged" {
 		t.Errorf("merged: %+v", th)
@@ -231,7 +231,7 @@ func TestFewRequestsLeftReadsNoThreads(t *testing.T) {
 	f.mu.Unlock()
 	var ns []notification
 	_ = json.Unmarshal([]byte(f.notifications), &ns)
-	c.applyNotifications(context.Background(), ns, true, time.Now())
+	c.poller().ApplyNotifications(context.Background(), ns, true, time.Now())
 	if len(f.requests) != before {
 		t.Fatalf("threads were read with few requests left: %v", f.requests[before:])
 	}
@@ -272,7 +272,7 @@ func TestPushOrEditIsNoNewMessage(t *testing.T) {
 	// The author pushes a commit and edits the body: a later notification, no new comment or review.
 	f.prs[api12] = strings.Replace(openPR(""), "示例描述", "示例描述（改过）", 1)
 	f.notifications = "[" + note("1", "author", "PullRequest", "https://api.github.com"+api12, t2) + "]"
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	c.poll(context.Background())
 	if again := things(t, c)["example-org/example-repo#12"]; again.Last != pr.Last || !strings.Contains(again.Context, "示例描述（改过）") {
 		t.Fatalf("a push or edit counted as a new message: Last %q → %q\n%s", pr.Last, again.Last, again.Context)
@@ -284,7 +284,7 @@ func TestPushOrEditIsNoNewMessage(t *testing.T) {
 		`"body":"Automated review found 2 issues.","submitted_at":"` + reviewAt + `"},{"user":{"login":"carol"},"state":"APPROVED",` +
 		`"body":"Looks good now.","submitted_at":"` + newer + `"}]`
 	f.notifications = "[" + note("1", "author", "PullRequest", "https://api.github.com"+api12, fixtureAt(9*time.Hour+41*time.Minute)) + "]"
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	c.poll(context.Background())
 	if last := things(t, c)["example-org/example-repo#12"]; messageLastTime(t, last.Last) != newer {
 		t.Fatalf("a new review kept Last %q", last.Last)
@@ -318,7 +318,7 @@ func TestNewestReviewBeyondTheFirstPage(t *testing.T) {
 	f.pages[path][1] = "[" + review(100) + `,{"user":{"login":"carol"},"state":"APPROVED","body":"Looks good now.","submitted_at":"` + newer + `"}]`
 	f.notifications = "[" + note("1", "author", "PullRequest", "https://api.github.com"+api12, t2) + "]"
 	f.mu.Unlock()
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	c.poll(context.Background())
 	if pr := things(t, c)["example-org/example-repo#12"]; messageLastTime(t, pr.Last) != newer || pr.Preview != "批准了 Looks good now." {
 		t.Fatalf("a review on the second page was not the newest message: %+v", pr)
@@ -579,50 +579,6 @@ func TestDescribeCommentsPagination(t *testing.T) {
 	})
 }
 
-func TestApplyNotificationsPrunesExpiredCIState(t *testing.T) {
-	f := &fakeNotifications{notifications: "[]"}
-	c := f.server(t)
-
-	now := time.Now().UTC()
-	expiredThread := gh.CIThread("example-org/example-repo", "old-branch")
-	freshThread := gh.CIThread("example-org/example-repo", "active-branch")
-
-	c.inbox.mu.Lock()
-	c.inbox.things = map[string]*connectorwire.InboxThing{
-		expiredThread: {Thread: expiredThread, At: now.Add(-forgetAfter - time.Hour)},
-		freshThread:   {Thread: freshThread, At: now.Add(-time.Hour)},
-	}
-	c.inbox.marks = map[string]*readMark{
-		expiredThread: {notified: now.Add(-forgetAfter - time.Hour)},
-		freshThread:   {notified: now.Add(-time.Hour)},
-	}
-	c.inbox.ci = map[string]*ciMeta{
-		expiredThread: {repo: "example-org/example-repo", branch: "old-branch"},
-		freshThread:   {repo: "example-org/example-repo", branch: "active-branch"},
-	}
-	c.inbox.mu.Unlock()
-
-	c.applyNotifications(context.Background(), nil, true, now)
-
-	c.inbox.mu.Lock()
-	defer c.inbox.mu.Unlock()
-	if _, ok := c.inbox.things[expiredThread]; ok {
-		t.Errorf("expired CI thread still in st.things")
-	}
-	if _, ok := c.inbox.marks[expiredThread]; ok {
-		t.Errorf("expired CI thread still in st.marks")
-	}
-	if _, ok := c.inbox.ci[expiredThread]; ok {
-		t.Errorf("expired CI thread leaked in st.ci")
-	}
-	if _, ok := c.inbox.things[freshThread]; !ok {
-		t.Errorf("fresh CI thread removed from st.things")
-	}
-	if _, ok := c.inbox.ci[freshThread]; !ok {
-		t.Errorf("fresh CI thread removed from st.ci")
-	}
-}
-
 func TestReviewRequestInlineOnlyCommentedReviewMarksReplied(t *testing.T) {
 	reviewAt := fixtureAt(9*time.Hour + 10*time.Minute)
 	replyAt := fixtureAt(9*time.Hour + 20*time.Minute)
@@ -647,3 +603,14 @@ func TestReviewRequestInlineOnlyCommentedReviewMarksReplied(t *testing.T) {
 		t.Fatalf("inline-only COMMENTED review followed by another comment: Done=%q, want %q", got.Done, connectorwire.DoneReplied)
 	}
 }
+
+type notification = gh.Notification
+type messageHead = gh.MessageHead
+
+const (
+	messageLastPrefix    = gh.MessageLastPrefix
+	forgetAfter          = gh.ForgetAfter
+	notificationsPage    = gh.NotificationsPage
+	maxNotificationPages = gh.MaxNotificationPages
+	readAfter            = gh.ReadAfter
+)

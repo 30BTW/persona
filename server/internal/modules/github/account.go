@@ -25,7 +25,7 @@ import (
 // move it holds (InboxThing.Last). So the login and the epoch are kept across restarts (accountRecord), and every
 // move read after the first change of account carries its epoch (gh.MarkLast): a reply is admitted by the epoch of
 // the move it answers, whether or not the connector still holds the thing, and the items of the account before
-// are closed through Settle (inboxState.unsettled).
+// are closed through Settle (Inbox.Unsettled).
 
 var errAccountChanged = gh.ErrAccountChanged
 
@@ -55,7 +55,7 @@ func (c *Connector) restore(ctx context.Context) {
 		c.keptAccount = *c.dev.Account
 	}
 	if c.acct.Restore(c.dev.Account) {
-		c.inbox.reset(c.acct.Epoch(), c.keptAccount.Unsettled || c.acct.Epoch() != c.keptAccount.Epoch)
+		c.inbox.Reset(c.acct.Epoch(), c.keptAccount.Unsettled || c.acct.Epoch() != c.keptAccount.Epoch)
 		c.etags.reset(c.acct.Epoch())
 	}
 }
@@ -64,7 +64,7 @@ func (c *Connector) restore(ctx context.Context) {
 // tried again the next time (every check).
 func (c *Connector) keepAccount(ctx context.Context) {
 	now := func() accountRecord { // c.mu is held
-		return c.acct.Record(c.inbox.isUnsettled())
+		return c.acct.Record(c.inbox.Unsettled())
 	}
 	c.mu.Lock()
 	same := c.secrets == nil || !c.accountRestored || c.acct.Login() == "" || c.keptAccount == now()
@@ -258,7 +258,7 @@ func (c *Connector) adopt(cred uint64, login string, h http.Header) bool {
 	}
 	now := time.Now()
 	if epoch != c.acct.Epoch() {
-		c.inbox.retire(c.acct.Epoch())
+		c.inbox.Reset(c.acct.Epoch(), true)
 		c.etags.reset(c.acct.Epoch())
 		select {
 		case c.repoll <- struct{}{}: // Watch tells the hub now, and reads the new account's inbox

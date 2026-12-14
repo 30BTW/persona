@@ -144,9 +144,8 @@ func TestChangesPageErrorReadsTheThreadAgain(t *testing.T) {
 	if err == nil || len(batches) != 1 || batches[0].Chat.ID != "example-org-example-repo-6" {
 		t.Fatalf("%d batches, %v", len(batches), err)
 	}
-	if cur := longCursor(t, next); !cur.Threads["example-org/example-repo#7"].IsZero() ||
-		!cur.Since.Equal(fixtureDay.Add(9*time.Hour)) {
-		t.Fatalf("cursor %s moved past the failed thread", next)
+	if next != longStart {
+		t.Fatalf("failed page moved the cursor: %s", next)
 	}
 	failing.Store(false)
 	if b, _, _ := longThread(t, c, next); b == nil || len(b.Messages) != 151 {

@@ -83,3 +83,7 @@ func TestHistoricalAccountSpelling(t *testing.T) {
 		t.Fatal("account change did not advance the epoch")
 	}
 }
+
+func recallTarget(raw json.RawMessage) (string, int, error) {
+	return gh.RecallTarget(raw, ValidRepo)
+}

@@ -23,7 +23,7 @@ func replaceNewestMessageData(t *testing.T, f *fakeNotifications, c *Connector, 
 	f.mu.Lock()
 	mutate()
 	f.mu.Unlock()
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	if _, _, err := c.poll(context.Background()); err != nil {
 		t.Fatalf("poll refreshed fixture: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestNewestDistinctCommentsInSameSecond(t *testing.T) {
 	f.comments["/repos/example-org/example-repo/issues/12/comments"] = `[
 		{"id":101,"user":{"login":"alex"},"body":"First synthetic comment.","created_at":"` + at + `"}]`
 	f.mu.Unlock()
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	if _, _, err := c.poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestNewestDistinctSubmittedReviewsInSameSecond(t *testing.T) {
 	f.comments["/repos/example-org/example-repo/pulls/12/reviews"] = `[
 		{"id":201,"user":{"login":"alex"},"state":"COMMENTED","body":"First synthetic review.","submitted_at":"` + at + `"}]`
 	f.mu.Unlock()
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	if _, _, err := c.poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestDeletingNewestCommentPreservesLast(t *testing.T) {
 		{"id":301,"user":{"login":"alex"},"body":"Older synthetic comment.","created_at":"` + older + `"},
 		{"id":302,"user":{"login":"blair"},"body":"Newest synthetic comment.","created_at":"` + newest + `"}]`
 	f.mu.Unlock()
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	if _, _, err := c.poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestDeletingAllCommentsPreservesLast(t *testing.T) {
 	f.mu.Lock()
 	f.comments["/repos/example-org/example-repo/issues/12/comments"] = `[{"id":401,"user":{"login":"alex"},"body":"Synthetic comment to remove.","created_at":"` + commentAt + `"}]`
 	f.mu.Unlock()
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	if _, _, err := c.poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestDismissingLatestReviewPreservesLast(t *testing.T) {
 	f.comments["/repos/example-org/example-repo/issues/12/comments"] = `[{"id":501,"user":{"login":"alex"},"body":"Earlier synthetic comment.","created_at":"` + older + `"}]`
 	f.comments["/repos/example-org/example-repo/pulls/12/reviews"] = `[{"id":502,"user":{"login":"blair"},"state":"CHANGES_REQUESTED","body":"Synthetic review to dismiss.","submitted_at":"` + latest + `"}]`
 	f.mu.Unlock()
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	if _, _, err := c.poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestCommentInSameSecondAsReviewAdvancesLastAndPreview(t *testing.T) {
 	f.comments["/repos/example-org/example-repo/issues/12/comments"] = `[]`
 	f.comments["/repos/example-org/example-repo/pulls/12/reviews"] = `[{"id":601,"user":{"login":"alex"},"state":"COMMENTED","body":"Synthetic review in shared second.","submitted_at":"` + at + `"}]`
 	f.mu.Unlock()
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	if _, _, err := c.poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestSameSecondSelectedMoveDrivesTier(t *testing.T) {
 	f.comments["/repos/example-org/example-repo/pulls/12/reviews"] = `[{"id":701,"user":{"login":"ci-bot[bot]","type":"Bot"},"state":"COMMENTED","body":"Bot review.","submitted_at":"` + at + `"}]`
 	f.notifications = "[" + note("1", "mention", "PullRequest", "https://api.github.com"+api12, at) + "]"
 	f.mu.Unlock()
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	if _, _, err := c.poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}

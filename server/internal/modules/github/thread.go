@@ -543,7 +543,7 @@ func (c *Connector) reviewMessages(ctx context.Context, pulls, me string) ([]con
 			Mine: gh.Mine(cm.User.Login, me), Kind: "code", Text: cm.Body, Format: "markdown", Edited: edited(cm), URL: cm.HTMLURL,
 			Code: &connectorwire.ThreadCode{Path: cm.Path, Line: line}}
 		if q, ok := byID[cm.InReplyTo]; ok {
-			msg.ReplyTo = &connectorwire.ThreadQuote{ID: "rc" + strconv.FormatInt(q.ID, 10), From: q.User.Login, Text: firstLine(q.Body)}
+			msg.ReplyTo = &connectorwire.ThreadQuote{ID: "rc" + strconv.FormatInt(q.ID, 10), From: q.User.Login, Text: gh.FirstLine(q.Body)}
 		} else {
 			msg.Code.Hunk = lastLines(cm.DiffHunk, hunkLines) // the first of a conversation shows the code; answers do not repeat it
 		}

@@ -182,9 +182,7 @@ func TestDelayedReplyToAnEarlierMove(t *testing.T) {
 	a := collected(t, c) // the item as the hub holds it, and as the reply on its way names it
 
 	f.reviewRequest(loginA, "1", "review_requested", t2) // a later move only A is notified of
-	c.inbox.mu.Lock()
-	c.inbox.fullAt = time.Time{} // the next poll reads the list (no If-Modified-Since): the fake always answers 200 anyway
-	c.inbox.mu.Unlock()
+	c.inbox.Refresh()
 	pollOnce(t, c)
 	if got := collected(t, c); got.Last == a.Last {
 		t.Fatalf("A's thing did not move: %+v", got)
@@ -235,10 +233,10 @@ func TestOldOpenItemIsRetired(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	c.applyNotifications(ctx, ns, true, now)
+	c.poller().ApplyNotifications(ctx, ns, true, now)
 	a := collected(t, c)
 	// Two hours on, still as A: the thing is past forgetAfter and A's list read forgets it. The hub's item is open.
-	c.applyNotifications(ctx, ns, true, now.Add(2*time.Hour))
+	c.poller().ApplyNotifications(ctx, ns, true, now.Add(2*time.Hour))
 	if _, ok := things(t, c)[a.Thread]; ok {
 		t.Fatalf("the thing was not forgotten")
 	}
@@ -370,20 +368,20 @@ func TestCIFollowUpInFlightAcrossAnAccountChange(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.feeds[loginA]), &ns); err != nil {
 		t.Fatal(err)
 	}
-	c.applyNotifications(ctx, ns, true, now) // without the follow-up, which the test runs itself
+	c.poller().ApplyNotifications(ctx, ns, true, now) // without the follow-up, which the test runs itself
 	if _, ok := things(t, c)[ciMain]; !ok {
 		t.Fatalf("A's CI thing is not in the inbox: %+v", things(t, c))
 	}
 
 	h := f.hold(t, tokenA, repoPath+"/actions/runs")
 	done := make(chan bool, 1)
-	go func() { done <- c.followUpCI(ctx) }()
+	go func() { done <- c.poller().FollowUpCI(ctx) }()
 	await(t, h.entered, "A's follow-up to reach GitHub")
 	switchTo(c, tokenB)
 	if err := json.Unmarshal([]byte(f.feeds[loginB]), &ns); err != nil {
 		t.Fatal(err)
 	}
-	c.applyNotifications(ctx, ns, true, now)
+	c.poller().ApplyNotifications(ctx, ns, true, now)
 	b, ok := things(t, c)[ciMain]
 	if !ok {
 		t.Fatalf("B's CI thing is not in the inbox: %+v", things(t, c))
@@ -416,11 +414,18 @@ func TestCIDescribeInFlightAcrossAnAccountChange(t *testing.T) {
 	if err := await(t, polled, "A's poll to return"); err != nil {
 		t.Errorf("A's poll: %v", err)
 	}
-	st := &c.inbox
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if len(st.things) != 0 || len(st.ci) != 0 || len(st.repos) != 0 || len(st.seen) != 0 || st.lastModified != "" {
-		t.Errorf("A's poll wrote into B's state: things %v ci %v repos %v seen %v cursor %q", st.things, st.ci, st.repos, st.seen, st.lastModified)
+	if got := things(t, c); len(got) != 0 || c.inbox.TakeLeft() {
+		t.Fatalf("A's poll wrote into B's state: %+v", got)
+	}
+	// B must read its own copy of the repo, even for the very same CI thread.
+	f.ciFailure(loginB, "1", now.Add(-2*time.Hour), `[]`)
+	f.mu.Lock()
+	f.visible[loginB][repoPath] = `{"default_branch":"other"}`
+	f.visible[loginB][repoPath+"/pulls"] = `[]`
+	f.mu.Unlock()
+	pollOnce(t, c)
+	if got := things(t, c)[ciMain]; got.Tier != "fyi" {
+		t.Fatal("A's in-flight read suppressed B's first notification")
 	}
 }
 
@@ -817,7 +822,7 @@ func TestSettleWaitsAfterFailedOrRateLimitedPoll(t *testing.T) {
 			if over := c.Settle(ctx, []string{a.Thread, other}); len(over) != 0 {
 				t.Fatalf("Settle closed items after failed first poll: %v", over)
 			}
-			if c.inbox.takeLeft() {
+			if c.inbox.TakeLeft() {
 				t.Fatalf("takeLeft consumed retirement notice before the new account's first successful poll")
 			}
 
@@ -829,7 +834,7 @@ func TestSettleWaitsAfterFailedOrRateLimitedPoll(t *testing.T) {
 			c.mu.Unlock()
 
 			pollOnce(t, c)
-			if !c.inbox.takeLeft() {
+			if !c.inbox.TakeLeft() {
 				t.Fatalf("takeLeft did not deliver retirement notice after the first successful poll")
 			}
 			over := c.Settle(ctx, []string{a.Thread, other})

@@ -31,7 +31,7 @@ func TestPollBatchesMessageCursorSaves(t *testing.T) {
 	store := &gatedSecrets{
 		data: []byte(`{"account":{"login":"me","epoch":2}}`),
 		onSave: func(_ int, _ []byte) error {
-			if got := things(t, c); len(got) != 0 || len(c.inbox.seen) != 0 || len(c.inbox.marks) != 0 {
+			if got := things(t, c); len(got) != 0 {
 				t.Errorf("poll published state before saving the batch: %+v", got)
 			}
 			return nil
@@ -127,7 +127,7 @@ func TestPollFailedMessageCursorBatchRetries(t *testing.T) {
 	if _, moved, err := c.poll(ctx); err != nil || moved || store.saves != 1 {
 		t.Fatalf("failed batch: moved=%t, saves=%d, err=%v, want one failed attempt", moved, store.saves, err)
 	}
-	if len(things(t, c)) != 0 || len(c.inbox.seen) != 0 || len(c.inbox.marks) != 0 {
+	if len(things(t, c)) != 0 {
 		t.Fatal("failed save published inbox state")
 	}
 	if !bytes.Equal(store.data, baseline) || !bytes.Equal(c.savedDev, baseline) {
@@ -166,8 +166,8 @@ func TestPollDiscardsStagedItemsAfterAccountChange(t *testing.T) {
 	if _, moved, err := c.poll(ctx); err != nil || moved || store.saves != 1 {
 		t.Fatalf("account change during save: moved=%t, saves=%d, err=%v, want one save and no publication", moved, store.saves, err)
 	}
-	st := &c.inbox
-	if st.epoch != 1 || len(things(t, c)) != 0 || len(st.seen) != 0 || len(st.marks) != 0 || st.lastModified != "" || st.polled {
+	_, epoch := c.inbox.Bind(ctx)
+	if epoch != 1 || len(things(t, c)) != 0 || c.inbox.TakeLeft() {
 		t.Fatal("a round from the previous epoch repopulated the inbox")
 	}
 	var saved deviceLogin

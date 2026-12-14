@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	gh "github.com/nwverse/persona/server/extensions/github"
+	"github.com/nwverse/persona/server/extensions/github/internal/wire"
 )
 
 const (
 	archiveSearchPageSize = 100
-	archiveSearchWindow   = 1000 // GitHub search exposes no results beyond this window.
+	ArchiveSearchWindow   = 1000 // GitHub search exposes no results beyond this window.
 )
 
 var errArchiveSearchPaused = errors.New("GitHub archive search paused for quota")
@@ -22,22 +22,22 @@ var errArchiveSearchPaused = errors.New("GitHub archive search paused for quota"
 type archiveSearchResult struct {
 	Total      int     `json:"total_count"`
 	Incomplete bool    `json:"incomplete_results"`
-	Items      []issue `json:"items"`
+	Items      []Issue `json:"items"`
 	Remaining  int     `json:"-"`
 	RateLimit  int     `json:"-"`
 	QuotaKnown bool    `json:"-"`
 }
 
-func archiveThread(it issue) string { return gh.ThreadID(it.Repo(), it.Number) }
+func archiveThread(it Issue) string { return ThreadID(it.Repo(), it.Number) }
 
-func (c *Connector) archiveSearch(ctx context.Context, updated string, page int) (archiveSearchResult, error) {
+func (c *Archive) archiveSearch(ctx context.Context, updated string, page int) (archiveSearchResult, error) {
 	var res archiveSearchResult
 	if c.ratesLow() || c.searchQuotaLow() {
 		return res, errArchiveSearchPaused
 	}
 	q := url.Values{"q": {"involves:@me updated:" + updated}, "sort": {"updated"}, "order": {"asc"},
 		"per_page": {fmt.Sprint(archiveSearchPageSize)}, "page": {fmt.Sprint(page)}}
-	headers, err := c.Get(ctx, "/search/issues?"+q.Encode(), &res)
+	headers, err := c.request.get(ctx, "/search/issues?"+q.Encode(), &res)
 	if err != nil {
 		return res, err
 	}
@@ -67,14 +67,14 @@ func validArchiveRepo(repo string) bool {
 		parts[0] != "." && parts[0] != ".." && parts[1] != "." && parts[1] != ".."
 }
 
-func (c *Connector) archivePartialIssue(ctx context.Context, partial archivePartial) (issue, error) {
-	var it issue
+func (c *Archive) archivePartialIssue(ctx context.Context, partial wire.ArchivePartial) (Issue, error) {
+	var it Issue
 	if !validArchiveRepo(partial.Repo) || partial.Number <= 0 {
 		return it, errors.New("invalid partial GitHub archive thread in cursor")
 	}
 	owner, repo, _ := strings.Cut(partial.Repo, "/")
 	path := fmt.Sprintf("/repos/%s/%s/issues/%d", url.PathEscape(owner), url.PathEscape(repo), partial.Number)
-	if _, err := c.Get(ctx, path, &it); err != nil {
+	if _, err := c.request.get(ctx, path, &it); err != nil {
 		return it, err
 	}
 	if it.Number != partial.Number || it.Repo() != partial.Repo || it.UpdatedAt.IsZero() {
@@ -83,35 +83,19 @@ func (c *Connector) archivePartialIssue(ctx context.Context, partial archivePart
 	return it, nil
 }
 
-// archiveBoundaryScan is a bounded checkpoint of two complete search generations and the subsequent reads.
-// It stores identities, not issue bodies, so a quota pause or restart can resume without trusting page order.
-type archiveBoundaryScan struct {
-	At          time.Time       `json:"at"`
-	Generation  int             `json:"generation"`
-	Page        int             `json:"page"`
-	Total       int             `json:"total"`
-	First       map[string]bool `json:"first,omitempty"`
-	Current     map[string]bool `json:"current,omitempty"`
-	Ready       map[string]bool `json:"ready,omitempty"`
-	Validated   bool            `json:"validated,omitempty"`
-	ProcessPage int             `json:"process_page,omitempty"`
-	NoRoom      int             `json:"no_room,omitempty"`
-	Epoch       uint64          `json:"epoch,omitempty"`
+func newArchiveBoundaryScan(at time.Time, epoch uint64) *wire.ArchiveBoundaryScan {
+	return &wire.ArchiveBoundaryScan{At: at, Page: 1, Total: -1, Epoch: epoch}
 }
 
-func newArchiveBoundaryScan(at time.Time, epoch uint64) *archiveBoundaryScan {
-	return &archiveBoundaryScan{At: at, Page: 1, Total: -1, Epoch: epoch}
-}
-
-func (s *archiveBoundaryScan) reset() {
+func resetArchiveScan(s *wire.ArchiveBoundaryScan) {
 	*s = *newArchiveBoundaryScan(s.At, s.Epoch+1)
 }
 
-func (s *archiveBoundaryScan) valid(at time.Time) bool {
+func validArchiveScan(s *wire.ArchiveBoundaryScan, at time.Time) bool {
 	return s.At.Equal(at) && s.Generation >= 0 && s.Generation <= 1 && s.Page >= 1 &&
-		s.Page <= archiveSearchWindow/archiveSearchPageSize && s.Total >= -1 && s.Total <= archiveSearchWindow &&
-		len(s.First) <= archiveSearchWindow && len(s.Current) <= archiveSearchWindow && len(s.Ready) <= archiveSearchWindow && s.NoRoom >= 0 && s.NoRoom <= 2 &&
-		(!s.Validated || s.ProcessPage >= 1 && s.ProcessPage <= archiveSearchWindow/archiveSearchPageSize)
+		s.Page <= ArchiveSearchWindow/archiveSearchPageSize && s.Total >= -1 && s.Total <= ArchiveSearchWindow &&
+		len(s.First) <= ArchiveSearchWindow && len(s.Current) <= ArchiveSearchWindow && len(s.Ready) <= ArchiveSearchWindow && s.NoRoom >= 0 && s.NoRoom <= 2 &&
+		(!s.Validated || s.ProcessPage >= 1 && s.ProcessPage <= ArchiveSearchWindow/archiveSearchPageSize)
 }
 
 func archiveBoundaryDone(boundary, ready map[string]bool) bool {
@@ -123,7 +107,7 @@ func archiveBoundaryDone(boundary, ready map[string]bool) bool {
 	return true
 }
 
-func archiveBoundaryMatches(res archiveSearchResult, scan *archiveBoundaryScan) bool {
+func archiveBoundaryMatches(res archiveSearchResult, scan *wire.ArchiveBoundaryScan) bool {
 	if res.Total != len(scan.Ready) {
 		return false
 	}
@@ -138,7 +122,7 @@ func archiveBoundaryMatches(res archiveSearchResult, scan *archiveBoundaryScan) 
 // confirmArchiveBoundary verifies every identity again immediately before the exclusive search. Its transient
 // verification is deliberately discarded on quota pauses: neither a page-one probe nor an old full scan is authority
 // after a later search window begins. If repeated windows cannot fit the final scan and search, report the limitation.
-func (c *Connector) confirmArchiveBoundary(ctx context.Context, scan *archiveBoundaryScan) (res archiveSearchResult, changed, noRoom bool, err error) {
+func (c *Archive) confirmArchiveBoundary(ctx context.Context, scan *wire.ArchiveBoundaryScan) (res archiveSearchResult, changed, noRoom bool, err error) {
 	stamp := scan.At.UTC().Format(time.RFC3339)
 	pageCount := max(1, (len(scan.Ready)+archiveSearchPageSize-1)/archiveSearchPageSize)
 	seen := make(map[string]bool, len(scan.Ready))
@@ -150,8 +134,8 @@ func (c *Connector) confirmArchiveBoundary(ctx context.Context, scan *archiveBou
 		if searchErr != nil {
 			return res, false, false, searchErr
 		}
-		if part.Total > archiveSearchWindow {
-			return res, false, false, fmt.Errorf("GitHub archive search has %d threads in one second, exceeding the %d-result window; retry when the boundary is smaller", part.Total, archiveSearchWindow)
+		if part.Total > ArchiveSearchWindow {
+			return res, false, false, fmt.Errorf("GitHub archive search has %d threads in one second, exceeding the %d-result window; retry when the boundary is smaller", part.Total, ArchiveSearchWindow)
 		}
 		if !archiveBoundaryMatches(part, scan) {
 			return res, true, false, nil
@@ -180,9 +164,9 @@ func (c *Connector) confirmArchiveBoundary(ctx context.Context, scan *archiveBou
 
 // advanceArchiveBoundary checkpoints each page. An inconsistent generation is discarded before retrying; no page
 // number by itself is evidence that its earlier results were processed. Search quotas can pause either generation.
-func (c *Connector) advanceArchiveBoundary(ctx context.Context, s *archiveBoundaryScan) (bool, error) {
+func (c *Archive) advanceArchiveBoundary(ctx context.Context, s *wire.ArchiveBoundaryScan) (bool, error) {
 	stamp := s.At.UTC().Format(time.RFC3339)
-	for pages := 0; pages < 2*archiveSearchWindow/archiveSearchPageSize; pages++ {
+	for pages := 0; pages < 2*ArchiveSearchWindow/archiveSearchPageSize; pages++ {
 		res, err := c.archiveSearch(ctx, stamp+".."+stamp, s.Page)
 		if errors.Is(err, errArchiveSearchPaused) {
 			return false, nil
@@ -190,13 +174,13 @@ func (c *Connector) advanceArchiveBoundary(ctx context.Context, s *archiveBounda
 		if err != nil {
 			return false, err
 		}
-		if res.Total > archiveSearchWindow {
-			return false, fmt.Errorf("GitHub archive search has %d threads in one second, exceeding the %d-result window; retry when the boundary is smaller", res.Total, archiveSearchWindow)
+		if res.Total > ArchiveSearchWindow {
+			return false, fmt.Errorf("GitHub archive search has %d threads in one second, exceeding the %d-result window; retry when the boundary is smaller", res.Total, ArchiveSearchWindow)
 		}
 		if s.Total < 0 {
 			s.Total = res.Total
 		} else if s.Total != res.Total {
-			s.reset()
+			resetArchiveScan(s)
 			return false, nil
 		}
 		if s.Current == nil {
@@ -205,7 +189,7 @@ func (c *Connector) advanceArchiveBoundary(ctx context.Context, s *archiveBounda
 		for _, it := range res.Items {
 			thread := archiveThread(it)
 			if !it.UpdatedAt.Equal(s.At) || s.Current[thread] {
-				s.reset()
+				resetArchiveScan(s)
 				return false, nil
 			}
 			s.Current[thread] = true
@@ -215,7 +199,7 @@ func (c *Connector) advanceArchiveBoundary(ctx context.Context, s *archiveBounda
 			continue
 		}
 		if len(s.Current) != s.Total {
-			s.reset()
+			resetArchiveScan(s)
 			return false, nil
 		}
 		if s.Generation == 0 {
@@ -224,12 +208,12 @@ func (c *Connector) advanceArchiveBoundary(ctx context.Context, s *archiveBounda
 			continue
 		}
 		if len(s.First) != len(s.Current) {
-			s.reset()
+			resetArchiveScan(s)
 			return false, nil
 		}
 		for thread := range s.First {
 			if !s.Current[thread] {
-				s.reset()
+				resetArchiveScan(s)
 				return false, nil
 			}
 		}

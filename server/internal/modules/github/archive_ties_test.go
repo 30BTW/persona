@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -311,8 +312,8 @@ func TestChangesTiedSearchFailureRetry(t *testing.T) {
 	if err == nil || len(batches) != 6 {
 		t.Fatalf("failed thread: %d batches, %v", len(batches), err)
 	}
-	if cur := longCursor(t, failedNext); cur.Boundary["example-org/example-repo#7"] {
-		t.Fatalf("failed thread recorded as complete: %s", failedNext)
+	if failedNext != cursor {
+		t.Fatalf("cursor moved on failure: %s", failedNext)
 	}
 	f.mu.Lock()
 	f.failThread = 0
@@ -558,7 +559,7 @@ func prepareArchiveBoundary(t *testing.T) (*archiveTieAPI, *Connector, string, m
 		addArchiveBatches(t, seen, batches)
 		cursor = next
 		cur := longCursor(t, cursor)
-		if cur.Scan != nil && cur.Scan.Validated && archiveBoundaryDone(cur.Boundary, cur.Scan.Ready) {
+		if cur.Scan != nil && cur.Scan.Validated && maps.Equal(cur.Boundary, cur.Scan.Ready) {
 			if len(seen) != 121 {
 				t.Fatalf("validated %d bodies before processing the whole boundary", len(seen))
 			}

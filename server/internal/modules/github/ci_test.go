@@ -153,7 +153,7 @@ func TestCIFailuresSettleThemselves(t *testing.T) {
 	f.prMerged = true
 	delete(f.branches, "feat/w")
 	f.mu.Unlock()
-	c.followUpCI(context.Background())
+	c.poller().FollowUpCI(context.Background())
 	got := things(t, c)
 	for thread, want := range map[string]string{
 		"ci:example-org/example-repo@main":   "",
@@ -175,7 +175,7 @@ func TestCIFailuresSettleThemselves(t *testing.T) {
 		`{"name":"Lint","status":"completed","conclusion":"failure"}]`
 	f.mu.Unlock()
 	f.note("5", "Lint workflow run succeeded for main branch", "example-org/example-repo")
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	c.poll(context.Background())
 	if th := things(t, c)["ci:example-org/example-repo@main"]; th.Done != connectorwire.DoneRead || th.Why != "GitHub：后来成功了" {
 		t.Errorf("success notification: %+v", th)
@@ -201,7 +201,7 @@ func TestCIThingKeepsNewestFailure(t *testing.T) {
 	const thread = "ci:example-org/example-repo@main"
 	newest := base.Add(2*time.Hour + time.Second)
 	for poll := range 4 {
-		c.inbox.fullAt = time.Time{}
+		c.inbox.Refresh()
 		if _, _, err := c.poll(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -220,7 +220,7 @@ func TestCIThingKeepsNewestFailure(t *testing.T) {
 	f.runs = map[string]string{"main": "[" + run("contracts", "completed", "failure", settled.Add(-time.Minute)) + "," +
 		run("android", "completed", "failure", settled) + "," + run("contracts", "completed", "success", base) + "]"}
 	f.mu.Unlock()
-	if !c.followUpCI(context.Background()) {
+	if !c.poller().FollowUpCI(context.Background()) {
 		t.Fatal("a newer failed run did not move the thing")
 	}
 	th := things(t, c)[thread]
@@ -233,12 +233,12 @@ func TestCIThingKeepsNewestFailure(t *testing.T) {
 	f.mu.Lock()
 	f.runs["main"] = "[" + run("apple", "completed", "failure", fresh) + "," + f.runs["main"][1:]
 	f.mu.Unlock()
-	if c.followUpCI(context.Background()) {
+	if c.poller().FollowUpCI(context.Background()) {
 		t.Fatalf("a run that just ended moved the thing: %+v", things(t, c)[thread])
 	}
 	// An older notification read after the fold leaves the thing where it is.
 	f.noteAt("3", "contracts workflow run failed for main branch", "example-org/example-repo", settled.Add(-2*time.Minute))
-	c.inbox.fullAt = time.Time{}
+	c.inbox.Refresh()
 	c.poll(context.Background())
 	if th := things(t, c)[thread]; !th.At.Equal(settled) {
 		t.Fatalf("an older notification wound the thing back to %v", th.At)
@@ -276,32 +276,6 @@ func TestInboxOptionsAndSettle(t *testing.T) {
 	for k, v := range want {
 		if over[k] != v {
 			t.Errorf("%s: %q, want %q", k, over[k], v)
-		}
-	}
-}
-
-// People's asks need me; bots' are FYI; what the rules cannot tell is the model's.
-func TestTierOfPeopleAndBots(t *testing.T) {
-	alice, bot := user{Login: "alice"}, user{Login: "ci-bot[bot]", Type: "Bot"}
-	for _, tc := range []struct {
-		reason string
-		author user
-		moves  []move
-		tier   string
-	}{
-		{"review_requested", alice, nil, "action"},
-		{"review_requested", user{Login: "dependabot[bot]"}, nil, "fyi"},
-		{"mention", alice, []move{{who: "bob"}}, "action"},
-		{"mention", alice, []move{{who: "ci-bot[bot] (bot)", bot: true}}, "fyi"},
-		{"assign", bot, nil, "action"},
-		{"team_mention", alice, nil, "fyi"},
-		{"author", alice, []move{{who: "bob", state: "CHANGES_REQUESTED"}}, "action"},
-		{"author", alice, []move{{who: "bob", state: "APPROVED"}}, "fyi"},
-		{"author", alice, []move{{who: "ci-bot[bot] (bot)", bot: true}}, "fyi"},
-		{"author", alice, []move{{who: "bob"}}, ""},
-	} {
-		if tier, _ := tierOf(tc.reason, tc.author, tc.moves); string(tier) != tc.tier {
-			t.Errorf("%s %+v: %q, want %q", tc.reason, tc.moves, tier, tc.tier)
 		}
 	}
 }

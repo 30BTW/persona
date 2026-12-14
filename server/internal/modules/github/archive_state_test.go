@@ -245,10 +245,14 @@ func TestChangesKeepsARecheckThroughARateLimit(t *testing.T) {
 			f.refuse = map[int]refusal{7: r}
 			old := `{"since":"` + fixtureAt(10*time.Hour) + `","threads":{"example-org/example-repo#7":"` + merged + `","example-org/example-repo#8":"` + merged + `"}}`
 
-			batches, next, more, _ := c.Changes(context.Background(), old, 5)
+			batches, next, more, readErr := c.Changes(context.Background(), old, 5)
 			var cur archiveCursor
 			_ = json.Unmarshal([]byte(next), &cur)
-			if more || len(batches) != 0 || len(cur.Recheck) == 0 || cur.Recheck[0] != "example-org/example-repo#7" {
+			if r.code == http.StatusUnauthorized {
+				if readErr == nil || next != old || more || len(batches) > 0 {
+					t.Fatalf("failed login advanced recheck: %s, %v", next, readErr)
+				}
+			} else if readErr != nil || more || len(batches) != 0 || len(cur.Recheck) == 0 || cur.Recheck[0] != "example-org/example-repo#7" {
 				t.Fatalf("refused: %d batches more=%v cursor %s", len(batches), more, next)
 			}
 

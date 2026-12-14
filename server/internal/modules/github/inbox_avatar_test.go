@@ -95,7 +95,8 @@ func TestRowAvatarOfTheUsersOwnThreadIsTheRepositoryOwners(t *testing.T) {
 	if m, err := c.Media(ctx, ref); err != nil || string(m.Data) != "\x89PNG/u/100" {
 		t.Fatalf("Media(%s) = %+v %v", ref, m, err)
 	}
-	c.etags.reset(c.inbox.epoch) // what a restart forgets
+	_, epoch := c.inbox.Bind(t.Context())
+	c.etags.reset(epoch) // what a restart forgets
 	if m, err := c.Media(ctx, ref); err != nil || string(m.Data) != "\x89PNG/u/100" {
 		t.Fatalf("Media(%s) after a restart = %+v %v", ref, m, err)
 	}

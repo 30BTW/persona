@@ -125,7 +125,7 @@ func TestCIItemPastItsNotification(t *testing.T) {
 		f.runs = laterRun
 		f.mu.Unlock()
 		ciRecheck = 0
-		moved := c.followUpCI(context.Background())
+		moved := c.poller().FollowUpCI(context.Background())
 		ciRecheck = oldRecheck
 		if at, _ := item(t, c); !moved || !at.Equal(later) {
 			t.Fatalf("the follow-up did not fold in the later run: moved %v, at %v", moved, at)

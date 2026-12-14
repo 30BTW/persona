@@ -198,3 +198,11 @@ type JobLog struct {
 	Tail string
 	Err  error `json:"-"`
 }
+
+// DisplayName marks automated authors in archived messages and Inbox rows.
+func (u user) DisplayName() string {
+	if u.IsBot() {
+		return u.String() + " (bot)"
+	}
+	return u.String()
+}

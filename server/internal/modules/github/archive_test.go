@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/modules/github/githubtest"
 )
 
@@ -53,3 +54,7 @@ func TestChangesArchiveAThreadOnce(t *testing.T) {
 		t.Errorf("not asked since the last message: %s", q)
 	}
 }
+
+type archiveCursor = gh.ArchiveCursor
+
+const archiveSearchWindow = gh.ArchiveSearchWindow

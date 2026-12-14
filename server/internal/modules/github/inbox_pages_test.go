@@ -172,8 +172,8 @@ func TestNotificationPages(t *testing.T) {
 					t.Errorf("poll %d: pages read: %v, want %d", poll, f.pages, tc.pages)
 				}
 				for i, page := range f.pages {
-					// Only the first page asks If-Modified-Since, and not right after #7 went missing: that read settles it.
-					since := i == 0 && !(tc.read && poll > 1)
+					// A missing notification or a failed page forces a full retry.
+					since := i == 0 && !((tc.read || tc.failPage > 0) && poll > 1)
 					if page != i+1 || (f.since[i] != "") != since {
 						t.Errorf("poll %d: pages %v, If-Modified-Since %q", poll, f.pages, f.since)
 						break
@@ -255,5 +255,31 @@ func TestNotificationPagesStopForAPause(t *testing.T) {
 	defer f.mu.Unlock()
 	if fmt.Sprint(f.pages) != "[1 2]" {
 		t.Errorf("notifications pages read: %v, want [1 2]", f.pages)
+	}
+}
+
+// A failed page must not let page one's Last-Modified hide the unread tail on retry.
+func TestNotificationPageFailureRetriesWithUnchangedValidator(t *testing.T) {
+	f := &pagedNotifications{list: append(newer(notificationsPage), issue7), failPage: 2}
+	c := f.server(t)
+	if _, moved, err := c.poll(t.Context()); err != nil || moved {
+		t.Fatalf("interrupted page: moved=%v err=%v", moved, err)
+	}
+	f.mu.Lock()
+	f.failPage, f.notModified = 0, true
+	f.mu.Unlock()
+	if _, moved, err := c.poll(t.Context()); err != nil || !moved {
+		t.Fatalf("unread tail skipped: moved=%v err=%v", moved, err)
+	}
+	if got := things(t, c); len(got) != 1 || got["example-org/example-repo#7"].Last == "" {
+		t.Fatalf("retried tail: %+v", got)
+	}
+	if _, moved, err := c.poll(t.Context()); err != nil || moved {
+		t.Fatalf("replayed tail: moved=%v err=%v", moved, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if fmt.Sprint(f.pages) != "[1 2 1 2 1]" || f.since[2] != "" || f.since[4] == "" {
+		t.Fatalf("pages=%v validators=%q", f.pages, f.since)
 	}
 }

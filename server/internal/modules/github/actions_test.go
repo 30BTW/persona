@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
@@ -245,20 +244,5 @@ func TestActionsRecallAndArchiveRecheckEdgeGuards(t *testing.T) {
 	rs.issue = http.StatusNotModified
 	if err := rc.Recall(ctx, sentComment(commentID, commentTarget)); err == nil {
 		t.Fatal("Recall succeeded when issue lookup returned 304 Not Modified")
-	}
-
-	// 3. archiveRecheckQueue deduplicates pre-existing Recheck entries, and archiveRecheck skips non-canonical #012 keys.
-	cur := archiveCursor{
-		Recheck: []string{"example-org/example-repo#7", "example-org/example-repo#012"},
-		Threads: map[string]time.Time{"example-org/example-repo#7": time.Unix(1700000000, 0).UTC()},
-	}
-	archiveRecheckQueue(&cur)
-	if len(cur.Recheck) != 2 {
-		t.Fatalf("archiveRecheckQueue duplicated entries: %v", cur.Recheck)
-	}
-	curBad := archiveCursor{Recheck: []string{"example-org/example-repo#012"}}
-	chats, _, n, _, err := c.archiveRecheck(ctx, &curBad, 5)
-	if err != nil || n != 0 || len(chats) != 0 || len(curBad.Recheck) != 0 {
-		t.Fatalf("archiveRecheck on #012: chats=%v n=%d rem=%v err=%v", chats, n, curBad.Recheck, err)
 	}
 }

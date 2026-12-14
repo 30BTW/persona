@@ -872,9 +872,7 @@ func TestThreadForgetDropsStaleInFlightRead(t *testing.T) {
 				t.Fatal("in-flight comments GET was not captured")
 			}
 
-			c.inbox.mu.Lock()
-			epoch := c.inbox.epoch
-			c.inbox.mu.Unlock()
+			_, epoch := c.inbox.Bind(t.Context())
 			if err := c.Reply(ctx, connectorwire.InboxReply{
 				Thread: "example-org/example-repo#7",
 				Last:   gh.MarkLast("1", epoch),

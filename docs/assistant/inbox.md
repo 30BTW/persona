@@ -555,8 +555,11 @@ after handling, new activity opens another. A thing whose `at` is older than its
 A new item never takes the id of an existing one (`sha1(thread, last)`): that step already made an item, perhaps handled since. If the connector says an item ended (merged, closed, replied by me), automatically handle it (`done_by` = read / replied); read elsewhere and not Needs you means `read`.
 Triage, drafting, AI twin, done state, and retention use hub's generic logic.
 
-- **GitHub** (`server/internal/modules/github/inbox.go`): with no public hub endpoint for webhooks, poll `/notifications` (unread only), following `X-Poll-Interval` (usually 60 seconds),
-  with `If-Modified-Since`; 304 fetches no details. Every 10 minutes, fetch unconditionally (reading notifications on GitHub may not change Last-Modified). Fetch PR / issue, comments, and reviews only for changed threads, up to 30 per round.
+- **GitHub** (`server/extensions/github/inbox.go`) polls `/notifications` for unread threads at the interval in `X-Poll-Interval` (usually 60 seconds).
+  A 304 skips detail reads. Every 10 minutes the poll omits `If-Modified-Since` because reading notifications on GitHub may leave `Last-Modified` unchanged.
+  Each round fetches details for up to 30 changed threads. If a page fails, details remain unread or a cursor save fails, the next poll also omits the validator.
+  The poll saves message cursors together before publishing rows. Both the direct Inbox and the default subscription read those rows through `Collect`.
+  The subscription store commits its cursor, deduplication keys and items in one transaction.
   Read up to 5 pages of 50 (only the first page sends `If-Modified-Since`). A thing counts as read elsewhere when it is missing from two list reads in a row that would have had its notification: the whole list was read (it ended on a short page),
   or, with 250 or more unread or when a later page fails, its own newest notification is newer than the oldest notification read (the list comes newest first, so it would have been there).
   GitHub pages by offset, not from a snapshot: a notification read, or moved to the top by new activity, while the poll is between pages shifts the rest, so one still unread can be on no page once. A thing missing once makes the next poll read the list in full (no `If-Modified-Since`) to settle it.
