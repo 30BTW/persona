@@ -21,6 +21,7 @@ func LabChoiceOf(v *bool) LabChoice {
 // UILabs advertises support with null until a device saves an explicit choice.
 // Older managers omit the field, so clients can keep using browser preferences.
 type UILabs struct {
+	MainContextMenu   LabChoice `json:"main_context_menu"`
 	FocusedDirections LabChoice `json:"focused_directions"`
 	TaskDetailTabs    LabChoice `json:"task_detail_tabs"`
 	RPGRoleIcons      LabChoice `json:"rpg_role_icons"`

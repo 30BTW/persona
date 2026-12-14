@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { MenuItem } from "../ui/menu-model";
-import { groupAgentMenu, groupAssistantMenu, listAgentMenu } from "./agent-menu-layout";
+import { groupAgentMenu, groupAssistantMenu, groupMainSidebarMenu, listAgentMenu } from "./agent-menu-layout";
 import { CONVERSATION_TASKS } from "./chat/conversation-header-placements";
 
 const action = (key: string): MenuItem => ({ key, label: key, onSelect: () => {} });
@@ -91,4 +91,23 @@ it("lays an Agent's sections out the same in More and in a task panel's full lis
   expect(listed.find((it) => it.key === "stop")).toMatchObject({ hint: "Esc" });
   expect(listed.find((it) => it.key === "archive")).toMatchObject({ disabled: true, detail: "busy" });
   expect(listAgentMenu([])).toEqual([]);
+});
+
+it("groups only offered context controls and keeps copy actions separate during the main chat trial", () => {
+  const items = groupAssistantMenu(["compact", "newmain", "sid", "copyinfo", "cwd"].map(action), {
+    mainContextMenu: true,
+    priorMains: [action("prior-1"), action("prior-2")],
+  });
+  expect(keys(items)).toEqual(["context", "developer"]);
+  expect(rows(items[0].children as MenuItem[])).toEqual(["compact", "newmain", "prior-1", "prior-2"]);
+  expect(rows(items[1].children as MenuItem[])).toEqual(["cwd", "copyinfo", "sid"]);
+});
+
+it("keeps pinned sidebar controls outside the trial submenus and preserves the final action", () => {
+  const items = groupMainSidebarMenu(
+    ["clear", "compact", "copy", "end"].map(action), new Set(["clear"]), [action("prior")],
+  );
+  expect(keys(items)).toEqual(["clear", "context", "developer", "end"]);
+  expect(rows(items[1].children as MenuItem[])).toEqual(["compact", "prior"]);
+  expect(rows(items[2].children as MenuItem[])).toEqual(["copy"]);
 });

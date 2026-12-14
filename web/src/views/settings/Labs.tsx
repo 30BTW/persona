@@ -27,6 +27,7 @@ import { sessionInsightsLabsSource } from "../../lib/labs-session-insights";
 import { GRAPH_NARROW_ID, graphNarrowLabsSource } from "../../lib/labs-graph-narrow";
 import { readableWorkRowsLabsSource } from "../../lib/labs-readable-work-rows";
 import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights";
+import { mainContextMenuLabsSource } from "../../lib/labs-main-context-menu";
 import { normalizeVisualAnswersDensity, visualAnswersLabsSource } from "../../lib/labs-visual-answers";
 import { healthStrengthAtlasLabsSource } from "../../lib/labs-health-strength-atlas";
 import { worktreeBuildCacheLabsSource } from "../../lib/labs-worktree-build-cache";
@@ -230,6 +231,11 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
           </div>
           <div key={`labs:assistant-worktree-build-cache:${manager}`} className="mb-6">
             <ConfigurationForm source={worktreeBuildCacheLabsSource(manager)} tocTitle={labTocTitle} />
+          </div>
+          <div key={`labs:assistant-main-context-menu:${manager}`} data-settings-group="main-context-menu-lab" className="mb-6">
+            <ConfigurationForm source={mainContextMenuLabsSource(manager)} tocTitle={labTocTitle}
+              fieldBadge={newIds.includes("main_context_menu") ? { id: "main_context_menu", content: <Pill tone="accent">{t("settings-labs.new_badge")}</Pill> } : undefined}
+            />
           </div>
           <div key={`labs:assistant-readable-work-rows:${manager}`} data-settings-group="readable-work-rows-lab" className="mb-6">
             <ConfigurationForm source={readableWorkRowsLabsSource(manager)} tocTitle={labTocTitle} />

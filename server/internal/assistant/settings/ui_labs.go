@@ -27,6 +27,7 @@ var uiLabFields = append(toolLabs,
 	uiLabField{"focused_directions", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.FocusedDirections }},
 	uiLabField{"task_detail_tabs", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.TaskDetailTabs }},
 	uiLabField{"rpg_role_icons", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.RPGRoleIcons }},
+	uiLabField{"main_context_menu", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.MainContextMenu }},
 )
 
 // UILabResets distinguishes an explicit null with an expectation from an omitted field.

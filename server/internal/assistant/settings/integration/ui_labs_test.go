@@ -13,6 +13,10 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
+func TestMainContextMenuSettings(t *testing.T) {
+	testSharedUILab(t, "main_context_menu")
+}
+
 func TestTaskDetailTabsSettings(t *testing.T) {
 	testSharedUILab(t, "task_detail_tabs")
 }

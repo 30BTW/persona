@@ -1542,6 +1542,12 @@ export interface AutoFreshSegmentSettings {
   max_tokens_max?: number;
 }
 
+export interface FormerMain {
+  machine_id: string;
+  session_id: string;
+  until: string;
+}
+
 /** The hub returns null until a choice is saved. Older hubs omit unsupported fields. */
 export type UILabChoice = boolean | null;
 
@@ -1570,6 +1576,8 @@ export interface AssistantInfo extends TodoReadMetadata {
   main?: string;
   /** The previous main chat, when automatically archived by this manager. */
   main_rotated_from?: { machine_id: string; session_id: string };
+  /** Previous main chats replaced via New main chat or Clear context, newest first. */
+  former_main?: FormerMain[];
   /** Starting sections within the same chat. Older managers omit the setting. */
   auto_fresh_segment?: AutoFreshSegmentSettings;
   timezone?: string;
@@ -1649,6 +1657,8 @@ export interface AssistantInfo extends TodoReadMetadata {
   worktree_build_cache?: boolean;
   /** Separate chats and dispatched/local work in the sidebar Labs toggle; off by default and absent from older managers. */
   sidebar_derived_nav?: boolean;
+  /** Group main-chat context controls and prior main chats under Context in the main Assistant chat menu; off by default and absent from older managers. */
+  main_context_menu?: UILabChoice;
   /** More legible chat work rows Labs toggle (#30031); off by default and absent from older managers. */
   readable_work_rows?: boolean;
   /** Absent on older hubs, null until a shared choice is saved. */

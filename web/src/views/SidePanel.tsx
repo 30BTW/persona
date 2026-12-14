@@ -16,6 +16,7 @@ import { useCloseOnBack } from "../lib/back-close";
 import { mediaMatches, NARROW, PHONE, useMedia } from "../lib/viewport";
 import { t } from "../i18n";
 import { PageBoundary } from "./PageBoundary";
+import { ConversationTasksPanel } from "./chat/ConversationTasksPanel";
 import { panelLabel, useWorkspaceRow, type WorkspaceView } from "./WorkspaceTabs";
 import "./SidePanel.css";
 
@@ -30,7 +31,6 @@ const ReviewPanel = lazy(() => import("./session/ReviewPanel").then((m) => ({ de
 const ChangesPanel = lazy(() => import("./session/ChangesPanel").then((m) => ({ default: m.ChangesPanel })));
 const LinkPanel = lazy(() => import("./link/LinkPanel").then((m) => ({ default: m.LinkPanel })));
 const ScreenPanel = lazy(() => import("./machines/ScreenPanel").then((m) => ({ default: m.ScreenPanel })));
-const ConversationTasksPanel = lazy(() => import("./chat/ConversationTasksPanel").then((m) => ({ default: m.ConversationTasksPanel })));
 const TaskPanel = lazy(() => import("./assistant/TaskPanel").then((m) => ({ default: m.TaskPanel })));
 const AgentPanel = lazy(() => import("./assistant/TaskPanel").then((m) => ({ default: m.AgentPanel })));
 const TerminalPanel = lazy(() => import("./session/TerminalPanel").then((m) => ({ default: m.TerminalPanel })));

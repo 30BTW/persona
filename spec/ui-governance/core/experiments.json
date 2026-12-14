@@ -130,6 +130,17 @@
       "exit": "Confirm all topics remain accessible in the flat view."
     },
     {
+      "id": "lab:main_context_menu",
+      "classification": "experiment",
+      "owner": "labs",
+      "hosts": [
+        "web"
+      ],
+      "stage": "trial",
+      "requiresTriState": true,
+      "exit": "Verify that switching off restores the original main chat menu and preserves chat history and pinned actions."
+    },
+    {
       "id": "lab:native_inbox_chats",
       "classification": "experiment",
       "owner": "labs",

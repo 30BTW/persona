@@ -255,7 +255,23 @@ const emit = () => listeners.forEach((l) => l());
 /** Calls `l` whenever the open panel or the back stack changes; returns the unsubscribe. */
 export const subscribePanel = sub;
 
+let sidePanelPreloader: (() => void) | null = null;
+
+/** Register the SidePanel chunk preloader from the host without pulling SidePanel into the startup bundle. */
+export function registerSidePanelPreloader(fn: () => void) {
+  sidePanelPreloader = fn;
+  return () => {
+    if (sidePanelPreloader === fn) sidePanelPreloader = null;
+  };
+}
+
+/** Warm the SidePanel chunk on user intent (hover, focus, or panel open). */
+export function preloadSidePanel() {
+  sidePanelPreloader?.();
+}
+
 export function openPanel(p: Panel | null, options?: OpenPanelOptions) {
+  if (p) preloadSidePanel();
   pendingVideo = p?.kind === "file" && options?.playVideo ? p : null;
   // a subagent's conversation is not opened (#5030): its parent's chat, at the subagent's card
   if (p?.kind === "agent") p = { ...p, sid: followSubagentLink(p.mid, p.sid) };

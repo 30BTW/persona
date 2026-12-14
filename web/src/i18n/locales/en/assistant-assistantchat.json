@@ -38,5 +38,7 @@
   "new_main": "New main chat",
   "new_main_body": "Archives the current chat as \"{title}\" under Archived. Your next message starts the new main chat.",
   "carry_summary": "Bring a summary of the old chat",
-  "carry_summary_hint": "Carries only recent messages unless you compact the context first."
+  "carry_summary_hint": "Carries only recent messages unless you compact the context first.",
+  "context_menu": "Context",
+  "previous_main_chats": "Previous main chats"
 }

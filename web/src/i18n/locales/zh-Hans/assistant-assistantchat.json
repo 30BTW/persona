@@ -38,5 +38,7 @@
   "new_main": "新建主对话",
   "new_main_body": "当前主对话将归档为「{title}」（见「已归档」），下一条消息开启新主对话。",
   "carry_summary": "附带旧对话摘要",
-  "carry_summary_hint": "未压缩时仅附带近期消息；需完整摘要请先压缩上下文。"
+  "carry_summary_hint": "未压缩时仅附带近期消息；需完整摘要请先压缩上下文。",
+  "context_menu": "上下文",
+  "previous_main_chats": "此前的主对话"
 }
