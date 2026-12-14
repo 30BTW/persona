@@ -35,14 +35,16 @@ func releaseOf(c assistantwire.IdleCompaction) assistantRelease {
 	return r
 }
 
-// assistantReleases returns the release policy of each of ids that is the main conversation and has one, from the
-// policy the manager last sent with its messages (kept on its record, so it outlives a node restart). Read without
-// n.mu held: the reaper takes n.mu and each process's lock afterwards.
+// assistantReleases returns the release policy of each managed conversation (the main conversation
+// and a direction lead attested with is_leader) that has one, from the policy the manager last sent
+// with its messages (kept on its record, so it outlives a node restart). An ordinary side
+// conversation's record never applies one even if a caller supplied a policy. Read without n.mu
+// held: the reaper takes n.mu and each process's lock afterwards.
 func (n *Node) assistantReleases(ids []string) map[string]assistantRelease {
 	out := map[string]assistantRelease{}
 	for _, id := range ids {
 		st, ok := n.state.get(id)
-		if !ok || !st.IsMain || st.IdleCompaction == nil {
+		if !ok || (!st.IsMain && !st.IsLeader) || st.IdleCompaction == nil {
 			continue
 		}
 		if r := releaseOf(st.IdleCompaction.Policy); r != (assistantRelease{}) {
@@ -399,12 +401,13 @@ func (n *Node) compactIdle(p *assistantProc) {
 	p.lastActive = startedAt
 	p.mu.Unlock()
 	n.mu.Unlock()
-	if state.IsMain {
+	managed := state.IsMain || state.IsLeader
+	if managed {
 		n.beginAutomaticCompact(p.id)
 	}
 	n.state.update(p.id, func(st *sessionState) bool {
 		st.Compaction = &proto.Compaction{State: proto.CompactionRunning, StartedAt: startedAt}
-		if st.IsMain && st.IdleCompaction != nil && !st.IdleCompaction.Attempted {
+		if (st.IsMain || st.IsLeader) && st.IdleCompaction != nil && !st.IdleCompaction.Attempted {
 			a := *st.IdleCompaction
 			a.recordAttempt(startedAt)
 			st.IdleCompaction = &a

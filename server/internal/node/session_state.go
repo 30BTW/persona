@@ -86,12 +86,16 @@ type sessionState struct {
 	Cwd               string `json:"cwd"`
 	// MCPPolicy is the third-party MCP exposure this Agent started with. Nil on a row written before the policy keeps
 	// the legacy inheritance behavior on resume; a non-nil policy is retained across restarts and launcher switches.
-	MCPPolicy               *agentMCPPolicy               `json:"mcp_policy,omitempty"`
-	TaskID                  string                        `json:"task_id,omitempty"`
-	WorkspaceID             string                        `json:"workspace_id,omitempty"`
-	WorkspaceHost           string                        `json:"workspace_host,omitempty"`
-	WorkspaceLabel          string                        `json:"workspace_label,omitempty"`
-	IsMain                  bool                          `json:"is_main,omitempty"`
+	MCPPolicy      *agentMCPPolicy `json:"mcp_policy,omitempty"`
+	TaskID         string          `json:"task_id,omitempty"`
+	WorkspaceID    string          `json:"workspace_id,omitempty"`
+	WorkspaceHost  string          `json:"workspace_host,omitempty"`
+	WorkspaceLabel string          `json:"workspace_label,omitempty"`
+	IsMain         bool            `json:"is_main,omitempty"`
+	// IsLeader attests the conversation is a current direction lead (assistant.leaders) as the
+	// manager decides, symmetric with IsMain. It gates the manager's idle/turn-end compaction
+	// state on the node; a request that merely carries an idle_compaction policy cannot set it.
+	IsLeader                bool                          `json:"is_leader,omitempty"`
 	SupervisionInstructions string                        `json:"supervision_instructions,omitempty"`
 	SupervisionRole         assistantwire.SupervisionRole `json:"supervision_role,omitempty"`
 	StyleInstructions       string                        `json:"style_instructions,omitempty"` // the tone card it runs with; never a guest's

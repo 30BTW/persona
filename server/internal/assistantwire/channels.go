@@ -260,6 +260,7 @@ type ChannelStartPayload struct {
 	Origin                  string                   `json:"origin,omitempty"`
 	OriginKnown             bool                     `json:"origin_known,omitempty"`
 	IsMain                  bool                     `json:"is_main,omitempty"`
+	IsLeader                bool                     `json:"is_leader,omitempty"`
 	MainCompactWindow       int                      `json:"main_compact_window,omitempty"`
 	FollowsSetting          bool                     `json:"follows_setting,omitempty"`
 	Public                  bool                     `json:"public,omitempty"`

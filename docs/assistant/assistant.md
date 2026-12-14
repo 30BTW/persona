@@ -1348,11 +1348,11 @@ last answered: unattended rounds do not restart that clock. Context means the la
 `input_tokens + cache_read_input_tokens + cache_creation_input_tokens`, or the post-compaction token count, not the
 cumulative totals in `result.usage` or `modelUsage`. Unknown context never triggers compaction.
 
-The manager attaches `idle_compaction: {enabled, idle_minutes, context_tokens}` to the main chat's `assistant.send`
-and `session.send` calls (with `release_minutes` / `release_tokens` once saved, next section). The node uses structured `message_source` (or the existing protected source metadata), not
-keywords in the message, to distinguish unattended messages. Older nodes ignore the optional policy; a missing
-policy from an older manager leaves delivery unchanged. Upgrade the main chat's node as well as the manager to use
-this feature.
+The manager attaches `idle_compaction: {enabled, idle_minutes, context_tokens}` to the main chat's and every current direction lead's `assistant.send`
+and `session.send` calls (with `release_minutes` / `release_tokens` once saved, next section), together with an authoritative `is_leader` attestation for the lead. The node opens the same unattended-delivery and release compaction gates for the main conversation and attested leads; a request that merely carries an `idle_compaction` policy without the manager's role attestation never opens the gate for an Inbox or ordinary side conversation. The node uses structured `message_source` (or the existing protected source metadata), not
+keywords in the message, to distinguish unattended messages. Older nodes ignore the optional policy and `is_leader`; a missing
+policy from an older manager leaves delivery unchanged. Upgrade the conversation's node as well as the manager to use
+this feature for leads.
 
 The node sends `/compact` through the same path as manual compaction and reports it in `session.compaction`. The
 unattended message is written only after the compaction command ends, not merely when its boundary is reported.
@@ -1450,12 +1450,12 @@ After a failed attempt the node waits 5 minutes before retrying. The delay doubl
 up to 4 hours. Sessions the runtime reports as permanently unreadable wait for new activity or for context to fall
 below the threshold. Those events also clear the failure count and cooldown.
 
-### Post-turn idle automatic compaction for the main conversation (#14686)
+### Post-turn idle automatic compaction for the main conversation and direction leads (#14686, leader coverage)
 
 Because Antigravity (`agy`) and other external runtimes do not run Claude Code's node-side idle reaper or
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` injection, the manager (`server/internal/assistant/main_auto_compact.go`) also
-evaluates the main conversation's context load once a turn finishes and settles idle (and re-checks if delayed
-transcript/usage updates arrive shortly after turn end while the conversation stays idle):
+evaluates the main conversation's and every current direction lead's context load once a turn finishes and settles idle (and re-checks if delayed
+transcript/usage updates arrive shortly after turn end while the conversation stays idle). Direction leads are woken every few minutes by supervision digests and rarely satisfy a long idle gap, so this post-turn evaluation is their reliable trigger; ordinary side conversations and the legacy background supervisor are excluded:
 
 - **Thresholds**: when `context_tokens` is reported and plausible, the trigger defaults to 75% of the effective
   compaction window — the smaller positive of `context_window` and `assistant.main_compact_window` (`400,000` by
@@ -1477,8 +1477,8 @@ transcript/usage updates arrive shortly after turn end while the conversation st
   notices without native compact metadata; only a recorded automatic request adds the `auto` projection, without
   inventing token counts. User commands and old manual boundaries
   keep their original attribution; failed automatic requests cannot claim a later manual boundary.
-- **Safety and silence**: the manager triggers `assistant.compact` only for the active main conversation while it is
-  confirmed idle (no running turn, background work, queued or undelivered messages, queued relays, pending interactions,
+- **Safety and silence**: the manager triggers `assistant.compact` only for the active main conversation or a current
+  direction lead while it is confirmed idle (no running turn, background work, queued or undelivered messages, queued relays, pending interactions,
   usage-limit/unrecoverable turn errors, or post-turn input within the quiet window). An in-flight latch prevents
   re-entrancy, cooldowns bound retries (`15` minutes after completion, `10` minutes after failure, `1` minute after a
   `busy`/`compacting` refusal), and `assistant.idle_auto_compact = false` disables automatic triggering.

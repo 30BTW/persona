@@ -33,8 +33,14 @@ func (s StateSnapshot) LastTokens() int           { return s.lastTokens }
 func (s StateSnapshot) PeakTokens() int           { return s.peakTokens }
 func (s StateSnapshot) LastTokenChangeRev() int64 { return s.lastTokenChangeRev }
 
+// maxTrackedSessions bounds the per-session watermark map now that the book tracks the main
+// conversation and every current direction lead (not main alone). A switch of the main chat or
+// leaders over time must not grow the map without limit; in-flight sessions are never evicted.
+const maxTrackedSessions = 128
+
 // Book tracks per-session watermarks, in-flight compaction state, cooldowns, and timing guards
-// for main-conversation automatic compaction. Its zero value is ready to use.
+// for automatic compaction of the main conversation and the direction lead conversations. Its
+// zero value is ready to use.
 type Book struct {
 	mu        sync.Mutex
 	bySession map[Ref]*state
@@ -250,14 +256,34 @@ func (b *Book) stateLocked(ref Ref) *state {
 	if st == nil {
 		st = &state{}
 		b.bySession[ref] = st
-	}
-	// Keep only the active main session entry so switching main chats leaves no unbounded map growth.
-	for k := range b.bySession {
-		if k != ref {
-			delete(b.bySession, k)
-		}
+		b.evictIdleLocked(ref)
 	}
 	return st
+}
+
+// evictIdleLocked drops finished, never-in-flight entries to keep the map bounded as the set of
+// main and leader conversations changes. It never evicts the ref being created or a session whose
+// compaction is in flight, so a tracked completion can still clear the latch.
+func (b *Book) evictIdleLocked(keep Ref) {
+	if len(b.bySession) <= maxTrackedSessions {
+		return
+	}
+	for k, st := range b.bySession {
+		if k == keep || st.inFlight {
+			continue
+		}
+		delete(b.bySession, k)
+		if len(b.bySession) <= maxTrackedSessions {
+			return
+		}
+	}
+	// Every other entry is in flight: drop the oldest non-essential one anyway to stay bounded.
+	for k := range b.bySession {
+		if k != keep {
+			delete(b.bySession, k)
+			return
+		}
+	}
 }
 
 // NoteInput records that new input was accepted for ref so a settled idle check
@@ -433,7 +459,7 @@ func (b *Book) TryCompact(ctx context.Context, host Host, ref Ref, policy Policy
 	deltaOutput := max(int(sess.OutputTokensValue())-st.baselineOutputTokens, 0)
 	b.mu.Unlock()
 	if reason == "" && !needProbe && !tokensStale && sess.ContextTokens > 0 && int(sess.ContextTokens) < threshold {
-		host.Logf("assistant main %s: automatic idle compaction skipped (context %d/%d tokens below threshold %d; incremental output %d tokens; output fallback suppressed)", shortID(ref.session), sess.ContextTokens, sess.ContextWindow, threshold, deltaOutput)
+		host.Logf("assistant %s %s: automatic idle compaction skipped (context %d/%d tokens below threshold %d; incremental output %d tokens; output fallback suppressed)", policy.LogTag(), shortID(ref.session), sess.ContextTokens, sess.ContextWindow, threshold, deltaOutput)
 	}
 
 	if reason == "" && needProbe {
@@ -600,7 +626,7 @@ func (b *Book) TryCompact(ctx context.Context, host Host, ref Ref, policy Policy
 		}
 		stillRunning := st.inFlight
 		b.mu.Unlock()
-		host.Logf("assistant main %s: automatic idle compaction started (%s)", shortID(ref.session), reason)
+		host.Logf("assistant %s %s: automatic idle compaction started (%s)", policy.LogTag(), shortID(ref.session), reason)
 		if !stillRunning {
 			return false, false
 		}
@@ -621,7 +647,7 @@ func (b *Book) TryCompact(ctx context.Context, host Host, ref Ref, policy Policy
 		st.cooldownUntil = doneAt.Add(b.failureCooldownPeriodLocked())
 	}
 	b.mu.Unlock()
-	host.Logf("assistant main %s: automatic idle compaction skipped: %v", shortID(ref.session), err)
+	host.Logf("assistant %s %s: automatic idle compaction skipped: %v", policy.LogTag(), shortID(ref.session), err)
 	if code == "compacting" {
 		return true, false
 	}

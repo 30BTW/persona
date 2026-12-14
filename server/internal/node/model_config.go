@@ -59,6 +59,12 @@ type modelExecution struct {
 	StartupContext context.Context               `json:"-"`
 	CacheKeepalive *assistantwire.CacheKeepalive `json:",omitempty"`
 	IsMain         bool                          `json:",omitempty"`
+	// IsLeader: the manager attests this is a current direction lead (assistant.leaders). It is
+	// the authoritative gate for the lead's idle/unattended-delivery compaction state; unlike a
+	// carried policy it cannot be set by a caller. It is role metadata, not a process launch
+	// setting, so it never enters the fingerprint (a lead's window already keys the process) and
+	// a role change does not restart it; the persisted sessionState.IsLeader survives restarts.
+	IsLeader bool `json:"-"`
 	// FollowsSetting: a leader/background supervisor conversation the manager sends with the main chat's model
 	// setting (#7824). With IsMain it identifies conversations that must keep their configured model;
 	// worker Agent conversations have neither flag.
@@ -457,6 +463,7 @@ func (n *Node) assistantModelDecision(ctx context.Context, id string) (string, m
 		Runtime                 string                         `json:"runtime"`
 		CacheKeepalive          *assistantwire.CacheKeepalive  `json:"cache_keepalive"`
 		IsMain                  bool                           `json:"is_main"`
+		IsLeader                bool                           `json:"is_leader"`
 		MainCompact             int                            `json:"main_compact_window"`
 		External                *proto.ExternalExecution       `json:"external"`
 		Origin                  string                         `json:"origin"`
@@ -473,7 +480,7 @@ func (n *Node) assistantModelDecision(ctx context.Context, id string) (string, m
 	if n.peer == nil || n.peer.Call(ctx, "assistant.model", map[string]any{"session_id": id}, &res) != nil {
 		return "", modelExecution{}, false
 	}
-	return res.Launcher, (modelExecution{Source: res.Source, Model: res.Model, Effort: res.Effort, UseEffort: res.ModelFingerprint != "", Fingerprint: res.ModelFingerprint, ProcFingerprint: res.ProcFingerprint, Runtime: n.externalRuntime(id, res.Launcher, res.Runtime), IsMain: res.IsMain, CacheKeepalive: res.CacheKeepalive, MainCompactWindow: res.MainCompact, External: res.External, Origin: res.Origin, OriginKnown: res.OriginKnown, InboxPermissionMode: res.InboxPermissionMode, DefaultPermissionMode: res.DefaultPermissionMode, PermissionModeExplicit: res.PermissionModeExplicit, Interactive: res.ClaudeInteractive}).withSupervision(res.SupervisionInstructions).withSupervisionRole(res.SupervisionRole).withDirectLeader(res.DirectLeader).withStyle(res.StyleInstructions), true
+	return res.Launcher, (modelExecution{Source: res.Source, Model: res.Model, Effort: res.Effort, UseEffort: res.ModelFingerprint != "", Fingerprint: res.ModelFingerprint, ProcFingerprint: res.ProcFingerprint, Runtime: n.externalRuntime(id, res.Launcher, res.Runtime), IsMain: res.IsMain, IsLeader: res.IsLeader, CacheKeepalive: res.CacheKeepalive, MainCompactWindow: res.MainCompact, External: res.External, Origin: res.Origin, OriginKnown: res.OriginKnown, InboxPermissionMode: res.InboxPermissionMode, DefaultPermissionMode: res.DefaultPermissionMode, PermissionModeExplicit: res.PermissionModeExplicit, Interactive: res.ClaudeInteractive}).withSupervision(res.SupervisionInstructions).withSupervisionRole(res.SupervisionRole).withDirectLeader(res.DirectLeader).withStyle(res.StyleInstructions), true
 }
 
 // strictProtectedExecution identifies owner-facing conversations without changing worker/task retry policy.

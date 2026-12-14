@@ -1903,7 +1903,16 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 	cfg := s.settings(ctx)
 	p["is_main"] = cfg.Main != "" && cfg.Main == sid && cfg.mainRouteMachine() == machine
 	delete(p, "idle_compaction")
-	if p["is_main"] == true {
+	role := s.compactRole(ctx, cfg, machine, sid)
+	// The idle compaction policy and the authoritative leader role ride with the main
+	// conversation and each current direction lead; the node gates unattended-delivery and
+	// release compaction on them (#15318 window alone did not open those gates for leads).
+	if role == "leader" {
+		p["is_leader"] = true
+	} else {
+		delete(p, "is_leader")
+	}
+	if role == "main" || role == "leader" {
 		p["idle_compaction"] = s.idleCompactionPolicy(ctx)
 	}
 	s.putCacheKeepalive(ctx, machine, sid, p["is_main"] == true, p)

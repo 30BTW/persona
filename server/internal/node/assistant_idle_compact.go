@@ -60,11 +60,22 @@ func (a idleCompactionState) canRetry(run *proto.Compaction, now time.Time) bool
 	return false
 }
 
+// idleCompactionManaged reports whether the manager attests the session as one held to the idle /
+// unattended-delivery compaction policy: the main conversation or a direction lead (is_leader).
+// The role is manager-authoritative and persisted; a request that merely carries an
+// idle_compaction policy never opens the gate for an Inbox or ordinary side conversation.
+func (st *sessionState) idleCompactionManaged() bool {
+	return st.IsMain || st.IsLeader
+}
+
 // Record user activity on receipt, before typing/lifecycle locks that may be held
 // by a background send waiting for compaction. A later replay cannot move it back.
 func (n *Node) noteIdleCompactionInput(id string, input idleCompactionInput) {
 	n.state.update(id, func(st *sessionState) bool {
-		if !st.IsMain {
+		// The role is manager-authoritative and persisted (IsMain/IsLeader); a policy carried on
+		// a request never opens the gate for an Inbox or ordinary side conversation. Main is
+		// admitted even without a policy (legacy managers keep its record).
+		if !st.IsMain && !st.IsLeader {
 			return false
 		}
 		a := idleCompactionState{Since: input.At}
@@ -95,7 +106,7 @@ func (n *Node) recordIdleCompactionContext(id string, tokens int) {
 		return
 	}
 	n.state.update(id, func(st *sessionState) bool {
-		if !st.IsMain || st.IdleCompaction == nil || st.IdleCompaction.Tokens == tokens {
+		if !st.idleCompactionManaged() || st.IdleCompaction == nil || st.IdleCompaction.Tokens == tokens {
 			return false
 		}
 		a := *st.IdleCompaction
@@ -147,7 +158,7 @@ func (n *Node) idleCompactBeforeInput(ctx context.Context, p *assistantProc) err
 		now := time.Now().UTC()
 		start := false
 		n.state.update(p.id, func(st *sessionState) bool {
-			if !st.IsMain || st.IdleCompaction == nil {
+			if !st.idleCompactionManaged() || st.IdleCompaction == nil {
 				return false
 			}
 			a := *st.IdleCompaction
