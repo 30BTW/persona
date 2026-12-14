@@ -734,4 +734,75 @@ class HttpExtensionManagementTest {
             )
         }
     }
+
+    @Test fun extensionClientPlatformsAndUnsupportedClientErrorRoundTripOverHttp() = withHub(legacy = false) { server, api ->
+        server.enqueue(
+            MockResponse().setBody(
+                """{"markets":[],"extensions":[
+                    {"market":"official","id":"web-only","name":"Web Board","version":"1.2.0","clients":["web"]},
+                    {"market":"official","id":"classic","name":"Classic","version":"1.0.0"}
+                ]}"""
+            )
+        )
+        val catalog = api.catalog()
+        assertEquals(listOf("web"), catalog.extensions.first { it.id == "web-only" }.clients)
+        assertEquals(null, catalog.extensions.first { it.id == "classic" }.clients)
+        server.takeRequest()
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"preview_id":"pv-1","manifest":{"id":"web-only","name":"Web Board","version":"1.2.0","clients":["web","mac"]},"permissions":[],"permissions_digest":"sha256:123"}"""
+            )
+        )
+        val preview = api.previewFromMarket("official", "web-only")
+        assertEquals(listOf("web", "mac"), preview.manifest?.clients)
+        server.takeRequest()
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"extensions":[
+                    {"id":"web-only","name":"Web Board","kind":"ui","status":"running","clients":["web"]},
+                    {"id":"classic","name":"Classic","kind":"ui","status":"running"}
+                ],"can_install":true,"markets":true}"""
+            )
+        )
+        val listing = api.listing()
+        assertEquals(listOf("web"), listing.extensions.first { it.id == "web-only" }.clients)
+        assertEquals(null, listing.extensions.first { it.id == "classic" }.clients)
+        server.takeRequest()
+
+        server.enqueue(
+            MockResponse().setBody(
+                """{"id":"web-only","name":"Web Board","kind":"ui","status":"running","clients":["web","ios"],"permissions":[]}"""
+            )
+        )
+        val detail = api.extension("web-only")
+        assertEquals(listOf("web", "ios"), detail.extension.clients)
+        server.takeRequest()
+
+        val hubNotice = "This extension view isn’t available on this device."
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"code":"unsupported_client","error":"$hubNotice"}"""))
+        val renderFailure = runCatching { api.renderUi("web-only", "board") }.exceptionOrNull()
+        assertTrue(renderFailure is ExtensionUiUnsupported)
+        assertEquals(hubNotice, (renderFailure as ExtensionUiUnsupported).clientMessage)
+        val renderRequest = server.takeRequest()
+        assertTrue(renderRequest.body.readUtf8().contains(""""platform":"android""""))
+
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"code":"unsupported_client","error":"$hubNotice"}"""))
+        val actionFailure = runCatching { api.uiAction("web-only", "board", "open") }.exceptionOrNull()
+        assertTrue(actionFailure is ExtensionUiUnsupported)
+        assertEquals(hubNotice, (actionFailure as ExtensionUiUnsupported).clientMessage)
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"code":"unsupported_client","error":""}"""))
+        val emptyMessageFailure = runCatching { api.renderUi("web-only", "board") }.exceptionOrNull()
+        assertTrue(emptyMessageFailure is ExtensionUiUnsupported)
+        assertEquals("", (emptyMessageFailure as ExtensionUiUnsupported).clientMessage)
+        server.takeRequest()
+
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"code":"unsupported","error":"not my gateway"}"""))
+        val gatewayFailure = runCatching { api.renderUi("example-gateway", "other") }.exceptionOrNull()
+        assertTrue(gatewayFailure is ExtensionUiUnsupported)
+        assertEquals(null, (gatewayFailure as ExtensionUiUnsupported).clientMessage)
+    }
 }

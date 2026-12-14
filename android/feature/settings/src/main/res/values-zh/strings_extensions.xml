@@ -469,4 +469,11 @@
     <string name="settings_ext_entry_remove_body">保存时将删除此条目及其已保存的密钥。</string>
     <string name="settings_ext_entry_remove_confirm">移除条目</string>
     <string name="settings_ext_model_title">使用的模型</string>
+    <string name="settings_ext_client_ios">iPhone 和 iPad</string>
+    <string name="settings_ext_client_mac">Mac</string>
+    <string name="settings_ext_client_android">Android</string>
+    <string name="settings_ext_client_web">网页端</string>
+    <string name="settings_ext_client_only">仅支持%1$s</string>
+    <string name="settings_ext_client_unavailable">请在支持的设备上打开扩展页面。你仍可在此管理扩展。</string>
+    <string name="settings_ext_view_unsupported_client">此设备无法打开这个扩展界面。</string>
 </resources>

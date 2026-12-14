@@ -754,9 +754,14 @@ data class ExtensionFileLines(
 
 /**
  * The extension says the launcher's gateway is not its own (404 `{code: "unsupported"}`, a section without `hosts` is
- * listed on every launcher): the section is hidden, not an error.
+ * listed on every launcher): the section is hidden, not an error. When the hub rejects the current client platform
+ * (404 `{code: "unsupported_client"}`), [clientMessage] carries the hub's notice (empty if omitted) so a direct
+ * extension page can display an unsupported-device message instead of hiding silently.
  */
-class ExtensionUiUnsupported : Exception("unsupported")
+class ExtensionUiUnsupported(
+    message: String = "unsupported",
+    val clientMessage: String? = null,
+) : Exception(message)
 
 /**
  * The hub has no such thing to draw for (404 `not_found`): a machine's section for a machine it does not know (one of

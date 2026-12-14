@@ -1014,6 +1014,8 @@ internal data class ExtensionViewState(
      * section: the section is not drawn at all.
      */
     val unsupported: Boolean = false,
+    /** Non-null when the hub rejected the current client platform (`404 {code: "unsupported_client"}`). */
+    val unsupportedMessage: String? = null,
     /** When the view was last drawn (or tried), for `refresh_after`. */
     val drawnAt: Long? = null,
     /** What the search box holds now (UI version 3); null: as the view says. */
@@ -1144,11 +1146,13 @@ internal class ExtensionViewModel(
             val view = pageRequest { api.renderUi(extension, ui, context, currentState()) }
             // drawn again for the same page: the diffs loaded since stay (UI version 5)
             mutable.update {
-                it.withSnapshot(view, resetThrough).copy(error = null, failure = null, unsupported = false)
+                it.withSnapshot(view, resetThrough).copy(error = null, failure = null, unsupported = false, unsupportedMessage = null)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: ExtensionUiUnsupported) { mutable.update { it.copy(unsupported = true, error = null) } }
-        catch (_: ExtensionUiNotFound) { mutable.update { it.copy(unsupported = true, error = null) } }
+        catch (error: ExtensionUiUnsupported) {
+            mutable.update { it.copy(unsupported = true, unsupportedMessage = error.clientMessage, error = null, failure = null) }
+        }
+        catch (_: ExtensionUiNotFound) { mutable.update { it.copy(unsupported = true, unsupportedMessage = null, error = null, failure = null) } }
         catch (error: Exception) { mutable.update { it.copy(error = ExtensionFailure(R.string.settings_ext_load_failed, failureReasonText(error)), failure = error) } }
         finally { mutable.update { it.copy(loading = false, drawnAt = now()) } }
     }
@@ -1366,8 +1370,15 @@ internal class ExtensionViewModel(
             }
             ExtensionActionOutcome(result.toast?.takeIf { it.isNotBlank() }, result.openUrl?.takeIf(opens), push = result.push, pop = result.pop)
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: ExtensionUiUnsupported) {
-            mutable.update { it.copy(unsupported = true) }
+        catch (error: ExtensionUiUnsupported) {
+            mutable.update {
+                it.copy(
+                    view = if (error.clientMessage != null) null else it.view,
+                    unsupported = true,
+                    unsupportedMessage = error.clientMessage,
+                    error = null,
+                )
+            }
             ExtensionActionOutcome()
         } catch (error: Exception) {
             ExtensionActionOutcome(error = ExtensionFailure(R.string.settings_ext_action_failed, failureReasonText(error)))

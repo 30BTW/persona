@@ -284,9 +284,11 @@ class HttpExtensionManagement internal constructor(
     }
 
     /**
-     * An extension that says the launcher's gateway is not its own answers 404 `unsupported`: the section is hidden. 404
-     * `not_found` is a machine (or extension) the hub does not know: [ExtensionUiNotFound]. 403 is a device that may only read
-     * and answer: [ExtensionUiForbidden].
+     * An extension that says the launcher's gateway is not its own answers 404 `unsupported`: the section is hidden.
+     * 404 `unsupported_client` means the view does not support this client platform: [ExtensionUiUnsupported] carries
+     * [ExtensionUiUnsupported.clientMessage] so direct pages show the hub's notice while embedded slots still hide.
+     * 404 `not_found` is a machine (or extension) the hub does not know: [ExtensionUiNotFound]. 403 is a device that
+     * may only read and answer: [ExtensionUiForbidden].
      */
     private suspend fun uiCall(extension: String, ui: String, body: JsonObject): String = try {
         // the source subscription pages (#2041) are the manager's own, drawn and pressed as an extension's page
@@ -294,6 +296,10 @@ class HttpExtensionManagement internal constructor(
             readTimeoutSeconds = UI_READ_TIMEOUT_SECONDS)
     } catch (failure: HubFailure) {
         if (failure.status == 404 && failure.code == "unsupported") throw ExtensionUiUnsupported()
+        if (failure.status == 404 && failure.code == "unsupported_client") {
+            val clientMessage = failure.message.takeUnless { it.isBlank() || it == "HTTP ${failure.status}" }.orEmpty()
+            throw ExtensionUiUnsupported(message = clientMessage.ifEmpty { "unsupported_client" }, clientMessage = clientMessage)
+        }
         if (failure.status == 404 && failure.code == "not_found") throw ExtensionUiNotFound(failure.message)
         if (failure.status == 403) throw ExtensionUiForbidden(failure.message)
         throw failure

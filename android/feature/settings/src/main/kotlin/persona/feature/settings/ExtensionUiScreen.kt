@@ -5,6 +5,7 @@ import android.app.KeyguardManager
 import android.content.Intent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.core.app.RemoteInput
 import androidx.compose.foundation.layout.Arrangement
@@ -406,6 +407,12 @@ private fun LazyListScope.viewStatus(key: String, state: ExtensionViewState, onR
         state.view == null && state.error != null -> item("$key-error") {
             JNotice(state.error.text(), Modifier.padding(top = Tokens.Space.m), status = Status.NeedsYou,
                 actionLabel = stringResource(R.string.settings_ext_retry), onAction = onRetry)
+        }
+        state.view == null && state.unsupportedMessage != null -> item("$key-unsupported-client") {
+            JNotice(
+                state.unsupportedMessage.ifBlank { stringResource(R.string.settings_ext_view_unsupported_client) },
+                Modifier.padding(top = Tokens.Space.m).testTag("extension-ui-unsupported-client"),
+            )
         }
         state.view == null && !state.unsupported -> item("$key-loading") { JLoading() }
         state.error != null -> item("$key-error") {
