@@ -2,12 +2,14 @@ package backup
 
 import (
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/managerconf"
 )
 
@@ -95,5 +97,43 @@ func TestControlledBackupRotationProtectsActiveSnapshotAfterClockRollback(t *tes
 	}
 	if _, err := os.Stat(active); !errors.Is(err, os.ErrNotExist) {
 		fatalf(t, "retired snapshot was not rotated: %v", err)
+	}
+}
+
+func TestControlledSnapshotBindsManagerSchema(t *testing.T) {
+	it := newPostgresIntegration(t)
+	it.exec(t, it.manager, "CREATE SCHEMA private")
+	target := it.manager
+	u, err := url.Parse(target.URL)
+	if err != nil {
+		fatal(t, err)
+	}
+	q := u.Query()
+	q.Set("search_path", "private")
+	u.RawQuery = q.Encode()
+	target.URL = u.String()
+	d, err := db.Attach(it.ctx, target.URL, db.ManagerSet)
+	if err != nil {
+		fatal(t, err)
+	}
+	id, err := d.Identity(it.ctx)
+	d.Close()
+	if err != nil {
+		fatal(t, err)
+	}
+	dir := t.TempDir()
+	archive, err := NewManagerControlledBackup(dir, "old", "new", filepath.Join(dir, "state.json"), "")
+	if err != nil {
+		fatal(t, err)
+	}
+	save := func(target Target) error {
+		return archive.Save(it.ctx, filepath.Join(dir, "backups", "snapshot-bound"), nil,
+			[]ControlledDatabase{NewControlledDatabase(target, id, 1, 3)}, nil)
+	}
+	if err := save(it.manager); err == nil || !strings.Contains(err.Error(), "different from the verified") {
+		fatalf(t, "dumped a different schema: %v", err)
+	}
+	if err := save(target); err != nil {
+		fatal(t, err)
 	}
 }

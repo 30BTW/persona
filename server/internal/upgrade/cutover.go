@@ -69,7 +69,9 @@ func (p *CutoverPlan) Select(ctx context.Context, active *db.DB, ledger db.Migra
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(p.changes, func(c databaseChange) bool { return c.Identity == identity || c.Part == track.String() }) {
+	if slices.ContainsFunc(p.changes, func(c databaseChange) bool {
+		return db.SamePhysicalDatabase(c.Identity, identity) || c.Part == track.String()
+	}) {
 		return errors.New("controlled migrations require one active database per track")
 	}
 	p.changes = append(p.changes, databaseChange{Part: track.String(), Identity: identity, From: live, To: from + 1})
@@ -112,7 +114,7 @@ func VerifySplitManager(ctx context.Context, hub, manager *db.DB) error {
 	if err != nil {
 		return err
 	}
-	if hubID != managerID {
+	if !db.SamePhysicalDatabase(hubID, managerID) {
 		if in == hubID && out == managerID {
 			return nil
 		}

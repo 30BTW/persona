@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -471,5 +473,58 @@ func assertCutoverFailure(t *testing.T, state upgrade.InstallState, operation, d
 	if err := json.Unmarshal(raw, &diagnostic); err != nil || !strings.Contains(diagnostic.Reason, operation) ||
 		diagnostic.Backup != destination || !slices.Contains(diagnostic.Previous, previous) {
 		t.Fatalf("incomplete recovery diagnostic: %s, %v", raw, err)
+	}
+}
+
+func TestSplitManagerRequiresDifferentPhysicalDatabase(t *testing.T) {
+	base := os.Getenv(dbtest.Env)
+	if base == "" {
+		t.Skip("requires a disposable PostgreSQL cluster")
+	}
+	ctx := t.Context()
+	raw, drop, err := dbtest.Own(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drop()
+	if raw == base {
+		t.Skip("requires an isolated database")
+	}
+	hub, err := db.Open(ctx, raw, db.HubSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	conn, err := pgx.Connect(ctx, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.Exec(ctx, `CREATE SCHEMA alternate;
+		CREATE TABLE alternate.manager_moved(direction text, peer text);
+		INSERT INTO alternate.manager_moved VALUES ('in','fresh install')`)
+	if err := errors.Join(err, conn.Close(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", "alternate")
+	u.RawQuery = q.Encode()
+	manager, err := db.Attach(ctx, u.String(), db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	if err := upgrade.VerifySplitManager(ctx, hub, manager); err == nil {
+		t.Error("treated two schemas as independent databases")
+	}
+	var plan upgrade.CutoverPlan
+	if err := selectTransition(ctx, &plan, hub, db.HubMigrationTrack()); err != nil {
+		t.Fatal(err)
+	}
+	if err := selectTransition(ctx, &plan, manager, db.ManagerMigrationTrack()); err == nil || !strings.Contains(err.Error(), "one active database") {
+		t.Fatalf("selected the same database twice: %v", err)
 	}
 }

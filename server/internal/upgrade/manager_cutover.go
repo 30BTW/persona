@@ -2,8 +2,11 @@ package upgrade
 
 import (
 	"encoding/hex"
+	"fmt"
 	"path/filepath"
+	"slices"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/update"
 )
 
@@ -48,4 +51,37 @@ func (i SwitchIntent) MatchesManagerProgram(build update.Build, path, sha string
 
 func (i SwitchIntent) ManagerVersions() (from, to string) {
 	return i.material.Manager.FromVersion, i.material.Manager.ToVersion
+}
+
+// ManagerChain reports whether the selected Manager transition needs a range-aware writer.
+func (p CutoverPlan) ManagerChain() bool {
+	c := p.changeFor(db.ManagerMigrationTrack().String())
+	return c.To > c.From+1
+}
+
+// CheckManagerHandoff compares the stopped writer's record with the candidate's
+// declaration. A legacy record without a destination can cover just one step.
+func (p CutoverPlan) CheckManagerHandoff(from int64) error {
+	c := p.changeFor(db.ManagerMigrationTrack().String())
+	if err := validatePredecessor(db.ManagerMigrationTrack(), from); err != nil {
+		return err
+	}
+	if c.From < db.BaselineGeneration || c.From > from || c.Identity == "" || c.target() != from+1 {
+		return fmt.Errorf("%w: Manager journal selects %d to %d, expected target %d", ErrInstallTransition, c.From, c.To, from+1)
+	}
+	return nil
+}
+
+// BindManagerTarget carries the admitted identity into each advisory-locked
+// transaction without changing the candidate's shared registry.
+func (p CutoverPlan) BindManagerTarget(registry Registry) Registry {
+	identity := p.changeFor(db.ManagerMigrationTrack().String()).Identity
+	registry.units = slices.Clone(registry.units)
+	for i := range registry.units {
+		m := &registry.units[i].migration
+		if m.Track == db.ManagerMigrationTrack() {
+			*m = m.ForStandaloneManager(identity)
+		}
+	}
+	return registry
 }

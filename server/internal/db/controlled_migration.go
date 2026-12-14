@@ -38,6 +38,30 @@ type ControlledMigration struct {
 	RequiredMigrations []string
 	Transform          func(context.Context, MigrationSQL) error
 	Assert             func(context.Context, MigrationSQL) error
+	standaloneManager  string
+}
+
+// ForStandaloneManager binds a copy of a step to the stopped Manager's recovery set.
+func (m ControlledMigration) ForStandaloneManager(identity string) ControlledMigration {
+	m.standaloneManager = identity
+	return m
+}
+
+// RequirePrivateManagerDatabase checks the whole database because pg_dump and
+// restore cover every schema, including Hub tables outside the Manager's path.
+func RequirePrivateManagerDatabase(ctx context.Context, q queryRower) error {
+	var shared bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (
+		SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relname = ANY($1::text[]) AND c.relkind IN ('r','p','f','v','m')
+		AND left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema')`, hubOnlyTables()).Scan(&shared)
+	if err != nil {
+		return err
+	}
+	if shared {
+		return errors.New("controlled Manager upgrades require a separate database")
+	}
+	return nil
 }
 
 func (m ControlledMigration) Validate() error {
@@ -87,6 +111,21 @@ func ApplyControlledMigration(ctx context.Context, d *DB, m ControlledMigration,
 		layout, err := readMigrationLayout(ctx, tx)
 		if err != nil {
 			return err
+		}
+		if m.standaloneManager != "" {
+			identity, err := layout.identity(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if identity != m.standaloneManager {
+				return fmt.Errorf("%w: standalone Manager database or schema changed", ErrMigrationPrerequisite)
+			}
+			if err := RequirePrivateManagerDatabase(ctx, tx); err != nil {
+				return err
+			}
+			if err := layout.useMigrationSchema(ctx, tx); err != nil {
+				return err
+			}
 		}
 		if !layout.split {
 			return ErrMigrationPrerequisite
