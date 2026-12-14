@@ -23,7 +23,7 @@
     <string name="settings_search_about_aliases">App 版本 检查更新 APK 安装</string>
     <string name="settings_search_connection_aliases">Hub hub 服务器 状态 诊断 网络 配对 地址</string>
     <string name="settings_search_appearance_aliases">风格 主题 颜色 深色 浅色 外观 密度 紧凑 边距 侧边栏 分开 合并 侧栏图标 侧边栏图标 单色 彩色 图标与导航 侧栏展开对话任务与 Agent 要你处理 自动展开 主对话 回车 回车键 键盘 发送 生成速度 速度 TPS tok/s 吐字速度</string>
-    <string name="settings_search_assistant_aliases">助手资料 记忆 自动整理 关于我 人设 定时任务 自动督办消息 任务跟进 常驻记忆 记忆容量 4 KB 8 KB 16 KB 时区 通知</string>
+    <string name="settings_search_assistant_aliases">助手资料 记忆 自动整理 关于我 人设 定时任务 自动督办消息 任务跟进 常驻记忆 记忆容量 4 KB 8 KB 16 KB 时区 通知 验收落地 守卫 后续待办 跨对话交接 结构化交接</string>
     <string name="settings_model_add_provider">添加供应商</string>
     <string name="settings_model_how_runs">模型运行方式</string>
     <string name="settings_model_how_runs_detail">在模型供应商中管理凭据和连接方式。更换模型不会改变界面或已开启的功能。</string>

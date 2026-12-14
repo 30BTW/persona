@@ -482,4 +482,84 @@ class AssistantConfigTest {
             assertEquals(20, mismatched.idleReleaseMinutes)
         }
     }
+
+    @Test fun acceptLandingGuardsRoundTripSparselyWithScopedManagerAndLegacyHub(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val api = HttpAssistantManagement(server.url("/").toString(), "test-token", OkHttpClient()).forManager("work")
+
+            // 1. Modern hub reports all three guards default-off alongside other assistant settings.
+            server.enqueue(
+                MockResponse().setBody(
+                    """{"manager":"work","machine_id":"laptop","delivery_gate":"merged","accept_goal_landing_check":false,"accept_unlanded_followup_required":false,"handoff_requires_structure":false}""",
+                ),
+            )
+            val initial = api.config()
+            val getReq = server.takeRequest()
+            assertEquals("GET", getReq.method)
+            assertEquals("work", getReq.getHeader(ManagerHeader))
+            assertEquals("work", getReq.requestUrl?.queryParameter(ManagerQuery))
+            assertEquals("merged", initial.deliveryGate)
+            assertEquals(false, initial.acceptGoalLandingCheck)
+            assertEquals(false, initial.acceptUnlandedFollowupRequired)
+            assertEquals(false, initial.handoffRequiresStructure)
+
+            // 2. Toggling each guard sends ONLY that single field and preserves every other setting.
+            val cases = listOf(
+                Triple(
+                    AssistantConfigUpdate(acceptGoalLandingCheck = true),
+                    """{"accept_goal_landing_check":true}""",
+                    """{"manager":"work","delivery_gate":"merged","accept_goal_landing_check":true,"accept_unlanded_followup_required":false,"handoff_requires_structure":false}""",
+                ),
+                Triple(
+                    AssistantConfigUpdate(acceptUnlandedFollowupRequired = true),
+                    """{"accept_unlanded_followup_required":true}""",
+                    """{"manager":"work","delivery_gate":"merged","accept_goal_landing_check":true,"accept_unlanded_followup_required":true,"handoff_requires_structure":false}""",
+                ),
+                Triple(
+                    AssistantConfigUpdate(handoffRequiresStructure = true),
+                    """{"handoff_requires_structure":true}""",
+                    """{"manager":"work","delivery_gate":"merged","accept_goal_landing_check":true,"accept_unlanded_followup_required":true,"handoff_requires_structure":true}""",
+                ),
+                Triple(
+                    AssistantConfigUpdate(acceptGoalLandingCheck = false),
+                    """{"accept_goal_landing_check":false}""",
+                    """{"manager":"work","delivery_gate":"merged","accept_goal_landing_check":false,"accept_unlanded_followup_required":true,"handoff_requires_structure":true}""",
+                ),
+            )
+            for ((update, expectedWire, responseBody) in cases) {
+                server.enqueue(MockResponse().setBody(responseBody))
+                val saved = api.updateConfig(update)
+                val putReq = server.takeRequest()
+                assertEquals("PUT", putReq.method)
+                assertEquals("/api/v1/assistant?manager=work", putReq.path)
+                assertEquals("work", putReq.getHeader(ManagerHeader))
+                assertEquals(expectedWire, putReq.body.readUtf8())
+                assertEquals("merged", saved.deliveryGate)
+                update.acceptGoalLandingCheck?.let { assertEquals(it, saved.acceptGoalLandingCheck) }
+                update.acceptUnlandedFollowupRequired?.let { assertEquals(it, saved.acceptUnlandedFollowupRequired) }
+                update.handoffRequiresStructure?.let { assertEquals(it, saved.handoffRequiresStructure) }
+            }
+
+            // 3. Server refusal surfaces cleanly as HubFailure so the settings controller can roll back.
+            server.enqueue(MockResponse().setResponseCode(500).setBody("""{"error":"database busy"}"""))
+            val failure = runCatching {
+                api.updateConfig(AssistantConfigUpdate(handoffRequiresStructure = false))
+            }.exceptionOrNull()
+            assertTrue(failure is HubFailure)
+            assertEquals(500, (failure as HubFailure).status)
+            assertEquals("""{"handoff_requires_structure":false}""", server.takeRequest().body.readUtf8())
+
+            // 4. Older hub omitting the three fields decodes safely to null with effective default false.
+            server.enqueue(MockResponse().setBody("""{"manager":"work","delivery_gate":"merged"}"""))
+            val older = api.config()
+            server.takeRequest()
+            assertNull(older.acceptGoalLandingCheck)
+            assertNull(older.acceptUnlandedFollowupRequired)
+            assertNull(older.handoffRequiresStructure)
+            assertFalse(older.acceptGoalLandingCheckEnabled)
+            assertFalse(older.acceptUnlandedFollowupRequiredEnabled)
+            assertFalse(older.handoffRequiresStructureEnabled)
+            Unit
+        }
+    }
 }

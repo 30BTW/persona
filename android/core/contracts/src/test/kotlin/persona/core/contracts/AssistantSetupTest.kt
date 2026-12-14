@@ -563,4 +563,64 @@ class AssistantSetupTest {
         assertEquals(25, sparse.getValue("agy_idle_auto_compact_minutes").jsonPrimitive.int)
         assertEquals(30, sparse.getValue("idle_release_minutes").jsonPrimitive.int)
     }
+
+    @Test fun acceptLandingGuardsDecodeStrictlyDefaultOffAndWriteSparseUpdates() {
+        // Older hub omitting all three fields decodes safely to null with effective default false.
+        val older = JsonCodec.decodeFromJsonElement<AssistantConfig>(buildJsonObject { })
+        assertNull(older.acceptGoalLandingCheck)
+        assertNull(older.acceptUnlandedFollowupRequired)
+        assertNull(older.handoffRequiresStructure)
+        assertFalse(older.acceptGoalLandingCheckEnabled)
+        assertFalse(older.acceptUnlandedFollowupRequiredEnabled)
+        assertFalse(older.handoffRequiresStructureEnabled)
+
+        // Explicit nulls and malformed non-boolean payloads degrade cleanly to null / false.
+        val malformed = JsonCodec.decodeFromJsonElement<AssistantConfig>(
+            buildJsonObject {
+                put("accept_goal_landing_check", kotlinx.serialization.json.JsonNull)
+                put("accept_unlanded_followup_required", "true")
+                put("handoff_requires_structure", 1)
+            },
+        )
+        assertNull(malformed.acceptGoalLandingCheck)
+        assertNull(malformed.acceptUnlandedFollowupRequired)
+        assertNull(malformed.handoffRequiresStructure)
+        assertFalse(malformed.acceptGoalLandingCheckEnabled)
+        assertFalse(malformed.acceptUnlandedFollowupRequiredEnabled)
+        assertFalse(malformed.handoffRequiresStructureEnabled)
+
+        // Supporting hub reporting explicit false/true decodes each switch independently.
+        val modern = JsonCodec.decodeFromJsonElement<AssistantConfig>(
+            buildJsonObject {
+                put("accept_goal_landing_check", true)
+                put("accept_unlanded_followup_required", false)
+                put("handoff_requires_structure", true)
+            },
+        )
+        assertEquals(true, modern.acceptGoalLandingCheck)
+        assertEquals(false, modern.acceptUnlandedFollowupRequired)
+        assertEquals(true, modern.handoffRequiresStructure)
+        assertTrue(modern.acceptGoalLandingCheckEnabled)
+        assertFalse(modern.acceptUnlandedFollowupRequiredEnabled)
+        assertTrue(modern.handoffRequiresStructureEnabled)
+
+        // Each update writes only its own JSON key (sparse update, never clears sibling fields).
+        for ((update, key, expected) in listOf(
+            Triple(AssistantConfigUpdate(acceptGoalLandingCheck = true), "accept_goal_landing_check", true),
+            Triple(AssistantConfigUpdate(acceptGoalLandingCheck = false), "accept_goal_landing_check", false),
+            Triple(AssistantConfigUpdate(acceptUnlandedFollowupRequired = true), "accept_unlanded_followup_required", true),
+            Triple(AssistantConfigUpdate(acceptUnlandedFollowupRequired = false), "accept_unlanded_followup_required", false),
+            Triple(AssistantConfigUpdate(handoffRequiresStructure = true), "handoff_requires_structure", true),
+            Triple(AssistantConfigUpdate(handoffRequiresStructure = false), "handoff_requires_structure", false),
+        )) {
+            val encoded = JsonCodec.encodeToJsonElement(update).jsonObject
+            assertEquals(setOf(key), encoded.keys)
+            assertEquals(expected, encoded.getValue(key).jsonPrimitive.boolean)
+        }
+
+        val empty = JsonCodec.encodeToJsonElement(AssistantConfigUpdate()).jsonObject
+        assertFalse("accept_goal_landing_check" in empty)
+        assertFalse("accept_unlanded_followup_required" in empty)
+        assertFalse("handoff_requires_structure" in empty)
+    }
 }

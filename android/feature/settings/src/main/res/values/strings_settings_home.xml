@@ -23,7 +23,7 @@
     <string name="settings_search_about_aliases">app version check update APK install</string>
     <string name="settings_search_connection_aliases">Hub server status diagnostics network pairing address</string>
     <string name="settings_search_appearance_aliases">style theme color dark light density compact margins appearance sidebar separate merged sidebar icons monochrome colored icons &amp; navigation expand tasks agents in sidebar needs you auto open main chat tray return enter keyboard send token speed tps tok/s throughput</string>
-    <string name="settings_search_assistant_aliases">assistant profile memory dreaming about me persona notes routine scheduled supervision mode follow-up standing memory 4 KB 8 KB 16 KB timezone quiet dashboards</string>
+    <string name="settings_search_assistant_aliases">assistant profile memory dreaming about me persona notes routine scheduled supervision mode follow-up standing memory 4 KB 8 KB 16 KB timezone quiet dashboards acceptance landing guard goal check structured handoff</string>
     <string name="settings_model_add_provider">Add provider</string>
     <string name="settings_model_how_runs">How models run</string>
     <string name="settings_model_how_runs_detail">Manage credentials and how each provider connects in Model providers. Changing a model does not change your interface or enabled features.</string>

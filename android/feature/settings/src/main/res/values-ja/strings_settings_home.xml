@@ -23,7 +23,7 @@
     <string name="settings_search_about_aliases">アプリ バージョン 更新 APK インストール</string>
     <string name="settings_search_connection_aliases">ハブ サーバー 状態 診断 ネットワーク ペアリング アドレス</string>
     <string name="settings_search_appearance_aliases">スタイル テーマ 色 ダーク ライト 外観 密度 コンパクト 余白 サイドバー 分ける まとめる サイドバーのアイコン モノクロ カラー アイコンとナビゲーション サイドバーでタスクとエージェントを展開 要対応 自動展開 メインチャット Return Enter キーボード 送信 生成速度 トークン速度 TPS tok/s</string>
-    <string name="settings_search_assistant_aliases">アシスタント メモリ 自動整理 私について ペルソナ 定期タスク 自動の進捗確認メッセージ フォロー 常駐メモリ メモリ容量 4 KB 8 KB 16 KB タイムゾーン</string>
+    <string name="settings_search_assistant_aliases">アシスタント メモリ 自動整理 私について ペルソナ 定期タスク 自動の進捗確認メッセージ フォロー 常駐メモリ メモリ容量 4 KB 8 KB 16 KB タイムゾーン 受け入れ 着地確認 フォローアップ 構造化 引き継ぎ</string>
     <string name="settings_model_add_provider">プロバイダーを追加</string>
     <string name="settings_model_how_runs">モデルの実行方法</string>
     <string name="settings_model_how_runs_detail">モデルプロバイダーで認証情報や接続方法を管理します。モデルを変更しても、表示や有効な機能は変わりません。</string>

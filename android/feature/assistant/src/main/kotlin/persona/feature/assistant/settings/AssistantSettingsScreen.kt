@@ -244,6 +244,9 @@ private fun AssistantSettingsDetails(
         onReadonlyMode = { mode -> scope.launch { val _ = controller.setReadonlyMode(mode) } },
         onStartRequestedTasks = { on -> scope.launch { val _ = controller.setStartRequestedTasks(on) } },
         onDeliveryGate = { gate -> scope.launch { val _ = controller.setDeliveryGate(gate) } },
+        onAcceptLandingGuard = { guard, on ->
+            scope.launch { val _ = controller.setAcceptLandingGuard(guard, on, expectedOwner = owner) }
+        },
         onWorkspacePreference = { pref -> scope.launch { val _ = controller.setTaskWorkspacePreference(pref) } },
         onTaskLessons = { on -> scope.launch { val _ = controller.setTaskLessons(on, expectedOwner = owner) } },
         onAgentTasks = { on -> scope.launch { val _ = controller.setAgentTasks(on) } },
@@ -422,8 +425,8 @@ internal fun dashboardsShown(features: Set<String>, owner: String, defaultManage
     AssistantPagesFeature in features && owner == (defaultManager ?: persona.core.contracts.api.ManagerRoster.ASSISTANT_MANAGER)
 
 @Composable
-internal fun Caption(text: String) {
-    Text(text, Modifier.padding(top = Tokens.Space.s, start = Tokens.Space.xs, end = Tokens.Space.xs),
+internal fun Caption(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier.padding(top = Tokens.Space.s, start = Tokens.Space.xs, end = Tokens.Space.xs),
         style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3)
 }
 

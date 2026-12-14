@@ -230,6 +230,13 @@ data class AssistantConfig(
     @SerialName("claude_interactive") val claudeInteractive: Boolean? = null,
     /** Opt-in Agent-owned durable waits (`wait_until`); null on an older hub that omits it. */
     @SerialName("wait_until") val waitUntil: Boolean? = null,
+    /** Opt-in deterministic accept-landing guards (#30002, #30007): all off by default; null on an older hub that omits them. */
+    @Serializable(with = StrictOptionalBooleanSerializer::class)
+    @SerialName("accept_goal_landing_check") val acceptGoalLandingCheck: Boolean? = null,
+    @Serializable(with = StrictOptionalBooleanSerializer::class)
+    @SerialName("accept_unlanded_followup_required") val acceptUnlandedFollowupRequired: Boolean? = null,
+    @Serializable(with = StrictOptionalBooleanSerializer::class)
+    @SerialName("handoff_requires_structure") val handoffRequiresStructure: Boolean? = null,
     // Auto-compaction and idle release settings (all nullable: omitted by older hubs; main_compact_window is omitted until set).
     @SerialName("main_compact_window") val mainCompactWindow: Int? = null,
     @SerialName("idle_auto_compact") val idleAutoCompact: Boolean? = null,
@@ -295,6 +302,15 @@ data class AssistantConfig(
     /** Effective visual answers density (`auto`, `compact`, `text_only`). */
     val effectiveVisualAnswersDensity: VisualAnswersDensity
         get() = VisualAnswersDensity.fromWire(visualAnswersDensity)
+
+    /** Whether goal-vs-delivery landing check is active; defaults to false when omitted by an older hub. */
+    val acceptGoalLandingCheckEnabled: Boolean get() = acceptGoalLandingCheck == true
+
+    /** Whether local-only deliveries require a linked follow-up to-do; defaults to false when omitted by an older hub. */
+    val acceptUnlandedFollowupRequiredEnabled: Boolean get() = acceptUnlandedFollowupRequired == true
+
+    /** Whether cross-conversation handoffs must be structured; defaults to false when omitted by an older hub. */
+    val handoffRequiresStructureEnabled: Boolean get() = handoffRequiresStructure == true
 }
 
 /** One ordinary pinned conversation reference from `GET /api/v1/assistant` (`pinned_conversations`, #31269). */
@@ -468,6 +484,10 @@ data class AssistantConfigUpdate(
     @SerialName("claude_interactive") val claudeInteractive: Boolean? = null,
     /** Opt-in Agent-owned durable waits (`wait_until` on `GET` / `PUT /api/v1/assistant`); null on an older hub. */
     @SerialName("wait_until") val waitUntil: Boolean? = null,
+    /** Opt-in deterministic accept-landing guards (#30002, #30007); null leaves each field unchanged. */
+    @SerialName("accept_goal_landing_check") val acceptGoalLandingCheck: Boolean? = null,
+    @SerialName("accept_unlanded_followup_required") val acceptUnlandedFollowupRequired: Boolean? = null,
+    @SerialName("handoff_requires_structure") val handoffRequiresStructure: Boolean? = null,
     /** Auto-compaction and idle release sparse updates; null leaves each field unchanged, `main_compact_window = 0` follows the launcher. */
     @SerialName("main_compact_window") val mainCompactWindow: Int? = null,
     @SerialName("idle_auto_compact") val idleAutoCompact: Boolean? = null,
