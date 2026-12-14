@@ -628,7 +628,7 @@ class InventoryTests(unittest.TestCase):
         self.assertIn(("web", "core/conversation.header", "core/conversation.chat-width"), triples)
         self.assertEqual(len({region for _, region, _ in triples}), 35)
         self.assertEqual(len({(region, entry) for _, region, entry in triples}), 280)
-        self.assertEqual(len(triples), 579)
+        self.assertEqual(len(triples), 580)
 
     def test_policy_uses_the_effective_scope_not_the_global_declaration(self):
         def project(global_default, compact_default, hosts='"web"'):
