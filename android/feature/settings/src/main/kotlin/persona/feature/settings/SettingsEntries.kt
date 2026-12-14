@@ -80,6 +80,8 @@ data class SettingsServices(
     val connectors: ConnectorsManagement? = null,
     /** Settings › Hub version (the hub's version and its updating itself) on the paired hub; null in demo mode. */
     val hubUpdates: HubUpdates? = null,
+    /** Settings › Hub › Sharing links (`GET`/`PUT /api/v1/sharing/site`) on the selected hub; null in demo mode. */
+    val sharingSite: SharingSiteApi? = null,
     /** Settings › Managers (the hub's roster of managers and their install codes) on the paired hub; null in demo mode. */
     val managers: HubManagers? = null,
     /** Settings › Connectors › Records sent as you on the paired hub; null in demo mode. */

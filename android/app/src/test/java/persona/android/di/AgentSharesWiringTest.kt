@@ -40,6 +40,7 @@ class AgentSharesWiringTest {
                         if (!request.requestUrl!!.encodedPath.startsWith("/api/v1/")) return MockResponse().setResponseCode(404)
                         requests += request
                         val body = when {
+                            request.requestUrl!!.encodedPath == "/api/v1/sharing/site" -> """{"origin":"https://persona.example.test","default_origin":"https://persona.example.test","source":"default","ready":true,"http":false,"private_network":false,"can_edit":true,"reason":""}"""
                             request.path!!.contains("share-catalog") -> """{"can_share":false,"reason":"ownership_unbound","messages":[]}"""
                             request.method == "POST" && request.requestUrl!!.encodedPath == "/api/v1/agent-shares" -> """{"share":$metadata,"public_url":"http://share.example.test:8080/share/${"a".repeat(64)}"}"""
                             request.method == "DELETE" -> """{"share_id":"sealed","revision":2,"status":"revoked"}"""
@@ -95,9 +96,17 @@ class AgentSharesWiringTest {
                 assertFalse(sent.toString().contains("~g0a1b2c3d"))
                 api.list(); api.get("sealed"); api.messages("sealed")
                 api.update("sealed", ShareUpdateRequest(1, showTools = false)); api.revoke("sealed", 1)
-                assertEquals(9, server.requests.size)
+                assertEquals(server.server.url("/").toString(), api.connectedHubUrl)
+                val site = api.site()
+                assertEquals(SharingSite.SOURCE_DEFAULT, site?.source)
+                assertEquals("https://persona.example.test", api.setSite("").origin)
+                assertEquals(11, server.requests.size)
                 server.requests.forEach { request ->
-                    assertEquals("explicit-manager", request.getHeader(ManagerHeader))
+                    if (request.requestUrl!!.encodedPath == "/api/v1/sharing/site") {
+                        assertNull(request.getHeader(ManagerHeader))
+                    } else {
+                        assertEquals("explicit-manager", request.getHeader(ManagerHeader))
+                    }
                     assertEquals("Bearer synthetic-device", request.getHeader("Authorization"))
                     assertEquals(ClientLanguage.tag, request.getHeader("Accept-Language"))
                     assertFalse(request.path!!.contains("~g0a1b2c3d"))

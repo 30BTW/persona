@@ -728,6 +728,12 @@ private fun SettingsPageContent(
             hubIdentity = services.hubIdentity ?: services.hubAddress,
             readSettings = services.readSettings.takeUnless { services.demo },
         )
+        "sharing-links" -> SharingSiteSettingsPage(
+            api = services.sharingSite.takeUnless { services.demo },
+            onBack = back,
+            online = connection == ConnectionState.Online,
+            hubIdentity = services.hubIdentity ?: services.hubAddress,
+        )
         "hubs" -> tunnelPage?.takeIf { services.tunnels != null }?.let { opened ->
             if (opened.startsWith("access:")) HubAccessPage(services.tunnels!!, opened.substringAfter(':'), onBack = { tunnelPage = null })
             else HubTunnelPage(services.tunnels!!, opened.substringAfter(':'),

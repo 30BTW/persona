@@ -43,6 +43,17 @@ class AgentShareModel(private val api: AgentShares, private val session: Session
     var expiry by mutableStateOf<String?>(null); private set
     var publicLink by mutableStateOf<String?>(null); private set
     var uncertainCreation by mutableStateOf(false); private set
+    var site by mutableStateOf<SharingSite?>(null); private set
+    var siteDraft by mutableStateOf(""); private set
+    var siteBusy by mutableStateOf(false); private set
+    var siteError by mutableStateOf<UiText?>(null); private set
+    var manualSiteEntry by mutableStateOf(false); private set
+    val suggestedPublicOrigin: String? get() = SharingSiteOrigin.publicOrigin(api.connectedHubUrl)
+    val siteNeedsSetup: Boolean get() = site?.let { !it.ready } == true
+    val siteUnready: Boolean get() = site?.let { it.origin.isNotBlank() && !it.ready } == true
+    val sitePrivateNetworkOff: Boolean get() = site?.let { it.origin.isBlank() && !it.ready && it.reason == "private_network" } == true
+    val canCreateNewLink: Boolean get() = site?.ready != false
+    val canSaveSite: Boolean get() = !siteBusy && site?.canEdit == true && siteDraft.trim().isNotEmpty()
     private var listVerified = false
     private var creationBaseline: Set<String>? = null
     private var submitted = false
@@ -76,6 +87,7 @@ class AgentShareModel(private val api: AgentShares, private val session: Session
         invalidatePreview()
         shares = emptyList(); catalog = null; catalogMessages = emptyList(); detail = null
         sealedMessages = emptyList(); previewMessages = emptyList(); publicLink = null
+        site = null; siteError = null; siteBusy = false
     }
     private fun invalidatePreview() { preview = null; previewMessages = emptyList(); exactPreview = null; acknowledged = false; transportAcknowledged = false }
     fun acknowledge(value: Boolean) { if (!busy && preview != null) acknowledged = value }
@@ -134,12 +146,95 @@ class AgentShareModel(private val api: AgentShares, private val session: Session
             invalidatePreview()
         }
     }
+    fun updateSiteDraft(value: String) {
+        if (!siteBusy) {
+            siteDraft = value
+            siteError = null
+        }
+    }
+
+    fun useManualSiteEntry(manual: Boolean) {
+        if (!siteBusy) {
+            manualSiteEntry = manual
+            siteError = null
+        }
+    }
+
+    fun useSuggestedSite() {
+        val suggested = suggestedPublicOrigin ?: return
+        saveSite(suggested)
+    }
+
+    fun saveDraftSite() {
+        if (canSaveSite) saveSite(siteDraft.trim())
+    }
+
+    fun saveSite(origin: String) {
+        if (siteBusy) return
+        siteBusy = true
+        siteError = null
+        val captured = epoch
+        scope.launch {
+            try {
+                checkCurrent()
+                val updated = api.setSite(origin.trim())
+                checkCurrent()
+                site = updated
+                if (updated.ready) {
+                    siteDraft = ""
+                    manualSiteEntry = false
+                    notice = null
+                    if (!listVerified) {
+                        val response = runCatching { api.list() }.getOrElse { err ->
+                            if (err is CancellationException) throw err
+                            null
+                        }
+                        if (response != null) {
+                            checkCurrent()
+                            shares = response.shares
+                            listVerified = true
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (captured == epoch) {
+                    val code = (error as? HubCodedFailure)?.code
+                    siteError = siteFailureText(code)
+                    if (code == "authority_changed") clearContent()
+                }
+            } finally {
+                if (captured == epoch) siteBusy = false
+            }
+        }
+    }
+
     fun refreshList() = action {
-        val response = api.list(); checkCurrent()
-        shares = response.shares; listVerified = true; page = AgentSharePage.List; publicLink = null
+        val loadedSite = try {
+            api.site()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if ((error as? HubCodedFailure)?.code == "authority_changed") throw error
+            null
+        }
+        checkCurrent()
+        site = loadedSite
+        siteError = null
+        try {
+            val response = api.list(); checkCurrent()
+            shares = response.shares; listVerified = true; page = AgentSharePage.List; publicLink = null; notice = null
+        } catch (failure: AgentShareFailure) {
+            if (failure.code == "public_origin_unavailable" && loadedSite != null && !loadedSite.ready) {
+                shares = emptyList(); listVerified = false; page = AgentSharePage.List; publicLink = null; notice = null
+            } else {
+                throw failure
+            }
+        }
     }
     fun newShare() {
-        if (busy) return
+        if (busy || !canCreateNewLink) return
         if (uncertainCreation && (!listVerified || shares.any { it.status == "active" && it.shareId !in creationBaseline.orEmpty() })) {
             notice = UiText.Res(R.string.chat_agent_share_lost); return
         }
@@ -261,10 +356,8 @@ class AgentShareModel(private val api: AgentShares, private val session: Session
             submitted = true
             try {
                 val response = api.create(request); checkCurrent()
-                // A configured independent HTTP origin is allowed only with this preview's transport consent.
-                val uri = java.net.URI(response.publicUrl)
-                if (uri.scheme !in listOf("http", "https") || (uri.scheme == "http" && !ack.insecureTransport) || uri.rawUserInfo != null || uri.host.isNullOrBlank() ||
-                    uri.rawQuery != null || uri.rawFragment != null || !uri.rawPath.matches(Regex("/share/[A-Za-z0-9_-]{64}")))
+                // Accepts both same-origin and separate-domain /share/<64-char-token> links (HTTP only with transport consent).
+                if (!isValidSharePublicUrl(response.publicUrl, allowHttp = ack.insecureTransport))
                     throw AgentShareFailure("invalid_response")
                 publicLink = response.publicUrl; shares = listOf(response.share) + shares.filterNot { it.shareId == response.share.shareId }
                 invalidatePreview(); notice = null
@@ -272,6 +365,9 @@ class AgentShareModel(private val api: AgentShares, private val session: Session
                 if (error is AgentShareFailure && isPreCommitShareRefusal(error)) {
                     submitted = false
                     creationBaseline = null
+                    if (error.code == "public_origin_unavailable") {
+                        runCatching { api.site() }.getOrNull()?.let { site = it }
+                    }
                     throw error
                 }
                 uncertainCreation = true; listVerified = false; publicLink = null; notice = UiText.Res(R.string.chat_agent_share_lost)
@@ -309,12 +405,41 @@ class AgentShareModel(private val api: AgentShares, private val session: Session
     }
 }
 
+private val SharePublicTokenPath = Regex("/share/[A-Za-z0-9_-]{64}")
+
+/** Validates returned public share URLs, accepting both same-origin and separate-domain HTTP(S) links. */
+internal fun isValidSharePublicUrl(raw: String, allowHttp: Boolean): Boolean {
+    val uri = runCatching { java.net.URI(raw) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT) ?: return false
+    if (scheme != "https" && !(scheme == "http" && allowHttp)) return false
+    if (uri.rawUserInfo != null || uri.host.isNullOrBlank()) return false
+    if (uri.port != -1 && uri.port !in 1..65535) return false
+    if (uri.rawQuery != null || uri.rawFragment != null) return false
+    val path = uri.rawPath ?: return false
+    return SharePublicTokenPath.matches(path)
+}
+
 private fun isPreCommitShareRefusal(error: AgentShareFailure): Boolean = when (error.code) {
     "source_unsupported", "source_incomplete", "source_limit", "node_outdated",
     "mesh_machine_unsupported", "manager_unsupported" -> error.status == 409
     "machine_offline" -> error.status == 503
+    "public_origin_unavailable" -> error.status == null || error.status in 400..599
     else -> false
 }
+
+/** Plain-language mapping for `PUT /api/v1/sharing/site` error codes (preserving `site_same_as_app` for older hubs). */
+internal fun siteFailureText(code: String?): UiText = UiText.Res(when (code) {
+    "site_invalid" -> R.string.chat_agent_share_site_invalid
+    "site_private_address" -> R.string.chat_agent_share_site_private_address
+    "site_same_as_app" -> R.string.chat_agent_share_site_same_as_app
+    "site_conflict" -> R.string.chat_agent_share_site_conflict
+    "site_private_network" -> R.string.chat_agent_share_site_private_network
+    "site_config" -> R.string.chat_agent_share_site_config
+    "site_member_hub" -> R.string.chat_agent_share_site_member_hub
+    "site_needs_admin" -> R.string.chat_agent_share_site_needs_admin
+    "authority_changed" -> R.string.chat_agent_share_authority
+    else -> R.string.chat_agent_share_site_failure
+})
 
 /** Structural codes only (docs/server/agent-sharing.md); never a hub's error text. */
 internal fun failureText(code: String?): UiText = UiText.Res(when (code) {

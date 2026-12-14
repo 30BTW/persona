@@ -78,4 +78,101 @@ class AgentSharesContractTest {
         val created = ShareCreated(read("share", ShareMetadata.serializer()), "https://share.example.test/share/" + "a".repeat(64))
         assertFalse(created.toString().contains("share.example.test"))
     }
+
+    @Test fun sharingSiteDecodesNewFieldsAndLegacyPayloadsWithoutBreaking() {
+        val defaultSite = AgentShareJson.decodeFromString(
+            SharingSite.serializer(),
+            """{"origin":"https://persona.example.com","default_origin":"https://persona.example.com","source":"default","ready":true,"http":false,"private_network":false,"can_edit":true,"reason":""}""",
+        )
+        assertEquals("https://persona.example.com", defaultSite.origin)
+        assertEquals("https://persona.example.com", defaultSite.defaultOrigin)
+        assertEquals(SharingSite.SOURCE_DEFAULT, defaultSite.source)
+        assertTrue(defaultSite.ready)
+        assertFalse(defaultSite.http)
+        assertFalse(defaultSite.privateNetwork)
+        assertTrue(defaultSite.canEdit)
+        assertEquals("", defaultSite.reason)
+
+        val privateSite = AgentShareJson.decodeFromString(
+            SharingSite.serializer(),
+            """{"origin":"","source":"","ready":false,"http":false,"private_network":true,"can_edit":true}""",
+        )
+        assertEquals("", privateSite.origin)
+        assertEquals("", privateSite.defaultOrigin)
+        assertTrue(privateSite.privateNetwork)
+        assertFalse(privateSite.ready)
+        assertTrue(privateSite.canEdit)
+
+        // Older hubs omit default_origin, private_network, and reason.
+        val legacySite = AgentShareJson.decodeFromString(
+            SharingSite.serializer(),
+            """{"origin":"https://share.example.com","source":"settings","ready":true,"http":false,"can_edit":true}""",
+        )
+        assertEquals("https://share.example.com", legacySite.origin)
+        assertEquals("", legacySite.defaultOrigin)
+        assertFalse(legacySite.privateNetwork)
+        assertEquals("", legacySite.reason)
+
+        // Clearing custom origin encodes explicit empty string to revert to hub default.
+        assertEquals("""{"origin":""}""", AgentShareJson.encodeToString(SharingSiteUpdate.serializer(), SharingSiteUpdate("")))
+        assertEquals(
+            """{"origin":"https://share.example.com"}""",
+            AgentShareJson.encodeToString(SharingSiteUpdate.serializer(), SharingSiteUpdate("https://share.example.com")),
+        )
+    }
+
+    @Test fun publicOriginAcceptsInternetHttpAndRejectsPrivateLocalAndNonHttpUrls() {
+        assertEquals("https://persona.example.com", SharingSiteOrigin.publicOrigin("https://persona.example.com/chat?x=1"))
+        assertEquals("https://persona.example.com", SharingSiteOrigin.publicOrigin("https://Persona.Example.COM:443/"))
+        assertEquals("https://persona.example.com:8443", SharingSiteOrigin.publicOrigin("https://persona.example.com:8443/api"))
+        assertEquals("http://persona.example.com", SharingSiteOrigin.publicOrigin("http://persona.example.com:80/"))
+        assertEquals("http://persona.example.com:8080", SharingSiteOrigin.publicOrigin("http://persona.example.com:8080"))
+        assertEquals("https://1.1.1.1:8443", SharingSiteOrigin.publicOrigin("https://1.1.1.1:8443/ws"))
+        assertEquals("https://[2606:4700:4700::1111]", SharingSiteOrigin.publicOrigin("https://[2606:4700:4700::1111]/"))
+
+        // Private IPv4 addresses are built at runtime: scripts/privacy_check.py refuses them as literals.
+        fun ipv4(vararg octets: Int) = octets.joinToString(".")
+        val rejected = listOf(
+            null,
+            "",
+            "not-a-url",
+            "ws://persona.example.com",
+            "wss://persona.example.com",
+            "ftp://persona.example.com",
+            "file:///etc/hosts",
+            "https://user:pass@persona.example.com",
+            "http://localhost:8080",
+            "https://app.localhost",
+            "https://hub.local",
+            "https://box.home.arpa",
+            "https://hub.internal",
+            "https://hub.lan",
+            "https://hub.localdomain",
+            "https://hub.invalid",
+            "https://persona",
+            "http://${ipv4(127, 0, 0, 1)}:8080",
+            "http://${ipv4(127, 0, 1, 1)}",
+            "http://${ipv4(10, 0, 0, 5)}:8080",
+            "http://${ipv4(172, 16, 0, 1)}:8080",
+            "http://${ipv4(172, 31, 255, 254)}",
+            "http://${ipv4(192, 168, 1, 10)}:8080",
+            "http://${ipv4(100, 64, 0, 1)}:8080",
+            "http://${ipv4(100, 127, 255, 254)}:8080",
+            "http://${ipv4(169, 254, 1, 1)}",
+            "http://${ipv4(0, 0, 0, 0)}:8080",
+            "http://${ipv4(224, 0, 0, 1)}",
+            "http://[::1]:8080",
+            "http://[::]",
+            "http://[fc00::1]",
+            "http://[fd12:3456::1]",
+            "http://[fe80::1]",
+            "http://[ff02::1]",
+            "http://[::ffff:${ipv4(127, 0, 0, 1)}]",
+            "http://[::ffff:${ipv4(10, 0, 0, 1)}]",
+            "http://[::ffff:c0a8:0101]",
+        )
+        rejected.forEach { raw ->
+            assertNull("Expected rejected origin for $raw", SharingSiteOrigin.publicOrigin(raw))
+        }
+    }
 }

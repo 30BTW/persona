@@ -279,6 +279,67 @@ class HttpAgentSharesTest {
         } }
     }
 
+    @Test fun sharingSiteUsesHubRouteWithoutManagerHeaderSupportsRevertAndDecodesSitePrivateAddress() = runBlocking {
+        Server().use { server -> server.connection().use { connection ->
+            server.ready(connection)
+            val bound = HttpAgentShares(connection) { true }.forSession(session, "manager-one")
+            val settingsSite = HttpSharingSite(connection) { true }
+            assertEquals(server.server.url("/").toString(), bound.connectedHubUrl)
+            assertEquals(server.server.url("/").toString(), settingsSite.connectedHubUrl)
+
+            // GET /api/v1/sharing/site decodes default_origin, private_network, and source="default" without X-Persona-Manager.
+            server.result = """{"origin":"https://persona.example.test","default_origin":"https://persona.example.test","source":"default","ready":true,"http":false,"private_network":false,"can_edit":true,"reason":""}"""
+            val loaded = withContext(RequestManager("other-manager")) { bound.site() }
+            assertNotNull(loaded)
+            assertEquals("https://persona.example.test", loaded!!.origin)
+            assertEquals("https://persona.example.test", loaded.defaultOrigin)
+            assertEquals(SharingSite.SOURCE_DEFAULT, loaded.source)
+            assertTrue(loaded.ready)
+            assertFalse(loaded.privateNetwork)
+            assertTrue(loaded.canEdit)
+            val getReq = server.last()
+            assertEquals("GET", getReq.method)
+            assertEquals("/api/v1/sharing/site", getReq.path)
+            assertNull(getReq.getHeader(ManagerHeader))
+            assertNull(getReq.requestUrl!!.queryParameter(ManagerQuery))
+            assertEquals("Bearer synthetic-credential", getReq.getHeader("Authorization"))
+            assertEquals("no-store", getReq.getHeader("Cache-Control"))
+
+            // PUT {"origin": ""} reverts custom domain to hub default.
+            server.result = """{"origin":"https://persona.example.test","default_origin":"https://persona.example.test","source":"default","ready":true,"http":false,"private_network":false,"can_edit":true,"reason":""}"""
+            val reverted = settingsSite.setSite("")
+            assertEquals(SharingSite.SOURCE_DEFAULT, reverted.source)
+            val putRevert = server.last()
+            assertEquals("PUT", putRevert.method)
+            assertEquals("/api/v1/sharing/site", putRevert.path)
+            assertEquals("""{"origin":""}""", putRevert.body.readUtf8())
+            assertNull(putRevert.getHeader(ManagerHeader))
+
+            // HTTP 400 site_private_address is surfaced as structural AgentShareFailure without leaking raw body.
+            val privateHost = listOf(192, 168, 1, 5).joinToString(".")
+            server.status = 400
+            server.result = """{"code":"site_private_address","error":"http://$privateHost is private"}"""
+            val privErr = runCatching { settingsSite.setSite("http://$privateHost") }.exceptionOrNull() as? AgentShareFailure
+            assertNotNull(privErr)
+            assertEquals("site_private_address", privErr!!.code)
+            assertEquals(400, privErr.status)
+            assertFalse(privErr.toString().contains(privateHost))
+
+            // Older hub HTTP 400 site_same_as_app stays preserved.
+            server.result = """{"code":"site_same_as_app","error":"same origin"}"""
+            val sameErr = runCatching { bound.setSite("https://persona.example.test") }.exceptionOrNull() as? AgentShareFailure
+            assertEquals("site_same_as_app", sameErr?.code)
+
+            // Older hub 404: BoundShares.site() returns null; HttpSharingSite.site() reports route_not_found.
+            server.status = 404
+            server.result = """{"error":"not found"}"""
+            assertNull(bound.site())
+            val missing = runCatching { settingsSite.site() }.exceptionOrNull() as? AgentShareFailure
+            assertEquals("route_not_found", missing?.code)
+            assertEquals(404, missing?.status)
+        } }
+    }
+
     private suspend fun assertFailure(code: String, block: suspend () -> Unit) {
         val failure = runCatching { block() }.exceptionOrNull() as? AgentShareFailure
         assertNotNull("Expected structural failure", failure)

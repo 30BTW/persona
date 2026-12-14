@@ -2003,8 +2003,8 @@ items:
         status: shipped
         note: "Accepts same-origin share links (`AgentSharePublicURLValidator`), reads `default_origin`/`private_network`/`source`, guides private-network hubs with one-click Use this address, and makes separate sharing address optional with Use hub address revert in Settings › Hub › Sharing links (#26838, #26899)."
       android:
-        status: gap
-        note: "`AgentShareModel` and `AgentShareSheet` need `default_origin`, `private_network`, optional separate address, and `site_private_address` handling (#26768)."
+        status: shipped
+        note: "Accepts same-origin HTTP(S) share links, reads `default_origin`/`private_network`/`source`, guides private-network hubs with one-click Use this address and `site_private_address` mapping in `AgentShareSheet`, and presents optional separate sharing address with one-click Use hub address revert in Settings › Hub › Sharing links (#26768)."
       harmony:
         status: experiment
         note: "Same-origin links work for both chat types. Share and Settings show the public address, distinguish private networks from an unavailable viewer, and offer an eligible current address or a return to the Hub default (#26769)."
@@ -2021,6 +2021,8 @@ items:
         - apple/Persona/Features/AgentSharing/AgentSharingTypes.swift
         - apple/Persona/Views/Settings/SharingSiteSettingsView.swift
         - android/feature/chat/src/main/kotlin/persona/feature/chat/AgentShareModel.kt
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/AgentShareSheet.kt
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/SharingSiteSettingsScreen.kt
         - harmony/entry/src/main/ets/core/AgentSharing.ts
         - harmony/entry/src/main/ets/components/AgentSharingSheet.ets
         - harmony/entry/src/main/ets/components/SharingAddress.ets

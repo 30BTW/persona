@@ -24,6 +24,12 @@ internal open class ShareModelApi : AgentShares {
     var previewGate: CompletableDeferred<Unit>? = null
     var share = syntheticShare()
     var liveShares = listOf(share)
+    var hubUrl: String? = null
+    var siteResponse: SharingSite? = null
+    var savedOrigins = mutableListOf<String>()
+    var setSiteError: AgentShareFailure? = null
+    var publicOriginForCreate: String? = null
+    override val connectedHubUrl: String? get() = hubUrl
     override fun requireCurrent() { if (!current) throw AgentShareFailure("authority_changed") }
     override suspend fun catalog(snapshotId: String?, cursor: String?) = ShareCatalog(true, canIncludeFuture = true,
         snapshotId = "snapshot", snapshotVersion = "v1", expiresAt = "2099-01-01T00:00:00Z", complete = true,
@@ -40,9 +46,39 @@ internal open class ShareModelApi : AgentShares {
     override suspend fun create(request: ShareCreateRequest): ShareCreated {
         createCount++; createRequest = request
         if (failCreate) throw AgentShareFailure("request_failed")
-        return ShareCreated(share, "${if (insecureTransport) "http" else "https"}://share.example.test/share/${"a".repeat(64)}")
+        val origin = publicOriginForCreate ?: "${if (insecureTransport) "http" else "https"}://share.example.test"
+        return ShareCreated(share, "$origin/share/${"a".repeat(64)}")
     }
     override suspend fun list() = ShareList(liveShares)
+    override suspend fun site(): SharingSite? = siteResponse
+    override suspend fun setSite(origin: String): SharingSite {
+        savedOrigins += origin
+        setSiteError?.let { throw it }
+        val next = if (origin.isEmpty()) {
+            val def = siteResponse?.defaultOrigin.orEmpty()
+            SharingSite(
+                origin = def,
+                defaultOrigin = def,
+                source = if (def.isNotEmpty()) SharingSite.SOURCE_DEFAULT else "",
+                ready = def.isNotEmpty(),
+                http = def.startsWith("http://"),
+                privateNetwork = def.isEmpty(),
+                canEdit = true,
+            )
+        } else {
+            SharingSite(
+                origin = origin,
+                defaultOrigin = siteResponse?.defaultOrigin.orEmpty(),
+                source = SharingSite.SOURCE_SETTINGS,
+                ready = true,
+                http = origin.startsWith("http://"),
+                privateNetwork = false,
+                canEdit = true,
+            )
+        }
+        siteResponse = next
+        return next
+    }
     override suspend fun get(shareId: String) = ShareDetail(share, canWiden)
     override suspend fun messages(shareId: String, cursor: String?) = ShareMessages(share.revision, share.contentVersion,
         listOf(ShareMessage(if (cursor == null) "editor-recent" else "editor-old", "user", "Synthetic sealed input")), if (cursor == null) "older-sealed" else null)
@@ -341,5 +377,128 @@ class AgentShareModelTest {
         assertEquals(persona.core.designsystem.UiText.Res(R.string.chat_agent_share_conflict), other.notice)
         assertEquals("active", other.shares.single().status)
         model.close(); other.close()
+    }
+
+    @Test fun sameOriginHttpAndHttpsShareLinksAreAcceptedWithDefaultHubSource() = runTest {
+        val hub = "https://persona.example.com"
+        val api = ShareModelApi().apply {
+            hubUrl = hub
+            publicOriginForCreate = hub
+            siteResponse = SharingSite(
+                origin = hub,
+                defaultOrigin = hub,
+                source = SharingSite.SOURCE_DEFAULT,
+                ready = true,
+                http = false,
+                privateNetwork = false,
+                canEdit = true,
+            )
+        }
+        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
+        model.refreshList(); runCurrent()
+        assertFalse(model.siteNeedsSetup)
+        assertTrue(model.canCreateNewLink)
+        model.newShare(); runCurrent(); model.preparePreview(); runCurrent(); model.acknowledge(true); model.create(); runCurrent()
+        assertEquals("$hub/share/${"a".repeat(64)}", model.publicLink)
+        model.close()
+
+        // Same-origin HTTP link accepted when transport consent was acknowledged, rejected without consent.
+        val httpHub = "http://persona.example.com:8080"
+        assertTrue(isValidSharePublicUrl("$httpHub/share/${"b".repeat(64)}", allowHttp = true))
+        assertFalse(isValidSharePublicUrl("$httpHub/share/${"b".repeat(64)}", allowHttp = false))
+        assertFalse(isValidSharePublicUrl("https://persona.example.com/share/too-short", allowHttp = false))
+        assertFalse(isValidSharePublicUrl("https://user@persona.example.com/share/${"b".repeat(64)}", allowHttp = false))
+    }
+
+    @Test fun nonEmptyOriginWithUnreadyViewerRemainsUnreadyEvenWhenCanEditIsTrue() = runTest {
+        val api = ShareModelApi().apply {
+            siteResponse = SharingSite(
+                origin = "https://persona.example.com",
+                defaultOrigin = "https://persona.example.com",
+                source = SharingSite.SOURCE_DEFAULT,
+                ready = false,
+                http = false,
+                privateNetwork = false,
+                canEdit = true,
+            )
+        }
+        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
+        model.refreshList(); runCurrent()
+        assertTrue(model.siteNeedsSetup)
+        assertTrue(model.siteUnready)
+        assertFalse(model.canCreateNewLink)
+        model.newShare(); runCurrent()
+        assertEquals(AgentSharePage.List, model.page)
+        model.close()
+    }
+
+    @Test fun privateNetworkOneClickManualSaveAndSiteErrorMappingWorkEndToEnd() = runTest {
+        val api = ShareModelApi().apply {
+            hubUrl = "https://proxy.example.com:8443/chat"
+            siteResponse = SharingSite(
+                origin = "",
+                defaultOrigin = "",
+                source = "",
+                ready = false,
+                http = false,
+                privateNetwork = true,
+                canEdit = true,
+                reason = "",
+            )
+        }
+        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
+        model.refreshList(); runCurrent()
+        assertTrue(model.siteNeedsSetup)
+        assertFalse(model.canCreateNewLink)
+        assertEquals("https://proxy.example.com:8443", model.suggestedPublicOrigin)
+        assertFalse(model.canSaveSite)
+
+        // Manual entry + server rejects private IP with site_private_address, then legacy site_same_as_app.
+        model.useManualSiteEntry(true)
+        assertTrue(model.manualSiteEntry)
+        val lanHost = listOf(192, 168, 1, 5).joinToString(".")
+        model.updateSiteDraft("http://$lanHost")
+        assertTrue(model.canSaveSite)
+        api.setSiteError = AgentShareFailure("site_private_address", 400)
+        model.saveDraftSite(); runCurrent()
+        assertEquals(UiText.Res(R.string.chat_agent_share_site_private_address), model.siteError)
+
+        api.setSiteError = AgentShareFailure("site_same_as_app", 400)
+        model.saveDraftSite(); runCurrent()
+        assertEquals(UiText.Res(R.string.chat_agent_share_site_same_as_app), model.siteError)
+
+        // One-click "Use this address" succeeds and unlocks creating links.
+        api.setSiteError = null
+        model.useSuggestedSite(); runCurrent()
+        assertEquals("https://proxy.example.com:8443", api.savedOrigins.last())
+        assertFalse(model.siteNeedsSetup)
+        assertTrue(model.canCreateNewLink)
+        assertNull(model.siteError)
+        model.close()
+    }
+
+    @Test fun privateNetworkOnlyModeSurfacesOffStateAndReadOnlyHubCannotEdit() = runTest {
+        val lanHost = listOf(192, 168, 1, 10).joinToString(".")
+        val api = ShareModelApi().apply {
+            hubUrl = "http://$lanHost:8080"
+            siteResponse = SharingSite(
+                origin = "",
+                defaultOrigin = "",
+                source = "",
+                ready = false,
+                http = false,
+                privateNetwork = true,
+                canEdit = false,
+                reason = "private_network",
+            )
+        }
+        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
+        model.refreshList(); runCurrent()
+        assertTrue(model.siteNeedsSetup)
+        assertTrue(model.sitePrivateNetworkOff)
+        assertNull(model.suggestedPublicOrigin)
+        assertFalse(model.canSaveSite)
+        assertFalse(model.canCreateNewLink)
+        model.close()
     }
 }

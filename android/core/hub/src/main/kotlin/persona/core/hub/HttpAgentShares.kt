@@ -25,7 +25,94 @@ class HttpAgentShares(
     }
 }
 
+/** Hub-scoped sharing address adapter for Settings › Hub › Sharing links (`GET`/`PUT /api/v1/sharing/site`). */
+class HttpSharingSite(
+    private val connection: OkHttpHubConnection,
+    private val isCurrent: () -> Boolean,
+) : SharingSiteApi {
+    override val connectedHubUrl: String?
+        get() = if (isCurrent()) connection.route.value?.endpoint?.url else null
+
+    override suspend fun site(): SharingSite = requestSite(method = "GET", body = null)
+
+    override suspend fun setSite(origin: String): SharingSite = requestSite(
+        method = "PUT",
+        body = sharingJson.encodeToString(SharingSiteUpdate.serializer(), SharingSiteUpdate(origin)),
+    )
+
+    private suspend fun requestSite(method: String, body: String?): SharingSite {
+        if (!isCurrent()) throw AgentShareFailure("authority_changed")
+        val fence = try {
+            connection.captureSharingFence()
+        } catch (safe: AgentShareFailure) {
+            throw safe
+        } catch (_: Exception) {
+            throw AgentShareFailure("unavailable")
+        }
+        return executeHubSharingRequest(
+            connection = connection,
+            fence = fence,
+            isCurrent = isCurrent,
+            path = "/api/v1/sharing/site",
+            result = SharingSite.serializer(),
+            method = method,
+            body = body,
+        )
+    }
+}
+
 private val sharingJson = AgentShareJson
+
+private suspend fun <T> executeHubSharingRequest(
+    connection: OkHttpHubConnection,
+    fence: HubSharingFence,
+    isCurrent: () -> Boolean,
+    path: String,
+    result: KSerializer<T>,
+    method: String = "GET",
+    body: String? = null,
+): T {
+    fun checkCurrent() {
+        if (!isCurrent()) throw AgentShareFailure("authority_changed")
+        fence.requireCurrent()
+    }
+    checkCurrent()
+    if (body != null && body.toByteArray().size > 64 * 1024) throw AgentShareFailure("request_limit", 400)
+    try {
+        connection.request(
+            path,
+            method,
+            body?.toRequestBody("application/json".toMediaType()),
+            headers = mapOf("Cache-Control" to "no-store"),
+            buffered = false,
+            expectedRoute = fence.route,
+            sharingFence = fence,
+        ).use { response ->
+            val source = response.body?.source() ?: throw AgentShareFailure("invalid_response")
+            source.request(512L * 1024 + 1)
+            val bytes = source.buffer.readByteArray()
+            if (bytes.size > 512 * 1024) throw AgentShareFailure("response_limit")
+            checkCurrent()
+            val value = sharingJson.decodeFromString(result, bytes.toString(Charsets.UTF_8))
+            checkCurrent()
+            return value
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (safe: AgentShareFailure) {
+        throw safe
+    } catch (error: HubFailure) {
+        val code = error.code ?: when (error.status) {
+            404 -> "route_not_found"
+            405 -> "method_not_allowed"
+            501 -> "not_implemented"
+            else -> "request_failed"
+        }
+        throw AgentShareFailure(code, error.status)
+    } catch (_: Exception) {
+        throw AgentShareFailure("request_failed")
+    }
+}
 
 /** Preserve only bounded structural errors, never generic bodies, receipts or capability-bearing messages. */
 internal fun sharingFailure(response: okhttp3.Response): HubFailure {
@@ -52,6 +139,7 @@ private class BoundShares(
     private val manager: String,
     private val isCurrent: () -> Boolean,
 ) : AgentShares {
+    override val connectedHubUrl: String? get() = fence.route.endpoint.url
     override fun requireCurrent() {
         if (!isCurrent()) throw AgentShareFailure("authority_changed")
         fence.requireCurrent()
@@ -107,4 +195,32 @@ private class BoundShares(
         "PATCH", sharingJson.encodeToString(ShareUpdateRequest.serializer(), request))
     override suspend fun revoke(shareId: String, expectedRevision: Long) = request(path("agent-shares", shareId), ShareRevoked.serializer(),
         "DELETE", sharingJson.encodeToString(ShareRevokeRequest.serializer(), ShareRevokeRequest(expectedRevision)))
+
+    override suspend fun site(): SharingSite? = try {
+        executeHubSharingRequest(
+            connection = connection,
+            fence = fence,
+            isCurrent = isCurrent,
+            path = path("sharing", "site"),
+            result = SharingSite.serializer(),
+            method = "GET",
+            body = null,
+        )
+    } catch (failure: AgentShareFailure) {
+        if (failure.status in setOf(404, 405, 501) || failure.code in setOf("route_not_found", "method_not_allowed", "not_implemented")) {
+            null
+        } else {
+            throw failure
+        }
+    }
+
+    override suspend fun setSite(origin: String): SharingSite = executeHubSharingRequest(
+        connection = connection,
+        fence = fence,
+        isCurrent = isCurrent,
+        path = path("sharing", "site"),
+        result = SharingSite.serializer(),
+        method = "PUT",
+        body = sharingJson.encodeToString(SharingSiteUpdate.serializer(), SharingSiteUpdate(origin)),
+    )
 }

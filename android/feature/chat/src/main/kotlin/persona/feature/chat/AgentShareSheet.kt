@@ -6,12 +6,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.*
 import persona.core.designsystem.*
-import persona.core.designsystem.icons.PhIcons
+import persona.core.designsystem.icons.PersonaIcons
 
 /** Existing session menu entry opens a real, authority-bound management sheet. */
 @Composable
@@ -39,20 +40,24 @@ internal fun AgentShareContent(model: AgentShareModel, onDismiss: () -> Unit) {
                 JCodeBlock(link, small = true)
                 // An empty notice: the sheet itself says the link was copied.
                 JButton(stringResource(R.string.chat_agent_share_copy), { model.copyLink { copy(it, "") } }, Modifier.fillMaxWidth(),
-                    icon = PhIcons.Copy)
+                    icon = PersonaIcons.copy)
                 JButton(stringResource(R.string.chat_agent_share_existing), model::finishLink, Modifier.fillMaxWidth(), kind = JButtonKind.Secondary, enabled = !model.busy)
             } else when (model.page) {
                 AgentSharePage.List -> {
-                    JNotice(stringResource(R.string.chat_agent_share_list_note))
+                    if (model.siteNeedsSetup) {
+                        AgentShareSiteGuidance(model)
+                    } else {
+                        JNotice(stringResource(R.string.chat_agent_share_list_note))
+                    }
                     model.shares.forEach { share ->
                         JRow(pluralStringResource(R.plurals.chat_agent_share_count, share.selection.count, share.selection.count),
                             subtitle = stringResource(R.string.chat_agent_share_list_detail, shareStatus(share), shareExpiry(share.expiresAt)) + "\n" +
                                 shareOptions(share), subtitleLines = Int.MAX_VALUE,
                             onClick = { model.edit(share.shareId) }, enabled = !model.busy)
                     }
-                    if (model.shares.isEmpty()) Text(stringResource(R.string.chat_agent_share_empty), style = PersonaTheme.type.body, color = PersonaTheme.palette.ink2)
-                    JButton(stringResource(R.string.chat_agent_share_new), model::newShare, Modifier.fillMaxWidth(), enabled = !model.busy)
-                    JButton(stringResource(R.string.chat_agent_share_refresh), model::refreshList, Modifier.fillMaxWidth(), kind = JButtonKind.Secondary, enabled = !model.busy)
+                    if (!model.siteNeedsSetup && model.shares.isEmpty()) Text(stringResource(R.string.chat_agent_share_empty), style = PersonaTheme.type.body, color = PersonaTheme.palette.ink2)
+                    if (model.canCreateNewLink) JButton(stringResource(R.string.chat_agent_share_new), model::newShare, Modifier.fillMaxWidth(), enabled = !model.busy)
+                    JButton(stringResource(R.string.chat_agent_share_refresh), model::refreshList, Modifier.fillMaxWidth(), kind = JButtonKind.Secondary, enabled = !model.busy && !model.siteBusy)
                 }
                 AgentSharePage.New, AgentSharePage.Editor -> {
                     val editing = model.page == AgentSharePage.Editor
@@ -112,7 +117,7 @@ internal fun AgentShareContent(model: AgentShareModel, onDismiss: () -> Unit) {
                             if (preview.requiresInsecureTransportAck) {
                                 // The hub's localized plain text; a missing or oversized one falls back to ours.
                                 JNotice(preview.transportWarning?.takeIf { it.isNotBlank() && it.length <= 1000 }
-                                    ?: stringResource(R.string.chat_agent_share_transport_warning), status = Status.NeedsYou, icon = PhIcons.Warning)
+                                    ?: stringResource(R.string.chat_agent_share_transport_warning), status = Status.NeedsYou, icon = PersonaIcons.error)
                                 JSwitchRow(stringResource(R.string.chat_agent_share_transport_ack), model.transportAcknowledged, model::acknowledgeTransport, enabled = !model.busy)
                             }
                             JSwitchRow(stringResource(R.string.chat_agent_share_ack), model.acknowledged, model::acknowledge,
@@ -180,6 +185,125 @@ internal fun AgentShareContent(model: AgentShareModel, onDismiss: () -> Unit) {
                     }
                 }
                 item { JButton(stringResource(R.string.chat_agent_share_done), { full = null }, Modifier.fillMaxWidth()) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentShareSiteGuidance(model: AgentShareModel) {
+    val site = model.site ?: return
+    when {
+        site.origin.isNotBlank() && !site.ready -> {
+            JNotice(
+                stringResource(R.string.chat_agent_share_site_unready_body),
+                Modifier.testTag("agent-share-site-unready"),
+                title = stringResource(R.string.chat_agent_share_site_unready_title),
+                status = Status.Working,
+                icon = PersonaIcons.info,
+            )
+        }
+        site.reason == "private_network" -> {
+            JNotice(
+                stringResource(R.string.chat_agent_share_site_private_network),
+                Modifier.testTag("agent-share-site-private-off"),
+                title = stringResource(R.string.chat_agent_share_site_off_title),
+                status = Status.Unknown,
+                icon = PersonaIcons.info,
+            )
+        }
+        !site.canEdit -> {
+            val titleRes = if (site.privateNetwork) R.string.chat_agent_share_site_private_title else R.string.chat_agent_share_site_setup_title
+            val bodyRes = when {
+                site.reason == "member_hub" -> R.string.chat_agent_share_site_member_hub
+                site.reason == "config" -> R.string.chat_agent_share_site_config
+                site.privateNetwork -> R.string.chat_agent_share_site_private_needs_admin
+                else -> R.string.chat_agent_share_site_needs_admin
+            }
+            JNotice(
+                stringResource(bodyRes),
+                Modifier.testTag("agent-share-site-readonly"),
+                title = stringResource(titleRes),
+                status = Status.Working,
+                icon = PersonaIcons.info,
+            )
+        }
+        else -> {
+            val suggested = model.suggestedPublicOrigin
+            JCard(Modifier.fillMaxWidth().testTag("agent-share-site-setup"), padding = Tokens.Space.m) {
+                Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+                    Text(
+                        stringResource(
+                            if (site.privateNetwork) R.string.chat_agent_share_site_private_title
+                            else R.string.chat_agent_share_site_setup_title,
+                        ),
+                        style = PersonaTheme.type.headline,
+                        color = PersonaTheme.palette.ink,
+                    )
+                    if (suggested != null && !model.manualSiteEntry) {
+                        Text(
+                            stringResource(R.string.chat_agent_share_site_private_current),
+                            style = PersonaTheme.type.callout,
+                            color = PersonaTheme.palette.ink2,
+                        )
+                        JCodeBlock(suggested, Modifier.testTag("agent-share-site-suggested"), small = true)
+                        JButton(
+                            stringResource(R.string.chat_agent_share_site_use_current),
+                            model::useSuggestedSite,
+                            Modifier.fillMaxWidth().testTag("agent-share-site-use-current"),
+                            enabled = !model.siteBusy && !model.busy,
+                            loading = model.siteBusy,
+                        )
+                        JButton(
+                            stringResource(R.string.chat_agent_share_site_use_other),
+                            { model.useManualSiteEntry(true) },
+                            Modifier.fillMaxWidth().testTag("agent-share-site-use-other"),
+                            kind = JButtonKind.Quiet,
+                            enabled = !model.siteBusy && !model.busy,
+                        )
+                    } else {
+                        Text(
+                            stringResource(R.string.chat_agent_share_site_private_body),
+                            style = PersonaTheme.type.callout,
+                            color = PersonaTheme.palette.ink2,
+                        )
+                        JTextField(
+                            model.siteDraft,
+                            model::updateSiteDraft,
+                            Modifier.fillMaxWidth().testTag("agent-share-site-input"),
+                            placeholder = stringResource(R.string.chat_agent_share_site_placeholder),
+                            singleLine = true,
+                            enabled = !model.siteBusy && !model.busy,
+                        )
+                        JButton(
+                            stringResource(R.string.chat_agent_share_site_save),
+                            model::saveDraftSite,
+                            Modifier.fillMaxWidth().testTag("agent-share-site-save"),
+                            enabled = model.canSaveSite && !model.busy,
+                            loading = model.siteBusy,
+                        )
+                        if (model.siteError == null && !model.canSaveSite && !model.siteBusy) {
+                            Text(
+                                stringResource(R.string.chat_agent_share_site_save_missing),
+                                Modifier.testTag("agent-share-site-save-hint"),
+                                style = PersonaTheme.type.caption,
+                                color = PersonaTheme.palette.ink3,
+                            )
+                        }
+                        if (suggested != null) {
+                            JButton(
+                                stringResource(R.string.chat_agent_share_site_back_current),
+                                { model.useManualSiteEntry(false) },
+                                Modifier.fillMaxWidth().testTag("agent-share-site-back-current"),
+                                kind = JButtonKind.Quiet,
+                                enabled = !model.siteBusy && !model.busy,
+                            )
+                        }
+                    }
+                    model.siteError?.let { error ->
+                        JInlineStatus(error.text(), Modifier.testTag("agent-share-site-error"), tone = InlineTone.Failed)
+                    }
+                }
             }
         }
     }

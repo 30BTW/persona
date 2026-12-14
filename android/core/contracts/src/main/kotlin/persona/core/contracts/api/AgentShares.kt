@@ -16,6 +16,8 @@ fun interface AgentSharesProvider {
 
 /** Tokenless management except for the one-time create response. Never persist or log that response. */
 interface AgentShares {
+    /** Active connected URL of the hub this session belongs to, for private-network one-click setup. */
+    val connectedHubUrl: String? get() = null
     suspend fun catalog(snapshotId: String? = null, cursor: String? = null): ShareCatalog
     suspend fun preview(request: SharePreviewRequest): SharePreview
     suspend fun previewPage(previewId: String, cursor: String): SharePreview
@@ -25,9 +27,46 @@ interface AgentShares {
     suspend fun messages(shareId: String, cursor: String? = null): ShareMessages
     suspend fun update(shareId: String, request: ShareUpdateRequest): ShareResult
     suspend fun revoke(shareId: String, expectedRevision: Long): ShareRevoked
+    /** `GET /api/v1/sharing/site`; null when an older hub does not expose the route. */
+    suspend fun site(): SharingSite? = null
+    /** `PUT /api/v1/sharing/site`; empty string clears a custom address and restores the hub default. */
+    suspend fun setSite(origin: String): SharingSite = throw AgentShareFailure("route_not_found", 404)
     /** Rejects stale UI actions, including copying a link after an authority change. */
     fun requireCurrent()
 }
+
+/** Hub-scoped sharing address API (`GET`/`PUT /api/v1/sharing/site`) for Settings › Hub › Sharing links. */
+interface SharingSiteApi {
+    /** Active connected URL of the hub this API targets (for detecting a public reverse-proxy address). */
+    val connectedHubUrl: String? get() = null
+    suspend fun site(): SharingSite
+    suspend fun setSite(origin: String): SharingSite
+}
+
+/** `GET`/`PUT /api/v1/sharing/site` (#26752): the address conversation share links open at. */
+@Serializable
+data class SharingSite(
+    val origin: String = "",
+    @SerialName("default_origin") val defaultOrigin: String = "",
+    val source: String = "",
+    val ready: Boolean = false,
+    val http: Boolean = false,
+    @SerialName("private_network") val privateNetwork: Boolean = false,
+    @SerialName("can_edit") val canEdit: Boolean = false,
+    val reason: String = "",
+) {
+    companion object {
+        const val SOURCE_DEFAULT = "default"
+        const val SOURCE_SETTINGS = "settings"
+        const val SOURCE_CONFIG = "config"
+    }
+}
+
+@Serializable
+data class SharingSiteUpdate(
+    /** Empty string clears a custom sharing address and restores the hub's default address. */
+    val origin: String,
+)
 
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @kotlinx.serialization.json.JsonClassDiscriminator("mode")

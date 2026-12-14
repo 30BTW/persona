@@ -742,13 +742,16 @@ class OkHttpHubConnection(
         }
         require(path.startsWith("/api/") && !path.contains('#')) { "Expected an API path" }
         val base = selected.endpoint.baseUrl()
-        val url = base.hubUrl(path).withRequestManager()
+        val isHubSharingSite = path == "/api/v1/sharing/site"
+        val url = if (isHubSharingSite) base.hubUrl(path) else base.hubUrl(path).withRequestManager()
         if (sharingFence != null) {
             sharingFence.requireCurrent()
-            val manager = headers.entries.singleOrNull { it.key.equals(ManagerHeader, true) }?.value
-            val selectors = url.queryParameterValues(ManagerQuery)
-            if (manager.isNullOrBlank() || selectors.any { it != manager } || selectors.size > 1)
-                throw persona.core.contracts.api.AgentShareFailure("manager_selector_conflict", 400)
+            if (!isHubSharingSite) {
+                val manager = headers.entries.singleOrNull { it.key.equals(ManagerHeader, true) }?.value
+                val selectors = url.queryParameterValues(ManagerQuery)
+                if (manager.isNullOrBlank() || selectors.any { it != manager } || selectors.size > 1)
+                    throw persona.core.contracts.api.AgentShareFailure("manager_selector_conflict", 400)
+            }
         }
         require(base.hubPath(url)?.startsWith("/api/") == true) { "Expected an API path" }
         val request = Request.Builder().url(url).apply {
