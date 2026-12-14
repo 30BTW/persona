@@ -115,6 +115,16 @@ internal data class MeetingAttendanceState(
         problem = reason,
     )
 
+    /**
+     * Clears any in-flight optimistic switch and resets [unsupported] on same-scope reconnect
+     * while preserving the last confirmed [hubRole] and [canSpeak] so the row does not flicker
+     * before the fresh `?parts=room` read completes.
+     */
+    fun cancelPending(): MeetingAttendanceState = copy(
+        pending = null,
+        unsupported = false,
+    )
+
     companion object {
         /** True when a `meeting_live` event names `room` with a revision newer than [knownRoomRev] (or no revision). */
         fun wantsRead(changed: List<String>, revs: Map<String, Long>, knownRoomRev: Long?): Boolean {

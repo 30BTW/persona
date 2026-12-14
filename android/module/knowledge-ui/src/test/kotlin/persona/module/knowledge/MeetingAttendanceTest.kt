@@ -1,5 +1,6 @@
 package persona.module.knowledge
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -296,6 +297,146 @@ class MeetingAttendanceTest {
         assertEquals(4, reads)
         assertFalse(model.meetingAttendance.value.offersSwitch(recordingEnded = false))
         assertNotNull(model.meetingAttendance.value.hubRole)
+    }
+
+    @Test fun cancelPendingClearsInFlightSwitchAndUnsupportedWhileKeepingConfirmedState() {
+        val (inFlight, started) = MeetingAttendanceState(
+            hubRole = MeetingAttendanceRole.Listener,
+            canSpeak = true,
+            roomRev = 2L,
+            unsupported = true,
+        ).begin(MeetingAttendanceRole.Participant, MeetingAttendanceRole.Listener)
+        assertTrue(started)
+        assertTrue(inFlight.busy)
+
+        val cleared = inFlight.cancelPending()
+        assertNull(cleared.pending)
+        assertFalse(cleared.busy)
+        assertFalse(cleared.unsupported)
+        assertEquals(MeetingAttendanceRole.Listener, cleared.hubRole)
+        assertTrue(cleared.canSpeak)
+        assertEquals(2L, cleared.roomRev)
+        assertEquals(inFlight.writes, cleared.writes)
+
+        // Fresh read started after cancelPending() applies cleanly.
+        val (afterRead, applied) = cleared.applyRead(
+            MeetingLiveRoomState(attendance = "participant", canSpeak = true, room = MeetingLiveRoom("ready"), revs = mapOf("room" to 3L)),
+            epoch = cleared.writes,
+        )
+        assertTrue(applied)
+        assertEquals(MeetingAttendanceRole.Participant, afterRead.hubRole)
+        assertEquals(3L, afterRead.roomRev)
+    }
+
+    @Test fun sameScopeReconnectCancelsInFlightSwitchAppliesFreshLiveReadAndAllowsNewSwitch() = runTest(dispatcher) {
+        val putGate = CompletableDeferred<MeetingLiveRoomState>()
+        var oldPutCancelled = false
+        val firstRepo = FakeAttendanceRepo(
+            liveHandler = { MeetingLiveRoomState(attendance = "listener", canSpeak = true, room = MeetingLiveRoom("ready"), revs = mapOf("room" to 1)) },
+            putHandler = {
+                try {
+                    putGate.await()
+                } catch (cancelled: CancellationException) {
+                    oldPutCancelled = true
+                    throw cancelled
+                }
+            },
+        )
+        val connection = FakeAttendanceConnection(firstRepo)
+        val model = KnowledgeDetailViewModel(KnowledgeKind.Recordings, "rec-1", connection, AttendanceNoSender)
+        advanceUntilIdle()
+        assertEquals(MeetingAttendanceRole.Listener, model.meetingAttendance.value.hubRole)
+
+        // Start a switch on firstRepo and keep PUT in flight.
+        model.setMeetingAttendance(MeetingAttendanceRole.Participant)
+        advanceUntilIdle()
+        assertTrue(model.meetingAttendance.value.busy)
+        assertEquals(MeetingAttendanceRole.Participant, model.meetingAttendance.value.pending)
+
+        // Emit a new repository instance with the SAME HubScope (simulating route reconnect).
+        var secondReads = 0
+        val secondPuts = mutableListOf<MeetingAttendanceRole>()
+        val secondRepo = FakeAttendanceRepo(
+            liveHandler = {
+                secondReads++
+                MeetingLiveRoomState(attendance = "listener", canSpeak = true, room = MeetingLiveRoom("ready"), revs = mapOf("room" to 2))
+            },
+            putHandler = { role ->
+                secondPuts += role
+                MeetingLiveRoomState(attendance = role.wire, canSpeak = true)
+            },
+        )
+        assertEquals(firstRepo.scope, secondRepo.scope)
+        connection.current.value = secondRepo
+        advanceUntilIdle()
+
+        // Old PUT cancelled, pending cleared, fresh live?parts=room read applied from secondRepo.
+        assertTrue(oldPutCancelled)
+        assertFalse(model.meetingAttendance.value.busy)
+        assertNull(model.meetingAttendance.value.pending)
+        assertEquals(1, secondReads)
+        assertEquals(MeetingAttendanceRole.Listener, model.meetingAttendance.value.hubRole)
+        assertEquals(2L, model.meetingAttendance.value.roomRev)
+
+        // Subsequent switch on secondRepo succeeds cleanly.
+        model.setMeetingAttendance(MeetingAttendanceRole.Participant)
+        advanceUntilIdle()
+        assertEquals(listOf(MeetingAttendanceRole.Participant), secondPuts)
+        assertFalse(model.meetingAttendance.value.busy)
+        assertEquals(MeetingAttendanceRole.Participant, model.meetingAttendance.value.hubRole)
+    }
+
+    @Test fun sameScopeReconnectClearsUnsupportedAndReadsLiveRoomAgain() = runTest(dispatcher) {
+        val olderRepo = FakeAttendanceRepo(
+            liveHandler = { throw UnsupportedOperationException("not supported") },
+        )
+        val connection = FakeAttendanceConnection(olderRepo)
+        val model = KnowledgeDetailViewModel(KnowledgeKind.Recordings, "rec-1", connection, AttendanceNoSender)
+        advanceUntilIdle()
+        assertTrue(model.meetingAttendance.value.unsupported)
+        assertFalse(model.meetingAttendance.value.canSpeak)
+
+        // Reconnect on the same pairing scope to a hub/repository that now supports live room reads.
+        val upgradedRepo = FakeAttendanceRepo(
+            liveHandler = { MeetingLiveRoomState(attendance = "listener", canSpeak = true, room = MeetingLiveRoom("ready"), revs = mapOf("room" to 1)) },
+        )
+        assertEquals(olderRepo.scope, upgradedRepo.scope)
+        connection.current.value = upgradedRepo
+        advanceUntilIdle()
+
+        assertFalse(model.meetingAttendance.value.unsupported)
+        assertEquals(MeetingAttendanceRole.Listener, model.meetingAttendance.value.hubRole)
+        assertTrue(model.meetingAttendance.value.canSpeak)
+        assertTrue(model.meetingAttendance.value.offersSwitch(recordingEnded = false))
+    }
+
+    @Test fun cancelledSwitchOnSameRepositoryClearsPendingWithoutLockingControl() = runTest(dispatcher) {
+        var cancelOnce = true
+        val repo = FakeAttendanceRepo(
+            liveHandler = { MeetingLiveRoomState(attendance = "listener", canSpeak = true, room = MeetingLiveRoom("ready"), revs = mapOf("room" to 1)) },
+            putHandler = { role ->
+                if (cancelOnce) {
+                    cancelOnce = false
+                    throw CancellationException("Pairing changed")
+                }
+                MeetingLiveRoomState(attendance = role.wire, canSpeak = true)
+            },
+        )
+        val connection = FakeAttendanceConnection(repo)
+        val model = KnowledgeDetailViewModel(KnowledgeKind.Recordings, "rec-1", connection, AttendanceNoSender)
+        advanceUntilIdle()
+
+        model.setMeetingAttendance(MeetingAttendanceRole.Participant)
+        advanceUntilIdle()
+        assertFalse(model.meetingAttendance.value.busy)
+        assertNull(model.meetingAttendance.value.pending)
+        assertEquals(MeetingAttendanceRole.Listener, model.meetingAttendance.value.shown(MeetingAttendanceRole.Listener))
+
+        // Control remains interactive for a retry.
+        model.setMeetingAttendance(MeetingAttendanceRole.Participant)
+        advanceUntilIdle()
+        assertFalse(model.meetingAttendance.value.busy)
+        assertEquals(MeetingAttendanceRole.Participant, model.meetingAttendance.value.hubRole)
     }
 }
 

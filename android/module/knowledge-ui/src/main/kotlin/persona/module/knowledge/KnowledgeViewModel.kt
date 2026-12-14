@@ -305,12 +305,16 @@ internal class KnowledgeDetailViewModel(
                 _meetingSheet.value = null
                 attendanceReadJob?.cancel()
                 attendanceSwitchJob?.cancel()
+                attendanceReadJob = null
+                attendanceSwitchJob = null
                 attendanceReading = false
                 attendanceReadAgain = false
                 attendanceReadAfterSwitch = false
                 if (repository == null || attendanceScope != repository.scope) {
                     attendanceScope = repository?.scope
                     _meetingAttendance.value = MeetingAttendanceState()
+                } else {
+                    _meetingAttendance.update { it.cancelPending() }
                 }
                 while (opened.tryReceive().isSuccess) { }
                 if (kind == KnowledgeKind.Recordings && repository != null) {
@@ -421,13 +425,20 @@ internal class KnowledgeDetailViewModel(
         val (started, ok) = _meetingAttendance.value.begin(role, current)
         if (!ok) return
         _meetingAttendance.value = started
-        attendanceSwitchJob = viewModelScope.launch {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 checkCurrent(repository)
                 val answer = withContext(pins) { repository.setMeetingAttendance(id, role) }
                 checkCurrent(repository)
                 _meetingAttendance.update { it.succeeded(answer) }
             } catch (cancelled: CancellationException) {
+                if (connection.current.value === repository && attendanceSwitchJob === coroutineContext[Job]) {
+                    _meetingAttendance.update { it.copy(pending = null) }
+                    if (attendanceReadAfterSwitch) {
+                        attendanceReadAfterSwitch = false
+                        refreshMeetingAttendance()
+                    }
+                }
                 throw cancelled
             } catch (error: Exception) {
                 if (connection.current.value === repository) {
@@ -439,6 +450,8 @@ internal class KnowledgeDetailViewModel(
                 refreshMeetingAttendance()
             }
         }
+        attendanceSwitchJob = job
+        job.start()
     }
 
     /** Hands [question] about the entry to the main chat; [kindName] is the entry's kind in the app's language. */
