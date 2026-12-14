@@ -1158,7 +1158,8 @@ and PostgreSQL server and client tools under `/usr` (`pg_config --bindir`, `init
 `pg_dump` and `pg_restore`).
 
 ```sh
-python3 scripts/test/upgrade_cutover_drill.py
+python3 scripts/test/upgrade_cutover_drill.py --scenario all
+python3 scripts/test/upgrade_cutover_drill.py --scenario history
 python3 -m unittest discover -s scripts/test -p test_upgrade_cutover_drill.py
 ```
 
@@ -1167,8 +1168,14 @@ the controlled candidate's split-table fixture. Each run starts fresh PostgreSQL
 a Hub with its built-in Manager, an independent Manager and a resident Node. Bubblewrap gives runtime processes a
 private filesystem, network and process tree. The checkout's Go caches are reused during compilation.
 
+The separate history gate needs curl, awk, the complete Git history and the stable tags in
+`HISTORY`. It builds each tag, checks the release rows and legacy ledgers, tests the official installer and
+compares each upgraded schema to a fresh one. It refuses binary overrides and skipped Go tests.
+Run both commands for [Bridge Stable acceptance](hub-update.md#bridge-stable-release-readiness-checklist).
+Choose a short, executable `TMPDIR` with room for the binaries, snapshots and databases.
+
 The scenarios verify ordinary upgrade and rollback without controlled backups, empty-database startup using the
-same target schema as a `1→2` cutover, controlled cutover and redacted `hub_update` events, automatic rollback
+same target schema as a `1→4` cutover, controlled cutover and redacted `hub_update` events, automatic rollback
 on a snapshot failure, and recovery after a failed migration assertion beyond `may_commit`. The controlled case
 also installs a same-generation release that replaces `.prev`, then recovers the old programs and databases from
 the retained snapshots. The plain-package case checks that a failed online preflight leaves the old Manager serving,

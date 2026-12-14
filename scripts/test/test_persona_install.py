@@ -196,6 +196,31 @@ exec /usr/bin/curl -fsSL "http://127.0.0.1:{server.server_port}/$path" -o "$4"
             self.assertTrue(any(url.endswith('/SHA256SUMS') for url in calls))
             self.assertTrue(any('/personad-' in url for url in calls))
 
+    def test_existing_hub_takes_over_the_pinned_release_only_after_verification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            state = home / '.persona'
+            binary = state / 'bin/personad'
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b'previous')
+            config = state / 'hub.json'
+            original = json.dumps({'database_url': 'postgres://localhost/example', 'token': 'fixture'})
+            config.write_text(original)
+            for corrupt in (True, False):
+                result = self.run_install(home, github_latest=True, release='1.2.3', programs=HUB_PROGRAMS,
+                                          args=('--hub',), extra={'PERSONA_ROLE': ''}, corrupt=corrupt)
+                self.assertEqual(config.read_text(), original)
+                calls = home / 'personad-calls'
+                if corrupt:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(calls.exists())
+                    self.assertEqual(binary.read_bytes(), b'previous')
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls.read_text().splitlines().count('hub setup'), 1)
+                for program in HUB_PROGRAMS:
+                    self.assertIn('release 1.2.3', (binary.parent / program).read_text())
+
     def test_github_latest_with_a_trailing_slash_is_also_pinned(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)

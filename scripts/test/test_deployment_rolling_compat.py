@@ -327,11 +327,13 @@ remote_state() { eval "$2"; }
                     # The former spelling unset: Compose before 5.0.2 still evaluated a required check inside the default.
                     self.assertEqual(result.returncode, 0, result.stderr)
                     services = json.loads(result.stdout)['services']
-                    edge, hub = services['edge'], services['hub-blue']
-                    self.assertEqual((edge['image'], hub['image'], hub['environment']['PERSONA_IMAGE']), (image, image, image))
+                    for name in ('edge', 'hub-blue', 'manager'):
+                        self.assertEqual(services[name]['image'], image, name)
+                    self.assertEqual(services['hub-blue']['environment']['PERSONA_IMAGE'], image)
                 else:
                     self.assertNotEqual(result.returncode, 0, result.stdout)
-                    self.assertTrue('"edge"' in result.stderr or '"hub-blue"' in result.stderr, result.stderr)
+                    # Compose can report any of the three active consumers first.
+                    self.assertRegex(result.stderr, r'"(edge|hub-blue|manager)"')
                     self.assertIn('image', result.stderr)
 
 

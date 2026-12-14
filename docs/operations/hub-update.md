@@ -4,6 +4,109 @@ User, 2026-11-02: "Can the phone manage the hub's version? Does the hub check fo
 Issue #284 introduced automatic installation of manually published public releases. Private Hub installations can also publish validated canonical-branch builds automatically, as described below. Both paths use the same updater and rollback mechanism.
 Implemented in 4 steps; after each step, the corresponding "Plan" is rewritten as the current state, keeping the trade-offs.
 
+## Bridge Stable Release Readiness Checklist
+
+For release maintainers and operators following [#31759](https://github.com/nwverse/persona/issues/31759).
+Bridge Stable is the first stable release that can guide later upgrades across several database changes.
+It introduces no controlled switch. Older apps may display only the release text.
+
+### Pin this message first in Manifest.Notes and Release Notes
+
+Replace every `vX.Y.Z` with the verified Bridge Stable tag before publication. Copy the rendered text between
+the markers into both places, ahead of the changelog. Keep the command on one line. It selects the same
+release for the installer and its downloads even after Latest moves. Use it only on older, installer-managed
+Hub machines. Keep the regular update route for machines already at or above that version.
+
+<!-- bridge-notes-start -->
+**Using a version older than vX.Y.Z?** Update Persona to vX.Y.Z first. Or copy the command below and run it on the computer that runs Persona. It keeps your data and restarts Persona. Once you can open Persona again, check for updates to finish.
+
+**当前版本低于 vX.Y.Z？** 请先将 Persona 更新到 vX.Y.Z。也可以直接复制下面的命令，在运行 Persona 的电脑上执行。它会保留你的数据并重启 Persona。重新打开后，再检查一次更新即可。 <!-- i18n-ignore -->
+
+`bridge=https://github.com/nwverse/persona/releases/download/vX.Y.Z && curl -fsSL "$bridge/install.sh" | PERSONA_DL="$bridge" sh -s -- --hub`
+<!-- bridge-notes-end -->
+
+While Bridge Stable is Latest, the regular command also selects it automatically.
+
+```sh
+curl -fsSL https://github.com/nwverse/persona/releases/latest/download/install.sh | sh -s -- --hub
+```
+
+`--hub` calls `personad hub setup` on the existing installation. Omitting it can leave the old service running.
+The installer verifies the downloads and installs the bridge. A later controlled update must go through the
+running bridge's update flow. Never replace a stopped writer with an incompatible target to bypass that flow.
+
+### Before signing off
+
+- [ ] Fetch tags and confirm the previous stable tag (N-1). Keep `v0.16.0`, `v0.17.0` and `v0.18.0` in
+  `HISTORY`. Add any newer N-1 before running the gate. Record the tag commits and candidate commit.
+- [ ] Run the following from the repository root on a clean checkout on a non-root Linux runner with
+  [the drill prerequisites](testing.md#controlled-upgrade-cutover-drill), curl, awk, jq and Docker Compose.
+  Set `PERSONA_TEST_DATABASE_URL` to a disposable PostgreSQL instance with database creation privileges.
+  Require exit zero, all named Go tests and both final drill `PASS` lines. A missing tool, tag, test, skip,
+  timeout or failed check blocks release.
+
+```bash
+set -euo pipefail
+: "${PERSONA_TEST_DATABASE_URL:?use a disposable test cluster}"
+git -C "$PWD" fetch origin main --tags
+git -C "$PWD" tag --list 'v[0-9]*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'
+python3 scripts/ci/migration_freeze.py --base origin/main
+python3 scripts/privacy_check.py
+scripts/test/check-fast.sh --base origin/main
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+(cd server && go test -count=1 -v ./internal/upgrade ./internal/db ./internal/hubcli \
+  -run '^Test(PublishedHubPolicy|HistoricalHubPreflight|BridgePolicy.*|PreflightExportsCompiledDeclaration|MigrationStep.*|ControlledStep.*|FinalControlledStep.*|Bootstrap.*|UpgradeFromThePreviousRelease|OpenPreservesLegacyBootstrap)$') | tee "$log"
+for test in PublishedHubPolicy HistoricalHubPreflight PreflightExportsCompiledDeclaration MigrationStepCatalog \
+  ControlledStepHistoricalRecords FinalControlledStepOwnsStartupSQL BootstrapMatchesControlledUpgrade \
+  UpgradeFromThePreviousRelease OpenPreservesLegacyBootstrap
+do
+  grep -q "^--- PASS: Test$test " "$log"
+done
+if grep -q -- '--- SKIP:' "$log"
+then
+  exit 1
+fi
+(cd scripts/test && python3 -m unittest -v test_upgrade_cutover_drill test_persona_install \
+  test_deployment_rolling_compat.DeploymentRollingCompatibilityTests test_persona_migration_edges) 2>&1 | tee "$log"
+if grep -qi 'skipped' "$log"
+then
+  exit 1
+fi
+python3 scripts/test/upgrade_cutover_drill.py --scenario history
+python3 scripts/test/upgrade_cutover_drill.py --scenario all
+```
+
+- [ ] Check every tagged Hub reaches the bridge while health probes continue and no controlled backup
+  appears. Verify the old Edge remains serving until restarted and a capable Edge refreshes in place when
+  idle. Check the capability on the control socket. Upgrade the standalone Manager's installed launcher
+  as well as its worker. Confirm both installer takeovers retain the original data.
+- [ ] In the overlay only, require one stopped backup per installation, distinct receipts through 1→4,
+  ordinary SQL after the last transform, full fresh schema equality and no retired review storage. Check the
+  built-in and standalone Managers, package follow, guardian acknowledgement, and both recovery boundaries
+  below. The Linux drill substitutes service control for systemd and launchd. Verify those native service
+  restarts separately on supported machines.
+- [ ] In the release staging directory, generate the manifest with `release manifest --notes "$NOTES"`
+  alongside the usual release arguments. The flag takes the actual text. A publisher that omits the flag
+  can leave `notes` empty. Verify every shipped edition using the corresponding built program and directory.
+  Set `NOTES` to the reviewed bilingual opening, `PROGRAM` to the local release binary and `DIST` to its
+  staged artifacts.
+
+```bash
+"$PROGRAM" hub preflight --export | jq -e '.hub_preflight == {"format":1} and .min_client_protocol == 0'
+"$PROGRAM" release verify --dir "$DIST" --manifest "$DIST/latest.json"
+jq -e --arg opening "$NOTES" '($opening | length > 0) and (.notes | startswith($opening))
+  and (.notes | contains("vX.Y.Z") | not) and .hub_preflight == {"format":1}' "$DIST/latest.json"
+```
+
+- [ ] Confirm compiled Hub read/write ranges [1,2] and Manager [1,1]. Compare the published opening in
+  both languages with the staged version and inspect the text from an older app. Keep the official download
+  available at the immutable tag. After **stable publication**, record online upgrades, service versions,
+  reconnects, reads and writes with the actual signed-off artifacts, including an N-1 installation.
+- [ ] **Open PR 10 separately only after Bridge Stable ships and passes online acceptance.** Repeat the
+  N-1, split database and recovery checks for its specific step. Never ship it together with
+  [#30273](https://github.com/nwverse/persona/issues/30273) PR B4 (`MinClientProtocol=2`).
+
 ## What's New API
 
 The `hub_changelog` feature advertises these routes to signed-in apps with a full credential.
@@ -1371,15 +1474,79 @@ before checking free space. The pending record and its Watchdog claim protect th
 the update confirms or fully restores the previous program set. Later updates may reuse those files. Each retained
 snapshot has its own copies for offline recovery.
 
-Before `may_commit`, a failed attempt can restore the previous programs automatically. After `may_commit`, stop
-the Hub, its built-in Manager, and their supervisors and open the local recovery checklist. Verify the selected
-manifest and use its commands on the original PostgreSQL cluster. The first command renames the current database
-so it remains available for inspection. The `pg_restore` command then recreates the original database name from
-the archive. Restore the files under `runtime` to the installation home and clear paths listed under `absent_runtime`.
-Restore each `programs` entry's archive member to its `target` with executable permissions. An entry without a
-`path` records an absent program, so remove it from the target if present. For an older snapshot without `programs`,
-verify the preimages listed in `previous_programs` against the saved release version. Follow the manifest to verify the
-predecessor generations, preserve the journal and supervisor markers outside their live paths, and restart.
+#### Offline reconciliation and restore after `commit_unknown`
+
+Before `may_commit`, let the supervisor finish rollback. Verify `resolved`, the old builds, unchanged ledgers
+and data. A failed snapshot must leave no complete new backup. After the fence, even a lost acknowledgement
+can hide a commit. For `may_commit` with an uncertain outcome or `commit_unknown`, never retry a hop, edit a
+receipt, clear the journal to test startup or launch a previous program against the live databases. A known
+`committed` attempt awaiting confirmation follows the bound-build restart path above.
+
+1. Stop all writers and automatic restarts for this installation, including the Edge, Watchdog and any
+   separately supervised built-in Manager. For a standalone Manager, stop its worker, guardian and service
+   supervisor on that machine. Leave PostgreSQL running. Preserve private copies of the programs, logs,
+   configuration, journal, pending or active markers and backup before making changes. Keep connection files,
+   credentials and absolute paths out of public reports.
+2. Set `INSTALL_HOME` to that installation's runtime directory. Read its own attempt and follow its absolute
+   `backup` path. Do this separately for a standalone Manager. Keep the backup in its original location.
+
+```bash
+set -euo pipefail
+umask 077
+state="${INSTALL_HOME:?choose the stopped installation}/controlled-upgrade"
+journal="$state/attempt.json"
+jq '{attempt_id,phase,candidate_id,candidate_build,block_reason,next_steps,databases,cutover,previous_programs,standalone_manager}' "$journal"
+backup=$(jq -er '.backup | select(startswith("/"))' "$journal")
+manifest="$backup/manifest.json"
+jq -e 'select(.format == 1) | {from_version,to_version,databases,programs,absent_runtime,next_steps}' "$manifest"
+(cd "$backup" && jq -er '.files[] | [.sha256,.path] | join("  ")' manifest.json | sha256sum --check --strict)
+```
+
+3. Check that every dump, connection file, runtime file and saved program is accounted for, with matching
+   size, mode and digest. Check the predecessor version and the candidate bound to the attempt. Match each
+   `cutover` entry's `part`, `identity`, `from_generation` and `to_generation` to the manifest. An omitted
+   journal target means exactly one hop. If evidence is missing, disagrees, or cannot be trusted, stay stopped
+   and locate the matching set. Never substitute the newest backup or a reusable `.prev`.
+4. For each affected database, connect locally with the installation's database and schema search path.
+   Save the output privately. The identity is the cluster system identifier, a slash, the URL-escaped database
+   name and, for a non-public ledger, another slash and the escaped schema name.
+
+```sql
+BEGIN READ ONLY;
+SELECT system_identifier::text, current_database(), n.nspname AS ledger_schema
+FROM pg_control_system(), pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.oid = 'schema_migrations'::regclass;
+SELECT part, -version AS generation, name, applied_at
+FROM schema_migrations WHERE version < 0 ORDER BY part, version DESC;
+SELECT part, version, name, applied_at
+FROM schema_migrations WHERE version >= 0 ORDER BY part, version, name;
+COMMIT;
+```
+
+5. Compare the complete ordered prefix for `upgrade:hub` and `upgrade:manager` against the candidate's
+   step IDs (`upgrade:<unit>`). Generation 1 has no negative receipt. Preserve any historical
+   `upgrade:fresh-install` prefix. A reason such as `commit_unknown: manager/split-drill-entries` names the
+   uncertain step. The drill can show the Hub at 4 and the built-in Manager at 2. Neither the reason nor
+   the highest receipt alone establishes that the installation is safe to start.
+6. For rollback, confirm the restore plan with the operator. Restore **every** database in this recovery set
+   on its original cluster, including tracks whose steps completed. Review each local manifest command and
+   connection file. Run that entry's `park_command` verbatim, then its `restore_command`, checking each exit
+   status. The first uses `psql` to verify the cluster and rename the current database to `parked_database`.
+   The second uses `pg_restore --no-password --create --exit-on-error` through the recorded maintenance
+   database. Keep the parked databases. On any error, stay stopped and inspect the PostgreSQL error and
+   current names before retrying. Never repeat a successful park against a partially restored database.
+7. Restore `runtime/` relative to the installation home with private permissions. Remove paths in
+   `absent_runtime`. Include configuration, keys and any recorded Manager package state. Restore each
+   `programs[].path` to its absolute `target` with executable permissions, removing a target if its entry
+   has no path. For older manifests without `programs`, verify the `previous_programs` preimages against
+   the saved release. Repeat the identity and ledger queries, verify each predecessor generation, ordinary
+   records, receipts and representative data against the backup, and check all restored program versions.
+8. Only after verification, move `controlled-upgrade/attempt.json`, any legacy `controlled-upgrade/recovery.json`
+   and the Hub's `update/pending.json` and `update/pending.json.watch` together to private evidence storage.
+   For the standalone Manager move its own journal, legacy record and `.manager-update-active.json` instead.
+   Preserve any `update/development/adopting.json` and investigate a conflicting confirmation before proceeding.
+   Start the restored services, verify authenticated health, Manager reconnection, reads and writes and
+   unchanged predecessor receipts, then resume automatic supervision. Retain the evidence and parked copies.
 
 Release contributors register a `MigrationUnit` in `HubMigrationRegistry`, declare its predecessor in
 `hub-preflight.json`, and set the build's supported generations in `db.CurrentCompatibility`. The
