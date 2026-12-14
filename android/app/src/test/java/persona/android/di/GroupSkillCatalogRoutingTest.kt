@@ -14,7 +14,7 @@ class GroupSkillCatalogRoutingTest {
     @Test fun routesSessionAndAssistantSkillQueriesToOwningHubWithNormalizedMachineIds() = runBlocking {
         val primaryCalls = mutableListOf<String>()
         val secondaryCalls = mutableListOf<String>()
-        val secondaryGroup = GroupNames("gsecondary1")
+        val secondaryGroup = GroupNames("g0a1b2c3d")
 
         val primaryApi = object : SkillCatalogApi {
             override suspend fun sessionSkills(machineId: String, sessionId: String): SkillCatalogResponse {

@@ -32,13 +32,14 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -218,7 +219,7 @@ class SidebarRootsShotsTest {
                 save(shot("window"), "$size-draft-before-$styleName-$tone")
 
                 reveal(overlay)
-                rule.onNode(hasText("Inbox") and hasClickAction()).performClick()
+                clickSidebarInbox()
                 settle(1_000)
                 rule.onAllNodesWithContentDescription("Back").assertCountEquals(0)
                 rule.onNodeWithText("Approve Friday launch").assertExists()
@@ -276,10 +277,10 @@ class SidebarRootsShotsTest {
                     settle(1_000)
                     rule.onNodeWithText("Ship the notes").assertExists()
                     reveal(overlay)
-                    rule.onNode(hasText("Inbox") and hasClickAction()).performClick()
+                    clickSidebarInbox()
                     settle(1_000)
                     rule.onNodeWithTag("page-item").assertExists()
-                    rule.onNode(hasText("Inbox") and hasClickAction()).performClick()
+                    clickSidebarInbox()
                     advance(80)
                     val popMid = shot("window")
                     save(popMid, "$size-inbox-pop-mid-$styleName-$tone")
@@ -333,7 +334,7 @@ class SidebarRootsShotsTest {
                 }
 
                 reveal(overlay)
-                rule.onNode(hasText("Inbox") and hasClickAction()).performClick()
+                clickSidebarInbox()
                 settle(1_000)
                 rule.onNodeWithText("Approve Friday launch").assertExists()
                 rule.onNodeWithText("Review budget update").assertExists()
@@ -348,7 +349,7 @@ class SidebarRootsShotsTest {
                     rule.onNodeWithText("Weekly note").assertExists()
                     rule.onNode(hasText("To-dos") and hasClickAction()).performClick()
                     settle(1_000)
-                    rule.onNode(hasText("Inbox") and hasClickAction()).performClick()
+                    clickSidebarInbox()
                     settle(1_000)
                     rule.onNode(hasText("Needs you") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).assertIsSelected()
                     rule.onNodeWithText("Approve Friday launch").assertExists()
@@ -395,6 +396,13 @@ class SidebarRootsShotsTest {
 
     private fun placedSidebar() =
         rule.onNode(hasContentDescription("Sidebar") and placedNode(), useUnmergedTree = true)
+
+    private fun clickSidebarInbox() {
+        rule.onNode(
+            hasText("Inbox") and hasClickAction() and
+                SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button),
+        ).performClick()
+    }
 
     /**
      * A beside-page chevron sits in this glyph box (the item drill has about 30 contrasting pixels;
