@@ -18794,6 +18794,28 @@
       },
       "extractionState": "manual"
     },
+    "%@ wants to run “%@”.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ wants to run “%@”."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ が「%@」を実行しようとしています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 请求执行“%@”。"
+          }
+        }
+      }
+    },
     "A conversation is already starting here. Try again in a moment.": {
       "localizations": {
         "en": {
@@ -21989,6 +22011,28 @@
         }
       }
     },
+    "Allow access": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow access"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アクセスを許可"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许访问"
+          }
+        }
+      }
+    },
     "Allow sharing the draft? [Lock Screen Preview]": {
       "extractionState": "manual",
       "localizations": {
@@ -22008,6 +22052,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "下書きの共有を許可しますか？"
+          }
+        }
+      }
+    },
+    "Allow this action?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow this action?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この操作を許可しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许此操作吗？"
+          }
+        }
+      }
+    },
+    "Allow this extension page?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow this extension page?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この拡張機能のページを許可しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许打开此扩展页面吗？"
           }
         }
       }
@@ -37235,6 +37323,28 @@
         }
       }
     },
+    "Asks first": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Asks first"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需确认"
+          }
+        }
+      }
+    },
     "Asks you before editing files or running commands": {
       "localizations": {
         "en": {
@@ -44635,6 +44745,50 @@
         }
       }
     },
+    "Can perform": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can perform"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実行できる操作"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可执行"
+          }
+        }
+      }
+    },
+    "Can read": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can read"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み取れる内容"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可读取"
+          }
+        }
+      }
+    },
     "Changed Files": {
       "localizations": {
         "en": {
@@ -44812,6 +44966,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "检查任务进度"
+          }
+        }
+      }
+    },
+    "Check your connection and page access, then try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your connection and page access, then try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続とページの許可を確認してから、もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查网络连接和页面授权后重试。"
           }
         }
       }
@@ -77300,6 +77476,28 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Destructive · Asks first": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Destructive · Asks first"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "破壊的な操作・要確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "破坏性操作 · 需确认"
+          }
+        }
+      }
     },
     "Details [Settings Repositories]": {
       "extractionState": "manual",
@@ -136639,6 +136837,28 @@
         }
       }
     },
+    "Official · Signed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Official · Signed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公式署名済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方签名"
+          }
+        }
+      }
+    },
     "Only the start of this long supervision message is shown here. The full message is kept on the Persona server. [Supervision Activity]": {
       "comment": "Under the start of a long supervision message the server kept, when no task in it can be opened.",
       "localizations": {
@@ -136820,6 +137040,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "网页 HTML"
+          }
+        }
+      }
+    },
+    "Page options": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page options"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページのオプション"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "页面选项"
           }
         }
       }
@@ -137545,6 +137787,28 @@
         }
       }
     },
+    "Review what this page can read and do before you allow access.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review what this page can read and do before you allow access."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可する前に、このページが読み取れる内容と実行できる操作を確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先查看此页面能读取的内容和能执行的操作，再决定是否授权。"
+          }
+        }
+      }
+    },
     "Review “%@” [Supervision Activity]": {
       "localizations": {
         "en": {
@@ -137563,6 +137827,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "复核「%@」"
+          }
+        }
+      }
+    },
+    "Revoke access": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revoke access"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可を取り消す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销授权"
+          }
+        }
+      }
+    },
+    "Revoke access to this page?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revoke access to this page?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページの許可を取り消しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要撤销对此页面的授权吗？"
           }
         }
       }
@@ -137770,6 +138078,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "来源对话"
+          }
+        }
+      }
+    },
+    "Standard view": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard view"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標準表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标准视图"
           }
         }
       }
@@ -138202,6 +138532,28 @@
         }
       }
     },
+    "Third party · Signed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Third party · Signed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第三者による署名済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第三方签名"
+          }
+        }
+      }
+    },
     "This device only. [Settings Labs]": {
       "localizations": {
         "en": {
@@ -138339,6 +138691,28 @@
         }
       }
     },
+    "This page runs offline and can’t access extension data.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page runs offline and can’t access extension data."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページはオフラインで動作し、拡張機能のデータにはアクセスできません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此页面离线运行，无法访问扩展数据。"
+          }
+        }
+      }
+    },
     "This task starts once the one you pick is done. [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -138471,6 +138845,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "オンにすると、保存したフレーズと完全に一致する返信で、カードの操作をまとめて承認できます。オフの場合はカードの承認ボタンを使います。"
+          }
+        }
+      }
+    },
+    "Unsigned": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsigned"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未署名"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未签名"
           }
         }
       }

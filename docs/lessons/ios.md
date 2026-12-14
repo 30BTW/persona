@@ -3855,3 +3855,10 @@ Live Activity for calls: the Dynamic Island there is the system's call, not an a
   head hidden under the video stayed a second "Interrupt Voice" button beside the box's own (the real-path UI test's tap
   found two). What held: one element decided with the pictures over the whole box, the box's contents hidden as a whole,
   and the inner button losing its button trait (`accessibilityRemoveTraits(.isButton)`) and taking its own identifier.
+
+## An extension page cannot attest to a tap (#31301)
+
+An isolated WebKit content world can see the DOM event that page scripts see, while keeping its native message
+handler private. Check the trusted click in that world during dispatch and spend it once. A Boolean in the guest
+message or a recent timestamp would let a scripted action claim the same tap. Exercise both sides with a real
+XCTest tap on the page and a scripted `button.click()` that must never reach the action endpoint.

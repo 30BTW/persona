@@ -802,7 +802,7 @@ private struct ExtensionPageSource: Hashable {
     let group: String
     let manager: String?
     let plugin: String
-    let ui: String
+    var ui: String
     let context: ExtensionUIContext
     let state: String?
     let depth: Int
@@ -828,10 +828,33 @@ struct ExtensionPageView: View {
 
     var body: some View {
         ExtensionConversationHostContainer(defaultTitle: title) {
-            MountedExtensionPage(source: source, title: title, initial: initial)
+            destination
                 .id(source)
                 .id(app.link(source.group).map(ObjectIdentifier.init))
         }
+    }
+
+    @ViewBuilder private var destination: some View {
+        #if os(iOS)
+        if let route = ExtensionSlots.shared.webPage(owner: source.plugin, ui: source.ui, group: source.group,
+                                                      manager: source.manager), let api = app.api(source.group) {
+            WebBundlePage(client: .init(api: api.manager(source.manager), route: route),
+                          socket: app.socket(source.group), title: title) { fallback in
+                declarative(fallback)
+            }
+            .id(route)
+        } else {
+            declarative(source.ui)
+        }
+        #else
+        declarative(source.ui)
+        #endif
+    }
+
+    private func declarative(_ ui: String) -> some View {
+        var target = source
+        target.ui = ui
+        return MountedExtensionPage(source: target, title: title, initial: initial).id(target)
     }
 
     static func headerTitle(plugin: String, ui: String, view: String?, opened: String) -> String {

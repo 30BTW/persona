@@ -4244,6 +4244,13 @@ Desktop blocks navigation away from the page. A signature never relaxes these re
 publisher, standard view when available, and revoke control in Persona's own chrome. The WebSocket revocation event
 closes the affected sandbox and pending confirmation immediately and aborts outstanding requests.
 
+On iPhone and iPad, the same entry opens an isolated, nonpersistent WKWebView. A private URL scheme serves the
+verified snapshot from memory. The host blocks external loads, file selection, child frames, popups and subsequent
+navigation. Only a trusted click can spend a gesture, once, in a separate WebKit content world. The native source
+bar, consent and confirmations are outside the document. Closing the page, changing to its standard view, losing
+the connection, revoking its grant or uninstalling the extension tears down this instance. Other Apple platforms
+keep negotiating the declarative fallback until their isolation checks pass.
+
 The frozen `window.persona` API belongs to this page. It has no Assistant card or MCP methods. Read
 `persona.theme.dark` and `persona.theme.vars` or use the 25 `--p-*` variables in CSS. A theme change updates
 the variables in place before calling `persona.theme.subscribe(callback)` listeners with `{dark, vars}`.
@@ -4253,6 +4260,10 @@ the Hub event through. Both subscriptions return an unsubscribe function.
 `persona.clipboard.copy(text, {clearAfterSeconds: 30})` uses the same single-click gesture as actions. Text
 is limited to 4,096 characters. The delay is optional (5–300 seconds). Clearing is best effort: the host must
 be able to read the clipboard and find the original text still there. The extension cannot read the clipboard.
+
+The iOS bridge also exposes `persona.ui.query`, `persona.ui.action` and `persona.copy` as aliases for
+`persona.data.query`, `persona.actions.invoke` and `persona.clipboard.copy`. Clipboard writes stay on the device.
+A requested expiry is attached to that item, so it cannot clear a later copy.
 
 Static pages run offline. Privileged pages may call `persona.invokeAction(name, payload)` synchronously in a
 trusted click handler, including a button activated with the keyboard. The payload is an object of string values.

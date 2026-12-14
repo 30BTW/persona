@@ -131,6 +131,7 @@ nonisolated enum ServerEvent: Sendable {
     /// Folders a Files / Git pane watches (`fs_watch`) changed on the computer, or the Git status of `cwd` did (#2439,
     /// docs/protocol/protocol.md「File auto-refresh」).
     case fsChanged(machineID: String, cwd: String, dirs: [String], git: Bool)
+    case webBundleRevoked(grant: String, manager: String)
     /// A plugin changed the badge on one of its main-navigation entries (docs/extensions/extensions.md「UI slots」 badges): nil clears it.
     case pluginBadge(plugin: String, id: String, badge: ExtensionBadge?, manager: String?)
     /// An extension's data changed (`ui.invalidate`, docs/extensions/extensions.md「ui.invalidate」): its interface `id` (nil: all of
@@ -233,6 +234,7 @@ nonisolated enum ServerEvent: Sendable {
         /// look's: the avatar to show (`id` is the one chosen).
         var effective: String?
         var plugin: String?
+        var grantID: String?
         /// extension_ui's (plugin_ui says `plugin`).
         var extensionID: String?
         var invalidate: Bool?
@@ -273,6 +275,7 @@ nonisolated enum ServerEvent: Sendable {
             case effective, changed, since, version, enabled, manual, autonomous
             case spaceOrder = "space_order"
             case answeredBy = "answered_by", createdAt = "created_at", recordingID = "recording_id"
+            case grantID = "grant_id"
             case extensionID = "extension"
             case hubID = "hub_id", hubName = "hub_name", protocolVersion = "protocol", minAppBuild = "min_app_build", minClientProtocol = "min_client_protocol", publicURL = "public_url"
             case settingsChanged = "settings_changed", olAccount = "ol_account"
@@ -461,6 +464,9 @@ nonisolated enum ServerEvent: Sendable {
             if let error = e.error { return .terminal(key, .ended(error, unsupported: e.unsupported ?? false)) }
             guard let epoch = e.epoch, let seq = e.seq, let data = e.data.flatMap({ Data(base64Encoded: $0) }) else { return nil }
             return .terminal(key, .frame(epoch: epoch, seq: seq, full: e.full ?? false, cols: e.cols ?? 0, rows: e.rows ?? 0, data: data))
+        case "extensions.web_bundle_grant_revoked":
+            guard let grant = e.grantID, let manager = e.manager?.string else { return nil }
+            return .webBundleRevoked(grant: grant, manager: manager)
         // A hub from #1844 on sends each as plugin_ui and then extension_ui; the badge is set, so twice does no harm.
         case "plugin_ui", "extension_ui":
             // An invalidate comes as extension_ui only (an older app would take a plugin_ui for a badge).
@@ -513,7 +519,7 @@ nonisolated extension ServerEvent {
         case .sendReceipt(let receipt): var receipt = receipt; receipt.key.group = group; return .sendReceipt(receipt)
         case .sessionsList, .hello, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
              .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .assistantSurfaceStream, .taskPlan, .pluginBadge,
-             .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings, .modelProfile,
+             .webBundleRevoked, .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings, .modelProfile,
              .conversationTopics, .textLookupChanged, .navigation, .uiPlacementsChanged, .readSettings: return self
         }
     }
@@ -553,7 +559,7 @@ final class LiveConnection {
     @ObservationIgnored private(set) var extensionStreamFeatures: Set<String>?
     @ObservationIgnored private var extensionStreamObservers: [UUID: (ExtensionStreamSignal) -> Void] = [:]
 
-    enum ExtensionStreamSignal { case hello(Set<String>), frame(Data), hostInteraction(Interaction), disconnected }
+    enum ExtensionStreamSignal { case hello(Set<String>), frame(Data), hostInteraction(Interaction), bundle(ServerEvent), disconnected }
     func observeExtensionStream(_ observer: @escaping (ExtensionStreamSignal) -> Void) -> UUID {
         let id = UUID(); extensionStreamObservers[id] = observer; return id
     }
@@ -589,6 +595,11 @@ final class LiveConnection {
         }
         if case .interaction(let interaction) = event, interaction.toolName == "extension.ui" {
             notifyExtensionStreams(.hostInteraction(interaction))
+        }
+        switch event {
+        case .webBundleRevoked?, .extensionInvalidate?, .extensionOperation?:
+            if let event { notifyExtensionStreams(.bundle(event)) }
+        default: break
         }
         // Private trees never enter ServerEvent, the broadcast cursor, replay or a different connection.
         if let data, data.range(of: Data(#""extension_ui_stream""#.utf8)) != nil,

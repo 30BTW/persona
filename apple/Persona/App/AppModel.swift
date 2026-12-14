@@ -5212,6 +5212,7 @@ final class AppModel {
             if isHub {
                 ExtensionSlots.shared.received(plugin: plugin, id: id, badge: badge, group: group, manager: pushedBy(manager))
             }
+        case .webBundleRevoked: break // Delivered directly to pages on this connection.
         case .extensionInvalidate(let ext, let id):
             ExtensionUIRegistry.shared.invalidate(extension: ext, ui: id, group: group)
             if isHub, ext == textLookup.state.extensionID { textLookup.refresh() }
@@ -5444,6 +5445,7 @@ final class AppModel {
         case .terminal: "terminal"
         case .fsChanged: "fs_changed"
         case .pluginBadge: "plugin_ui"
+        case .webBundleRevoked: "extensions.web_bundle_grant_revoked"
         case .extensionInvalidate: "extension_ui"
         case .meetingLive: "meeting_live"
         case .urgentCall: "urgent_call"

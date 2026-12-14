@@ -163,6 +163,7 @@ import PersonaWire
             else if hasMountedNative && !declared { onFailure?("negotiation") }
         case .frame(let data): receive(data)
         case .hostInteraction(let interaction): receiveHostConfirmation(interaction)
+        case .bundle: break
         }
     }
 

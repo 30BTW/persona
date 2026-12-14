@@ -196,13 +196,23 @@ nonisolated enum ReservedExtensionUI {
 }
 
 extension APIClient {
+    var extensionUIHeaders: [String: String] {
+        extensionsAPI && ExtensionSlotCatalog.supported ? ["X-Persona-UI-Capabilities": "web_bundle"] : [:]
+    }
+
     /// What enabled extensions draw at a placement (a launcher's section: only the extensions whose gateway it is).
     /// No placement: every slot's but launchers' sections (docs/extensions/extensions.md「UI slots」). Placements this app does not
     /// draw are left out.
     func pluginUI(placement: String?, launcher: String? = nil, machine: String? = nil) async throws -> [ExtensionUIPlace] {
+        try await extensionCatalog(placement: placement, launcher: launcher, machine: machine).map(\.place)
+    }
+
+    @concurrent func extensionCatalog(placement: String? = nil, launcher: String? = nil,
+                                      machine: String? = nil) async throws -> [ExtensionSlotCatalog.Page] {
         let query = ["placement": placement, "launcher": launcher, "machine": machine].compactMapValues { $0?.isEmpty == false ? $0 : nil }
-        let list: ExtensionUIPlaces = try await get(extensionPath("/-/ui"), query: query)
-        return list.ui.filter { $0.placement.isEmpty || ExtensionUIPlace.slots.contains($0.placement) }
+        let data = try await request("GET", extensionPath("/-/ui"), query: query, extraHeaders: extensionUIHeaders)
+        let list = try JSON.decoder.decode(ExtensionSlotCatalog.self, from: data)
+        return list.ui.filter { $0.place.placement.isEmpty || ExtensionUIPlace.slots.contains($0.place.placement) }
     }
 
     /// Draws (no action) or uses a control (an action, with the fields' values it sends).

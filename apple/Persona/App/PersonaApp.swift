@@ -9,6 +9,7 @@ struct PersonaApp: App {
     @State private var model = AppModel.shared
     @Environment(\.scenePhase) private var phase
     #if DEBUG
+    private static let webBundleSample = UserDefaults.standard.string(forKey: "webBundleSample")
     private static let streamScrollScenario = UserDefaults.standard.string(forKey: "streamScrollFixture")
         .flatMap(StreamScrollFixture.Scenario.init(rawValue:))
     #endif
@@ -18,7 +19,15 @@ struct PersonaApp: App {
         if let scenario = Self.streamScrollScenario {
             StreamScrollFixture.Launch(scenario: scenario)
         } else {
+            #if os(iOS)
+            if let mode = Self.webBundleSample {
+                WebBundleSample(mode: mode)
+            } else {
+                RootView()
+            }
+            #else
             RootView()
+            #endif
         }
         #else
         RootView()

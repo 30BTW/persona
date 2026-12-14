@@ -4501,6 +4501,19 @@ identify connections, and the active step emphasizes the relevant connections an
 through original, ascending, and descending order. Cell badges and semantic tones stay attached to their source rows.
 These display controls update immediately on the device.
 
+## Isolated extension pages on iPhone and iPad
+
+People opening a custom extension page use the same navigation entry as a standard page. Persona keeps a native
+source bar above the page. It distinguishes an official signature, a third-party signature and an unsigned page.
+The bar offers **Standard view** when the extension provides one. Switching closes the custom page for this visit.
+The page options menu lets the owner revoke access.
+
+When the Hub needs consent, the source bar and a native card appear before the page can run. The card lists
+what the page can read and do, including which actions will ask first. A static page explains its offline scope.
+For an action requiring confirmation, the system alert names the extension and action, offers Cancel and uses
+destructive styling when requested. Leaving the page dismisses any unanswered alert and cancels the request.
+The page follows the current appearance without losing its place. No new home destination or preference is needed.
+
 ## Extension entry lists
 
 A declared list of extension accounts, gateways or similar entries (#9504) belongs in the existing **Settings** group; it does not create a page, tabs or an extension-owned layout. The audience is an everyday owner managing a small list, so rows use the entry's name and plain state words, never its host-owned ID, array index, secret name or engine terminology. Reuse settings `Group`, `Row`, `Button`, `IconButton` and `Dialog`, the existing radius, surface, hairline, spacing and type roles; do not introduce a second card style or new tokens for one extension.

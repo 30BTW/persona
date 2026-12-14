@@ -489,10 +489,21 @@ extension APIClient {
 
     func pluginList() async throws -> HubExtensionList { try await get(extensionPath("")) }
 
-    func plugin(_ id: String) async throws -> HubExtensionDetail { try await get(extensionPath("/\(id)/-/"), query: Self.entryListsQuery) }
+    /// Detail responses include the same filtered pages as the catalog, including
+    /// after a settings change. Keep their renderer negotiation in step.
+    func extensionDetail(_ method: String, _ path: String, query: [String: String] = Self.entryListsQuery,
+                         body: (any Encodable)? = nil, timeout: TimeInterval = 30) async throws -> HubExtensionDetail {
+        let data = try await request(method, path, query: query, body: body, timeout: timeout,
+                                     extraHeaders: extensionUIHeaders)
+        return try JSON.decoder.decode(HubExtensionDetail.self, from: data)
+    }
+
+    func plugin(_ id: String) async throws -> HubExtensionDetail {
+        try await extensionDetail("GET", extensionPath("/\(id)/-/"))
+    }
 
     func setExtension(_ id: String, autoUpgrade: Bool) async throws -> HubExtensionDetail {
-        try JSON.decoder.decode(HubExtensionDetail.self, from: try await request("PUT", extensionPath("/\(id)/-/auto-upgrade"), query: Self.entryListsQuery, body: ["auto": autoUpgrade]))
+        try await extensionDetail("PUT", extensionPath("/\(id)/-/auto-upgrade"), body: ["auto": autoUpgrade])
     }
 
     func pluginUpgrades() async throws -> ExtensionUpgrades { try await get(extensionPath("/-/upgrades")) }
@@ -504,29 +515,29 @@ extension APIClient {
     func setExtension(_ id: String, enabled: Bool, cascade: Bool = false) async throws -> HubExtensionDetail {
         var body = ["enabled": enabled]
         if cascade { body["cascade"] = true }
-        return try JSON.decoder.decode(HubExtensionDetail.self, from: try await request("PUT", extensionPath("/\(id)/-/enabled"), query: Self.entryListsQuery, body: body))
+        return try await extensionDetail("PUT", extensionPath("/\(id)/-/enabled"), body: body)
     }
 
     func setExtension(_ id: String, config: [String: JSONValue], preserveEntries: Bool = false) async throws -> HubExtensionDetail {
         struct Body: Encodable { var config: [String: JSONValue] }
         let query = preserveEntries ? Self.preserveEntriesQuery : Self.entryListsQuery
-        return try JSON.decoder.decode(HubExtensionDetail.self, from: try await request("PUT", extensionPath("/\(id)/-/config"), query: query, body: Body(config: config)))
+        return try await extensionDetail("PUT", extensionPath("/\(id)/-/config"), query: query, body: Body(config: config))
     }
 
     func setExtension(_ id: String, secret name: String, value: String) async throws -> HubExtensionDetail {
-        try JSON.decoder.decode(HubExtensionDetail.self, from: try await request("PUT", extensionPath("/\(id)/-/secrets/\(name)"), query: Self.entryListsQuery, body: ["value": value]))
+        try await extensionDetail("PUT", extensionPath("/\(id)/-/secrets/\(name)"), body: ["value": value])
     }
 
     func setExtension(_ id: String, secret name: String, reference: String) async throws -> HubExtensionDetail {
-        try JSON.decoder.decode(HubExtensionDetail.self, from: try await request("PUT", extensionPath("/\(id)/-/secrets/\(name)"), query: Self.entryListsQuery, body: ["reference": reference]))
+        try await extensionDetail("PUT", extensionPath("/\(id)/-/secrets/\(name)"), body: ["reference": reference])
     }
 
     func removeHandoffRule(_ id: String, rule: String) async throws -> HubExtensionDetail {
-        try JSON.decoder.decode(HubExtensionDetail.self, from: try await request("DELETE", extensionPath("/\(id)/-/handoff-rules/\(rule)"), query: Self.entryListsQuery))
+        try await extensionDetail("DELETE", extensionPath("/\(id)/-/handoff-rules/\(rule)"))
     }
 
     func clearExtension(_ id: String, secret name: String) async throws -> HubExtensionDetail {
-        try JSON.decoder.decode(HubExtensionDetail.self, from: try await request("DELETE", extensionPath("/\(id)/-/secrets/\(name)"), query: Self.entryListsQuery))
+        try await extensionDetail("DELETE", extensionPath("/\(id)/-/secrets/\(name)"))
     }
 }
 

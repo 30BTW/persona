@@ -542,14 +542,6 @@ private struct HTMLCardSurface: ViewModifier {
 
 // MARK: - The sandbox
 
-/// Blocks every load but the page itself (`loadHTMLString` with no base URL is about:blank) and inline data: the
-/// page's fetch, XHR, images, fonts, frames from anywhere else never leave the device. One rule a scheme (content rule
-/// filters have no `|`).
-private let sandboxRules = "[" + (
-    [#"{"trigger":{"url-filter":".*"},"action":{"type":"block"}}"#] +
-    ["about", "data", "blob"].map { #"{"trigger":{"url-filter":"^\#($0):"},"action":{"type":"ignore-previous-rules"}}"# }
-).joined(separator: ",") + "]"
-
 private let sandboxDocumentPrefix = """
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -760,30 +752,12 @@ final class SandboxedHTMLCoordinator: NSObject, WKNavigationDelegate, WKUIDelega
 
     static let handler = "persona"
 
-    /// The rules compiled once for the app's life (a few ms; the store keeps them).
-    private static var rules: WKContentRuleList?
-
     static func compiledRules() async throws -> WKContentRuleList {
-        if let rules { return rules }
-        guard let compiled = try await WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "persona-html-card-sandbox", encodedContentRuleList: sandboxRules) else {
-            throw CocoaError(.featureUnsupported)
-        }
-        rules = compiled
-        return compiled
+        try await OfflineHTMLSandbox.card.rules()
     }
 
     static func makeWebView(_ coordinator: SandboxedHTMLCoordinator) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.defaultWebpagePreferences.allowsContentJavaScript = true
-        config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        config.preferences.isFraudulentWebsiteWarningEnabled = false // no lookup leaves the device
-        config.mediaTypesRequiringUserActionForPlayback = .all
-        config.dataDetectorTypes = []
-        config.allowsPictureInPictureMediaPlayback = false
-        config.allowsAirPlayForMediaPlayback = false
-        config.allowsInlineMediaPlayback = true
+        let config = OfflineHTMLSandbox.configuration()
         let content = config.userContentController
         // A weak hop: the controller keeps its handler alive, which would keep the coordinator (and its closures).
         content.add(WeakScriptHandler(coordinator), name: handler)
