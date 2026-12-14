@@ -30,6 +30,9 @@ import SwiftUI
         guard let list else { return false }
         let newest = ChatJumpRun.newest(list)
         if abs(list.contentOffset.y - newest) > 0.5 {
+            #if DEBUG || PERF_SIGNPOST
+            ChatBaseline.count("restoreEdgeWrite")
+            #endif
             list.setContentOffset(CGPoint(x: list.contentOffset.x, y: newest), animated: false)
         }
         return true
@@ -152,7 +155,12 @@ import SwiftUI
                 self.rising(grown)
                 guard let h = self.held else { return }
                 let target = limited(list, self.wanted(h, grown: grown))
-                if abs(target - list.contentOffset.y) >= 0.5 { list.contentOffset.y = target }
+                if abs(target - list.contentOffset.y) >= 0.5 {
+                    #if DEBUG || PERF_SIGNPOST
+                    ChatBaseline.count("pinWrite")
+                    #endif
+                    list.contentOffset.y = target
+                }
             }
         }
     }
@@ -388,6 +396,9 @@ import SwiftUI
         gliding = .now.addingTimeInterval(Self.glideTime)
         glidePath = (from, to, nil)
         glideSet = from
+        #if DEBUG || PERF_SIGNPOST
+        ChatBaseline.count("pinWrite")
+        #endif
         list.contentOffset.y = from
         // Anything else moving the list meanwhile (but the user's finger) is put back at once, in the same pass.
         glideWatch = list.observe(\.contentOffset, options: [.new]) { @Sendable [weak self] _, _ in
@@ -421,7 +432,12 @@ import SwiftUI
         let to = limited(list, path.to, content: known(reach))
         let y = path.from + (to - path.from) * CGFloat(1 - pow(1 - u, 3)) // ease out
         glideSet = y
-        if abs(list.contentOffset.y - y) >= 0.25 { list.contentOffset.y = y }
+        if abs(list.contentOffset.y - y) >= 0.25 {
+            #if DEBUG || PERF_SIGNPOST
+            ChatBaseline.count("pinWrite")
+            #endif
+            list.contentOffset.y = y
+        }
         return u < 1
     }
 
@@ -437,6 +453,9 @@ import SwiftUI
     private func keepGlide() {
         guard let y = glideSet, let list, !list.isTracking, !list.isDecelerating,
               abs(list.contentOffset.y - y) >= 0.25 else { return }
+        #if DEBUG || PERF_SIGNPOST
+        ChatBaseline.count("pinWrite")
+        #endif
         list.contentOffset.y = y
     }
 
@@ -469,7 +488,12 @@ import SwiftUI
         guard let h = held, h.reported, h.until == .distantFuture, glidePath == nil, gliding == nil, let list,
               !list.isTracking, !list.isDecelerating, let spot = last[h.key] else { return }
         let target = limited(list, wanted(h, grown: spot.content - h.at.content), content: known(max(reach, spot.content)))
-        if abs(list.contentOffset.y - target) >= 0.5 { list.contentOffset.y = target }
+        if abs(list.contentOffset.y - target) >= 0.5 {
+            #if DEBUG || PERF_SIGNPOST
+            ChatBaseline.count("pinWrite")
+            #endif
+            list.contentOffset.y = target
+        }
     }
 
     /// How long UIKit's animated scroll takes.
@@ -504,6 +528,9 @@ import SwiftUI
         stopGlide()
         gliding = nil
         // A smaller offset is toward the newest: what is on screen moves up.
+        #if DEBUG || PERF_SIGNPOST
+        ChatBaseline.count("pinWrite")
+        #endif
         list.setContentOffset(CGPoint(x: list.contentOffset.x, y: Self.within(list, list.contentOffset.y - by)), animated: true)
     }
 
@@ -511,7 +538,12 @@ import SwiftUI
     private func put(_ list: UIScrollView) {
         guard let want else { return }
         let target = limited(list, want, content: known(reach))
-        if abs(target - list.contentOffset.y) >= 0.5 { list.contentOffset.y = target }
+        if abs(target - list.contentOffset.y) >= 0.5 {
+            #if DEBUG || PERF_SIGNPOST
+            ChatBaseline.count("pinWrite")
+            #endif
+            list.contentOffset.y = target
+        }
         if abs(target - want) < 0.5 { self.want = nil }
     }
 

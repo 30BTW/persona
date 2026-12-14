@@ -56,6 +56,9 @@ import UIKit
     func start(_ list: UIScrollView, to goal: Goal, done: @escaping (Bool) -> Void) {
         end(arrived: false)
         // Setting the offset it already has, through the animated-scroll API, is UIKit's way to stop a glide.
+        #if DEBUG || PERF_SIGNPOST
+        ChatBaseline.count("jumpWrite")
+        #endif
         list.setContentOffset(list.contentOffset, animated: false)
         let target = Self.target(list, goal)
         if goal == .newest {
@@ -107,6 +110,9 @@ import UIKit
     }
 
     private func put(_ list: UIScrollView, _ y: CGFloat) {
+        #if DEBUG || PERF_SIGNPOST
+        ChatBaseline.count("jumpWrite")
+        #endif
         list.contentOffset = CGPoint(x: list.contentOffset.x, y: y)
     }
 

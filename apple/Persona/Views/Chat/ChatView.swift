@@ -957,7 +957,12 @@ struct ChatView: View {
         }
         // Going to the background is the last chance before iOS may end the app: a cold relaunch (the dev chat is
         // restored, AppModel.rememberChat) then opens at the same line, not only after leaving the chat.
-        .onChange(of: scenePhase) { _, phase in if !backgroundActivity, phase == .background { rememberReadPosition() } }
+        .onChange(of: scenePhase) { _, phase in
+            #if DEBUG
+            if !backgroundActivity, phase == .inactive { scratch.inactiveTransitions += 1 }
+            #endif
+            if !backgroundActivity, phase == .background { rememberReadPosition() }
+        }
         #if os(iOS)
         .onChange(of: questionReadRoute) { _, _ in updateQuestionReads() }
         #endif
@@ -1089,6 +1094,9 @@ struct ChatView: View {
     }
 
     private func currentLines() -> [ChatLine] {
+        #if DEBUG || PERF_SIGNPOST
+        ChatBaseline.count("transcriptProjection")
+        #endif
         let historyActive = editBranches.viewingHistory || editBranches.activeEdit?.optimisticCutItemID != nil
         let branchView = historyActive ? branchProjection : nil
         let items = branchView?.visibleItems ?? store.items
@@ -2217,8 +2225,14 @@ struct ChatView: View {
         Task { @MainActor in
             await Task.yield()
             // Flipped: anchoring at the scroll view's bottom is the top of the screen — the line starts the page.
+            #if DEBUG || PERF_SIGNPOST
+            ChatBaseline.count("entryWrite")
+            #endif
             position.scrollTo(id: id, anchor: .bottomLeading)
             try? await Task.sleep(for: .milliseconds(300))
+            #if DEBUG || PERF_SIGNPOST
+            ChatBaseline.count("entryWrite")
+            #endif
             position.scrollTo(id: id, anchor: .bottomLeading)
             try? await Task.sleep(for: .milliseconds(100))
             landed()
@@ -2619,11 +2633,24 @@ struct ChatView: View {
         // Still on the way to the saved place (an older page loading): what is on screen is not where you read.
         if case .line = entry { return }
         if follow.near || scratch.visibleLines.isEmpty {
+            #if DEBUG || PERF_SIGNPOST
+            let boundary: StaticString = scenePhase == .background ? "Background clear anchor" : "View clear anchor"
+            let interval = ChatBaseline.begin(boundary)
+            defer { ChatBaseline.end(boundary, interval) }
+            #endif
+            #if DEBUG
+            if scenePhase == .background, follow.near { scratch.latestCheckpoints += 1 }
+            #endif
             UserDefaults.standard.removeObject(forKey: readKey)
             return
         }
         // Persona's conversation: a message, not the hub's lines (a task card, a day), which may come in after the
         // transcript on the next launch and not be there yet to land on.
+        #if DEBUG || PERF_SIGNPOST
+        let boundary: StaticString = scenePhase == .background ? "Background reading anchor" : "View reading anchor"
+        let interval = ChatBaseline.begin(boundary)
+        defer { ChatBaseline.end(boundary, interval) }
+        #endif
         let order = currentLines().filter { line in
             guard style == .assistant else { return true }
             switch line.content {
@@ -2639,6 +2666,9 @@ struct ChatView: View {
         } else {
             UserDefaults.standard.set(top, forKey: readKey)
         }
+        #if DEBUG
+        if scenePhase == .background { scratch.savedCheckpoints += 1 }
+        #endif
     }
 
     private func prefetchOlder() {
@@ -2675,11 +2705,17 @@ struct ChatView: View {
                 return
             }
             withAnimation(Theme.Motion.standard, completionCriteria: .removed) {
+                #if DEBUG || PERF_SIGNPOST
+                ChatBaseline.count("followWrite")
+                #endif
                 position.scrollTo(edge: .top)
             } completion: {
                 reconcileNewestGeometry()
             }
         } else {
+            #if DEBUG || PERF_SIGNPOST
+            ChatBaseline.count("followWrite")
+            #endif
             position.scrollTo(edge: .top)
         }
     }
@@ -3142,7 +3178,12 @@ struct ChatView: View {
                 // What the footer takes of the page: the pending cards grow into the rest while the keyboard is up.
                 // Exact, like the cards' own height inside it (`PendingCards.shown`): the cards take one from the other for
                 // what the footer holds besides them, which must not move with their own height (#1580).
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerRoom.footer = $0 }
+                .onGeometryChange(for: CGFloat.self) { geometry in
+                    #if DEBUG || PERF_SIGNPOST
+                    ChatBaseline.count("footerMeasurement")
+                    #endif
+                    return geometry.size.height
+                } action: { footerRoom.footer = $0 }
                 #if DEBUG
                 // Where the foot of the conversation actually landed on the window, noted with the shell's events so
                 // a test can read the whole history after a push instead of racing it (#25538): the footer went below
@@ -3734,8 +3775,12 @@ struct ChatView: View {
             let newest = lines.last?.id ?? ""
             let shown = Set(scratch.visibleLines)
             let lastShown = lines.lastIndex { shown.contains($0.id) }.map { lines.count - 1 - $0 } ?? -1
-            let handoff = streamScrollFixture?.handoff.summary.label ?? ""
-            Text("bottom=\(follow.near ? 1 : 0) follows=\(follow.follows ? 1 : 0) mode=\(follow.mode) frozen=\(frozen == nil ? 0 : 1) arrow=\(arrowShows ? 1 : 0) newestShown=\(shown.contains(newest) ? 1 : 0) behind=\(lastShown) items=\(store.items.count) withheld=\(store.items.count - (frozen.map { f in Self.prefixCount(store.items) { ($0.seq, $0.part) <= (f.seq, f.part) } } ?? store.items.count)) \(handoff)key=\(key.machineID)/\(key.sessionID)")
+            let detail = if ChatBaseline.lifecycle {
+                "inactive=\(scratch.inactiveTransitions) latest=\(scratch.latestCheckpoints) saved=\(scratch.savedCheckpoints) assistant=\(style == .assistant ? 1 : 0)"
+            } else {
+                (streamScrollFixture?.handoff.summary.label ?? "") + "key=\(key.machineID)/\(key.sessionID)"
+            }
+            Text(verbatim: "bottom=\(follow.near ? 1 : 0) follows=\(follow.follows ? 1 : 0) mode=\(follow.mode) frozen=\(frozen == nil ? 0 : 1) arrow=\(arrowShows ? 1 : 0) newestShown=\(shown.contains(newest) ? 1 : 0) behind=\(lastShown) items=\(store.items.count) withheld=\(store.items.count - (frozen.map { f in Self.prefixCount(store.items) { ($0.seq, $0.part) <= (f.seq, f.part) } } ?? store.items.count)) \(detail)")
                 .font(Theme.Font.label).opacity(Self.scrollProbeVisible ? 1 : 0.01).allowsHitTesting(false)
                 .accessibilityIdentifier("chat.scrollState")
         }
@@ -4512,6 +4557,9 @@ struct ChatView: View {
         }
         // The part over the footer: what the page shows of the list, as the follow, the landings and the navigator take it.
         .onGeometryChange(for: ListFrame.self, of: { g in
+            #if DEBUG || PERF_SIGNPOST
+            ChatBaseline.count("transcriptMeasurement")
+            #endif
             let whole = g.frame(in: .global)
             var f = whole
             f.size.height = max(0, f.height - under)
@@ -10777,6 +10825,9 @@ final class ChatScratch {
     #if DEBUG
     var startMends = 0 // lists built again for a misplaced newest end (#7382), for the scroll probe
     var missingRowMends = 0 // lists built again for a missing visible row hole (#22618), for the scroll probe
+    var inactiveTransitions = 0
+    var latestCheckpoints = 0
+    var savedCheckpoints = 0
     #endif
     #if DEBUG
     /// Landings that left nothing drawn (`ChatView.mendBlankLanding`, `probe.chat-rows`).

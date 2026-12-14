@@ -401,9 +401,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             AppModel.shared.openExternal(path: open, latestAnswer: d.bool(forKey: "openFromDoneNotice"))
         }
         if d.string(forKey: "showLark") != nil { AppModel.shared.selectedTab = .mail }
+        let longDraft = d.bool(forKey: "checkpointLongDraft") ? String(repeating: "x", count: 4096) : nil
         if let open = d.string(forKey: "openAssistant"), let key = AppModel.shared.resolve(path: open) {
             AppModel.shared.selectedTab = .assistant
             AppModel.shared.assistantCurrent = key
+            if let longDraft { AppModel.shared.drafts[key] = longDraft }
         }
         // `-openHub <group id or 1-based index>`: the hub-level pages show that group (several groups).
         if let g = d.string(forKey: "openHub") {
@@ -413,6 +415,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         if d.bool(forKey: "newAssistant") {
             AppModel.shared.selectedTab = .assistant
             AppModel.shared.assistantCurrent = nil
+            if let longDraft { AppModel.shared.starterDraft("").text = longDraft }
         }
         #if os(iOS)
         // `-openDictationControl YES`: the Dictate to Persona control's intent, including its cold-start request.

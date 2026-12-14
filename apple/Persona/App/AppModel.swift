@@ -1154,14 +1154,27 @@ final class AppModel {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { @Sendable [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    #if DEBUG || PERF_SIGNPOST
+                    let boundary: StaticString = name == UIApplication.didEnterBackgroundNotification ? "Background flush" : "Termination flush"
+                    let flush = ChatBaseline.begin(boundary)
+                    #endif
                     self.flushSnapshot()
                     self.flushChatCaches()
                     if self.stateFolder == nil { TodoStore.flushSharedCache() }
                     if name == UIApplication.didEnterBackgroundNotification {
-                        AppDelegate.inBackground("disk-caches", done: {}) { await CacheWrites.drain() }
+                        AppDelegate.inBackground("disk-caches", done: {}) {
+                            #if DEBUG || PERF_SIGNPOST
+                            let drain = ChatBaseline.begin("Cache drain")
+                            defer { ChatBaseline.end("Cache drain", drain) }
+                            #endif
+                            await CacheWrites.drain()
+                        }
                     }
                     #if os(iOS)
                     HomeWidgetWriter.shared.flush() // the widgets keep what the app last showed
+                    #endif
+                    #if DEBUG || PERF_SIGNPOST
+                    ChatBaseline.end(boundary, flush)
                     #endif
                 }
             }
