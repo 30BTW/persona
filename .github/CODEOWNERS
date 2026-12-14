@@ -61,12 +61,12 @@
 /server/cmd/weekly-review/
 /server/internal/lark/
 /server/internal/protectedapps/
+/server/internal/knowledgeuihost/historyadapt/
 /server/internal/modules/engines-extra/
 /server/internal/modules/execution-pools/
 /server/internal/modules/github/
 /server/internal/modules/health/
 /server/internal/modules/imessage/
-/server/internal/modules/knowledge-history/
 /server/internal/modules/lark/
 /server/internal/modules/mail/
 /server/internal/modules/office/
