@@ -904,14 +904,31 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 		}
 		method := "assistant.segment.receipt"
 		instructions := make(map[string]any)
+		// notes: the preparation's move of a leader's notes block (direction_notes.go, #31715). The target is a new
+		// process, so its policy takes the direction's notes as a send that finds the leader idle would, not the block
+		// the source was last given; the first input keeps that policy (applyPreparedLeadPolicy). The move counts once
+		// the node has the prepared policy or may have it, and is put back when the preparation never went.
+		var notes *notesCarry
+		defer func() { s.notesSendOutcome(ctx, notes, false) }()
 		if !claimed {
-			policyErr := s.putSupervisionInstructions(ctx, c.MachineID, c.SessionID, instructions)
+			pctx := ctx
+			var carry *notesCarry
+			leader := s.isLeader(ctx, c.SessionID)
+			if leader {
+				pctx, carry = withNotesCarry(ctx)
+			}
+			policyErr := s.putSupervisionInstructions(pctx, c.MachineID, c.SessionID, instructions)
 			var preparedPolicy string
-			if s.isLeader(ctx, c.SessionID) {
+			if leader {
 				preparedPolicy, _ = instructions["supervision_instructions"].(string)
 			}
 			var won bool
 			won, err = st.ClaimConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID, preparedPolicy)
+			if err == nil && won && policyErr == nil {
+				notes = carry
+			} else {
+				s.notesSendOutcome(ctx, carry, false)
+			}
 			if err != nil {
 				return err
 			}
@@ -953,12 +970,14 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 		}
 		if targetSession == "" {
 			raw, err := s.logicalPhysical(switchProtocolPhysical(ctx, c.Epoch), p.MachineID, method, params)
+			// A failed receipt lookup leaves the earlier prepare unconfirmed. Only
+			// a definite failure of the initial prepare can reject it here.
+			if err != nil && method == "assistant.segment.prepare" && logicalNotTaken(err) {
+				return s.rejectLogicalSwitchPreparation(ctx, st, c, op, clear, "preparation refused", err)
+			}
+			s.notesSendOutcome(ctx, notes, true) // the node runs the prepared policy, or may (in doubt)
+			notes = nil
 			if err != nil {
-				// A failed receipt lookup leaves the earlier prepare unconfirmed. Only
-				// a definite failure of the initial prepare can reject it here.
-				if method == "assistant.segment.prepare" && logicalNotTaken(err) {
-					return s.rejectLogicalSwitchPreparation(ctx, st, c, op, clear, "preparation refused", err)
-				}
 				_ = st.ResolveConversationPreparation(ctx, c.MachineID, c.SessionID, op.OperationID, "in_doubt", "preparation receipt pending")
 				return err
 			}

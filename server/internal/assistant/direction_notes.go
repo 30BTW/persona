@@ -32,7 +32,8 @@ import (
 //     notes come the filed project's name and goal, which change rarely; the project's one-line status, which a
 //     summary rewrite changes, goes into the per-message context instead (context.go), so it never restarts a leader.
 //     A change reaches the policy only on a send that finds the leader idle (notesInEffect, #11392): the node refuses
-//     to restart a process at work, and the owner's message was lost with that refusal.
+//     to restart a process at work, and the owner's message was lost with that refusal. A switch's preparation is
+//     such a send for its new segment (advanceLogicalSwitch, #31715).
 //   - a new Agent started for the direction (a task the leader supervises, an agent_start from the leader, or an
 //     Agent working in the direction's project): a block beside the project background before its first prompt.
 

@@ -1661,7 +1661,10 @@ HTTP route exists: the app route and the tool share persistence, sanitation, con
   send records that, so a direction ended and made again does not bring back the block it had before. The node can
   see work before the manager's session row shows it (a moment, or longer on a computer with many sessions); in that
   window its refusal stays as the safety net, and a block counts as in effect only once the node took the send that
-  carried it (`notesSendOutcome`).
+  carried it (`notesSendOutcome`). A switch to another engine or computer (#31715) prepares its new segment, a new
+  process, with the notes as they are now, as a send that finds the leader idle would (`advanceLogicalSwitch`): the
+  move counts once the node has the prepared policy or may have it, is put back when the preparation never went, and
+  the first input after the switch keeps that policy (`applyPreparedLeadPolicy`), so the new process is not restarted.
 - **Settled by the send that carried it** (#11392): the moves of the block still in flight are kept per conversation,
   each with the sends that carry its block, and an outcome settles only its own send's move. A send the node took
   keeps its block, and the moves before it stay too. A send not taken drops its move once no other send in flight

@@ -8,9 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // The node lists a native Claude Code conversation without an agent. Its first explicit switch adopts it as a
@@ -294,4 +296,117 @@ func TestForwardLogicalHandoffAcrossMachines(t *testing.T) {
 			t.Fatalf("forward to %s: %s, %v", target, raw, err)
 		}
 	}
+}
+
+// A leader's switch prepares the target, a new process, with its direction's current notes: notes saved while the
+// source was idle, with no message since, reach the new segment on its prepared policy, and the first input after
+// the switch keeps that policy. The notes in effect then name what the new process holds, so a later send does not
+// restart it, and a preparation the node refuses puts back the notes the source still holds.
+func TestLogicalPreparationCarriesCurrentDirectionNotes(t *testing.T) {
+	const notes = "Report every measurement with its unit."
+	setup := func(t *testing.T) (*Service, *fakeHub, *db.DB, *db.LogicalConversation) {
+		t.Helper()
+		s, f, d, _ := logicalPair(t, "codex")
+		ctx := t.Context()
+		f.setSessions("server", proto.Session{SessionID: "side-chat", Assistant: true, Agent: "claude", Status: proto.StatusIdle, Rev: 100})
+		setSettings(t, s, func(cfg *Settings) { cfg.Leaders = append(cfg.Leaders, "side-chat") })
+		s.directions.mu.Lock()
+		s.directions.loaded = true
+		s.directions.m = map[string]*direction{"side-chat": {MachineID: "server", Name: "Ops", By: directionByUser}}
+		s.directions.mu.Unlock()
+		s.originSet(ctx, "server", "side-chat", OriginUser, "", "")
+		// Saved while the source runs its earlier policy, with no send since: that policy is still the one in effect.
+		if _, _, err := s.setDirectionNotes(ctx, "side-chat", notes, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := notesInEffectOf(s, "side-chat"); got == nil || strings.Contains(*got, notes) {
+			t.Fatalf("notes in effect before the switch: %v", got)
+		}
+		if err := d.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "rejected", ""); err != nil {
+			t.Fatal(err)
+		}
+		request, _ := json.Marshal(logicalSwitchRequest{OperationID: "lead", ExpectedEpoch: 1, MachineID: "server", Launcher: "codex"})
+		if err := d.BeginConversationSwitch(ctx, "server", "side-chat", db.ConversationSwitch{OperationID: "lead", ExpectedEpoch: 1, SourceSegment: "one", Request: request}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.PutConversationHandoff(ctx, "server", "side-chat", "lead", json.RawMessage(`{"summary":"saved summary"}`)); err != nil {
+			t.Fatal(err)
+		}
+		f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
+			return segmentTarget{Registered: true, Engine: "codex", Prepare: true, SupervisionPolicy: true}, nil
+		})
+		c, err := d.LogicalConversation(ctx, "server", "side-chat")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, f, d, c
+	}
+
+	t.Run("prepared and first input", func(t *testing.T) {
+		s, f, d, c := setup(t)
+		ctx := t.Context()
+		var prepared map[string]any
+		f.answerNode("assistant.segment.prepare", func(_ string, raw json.RawMessage) (any, error) {
+			_ = json.Unmarshal(raw, &prepared)
+			return map[string]any{"session_id": "lead-target", "prepared": true}, nil
+		})
+		if err := s.advanceLogicalConversation(ctx, d, c); err != nil {
+			t.Fatal(err)
+		}
+		policy, _ := prepared["supervision_instructions"].(string)
+		if !strings.Contains(policy, notes) {
+			t.Fatalf("the prepared segment's policy left out the direction's notes: %q", policy)
+		}
+		if got := notesInEffectOf(s, "side-chat"); got == nil || !strings.Contains(*got, notes) {
+			t.Fatalf("notes in effect after preparation: %v", got)
+		}
+		f.setSessions("server", proto.Session{SessionID: "lead-target", Assistant: true, Agent: "codex", Status: proto.StatusIdle, Rev: 100})
+		var policies []string
+		f.answerNode(DeviceAssistantSend, func(_ string, raw json.RawMessage) (any, error) {
+			var p map[string]any
+			if err := json.Unmarshal(raw, &p); err != nil || p["session_id"] != "lead-target" {
+				t.Fatalf("input did not reach the prepared target: %s (%v)", raw, err)
+			}
+			policies = append(policies, p["supervision_instructions"].(string))
+			return map[string]any{"session_id": p["session_id"]}, nil
+		})
+		for _, msg := range []string{"first", "second"} {
+			raw, _ := json.Marshal(map[string]any{"session_id": "side-chat", "text": msg, "client_msg_id": msg, "model_source": map[string]any{}})
+			if _, handled, err := s.logicalCall(ctx, "server", DeviceAssistantSend, raw); err != nil || !handled {
+				t.Fatalf("%s input: handled=%v, %v", msg, handled, err)
+			}
+			c, err := d.LogicalConversation(ctx, "server", "side-chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = s.drainLogicalInput(ctx, d, c); err != nil {
+				t.Fatalf("drain %s input: %v", msg, err)
+			}
+		}
+		if len(policies) != 2 || policies[0] != policy || policies[1] != policy {
+			t.Fatalf("inputs after the switch did not keep the prepared policy (a changed one restarts the process): %d sends", len(policies))
+		}
+	})
+
+	t.Run("refused preparation", func(t *testing.T) {
+		s, f, d, c := setup(t)
+		before := notesInEffectOf(s, "side-chat")
+		f.answerNode("assistant.segment.prepare", func(string, json.RawMessage) (any, error) {
+			return nil, &rpc.Error{Code: assistantwire.CodeAssistantStartFailed, Message: "start failed", Data: json.RawMessage(`{"delivered":"none"}`)}
+		})
+		_ = s.advanceLogicalConversation(t.Context(), d, c)
+		if got := notesInEffectOf(s, "side-chat"); got == nil || *got != *before {
+			t.Fatalf("a refused preparation kept its notes as the source's: %v, want %q", got, *before)
+		}
+	})
+}
+
+func notesInEffectOf(s *Service, id string) *string {
+	s.directions.mu.Lock()
+	defer s.directions.mu.Unlock()
+	if d := s.directions.m[id]; d != nil && d.NotesInEffect != nil {
+		v := *d.NotesInEffect
+		return &v
+	}
+	return nil
 }
