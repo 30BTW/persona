@@ -3,8 +3,27 @@ package upgrade
 import (
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestPublishedHubPolicyKeepsBothGenerations(t *testing.T) {
+	declaration, err := PublishedHubPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := ParseHubPolicy(declaration)
+	if err != nil || policy.rules.Format != 1 || policy.rules.HubFrom != 0 {
+		t.Fatalf("expected format 1 without a Hub cutover: %s, %v", declaration, err)
+	}
+	compatibility := db.CurrentCompatibility(db.HubMigrationTrack())
+	if !compatibility.SupportsWritesAt(1) || !compatibility.SupportsWritesAt(2) {
+		t.Fatalf("expected read and write support for Hub generations 1 and 2: %+v", compatibility)
+	}
+	if _, err := compiledHubPolicy([]byte(`{"format":1,"hub_from_generation":1}`), HubMigrationRegistry()); err != nil {
+		t.Fatalf("explicit Web bundle review retirement: %v", err)
+	}
+}
 
 func TestCompiledHubPolicySource(t *testing.T) {
 	for _, source := range []string{

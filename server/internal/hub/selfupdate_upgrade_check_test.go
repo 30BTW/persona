@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
+	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
 
 func TestUpgradeCheckUsesExpectedStartupGenerations(t *testing.T) {
@@ -194,7 +195,7 @@ func TestUpgradeCheckLeavesFreshDatabaseEmpty(t *testing.T) {
 	}
 }
 
-func TestOptInBaselineReleaseMustAttestDatabaseWindows(t *testing.T) {
+func TestPublishedHubPreflightMustAttestDatabaseWindows(t *testing.T) {
 	h := newTestHub(t)
 	releaseAdmissionDatabases(t, h, db.MigrationTrack{})
 	h.cfg.Assistant.External = true
@@ -208,7 +209,11 @@ printf '%s\n' '{"format":1,"checks":[]}'
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	candidate := &update.Published{Manifest: &update.Manifest{Build: 202611021700, HubPreflight: json.RawMessage(`{"format":1}`)}}
+	declaration, err := installupgrade.PublishedHubPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := &update.Published{Manifest: &update.Manifest{Build: 202611021700, HubPreflight: declaration}}
 	result := h.upd.candidatePreflight(t.Context(), candidate, path)
 	if !result.plan.Empty() || result.problem != "upgrade_check_unavailable" || len(result.checks) != 1 || result.checks[0].Code != proto.HubUpgradeCodeCheckRequired {
 		t.Fatalf("baseline release bypassed candidate verification: %+v", result)
@@ -217,7 +222,7 @@ printf '%s\n' '{"format":1,"checks":[]}'
 	if err := os.WriteFile(path, []byte(verified), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if result := h.upd.candidatePreflight(t.Context(), candidate, path); len(result.checks) != 0 || result.problem != "" {
+	if result := h.upd.candidatePreflight(t.Context(), candidate, path); !result.plan.Empty() || len(result.checks) != 0 || result.problem != "" {
 		t.Fatalf("candidate proof at generation one: %+v", result)
 	}
 }

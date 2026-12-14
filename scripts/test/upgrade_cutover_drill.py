@@ -724,6 +724,9 @@ class Lab:
                         protocol=self.api("/api/v1/health")["protocol"], files={name: add_artifact("personad", binary)})
         if self.controlled:
             manifest["hub_preflight"] = POLICY
+        else:
+            exported = self.run("export", [binary, "hub", "preflight", "--export"], capture=True)
+            manifest["hub_preflight"] = json.loads(exported)["hub_preflight"]
         if self.companions:
             manifest["programs"] = {program: {name: add_artifact(program, self.root / f"{role}-{program}")}
                                     for program in self.companions}
