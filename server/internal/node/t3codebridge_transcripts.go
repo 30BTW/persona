@@ -155,3 +155,35 @@ func t3codeClaudeSessions(ctx context.Context, db string) (map[string]t3codeClau
 	}
 	return out, nil
 }
+
+// Background work T3 Code ended (#31310). The node reads a Claude thread's background commands and Monitors from its
+// transcript (runtimetranscript.go), where one runs until its <task-notification>. Stop (T3 Code's thread.stop) ends
+// the thread's Claude session and the background work it ran, and no notification is written until the thread's next
+// session begins: the transcript keeps the command running, the thread showed as working in the background, and its
+// held queue as waiting on that command, timed from its start. T3 Code lists the background work it still holds for
+// each thread (t3_thread_list's pendingBackgroundTasks, by the provider's task ids, which are Claude's). Once no run of
+// the thread is live, the row names them (background_held, docs/integrations/runtimes.md), and the node ends the
+// transcript's background commands and Monitors that are not among them. While a run is live the transcript alone
+// says, as before: T3 Code learns of a task a moment after Claude writes it. A server that does not list the field
+// changes nothing.
+
+// t3codePendingTask is one of the background tasks T3 Code holds for a thread, as t3_thread_list lists it.
+type t3codePendingTask struct {
+	TaskID string `json:"taskId"`
+}
+
+// t3codeBackgroundHeld is the task ids of the background work T3 Code still holds for th, for its row's
+// background_held: ok is false while a run of th is live, and from a server that does not list it. Never nil when ok,
+// so the row says [] rather than nothing.
+func t3codeBackgroundHeld(th t3codeThreadListed) (held []string, ok bool) {
+	if th.PendingBackgroundTasks == nil || t3codeLive(th.Status) {
+		return nil, false
+	}
+	held = []string{}
+	for _, t := range *th.PendingBackgroundTasks {
+		if id := strings.TrimSpace(t.TaskID); id != "" && !slices.Contains(held, id) {
+			held = append(held, id)
+		}
+	}
+	return held, true
+}

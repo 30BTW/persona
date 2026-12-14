@@ -222,6 +222,9 @@ type runtimeConn struct {
 	resume      map[string][]string
 	transcripts map[string]string
 	earlier     map[string][]string
+	// held: the background tasks it still holds for a session whose conversation is a transcript, once its turn is over
+	// (background_held: a T3 Code thread after Stop, #31310; runtimetranscript.go).
+	held map[string][]string
 	// stopCauses are stop causes observed for runtime-owned sessions Persona did not start. They stay on this
 	// connection: such sessions have no node session record (see stateFile), and a reconnect loses this observation.
 	stopCauses map[string]proto.StopCause

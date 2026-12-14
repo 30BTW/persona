@@ -2522,6 +2522,14 @@ if os.environ.get("MOCK_QUEUE") == "agy":
         capabilities={"read": True, "send": True, "interrupt": True, "approve": True, "terminal": True, "modes": False,
                       "queue_edit": False, "queue_send_now": True})
 
+# MOCK_QUEUE=held (#31310): the queued widget session is a T3 Code thread after Stop: T3 Code holds its queue until Send
+# now, nothing runs (the background command Stop ended is gone), so the queue panel says it is paused.
+if os.environ.get("MOCK_QUEUE") == "held":
+    next(s for s in SESSIONS if s["session_id"] == WIDGET).update(
+        status="unknown", state="unknown", source_kind="runtime", host="t3code", background=[], loop=None,
+        capabilities={"read": True, "send": True, "interrupt": True, "terminal": False, "modes": False,
+                      "queue_edit": False, "queue_send_now": True})
+
 # MOCK_UNDELIVERED=1 (#10194, docs/assistant/assistant.md "Messages that could not go in"): the first Persona chat could
 # not start, and its manager keeps two of the owner's messages: one it sends again by itself, one that gave up (Retry /
 # Delete).

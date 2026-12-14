@@ -4,6 +4,8 @@
   "unconfirmed": "送达待确认",
   "unconfirmed_tip": "请先查看对话，避免重复发送。可编辑取回这条消息，或将它从队列中删除。",
   "status_short": "已排队",
+  "status_paused": "已暂停",
+  "paused_hint": "点“立即发送”继续",
   "ambient_running": "后台仍在运行",
   "waiting_on": "等待「{task}」",
   "waiting_fallback": "等待后台任务",

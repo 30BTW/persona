@@ -4,6 +4,8 @@
   "unconfirmed": "配信未確認",
   "unconfirmed_tip": "再送する前に会話を確認してください。編集で入力欄に戻すか、キューから削除できます。",
   "status_short": "送信待ち",
+  "status_paused": "一時停止中",
+  "paused_hint": "「今すぐ送信」で再開",
   "ambient_running": "バックグラウンドで実行中",
   "waiting_on": "「{task}」の完了待ち",
   "waiting_fallback": "バックグラウンドタスクの完了待ち",

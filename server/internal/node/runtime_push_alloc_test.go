@@ -124,7 +124,7 @@ func TestRuntimeRowExtrasReadsAsEachAlone(t *testing.T) {
 		unlisted, said := unlistedTranscripts(json.RawMessage(params))
 		each := rowExtras{resumeArgvs(json.RawMessage(params)), runtimeextras.Transcripts(json.RawMessage(params), namesTranscript),
 			runtimeextras.EarlierTranscripts(json.RawMessage(params), namesTranscript, validID),
-			runtimeCodexThreads(json.RawMessage(params)), runtimeAgyConversations(json.RawMessage(params)), unlisted, said}
+			runtimeCodexThreads(json.RawMessage(params)), runtimeAgyConversations(json.RawMessage(params)), unlisted, said, nil}
 		if !reflect.DeepEqual(got, each) {
 			t.Errorf("%s:\nread %+v\nwas  %+v", params, got, each)
 		}

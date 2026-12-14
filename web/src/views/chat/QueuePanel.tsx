@@ -547,6 +547,10 @@ function QueuePanelBody({
 
   const activeWaitTasks = waitTasks ?? [];
   const hasWait = activeWaitTasks.length > 0;
+  // A runtime that keeps its queue while nothing runs and sends it on Send now (T3 Code holds it after Stop, #31310):
+  // nothing takes the queue until the user does, so the header says it is paused rather than only queued.
+  const paused = runtimeSource && session.capabilities?.queue_send_now === true && queued.length > 0 && !hasWait &&
+    session.state !== "working" && session.state !== "needs_you" && session.state !== "offline";
   useEffect(() => {
     if (!hasWait) setWaitOpen(false);
   }, [hasWait]);
@@ -713,11 +717,21 @@ function QueuePanelBody({
         >
           {/* the clock in the rows' 20 px handle column (ROW_COLUMN), so the header's words start where every row's do */}
           <span aria-hidden className="flex size-5 shrink-0 items-center justify-center">
-            <Icon name="clock" size={12} stroke={2} className="text-ink-3" />
+            <Icon name={paused ? "pause" : "clock"} size={12} stroke={2} className="text-ink-3" />
           </span>
           <span className="shrink-0 font-medium whitespace-nowrap">
-            {hasWait || session.queued_unconfirmed?.length ? t("chat-queuepanel.status_short") : t("chat-queuepanel.status")}
+            {paused
+              ? t("chat-queuepanel.status_paused")
+              : hasWait || session.queued_unconfirmed?.length
+                ? t("chat-queuepanel.status_short")
+                : t("chat-queuepanel.status")}
           </span>
+          {paused && (
+            <>
+              <span aria-hidden className="shrink-0 text-ink-3">·</span>
+              <span data-queue-paused-hint className="min-w-0 truncate text-ink-3">{t("chat-queuepanel.paused_hint")}</span>
+            </>
+          )}
           {hasWait && (
             <>
               <span aria-hidden className="shrink-0 text-ink-3">·</span>
@@ -809,8 +823,11 @@ function QueuePanelBody({
               onClick={() => setOpen((o) => !o)}
               className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-control px-1.5 text-left text-[11.5px] font-medium text-ink-3 transition-colors hover:bg-hover"
             >
-              <Icon name="inbox" size={13} />
-              <span className="min-w-0 flex-1 truncate">{t("chat-queuepanel.summary", { count: shownTotal })}</span>
+              <Icon name={paused ? "pause" : "inbox"} size={13} />
+              <span className="min-w-0 flex-1 truncate">
+                {paused && <span data-queue-paused>{t("chat-queuepanel.status_paused")} · </span>}
+                {t("chat-queuepanel.summary", { count: shownTotal })}
+              </span>
               {optimistic.length > 0 ? (
                 <QueueSendStatus
                   mid={session.machine_id}

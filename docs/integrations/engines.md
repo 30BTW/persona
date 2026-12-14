@@ -812,6 +812,16 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
     `t3code_send_now_access`. A message taken out that could not be sent again fails as not known to be delivered.
   - T3 Code itself lets held messages a client other than its web or phone app queued (Persona's among them) go once a later turn on
     the thread ends without being interrupted; a message the owner sends from T3 Code's app lets the whole held queue go.
+  - **What a held queue looks like** (#31310): Stop also ends the thread's Claude session and the background commands and Monitors it
+    ran, and the thread's Claude transcript, which has no notification for them until the next session begins, kept them running.
+    The stopped thread showed as working in the background and its held queue as waiting on a command long gone, with a timer from
+    its start. T3 Code lists the background work it still holds for each thread (`t3_thread_list`'s `pendingBackgroundTasks`, by
+    Claude's task ids). Once no run of a thread is live, its row names them (`background_held`, [runtimes.md](runtimes.md)), and the
+    node ends the transcript's background commands and Monitors not among them, so the thread is no longer working and the queue
+    waits on nothing. While a run is live the transcript alone says, as before (T3 Code learns of a task a moment after Claude writes
+    it); a T3 Code that does not list the field changes nothing. With nothing running, the web's queue panel says the queue is
+    **Paused** and that **Send now** continues it, rather than "Queued, not sent yet" (`QueuePanel.tsx`; for any runtime session
+    with `caps.queue_send_now` whose queue is kept while it is not working, needs the user or is offline).
 - **Interrupting and closing**: Stop is `t3_thread_interrupt` with `stop: true`, T3 Code's `thread.stop`: the turn ends, the
   thread's delegated tasks stop and its queue is held (listed and sent with Send now, above). The bridge's session's ceiling allows
   it only for threads at approval-required; a thread above it is stopped with a full-access session signed in for that stop
