@@ -3,6 +3,7 @@ package persona.spacepro.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import persona.core.domain.ShareRedact
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -797,7 +798,7 @@ private fun SpatialCodeCard(
             Button(
                 onClick = {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("code", code))
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("code", ShareRedact.stripHubCredentialsInText(code)))
                     confirmHaptic()
                     playSound(SpatialSoundCue.Success)
                     copied = true

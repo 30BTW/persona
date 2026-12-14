@@ -324,6 +324,7 @@ private fun CockpitContent(
                                 onOpenVoiceOrb = { PicoOsHooks.openVoiceOrbWindow(context) },
                                 sshTunnel = sshTunnel,
                                 sshActions = sshActions,
+                                prepareWebViewSession = controller::prepareWebViewSession,
                             )
                             }
 
@@ -365,6 +366,7 @@ private fun CockpitContent(
                                             controller.openHubWebDestination(null)
                                             controller.openSettings(SettingsSection.Connection)
                                         },
+                                        prepareWebViewSession = controller::prepareWebViewSession,
                                     )
                                 }
                             }

@@ -1303,6 +1303,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                 entry<MachineDetailRoute> { UnavailablePage(stringResource(R.string.app_demo_no_machines), navigator) }
             }
             settingsDetailEntries(navigator, services, askSubscriptions, composeExtensions, conversationPage)
+            entry<persona.core.navigation.HubFileRoute> { HubFileHandoffPage(it, session, navigator, uriHandler) }
             registerModuleEntries(pageModules, session, navigator, shell, appContext, uriHandler)
             tools?.run { register(navigator) }
         }

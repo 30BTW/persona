@@ -31,6 +31,7 @@ import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
 import persona.core.contracts.api.ConnectionState
+import persona.core.hub.HubWebViewAuth
 import persona.spacepro.BuildConfig
 import persona.spacepro.R
 import persona.spacepro.hooks.PicoOsHooks
@@ -67,6 +68,8 @@ fun SettingsPane(
     onOpenVoiceOrb: () -> Unit,
     sshTunnel: SshTunnelForm = SshTunnelForm(),
     sshActions: SshTunnelActions? = null,
+    prepareWebViewSession: suspend (hubUrl: String, fallbackToken: String, forceRefresh: Boolean) -> HubWebViewAuth.WebViewAuthSession? =
+        { _, token, _ -> HubWebViewAuth.WebViewAuthSession(token = token, tokenId = null, isDedicatedWebToken = false) },
 ) {
     val palette = LocalSpatialPalette.current
     Column(
@@ -130,6 +133,7 @@ fun SettingsPane(
                         destination = HubWebDestination.Settings,
                         state = state,
                         onOpenConnectionSettings = { onSelectSection(SettingsSection.Connection) },
+                        prepareWebViewSession = prepareWebViewSession,
                     )
                     SettingsSection.Language -> LanguageAndAppearanceSettingsCard(
                         selectedTag = state.selectedLanguageTag,

@@ -27,8 +27,6 @@ import persona.core.hub.endpointKey
 import persona.spacepro.i18n.SpatialLocale
 import persona.spacepro.pairing.PairingInputParser
 import persona.spacepro.remote.HubScreenPage
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /** Pure stateless Hub URL, endpoint prioritization, health-probe, and authenticated web-route helpers. */
@@ -103,8 +101,10 @@ internal object SpatialHubEndpoints {
     }
 
     /**
-     * Builds an authenticated Hub web URL for embedded full-parity views, placing the bearer token strictly
-     * in the URL fragment (`#token=...`) so `web/src/lib/auth.ts` `takeToken()` consumes and strips it cleanly.
+     * Builds a tokenless, same-origin Hub web URL for curated embedded full-parity views.
+     * Authentication is handed off separately through [persona.core.hub.HubWebViewAuth] (short-lived
+     * pair-code exchange + one-shot same-origin in-memory bootstrap) so long-lived device tokens never
+     * appear in WebView URLs, fragments, or navigation history.
      */
     fun buildAuthenticatedWebUrl(access: HubWebAccess, path: String): String? {
         if (access.bearerToken.isBlank()) return null
@@ -112,14 +112,13 @@ internal object SpatialHubEndpoints {
             ?.takeIf(HubScreenPage::isAllowedHubUrl)
             ?.trimEnd('/')
             ?: return null
-        // Only the app's own workspace entries receive the sign-in fragment.
+        // Only the app's own curated workspace entries are allowed.
         val destination = HubWebDestination.entries.firstOrNull { it.routePath == path } ?: return null
         val baseUri = runCatching { java.net.URI(base) }.getOrNull() ?: return null
         if (baseUri.rawQuery != null || baseUri.rawFragment != null) return null
         val target = base + destination.routePath
         if (!HubScreenPage.isSameHubOrigin(target, base)) return null
-        val encodedToken = URLEncoder.encode(access.bearerToken, StandardCharsets.UTF_8.name())
-        return "$target#token=$encodedToken"
+        return target
     }
 
     fun parseLocalHealthPayload(endpoint: String, bodyText: String): LocalHubProbeState {

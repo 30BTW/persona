@@ -43,6 +43,8 @@ import com.pico.spatial.ui.design.PicoTheme
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.design.TextField
 import com.pico.spatial.ui.design.TitleBar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import persona.spacepro.R
 import persona.spacepro.remote.HubScreenPage
 import persona.spacepro.remote.ScreenKeysyms
@@ -289,27 +291,78 @@ fun RemoteScreenWindow(
                     checkingTextRes = R.string.spacepro_connecting_badge,
                     modifier = Modifier.fillMaxSize(),
                 ) { expectedPin ->
-                    val streamUrl = remember(hubUrl, target.machineId, target.machineName, bearer, reloadNonce) {
+                    val streamUrl = remember(hubUrl, target.machineId, target.machineName, reloadNonce) {
                         HubScreenPage.url(
                             hubBaseUrl = hubUrl,
                             machineId = target.machineId,
                             machineName = target.machineName,
-                            token = bearer,
                             reload = reloadNonce,
                         )
                     }
-                    HubRemoteScreenWebView(
-                        allowedHubUrl = hubUrl,
-                        streamUrl = streamUrl,
-                        viewOnly = target.viewOnly,
-                        hubFingerprint = expectedPin,
-                        reloadNonce = reloadNonce,
-                        page = page,
-                        onPhase = { phase -> controller.setRemoteScreenPhase(target.machineId, phase) },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer(scaleX = zoom, scaleY = zoom),
-                    )
+                    var handoff by remember(hubUrl, bearer, streamUrl, reloadNonce) {
+                        mutableStateOf<WebViewBootstrapHandoff?>(null)
+                    }
+                    var handoffFailed by remember(hubUrl, bearer, streamUrl, reloadNonce) {
+                        mutableStateOf(false)
+                    }
+                    LaunchedEffect(hubUrl, bearer, streamUrl, reloadNonce) {
+                        handoff = null
+                        handoffFailed = false
+                        val session = withContext(Dispatchers.IO) {
+                            controller.prepareWebViewSession(
+                                hubUrl = hubUrl,
+                                fallbackToken = bearer,
+                                forceRefresh = reloadNonce > 0,
+                            )
+                        }
+                        val created = session?.let { WebViewBootstrapHandoff.create(hubUrl, streamUrl, it) }
+                        if (created == null) {
+                            handoffFailed = true
+                        } else {
+                            handoff = created
+                        }
+                    }
+                    val activeHandoff = handoff
+                    when {
+                        handoffFailed -> Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .readingSurface(fill = palette.canvasSurface)
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.spacepro_remote_screen_pin_failed),
+                                style = spatialBodyStyle(),
+                                color = palette.dangerAccent,
+                            )
+                        }
+                        activeHandoff == null -> Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .readingSurface(fill = palette.canvasSurface)
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.spacepro_connecting_badge),
+                                style = spatialBodyStyle(),
+                                color = PicoTheme.colorScheme.labelSecondary,
+                            )
+                        }
+                        else -> HubRemoteScreenWebView(
+                            allowedHubUrl = hubUrl,
+                            bootstrap = activeHandoff,
+                            viewOnly = target.viewOnly,
+                            hubFingerprint = expectedPin,
+                            reloadNonce = reloadNonce,
+                            page = page,
+                            onPhase = { phase -> controller.setRemoteScreenPhase(target.machineId, phase) },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer(scaleX = zoom, scaleY = zoom),
+                        )
+                    }
                 }
             } else {
                 DemoRemoteScreenCanvas(target = target)
@@ -475,7 +528,7 @@ private class ScreenPageBridge(private val onEvent: (ScreenPageEvent) -> Unit) {
 @Composable
 private fun HubRemoteScreenWebView(
     allowedHubUrl: String,
-    streamUrl: String,
+    bootstrap: WebViewBootstrapHandoff,
     viewOnly: Boolean,
     hubFingerprint: String?,
     reloadNonce: Int,
@@ -483,7 +536,7 @@ private fun HubRemoteScreenWebView(
     onPhase: (ScreenPhase) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val loadKey = "$streamUrl::$reloadNonce::$allowedHubUrl::${hubFingerprint.orEmpty()}"
+    val loadKey = "${bootstrap.bootstrapUrl}::${bootstrap.targetUrl}::$reloadNonce::$allowedHubUrl::${hubFingerprint.orEmpty()}"
     val currentOnPhase by rememberUpdatedState(onPhase)
     val currentViewOnly by rememberUpdatedState(viewOnly)
     LaunchedEffect(loadKey) { currentOnPhase(ScreenPhase.Unknown) }
@@ -523,6 +576,7 @@ private fun HubRemoteScreenWebView(
                     webViewClient = createPinnedHubWebViewClient(
                         allowedHubUrl = allowedHubUrl,
                         hubFingerprint = hubFingerprint,
+                        bootstrap = bootstrap,
                         onPageFinishedCallback = { v, _ ->
                             val interactive = !currentViewOnly
                             v.evaluateJavascript(ScreenPageScripts.setControl(interactive), null)
@@ -531,7 +585,7 @@ private fun HubRemoteScreenWebView(
                     )
                     page.attach(this)
                     tag = loadKey
-                    loadUrl(streamUrl)
+                    loadUrl(bootstrap.bootstrapUrl)
                     onResume()
                     resumeTimers()
                 }
@@ -542,6 +596,7 @@ private fun HubRemoteScreenWebView(
                     webView.webViewClient = createPinnedHubWebViewClient(
                         allowedHubUrl = allowedHubUrl,
                         hubFingerprint = hubFingerprint,
+                        bootstrap = bootstrap,
                         onPageFinishedCallback = { v, _ ->
                             val interactive = !currentViewOnly
                             v.evaluateJavascript(ScreenPageScripts.setControl(interactive), null)
@@ -550,7 +605,7 @@ private fun HubRemoteScreenWebView(
                     )
                     webView.tag = loadKey
                     page.reloaded()
-                    webView.loadUrl(streamUrl)
+                    webView.loadUrl(bootstrap.bootstrapUrl)
                 }
                 page.applyControl(webView, on = !viewOnly, sendJs = !reloading)
             },

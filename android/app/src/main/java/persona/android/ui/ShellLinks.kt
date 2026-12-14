@@ -18,6 +18,7 @@ import persona.core.navigation.CompareRunsRoute
 import persona.core.navigation.AssistantRoute
 import persona.core.navigation.ChatRoute
 import persona.core.navigation.ConversationKind
+import persona.core.navigation.HubFileRoute
 import persona.core.navigation.HubLinks
 import persona.core.navigation.HubPage
 import persona.core.navigation.MachineDetailRoute
@@ -238,6 +239,7 @@ internal fun resolveHubPage(page: HubPage, namespace: String?, sessions: List<Se
                         val slash = it.spaceId.indexOf('/')
                         if (slash > 0) it.copy(spaceId = "${machine(it.spaceId.substring(0, slash))}${it.spaceId.substring(slash)}") else it
                     }
+                    is HubFileRoute -> it.machineId?.let { id -> it.copy(machineId = machine(id)) } ?: it
                     else -> it
                 }
             }

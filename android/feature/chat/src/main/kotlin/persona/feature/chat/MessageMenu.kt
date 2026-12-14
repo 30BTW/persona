@@ -28,6 +28,7 @@ import persona.core.contracts.Session
 import persona.core.contracts.api.DeliveryState
 import persona.core.contracts.api.RewindRestore
 import persona.core.contracts.generated.UIPlacementVisibility
+import persona.core.domain.ShareRedact
 import persona.core.domain.rewind.EditActionLabel
 import persona.core.domain.rewind.Rewind
 import persona.core.domain.rewind.RewindEligibility
@@ -302,7 +303,7 @@ internal fun MessageMenuSheet(
             when (action) {
                 MessageAction.Copy -> {
                     val copyText = if (translationState?.visible == true) translationState.copiedText() else at.text
-                    copy(copyText, null)
+                    copy(sanitizeMessageCopyOrShareText(copyText), null)
                 }
                 MessageAction.Translate -> if (starItem != null) {
                     translationHost?.toggle(starItem, at, rowActions?.fullText)
@@ -553,11 +554,16 @@ internal fun ChatComposerState.edit(message: String) {
 internal fun messageContext(title: String, text: String, resources: Resources): ChatLinkContext =
     ChatLinkContext("context", resources.getString(R.string.chat_menu_context_title, title), "", text)
 
+/** Strips hub URL `token`/`sig` credentials before copying or sharing message text while preserving pairing links. */
+internal fun sanitizeMessageCopyOrShareText(text: String): String =
+    ShareRedact.stripHubCredentialsInText(text)
+
 /** The system share sheet with [text]; false when nothing can share it. */
 internal fun shareText(context: Context, text: String): Boolean {
+    val sanitized = sanitizeMessageCopyOrShareText(text)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, text)
+        putExtra(Intent.EXTRA_TEXT, sanitized)
     }
     val chooser = Intent.createChooser(send, context.getString(R.string.chat_menu_share))
     if (context.findActivity() == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
