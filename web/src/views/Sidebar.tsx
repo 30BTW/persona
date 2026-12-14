@@ -51,6 +51,7 @@ import { useGroupPreview } from "../lib/conversation-groups";
 import { groupProfileCurrent } from "../lib/conversation-groups-scope";
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
 import { type AlwaysKind, useRecentCount } from "../lib/sidebar-recent";
+import { activeDirectionId } from "../lib/sidebar-directions";
 import { useTagGroupFolds } from "../lib/use-tag-group-folds";
 import { countsLabel, conversationDirectionCounts, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../lib/direction-names";
 import { conversationDirections, hasConversationHomes, hasDirectionChildren, secretaryDirection, useDirectionTree } from "../lib/direction-tree";
@@ -518,6 +519,10 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   // A conversation-backed lead's row is unchanged. An external one reuses that row, but opens only its actual outside
   // Agent (never a fabricated `/persona/<direction-id>`), has no conversation menu, and is a plain row without a pair.
   const canReorderDirections = directions.length > 1;
+  const activeDirection = useMemo(
+    () => activeDirectionId(directions, revealKey),
+    [directions, revealKey],
+  );
   const directionIds = useMemo(() => directions.map((d) => d.id), [directions]);
   const onReorderDirections = useCallback((visibleOrder: string[]) => {
     void import("../lib/leader-order-save").then((m) => {
@@ -757,7 +762,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
                   return showPinnedSection ? (
                     <div key={sectionId} data-ui-placement={sectionId}>
                       {showDirectionsSubsection && (
-                        <SidebarDirectionsSection directions={directions} nameOf={directionName} renderRow={directionRow} reg={reg} hover={hover} go={go} onNavigate={onNavigate} onReorder={onReorderDirections} directionTree={directionTree ?? null} isHiddenFiledSession={isHiddenFiledSession} />
+                        <SidebarDirectionsSection directions={directions} nameOf={directionName} renderRow={directionRow} reg={reg} hover={hover} go={go} onNavigate={onNavigate} onReorder={onReorderDirections} directionTree={directionTree ?? null} isHiddenFiledSession={isHiddenFiledSession} activeId={activeDirection} counts={counts} />
                       )}
                       {showPinnedChatsSubsection && (
                         <div data-pinned-conversations>

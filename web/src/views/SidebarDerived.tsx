@@ -22,6 +22,7 @@ import { conversationGroups, groupConversations, useGroupPreview, withPendingTag
 import { groupProfileCurrent } from "../lib/conversation-groups-scope";
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
 import { useRecentCount } from "../lib/sidebar-recent";
+import { activeDirectionId } from "../lib/sidebar-directions";
 import { useTagGroupFolds } from "../lib/use-tag-group-folds";
 import { isConversationPinned, matchesDisplayedPinnedConversation, resolveSidebarPinnedConversations } from "../lib/assistant-conversation-pins";
 import { sidebarLeaders } from "./sidebar-persona-order";
@@ -744,6 +745,8 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
                                       onReorder={onReorderDirections}
                                       directionTree={directionTree ?? null}
                                       isHiddenFiledSession={isHiddenFiledSession}
+                                      activeId={activeDirectionId(directions, revealKey)}
+                                      counts={counts}
                                     />
                                   )}
                                   {hasPinnedChats && (

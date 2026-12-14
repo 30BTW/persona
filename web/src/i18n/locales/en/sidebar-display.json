@@ -1,6 +1,7 @@
 {
   "row_header": "Show on conversation rows",
   "todo_tag": "Row Linked To-do Tag",
+  "directions_max_visible": "Directions visible",
   "unlimited": "Unlimited",
   "save_failed": "Couldn’t save this display setting. Try again.",
   "machine_badge": "Row Computer Badge",

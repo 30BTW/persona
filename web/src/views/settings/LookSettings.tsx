@@ -20,6 +20,7 @@ import { saveDisplayEdits, useDisplayLayout, useRecentChatsSetting, useTopicsBar
 import { NAV_SIDEBAR_USAGE, projectSidebarFooter, SIDEBAR_FOOTER_REGION } from "../sidebar-placements";
 import { setChatComposerWidth, setChatWidth, useChatComposerWidth, useChatWidth } from "../../ui/look-chat";
 import { useSidebarConversationTreeEnabled, writeSidebarConversationTreeEnabled } from "../../lib/sidebar-conversation-tree";
+import { DIRECTIONS_MAX_VISIBLE_PRESETS, setDirectionsMaxVisible, useDirectionsMaxVisible } from "../../lib/sidebar-directions";
 import { USAGE_ALERT_MAX, USAGE_ALERT_MIN, useSidebarUsageMode, useUsageAlertAt, type SidebarUsageMode } from "../../lib/sidebar-usage";
 import { setSidebarUsageMode, setUsageAlertAt, SIDEBAR_USAGE_MODES, USAGE_ALERT_STEP } from "../../lib/sidebar-usage-settings";
 import { setSidebarIconMode, useSidebarIconMode } from "../../lib/sidebar-icons";
@@ -166,6 +167,21 @@ export function TrayHeightRow() {
       </Row>
       <TrayHeightPreview value={height} onChange={setTrayHeight} />
     </CompactRowHints.Provider>
+  );
+}
+
+/** "Directions in the sidebar": how many pinned directions show before folding overflow (lib/sidebar-directions.ts).
+ *  Defaults to 0 (No limit) so untouched profiles show every pinned direction unchanged. */
+export function DirectionsCountRow() {
+  const count = useDirectionsMaxVisible();
+  const options: readonly number[] = (DIRECTIONS_MAX_VISIBLE_PRESETS as readonly number[]).includes(count)
+    ? DIRECTIONS_MAX_VISIBLE_PRESETS
+    : [...DIRECTIONS_MAX_VISIBLE_PRESETS, count].sort((left, right) => left - right);
+  const label = (value: number) => (value === 0 ? t("ui-look.directions_unlimited") : String(value));
+  return (
+    <Row label={t("ui-look.directions_max_visible")} hint={t("ui-look.directions_max_visible_hint")} wrapHint stackOnNarrow anchor="directions-max-visible">
+      <Segmented label={t("ui-look.directions_max_visible")} value={String(count)} options={options.map((value) => ({ v: String(value), label: label(value) }))} onChange={(value) => setDirectionsMaxVisible(Number(value))} />
+    </Row>
   );
 }
 

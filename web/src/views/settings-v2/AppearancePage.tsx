@@ -17,6 +17,7 @@ import {
   AgentIconStyleRows,
   ChatWidthRows,
   ConversationTopicsBarRow,
+  DirectionsCountRow,
   FontRows,
   NavRailSideRow,
   PhoneNavRow,
@@ -99,6 +100,7 @@ export function AppearancePage({ onOpenInterfaceLayout }: { onOpenInterfaceLayou
       <Group title={t("ui-look.icons_and_nav")} anchor="icons-nav">
         <AgentIconStyleRows />
         <SidebarIconsRow />
+        <DirectionsCountRow />
         <RecentChatsRow />
         <SidebarConversationTreeRow />
         <SidebarUsageRow />
