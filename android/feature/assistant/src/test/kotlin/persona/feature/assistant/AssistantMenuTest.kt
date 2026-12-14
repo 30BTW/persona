@@ -149,7 +149,7 @@ class AssistantMenuTest {
         assertEquals("Main chat · glm · Opus 4.5", title(mainRow, main, main = true))
         // A stored pick (#5055) names the launcher and the model its next message runs on, before either.
         val picked = mainRow.copy(modelPick = ModelPick("work", "work/deepseek-v4-flash", "high"))
-        assertEquals("Main chat · work · Deepseek V4 Flash", title(picked, main, main = true))
+        assertEquals("Main chat · work · DeepSeek V4 Flash", title(picked, main, main = true))
         // A pick of the launcher's default model keeps the model it runs now.
         assertEquals("Main chat · work · Opus 4.5", title(mainRow.copy(modelPick = ModelPick("work")), main, main = true))
         // The short names as the rows say them: a dated Claude id, a GPT id, an id with nothing to shorten.
