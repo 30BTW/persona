@@ -757,7 +757,7 @@ func TestLarkCardContextGateSafetyBoundaries(t *testing.T) {
 		secondHit := filepath.Join(dir, "second_hit")
 		bin := filepath.Join(dir, "lark-cli")
 		script := "#!/bin/sh\ncase \"$*\" in\n" +
-			"  *\"/messages/om_1\"*) printf '%s\\n' '{\"message\":{\"chat_id\":\"../secret/chat\",\"sender\":{\"name\":\"Alice\"},\"body\":{\"content\":\"{\\\"text\\\":\\\"hi\\\"}\"}}}' ;;\n" +
+			`  *"/messages/om_1"*) printf '%s\n' '{"items":[{"message_id":"om_1","chat_id":"../secret/chat","body":{"content":"{\"text\":\"hi\"}"}}]}' ;;` + "\n" +
 			"  *\"/chats/\"*) touch " + shellQuote(secondHit) + "; exit 1 ;;\n" +
 			"  *) exit 1 ;;\n" +
 			"esac\n"
@@ -778,33 +778,62 @@ func TestLarkCardContextGateSafetyBoundaries(t *testing.T) {
 }
 
 func TestLarkCardContextFromReadOnlyCLI(t *testing.T) {
-	// Spawning two fresh shell scripts in t.TempDir() under -race can exceed the default 1.5s production budget.
+	// Running fresh shell scripts in t.TempDir() under -race can exceed the default 1.5s production budget.
 	origTimeout := larkCardContextTimeout
 	larkCardContextTimeout = 10 * time.Second
 	t.Cleanup(func() { larkCardContextTimeout = origTimeout })
 
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "lark-cli")
-	script := `#!/bin/sh
+	const (
+		chatData    = `{"chat_id":"oc_1","name":"Release Room","chat_mode":"group"}`
+		replyItem   = `{"message_id":"om_1","chat_id":"oc_1","thread_id":"omt_1","deleted":false,"msg_type":"text","sender":{"id":"ou_1","id_type":"open_id","sender_type":"user","tenant_key":"example"},"body":{"content":"{\"text\":\"Can we ship on Friday?\"}"}}`
+		otherItem   = `{"message_id":"om_2","chat_id":"oc_1","body":{"content":"{\"text\":\"Another message\"}"}}`
+		deletedItem = `{"message_id":"om_1","chat_id":"oc_1","deleted":true,"body":{"content":"{\"text\":\"Deleted message\"}"}}`
+		replyData   = `{"items":[` + otherItem + `,` + replyItem + `]}`
+	)
+	envelope := func(data string) string {
+		return `{"ok":true,"identity":"user","_notice":{},"data":` + data + `}`
+	}
+	reply := larkCall{Method: "POST", Path: "/messages/om_1/replies", Body: `{"text":"yes"}`}
+	send := larkCall{Method: "POST", Path: "/conversations/oc_1/messages", Body: `{"text":"hello"}`}
+	wantReply := larkCardContext{OK: true, Chat: "Release Room", ReplyText: "Can we ship on Friday?", InTopic: true}
+	for _, tt := range []struct {
+		name     string
+		call     larkCall
+		messages string
+		chat     string
+		want     larkCardContext
+	}{
+		{"reply", reply, envelope(replyData), envelope(chatData), wantReply},
+		{"send", send, "", envelope(chatData), larkCardContext{OK: true, Chat: "Release Room"}},
+		{"different message", reply, envelope(`{"items":[` + otherItem + `]}`), envelope(chatData), larkCardContext{}},
+		{"deleted message", reply, envelope(`{"items":[` + deletedItem + `]}`), envelope(chatData), larkCardContext{}},
+		{"bare output", reply, replyData, chatData, wantReply},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			bin := filepath.Join(t.TempDir(), "lark-cli")
+			script := `#!/bin/sh
+case " $* " in *" --as user "*) ;; *) exit 1 ;; esac
 case "$*" in
-  *"/chats/oc_1"*) printf '%s\n' '{"chat":{"name":"Release Room"}}' ;;
-  *"/messages/om_1"*) printf '%s\n' '{"message":{"chat_id":"oc_1","thread_id":"omt_1","sender":{"name":"Example User"},"body":{"content":"{\"text\":\"Can we ship on Friday?\"}"}}}' ;;
+  *"/chats/oc_1"*) printf '%s\n' ` + shellQuote(tt.chat) + ` ;;
+  *"/messages/om_1"*) printf '%s\n' ` + shellQuote(tt.messages) + ` ;;
   *) exit 1 ;;
 esac
 `
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	n := &Node{}
-	cfg := proto.AssistantLark{CLI: &proto.LarkCLI{Bin: bin}}
-	calls := []larkCall{{Method: "POST", Path: "/messages/om_1/replies", Body: `{"text":"yes"}`}}
-	got := n.larkCardContexts(context.Background(), cfg, calls)[0]
-	if !got.OK || got.Chat != "Release Room" || got.ReplySender != "Example User" || got.ReplyText != "Can we ship on Friday?" || !got.InTopic {
-		t.Fatalf("unexpected context: %+v", got)
-	}
-	summary, ok := larkMessageSummary(nil, larkCall{Method: "POST", Path: "/messages/om_1/replies", Body: `{"text":"yes"}`}, got, i18n.En)
-	if !ok || !strings.Contains(summary, "Release Room") || !strings.Contains(summary, "Can we ship on Friday?") {
-		t.Fatalf("summary: %q", summary)
+			if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cfg := proto.AssistantLark{CLI: &proto.LarkCLI{Bin: bin}}
+			got := (&Node{}).larkCardContexts(context.Background(), cfg, []larkCall{tt.call})[0]
+			if got != tt.want {
+				t.Fatalf("context = %+v, want %+v", got, tt.want)
+			}
+			if tt.want.ReplyText != "" {
+				summary, ok := larkMessageSummary(nil, tt.call, got, i18n.En)
+				if !ok || !strings.Contains(summary, "Reply in “Release Room”") || !strings.Contains(summary, wantReply.ReplyText) {
+					t.Fatalf("summary: %q", summary)
+				}
+			}
+		})
 	}
 }
 
