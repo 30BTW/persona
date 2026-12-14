@@ -408,7 +408,8 @@ class AssistantTraysShotsTest {
                 rule.onNodeWithTag("assistant-entry-running").performClick(); settle()
                 rule.onNodeWithTag("assistant-tray-needs").assertDoesNotExist()
                 rule.onNodeWithTag("assistant-tray-running").assertIsDisplayed()
-                rule.onNodeWithText("3 / 5 steps").assertIsDisplayed()
+                rule.onAllNodesWithTag("assistant-running-mode-toggle").assertCountEquals(0)
+                rule.onNodeWithText("Step 3/5", substring = true).assertIsDisplayed()
                 rule.onNodeWithTag("assistant-agent-manual").assertIsDisplayed()
                 // the tasks' agents are in their tasks' rows, never rows of their own; the asking task is not here
                 rule.onNodeWithTag("assistant-agent-working").assertDoesNotExist()
@@ -1072,6 +1073,7 @@ class AssistantTraysShotsTest {
         for (s in AppStyle.entries) for (d in listOf(false, true)) {
             style = s; dark = d; settle()
             rule.onNodeWithTag("assistant-tray-running").assertIsDisplayed()
+            rule.onAllNodesWithTag("assistant-running-mode-toggle").assertCountEquals(0)
             rule.onNodeWithText("0 items", useUnmergedTree = true).assertIsDisplayed()
             rule.onNodeWithText("No tasks in progress", useUnmergedTree = true).assertIsDisplayed()
             rule.onNode(hasText("Supervision and schedules", substring = true)).assertDoesNotExist()
@@ -1079,11 +1081,6 @@ class AssistantTraysShotsTest {
             rule.onNodeWithText("Routine supervision").assertDoesNotExist()
             rule.onNode(hasText("Next run:", substring = true)).assertDoesNotExist()
         }
-        // Overview mode shows the same clean empty state without listing schedules.
-        rule.onNodeWithText("Overview", useUnmergedTree = true).performClick(); settle()
-        rule.onNodeWithText("No tasks in progress", useUnmergedTree = true).assertIsDisplayed()
-        rule.onNodeWithText("Morning briefing").assertDoesNotExist()
-        rule.onNodeWithText("Routine supervision").assertDoesNotExist()
         assertEquals("Opening the In progress tray must not fetch scheduled tasks", 0, tasksReads)
     }
 }

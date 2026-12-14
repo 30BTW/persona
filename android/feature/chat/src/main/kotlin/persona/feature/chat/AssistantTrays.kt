@@ -12,8 +12,10 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.*
@@ -37,8 +39,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,9 +80,6 @@ import persona.core.domain.tasks.reviewState
 import persona.core.domain.tasks.retryLauncher
 import persona.core.domain.tasks.TasksStore
 import persona.core.domain.tasks.assistantEntries
-import persona.core.domain.tasks.buildRunningOverview
-import persona.core.domain.tasks.partitionRunningDetails
-import persona.core.domain.tasks.indexPendingCards
 import persona.core.domain.tasks.finishedSummary
 import persona.core.domain.tasks.showsJustFinished
 import persona.core.domain.tasks.triage
@@ -193,9 +194,10 @@ internal fun trayProgress(todos: List<Todo>, plans: List<TaskPlan>, host: Assist
         TrayProgress(bound[todo.id] ?: "todo:${todo.id}", todo.title, todo = todo,
             done = done, cancelled = cancelled, blocked = blocked, placementWait = placementWaits[todo.id],
             stopped = !done && !cancelled && !blocked && (state == TaskState.Unread || state == TaskState.Followup),
-            text = if (done || cancelled) completedText else todo.ask?.verdict ?: report?.takeIf { reportIsCurrent }?.rowText?.takeIf(String::isNotBlank) ?: plan?.current?.takeIf(String::isNotBlank)
-                ?: todo.startError?.takeIf(String::isNotBlank) ?: lead?.attentionReason?.takeIf(String::isNotBlank)
-                ?: lead?.activity?.takeIf(String::isNotBlank) ?: lead?.lastText?.takeIf(String::isNotBlank),
+            text = if (done || cancelled) completedText else todo.ask?.verdict
+                ?: report?.takeIf { reportIsCurrent }?.rowText?.takeIf(String::isNotBlank)
+                ?: todo.startError?.takeIf(String::isNotBlank)
+                ?: lead?.attentionReason?.takeIf(String::isNotBlank),
             completed = countedReport?.step ?: countedPlan?.done, total = countedReport?.steps ?: countedPlan?.total,
             at = report?.at?.takeIf { reportIsCurrent } ?: plan?.at ?: todo.updatedAt,
             pr = todo.prUrl?.takeIf(String::isNotBlank), whyNotDone = whyNotDone,
@@ -322,7 +324,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     val feed = feeds[host.conversation].orEmpty()
     val showHeldEntry = main != null && main == host.conversation && lnModeEnabled == true
     var p2Open by remember { mutableStateOf(false) }
-    val runningOverviewState = rememberRunningOverviewUiState()
+    val runningTrayState = rememberRunningTrayUiState()
     val parkedTrayState = remember { ParkedTrayUiState() }
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(main, host.conversation, lifecycleOwner) {
@@ -364,6 +366,14 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
         val clock = maxOf(nowMs, System.currentTimeMillis())
         assistantEntries(host.conversation, main, todos, host.sessions, requests, plans.values, visibleFeed, clock, restoredMap, hierarchy)
     }
+    val runningProjection = rememberRunningTrayProjection(
+        entries = entries,
+        todos = todos,
+        plans = plans.values,
+        requests = requests,
+        bySession = bySession,
+        nowMs = nowMs,
+    )
     // "Later" is only a local, card-scoped choice; it never hides a newer draft for the same source item.
     // The rows, their order and their count come from the shared projection the home-screen widget reads too (#23995).
     val needs = remember(entries, requests, inbox, host.conversation, groupByOrigin) {
@@ -440,7 +450,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                     item {
                         val count = when (tray) {
                             AssistantTray.NeedsYou -> needsCount
-                            AssistantTray.Running -> entries.runningCount
+                            AssistantTray.Running -> runningProjection.count
                             AssistantTray.Parked -> entries.parkedCount
                             AssistantTray.Finished -> entries.finished.size
                             AssistantTray.HeldPushes -> heldGroups.total
@@ -448,6 +458,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                         TrayPanelHeader(
                             title = stringResource(tray.label),
                             countText = pluralStringResource(R.plurals.chat_tray_items, count, count),
+                            onClose = { state.expanded = null },
                             action = trayPanelAction(
                                 tray = tray,
                                 host = host,
@@ -619,12 +630,9 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                         AssistantTray.Running -> {
                             runningTrayItems(
                                 entries = entries,
-                                todos = todos,
-                                plans = plans.values,
-                                requests = requests,
-                                bySession = bySession,
+                                projection = runningProjection,
                                 progressByTodo = progressByTodo,
-                                runningOverviewState = runningOverviewState,
+                                runningTrayState = runningTrayState,
                                 host = host,
                                 state = state,
                                 enabled = enabled,
@@ -648,7 +656,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
             state = state,
             showHeldEntry = showHeldEntry,
             needsCount = needsCount,
-            runningCount = entries.runningCount,
+            runningCount = runningProjection.count,
             parkedCount = entries.parkedCount,
             finishedCount = entries.finished.size,
             heldCount = heldGroups.total,
@@ -666,12 +674,9 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
 
 private fun androidx.compose.foundation.lazy.LazyListScope.runningTrayItems(
     entries: persona.core.domain.tasks.AssistantEntries,
-    todos: List<Todo>,
-    plans: Collection<TaskPlan>,
-    requests: List<Interaction>,
-    bySession: Map<SessionKey, Session>,
+    projection: RunningTrayProjection,
     progressByTodo: Map<String, TrayProgress>,
-    runningOverviewState: RunningOverviewUiState,
+    runningTrayState: RunningTrayUiState,
     host: AssistantTaskHost,
     state: AssistantTrayState,
     enabled: Boolean,
@@ -681,106 +686,103 @@ private fun androidx.compose.foundation.lazy.LazyListScope.runningTrayItems(
     backgroundRecords: Boolean,
     onBackground: (() -> Unit)?,
 ) {
-    item(key = "running:mode-toggle") {
-        RunningModeToggleBar(
-            mode = runningOverviewState.mode,
-            onSelect = { runningOverviewState.selectMode(it) },
-        )
-    }
-    if (runningOverviewState.mode == RunningTrayMode.Overview) {
-        val overview = buildRunningOverview(
-            running = entries.running,
-            allTodos = todos,
-            lookup = { key -> bySession[GroupKeys.rawKey(key)] },
-            now = maxOf(nowMs, System.currentTimeMillis()),
-            pendingCards = indexPendingCards(requests),
-            plans = plans,
-            parked = entries.parked,
-        )
-        runningOverviewItems(overview, runningOverviewState, host)
-    } else {
-        val details = partitionRunningDetails(
-            running = entries.running,
-            allTodos = todos,
-            lookup = { key -> bySession[GroupKeys.rawKey(key)] },
-            now = maxOf(nowMs, System.currentTimeMillis()),
-            pendingCards = indexPendingCards(requests),
-            plans = plans,
-        )
-        items(details.active, key = { it.key }) { entry ->
-            when (entry) {
-                is RunningEntry.Task -> {
-                    if (entry.status == TriageStatus.UsageLimit) {
-                        TrayUsageLimitRow(entry, host, enabled, taskBusy, nowMs)
-                    } else {
-                        val projected = progressByTodo[entry.todo.id] ?: TrayProgress("todo:${entry.todo.id}", entry.todo.title, todo = entry.todo)
-                        // Only replace the projection's state when a shared Agent's requests belong elsewhere (#7531)
-                        // or when pending cards are held by the supervisor (#17453).
-                        val row = when {
-                            entry.hasAgentsElsewhere -> projected.copy(blocked = false,
-                                stopped = entry.status == TriageStatus.Unread || entry.status == TriageStatus.FollowUp)
-                            entry.supervisorHandling -> projected.copy(blocked = false, stopped = false)
-                            else -> projected
-                        }
-                        TrayProgressRow(row, activity = entry.activity, agentWaiting = entry.waiting,
-                            working = entry.status == TriageStatus.Working, supervisorReview = entry.supervisorReview,
-                            supervisorHandling = entry.supervisorHandling,
-                            undispatched = entry.todo.isUndispatchedRunningTodo(entry.status),
-                            onClick = { openTask(host, entry.todo) })
+    val rowStepsByTodo = projection.rowSteps
+    val visibleActive = projection.active
+    val visibleQueued = projection.queued
+    val visibleNotStarted = projection.notStarted
+    items(visibleActive, key = { it.key }) { entry ->
+        when (entry) {
+            is RunningEntry.Task -> {
+                if (entry.status == TriageStatus.UsageLimit) {
+                    TrayUsageLimitRow(entry, host, enabled, taskBusy, nowMs)
+                } else {
+                    val projected = progressByTodo[entry.todo.id] ?: TrayProgress("todo:${entry.todo.id}", entry.todo.title, todo = entry.todo)
+                    // Only replace the projection's state when a shared Agent's requests belong elsewhere (#7531)
+                    // or when pending cards are held by the supervisor (#17453).
+                    val row = when {
+                        entry.hasAgentsElsewhere -> projected.copy(blocked = false,
+                            stopped = entry.status == TriageStatus.Unread || entry.status == TriageStatus.FollowUp)
+                        entry.supervisorHandling -> projected.copy(blocked = false, stopped = false)
+                        else -> projected
                     }
+                    val rowSteps = rowStepsByTodo[entry.todo.id]
+                    val hasWorkingSubtask = rowSteps?.steps?.any { it.state == RowStepState.Working } == true
+                    val hasActiveSubtask = hasWorkingSubtask ||
+                        rowSteps?.steps?.any { it.state == RowStepState.NeedsYou || it.state == RowStepState.Open } == true
+                    TrayProgressRow(
+                        row = row,
+                        activity = entry.activity,
+                        agentWaiting = entry.waiting,
+                        working = entry.status == TriageStatus.Working || hasWorkingSubtask,
+                        supervisorReview = entry.supervisorReview,
+                        supervisorHandling = entry.supervisorHandling,
+                        undispatched = entry.todo.isUndispatchedRunningTodo(entry.status) && !hasActiveSubtask,
+                        rowSteps = rowSteps,
+                        expanded = entry.todo.id in runningTrayState.expandedIds,
+                        onToggleExpand = { runningTrayState.toggleRow(entry.todo.id) },
+                        onOpenTask = { openTask(host, it) },
+                        onOpenAgent = { host.onOpen(it) },
+                        onClick = { openTask(host, entry.todo) },
+                    )
                 }
-                is RunningEntry.Agent -> {
-                    val agent = entry.session
-                    val detail = trayBackgroundLine(entry.activity) ?: stringResource(R.string.chat_tray_agent_detail, host.machineName(agent.machineId),
-                        agent.activity?.takeIf(String::isNotBlank) ?: agent.lastText.orEmpty())
-                    JRow(onClick = { host.onOpen(agent.key) }, modifier = Modifier.testTag("assistant-agent-${agent.sessionId}"), trailing = {
-                        Text(stringResource(if (entry.waiting) R.string.chat_tray_waiting else R.string.chat_tray_working),
-                            style = PersonaTheme.type.micro, color = PersonaTheme.palette.ink3, maxLines = 1)
-                    }) {
-                        // iOS: a clock for an agent whose background work only waits, the working mark otherwise
-                        if (entry.waiting) TrayWaitClock() else JSpinner(Modifier.testTag("assistant-work-spinner"))
-                        Spacer(Modifier.width(Tokens.Space.s))
-                        Column(Modifier.weight(1f)) {
-                            Text(agent.displayTitle, style = PersonaTheme.type.body, color = PersonaTheme.palette.ink,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            TrayBackgroundSubtitle(entry.activity, detail)
-                        }
+            }
+            is RunningEntry.Agent -> {
+                val agent = entry.session
+                val detail = trayBackgroundLine(entry.activity) ?: stringResource(R.string.chat_tray_agent_detail, host.machineName(agent.machineId),
+                    agent.activity?.takeIf(String::isNotBlank) ?: agent.lastText.orEmpty())
+                JRow(onClick = { host.onOpen(agent.key) }, modifier = Modifier.testTag("assistant-agent-${agent.sessionId}"), trailing = {
+                    Text(stringResource(if (entry.waiting) R.string.chat_tray_waiting else R.string.chat_tray_working),
+                        style = PersonaTheme.type.micro, color = PersonaTheme.palette.ink3, maxLines = 1)
+                }) {
+                    // iOS: a clock for an agent whose background work only waits, the working mark otherwise
+                    if (entry.waiting) TrayWaitClock() else JSpinner(Modifier.testTag("assistant-work-spinner"))
+                    Spacer(Modifier.width(Tokens.Space.s))
+                    Column(Modifier.weight(1f)) {
+                        Text(agent.displayTitle, style = PersonaTheme.type.body, color = PersonaTheme.palette.ink,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TrayBackgroundSubtitle(entry.activity, detail)
                     }
                 }
             }
         }
-        if (details.queued.isNotEmpty()) {
-            item(key = "running:queued-header") {
-                TrayGroupHeader(
-                    title = stringResource(R.string.chat_tray_overview_queued_group, details.queued.size),
-                    first = details.active.isEmpty(),
-                    modifier = Modifier.testTag("assistant-details-queued-header"),
-                )
-            }
-            items(details.queued, key = { it.entry.key }) { queuedTask ->
-                val entry = queuedTask.entry
-                val projected = progressByTodo[entry.todo.id]
-                    ?: TrayProgress("todo:${entry.todo.id}", entry.todo.title, todo = entry.todo)
-                TrayProgressRow(
-                    row = projected,
-                    activity = entry.activity,
-                    agentWaiting = entry.waiting,
-                    working = false,
-                    supervisorReview = false,
-                    supervisorHandling = false,
-                    queued = true,
-                    waitingOnTitles = queuedTask.waitingOnTitles,
-                    onClick = { openTask(host, entry.todo) },
-                )
-            }
-        }
-        runningNotStartedItems(
-            notStarted = details.notStarted,
-            expanded = runningOverviewState.notStartedOpen,
-            onToggle = runningOverviewState::toggleNotStarted,
-            host = host,
-        )
     }
+    if (visibleQueued.isNotEmpty()) {
+        item(key = "running:queued-header") {
+            TrayGroupHeader(
+                title = stringResource(R.string.chat_tray_overview_queued_group, visibleQueued.size),
+                first = visibleActive.isEmpty(),
+                modifier = Modifier.testTag("assistant-details-queued-header"),
+            )
+        }
+        items(visibleQueued, key = { it.entry.key }) { queuedTask ->
+            val entry = queuedTask.entry
+            val projected = progressByTodo[entry.todo.id]
+                ?: TrayProgress("todo:${entry.todo.id}", entry.todo.title, todo = entry.todo)
+            val queuedSteps = rowStepsByTodo[entry.todo.id]?.takeIf { it.steps.isNotEmpty() }
+            TrayProgressRow(
+                row = projected,
+                activity = entry.activity,
+                agentWaiting = entry.waiting,
+                working = false,
+                supervisorReview = false,
+                supervisorHandling = false,
+                queued = true,
+                waitingOnTitles = queuedTask.waitingOnTitles,
+                rowSteps = queuedSteps,
+                expanded = entry.todo.id in runningTrayState.expandedIds,
+                onToggleExpand = if (queuedSteps != null) ({ runningTrayState.toggleRow(entry.todo.id) }) else null,
+                onOpenTask = { openTask(host, it) },
+                onOpenAgent = { host.onOpen(it) },
+                onClick = { openTask(host, entry.todo) },
+            )
+        }
+    }
+    runningNotStartedItems(
+        notStarted = visibleNotStarted,
+        expanded = runningTrayState.notStartedOpen,
+        onToggle = runningTrayState::toggleNotStarted,
+        host = host,
+    )
     // Open tasks with no progress for 48 hours: one quiet line under the rows, not counted; the board
     // lists them (iOS `shelvedLine`, Glass).
     if (shelvedLine && entries.shelved.isNotEmpty()) item(key = "shelved") {
@@ -795,7 +797,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.runningTrayItems(
             leadingIcon = PhIcons.Clock,
         )
     }
-    if (entries.running.isEmpty() && !hasBackgroundEntry &&
+    if (!projection.hasVisibleRows && !hasBackgroundEntry &&
         !(shelvedLine && entries.shelved.isNotEmpty())) item(key = "running:empty") {
         JEmptyState(stringResource(R.string.chat_tray_no_progress), "", icon = PhIcons.ListChecks)
     }
@@ -817,8 +819,14 @@ private fun trayPanelAction(
 ): (@Composable RowScope.() -> Unit)? = when {
     tray == AssistantTray.NeedsYou && (acceptBatch != null || approvals.isNotEmpty()) -> ({
         if (approvals.isNotEmpty()) {
-            JTextButton(stringResource(R.string.chat_tray_approve_all), { onApprove(approvals) },
-                enabled = enabled && !busy, modifier = Modifier.testTag("assistant-approve-all"))
+            JButton(
+                stringResource(R.string.chat_tray_approve_all),
+                { onApprove(approvals) },
+                modifier = Modifier.testTag("assistant-approve-all"),
+                kind = JButtonKind.Quiet,
+                size = JButtonSize.Small,
+                enabled = enabled && !busy,
+            )
         }
         if (acceptBatch != null) {
             AcceptAllVerificationsButton(
@@ -827,17 +835,33 @@ private fun trayPanelAction(
                 loading = acceptingVerifications,
                 onClick = { onAcceptAll(acceptBatch) },
             )
-            JTextButton(stringResource(R.string.chat_tasks_dock_all, dockCount),
-                { host.sheet.value = TaskSheet.Board }, modifier = Modifier.testTag("assistant-task-board"))
+            JButton(
+                stringResource(R.string.chat_tasks_dock_all, dockCount),
+                { host.sheet.value = TaskSheet.Board },
+                modifier = Modifier.testTag("assistant-task-board"),
+                kind = JButtonKind.Quiet,
+                size = JButtonSize.Small,
+            )
         }
     })
     tray == AssistantTray.Running || tray == AssistantTray.Parked || tray == AssistantTray.Finished -> ({
-        JTextButton(stringResource(R.string.chat_tasks_dock_all, dockCount),
-            { host.sheet.value = TaskSheet.Board }, modifier = Modifier.testTag("assistant-task-board"))
+        JButton(
+            stringResource(R.string.chat_tasks_dock_all, dockCount),
+            { host.sheet.value = TaskSheet.Board },
+            modifier = Modifier.testTag("assistant-task-board"),
+            kind = JButtonKind.Quiet,
+            size = JButtonSize.Small,
+        )
     })
     tray == AssistantTray.HeldPushes -> ({
-        JTextButton(stringResource(R.string.chat_tasks_retry), { host.tasks.refreshPushIntercepts() },
-            enabled = !heldLoading, modifier = Modifier.testTag("assistant-held-retry"))
+        JButton(
+            stringResource(R.string.chat_tasks_retry),
+            { host.tasks.refreshPushIntercepts() },
+            modifier = Modifier.testTag("assistant-held-retry"),
+            kind = JButtonKind.Quiet,
+            size = JButtonSize.Small,
+            enabled = !heldLoading,
+        )
     })
     else -> null
 }
@@ -1104,46 +1128,52 @@ private fun RowScope.TrayPanelHeaderTitle(title: String, countText: String) {
 private fun TrayPanelHeader(
     title: String,
     countText: String,
+    onClose: () -> Unit,
     action: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    val horizontalGap = Tokens.Space.sm
+    val palette = PersonaTheme.palette
+    val horizontalGap = Tokens.Space.xs
     val verticalGap = Tokens.Space.xxs
+    val minTitleWidth = Tokens.Size.box80
     val headerModifier = Modifier.fillMaxWidth()
-        .padding(start = Tokens.Space.m, end = Tokens.Space.m, top = Tokens.Space.s, bottom = Tokens.Space.xs)
+        .padding(start = Tokens.Space.m, end = Tokens.Space.xs, top = Tokens.Space.xs, bottom = Tokens.Space.xs)
         .semantics { heading() }
         .testTag("assistant-tray-header")
-    if (action == null) {
-        Row(
-            headerModifier,
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(horizontalGap),
-        ) {
-            TrayPanelHeaderTitle(title, countText)
-        }
-        return
-    }
     Layout(
         content = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(horizontalGap),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.sm),
             ) {
                 TrayPanelHeaderTitle(title, countText)
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
-                content = action,
-            )
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+            ) {
+                action?.invoke(this)
+                JIconButton(
+                    icon = PersonaIcons.close,
+                    contentDescription = stringResource(persona.core.designsystem.R.string.designsystem_close),
+                    onClick = onClose,
+                    modifier = Modifier.testTag("assistant-tray-close"),
+                    raised = false,
+                    tint = palette.ink3,
+                )
+            }
         },
         modifier = headerModifier,
     ) { measurables, constraints ->
         val hGap = horizontalGap.roundToPx()
         val vGap = verticalGap.roundToPx()
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val headingPlaceable = measurables[0].measure(loose)
         val actionPlaceable = measurables[1].measure(loose)
-        if (headingPlaceable.width + hGap + actionPlaceable.width <= constraints.maxWidth) {
+        val remainingWidth = constraints.maxWidth - actionPlaceable.width - hGap
+        val singleLineFits = remainingWidth >= minTitleWidth.roundToPx()
+        val headingPlaceable = measurables[0].measure(
+            loose.copy(maxWidth = if (singleLineFits) remainingWidth else constraints.maxWidth),
+        )
+        if (singleLineFits && headingPlaceable.width + hGap + actionPlaceable.width <= constraints.maxWidth) {
             val height = maxOf(headingPlaceable.height, actionPlaceable.height)
             layout(constraints.maxWidth, height) {
                 headingPlaceable.placeRelative(0, (height - headingPlaceable.height) / 2)
@@ -1314,71 +1344,199 @@ internal fun trayPullRequestNumber(reference: String): String? =
     Regex("/(?:pull|merge_requests)/(\\d+)(?:$|[/?#])").find(reference)?.groupValues?.get(1)
 
 @Composable
-private fun TrayProgressRow(row: TrayProgress, activity: BackgroundWork? = null, agentWaiting: Boolean = false,
-    working: Boolean = false, supervisorReview: Boolean = false, supervisorHandling: Boolean = false,
-    queued: Boolean = false, waitingOnTitles: List<String> = emptyList(), undispatched: Boolean = false, onClick: () -> Unit) {
+private fun TrayProgressRow(
+    row: TrayProgress,
+    activity: BackgroundWork? = null,
+    agentWaiting: Boolean = false,
+    working: Boolean = false,
+    supervisorReview: Boolean = false,
+    supervisorHandling: Boolean = false,
+    queued: Boolean = false,
+    waitingOnTitles: List<String> = emptyList(),
+    undispatched: Boolean = false,
+    rowSteps: RowSteps? = null,
+    expanded: Boolean = false,
+    onToggleExpand: (() -> Unit)? = null,
+    onOpenTask: (Todo) -> Unit = {},
+    onOpenAgent: (SessionKey) -> Unit = {},
+    onClick: () -> Unit,
+) {
     val waiting = agentWaiting || (!queued && row.placementWait != null)
     val notStarted = undispatched && !waiting && !queued && !row.blocked && row.plan == null
     val live = !row.done && !row.cancelled
     val work = activity.takeIf { live }
-    val detail = trayBackgroundLine(work) ?: row.text
+    val opens = live && rowSteps != null && rowSteps.hasExpandableContent && onToggleExpand != null
+    val count = if (live) rowSteps?.count else null
+    val countLabel = when {
+        !live -> null
+        count != null -> formatRowStepCount(count)
+        row.completed != null && row.total != null && row.total > 0 ->
+            stringResource(R.string.chat_tray_progress_steps, row.completed, row.total)
+        else -> null
+    }
+    val activeSubtaskLine = if (live && !queued && row.text.isNullOrBlank()) {
+        rowSteps?.activeSubtaskTitle?.let { stringResource(R.string.chat_tray_active_step, it) }
+    } else {
+        null
+    }
+    val queuedAfterText = if (queued && waitingOnTitles.isNotEmpty()) {
+        stringResource(
+            R.string.chat_tray_overview_after,
+            waitingOnTitles.take(2).joinToString(stringResource(R.string.chat_tasks_list_separator)),
+        )
+    } else {
+        null
+    }
+    val baseLine = queuedAfterText
+        ?: (if (queued) row.placementWait else null)
+        ?: row.whyNotDone?.let { if (it.isEmpty()) stringResource(R.string.chat_tray_stopped) else stringResource(R.string.chat_tray_stopped_reason, it) }
+        ?: activeSubtaskLine
+        ?: row.text
+    val workDetail = trayBackgroundLine(work)
+    val subtitleLine = when {
+        work != null -> listOfNotNull(countLabel, workDetail).joinToString(" · ").takeIf(String::isNotBlank)
+        waiting -> listOfNotNull(countLabel, row.placementWait ?: baseLine).joinToString(" · ").takeIf(String::isNotBlank)
+        else -> listOfNotNull(countLabel, baseLine).joinToString(" · ").takeIf(String::isNotBlank)
+    }
     val palette = PersonaTheme.palette
-    JRow(onClick = onClick, modifier = Modifier.testTag("assistant-progress-${row.id}"), chevron = false, trailing = {
-        if (row.done) JIcon(PersonaIcons.done, stringResource(if (row.todo?.supervision?.state == "accepted")
-            R.string.chat_tray_accepted else R.string.chat_tray_done), tint = palette.positive)
-        // judged finished and with its supervisor for review (`RunningEntry.Task.supervisorReview`), or pending cards held by supervisor (#17453)
-        else Text(stringResource(if (work != null) R.string.chat_tray_working else if (live && waiting) R.string.chat_tray_waiting
-            else if (live && supervisorHandling) R.string.chat_tray_supervisor_handling
-            else if (live && supervisorReview) R.string.chat_tray_supervisor_review
-            else if (live && queued) R.string.chat_tray_queued
-            else if (row.cancelled) R.string.chat_tray_cancelled else if (row.blocked) R.string.chat_tray_blocked else if (row.plan != null) R.string.chat_tray_planned
-            else if (row.stopped) R.string.chat_tray_stopped_state
-            else if (notStarted) persona.core.designsystem.R.string.designsystem_core_todo_not_started
-            else R.string.chat_tray_in_progress),
-            style = PersonaTheme.type.micro, color = if (row.blocked || row.orphaned != null) palette.cautionText else palette.ink3, maxLines = 1)
-    }) {
-        if (live && (work != null || (working && !waiting))) {
-            JSpinner(Modifier.testTag("assistant-work-spinner"))
-            Spacer(Modifier.width(Tokens.Space.s))
-        } else if (live && (waiting || queued)) {
-            TrayWaitClock()
-            Spacer(Modifier.width(Tokens.Space.s))
+    val expandLabel = stringResource(
+        if (expanded) persona.core.designsystem.R.string.designsystem_collapse
+        else persona.core.designsystem.R.string.designsystem_expand,
+    )
+    val expandState = stringResource(
+        if (expanded) persona.core.designsystem.R.string.designsystem_expanded
+        else persona.core.designsystem.R.string.designsystem_collapsed,
+    )
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = if (PersonaTheme.reduceMotion) SharedMotion.instant() else SharedMotion.reveal(),
+        label = "tray-progress-chevron",
+    )
+    Column(Modifier.fillMaxWidth()) {
+        JRow(
+            onClick = if (opens) onToggleExpand else onClick,
+            onClickLabel = if (opens) expandLabel else null,
+            modifier = Modifier
+                .testTag("assistant-progress-${row.id}")
+                .then(if (opens) Modifier.semantics { stateDescription = expandState } else Modifier),
+            chevron = false,
+            trailing = {
+                if (row.done) {
+                    JIcon(
+                        PersonaIcons.done,
+                        stringResource(if (row.todo?.supervision?.state == "accepted") R.string.chat_tray_accepted else R.string.chat_tray_done),
+                        tint = palette.positive,
+                    )
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                    ) {
+                        // judged finished and with its supervisor for review (`RunningEntry.Task.supervisorReview`), or pending cards held by supervisor (#17453)
+                        Text(
+                            stringResource(
+                                if (work != null) R.string.chat_tray_working
+                                else if (live && waiting) R.string.chat_tray_waiting
+                                else if (live && supervisorHandling) R.string.chat_tray_supervisor_handling
+                                else if (live && supervisorReview) R.string.chat_tray_supervisor_review
+                                else if (live && queued) R.string.chat_tray_queued
+                                else if (row.cancelled) R.string.chat_tray_cancelled
+                                else if (row.blocked) R.string.chat_tray_blocked
+                                else if (row.plan != null) R.string.chat_tray_planned
+                                else if (row.stopped) R.string.chat_tray_stopped_state
+                                else if (notStarted) persona.core.designsystem.R.string.designsystem_core_todo_not_started
+                                else R.string.chat_tray_in_progress,
+                            ),
+                            style = PersonaTheme.type.micro,
+                            color = if (row.blocked || row.orphaned != null) palette.cautionText else palette.ink3,
+                            maxLines = 1,
+                        )
+                        if (opens) {
+                            JIcon(
+                                PersonaIcons.disclosure,
+                                contentDescription = null,
+                                size = Tokens.Size.markS,
+                                tint = palette.ink3,
+                                modifier = Modifier
+                                    .rotate(chevronRotation)
+                                    .testTag("assistant-progress-chevron-${row.id}"),
+                                decorative = true,
+                            )
+                        } else {
+                            JIcon(
+                                PersonaIcons.forward,
+                                contentDescription = null,
+                                size = Tokens.Size.markS,
+                                tint = palette.ink3,
+                                decorative = true,
+                            )
+                        }
+                    }
+                }
+            },
+        ) {
+            if (live && (work != null || (working && !waiting))) {
+                JSpinner(Modifier.testTag("assistant-work-spinner"))
+                Spacer(Modifier.width(Tokens.Space.s))
+            } else if (live && (waiting || queued)) {
+                TrayWaitClock()
+                Spacer(Modifier.width(Tokens.Space.s))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+                Text(row.title, style = PersonaTheme.type.bodyStrong, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // nobody works on it: said where the row says what it does, in the caution color (never only the color: the words say it)
+                val orphaned = row.orphaned?.takeIf { work == null && !waiting && !queued }
+                if (orphaned != null) {
+                    Text(
+                        orphaned.text(),
+                        Modifier.testTag("assistant-orphaned-${row.id}"),
+                        style = PersonaTheme.type.caption,
+                        color = palette.cautionText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    TrayBackgroundSubtitle(work, subtitleLine)
+                }
+                row.pr?.let { reference ->
+                    val number = trayPullRequestNumber(reference)
+                    Text(
+                        if (number == null) reference else stringResource(R.string.chat_tray_pr_number, number),
+                        style = PersonaTheme.type.micro,
+                        color = palette.ink3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                val done = count?.value ?: row.completed
+                val total = count?.total ?: row.total
+                if (live) {
+                    val counted = done != null && total != null && total > 0
+                    val fraction = if (counted) done!!.toFloat() / total!! else if (row.plan != null) 0f else null
+                    // A stopped, queued, or undispatched task draws a bar only for a real count (#3576).
+                    // The step count is already spoken on the row's secondary line (Q4); keep it on semantics only.
+                    if (fraction != null || (!row.stopped && !queued && !notStarted)) {
+                        JLinearProgress(
+                            fraction,
+                            Modifier.semantics {
+                                progressBarRangeInfo = if (counted) ProgressBarRangeInfo(done!!.toFloat(), 0f..total!!.toFloat())
+                                else if (row.plan != null) ProgressBarRangeInfo(0f, 0f..1f) else ProgressBarRangeInfo.Indeterminate
+                                if (countLabel != null) contentDescription = countLabel
+                            },
+                            tone = if (row.blocked) Tone.Caution else null,
+                            color = if (row.blocked) null else assistantTrayColor(AssistantTrayTone.Progress),
+                        )
+                    }
+                }
+            }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
-            Text(row.title, style = PersonaTheme.type.bodyStrong, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val queuedAfterText = if (queued && waitingOnTitles.isNotEmpty()) {
-                stringResource(
-                    R.string.chat_tray_overview_after,
-                    waitingOnTitles.take(2).joinToString(stringResource(R.string.chat_tasks_list_separator)),
-                )
-            } else null
-            val text = queuedAfterText
-                ?: (if (queued) row.placementWait else null)
-                ?: row.whyNotDone?.let { if (it.isEmpty()) stringResource(R.string.chat_tray_stopped) else stringResource(R.string.chat_tray_stopped_reason, it) }
-                ?: row.text
-            // nobody works on it: said where the row says what it does, in the caution color (never only the color: the words say it)
-            val orphaned = row.orphaned?.takeIf { work == null && !waiting && !queued }
-            if (orphaned != null) Text(orphaned.text(), Modifier.testTag("assistant-orphaned-${row.id}"), style = PersonaTheme.type.caption,
-                color = palette.cautionText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            else TrayBackgroundSubtitle(work, if (work != null) detail else if (waiting) row.placementWait ?: row.text else text)
-            row.pr?.let { reference ->
-                val number = trayPullRequestNumber(reference)
-                Text(if (number == null) reference else stringResource(R.string.chat_tray_pr_number, number),
-                    style = PersonaTheme.type.micro, color = palette.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            val done = row.completed; val total = row.total
-            if (!row.done && !row.cancelled) {
-                val counted = done != null && total != null && total > 0
-                if (counted) Text(pluralStringResource(R.plurals.chat_tray_steps, total, done, total),
-                    style = PersonaTheme.type.micro, color = palette.ink3, maxLines = 1)
-                val fraction = if (counted) done!!.toFloat() / total!! else if (row.plan != null) 0f else null
-                // A stopped, queued, or undispatched task draws a bar only for a real count (#3576).
-                if (fraction != null || (!row.stopped && !queued && !notStarted)) JLinearProgress(fraction, Modifier.semantics {
-                    progressBarRangeInfo = if (counted) ProgressBarRangeInfo(done!!.toFloat(), 0f..total!!.toFloat())
-                        else if (row.plan != null) ProgressBarRangeInfo(0f, 0f..1f) else ProgressBarRangeInfo.Indeterminate
-                }, tone = if (row.blocked) Tone.Caution else null,
-                    color = if (row.blocked) null else assistantTrayColor(AssistantTrayTone.Progress))
-            }
+        if (opens && expanded && row.todo != null) {
+            RowStepsBody(
+                todo = row.todo,
+                steps = rowSteps,
+                onOpenTask = onOpenTask,
+                onOpenAgent = onOpenAgent,
+            )
         }
     }
 }
