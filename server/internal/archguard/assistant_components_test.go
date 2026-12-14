@@ -108,6 +108,8 @@ var componentHooks = []struct {
 	// the root's native archive tests: the records' setting key, the records' read after a restart, a book read with
 	// one pending archive, and one call of the worker (#7891)
 	{"internal/assistant/nativearchive/hooks.go", 4},
+	// the root's reversible settings test: which cards an extension's token is not shown (#7891)
+	{"internal/assistant/feed/hooks.go", 1},
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

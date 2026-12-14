@@ -474,7 +474,7 @@ func (f *extFeedDigestFilter) interactionShown(id string) bool {
 	if rec == nil {
 		return false
 	}
-	if f.s.host.ExtensionHidesInteraction(f.ctx, *rec) {
+	if f.s.ExtensionHidesInteraction(f.ctx, *rec) {
 		return false
 	}
 	ix := rec.Interaction

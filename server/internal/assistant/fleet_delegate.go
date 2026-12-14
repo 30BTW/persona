@@ -457,7 +457,7 @@ func (s *Service) reanswerFor(ctx context.Context, id string, answers map[string
 	if err != nil {
 		return http.StatusInternalServerError, err
 	}
-	if rec == nil || (ext && s.extensionHidesInteraction(ctx, *rec)) ||
+	if rec == nil || (ext && feedOf(s).ExtensionHidesInteraction(ctx, *rec)) ||
 		rec.Status != "resolved" || rec.Resolution == nil || rec.Resolution.AnsweredBy != proto.AnsweredByAssistant {
 		return http.StatusConflict, errNotDelegated
 	}

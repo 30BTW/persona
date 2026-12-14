@@ -1,4 +1,4 @@
-package assistant
+package feed
 
 import (
 	"context"
@@ -32,16 +32,13 @@ type historyRecord struct {
 	Reanswerable bool `json:"reanswerable,omitempty"`
 }
 
-func (s *Service) serveInteractionHistory(w http.ResponseWriter, r *http.Request) {
-	st := s.fleetStore()
+// ServeInteractionHistory is GET /api/v1/interactions/history (above), which the root's fleet_routes.go registers.
+func (s *Component) ServeInteractionHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	st, mid := s.host.InteractionStore(q.Get("machine_id"))
 	if st == nil {
 		apierr.WriteJSON(w, map[string]any{"interactions": []any{}})
 		return
-	}
-	q := r.URL.Query()
-	mid := q.Get("machine_id")
-	if m, ok := s.fleetMachine(mid); ok {
-		mid = m.ID
 	}
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	out := map[string]any{}
@@ -82,7 +79,7 @@ func (s *Service) serveInteractionHistory(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	ext := r.Header.Get(RoleHeader) == roleExtension
+	ext := r.Header.Get(assistantwire.RoleHeader) == roleExtension
 	elicitation := r.Header.Get(assistantwire.ElicitationHeader) == "1"
 	hidden := s.extensionHiddenCards(r.Context(), ext, recs)
 	list := make([]historyRecord, 0, len(recs))
@@ -118,15 +115,15 @@ func reanswerable(rec db.InteractionRecord) bool {
 		len(rec.Interaction.Questions) > 0
 }
 
-// extensionHidesInteraction reports whether an extension token is barred from seeing or acting on rec:
+// ExtensionHidesInteraction reports whether an extension token is barred from seeing or acting on rec:
 // anything extensionHiddenCards hides (private, health directory, listed health session, or empty-cwd
 // unlisted session), plus a conversation noted in a hidden space even when its computer no longer lists it (#12216).
-func (s *Service) extensionHidesInteraction(ctx context.Context, rec db.InteractionRecord) bool {
+func (s *Component) ExtensionHidesInteraction(ctx context.Context, rec db.InteractionRecord) bool {
 	if s.extensionHiddenCards(ctx, true, []db.InteractionRecord{rec})[0] {
 		return true
 	}
 	if sid := rec.Interaction.SessionID; sid != "" {
-		if space, ok := s.notedSpaces(ctx, []string{sid})[sid]; ok && s.extensionHides(ctx, space) {
+		if space, ok := s.host.NotedSpaces(ctx, []string{sid})[sid]; ok && s.host.ExtensionHides(ctx, space) {
 			return true
 		}
 	}
@@ -136,7 +133,7 @@ func (s *Service) extensionHidesInteraction(ctx context.Context, rec db.Interact
 // extensionHiddenCards says which of recs an extension's token is not shown (none for anyone else): a private card, a
 // card of a space hidden from extensions by its directory or its conversation's space, and a card without a directory
 // whose conversation cannot be found (its machine's list unreadable, or the conversation not in it).
-func (s *Service) extensionHiddenCards(ctx context.Context, ext bool, recs []db.InteractionRecord) []bool {
+func (s *Component) extensionHiddenCards(ctx context.Context, ext bool, recs []db.InteractionRecord) []bool {
 	hidden := make([]bool, len(recs))
 	if !ext {
 		return hidden
@@ -148,18 +145,18 @@ func (s *Service) extensionHiddenCards(ctx context.Context, ext bool, recs []db.
 	machines := map[string]*listed{}
 	for i, rec := range recs {
 		ix := rec.Interaction
-		if ix.Private || s.extensionHides(ctx, identity.SpaceAt(ix.Cwd)) {
+		if ix.Private || s.host.ExtensionHides(ctx, identity.SpaceAt(ix.Cwd)) {
 			hidden[i] = true
 			continue
 		}
 		l := machines[ix.MachineID]
 		if l == nil {
 			l = &listed{hide: map[string]bool{}}
-			if list, err := s.sessions(ctx, ix.MachineID); err == nil {
+			if list, err := s.host.Sessions(ctx, ix.MachineID); err == nil {
 				l.ok = true
 				for _, c := range list {
-					l.hide[c.SessionID] = s.extensionHides(ctx, spaceOf(c)) ||
-						s.extensionHides(ctx, identity.SpaceAt(c.Cwd))
+					l.hide[c.SessionID] = s.host.ExtensionHides(ctx, spaceOf(c)) ||
+						s.host.ExtensionHides(ctx, identity.SpaceAt(c.Cwd))
 				}
 			}
 			machines[ix.MachineID] = l

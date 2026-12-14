@@ -2,24 +2,30 @@ package assistant
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The feed's side of the root package (internal/assistant/feed): the component and its Host; what tasks.go's feed
 // route reads besides it (the 404 an extension's token gets, the clear window, the feed as the apps read it); and the
-// root's names for what tasks.go, profile.go and the root's tests call.
+// root's names for what tasks.go, profile.go, fleet_routes.go and the root's tests call.
 
 // feedOf is the Service's feed: a conversation feed's pages and its scope for an extension's token
 // (internal/assistant/feed). It holds no state, so each use makes it on the Service, a Service a test builds as a
 // literal too; and it is no Service method, so the move adds none (the root's feed method is the feed's items and
 // their plans, tasks.go).
 func feedOf(s *Service) *feed.Component { return feed.New(feedHost{s, s}) }
+
+// serveInteractionHistory is GET /api/v1/interactions/history (feed.Component.ServeInteractionHistory), under the
+// name fleet_routes.go registers.
+func (s *Service) serveInteractionHistory(w http.ResponseWriter, r *http.Request) {
+	feedOf(s).ServeInteractionHistory(w, r)
+}
 
 // errNoSuchConversation is the feed's 404 to an extension's token, as /sessions answers it for a chat it is not shown.
 var errNoSuchConversation = i18n.Err("hub-deleted_sessions.unknown")
@@ -138,8 +144,16 @@ func (h feedHost) ExtensionHidesConversation(ctx context.Context, c proto.Sessio
 	return h.s.extensionHidesConversation(ctx, c)
 }
 
-func (h feedHost) ExtensionHidesInteraction(ctx context.Context, rec db.InteractionRecord) bool {
-	return h.s.extensionHidesInteraction(ctx, rec)
+// InteractionStore is the fleet's store, guarded (fleetStore), and machine as the fleet names it (fleetMachine).
+func (h feedHost) InteractionStore(machine string) (feed.InteractionStore, string) {
+	st := h.s.fleetStore()
+	if st == nil {
+		return nil, machine
+	}
+	if m, ok := h.s.fleetMachine(machine); ok {
+		machine = m.ID
+	}
+	return st, machine
 }
 
 func (h feedHost) IsAssistantRow(c proto.Session) bool { return h.s.isAssistantRow(c) }

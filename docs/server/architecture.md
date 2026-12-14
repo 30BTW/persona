@@ -1834,7 +1834,13 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   apps read it (`shownFeed`), which is the tasks' presentation and logical history's archive. `tasks.go` (#19908's lane)
   and `profile.go` (Settings v2) compile unchanged through one-line forwarders under the names they call. The root's
   integration tests of the feed stay in the root while they read it through a `Service`; the component's own tests run
-  on a `platformtest.FakeBase`.
+  on a `platformtest.FakeBase`. The cards' history (`GET /api/v1/interactions/history`: the cards that were raised and
+  how each ended, and which of them an extension's token is shown, failing closed) joined it later, as
+  `interaction_history.go` (`server/scripts/assistant_extract/interactionhistory.map`). The feed's `Host` kept its
+  width: `ExtensionHidesInteraction` became the component's own method, and `InteractionStore` came in, the store the
+  history is read from (none when the manager keeps none) with the machine as the fleet names it. The root keeps
+  `serveInteractionHistory`, the name `fleet_routes.go` registers, as a forwarder; its `reversible_settings_test.go`
+  reads which cards are hidden through the test hook `ExtensionHiddenCards` (`hooks.go`).
 - **The fleet's live content** is `assistant/fleetlive` (#7891): the "Fleet" Live Activity's content and the island's
   numbers the manager tells the hub, Persona Link's "Needs you" summary it hands the devices, and the counts view's
   fill of the same agents and cards, worked out by one loop. `fleet_live.go` and `fleet_attention.go` moved with the

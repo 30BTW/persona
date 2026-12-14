@@ -598,6 +598,13 @@ var movedClusters = []struct {
 	// so the row has no prefix. It lists the top-level names that left; the rest were methods, which the check does not
 	// read.
 	{"assistant", "assistant/fleetstate", nil, []string{"askBook", "askRow"}},
+	// The cards' history (#7891): GET /api/v1/interactions/history and what an extension's token is shown of the
+	// cards, in the feed component beside the scope that reads the same spaces and conversations.
+	// interaction_history.go moved whole and no root file keeps its stem (the root's interaction_history_test.go
+	// keeps its name; the check does not read tests). The row lists the top-level names that left; the rest were
+	// Service methods, which the check does not read (feed_wire.go keeps serveInteractionHistory as a forwarder).
+	{"assistant", "assistant/feed", []string{"interaction_history"}, []string{"historyRecord", "historyTime",
+		"reanswerable"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
