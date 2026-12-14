@@ -11,6 +11,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import persona.android.PersonaApp
+import persona.core.contracts.InboxFolderMove
+import persona.core.contracts.InboxFolderSettingsPatch
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.*
@@ -389,6 +391,12 @@ class InboxDataOwner @Inject constructor(
             twin: persona.core.inbox.InboxPolicyTwin,
         ) = use { it.inbox.savePolicy(target, tier, twin) }
         override suspend fun removePolicy(id: String, manager: String?) = use { it.inbox.removePolicy(id, manager) }
+        override suspend fun inboxFolders(manager: String?) = use { it.inbox.inboxFolders(manager) }
+        override suspend fun updateInboxFolders(patch: InboxFolderSettingsPatch, manager: String?) =
+            use { it.inbox.updateInboxFolders(patch, manager) }
+        override suspend fun moveInboxItemFolder(record: persona.core.inbox.InboxRecord, move: InboxFolderMove) = use { repositories ->
+            repositories.inbox.moveInboxItemFolder(record, move).inGroup(repositories.names)
+        }
         override suspend fun larkChatPins(feedId: String, accountId: String?, cursor: String?) = use { it.inbox.larkChatPins(feedId, accountId, cursor) }
         override suspend fun larkPinTarget(feedId: String, messageId: String, accountId: String, topic: Boolean) = use { it.inbox.larkPinTarget(feedId, messageId, accountId, topic) }
         override suspend fun larkChangePin(feedId: String, messageId: String, pinId: String?, accountId: String?) =

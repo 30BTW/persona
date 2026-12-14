@@ -242,7 +242,13 @@ fun InboxEventScreen(
                     else -> null
                 }
             })
-            if (record != null) InboxSameMatterMenu(repository, record, onLinked = { lineageRevision++ }, externalSources = externalSources)
+            if (record != null) InboxSameMatterMenu(
+                repository = repository,
+                record = record,
+                onLinked = { lineageRevision++ },
+                externalSources = externalSources,
+                onFolderMoved = { if (listedRecord == null) lookupAttempt++ },
+            )
         },
         bottomBar = if (record == null || handOff == null) null else ({
             InboxHandOffBar(
@@ -278,6 +284,9 @@ fun InboxEventScreen(
                     else Spacer(Modifier.weight(1f))
                     threadState?.let { JTag(stringResource(inboxThreadStateLabelRes(it))) }
                     JTextButton(stringResource(R.string.inbox_event_view_source), { navigator.navigate(pages.open(record)) }, icon = PhIcons.ArrowSquareOut)
+                }
+                record.item.folder?.takeIf { it.isNotEmpty() }?.let { folderPath ->
+                    InboxRowFolderBadge(folderPath)
                 }
             }
         }

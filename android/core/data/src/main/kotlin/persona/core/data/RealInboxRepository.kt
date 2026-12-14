@@ -5,6 +5,10 @@ import persona.core.contracts.CoreText.Key
 import persona.core.contracts.GroupKeys
 import persona.core.contracts.InboxEvent
 import persona.core.contracts.InboxExternalEntity
+import persona.core.contracts.InboxFolderMove
+import persona.core.contracts.InboxFolderSettingsPatch
+import persona.core.contracts.InboxFolderState
+import persona.core.contracts.InboxFolders
 import persona.core.contracts.InboxLinkedTask
 import persona.core.contracts.LarkEvent
 import persona.core.contracts.ManagersEvent
@@ -692,6 +696,57 @@ class RealInboxRepository(
     override suspend fun removePolicy(id: String, manager: String?) {
         val transport = requireTransport()
         asStamped(manager) { transport.removeInboxPolicy(id) }
+    }
+
+    override suspend fun inboxFolders(manager: String?): InboxFolderState? {
+        val transport = requireTransport()
+        return try {
+            InboxFolders.parseFolderState(asStamped(manager) { transport.inboxFolders("all") })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is UnsupportedOperationException || hubCodedFailure(e)?.status in setOf(404, 405)) null
+            else throw e
+        }
+    }
+
+    override suspend fun updateInboxFolders(patch: InboxFolderSettingsPatch, manager: String?): InboxFolderState {
+        val transport = requireTransport()
+        return InboxFolders.parseFolderState(asStamped(manager) { transport.updateInboxFolders(patch, "all") })
+    }
+
+    override suspend fun moveInboxItemFolder(record: InboxRecord, move: InboxFolderMove): InboxRecord {
+        val transport = requireTransport()
+        val result = asItem(record) { transport.moveInboxItemFolder(record.hubItemId, move) }
+        if (!owns(transport)) throw CancellationException("Pairing changed")
+        val data = result.obj("item") ?: result
+        return refreshLock.withLock {
+            if (!owns(transport)) throw CancellationException("Pairing changed")
+            val currentBase = current.value.records.firstOrNull { it.item.id == record.item.id } ?: record
+            val updated = if (data.optional("id") == record.hubItemId) {
+                record(data, transport, currentBase)
+            } else {
+                val nextFolder = when (move) {
+                    is InboxFolderMove.Set -> InboxFolders.normalizeFolder(move.path)
+                    InboxFolderMove.Unfiled -> ""
+                    InboxFolderMove.LetAiDecide -> null
+                }
+                val nextBy = when (move) {
+                    is InboxFolderMove.Set, InboxFolderMove.Unfiled -> persona.core.contracts.InboxFolderBy.USER
+                    InboxFolderMove.LetAiDecide -> null
+                }
+                currentBase.copy(
+                    item = currentBase.item.copy(folder = nextFolder, folderBy = nextBy),
+                    event = currentBase.event.copy(folder = nextFolder, folderBy = nextBy),
+                )
+            }
+            val normalized = updated.copy(
+                item = updated.item.copy(id = currentBase.item.id),
+                manager = updated.manager ?: currentBase.manager,
+            )
+            replaceRecord(normalized)
+            normalized
+        }
     }
 
     override suspend fun setDone(items: List<InboxDoneTarget>, done: Boolean): InboxBulkResult =
@@ -2469,7 +2524,8 @@ class RealInboxRepository(
             InboxItem(data.string("id"), data.string("account"), data.string("kind"), data.string("title"),
                 data.optional("sender"), data.string("preview"), data.optional("summary"), data.optional("tier"),
                 data.optional("updated_at"), data.optional("done_at"), data.optional("version"),
-                notice = moment?.optional("notice"), status = event.status, urgent = event.urgent, where = event.where),
+                notice = moment?.optional("notice"), status = event.status, urgent = event.urgent, where = event.where,
+                folder = event.folder, folderBy = event.folderBy),
             sourceLabel = data.optional("account_name") ?: DataText.of(if (data.string("source") == "lark") Key.SourceLark else Key.SourceMail),
             feedId = lark?.optional("feed_id"), startPosition = lark?.number("start_position"), count = data.number("count")?.toInt() ?: 0,
             agent = agent?.let { InboxAgent(it.string("state"), it.string("draft"), it.optional("note") ?: it.string("reason"),

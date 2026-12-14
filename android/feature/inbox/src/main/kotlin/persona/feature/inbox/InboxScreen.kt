@@ -4,6 +4,7 @@ import persona.core.moduleapi.SecondaryAction.*
 import persona.core.moduleapi.SecondaryPlacement
 import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.rememberSecondaryPlacement
+import persona.core.contracts.InboxFolders
 import persona.core.contracts.api.InboxBulkAction
 import persona.core.contracts.api.InboxDoneTarget
 import persona.core.designsystem.text
@@ -155,6 +156,8 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
     // Picked rows are the assistant's whose inbox showed them: another assistant ends the selection, so nothing it no
     // longer shows is acted on.
     var selectionOf by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(assistant.id) }
+    val folderOwner = assistant.listOwner()
+    val foldersUi = inboxFoldersUiState(repository, assistant.id, folderOwner.id)
     LaunchedEffect(assistant.id) { if (selectionOf != assistant.id) { selectionOf = assistant.id; endSelection() } }
     // Named on the history's requests and in the keys of what it read; "" (one manager, or a hub without a roster)
     // names none, as before.
@@ -170,23 +173,27 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
             record.item.copy(doneAt = if (done) java.time.Instant.now().toString() else null)
         } ?: record.item
     })
+    val locale = currentLocale
+    val foldersDerived = deriveInboxFolders(foldersUi.controller, allRecords, items, source, kind, query, currentFilters.folder, locale)
+    val foldersShown = foldersDerived.shown
+    val activeFolder = foldersDerived.activeFolder
     fun list(settings: InboxListSettings): InboxListResult = buildInboxList(
         items = items, interactions = snapshot.interactions, sessions = snapshot.sessions,
         mutes = snapshot.mutes, settings = settings,
     )
     // A choice draws its section open; All folds as the user left it.
-    val listSettings = InboxListSettings(source, kind, query, if (chosen == InboxBar.ALL) expanded.toSet() else expanded.toSet() + chosen)
+    val listSettings = InboxListSettings(source, kind, query, if (chosen == InboxBar.ALL) expanded.toSet() else expanded.toSet() + chosen, activeFolder)
     val result = list(listSettings)
     // In progress: the hub says so (`status`, inbox phase 1), or, from an older hub, the AI twin is drafting a reply.
     fun working(row: InboxRow) = row.type == InboxRowType.Item && records[row.id]?.agentWorking == true
     // A hub that sends `status` calls the section In progress; an older hub's is the AI twin's "Persona is working on it" as before.
     val eventHub = snapshot.records.any { it.item.status != null }
     // The summary speaks for the whole inbox, so it reads the unfiltered list.
-    val overall = if (query.isEmpty() && source.isEmpty() && kind.isEmpty()) result else list(InboxListSettings())
+    val overall = if (query.isEmpty() && source.isEmpty() && kind.isEmpty() && activeFolder.isEmpty()) result else list(InboxListSettings())
     val bySection = inboxDisplayGroups(result, persona.core.contracts.CoreText.plain(res.getString(
         if (eventHub) R.string.inbox_section_working else R.string.inbox_group_working)), ::working)
     // Done's counts from the hub (#3016) only count with no filter or search on, since they count everything.
-    val filtering = query.isNotBlank() || source.isNotEmpty() || kind.isNotEmpty()
+    val filtering = query.isNotBlank() || source.isNotEmpty() || kind.isNotEmpty() || activeFolder.isNotEmpty()
     // The bar's choices and counts over the rows as shown (an older hub's AI-twin rows In progress), and what an empty
     // choice says; the hub's day counts keep Done in it while the list holds no done item.
     val barView = InboxBar.bar(bySection, chosen, listSettings, if (filtering) null else history.days[historyManager]?.sumOf { it.count })
@@ -399,7 +406,6 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
     fun selectable(row: InboxRow): Boolean = row.type == InboxRowType.Item && !working(row) &&
         rowRecords(row).any { !(pending[it.item.id] ?: it.item.isDone) }
     val zone = java.time.ZoneId.systemDefault()
-    val locale = currentLocale
     val now = java.time.Instant.now()
     // Done's counts from the hub (#3016), per manager ("" the default): only with no filter or search on ([filtering]);
     // then each group shows "n" of what is loaded and Show older pages back from the newest.
@@ -444,10 +450,15 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
     val sourceScope = source.takeIf { it.isNotEmpty() }?.let { chosenSource ->
         sources.firstOrNull { it.first == chosenSource }?.second ?: res.getString(R.string.inbox_source)
     }
+    val folderScope = when (activeFolder) {
+        "" -> null
+        InboxFolders.UNFILED_FILTER -> res.getString(R.string.inbox_folders_unfiled)
+        else -> activeFolder
+    }
     val scopeText = bulkScope(res, "", sourceScope,
-        if (kind == "agent") res.getString(R.string.inbox_kind_agent) else kindLabel(res, kind), query)
+        if (kind == "agent") res.getString(R.string.inbox_kind_agent) else kindLabel(res, kind), query, folderScope)
     var showMore by remember { mutableStateOf(false) }
-    val bulkView = InboxBulkView(snapshot.contentSource, assistant.choice, InboxListSettings(source, kind, query))
+    val bulkView = InboxBulkView(snapshot.contentSource, assistant.choice, InboxListSettings(source, kind, query, folder = activeFolder))
     val foldedActions = rememberInboxFoldedActions(repository, bulkView, assistant, foldedOpen, listActive && assistant.offline == null)
     val foldedBusy = foldedActions.busy(snapshot.folded)
     val foldedNotice = if (!foldedKnown && foldedBusy) InboxFoldedState.Loading else snapshot.folded
@@ -488,6 +499,7 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
             onCleanAll = ::cleanAll,
             onMutes = { showMutes = true },
             onRules = { showRules = true },
+            onFolders = if (foldersUi.controller.supported) ({ foldersUi.showSettings = true }) else null,
         )
     }
     InboxSelectionSheets(
@@ -496,6 +508,7 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
         record = picked.singleOrNull()?.let { records[it] },
         onPickedDismiss = { pickedMenu = false },
         onHandOff = { handingOff = it; endSelection() },
+        onMoveFolder = if (foldersUi.controller.supported) ({ record -> foldersUi.movingRecord = record; endSelection() }) else null,
         onMute = { record, option -> mute(record, option); endSelection() },
         onRule = { record, option -> ruleTarget = InboxPolicyTarget.of(record, option); endSelection() },
         jumpMenu = jumpMenu,
@@ -523,7 +536,7 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
     // One remembered list per filter, and in it one scroll per choice of the section bar (#9053). The query, the folds
     // and the choice stay out of the key: a new key recreates the page, so typing would drop the search field's focus
     // (and the keystroke), folding a section would jump to the top, and a search moving the bar to All would do both.
-    listStates.SaveableStateProvider(listOf(source, kind).toString()) {
+    listStates.SaveableStateProvider(listOf(source, kind, activeFolder).toString()) {
         val scrolls = InboxBar.CHOICES.map { rememberLazyListState() }
         // A search keeps the scroll of the choice it set aside, so the list stays put while typing.
         val scroll = scrolls[InboxBar.CHOICES.indexOf(if (query.isEmpty()) chosen else bar.saved ?: chosen).coerceAtLeast(0)]
@@ -592,9 +605,16 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
                     onGrouping = { filter(currentFilters.copy(grouping = it)) },
                     onSelectSource = { next -> animateChange { filter(currentFilters.copy(source = next)) } },
                     onSelectKind = { next -> animateChange { filter(currentFilters.copy(kind = next)) } },
-                    onClearAll = { animateChange { filter(currentFilters.copy(source = "", kind = "")) } },
+                    onClearAll = { animateChange { filter(currentFilters.copy(source = "", kind = "", folder = "")) } },
                     onQuery = { filter(currentFilters.copy(query = it)) },
                 )
+                if (foldersShown) {
+                    Spacer(Modifier.height(Tokens.Space.xs))
+                    InboxFolderBar(
+                        snapshot = foldersDerived.barSnapshot,
+                        onPick = { next -> animateChange { filter(currentFilters.copy(folder = next)) } },
+                    )
+                }
             }
             // New items waiting outside the list for triage (#1773): one line over the first item until triage is ok.
             InboxTriageText.banner(res, snapshot.triage)?.let { banner -> item("triage") { InboxTriageNotice(banner) } }
@@ -624,7 +644,7 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
             // still draws Done below it; a chosen section with nothing says so in its own words, the counts right above.
             val incompleteChoice = offerFolded && (chosen == InboxBar.NOISE || chosen == InboxBar.ALL)
             barView.empty?.takeIf { !loadingFirst && (!incompleteChoice || failedEmpty) }?.let { empty -> item("empty") {
-                val filtered = query.isNotEmpty() || source.isNotEmpty() || kind.isNotEmpty()
+                val filtered = query.isNotEmpty() || source.isNotEmpty() || kind.isNotEmpty() || activeFolder.isNotEmpty()
                 when {
                     // The hub's list leaves out an assistant that is offline: its inbox is not empty, it is out of reach.
                     // With items kept, a search or filter that finds none is "no match", not offline.
@@ -641,7 +661,7 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
                         action = {
                             JButton(stringResource(R.string.inbox_filter_clear), {
                                 // Clear Filters / Clear Search (InboxView.swift:768).
-                                animateChange { filter(currentFilters.copy(source = "", kind = "", query = "")) }
+                                animateChange { filter(currentFilters.copy(source = "", kind = "", query = "", folder = "")) }
                             }, kind = JButtonKind.Secondary)
                         },
                     )
@@ -684,7 +704,10 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
                     InboxItemRow(record, repository, navigator, composers, position, done, record.item.id in pending, onlineSince,
                         onDone = { markDone(record.item.id, !done) }, onHandOff = { handingOff = record.item.id },
                         onMute = { option -> mute(record, option) }, onRule = { ruleTarget = InboxPolicyTarget.of(record, it) },
-                        selection = selection)
+                        selection = selection,
+                        activeFolder = activeFolder,
+                        foldersVisible = foldersShown,
+                        onMoveFolder = if (foldersUi.controller.supported) ({ foldersUi.movingRecord = record }) else null)
                 }
             }
             val sections: (String, List<InboxGroup>) -> Unit = { prefix, shownGroups -> shownGroups.forEach { group ->
@@ -781,6 +804,7 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
           listIndex.counted = keyed.counted
         }
     }
+    InboxFoldersSheets(foldersUi, foldersDerived.knownFolders, folderOwner.id)
     handingOff?.let { id -> records[id] }?.let { record ->
         InboxHandOffSheet(repository, record, navigator, onDismiss = { handingOff = null })
     }
@@ -802,6 +826,7 @@ private fun InboxSelectionSheets(
     record: InboxRecord?,
     onPickedDismiss: () -> Unit,
     onHandOff: (String) -> Unit,
+    onMoveFolder: ((InboxRecord) -> Unit)? = null,
     onMute: (InboxRecord, InboxMuteOption) -> Unit,
     onRule: (InboxRecord, InboxMuteOption) -> Unit,
     jumpMenu: InboxJumpMenu?,
@@ -820,6 +845,12 @@ private fun InboxSelectionSheets(
         JActionSheet(title = record?.item?.title.orEmpty(), onDismiss = onPickedDismiss, actions = buildList {
             if (record?.isAssistantRow != true) {
                 add(JAction(res.getString(R.string.inbox_hand_to_ai), PhIcons.Robot) { onHandOff(pickedId) })
+            }
+            if (record != null && onMoveFolder != null) {
+                val moveLabel = record.item.folder?.takeIf { it.isNotEmpty() }
+                    ?.let { res.getString(R.string.inbox_folders_move_from, it) }
+                    ?: res.getString(R.string.inbox_folders_move_menu)
+                add(JAction(moveLabel, PersonaIcons.folder) { onMoveFolder(record) })
             }
             if (record != null) addAll(muteAndRuleActions(res, record, { onMute(record, it) }, { onRule(record, it) }))
         })
@@ -869,6 +900,7 @@ private fun InboxMoreSheet(
     onCleanAll: () -> Unit,
     onMutes: () -> Unit,
     onRules: () -> Unit,
+    onFolders: (() -> Unit)? = null,
 ) {
     val res = LocalResources.current
     val cleanupLabel = bulkCount?.let { bulkLabel(res, it, scopeText) } ?: stringResource(
@@ -892,6 +924,9 @@ private fun InboxMoreSheet(
             JAction(res.getString(R.string.inbox_mutes_title), PhIcons.Prohibit, separatorBefore = true) { onMutes() },
             JAction(res.getString(R.string.inbox_rules_title), PhIcons.Target) { onRules() },
         ) + listOfNotNull(
+            onFolders?.let { openFolders ->
+                JAction(res.getString(R.string.inbox_folders_settings_menu), PersonaIcons.folder) { openFolders() }
+            },
             // source subscriptions (#2041); Inbox Sources once the hub says so (#5278)
             if (subscriptionsShown) {
                 val label = res.getString(if (inboxSourcesShown) R.string.inbox_sources else R.string.inbox_subscriptions)

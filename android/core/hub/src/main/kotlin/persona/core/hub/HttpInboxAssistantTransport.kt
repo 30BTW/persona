@@ -1,5 +1,7 @@
 package persona.core.hub
 
+import persona.core.contracts.InboxFolderMove
+import persona.core.contracts.InboxFolderSettingsPatch
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.MessagingOutboundRequest
 import persona.core.contracts.SessionKey
@@ -510,6 +512,25 @@ class HttpInboxAssistantTransport private constructor(
     override suspend fun removeInboxPolicy(id: String) {
         require(id.isNotBlank())
         json(url("api", "v1", "inbox", "policies", id), method = "DELETE")
+    }
+
+    override suspend fun inboxFolders(sources: String?): JsonObject = json(
+        url("api", "v1", "inbox", "folders").newBuilder().apply {
+            sources?.trim()?.takeIf { it.isNotEmpty() }?.let { addQueryParameter("sources", it) }
+        }.build(),
+    )
+
+    override suspend fun updateInboxFolders(patch: InboxFolderSettingsPatch, sources: String?): JsonObject = json(
+        url("api", "v1", "inbox", "folders").newBuilder().apply {
+            sources?.trim()?.takeIf { it.isNotEmpty() }?.let { addQueryParameter("sources", it) }
+        }.build(),
+        body = patch.toWireJson(),
+        method = "PUT",
+    )
+
+    override suspend fun moveInboxItemFolder(itemId: String, move: InboxFolderMove): JsonObject {
+        require(itemId.isNotBlank())
+        return json(url("api", "v1", "inbox", itemId, "folder"), body = move.toWireJson(), method = "PUT")
     }
 
     override suspend fun larkChatPins(feedId: String, accountId: String?, cursor: String?) = json(
