@@ -461,6 +461,7 @@ class ManualWorkflowTests(unittest.TestCase):
             self.assertEqual(checkout['ref'], '${{ github.sha }}')
             self.assertEqual(checkout['fetch-depth'], '2')
             self.assertEqual(checkout['persist-credentials'], 'false')
+        self.assertEqual(jobs['static']['if'], "github.event.pull_request.state == 'open'")
         self.assertNotIn('setup-go', str(jobs['static']))
         self.assertEqual(jobs['archguard']['needs'], 'static')
         self.assertIn("needs.static.outputs.archguard == 'true'", jobs['archguard']['if'])
