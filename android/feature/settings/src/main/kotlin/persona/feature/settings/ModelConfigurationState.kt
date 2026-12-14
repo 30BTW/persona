@@ -2,6 +2,8 @@ package persona.feature.settings
 
 import android.content.res.Resources
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.ModelOverrideResetRequest
+import persona.core.contracts.generated.ModelOverrideScope
 import persona.core.designsystem.UiText
 import persona.core.designsystem.failureReasonText
 import persona.core.domain.models.ModelPanel
@@ -138,9 +140,15 @@ internal data class ModelCatalogState(
     val catalog: ModelCatalog? = null,
     val loading: Boolean = false,
     val resettingPurposeId: String? = null,
+    val busyResetKey: String? = null,
+    val resetFeedback: OverrideResetFeedback? = null,
+    val resetError: UiText? = null,
+    val resetConflict: Boolean = false,
     val error: ResText? = null,
     val unsupported: Boolean = false,
-)
+) {
+    val anyResetBusy: Boolean get() = resettingPurposeId != null || busyResetKey != null
+}
 
 /**
  * [purposes] with [own], a use the hub's catalog leaves out, after the last one of its group (the hub's order within the
@@ -152,7 +160,10 @@ internal fun modelPurposesWith(purposes: List<ModelPurpose>, own: ModelPurpose):
     return if (last < 0) purposes + own else purposes.subList(0, last + 1) + own + purposes.subList(last + 1, purposes.size)
 }
 
-internal class ModelCatalogModel(private val api: ModelConfiguration) {
+internal class ModelCatalogModel(
+    private val api: ModelConfiguration,
+    private val writeApi: ModelConfiguration = api,
+) {
     private val mutable = MutableStateFlow(ModelCatalogState())
     val state = mutable.asStateFlow()
 
@@ -170,11 +181,19 @@ internal class ModelCatalogModel(private val api: ModelConfiguration) {
         return if (own.id == BackgroundSupervisor.PURPOSE) catalog.copy(purposes = modelPurposesWith(catalog.purposes, own)) else catalog
     }
 
-    suspend fun load() {
+    private suspend fun fetchCatalog(): ModelCatalog {
+        val raw = api.inheritanceCatalog()
+        return if (raw.hasInheritanceLayout) raw else withBackgroundSupervisor(raw)
+    }
+
+    suspend fun load(keepResetState: Boolean = false) {
         if (state.value.loading) return
-        mutable.update { it.copy(loading = true) }
+        mutable.update {
+            if (keepResetState) it.copy(loading = true)
+            else it.copy(loading = true, resetFeedback = null, resetError = null, resetConflict = false)
+        }
         try {
-            val catalog = withBackgroundSupervisor(api.catalog())
+            val catalog = fetchCatalog()
             mutable.update { it.copy(catalog = catalog, error = null, unsupported = false) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: ModelConfigurationUnsupported) { mutable.update { it.copy(unsupported = true, error = null) } }
@@ -182,13 +201,138 @@ internal class ModelCatalogModel(private val api: ModelConfiguration) {
         finally { mutable.update { it.copy(loading = false) } }
     }
 
+    fun dismissResetFeedback() {
+        mutable.update { it.copy(resetFeedback = null) }
+    }
+
+    suspend fun resetOverrides(
+        res: Resources,
+        scope: ModelOverrideScope,
+        key: String,
+        targetPurpose: ModelPurpose? = null,
+    ): ResText? {
+        val current = state.value
+        val catalog = current.catalog ?: return null
+        val revision = catalog.overridesRevision
+        if (current.loading || current.anyResetBusy || !catalog.canWriteInheritanceOverrides || revision.isNullOrBlank()) return null
+        mutable.update { it.copy(busyResetKey = key, resetError = null, resetConflict = false) }
+        return try {
+            when (val outcome = writeApi.resetOverrides(ModelOverrideResetRequest(scope = scope, expectedRevision = revision, dryRun = false))) {
+                is ModelOverrideResetOutcome.Done -> {
+                    val result = outcome.result
+                    mutable.update {
+                        it.copy(
+                            resetFeedback = OverrideResetFeedback(result = result, undoReceipt = result.undoReceipt),
+                            resetError = null,
+                            resetConflict = false,
+                        )
+                    }
+                    refreshAfterMutation()
+                    val appliedCount = result.applied.size
+                    val skippedCount = result.skipped.size
+                    when {
+                        targetPurpose != null && appliedCount == 1 && skippedCount == 0 -> {
+                            if (targetPurpose.kind == "plugin") {
+                                ResText.of(R.string.settings_model_inh_plugin_reset_done, targetPurpose.displayName)
+                            } else {
+                                val parentName = inheritanceParentName(res, targetPurpose, catalog.purposes)
+                                if (parentName != null) {
+                                    ResText.of(R.string.settings_model_inh_pinned_reset_done_target, targetPurpose.displayName, parentName)
+                                } else {
+                                    ResText.of(R.string.settings_src_model_pinned_reset_done, targetPurpose.displayName)
+                                }
+                            }
+                        }
+                        appliedCount > 0 && skippedCount > 0 ->
+                            ResText.of(R.string.settings_model_inh_reset_result_mixed, appliedCount, skippedCount)
+                        appliedCount > 0 ->
+                            ResText.of(R.string.settings_model_inh_reset_result_applied, appliedCount)
+                        else ->
+                            ResText.of(R.string.settings_model_inh_reset_result_kept_only, skippedCount)
+                    }
+                }
+                ModelOverrideResetOutcome.Conflict -> {
+                    mutable.update {
+                        it.copy(
+                            resetConflict = true,
+                            resetError = UiText.Res(R.string.settings_model_inh_override_conflict),
+                        )
+                    }
+                    refreshAfterMutation()
+                    null
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            mutable.update { it.copy(resetError = failureReasonText(error)) }
+            null
+        } finally {
+            mutable.update { it.copy(busyResetKey = null) }
+        }
+    }
+
+    suspend fun undoOverrideReset(): ResText? {
+        val current = state.value
+        val receipt = current.resetFeedback?.undoReceipt ?: return null
+        if (current.loading || current.anyResetBusy) return null
+        mutable.update { it.copy(busyResetKey = "undo", resetError = null, resetConflict = false) }
+        return try {
+            when (writeApi.restoreOverrides(receipt)) {
+                ModelRestoreOutcome.Restored -> {
+                    mutable.update { it.copy(resetFeedback = null, resetError = null, resetConflict = false) }
+                    refreshAfterMutation()
+                    ResText.of(R.string.settings_model_inh_undo_restored)
+                }
+                ModelRestoreOutcome.Conflict -> {
+                    mutable.update {
+                        it.copy(
+                            resetFeedback = it.resetFeedback?.copy(undoReceipt = null),
+                            resetConflict = true,
+                            resetError = UiText.Res(R.string.settings_model_inh_override_conflict),
+                        )
+                    }
+                    refreshAfterMutation()
+                    null
+                }
+                ModelRestoreOutcome.Expired -> {
+                    mutable.update {
+                        it.copy(
+                            resetFeedback = it.resetFeedback?.copy(undoReceipt = null),
+                            resetError = UiText.Res(R.string.settings_model_inh_undo_expired),
+                        )
+                    }
+                    null
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            mutable.update { it.copy(resetError = failureReasonText(error)) }
+            null
+        } finally {
+            mutable.update { it.copy(busyResetKey = null) }
+        }
+    }
+
+    private suspend fun refreshAfterMutation() {
+        try {
+            val refreshed = fetchCatalog()
+            mutable.update { it.copy(catalog = refreshed, error = null, unsupported = false) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Keep the authoritative reset/conflict banner visible even if the follow-up read fails.
+        }
+    }
+
     suspend fun resetOverride(purpose: ModelPurpose): Boolean {
-        if (state.value.loading || state.value.resettingPurposeId != null) return false
+        if (state.value.loading || state.value.anyResetBusy) return false
         mutable.update { it.copy(resettingPurposeId = purpose.id) }
         return try {
             when (api.save(purpose, ModelConfigurationDraft(clearsRuntime = false))) {
                 is ModelPurposeSave.Saved -> {
-                    val refreshed = withBackgroundSupervisor(api.catalog())
+                    val refreshed = fetchCatalog()
                     mutable.update { it.copy(catalog = refreshed, error = null, unsupported = false) }
                     true
                 }

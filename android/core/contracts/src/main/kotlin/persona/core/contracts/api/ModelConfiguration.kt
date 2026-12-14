@@ -28,6 +28,7 @@ interface ModelConfiguration {
         return object : ModelConfiguration {
             override fun forManager(manager: String) = source.forManager(manager)
             override suspend fun catalog() = kotlinx.coroutines.withContext(owner) { source.catalog() }
+            override suspend fun inheritanceCatalog() = kotlinx.coroutines.withContext(owner) { source.inheritanceCatalog() }
             override suspend fun purpose(id: String) = kotlinx.coroutines.withContext(owner) { source.purpose(id) }
             override suspend fun save(purpose: ModelPurpose, draft: ModelConfigurationDraft) =
                 kotlinx.coroutines.withContext(owner) { source.save(purpose, draft) }
@@ -47,6 +48,8 @@ interface ModelConfiguration {
             override suspend fun switchSources() = kotlinx.coroutines.withContext(owner) { source.switchSources() }
             override suspend fun switchAll(request: persona.core.contracts.generated.ModelSwitchAllRequest) =
                 kotlinx.coroutines.withContext(owner) { source.switchAll(request) }
+            override suspend fun resetOverrides(request: persona.core.contracts.generated.ModelOverrideResetRequest) =
+                kotlinx.coroutines.withContext(owner) { source.resetOverrides(request) }
             override suspend fun restoreOverrides(receipt: persona.core.contracts.generated.ModelOverrideUndoReceipt) =
                 kotlinx.coroutines.withContext(owner) { source.restoreOverrides(receipt) }
             override suspend fun directionPins() = kotlinx.coroutines.withContext(owner) { source.directionPins() }
@@ -63,6 +66,13 @@ interface ModelConfiguration {
 
     /** `GET /api/v1/model-config`; [ModelConfigurationUnsupported] from hubs without it. */
     suspend fun catalog(): ModelCatalog
+
+    /**
+     * `GET /api/v1/model-config?view=inheritance`: opt-in inheritance catalog (`layout_version = 1`, `counts`,
+     * per-purpose `inheritance` and reset previews). Older hubs/Managers omit `layout_version` and return the legacy
+     * catalog.
+     */
+    suspend fun inheritanceCatalog(): ModelCatalog = catalog()
 
     /** `GET /api/v1/model-config/purposes/{id}`; [ModelPurposeNotFound] for an id the hub does not have. */
     suspend fun purpose(id: String): ModelPurposeDetail
@@ -109,6 +119,13 @@ interface ModelConfiguration {
     suspend fun switchAll(request: persona.core.contracts.generated.ModelSwitchAllRequest): ModelSwitchAllOutcome =
         throw ModelConfigurationUnsupported()
 
+    /**
+     * `POST /api/v1/model-config/overrides/reset`: previews or atomically resets model overrides in [request]'s scope.
+     * A stale `expected_revision` (409) returns [ModelOverrideResetOutcome.Conflict].
+     */
+    suspend fun resetOverrides(request: persona.core.contracts.generated.ModelOverrideResetRequest): ModelOverrideResetOutcome =
+        throw ModelConfigurationUnsupported()
+
     /** `POST /api/v1/model-config/overrides/restore` with a switch's receipt: 409 and 410 (expired) are outcomes. */
     suspend fun restoreOverrides(receipt: persona.core.contracts.generated.ModelOverrideUndoReceipt): ModelRestoreOutcome =
         throw ModelConfigurationUnsupported()
@@ -151,6 +168,13 @@ sealed interface ModelSwitchAllOutcome {
     data class Done(val result: persona.core.contracts.generated.ModelSwitchAllResult) : ModelSwitchAllOutcome
     /** The models changed since the catalog's revision was read (409). */
     data object Conflict : ModelSwitchAllOutcome
+}
+
+/** What [ModelConfiguration.resetOverrides] answered. */
+sealed interface ModelOverrideResetOutcome {
+    data class Done(val result: persona.core.contracts.generated.ModelOverrideResetResult) : ModelOverrideResetOutcome
+    /** The models changed since the catalog's revision was read (409). */
+    data object Conflict : ModelOverrideResetOutcome
 }
 
 /** What [ModelConfiguration.restoreOverrides] answered. */
@@ -288,6 +312,9 @@ data class ModelPurpose(
     /** Candidate chains for an extension's own purpose. Older hubs omit this field. */
     val candidates: ModelCandidates? = null,
     @SerialName("effective_resolved") val effectiveResolved: ResolvedBinding? = null,
+    @SerialName("inheritance") val inheritance: persona.core.contracts.generated.ModelPurposeInheritance? = null,
+    @SerialName("launch") val launch: String? = null,
+    @SerialName("category_id") val categoryId: String? = null,
 ) {
     val displayName: String get() = name.ifBlank { id }
 
@@ -319,7 +346,19 @@ data class ModelCatalog(
     @SerialName("overrides_revision") val overridesRevision: String? = null,
     /** Whether the Manager and the Hub both offer Switch all models. */
     @SerialName("switch_all") val switchAll: Boolean = false,
-)
+    /** The layout version advertised by `?view=inheritance` (`1` for the unified three-default layout). */
+    @SerialName("layout_version") val layoutVersion: Int? = null,
+    /** Server-computed override counts for the inheritance layout. */
+    @SerialName("counts") val counts: persona.core.contracts.generated.ModelInheritanceCounts? = null,
+    /** Whether the Hub and selected Manager both support atomic override reset and restore commands. */
+    @SerialName("override_writes") val overrideWrites: Boolean = false,
+) {
+    val hasInheritanceLayout: Boolean
+        get() = layoutVersion == 1 && !overridesRevision.isNullOrBlank() && counts != null
+
+    val canWriteInheritanceOverrides: Boolean
+        get() = hasInheritanceLayout && overrideWrites
+}
 
 @KeepGeneratedSerializer
 @Serializable(with = ModelPurposeDetailSerializer::class)

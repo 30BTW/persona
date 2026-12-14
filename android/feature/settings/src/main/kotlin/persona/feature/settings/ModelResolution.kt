@@ -3,10 +3,12 @@ package persona.feature.settings
 import android.content.res.Resources
 import persona.core.contracts.api.AgentModel
 import persona.core.contracts.api.LocalCLIDefault
+import persona.core.contracts.api.ModelBinding
 import persona.core.contracts.api.ModelProvider
 import persona.core.contracts.api.ModelPurpose
 import persona.core.contracts.api.ProviderModels
 import persona.core.contracts.api.ResolvedBinding
+import persona.core.contracts.generated.ModelInheritanceKind
 import persona.core.domain.models.ModelPanel
 import persona.core.domain.models.OrchestratorModelLogic
 
@@ -153,15 +155,27 @@ internal fun isOrchestratorModelForProvider(
 }
 
 internal fun hasChildOverride(purpose: ModelPurpose): Boolean {
+    purpose.inheritance?.let { inh ->
+        return inh.kind == ModelInheritanceKind.Child && inh.overriddenFields.isNotEmpty()
+    }
     if (purpose.parent.isNullOrBlank()) return false
     if (purpose.fields != null && purpose.fields.orEmpty().isEmpty()) return false
     val o = purpose.override
-    return listOf(o.provider, o.model, o.effort, o.permissionMode).any { !it.isNullOrBlank() } ||
+    return listOf(o.provider, o.model, o.effort).any { !it.isNullOrBlank() } ||
         o.orchestrator?.isEmpty == false
 }
 
 internal fun pinnedChildOverrides(purposes: List<ModelPurpose>): List<ModelPurpose> =
     purposes.filter(::hasChildOverride)
+
+/**
+ * Overridden child purposes that are NOT written by [targetPurposes] (so they remain unchanged on profile switch).
+ * An explicit empty `{}` entry in [targetPurposes] still resets that slot, so `containsKey` excludes it.
+ */
+internal fun unchangedPinnedOverrides(
+    purposes: List<ModelPurpose>,
+    targetPurposes: Map<String, ModelBinding>,
+): List<ModelPurpose> = pinnedChildOverrides(purposes).filterNot { it.id in targetPurposes }
 
 internal fun followTargetLabel(
     res: Resources,

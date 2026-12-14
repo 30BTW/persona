@@ -510,7 +510,7 @@ internal fun ModelProfileApplyConfirmPage(
     val busy = busyAction != null
     val providers = catalog?.providers.orEmpty()
     val catalogPurposes = catalog?.purposes.orEmpty()
-    val pinnedOverrides = remember(catalogPurposes) { pinnedChildOverrides(catalogPurposes) }
+    val pinnedOverrides = remember(catalogPurposes, profile.purposes) { unchangedPinnedOverrides(catalogPurposes, profile.purposes) }
     val drift = remember(profile, activeProfile) { profileApplyDrift(profile, activeProfile) }
     val describedTargetChanges = remember(drift.targetChanges, profile, catalogPurposes, providers, res) {
         drift.targetChanges.map { describeProfileChange(res, it, profile, catalogPurposes, providers) }
