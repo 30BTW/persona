@@ -573,7 +573,8 @@
     <plurals name="designsystem_core_workflow_agents_done">
         <item quantity="other">%2$d/%1$d 個の agent が完了</item>
     </plurals>
-    <string name="designsystem_core_always_scope_commands">この会話内のすべてのコマンド</string>
+    <string name="designsystem_core_always_scope_commands">常に許可すると、この会話のすべてのシェルコマンドが許可の対象になります。表示されているこのコマンドだけでなく、後でファイルを変更・削除するコマンドも含まれます。</string>
+    <string name="designsystem_work_denied">却下</string>
     <string name="designsystem_core_always_scope_read_directory">この会話中、このディレクトリ内のすべての読み取り</string>
     <string name="designsystem_core_always_scope_edit_directory">この会話中、このディレクトリ内のすべてのファイル編集</string>
     <string name="designsystem_core_always_scope_tool">この会話のすべての「%1$s」呼び出し</string>

@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -74,6 +75,7 @@ import okio.FileSystem
 import okio.Path.Companion.toOkioPath
 
 internal val LocalChatMarkdownCache = staticCompositionLocalOf<ChatMarkdownCache?> { null }
+internal val LocalChatAwaitingApprovalSteps = compositionLocalOf<Set<String>> { emptySet() }
 
 /**
  * Markdown in a conversation. A message's words pass [selectable] false: a long press on a message opens its menu (whose
@@ -549,6 +551,7 @@ internal fun ChatLineContent(
     showToolViews: Boolean = true,
     supervisionActivity: persona.core.domain.tasks.SupervisionActivity? = null,
     holdWholeReply: Boolean = false,
+    awaitingApprovalSteps: Set<String> = LocalChatAwaitingApprovalSteps.current,
 ) {
     val res = LocalResources.current
     val compactAction = LocalChatRowActions.current?.compactResend?.takeIf { it.lineId == line.id }
@@ -703,7 +706,9 @@ internal fun ChatLineContent(
             // Every style uses the live ticking WorkGroup across Agent and Assistant conversations (#4339 C13).
             // Waiting on you, the turn stays the live one (it folds and opens as while it runs), but its line says it
             // waits: no "Working", no clock, no spinner, as the header says "Waiting for you".
-            val waits = waiting && line.live
+            val hasAwaitingApproval = awaitingApprovalSteps.isNotEmpty() &&
+                line.steps.any { it is WorkItem.Tool && it.call.id in awaitingApprovalSteps }
+            val waits = (waiting && line.live) || hasAwaitingApproval
             val agents = LocalChatSubagents.current?.agents.orEmpty()
             val answered = LocalChatAnsweredCalls.current
             val taskIndex = LocalChatTaskIndex.current
@@ -713,7 +718,8 @@ internal fun ChatLineContent(
             val workingLabel = if (style == ChatRenderStyle.Assistant && line.live && !waits && working > 0)
                 pluralStringResource(R.plurals.chat_work_subagents_working, working, working) else null
             val now by rememberNow(1_000, enabled = line.live && !waits)
-            WorkGroup(workSummary(res, line, recordedDuration, now.takeIf { line.live }, waiting = waits, names = LocalToolNames.current), line.open,
+            WorkGroup(workSummary(res, line, recordedDuration, now.takeIf { line.live }, waiting = waits, names = LocalToolNames.current,
+                awaitingSteps = awaitingApprovalSteps), line.open,
                 { onToggle(line.id) }, running = line.live && !waits,
                 trailing = if (workingLabel != null) ({ Text(workingLabel) }) else null,
                 spokenTrailing = workingLabel,
@@ -728,7 +734,7 @@ internal fun ChatLineContent(
         // Every open step sits on the work line's rail, the plan and its items too (Glass, iOS's timeline, #4339 C5).
         is ChatLine.Step -> Box(Modifier.fillMaxWidth().workRail(lastWorkStep)) {
             WorkStep(line.step, session, loader, onFold, folding, foldErrors, onFullText, style, textUpdates,
-                liveText, streamingItemIds, workRunning, lastWorkStep, plan)
+                liveText, streamingItemIds, workRunning, lastWorkStep, plan, awaitingApprovalSteps)
         }
         is ChatLine.End -> TimelineMark(pluralStringResource(R.plurals.chat_content_collapse_steps, line.count, line.count),
             Modifier.heightIn(min = 44.dp.row).clickable(role = Role.Button) { onToggle(line.groupId) })
@@ -807,7 +813,8 @@ private fun FoldLoadErrorRow(message: String, onRetry: () -> Unit) {
 private fun WorkStep(step: WorkItem, session: SessionKey, loader: ImageLoader, onFold: (Item) -> Unit,
     folding: Set<String>, errors: Map<String, String>, onFullText: (Item) -> Unit,
     style: ChatRenderStyle, textUpdates: Map<String, ChatTextUpdate>, liveText: Map<String, StateFlow<String>>,
-    streamingItemIds: Set<String>, running: Boolean, last: Boolean, plan: LinePlan? = null) {
+    streamingItemIds: Set<String>, running: Boolean, last: Boolean, plan: LinePlan? = null,
+    awaitingApprovalSteps: Set<String> = emptySet()) {
     when (step) {
         is WorkItem.Folded -> {
             val item = step.item.item
@@ -870,23 +877,42 @@ private fun WorkStep(step: WorkItem, session: SessionKey, loader: ImageLoader, o
             val presentation = toolPresentation(LocalResources.current, call.use.item, LocalToolNames.current)
             val taskBadge = if (call.results.any { it.task?.kind == "agent" })
                 LocalChatTaskIndex.current.badge(call.use.item.toolUseId, concise = true)?.text?.text() else null
+            val awaitingApproval = call.id in awaitingApprovalSteps
+            val approvalDenied = !awaitingApproval && call.isApprovalDenied()
+            val stepState = when {
+                awaitingApproval -> WorkState.Waiting
+                approvalDenied -> WorkState.Denied
+                call.failed -> WorkState.Failed
+                running && call.running -> WorkState.Running
+                call.running -> WorkState.Waiting
+                else -> WorkState.Done
+            }
+            val approvalStatusLabel = when {
+                awaitingApproval -> stringResource(R.string.chat_approval_step_waiting)
+                approvalDenied -> stringResource(R.string.chat_approval_step_declined)
+                else -> null
+            }
+            val stepModifier = Modifier.testTag("work-step-${call.id}").let { base ->
+                if (approvalStatusLabel != null) base.semantics { stateDescription = approvalStatusLabel } else base
+            }
             Column(Modifier.fillMaxWidth()) {
                 // A named tool with nothing to name ("Read agent chat") is its title already: no verb tag saying it twice.
-                TimelineStep(toolCategory(call.name), presentation.title, verb = presentation.verb.takeUnless { it == presentation.title },
-                    detail = listOfNotNull(presentation.detail, taskBadge ?: if (call.running) stringResource(if (running) R.string.chat_content_tool_running else R.string.chat_content_tool_no_result) else null)
-                        .joinToString(stringResource(R.string.chat_status_clause_separator)).ifBlank { null },
-                    state = when {
-                        call.failed -> WorkState.Failed
-                        running && call.running -> WorkState.Running
-                        call.running -> WorkState.Waiting
-                        else -> WorkState.Done
-                    },
+                TimelineStep(toolCategory(call.name), presentation.title, modifier = stepModifier,
+                    verb = presentation.verb.takeUnless { it == presentation.title },
+                    detail = listOfNotNull(
+                        presentation.detail,
+                        approvalStatusLabel ?: taskBadge ?: if (call.running) {
+                            stringResource(if (running) R.string.chat_content_tool_running else R.string.chat_content_tool_no_result)
+                        } else null,
+                    ).joinToString(stringResource(R.string.chat_status_clause_separator)).ifBlank { null },
+                    state = stepState,
                     last = last, mono = presentation.mono, added = diff?.added ?: 0, removed = diff?.removed ?: 0,
                     onClick = { open = !open })
                 if (todos != null) Box(Modifier.workDetail()) { TodoList(todos, call.failed) }
                 if (call.name == "Task" || call.name == "Agent") SubagentEntry(call.use.item.toolUseId)
                 if (call.failed && !open && call.result?.task?.kind != "agent") call.result?.text?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, Modifier.workDetail(), maxLines = 3, overflow = TextOverflow.Ellipsis, color = PersonaTheme.palette.danger.text,
+                    Text(it, Modifier.workDetail(), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        color = if (approvalDenied) PersonaTheme.palette.ink2 else PersonaTheme.palette.danger.text,
                         style = PersonaTheme.type.caption)
                 }
                 // Right of the rail on Glass, under the step's words (iOS's timeline, `detailLeading`).

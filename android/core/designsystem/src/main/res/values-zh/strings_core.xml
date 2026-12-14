@@ -573,7 +573,8 @@
     <plurals name="designsystem_core_workflow_agents_done">
         <item quantity="other">%2$d/%1$d 个 agent 完成</item>
     </plurals>
-    <string name="designsystem_core_always_scope_commands">这段对话里的所有命令</string>
+    <string name="designsystem_core_always_scope_commands">选择「总是允许」后，本对话中的所有命令都属于授权范围，而不只是当前这一条，包括之后会修改或删除文件的命令。</string>
+    <string name="designsystem_work_denied">未批准</string>
     <string name="designsystem_core_always_scope_read_directory">这段对话中，这个目录里的所有读取操作</string>
     <string name="designsystem_core_always_scope_edit_directory">这段对话中，这个目录里的所有文件编辑</string>
     <string name="designsystem_core_always_scope_tool">这段对话里的所有「%1$s」调用</string>

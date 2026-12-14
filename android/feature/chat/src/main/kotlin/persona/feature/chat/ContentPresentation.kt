@@ -17,6 +17,7 @@ import persona.core.domain.diff.WordSpan
 import persona.core.domain.diff.foldUnchanged
 import persona.core.domain.isInterjectContext
 import persona.core.domain.lines.WorkItem
+import persona.core.domain.lines.isApprovalDenied
 import persona.core.domain.messageText
 import persona.core.domain.parseContexts
 import persona.core.domain.AttachedFile
@@ -556,7 +557,9 @@ internal fun WorkItem.Folded.stepCount(): Int = item.fold?.let { it.tools + it.t
  * what the header says, "Waiting for you", with no time: nothing is at work.
  */
 internal fun workSummary(res: Resources, line: ChatLine.Work, recordedDuration: Long?, now: Instant? = null,
-    waiting: Boolean = false, names: ToolNames = ToolNames()): String {
+    waiting: Boolean = false, names: ToolNames = ToolNames(), awaitingSteps: Set<String> = emptySet()): String {
+    val awaitingTools = if (awaitingSteps.isEmpty()) 0 else line.steps.count { it is WorkItem.Tool && it.call.id in awaitingSteps }
+    if (line.live && awaitingTools > 0) return res.getString(R.string.chat_approval_step_waiting)
     if (line.live && waiting) return res.getString(R.string.chat_chrome_status_needs_you)
     // As iOS's work line (#4339 C5): while it runs, the step it is on ("Reading a.kt +2 · 39 s"), else "Working 39 s ·
     // Tools 2 · Thinking 1"; done, "Tools 3 · Thinking 1 · 1m 20s".
@@ -571,11 +574,20 @@ internal fun workSummary(res: Resources, line: ChatLine.Work, recordedDuration: 
             .joinToString(" · ")
     }
     val parts = counts + listOfNotNull(recordedDuration?.takeIf { it >= 0 }?.let { workDuration(res, it) })
-    var summary = if (parts.isEmpty()) res.getString(R.string.chat_work_done) else parts.joinToString(" · ")
-    if (line.knownFailedTools > 0)
-        summary = res.getQuantityString(R.plurals.chat_work_failed, line.knownFailedTools, summary, line.knownFailedTools)
-    if (line.unresolvedTools > 0)
-        summary = res.getQuantityString(R.plurals.chat_work_unresolved, line.unresolvedTools, summary, line.unresolvedTools)
+    var summary = if (parts.isEmpty()) {
+        if (awaitingTools > 0) res.getString(R.string.chat_approval_step_waiting) else res.getString(R.string.chat_work_done)
+    } else parts.joinToString(" · ")
+    val deniedTools = line.steps.count { it is WorkItem.Tool && it.call.id !in awaitingSteps && it.call.isApprovalDenied() }
+    val failedTools = line.steps.count { it is WorkItem.Tool && it.call.id !in awaitingSteps && it.call.failed && !it.call.isApprovalDenied() }
+    val unresolvedTools = line.steps.count { it is WorkItem.Tool && it.call.id !in awaitingSteps && it.call.running }
+    if (awaitingTools > 0 && parts.isNotEmpty())
+        summary = res.getQuantityString(R.plurals.chat_approval_work_waiting, awaitingTools, summary, awaitingTools)
+    if (deniedTools > 0)
+        summary = res.getQuantityString(R.plurals.chat_approval_work_declined, deniedTools, summary, deniedTools)
+    if (failedTools > 0)
+        summary = res.getQuantityString(R.plurals.chat_work_failed, failedTools, summary, failedTools)
+    if (unresolvedTools > 0)
+        summary = res.getQuantityString(R.plurals.chat_work_unresolved, unresolvedTools, summary, unresolvedTools)
     return summary
 }
 

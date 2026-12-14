@@ -23,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import persona.core.contracts.CoreText
 import persona.core.contracts.Interaction
 import persona.core.designsystem.DecisionButtons
 import persona.core.designsystem.JAction
@@ -360,9 +361,15 @@ internal fun PermissionDecisionFooter(
             }
         },
     )
-    interaction.alwaysScopeDetail?.takeIf { showAlways }?.let {
+    interaction.alwaysScopeDetail?.takeIf { showAlways }?.let { detail ->
+        val caption = if (detail.key == CoreText.Key.AlwaysScopeCommands) {
+            detail.text()
+        } else {
+            stringResource(R.string.chat_request_always_allows, detail.text())
+        }
         Text(
-            stringResource(R.string.chat_request_always_allows, it.text()),
+            caption,
+            modifier = Modifier.testTag("permission-always-scope"),
             style = PersonaTheme.type.caption,
             color = PersonaTheme.palette.ink2,
         )

@@ -606,7 +606,8 @@
         <item quantity="one">%2$d/%1$d agent done</item>
         <item quantity="other">%2$d/%1$d agents done</item>
     </plurals>
-    <string name="designsystem_core_always_scope_commands">All commands in this conversation</string>
+    <string name="designsystem_core_always_scope_commands">Always allow covers every shell command in this conversation, not only the command shown here — including later commands that change or delete files.</string>
+    <string name="designsystem_work_denied">Declined</string>
     <string name="designsystem_core_always_scope_read_directory">All reads in this directory in this conversation</string>
     <string name="designsystem_core_always_scope_edit_directory">All file edits in this directory in this conversation</string>
     <string name="designsystem_core_always_scope_tool">All %1$s calls in this conversation</string>

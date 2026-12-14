@@ -1254,6 +1254,11 @@ private fun ChatPageBodyHost(ctx: ChatPageContext) {
         LocalSubagentFolds provides pageSubagents.subagentFolds,
         LocalChatWorkflows provides pageSubagents.workflowCards,
         LocalChatTaskIndex provides ctx.projection.tasks,
+        // Resolve pending permission cards once per session so step rows and work summaries never mark an awaiting
+        // call as done or transfer a command-only card across identical siblings (#27830, #27844).
+        LocalChatAwaitingApprovalSteps provides remember(ctx.pageRequests.requests, ctx.projection.lines, ctx.key) {
+            persona.core.domain.lines.awaitingApprovalStepIds(ctx.pageRequests.requests, ctx.projection.lines, ctx.key)
+        },
         // Pair running foreground subagent calls with the tool results in the displayed snapshot;
         // ChatContent reads this local for the working-count label and its announcement.
         LocalChatAnsweredCalls provides chatAnsweredCalls(ctx.viewSnapshot.items),
