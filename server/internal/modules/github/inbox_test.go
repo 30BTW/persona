@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/modules/github/githubtest"
 )
 
 // fakeNotifications is GitHub's notifications and the threads they are about, on made-up data. The test changes
@@ -85,10 +86,7 @@ func (f *fakeNotifications) server(t *testing.T) *Connector {
 }
 
 func note(id, reason, typ, url, updated string) string {
-	b, _ := json.Marshal(map[string]any{"id": id, "reason": reason, "updated_at": updated,
-		"subject":    map[string]string{"title": "Subject " + id, "url": url, "type": typ},
-		"repository": map[string]string{"full_name": "example-org/example-repo", "html_url": "https://github.com/example-org/example-repo"}})
-	return string(b)
+	return githubtest.Note(id, reason, typ, url, updated)
 }
 
 const (
@@ -99,7 +97,7 @@ const (
 // fixtureDay is midnight UTC the day before the test run, and fixture times are offsets from it (from dayBefore for
 // times on the day before that). Fixed dates would age past the windows the code measures against the clock
 // (forgetAfter, archiveFirstDays, archiveForget) and fail the tests once the real date moves on.
-var fixtureDay = time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
+var fixtureDay = githubtest.Yesterday()
 
 const dayBefore = -24 * time.Hour
 
@@ -111,11 +109,7 @@ var (
 	t2 = fixtureAt(9*time.Hour + 30*time.Minute)
 )
 
-func openPR(reviewers string) string {
-	return `{"title":"Add the example","state":"open","merged":false,"user":{"login":"alice"},"body":"示例描述\n第二行",
-		"head":{"sha":"0123456789abcdef0123456789abcdef01234567"},
-		"html_url":"https://github.com/example-org/example-repo/pull/12","requested_reviewers":[` + reviewers + `]}`
-}
+func openPR(reviewers string) string { return githubtest.OpenPR(reviewers) }
 
 func things(t *testing.T, c *Connector) map[string]connectorwire.InboxThing {
 	out := map[string]connectorwire.InboxThing{}
@@ -126,22 +120,9 @@ func things(t *testing.T, c *Connector) map[string]connectorwire.InboxThing {
 	return out
 }
 
-// notificationsFixture is a GitHub with a review request, an assignment, and a subscription the rules leave out
-// (CI: ci_test.go).
 func notificationsFixture() *fakeNotifications {
-	f := &fakeNotifications{prs: map[string]string{
-		api12: openPR(`{"login":"me"}`),
-		"/repos/example-org/example-repo/issues/12": `{"comments":1}`,
-		api7: `{"title":"Example bug","state":"open","user":{"login":"bob"},"body":"出错了","html_url":"https://github.com/example-org/example-repo/issues/7","comments":0}`,
-	}, comments: map[string]string{
-		"/repos/example-org/example-repo/issues/12/comments": `[{"user":{"login":"bob"},"body":"请看一下示例","created_at":"` + fixtureAt(8*time.Hour+59*time.Minute) + `"}]`,
-	}}
-	f.notifications = "[" + strings.Join([]string{
-		note("1", "review_requested", "PullRequest", "https://api.github.com"+api12, t1),
-		note("2", "assign", "Issue", "https://api.github.com"+api7, t1),
-		note("4", "subscribed", "Issue", "https://api.github.com/repos/example-org/example-repo/issues/8", t1),
-	}, ",") + "]"
-	return f
+	list, prs, comments := githubtest.Notifications(fixtureDay)
+	return &fakeNotifications{notifications: list, prs: prs, comments: comments}
 }
 
 func TestNotificationsBecomeThings(t *testing.T) {

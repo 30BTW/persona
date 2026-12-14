@@ -1,4 +1,6 @@
-package github
+//go:build !persona_core_only && !persona_without_github
+
+package connector_test
 
 import (
 	"context"
@@ -11,15 +13,11 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/extmgr/githubport"
+	_ "github.com/nwverse/persona/server/internal/modules/all"
+	"github.com/nwverse/persona/server/internal/modules/github/githubtest"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
-
-// signedIn is the connector with a login nothing has to check: Registry.Call asks the status before it gates a write.
-type signedIn struct{ *Connector }
-
-func (signedIn) Status(context.Context) connectorwire.Status {
-	return connectorwire.Status{State: connectorwire.StateOK}
-}
 
 // This connector reads its arguments with encoding/json, which takes one of two names that differ only in capitals, or
 // of one name given twice, by rules a map of the same text does not follow. Through the Registry, with the real
@@ -31,8 +29,12 @@ func (signedIn) Status(context.Context) connectorwire.Status {
 func TestAGitHubCommentThatGivesAFieldMoreThanOnceIsNotLetThrough(t *testing.T) {
 	const allowed, other = "example-org/example-repo", "other-org/other-repo"
 	var mu sync.Mutex
-	var seen []string // "METHOD path body" of every request GitHub got
+	var seen []string // "METHOD path body" after sign-in
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/user" {
+			_, _ = w.Write([]byte(`{"login":"alice"}`))
+			return
+		}
 		b, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		seen = append(seen, r.Method+" "+r.URL.Path+" "+string(b))
@@ -84,13 +86,13 @@ func TestAGitHubCommentThatGivesAFieldMoreThanOnceIsNotLetThrough(t *testing.T) 
 		mu.Lock()
 		seen = nil
 		mu.Unlock()
-		gh := New(Config{Auth: AuthConfig{FromMachine: "mac"}, APIRoot: srv.URL}, "Mac", (&machine{tokens: []string{oldToken}}).fetch)
+		gh := githubtest.Open(t, githubport.Factory(moduleswitch.Set{}), srv.URL)
 		reg := connector.NewRegistry(tc.rules)
-		if err := reg.Add(signedIn{gh}); err != nil {
+		if err := reg.Add(gh); err != nil {
 			t.Fatal(err)
 		}
 		var cards []string
-		res := reg.Call(context.Background(), "github_comment", json.RawMessage(tc.args), func(_ context.Context, summary string, _ json.RawMessage) bool {
+		res := reg.Call(t.Context(), "github_comment", json.RawMessage(tc.args), func(_ context.Context, summary string, _ json.RawMessage) bool {
 			cards = append(cards, summary)
 			return tc.answer
 		})

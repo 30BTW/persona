@@ -1,4 +1,6 @@
-package github
+//go:build !persona_core_only && !persona_without_github
+
+package connector_test
 
 import (
 	"context"
@@ -10,13 +12,17 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/extmgr/githubport"
+	_ "github.com/nwverse/persona/server/internal/modules/all"
+	"github.com/nwverse/persona/server/internal/modules/github/githubtest"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 // The rule a ledger row gives (connector.ChatRuleFor) is matched against the arguments this connector's gate really
 // sees: with the real connector behind a Registry, a comment on the issue the row named is posted without a card, and
 // another issue, another repository, a review and the thread page's argument form still ask. Kept as JSON and read
 // back first, as a store will.
-func TestChatRuleAllowsOnlyThatIssue(t *testing.T) {
+func TestGitHubChatRuleAllowsOnlyThatIssue(t *testing.T) {
 	var mu sync.Mutex
 	var posted []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,9 +43,7 @@ func TestChatRuleAllowsOnlyThatIssue(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	c := New(Config{Auth: AuthConfig{FromMachine: "mac"}}, "Mac", (&machine{tokens: []string{oldToken}}).fetch)
-	c.api = srv.URL
-	c.check(context.Background())
+	c := githubtest.Open(t, githubport.Factory(moduleswitch.Set{}), srv.URL)
 	posts := func() []string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -53,7 +57,10 @@ func TestChatRuleAllowsOnlyThatIssue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal([]connector.UserRule{rule})
+	raw, err := json.Marshal([]connector.UserRule{rule})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var kept []connector.UserRule
 	if err := json.Unmarshal(raw, &kept); err != nil {
 		t.Fatal(err)
@@ -63,11 +70,14 @@ func TestChatRuleAllowsOnlyThatIssue(t *testing.T) {
 	if err := r.Add(c); err != nil {
 		t.Fatal(err)
 	}
+	if r.Get("github") != c || r.Owner("github_comment") != c || r.Owner("github_review") != c {
+		t.Fatal("the registry did not admit the GitHub connector and its actions")
+	}
 	asked := 0
 	ask := func(context.Context, string, json.RawMessage) bool { asked++; return false } // every card is declined
 	call := func(tool, args string) bool {
 		asked = 0
-		return !r.Call(context.Background(), tool, json.RawMessage(args), ask).IsError
+		return !r.Call(t.Context(), tool, json.RawMessage(args), ask).IsError
 	}
 	issue12 := `{"repo":"example-org/example-repo","number":12,"body":"ok"}`
 
@@ -78,8 +88,9 @@ func TestChatRuleAllowsOnlyThatIssue(t *testing.T) {
 	if err := r.SetUserRules(kept); err != nil {
 		t.Fatal(err)
 	}
-	if ok := call("github_comment", issue12); !ok || asked != 0 || len(posts()) != 1 {
-		t.Fatalf("the issue of the rule: ran %v after %d cards", ok, asked)
+	ok := call("github_comment", issue12)
+	if got := posts(); !ok || asked != 0 || len(got) != 1 || got[0] != "/repos/example-org/example-repo/issues/12/comments" {
+		t.Fatalf("the issue of the rule: ran %v after %d cards, posted to %q", ok, asked, got)
 	}
 	for _, other := range []struct{ name, tool, args string }{
 		{"another issue", "github_comment", `{"repo":"example-org/example-repo","number":13,"body":"ok"}`},
@@ -93,7 +104,9 @@ func TestChatRuleAllowsOnlyThatIssue(t *testing.T) {
 	}
 
 	// Dropped, it asks again.
-	_ = r.SetUserRules(nil)
+	if err := r.SetUserRules(nil); err != nil {
+		t.Fatal(err)
+	}
 	if ok := call("github_comment", issue12); ok || asked != 1 || len(posts()) != 0 {
 		t.Errorf("after dropping the rule: ran %v after %d cards", ok, asked)
 	}
