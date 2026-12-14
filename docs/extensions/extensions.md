@@ -5224,22 +5224,26 @@ out for an app below 10, which then draws the whole page again.
 
 **The web** (#9727) draws all of it and sends `10` (`web/src/views/extensions/ViewBody10.tsx`, a chunk loaded with the first view that has
 a graph; the page keeps the canvas's height meanwhile, and the card's fallback keeps the card's height too). The nodes are cards of the node token's size — growing with the
-page's text-size choice as every font does — on a layer one transform pans and zooms, the edges thin curves in one SVG behind them, a group a quiet frame with its title, the
-selected node ringed. A node with an action is a button; one without is a focusable group whose whole label reads out. The canvas is 70% of the page's visible height
-(320–900 px) and opens fitted, held to 50%–100%, centred on `selected`, else with the first root at the top start; pan by dragging or the wheel, zoom by pinching, Ctrl/Cmd +
-wheel or buttons (25%–200%), Fit down to 25%; Full screen draws the same canvas over the window (Back closes it on every width). A fold is its own round control beside the
+page's text-size choice as every font does — on a layer one transform pans and zooms, the edges thin lines ending in a small arrowhead in one SVG behind them, a group a
+quiet frame with its title, the selected node ringed. A node with an action is a button; one without is a focusable group whose whole label reads out. The canvas is 70% of
+the page's visible height (320–900 px) and opens fitted, held to 50%–125%, centred on `selected`, else with the first root at the top start; pan by dragging (a drag let go
+while moving glides on) or the wheel, zoom by pinching, Ctrl/Cmd + wheel, a double click or the buttons (25%–200%, the buttons and Fit gliding there), Fit from 25% to 125%;
+Full screen draws the same canvas over the window (Back closes it on every width). A fold is its own round control beside the
 node, never over it — inside the node's own list item, so Tab walks a node then its fold — and it counters the zoom so it never shrinks below its own 24 px on screen (a
 44 px hit); the person's folds, pan and zoom are kept per `key` and per owner (the extension) across redraws (re-fitting while untouched), the view's `folded` applying until
 they fold one themselves. The keyboard walks the nodes in reading order (arrows pan, +/- zoom, 0 fits) and a focused node is panned into view; nodes fade in only when they
-are new or their fields changed. A card draws the same graph as a still fitted preview 200 px tall — fitted with no zoom floor, so a big graph fits too — with no buttons or
-presses; pressing it opens Full screen, the same interactive canvas as the page's. The web's native stream still sends 7.
+are new or their fields changed. A card draws the same graph as a still fitted preview, as tall as the drawing's proportions make it at the card's width (200–320 px) —
+fitted with no zoom floor, so a big graph fits too — with no buttons or presses, a chip with the walkthrough's step count when it has steps; pressing it opens Full screen, the
+same interactive canvas as the page's. Below a 600 px canvas the node is the narrow one (152 wide; 180 apart top to bottom, 200 left to
+right, so a fold control keeps its 24 px in the gap). The web's native stream still sends 7.
 
 **The web's non-still canvas** (#11234) is a control room; a page, Full screen and a card's Full screen all draw it (the card itself stays a
 still 200 px preview). A view with a `graph`, `scene`, or `map` takes the wide page width (`wideView`, up to 1680 px) like split, columns, code and diff views; on wide containers the collapsible outline (208 px → 260 px at `60rem` → 300 px at `80rem`) and timeline label column (148 px → 200 px at `60rem`) widen responsively so indented node titles have room. A collapsible outline of the visible nodes runs down the leading side: `j` / `k` and the arrow keys walk it,
 Enter opens the selected node's first link or runs its action, and Escape clears the selection and closes the inspector. Tapping a node
-that carries `facts`, `detail` or `links` opens an in-place node inspector beside the canvas (stacked below on narrow screens) with
-those readings, summary, HTTPS links (`openLink` opens hub session links in the side panel when supported) and any node `action`
-button; nodes without rich inspector metadata still run their `action` directly on tap. Beneath the canvas a collapsible parallel
+that carries `facts`, `detail` or `links`, or one without an `action`, opens an in-place node inspector floating over the canvas's trailing
+side when the room is at least 48rem wide (stacked below it on a narrower one) with those readings, summary, HTTPS links (`openLink` opens
+hub session links in the side panel when supported), any node `action` button, the edges it joins (each a way to that node, with its label),
+the steps it is in and its fold; other nodes with an `action` still run it directly on tap. Beneath the canvas a collapsible parallel
 wall-clock timeline draws every node's `started_at`–`ended_at` span on one clock with adaptive ticks (`15s` / `1m` / `5m` / `15m` / `1h` / `6h`,
 scaling to date ticks across multi-day spans), so attempts running side by side read as concurrent bars; pressing a row selects and
 inspects that node in place, without leaving the page. In a `tree`, a run of more than 6 sibling leaves packs into columns instead of
@@ -5247,6 +5251,24 @@ one long line. The opening viewport stays readable: when the fitted scale would 
 `selected`, else on the first running, caution or danger node, so a wide graph opens where the action is; Fit still zooms down to
 25% to show all of it.
 `web/e2e/extension-graph.mjs` checks it in a browser against the mock (`MOCK_EXTENSIONS=1 MOCK_EXTENSION_GRAPH=1`), keyboard included.
+
+**Bands, the walkthrough and the phone's sheet on the web** (#31932). A `layered` graph whose nodes have groups is placed in bands
+(`web/src/lib/graph-bands.ts`): the shared layers stay, each group is one frame across every layer it spans (the shared slots give a frame per
+layer), groups whose layers do not overlap share a column when an edge joins them, and an edge that skips layers runs in a channel of its
+own (inside its group's frame, or between two columns), as wide as its label, so no line runs under a node; every edge is an orthogonal
+line with rounded corners from its own point on the source to its own point on the target, and a label sits on the middle of its longest
+straight stretch, else beside it. Other top-to-bottom graphs route their lines and labels through `web/src/lib/graph-route.ts`, left to
+right the curves' labels follow the same placement; reading order, fold counts and the downgrade are the shared ones. The outline lists a
+banded graph's groups once each, a `tree` indented with guides. A view's `steps` open on the whole graph: the steps list (the whole graph,
+then each step, the current one open with its detail; a number the author wrote in front of a title goes, the chip says it) sits above the
+outline on a wide screen and as one row above a narrow page's canvas. A step brings its nodes and edges forward (an accent border and glow,
+its edges drawn in) and dims the rest; the camera flies to it in 520 ms (`web/src/lib/graph-camera.ts`) unless it is already in sight, its
+zoom held between the whole graph's fit and max(100%, that fit), and the whole graph flies back to the fit. Hovering a node or its outline
+row shows it on the other, with the node's edges brought forward. An open fold control shows only while its node is hovered or focused
+where a pointer can hover. In a phone's Full screen (below 768 px) the canvas fills the window and a bottom sheet (peek, half, full) holds
+the walkthrough, every node and a picked node's details, the zoom buttons riding its top edge and the camera keeping clear of it. Reduce
+Motion jumps the camera and the highlight, and draws no line in. Labs' "Graph cards that fit a phone" keeps its narrow still card, its
+top-to-bottom default and its two-line titles.
 
 **iOS** (#9727) draws all of it and sends `10` for whole pages and the app's cards and sections
 (`ExtensionUIContext.pageVersion` and `cardVersion`); the native stream stays at `8` and receives rows, and the frozen

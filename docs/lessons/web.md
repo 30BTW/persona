@@ -357,6 +357,19 @@ The browser's repeat read and the computer's forced discovery are separate. Use 
 and send `refresh=1` for an explicit refresh or Retry. Keep the previous list visible while the request runs, and
 verify that a changed catalog replaces its rows in the same opening.
 
+## A state set by a ref callback re-renders right after mount: keep a fade through it (#31932)
+
+The graph canvas measures its box through a callback ref that sets state, so every mount renders twice. The node fade
+was computed against the last committed signatures, so the second render saw nothing new and dropped the `fade-in`
+style a few milliseconds after the first commit put it there: the very first open never faded. Keep the set of fading
+nodes in a `useMemo` keyed on the signatures, so a render that changes nothing they read keeps the same set.
+
+## A label box sized from an estimate has no room for a border (#31932)
+
+`graph-route.ts` sizes an edge label from per-character widths, exact for CJK. A 1 px border on the pill (with
+`box-sizing: border-box`) took 2 px from the text, and every Chinese label ended in an ellipsis. Draw the pill's edge
+with a box shadow (`shadow-hairline`) and give the estimate a few pixels of slack for glyph rounding.
+
 ## A text shimmer needs an opaque source color (#15367)
 
 Setting `color: transparent` also clears any gradient stop that reads `currentColor`.

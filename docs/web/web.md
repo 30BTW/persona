@@ -2774,15 +2774,15 @@ Reset removes the key. A missing key, including one cleared by an older version,
 
 **Graph cards that fit a phone** (#30400, `web/src/lib/labs-graph-narrow.ts`) is a browser-local experiment outside the
 seen-tracking catalog, stored under `persona.labs.graph_narrow` (`web/src/lib/labs.ts`), off by default; nothing reaches the
-hub, because the look depends on this window's width. On, every graph draws a 6 px arrowhead at the end of each edge and wraps
-a node title to two lines. Top to bottom, `web/src/lib/graph-route.ts` draws the lines and labels: an edge into the next row
-ends at its own point along its target's top, an edge that skips rows or goes back up runs in a lane outside the nodes (never
-under a node box), and a label sits on one line beside its own edge on a spot that covers no node, fold control, line or other
-label, cut with an ellipsis when only a narrower spot is free (the row gap is 20 px taller when the graph has labels). A graph whose inline canvas is narrower than 600 px and whose view sets no `direction` is laid out top to bottom with
-the narrow node pitch (152 wide, 180 apart) and drawn as a still preview as tall as the fitted drawing needs (200 px to 70% of
-the window): a swipe that starts on it scrolls the chat, and a tap opens Full screen, which opens the whole graph when it fits
-at 50% or more. A view that sets `direction` keeps it. Settings › Labs shows a live Before / After miniature beside the switch.
-Off, the graph is drawn exactly as before. Graduation or removal is tracked in #30400.
+hub, because the look depends on this window's width. On, every graph wraps a node title to two lines, and a graph whose inline
+canvas is narrower than 600 px and whose view sets no `direction` is laid out top to bottom and drawn as a still preview as tall as
+the fitted drawing needs (200 px to 70% of the window): a swipe that starts on it scrolls the chat, and a tap opens Full screen,
+which opens the whole graph when it fits at 50% or more. A view that sets `direction` keeps it. Settings › Labs shows a live
+Before / After miniature beside the switch. Off, the graph is drawn as every graph is. What the trial began and #31932 made the
+default for every graph: the arrowheads, the narrow node below a 600 px canvas, and top to bottom `web/src/lib/graph-route.ts`'s
+lines and labels (an edge into the next row ends at its own point along its target's top, an edge that skips rows or goes back up
+runs in a lane outside the nodes, a label sits on one line beside its own edge, the row gap 20 px taller when the graph has
+labels). Graduation or removal of the rest is tracked in #30400.
 
 **Menu for selected words** (#31799, `web/src/lib/labs-selection-menu.ts`) is a browser-local experiment outside the
 seen-tracking catalog, stored under `persona.labs.selection_menu`, off by default. On, a right click on words selected in a
