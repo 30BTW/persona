@@ -16,6 +16,7 @@ import { delegateLines, isDelegating, recommendedLabels, type DelegatedAnswer } 
 import { timeMs } from "../../lib/times";
 import { supervisorHeld } from "../../lib/supervisor-held";
 import { Choice, DigitHint } from "./Choice";
+import { cardLinkWords } from "./card-links";
 import { optionPreviewText } from "../../lib/option-preview";
 import { BUSY_MOTION, spinStyle } from "../../lib/busy-motion";
 import { appArchiveDeps, archiveAgent, archiveSession } from "../../lib/agent-archives";
@@ -52,6 +53,7 @@ import { useDirectionName } from "../../lib/direction-names";
 import { displayInteractionTitle, resolveInteractionFallbackTitle } from "../../lib/interaction-title";
 import { sameManager } from "../../lib/manager-choice";
 import { href, navigate, onLinkClick, type Route } from "../../lib/router";
+import { clickLink, linkHref } from "../../lib/links";
 import { t } from "../../i18n";
 import { StatusMark } from "../../ui/StatusMark";
 import { InteractionMarks, ModuleCard, useCardRenderer } from "../../core/ChatSlots";
@@ -296,7 +298,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone
                 {source && <p data-card-source title={source} className="mb-1 truncate pl-3.5 text-label text-ink-3">{source}</p>}
                 <div ref={head} className="flex items-center gap-2 text-[14px] font-medium leading-snug text-ink">
                   <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", dotClass)} />
-                  <span className="min-w-0 whitespace-pre-wrap break-words">{titleContent ?? title}</span>
+                  <span className="min-w-0 whitespace-pre-wrap break-words">{titleContent ?? cardLinkWords(title)}</span>
                   {marks}
                 </div>
                 {subtitle && (
@@ -333,7 +335,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone
                     </div>
                   )}
                 </div>
-                <div ref={head} className="text-card-title leading-snug font-semibold text-ink whitespace-pre-wrap break-words">{titleContent ?? title}</div>
+                <div ref={head} className="text-card-title leading-snug font-semibold text-ink whitespace-pre-wrap break-words">{titleContent ?? cardLinkWords(title)}</div>
               </>
             ) : (
               <>
@@ -346,7 +348,7 @@ export function Card({ title, titleContent, subtitle, subtitleRole, subtitleTone
                     </div>
                   </div>
                 ) : kickerLine}
-                <div ref={head} className="text-[13.5px] font-medium text-ink whitespace-pre-wrap break-words">{titleContent ?? title}</div>
+                <div ref={head} className="text-[13.5px] font-medium text-ink whitespace-pre-wrap break-words">{titleContent ?? cardLinkWords(title)}</div>
               </>
             )}
           </div>
@@ -488,17 +490,18 @@ function ToolLoopCard({ ix }: { ix: Interaction }) {
 
 const SessionReviewCard = lazyPage(() => import("./SessionReviewCard").then((m) => m.SessionReviewCard));
 
-/** Safely renders inline backtick code spans inside plain-text question titles without full markdown parsing. */
+/** Safely renders inline backtick code spans inside plain-text question titles without full markdown parsing; web
+ *  addresses outside them are links (card-links.tsx), as the chat links none inside code. */
 function renderInlineCode(text: string): ReactNode {
   const parts = text.split(/(`[^`\n]+`)/g);
-  if (parts.length === 1) return text;
+  if (parts.length === 1) return cardLinkWords(text);
   return parts.map((part, i) =>
     part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
       <code key={i} className="rounded bg-inset px-1 py-0.5 font-mono text-[0.9em] font-normal text-ink">
         {part.slice(1, -1)}
       </code>
     ) : (
-      <Fragment key={i}>{part}</Fragment>
+      <Fragment key={i}>{cardLinkWords(part)}</Fragment>
     ),
   );
 }
@@ -606,9 +609,10 @@ function QuestionPager({ page, total, answered, goTo }: {
 }
 
 const QUESTION_BODY_ELEMENTS = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "strong", "em", "del", "code", "pre", "blockquote", "a", "br", "hr"];
+// a page of this app opens in place, as an address in the card's plain words does (card-links.tsx)
 const questionBodyLinks: Components = {
   a: ({ href, title, children }) => href
-    ? <a href={href} title={title} target="_blank" rel="noreferrer noopener">{children}</a>
+    ? <a href={linkHref(href) ?? href} title={title} target="_blank" rel="noreferrer noopener" onClick={(e) => clickLink(e, href)}>{children}</a>
     : <>{children}</>,
 };
 const foldedQuestionBodyLinks: Components = { a: ({ children }) => <>{children}</> };
@@ -658,7 +662,7 @@ function QuestionBodyPreview({ text, markdown, option = false }: { text: string;
               urlTransform={(url) => safeWebURL(url)} components={cut && !open ? foldedQuestionBodyLinks : questionBodyLinks}>
               {text}
             </ReactMarkdown>
-          ) : text}
+          ) : cut && !open ? text : cardLinkWords(text)}
         </div>
       </div>
     </div>
