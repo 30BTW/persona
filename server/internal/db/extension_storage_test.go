@@ -16,11 +16,11 @@ import (
 
 func storageFixture(t *testing.T, d *DB, id string) (extension.Record, extension.StorageScope) {
 	t.Helper()
-	return storageFixtureAt(t, d, id, time.Now().UTC())
+	return StorageFixtureAt(t, d, id, time.Now().UTC())
 }
 
-// storageFixtureAt installs id with one write at at, as the registry writes a fresh installation.
-func storageFixtureAt(t *testing.T, d *DB, id string, at time.Time) (extension.Record, extension.StorageScope) {
+// StorageFixtureAt installs a fixture with a specified installation epoch.
+func StorageFixtureAt(t *testing.T, d *DB, id string, at time.Time) (extension.Record, extension.StorageScope) {
 	t.Helper()
 	grant := &extension.StoragePermission{Patterns: []string{"state/*", "queue/*", "media/*"}, Queues: true, Blobs: true}
 	r := extension.Record{ID: id, Source: extension.SourceInstalled, Origin: "market:example/" + id, MarketKey: "fixture-key", Version: "1.0.0", Manifest: json.RawMessage(`{"id":"` + id + `"}`), Granted: extension.Permissions{Storage: grant}, Enabled: true, InstalledAt: at, UpdatedAt: at}
@@ -261,7 +261,7 @@ func TestStorageReinstallClaimsOnlyTheReviewedRetention(t *testing.T) {
 	if err := database.PrepareExtensionReinstall(ctx, &candidate); err != nil {
 		t.Fatal(err)
 	}
-	replacement, _ := storageFixtureAt(t, database, row.ID, row.InstalledAt.Add(2*time.Second))
+	replacement, _ := StorageFixtureAt(t, database, row.ID, row.InstalledAt.Add(2*time.Second))
 	if err := database.DeleteExtensionRecordRetainingData(ctx, replacement, true); err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +484,7 @@ func TestStorageTimestampPrecisionMatchesPostgresWithoutLosingFences(t *testing.
 	// not move UpdatedAt past the stored revision gets a later one from the database (#16754), which leaves the
 	// record it was handed stale.
 	at := time.Now().UTC().Truncate(time.Microsecond).Add(731 * time.Nanosecond)
-	row, scope := storageFixtureAt(t, d, "fixture-storage-nanoseconds", at)
+	row, scope := StorageFixtureAt(t, d, "fixture-storage-nanoseconds", at)
 	cleanupStorageFixture(t, d, row.ID)
 	if _, err := d.ExtensionStorage(t.Context(), scope, fixtureInitial(), fixtureStorageUpdate("committed")); err != nil {
 		t.Fatal("fresh nanosecond registry record could not bind its real Postgres row", err)
@@ -540,7 +540,7 @@ func TestPurgeRetainedSpaceFencesRestoredGenerations(t *testing.T) {
 			t.Fatal("wrong identity reached purge", err)
 		}
 	}
-	newRow, fresh := storageFixtureAt(t, d, row.ID, row.InstalledAt.Add(time.Second))
+	newRow, fresh := StorageFixtureAt(t, d, row.ID, row.InstalledAt.Add(time.Second))
 	fresh.Owner = true
 	if err := d.RestoreExtensionStorage(ctx, fresh, source, "request", "fingerprint", fixtureInitial(), fixtureStorageUpdate("read")); err != nil {
 		t.Fatal(err)

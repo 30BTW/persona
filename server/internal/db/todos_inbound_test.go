@@ -10,6 +10,17 @@ import (
 // Manager schema. Only the fixture connection can write.
 func TodoInventoryReader(t *testing.T, fixture string) *DB {
 	t.Helper()
+	reader, err := AttachReadOnly(t.Context(), TodoInventoryDatabase(t, fixture), ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(reader.Close)
+	return reader
+}
+
+// TodoInventoryDatabase also permits reconnecting a storage writer after a registry restart.
+func TodoInventoryDatabase(t *testing.T, fixture string) string {
+	t.Helper()
 	ctx := t.Context()
 	url := migratedDatabase(t, ManagerSet)
 	if fixture != "" {
@@ -23,12 +34,7 @@ func TodoInventoryReader(t *testing.T, fixture string) *DB {
 			t.Fatal(err)
 		}
 	}
-	reader, err := AttachReadOnly(ctx, url, ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(reader.Close)
-	return reader
+	return url
 }
 
 func TestTodosInboundCatalog(t *testing.T) {

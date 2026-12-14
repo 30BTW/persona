@@ -79,15 +79,8 @@ func personalTodoInventory(t *testing.T, d *db.DB) ([]string, []string) {
 	return personal, append(problems, conflicts...)
 }
 
-// Estimate one entry per source row in UTF-8 JSON. Keep tombstones and
-// operation receipts even when no current item or display history shows them.
-// Count image bytes separately. Encoded bytes omit keys and envelope overhead.
-func personalTodoCapacity(t *testing.T, d *db.DB, ids []string) (map[string]int, []string) {
-	t.Helper()
-	var counts map[string]int
-	var data, encoded, receipts, blobs, largest int
-	var problems []string
-	err := d.QueryRow(t.Context(), `WITH records(kind, owner, payload) AS (
+// Shared by the source inventory and the page encoding probe.
+const personalTodoRecords = `WITH records(kind, owner, payload) AS (
 		SELECT 'todos', id, to_jsonb(t) FROM todos t WHERE id = ANY($1)
 		UNION ALL SELECT 'pt_items', todo_id, to_jsonb(p) FROM pt_items p WHERE todo_id = ANY($1)
 		UNION ALL SELECT 'pt_handoff_receipts', todo_id || '/' || op, to_jsonb(h) FROM pt_handoff_receipts h
@@ -97,7 +90,17 @@ func personalTodoCapacity(t *testing.T, d *db.DB, ids []string) (map[string]int,
 		UNION ALL SELECT 'todo_category_assignments', todo_id, to_jsonb(c) FROM todo_category_assignments c WHERE todo_id = ANY($1)
 		UNION ALL SELECT 'assistant_external_bindings', todo_target, to_jsonb(b) FROM assistant_external_bindings b WHERE todo_target = ANY($1)
 		UNION ALL SELECT 'todo_images', todo_id, to_jsonb(i) - 'data' FROM todo_images i WHERE todo_id = ANY($1)
-	), sizes AS (
+	)`
+
+// Estimate one entry per source row in UTF-8 JSON. Keep tombstones and
+// operation receipts even when no current item or display history shows them.
+// Count image bytes separately. Encoded bytes omit keys and envelope overhead.
+func personalTodoCapacity(t *testing.T, d *db.DB, ids []string) (map[string]int, []string) {
+	t.Helper()
+	var counts map[string]int
+	var data, encoded, receipts, blobs, largest int
+	var problems []string
+	err := d.QueryRow(t.Context(), personalTodoRecords+`, sizes AS (
 		SELECT kind, owner, octet_length(payload::text) AS bytes FROM records
 	), images AS (
 		SELECT octet_length(data) AS bytes FROM todo_images WHERE todo_id = ANY($1)
