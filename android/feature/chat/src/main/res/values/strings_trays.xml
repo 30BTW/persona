@@ -82,6 +82,7 @@
     <string name="chat_tray_overview_external_wait">Waiting on external update</string>
     <string name="chat_tray_overview_open_agent">Agent</string>
     <string name="chat_tray_overview_open_agent_desc">Open agent details</string>
+    <string name="chat_tray_subtask_open_agent">Open agent for %1$s</string>
     <string name="chat_tray_queued">Queued</string>
     <string name="chat_tray_overview_queued_group">Queued (%1$d)</string>
     <string name="chat_tray_queued_after">Queued · Waiting on %1$s</string>

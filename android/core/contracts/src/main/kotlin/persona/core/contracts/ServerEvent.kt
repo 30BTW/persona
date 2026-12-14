@@ -556,6 +556,12 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             }
             "todos" -> input.json.decodeFromJsonElement<TodosEvent>(obj)
             "assistant_feed" -> input.json.decodeFromJsonElement<AssistantFeedEvent>(obj)
+            "assistant_tray" -> input.json.decodeFromJsonElement<AssistantTrayEvent>(obj).also {
+                val tray = it.tray
+                require(it.conversation.isNotBlank() && tray != null && tray.epoch.raw.isNotBlank() && tray.rev >= 0) {
+                    "An assistant_tray event names its conversation and tray"
+                }
+            }
             "assistant_saved_prompts" -> input.json.decodeFromJsonElement<SavedPromptsEvent>(obj)
             "assistant_starred" -> input.json.decodeFromJsonElement<StarredMessagesEvent>(obj)
             "conversation_topics" -> input.json.decodeFromJsonElement<ConversationTopicsEvent>(obj).also {
@@ -648,6 +654,7 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             }
             is TodosEvent -> "todos" to output.json.encodeToJsonElement(value)
             is AssistantFeedEvent -> "assistant_feed" to output.json.encodeToJsonElement(value)
+            is AssistantTrayEvent -> "assistant_tray" to output.json.encodeToJsonElement(value)
             is SavedPromptsEvent -> "assistant_saved_prompts" to output.json.encodeToJsonElement(value)
             is StarredMessagesEvent -> "assistant_starred" to output.json.encodeToJsonElement(value)
             is ConversationTopicsEvent -> "conversation_topics" to output.json.encodeToJsonElement(value)

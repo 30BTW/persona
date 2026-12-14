@@ -83,6 +83,7 @@ import persona.core.domain.tasks.assistantEntries
 import persona.core.domain.tasks.finishedSummary
 import persona.core.domain.tasks.showsJustFinished
 import persona.core.domain.tasks.triage
+import persona.core.domain.tasks.withTrayRunning
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -315,6 +316,8 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     val taskBusy by host.tasks.busy.collectAsStateWithLifecycle()
     val awaitingRecheck by host.tasks.awaitingAcceptanceRecheck.collectAsStateWithLifecycle()
     val taskCards by host.tasks.taskCards.collectAsStateWithLifecycle()
+    val trays by host.tasks.trays.collectAsStateWithLifecycle()
+    val hubTray = trays[host.conversation]
     val features by (host.tasks.features ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptySet<String>()) }).collectAsStateWithLifecycle()
     val hierarchy = "sessions_hierarchy" in features
     val lnModeEnabled by host.tasks.lnModeEnabled.collectAsStateWithLifecycle()
@@ -362,10 +365,14 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(60_000); nowMs = System.currentTimeMillis() } }
     val visibleFeed = remember(feed, later) { feed.filterNot { it.id in later } }
-    val entries = remember(host.conversation, main, todos, host.sessions, requests, plans, visibleFeed, nowMs, restoredMap, hierarchy) {
+    val ownEntries = remember(host.conversation, main, todos, host.sessions, requests, plans, visibleFeed, nowMs, restoredMap, hierarchy) {
         val clock = maxOf(nowMs, System.currentTimeMillis())
         assistantEntries(host.conversation, main, todos, host.sessions, requests, plans.values, visibleFeed, clock, restoredMap, hierarchy)
     }
+    val trayApplied = remember(ownEntries, hubTray, todos) {
+        withTrayRunning(ownEntries, hubTray, todos)
+    }
+    val entries = trayApplied.entries
     val runningProjection = rememberRunningTrayProjection(
         entries = entries,
         todos = todos,
@@ -373,6 +380,8 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
         requests = requests,
         bySession = bySession,
         nowMs = nowMs,
+        serverRunningCount = trayApplied.runningCount,
+        uncountedKeys = trayApplied.uncountedKeys,
     )
     // "Later" is only a local, card-scoped choice; it never hides a newer draft for the same source item.
     // The rows, their order and their count come from the shared projection the home-screen widget reads too (#23995).
@@ -782,6 +791,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.runningTrayItems(
         expanded = runningTrayState.notStartedOpen,
         onToggle = runningTrayState::toggleNotStarted,
         host = host,
+        rowStepsByTodo = rowStepsByTodo,
+        expandedRowIds = runningTrayState.expandedIds,
+        onToggleRow = runningTrayState::toggleRow,
     )
     // Open tasks with no progress for 48 hours: one quiet line under the rows, not counted; the board
     // lists them (iOS `shelvedLine`, Glass).

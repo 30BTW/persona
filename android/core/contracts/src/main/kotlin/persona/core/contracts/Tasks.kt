@@ -713,6 +713,8 @@ data class FeedResponse(
     @SerialName("task_cards") val taskCards: List<AssistantTaskCard>? = null,
     /** Stable pagination: null on older hubs, empty at EOF, otherwise an opaque continuation cursor. */
     @SerialName("next_cursor") val nextCursor: String? = null,
+    /** The conversation's server-sorted tray (#25810); null from an older hub or manager without it. */
+    val tray: persona.core.contracts.generated.ConversationTray? = null,
 ) {
     companion object {
         /**
@@ -731,6 +733,15 @@ class TodosEvent : ServerEvent
 @KeepGeneratedSerializer
 @Serializable(with = AssistantFeedEventSerializer::class)
 data class AssistantFeedEvent(val conversation: String = "", val item: FeedItem, val manager: String? = null) : ServerEvent
+
+/** The conversation's server-sorted tray changed (`{"type":"assistant_tray","conversation":"<id>","tray":{...}}`, #25810). */
+@KeepGeneratedSerializer
+@Serializable(with = AssistantTrayEventSerializer::class)
+data class AssistantTrayEvent(
+    val conversation: String = "",
+    val tray: persona.core.contracts.generated.ConversationTray? = null,
+    val manager: String? = null,
+) : ServerEvent
 
 @KeepGeneratedSerializer
 @Serializable(with = TaskPlanEventSerializer::class)
@@ -782,6 +793,7 @@ object TodosResponseSerializer : WireSerializer<TodosResponse>(TodosResponse.gen
 object FeedResponseSerializer : WireSerializer<FeedResponse>(FeedResponse.generatedSerializer())
 object TodosEventSerializer : WireSerializer<TodosEvent>(TodosEvent.generatedSerializer())
 object AssistantFeedEventSerializer : WireSerializer<AssistantFeedEvent>(AssistantFeedEvent.generatedSerializer())
+object AssistantTrayEventSerializer : WireSerializer<AssistantTrayEvent>(AssistantTrayEvent.generatedSerializer())
 object TaskPlanEventSerializer : WireSerializer<TaskPlanEvent>(TaskPlanEvent.generatedSerializer())
 object AssistantViewEventSerializer : WireSerializer<AssistantViewEvent>(AssistantViewEvent.generatedSerializer())
 object AssistantViewActionEventSerializer : WireSerializer<AssistantViewActionEvent>(AssistantViewActionEvent.generatedSerializer())

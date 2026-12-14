@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +51,7 @@ import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
 import persona.core.designsystem.JCollapsibleSectionHeader
 import persona.core.designsystem.JIcon
+import persona.core.designsystem.JIconButton
 import persona.core.designsystem.JRow
 import persona.core.designsystem.JSpinner
 import persona.core.designsystem.PersonaTheme
@@ -106,7 +108,20 @@ internal fun rememberRunningTrayProjection(
     requests: List<Interaction>,
     bySession: Map<SessionKey, Session>,
     nowMs: Long,
-): RunningTrayProjection = remember(entries.running, entries.shelved, todos, plans, requests, bySession, nowMs) {
+    serverRunningCount: Int? = null,
+    uncountedKeys: Set<String> = emptySet(),
+): RunningTrayProjection = remember(
+    entries.running,
+    entries.shelved,
+    entries.runningRoots,
+    todos,
+    plans,
+    requests,
+    bySession,
+    nowMs,
+    serverRunningCount,
+    uncountedKeys,
+) {
     val clock = maxOf(nowMs, System.currentTimeMillis())
     buildRunningTrayProjection(
         running = entries.running,
@@ -116,6 +131,9 @@ internal fun rememberRunningTrayProjection(
         now = clock,
         pendingCards = persona.core.domain.tasks.indexPendingCards(requests),
         plans = plans,
+        serverRunningCount = serverRunningCount,
+        trayRoots = entries.runningRoots.takeIf { serverRunningCount != null },
+        uncountedKeys = uncountedKeys,
     )
 }
 
@@ -256,9 +274,44 @@ internal fun runningTrayTaskRoots(
 }
 
 /**
- * Unified In progress tray projection shared by the entry capsule count, tray header count, and list rows so the
- * displayed count always matches the rendered top-level active + queued rows, and parents in `notStarted` or `queued`
- * are promoted when their folded subtasks hold active or queued work.
+ * Resolves display folding roots for [running] when the hub supplied server-computed [trayRoots]:
+ * strictly honors each task's server `root` whenever that root is a foldable row in [running];
+ * falls back to self when the root is shelved, absent, or a non-expandable `UsageLimit` row so
+ * no active subtask is ever hidden from the list.
+ */
+internal fun resolveServerDisplayRoots(
+    running: List<RunningEntry>,
+    trayRoots: Map<String, String>,
+): Map<String, String> {
+    val foldableRunningIds = HashSet<String>()
+    val taskEntries = ArrayList<RunningEntry.Task>()
+    for (entry in running) {
+        if (entry is RunningEntry.Task) {
+            taskEntries += entry
+            if (entry.status != TriageStatus.UsageLimit) {
+                foldableRunningIds += entry.todo.id
+            }
+        }
+    }
+    val out = LinkedHashMap<String, String>(taskEntries.size)
+    for (entry in taskEntries) {
+        val id = entry.todo.id
+        if (entry.status == TriageStatus.UsageLimit) {
+            out[id] = id
+        } else {
+            val serverRoot = trayRoots[id]
+            out[id] = if (serverRoot != null && serverRoot in foldableRunningIds) serverRoot else id
+        }
+    }
+    return out
+}
+
+/**
+ * Unified In progress tray projection shared by the entry capsule count, tray header count, and list rows.
+ *
+ * When [serverCount] is non-null (hub published `tray.entries.running.n`, #25810), [count] returns the
+ * hub-computed number directly so Android matches Web without drift; on older hubs ([serverCount] == null),
+ * [count] gracefully falls back to the rendered top-level active + queued rows (`active.size + queued.size`).
  */
 internal data class RunningTrayProjection(
     val active: List<RunningEntry>,
@@ -266,9 +319,10 @@ internal data class RunningTrayProjection(
     val notStarted: List<RunningEntry.Task>,
     val roots: Map<String, String>,
     val rowSteps: Map<String, RowSteps>,
+    val serverCount: Int? = null,
 ) {
-    /** Top-level visible rows excluding the collapsed Not started personal section (matches entry & header badges). */
-    val count: Int get() = active.size + queued.size
+    /** Entry capsule and tray header count: hub `tray.entries.running.n` when present, else local top-level rows. */
+    val count: Int get() = serverCount ?: (active.size + queued.size)
     val hasVisibleRows: Boolean get() = active.isNotEmpty() || queued.isNotEmpty() || notStarted.isNotEmpty()
 }
 
@@ -294,6 +348,9 @@ internal fun buildRunningTrayProjection(
     now: Long = System.currentTimeMillis(),
     pendingCards: Map<SessionKey, List<Interaction>> = emptyMap(),
     plans: Collection<TaskPlan> = emptyList(),
+    serverRunningCount: Int? = null,
+    trayRoots: Map<String, String>? = null,
+    uncountedKeys: Set<String> = emptySet(),
 ): RunningTrayProjection {
     if (running.isEmpty()) {
         return RunningTrayProjection(
@@ -302,9 +359,14 @@ internal fun buildRunningTrayProjection(
             notStarted = emptyList(),
             roots = emptyMap(),
             rowSteps = emptyMap(),
+            serverCount = serverRunningCount,
         )
     }
-    val roots = runningTrayTaskRoots(running, allTodos)
+    val roots = if (trayRoots != null) {
+        resolveServerDisplayRoots(running, trayRoots)
+    } else {
+        runningTrayTaskRoots(running, allTodos)
+    }
     val rowSteps = buildRowSteps(
         running = running,
         shelved = shelved,
@@ -315,7 +377,7 @@ internal fun buildRunningTrayProjection(
         plans = plans,
         roots = roots,
     )
-    val details = partitionRunningDetails(
+    val rawDetails = partitionRunningDetails(
         running = running,
         allTodos = allTodos,
         lookup = lookup,
@@ -323,6 +385,37 @@ internal fun buildRunningTrayProjection(
         pendingCards = pendingCards,
         plans = plans,
     )
+    // When the hub tray explicitly marks a resting NotStarted task as `uncounted: true` (e.g. an untouched personal
+    // task carrying an origin), place it into `notStarted` so it folds neatly unless promoted by active/queued subtasks.
+    val details = if (uncountedKeys.isEmpty()) {
+        rawDetails
+    } else {
+        val keptActive = mutableListOf<RunningEntry>()
+        val extraNotStarted = mutableListOf<RunningEntry.Task>()
+        for (entry in rawDetails.active) {
+            val foldUncounted = entry is RunningEntry.Task &&
+                entry.key in uncountedKeys &&
+                entry.status == TriageStatus.NotStarted &&
+                entry.activity == null &&
+                !entry.waiting &&
+                !entry.supervisorReview &&
+                !entry.supervisorHandling
+            if (foldUncounted) {
+                extraNotStarted += entry as RunningEntry.Task
+            } else {
+                keptActive += entry
+            }
+        }
+        if (extraNotStarted.isEmpty()) {
+            rawDetails
+        } else {
+            val extraSet = extraNotStarted.mapTo(HashSet()) { it.key }
+            val mergedNotStarted = running.filterIsInstance<RunningEntry.Task>().filter { task ->
+                task.key in extraSet || rawDetails.notStarted.any { it.key == task.key }
+            }
+            rawDetails.copy(active = keptActive, notStarted = mergedNotStarted)
+        }
+    }
 
     val activeIds = details.active.mapNotNullTo(HashSet()) { (it as? RunningEntry.Task)?.todo?.id }
     val queuedById = details.queued.associateBy { it.entry.todo.id }
@@ -431,6 +524,7 @@ internal fun buildRunningTrayProjection(
         notStarted = visibleNotStarted,
         roots = roots,
         rowSteps = rowSteps,
+        serverCount = serverRunningCount,
     )
 }
 
@@ -632,6 +726,14 @@ internal fun buildRowSteps(
                 steps += toRowSubtaskStep(child, runningById[child.id], byId, lookup, now, pendingCards, plans, shelvedIds)
             }
         }
+        // Also include any server-assigned root children not reachable through local `partOf` links (e.g. across
+        // an off-window intermediate task) so hub-folded subtasks never disappear from their parent row.
+        for ((childId, childRoot) in roots) {
+            if (childRoot != id || childId == id) continue
+            if (!visited.add(childId)) continue
+            val child = byId[childId] ?: continue
+            steps += toRowSubtaskStep(child, runningById[childId], byId, lookup, now, pendingCards, plans, shelvedIds)
+        }
         steps.sortWith(
             compareBy<RowSubtaskStep> { rowStepOrder(it.state) }
                 .thenBy { parseTime(it.todo.createdAt)?.toEpochMilli() ?: Long.MAX_VALUE }
@@ -829,6 +931,7 @@ internal fun RowStepsBody(
             RowSubtaskStepRow(
                 step = step,
                 onOpenTask = { onOpenTask(step.todo) },
+                onOpenAgent = onOpenAgent,
             )
         }
         planItems.forEachIndexed { index, planStep ->
@@ -879,6 +982,7 @@ internal fun RowStepsBody(
 private fun RowSubtaskStepRow(
     step: RowSubtaskStep,
     onOpenTask: () -> Unit,
+    onOpenAgent: (SessionKey) -> Unit,
 ) {
     val palette = PersonaTheme.palette
     val done = step.state == RowStepState.Done
@@ -887,59 +991,77 @@ private fun RowSubtaskStepRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = Tokens.MinTouch.android)
-            .clip(PersonaTheme.shapes.controlShape)
-            .clickable(role = Role.Button, onClick = onOpenTask)
-            .testTag("assistant-row-step-${step.todo.id}")
-            .padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xs),
+            .heightIn(min = Tokens.MinTouch.android),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
     ) {
-        Box(Modifier.size(Tokens.Size.iconXS), contentAlignment = Alignment.Center) {
-            when (step.state) {
-                RowStepState.Done -> JIcon(PersonaIcons.done, decorative = true, size = Tokens.Size.markS, tint = palette.positive)
-                RowStepState.Working -> JSpinner(Modifier.testTag("assistant-row-step-spinner-${step.todo.id}"))
-                RowStepState.NeedsYou -> AssistantTrayMark(AssistantTrayTone.Pending)
-                RowStepState.Queued, RowStepState.Waiting -> JIcon(
-                    PersonaIcons.backgroundWaiting,
-                    decorative = true,
-                    size = Tokens.Size.markS,
-                    tint = palette.ink3,
-                )
-                else -> AssistantTrayMark(null)
-            }
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = Tokens.MinTouch.android)
+                .clip(PersonaTheme.shapes.controlShape)
+                .clickable(role = Role.Button, onClick = onOpenTask)
+                .testTag("assistant-row-step-${step.todo.id}")
+                .padding(horizontal = Tokens.Space.xs, vertical = Tokens.Space.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
         ) {
-            Text(
-                text = step.title,
-                style = PersonaTheme.type.caption.copy(
-                    fontWeight = if (step.state == RowStepState.Working) FontWeight.Medium else FontWeight.Normal,
-                    textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
-                ),
-                color = if (done) palette.ink3 else palette.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (detailLine != null) {
+            Box(Modifier.size(Tokens.Size.iconXS), contentAlignment = Alignment.Center) {
+                when (step.state) {
+                    RowStepState.Done -> JIcon(PersonaIcons.done, decorative = true, size = Tokens.Size.markS, tint = palette.positive)
+                    RowStepState.Working -> JSpinner(Modifier.testTag("assistant-row-step-spinner-${step.todo.id}"))
+                    RowStepState.NeedsYou -> AssistantTrayMark(AssistantTrayTone.Pending)
+                    RowStepState.Queued, RowStepState.Waiting -> JIcon(
+                        PersonaIcons.backgroundWaiting,
+                        decorative = true,
+                        size = Tokens.Size.markS,
+                        tint = palette.ink3,
+                    )
+                    else -> AssistantTrayMark(null)
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+            ) {
                 Text(
-                    text = detailLine,
+                    text = step.title,
+                    style = PersonaTheme.type.caption.copy(
+                        fontWeight = if (step.state == RowStepState.Working) FontWeight.Medium else FontWeight.Normal,
+                        textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
+                    ),
+                    color = if (done) palette.ink3 else palette.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (detailLine != null) {
+                    Text(
+                        text = detailLine,
+                        style = PersonaTheme.type.micro,
+                        color = palette.ink2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (trailingStatus.isNotBlank()) {
+                Text(
+                    text = trailingStatus,
                     style = PersonaTheme.type.micro,
-                    color = palette.ink2,
+                    color = palette.ink3,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        if (trailingStatus.isNotBlank()) {
-            Text(
-                text = trailingStatus,
-                style = PersonaTheme.type.micro,
-                color = palette.ink3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        val agentKey = step.agentKey
+        if (agentKey != null) {
+            JIconButton(
+                icon = PersonaIcons.agentChat,
+                contentDescription = stringResource(R.string.chat_tray_subtask_open_agent, step.title),
+                onClick = { onOpenAgent(agentKey) },
+                modifier = Modifier.testTag("assistant-row-step-agent-${step.todo.id}"),
+                raised = false,
+                tint = palette.ink2,
             )
         }
     }
@@ -1061,6 +1183,9 @@ internal fun LazyListScope.runningNotStartedItems(
     expanded: Boolean,
     onToggle: () -> Unit,
     host: AssistantTaskHost,
+    rowStepsByTodo: Map<String, RowSteps> = emptyMap(),
+    expandedRowIds: Set<String> = emptySet(),
+    onToggleRow: (String) -> Unit = {},
 ) {
     if (notStarted.isEmpty()) return
     item(key = "running:not-started-header") {
@@ -1079,19 +1204,62 @@ internal fun LazyListScope.runningNotStartedItems(
             key = { "running:not-started:${it.key}" },
         ) { entry ->
             val palette = PersonaTheme.palette
-            JRow(
-                title = entry.todo.title,
-                onClick = { openTask(host, entry.todo) },
-                modifier = Modifier.testTag("assistant-not-started-${entry.todo.id}"),
-                trailing = {
-                    Text(
-                        text = stringResource(persona.core.designsystem.R.string.designsystem_core_todo_not_started),
-                        style = PersonaTheme.type.micro,
-                        color = palette.ink3,
-                        maxLines = 1,
-                    )
-                },
+            val steps = rowStepsByTodo[entry.todo.id]?.takeIf { it.steps.isNotEmpty() }
+            val rowOpen = steps != null && entry.todo.id in expandedRowIds
+            val expandState = stringResource(
+                if (rowOpen) persona.core.designsystem.R.string.designsystem_expanded
+                else persona.core.designsystem.R.string.designsystem_collapsed,
             )
+            Column(Modifier.fillMaxWidth()) {
+                JRow(
+                    title = entry.todo.title,
+                    subtitle = steps?.count?.let { formatRowStepCount(it) },
+                    onClick = if (steps != null) ({ onToggleRow(entry.todo.id) }) else ({ openTask(host, entry.todo) }),
+                    modifier = Modifier
+                        .testTag("assistant-not-started-${entry.todo.id}")
+                        .then(if (steps != null) Modifier.semantics { stateDescription = expandState } else Modifier),
+                    chevron = false,
+                    trailing = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                        ) {
+                            Text(
+                                text = stringResource(persona.core.designsystem.R.string.designsystem_core_todo_not_started),
+                                style = PersonaTheme.type.micro,
+                                color = palette.ink3,
+                                maxLines = 1,
+                            )
+                            JIcon(
+                                icon = when {
+                                    steps == null -> PersonaIcons.forward
+                                    rowOpen -> PersonaIcons.expand
+                                    else -> PersonaIcons.disclosure
+                                },
+                                contentDescription = null,
+                                size = Tokens.Size.markS,
+                                tint = palette.ink3,
+                                modifier = Modifier.testTag(
+                                    when {
+                                        steps == null -> "assistant-not-started-forward-${entry.todo.id}"
+                                        rowOpen -> "assistant-not-started-chevron-expanded-${entry.todo.id}"
+                                        else -> "assistant-not-started-chevron-collapsed-${entry.todo.id}"
+                                    },
+                                ),
+                                decorative = true,
+                            )
+                        }
+                    },
+                )
+                if (rowOpen && steps != null) {
+                    RowStepsBody(
+                        todo = entry.todo,
+                        steps = steps,
+                        onOpenTask = { openTask(host, it) },
+                        onOpenAgent = { host.onOpen(it) },
+                    )
+                }
+            }
         }
     }
 }

@@ -80,7 +80,7 @@ func (t *Teller) Round(gen uint64, rows func() []byte, plans func([]string) []by
 			k = &kept{}
 			t.trays[c] = k
 		}
-		k.tray = assistantwire.ConversationTray{Epoch: t.epoch, Rev: k.tray.Rev + 1, AsOf: int(in.Now.UnixMilli()), Entries: entries}
+		k.tray = assistantwire.ConversationTray{Epoch: t.epoch, Rev: k.tray.Rev + 1, AsOf: in.Now.UnixMilli(), Entries: entries}
 		k.entries, k.empty = b, emptyEntries(entries)
 		out = append(out, assistantwire.ConversationTrayEvent{Type: assistantwire.ConversationTrayChanged, Conversation: c, Tray: k.tray})
 	}

@@ -79,6 +79,7 @@
     <string name="chat_tray_overview_external_wait">等待外部进展</string>
     <string name="chat_tray_overview_open_agent">查看 Agent</string>
     <string name="chat_tray_overview_open_agent_desc">打开对应 Agent 详情页</string>
+    <string name="chat_tray_subtask_open_agent">打开「%1$s」的 Agent 对话</string>
     <string name="chat_tray_queued">排队中</string>
     <string name="chat_tray_overview_queued_group">排队中（%1$d 项）</string>
     <string name="chat_tray_queued_after">排队中 · 等待前置：%1$s</string>

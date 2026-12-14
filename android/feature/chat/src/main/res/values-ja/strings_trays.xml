@@ -79,6 +79,7 @@
     <string name="chat_tray_overview_external_wait">外部の更新待ち</string>
     <string name="chat_tray_overview_open_agent">Agent</string>
     <string name="chat_tray_overview_open_agent_desc">Agentの詳細を開く</string>
+    <string name="chat_tray_subtask_open_agent">%1$s の Agent 会話を開く</string>
     <string name="chat_tray_queued">待機中</string>
     <string name="chat_tray_overview_queued_group">待機中（%1$d件）</string>
     <string name="chat_tray_queued_after">待機中 · 前提待ち：%1$s</string>
