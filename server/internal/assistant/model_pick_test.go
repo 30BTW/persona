@@ -543,7 +543,13 @@ func TestSendRefusesWhenModelPickBookCannotBeRead(t *testing.T) {
 
 	t.Run("pick book setting unreadable", func(t *testing.T) {
 		s, f := pickFixture(t)
-		again := newServiceOn(t, f, unreadablePickStore{Store: s.store()})
+		base := s.store()
+		again := newServiceOn(t, f, &storeOver{Store: base, setting: func(ctx context.Context, key string, dst any) (bool, error) {
+			if key == models.ModelPicksKey {
+				return false, errors.New("db unavailable")
+			}
+			return base.Setting(ctx, key, dst)
+		}})
 		f.setSessions("server", proto.Session{SessionID: "main", Assistant: true, Launcher: "claude"})
 		_, err := send(t, again, "main", map[string]any{})
 		if err == nil {
@@ -605,15 +611,6 @@ func TestSendRefusesWhenModelPickBookCannotBeRead(t *testing.T) {
 			t.Fatalf("readModelPick err = %q (en=%q), want %q without raw DB error", err.Error(), got, wantEn)
 		}
 	})
-}
-
-type unreadablePickStore struct{ Store }
-
-func (u unreadablePickStore) Setting(ctx context.Context, key string, dst any) (bool, error) {
-	if key == models.ModelPicksKey {
-		return false, errors.New("db unavailable")
-	}
-	return u.Store.Setting(ctx, key, dst)
 }
 
 type unreadableLogicalPickStore struct {

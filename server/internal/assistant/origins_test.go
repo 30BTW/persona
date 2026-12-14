@@ -462,27 +462,22 @@ func TestOriginsSkipAndPruneAgentIntroducedSessionsInAssistantDir(t *testing.T) 
 	}
 }
 
-type originFailStore struct {
-	Store
-	err error
-}
-
-func (st *originFailStore) PutSetting(ctx context.Context, key string, val any) error {
-	if key == originsKey && st.err != nil {
-		return st.err
-	}
-	return st.Store.PutSetting(ctx, key, val)
-}
-
 func TestBackfillOriginsRollsBackOnSaveError(t *testing.T) {
-	st := &originFailStore{Store: &memStore{}}
+	var saveErr error
+	base := &memStore{}
+	st := &storeOver{Store: base, putSetting: func(ctx context.Context, key string, val any) error {
+		if key == originsKey && saveErr != nil {
+			return saveErr
+		}
+		return base.PutSetting(ctx, key, val)
+	}}
 	s, f := originBackfillFixture(t, st, "sub")
 	rows := []proto.Session{{SessionID: "sub"}, {SessionID: "real", Assistant: true, Title: "Ordinary chat"}}
 	rows[0].SetAgentIntroduced(true)
-	st.err = errors.New("db write failed")
+	saveErr = errors.New("db write failed")
 	for _, list := range [][]proto.Session{rows[:1], rows} {
-		if _, err := s.backfillOrigins(t.Context(), "server", list, false); !errors.Is(err, st.err) {
-			t.Fatalf("backfill error = %v, want %v", err, st.err)
+		if _, err := s.backfillOrigins(t.Context(), "server", list, false); !errors.Is(err, saveErr) {
+			t.Fatalf("backfill error = %v, want %v", err, saveErr)
 		}
 		s.publish(t.Context())
 		sub, _ := originOf(f, "sub")
@@ -491,7 +486,7 @@ func TestBackfillOriginsRollsBackOnSaveError(t *testing.T) {
 			t.Fatalf("after failed save: sub = %q, real = %q", sub, real)
 		}
 	}
-	st.err = nil
+	saveErr = nil
 	if res, err := s.backfillOrigins(t.Context(), "server", rows, false); err != nil || res.Filled[OriginUser] != 1 {
 		t.Fatalf("retry after save failure: %+v, %v", res, err)
 	}

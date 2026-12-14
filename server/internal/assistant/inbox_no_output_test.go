@@ -18,28 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-type inboxRetryFailStore struct {
-	Store
-	fail         atomic.Bool
-	failFeed     atomic.Bool
-	feedFailures atomic.Int32
-}
-
-func (s *inboxRetryFailStore) PutSetting(ctx context.Context, key string, value any) error {
-	if s.fail.Load() && key == taskTurnsKey {
-		return errors.New("retry ledger unavailable")
-	}
-	return s.Store.PutSetting(ctx, key, value)
-}
-
-func (s *inboxRetryFailStore) AppendFeed(ctx context.Context, row db.FeedRow) error {
-	if s.failFeed.Load() && row.Kind == feedRouted {
-		s.feedFailures.Add(1)
-		return errors.New("routed feed unavailable")
-	}
-	return s.Store.AppendFeed(ctx, row)
-}
-
 func inboxRetryEvent(todo, key string) superviseSignal {
 	return superviseSignal{Todo: todo, Kind: sigInbox, Key: key, Inbox: &prompts.SuperviseInbox{
 		Item: "github:pr12", Title: "Review", Sender: "reviewer", Preview: "Please fix the interleaved batch.",
@@ -201,18 +179,27 @@ func TestInboxNoOutputRedeliveryFeedFailureWaitsForActualTurn(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			st := &inboxRetryFailStore{Store: repositorystore.New(todoTestDB(t))}
+			var failFeed atomic.Bool
+			var feedFailures atomic.Int32
+			base := repositorystore.New(todoTestDB(t))
+			st := &storeOver{Store: base, appendFeed: func(ctx context.Context, row db.FeedRow) error {
+				if failFeed.Load() && row.Kind == feedRouted {
+					feedFailures.Add(1)
+					return errors.New("routed feed unavailable")
+				}
+				return base.AppendFeed(ctx, row)
+			}}
 			s, f, todo := inboxRetryService(t, st)
 			g := inboxRetryEvent(todo.ID, "review-1")
 			s.inboxToAgent(ctx, g)
 			sent := sentToAgent(f)
 			prompt, before := sent[len(sent)-1], len(sent)
 			id := namedClientID("task inbox\n" + todo.ID + "\n" + g.Key)
-			st.failFeed.Store(true)
+			failFeed.Store(true)
 			inboxRetryTurn(s, f, "empty-1", prompt, "", 10)
-			if got := len(sentToAgent(f)); got != before+1 || st.feedFailures.Load() != 1 {
+			if got := len(sentToAgent(f)); got != before+1 || feedFailures.Load() != 1 {
 				t.Fatalf("redelivery not accepted before the feed failed: sends=%d, feed failures=%d",
-					got, st.feedFailures.Load())
+					got, feedFailures.Load())
 			}
 			if got := unhandledInboxSignals(s); len(got) != 0 {
 				t.Fatalf("accepted redelivery was reported as failed before its turn ended: %+v", got)
@@ -367,12 +354,19 @@ func TestInboxNoOutputRetryRespectsAnOwnerWait(t *testing.T) {
 }
 
 func TestInboxNoOutputPersistenceFailureStillNamesEvent(t *testing.T) {
-	st := &inboxRetryFailStore{Store: repositorystore.New(todoTestDB(t))}
+	var fail atomic.Bool
+	base := repositorystore.New(todoTestDB(t))
+	st := &storeOver{Store: base, putSetting: func(ctx context.Context, key string, value any) error {
+		if fail.Load() && key == taskTurnsKey {
+			return errors.New("retry ledger unavailable")
+		}
+		return base.PutSetting(ctx, key, value)
+	}}
 	s, f, todo := inboxRetryService(t, st)
 	s.inboxToAgent(context.Background(), inboxRetryEvent(todo.ID, "review-1"))
 	sent := sentToAgent(f)
 	prompt, before := sent[len(sent)-1], len(sent)
-	st.fail.Store(true)
+	fail.Store(true)
 	inboxRetryTurn(s, f, "empty-write-failed", prompt, "", 10)
 	if got := len(sentToAgent(f)); got != before {
 		t.Fatalf("redelivered without a persisted retry budget: sends=%d", got)
@@ -381,7 +375,7 @@ func TestInboxNoOutputPersistenceFailureStillNamesEvent(t *testing.T) {
 	if len(signals) != 1 || signals[0].Inbox.Sender != "reviewer" || !strings.Contains(signals[0].Detail, "could not be saved") {
 		t.Fatalf("ledger failure lost its source-bearing fallback: %+v", signals)
 	}
-	st.fail.Store(false)
+	fail.Store(false)
 }
 
 func TestInboxNoOutputEscalationDedupPersistsPerSource(t *testing.T) {
@@ -505,27 +499,20 @@ func TestInboxNoOutputEscalationDoesNotBlameReplacementAgent(t *testing.T) {
 	}
 }
 
-type inboxEscalationStore struct {
-	Store
-	queueDown atomic.Bool
-}
-
-func (s *inboxEscalationStore) Setting(ctx context.Context, key string, value any) (bool, error) {
-	if key == relayKey && s.queueDown.Load() {
-		return false, errors.New("synthetic queue admission failure")
-	}
-	return s.Store.Setting(ctx, key, value)
-}
-
-func (s *inboxEscalationStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == relayKey && s.queueDown.Load() {
-		return errors.New("synthetic queue admission failure")
-	}
-	return s.Store.PutSetting(ctx, key, value)
-}
-
 func TestInboxNoOutputEscalationFailedDispatchDoesNotConsumeNotice(t *testing.T) {
-	st := &inboxEscalationStore{Store: todoTestDB(t)}
+	var queueDown atomic.Bool
+	base := todoTestDB(t)
+	st := &storeOver{Store: base, setting: func(ctx context.Context, key string, value any) (bool, error) {
+		if key == relayKey && queueDown.Load() {
+			return false, errors.New("synthetic queue admission failure")
+		}
+		return base.Setting(ctx, key, value)
+	}, putSetting: func(ctx context.Context, key string, value any) error {
+		if key == relayKey && queueDown.Load() {
+			return errors.New("synthetic queue admission failure")
+		}
+		return base.PutSetting(ctx, key, value)
+	}}
 	s, f, todo := inboxRetryService(t, st)
 	ctx, now := context.Background(), time.Now()
 	s.inboxToAgent(ctx, inboxRetryEvent(todo.ID, "review-1"))
@@ -534,14 +521,14 @@ func TestInboxNoOutputEscalationFailedDispatchDoesNotConsumeNotice(t *testing.T)
 	inboxRetryTurn(s, f, "empty-1", prompt, "", 10)
 	inboxRetryTurn(s, f, "empty-2", prompt, "", 20)
 	failure := unhandledInboxSignals(s)[0]
-	st.queueDown.Store(true)
+	queueDown.Store(true)
 	f.mu.Lock()
 	f.failAssistant = errors.New("synthetic supervisor dispatch failure")
 	f.mu.Unlock()
 	if s.deliverDigest(ctx, s.settings(ctx), "conv1", []superviseSignal{failure}, "", now, time.Time{}) {
 		t.Fatal("failed dispatch and queue admission consumed the escalation")
 	}
-	st.queueDown.Store(false)
+	queueDown.Store(false)
 	f.mu.Lock()
 	f.failAssistant = nil
 	f.mu.Unlock()

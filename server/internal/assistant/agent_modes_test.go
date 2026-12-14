@@ -164,7 +164,7 @@ func TestAgentModesModelAndEffort(t *testing.T) {
 	t.Run("local nodeCall attaches AssistantModeActor for audit trail", func(t *testing.T) {
 		ft := newFleetTestNoStore(t)
 		d := &modeActorDevices{}
-		ft.s.devs = d
+		ft.s.devs = &devicesOver{Devices: &fakeDevices{}, callNode: d.callNode}
 		if err := ft.s.nodeCall(context.Background(), "box", DeviceSessionModes, map[string]any{
 			"session_id":      "s1abcdef01",
 			"permission_mode": "plan",

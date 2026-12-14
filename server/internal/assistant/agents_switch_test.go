@@ -392,18 +392,6 @@ func holdFirstSwitch(t *testing.T, ft *fleetTest) (started <-chan struct{}, rele
 	return chStarted, release
 }
 
-type hookSwitchQueueStore struct {
-	Store
-	onPut func(key string, value any)
-}
-
-func (h *hookSwitchQueueStore) PutSetting(ctx context.Context, key string, value any) error {
-	if h.onPut != nil && key == switchQueueKey {
-		h.onPut(key, value)
-	}
-	return h.Store.PutSetting(ctx, key, value)
-}
-
 // A newer agents_switch queued while an earlier queued switch is executing moveAgent must not be deleted
 // or stalled by the earlier switch's completion cleanup (#16110).
 func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
@@ -675,15 +663,13 @@ func TestRunQueuedSwitchPreservesNewerQueuedSwitch(t *testing.T) {
 		release := func() { once.Do(func() { close(releaseFirstPut) }) }
 		t.Cleanup(release)
 		var puts atomic.Int32
-		st := &hookSwitchQueueStore{
-			Store: base,
-			onPut: func(string, any) {
-				if puts.Add(1) == 1 {
-					close(putEntered)
-					<-releaseFirstPut
-				}
-			},
-		}
+		st := &storeOver{Store: base, putSetting: func(ctx context.Context, key string, value any) error {
+			if key == switchQueueKey && puts.Add(1) == 1 {
+				close(putEntered)
+				<-releaseFirstPut
+			}
+			return base.PutSetting(ctx, key, value)
+		}}
 		ft, _ := switchRigOn(t, st)
 		const id = "s1save0001"
 		k := switchKey("mac", id)

@@ -413,7 +413,7 @@ func TestRunDueClaimedDispatchRecoversDeliveryUnknownWithoutResend(t *testing.T)
 			}
 
 			// First recovery attempt fails runsKey write: wait must remain fenced (Unknown=true) and not notify twice.
-			failedWrite := &failOnePutStore{Store: st, key: schedule.RunsKey}
+			failedWrite := failOnePut(st, schedule.RunsKey)
 			second := newServiceOn(t, n, failedWrite)
 			if second.schedule().RestoreDelayedWaits(context.Background()) {
 				t.Fatal("restoreDelayedWaits unexpectedly succeeded when runsKey write failed")

@@ -368,24 +368,23 @@ func TestOutboundPromiseExplicitGitHubReceipt(t *testing.T) {
 	}
 }
 
-type outwardReceiptFailStore struct {
-	Store
-	writes int
-}
-
-func (st *outwardReceiptFailStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == "assistant.outbound_commitments" {
-		st.writes++
-		if st.writes == 2 {
-			return errors.New("receipt write unavailable")
+// outwardReceiptFail is a memory store whose second write of the outbound commitments fails.
+func outwardReceiptFail() *storeOver {
+	base, writes := &memStore{}, 0
+	return &storeOver{Store: base, putSetting: func(ctx context.Context, key string, value any) error {
+		if key == "assistant.outbound_commitments" {
+			writes++
+			if writes == 2 {
+				return errors.New("receipt write unavailable")
+			}
 		}
-	}
-	return st.Store.PutSetting(ctx, key, value)
+		return base.PutSetting(ctx, key, value)
+	}}
 }
 
 func TestOutboundPromiseRetriesOnlyBookkeepingAfterSentReceiptFailure(t *testing.T) {
 	ctx := context.Background()
-	st := &outwardReceiptFailStore{Store: &memStore{}}
+	st := outwardReceiptFail()
 	s, _, run, posts := outwardBot(t, st)
 	sendOutwardBot(t, s, run, "I'll share the results later.")
 	initial := outwardReceipts(t, st)
@@ -401,7 +400,7 @@ func TestOutboundPromiseRetriesOnlyBookkeepingAfterSentReceiptFailure(t *testing
 
 func TestOutboundPromiseUncertainReceiptAfterRestartRequiresSourceReadback(t *testing.T) {
 	ctx := context.Background()
-	st := &outwardReceiptFailStore{Store: &memStore{}}
+	st := outwardReceiptFail()
 	s, _, run, _ := outwardBot(t, st)
 	sendOutwardBot(t, s, run, "I'll share the results later.")
 	restarted, _, _, posts := outwardBot(t, st)
@@ -887,7 +886,7 @@ func TestOutboundPromiseReceiptRetriesIncompleteAttachment(t *testing.T) {
 
 func TestOutboundPromiseReceiptRetryPreservesKnownDeliveryTime(t *testing.T) {
 	ctx := context.Background()
-	st := &outwardReceiptFailStore{Store: &memStore{}}
+	st := outwardReceiptFail()
 	s, _ := newQuietServiceOn(t, st)
 	holdDigest(s)
 	task, err := s.createTodo(ctx, "Example follow-up", "", "conv1", "")

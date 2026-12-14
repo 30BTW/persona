@@ -545,18 +545,16 @@ func TestReceiptRecheckNewGenerationReplacesLocalTimer(t *testing.T) {
 	})
 }
 
-type failOnePutStore struct {
-	Store
-	key    string
-	failed bool
-}
-
-func (st *failOnePutStore) PutSetting(ctx context.Context, key string, value any) error {
-	if key == st.key && !st.failed {
-		st.failed = true
-		return errors.New("run history write failed")
-	}
-	return st.Store.PutSetting(ctx, key, value)
+// failOnePut is st whose first write of key fails.
+func failOnePut(st Store, key string) *storeOver {
+	failed := false
+	return &storeOver{Store: st, putSetting: func(ctx context.Context, k string, value any) error {
+		if k == key && !failed {
+			failed = true
+			return errors.New("run history write failed")
+		}
+		return st.PutSetting(ctx, k, value)
+	}}
 }
 
 func TestUnknownRetryOutcomeRetriesFailedRunSave(t *testing.T) {
@@ -565,7 +563,7 @@ func TestUnknownRetryOutcomeRetriesFailedRunSave(t *testing.T) {
 	if _, ok, err := first.schedule().ClaimDelayedWait(context.Background(), w.ID, "interrupted", time.Now()); err != nil || !ok {
 		t.Fatalf("claim = %v, %v", ok, err)
 	}
-	failedWrite := &failOnePutStore{Store: st, key: schedule.RunsKey}
+	failedWrite := failOnePut(st, schedule.RunsKey)
 	second := newServiceOn(t, n, failedWrite)
 	second.schedule().RestoreDelayedWaits(context.Background())
 	doc, err := second.schedule().ReadDelayedWaits(context.Background())
@@ -738,32 +736,24 @@ func (st *compareValueGate) CompareSetting(ctx context.Context, key string, revi
 	return st.Store.(schedule.DelayedWaitCAS).CompareSetting(ctx, key, revision, value)
 }
 
-type failFirstSettingStore struct {
-	Store
-	failed chan struct{}
-	fail   bool
-}
-
-func (st *failFirstSettingStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == schedule.DelayedWaitsKey && st.fail {
-		st.fail = false
-		close(st.failed)
-		return false, errors.New("database unavailable")
-	}
-	return st.Store.Setting(ctx, key, out)
-}
-
 func TestDelayedWaitsRecoveryLoopRetriesStoreFailure(t *testing.T) {
 	st := withDelayedWaitCAS(&memStore{})
 	_, n, _ := newDelayedRetryFixture(t, st)
-	flaky := &failFirstSettingStore{Store: st, failed: make(chan struct{}), fail: true}
-	second := newServiceOn(t, n, flaky)
+	failed, fail := make(chan struct{}), true
+	second := newServiceOn(t, n, &storeOver{Store: st, setting: func(ctx context.Context, key string, out any) (bool, error) {
+		if key == schedule.DelayedWaitsKey && fail {
+			fail = false
+			close(failed)
+			return false, errors.New("database unavailable")
+		}
+		return st.Setting(ctx, key, out)
+	}})
 	setTasks(second, schedule.Task{ID: "p", Prompt: "go", Repeat: schedule.RepeatInterval, EveryMinutes: 30,
 		At: time.Now().Add(time.Hour), Enabled: true, MachineID: "server"})
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go second.Run(ctx)
-	<-flaky.failed
+	<-failed
 	waitFor(t, "the restored retry after the store recovers", func() bool { return n.sent() == 1 })
 }
 

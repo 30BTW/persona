@@ -532,19 +532,6 @@ func TestExternalClearRetryUsesTheSameServerOwnedSession(t *testing.T) {
 	}
 }
 
-type externalReservationStore struct {
-	Store
-	afterHandoff func(context.Context)
-}
-
-func (st externalReservationStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	ok, err := st.Store.Setting(ctx, key, out)
-	if key == mainHandoffKey && err == nil {
-		st.afterHandoff(ctx)
-	}
-	return ok, err
-}
-
 func TestExternalClearRetryCannotOverwriteConcurrentPick(t *testing.T) {
 	s, f, l := externalPickFixture(t)
 	original := pickExternal(t, s, l, "vendor/model-one")
@@ -582,10 +569,12 @@ func TestExternalClearRetryCannotOverwriteConcurrentPick(t *testing.T) {
 	var arm, blocked atomic.Bool
 	waiting, releaseRetry := make(chan struct{}), make(chan struct{})
 	base := s.store()
-	wrapped := externalReservationStore{Store: base, afterHandoff: func(ctx context.Context) {
-		if ctx.Value(retryKey{}) == true && !blocked.Load() {
+	wrapped := &storeOver{Store: base, setting: func(ctx context.Context, key string, out any) (bool, error) {
+		ok, err := base.Setting(ctx, key, out)
+		if key == mainHandoffKey && err == nil && ctx.Value(retryKey{}) == true && !blocked.Load() {
 			arm.Store(true)
 		}
+		return ok, err
 	}}
 	s.setStore(func() Store {
 		if arm.CompareAndSwap(true, false) {
@@ -707,15 +696,6 @@ func TestExternalRelaysFailClosedBeforeTheOldOrdinaryConversationRuns(t *testing
 	}
 }
 
-type externalPickUnreadableStore struct{ Store }
-
-func (st externalPickUnreadableStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == models.ModelPicksKey {
-		return false, errors.New("example selection store unavailable")
-	}
-	return st.Store.Setting(ctx, key, out)
-}
-
 func TestExternalRelayUnreadablePickBookDoesNotUseTheOldConnection(t *testing.T) {
 	s, f, l := externalPickFixture(t)
 	pickExternal(t, s, l, "vendor/model-one")
@@ -725,7 +705,13 @@ func TestExternalRelayUnreadablePickBookDoesNotUseTheOldConnection(t *testing.T)
 		f.sessions["server"][i].MachineID = "server"
 	}
 	f.mu.Unlock()
-	again := newServiceOn(t, f, externalPickUnreadableStore{Store: s.store()})
+	base := s.store()
+	again := newServiceOn(t, f, &storeOver{Store: base, setting: func(ctx context.Context, key string, out any) (bool, error) {
+		if key == models.ModelPicksKey {
+			return false, errors.New("example selection store unavailable")
+		}
+		return base.Setting(ctx, key, out)
+	}})
 	out, err := again.toolConversationSend(t.Context(), "side", json.RawMessage(`{"id":"main","text":"sample relay"}`))
 	if err == nil || strings.Contains(out, "Sent") {
 		t.Fatalf("an unreadable external pick fell back during relay: %q %v", out, err)

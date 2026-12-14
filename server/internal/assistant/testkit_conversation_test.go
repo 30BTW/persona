@@ -1477,6 +1477,48 @@ func planArgsWithOverrides(t *testing.T, overrides map[string]any) json.RawMessa
 	return raw
 }
 
+// storeOver is a Store with some methods replaced, the shared type of the tests' failing, held or watched stores (each
+// type that embeds Store costs the test binary a compiled wrapper per method): a func field set runs instead of the
+// method of its name, and passes through by calling the store itself; a nil one runs the Store's own.
+type storeOver struct {
+	Store
+	setting    func(ctx context.Context, key string, out any) (bool, error)
+	putSetting func(ctx context.Context, key string, v any) error
+	appendFeed func(ctx context.Context, row db.FeedRow) error
+}
+
+func (o *storeOver) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if o.setting != nil {
+		return o.setting(ctx, key, out)
+	}
+	return o.Store.Setting(ctx, key, out)
+}
+func (o *storeOver) PutSetting(ctx context.Context, key string, v any) error {
+	if o.putSetting != nil {
+		return o.putSetting(ctx, key, v)
+	}
+	return o.Store.PutSetting(ctx, key, v)
+}
+func (o *storeOver) AppendFeed(ctx context.Context, row db.FeedRow) error {
+	if o.appendFeed != nil {
+		return o.appendFeed(ctx, row)
+	}
+	return o.Store.AppendFeed(ctx, row)
+}
+
+// devicesOver is a Devices whose CallNode a test replaces, as storeOver is for a Store: a nil callNode runs its own.
+type devicesOver struct {
+	Devices
+	callNode func(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error)
+}
+
+func (o *devicesOver) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
+	if o.callNode != nil {
+		return o.callNode(ctx, id, method, params)
+	}
+	return o.Devices.CallNode(ctx, id, method, params)
+}
+
 type switchGateMemStore struct {
 	Store
 	logicalSwitchStore
