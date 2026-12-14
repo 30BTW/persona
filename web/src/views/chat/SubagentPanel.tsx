@@ -432,7 +432,7 @@ function SubagentPanelView({
           <AgentMark agent={agent.agent} label={agent.label} size={13} decorative />
           {provenance && <span data-subagent-provenance className="sr-only">{provenance}</span>}
         </span>
-        <h2 className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink" title={provenance ? `${title} · ${provenance}` : title}>
+        <h2 className="min-w-0 flex-1 truncate text-sm font-medium text-ink" title={provenance ? `${title} · ${provenance}` : title}>
           {title}
         </h2>
         <span
