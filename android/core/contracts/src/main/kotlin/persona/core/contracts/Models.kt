@@ -733,8 +733,12 @@ data class Session(
     @SerialName("assistant") val assistant: Boolean = false,
     /** The hub says the session matches an Agent directory hide rule. Older hubs leave this out. */
     @SerialName("hidden_by_directory") val hiddenByDirectory: Boolean = false,
-    /** An assistant conversation put away (POST /api/v1/assistant/conversations/{id}/archive): kept, not listed. */
+    /** A conversation put away in the archive (kept, not listed in active history). */
     @SerialName("archived") val archived: Boolean = false,
+    /** When archive state last changed; absent on older hubs. */
+    @WireTime @SerialName("archive_changed_at") val archiveChangedAt: String? = null,
+    /** Who or what last archived or restored this Agent session; absent on older hubs. */
+    @SerialName("archive_source") val archiveSource: ArchiveSource? = null,
     /** Permanent manager tombstone (`DELETE /api/v1/assistant/conversations/{id}`): hidden from lists and read-only tombstones. */
     @SerialName("deleted") val deleted: Boolean = false,
     /** Guest assistant room (never rewindable; degrades edit to Edit as new, #18238). */
@@ -954,6 +958,8 @@ data class Session(
     @SerialName("service_tiers") val serviceTiers: List<ServiceTier> = emptyList(),
 ) {
     val key: SessionKey get() = SessionKey(machineId, sessionId)
+    /** True for an archived non-assistant Agent session kept outside the active list. */
+    val isArchivedAgent: Boolean get() = !assistant && archived
     /** True when the session was introduced by an agent or Persona manager rather than opened directly by the user. */
     val isAgentIntroduced: Boolean get() = agentIntroduced || isSubagent
     /** The listed ancestor's key (`folded_under_machine_id` when cross-machine, else `machine_id`); null when not folded. */

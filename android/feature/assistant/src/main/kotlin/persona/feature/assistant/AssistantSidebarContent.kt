@@ -70,6 +70,8 @@ class MergedSidebarContent(
     val agentsInFront: Boolean,
     val showKnowledge: Boolean,
     val herdrTabNameHubs: Set<String?> = emptySet(),
+    val searchAgentSessions: (suspend (query: String, limit: Int) -> persona.core.contracts.api.AgentSearchResult?)? = null,
+    val onSearchAgentSession: ((Session) -> Unit)? = null,
 )
 
 /** The real shared history remains available even while a secondary page hides the Assistant root. */
@@ -403,6 +405,13 @@ fun AssistantSidebarContent(
                 fullSearchOpen = false
                 if (merged != null) merged.onSearchAgent(key) else onOpenAgent?.invoke(key)
             }),
+            agentSearch = merged?.searchAgentSessions,
+            onOpenAgentSession = merged?.onSearchAgentSession?.let { open ->
+                { session ->
+                    fullSearchOpen = false
+                    open(session)
+                }
+            },
         )
     }
     ConversationHistoryDialogs(history, received.conversations, operationScope, onOpen = onOpen,

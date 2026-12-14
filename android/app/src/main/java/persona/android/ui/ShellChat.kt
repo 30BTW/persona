@@ -57,11 +57,14 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
         return
     }
     val sessions by session.sessions.sessions.collectAsStateWithLifecycle()
+    val agentsWiringState by session.agentsWiring.state.collectAsStateWithLifecycle()
+    val archives = agentsWiringState.archives
     val routingConnection = wiring?.connection ?: session.connection
     val routingState by routingConnection.state.collectAsStateWithLifecycle()
     val routingFeatures = routingConnection.lastHello?.features.orEmpty()
     val home = rememberChildSessionHome(SessionKey(route.machineId, route.sessionId), sessions, actions,
-        routingFeatures, routingState == ConnectionState.Online, side = route.side, directSubagent = route.subagentDetail)
+        routingFeatures, routingState == ConnectionState.Online, side = route.side, directSubagent = route.subagentDetail,
+        archives = archives)
     // A link to a side session (#7944: a notification, Needs you, a search hit) opens its parent, then the side over it,
     // once: Back from the side comes to the parent.
     val landedSide = remember(home, sessions, routingFeatures) { home.shownSide(sessions, routingFeatures) }
@@ -223,7 +226,8 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                     replyTranslationMode = translationPrefs?.replyMode ?: ReplyTranslationMode.Bilingual,
                     onReplyTranslationModeChange = translationSettings?.let { settings ->
                         { mode -> settings.update { it.copy(replyMode = mode) } }
-                    }),
+                    },
+                    archives = archives),
                 renderStyle = if (assistant) ChatRenderStyle.Assistant else ChatRenderStyle.Agent,
                 composerState = composer, composerService = wiring?.composer,
                 onDraftChanged = editor?.let { it::changed },

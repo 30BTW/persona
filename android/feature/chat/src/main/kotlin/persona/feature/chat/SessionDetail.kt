@@ -73,6 +73,9 @@ internal fun sessionWithDetail(row: Session, previous: Session?, info: SessionIn
         asks = row.asks ?: if (read != null) read.asks else held?.asks,
         undelivered = row.undelivered ?: if (read != null) read.undelivered else held?.undelivered,
         compaction = row.compaction ?: if (read != null) read.compaction else held?.compaction,
+        archiveSource = row.archiveSource ?: read?.archiveSource ?: info?.archiveSource ?: held?.archiveSource,
+        archiveChangedAt = row.archiveChangedAt ?: read?.archiveChangedAt ?: info?.archiveChangedAt ?: held?.archiveChangedAt,
+        readOnlyReason = row.readOnlyReason ?: read?.readOnlyReason ?: info?.readOnlyReason ?: held?.readOnlyReason,
     )
 }
 
@@ -99,7 +102,7 @@ internal class SessionDetailObservations(private val key: SessionKey) {
     suspend fun read(row: Session, actions: ChatActions, trackSwitch: Boolean, sessions: SessionsRepository? = null) {
         val ticket = ++request
         val optimisticBefore = sessions?.optimisticUndeliveredVersion(row.machineId) ?: 0L
-        val complete = actions.completeRow(row) ?: return
+        val complete = actions.completeRow(row, includeArchived = true) ?: return
         if (request != ticket || complete.key != key || complete.waiting != null) return
         completeRow = complete
         if (trackSwitch) acceptSwitch(complete)

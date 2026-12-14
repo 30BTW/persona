@@ -105,6 +105,10 @@ data class ChatChromeBindings(
     val replyTranslationMode: persona.core.contracts.api.ReplyTranslationMode =
         persona.core.contracts.api.ReplyTranslationMode.Bilingual,
     val onReplyTranslationModeChange: ((persona.core.contracts.api.ReplyTranslationMode) -> Unit)? = null,
+    /** Archived Agent restore service for archived Agent transcripts; null when unavailable. */
+    val archives: persona.core.contracts.api.AgentArchives? = null,
+    /** Called after restoring an archived Agent from its transcript notice so callers can refresh or leave preview. */
+    val onArchivedRestored: ((SessionKey) -> Unit)? = null,
     /** Skill catalog queries scoped to this conversation's hub group; null when unavailable. */
     val skillCatalog: persona.core.contracts.api.SkillCatalogApi? = null,
 )

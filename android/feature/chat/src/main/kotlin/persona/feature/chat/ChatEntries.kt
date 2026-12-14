@@ -209,6 +209,8 @@ fun ChatDestination(
     /** A Health conversation identified by its host even while its live session row is still loading. */
     healthChat: Boolean = false,
     onLatestItemChanged: ((Item?) -> Unit)? = null,
+    archives: persona.core.contracts.api.AgentArchives? = null,
+    onArchivedRestored: ((SessionKey) -> Unit)? = null,
 ) {
     val context = LocalContext.current.applicationContext
     val services = remember(context) { EntryPointAccessors.fromApplication(context, ChatServices::class.java) }
@@ -222,7 +224,7 @@ fun ChatDestination(
     val routingState = wiring?.connection?.state?.collectAsStateWithLifecycle()?.value
     val features = wiring?.connection?.lastHello?.features.orEmpty()
     val home = rememberChildSessionHome(requested, metadata, wiring?.actions, features,
-        routingState == ConnectionState.Online, side = route.side)
+        routingState == ConnectionState.Online, side = route.side, archives = archives)
     // A link to a side session (#7944) opens its parent, then the side's own chat over it, once.
     val landedSide = remember(home, metadata, features) { home.shownSide(metadata, features)?.takeUnless { historyReadOnly } }
     var sideShown by androidx.compose.runtime.saveable.rememberSaveable(route.machineId, route.sessionId) { mutableStateOf(false) }
@@ -345,6 +347,8 @@ fun ChatDestination(
                     handoffTasks = wiring?.tasks,
                     handoffManager = managerId.orEmpty(),
                     assistantManagement = assistantManagement,
+                    archives = archives,
+                    onArchivedRestored = onArchivedRestored,
                     collaborationRolesEnabled = collaborationRoles,
                     execution = executionConfig,
                     mainConversation = assistantSnapshot.mainSession?.sessionId,

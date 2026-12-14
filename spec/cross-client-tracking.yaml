@@ -873,14 +873,14 @@ items:
         status: shipped
         note: Resolves cold-start archive links, including short IDs, with archive-aware exact lookup and an older-hub `/info` fallback. Unified Agents search includes archived matches, and the archive list, transcript, and Session Overview show localized archive provenance.
       android:
-        status: gap
-        note: Provides `AgentArchivesScreen` browsing, but lacks `include_archived=1` cold-start deep-link resolution and unified archived search parity.
+        status: shipped
+        note: Resolves cold-start archived Agent deep links (including short IDs) via `include_archived=1` with an older-hub `/info` fallback, queries unified Agents search with `include_archived=1` across single- and multi-hub setups, and displays localized archive origin metadata with transcript Restore in `AgentArchivesScreen`, `ChatScreen`, and `SessionOverviewSheet`.
       harmony:
         status: shipped
         note: "`AssistantSearch.ts`, `ClientModel.ets`, `AgentWorkspace.ets`, and `Conversation.ets` resolve cold-start archived deep links via `include_archived=1` (with `/info` fallback), render archive origin metadata, and include archived matches in unified search."
     exit_bar: Cold-start deep links to archived Agents open directly with origin metadata, and unified search returns archived matches via `include_archived=1` on iOS, Android, and Harmony.
     evidence:
-      issues: [19902]
+      issues: [19902, 31537]
       paths:
         - server/internal/hub/sessions_archived.go
         - server/internal/sessionlist/index.go
@@ -891,6 +891,12 @@ items:
         - apple/Persona/App/HubPageRouting.swift
         - apple/Persona/Views/Assistant/AssistantFullSearch.swift
         - apple/Persona/Views/Chats/ArchivedAgentsView.swift
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/ArchiveSource.kt
+        - android/core/hub/src/main/kotlin/persona/core/hub/HttpChatActions.kt
+        - android/core/hub/src/main/kotlin/persona/core/hub/HubChatTransport.kt
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/ChildSessionCards.kt
+        - android/feature/chat/src/main/kotlin/persona/feature/chat/SessionOverviewSheet.kt
+        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantFullSearch.kt
         - android/feature/agents/src/main/kotlin/persona/feature/agents/AgentArchivesScreen.kt
         - harmony/entry/src/main/ets/core/AssistantSearch.ts
         - harmony/entry/src/main/ets/models/AgentWorkspace.ets

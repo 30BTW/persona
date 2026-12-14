@@ -315,6 +315,38 @@ internal class AgentsViewModel(
         launch { preferences.watchDisplaySettings(workspaceRefresh) }
         preferences.snapshots(pairingScope).collect { send(it) }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)
+    /** Hub-ranked archived Agent search hits (`include_archived=1`) for non-blank queries in the Agents search box. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val archivedSearchHits: StateFlow<List<Session>> = combine(
+        settings.map { Triple(it.query.trim(), it.machineFilter, it.quick) }.distinctUntilChanged(),
+        groupFilter,
+        assistant,
+        listPreferences.map { it.hiddenBotmuxHubs }.distinctUntilChanged(),
+    ) { (query, machine, quick), group, currentAssistant, hiddenBotmuxHubs ->
+        ArchivedSearchInput(query, machine, quick, group, currentAssistant, hiddenBotmuxHubs)
+    }.flatMapLatest { input ->
+        if (input.query.isEmpty() || input.quick != AgentQuickFilter.All) flowOf(emptyList())
+        else flow {
+            emit(emptyList())
+            if (listContext != kotlin.coroutines.EmptyCoroutineContext) kotlinx.coroutines.delay(200)
+            val result = try {
+                repository.searchAgentSessions(input.query, limit = 50, includeArchived = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            val activeKeys = repository.sessions.value.mapTo(mutableSetOf()) { it.key }
+            val hits = result?.sessions.orEmpty().filter { session ->
+                session.isArchivedAgent && !session.isSubagent && session.key !in activeKeys &&
+                    (!session.isBotmux || GroupKeys.namespaceOf(session.machineId) !in input.hiddenBotmuxHubs) &&
+                    (input.machine.isEmpty() || session.machineId == input.machine) &&
+                    (input.group == null || input.group.admits(session.machineId)) &&
+                    (input.assistant == null || input.assistant.ownsOn(session.machineId, session.manager))
+            }.distinctBy { it.key }
+            emit(hits)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     private val projectedPage = combine(renamer?.project(repository.sessions) ?: repository.sessions, repository.machines,
         listPreferences.combine(repository.listStatus) { prefs, status -> prefs to status },
         combine(settings, groupFilter, assistant, visibleChat, heldChat.combine(finishedChat, ::HeldChats)) { settings, group, assistant, visible, held -> HeldInputs(settings, group, assistant, visible, held) }
@@ -1287,6 +1319,15 @@ internal class AgentsViewModel(
         }
     }
 }
+
+private data class ArchivedSearchInput(
+    val query: String,
+    val machine: String,
+    val quick: AgentQuickFilter,
+    val group: GroupFilter?,
+    val assistant: persona.core.contracts.api.CurrentAssistant?,
+    val hiddenBotmuxHubs: Set<String?>,
+)
 
 /** As iOS AppModel.resolve: a changed dialog nudges, one already answered elsewhere plays nothing, the rest is an error. */
 internal fun answerFailureHaptic(error: Exception): Haptic? = when (error) {

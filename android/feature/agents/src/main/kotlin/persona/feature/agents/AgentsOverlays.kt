@@ -135,7 +135,11 @@ internal fun AgentsOverlaysHost(
         AgentArchivesScreen(archives, names, onBack = { showArchives = false }, onOpen = { archivePreview = it })
         archivePreview?.let { session -> JFullScreen({ archivePreview = null }) {
             persona.feature.chat.ChatDestination(ChatRoute(session.machineId, session.sessionId), navigator,
-                historyReadOnly = true, historySession = session, onHistoryBack = { archivePreview = null })
+                historyReadOnly = true, historySession = session, onHistoryBack = { archivePreview = null },
+                archives = archives.api, onArchivedRestored = {
+                    archivePreview = null
+                    archives.refresh()
+                })
         } }
     }
     if (historyMachine != null && historySession != null) {

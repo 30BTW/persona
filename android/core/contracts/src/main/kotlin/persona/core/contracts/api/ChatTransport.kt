@@ -16,6 +16,12 @@ interface ChatTransport {
     ): SessionListPage = throw SessionListsUnsupported()
     suspend fun sessionCounts(filter: SessionListFilter = SessionListFilter()): SessionListCounts =
         throw SessionListsUnsupported()
+    /** Ranked Agent search (`GET /api/v1/sessions?search=…`); null when unsupported by the hub. */
+    suspend fun searchAgentSessions(
+        query: String,
+        limit: Int = 50,
+        includeArchived: Boolean = false,
+    ): List<Session>? = null
     suspend fun items(session: SessionKey, query: ItemsQuery): ItemsResponse
     /** The session's recorded permission mode changes, oldest first; empty where the hub has no such record. */
     suspend fun modeChanges(session: SessionKey): List<ModeChange> = emptyList()

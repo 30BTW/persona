@@ -461,6 +461,8 @@ class HubChatRepository(
         override suspend fun deleteUndelivered(session: Session, messageId: String) = delegate.deleteUndelivered(session, messageId)
         override suspend fun info(session: Session) = delegate.info(session)
         override suspend fun completeRow(session: Session) = delegate.completeRow(session)
+        override suspend fun completeRow(session: Session, includeArchived: Boolean) =
+            delegate.completeRow(session, includeArchived)
         override suspend fun childRows(session: Session) = delegate.childRows(session)
         override suspend fun childPage(session: Session, since: String?) = delegate.childPage(session, since)
         override suspend fun interactionHistory(session: Session) = delegate.interactionHistory(session)

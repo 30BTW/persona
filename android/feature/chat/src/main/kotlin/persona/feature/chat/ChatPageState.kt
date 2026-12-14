@@ -739,11 +739,13 @@ internal fun rememberChatPageSession(key: SessionKey, chrome: ChatChromeBindings
     val listed = remember(listedSessions, key) { listedSessions.firstOrNull { it.key == key && it.waiting == null } }
     val needsSummaryDetail = !readOnly && row?.waiting != null
     val needsOptimisticReconcile = !readOnly && exact && optimisticUndelivered.isNotEmpty() && listed == null
+    val needsArchivedDetail = row?.isArchivedAgent == true || details.completeRow?.isArchivedAgent == true
     val refreshDetail: suspend () -> Unit = {
         val actions = chrome.actions
-        if (actions != null && row != null && exact &&
-            (trackSwitch || needsSummaryDetail || needsOptimisticReconcile)) {
-            details.read(row, actions, trackSwitch, sessions)
+        val target = row ?: details.completeRow ?: historySession?.takeIf { it.key == key }
+        if (actions != null && target != null &&
+            ((exact && (trackSwitch || needsSummaryDetail || needsOptimisticReconcile)) || needsArchivedDetail)) {
+            details.read(target, actions, trackSwitch, sessions)
         }
     }
     val refreshLatest by rememberUpdatedState(refreshDetail)
@@ -807,10 +809,12 @@ internal fun rememberChatPageSession(key: SessionKey, chrome: ChatChromeBindings
         }
     }
     val switch = details.switch.takeIf { trackSwitch }
+    val restoredComplete = details.completeRow?.takeIf { it.key == key && !it.isArchivedAgent }
     val liveSession = row?.let { listedRow ->
-        val merged = sessionWithDetail(listedRow, lastSession, detailInfo, details.completeRow)
+        val authoritative = if (listed == null && listedRow.isArchivedAgent && restoredComplete != null) restoredComplete else listedRow
+        val merged = sessionWithDetail(authoritative, lastSession, detailInfo, details.completeRow)
         switch?.over(merged) ?: merged
-    } ?: child?.let {
+    } ?: details.completeRow?.takeIf { it.key == key } ?: child?.let {
         parent?.copy(sessionId = it.sessionId, title = it.description?.takeIf(String::isNotBlank) ?: it.type,
             status = if (it.running) "working" else "done", state = if (it.running) "working" else "unread", subagents = emptyList(),
             queued = null, loop = null, background = null, pendingInteractions = 0)

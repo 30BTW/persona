@@ -545,6 +545,23 @@ data class CoreText(val key: Key, val args: List<Any> = emptyList()) {
         WorkflowKilled("Stopped"),
         WorkflowStalled("Gone quiet"),
         WorkflowAgentsDone("%2\$d/%1\$d agents done"),
+        ArchiveSourceNotRecorded("Not recorded"),
+        ArchiveSourceUser("Archived manually"),
+        ArchiveSourceUserClose("Closed and archived manually"),
+        ArchiveSourceUserForce("Force-archived manually"),
+        ArchiveSourceSpaceClose("Archived when the space closed"),
+        ArchiveSourceAssistant("Archived by the assistant"),
+        ArchiveSourceIdleExtension("Archived by extension “%1\$s”"),
+        ArchiveSourceIdle("Archived while idle"),
+        ArchiveSourceAutoClosed("Automatically archived after closing"),
+        ArchiveSourceTaskRetired("Automatically archived after the task finished"),
+        ArchiveSourceAutoActive("Automatically restored on new activity"),
+        ArchiveClientWeb("Web"),
+        ArchiveSourceLabel("Archive source"),
+        ArchiveReasonLabel("Archive reason"),
+        ArchivedBadge("Archived"),
+        ArchiveRestore("Restore"),
+        ArchiveRestored("Restored"),
     }
 
     /** The English words with [args] filled in, for logs and messages; the screen uses the app's resources. */

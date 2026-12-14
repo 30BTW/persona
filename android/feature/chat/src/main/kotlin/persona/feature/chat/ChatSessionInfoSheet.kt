@@ -17,6 +17,8 @@ import persona.core.contracts.DelegatedAnswer
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
 import persona.core.contracts.SessionInfo
+import persona.core.contracts.archiveReason
+import persona.core.contracts.localizedArchiveLabel
 import persona.core.contracts.parseTime
 import persona.core.designsystem.*
 import persona.core.domain.sort.isBotmux
@@ -106,7 +108,19 @@ internal fun sessionInfoSections(
     val branch = res.getString(R.string.chat_info_branch)
     val resume = res.getString(R.string.chat_info_resume_command)
     val mode = info.permissionMode.orSession(session.permissionMode)
+    val isArchived = session.isArchivedAgent || (info.archived == true && !session.assistant)
+    val archiveSource = info.archiveSource ?: session.archiveSource
+    val archiveReason = archiveSource.archiveReason(info.readOnlyReason ?: session.readOnlyReason, isArchived)
     return buildList {
+        if (isArchived || archiveSource != null) {
+            add(SessionInfoSection(res.getString(persona.core.designsystem.R.string.designsystem_core_archived_badge), listOfNotNull(
+                SessionInfoRow(res.getString(persona.core.designsystem.R.string.designsystem_core_archive_source_label),
+                    archiveSource.localizedArchiveLabel().resolve(res)),
+                archiveReason?.let { reason ->
+                    SessionInfoRow(res.getString(persona.core.designsystem.R.string.designsystem_core_archive_reason_label), reason)
+                },
+            )))
+        }
         session.todo?.let { todo ->
             add(SessionInfoSection(res.getString(R.string.chat_info_todo_section), listOf(
                 SessionInfoRow(res.getString(R.string.chat_info_todo), todo.title, copy = todo.id, onClick = onOpenTodo?.let { { it(todo.id) } })

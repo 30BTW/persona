@@ -49,6 +49,9 @@ import persona.core.contracts.Machine
 import persona.core.contracts.Session
 import persona.core.contracts.SessionInfo
 import persona.core.contracts.SessionKey
+import persona.core.contracts.archiveReason
+import persona.core.contracts.localizedArchiveLabel
+import persona.core.designsystem.resolve
 import persona.core.contracts.api.ChatActions
 import persona.core.contracts.api.HubConnection
 import persona.core.contracts.parseTime
@@ -571,7 +574,26 @@ internal fun overviewEnvironmentRows(
     val directoryLabel = res.getString(R.string.chat_info_directory)
     val branchLabel = res.getString(R.string.chat_info_branch)
     val resumeLabel = res.getString(R.string.chat_info_resume_command)
+    val isArchived = session.isArchivedAgent || (info?.archived == true && !session.assistant)
+    val archiveSource = info?.archiveSource ?: session.archiveSource
+    val archiveReason = archiveSource.archiveReason(info?.readOnlyReason ?: session.readOnlyReason, isArchived)
     return buildList {
+        if (isArchived || archiveSource != null) {
+            add(
+                SessionInfoRow(
+                    res.getString(persona.core.designsystem.R.string.designsystem_core_archive_source_label),
+                    archiveSource.localizedArchiveLabel().resolve(res),
+                ),
+            )
+            archiveReason?.let { reason ->
+                add(
+                    SessionInfoRow(
+                        res.getString(persona.core.designsystem.R.string.designsystem_core_archive_reason_label),
+                        reason,
+                    ),
+                )
+            }
+        }
         session.todo?.let { todo ->
             add(
                 SessionInfoRow(

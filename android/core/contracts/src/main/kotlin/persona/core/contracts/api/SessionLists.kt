@@ -113,3 +113,12 @@ class SessionListsUnsupported : Exception()
 
 /** The hub no longer retains the snapshot/checkpoint; callers must load a new baseline. */
 class SessionListExpired : Exception()
+
+/** Hub hello capability advertising ranked Agent search (`GET /api/v1/sessions?search=…`). */
+const val SESSIONS_SEARCH_FEATURE = "sessions_search"
+
+/** Ranked Agent search result across one or more hubs, tracking which hub namespaces answered. */
+data class AgentSearchResult(
+    val sessions: List<Session> = emptyList(),
+    val coveredNamespaces: Set<String?> = emptySet(),
+)

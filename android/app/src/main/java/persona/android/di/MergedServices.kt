@@ -118,6 +118,32 @@ internal fun mergedSessions(stacks: GroupStacks): SessionsRepository = object : 
             counts.copy(machine = counts.machine.mapKeys { (id, _) -> stack.names.machineId(id) })
         }
     }
+    override suspend fun searchAgentSessions(
+        query: String,
+        limit: Int,
+        includeArchived: Boolean,
+    ): AgentSearchResult? = coroutineScope {
+        val list = stacks.stacks.value
+        if (list.isEmpty()) return@coroutineScope null
+        val results = list.map { stack ->
+            async {
+                try {
+                    val answer = stack.repositories.sessions.searchAgentSessions(query, limit, includeArchived)
+                        ?: return@async null
+                    stack.names.namespace to answer.sessions.map(stack.names::session)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }.awaitAll().filterNotNull()
+        if (results.isEmpty()) null
+        else AgentSearchResult(
+            sessions = results.flatMap { it.second }.take(limit),
+            coveredNamespaces = results.mapTo(mutableSetOf()) { it.first },
+        )
+    }
     override suspend fun refresh() = stacks.forEach { it.repositories.sessions.refresh() }
     override suspend fun refreshMachine(machineId: String) = refreshOwnedSessions(machineId) { namespace, raw ->
         // Unlike the all-hubs refresh, this read proves this machine's own hub answered (#10671).
@@ -415,6 +441,8 @@ internal class MergedShellServices(private val stacks: GroupStacks) {
         override suspend fun deleteUndelivered(session: Session, messageId: String) = of(session).deleteUndelivered(session, messageId)
         override suspend fun info(session: Session) = of(session).info(session)
         override suspend fun completeRow(session: Session) = of(session).completeRow(session)
+        override suspend fun completeRow(session: Session, includeArchived: Boolean) =
+            of(session).completeRow(session, includeArchived)
         override suspend fun childRows(session: Session) = of(session).childRows(session)
         override suspend fun childPage(session: Session, since: String?) = of(session).childPage(session, since)
         override suspend fun interactionHistory(session: Session) = of(session).interactionHistory(session)

@@ -582,4 +582,21 @@
     <string name="designsystem_core_api_conversation_invalid_label">無効な会話</string>
     <string name="designsystem_core_api_images_too_large">この会話の画像が多すぎるか大きすぎるため、処理できませんでした。</string>
     <string name="designsystem_core_api_context_too_long">この会話はモデルのコンテキスト上限を超えています。</string>
+    <string name="designsystem_core_archive_source_not_recorded">記録なし</string>
+    <string name="designsystem_core_archive_source_user">手動でアーカイブ</string>
+    <string name="designsystem_core_archive_source_user_close">手動で終了してアーカイブ</string>
+    <string name="designsystem_core_archive_source_user_force">手動で強制アーカイブ</string>
+    <string name="designsystem_core_archive_source_space_close">スペースを閉じた際にアーカイブ</string>
+    <string name="designsystem_core_archive_source_assistant">アシスタントがアーカイブ</string>
+    <string name="designsystem_core_archive_source_idle_extension">拡張機能「%1$s」がアーカイブ</string>
+    <string name="designsystem_core_archive_source_idle">アイドル時にアーカイブ</string>
+    <string name="designsystem_core_archive_source_auto_closed">終了後の経過により自動アーカイブ</string>
+    <string name="designsystem_core_archive_source_task_retired">関連タスク完了後に自動アーカイブ</string>
+    <string name="designsystem_core_archive_source_auto_active">新しいアクティビティにより自動復元</string>
+    <string name="designsystem_core_archive_client_web">Web</string>
+    <string name="designsystem_core_archive_source_label">アーカイブ元</string>
+    <string name="designsystem_core_archive_reason_label">アーカイブ理由</string>
+    <string name="designsystem_core_archived_badge">アーカイブ済み</string>
+    <string name="designsystem_core_archive_restore">復元</string>
+    <string name="designsystem_core_archive_restored">復元しました</string>
 </resources>

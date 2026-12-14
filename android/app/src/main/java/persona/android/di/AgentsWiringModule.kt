@@ -136,6 +136,7 @@ private fun groupAgentsState(stack: GroupStack, assistant: AssistantConversation
                 available = { supported }, isCurrent = { current() && connection.route.value == route })
         }
         override suspend fun list() = archiveApi().list()
+        override suspend fun list(machineId: String?) = archiveApi().list(machineId)
         override suspend fun archive(key: SessionKey) = archiveApi().archive(key)
         override suspend fun restore(key: SessionKey) = archiveApi().restore(key)
     }

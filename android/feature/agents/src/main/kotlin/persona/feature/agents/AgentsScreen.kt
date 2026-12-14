@@ -198,6 +198,7 @@ internal fun AgentsScreen(
     val orcaRows by model.orcaWorkspaces.collectAsStateWithLifecycle()
     val worktrees = rememberOrcaWorktreeActions(LocalAgentCreationService.current, page.machines, orcaRows, model::refreshWorkspaceCatalog)
     val archives = model.archives
+    val archivedSearchHits by model.archivedSearchHits.collectAsStateWithLifecycle()
     val archiveState by (archives?.state ?: remember { kotlinx.coroutines.flow.MutableStateFlow(AgentArchiveSnapshot()) }).collectAsStateWithLifecycle()
     val showArchivesState = rememberSaveable { mutableStateOf(false) }
     var showArchives by showArchivesState
@@ -324,7 +325,9 @@ internal fun AgentsScreen(
     LaunchedEffect(model) { model.haptics.collect { haptics(it) } }
     val connectionDetails = persona.core.designsystem.rememberConnectionDetails(connection, ::connectionSettings, onRetry = model::refresh)
     fun openRow(row: AgentSession) {
-        if (!row.session.isLive) {
+        if (row.session.isArchivedAgent) {
+            open(row.session.key)
+        } else if (!row.session.isLive) {
             historyMachine = row.session.machineId
             historySession = row.session.sessionId
         } else {
@@ -688,7 +691,8 @@ internal fun AgentsScreen(
             // No session yet with a computer to start one on: the empty state's New session (and the star pill under it).
             val firstRun = page.allCount == 0 && page.settings.query.isEmpty() &&
                 !(page.machines.isEmpty() && page.settings.machineFilter.isEmpty())
-            if (page.loaded && page.list.groups.isEmpty()) item("empty") {
+            val showArchivedSearch = sidebar == null && page.settings.query.isNotBlank() && archivedSearchHits.isNotEmpty()
+            if (page.loaded && page.list.groups.isEmpty() && !showArchivedSearch) item("empty") {
                 // Three cases, as iOS: a search with no result (no New session, which read as if the agents were gone), no
                 // sessions at all, and a quick filter with nothing left (Show all).
                 when {
@@ -953,6 +957,23 @@ internal fun AgentsScreen(
                         AgentShowAllRow(entry.count, entry.expanded, onClick = { model.showAll(entry.group, !entry.expanded) },
                             modifier = if (slot != null) Modifier.repoCard(slot.first, slot.last) else Modifier, depth = slot?.level ?: entry.depth)
                     }
+                }
+            }
+            if (showArchivedSearch) {
+                item("archived-search-header", contentType = "section") {
+                    JSectionHeader(
+                        stringResource(persona.core.designsystem.R.string.designsystem_core_archived_badge),
+                        count = archivedSearchHits.size,
+                        countTone = Status.Idle,
+                    )
+                }
+                items(archivedSearchHits, key = { "archived-hit:${it.key.path}" }, contentType = { "archived-hit" }) { archived ->
+                    ArchivedAgentSearchRow(
+                        session = archived,
+                        machineName = names[archived.machineId],
+                        preferHerdrTabName = page.preferences.prefersHerdrTabName(archived),
+                        onClick = { open(archived.key) },
+                    )
                 }
             }
             if (paginationFooter) item("sessions-pagination", contentType = "pagination") {

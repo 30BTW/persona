@@ -15,7 +15,7 @@ import persona.core.contracts.Interaction
 
 val Session.hasSource: Boolean get() = !sourceKind.isNullOrEmpty()
 val Session.canRead: Boolean get() = !hasSource || capabilities?.read == true
-val Session.canSend: Boolean get() = !isStoppedAgent && (!hasSource || capabilities?.send == true)
+val Session.canSend: Boolean get() = !isArchivedAgent && !isStoppedAgent && (!hasSource || capabilities?.send == true)
 /**
  * Working only because background work (tasks, subagents, workflows, or waiting commands) outlived the foreground turn:
  * there is no active foreground turn to interrupt or queue behind (aligned with Web #17647 / #17656).

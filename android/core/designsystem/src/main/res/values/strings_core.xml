@@ -615,4 +615,21 @@
     <string name="designsystem_core_api_conversation_invalid_label">Invalid conversation</string>
     <string name="designsystem_core_api_images_too_large">This conversation has too many or too large pictures.</string>
     <string name="designsystem_core_api_context_too_long">This conversation has grown beyond the model’s context limit.</string>
+    <string name="designsystem_core_archive_source_not_recorded">Not recorded</string>
+    <string name="designsystem_core_archive_source_user">Archived manually</string>
+    <string name="designsystem_core_archive_source_user_close">Closed and archived manually</string>
+    <string name="designsystem_core_archive_source_user_force">Force-archived manually</string>
+    <string name="designsystem_core_archive_source_space_close">Archived when the space closed</string>
+    <string name="designsystem_core_archive_source_assistant">Archived by the assistant</string>
+    <string name="designsystem_core_archive_source_idle_extension">Archived by extension “%1$s”</string>
+    <string name="designsystem_core_archive_source_idle">Archived while idle</string>
+    <string name="designsystem_core_archive_source_auto_closed">Automatically archived after closing</string>
+    <string name="designsystem_core_archive_source_task_retired">Automatically archived after the task finished</string>
+    <string name="designsystem_core_archive_source_auto_active">Automatically restored on new activity</string>
+    <string name="designsystem_core_archive_client_web">Web</string>
+    <string name="designsystem_core_archive_source_label">Archive source</string>
+    <string name="designsystem_core_archive_reason_label">Archive reason</string>
+    <string name="designsystem_core_archived_badge">Archived</string>
+    <string name="designsystem_core_archive_restore">Restore</string>
+    <string name="designsystem_core_archive_restored">Restored</string>
 </resources>

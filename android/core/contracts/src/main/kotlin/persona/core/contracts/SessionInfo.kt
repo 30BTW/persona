@@ -34,6 +34,10 @@ data class SessionInfo(
     @SerialName("usage_unknown") val usageUnknown: Boolean = false,
     @WireTime @SerialName("started_at") val startedAt: String? = null,
     @WireTime @SerialName("last_activity") val lastActivity: String? = null,
+    @SerialName("archived") val archived: Boolean? = null,
+    @WireTime @SerialName("archive_changed_at") val archiveChangedAt: String? = null,
+    @SerialName("archive_source") val archiveSource: ArchiveSource? = null,
+    @SerialName("read_only_reason") val readOnlyReason: String? = null,
 )
 
 object SessionInfoSerializer : WireSerializer<SessionInfo>(SessionInfo.generatedSerializer())

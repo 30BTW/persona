@@ -113,6 +113,12 @@ interface ChatActions {
      */
     suspend fun completeRow(session: Session): Session? = null
 
+    /**
+     * Complete row lookup optionally opting into archived Agent rows (`include_archived=1`) with an older-hub `/info`
+     * fallback when the hub omits archived rows from `/api/v1/sessions`.
+     */
+    suspend fun completeRow(session: Session, includeArchived: Boolean): Session? = completeRow(session)
+
     /** Every depth folded under this parent; callers gate on sessions_hierarchy. */
     suspend fun childRows(session: Session): List<Session> = emptyList()
 

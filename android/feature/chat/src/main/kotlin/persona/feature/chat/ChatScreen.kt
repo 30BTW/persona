@@ -39,7 +39,10 @@ import androidx.lifecycle.compose.currentStateAsState
 import persona.core.chatlist.*
 import persona.core.contracts.*
 import persona.core.contracts.api.*
+import persona.core.contracts.archiveReason
+import persona.core.contracts.localizedArchiveLabel
 import persona.core.designsystem.*
+import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
@@ -1605,7 +1608,21 @@ private fun ChatPageBottomBar(
         if (!historyOnly && !readOnly && session != null) ModelFallbackCard(session, chrome.actions)
         val machine = ctx.pageRequests.machine
         val pageTakeover = ctx.pageTakeover
-        if (historyOnly) ctx.pageSession.footer?.invoke()
+        if (historyOnly && ctx.pageSession.footer != null) ctx.pageSession.footer.invoke()
+        else if (session?.isArchivedAgent == true) {
+            ArchivedAgentFooterNotice(
+                session = session,
+                archives = chrome.archives,
+                onRestoreDone = {
+                    try { ctx.inputs.sessions.refresh() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
+                    try { ctx.pageSession.refreshDetail() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
+                    chrome.onArchivedRestored?.invoke(session.key)
+                },
+                onNotice = { message, style ->
+                    if (ctx.feedback?.notice(message, style) != true) ctx.actions.onNotice(message)
+                },
+            )
+        } else if (historyOnly) ctx.pageSession.footer?.invoke()
         else if (readOnly) Text(
             stringResource(R.string.chat_screen_subagent_read_only),
             Modifier.padding(Tokens.Space.m), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2,
@@ -1632,6 +1649,61 @@ private fun ChatPageBottomBar(
             ChatPageActiveFooter(ctx, footerMeasure, linkInset, keyboard)
         }
     }
+}
+
+@Composable
+internal fun ArchivedAgentFooterNotice(
+    session: Session,
+    archives: persona.core.contracts.api.AgentArchives?,
+    onRestoreDone: suspend () -> Unit,
+    onNotice: (String, persona.core.designsystem.FeedbackStyle) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val res = LocalResources.current
+    var restoring by remember(session.key) { mutableStateOf(false) }
+    val origin = session.archiveSource.localizedArchiveLabel().text()
+    val reason = session.archiveSource.archiveReason(session.readOnlyReason, isArchived = true)
+    val body = if (reason != null) "$origin\n$reason" else origin
+    val canRestore = archives != null && archives.supports(session.key) && !restoring
+    JNotice(
+        text = body,
+        title = stringResource(persona.core.designsystem.R.string.designsystem_core_archived_badge),
+        status = Status.Idle,
+        icon = PersonaIcons.archive,
+        actionLabel = if (archives != null && archives.supports(session.key)) {
+            stringResource(persona.core.designsystem.R.string.designsystem_core_archive_restore)
+        } else null,
+        onAction = if (canRestore) {
+            {
+                restoring = true
+                scope.launch {
+                    try {
+                        archives.restore(session.key)
+                        onNotice(
+                            res.getString(persona.core.designsystem.R.string.designsystem_core_archive_restored),
+                            persona.core.designsystem.FeedbackStyle.Success,
+                        )
+                        onRestoreDone()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        onNotice(
+                            persona.core.designsystem.operationFeedback(error).text.resolve(res),
+                            persona.core.designsystem.FeedbackStyle.Error,
+                        )
+                    } finally {
+                        restoring = false
+                    }
+                }
+            }
+        } else null,
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = Tokens.Space.m, vertical = Tokens.Space.s)
+            .testTag("archived-agent-notice"),
+    )
 }
 
 @NonRestartableComposable

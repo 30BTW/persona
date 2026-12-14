@@ -582,4 +582,21 @@
     <string name="designsystem_core_api_conversation_invalid_label">已失效</string>
     <string name="designsystem_core_api_images_too_large">该对话中的图片数量过多或体积过大，超出了模型限制。</string>
     <string name="designsystem_core_api_context_too_long">这个对话已经超出模型的上下文长度上限。</string>
+    <string name="designsystem_core_archive_source_not_recorded">未记录</string>
+    <string name="designsystem_core_archive_source_user">手动归档</string>
+    <string name="designsystem_core_archive_source_user_close">手动关闭并归档</string>
+    <string name="designsystem_core_archive_source_user_force">手动强制归档</string>
+    <string name="designsystem_core_archive_source_space_close">关闭空间时归档</string>
+    <string name="designsystem_core_archive_source_assistant">由助手归档</string>
+    <string name="designsystem_core_archive_source_idle_extension">由扩展「%1$s」归档</string>
+    <string name="designsystem_core_archive_source_idle">空闲时归档</string>
+    <string name="designsystem_core_archive_source_auto_closed">关闭后自动归档</string>
+    <string name="designsystem_core_archive_source_task_retired">关联任务完成后自动归档</string>
+    <string name="designsystem_core_archive_source_auto_active">因出现新活动自动恢复</string>
+    <string name="designsystem_core_archive_client_web">网页端</string>
+    <string name="designsystem_core_archive_source_label">归档来源</string>
+    <string name="designsystem_core_archive_reason_label">归档原因</string>
+    <string name="designsystem_core_archived_badge">已归档</string>
+    <string name="designsystem_core_archive_restore">恢复</string>
+    <string name="designsystem_core_archive_restored">已恢复</string>
 </resources>
