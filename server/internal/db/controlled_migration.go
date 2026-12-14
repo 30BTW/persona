@@ -36,6 +36,7 @@ type ControlledMigration struct {
 	Track              MigrationTrack
 	ID                 string
 	FromGeneration     int64
+	CutoffVersion      int64 // Last ordinary SQL version in this catalog step's prerequisite prefix.
 	RequiredMigrations []string
 	Transform          func(context.Context, MigrationSQL) error
 	Assert             func(context.Context, MigrationSQL) error

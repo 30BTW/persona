@@ -1,7 +1,7 @@
 """A migration already on the base branch cannot be edited, deleted or renamed.
 
-Comment-only and whitespace-only edits pass. A new file may be added, named by the UTC second it
-was written. The cases build a throwaway repository; they do not touch this checkout's migrations.
+Ordinary SQL allows changes to comments and whitespace. Controlled SQL and generation fixtures are
+frozen byte for byte. The cases build a throwaway repository; they do not touch this checkout's migrations.
 """
 from datetime import datetime, timezone
 import os
@@ -19,6 +19,8 @@ HUB = "server/internal/db/migrations/hub/0001_init.sql"
 MANAGER = "server/internal/db/migrations/manager/0002_settings.sql"
 STAMPED = "server/internal/db/migrations/hub/20261119123000_extra.sql"
 NUMBERED = "server/internal/db/migrations/manager/0009_extra.sql"
+STEP = "server/internal/db/step_hub_g0001_to_g0002_reviews.go"
+CATALOG = "server/internal/db/migration_step_catalog.go"
 # A fixed now for the naming cases: STAMPED is a few hours before it.
 NOW = datetime(2026, 11, 19, 18, 0, 0, tzinfo=timezone.utc)
 ORIGINAL = "CREATE TABLE devices (\n    id int\n);\n"
@@ -229,6 +231,91 @@ class GitFreezeTests(unittest.TestCase):
         finally:
             sys.stderr = stderr
         return code, buf.getvalue()
+
+    def freeze_current_tree(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "publish controlled step")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def test_controlled_sql_and_generation_fixtures_are_append_only(self):
+        hub_sql = "server/internal/db/migrations/hub/controlled/20261119123000_retire.sql"
+        manager_sql = hub_sql.replace("/hub/", "/manager/")
+        fixture = "server/internal/db/testdata/generations/hub/g0001/seed.sql"
+        for path in (hub_sql, manager_sql, fixture):
+            self.write(path, "DROP TABLE old;\n")
+        self.assertEqual(0, self.run_check())
+        self.freeze_current_tree()
+        self.write(hub_sql, "-- new comment\nDROP TABLE old;\n")
+        self.git("add", hub_sql)
+        self.write(hub_sql, "DROP TABLE old;\n")
+        self.git("mv", manager_sql, manager_sql.replace("retire", "renamed"))
+        self.write(fixture, "DROP TABLE other;\n")
+        code, err = self.run_check_err()
+        self.assertEqual(1, code)
+        self.assertIn(hub_sql + " was edited", err)
+        self.assertIn(manager_sql + " was deleted or renamed", err)
+        self.assertIn(fixture + " was edited", err)
+
+    def test_deleting_controlled_sql_or_a_binary_fixture_fails_even_for_shared_versions(self):
+        folder = "server/internal/db/migrations/manager/controlled/"
+        sql = folder + "20261119123000_first.sql"
+        fixture = "server/internal/db/testdata/generations/manager/g0001.dump"
+        self.write(sql, "DROP TABLE old;\n")
+        self.write(folder + "20261119123000_second.sql", "DROP TABLE other;\n")
+        self.write(fixture, "")
+        (self.repo / fixture).write_bytes(b"\x00\xff\r\n")
+        self.freeze_current_tree()
+        self.assertEqual(0, self.run_check())
+        for path in (sql, fixture):
+            (self.repo / path).unlink()
+        code, err = self.run_check_err()
+        self.assertEqual(1, code)
+        for path in (sql, fixture):
+            self.assertIn(path + " was deleted or renamed", err)
+
+    def publish_step(self):
+        source = (ROOT / STEP).read_text()
+        entries = (ROOT / CATALOG).read_text()
+        self.write(STEP, source)
+        self.write(CATALOG, entries)
+        self.freeze_current_tree()
+        return source, entries
+
+    def test_published_step_identity_and_registration_are_frozen(self):
+        source, entries = self.publish_step()
+        for before, after in (("retire-web-bundle-reviews", "different-id"),
+                              ("FromGeneration: 1", "FromGeneration: 2"),
+                              ("20261213201708", "20261213181023"),
+                              ("HubMigrationTrack()", "ManagerMigrationTrack()")):
+            with self.subTest(before=before):
+                self.assertIn(before, source)
+                self.write(STEP, source.replace(before, after, 1))
+                code, err = self.run_check_err()
+                self.assertEqual(1, code, err)
+                self.assertIn(STEP, err)
+        self.write(STEP, source)
+        self.write(CATALOG, entries.replace("RetireWebBundleReviews(),", ""))
+        self.git("add", CATALOG)
+        self.write(CATALOG, entries)
+        code, err = self.run_check_err()
+        self.assertEqual(1, code)
+        self.assertIn(CATALOG, err)
+
+    def test_appending_a_step_leaves_its_predecessor_frozen(self):
+        source, entries = self.publish_step()
+        next_step = "server/internal/db/step_hub_g0002_to_g0003_next.go"
+        self.write(next_step, source.replace("RetireWebBundleReviews", "NextStep")
+                   .replace("retire-web-bundle-reviews", "next").replace("FromGeneration: 1", "FromGeneration: 2"))
+        code, err = self.run_check_err()
+        self.assertEqual(1, code)
+        self.assertIn("register " + next_step, err)
+        self.write(CATALOG, entries.replace("RetireWebBundleReviews(),", "RetireWebBundleReviews(),\n\t\t\tNextStep(),"))
+        self.git("add", "-A")
+        self.assertEqual(0, self.run_check())
+        self.git("rm", STEP)
+        code, err = self.run_check_err()
+        self.assertEqual(1, code)
+        self.assertIn(STEP, err)
 
     def test_a_new_numbered_migration_fails(self):
         self.write(STAMPED, "CREATE TABLE extra (id int);\n")

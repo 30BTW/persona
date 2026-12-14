@@ -43,11 +43,11 @@
 #     to the end, such as web/src/admin/catalog.ts), anything in web/ outside web/src (configs, package.json,
 #     package-lock.json, scripts/, e2e/)
 #                              npm test, the whole suite (as --all does)
-#   server/internal/db/migrations/**, scripts/ci/migration_freeze.py
-#                              python3 scripts/ci/migration_freeze.py (a migration already on the base must not be
-#                              edited, deleted or renamed; comment- and whitespace-only edits pass; a new file may be
-#                              added, named YYYYMMDDHHMMSS_<name>.sql by the UTC second it was written). A rename out of
-#                              the directory counts too. --all runs it when the script is present.
+#   server/internal/db/migrations/**, server/internal/db/testdata/generations/**,
+#   server/internal/db/{step_*.go,migration_step_catalog.go}, scripts/ci/migration_freeze.py
+#                              python3 scripts/ci/migration_freeze.py protects ordinary SQL, controlled step history
+#                              and generation fixtures. Only ordinary SQL allows changes to comments and whitespace.
+#                              A rename out of the directory counts too. --all runs it when the script is present.
 #   server/internal/assistant/<component>/**, and no other server/ or sdk/go/ path (no file of the root package
 #   server/internal/assistant itself)
 #                              the component rule (#22548): go test on each changed component package's subtree and on
@@ -800,6 +800,14 @@ job_sleep_ratchet() {
   fi
 }
 
+migration_freeze_path() {
+  case "$1" in
+    server/internal/db/migrations/*|server/internal/db/testdata/generations/*|\
+    server/internal/db/step_*.go|server/internal/db/migration_step_catalog.go|scripts/ci/migration_freeze.py) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # migration_freeze_wanted is true when a migration already on the base might have changed, or when the checker itself
 # changed. --name-only lists a rename's destination only, so a file moved out of the directory shows up in the
 # name-status scan (status, then the old path, then the new path).
@@ -807,9 +815,7 @@ migration_freeze_wanted() {
   [ "$ALL" -eq 1 ] && return 0
   local f status path newpath
   while IFS= read -r f; do
-    case "$f" in
-      server/internal/db/migrations/*|scripts/ci/migration_freeze.py) return 0 ;;
-    esac
+    migration_freeze_path "$f" && return 0
   done <<< "$CHANGED"
   [ -n "$CHANGED_FROM" ] && return 1  # a listed set of paths is the whole change: no renames to look for
   while IFS= read -r -d '' status; do
@@ -817,13 +823,11 @@ migration_freeze_wanted() {
     case "$status" in
       R*|C*)
         IFS= read -r -d '' newpath || return 1
-        case "$path" in server/internal/db/migrations/*) return 0 ;; esac
+        migration_freeze_path "$path" && return 0
         path=$newpath
         ;;
     esac
-    case "$path" in
-      server/internal/db/migrations/*|scripts/ci/migration_freeze.py) return 0 ;;
-    esac
+    migration_freeze_path "$path" && return 0
   done < <(git diff --name-status --find-renames -z "$MB" HEAD
            git diff --name-status --find-renames -z
            git diff --cached --name-status --find-renames -z)

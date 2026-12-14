@@ -11,9 +11,12 @@ var retireWebBundleReviewsSQL string
 
 func RetireWebBundleReviews() ControlledMigration {
 	return ControlledMigration{
-		Track: HubMigrationTrack(), ID: "retire-web-bundle-reviews", FromGeneration: BaselineGeneration,
-		Transform: retireWebBundleReviews,
-		Assert:    checkWebBundleReviewRetirement,
+		Track:          HubMigrationTrack(),
+		ID:             "retire-web-bundle-reviews",
+		FromGeneration: 1,
+		CutoffVersion:  20261213201708,
+		Transform:      retireWebBundleReviews,
+		Assert:         checkWebBundleReviewRetirement,
 	}
 }
 

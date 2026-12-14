@@ -44,6 +44,23 @@ class UpgradeCutoverDrillTest(unittest.TestCase):
             self.assertEqual(candidate, original.replace("MinClientProtocol = 0", "MinClientProtocol = 2"))
             self.assertEqual(source.read_text(), original)
 
+    def test_controlled_overlay_keeps_the_real_step_and_catalog(self):
+        internal = drill.ROOT / "server/internal"
+        policy = internal / "upgrade/hub-preflight.json"
+        with tempfile.TemporaryDirectory() as directory:
+            replacements = drill.read_json(drill.overlay(Path(directory)))["Replace"]
+            registry = Path(replacements[str(internal / "upgrade/hub_policy.go")])
+            self.assertIn("return drillRegistry()", registry.read_text())
+            fixture = replacements[str(internal / "upgrade/cutover_drill_fixture.go")]
+            self.assertEqual(Path(fixture), drill.FIXTURE / "migration.go")
+            self.assertEqual(drill.read_json(Path(replacements[str(policy)])), drill.POLICY)
+            self.assertEqual(drill.read_json(policy), {"format": 1})
+            for name in ("migration_step_catalog.go", "step_hub_g0001_to_g0002_reviews.go"):
+                self.assertNotIn(str(internal / "db" / name), replacements)
+            for track in ("hub", "manager"):
+                layout = internal / f"db/migrations/{track}/20990101000000_upgrade_drill_layout.sql"
+                self.assertEqual(Path(replacements[str(layout)]), drill.FIXTURE / "target.sql")
+
     def test_verified_release_must_match_compiled_candidate(self):
         declaration = {"protocol": 1, "min_app_build": 0, "min_client_protocol": 2, "hub_preflight": {"format": 1}}
         build = drill.build_metadata("v0.18.0", 209901010002, "a" * 40)
