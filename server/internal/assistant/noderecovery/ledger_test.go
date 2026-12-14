@@ -95,3 +95,80 @@ func TestLedgerLoadErrorRetriesAndPreservesInMemory(t *testing.T) {
 		t.Fatalf("OfflineSince after Hydrate = %v, %v", since, ok)
 	}
 }
+
+func TestLedgerAsyncCheckpointDoesNotOverwriteNewerOfflineSave(t *testing.T) {
+	ctx := context.Background()
+	st := newMemSettingStore()
+	base := time.Date(2026, 12, 13, 2, 0, 0, 0, time.UTC)
+
+	var l1 Ledger
+	l1.RecordConnect(ctx, "nas", base, base, base.Add(-time.Hour).Unix(), 10*time.Minute, st.save, nil)
+
+	onlineAt := base.Add(2 * time.Minute)
+	flush := l1.NoteOnline("nas", onlineAt)
+	if flush == nil {
+		t.Fatal("expected NoteOnline after saveEvery to return checkpoint saver")
+	}
+
+	// Synchronous offline persistence runs before the delayed async NoteOnline writer.
+	offlineAt := onlineAt.Add(5 * time.Second)
+	l1.NoteOffline(ctx, "nas", offlineAt, st.save, nil)
+	flush(ctx, st.save, nil)
+
+	var l2 Ledger
+	l2.Hydrate(ctx, func(s string) string { return s }, st.load, nil)
+	if since, ok := l2.OfflineSince("nas"); !ok || !since.Equal(offlineAt) {
+		t.Fatalf("delayed async checkpoint clobbered OfflineSince: got %v, %v; want %v", since, ok, offlineAt)
+	}
+}
+
+func TestLedgerInFlightAsyncCheckpointSerializesWithSyncOffline(t *testing.T) {
+	ctx := context.Background()
+	st := newMemSettingStore()
+	base := time.Date(2026, 12, 13, 3, 0, 0, 0, time.UTC)
+
+	var l1 Ledger
+	l1.RecordConnect(ctx, "nas", base, base, base.Add(-time.Hour).Unix(), 10*time.Minute, st.save, nil)
+	onlineAt := base.Add(2 * time.Minute)
+	flush := l1.NoteOnline("nas", onlineAt)
+	if flush == nil {
+		t.Fatal("expected checkpoint saver")
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls sync.WaitGroup
+	gatedSave := func(ctx context.Context, key string, val any) error {
+		select {
+		case <-started:
+		default:
+			close(started)
+			<-release
+		}
+		return st.save(ctx, key, val)
+	}
+
+	calls.Add(1)
+	go func() {
+		defer calls.Done()
+		flush(ctx, gatedSave, nil)
+	}()
+	<-started
+
+	offlineAt := onlineAt.Add(5 * time.Second)
+	calls.Add(1)
+	go func() {
+		defer calls.Done()
+		l1.NoteOffline(ctx, "nas", offlineAt, gatedSave, nil)
+	}()
+	// Give NoteOffline a brief moment to block on saveMu before releasing the first save.
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	calls.Wait()
+
+	var l2 Ledger
+	l2.Hydrate(ctx, func(s string) string { return s }, st.load, nil)
+	if since, ok := l2.OfflineSince("nas"); !ok || !since.Equal(offlineAt) {
+		t.Fatalf("persisted OfflineSince after serialized race = %v, %v; want %v", since, ok, offlineAt)
+	}
+}

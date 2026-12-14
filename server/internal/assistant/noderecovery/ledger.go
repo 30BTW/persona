@@ -35,8 +35,11 @@ type persistedRecord struct {
 // hub crashes during a node outage do not lose outage or reboot detection.
 type Ledger struct {
 	mu          sync.Mutex
+	saveMu      sync.Mutex // serializes durable SettingKey writes across async and sync callers
 	loaded      bool
 	lastSavedAt time.Time
+	gen         uint64
+	savedGen    uint64
 	records     []record
 }
 
@@ -109,15 +112,36 @@ func (l *Ledger) Hydrate(ctx context.Context, canonical func(string) string, loa
 	l.mu.Unlock()
 }
 
-func saveRecords(ctx context.Context, save SaveSettingFunc, logf func(string, ...any), snap any) {
+func (l *Ledger) persist(ctx context.Context, save SaveSettingFunc, logf func(string, ...any)) {
 	if save == nil {
 		return
 	}
-	wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := save(wctx, SettingKey, snap); err != nil && logf != nil {
-		logf("node recovery save: %v", err)
+	l.saveMu.Lock()
+	defer l.saveMu.Unlock()
+
+	l.mu.Lock()
+	gen := l.gen
+	if gen <= l.savedGen {
+		l.mu.Unlock()
+		return
 	}
+	snap := l.snapshotLocked()
+	l.mu.Unlock()
+
+	wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	err := save(wctx, SettingKey, snap)
+	cancel()
+	if err != nil {
+		if logf != nil {
+			logf("node recovery save: %v", err)
+		}
+		return
+	}
+	l.mu.Lock()
+	if gen > l.savedGen {
+		l.savedGen = gen
+	}
+	l.mu.Unlock()
 }
 
 // NoteOnline updates lastOnline for an already-tracked machine and periodically returns a checkpoint saver.
@@ -125,7 +149,7 @@ func (l *Ledger) NoteOnline(id string, now time.Time) func(context.Context, Save
 	if id == "" {
 		return nil
 	}
-	var snap []persistedRecord
+	shouldSave := false
 	l.mu.Lock()
 	if i := l.indexLocked(id); i >= 0 {
 		if now.After(l.records[i].lastOnline) {
@@ -134,16 +158,15 @@ func (l *Ledger) NoteOnline(id string, now time.Time) func(context.Context, Save
 		l.records[i].offlineAt = time.Time{}
 		if l.lastSavedAt.IsZero() || now.Sub(l.lastSavedAt) >= saveEvery {
 			l.lastSavedAt = now
-			snap = l.snapshotLocked()
+			l.gen++
+			shouldSave = true
 		}
 	}
 	l.mu.Unlock()
-	if len(snap) == 0 {
+	if !shouldSave {
 		return nil
 	}
-	return func(ctx context.Context, save SaveSettingFunc, logf func(string, ...any)) {
-		saveRecords(ctx, save, logf, snap)
-	}
+	return l.persist
 }
 
 // NoteOffline marks a machine offline and persists the record.
@@ -167,9 +190,9 @@ func (l *Ledger) NoteOffline(ctx context.Context, id string, now time.Time, save
 		})
 	}
 	l.lastSavedAt = now
-	snap := l.snapshotLocked()
+	l.gen++
 	l.mu.Unlock()
-	saveRecords(ctx, save, logf, snap)
+	l.persist(ctx, save, logf)
 }
 
 // OfflineSince reports when machine was first marked offline in the current outage.
@@ -223,9 +246,9 @@ func (l *Ledger) RecordConnect(ctx context.Context, id string, now, connectedAt 
 		l.records = append(l.records, rec)
 	}
 	l.lastSavedAt = now
-	snap := l.snapshotLocked()
+	l.gen++
 	l.mu.Unlock()
-	saveRecords(ctx, save, logf, snap)
+	l.persist(ctx, save, logf)
 	return outage, rebooted, shouldSweep, prevOnline
 }
 
@@ -240,7 +263,7 @@ func (l *Ledger) MarkSwept(ctx context.Context, id string, connectedAt time.Time
 		l.records[i].sweptBootAt = bootTime
 	}
 	l.lastSavedAt = now
-	snap := l.snapshotLocked()
+	l.gen++
 	l.mu.Unlock()
-	saveRecords(ctx, save, logf, snap)
+	l.persist(ctx, save, logf)
 }
