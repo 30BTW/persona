@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -349,5 +350,116 @@ class ExtensionModelFieldsTest {
         assertNull(model.state.value.value(listOf("aliases", "0", "launcher")))
         assertNull(model.state.value.value(listOf("aliases", "0", "model")))
         assertNull(model.state.value.value(listOf("aliases", "0", "effort")))
+    }
+
+    @Test fun removingPrecedingRowDropsPendingLauncherCascadeForShiftedRow() = runBlocking {
+        val aliasesField = ExtensionField(
+            name = "aliases",
+            type = "array",
+            default = buildJsonArray {
+                addJsonObject {
+                    put("prefix", "/default")
+                    put("launcher", "synth-fixed")
+                    put("model", "saved-default-unlisted")
+                    put("effort", "max")
+                }
+            },
+            items = ExtensionItems(type = "object", fields = rowFields),
+        )
+        val detail = ExtensionDetail(
+            extension = HubExtension("ext-shift", "Shift Test", "process", "running", enabled = true),
+            form = listOf(aliasesField),
+            config = buildJsonObject {
+                putJsonArray("aliases") {
+                    addJsonObject {
+                        put("prefix", "/r0")
+                        put("launcher", "synth-pass")
+                        put("model", "synth-rec")
+                        put("effort", "max")
+                    }
+                    addJsonObject {
+                        put("prefix", "/r1")
+                        put("launcher", "synth-fixed")
+                        put("model", "saved-unlisted")
+                        put("effort", "max")
+                    }
+                }
+            },
+        )
+        val api = object : ExtensionApiStub() {
+            override suspend fun extension(id: String) = detail
+        }
+        val fixedGate = CompletableDeferred<LauncherModels?>()
+        val model = ExtensionModel(api, "ext-shift", res, fetchModelCatalog = { launcher, _ ->
+            if (launcher == "synth-fixed") fixedGate.await() else passthroughCatalog
+        })
+        model.load()
+
+        // Switch row 0 to synth-fixed, start its catalog fetch, then delete row 0 while in flight so row 1 shifts to index 0.
+        model.editLauncher(listOf("aliases", "0", "launcher"), "synth-fixed", rowFields, aliasesField)
+        val loadJob = async { model.ensureModelCatalog("synth-fixed", null) }
+        yield()
+        val row0Key = model.state.value.entryKeys["aliases"]!!.first()
+        model.removeObjectListItemByKey("aliases", row0Key)
+
+        // Once the in-flight catalog completes, the shifted row (/r1) must NOT be cleared by the stale index-0 cascade.
+        fixedGate.complete(fixedCatalog)
+        loadJob.await()
+
+        assertEquals(JsonPrimitive("/r1"), model.state.value.value(listOf("aliases", "0", "prefix")))
+        assertEquals(JsonPrimitive("synth-fixed"), model.state.value.value(listOf("aliases", "0", "launcher")))
+        assertEquals(JsonPrimitive("saved-unlisted"), model.state.value.value(listOf("aliases", "0", "model")))
+        assertEquals(JsonPrimitive("max"), model.state.value.value(listOf("aliases", "0", "effort")))
+
+        // Restoring defaults while another catalog fetch is pending also drops stale list cascades.
+        val secondGate = CompletableDeferred<LauncherModels?>()
+        val model2 = ExtensionModel(api, "ext-shift", res, fetchModelCatalog = { launcher, _ ->
+            if (launcher == "synth-fixed") secondGate.await() else passthroughCatalog
+        })
+        model2.load()
+        model2.editLauncher(listOf("aliases", "0", "launcher"), "synth-fixed", rowFields, aliasesField)
+        val restoreJob = async { model2.ensureModelCatalog("synth-fixed", null) }
+        yield()
+        model2.restoreObjectListDefaults("aliases")
+        secondGate.complete(fixedCatalog)
+        restoreJob.await()
+
+        val restoredRows = ExtensionDraft.objectListItems(model2.state.value.draft, listOf("aliases"), aliasesField)
+        assertEquals(1, restoredRows.size)
+        assertEquals(JsonPrimitive("saved-default-unlisted"), restoredRows[0]["model"])
+        assertEquals(JsonPrimitive("max"), restoredRows[0]["effort"])
+
+        // Reloading detail while a catalog fetch is pending also drops stale pending cascades.
+        val thirdGate = CompletableDeferred<LauncherModels?>()
+        val reloadedDetail = detail.copy(
+            config = buildJsonObject {
+                putJsonArray("aliases") {
+                    addJsonObject {
+                        put("prefix", "/reloaded")
+                        put("launcher", "synth-fixed")
+                        put("model", "saved-reloaded-unlisted")
+                        put("effort", "max")
+                    }
+                }
+            },
+        )
+        var calls = 0
+        val reloadApi = object : ExtensionApiStub() {
+            override suspend fun extension(id: String) = if (++calls == 1) detail else reloadedDetail
+        }
+        val model3 = ExtensionModel(reloadApi, "ext-shift", res, fetchModelCatalog = { launcher, _ ->
+            if (launcher == "synth-fixed") thirdGate.await() else passthroughCatalog
+        })
+        model3.load()
+        model3.editLauncher(listOf("aliases", "0", "launcher"), "synth-fixed", rowFields, aliasesField)
+        val reloadCatalogJob = async { model3.ensureModelCatalog("synth-fixed", null) }
+        yield()
+        model3.discardDraftAndUseLatest()
+        thirdGate.complete(fixedCatalog)
+        reloadCatalogJob.await()
+
+        assertEquals(JsonPrimitive("/reloaded"), model3.state.value.value(listOf("aliases", "0", "prefix")))
+        assertEquals(JsonPrimitive("saved-reloaded-unlisted"), model3.state.value.value(listOf("aliases", "0", "model")))
+        assertEquals(JsonPrimitive("max"), model3.state.value.value(listOf("aliases", "0", "effort")))
     }
 }

@@ -872,6 +872,7 @@ internal class ExtensionModel(
 
     suspend fun load() {
         if (state.value.loading) return
+        pendingCascades.clear()
         mutable.update { it.copy(loading = true) }
         try {
             val loaded = run { api.extension(id) }
@@ -1044,41 +1045,51 @@ internal class ExtensionModel(
     }
 
     /** Removes the plain object-list row identified by [key]; preserves explicit `[]` when required or defaulted. */
-    fun removeObjectListItemByKey(listName: String, key: String) = mutable.update {
-        val field = it.detail?.form?.firstOrNull { f -> f.name == listName && f.isObjectList } ?: return@update it
-        val entries = ExtensionDraft.objectListItems(it.draft, listOf(listName), field)
-        val minItems = field.minItems ?: 0
-        if (field.required == true && entries.size <= minItems) return@update it
-        val existingKeys = it.entryKeys[listName] ?: entries.mapIndexed { i, entry -> it.entryKeyFor(listName, i, entry) }
-        val index = existingKeys.indexOf(key)
-        if (index !in entries.indices) return@update it
-        val remaining = entries.filterIndexed { i, _ -> i != index }
-        val remainingKeys = existingKeys.filterIndexed { i, _ -> i != index }
-        val keepEmpty = field.required == true || field.hasNonEmptyDefaultList
-        val nextValue = if (remaining.isNotEmpty() || keepEmpty) JsonArray(remaining) else null
-        val prefix = "$listName["
-        it.copy(
-            draft = ExtensionDraft.set(it.draft, listOf(listName), nextValue),
-            entryKeys = it.entryKeys + (listName to remainingKeys),
-            fieldErrors = it.fieldErrors.filterKeys { k -> k != listName && !k.startsWith(prefix) },
-            numberText = it.numberText.filterKeys { k -> !k.startsWith(prefix) },
-            numberProblems = it.numberProblems.filterKeys { k -> !k.startsWith(prefix) },
-        )
+    fun removeObjectListItemByKey(listName: String, key: String) {
+        var removed = false
+        mutable.update {
+            val field = it.detail?.form?.firstOrNull { f -> f.name == listName && f.isObjectList } ?: return@update it
+            val entries = ExtensionDraft.objectListItems(it.draft, listOf(listName), field)
+            val minItems = field.minItems ?: 0
+            if (field.required == true && entries.size <= minItems) return@update it
+            val existingKeys = it.entryKeys[listName] ?: entries.mapIndexed { i, entry -> it.entryKeyFor(listName, i, entry) }
+            val index = existingKeys.indexOf(key)
+            if (index !in entries.indices) return@update it
+            val remaining = entries.filterIndexed { i, _ -> i != index }
+            val remainingKeys = existingKeys.filterIndexed { i, _ -> i != index }
+            val keepEmpty = field.required == true || field.hasNonEmptyDefaultList
+            val nextValue = if (remaining.isNotEmpty() || keepEmpty) JsonArray(remaining) else null
+            val prefix = "$listName["
+            removed = true
+            it.copy(
+                draft = ExtensionDraft.set(it.draft, listOf(listName), nextValue),
+                entryKeys = it.entryKeys + (listName to remainingKeys),
+                fieldErrors = it.fieldErrors.filterKeys { k -> k != listName && !k.startsWith(prefix) },
+                numberText = it.numberText.filterKeys { k -> !k.startsWith(prefix) },
+                numberProblems = it.numberProblems.filterKeys { k -> !k.startsWith(prefix) },
+            )
+        }
+        if (removed) dropPendingCascadesForList(listName)
     }
 
     /** Resets a plain object list back to its omitted/default state (clearing any explicit `[]`). */
-    fun restoreObjectListDefaults(listName: String) = mutable.update {
-        val field = it.detail?.form?.firstOrNull { f -> f.name == listName && f.isObjectList } ?: return@update it
-        val nextDraft = ExtensionDraft.set(it.draft, listOf(listName), null)
-        val defaultRows = ExtensionDraft.objectListItems(nextDraft, listOf(listName), field)
-        val prefix = "$listName["
-        it.copy(
-            draft = nextDraft,
-            entryKeys = it.entryKeys + (listName to defaultRows.map { nextLocalEntryKey() }),
-            fieldErrors = it.fieldErrors.filterKeys { k -> k != listName && !k.startsWith(prefix) },
-            numberText = it.numberText.filterKeys { k -> !k.startsWith(prefix) },
-            numberProblems = it.numberProblems.filterKeys { k -> !k.startsWith(prefix) },
-        )
+    fun restoreObjectListDefaults(listName: String) {
+        var restored = false
+        mutable.update {
+            val field = it.detail?.form?.firstOrNull { f -> f.name == listName && f.isObjectList } ?: return@update it
+            val nextDraft = ExtensionDraft.set(it.draft, listOf(listName), null)
+            val defaultRows = ExtensionDraft.objectListItems(nextDraft, listOf(listName), field)
+            val prefix = "$listName["
+            restored = true
+            it.copy(
+                draft = nextDraft,
+                entryKeys = it.entryKeys + (listName to defaultRows.map { nextLocalEntryKey() }),
+                fieldErrors = it.fieldErrors.filterKeys { k -> k != listName && !k.startsWith(prefix) },
+                numberText = it.numberText.filterKeys { k -> !k.startsWith(prefix) },
+                numberProblems = it.numberProblems.filterKeys { k -> !k.startsWith(prefix) },
+            )
+        }
+        if (restored) dropPendingCascadesForList(listName)
     }
 
     /** Fetches and caches the model catalog for `(launcher, machine)`, deduplicating in-flight and completed reads. */
@@ -1230,6 +1241,16 @@ internal class ExtensionModel(
         }
     }
 
+    private fun dropPendingCascadesForList(listName: String) {
+        val iterator = pendingCascades.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value.scopePath.firstOrNull() == listName) {
+                iterator.remove()
+            }
+        }
+    }
+
     /** Removes the entry identified by its stable [key] from [listName] in the draft only (saved on Save). */
     fun removeEntryByKey(listName: String, key: String, required: Boolean) = mutable.update {
         val entries = ExtensionDraft.entryItems(it.draft, listOf(listName))
@@ -1270,6 +1291,7 @@ internal class ExtensionModel(
             return conflict.latestRevision
         }
         val fresh = api.extension(id)
+        pendingCascades.clear()
         mutable.update { prev ->
             val base = prev.detail?.config ?: JsonObject(emptyMap())
             val rebased = ExtensionDraft.rebase(base, prev.draft, fresh.config, prev.requiredEntryLists)
@@ -1316,6 +1338,7 @@ internal class ExtensionModel(
         mutable.update { it.copy(loading = true, error = null) }
         return try {
             val fresh = api.extension(id)
+            pendingCascades.clear()
             mutable.update { prev ->
                 val base = prev.detail?.config ?: JsonObject(emptyMap())
                 val rebased = ExtensionDraft.rebase(base, prev.draft, fresh.config, prev.requiredEntryLists)
@@ -1360,6 +1383,7 @@ internal class ExtensionModel(
                 val payload = ExtensionDraft.compact(current.draft, current.requiredEntryLists)
                 api.setConfig(id, payload, latestRev)
             }
+            pendingCascades.clear()
             mutable.update { prev ->
                 val keepOtherEdits = immediatePath != null &&
                     ExtensionDraft.compact(ExtensionDraft.set(prev.draft, immediatePath, ExtensionDraft.value(savedDetail.config, immediatePath)), prev.requiredEntryLists) !=
@@ -1409,6 +1433,7 @@ internal class ExtensionModel(
         mutable.update { it.copy(loading = true, error = null, fieldErrors = emptyMap()) }
         return try {
             val fresh = api.extension(id)
+            pendingCascades.clear()
             mutable.update {
                 it.copy(
                     detail = fresh,
@@ -1441,6 +1466,7 @@ internal class ExtensionModel(
         val remoteConfig = moved.currentConfig
         val remoteRevision = moved.currentRevision
         val latestLoaded = remoteRevision != null && remoteConfig != null
+        if (remoteConfig != null) pendingCascades.clear()
         mutable.update { prev ->
             // Keep detail's config and revision paired: only advance detail when the server sent a
             // complete config snapshot; otherwise preserve the pre-conflict base for later rebase.
@@ -1523,6 +1549,7 @@ internal class ExtensionModel(
                 ExtensionDraft.compact(ExtensionDraft.set(saved, path, value), requiredLists),
                 expectedRevision,
             )
+            if (!wasDirty) pendingCascades.clear()
             mutable.update {
                 if (wasDirty) it.copy(detail = detail, configConflict = null, draft = ExtensionDraft.set(it.draft, path, ExtensionDraft.value(detail.config, path)))
                 else it.copy(detail = detail, configConflict = null, draft = detail.config, entryKeys = keysFor(detail, detail.config))
@@ -1593,8 +1620,10 @@ internal class ExtensionModel(
      */
     private suspend fun run(saved: Boolean = false, failed: Int? = null, call: suspend () -> ExtensionDetail): Boolean = try {
         val detail = call()
+        var resetPending = false
         mutable.update {
             val follow = saved || (!it.dirty && it.configConflict == null)
+            resetPending = follow || it.configConflict != null
             val nextDraft = when {
                 follow -> detail.config
                 it.configConflict != null && it.detail != null ->
@@ -1620,6 +1649,7 @@ internal class ExtensionModel(
                 configConflict = nextConflict,
             )
         }
+        if (resetPending) pendingCascades.clear()
         true
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (moved: ExtensionSettingsMoved) {

@@ -52,11 +52,12 @@ internal fun rememberShellSettingsServices(
     session: ShellSession,
 ): SettingsServices {
     val wiring by chatWiringSource().current.collectAsStateWithLifecycle()
+    val agentsWiring by session.agentsWiring.state.collectAsStateWithLifecycle()
     val placements = wiring?.takeIf { it.scope.path == session.identity && !shellServices.demo }?.uiPlacements
     return remember(
         shellServices, extensionSlots, session.preferences, session.sidebarNavigation, session.assistant,
         session.assistantManagement, session.capabilitiesCatalogApi, session.integrationsProjectionApi,
-        session.assistantModulesApi, session.panes, placements,
+        session.assistantModulesApi, session.panes, placements, agentsWiring.creation,
     ) {
         shellServices.copy(
             extensionSlots = extensionSlots,
@@ -69,6 +70,7 @@ internal fun rememberShellSettingsServices(
             assistantModules = session.assistantModulesApi.takeUnless { shellServices.demo },
             uiPlacements = placements,
             homeTerminalAvailable = session.panes?.homeSpaceAvailable?.takeUnless { shellServices.demo },
+            agentCreation = agentsWiring.creation.takeUnless { shellServices.demo },
         )
     }
 }
