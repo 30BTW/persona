@@ -372,14 +372,26 @@ fun ChatDestination(
                 BackHandler { close() }
                 val targetMachine = openedFileMachine ?: session.machineId
                 val targetCwd = if (openedFileMachine != null && openedFileMachine != session.machineId) "" else cwd.ifBlank { "~" }
+                val targetMachineObj = machines.firstOrNull { it.id == targetMachine }
                 CompositionLocalProvider(persona.core.designsystem.LocalSplitDetail provides null) {
-                    SessionFilesScreen(route.copy(machineId = targetMachine, sessionId = session.sessionId), targetCwd, requireNotNull(wiring?.files), ::close, { path ->
-                        composer?.let { state ->
-                            state.value = insertFilePath(state.value, path, insertionFocused)
-                            state.focusRequest++
-                        }
-                        close()
-                    }, initialPath = openedPath, initialLine = openedLine, connection = wiring?.connection?.state)
+                    SessionFilesScreen(
+                        session = route.copy(machineId = targetMachine, sessionId = session.sessionId),
+                        cwd = targetCwd,
+                        api = requireNotNull(wiring?.files),
+                        onBackToChat = ::close,
+                        onInsertPath = { path ->
+                            composer?.let { state ->
+                                state.value = insertFilePath(state.value, path, insertionFocused)
+                                state.focusRequest++
+                            }
+                            close()
+                        },
+                        initialPath = openedPath,
+                        initialLine = openedLine,
+                        connection = wiring?.connection?.state,
+                        home = targetMachineObj?.home,
+                        machineOs = targetMachineObj?.os,
+                    )
                 }
             }
         }

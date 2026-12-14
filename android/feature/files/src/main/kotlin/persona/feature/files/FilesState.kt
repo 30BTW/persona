@@ -111,6 +111,13 @@ data class FilesState(
     /** Open archive tree state when the active [FileSelection.File] is inspected via `file_archive`. */
     val archive: ArchiveBrowserState? = null,
     val previewError: String? = null,
+    /** Folder browser back/forward history (#5827). */
+    val backStack: List<String> = emptyList(),
+    val forwardStack: List<String> = emptyList(),
+    /** Entry name temporarily highlighted after Show in Files or Go to real location. */
+    val highlightedName: String? = null,
+    /** Active Find-by-name state under [here]. */
+    val findState: FileFindState = FileFindState.Idle,
 ) {
     val selection: FileSelection? get() = stack.lastOrNull()
     /** The browser is in a folder below its top: back goes up a level before it leaves. */
@@ -118,6 +125,8 @@ data class FilesState(
     val crumbs: List<Pair<String, String>> get() = FilesPaths.crumbs(root, here)
     /** The folder above the browser's, if any: the ⋯ menu's "Parent folder", which may go above the session's folder. */
     val parent: String? get() = FilesPaths.parent(here)
+    val canGoBack: Boolean get() = backStack.isNotEmpty()
+    val canGoForward: Boolean get() = forwardStack.isNotEmpty()
 }
 
 /** Owned by the session pane; leaving it cancels its coroutine scope. */
@@ -136,6 +145,10 @@ class FilesController(
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** Polling interval for `GET …/files/operations/{oid}` during long remote copy/zip calls. */
     private val operationPollIntervalMs: Long = 250L,
+    /** Debounce before scoring a Find-by-name query. */
+    private val findDebounceMs: Long = 120L,
+    /** Message shown when an older node lacks `GET …/fs/find`. */
+    private val findUnsupported: () -> String = { "find unsupported" },
 ) {
     private val mutable = MutableStateFlow(FilesState(root = cwd, here = cwd))
     val state = mutable.asStateFlow()
@@ -143,12 +156,17 @@ class FilesController(
     private var gitJob: Job? = null
     private var previewJob: Job? = null
     private var archiveFilterJob: Job? = null
+    private var findJob: Job? = null
+    private var highlightJob: Job? = null
     private var moreJob: Job? = null
     private var watcher: Job? = null
     private var directoryGeneration = 0
     private var gitGeneration = 0
     private var previewGeneration = 0
     private var archiveFilterGeneration = 0
+    private var findGeneration = 0
+    private data class CachedFindIndex(val entries: List<FileFindHit>, val truncated: Boolean, val cachedAtMs: Long)
+    private val findIndexes = LinkedHashMap<String, CachedFindIndex>()
     /** Folders already listed: going back up shows them at once while they refresh. */
     private val listings = LinkedHashMap<String, SessionDirectory>()
     /** Files shown lately: back to a page under the one on top (a README under the file it links) shows it at once. */
@@ -236,7 +254,85 @@ class FilesController(
     }
 
     /** Into a folder: below the top it extends the breadcrumb; anywhere else it becomes the top. */
-    fun open(path: String) = browse(path, top = !FilesPaths.isWithin(path, state.value.root))
+    fun open(path: String) = navigateTo(path)
+
+    /** Navigates to [path], recording the previous folder on the browser back stack and clearing forward history. */
+    fun navigateTo(path: String) {
+        val target = path.trim()
+        if (target.isEmpty()) return
+        val current = state.value.here
+        val same = current.isNotEmpty() && FilesPaths.normalize(current) == FilesPaths.normalize(target)
+        if (!same && current.isNotEmpty()) {
+            mutable.update {
+                val updatedBack = (it.backStack + current).takeLast(FilesNavPaths.HISTORY_LIMIT)
+                it.copy(backStack = updatedBack, forwardStack = emptyList(), findState = FileFindState.Idle)
+            }
+        } else {
+            mutable.update { it.copy(findState = FileFindState.Idle) }
+        }
+        findJob?.cancel()
+        browse(target, top = !FilesPaths.isWithin(target, state.value.root))
+    }
+
+    /** Browser Back across visited folders (#5827). */
+    fun goBack() {
+        val now = state.value
+        val previous = now.backStack.lastOrNull() ?: return
+        findJob?.cancel()
+        mutable.update {
+            it.copy(
+                backStack = it.backStack.dropLast(1),
+                forwardStack = (it.forwardStack + it.here).takeLast(FilesNavPaths.HISTORY_LIMIT),
+                findState = FileFindState.Idle,
+            )
+        }
+        browse(previous, top = !FilesPaths.isWithin(previous, now.root))
+    }
+
+    /** Browser Forward across visited folders (#5827). */
+    fun goForward() {
+        val now = state.value
+        val next = now.forwardStack.lastOrNull() ?: return
+        findJob?.cancel()
+        mutable.update {
+            it.copy(
+                backStack = (it.backStack + it.here).takeLast(FilesNavPaths.HISTORY_LIMIT),
+                forwardStack = it.forwardStack.dropLast(1),
+                findState = FileFindState.Idle,
+            )
+        }
+        browse(next, top = !FilesPaths.isWithin(next, now.root))
+    }
+
+    /** Jumps to [home] (or `~` when unknown) in the browser history. */
+    fun goHome(home: String?) {
+        val target = home?.trim()?.takeIf { it.isNotEmpty() } ?: "~"
+        navigateTo(target)
+    }
+
+    /**
+     * Reveals [targetPath] in the file browser (#5826, #5827): closes any open preview, opens a folder directly or
+     * opens a file's parent folder and temporarily highlights its row.
+     */
+    fun showInFiles(targetPath: String, isDir: Boolean = false) {
+        val clean = targetPath.trim()
+        if (clean.isEmpty()) return
+        if (isDir) {
+            highlightJob?.cancel()
+            mutable.update { it.copy(highlightedName = null) }
+            navigateTo(clean)
+            return
+        }
+        val folder = FilesPaths.parent(clean) ?: "/"
+        val entryName = FilesPaths.name(clean)
+        highlightJob?.cancel()
+        navigateTo(folder)
+        mutable.update { it.copy(highlightedName = entryName) }
+        highlightJob = scope.launch {
+            delay(2_500L)
+            mutable.update { if (it.highlightedName == entryName) it.copy(highlightedName = null) else it }
+        }
+    }
 
     private fun browse(path: String, top: Boolean) {
         mutable.update {
@@ -248,11 +344,11 @@ class FilesController(
         directory(path)
     }
 
-    /** One level up: the breadcrumb's top moves up too when the browser is already there (as far as the root). */
+    /** One level up: records current folder in back history and moves the breadcrumb's top up as needed. */
     fun up() {
         val now = state.value
         val parent = now.parent ?: return
-        if (now.belowRoot) directory(parent) else browse(parent, top = true)
+        navigateTo(parent)
     }
 
     fun refreshGit() {
@@ -610,6 +706,86 @@ class FilesController(
 
     /** Whether this machine's hub offers ZIP compression and multi-item/folder ZIP download (`file_zip`). */
     val zipsFiles: Boolean get() = api.zipsFiles(machineId)
+
+    /** Whether this machine's hub supports `stat?detail=1` (`file_info`). */
+    val readsFileInfo: Boolean get() = api.readsFileInfo(machineId)
+
+    /** Whether this machine's hub supports `files/chmod` (`file_chmod`). */
+    val changesPermissions: Boolean get() = api.changesPermissions(machineId)
+
+    /** Reads detailed metadata (`GET …/stat?detail=1`) for [path]. */
+    suspend fun fileInfo(path: String): SessionPathStat = api.fileInfo(machineId, cwd, path)
+
+    /** Updates Unix permission bits (`POST …/files/chmod`) for [path] and refreshes the folder listing. */
+    suspend fun chmod(path: String, mode: Int): SessionFileChmodResult {
+        val updated = api.chmod(machineId, cwd, path, mode)
+        listings.clear()
+        directory()
+        return updated
+    }
+
+    /** Clears active Find-by-name search state and cancels any in-flight search job. */
+    fun clearFind() {
+        findJob?.cancel()
+        findJob = null
+        findGeneration++
+        mutable.update { it.copy(findState = FileFindState.Idle) }
+    }
+
+    /**
+     * Searches by name under the shown folder via `GET …/fs/find`, caching the folder's index for 60 s
+     * and debouncing rapid typing while cancelling any superseded search.
+     */
+    fun find(query: String, forceRefresh: Boolean = false) {
+        findJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            findGeneration++
+            mutable.update { it.copy(findState = FileFindState.Idle) }
+            return
+        }
+        val rootDir = state.value.directory?.path?.ifBlank { state.value.here } ?: state.value.here
+        val generation = ++findGeneration
+        findJob = scope.launch {
+            val nowMs = System.currentTimeMillis()
+            var cached = if (forceRefresh) null else findIndexes[rootDir]?.takeIf { nowMs - it.cachedAtMs <= FIND_CACHE_TTL_MS }
+            if (cached == null) {
+                if (state.value.findState !is FileFindState.Ready) {
+                    mutable.update { it.copy(findState = FileFindState.Loading) }
+                }
+                val fetched = try {
+                    api.findFiles(machineId, rootDir)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (generation == findGeneration) {
+                        val message = if (isFindUnsupported(error)) findUnsupported() else describe(error)
+                        mutable.update { it.copy(findState = FileFindState.Failed(message)) }
+                    }
+                    return@launch
+                }
+                val indexed = withContext(computeDispatcher) { FileFindEngine.entries(fetched.files) }
+                if (generation != findGeneration) return@launch
+                cached = CachedFindIndex(indexed, fetched.truncated, System.currentTimeMillis())
+                findIndexes[rootDir] = cached
+                if (findIndexes.size > FIND_CACHE_MAX_DIRS) {
+                    findIndexes.keys.firstOrNull { it != rootDir }?.let(findIndexes::remove)
+                }
+            }
+            if (findDebounceMs > 0L) delay(findDebounceMs)
+            if (generation != findGeneration) return@launch
+            val hits = withContext(computeDispatcher) { FileFindEngine.search(cached.entries, trimmed) }
+            if (generation != findGeneration) return@launch
+            mutable.update { it.copy(findState = FileFindState.Ready(rootDir, hits, cached.truncated)) }
+        }
+    }
+
+    private fun isFindUnsupported(error: Throwable): Boolean {
+        if (error is UnsupportedOperationException) return true
+        val failure = (error as? HubFailure) ?: generateSequence(error) { it.cause }.take(8).filterIsInstance<HubFailure>().firstOrNull()
+        val status = failure?.status
+        return status == 404 || status == 405 || failure?.message?.contains("unknown method", ignoreCase = true) == true
+    }
 
     /** Creates a temporary node ZIP archive for download (`POST …/files/zip` without `dir`). */
     suspend fun createDownloadZip(paths: List<String>, name: String, operationId: String): SessionZippedFile =
@@ -1086,6 +1262,11 @@ class FilesController(
 
     private suspend fun commit(root: String, hash: String): SessionGitShow =
         synchronized(shows) { shows[hash] } ?: api.show(machineId, root, hash).also { synchronized(shows) { shows[hash] = it } }
+
+    companion object {
+        private const val FIND_CACHE_TTL_MS = 60_000L
+        private const val FIND_CACHE_MAX_DIRS = 12
+    }
 }
 
 fun gitMark(status: SessionGitStatus?, path: String, directory: Boolean): String? = gitChange(status, path, directory)?.letter

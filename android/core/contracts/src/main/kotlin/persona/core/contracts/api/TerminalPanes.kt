@@ -5,6 +5,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+/** Hub hello capability announcing opening a new terminal tab in a folder (`POST /api/v1/machines/{mid}/panes` with `cwd`). */
+const val PANE_CWD_FEATURE = "pane_cwd"
+
 /**
  * The terminal browser (docs/integrations/terminal.md "Standalone terminal"): a machine's terminal hosts with their workspaces, tabs and panes,
  * agent or plain shell, and a new shell tab in a workspace. Hubs with the feature `terminal_panes` only; both calls
@@ -20,6 +23,9 @@ interface TerminalPanes {
     /** Whether the hub offers `new_space`; an unknown feature list offers it. */
     fun opensNewSpaces(machineId: String): Boolean = true
 
+    /** Whether the hub of [machineId] supports opening a new terminal tab in a folder (`pane_cwd`). */
+    fun opensInFolder(machineId: String): Boolean = false
+
     /** Whether this device can perform mutating terminal actions on [machineId]'s hub (full device, not read-only). */
     fun canWrite(machineId: String): Boolean = true
 
@@ -31,6 +37,13 @@ interface TerminalPanes {
      * yet, `{kind, cwd: "~", new_space: true}` opens one in the home directory instead.
      */
     suspend fun newTab(machineId: String, workspaceId: String, kind: String? = null, cwd: String? = null): NewPaneTab
+
+    /**
+     * `POST /api/v1/machines/{mid}/panes {cwd, workspace_id?}` (docs/integrations/terminal.md "Standalone terminal"):
+     * opens a shell tab in [cwd], using [workspaceId] when supplied or the host's first workspace otherwise.
+     */
+    suspend fun openInFolder(machineId: String, cwd: String, workspaceId: String? = null): NewPaneTab =
+        newTab(machineId, workspaceId.orEmpty(), kind = null, cwd = cwd)
 
     /** User-confirmed close of one pane, including a plain terminal. */
     suspend fun close(machineId: String, pane: String): Unit = error("Closing panes is unavailable")

@@ -57,6 +57,8 @@ internal sealed interface EditRefusal {
     data object TooLarge : EditRefusal
     /** The file, or the trashed copy Undo looks for, is gone (404 `not_found`). */
     data object Gone : EditRefusal
+    /** The computer does not support this operation (e.g. `409 unsupported` for `chmod` on Windows). */
+    data object Unsupported : EditRefusal
     /** The computer's personad predates these changes: the hub's words, which name the computer (409 `node_outdated`). */
     data class NodeOutdated(val message: String) : EditRefusal
     /** A hub without the routes (a plain 404). */
@@ -83,6 +85,7 @@ internal fun editRefusal(error: Throwable, name: String?): EditRefusal {
         failure.code == "exists" -> EditRefusal.Exists(bodyName(failure.body) ?: name.orEmpty())
         failure.code == "too_large" -> EditRefusal.TooLarge
         failure.code == "not_found" -> EditRefusal.Gone
+        failure.code == "unsupported" -> EditRefusal.Unsupported
         failure.code == "node_outdated" -> EditRefusal.NodeOutdated(failure.message)
         failure.code == null && status == 404 -> EditRefusal.HubTooOld
         failure.code == "internal" && status >= 500 -> EditRefusal.Unavailable(status, failure.requestId, failure.userMessage)
@@ -118,6 +121,7 @@ internal fun editRefusalText(resources: Resources, refusal: EditRefusal): String
     is EditRefusal.Exists -> resources.getString(R.string.files_edit_exists, refusal.name)
     EditRefusal.TooLarge -> resources.getString(R.string.files_edit_too_large)
     EditRefusal.Gone -> resources.getString(R.string.files_edit_gone)
+    EditRefusal.Unsupported -> resources.getString(R.string.files_perm_unsupported)
     is EditRefusal.NodeOutdated -> refusal.message
     EditRefusal.HubTooOld -> resources.getString(R.string.files_edit_hub_too_old)
     is EditRefusal.Unavailable -> {

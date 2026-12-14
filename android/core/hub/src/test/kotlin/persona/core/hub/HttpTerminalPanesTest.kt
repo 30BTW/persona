@@ -206,4 +206,37 @@ class HttpTerminalPanesTest {
         assertEquals(409, gitErr.status)
         assertEquals("detached_head", gitErr.code)
     }
+
+    @Test fun openInFolderPostsCwdWithoutNewSpaceAndPropagatesNodeOutdated() = withHub { server, panes ->
+        assertTrue(panes.opensInFolder("desk"))
+        assertTrue(runCatching { panes.openInFolder("desk", "   ") }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(0, server.requestCount)
+
+        server.enqueue(MockResponse().setBody("""{"pane":"w1:p9","terminal":"pane:w1:p9","tab_id":"w1:t3"}"""))
+        val opened = panes.openInFolder("desk~g12345678", "/Users/me/proj/src", workspaceId = "w1")
+        assertEquals("pane:w1:p9", opened.terminal)
+        server.takeRequest().let {
+            assertEquals("POST", it.method)
+            assertEquals("/api/v1/machines/desk/panes", it.path)
+            assertEquals(
+                Json.parseToJsonElement("""{"cwd":"/Users/me/proj/src","workspace_id":"w1"}"""),
+                Json.parseToJsonElement(it.body.readUtf8()),
+            )
+        }
+
+        // Without workspace_id: still omits new_space so nodes advertising only pane_cwd work.
+        server.enqueue(MockResponse().setBody("""{"pane":"w1:p10","terminal":"pane:w1:p10","tab_id":"w1:t4"}"""))
+        panes.openInFolder("desk", "/Users/me/proj")
+        server.takeRequest().let {
+            assertEquals(
+                Json.parseToJsonElement("""{"cwd":"/Users/me/proj"}"""),
+                Json.parseToJsonElement(it.body.readUtf8()),
+            )
+        }
+
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"update node","code":"node_outdated"}"""))
+        val outdated = runCatching { panes.openInFolder("desk", "/Users/me/proj") }.exceptionOrNull() as HubFailure
+        assertEquals(409, outdated.status)
+        assertEquals("node_outdated", outdated.code)
+    }
 }

@@ -233,14 +233,34 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                 BackHandler { closeFiles() }
                 val targetMachine = openedFileMachine ?: key.machineId
                 val targetCwd = if (openedFileMachine != null && openedFileMachine != key.machineId) "" else cwd.ifBlank { "~" }
-                val targetHome = machines.firstOrNull { it.id == targetMachine }?.home
+                val targetMachineObj = machines.firstOrNull { it.id == targetMachine }
+                val targetWorkspaceId = if (targetMachine == key.machineId) metadata?.workspaceId?.takeIf(String::isNotBlank) else null
+                val openTerminalHere = openTerminalHereAction(
+                    panes = session.panes,
+                    machineId = targetMachine,
+                    machine = targetMachineObj,
+                    workspaceId = targetWorkspaceId,
+                    onNavigate = { terminalRoute -> navigator.navigate(terminalRoute) },
+                )
                 CompositionLocalProvider(persona.core.designsystem.LocalSplitDetail provides null) {
-                    SessionFilesScreen(route.copy(machineId = targetMachine, sessionId = key.sessionId), targetCwd, requireNotNull(session.files), ::closeFiles, { path ->
-                        composer.value = insertFilePath(composer.value, path, insertionFocused)
-                        closeFiles()
-                        composer.focusRequest++
-                    }, initialPane = pane!!, initialPath = openedPath, initialLine = openedLine,
-                        connection = connectionState, home = targetHome)
+                    SessionFilesScreen(
+                        session = route.copy(machineId = targetMachine, sessionId = key.sessionId),
+                        cwd = targetCwd,
+                        api = requireNotNull(session.files),
+                        onBackToChat = ::closeFiles,
+                        onInsertPath = { path ->
+                            composer.value = insertFilePath(composer.value, path, insertionFocused)
+                            closeFiles()
+                            composer.focusRequest++
+                        },
+                        initialPane = pane!!,
+                        initialPath = openedPath,
+                        initialLine = openedLine,
+                        connection = connectionState,
+                        home = targetMachineObj?.home,
+                        machineOs = targetMachineObj?.os,
+                        onOpenTerminalHere = openTerminalHere,
+                    )
                 }
             }
             if (terminal != null && !assistant) CompositionLocalProvider(persona.core.designsystem.LocalSplitDetail provides null) {
@@ -248,6 +268,32 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                     key, terminalOpen, { terminalOpen = false; resumeOnOpen = false }, terminal, resumer, resumeOnOpen = resumeOnOpen)
             }
         }
+    }
+}
+
+/**
+ * Builds the Open Terminal Here launcher for [machineId] (#5832), returning null when the hub lacks `pane_cwd`,
+ * the device is read-only, or the computer is offline / has no terminal engine enabled. Preserves any multi-hub
+ * namespace suffix on [machineId] when opening [TerminalRoute].
+ */
+internal fun openTerminalHereAction(
+    panes: TerminalPanes?,
+    machineId: String,
+    machine: persona.core.contracts.Machine?,
+    workspaceId: String?,
+    onNavigate: (TerminalRoute) -> Unit,
+): (suspend (folder: String) -> Unit)? {
+    if (panes == null || machineId.isBlank()) return null
+    if (!panes.opensInFolder(machineId) || !panes.canWrite(machineId)) return null
+    if (machine != null && (!machine.online || machine.engineHosts?.isEmpty() == true)) return null
+    return { folder ->
+        val opened = panes.openInFolder(machineId, folder, workspaceId)
+        val terminal = opened.terminal.trim()
+        if (terminal.isEmpty()) {
+            throw persona.core.hub.HubFailure(persona.core.hub.HubError.Protocol, retryable = false)
+        }
+        val termKey = TerminalAddress.key(machineId, terminal)
+        onNavigate(TerminalRoute(termKey.machineId, termKey.sessionId))
     }
 }
 

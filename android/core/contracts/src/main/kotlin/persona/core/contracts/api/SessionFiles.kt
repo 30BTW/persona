@@ -43,6 +43,15 @@ const val FILE_COPY_FEATURE = "file_copy"
 /** Hub hello capability announcing remote ZIP compression and multi-item/folder ZIP download (`POST /api/v1/machines/{mid}/files/zip`). */
 const val FILE_ZIP_FEATURE = "file_zip"
 
+/** Hub hello capability announcing detailed `GET /api/v1/machines/{mid}/stat?detail=1` and symlink listing fields. */
+const val FILE_INFO_FEATURE = "file_info"
+
+/** Hub hello capability announcing remote Unix permission updates (`POST /api/v1/machines/{mid}/files/chmod`). */
+const val FILE_CHMOD_FEATURE = "file_chmod"
+
+/** Maximum Unix permission bitmask accepted by `files/chmod` (`0..0777`; setuid/setgid/sticky are rejected). */
+const val MAX_CHMOD_MODE = 0x1FF
+
 /** Maximum text file size opened in the inline editor (1 MiB, matching web and iOS). */
 const val MAX_TEXT_EDIT_BYTES = 1L shl 20
 
@@ -71,6 +80,29 @@ interface SessionFiles {
      */
     suspend fun stat(machineId: String, cwd: String, paths: List<String>): SessionPathStats =
         throw UnsupportedOperationException("stat")
+    /** Whether [fileInfo] returns detailed metadata (`file_info` capability; an unknown feature list offers it). */
+    fun readsFileInfo(machineId: String): Boolean = false
+    /**
+     * `GET /api/v1/machines/{mid}/stat?path=<path>&cwd=<cwd>&detail=1` (docs/protocol/protocol.md "File details and links"):
+     * returns detailed metadata (permissions, owner, group, timestamps, item counts, symlink target/real path) for one entry.
+     */
+    suspend fun fileInfo(machineId: String, cwd: String, path: String): SessionPathStat =
+        throw UnsupportedOperationException("fileInfo")
+    /** Whether [chmod] works for [machineId] (its hub's `file_chmod` capability). */
+    fun changesPermissions(machineId: String): Boolean = false
+    /**
+     * `POST /api/v1/machines/{mid}/files/chmod` (docs/protocol/protocol.md "Changing files"):
+     * updates permission bits [mode] (`0..0777`) for [path] and returns the applied mode.
+     * Windows computers answer `409 unsupported`; non-writable paths answer `409 read_only`.
+     */
+    suspend fun chmod(machineId: String, cwd: String, path: String, mode: Int): SessionFileChmodResult =
+        throw UnsupportedOperationException("chmod")
+    /**
+     * `GET /api/v1/machines/{mid}/fs/find?cwd=<directory>[&limit=<limit>]`:
+     * lists file paths relative to [directory] for name search under the shown folder.
+     */
+    suspend fun findFiles(machineId: String, directory: String, limit: Int? = null): SessionFileFindResult =
+        throw UnsupportedOperationException("findFiles")
     /**
      * A file's whole bytes (file/download, not capped at the 2 MB of [file]) written to [into]; the byte count.
      * Transports that can't stream say so with [UnsupportedOperationException].
@@ -405,10 +437,46 @@ class SessionFileChangedException(
 /** What a pull did: the repository's status after it, and whether it brought anything. */
 @Serializable data class SessionGitPull(val status: SessionGitStatus, val updated: Boolean = false)
 
-/** `GET /api/v1/machines/{id}/stat`: each path as asked, `file`, `dir`, `denied` (macOS keeps it from the node) or `missing`. */
+/** `GET /api/v1/machines/{id}/stat`: each path as asked, `file`, `dir`, `link`, `denied` or `missing`, plus optional `detail=1` metadata. */
 @Serializable data class SessionPathStats(val stats: List<SessionPathStat> = emptyList())
 
-@Serializable data class SessionPathStat(val path: String, val kind: String = "missing", val size: Long = 0)
+@Serializable data class SessionPathStat(
+    val path: String,
+    val kind: String = "missing",
+    val size: Long = 0,
+    val mode: Int? = null,
+    val owner: String? = null,
+    val group: String? = null,
+    val mtime: String? = null,
+    val ctime: String? = null,
+    val birthtime: String? = null,
+    val items: Int? = null,
+    @SerialName("items_more") val itemsMore: Boolean = false,
+    val symlink: Boolean = false,
+    @SerialName("link_target") val linkTarget: String? = null,
+    @SerialName("link_real") val linkReal: String? = null,
+    @SerialName("link_broken") val linkBroken: Boolean = false,
+    val mime: String? = null,
+) {
+    /** Whether the node populated `detail=1` fields rather than a legacy `{path, kind, size}` answer. */
+    val detailed: Boolean
+        get() = mode != null || owner != null || group != null || mtime != null || ctime != null ||
+            birthtime != null || items != null || symlink || mime != null
+}
+
+/** Answer of `GET /api/v1/machines/{mid}/fs/find`: file paths relative to [cwd]. */
+@Serializable data class SessionFileFindResult(
+    val cwd: String = "",
+    val files: List<String> = emptyList(),
+    val truncated: Boolean = false,
+    val source: String = "",
+)
+
+/** Answer of `POST /api/v1/machines/{mid}/files/chmod`: the path and resulting Unix mode bits. */
+@Serializable data class SessionFileChmodResult(
+    val path: String = "",
+    val mode: Int = 0,
+)
 
 @Serializable data class SessionDirectory(
     val path: String,
@@ -422,6 +490,8 @@ class SessionFileChangedException(
     val symlink: Boolean = false,
     val size: Long = 0,
     val mtime: String? = null,
+    @SerialName("link_target") val linkTarget: String? = null,
+    @SerialName("link_broken") val linkBroken: Boolean = false,
 )
 
 @Serializable data class SessionFileContent(

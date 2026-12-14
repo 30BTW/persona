@@ -5,6 +5,7 @@ import persona.core.contracts.JsonCodec
 import persona.core.contracts.api.FinishedPanes
 import persona.core.contracts.api.MAX_TAB_LABEL_LENGTH
 import persona.core.contracts.api.NewPaneTab
+import persona.core.contracts.api.PANE_CWD_FEATURE
 import persona.core.contracts.api.PaneAgentResult
 import persona.core.contracts.api.PaneGitOp
 import persona.core.contracts.api.PaneGitResult
@@ -31,15 +32,19 @@ import okhttp3.Response
 class HttpTerminalPanes internal constructor(
     override val available: Flow<Boolean>,
     private val writable: () -> Boolean = { true },
+    private val paneCwd: () -> Boolean = { true },
     private val request: suspend (String, String, RequestBody?, Long?) -> Response,
 ) : TerminalPanes {
     constructor(connection: OkHttpHubConnection) : this(
         available = connection.serverFeatures.map { TERMINAL_PANES in it },
         writable = { connection.currentHello.value?.hello?.readOnly != true },
+        paneCwd = { PANE_CWD in connection.serverFeatures.value },
         request = { path, method, body, timeout ->
             connection.request(path, method, body, readTimeoutSeconds = timeout)
         },
     )
+
+    override fun opensInFolder(machineId: String): Boolean = paneCwd()
 
     override fun canWrite(machineId: String): Boolean = writable()
 
@@ -49,6 +54,13 @@ class HttpTerminalPanes internal constructor(
     override suspend fun newTab(machineId: String, workspaceId: String, kind: String?, cwd: String?): NewPaneTab {
         val payload = newTabBody(workspaceId, kind, cwd).toString().toRequestBody(JSON_MEDIA_TYPE)
         // The hub gives the node 30 s to open the tab (without taking the computer's focus).
+        return request(panesPath(machineId), "POST", payload, ACTION_TIMEOUT_SECONDS).use { JsonCodec.decodeFromString(body(it)) }
+    }
+
+    override suspend fun openInFolder(machineId: String, cwd: String, workspaceId: String?): NewPaneTab {
+        val trimmedCwd = cwd.trim()
+        require(trimmedCwd.isNotEmpty()) { "cwd is required" }
+        val payload = openInFolderBody(trimmedCwd, workspaceId).toString().toRequestBody(JSON_MEDIA_TYPE)
         return request(panesPath(machineId), "POST", payload, ACTION_TIMEOUT_SECONDS).use { JsonCodec.decodeFromString(body(it)) }
     }
 
@@ -172,6 +184,7 @@ class HttpTerminalPanes internal constructor(
         /** The hub's feature for `/machines/{mid}/panes` and the `pane:` terminal address. */
         const val TERMINAL_PANES = "terminal_panes"
         const val NEW_SPACE = "pane_new_space"
+        const val PANE_CWD = PANE_CWD_FEATURE
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         /** Matches hub `nodeActions` deadlines plus client margin (`server/internal/hub/panes.go`). */
@@ -207,4 +220,11 @@ internal fun newTabBody(workspaceId: String, kind: String?, cwd: String?): JsonO
     if (!kind.isNullOrBlank()) put("kind", kind)
     if (!cwd.isNullOrBlank()) put("cwd", cwd)
     if (workspaceId.isBlank() && !cwd.isNullOrBlank()) put("new_space", true)
+}
+
+/** Open Terminal Here (`POST …/panes {cwd, workspace_id?}`): never sends `new_space` so nodes with `pane_cwd` alone work. */
+internal fun openInFolderBody(cwd: String, workspaceId: String?): JsonObject = buildJsonObject {
+    require(cwd.isNotBlank())
+    put("cwd", cwd)
+    workspaceId?.trim()?.takeIf(String::isNotEmpty)?.let { put("workspace_id", it) }
 }

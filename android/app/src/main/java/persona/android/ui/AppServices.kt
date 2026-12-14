@@ -83,6 +83,8 @@ class ShellSession(
     val personalTodosApi: PersonalTodosApi? = null,
     val assistantModulesApi: AssistantModulesApi? = null,
     val capabilitiesCatalogApi: CapabilitiesCatalogApi? = null,
+    /** Terminal panes across every hub group (Open Terminal Here, #5832); null in demo mode. */
+    val panes: TerminalPanes? = null,
 ) {
     val agents = object : AgentsDependencies {
         override fun sessions() = this@ShellSession.sessions
@@ -229,7 +231,7 @@ class AppServices @Inject constructor(
                     countsViews = stack.countsViews, assistantManagement = stack.bindings.assistantManagement,
                     review = stack.bindings.review, coreTasksApi = stack.coreTasksApi,
                     personalTodosApi = stack.personalTodosApi, assistantModulesApi = stack.assistantModulesApi,
-                    capabilitiesCatalogApi = stack.capabilitiesCatalogApi)
+                    capabilitiesCatalogApi = stack.capabilitiesCatalogApi, panes = shell.panes)
                 try {
                     coroutineScope {
                         launch {

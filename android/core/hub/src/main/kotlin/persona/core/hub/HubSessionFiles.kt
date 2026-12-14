@@ -93,6 +93,8 @@ class HubSessionFiles internal constructor(
         const val REVIEW_TIMEOUT_SECONDS = 80L
         /** Past the hub's 60 s node RPC budget for `file/archive` (`server/internal/hub/archive.go`). */
         const val ARCHIVE_LIST_TIMEOUT_SECONDS = 65L
+        /** Past the hub's 30 s budget for `fs/find` (aligned with web `INDEX_TIMEOUT_MS = 30_000`). */
+        const val FIND_TIMEOUT_SECONDS = 35L
         private const val STREAM_BUFFER_BYTES = 64 * 1024
     }
 
@@ -423,6 +425,52 @@ class HubSessionFiles internal constructor(
 
     override suspend fun stat(machineId: String, cwd: String, paths: List<String>) =
         get<SessionPathStats>(machineId, "stat", cwd, "paths" to paths.joinToString("\n"))
+
+    override fun readsFileInfo(machineId: String) = features().let { it.isEmpty() || FILE_INFO_FEATURE in it }
+
+    override suspend fun fileInfo(machineId: String, cwd: String, path: String): SessionPathStat {
+        require(machineId.isNotBlank() && path.isNotBlank())
+        val url = apiUrl(machineId, "stat", cwd, "path" to path, "detail" to "1")
+        val stats = request(url).use { response ->
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            withContext(decoding) {
+                try { JsonCodec.decodeFromString<SessionPathStats>(requireNotNull(response.body).string()) }
+                catch (error: SerializationException) { throw HubFailure(HubError.Protocol, retryable = false, cause = error) }
+            }
+        }
+        return stats.stats.firstOrNull() ?: throw HubFailure(HubError.Protocol, retryable = false)
+    }
+
+    override fun changesPermissions(machineId: String) = FILE_CHMOD_FEATURE in features()
+
+    override suspend fun chmod(machineId: String, cwd: String, path: String, mode: Int): SessionFileChmodResult {
+        require(machineId.isNotBlank() && path.isNotBlank() && mode in 0..MAX_CHMOD_MODE)
+        return edit(
+            machineId = machineId,
+            operation = "chmod",
+            body = buildJsonObject {
+                put("path", path)
+                put("cwd", cwd)
+                put("mode", mode)
+            },
+        )
+    }
+
+    override suspend fun findFiles(machineId: String, directory: String, limit: Int?): SessionFileFindResult {
+        require(machineId.isNotBlank() && directory.isNotBlank())
+        limit?.let { require(it > 0) }
+        val params = buildList {
+            if (limit != null) add("limit" to limit.toString())
+        }
+        val url = apiUrl(machineId, "fs/find", directory, *params.toTypedArray())
+        return slow(url, FIND_TIMEOUT_SECONDS).use { response ->
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            withContext(decoding) {
+                try { JsonCodec.decodeFromString<SessionFileFindResult>(requireNotNull(response.body).string()) }
+                catch (error: SerializationException) { throw HubFailure(HubError.Protocol, retryable = false, cause = error) }
+            }
+        }
+    }
 
     override suspend fun convertToPdf(machineId: String, cwd: String, path: String) =
         get<SessionConvertedFile>(machineId, "file/convert", cwd, "path" to path, "to" to "pdf", timeout = CONVERT_TIMEOUT_SECONDS)

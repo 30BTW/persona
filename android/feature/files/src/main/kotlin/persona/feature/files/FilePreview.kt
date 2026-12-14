@@ -46,6 +46,8 @@ internal fun FilePreview(
     insert: (String) -> Unit,
     back: () -> Unit,
     downloads: FileDownloadHandle = rememberFileDownloadHandle(controller),
+    onShowInFiles: ((String) -> Unit)? = null,
+    onShowInfo: ((String) -> Unit)? = null,
 ) {
     val selection = state.selection ?: return
     val resources = LocalResources.current
@@ -117,6 +119,12 @@ internal fun FilePreview(
             add(null to JAction(stringResource(R.string.files_insert_path), PersonaIcons.insert) { insert(path) })
         }
         if (path != null) add(null to JAction(stringResource(R.string.files_copy_path), PhIcons.Copy) { copy(path, resources.getString(R.string.files_path_copied)) })
+        if (selection is FileSelection.File && path != null && onShowInFiles != null) {
+            add(null to JAction(stringResource(R.string.files_show_in_files), PersonaIcons.folder) { onShowInFiles(path) })
+        }
+        if (selection is FileSelection.File && path != null && onShowInfo != null) {
+            add(null to JAction(stringResource(R.string.files_info), PersonaIcons.info) { onShowInfo(path) })
+        }
         file?.text?.let { text -> add(null to JAction(stringResource(R.string.files_copy_content), PhIcons.Copy) { copy(text, resources.getString(R.string.files_content_copied)) }) }
         state.diff?.diff?.takeIf { it.isNotEmpty() }?.let { text -> add(null to JAction(stringResource(R.string.files_copy_diff), PhIcons.Copy) { copy(text, resources.getString(R.string.files_diff_copied)) }) }
         if (downloadTarget != null) {
