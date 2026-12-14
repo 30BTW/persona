@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -461,15 +462,16 @@ func (m *Machine) command(ctx context.Context) *exec.Cmd {
 		"--", host, bin+" node --stdio")
 }
 
-// localNode is the program the node of the hub's computer runs as (docs/server/server.md "Programs"): persona-node
-// beside self when it is self's build, else personad beside self when it is self's build (so the node and what it
-// writes into hooks stay off the manager's program), else self. update.SplitEnv 0 keeps self. version is
-// update.BuildOf when nil.
+// localNode prefers a matching persona-node beside self, then the host package published by the Hub, then a matching
+// personad beside self, else self. update.SplitEnv 0 keeps self. version is update.BuildOf when nil.
 func (m *Machine) localNode(ctx context.Context, self string, version func(context.Context, string) (string, error)) string {
 	if update.SplitOff() {
 		return self
 	}
 	p, note := update.SplitBeside(ctx, self, nodeproto.ProgramPersonaNode, version)
+	if p == "" {
+		p = m.localNodePackage(ctx, self, version)
+	}
 	name := strings.TrimSuffix(filepath.Base(self), filepath.Ext(self))
 	if p == "" && name != nodeproto.ProgramPersonad && name != compat.DaemonBinary {
 		var also string
@@ -493,6 +495,26 @@ func (m *Machine) localNode(ctx context.Context, self string, version func(conte
 		m.d.logf("[%s] %s: the node runs as %s", m.cfg.ID, note, filepath.Base(p))
 	}
 	return p
+}
+
+func (m *Machine) localNodePackage(ctx context.Context, self string, version func(context.Context, string) (string, error)) string {
+	name := nodeBinaryName(nodeproto.ProgramPersonaNode, runtime.GOOS+"-"+runtime.GOARCH)
+	pkg := update.PackagePath(nodeBinaryDir(), name)
+	if pkg == "" || checkPackagePlatform(pkg, runtime.GOOS, runtime.GOARCH, nodeproto.ProgramPersonaNode) != nil ||
+		checkPackageEdition(pkg, m.d.edition()) != nil {
+		return ""
+	}
+	if version == nil {
+		version = update.BuildOf
+	}
+	build, err := version(ctx, pkg)
+	if err != nil || build == "" {
+		return ""
+	}
+	if own, err := version(ctx, self); err != nil || own != build {
+		return ""
+	}
+	return pkg
 }
 
 // nodePipe is one way to a node: what it says, where to write, and why it failed (ssh's last stderr line). It is an

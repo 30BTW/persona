@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/operations/backup"
+	"github.com/nwverse/persona/server/internal/procinfo"
 	"github.com/nwverse/persona/server/internal/proto"
 	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
@@ -169,20 +170,37 @@ func exclusiveHubProgram(ctx context.Context, services serviceFinder, target str
 	case "linux":
 		return noLinuxNodeShares(target)
 	case "darwin":
-		out, err := exec.CommandContext(ctx, "/bin/ps", "-axo", "args=").Output()
-		if err != nil {
-			return false
-		}
-		node := target + " node"
-		for line := range strings.SplitSeq(string(out), "\n") {
-			if line == node || strings.HasPrefix(line, node+" ") {
-				return false
-			}
-		}
-		return true
+		out, err := exec.CommandContext(ctx, "/bin/ps", "-axwwo", "pid=,ppid=,args=").Output()
+		return err == nil && noDarwinNodeShares(target, string(out))
 	default:
 		return false
 	}
+}
+
+func noDarwinNodeShares(target, processes string) bool {
+	manager := filepath.Join(filepath.Dir(target), "persona-manager")
+	node := target + " node"
+	assistants := make(map[string]bool)
+	var stdioParents []string
+	for line := range strings.SplitSeq(processes, "\n") {
+		pid, rest, _ := strings.Cut(strings.TrimSpace(line), " ")
+		parent, args, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		args = strings.TrimSpace(args)
+		switch {
+		case args == target+" assistant" || args == manager+" assistant":
+			assistants[pid] = true
+		case args == node+" --stdio":
+			stdioParents = append(stdioParents, parent)
+		case args == node || strings.HasPrefix(args, node+" "):
+			return false
+		}
+	}
+	for _, parent := range stdioParents {
+		if !assistants[parent] {
+			return false
+		}
+	}
+	return true
 }
 
 func noLinuxNodeShares(target string) bool {
@@ -191,7 +209,8 @@ func noLinuxNodeShares(target string) bool {
 		return false
 	}
 	for _, entry := range entries {
-		if _, err := strconv.Atoi(entry.Name()); err != nil {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
 			continue
 		}
 		base := filepath.Join("/proc", entry.Name())
@@ -204,9 +223,28 @@ func noLinuxNodeShares(target string) bool {
 			return false
 		}
 		fields := bytes.SplitN(args, []byte{0}, 3)
-		if len(fields) > 1 && string(fields[1]) == "node" {
+		if len(fields) < 2 || string(fields[1]) != "node" {
+			continue
+		}
+		if len(fields) != 3 || string(fields[2]) != "--stdio\x00" || !linuxAssistantParent(pid, target) {
 			return false
 		}
 	}
 	return true
+}
+
+func linuxAssistantParent(pid int, target string) bool {
+	parent, err := procinfo.Parent(pid)
+	if err != nil {
+		return false
+	}
+	base := filepath.Join("/proc", strconv.Itoa(parent))
+	exe, err := os.Readlink(filepath.Join(base, "exe"))
+	exe = strings.TrimSuffix(exe, " (deleted)")
+	if err != nil || exe != target && exe != filepath.Join(filepath.Dir(target), "persona-manager") {
+		return false
+	}
+	args, err := os.ReadFile(filepath.Join(base, "cmdline"))
+	_, command, _ := bytes.Cut(args, []byte{0})
+	return err == nil && string(command) == "assistant\x00"
 }

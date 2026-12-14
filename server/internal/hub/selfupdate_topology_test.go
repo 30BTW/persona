@@ -2,11 +2,13 @@ package hub
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/update/updatetest"
 	installupgrade "github.com/nwverse/persona/server/internal/upgrade"
 )
 
@@ -174,6 +177,7 @@ func TestControlledTopologyRefusesServiceSharingHubProgram(t *testing.T) {
 		exclusive        bool
 	}{
 		{target, "node --attach", false},
+		{target, "node --stdio", false},
 		{target, "hub run", true},
 		{filepath.Join(root, "persona-node"), "node --attach", true},
 	} {
@@ -183,5 +187,97 @@ func TestControlledTopologyRefusesServiceSharingHubProgram(t *testing.T) {
 		if got := exclusiveHubProgram(t.Context(), find, target); got != test.exclusive {
 			t.Fatalf("%s %s, exclusive = %t", test.program, test.command, got)
 		}
+	}
+	writeService(t, root, "node.plist", fmt.Sprintf(`<plist><dict><key>ProgramArguments</key><array>
+		<string>%s</string><string>node</string><string>--attach</string></array></dict></plist>`, target))
+	if exclusiveHubProgram(t.Context(), serviceFinder{plists: []string{root}}, target) {
+		t.Fatal("launchd node shares the Hub program")
+	}
+}
+
+func TestControlledTopologyDarwinNodeProcesses(t *testing.T) {
+	const target = "/shared program/personad"
+	const child = "  23    19 /shared program/personad node --stdio\n"
+	const assistant = "  19     1 /shared program/persona-manager assistant\n"
+	for _, test := range []struct {
+		processes string
+		exclusive bool
+	}{
+		{child + assistant, true},
+		{"  19     1 /shared program/personad assistant\n" + child, true},
+		{child + "  19     1 sshd\n" + "  20     1 /shared program/personad assistant\n", false},
+		{child + assistant + "  24     1 /shared program/personad node --attach --supervised\n", false},
+		{assistant + "  24    19 /shared program/personad node --stdio --attach\n", false},
+		{"  24     1 /shared program/persona-node node --attach\n", true},
+	} {
+		if got := noDarwinNodeShares(target, test.processes); got != test.exclusive {
+			t.Errorf("%q: exclusive = %t, want %t", test.processes, got, test.exclusive)
+		}
+	}
+}
+
+func TestControlledTopologyRunningNode(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("Edge-supported hosts")
+	}
+	target := resolvedPath(updatetest.ProgramSource(t, "personad", "", "", `package main
+import ("fmt"; "io"; "os"; "os/exec")
+func main() {
+	if os.Args[1] == "assistant" {
+		cmd := exec.Command(os.Getenv("TEST_NODE"), "node", os.Getenv("TEST_MODE"))
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil { panic(err) }
+		return
+	}
+	fmt.Println("ready")
+	io.Copy(io.Discard, os.Stdin)
+}`))
+	manager := filepath.Join(filepath.Dir(target), "persona-manager")
+	if err := os.Link(target, manager); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, parent, mode string
+		exclusive          bool
+	}{
+		{"assistant", target, "--stdio", true},
+		{"split manager", manager, "--stdio", true},
+		{"external stdio", "", "--stdio", false},
+		{"resident", "", "--attach", false},
+		{"resident under assistant", target, "--attach", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, target, "node", test.mode)
+			if test.parent != "" {
+				cmd = exec.CommandContext(ctx, test.parent, "assistant")
+				cmd.Env = append(os.Environ(), "TEST_NODE="+target, "TEST_MODE="+test.mode)
+			}
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.Stderr = os.Stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				stdin.Close()
+				if err := cmd.Wait(); err != nil {
+					t.Error(err)
+				}
+			}()
+			if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "ready\n" {
+				t.Fatalf("node readiness: %q, %v", line, err)
+			}
+			if got := exclusiveHubProgram(ctx, serviceFinder{}, target); got != test.exclusive {
+				t.Fatalf("exclusive = %t, want %t", got, test.exclusive)
+			}
+		})
 	}
 }
