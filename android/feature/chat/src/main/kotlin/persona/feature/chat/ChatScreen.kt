@@ -1242,6 +1242,11 @@ private fun ChatPageBodyHost(ctx: ChatPageContext) {
         onOpenHomeTerminal = chrome.onOpenHomeTerminal,
         historyReadOnly = ctx.historyOnly,
     )
+    val allRequests = ctx.pageSources.allRequests.value
+    val taps = ctx.pageRequests.taps.value
+    val awaitingApprovalSteps = remember(allRequests, taps, ctx.projection.lines, ctx.key) {
+        persona.core.domain.lines.awaitingApprovalStepIds(taps.shown(allRequests), ctx.projection.lines, ctx.key)
+    }
     CompositionLocalProvider(
         LocalCodeTerminal provides codeTerminal,
         LocalChatMarkdownCache provides ctx.pageReader.markdownCache,
@@ -1254,11 +1259,10 @@ private fun ChatPageBodyHost(ctx: ChatPageContext) {
         LocalSubagentFolds provides pageSubagents.subagentFolds,
         LocalChatWorkflows provides pageSubagents.workflowCards,
         LocalChatTaskIndex provides ctx.projection.tasks,
-        // Resolve pending permission cards once per session so step rows and work summaries never mark an awaiting
-        // call as done or transfer a command-only card across identical siblings (#27830, #27844).
-        LocalChatAwaitingApprovalSteps provides remember(ctx.pageRequests.requests, ctx.projection.lines, ctx.key) {
-            persona.core.domain.lines.awaitingApprovalStepIds(ctx.pageRequests.requests, ctx.projection.lines, ctx.key)
-        },
+        // Resolve pending permission cards once per session from taps.shown(allRequests) (not homeKey-filtered
+        // pageRequests.requests) so task-dispatched child sessions and folded side sessions still surface waiting
+        // approval steps while preserving optimistic tap dismissal (#27830, #27844).
+        LocalChatAwaitingApprovalSteps provides awaitingApprovalSteps,
         // Pair running foreground subagent calls with the tool results in the displayed snapshot;
         // ChatContent reads this local for the working-count label and its announcement.
         LocalChatAnsweredCalls provides chatAnsweredCalls(ctx.viewSnapshot.items),

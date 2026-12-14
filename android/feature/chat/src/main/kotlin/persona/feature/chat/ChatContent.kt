@@ -908,9 +908,9 @@ private fun WorkStep(step: WorkItem, session: SessionKey, loader: ImageLoader, o
                     state = stepState,
                     last = last, mono = presentation.mono, added = diff?.added ?: 0, removed = diff?.removed ?: 0,
                     onClick = { open = !open })
-                if (todos != null) Box(Modifier.workDetail()) { TodoList(todos, call.failed) }
+                if (todos != null) Box(Modifier.workDetail()) { TodoList(todos, !awaitingApproval && call.failed) }
                 if (call.name == "Task" || call.name == "Agent") SubagentEntry(call.use.item.toolUseId)
-                if (call.failed && !open && call.result?.task?.kind != "agent") call.result?.text?.takeIf { it.isNotBlank() }?.let {
+                if (!awaitingApproval && (call.failed || approvalDenied) && !open && call.result?.task?.kind != "agent") call.result?.text?.takeIf { it.isNotBlank() }?.let {
                     Text(it, Modifier.workDetail(), maxLines = 3, overflow = TextOverflow.Ellipsis,
                         color = if (approvalDenied) PersonaTheme.palette.ink2 else PersonaTheme.palette.danger.text,
                         style = PersonaTheme.type.caption)
@@ -943,7 +943,7 @@ private fun WorkStep(step: WorkItem, session: SessionKey, loader: ImageLoader, o
                             }
                         }
                     } else call.result?.item?.let { result ->
-                        if (!computer && todos == null && (diff == null || call.failed) && (!PersonaTools.isAskUser(call.name) || call.failed))
+                        if (!computer && todos == null && (diff == null || call.failed || approvalDenied) && (!PersonaTools.isAskUser(call.name) || call.failed || approvalDenied))
                             CodeText(result.text.orEmpty(), stringResource(R.string.chat_content_output))
                     }
                     // A dev server saying where it listens (docs/operations/ports.md).

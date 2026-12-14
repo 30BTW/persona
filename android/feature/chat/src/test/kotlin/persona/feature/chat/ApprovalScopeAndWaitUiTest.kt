@@ -20,10 +20,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -45,9 +47,11 @@ import persona.core.contracts.Interaction
 import persona.core.contracts.Item
 import persona.core.contracts.Resolution
 import persona.core.contracts.SessionKey
+import persona.core.contracts.ToolOutcome
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Tokens
+import persona.core.domain.ChatTaps
 import persona.core.domain.lines.ChatLine
 import persona.core.domain.lines.LineItem
 import persona.core.domain.lines.TaskNote
@@ -435,5 +439,133 @@ class ApprovalScopeAndWaitUiTest {
         dark = true
         rule.waitForIdle()
         saveShot("approval-steps-zh-glass-dark.png")
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h900dp-xhdpi", application = QuestionTestApplication::class)
+    @Test fun structuredOutcomeDenialCrossHomeCardAndAwaitingCollapsedErrorGuard() {
+        val childKey = SessionKey("mac", "child-agent")
+        val now = Instant.parse("2026-12-15T06:00:00Z")
+        // Awaiting step that also carries a failed non-terminal placeholder: collapsed error text must stay suppressed.
+        val waitingUse = LineItem(
+            Item(
+                id = "step-cross-wait",
+                seq = 1,
+                ts = now.toString(),
+                role = "assistant",
+                kind = "tool_use",
+                toolName = "Bash",
+                toolUseId = "toolu_cross",
+                toolInput = buildJsonObject { put("command", JsonPrimitive("rm /tmp/child.txt")) },
+            ),
+        )
+        val failedPlaceholder = LineItem(
+            item = Item(
+                id = "step-cross-placeholder",
+                seq = 2,
+                role = "assistant",
+                kind = "notice",
+                toolUseId = "toolu_cross",
+                isError = true,
+                text = "should not leak while waiting",
+            ),
+            task = TaskNote(kind = "bash", title = "Waiting", status = "waiting", toolUseId = "toolu_cross"),
+        )
+        val waitingCall = ToolCall(waitingUse, failedPlaceholder, emptyList())
+
+        // Codex / local-rule denial with structured Item.outcome.status == "denied" and NO hub receipt prefix.
+        val codexDeniedUse = LineItem(
+            Item(
+                id = "step-codex-denied",
+                seq = 3,
+                ts = now.plusSeconds(4).toString(),
+                role = "assistant",
+                kind = "tool_use",
+                toolName = "Bash",
+                toolUseId = "toolu_codex_denied",
+                toolInput = buildJsonObject { put("command", JsonPrimitive("rm -rf /tmp/demo")) },
+            ),
+        )
+        val codexDeniedResult = LineItem(
+            Item(
+                id = "step-codex-denied-r",
+                seq = 4,
+                role = "user",
+                kind = "tool_result",
+                toolUseId = "toolu_codex_denied",
+                isError = true,
+                outcome = ToolOutcome(status = "denied"),
+                text = "Command declined by local policy",
+            ),
+        )
+        val codexDeniedCall = ToolCall(codexDeniedUse, codexDeniedResult, emptyList())
+
+        val steps = listOf(WorkItem.Tool(waitingCall), WorkItem.Tool(codexDeniedCall))
+        val work = ChatLine.Work("w-child", steps, live = false, start = now, end = now.plusSeconds(10), open = true)
+        val lines = listOf(work) + steps.mapIndexed { idx, step -> ChatLine.Step(work.id, step, first = idx == 0) }
+
+        // Cross-home card (homeKey = mac/main != childKey): chatPageCards drops it, taps.shown(allRequests) keeps it.
+        val crossHomeCard = Interaction(
+            id = "ix_cross_home",
+            machineId = "mac",
+            sessionId = "child-agent",
+            foldedUnder = "main",
+            kind = "permission",
+            toolName = "Bash",
+            toolUseId = "toolu_cross",
+            toolInput = buildJsonObject { put("command", JsonPrimitive("rm /tmp/child.txt")) },
+        )
+        assertEquals(emptyList<Interaction>(), chatPageCards(listOf(crossHomeCard), childKey, emptySet(), sideFold = false, sidePage = false))
+        val awaitingIds = awaitingApprovalStepIds(ChatTaps().shown(listOf(crossHomeCard)), lines, childKey)
+        assertEquals(setOf("step-cross-wait"), awaitingIds)
+
+        var summaryPaused = ""
+        rule.setContent {
+            val res = LocalContext.current.resources
+            summaryPaused = remember(work, awaitingIds) {
+                workSummary(res, work, recordedDuration = 10, awaitingSteps = awaitingIds)
+            }
+            PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                val context = LocalContext.current
+                val loader = remember { ImageLoader.Builder(context).build() }
+                DisposableEffect(loader) { onDispose { loader.shutdown() } }
+                CompositionLocalProvider(LocalChatAwaitingApprovalSteps provides awaitingIds) {
+                    Column(
+                        Modifier.width(360.dp).background(PersonaTheme.palette.background).padding(Tokens.Space.m),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                    ) {
+                        lines.forEachIndexed { idx, line ->
+                            ChatLineContent(
+                                line = line,
+                                session = childKey,
+                                loader = loader,
+                                recordedDuration = 10,
+                                onToggle = {},
+                                onFold = {},
+                                folding = emptySet(),
+                                foldErrors = emptyMap(),
+                                onFullText = {},
+                                workRunning = true,
+                                lastWorkStep = idx == lines.lastIndex,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        // Cross-home awaiting step shows Waiting for approval and suppresses collapsed failed preview text.
+        rule.onNodeWithTag("work-step-step-cross-wait")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Waiting for approval"))
+        rule.onAllNodesWithText("should not leak while waiting").assertCountEquals(0)
+        // Structured outcome="denied" renders Declined (not Failed) even without any hub receipt prefix.
+        rule.onNodeWithTag("work-step-step-codex-denied")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Declined"))
+        assertEquals(1, rule.onAllNodesWithContentDescription("Declined").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithContentDescription("Failed").fetchSemanticsNodes().size)
+        assertTrue("Summary must count waiting: $summaryPaused", summaryPaused.contains("1 waiting for approval"))
+        assertTrue("Summary must count declined: $summaryPaused", summaryPaused.contains("1 declined"))
+        assertFalse("Summary must not count outcome-denied as generic failed: $summaryPaused", summaryPaused.contains("failed"))
     }
 }

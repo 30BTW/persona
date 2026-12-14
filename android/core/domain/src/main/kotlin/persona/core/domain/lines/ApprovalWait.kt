@@ -112,12 +112,15 @@ fun commandFromToolInput(input: JsonElement?): String {
 /**
  * True when a tool result is an approval denial rather than an ordinary command failure.
  *
- * When a structured outcome status is supplied (`"denied"`), it wins directly. Otherwise, matching is limited to
- * error results (`isError == true`) whose text contains one of the exact shipped hub denial receipt prefixes, so
- * successful output quoting the sentence and localized OS "Permission denied" errors are never mislabelled.
+ * The structured `result.outcome?.status` (or explicit [outcomeStatus] override) wins directly (`"denied"`),
+ * covering Codex `declined` and Claude local/rule/auto-mode denials without needing a hub receipt prefix.
+ * Otherwise, matching is limited to error results (`isError == true`) whose text contains one of the exact shipped
+ * hub denial receipt prefixes, so successful output quoting the sentence and localized OS "Permission denied" errors
+ * are never mislabelled.
  */
 fun resultIsApprovalDenied(result: Item?, outcomeStatus: String? = null): Boolean {
-    if (outcomeStatus?.trim()?.equals("denied", ignoreCase = true) == true) return true
+    val status = outcomeStatus ?: result?.outcome?.status
+    if (status?.trim()?.equals("denied", ignoreCase = true) == true) return true
     if (result == null || result.isError != true) return false
     val text = result.text.orEmpty()
     if (text.isEmpty()) return false

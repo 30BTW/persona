@@ -1197,6 +1197,20 @@ data class ModelPrice(
     @SerialName("cache_write_1h") val cacheWrite1h: Double? = null,
 )
 
+/**
+ * Runtime-recorded tool outcome on a `tool_result` [Item] (`proto.ToolOutcome`, docs/protocol/protocol.md "Tool
+ * outcomes"). Unknown future statuses decode to `"unknown"` via [WireEnum]; malformed optional fields fall back
+ * without dropping the parent item.
+ */
+@KeepGeneratedSerializer
+@Serializable(with = ToolOutcomeSerializer::class)
+data class ToolOutcome(
+    @WireEnum("ok", "failed", "no_match", "denied", "blocked", "interrupted", "timed_out", "background", "unknown")
+    @SerialName("status") val status: String? = null,
+    @SerialName("exit_code") val exitCode: Int? = null,
+    @SerialName("duration_ms") val durationMs: Long? = null,
+)
+
 @KeepGeneratedSerializer
 @Serializable(with = ItemSerializer::class)
 data class Item(
@@ -1211,6 +1225,8 @@ data class Item(
     @SerialName("tool_name") val toolName: String? = null,
     @SerialName("tool_input") val toolInput: JsonElement? = null,
     @SerialName("is_error") val isError: Boolean? = null,
+    /** The runtime's own outcome on a `tool_result`, when the node recorded one (`proto.ToolOutcome`). */
+    @SerialName("outcome") val outcome: ToolOutcome? = null,
     @SerialName("full_size") val fullSize: Int? = null,
     @SerialName("image") val image: ImagePayload? = null,
     @SerialName("queued") val queued: Boolean? = null,
@@ -1983,6 +1999,7 @@ object BranchVersionSerializer : WireSerializer<BranchVersion>(BranchVersion.gen
 object BranchGroupSerializer : WireSerializer<BranchGroup>(BranchGroup.generatedSerializer())
 object TailBranchSerializer : WireSerializer<TailBranch>(TailBranch.generatedSerializer())
 object ConversationBranchSerializer : WireSerializer<ConversationBranch>(ConversationBranch.generatedSerializer())
+object ToolOutcomeSerializer : WireSerializer<ToolOutcome>(ToolOutcome.generatedSerializer())
 object ItemSerializer : WireSerializer<Item>(Item.generatedSerializer())
 object QuestionOptionSerializer : WireSerializer<QuestionOption>(QuestionOption.generatedSerializer())
 object QuestionSerializer : WireSerializer<Question>(Question.generatedSerializer())

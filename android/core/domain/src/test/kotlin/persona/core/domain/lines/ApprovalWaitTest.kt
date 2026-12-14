@@ -15,6 +15,8 @@ import org.junit.Test
 import persona.core.contracts.Interaction
 import persona.core.contracts.Item
 import persona.core.contracts.SessionKey
+import persona.core.contracts.ToolOutcome
+import persona.core.domain.ChatTaps
 import java.io.File
 
 class ApprovalWaitTest {
@@ -65,12 +67,17 @@ class ApprovalWaitTest {
         return ToolCall(use = use, result = result, images = emptyList())
     }
 
-    private fun deniedItem(text: String, isError: Boolean? = true): Item = Item(
+    private fun deniedItem(
+        text: String,
+        isError: Boolean? = true,
+        outcome: ToolOutcome? = null,
+    ): Item = Item(
         id = "r",
         seq = 2,
         role = "user",
         kind = "tool_result",
         isError = isError,
+        outcome = outcome,
         text = text,
     )
 
@@ -222,9 +229,45 @@ class ApprovalWaitTest {
         )
     }
 
+    @Test fun awaitingApprovalStepIdsRetainsCrossHomeAndFoldedSideCardsAndHonorsOptimisticTaps() {
+        val childKey = SessionKey("m1", "child-agent")
+        val waitingCall = toolCall(id = "call_child", toolUseId = "toolu_child", command = "rm /tmp/child")
+        val lines = listOf(
+            ChatLine.Work(
+                id = "w-child",
+                steps = listOf(WorkItem.Tool(waitingCall)),
+                live = true,
+                start = null,
+                end = null,
+                open = true,
+            ),
+        )
+        // Cross-home task-dispatched card (homeKey = m1/main != childKey) and folded side card still belong to childKey.
+        val crossHomeCard = card(
+            id = "ix_cross",
+            machineId = "m1",
+            sessionId = "child-agent",
+            toolUseId = "toolu_child",
+            command = "rm /tmp/child",
+        ).copy(foldedUnder = "main", foldedSide = "side-1")
+        assertEquals(SessionKey("m1", "main"), crossHomeCard.homeKey)
+        assertEquals(setOf("call_child"), awaitingApprovalStepIds(ChatTaps().shown(listOf(crossHomeCard)), lines, childKey))
+        // Optimistic tap dismissal hides the waiting step immediately.
+        assertEquals(
+            emptySet<String>(),
+            awaitingApprovalStepIds(ChatTaps(resolved = setOf("ix_cross")).shown(listOf(crossHomeCard)), lines, childKey),
+        )
+    }
+
     @Test fun resultIsApprovalDeniedMatchesStructuredOutcomeAndAllShippedPrefixes() {
         assertTrue(resultIsApprovalDenied(deniedItem("anything"), outcomeStatus = "denied"))
         assertTrue(resultIsApprovalDenied(deniedItem("anything"), outcomeStatus = " DENIED "))
+        // Structured Item.outcome decoded from wire wins directly (Codex declined / Claude rule/auto-mode denial).
+        assertTrue(resultIsApprovalDenied(deniedItem("denied by rule", isError = true, outcome = ToolOutcome(status = "denied"))))
+        assertTrue(resultIsApprovalDenied(deniedItem("codex declined", isError = null, outcome = ToolOutcome(status = "denied"))))
+        assertTrue(toolCall("c_outcome", result = LineItem(deniedItem("rule denied", outcome = ToolOutcome(status = "denied")))).isApprovalDenied())
+        assertFalse(resultIsApprovalDenied(deniedItem("rm: Permission denied", isError = true, outcome = ToolOutcome(status = "failed"))))
+        assertFalse(resultIsApprovalDenied(deniedItem("future status", isError = true, outcome = ToolOutcome(status = "unknown"))))
         assertFalse(resultIsApprovalDenied(null))
         assertFalse(resultIsApprovalDenied(deniedItem("The owner rejected this tool call from the Persona app.", isError = false)))
 
