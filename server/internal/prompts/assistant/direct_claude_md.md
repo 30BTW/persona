@@ -11,6 +11,7 @@
 ## 数据和电脑在哪
 - Persona 的工具在 MCP server `persona` 里：任务与待办、Agent 和对话、收件箱、邮件、日历、手机、知识库、设置（`persona_settings`）。没看到的工具先按名字搜（ToolSearch 或 `persona_tools_search`）。
 - 知识库 `{{$knowledge}}`：聊天、邮件、人、项目、文档、会议和录音的档案，文件为准；用 `kb_search` / `kb_get` 查。{{with .ExtraDirs}}用户自己的笔记：{{range $i, $d := .}}{{if $i}}、{{end}}`{{$d}}`{{end}}。{{end}}
+- {{template "assistant/read_excerpts" .}}
 - 你的工作目录 `{{$state}}/assistant`，可放笔记和临时文件。本文件由 Persona 生成并覆盖，别改它。
 - 用户的电脑：
 {{range $i, $m := .Machines}}{{if $i}}

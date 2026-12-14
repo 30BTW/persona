@@ -26,26 +26,27 @@ func TestCodexPermissionModesReachThreadAndTurn(t *testing.T) {
 		{proto.ModeBypass, "never", "danger-full-access", "dangerFullAccess", false},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			for _, resume := range []bool{false, true} {
+			for _, method := range []string{"thread/start", "thread/resume"} {
 				n := codexTestNode(t)
 				withFakeHub(t, n)
 				cwd := t.TempDir()
 				n.noteModes(testThread, tc.mode, "")
-				_, c, f := newFakeCodex(t, n, cwd)
+				p, c, f := newFakeCodex(t, n, cwd)
+				p.model.IsMain = true
+				f.results["config/read"] = map[string]any{"config": map[string]any{}}
 				c.memDir = filepath.Join(cwd, "memory")
-				method := "thread/start"
-				if resume {
-					method = "thread/resume"
-				}
 				f.results[method] = map[string]any{"thread": map[string]any{"id": testThread}}
-				if err := c.start(context.Background(), testThread, cwd, resume); err != nil {
+				if err := c.start(context.Background(), testThread, cwd, method == "thread/resume"); err != nil {
 					t.Fatal(err)
 				}
-				var start struct{ ApprovalPolicy, Sandbox, ThreadID string }
+				var start struct {
+					ApprovalPolicy, Sandbox, ThreadID string
+					Config                            map[string]any
+				}
 				if err := json.Unmarshal(f.sent(method)[0].Params, &start); err != nil {
 					t.Fatal(err)
 				}
-				if start.ApprovalPolicy != tc.approval || start.Sandbox != tc.sandbox || (resume && start.ThreadID != testThread) {
+				if start.Config["tool_output_token_limit"] != float64(4096) || start.ApprovalPolicy != tc.approval || start.Sandbox != tc.sandbox || (method == "thread/resume" && start.ThreadID != testThread) {
 					t.Fatalf("%s: %+v", method, start)
 				}
 				if err := c.deliver(context.Background(), "", "policy check", nil); err != nil {
@@ -74,18 +75,17 @@ func TestCodexPermissionModesReachThreadAndTurn(t *testing.T) {
 }
 
 func TestCodexUnsetPermissionsDeferToLauncher(t *testing.T) {
-	for _, resume := range []bool{false, true} {
+	for _, method := range []string{"thread/start", "thread/resume"} {
 		n := codexTestNode(t)
 		withFakeHub(t, n)
 		cwd := t.TempDir()
 		p, c, f := newFakeCodex(t, n, cwd)
-		method := "thread/start"
-		if resume {
-			method = "thread/resume"
-		}
 		f.results[method] = map[string]any{"thread": map[string]any{"id": testThread}}
-		if err := c.start(context.Background(), testThread, cwd, resume); err != nil {
+		if err := c.start(context.Background(), testThread, cwd, method == "thread/resume"); err != nil {
 			t.Fatal(err)
+		}
+		if len(f.sent("config/read")) != 0 {
+			t.Fatal("non-main thread read the main configuration")
 		}
 		assertNoPolicy := func(method string) {
 			t.Helper()

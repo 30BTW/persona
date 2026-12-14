@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -34,10 +35,7 @@ func (c *codexConn) assistantMCPNames() []string {
 }
 
 func (n *Node) codexAssistantConfig(key string, servers []string, opts codexThreadOptions) map[string]any {
-	config := map[string]any{
-		"shell_environment_policy.inherit":                 "all",
-		"shell_environment_policy.ignore_default_excludes": true,
-	}
+	config := nodekit.CodexThreadConfig(opts.compactLimit, opts.compactPrompt)
 	for _, server := range servers {
 		prefix := "mcp_servers." + server + "."
 		config[prefix+"command"] = n.bin
@@ -45,12 +43,6 @@ func (n *Node) codexAssistantConfig(key string, servers []string, opts codexThre
 		config[prefix+"env"] = assistantMCPEnv(key, n.dir)
 		config[prefix+"tool_timeout_sec"] = codexToolTimeout
 		config[prefix+"startup_timeout_sec"] = 30
-	}
-	if opts.compactLimit > 0 {
-		config["model_auto_compact_token_limit"] = opts.compactLimit
-	}
-	if opts.compactPrompt != "" {
-		config["compact_prompt"] = opts.compactPrompt
 	}
 	return config
 }
@@ -108,13 +100,17 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 		approval, sandbox := codexPolicy(mode)
 		params["approvalPolicy"], params["sandbox"] = approval, sandbox
 	}
-	writeBoundary := c.p.agent == "codex" && c.p.model.IsMain && c.p.origin != originInbox && n.codexBoundaryApplies(ctx, c.p.writeLaunchPolicy)
+	mainCodex := c.p.agent == "codex" && c.p.model.IsMain && c.p.origin != originInbox
+	writeBoundary := mainCodex && n.codexBoundaryApplies(ctx, c.p.writeLaunchPolicy)
 	if c.p.agent == "codex" {
 		config := n.codexAssistantConfig(c.key, c.assistantMCPNames(), opts)
 		if writeBoundary {
 			if err := c.trustBoundaryHook(ctx, cwd, config); err != nil {
 				return err
 			}
+		}
+		if mainCodex {
+			nodekit.DefaultMainToolOutput(ctx, cwd, config, c.call)
 		}
 		params["config"] = config
 	}
