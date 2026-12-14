@@ -444,6 +444,7 @@ go server/internal/assistant/task/routes core
 go server/internal/assistant/task/supervision core
 go server/internal/assistant/task/taskapp core
 go server/internal/assistant/task/taskapp/integration core
+go server/internal/assistant/task/taskfiles core
 go server/internal/assistant/task/workspace core
 go server/internal/assistant/threadguard core
 go server/internal/assistant/titleguard core

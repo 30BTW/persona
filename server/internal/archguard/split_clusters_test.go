@@ -654,6 +654,15 @@ var movedClusters = []struct {
 	// the check does not read.
 	{"assistant", "assistant/trackapi", []string{"track_rhythms.go"}, []string{"trackWriteStore", "trackDescriptionMax",
 		"trackBodyMax", "wireKind", "checkTrackText", "decodeTrackBody", "rhythmTask"}},
+	// The task files (#7891, #10511): the paths a task's Agent hands over, their copies, what each task handed over and
+	// the turn's whole answer, a component on the to-do book's taskFiles field whose Host names what it uses. The root
+	// keeps the file's name, task_files.go, for its side (taskFileBook, the field's type, now an alias of the
+	// component's Book; taskFile, a type over assistantwire.TaskFile; taskFilesMost; the accessor; the Host adapter; and
+	// the forwarders under their old names), so the row has no prefix: task_files_test.go and the other task_*.go files
+	// are other things. It lists the set's own top-level names that left, which the package keeps unexported; the rest
+	// were Service methods, which the check does not read.
+	{"assistant", "assistant/task/taskfiles", nil, []string{"taskFileMostBytes", "taskFilesMostBytes", "taskFileLine",
+		"taskFilePath", "oldNodeUpload"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

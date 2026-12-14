@@ -47,6 +47,18 @@ type FeedAnsweredItem struct {
 	Answer   string `json:"answer,omitempty"`
 }
 
+// TaskFile is one file a task handed over (#10511, internal/assistant/task/taskfiles): where the Agent had it, and
+// where it is now on the computer of the conversation that hears of the task (Local "" when there was nothing to copy:
+// the same computer, or a copy that failed, with Error saying why). A task's receipt lists the files of its turn
+// (files); clients that do not know them ignore them.
+type TaskFile struct {
+	Name  string `json:"name"`
+	Path  string `json:"path,omitempty"`
+	Local string `json:"local,omitempty"`
+	Size  int64  `json:"size,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
 // FeedEventType identifies a conversation feed broadcast.
 type FeedEventType string
 
