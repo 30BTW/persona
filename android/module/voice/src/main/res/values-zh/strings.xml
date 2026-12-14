@@ -66,4 +66,10 @@
     <string name="voice_avatar_a11y_poster">数字人，静态画面</string>
     <string name="voice_avatar_a11y_starting">数字人，准备中</string>
     <string name="voice_avatar_a11y_off">数字人已关闭，仅语音</string>
+    <string name="voice_call">语音通话</string>
+    <string name="voice_call_target">呼叫 %1$s</string>
+    <string name="voice_dialing_title">正在呼叫…</string>
+    <string name="voice_dialing_opening">正在打开对话…</string>
+    <string name="voice_dialing_slow">仍在打开对话…</string>
+    <string name="voice_dialing_cancel">取消</string>
 </resources>

@@ -52,6 +52,7 @@ internal class VoicePage(
     private val manager: String? = null,
     private val identity: String = "",
     private val defaultWide: Boolean = false,
+    private val explicitTarget: VoiceTarget? = null,
     private val audio: () -> VoiceAudio,
 ) {
     private val mutable = MutableStateFlow(
@@ -110,16 +111,16 @@ internal class VoicePage(
         val resolved = resolveVoiceModel(choice.await(), catalog, text)
         val info = infoDeferred.await()
         if (resolved is VoiceSetup.Ready && info != null && info.protocol >= 2) {
-            val main = try {
+            val bound = explicitTarget ?: try {
                 extensions.mainTarget(manager)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 null
             }
-            if (main != null) {
+            if (bound != null) {
                 protocol = 2
-                target = main
+                target = bound
             } else {
                 protocol = 1
                 target = null

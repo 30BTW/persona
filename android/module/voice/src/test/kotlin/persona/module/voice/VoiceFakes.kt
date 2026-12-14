@@ -25,6 +25,7 @@ internal class FakeExtensions : VoiceExtensions {
     var openAtOnce = false
     var discovered: HubExtension? = HubExtension("voice", "语音", "voice", "running")
     var extensionInfo: VoiceExtensionInfo? = null
+    var infoError: Exception? = null
     var assistantTarget: VoiceTarget? = null
     var posterResult: AvatarPosterFetchResult = AvatarPosterFetchResult.None
     var avatarConnectError: Exception? = null
@@ -48,6 +49,7 @@ internal class FakeExtensions : VoiceExtensions {
     override suspend fun voiceExtension() = discovered
     override suspend fun info(extensionId: String, manager: String?): VoiceExtensionInfo? {
         infoManagers += manager
+        infoError?.let { throw it }
         return extensionInfo
     }
     override suspend fun mainTarget(manager: String?): VoiceTarget? {

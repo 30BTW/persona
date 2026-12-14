@@ -320,6 +320,8 @@ private class AssistantPageFlags {
     val readinessHelp = mutableStateOf<persona.core.designsystem.ReadinessHelp?>(null)
     val mainClearAsk = mutableStateOf<(() -> Unit)?>(null)
     val mentionOpen = mutableStateOf(false)
+    val starterCallError = mutableStateOf<String?>(null)
+    val starterHeld = mutableStateOf(false)
 }
 
 @Stable
@@ -628,8 +630,54 @@ private class AssistantPageContext(
     suspend fun spaceStartRefused(error: Exception): String =
         assistantSpaceStartRefused(error, readinessPreparation.enabled, readinessPreparation.controller, resources)
 
+    suspend fun openEmptyForStarter(wanted: () -> Boolean): SessionKey? {
+        val sendState = composerState.sendState
+        val currentNewChat = view.newChat.value
+        val startsMain = currentNewChat == null
+        val launcher = sendState.launcher.value.takeIf { active == null && currentNewChat?.space == null }
+        val effectiveTier = sendState.serviceTier.value?.takeIf {
+            persona.core.domain.models.PersonaModelPanel.START_SERVICE_TIER in hubFeatures
+        }
+        val submittedChoice = managerChoice
+        return openStarterEmptyConversation(
+            startsMain = startsMain,
+            launcher = launcher,
+            model = sendState.model.value,
+            effort = sendState.effort.value,
+            serviceTier = effectiveTier,
+            fresh = currentNewChat,
+            shownManager = managerChoice.shown,
+            snapshot = snapshot,
+            submittedChoice = submittedChoice,
+            conversations = conversationsOf,
+            startConversation = inputs.startConversation,
+            startConversationWith = inputs.startConversationWith,
+            startConversationPicked = inputs.startConversationPicked,
+            startConversationWithServiceTier = inputs.startConversationWithServiceTier,
+            onClearStarterPicks = {
+                sendState.launcher.value = null
+                sendState.model.value = null
+                sendState.effort.value = null
+                sendState.serviceTier.value = null
+                sendState.started.value = null
+            },
+            onOpenConversation = { key ->
+                view.openedMain.value = true
+                openConversation(key)
+            },
+            onFailure = { error ->
+                assistantStarterCallRefused(error, readinessPreparation.enabled, readinessPreparation.controller, resources)
+            },
+            onError = { flags.starterCallError.value = it },
+            onRefreshAsync = { scope.launch { assistantAttempt { inputs.repository.refresh() } } },
+            wanted = wanted,
+        )
+    }
+
     /** [resend]: the failed first message's Resend, in place of what the composer holds. */
     fun submit(resend: FirstMessage? = null) {
+        if (flags.starterHeld.value) return
+        flags.starterCallError.value = null
         val blocking = readinessPreparation.blocking
         val composer = composerState.composer
         val draftEditor = composerState.draftEditor
@@ -991,6 +1039,9 @@ private fun AssistantDataEffects(ctx: AssistantPageContext) {
             assistantAttempt { view.assistantMachine.value = pageManagement.notes().machineId }
             assistantAttempt { followPhoneZone(pageManagement.settingsApi(), StoredTimezoneChoice(ctx.context)) }
         }
+    }
+    LaunchedEffect(ctx.active, view.newChat.value, managerChoice.shown) {
+        ctx.flags.starterCallError.value = null
     }
     LaunchedEffect(ctx.healthPage) { if (ctx.healthPage && conversationsOf != null) assistantAttempt { ctx.loadHealth() } }
     val homeSpace = ctx.homeSpace
@@ -1522,6 +1573,22 @@ private fun AssistantBottomComposer(ctx: AssistantPageContext, shellLines: List<
     }
     val starterQuotes = ctx.starterQuotes
     val homeSpace = ctx.homeSpace
+    val isNewChatStarter = active == null && !view.viewingMainQueue.value && !ctx.healthPage && !ctx.spacePage && !inputs.demo
+    val starterOnline = inputs.hubOnline && ctx.managers.offline == null &&
+        inputs.connection in setOf(null, persona.core.contracts.api.ConnectionState.Online)
+    val starterCanStart = isNewChatStarter && starterOnline && draftReady && !sending &&
+        firstMessage == null && blocking == null
+    val starterAction = rememberAndRenderStarterSlot(
+        activeStarter = isNewChatStarter,
+        canStart = starterCanStart,
+        assistantName = ctx.assistantName,
+        startsMain = view.newChat.value == null,
+        callError = ctx.flags.starterCallError.value,
+        onDismissError = { ctx.flags.starterCallError.value = null },
+        onHeldChanged = { ctx.flags.starterHeld.value = it },
+        openConversation = { wanted -> ctx.openEmptyForStarter(wanted) },
+    )
+    val starterHeld = ctx.flags.starterHeld.value
     LargeWindowComposer(
         uploadTarget, composer, working = false, sending = sending || !draftReady,
         canClear = false, service = assistantComposerService,
@@ -1532,7 +1599,7 @@ private fun AssistantBottomComposer(ctx: AssistantPageContext, shellLines: List<
         onNotice = { message ->
             if (ctx.feedback?.notice(message) != true) ctx.toast.show(persona.core.designsystem.FeedbackNotice(message))
         },
-        enabled = draftReady && !sending && ctx.managers.offline == null && !(active == null && firstMessage != null),
+        enabled = draftReady && !sending && !starterHeld && ctx.managers.offline == null && !(active == null && firstMessage != null),
         placeholder = ctx.managers.offline ?: if (ctx.healthPage) stringResource(R.string.assistant_health_placeholder)
         else if (ctx.spacePage) stringResource(
             R.string.assistant_spaces_ask_placeholder,
@@ -1557,7 +1624,7 @@ private fun AssistantBottomComposer(ctx: AssistantPageContext, shellLines: List<
                 onNotice = { message ->
                     if (ctx.feedback?.notice(message) != true) ctx.toast.show(persona.core.designsystem.FeedbackNotice(message))
                 },
-                enabled = !sending,
+                enabled = !sending && !starterHeld,
                 pageServiceTier = starterServiceTier,
                 onPageServiceTier = { tier ->
                     if (tier != starterServiceTier) starterStarted = null
@@ -1572,6 +1639,7 @@ private fun AssistantBottomComposer(ctx: AssistantPageContext, shellLines: List<
             }
             if (starterQuotes.isNotEmpty()) StarterQuoteCards(ctx.starterMentions)
         }) else null,
+        trailingAction = starterAction,
     )
 }
 
@@ -1676,7 +1744,7 @@ private fun AssistantMainBodyContent(
         val readinessPrep = ctx.readinessPreparation
         val composer = ctx.composerState.composer
         NewChatPage(
-            enabled = !sending && ctx.composerState.draftReady && composer.ready,
+            enabled = !sending && !ctx.flags.starterHeld.value && ctx.composerState.draftReady && composer.ready,
             machines = inputs.machines, usageHistory = ctx.usageApi,
             onOpenUsage = { inputs.navigator.navigate(UsageCalendarRoute) },
             phoneToolsAvailable = inputs.phoneToolsAvailable, contentPadding = padding, demo = inputs.demo,

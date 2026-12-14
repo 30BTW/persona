@@ -67,4 +67,10 @@
     <string name="voice_avatar_a11y_poster">Avatar, still portrait</string>
     <string name="voice_avatar_a11y_starting">Avatar, starting</string>
     <string name="voice_avatar_a11y_off">Avatar off, voice only</string>
+    <string name="voice_call">Voice call</string>
+    <string name="voice_call_target">Call %1$s</string>
+    <string name="voice_dialing_title">Calling…</string>
+    <string name="voice_dialing_opening">Opening the conversation…</string>
+    <string name="voice_dialing_slow">Still opening the conversation…</string>
+    <string name="voice_dialing_cancel">Cancel</string>
 </resources>

@@ -783,18 +783,10 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
         key(module.id) { module.menuActions(persona.core.moduleapi.MenuSlot.AssistantTitle, moduleUi(module.id)) }
     }
     // Links over the whole shell, persona:// links from conversations, "Hand to Persona" from pages (ShellLinks.kt).
-    // The modules' actions in the composer's, a conversation's and a message's menus, and their Settings pages (#13847).
-    val moduleActions = remember(modules, navigator, session.modules, connection) {
-        object : persona.core.moduleapi.ModuleActions {
-            @Composable
-            override fun actions(slot: persona.core.moduleapi.MenuSlot, target: persona.core.moduleapi.ModuleActionTarget) =
-                modules.flatMap { module ->
-                    key(module.id) {
-                        module.menuActions(slot, persona.core.moduleapi.ModuleUiContext(navigator, session.modules[module.id],
-                            active = connection == ConnectionState.Online, target = target))
-                    }
-                }
-        }
+    // The modules' actions in the composer's, a conversation's and a message's menus, their starter slot, and Settings (#13847, #31272).
+    val (moduleActions, starterComposerSlot) = remember(modules, navigator, session.modules, connection) {
+        buildShellModuleActions(modules, navigator, session.modules, connection) to
+            buildShellStarterComposerSlot(modules, navigator, session.modules, connection)
     }
     val appContext = LocalContext.current.applicationContext
     val moduleSettingsPages = remember(hubFeatures) { persona.android.Modules.carried.settingsPages(hubFeatures) }
@@ -807,6 +799,7 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
     val windowLayout = WindowLayout(expanded = expanded, tabletop = adaptive.windowPosture.isTabletop && hinge != null,
         hingeTop = hinge?.bounds?.top ?: 0f, hingeBottom = hinge?.bounds?.bottom ?: 0f, regular = regular)
     CompositionLocalProvider(persona.core.moduleapi.LocalModuleActions provides moduleActions,
+        persona.core.moduleapi.LocalStarterComposerSlot provides starterComposerSlot,
         persona.core.moduleapi.LocalModuleSettingsPages provides moduleSettingsPages,
         persona.core.moduleapi.LocalModulePlaces provides modulePlaces,
         LocalWindowLayout provides windowLayout,
@@ -1934,6 +1927,57 @@ internal fun HomeLinkPill(state: ConnectionState, barHeight: Int) {
             var last by remember { mutableStateOf(ConnectionState.Connecting) }
             if (state != ConnectionState.Online) SideEffect { last = state }
             JLinkPill(if (state != ConnectionState.Online) state else last)
+        }
+    }
+}
+
+private fun buildShellModuleActions(
+    modules: List<persona.core.moduleapi.PersonaModule>,
+    navigator: Navigator,
+    services: Map<String, persona.core.moduleapi.ModuleServices>,
+    connection: ConnectionState,
+): persona.core.moduleapi.ModuleActions = object : persona.core.moduleapi.ModuleActions {
+    @Composable
+    override fun actions(slot: persona.core.moduleapi.MenuSlot, target: persona.core.moduleapi.ModuleActionTarget) =
+        modules.flatMap { module ->
+            key(module.id) {
+                module.menuActions(
+                    slot,
+                    persona.core.moduleapi.ModuleUiContext(
+                        navigator,
+                        services[module.id],
+                        active = connection == ConnectionState.Online,
+                        target = target,
+                    ),
+                )
+            }
+        }
+}
+
+private fun buildShellStarterComposerSlot(
+    modules: List<persona.core.moduleapi.PersonaModule>,
+    navigator: Navigator,
+    services: Map<String, persona.core.moduleapi.ModuleServices>,
+    connection: ConnectionState,
+): persona.core.moduleapi.StarterComposerSlot = object : persona.core.moduleapi.StarterComposerSlot {
+    @Composable
+    override fun contributions(
+        canStart: Boolean,
+        assistantName: String,
+        startsMain: Boolean,
+        openConversation: suspend (wanted: () -> Boolean) -> SessionKey?,
+    ): List<persona.core.moduleapi.ComposerStarterContribution> = modules.mapNotNull { module ->
+        key(module.id) {
+            module.starterComposer(
+                persona.core.moduleapi.StarterComposerContext(
+                    navigator = navigator,
+                    services = services[module.id],
+                    canStart = canStart && connection == ConnectionState.Online,
+                    assistantName = assistantName,
+                    startsMain = startsMain,
+                    openConversation = openConversation,
+                ),
+            )
         }
     }
 }

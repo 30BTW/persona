@@ -37,6 +37,35 @@ interface ModuleActions {
 /** The shell's [ModuleActions]; [ModuleActions.None] where no shell provides one. */
 val LocalModuleActions = staticCompositionLocalOf { ModuleActions.None }
 
+/**
+ * The active modules' contributions to a new-conversation composer trailing slot, served through
+ * [LocalStarterComposerSlot]. Returns empty outside the shell or when no active module contributes.
+ */
+interface StarterComposerSlot {
+    @Composable
+    fun contributions(
+        canStart: Boolean,
+        assistantName: String,
+        startsMain: Boolean,
+        openConversation: suspend (wanted: () -> Boolean) -> persona.core.contracts.SessionKey?,
+    ): List<ComposerStarterContribution>
+
+    companion object {
+        val None: StarterComposerSlot = object : StarterComposerSlot {
+            @Composable
+            override fun contributions(
+                canStart: Boolean,
+                assistantName: String,
+                startsMain: Boolean,
+                openConversation: suspend (wanted: () -> Boolean) -> persona.core.contracts.SessionKey?,
+            ): List<ComposerStarterContribution> = emptyList()
+        }
+    }
+}
+
+/** The shell's [StarterComposerSlot]; [StarterComposerSlot.None] where no shell provides one. */
+val LocalStarterComposerSlot = staticCompositionLocalOf { StarterComposerSlot.None }
+
 /** The active modules' Settings pages ([PersonaModule.settingsPages]), as the shell serves them to Settings. */
 val LocalModuleSettingsPages = staticCompositionLocalOf { emptyList<ModuleSettingsPage>() }
 

@@ -66,4 +66,10 @@
     <string name="voice_avatar_a11y_poster">アバター、静止画</string>
     <string name="voice_avatar_a11y_starting">アバター、準備中</string>
     <string name="voice_avatar_a11y_off">アバターオフ、音声のみ</string>
+    <string name="voice_call">音声通話</string>
+    <string name="voice_call_target">%1$s に発信</string>
+    <string name="voice_dialing_title">発信中…</string>
+    <string name="voice_dialing_opening">会話を開いています…</string>
+    <string name="voice_dialing_slow">会話をまだ開いています…</string>
+    <string name="voice_dialing_cancel">キャンセル</string>
 </resources>

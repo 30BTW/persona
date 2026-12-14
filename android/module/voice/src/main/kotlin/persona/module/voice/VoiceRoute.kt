@@ -12,4 +12,18 @@ import kotlinx.serialization.Serializable
  * that entry (rememberRestorableNavBackStack) instead of crashing.
  */
 @Serializable @SerialName("persona.core.navigation.VoiceRoute")
-data class VoiceRoute(val extensionId: String, val title: String = "", val manager: String? = null) : NavKey
+data class VoiceRoute(
+    val extensionId: String,
+    val title: String = "",
+    val manager: String? = null,
+    /** Explicit protocol 2 conversation target (`machine_id` / `session_id`); null binds the main conversation. */
+    val targetMachineId: String? = null,
+    val targetSessionId: String? = null,
+) : NavKey {
+    internal val explicitTarget: VoiceTarget?
+        get() {
+            val mid = targetMachineId?.trim()?.takeIf(String::isNotEmpty) ?: return null
+            val sid = targetSessionId?.trim()?.takeIf(String::isNotEmpty) ?: return null
+            return VoiceTarget(machineId = mid, sessionId = sid)
+        }
+}

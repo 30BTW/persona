@@ -67,7 +67,17 @@ internal fun VoiceScreen(
         onDispose { lifecycle.removeObserver(observer) }
     }
     if (granted) {
-        VoiceConversation(route.extensionId, title, manager, navigator, extensions, identity, audioFocus, onModelConfiguration)
+        VoiceConversation(
+            route.extensionId,
+            title,
+            manager,
+            route.explicitTarget,
+            navigator,
+            extensions,
+            identity,
+            audioFocus,
+            onModelConfiguration,
+        )
         return
     }
     JPage(title, onBack = navigator::back) { padding ->
@@ -97,6 +107,7 @@ private fun VoiceConversation(
     extensionId: String,
     title: String,
     manager: String?,
+    explicitTarget: VoiceTarget?,
     navigator: Navigator,
     extensions: VoiceExtensions,
     identity: String,
@@ -109,7 +120,7 @@ private fun VoiceConversation(
     val roster = rememberUpdatedState(LocalManagerRoster.current)
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val defaultWide = VoiceAvatarLayout.isWide(configuration.screenWidthDp.toFloat(), configuration.screenHeightDp.toFloat())
-    val page = remember(extensions, extensionId, manager, identity) {
+    val page = remember(extensions, extensionId, manager, identity, explicitTarget) {
         VoicePage(
             extensions = extensions,
             extensionId = extensionId,
@@ -121,6 +132,7 @@ private fun VoiceConversation(
             manager = manager,
             identity = identity,
             defaultWide = defaultWide,
+            explicitTarget = explicitTarget,
         ) {
             VoiceAudioOverride.factory?.invoke() ?: AndroidVoiceAudio(app, audioFocus)
         }

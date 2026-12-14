@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import persona.core.contracts.api.HubExtension
+import persona.core.hub.HubFailure
 import persona.core.moduleapi.AudioFocus
 import persona.core.navigation.Navigator
 import kotlinx.coroutines.CancellationException
@@ -29,8 +30,8 @@ fun EntryProviderScope<NavKey>.voiceEntries(
     onModelConfiguration: ((String, String?) -> Unit)? = null,
 ) {
     entry<VoiceRoute> { route ->
-        // A new pairing or another manager's copy is a new page: nothing of the old one's conversation carries over.
-        key(extensions, identity, route.extensionId, route.manager) {
+        // A new pairing, another manager's copy, or another explicit target is a new page: nothing carries over.
+        key(extensions, identity, route.extensionId, route.manager, route.targetMachineId, route.targetSessionId) {
             VoiceScreen(route, navigator, extensions, identity, audioFocus, onModelConfiguration)
         }
     }
@@ -55,6 +56,51 @@ fun rememberVoiceExtension(extensions: VoiceExtensions?, active: Boolean): HubEx
         } catch (_: Exception) {
             null
         }
+    }
+    return extension
+}
+
+/**
+ * Probes whether this device can place a call from the new-chat composer (docs/assistant/voice.md §6.14):
+ * requires a running voice extension whose `/info` endpoint does not refuse this device (HTTP 403), and when
+ * [requiresProtocol2] is true (a new side conversation rather than the main conversation) requires protocol >= 2.
+ */
+internal suspend fun probeStarterVoiceExtension(
+    extensions: VoiceExtensions,
+    requiresProtocol2: Boolean,
+): HubExtension? {
+    val extension = try {
+        extensions.voiceExtension()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        return null
+    } ?: return null
+    val manager = extension.manager?.trim()?.takeIf(String::isNotEmpty)
+    val info = try {
+        extensions.info(extension.id, manager)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: HubFailure) {
+        if (failure.status == 403) return null
+        return null
+    } catch (_: Exception) {
+        return null
+    }
+    if (requiresProtocol2 && (info == null || info.protocol < 2)) return null
+    return extension
+}
+
+@Composable
+internal fun rememberStarterVoiceExtension(
+    extensions: VoiceExtensions?,
+    active: Boolean,
+    requiresProtocol2: Boolean,
+): HubExtension? {
+    var extension by remember(extensions) { mutableStateOf<HubExtension?>(null) }
+    LaunchedEffect(extensions, active, requiresProtocol2) {
+        if (extensions == null || !active) return@LaunchedEffect
+        extension = probeStarterVoiceExtension(extensions, requiresProtocol2)
     }
     return extension
 }

@@ -1,12 +1,20 @@
 package persona.module.voice
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.res.stringResource
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import kotlinx.coroutines.CancellationException
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.moduleapi.AudioUse
+import persona.core.moduleapi.ComposerStarterAction
+import persona.core.moduleapi.ComposerStarterContribution
 import persona.core.moduleapi.MenuSlot
 import persona.core.moduleapi.ModuleHub
 import persona.core.moduleapi.ModuleMenuAction
@@ -15,6 +23,7 @@ import persona.core.moduleapi.ModuleRegistry
 import persona.core.moduleapi.ModuleServices
 import persona.core.moduleapi.ModuleUiContext
 import persona.core.moduleapi.PersonaModule
+import persona.core.moduleapi.StarterComposerContext
 import persona.core.navigation.ModelPurposeRoute
 
 /**
@@ -72,6 +81,58 @@ object VoiceModule : PersonaModule {
         return listOf(ModuleMenuAction("voice.chat", stringResource(R.string.voice_menu_chat), PersonaIcons.voiceChannel) {
             context.navigator.navigate(VoiceRoute(extension.id, extension.name, manager))
         })
+    }
+
+    @Composable
+    override fun starterComposer(context: StarterComposerContext): ComposerStarterContribution? {
+        val services = context.services as? VoiceServices ?: return null
+        val extension = rememberStarterVoiceExtension(
+            extensions = services.extensions,
+            active = context.canStart,
+            requiresProtocol2 = !context.startsMain,
+        )
+        val scope = rememberCoroutineScope()
+        val dialer = remember(services) { VoiceDialer(scope) }
+        val dialing by dialer.state.collectAsState()
+        LaunchedEffect(context.canStart) {
+            if (!context.canStart) dialer.cancel()
+        }
+        DisposableEffect(dialer) {
+            onDispose { dialer.cancel() }
+        }
+        if (dialing != null) {
+            val active = dialing!!
+            return ComposerStarterContribution(
+                action = null,
+                banner = { VoiceDialingBar(dialing = active, onCancel = dialer::cancel) },
+                holdComposer = true,
+            )
+        }
+        if (extension == null || !context.canStart) return null
+        val label = if (context.assistantName.isNotBlank()) {
+            stringResource(R.string.voice_call_target, context.assistantName)
+        } else {
+            stringResource(R.string.voice_call)
+        }
+        return ComposerStarterContribution(
+            action = ComposerStarterAction(
+                id = "voice.starter.call",
+                label = label,
+                icon = PersonaIcons.voiceChannel,
+                onClick = {
+                    dialer.dial(
+                        label = context.assistantName,
+                        extension = extension,
+                        openConversation = context.openConversation,
+                        onConnect = { route -> context.navigator.navigate(route) },
+                    )
+                },
+                testTag = "composer-voice-call",
+                primary = true,
+            ),
+            banner = null,
+            holdComposer = false,
+        )
     }
 
     override fun debugPages(): Map<String, NavKey> =

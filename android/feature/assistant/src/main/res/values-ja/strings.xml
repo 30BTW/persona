@@ -373,4 +373,5 @@
     <string name="assistant_conversation_project_saved">%1$s に入れました</string>
     <string name="assistant_conversation_project_cleared">プロジェクトから外しました</string>
     <string name="assistant_conversation_project_unsupported">この Persona サーバーはまだチャットのプロジェクト設定に対応していません。</string>
+    <string name="assistant_open_conversation_failed">新しいチャットを開始できませんでした。</string>
 </resources>
