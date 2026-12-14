@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -11,6 +12,12 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// deployIdleCheckTimeout bounds one sessions.list probe while an automatic update waits for idle.
+const deployIdleCheckTimeout = 15 * time.Second
+
+// deployIdleTimeoutMaxBackoff caps the retry interval after consecutive per-probe idle-check timeouts.
+const deployIdleTimeoutMaxBackoff = 30 * time.Second
 
 // nodeUpdateBusy asks the node once whether it would refuse an update's commit now: the legacy update protocol's wait
 // for idle (deploy_legacy.go waitNodeIdle). handoff asks the node to refuse new headless turns meanwhile
@@ -56,7 +63,7 @@ func (m *Machine) listForUpdate(ctx context.Context, handoff bool) (sessions []p
 		UpdateBusy *bool           `json:"update_busy"` // the node's own commit check (node_update_idle)
 	}
 	snapshot := new(sessionSnapshot)
-	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	check, cancel := context.WithTimeout(ctx, cmp.Or(m.deployIdleCheckTimeout, deployIdleCheckTimeout))
 	err = m.callWithSnapshot(check, "sessions.list", params, &list, snapshot)
 	cancel()
 	if err != nil {
@@ -220,6 +227,23 @@ func (w *idleWaitLog) busy(holders []proto.Session, now time.Time) {
 		return
 	}
 	w.at, w.written = now, w.last.key
+}
+
+// checkTimedOut notes a transient per-probe sessions.list timeout while the node stays online, rate-limited like busy
+// so slow probes neither spam the log nor erase the last known holders.
+func (w *idleWaitLog) checkTimedOut(err error, now time.Time) {
+	const timeoutKey = "idle check timed out"
+	switch {
+	case w.since.IsZero():
+		w.since = now
+		w.last = idleHolders{key: timeoutKey, text: timeoutKey}
+		w.m.d.logf("[%s] update to build %s waits for idle: idle check timed out (%v); will retry", w.m.cfg.ID, w.target, err)
+		w.at, w.written = now, timeoutKey
+	case now.Sub(w.at) >= w.m.deployIdleLogEvery:
+		w.m.d.logf("[%s] update to build %s still waits for idle (%s so far): idle check timed out (%v); will retry", w.m.cfg.ID, w.target,
+			now.Sub(w.since).Round(time.Second), err)
+		w.at = now
+	}
 }
 
 // goesOn notes that the wait ended and the update goes on (why: "idle", "Redeploy pressed"), if it waited at all.
