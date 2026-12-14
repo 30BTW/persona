@@ -20,6 +20,7 @@ type AppointmentRevision struct {
 	BuiltinPredecessor bool
 	UpdatedAt          time.Time
 	TrustedBuiltin     bool
+	FreshOfficial      bool
 }
 
 type appointmentScope struct {

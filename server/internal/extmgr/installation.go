@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -24,13 +25,19 @@ type Installation struct {
 
 type installationHTTP struct{}
 
+// ErrNoProvider keeps a failed bootstrap distinct from a missing contribution.
+var ErrNoProvider = fmt.Errorf("no verified provider: %w", extension.ErrIdentity)
+
 func (manager *Manager) BuiltinInstallation(ctx context.Context, id string) (Installation, error) {
 	if !manager.ready(ctx) || manager.extensions == nil {
 		return Installation{}, storage.ErrUnavailable
 	}
 	slot, reason := manager.snapshotBuiltinInstallation(ctx, id)
-	if reason != "" {
+	if reason == assistantwire.CapabilityReasonCodeModuleLoadFailed {
 		return Installation{}, extension.ErrIdentity
+	}
+	if reason != "" {
+		return Installation{}, ErrNoProvider
 	}
 	return slot, nil
 }
@@ -53,10 +60,25 @@ func (manager *Manager) snapshotBuiltinInstallation(ctx context.Context, id stri
 // FreshOfficial distinguishes a verified independent package from the
 // built-in or its verified successor. The zero Installation is neither.
 func (slot Installation) FreshOfficial() bool {
-	return slot.provider != nil && slot.provider.Record.Source == extension.SourceInstalled && !slot.provider.Record.BuiltinPredecessor
+	return slot.InstalledPackage() && !slot.provider.Record.BuiltinPredecessor
 }
 
-func (slot Installation) Enabled() bool { return slot.provider.Record.Enabled }
+// InstalledPackage includes verified handoffs as well as independent installations.
+func (slot Installation) InstalledPackage() bool {
+	return slot.provider != nil && slot.provider.Record.Source == extension.SourceInstalled
+}
+
+// ArchiveGeneration fences dormant reads to the verified installation.
+// Without a provider the host can still find an unbundled built-in.
+func (slot Installation) ArchiveGeneration() *time.Time {
+	if slot.provider == nil {
+		return nil
+	}
+	installed := slot.provider.Record.InstalledAt
+	return &installed
+}
+
+func (slot Installation) Enabled() bool { return slot.provider != nil && slot.provider.Record.Enabled }
 
 func (manager *Manager) SwitchModuleAlias(ctx context.Context, change assistantwire.ModuleSwitchUpdate, actor string) error {
 	if manager == nil || !slices.Contains(manager.opts.BuiltinModuleAliases, change.Module) || !change.State.Valid() {

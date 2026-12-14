@@ -66,7 +66,7 @@ func TestWeeklyCutoverCompetingWriters(test *testing.T) {
 func TestWeeklyReviewArchiveWorksWithoutAnyModules(test *testing.T) {
 	database := reviewDatabase(test)
 	client := &weeklyClient{mux: http.NewServeMux()}
-	bindArchive(func(pattern string, fn http.HandlerFunc) { client.mux.HandleFunc(pattern, fn) }, func() platform.Store { return database })
+	BindWeekly(func() WeeklyCompat { return WeeklyCompat{} }, func(pattern string, fn http.HandlerFunc) { client.mux.HandleFunc(pattern, fn) }, func() platform.Store { return database })
 	var list assistantwire.WeeklyReviewList
 	if json.Unmarshal(client.send(test, "GET", collection, "", "answer", 200), &list) != nil || list.Reviews == nil || len(list.Reviews) != 0 {
 		test.Fatal("empty archive must be a list")

@@ -122,20 +122,56 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 	return err
 }
 
-func (database *DB) UnbundledBuiltinStorage(ctx context.Context, id string) (json.RawMessage, *extension.StoragePermission, error) {
-	var data, grants json.RawMessage
-	err := database.QueryRow(ctx, `SELECT s.state, p.granted FROM plugins p JOIN extension_storage_spaces s
-		ON s.plugin=p.id AND s.installed_at=p.installed_at AND NOT s.retained
-		WHERE p.id=$1 AND COALESCE(NULLIF(p.public_id,''),p.id)=$1 AND p.source=$2`, id, extension.SourceBuiltin).Scan(&data, &grants)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, nil
-	}
+// VisitExtensionArchives is for host-owned read routes only. Never attach
+// a retired space to a runtime or infer its origin from the public ID.
+func (d *DB) VisitExtensionArchives(ctx context.Context, id, key string, generation *time.Time, visit func(json.RawMessage, *extension.StoragePermission) error) error {
+	// The retained fingerprint covers the exact market origin and signing
+	// key. Include earlier official keys so rotation preserves old links.
+	markets, err := d.pool.Query(ctx, `SELECT id,spec FROM plugin_markets WHERE EXISTS
+		(SELECT FROM extension_storage_spaces WHERE retained AND extension_key=$1)`, id)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	var permissions extension.Permissions
-	err = json.Unmarshal(grants, &permissions)
-	return data, permissions.Storage, err
+	var providers []string
+	var market, spec string
+	_, err = pgx.ForEachRow(markets, []any{&market, &spec}, func() error {
+		if extension.IsOfficialMarket(spec) {
+			for _, signer := range append([]string{extension.Official.SigningKey}, extension.Official.PreviousSigningKeys...) {
+				if signer != "" {
+					record := extension.Record{Origin: extension.MarketOrigin(market, id), MarketKey: signer}
+					providers = append(providers, record.DataProvider())
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	rows, err := d.pool.Query(ctx, `SELECT state, granted FROM (
+		SELECT s.state, p.granted, NULL::timestamptz AS retired_at FROM plugins p JOIN extension_storage_spaces s
+		ON s.plugin=p.id AND s.installed_at=p.installed_at AND NOT s.retained
+		WHERE p.id=$1 AND COALESCE(NULLIF(p.public_id,''),p.id)=$1
+		AND ((p.source=$3 AND $4::timestamptz IS NULL) OR (NOT p.enabled AND p.installed_at=$4))
+		UNION ALL
+		SELECT state, NULL, retired_at FROM extension_storage_spaces
+		WHERE retained AND plugin IS NULL AND extension_key=$1 AND retained_provider=ANY($5)
+		) archives WHERE state->'entries' ? $2 ORDER BY retired_at DESC NULLS FIRST`, id, key, extension.SourceBuiltin, generation, providers)
+	if err != nil {
+		return err
+	}
+	var data, grants json.RawMessage
+	_, err = pgx.ForEachRow(rows, []any{&data, &grants}, func() error {
+		if grants == nil {
+			return visit(data, &extension.StoragePermission{Keys: []string{key}, Blobs: true})
+		}
+		var permissions extension.Permissions
+		if err := json.Unmarshal(grants, &permissions); err != nil {
+			return err
+		}
+		return visit(data, permissions.Storage)
+	})
+	return err
 }
 
 func (database *DB) DormantBuiltinStorage(ctx context.Context, row extension.Record) (json.RawMessage, error) {

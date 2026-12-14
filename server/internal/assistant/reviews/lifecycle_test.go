@@ -252,7 +252,10 @@ func TestWeeklyMarketLifecycle(test *testing.T) {
 		before := savedState(test, database)
 		client.admin(test, "DELETE", weeklyAdmin, "", 200)
 		checkUninstalled(test, database, dir, 1)
+		checkHistory()
+		client.rejectForeignRead(test)
 		client.handoff(test)
+		checkHistory()
 		reinstalled := weeklyRow(test, database, extension.SourceInstalled, false)
 		var retained struct {
 			Items []db.ExtensionStorageRetained `json:"items"`

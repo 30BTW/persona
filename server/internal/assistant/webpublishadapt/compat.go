@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/visiblewrite"
@@ -35,17 +34,48 @@ var names = map[string]string{
 
 func IsTool(name string) bool { return names[name] != "" }
 
-func Native(name string) bool {
-	for _, native := range names {
+func Alias(name string) string {
+	for alias, native := range names {
 		if name == native {
-			return true
+			return alias
 		}
 	}
-	return false
+	return ""
+}
+
+// Native names from the general extension catalog have no verified owner.
+// Offer them only alongside an eligible host tool, never as direct RPCs.
+func (port *Port) WithNative(ctx context.Context, tools []proto.Tool, visibility assistantwire.ToolVisibilityDecision) []proto.Tool {
+	var slot extmgr.Installation
+	for _, tool := range tools {
+		native := names[tool.Name]
+		if native == "" || !visibility.Allows(tool.Name) {
+			continue
+		}
+		if !slot.Enabled() {
+			slot, _ = port.installation(ctx)
+			if !slot.Enabled() || !slot.InstalledPackage() {
+				return tools
+			}
+		}
+		if def, ok := slot.ReadTool(ctx, native); ok {
+			tools = append(tools, def)
+		}
+	}
+	return tools
+}
+
+func (port *Port) OffersNative(ctx context.Context, native string) bool {
+	slot, ok := port.installation(ctx)
+	if !ok || !slot.InstalledPackage() {
+		return false
+	}
+	_, ok = slot.ReadTool(ctx, native)
+	return ok
 }
 
 func HideNative(tools []proto.Tool) []proto.Tool {
-	return slices.DeleteFunc(tools, func(tool proto.Tool) bool { return Native(tool.Name) })
+	return slices.DeleteFunc(tools, func(tool proto.Tool) bool { return Alias(tool.Name) != "" })
 }
 
 type installationHost interface {
@@ -53,9 +83,6 @@ type installationHost interface {
 }
 
 func Bind(host Host, extensions func() any, appCall func(context.Context, string, string, any, any) error) *Port {
-	if _, compiled := builtinext.LookupProgram(ID); !compiled {
-		return nil
-	}
 	port := NewPort(host)
 	port.extensions, port.appCall = extensions, appCall
 	return port
