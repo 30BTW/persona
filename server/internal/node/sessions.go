@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -21,12 +22,14 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
+// workingRowDropLog throttles the "a working row was dropped" line to one per conversation a minute (session id -> last log).
+var workingRowDropLog sync.Map
+
 // hostTextSlack: the transcript's words this long after the host's record of the answer still belong to that turn.
 const hostTextSlack = 10 * time.Minute
 
 // hostNotices applies what the host says beyond the state: a failure notice (FailureReason, the state stays the
-// turn's), and an attention the agent is past (a message came in after it: the turn's state, no reason). A host only
-// clears its notices when a message comes through it; one sent another way leaves them standing.
+// turn's), and an attention the agent is past. A host clears its notices only when a message comes through it.
 func (n *Node) hostNotices(id string, s *proto.Session, a host.Agent) {
 	n.hostNoticesIn(id, s, a, nil)
 }
@@ -463,11 +466,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 					n.agyReadScreenError(id, a.PaneID, conversation, s.Status, u.turn, u.completeRead, now)
 					var screenErrs int64
 					u.turn, screenErrs = n.agyTurnScreenError(conversation, u.turn)
-					// Rev changes whenever the transcript does (its size), as on every transcript-backed row: the apps
-					// pull a session's new items from the light revs event, which carries only rows whose Rev changed
-					// (proto.Session.Rev, revsChanged). A pane the companion lists before its transcript is on this
-					// computer keeps Rev 0 until the file appears, so the pane's Rev only ever moves up from there. An
-					// error read off the screen is new history too: it adds one.
+					// Rev changes whenever the transcript does (its size): the apps pull new items from the light revs event, which
+					// carries only changed rows (proto.Session.Rev, revsChanged). A pane whose transcript is not on this computer
+					// yet keeps Rev 0 until the file appears; an error read off the screen adds one.
 					if s.Rev == 0 && u.size > 0 {
 						s.Rev = u.size + screenErrs
 					}
@@ -645,6 +646,11 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		if !seen[s.SessionID] {
 			out = append(out, s)
 			seen[s.SessionID] = true
+		} else if s.Status == proto.StatusWorking { // a live process' working row hid behind an earlier same-id row (#31323)
+			if last, ok := workingRowDropLog.Load(s.SessionID); !ok || time.Since(last.(time.Time)) > time.Minute {
+				workingRowDropLog.Store(s.SessionID, time.Now())
+				n.logf("sessions: %s: a working assistant row was dropped: an earlier row already carries this id", s.SessionID)
+			}
 		}
 	}
 	for _, s := range n.claudeSessionsIn(n.liveClaudesIn(pass), seen, livePanes, pass) { // claudes outside Persona's panes (claudebg.go)
@@ -672,10 +678,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	from = len(out)
 	out = n.appendOffline(out, seen)
 	n.markInterruptedIn(out[from:], seen, pass) // the restart cut these off (#1917)
-	// The offline JSONL scan is the last real Claude source. Register its rows in the dedup ledger only after
-	// markInterrupted (which reads seen as "ids covered by live sources") has run: the last-resort fileless
-	// compaction snapshot below must then skip an id that has a real transcript row instead of appending a stale
-	// idle snapshot that shadows the offline record (#24951).
+	// The offline JSONL scan is the last real Claude source. Its rows join the dedup ledger only after markInterrupted
+	// (which reads seen as "ids covered by live sources"), so the fileless snapshot below skips an id with a real row (#24951).
 	for _, s := range out[from:] {
 		seen[s.SessionID] = true
 	}
@@ -739,9 +743,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		if s.Status == proto.StatusWorking && (s.Agent == "" || s.Agent == "claude" || s.Agent == "codex") {
 			s.ToolLoop = n.toolLoopOf(s.SessionID)
 		}
-		// The row leaves with a title it can show (#16343): whatever source named it (a Codex thread name, a runtime's
-		// own title, a terminal's) may hold a whole opening prompt, which the list would otherwise carry everywhere.
-		// Every lookup by title above has read the whole one already.
+		// The row leaves with a title it can show (#16343): whatever source named it may hold a whole opening prompt,
+		// which the list would otherwise carry everywhere. Every lookup by title above has read the whole one already.
 		s.Title = transcript.ListTitle(s.Title)
 		if pass == nil || !pass.unavailable[s.SessionID] {
 			s.WorkspaceCwd = n.sessionWorkspaceCwd(s.Cwd)
@@ -824,9 +827,8 @@ func settleDownstreamArchived(s *proto.Session) {
 	clearForkCap(s)
 }
 
-// sortNewestFirst sorts list by UpdatedAt, newest first, rows that tie in the order they came (a stable sort): it sorts
-// the rows' positions, then moves each row once. A stable sort of the rows themselves moved each 1,520-byte row over
-// and over: 250 us of a 300-row list, against 50 us.
+// sortNewestFirst sorts list by UpdatedAt, newest first, ties in coming order (stable): it sorts the rows' positions and
+// moves each row once, instead of moving each 1,520-byte row over and over (250 us -> 50 us on a 300-row list).
 func sortNewestFirst(list []proto.Session) {
 	order := make([]int32, len(list))
 	for i := range order {
@@ -942,9 +944,8 @@ func (n *Node) decorateState(s *proto.Session, managesModel bool) (sessionState,
 	return st, ok
 }
 
-// legacyTodoCreationID keeps to-do auto-linking working on pre-upgrade records
-// where agent_start stored the todo_ ID in CreationID, while preventing opaque
-// sharing creation IDs from leaking onto proto.Session.Hierarchy.CreationID.
+// legacyTodoCreationID keeps to-do auto-linking working on pre-upgrade records (agent_start stored the todo_ ID in
+// CreationID) without leaking opaque sharing creation IDs onto proto.Session.Hierarchy.CreationID.
 func legacyTodoCreationID(id string) string {
 	if strings.HasPrefix(id, "todo_") {
 		return id
@@ -1109,10 +1110,9 @@ func (b *hostFailBackoff) record(kind string, failed bool, now time.Time) {
 	b.retryAt[kind] = now.Add(next)
 }
 
-// pollAgents refreshes the hosts' state every second (only the ones due) and pushes sessions.changed when anything
-// visible changes. Each watcher host is snapshotted on its own stream's changes and at most every slowSnapshot while
-// its stream is live, independently of the other hosts (the combined engine): a herdr-core event never snapshots
-// herdr and vice versa.
+// pollAgents refreshes the hosts' state every second (only those due) and pushes sessions.changed on visible changes. Each
+// watcher host is snapshotted on its own stream's changes and at most every slowSnapshot while live, independently of the
+// other hosts: a herdr-core event never snapshots herdr and vice versa.
 func (n *Node) pollAgents(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
