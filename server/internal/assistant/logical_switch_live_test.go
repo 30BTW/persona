@@ -83,28 +83,27 @@ func TestLogicalAdoptedConversationRowIsReadFromTheFleet(t *testing.T) {
 // A supervisor's switch prepares the target with the role's policy, as the first input will carry it: a Codex thread
 // with no turn yet cannot be resumed, so a policy arriving only with that input restarted it under a new thread id.
 func TestLogicalPreparationCarriesTheSupervisorPolicy(t *testing.T) {
-	t.Run("queued input", func(t *testing.T) { logicalPreparationPolicy(t, false) })
-	t.Run("direct node input", func(t *testing.T) { logicalPreparationPolicy(t, true) })
+	t.Run("queued input", func(t *testing.T) { logicalPreparationPolicy(t, false, false) })
+	t.Run("direct node input", func(t *testing.T) { logicalPreparationPolicy(t, true, false) })
+	t.Run("lead the settings card added", func(t *testing.T) { logicalPreparationPolicy(t, false, true) })
 }
 
-func logicalPreparationPolicy(t *testing.T, directFirst bool) {
+func logicalPreparationPolicy(t *testing.T, directFirst, viaCard bool) {
 	t.Helper()
 	s, f, d, _ := logicalPair(t, "codex")
 	ctx := t.Context()
 	f.setSessions("server", proto.Session{SessionID: "side-chat", Assistant: true, Agent: "claude", Title: "Project notes", Rev: 100})
-	setSettings(t, s, func(cfg *Settings) { cfg.Leaders = append(cfg.Leaders, "side-chat") })
-	s.directionRolesChanged(ctx, nil, []string{"side-chat"})
 	s.originSet(ctx, "server", "side-chat", OriginUser, "", "")
-	if err := d.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "rejected", ""); err != nil {
+	if viaCard { // the assistant.leaders settings card saves the list; the directions sync after it records the lead
+		setSettings(t, s, func(cfg *Settings) { cfg.Leaders = append(cfg.Leaders, "side-chat") })
+		s.directionsSync(ctx)
+	} else if _, err := s.makeDirection(ctx, "side-chat", "", "", ""); err != nil { // the owner's direction menu
 		t.Fatal(err)
 	}
+	mustDo(t, d.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "rejected", ""))
 	request, _ := json.Marshal(logicalSwitchRequest{OperationID: "lead", ExpectedEpoch: 1, MachineID: "server", Launcher: "codex"})
-	if err := d.BeginConversationSwitch(ctx, "server", "side-chat", db.ConversationSwitch{OperationID: "lead", ExpectedEpoch: 1, SourceSegment: "one", Request: request}); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.PutConversationHandoff(ctx, "server", "side-chat", "lead", json.RawMessage(`{"summary":"saved summary"}`)); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, d.BeginConversationSwitch(ctx, "server", "side-chat", db.ConversationSwitch{OperationID: "lead", ExpectedEpoch: 1, SourceSegment: "one", Request: request}))
+	mustDo(t, d.PutConversationHandoff(ctx, "server", "side-chat", "lead", json.RawMessage(`{"summary":"saved summary"}`)))
 	f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
 		return segmentTarget{Registered: true, Engine: "codex", Prepare: true, SupervisionPolicy: true}, nil
 	})
@@ -114,8 +113,8 @@ func logicalPreparationPolicy(t *testing.T, directFirst bool) {
 		return map[string]any{"session_id": "lead-target", "prepared": true}, nil
 	})
 	want, err := s.supervisionInstructions(ctx, "server", "side-chat")
-	if err != nil || want == "" {
-		t.Fatalf("leader policy: %q %v", want, err)
+	if err != nil || want == "" || s.directionOf("side-chat") == nil {
+		t.Fatalf("leader policy: %q %v, direction record %v", want, err, s.directionOf("side-chat"))
 	}
 	c, _ := d.LogicalConversation(ctx, "server", "side-chat")
 	if err := s.advanceLogicalConversation(ctx, d, c); err != nil {

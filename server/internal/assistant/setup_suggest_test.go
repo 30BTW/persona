@@ -612,9 +612,9 @@ func TestSetupLinesDescribeCurrentSupervisorOwnership(t *testing.T) {
 		lang                  i18n.Lang
 		leaders, reviewSample string
 	}{
-		{i18n.En, "supervises the tasks it plans or starts", "not closed automatically"},
+		{i18n.En, "supervises the tasks it starts", "not closed automatically"},
 		{i18n.ZhHans, "督办自己派出的任务", "不会自动关闭"},
-		{i18n.Ja, "自分で計画・開始したタスク", "自動ではクローズされず"},
+		{i18n.Ja, "自分が開始したタスク", "自動ではクローズされず"},
 	} {
 		leaders := setupWord(tc.lang, "", setupLeaders, setupNumber{}).Text
 		sample := setupWord(tc.lang, "", setupSample, setupNumber{}).Text

@@ -64,7 +64,7 @@ func TestDeleteRefusesACurrentLead(t *testing.T) {
 	lead := "work-0000-0000"
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main, v.Leaders = "server", "main-0000-0000", []string{lead} })
 	path := "/api/v1/assistant/conversations/" + lead
-	wayOut := map[i18n.Lang]string{i18n.En: "Unpin it", i18n.ZhHans: "取消常驻", i18n.Ja: "常駐をやめて"}
+	wayOut := map[i18n.Lang]string{i18n.En: "End this direction", i18n.ZhHans: "结束这个方向", i18n.Ja: "この方向を終了"}
 	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		f.mu.Lock()
 		f.hello.Locale = string(l)
@@ -92,9 +92,7 @@ func TestDirectionTreeListsDirectionsWhoseConversationIsMissing(t *testing.T) {
 	ctx := context.Background()
 	e.leaders("conv_lead_a")
 	e.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "conv_lead_b", Assistant: true, Status: proto.StatusIdle})
-	if err := e.s.deleteConversation(ctx, "server", "conv_lead_b"); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, e.s.deleteConversation(ctx, "server", "conv_lead_b"))
 	e.f.setSessions("server", proto.Session{MachineID: "server", SessionID: treeMain, Assistant: true, Status: proto.StatusIdle})
 	e.leaders("conv_lead_a", "conv_lead_b")
 	a := e.task("A's task", supervisedBy("conv_lead_a"))
@@ -160,9 +158,7 @@ func listedNotesAtRaw(t *testing.T, s *Service, id string) json.RawMessage {
 			NotesAt json.RawMessage `json:"notes_at"`
 		} `json:"leaders"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, json.Unmarshal(rec.Body.Bytes(), &list))
 	for _, l := range list.Leaders {
 		if l.ID == id {
 			return l.NotesAt
