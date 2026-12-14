@@ -2196,6 +2196,16 @@ it has shown, and a component that falls back on a load error signs the file aga
 and tries once more first. The mock signs like the hub with `MOCK_URL_SIGN=1` (and `MOCK_URL_SIGN_TTL=<seconds>` for
 short lives in a shot run); without it, the web takes the blob path and never meets this.
 
+## Scan what the card shows, not the addresses the app made (#31897)
+
+The share studio clones the staged card and its redaction removes any attribute whose text matches a detector. The
+face's `src` always matched: a signed server URL carries its own `sig`, and the in-memory `blob:` URL that replaced it
+(#31681) holds the page's own origin, an IP when the page was opened by one. Chromium draws a cloned `<img>` whose `src`
+was removed as a broken image (an `<img alt="">` that never had one draws nothing), and the PNG copies the preview. A
+scan that guards shared text leaves out the parts of an attribute the app produced itself (`scannedText` in
+`lib/share-redact.ts`). Reproduce such a case against the mock at `127.0.0.1` and at `localhost`, because a `blob:` URL's
+text depends on the origin.
+
 ## A verdict on the session row reaches only the latest turn (#27007)
 
 The hub classifies a failed turn on the session row (`turn_error_kind`, `turn_error_resets_at`), and the chat draws that
