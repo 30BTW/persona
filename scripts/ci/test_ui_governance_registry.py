@@ -182,7 +182,7 @@ class RegistryTests(unittest.TestCase):
         shared = {re.sub(r"([A-Z])", r"_\1", name).lower()
                   for name in re.findall(r"case (\w+)", apple.split("enum Area")[0])}
         self.assertEqual(on("visionos"), shared)
-        self.assertEqual(on("ios"), shared | {"tasks_kernel", "terminal_native_vt"})
+        self.assertEqual(on("ios"), shared | {"terminal_native_vt"})
         harmony = registry.source(ROOT, "harmony/entry/src/main/ets/core/LabsSettings.ts")
         aliases = {"verify_drawer": "verify-drawer"}
         declared = re.findall(r"const LAB_ID_\w+: string = " + registry.ID, harmony)

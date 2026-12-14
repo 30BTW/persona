@@ -34733,29 +34733,6 @@
         }
       }
     },
-    "Applies to [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Applies to"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "適用範囲"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作用范围"
-          }
-        }
-      }
-    },
     "Applies to new conversations without an explicit choice. Existing conversations keep their current permission mode.": {
       "localizations": {
         "en": {
@@ -73878,29 +73855,6 @@
         }
       }
     },
-    "Couldn't save: %@ [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't save: %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保存できませんでした：%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保存失败：%@"
-          }
-        }
-      }
-    },
     "Couldn't save: can't reach the hub, nothing was saved": {
       "extractionState": "manual",
       "localizations": {
@@ -105154,29 +105108,6 @@
         }
       }
     },
-    "Going back [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Going back"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "元に戻すには"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回退方式"
-          }
-        }
-      }
-    },
     "Good afternoon [Assistant View 552594]": {
       "localizations": {
         "en": {
@@ -127618,29 +127549,6 @@
         }
       }
     },
-    "Loading… [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "読み込み中…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "加载中…"
-          }
-        }
-      }
-    },
     "Local Configuration Notice": {
       "extractionState": "manual",
       "localizations": {
@@ -145317,29 +145225,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "New To-dos: Personal To-dos and Tasks [To-dos Split]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New To-dos: Personal To-dos and Tasks"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新しいToDo：個人ToDoとタスクに分ける"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新版待办：分成个人待办和任务"
-          }
-        }
-      }
     },
     "New Version %@ [Extensions Views fc9053]": {
       "localizations": {
@@ -163021,29 +162906,6 @@
         }
       }
     },
-    "On by default. Tasks has its own page. [To-dos Split]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On by default. Tasks has its own page."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "既定でオンです。タスクは専用ページに表示されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "默认开启。任务有独立页面。"
-          }
-        }
-      }
-    },
     "On by default: only clearly unusable names are fixed, once per session, with your information sorting model. Names you set are never replaced. Regular updates come only after new output and count toward the limit.": {
       "extractionState": "manual",
       "localizations": {
@@ -179528,29 +179390,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "个人待办"
-          }
-        }
-      }
-    },
-    "Personal To-dos and Tasks are ready in the sidebar. [To-dos Split]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Personal To-dos and Tasks are ready in the sidebar."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "個人ToDoとタスクがサイドバーに表示されました。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "个人待办和任务已经在侧栏里了。"
           }
         }
       }
@@ -231782,29 +231621,6 @@
         }
       }
     },
-    "Takes effect [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Takes effect"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "反映タイミング"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "生效方式"
-          }
-        }
-      }
-    },
     "Takes effect from the next message": {
       "extractionState": "manual",
       "localizations": {
@@ -250960,29 +250776,6 @@
         }
       }
     },
-    "This assistant, across your devices. [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This assistant, across your devices."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このアシスタント（すべてのデバイスに適用）。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此助手，同步到你的所有设备。"
-          }
-        }
-      }
-    },
     "This audio format can't play on this device. Convert it to MP3, AAC (M4A), or WAV and try again.": {
       "localizations": {
         "en": {
@@ -267095,29 +266888,6 @@
         }
       }
     },
-    "Turn this off anytime to return to standard To-dos. Your existing items and notes are kept. [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn this off anytime to return to standard To-dos. Your existing items and notes are kept."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "いつでもオフにして従来のToDo表示に戻せます。既存の項目やメモは保持されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可随时关闭以切回标准待办。现有事项与备注都会保留。"
-          }
-        }
-      }
-    },
     "Turned off in Settings": {
       "localizations": {
         "en": {
@@ -267299,29 +267069,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Turning this back on also sets up Personal To-dos unless you turned that module off. Setup may restart the assistant. [To-dos Split]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turning this back on also sets up Personal To-dos unless you turned that module off. Setup may restart the assistant."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "個人ToDoをオフにしていなければ、スイッチを再びオンにすると個人ToDoも有効になり、必要に応じてアシスタントが再起動します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "如果你未关闭个人待办模块，重新打开开关时也会启用个人待办，并按需重启助手。"
-          }
-        }
-      }
     },
     "Turns on the built-in extension “Phone control” on your hub. You can turn it off again in Settings › Extensions.": {
       "localizations": {
@@ -272642,29 +272389,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "この設定を変更するには、アシスタントを更新してください。"
-          }
-        }
-      }
-    },
-    "Update this assistant to change this setting. [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update this assistant to change this setting."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この設定を変更するにはアシスタントを更新してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请更新此助手后再修改该设置。"
           }
         }
       }
@@ -325121,6 +324845,98 @@
           "stringUnit": {
             "state": "translated",
             "value": "「%@」已恢复跟随全局默认"
+          }
+        }
+      }
+    },
+    "Update Needed for Tasks [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update Needed for Tasks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスクを使うには更新が必要です"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新助手以使用任务"
+          }
+        }
+      }
+    },
+    "This assistant runs an older version that doesn't support Tasks yet. Update the assistant to view and manage tasks here. [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This assistant runs an older version that doesn't support Tasks yet. Update the assistant to view and manage tasks here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアシスタントは古いバージョンのため、まだタスクに対応していません。ここでタスクを表示・管理するにはアシスタントを更新してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此助手当前版本尚不支持任务。请更新助手后在此查看和管理任务。"
+          }
+        }
+      }
+    },
+    "Checking Assistant Capabilities [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking Assistant Capabilities"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントの機能を確認中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在确认助手能力"
+          }
+        }
+      }
+    },
+    "Task capabilities for this assistant couldn't be confirmed yet. Editing stays disabled until the assistant responds. [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task capabilities for this assistant couldn't be confirmed yet. Editing stays disabled until the assistant responds."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアシスタントのタスク機能をまだ確認できていません。応答があるまで編集は無効のままです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法确认此助手的任务能力。在助手响应之前，编辑功能保持禁用。"
           }
         }
       }

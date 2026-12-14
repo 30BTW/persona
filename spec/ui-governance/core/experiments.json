@@ -300,8 +300,7 @@
       "classification": "experiment",
       "owner": "labs",
       "hosts": [
-        "harmony",
-        "ios"
+        "harmony"
       ],
       "stage": "retiring",
       "requiresTriState": true,

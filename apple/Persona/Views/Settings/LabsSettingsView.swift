@@ -337,9 +337,6 @@ struct LabsSettingsView: View {
                         Text("Try features that are still being finished. If something doesn't work well, come back here and turn it off. [Settings Labs]")
                     }
                 }
-                #if os(iOS)
-                TasksKernelLabSection()
-                #endif
             }
             #if os(iOS)
             DeviceLabsSection()
