@@ -13,26 +13,23 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/modules/knowledge-history/kbhistory"
 )
 
 // Host is what the module needs of the core: the assistant's Service, through internal/knowledgeuihost.Host, which
 // has the same methods (internal/modules/all hands one to New). Each takes and gives only what both sides can name:
-// the standard library's, the knowledge base's (kb), and the contract packages'.
+// the standard library's, and the contract packages'.
 type Host interface {
 	Logf(format string, args ...any)
 	Lang(ctx context.Context) i18n.Lang
 	Location(ctx context.Context) *time.Location
-	Engine(ctx context.Context) (*kb.Engine, error)
-	WritableEngine(ctx context.Context) (*kb.Engine, error)
-	Settings(ctx context.Context) *assistantwire.KBSettings
+	HistoryAssets(ctx context.Context) (assistantwire.KBHistoryAssets, error)
+	HistorySettings(ctx context.Context) *assistantwire.KBHistory
 	History(ctx context.Context) *assistantwire.KBHistory
 	Connected() bool
-	Current() *kb.Engine
 	Wake()
 	Notify(ctx context.Context, title, body string)
-	UpdateSelection(ctx context.Context, f func(*kb.Selection) (bool, error)) (*kb.Selection, error)
+	EditHistory(ctx context.Context, source string, edit assistantwire.KBHistoryEdit) error
 	RefreshNames(ctx context.Context, connector string, chats []connectorwire.HistoryChat)
 	Archives(ctx context.Context) ([]assistantwire.ArchiveSource, error)
 	HistoryChats(ctx context.Context, id string) ([]connectorwire.HistoryChat, error)
@@ -74,8 +71,12 @@ func (l *Layer) Chats(ctx context.Context, data, source string) ([]connectorwire
 	var listedAt time.Time
 	cached := false
 	t := l.tools()
-	if _, stopped := kbhistory.ReadStop(data); stopped || t.BusyElsewhere(data) {
-		if p, ok, err := kbhistory.LoadPlan(data, source); err == nil && ok {
+	a, err := l.h.HistoryAssets(ctx)
+	if err != nil {
+		return nil, time.Time{}, false, err
+	}
+	if _, stopped := a.ReadStop(); stopped || t.BusyElsewhere(data) {
+		if p, ok, err := a.LoadPlan(source); err == nil && ok {
 			for c := range p.Chats() {
 				chats = append(chats, c)
 			}
@@ -110,9 +111,9 @@ func (l *Layer) ChatsProblem(err error, lang i18n.Lang) (string, string) {
 func (l *Layer) tools() *kbhistory.Tools {
 	h := l.h
 	return kbhistory.NewTools(kbhistory.Host{
-		Lang: h.Lang, Engine: h.Engine, Settings: h.Settings, Location: h.Location,
+		Lang: h.Lang, Assets: h.HistoryAssets, Settings: h.HistorySettings, Location: h.Location,
 		Deps: l.deps, Running: &l.running, Instance: l.instance,
-		Wake: h.Wake, Logf: h.Logf, UpdateSelection: h.UpdateSelection, RefreshNames: h.RefreshNames,
+		Wake: h.Wake, Logf: h.Logf, EditHistory: h.EditHistory, RefreshNames: h.RefreshNames,
 	})
 }
 
@@ -121,7 +122,7 @@ func (l *Layer) deps(data string) kbhistory.Deps {
 	return kbhistory.Deps{
 		Data:      data,
 		Src:       source{h},
-		Eng:       h.WritableEngine,
+		Assets:    h.HistoryAssets,
 		Cfg:       h.History,
 		Connected: h.Connected,
 		Logf:      h.Logf,
@@ -136,7 +137,6 @@ func (l *Layer) deps(data string) kbhistory.Deps {
 		},
 		Calls:    &l.calls,
 		Instance: l.instance,
-		Indexed:  func() bool { return kbhistory.Indexed(h.Current()) },
 		Running:  &l.running,
 	}
 }

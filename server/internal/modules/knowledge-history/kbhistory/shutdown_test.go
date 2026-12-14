@@ -14,28 +14,18 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // A manager that shuts down ends the run's context. A write or save the import makes then fails because of that,
 // not because anything broke: the run ends as it does at the gate, with no STOP and nothing of the step saved, and
 // the next start does the step again (#10975). A write that really fails, while the run goes on, still stops.
 
-type historyWriteFunc = func(*kb.Engine, context.Context, *kb.Chat, []kb.SourceMessage, kb.HistoryWrite) (int, error)
-
-// useWriteKB has the driver write through f for the rest of the test.
-func useWriteKB(t *testing.T, f historyWriteFunc) {
-	t.Helper()
-	saved := historyWriteKB
-	historyWriteKB = f
-	t.Cleanup(func() { historyWriteKB = saved })
-}
-
 // directChat is the direct chat "a" of n messages, one an hour, read whole 15 a page: the first page leaves the
 // cursor at n-15.
 func directChat(n int) *fakeHistory {
 	return &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-		convs: map[string][]kb.SourceMessage{"a": historyConv("a", n, recentStart(n, time.Hour), time.Hour)}}
+		convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", n, recentStart(n, time.Hour), time.Hour)}}
 }
 
 // endedWithoutStop checks a run the shutdown ended: it returned the context's error, wrote no STOP, pushed nothing
@@ -45,7 +35,7 @@ func endedWithoutStop(t *testing.T, ht *historyTest, err error) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("run: %v", err)
 	}
-	if stop, stopped := ReadStop(ht.data); stopped {
+	if stop, stopped := ReadStop(ht.e); stopped {
 		t.Fatalf("STOP %+v", stop)
 	}
 	if len(ht.notices) != 0 {
@@ -70,7 +60,7 @@ func resumesAt(t *testing.T, ht *historyTest, cursor string, n int) {
 	if got := ht.kept("a"); !slices.Equal(got, span(0, n-1)) {
 		t.Fatalf("kept %v", got)
 	}
-	if st := ht.state("a"); st.State != kb.HistoryDone {
+	if st := ht.state("a"); st.State != kbwire.HistoryDone {
 		t.Fatalf("state %+v", st)
 	}
 }
@@ -104,24 +94,22 @@ func blockFile(t *testing.T, path string) func() {
 // says context.Canceled, wraps it, or says something else, the run ends without a stop, the page's state is not
 // saved, and the next start reads that page again.
 func TestHistoryShutdownCutsAWriteShort(t *testing.T) {
-	real := historyWriteKB
-	for name, write := range map[string]historyWriteFunc{
-		"canceled": real, // kb.Engine.WriteHistory's own answer to a context that ended
-		"wrapped": func(e *kb.Engine, ctx context.Context, c *kb.Chat, msgs []kb.SourceMessage, opt kb.HistoryWrite) (int, error) {
+	for name, writeError := range map[string]func(context.Context) error{
+		"canceled": nil,
+		"wrapped": func(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
-				return 0, fmt.Errorf("history: a day file: %w", err)
+				return fmt.Errorf("history: a day file: %w", err)
 			}
-			return real(e, ctx, c, msgs, opt)
+			return nil
 		},
-		"other error": func(e *kb.Engine, ctx context.Context, c *kb.Chat, msgs []kb.SourceMessage, opt kb.HistoryWrite) (int, error) {
+		"other error": func(ctx context.Context) error {
 			if ctx.Err() != nil {
-				return 0, errors.New("the file system went away")
+				return errors.New("the file system went away")
 			}
-			return real(e, ctx, c, msgs, opt)
+			return nil
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			useWriteKB(t, write)
 			const n = 60
 			src := directChat(n)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -133,13 +121,14 @@ func TestHistoryShutdownCutsAWriteShort(t *testing.T) {
 				return connectorwire.HistoryPage{}, nil, false
 			}
 			ht := newHistoryTest(t, src)
+			ht.e.writeError = writeError
 			ht.plan(true, nil)
 			endedWithoutStop(t, ht, ht.d.runOnce(ctx))
 			if got := src.count("page"); got != 2 {
 				t.Fatalf("%d pages", got)
 			}
 			// The first page is written and saved; nothing of the second: the cursor is where the first left it.
-			if st := ht.state("a"); st.Cursor != "45" || st.Read != 15 || st.State != kb.HistoryRunning {
+			if st := ht.state("a"); st.Cursor != "45" || st.Read != 15 || st.State != kbwire.HistoryRunning {
 				t.Fatalf("state %+v", st)
 			}
 			if got := ht.kept("a"); !slices.Equal(got, span(45, n-1)) {
@@ -153,7 +142,6 @@ func TestHistoryShutdownCutsAWriteShort(t *testing.T) {
 // A write that fails while the run goes on stops the import with write_failed, as before: also when the error wraps
 // a cancellation of something else, since only the run's own context ending is a shutdown.
 func TestHistoryWriteFailureStillStops(t *testing.T) {
-	real := historyWriteKB
 	for name, c := range map[string]struct {
 		err   error
 		class string
@@ -163,16 +151,17 @@ func TestHistoryWriteFailureStillStops(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			writes := 0
-			useWriteKB(t, func(e *kb.Engine, ctx context.Context, ch *kb.Chat, msgs []kb.SourceMessage, opt kb.HistoryWrite) (int, error) {
-				if writes++; writes == 2 {
-					return 0, c.err
-				}
-				return real(e, ctx, ch, msgs, opt)
-			})
 			ht := newHistoryTest(t, directChat(60))
+			ht.e.writeError = func(context.Context) error {
+				writes++
+				if writes == 2 {
+					return c.err
+				}
+				return nil
+			}
 			ht.plan(true, nil)
 			ht.run()
-			stop, stopped := ReadStop(ht.data)
+			stop, stopped := ReadStop(ht.e)
 			if !stopped || stop.Code != "write_failed" || stop.Args["class"] != c.class || stop.By != "driver" {
 				t.Fatalf("STOP %+v %v", stop, stopped)
 			}
@@ -208,7 +197,7 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 		ht.d.sleep = func(ctx context.Context, d time.Duration) error {
 			if armed { // the wait before the second page: the manager shuts down, and the chat's state cannot be saved
 				armed = false
-				restore = blockFile(t, StatePathFor(ht.data, kb.ChatID(testSource, "a")))
+				restore = blockFile(t, StatePathFor(ht.data, archiveID(testSource, "a")))
 				cancel()
 			}
 			return ht.clock.Sleep(ctx, d)
@@ -261,7 +250,7 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 		if cache, err := loadHistoryAnchors(ht.data, testSource); err != nil || !cache.Done {
 			t.Fatalf("anchors %+v %v", cache, err)
 		}
-		if _, stopped := ReadStop(ht.data); stopped {
+		if _, stopped := ReadStop(ht.e); stopped {
 			t.Fatal("STOP after the next start")
 		}
 	})
@@ -308,16 +297,16 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 			t.Fatal(err)
 		}
 		endedWithoutStop(t, ht, err)
-		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || chatOf(p, "u") != nil {
+		if p, _, _ := ht.e.LoadPlan(testSource); p == nil || chatOf(p, "u") != nil {
 			t.Fatalf("plan %+v", p)
 		}
 		// The next start adds it, without a stop.
 		ht.d.instance = "test-3"
 		ht.run()
-		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || chatOf(p, "u") == nil {
+		if p, _, _ := ht.e.LoadPlan(testSource); p == nil || chatOf(p, "u") == nil {
 			t.Fatalf("plan %+v", p)
 		}
-		if _, stopped := ReadStop(ht.data); stopped {
+		if _, stopped := ReadStop(ht.e); stopped {
 			t.Fatal("STOP after the next start")
 		}
 	})
@@ -326,7 +315,7 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 		readOnlyDirs(t)
 		const n = 300
 		src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}},
-			convs: map[string][]kb.SourceMessage{"g": historyConv("g", n, recentStart(n, time.Hour), time.Hour, 250)}}
+			convs: map[string][]kbwire.SourceMessage{"g": historyConv("g", n, recentStart(n, time.Hour), time.Hour, 250)}}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		ht := newHistoryTest(t, src)
@@ -335,10 +324,10 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 		armed := false
 		src.hook = func(k int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 			if k == 2 { // the group rule turns on: the next gate takes the approval back
-				ht.selection(func(s *kb.Selection) {
-					r := s.Messages.Rules[kb.RuleGroup]
+				ht.selection(func(s *testSelection) {
+					r := s.Messages.Rules["group"]
 					r.On = true
-					s.Messages.Rules[kb.RuleGroup] = r
+					s.Messages.Rules["group"] = r
 				})
 				armed = true
 			}
@@ -361,19 +350,19 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 			t.Fatal(err)
 		}
 		endedWithoutStop(t, ht, err)
-		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt() == nil {
+		if p, _, _ := ht.e.LoadPlan(testSource); p == nil || p.ApprovedAt() == nil {
 			t.Fatalf("plan %+v", p)
 		}
 		// The next start takes the approval back and tells the owner, without a stop.
 		ht.d.instance = "test-2"
 		ht.run()
-		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt() != nil {
+		if p, _, _ := ht.e.LoadPlan(testSource); p == nil || p.ApprovedAt() != nil {
 			t.Fatalf("approval kept: %+v", p)
 		}
 		if len(ht.notices) != 1 || !strings.Contains(ht.notices[0], "plan_changed") {
 			t.Fatalf("notices %v", ht.notices)
 		}
-		if _, stopped := ReadStop(ht.data); stopped {
+		if _, stopped := ReadStop(ht.e); stopped {
 			t.Fatal("STOP after the next start")
 		}
 	})

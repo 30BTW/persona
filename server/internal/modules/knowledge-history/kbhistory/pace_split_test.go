@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // Under fill="local" with profile="careful", archive.history pages run on the accelerated localPacer (0.08-0.22 s,
@@ -26,7 +26,7 @@ func TestHistoryDualPacerLocalHistoryWithCarefulAnchors(t *testing.T) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}, {ID: "g", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{
+		convs: map[string][]kbwire.SourceMessage{
 			"a": historyConv("a", total, start, time.Minute),
 			"g": historyConv("g", 11, recentStart(11, time.Minute), time.Minute),
 		},
@@ -67,9 +67,9 @@ func TestHistoryDualPacerLocalHistoryWithCarefulAnchors(t *testing.T) {
 	ht.cfg.Sources[0].PageLimit = 0 // use track defaults: 100 local, 50 remote
 	noQuiet := assistantwire.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 3
-		s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days}}
+		s.History = map[string]testHistorySelection{testSource: {BackDays: &days}}
 	})
 	ht.plan(true, nil)
 	cut, end := ht.e.CutoffFor(3), ht.clock.Now()
@@ -134,7 +134,7 @@ func TestHistoryRemoteQuietAndRestDoNotBlockLocalHistory(t *testing.T) {
 			src := &fakeHistory{
 				info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 				chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}, {ID: "g", Kind: "group"}},
-				convs: map[string][]kb.SourceMessage{
+				convs: map[string][]kbwire.SourceMessage{
 					"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour),
 					"g": historyConv("g", 11, recentStart(11, time.Minute), time.Minute),
 				},
@@ -161,9 +161,9 @@ func TestHistoryRemoteQuietAndRestDoNotBlockLocalHistory(t *testing.T) {
 			ht.cfg.Sources[0].Profile = historyProfileCareful
 			noQuiet := assistantwire.KBRange{0, 0}
 			ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-			ht.selection(func(s *kb.Selection) {
+			ht.selection(func(s *testSelection) {
 				days := 3
-				s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days}}
+				s.History = map[string]testHistorySelection{testSource: {BackDays: &days}}
 			})
 			ht.plan(true, nil)
 			cut, end := ht.e.CutoffFor(3), ht.clock.Now()
@@ -204,10 +204,10 @@ func TestHistoryRemoteQuietAndRestDoNotBlockLocalHistory(t *testing.T) {
 			if firstAnchor.IsZero() || firstAnchor.Before(remoteUntil) {
 				t.Fatalf("remote anchors ran at %v before carried-over %s ended at %v", firstAnchor, waiting, remoteUntil)
 			}
-			if st := ht.state("a"); st.State != kb.HistoryDone {
+			if st := ht.state("a"); st.State != kbwire.HistoryDone {
 				t.Fatalf("chat a state %+v", st)
 			}
-			if st := ht.state("g"); st.State != kb.HistoryDone {
+			if st := ht.state("g"); st.State != kbwire.HistoryDone {
 				t.Fatalf("chat g state %+v", st)
 			}
 		})
@@ -219,7 +219,7 @@ func TestHistorySourcePauseBlocksLocalAcrossRestart(t *testing.T) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-		convs: map[string][]kb.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
+		convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
 	}
 	var pausedAt, nextAt time.Time
 	src.hook = func(k int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
@@ -266,7 +266,7 @@ func TestHistoryLegacySourcePauseBlocksLocalStart(t *testing.T) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-		convs: map[string][]kb.SourceMessage{"a": historyConv("a", 20, recentStart(20, time.Hour), time.Hour)},
+		convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 20, recentStart(20, time.Hour), time.Hour)},
 	}
 	var firstPage time.Time
 	src.hook = func(_ int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
@@ -299,7 +299,7 @@ func TestHistoryNonLocalFillAlwaysUsesRemotePacer(t *testing.T) {
 			src := &fakeHistory{
 				info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: fill},
 				chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-				convs: map[string][]kb.SourceMessage{"a": historyConv("a", 120, recentStart(120, time.Hour), time.Hour)},
+				convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 120, recentStart(120, time.Hour), time.Hour)},
 			}
 			var pageTimes []time.Time
 			var limits []int
@@ -350,7 +350,7 @@ func TestHistoryMediaAlwaysUsesRemotePacerUnderLocalFill(t *testing.T) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, Media: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-		convs: map[string][]kb.SourceMessage{"a": msgs},
+		convs: map[string][]kbwire.SourceMessage{"a": msgs},
 	}
 	src.hook = func(_ int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 		if pageAt.IsZero() {
@@ -396,7 +396,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 			info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 			took:  6 * time.Second,
 			chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-			convs: map[string][]kb.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
+			convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
 		}
 		ht := newHistoryTest(t, src)
 		ht.cfg.Sources[0].Profile = historyProfileCareful
@@ -412,7 +412,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		if elapsed := ht.clock.Now().Sub(start); elapsed >= 5*time.Minute {
 			t.Fatalf("local 6s jitter triggered remote-length rest: elapsed %v", elapsed)
 		}
-		if stop, stopped := ReadStop(ht.data); stopped {
+		if stop, stopped := ReadStop(ht.e); stopped {
 			t.Fatalf("unexpected STOP on local 6s jitter: %+v", stop)
 		}
 		st := ReadStatus(ht.data)[testSource]
@@ -429,7 +429,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 			info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 			took:  16 * time.Second,
 			chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-			convs: map[string][]kb.SourceMessage{"a": historyConv("a", 45, recentStart(45, time.Hour), time.Hour)},
+			convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 45, recentStart(45, time.Hour), time.Hour)},
 		}
 		ht := newHistoryTest(t, src)
 		ht.cfg.Sources[0].Profile = historyProfileCareful
@@ -447,7 +447,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		if elapsed < 90*time.Second || elapsed >= 5*time.Minute {
 			t.Fatalf("local >15s calls elapsed %v, want within [90s, 5m)", elapsed)
 		}
-		if stop, stopped := ReadStop(ht.data); stopped {
+		if stop, stopped := ReadStop(ht.e); stopped {
 			t.Fatalf("unexpected STOP on repeated local >15s calls: %+v", stop)
 		}
 		st := ReadStatus(ht.data)[testSource]
@@ -469,7 +469,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		src := &fakeHistory{
 			info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 			chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-			convs: map[string][]kb.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
+			convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
 		}
 		src.hook = func(n int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 			if n == 1 {
@@ -481,7 +481,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		ht.plan(true, nil)
 		ht.run()
-		stop, stopped := ReadStop(ht.data)
+		stop, stopped := ReadStop(ht.e)
 		if !stopped || stop.Code != "source_stop" || src.count("page") != 1 {
 			t.Fatalf("STOP = %+v (stopped=%v), pages = %d", stop, stopped, src.count("page"))
 		}
@@ -491,13 +491,13 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		src := &fakeHistory{
 			info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 			chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-			convs: map[string][]kb.SourceMessage{"a": historyConv("a", 120, recentStart(120, time.Hour), time.Hour)},
+			convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 120, recentStart(120, time.Hour), time.Hour)},
 		}
 		ht := newHistoryTest(t, src)
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		src.hook = func(n int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 			if n == 1 {
-				if err := WriteStop(ht.data, Stop{At: ht.clock.Now(), By: "tool", historyReason: NewReason("stop_file")}); err != nil {
+				if err := WriteStop(ht.e, Stop{At: ht.clock.Now(), By: "tool", historyReason: NewReason("stop_file")}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -514,7 +514,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		src := &fakeHistory{
 			info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 			chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-			convs: map[string][]kb.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
+			convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
 		}
 		var firstPage time.Time
 		src.hook = func(_ int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
@@ -550,7 +550,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		src := &fakeHistory{
 			info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 			chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}, {ID: "g", Kind: "group"}},
-			convs: map[string][]kb.SourceMessage{
+			convs: map[string][]kbwire.SourceMessage{
 				// 60 hourly messages ending about 11 h ago, inside the three-day window at any time of day (the cutoff is
 				// midnight UTC; recentStart(60, time.Hour) reached 84 h back and lost the oldest in the first half of a UTC day).
 				"a": historyConv("a", 60, time.Now().UTC().Add(-70*time.Hour).Truncate(time.Hour), time.Hour),
@@ -583,9 +583,9 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		noQuiet := assistantwire.KBRange{0, 0}
 		ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-		ht.selection(func(s *kb.Selection) {
+		ht.selection(func(s *testSelection) {
 			days := 3
-			s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days}}
+			s.History = map[string]testHistorySelection{testSource: {BackDays: &days}}
 		})
 		ht.plan(true, nil)
 		cut, end := ht.e.CutoffFor(3), ht.clock.Now()
@@ -620,7 +620,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		src := &fakeHistory{
 			info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 			chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}, {ID: "g", Kind: "group"}},
-			convs: map[string][]kb.SourceMessage{
+			convs: map[string][]kbwire.SourceMessage{
 				"a": historyConv("a", 45, recentStart(45, time.Hour), time.Hour),
 				"g": historyConv("g", 11, recentStart(11, time.Minute), time.Minute),
 			},
@@ -646,9 +646,9 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		noQuiet := assistantwire.KBRange{0, 0}
 		ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-		ht.selection(func(s *kb.Selection) {
+		ht.selection(func(s *testSelection) {
 			days := 3
-			s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days}}
+			s.History = map[string]testHistorySelection{testSource: {BackDays: &days}}
 		})
 		ht.plan(false, nil)
 		cut, end := ht.e.CutoffFor(3), ht.clock.Now()
@@ -857,12 +857,12 @@ func TestHistoryFillSwitchHonorsRemoteQuietImmediately(t *testing.T) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-		convs: map[string][]kb.SourceMessage{"a": msgs},
+		convs: map[string][]kbwire.SourceMessage{"a": msgs},
 	}
 	src.hook = func(n int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 		pageTimes = append(pageTimes, src.clock.Now())
 		if n == 1 {
-			return connectorwire.HistoryPage{Messages: []kb.SourceMessage{msgs[59]}, More: true, Older: "45", Fill: "ephemeral"}, nil, true
+			return connectorwire.HistoryPage{Messages: []kbwire.SourceMessage{msgs[59]}, More: true, Older: "45", Fill: "ephemeral"}, nil, true
 		}
 		return connectorwire.HistoryPage{}, nil, false
 	}
@@ -899,7 +899,7 @@ func TestHistoryDualTrackShortRetryWaitDoesNotPanicOrReadEarly(t *testing.T) {
 			src := &fakeHistory{
 				info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 				chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}, {ID: "g", Kind: "group"}},
-				convs: map[string][]kb.SourceMessage{
+				convs: map[string][]kbwire.SourceMessage{
 					"a": historyConv("a", 30, recentStart(30, time.Hour), time.Hour),
 					"g": historyConv("g", 11, recentStart(11, time.Minute), time.Minute),
 				},
@@ -910,9 +910,9 @@ func TestHistoryDualTrackShortRetryWaitDoesNotPanicOrReadEarly(t *testing.T) {
 			ht.cfg.Sources[0].Profile = historyProfileCareful
 			noQuiet := assistantwire.KBRange{0, 0}
 			ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-			ht.selection(func(s *kb.Selection) {
+			ht.selection(func(s *testSelection) {
 				days := 3
-				s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days}}
+				s.History = map[string]testHistorySelection{testSource: {BackDays: &days}}
 			})
 			ht.plan(true, nil)
 			cut, end := ht.e.CutoffFor(3), ht.clock.Now()
@@ -967,10 +967,10 @@ func TestHistoryDualTrackShortRetryWaitDoesNotPanicOrReadEarly(t *testing.T) {
 			if secondLocalAt.Before(retryAt) {
 				t.Fatalf("chat a retried early at %v before retryAt %v", secondLocalAt, retryAt)
 			}
-			if st := ht.state("a"); st.State != kb.HistoryDone {
+			if st := ht.state("a"); st.State != kbwire.HistoryDone {
 				t.Fatalf("chat a state %+v, want done", st)
 			}
-			if st := ht.state("g"); st.State != kb.HistoryDone {
+			if st := ht.state("g"); st.State != kbwire.HistoryDone {
 				t.Fatalf("chat g state %+v, want done", st)
 			}
 		})

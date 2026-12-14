@@ -36,9 +36,6 @@ func TestPaceFromManagerJSON(t *testing.T) {
 	if p := PaceFor(two.Sources[0]); p.Interval != (assistantwire.KBRange{6, 16}) || p.Rest != (assistantwire.KBRange{4, 20}) {
 		t.Fatalf("slow factor %+v", p)
 	}
-	if Indexed(nil) { // not open: nothing says it has one (was in the assistant's TestHistoryWaitsForTheSearchIndexTheLaneBuilds)
-		t.Fatal("no knowledge base, yet indexed")
-	}
 }
 
 func TestNullStatusJSONAndReasonTextPreservation(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // A deferred page keeps the cursor, leaves the conversation unfinished and removes it from the active queue until
@@ -20,7 +20,7 @@ func TestHistoryDeferredKeepsCursorAndWaits(t *testing.T) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-		convs: map[string][]kb.SourceMessage{"a": historyConv("a", 60, start, time.Hour)},
+		convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 60, start, time.Hour)},
 	}
 	src.hook = func(n int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 		if n == 2 {
@@ -34,7 +34,7 @@ func TestHistoryDeferredKeepsCursorAndWaits(t *testing.T) {
 	ht.run()
 
 	st := ht.state("a")
-	if st.State != kb.HistoryDeferred || st.Finished() {
+	if st.State != kbwire.HistoryDeferred || st.Finished() {
 		t.Fatalf("state %+v", st)
 	}
 	if st.Cursor != "45" || st.Deferred != 1 || st.DeferredReason != "local_gap" || st.DeferredFill != "local" {
@@ -49,7 +49,7 @@ func TestHistoryDeferredKeepsCursorAndWaits(t *testing.T) {
 	status := ReadStatus(ht.data)[testSource]
 	chatRef := historyHash(ht.d.key, testSource, "a")
 	chat, ok := status.Chats[chatRef]
-	if !ok || chat.Read != st.Read || chat.Written != st.Written || chat.Deferred != 1 || chat.State != kb.HistoryDeferred {
+	if !ok || chat.Read != st.Read || chat.Written != st.Written || chat.Deferred != 1 || chat.State != kbwire.HistoryDeferred {
 		t.Fatalf("status chat %q: %+v (all %+v)", chatRef, chat, status.Chats)
 	}
 	if status.Read != st.Read || status.Written != st.Written || status.Deferred != 1 || status.DeferredChats != 1 || status.HistoryFill != "local" {
@@ -77,7 +77,7 @@ func TestHistoryDeferredRequeuedOnFillChange(t *testing.T) {
 	ht.run()
 
 	st := ht.state("a")
-	if st.State != kb.HistoryDone || st.Cursor != "" {
+	if st.State != kbwire.HistoryDone || st.Cursor != "" {
 		t.Fatalf("state after the mode change %+v", st)
 	}
 	if st.Deferred != 1 || st.DeferredReason != "" || st.DeferredFill != "" {
@@ -107,11 +107,11 @@ func TestHistoryDeferredRequeueArgument(t *testing.T) {
 	if !strings.Contains(out, i18n.T(i18n.En, "assistant-kb_history.resume_requeued", i18n.Args{"count": 1})) {
 		t.Fatalf("resume answer %q", out)
 	}
-	if st := ht.state("a"); st.State != kb.HistoryRunning || st.Cursor != before {
+	if st := ht.state("a"); st.State != kbwire.HistoryRunning || st.Cursor != before {
 		t.Fatalf("requeued state %+v", st)
 	}
 	ht.run()
-	if st := ht.state("a"); st.State != kb.HistoryDone {
+	if st := ht.state("a"); st.State != kbwire.HistoryDone {
 		t.Fatalf("did not finish from the preserved cursor: %+v", st)
 	}
 }
@@ -120,7 +120,7 @@ func TestHistoryDeferredRequeueArgument(t *testing.T) {
 func TestHistoryStopWinsOverDeferred(t *testing.T) {
 	src := &fakeHistory{
 		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-		convs: map[string][]kb.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
+		convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
 	}
 	src.hook = func(n int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 		if n == 1 {
@@ -132,10 +132,10 @@ func TestHistoryStopWinsOverDeferred(t *testing.T) {
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	ht.run()
-	if _, stopped := ReadStop(ht.data); !stopped {
+	if _, stopped := ReadStop(ht.e); !stopped {
 		t.Fatal("the source's stop did not write STOP")
 	}
-	if st := ht.state("a"); st.State != kb.HistoryPaused {
+	if st := ht.state("a"); st.State != kbwire.HistoryPaused {
 		t.Fatalf("state %+v, want paused by the stop", st)
 	}
 }
@@ -145,7 +145,7 @@ func TestHistoryMediaDisabledPerSource(t *testing.T) {
 	msgs := historyConv("a", 20, recentStart(20, time.Hour), time.Hour)
 	msgs[5].Type, msgs[5].Media = "IMAGE", []string{"img-5"}
 	src := &fakeHistory{info: assistantwire.ArchiveSource{ID: testSource, History: true, Media: true},
-		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kb.SourceMessage{"a": msgs}}
+		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kbwire.SourceMessage{"a": msgs}}
 	ht := newHistoryTest(t, src)
 	ht.cfg.Sources[0].Media = assistantwire.KBHistoryMediaOff
 	ht.e.AttachmentDaysBySource = map[string]int{testSource: 3650}
@@ -154,7 +154,7 @@ func TestHistoryMediaDisabledPerSource(t *testing.T) {
 	if got := src.count("media"); got != 0 {
 		t.Fatalf("media calls %d: %v", got, src.calls)
 	}
-	if st := ht.state("a"); st.State != kb.HistoryDone {
+	if st := ht.state("a"); st.State != kbwire.HistoryDone {
 		t.Fatalf("import did not finish: %+v", st)
 	}
 }
@@ -204,7 +204,7 @@ func deferredHistory(t *testing.T) (*historyTest, *fakeHistory) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-		convs: map[string][]kb.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
+		convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
 	}
 	src.hook = func(n int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 		if n == 2 {
@@ -215,7 +215,7 @@ func deferredHistory(t *testing.T) (*historyTest, *fakeHistory) {
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	ht.run()
-	if st := ht.state("a"); st.State != kb.HistoryDeferred {
+	if st := ht.state("a"); st.State != kbwire.HistoryDeferred {
 		t.Fatalf("setup state %+v", st)
 	}
 	return ht, src
@@ -224,8 +224,8 @@ func deferredHistory(t *testing.T) (*historyTest, *fakeHistory) {
 func historyToolsForDeferredTest(ht *historyTest) *Tools {
 	return NewTools(Host{
 		Lang:     func(context.Context) i18n.Lang { return i18n.En },
-		Engine:   func(context.Context) (*kb.Engine, error) { return ht.e, nil },
-		Settings: func(context.Context) *assistantwire.KBSettings { return &assistantwire.KBSettings{History: ht.cfg} },
+		Assets:   func(context.Context) (Assets, error) { return ht.e, nil },
+		Settings: func(context.Context) *assistantwire.KBHistory { return ht.cfg },
 		Location: func(context.Context) *time.Location { return time.UTC },
 		Deps:     func(string) Deps { return Deps{Data: ht.data} },
 		Running:  ht.d.running,
@@ -250,7 +250,7 @@ func TestHistoryResumeRequeueWaitsForLock(t *testing.T) {
 	if !strings.Contains(out, i18n.T(i18n.En, "assistant-kb_history.resume_requeue_pending")) {
 		t.Fatalf("answer %q", out)
 	}
-	if st := ht.state("a"); st.State != kb.HistoryDeferred {
+	if st := ht.state("a"); st.State != kbwire.HistoryDeferred {
 		t.Fatalf("the tool wrote state while locked: %+v", st)
 	}
 	if st := ReadStatus(ht.data)[testSource]; !st.RequeueDeferred {
@@ -259,7 +259,7 @@ func TestHistoryResumeRequeueWaitsForLock(t *testing.T) {
 	lock.release()
 
 	ht.run()
-	if st := ht.state("a"); st.State != kb.HistoryDone {
+	if st := ht.state("a"); st.State != kbwire.HistoryDone {
 		t.Fatalf("driver did not consume the pending requeue: %+v", st)
 	}
 	if st := ReadStatus(ht.data)[testSource]; st.RequeueDeferred {
@@ -286,13 +286,13 @@ func TestHistoryDeferredReleaseChecksChatFill(t *testing.T) {
 	UpdateStatus(ht.data, testSource, func(st *SourceStatus) {
 		st.HistoryFill, st.RequeueDeferred = "ephemeral", false
 	})
-	p, ok, err := LoadPlan(ht.data, testSource)
+	p, ok, err := ht.e.LoadPlan(testSource)
 	if err != nil || !ok {
 		t.Fatalf("plan %v %v", ok, err)
 	}
-	sel, ret := Selection(ht.e)
+	sel := ht.e.Selection()
 	d := &historyDriver{data: ht.data}
-	if !d.deferredReleaseDue(testSource, p, sel, ret, &assistantwire.ArchiveSource{HistoryFill: "ephemeral"}) {
+	if !d.deferredReleaseDue(testSource, p, ht.e, sel, &assistantwire.ArchiveSource{HistoryFill: "ephemeral"}) {
 		t.Fatal("the chat's own deferred fill was ignored")
 	}
 }
@@ -306,13 +306,13 @@ func TestHistoryLocalSwitchesToRemoteWhenFillChanges(t *testing.T) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-		convs: map[string][]kb.SourceMessage{"a": msgs},
+		convs: map[string][]kbwire.SourceMessage{"a": msgs},
 	}
 	src.hook = func(n int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 		pageTimes = append(pageTimes, src.clock.Now())
 		pageLimits = append(pageLimits, q.Limit)
 		if n == 1 {
-			return connectorwire.HistoryPage{Messages: []kb.SourceMessage{msgs[59]}, More: true, Older: "45", Fill: "ephemeral"}, nil, true
+			return connectorwire.HistoryPage{Messages: []kbwire.SourceMessage{msgs[59]}, More: true, Older: "45", Fill: "ephemeral"}, nil, true
 		}
 		return connectorwire.HistoryPage{}, nil, false
 	}
@@ -348,7 +348,7 @@ func requestLiveRequeue(t *testing.T, ht *historyTest) {
 	if _, err := historyToolsForDeferredTest(ht).Call(context.Background(), "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
 		t.Fatal(err)
 	}
-	if !ht.d.status(testSource).RequeueDeferred || ht.state("a").State != kb.HistoryDeferred {
+	if !ht.d.status(testSource).RequeueDeferred || ht.state("a").State != kbwire.HistoryDeferred {
 		t.Fatal("resume must leave the checkpoint to the active writer")
 	}
 }
@@ -440,7 +440,7 @@ func TestHistoryLiveRequeueRetainsRequestOnCheckpointFailure(t *testing.T) {
 	src.chats = append(src.chats, connectorwire.HistoryChat{ID: "b", Kind: "dm"})
 	src.convs["b"] = historyConv("b", 5, recentStart(5, time.Minute), time.Minute)
 	ht.plan(true, nil)
-	path := StatePathFor(ht.data, kb.ChatID(testSource, "a"))
+	path := StatePathFor(ht.data, archiveID(testSource, "a"))
 	src.hook = func(_ int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 		requestLiveRequeue(t, ht)
 		if err := os.Rename(path, path+".saved"); err != nil {
@@ -461,7 +461,7 @@ func TestHistoryLiveRequeueRetainsRequestOnCheckpointFailure(t *testing.T) {
 	if err := os.Rename(path+".saved", path); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveStop(ht.data); err != nil {
+	if err := ht.e.RemoveStop(); err != nil {
 		t.Fatal(err)
 	}
 	src.hook = nil

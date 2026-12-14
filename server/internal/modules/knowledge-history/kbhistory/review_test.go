@@ -15,7 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -32,7 +32,7 @@ func TestHistoryPositionalWindowWidensOverDroppedReads(t *testing.T) {
 	if got := ht.kept("g"); !slices.Equal(got, span(800, n-1)) {
 		t.Fatalf("kept %v", got)
 	}
-	if st := ht.state("g"); st.State != kb.HistoryDone {
+	if st := ht.state("g"); st.State != kbwire.HistoryDone {
 		t.Fatalf("state %+v", st)
 	}
 }
@@ -62,7 +62,7 @@ func TestHistoryFallbackSkipsYearsBeforeTheChat(t *testing.T) {
 		t.Fatalf("%d pages (%d probes) for two windows: %+v", src.count("page"), probes, src.queries)
 	}
 	st := ht.state("g")
-	if st.State != kb.HistoryDone || !st.Positions.Start.Equal(start) || len(st.Positions.Fallback) != 0 {
+	if st.State != kbwire.HistoryDone || !st.Positions.Start.Equal(start) || len(st.Positions.Fallback) != 0 {
 		t.Fatalf("state %+v %+v", st, st.Positions)
 	}
 }
@@ -70,7 +70,7 @@ func TestHistoryFallbackSkipsYearsBeforeTheChat(t *testing.T) {
 // A pause the source asked for outlives the process: a restart in the middle of it waits out what is left before
 // the next call, at the pace it had.
 func TestHistoryPauseSurvivesARestart(t *testing.T) {
-	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kb.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)}}
+	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)}}
 	var pacedAt, nextAt time.Time
 	src.hook = func(k int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 		switch k {
@@ -148,7 +148,7 @@ func TestHistoryVerySlowIsAbsoluteForPages(t *testing.T) {
 
 // A slow start's two hours count from the first call, however long after the resume it comes.
 func TestHistorySlowStartFromTheFirstCall(t *testing.T) {
-	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kb.SourceMessage{"a": historyConv("a", 30, recentStart(30, time.Hour), time.Hour)}}
+	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 30, recentStart(30, time.Hour), time.Hour)}}
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	UpdateStatus(ht.data, testSource, func(st *SourceStatus) { st.SlowPending = true })
@@ -165,7 +165,7 @@ func TestHistorySlowStartFromTheFirstCall(t *testing.T) {
 // pauses.
 func TestHistoryNotReadyAfterACallStops(t *testing.T) {
 	notReady := &rpc.Error{Code: "NOT_READY"}
-	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kb.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)}}
+	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)}}
 	src.hook = func(k int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 		if k == 1 || k == 3 {
 			return connectorwire.HistoryPage{}, notReady, true
@@ -175,7 +175,7 @@ func TestHistoryNotReadyAfterACallStops(t *testing.T) {
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	ht.run()
-	stop, stopped := ReadStop(ht.data)
+	stop, stopped := ReadStop(ht.e)
 	if !stopped || stop.Code != "not_ready_after_call" || src.count("page") != 3 {
 		t.Fatalf("STOP %+v %v after %d pages", stop, stopped, src.count("page"))
 	}
@@ -193,7 +193,7 @@ func TestHistoryImageCutShortIsNotLost(t *testing.T) {
 	var mu sync.Mutex
 	asked := map[string]int{}
 	src := &fakeHistory{info: assistantwire.ArchiveSource{ID: testSource, History: true, Media: true},
-		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kb.SourceMessage{"a": msgs},
+		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kbwire.SourceMessage{"a": msgs},
 		media: func(ref string) (connectorwire.Media, error) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -208,7 +208,7 @@ func TestHistoryImageCutShortIsNotLost(t *testing.T) {
 	ht.d.notify = func(context.Context, string, historyReason) {}
 	ht.plan(true, nil)
 	ht.run()
-	if stop, stopped := ReadStop(ht.data); !stopped || stop.Code != "call_timeout" {
+	if stop, stopped := ReadStop(ht.e); !stopped || stop.Code != "call_timeout" {
 		t.Fatalf("STOP %+v", stop)
 	}
 	if got := ht.kept("a"); len(got) != 0 {
@@ -217,7 +217,7 @@ func TestHistoryImageCutShortIsNotLost(t *testing.T) {
 	if st := ht.state("a"); st.Cursor != "" || st.Read != 0 {
 		t.Fatalf("moved past the cut page: %+v", st)
 	}
-	if err := RemoveStop(ht.data); err != nil {
+	if err := ht.e.RemoveStop(); err != nil {
 		t.Fatal(err)
 	}
 	ht.run()
@@ -225,7 +225,7 @@ func TestHistoryImageCutShortIsNotLost(t *testing.T) {
 		t.Fatalf("kept %v", got)
 	}
 	text := ht.text("a")
-	if strings.Count(text, "[附件](attachments/") != 2 || strings.Count(text, "[附件]") != 2 { // i18n-ignore: archive data
+	if strings.Count(text, "[image](fetched:") != 2 || strings.Count(text, "[image]") != 2 {
 		t.Fatalf("archived:\n%s", text)
 	}
 	if asked["img-25"] != 1 || asked["img-27"] != 2 {
@@ -239,7 +239,7 @@ func TestHistoryImageTransientRetries(t *testing.T) {
 	msgs[5].Type, msgs[5].Media = "IMAGE", []string{"img-5"}
 	n := 0
 	src := &fakeHistory{info: assistantwire.ArchiveSource{ID: testSource, History: true, Media: true},
-		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kb.SourceMessage{"a": msgs},
+		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kbwire.SourceMessage{"a": msgs},
 		media: func(ref string) (connectorwire.Media, error) {
 			if n++; n == 1 {
 				return connectorwire.Media{}, &rpc.Error{Code: "busy"}
@@ -250,7 +250,7 @@ func TestHistoryImageTransientRetries(t *testing.T) {
 	ht.e.AttachmentDaysBySource = map[string]int{testSource: 3650}
 	ht.plan(true, nil)
 	ht.run()
-	if n != 2 || !strings.Contains(ht.text("a"), "[附件](attachments/") { // i18n-ignore: archive data
+	if n != 2 || !strings.Contains(ht.text("a"), "[image](fetched:") {
 		t.Fatalf("%d media calls:\n%s", n, ht.text("a"))
 	}
 }

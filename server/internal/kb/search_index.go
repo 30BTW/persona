@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -47,7 +48,7 @@ import (
 const (
 	// SearchIndexDir is the index's directory in the data dir. Worked out from the files, so a copy of the data dir
 	// can leave it out (the history import's backups do).
-	SearchIndexDir   = ".search"
+	SearchIndexDir   = kbwire.SearchIndexDir
 	indexManifest    = "manifest.json"
 	indexFormat      = 3
 	indexLogMagic    = "PKBLOG1\n"

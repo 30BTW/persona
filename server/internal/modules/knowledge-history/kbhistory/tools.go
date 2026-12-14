@@ -16,23 +16,23 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Host is what the tools take from the assistant Service.
 type Host struct {
-	Lang            func(ctx context.Context) i18n.Lang
-	Engine          func(ctx context.Context) (*kb.Engine, error)
-	Settings        func(ctx context.Context) *assistantwire.KBSettings
-	Location        func(ctx context.Context) *time.Location
-	Deps            func(data string) Deps // the import of the knowledge base in data
-	Running         *atomic.Pointer[string]
-	Instance        string
-	Wake            func()
-	Logf            func(string, ...any)
-	UpdateSelection func(ctx context.Context, f func(*kb.Selection) (bool, error)) (*kb.Selection, error)
-	RefreshNames    func(ctx context.Context, connector string, chats []connectorwire.HistoryChat)
+	Lang         func(ctx context.Context) i18n.Lang
+	Assets       func(ctx context.Context) (Assets, error)
+	Settings     func(ctx context.Context) *assistantwire.KBHistory
+	Location     func(ctx context.Context) *time.Location
+	Deps         func(data string) Deps // the import of the knowledge base in data
+	Running      *atomic.Pointer[string]
+	Instance     string
+	Wake         func()
+	Logf         func(string, ...any)
+	EditHistory  func(context.Context, string, assistantwire.KBHistoryEdit) error
+	RefreshNames func(ctx context.Context, connector string, chats []connectorwire.HistoryChat)
 }
 
 // Tools are the assistant's history import tools.
@@ -65,16 +65,11 @@ type historySetArg struct {
 
 func (s *Tools) Call(ctx context.Context, name string, args json.RawMessage) (string, error) {
 	l := s.Host.Lang(ctx)
-	e, err := s.Host.Engine(ctx)
+	e, err := s.Host.Assets(ctx)
 	if err != nil {
 		return "", err
 	}
-	data := e.Store.Dir
-	set := s.Host.Settings(ctx)
-	var cfg *assistantwire.KBHistory
-	if set != nil {
-		cfg = set.History
-	}
+	cfg := s.Host.Settings(ctx)
 	switch name {
 	case "kb_history_status":
 		var a struct {
@@ -86,13 +81,13 @@ func (s *Tools) Call(ctx context.Context, name string, args json.RawMessage) (st
 	case "kb_history_stop":
 		var a struct{ Reason string }
 		_ = json.Unmarshal(args, &a)
-		if e.Store.ReadOnly() {
-			return "", kb.ErrReadOnly
+		if e.ReadOnly() {
+			return "", kbwire.ErrReadOnly
 		}
-		return s.historyStop(ctx, l, data, a.Reason)
+		return s.historyStop(ctx, l, e, a.Reason)
 	}
-	if e.Store.ReadOnly() {
-		return "", kb.ErrReadOnly
+	if e.ReadOnly() {
+		return "", kbwire.ErrReadOnly
 	}
 	if !cfg.On() {
 		return i18n.T(l, "assistant-kb_history.off"), nil
@@ -174,20 +169,17 @@ func (s *Tools) BusyElsewhere(data string) bool {
 
 // historyPlanText refreshes the source's plan from its list (unless the import runs or is stopped) and lists it by
 // what the selection reads of each chat. An approval the selection now reads more than is taken back.
-func (s *Tools) historyPlanText(ctx context.Context, l i18n.Lang, e *kb.Engine, src assistantwire.KBHistorySource) string {
-	data := e.Store.Dir
-	if sel, _ := Selection(e); sel.Stopgap() { // what it reads is not known now: nothing is listed or taken back
+func (s *Tools) historyPlanText(ctx context.Context, l i18n.Lang, e Assets, src assistantwire.KBHistorySource) string {
+	data := e.DataDir()
+	if sel := e.Selection(); sel.Stopgap() { // what it reads is not known now: nothing is listed or taken back
 		return i18n.T(l, "assistant-kb_history.selection_unavailable")
 	}
 	var notes []string
-	p, ok, err := LoadPlan(data, src.Name)
+	p, _, err := e.LoadPlan(src.Name)
 	if err != nil {
 		return i18n.T(l, "assistant-kb_history.plan_unreadable", i18n.Args{"source": src.Name})
 	}
-	if !ok {
-		p = kb.NewHistoryPlan(src.Name)
-	}
-	_, stopped := ReadStop(data)
+	_, stopped := ReadStop(e)
 	status := ReadStatus(data)[src.Name]
 	refreshed := false
 	switch {
@@ -211,8 +203,8 @@ func (s *Tools) historyPlanText(ctx context.Context, l i18n.Lang, e *kb.Engine, 
 			refreshed = true
 		}
 	}
-	sel, ret := Selection(e)
-	n, err := p.Review(data, sel, ret, refreshed)
+	sel := e.Selection()
+	n, err := p.Review(refreshed)
 	if err != nil {
 		return i18n.T(l, "assistant-kb_history.plan_unreadable", i18n.Args{"source": src.Name})
 	}
@@ -241,7 +233,7 @@ func (s *Tools) historyPlanText(ctx context.Context, l i18n.Lang, e *kb.Engine, 
 	for _, n := range notes {
 		b.WriteString(n + "\n")
 	}
-	g := groupPlan(*p, sel, ret)
+	g := groupPlan(p, sel)
 	for _, group := range []struct {
 		list []planChat
 		key  string
@@ -257,14 +249,14 @@ func (s *Tools) historyPlanText(ctx context.Context, l i18n.Lang, e *kb.Engine, 
 				b.WriteString(i18n.T(l, "assistant-kb_history.more", i18n.Args{"count": len(group.list) - group.most}) + "\n")
 				break
 			}
-			b.WriteString(historyChatLine(l, c, sel.Item(c.FiledAs, kb.ItemChat, c.ID)) + "\n")
+			b.WriteString(historyChatLine(l, c, sel.Item(c.FiledAs, c.ID)) + "\n")
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
 
 // historyChatLine is one chat of a listed plan, with its per-item setting when it has one.
-func historyChatLine(l i18n.Lang, c planChat, it *kb.SelectionItem) string {
+func historyChatLine(l i18n.Lang, c planChat, it *assistantwire.KBHistoryItem) string {
 	kind := i18n.T(l, "assistant-kb_history.kind_other")
 	switch c.Kind {
 	case "dm", "group", "bot", "official", "system", Unlisted:
@@ -290,7 +282,7 @@ func historyChatLine(l i18n.Lang, c planChat, it *kb.SelectionItem) string {
 }
 
 // historyItemText says what a per-item setting does.
-func historyItemText(l i18n.Lang, it kb.SelectionItem) string {
+func historyItemText(l i18n.Lang, it assistantwire.KBHistoryItem) string {
 	switch {
 	case !it.Read:
 		return i18n.T(l, "assistant-kb_history.item_none")
@@ -371,7 +363,7 @@ func (s *Tools) ListChats(ctx context.Context, data, source string) ([]connector
 
 // historyRefresh lays the source's list over p (historyListChats), and takes the names it lists into the selection's
 // per-item settings.
-func (s *Tools) historyRefresh(ctx context.Context, data, source string, p *Plan) error {
+func (s *Tools) historyRefresh(ctx context.Context, data, source string, p Plan) error {
 	chats, err := s.ListChats(ctx, data, source)
 	if err != nil {
 		return err
@@ -385,12 +377,12 @@ func (s *Tools) historyRefresh(ctx context.Context, data, source string, p *Plan
 
 // historyResolve finds the plan's chat a kb_history_plan change names: by id, else by its exact name. A name two chats
 // have, or one no chat has, is a message instead (with the ids to choose from, or names close to it).
-func historyResolve(l i18n.Lang, p *Plan, name string) (*planChat, string) {
+func historyResolve(l i18n.Lang, p Plan, name string) (*planChat, string) {
 	if c := chatOf(p, name); c != nil {
 		return c, ""
 	}
 	var same []planChat
-	for _, c := range chatViews(*p) {
+	for _, c := range chatViews(p) {
 		if c.Name == name {
 			same = append(same, c)
 		}
@@ -401,7 +393,7 @@ func historyResolve(l i18n.Lang, p *Plan, name string) (*planChat, string) {
 	case 0:
 		var close []string
 		low := strings.ToLower(strings.TrimSpace(name))
-		for _, c := range chatViews(*p) {
+		for _, c := range chatViews(p) {
 			if low != "" && c.Name != "" && strings.Contains(strings.ToLower(c.Name), low) && len(close) < historyCloseNames {
 				close = append(close, c.Name+" ("+c.ID+")")
 			}
@@ -421,21 +413,16 @@ func historyResolve(l i18n.Lang, p *Plan, name string) (*planChat, string) {
 // historySetItems changes the selection's per-item settings of the plan's chats, and the source's back_days: all of
 // them or, when one names no chat (or two) or is not valid, none. A change that reads more than the owner approved
 // takes the approval back.
-func (s *Tools) historySetItems(ctx context.Context, l i18n.Lang, e *kb.Engine, src assistantwire.KBHistorySource, set []historySetArg,
+func (s *Tools) historySetItems(ctx context.Context, l i18n.Lang, e Assets, src assistantwire.KBHistorySource, set []historySetArg,
 	backRaw json.RawMessage) (string, error) {
-	data := e.Store.Dir
-	p, ok, err := LoadPlan(data, src.Name)
+	p, ok, err := e.LoadPlan(src.Name)
 	if err != nil {
 		return "", err
 	}
 	if !ok {
 		return i18n.T(l, "assistant-kb_history.no_plan", i18n.Args{"source": src.Name}), nil
 	}
-	type change struct {
-		chat planChat
-		arg  historySetArg
-	}
-	var changes []change
+	var changes []assistantwire.KBHistoryItem
 	for _, a := range set {
 		c, msg := historyResolve(l, p, a.Chat)
 		if msg != "" {
@@ -444,7 +431,7 @@ func (s *Tools) historySetItems(ctx context.Context, l i18n.Lang, e *kb.Engine, 
 		if !a.Reset && (a.Read == nil || !*a.Read && a.Store) {
 			return i18n.T(l, "assistant-kb_history.set_invalid", i18n.Args{"chat": a.Chat}), nil
 		}
-		changes = append(changes, change{chat: *c, arg: a})
+		changes = append(changes, assistantwire.KBHistoryItem{ID: assistantwire.KBSourceChatID(c.ID), Reset: a.Reset, Read: a.Read != nil && *a.Read, Store: a.Store, Days: a.Days})
 	}
 	backSet, back := false, (*int)(nil)
 	if len(backRaw) > 0 {
@@ -453,28 +440,8 @@ func (s *Tools) historySetItems(ctx context.Context, l i18n.Lang, e *kb.Engine, 
 		}
 		backSet = true
 	}
-	_, err = s.Host.UpdateSelection(ctx, func(sel *kb.Selection) (bool, error) {
-		for _, c := range changes {
-			filing := c.chat.FiledAs
-			if c.arg.Reset {
-				sel.RemoveItem(filing, kb.ItemChat, c.chat.ID)
-				continue
-			}
-			sel.SetItem(kb.SelectionItem{Source: filing, Kind: kb.ItemChat, ID: c.chat.ID, Name: c.chat.Name, Read: *c.arg.Read,
-				Store: c.arg.Store, Days: c.arg.Days})
-		}
-		if backSet {
-			if sel.History == nil {
-				sel.History = map[string]kb.HistorySelection{}
-			}
-			// Keep the source's independent history message rules: changing back_days updates only the horizon.
-			h := sel.History[src.Name]
-			h.BackDays = back
-			sel.History[src.Name] = h
-		}
-		return true, sel.Validate()
-	})
-	if errors.Is(err, kb.ErrSelection) {
+	err = s.Host.EditHistory(ctx, src.Name, assistantwire.KBHistoryEdit{Items: changes, SetBackDays: backSet, BackDays: back})
+	if errors.Is(err, kbwire.ErrSelection) {
 		return i18n.T(l, "assistant-kb_history.set_refused", i18n.Args{"detail": err.Error()}), nil
 	}
 	if err != nil { // the stored document does not read (or write) now: nothing changed
@@ -493,8 +460,7 @@ func (s *Tools) historySetItems(ctx context.Context, l i18n.Lang, e *kb.Engine, 
 		}
 	}
 	// The engine reads the stored document: what it reads now decides whether the approval still holds.
-	sel, ret := Selection(e)
-	if n, err := p.Review(data, sel, ret, false); err != nil {
+	if n, err := p.Review(false); err != nil {
 		return "", err
 	} else if n > 0 {
 		out = append(out, i18n.T(l, "assistant-kb_history.set_revoked"))
@@ -503,8 +469,8 @@ func (s *Tools) historySetItems(ctx context.Context, l i18n.Lang, e *kb.Engine, 
 }
 
 // Stop writes STOP: the import stops before its next call (the one in flight finishes).
-func (s *Tools) historyStop(ctx context.Context, l i18n.Lang, data, words string) (string, error) {
-	if st, stopped := ReadStop(data); stopped {
+func (s *Tools) historyStop(ctx context.Context, l i18n.Lang, e Assets, words string) (string, error) {
+	if st, stopped := ReadStop(e); stopped {
 		return i18n.T(l, "assistant-kb_history.stop_already", i18n.Args{"reason": historyReasonText(l, st.historyReason)}), nil
 	}
 	// The owner's words stay in STOP and the status, where the owner reads them; the log gets only that it was asked
@@ -514,7 +480,8 @@ func (s *Tools) historyStop(ctx context.Context, l i18n.Lang, data, words string
 		why.Text = text
 	}
 	now := time.Now().UTC()
-	if err := WriteStop(data, Stop{At: now, historyReason: why, By: "tool"}); err != nil {
+	data := e.DataDir()
+	if err := WriteStop(e, Stop{At: now, historyReason: why, By: "tool"}); err != nil {
 		return "", err
 	}
 	_ = AppendLog(data, s.Host.Location(ctx), LogLine{At: now, Event: "stop", historyReason: why})
@@ -527,9 +494,9 @@ func (s *Tools) historyStop(ctx context.Context, l i18n.Lang, data, words string
 // historyResume approves the source's plan as the selection reads it now, removes STOP and, with slow, keeps the
 // slowest pace for two hours. requeue (optional, for older callers) also puts every deferred conversation back into
 // the active queue at its preserved cursor.
-func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e *kb.Engine, src assistantwire.KBHistorySource, slow bool, requeue ...bool) (string, error) {
-	data := e.Store.Dir
-	p, ok, err := LoadPlan(data, src.Name)
+func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e Assets, src assistantwire.KBHistorySource, slow bool, requeue ...bool) (string, error) {
+	data := e.DataDir()
+	p, ok, err := e.LoadPlan(src.Name)
 	if err != nil {
 		return "", err
 	}
@@ -537,8 +504,8 @@ func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e *kb.Engine, sr
 		return i18n.T(l, "assistant-kb_history.resume_no_plan", i18n.Args{"source": src.Name}), nil
 	}
 	now := time.Now().UTC()
-	sel, ret, err := e.ApproveHistory(p, now)
-	if errors.Is(err, kb.ErrHistorySelectionUnavailable) {
+	sel, err := p.Approve(now)
+	if errors.Is(err, kbwire.ErrHistorySelectionUnavailable) {
 		return i18n.T(l, "assistant-kb_history.selection_unavailable"), nil
 	}
 	if err != nil {
@@ -564,7 +531,7 @@ func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e *kb.Engine, sr
 			_ = lock.beat(now, src.Name)
 			func() {
 				defer lock.release()
-				requeued, err = requeueDeferredChats(e, src.Name, *p, sel, ret, now)
+				requeued, err = requeueDeferredChats(e, src.Name, p, sel, now)
 				if err == nil && observed.RequeueDeferred {
 					err = updateStatus(data, src.Name, func(st *SourceStatus) { st.acknowledgeRequeue(observed) })
 				}
@@ -574,7 +541,7 @@ func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e *kb.Engine, sr
 			}
 		}
 	}
-	if err := RemoveStop(data); err != nil {
+	if err := e.RemoveStop(); err != nil {
 		return "", err
 	}
 	UpdateStatus(data, src.Name, func(st *SourceStatus) {
@@ -605,7 +572,7 @@ func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e *kb.Engine, sr
 	if requeuePending {
 		out += "\n" + i18n.T(l, "assistant-kb_history.resume_requeue_pending")
 	}
-	if src.SearchIndexNeeded() && !historyIndexed(e) {
+	if src.SearchIndexNeeded() && !e.Indexed() {
 		out += "\n" + i18n.T(l, "assistant-kb_history.needs_index")
 	}
 	return out, nil
@@ -613,36 +580,37 @@ func (s *Tools) historyResume(ctx context.Context, l i18n.Lang, e *kb.Engine, sr
 
 // requeueDeferredChats returns deferred conversations of the approved plan to running with the read/write counters intact. Only a deferred state whose saved plan still covers what the
 // selection reads now is requeued; a widened selection already starts over on its own.
-func requeueDeferredChats(e *kb.Engine, source string, p Plan, sel *kb.Selection, ret kb.Retention, now time.Time) (int, error) {
-	released, err := releaseDeferredChats(context.Background(), e, source, p, sel, ret, now)
+func requeueDeferredChats(e Assets, source string, p Plan, sel Rules, now time.Time) (int, error) {
+	released, err := releaseDeferredChats(context.Background(), e, source, p, sel, now)
 	return len(released), err
 }
 
-func releaseDeferredChats(ctx context.Context, e *kb.Engine, source string, p Plan, sel *kb.Selection, ret kb.Retention, now time.Time) ([]historyWork, error) {
+func releaseDeferredChats(ctx context.Context, e Assets, source string, p Plan, sel Rules, now time.Time) ([]historyWork, error) {
 	var released []historyWork
-	key, err := LogKey(e.Store.Dir)
+	key, err := LogKey(e.DataDir())
 	if err != nil {
 		return nil, err
 	}
-	d := &historyDriver{data: e.Store.Dir, source: source, key: key}
-	for _, r := range planReading(p, sel, ret) {
+	d := &historyDriver{data: e.DataDir(), source: source, key: key}
+	for _, r := range planReading(p, sel) {
 		if err := ctx.Err(); err != nil {
 			return released, err
 		}
-		id := kb.ChatID(r.chat.FiledAs, r.chat.ID)
-		st, ok, err := e.Store.HistoryState(id)
+		id := archiveID(r.chat.FiledAs, r.chat.ID)
+		st, ok, err := e.HistoryState(id)
 		if err != nil {
 			return released, err
 		}
-		if !ok || st.State != kb.HistoryDeferred || !Covers(st.Plan, r.need) {
+		if !ok || st.State != kbwire.HistoryDeferred || !Covers(st.Plan, r.need) {
 			continue
 		}
 		if !d.matchesCheckpoint(st, r.chat) {
 			return released, errCheckpointOwner
 		}
 		releaseDeferred(&st)
+		st.Connector, st.SourceID = source, kbwire.HistoryChatID(r.chat.ID)
 		st.UpdatedAt = now
-		if err := e.Store.PutHistoryState(id, st); err != nil {
+		if err := e.PutHistoryState(id, st); err != nil {
 			return released, err
 		}
 		d.recordChatProgress(r.chat.FiledAs, r.chat.ID, st)
@@ -669,9 +637,9 @@ func writeHistoryPace(b *strings.Builder, l i18n.Lang, at func(time.Time) string
 }
 
 // historyStatusText is each configured source's state, progress, pace and last events.
-func (s *Tools) historyStatusText(ctx context.Context, l i18n.Lang, e *kb.Engine, cfg *assistantwire.KBHistory, only string, chats ...bool) string {
-	data := e.Store.Dir
-	sel, ret := Selection(e)
+func (s *Tools) historyStatusText(ctx context.Context, l i18n.Lang, e Assets, cfg *assistantwire.KBHistory, only string, chats ...bool) string {
+	data := e.DataDir()
+	sel := e.Selection()
 	switch {
 	case cfg == nil:
 		return i18n.T(l, "assistant-kb_history.off")
@@ -686,7 +654,7 @@ func (s *Tools) historyStatusText(ctx context.Context, l i18n.Lang, e *kb.Engine
 	if !cfg.On() {
 		b.WriteString(i18n.T(l, "assistant-kb_history.off") + "\n")
 	}
-	if st, stopped := ReadStop(data); stopped {
+	if st, stopped := ReadStop(e); stopped {
 		b.WriteString(i18n.T(l, "assistant-kb_history.status_stop_file", i18n.Args{"reason": historyReasonText(l, st.historyReason), "at": at(st.At)}) + "\n")
 	}
 	if lease, ok := ReadLease(data); ok && lease.Instance != s.Host.Instance && time.Since(lease.Heartbeat) < LeaseStale {
@@ -699,8 +667,8 @@ func (s *Tools) historyStatusText(ctx context.Context, l i18n.Lang, e *kb.Engine
 			continue
 		}
 		st := statuses[src.Name]
-		d := &historyDriver{data: data, indexed: func() bool { return historyIndexed(e) }}
-		why, p := d.historyBlock(src, nil, e, sel, ret)
+		d := &historyDriver{data: data}
+		why, p := d.historyBlock(src, nil, e, sel)
 		state := st.State
 		switch why {
 		case "needs_search_index", "no_plan", "not_approved", "plan_unreadable", "selection_unavailable":
@@ -726,8 +694,8 @@ func (s *Tools) historyStatusText(ctx context.Context, l i18n.Lang, e *kb.Engine
 			} else {
 				b.WriteString(i18n.T(l, "assistant-kb_history.plan_not_approved") + "\n")
 			}
-			b.WriteString(historyProgress(l, data, src.Name, p, sel, ret) + "\n")
-			for _, line := range historyChatStatusLines(l, data, p, sel, ret, len(chats) > 0 && chats[0]) {
+			b.WriteString(historyProgress(l, e, src.Name, p, sel) + "\n")
+			for _, line := range historyChatStatusLines(l, e, p, sel, len(chats) > 0 && chats[0]) {
 				b.WriteString(line + "\n")
 			}
 		}
@@ -780,13 +748,12 @@ func historyStateKey(state string) string {
 
 // historyProgress counts the chats the selection reads by state, with what was read and written, and names a few in
 // error.
-func historyProgress(l i18n.Lang, data, source string, p *Plan, sel *kb.Selection, ret kb.Retention) string {
+func historyProgress(l i18n.Lang, e Assets, source string, p Plan, sel Rules) string {
 	var done, todo, paused, deferred, retrying, failed, unreadable, read, written, deferredPages int
 	var errs []string
-	for _, r := range planReading(*p, sel, ret) {
+	for _, r := range planReading(p, sel) {
 		c := r.chat
-		var hs kb.HistoryState
-		ok, _ := ReadJSONFile(StatePathFor(data, kb.ChatID(c.FiledAs, c.ID)), &hs)
+		hs, ok, _ := e.HistoryState(archiveID(c.FiledAs, c.ID))
 		if ok {
 			read += hs.Read
 			written += hs.Written
@@ -795,20 +762,20 @@ func historyProgress(l i18n.Lang, data, source string, p *Plan, sel *kb.Selectio
 		switch {
 		case !ok || hs.Finished() && !Covers(hs.Plan, r.need):
 			todo++
-		case hs.State == kb.HistoryDone:
+		case hs.State == kbwire.HistoryDone:
 			done++
-		case hs.State == kb.HistoryError:
+		case hs.State == kbwire.HistoryError:
 			failed++
 			if len(errs) < 5 {
 				errs = append(errs, OrText(c.Name, c.ID)+" ("+hs.LastError+")")
 			}
-		case hs.State == kb.HistoryUnreadable:
+		case hs.State == kbwire.HistoryUnreadable:
 			unreadable++
-		case hs.State == kb.HistoryDeferred && Covers(hs.Plan, r.need):
+		case hs.State == kbwire.HistoryDeferred && Covers(hs.Plan, r.need):
 			deferred++
-		case hs.State == kb.HistoryRunning && hs.Retries > 0 && Covers(hs.Plan, r.need):
+		case hs.State == kbwire.HistoryRunning && hs.Retries > 0 && Covers(hs.Plan, r.need):
 			retrying++
-		case hs.State == kb.HistoryPaused:
+		case hs.State == kbwire.HistoryPaused:
 			paused++
 		default:
 			todo++
@@ -828,17 +795,16 @@ const historyStatusChatsMost = 20
 
 // historyChatStatusLines is the per-conversation reconciliation view. By default it names the deferred chats; all
 // true lists every chat of the plan with its read, written and deferred counts.
-func historyChatStatusLines(l i18n.Lang, data string, p *Plan, sel *kb.Selection, ret kb.Retention, all bool) []string {
+func historyChatStatusLines(l i18n.Lang, e Assets, p Plan, sel Rules, all bool) []string {
 	var lines []string
 	deferredTotal, listed := 0, 0
-	for _, r := range planReading(*p, sel, ret) {
+	for _, r := range planReading(p, sel) {
 		c := r.chat
-		var hs kb.HistoryState
-		ok, _ := ReadJSONFile(StatePathFor(data, kb.ChatID(c.FiledAs, c.ID)), &hs)
+		hs, ok, _ := e.HistoryState(archiveID(c.FiledAs, c.ID))
 		if !ok {
 			hs.State = "pending"
 		}
-		isDeferred := hs.State == kb.HistoryDeferred && Covers(hs.Plan, r.need)
+		isDeferred := hs.State == kbwire.HistoryDeferred && Covers(hs.Plan, r.need)
 		if !all && !isDeferred {
 			continue
 		}
@@ -853,7 +819,7 @@ func historyChatStatusLines(l i18n.Lang, data string, p *Plan, sel *kb.Selection
 			state = "pending"
 		}
 		reason := hs.DeferredReason
-		if reason == "" && hs.State == kb.HistoryError {
+		if reason == "" && hs.State == kbwire.HistoryError {
 			reason = hs.LastError
 		}
 		args := i18n.Args{"name": OrText(c.Name, c.ID), "id": c.ID, "state": i18n.T(l, "assistant-kb_history.state_"+historyStateKey(state)),

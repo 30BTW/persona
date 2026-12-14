@@ -7,19 +7,19 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 func TestHistoryWindowsMergesMentionsBeforeOwnerAnchor(t *testing.T) {
 	tests := []struct {
 		name    string
-		anchors []kb.PositionAnchor
+		anchors []kbwire.PositionAnchor
 		span    int
 		want    []historyWindow
 	}{
 		{
 			name: "single mention inside owner pre-context",
-			anchors: []kb.PositionAnchor{
+			anchors: []kbwire.PositionAnchor{
 				{Pos: 580, Mine: false},
 				{Pos: 600, Mine: true},
 			},
@@ -28,7 +28,7 @@ func TestHistoryWindowsMergesMentionsBeforeOwnerAnchor(t *testing.T) {
 		},
 		{
 			name: "multiple mentions inside owner pre-context",
-			anchors: []kb.PositionAnchor{
+			anchors: []kbwire.PositionAnchor{
 				{Pos: 200, Mine: false},
 				{Pos: 560, Mine: false},
 				{Pos: 580, Mine: false},
@@ -39,7 +39,7 @@ func TestHistoryWindowsMergesMentionsBeforeOwnerAnchor(t *testing.T) {
 		},
 		{
 			name: "mention directly adjacent to owner lower bound",
-			anchors: []kb.PositionAnchor{
+			anchors: []kbwire.PositionAnchor{
 				{Pos: 549, Mine: false},
 				{Pos: 600, Mine: true},
 			},
@@ -48,7 +48,7 @@ func TestHistoryWindowsMergesMentionsBeforeOwnerAnchor(t *testing.T) {
 		},
 		{
 			name: "owner window clamped to zero covers earlier mention",
-			anchors: []kb.PositionAnchor{
+			anchors: []kbwire.PositionAnchor{
 				{Pos: 5, Mine: false},
 				{Pos: 10, Mine: true},
 			},

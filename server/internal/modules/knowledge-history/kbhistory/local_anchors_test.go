@@ -10,7 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -53,8 +53,8 @@ func TestLocalAnchorSeedRefreshAfterBackup(t *testing.T) {
 			}
 			ht := newHistoryTest(t, src)
 			ht.d.src = &backupAwareHistory{src, ht.data, tc.latest, tc.err}
-			ht.selection(func(s *kb.Selection) {
-				s.History = map[string]kb.HistorySelection{testSource: {BackDays: intPtr(3), Messages: historyMessages(t, intPtr(2), intPtr(0), false)}}
+			ht.selection(func(s *testSelection) {
+				s.History = map[string]testHistorySelection{testSource: {BackDays: intPtr(3), Messages: historyMessages(t, intPtr(2), intPtr(0), false)}}
 			})
 			ht.plan(true, nil)
 			seeds := 0
@@ -102,7 +102,7 @@ func TestLocalAnchorSeedFastPaginationUnlocksPersonalChatsAndRemoteCompletes(t *
 			{ID: "g3", Kind: "group"},
 			{ID: "g4", Kind: "group"},
 		},
-		convs: map[string][]kb.SourceMessage{
+		convs: map[string][]kbwire.SourceMessage{
 			"g1": msgs1,
 			"g2": msgs2,
 			"g3": msgs3,
@@ -115,9 +115,9 @@ func TestLocalAnchorSeedFastPaginationUnlocksPersonalChatsAndRemoteCompletes(t *
 	ht.cfg.Sources[0].PageLimit = 0 // defaults: 200 local, 50 remote
 	noQuiet := assistantwire.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 3
-		s.History = map[string]kb.HistorySelection{
+		s.History = map[string]testHistorySelection{
 			testSource: {
 				BackDays: &days,
 				Messages: historyMessages(t, intPtr(3), intPtr(0), false),
@@ -203,7 +203,7 @@ func TestLocalAnchorSeedFastPaginationUnlocksPersonalChatsAndRemoteCompletes(t *
 			// before the first careful (>= 2s) remote anchor request fires.
 			for _, id := range []string{"g1", "g2", "g3"} {
 				st := ht.state(id)
-				if st.State != kb.HistoryRunning || st.Positions == nil || st.Positions.WindowsDone {
+				if st.State != kbwire.HistoryRunning || st.Positions == nil || st.Positions.WindowsDone {
 					t.Fatalf("chat %s state before first remote anchor call = %+v pos=%+v", id, st, st.Positions)
 				}
 				if !slices.Contains(pageChats, id) {
@@ -266,7 +266,7 @@ func TestLocalAnchorSeedFastPaginationUnlocksPersonalChatsAndRemoteCompletes(t *
 		"g3": span(37, 43),
 		"g4": span(97, 103),
 	} {
-		if st := ht.state(id); st.State != kb.HistoryDone {
+		if st := ht.state(id); st.State != kbwire.HistoryDone {
 			t.Fatalf("chat %s final state = %+v, want done", id, st)
 		}
 		if got := ht.kept(id); !slices.Equal(got, want) {
@@ -296,7 +296,7 @@ func TestLocalAnchorSeedResumesCursorAcrossRestartAndNeverRescansWhenDone(t *tes
 			{ID: "g1", Kind: "group"},
 			{ID: "g2", Kind: "group"},
 		},
-		convs: map[string][]kb.SourceMessage{
+		convs: map[string][]kbwire.SourceMessage{
 			"g1": msgs1,
 			"g2": msgs2,
 		},
@@ -307,9 +307,9 @@ func TestLocalAnchorSeedResumesCursorAcrossRestartAndNeverRescansWhenDone(t *tes
 	ht.cfg.Sources[0].PageLimit = 0
 	noQuiet := assistantwire.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 3
-		s.History = map[string]kb.HistorySelection{
+		s.History = map[string]testHistorySelection{
 			testSource: {
 				BackDays: &days,
 				Messages: historyMessages(t, intPtr(2), intPtr(0), false),
@@ -403,7 +403,7 @@ func TestLocalAnchorSeedResumesCursorAcrossRestartAndNeverRescansWhenDone(t *tes
 		t.Fatalf("final cache: done=%v local_seed=%+v", cache3.Done, cache3.LocalSeed)
 	}
 	for id, want := range map[string][]int{"g1": span(88, 92), "g2": span(48, 52)} {
-		if st := ht.state(id); st.State != kb.HistoryDone {
+		if st := ht.state(id); st.State != kbwire.HistoryDone {
 			t.Fatalf("chat %s final state = %+v, want done", id, st)
 		}
 		if got := ht.kept(id); !slices.Equal(got, want) {
@@ -426,16 +426,16 @@ func TestLocalAnchorSeedNeverSentWithoutCapability(t *testing.T) {
 			HistoryFill:         "local",
 		},
 		chats: []connectorwire.HistoryChat{{ID: "g1", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{"g1": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g1": msgs},
 	}
 
 	ht := newHistoryTest(t, src)
 	ht.cfg.Sources[0].Profile = historyProfileCareful
 	noQuiet := assistantwire.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 3
-		s.History = map[string]kb.HistorySelection{
+		s.History = map[string]testHistorySelection{
 			testSource: {BackDays: &days, Messages: historyMessages(t, intPtr(2), intPtr(0), false)},
 		}
 	})
@@ -488,16 +488,16 @@ func TestLocalAnchorSeedNeverSentWhenFillNotLocal(t *testing.T) {
 					HistoryFill:         fill,
 				},
 				chats: []connectorwire.HistoryChat{{ID: "g1", Kind: "group"}},
-				convs: map[string][]kb.SourceMessage{"g1": msgs},
+				convs: map[string][]kbwire.SourceMessage{"g1": msgs},
 			}
 
 			ht := newHistoryTest(t, src)
 			ht.cfg.Sources[0].Profile = historyProfileCareful
 			noQuiet := assistantwire.KBRange{0, 0}
 			ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-			ht.selection(func(s *kb.Selection) {
+			ht.selection(func(s *testSelection) {
 				days := 3
-				s.History = map[string]kb.HistorySelection{
+				s.History = map[string]testHistorySelection{
 					testSource: {BackDays: &days, Messages: historyMessages(t, intPtr(2), intPtr(0), false)},
 				}
 			})
@@ -554,7 +554,7 @@ func TestLocalAnchorSeedMissingFillGuardChargesRemotePacerAndAbortsSeed(t *testi
 			{ID: "dm", Kind: "dm"},
 			{ID: "g1", Kind: "group"},
 		},
-		convs: map[string][]kb.SourceMessage{
+		convs: map[string][]kbwire.SourceMessage{
 			"dm": dmMsgs,
 			"g1": groupMsgs,
 		},
@@ -565,9 +565,9 @@ func TestLocalAnchorSeedMissingFillGuardChargesRemotePacerAndAbortsSeed(t *testi
 	ht.cfg.Sources[0].PageLimit = 0
 	noQuiet := assistantwire.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 3
-		s.History = map[string]kb.HistorySelection{
+		s.History = map[string]testHistorySelection{
 			testSource: {BackDays: &days, Messages: historyMessages(t, intPtr(2), intPtr(0), false)},
 		}
 	})
@@ -699,7 +699,7 @@ func TestLocalAnchorSeedMissingFillGuardClearsPreScheduledRemoteNextCall(t *test
 					{ID: "dm", Kind: "dm"},
 					{ID: "g1", Kind: "group"},
 				},
-				convs: map[string][]kb.SourceMessage{
+				convs: map[string][]kbwire.SourceMessage{
 					"dm": dmMsgs,
 					"g1": groupMsgs,
 				},
@@ -710,9 +710,9 @@ func TestLocalAnchorSeedMissingFillGuardClearsPreScheduledRemoteNextCall(t *test
 			ht.cfg.Sources[0].PageLimit = 0
 			noQuiet := assistantwire.KBRange{0, 0}
 			ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-			ht.selection(func(s *kb.Selection) {
+			ht.selection(func(s *testSelection) {
 				days := 3
-				s.History = map[string]kb.HistorySelection{
+				s.History = map[string]testHistorySelection{
 					testSource: {BackDays: &days, Messages: historyMessages(t, intPtr(2), intPtr(0), false)},
 				}
 			})
@@ -806,16 +806,16 @@ func TestLocalAnchorSeedCursorErrorDoesNotSplitRemoteWindows(t *testing.T) {
 				HistoryFill:         "local",
 			},
 			chats: []connectorwire.HistoryChat{{ID: "g1", Kind: "group"}},
-			convs: map[string][]kb.SourceMessage{"g1": msgs},
+			convs: map[string][]kbwire.SourceMessage{"g1": msgs},
 		}
 
 		ht := newHistoryTest(t, src)
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		noQuiet := assistantwire.KBRange{0, 0}
 		ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-		ht.selection(func(s *kb.Selection) {
+		ht.selection(func(s *testSelection) {
 			days := 3
-			s.History = map[string]kb.HistorySelection{
+			s.History = map[string]testHistorySelection{
 				testSource: {BackDays: &days, Messages: historyMessages(t, intPtr(2), intPtr(0), false)},
 			}
 		})
@@ -882,16 +882,16 @@ func TestLocalAnchorSeedCursorErrorDoesNotSplitRemoteWindows(t *testing.T) {
 				HistoryFill:         "local",
 			},
 			chats: []connectorwire.HistoryChat{{ID: "g1", Kind: "group"}},
-			convs: map[string][]kb.SourceMessage{"g1": msgs},
+			convs: map[string][]kbwire.SourceMessage{"g1": msgs},
 		}
 
 		ht := newHistoryTest(t, src)
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		noQuiet := assistantwire.KBRange{0, 0}
 		ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-		ht.selection(func(s *kb.Selection) {
+		ht.selection(func(s *testSelection) {
 			days := 3
-			s.History = map[string]kb.HistorySelection{
+			s.History = map[string]testHistorySelection{
 				testSource: {BackDays: &days, Messages: historyMessages(t, intPtr(2), intPtr(0), false)},
 			}
 		})
@@ -908,7 +908,7 @@ func TestLocalAnchorSeedCursorErrorDoesNotSplitRemoteWindows(t *testing.T) {
 		}
 
 		ht.run()
-		stop, stopped := ReadStop(ht.data)
+		stop, stopped := ReadStop(ht.e)
 		if !stopped || stop.Code != "source_stop" {
 			t.Fatalf("expected source_stop STOP file, got stopped=%v stop=%+v", stopped, stop)
 		}

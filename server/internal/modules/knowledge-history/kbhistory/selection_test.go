@@ -1,28 +1,26 @@
 package kbhistory
 
 import (
-	"encoding/json"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // The history import reads what the knowledge base's selection says (kb_selection.go), per-item settings included:
 // the same rules as daily ingestion, against a fake source and a fake clock.
 
 // dailyConv is a conversation of n messages, one a day, the newest an hour ago; mine are the owner's.
-func dailyConv(chat string, n int, mine ...int) []kb.SourceMessage {
+func dailyConv(chat string, n int, mine ...int) []kbwire.SourceMessage {
 	start := time.Now().UTC().Add(-time.Duration(n-1)*24*time.Hour - time.Hour)
 	return historyConv(chat, n, start, 24*time.Hour, mine...)
 }
 
 // keptSince are the positions of msgs at or after cut.
-func keptSince(msgs []kb.SourceMessage, cut time.Time) []int {
+func keptSince(msgs []kbwire.SourceMessage, cut time.Time) []int {
 	var out []int
 	for i, m := range msgs {
 		if !m.At.Before(cut) {
@@ -36,11 +34,11 @@ func keptSince(msgs []kb.SourceMessage, cut time.Time) []int {
 // store anything of (here an official account with the personal rules off).
 func TestHistoryExcludedChatsAreNeverRead(t *testing.T) {
 	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}, {ID: "b", Kind: "dm"}, {ID: "o", Kind: "official"}},
-		convs: map[string][]kb.SourceMessage{"a": historyConv("a", 30, recentStart(30, time.Hour), time.Hour),
+		convs: map[string][]kbwire.SourceMessage{"a": historyConv("a", 30, recentStart(30, time.Hour), time.Hour),
 			"b": historyConv("b", 30, recentStart(30, time.Hour), time.Hour, 3), "o": historyConv("o", 30, recentStart(30, time.Hour), time.Hour, 3)}}
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
-		for _, name := range []string{kb.RuleMentions, kb.RuleMine} {
+	ht.selection(func(s *testSelection) {
+		for _, name := range []string{"mentions", "mine"} {
 			r := s.Messages.Rules[name]
 			r.On = false
 			s.Messages.Rules[name] = r
@@ -63,7 +61,7 @@ func TestHistoryExcludedChatsAreNeverRead(t *testing.T) {
 func TestHistoryItemStoreReadsAGroupWhole(t *testing.T) {
 	const n = 300
 	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}, {ID: "h", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{"g": historyConv("g", n, recentStart(n, time.Hour), time.Hour, 100),
+		convs: map[string][]kbwire.SourceMessage{"g": historyConv("g", n, recentStart(n, time.Hour), time.Hour, 100),
 			"h": historyConv("h", n, recentStart(n, time.Hour), time.Hour, 100)}}
 	ht := newHistoryTest(t, src)
 	ht.plan(true, map[string]string{"g": "full"})
@@ -74,10 +72,10 @@ func TestHistoryItemStoreReadsAGroupWhole(t *testing.T) {
 	if got := ht.kept("h"); !slices.Equal(got, span(50, 150)) {
 		t.Fatalf("h kept %v", got)
 	}
-	if st := ht.state("g"); st.Plan == nil || !st.Plan.Whole || st.Mode != kb.HistoryFull {
+	if st := ht.state("g"); st.Plan == nil || !st.Plan.Whole || st.Mode != kbwire.HistoryFull {
 		t.Fatalf("g state %+v", st)
 	}
-	if c, _ := ht.e.Store.Chat(kb.ChatID(testSource, "h")); c == nil || c.HistoryMode != kb.HistoryAnchor {
+	if c, _ := ht.e.Chat(archiveID(testSource, "h")); c == nil || c.HistoryMode != kbwire.HistoryAnchor {
 		t.Fatalf("h chat %+v", c)
 	}
 }
@@ -88,14 +86,14 @@ func TestHistoryItemStoreReadsAGroupWhole(t *testing.T) {
 func TestHistoryWidenedSelectionRevokesTheApproval(t *testing.T) {
 	const n = 300
 	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{"g": historyConv("g", n, recentStart(n, time.Hour), time.Hour, 250)}}
+		convs: map[string][]kbwire.SourceMessage{"g": historyConv("g", n, recentStart(n, time.Hour), time.Hour, 250)}}
 	ht := newHistoryTest(t, src)
 	src.hook = func(i int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 		if i == 2 {
-			ht.selection(func(s *kb.Selection) {
-				r := s.Messages.Rules[kb.RuleGroup]
+			ht.selection(func(s *testSelection) {
+				r := s.Messages.Rules["group"]
 				r.On = true
-				s.Messages.Rules[kb.RuleGroup] = r
+				s.Messages.Rules["group"] = r
 			})
 		}
 		return connectorwire.HistoryPage{}, nil, false
@@ -105,7 +103,7 @@ func TestHistoryWidenedSelectionRevokesTheApproval(t *testing.T) {
 	if got := src.count("page"); got != 2 {
 		t.Fatalf("%d pages: a call was made after the selection widened", got)
 	}
-	p, _, _ := LoadPlan(ht.data, testSource)
+	p, _, _ := ht.e.LoadPlan(testSource)
 	if p.ApprovedAt() != nil {
 		t.Fatalf("approval kept: %+v", p)
 	}
@@ -129,11 +127,11 @@ func TestHistoryWidenedSelectionRevokesTheApproval(t *testing.T) {
 func TestHistoryBackDaysHonoured(t *testing.T) {
 	const n = 200
 	msgs := dailyConv("a", n)
-	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kb.SourceMessage{"a": msgs}}
+	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kbwire.SourceMessage{"a": msgs}}
 	ht := newHistoryTest(t, src)
 	setBack := func(days int) {
-		ht.selection(func(s *kb.Selection) {
-			s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days}}
+		ht.selection(func(s *testSelection) {
+			s.History = map[string]testHistorySelection{testSource: {BackDays: &days}}
 		})
 	}
 	setBack(30)
@@ -147,7 +145,7 @@ func TestHistoryBackDaysHonoured(t *testing.T) {
 	}
 	setBack(100)
 	ht.run()
-	if p, _, _ := LoadPlan(ht.data, testSource); p.ApprovedAt() != nil {
+	if p, _, _ := ht.e.LoadPlan(testSource); p.ApprovedAt() != nil {
 		t.Fatal("going further back kept the approval")
 	}
 	ht.plan(true, nil)
@@ -162,13 +160,13 @@ func TestHistoryBackDaysHonoured(t *testing.T) {
 func TestHistoryWholeReadKeepsTheOwnersContext(t *testing.T) {
 	const n = 200
 	msgs := dailyConv("a", n, 20)
-	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kb.SourceMessage{"a": msgs}}
+	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kbwire.SourceMessage{"a": msgs}}
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
-		r := s.Messages.Rules[kb.RuleDM]
+	ht.selection(func(s *testSelection) {
+		r := s.Messages.Rules["dm"]
 		days := 30
 		r.Days = &days
-		s.Messages.Rules[kb.RuleDM] = r
+		s.Messages.Rules["dm"] = r
 	})
 	ht.plan(true, nil)
 	ht.run()
@@ -198,29 +196,21 @@ func TestHistoryAnchorWithoutFlagsKeepsTheSender(t *testing.T) {
 	if text := ht.text("g"); strings.Contains(text, "我:") { // i18n-ignore: archive data
 		t.Fatalf("someone else's message written as the owner's:\n%s", text)
 	}
-	if c, _ := ht.e.Store.Chat(kb.ChatID(testSource, "g")); c == nil || c.Mine {
+	if c, _ := ht.e.Chat(archiveID(testSource, "g")); c == nil || c.Mine {
 		t.Fatalf("chat %+v", c)
 	}
 }
 
-// historyLedgerRules are the rules a chat's retention ledger names, by count.
-func historyLedgerRules(t *testing.T, ht *historyTest, chat string) map[string]int {
+// windowCounts counts the context classes submitted to the host.
+func windowCounts(t *testing.T, ht *historyTest, chat string) map[string]int {
 	t.Helper()
-	raw, err := os.ReadFile(ht.e.Store.Path(kb.KindChat, kb.ChatID(testSource, chat), "retention.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var l struct {
-		Lines map[string]map[string]string `json:"lines"`
-	}
-	if err := json.Unmarshal(raw, &l); err != nil {
-		t.Fatal(err)
-	}
 	out := map[string]int{}
-	for _, day := range l.Lines {
-		for _, r := range day {
-			out[r]++
-		}
+	c, ok := ht.e.Chat(archiveID(testSource, chat))
+	if !ok {
+		t.Fatal("no submitted messages")
+	}
+	for _, line := range c.lines {
+		out[line.rule]++
 	}
 	return out
 }
@@ -231,24 +221,22 @@ func TestHistoryLoneMentionIsNotNearMine(t *testing.T) {
 	const n = 300
 	msgs := historyConv("g", n, recentStart(n, time.Hour), time.Hour, 250)
 	msgs[40].Mentioned = true
-	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}}, convs: map[string][]kb.SourceMessage{"g": msgs}}
+	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}}, convs: map[string][]kbwire.SourceMessage{"g": msgs}}
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
-		s.Messages.Order = [][]string{{kb.RuleMine}, {kb.RuleMentions}, {kb.RuleDM}, {kb.RuleGroup}, {kb.RuleBot}, {kb.RuleOfficial},
-			{kb.RuleMuted}, {kb.RuleCollapsed}, {kb.RuleDone}}
-		r := s.Messages.Rules[kb.RuleMine]
+	ht.selection(func(s *testSelection) {
+		r := s.Messages.Rules["mine"]
 		days := 30
 		r.Days = &days
-		s.Messages.Rules[kb.RuleMine] = r
+		s.Messages.Rules["mine"] = r
 	})
 	ht.plan(true, nil)
 	ht.run()
 	if got := ht.kept("g"); !slices.Equal(got, append([]int{40}, span(200, 299)...)) {
 		t.Fatalf("kept %v", got)
 	}
-	rules := historyLedgerRules(t, ht, "g")
-	if rules[kb.RuleMentions] != 1 || rules[kb.RuleMine] != 100 {
-		t.Fatalf("ledger rules %v", rules)
+	rules := windowCounts(t, ht, "g")
+	if rules["mentions"] != 1 || rules["mine"] != 100 {
+		t.Fatalf("window rules %v", rules)
 	}
 }
 
@@ -256,17 +244,17 @@ func TestHistoryLoneMentionIsNotNearMine(t *testing.T) {
 // and goes on as approved once the document reads again.
 func TestHistoryStopgapKeepsTheApproval(t *testing.T) {
 	msgs := dailyConv("a", 20)
-	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kb.SourceMessage{"a": msgs}}
+	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kbwire.SourceMessage{"a": msgs}}
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	def := ht.sel.Load()
-	keep := kb.KeepEverything()
+	keep := testSelection{Unavailable: true}
 	ht.sel.Store(&keep)
 	ht.run()
 	if got := src.count("page"); got != 0 {
 		t.Fatalf("%d pages under the stopgap", got)
 	}
-	if p, _, _ := LoadPlan(ht.data, testSource); p.ApprovedAt() == nil || len(ht.notices) != 0 {
+	if p, _, _ := ht.e.LoadPlan(testSource); p.ApprovedAt() == nil || len(ht.notices) != 0 {
 		t.Fatalf("approval %+v, notices %v", p, ht.notices)
 	}
 	ht.sel.Store(def)
@@ -280,20 +268,20 @@ func TestHistoryStopgapKeepsTheApproval(t *testing.T) {
 func TestHistoryLargerContextRevokesTheApproval(t *testing.T) {
 	const n = 300
 	src := &fakeHistory{chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{"g": historyConv("g", n, recentStart(n, time.Hour), time.Hour, 150)}}
+		convs: map[string][]kbwire.SourceMessage{"g": historyConv("g", n, recentStart(n, time.Hour), time.Hour, 150)}}
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
-	ht.selection(func(s *kb.Selection) {
-		r := s.Messages.Rules[kb.RuleMine]
+	ht.selection(func(s *testSelection) {
+		r := s.Messages.Rules["mine"]
 		c := 100
 		r.Context = &c
-		s.Messages.Rules[kb.RuleMine] = r
+		s.Messages.Rules["mine"] = r
 	})
 	ht.run()
 	if got := src.count("page"); got != 0 {
 		t.Fatalf("%d pages after the context grew", got)
 	}
-	if p, _, _ := LoadPlan(ht.data, testSource); p.ApprovedAt() != nil || len(ht.notices) != 1 {
+	if p, _, _ := ht.e.LoadPlan(testSource); p.ApprovedAt() != nil || len(ht.notices) != 1 {
 		t.Fatalf("approval %+v, notices %v", p, ht.notices)
 	}
 	ht.plan(true, nil)

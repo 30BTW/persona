@@ -7,11 +7,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 func TestHistoryWidenBackDaysSearchesOlderUnlistedAnchors(t *testing.T) {
-	setup := func(t *testing.T, dmItemDays *int) (*historyTest, *fakeHistory, kb.SourceMessage) {
+	setup := func(t *testing.T, dmItemDays *int) (*historyTest, *fakeHistory, kbwire.SourceMessage) {
 		t.Helper()
 		dmMsgs := dailyConv("a", 120)
 		// An unlisted group the account left: its owner message is 70 days ago (outside 30 days, inside 100 days).
@@ -27,7 +27,7 @@ func TestHistoryWidenBackDaysSearchesOlderUnlistedAnchors(t *testing.T) {
 		src := &fakeHistory{
 			info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true},
 			chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}},
-			convs: map[string][]kb.SourceMessage{"a": dmMsgs, "gone": goneMsgs},
+			convs: map[string][]kbwire.SourceMessage{"a": dmMsgs, "gone": goneMsgs},
 			anchorHook: func(q connectorwire.HistoryAnchorsQuery) (connectorwire.HistoryAnchors, error, bool) {
 				var hits []connectorwire.HistoryAnchor
 				for _, a := range allAnchors {
@@ -39,25 +39,25 @@ func TestHistoryWidenBackDaysSearchesOlderUnlistedAnchors(t *testing.T) {
 			},
 		}
 		ht := newHistoryTest(t, src)
-		ht.selection(func(s *kb.Selection) {
+		ht.selection(func(s *testSelection) {
 			days := 30
-			s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days}}
+			s.History = map[string]testHistorySelection{testSource: {BackDays: &days}}
 			if dmItemDays != nil {
-				s.SetItem(kb.SelectionItem{Source: testSource, Kind: kb.ItemChat, ID: "a", Read: true, Store: true, Days: dmItemDays})
+				s.SetItem(testSelectionItem{Source: testSource, ID: "a", Read: true, Store: true, Days: dmItemDays})
 			}
 		})
 		ht.plan(true, nil)
 		ht.run()
 		// Initial 30-day import completes without discovering the 70-day-old unlisted chat.
-		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || chatOf(p, "gone") != nil {
+		if p, _, _ := ht.e.LoadPlan(testSource); p == nil || chatOf(p, "gone") != nil {
 			t.Fatalf("unexpected unlisted chat in 30-day pass: %+v", p)
 		}
 		return ht, src, anchorMsg
 	}
 
 	setBack := func(ht *historyTest, days int) {
-		ht.selection(func(s *kb.Selection) {
-			s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days}}
+		ht.selection(func(s *testSelection) {
+			s.History = map[string]testHistorySelection{testSource: {BackDays: &days}}
 		})
 	}
 
@@ -66,13 +66,13 @@ func TestHistoryWidenBackDaysSearchesOlderUnlistedAnchors(t *testing.T) {
 
 		setBack(ht, 100)
 		ht.run() // revokes approval because selection widened
-		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt() != nil {
+		if p, _, _ := ht.e.LoadPlan(testSource); p == nil || p.ApprovedAt() != nil {
 			t.Fatalf("expected approval revoked after widening: %+v", p)
 		}
 		ht.plan(true, nil)
 		ht.run()
 
-		p, _, _ := LoadPlan(ht.data, testSource)
+		p, _, _ := ht.e.LoadPlan(testSource)
 		if p == nil || chatOf(p, "gone") == nil || chatOf(p, "gone").Kind != Unlisted {
 			t.Fatalf("widening back_days did not discover older unlisted chat: %+v", p)
 		}
@@ -91,13 +91,13 @@ func TestHistoryWidenBackDaysSearchesOlderUnlistedAnchors(t *testing.T) {
 		// Widening back_days leaves DM "a" done (per-item 30d), while Unlisted widens to 100d.
 		setBack(ht, 100)
 		ht.run() // revokes approval because Unlisted widened
-		if p, _, _ := LoadPlan(ht.data, testSource); p == nil || p.ApprovedAt() != nil {
+		if p, _, _ := ht.e.LoadPlan(testSource); p == nil || p.ApprovedAt() != nil {
 			t.Fatalf("expected approval revoked after widening unlisted window: %+v", p)
 		}
 		ht.plan(true, nil)
 		ht.run()
 
-		p, _, _ := LoadPlan(ht.data, testSource)
+		p, _, _ := ht.e.LoadPlan(testSource)
 		if p == nil || chatOf(p, "gone") == nil || chatOf(p, "gone").Kind != Unlisted {
 			t.Fatalf("finished() skipped anchor search after widening unlisted window: %+v", p)
 		}

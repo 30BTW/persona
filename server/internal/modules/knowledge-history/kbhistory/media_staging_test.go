@@ -12,7 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -130,7 +130,7 @@ func TestHistoryImageCutShortReusesSavedImageAcrossDriverRestart(t *testing.T) {
 	var mu sync.Mutex
 	asked := map[string]int{}
 	src := &fakeHistory{info: assistantwire.ArchiveSource{ID: testSource, History: true, Media: true},
-		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kb.SourceMessage{"a": msgs},
+		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]kbwire.SourceMessage{"a": msgs},
 		media: func(ref string) (connectorwire.Media, error) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -145,10 +145,10 @@ func TestHistoryImageCutShortReusesSavedImageAcrossDriverRestart(t *testing.T) {
 	ht.d.notify = func(context.Context, string, historyReason) {}
 	ht.plan(true, nil)
 	ht.run()
-	if stop, stopped := ReadStop(ht.data); !stopped || stop.Code != "call_timeout" {
+	if stop, stopped := ReadStop(ht.e); !stopped || stop.Code != "call_timeout" {
 		t.Fatalf("STOP %+v", stop)
 	}
-	if err := RemoveStop(ht.data); err != nil {
+	if err := ht.e.RemoveStop(); err != nil {
 		t.Fatal(err)
 	}
 	// Simulate a new process: a fresh driver value with no in-memory halt/cache state, same data directory.
@@ -159,7 +159,7 @@ func TestHistoryImageCutShortReusesSavedImageAcrossDriverRestart(t *testing.T) {
 		t.Fatalf("kept %v", got)
 	}
 	text := ht.text("a")
-	if strings.Count(text, "[附件](attachments/") != 2 || strings.Count(text, "[附件]") != 2 {
+	if strings.Count(text, "[image](fetched:") != 2 || strings.Count(text, "[image]") != 2 {
 		t.Fatalf("archived:\n%s", text)
 	}
 	if asked["img-25"] != 1 || asked["img-27"] != 2 {
@@ -185,7 +185,7 @@ func TestHistoryImageStagingReleasedForCrossFiledChat(t *testing.T) {
 	msgs[5].Type, msgs[5].Media = "IMAGE", []string{"img-cross-5"}
 	src := &fakeHistory{info: assistantwire.ArchiveSource{ID: testSource, History: true, Media: true},
 		chats: []connectorwire.HistoryChat{{ID: "a", Kind: "dm", Source: "other-archive"}},
-		convs: map[string][]kb.SourceMessage{"a": msgs},
+		convs: map[string][]kbwire.SourceMessage{"a": msgs},
 		media: func(ref string) (connectorwire.Media, error) {
 			return connectorwire.Media{Mime: "image/png", Data: []byte("png")}, nil
 		}}
@@ -195,23 +195,11 @@ func TestHistoryImageStagingReleasedForCrossFiledChat(t *testing.T) {
 	ht.plan(true, nil)
 	ht.run()
 	// The cross-filed chat is stored under its FiledAs source id, not the connector's plan source.
-	chatDir := ht.e.Store.Path(kb.KindChat, kb.ChatID("other-archive", "a"), "messages")
-	entriesMsg, err := os.ReadDir(chatDir)
-	if err != nil {
-		t.Fatalf("cross-filed chat messages dir: %v", err)
+	archived := ht.e.text(archiveID("other-archive", "a"))
+	if n := strings.Count(archived, "#"); n < 12 {
+		t.Fatalf("expected 12 archived messages, text:\n%s", archived)
 	}
-	var archived strings.Builder
-	for _, e := range entriesMsg {
-		raw, err := os.ReadFile(filepath.Join(chatDir, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		archived.Write(raw)
-	}
-	if n := strings.Count(archived.String(), "#"); n < 12 {
-		t.Fatalf("expected 12 archived messages, text:\n%s", archived.String())
-	}
-	if text := archived.String(); strings.Count(text, "[附件](attachments/") != 1 {
+	if text := archived; strings.Count(text, "[image](fetched:") != 1 {
 		t.Fatalf("archived:\n%s", text)
 	}
 	entries, err := os.ReadDir(mediaStagingDir(ht.data))

@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/instant"
 	"github.com/nwverse/persona/server/internal/kb/historyconsent"
 	"github.com/nwverse/persona/server/internal/kb/historyconsent/historyconsentadapt"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // HistoryPlan is the host's snapshot of a source listing and its approval.
@@ -133,8 +134,8 @@ func (p HistoryPlan) save(data string) error {
 }
 
 var (
-	ErrHistoryNotApproved          = errors.New("history plan not approved")
-	ErrHistorySelectionUnavailable = errors.New("history selection unavailable")
+	ErrHistoryNotApproved          = kbwire.ErrHistoryNotApproved
+	ErrHistorySelectionUnavailable = kbwire.ErrHistorySelectionUnavailable
 )
 
 // ApproveHistory records only the engine's current selection. Return the same

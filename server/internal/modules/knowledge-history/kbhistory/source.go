@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // ---- choosing what runs ----
@@ -18,22 +18,22 @@ import (
 // historyBlock is why a configured source does not run now ("" it can), as the selection sel reads now: "widened"
 // when it reads more than the owner approved (the caller takes the approval back). info is what the hub says the
 // connector offers (nil: not asked yet, so whether its anchors are still to gather is not known).
-func (d *historyDriver) historyBlock(src assistantwire.KBHistorySource, info *assistantwire.ArchiveSource, e *kb.Engine, sel *kb.Selection, ret kb.Retention) (string, *Plan) {
-	if src.SearchIndexNeeded() && !d.indexed() {
+func (d *historyDriver) historyBlock(src assistantwire.KBHistorySource, info *assistantwire.ArchiveSource, e Assets, sel Rules) (string, Plan) {
+	if src.SearchIndexNeeded() && !e.Indexed() {
 		return "needs_search_index", nil
 	}
-	p, ok, err := LoadPlan(d.data, src.Name)
+	p, ok, err := e.LoadPlan(src.Name)
 	switch {
 	case err != nil:
 		return "plan_unreadable", nil
 	case !ok:
 		return "no_plan", nil
 	}
-	w, err := p.Check(sel, ret)
+	w, err := p.Check()
 	switch {
-	case errors.Is(err, kb.ErrHistoryNotApproved):
+	case errors.Is(err, kbwire.ErrHistoryNotApproved):
 		return "not_approved", p
-	case errors.Is(err, kb.ErrHistorySelectionUnavailable):
+	case errors.Is(err, kbwire.ErrHistorySelectionUnavailable):
 		return "selection_unavailable", p
 	case err != nil:
 		return "plan_unreadable", nil
@@ -41,9 +41,9 @@ func (d *historyDriver) historyBlock(src assistantwire.KBHistorySource, info *as
 	if w.Changed {
 		return "widened", p
 	}
-	if state := d.completion(src.Name, p, info, e, sel, ret); state != "" {
+	if state := d.completion(src.Name, p, info, e, sel); state != "" {
 		if state == "deferred" {
-			if info != nil && d.deferredReleaseDue(src.Name, p, sel, ret, info) {
+			if info != nil && d.deferredReleaseDue(src.Name, p, e, sel, info) {
 				return "", p
 			}
 			return "deferred", p
@@ -57,7 +57,7 @@ func (d *historyDriver) historyBlock(src assistantwire.KBHistorySource, info *as
 // source reports a read mode different from the one recorded when they were deferred. It checks both the source's
 // last reported mode and each chat's own DeferredFill: a process that stopped after changing the source status but
 // before requeuing every chat must not strand the ones still carrying the old mode.
-func (d *historyDriver) deferredReleaseDue(source string, p *Plan, sel *kb.Selection, ret kb.Retention, info *assistantwire.ArchiveSource) bool {
+func (d *historyDriver) deferredReleaseDue(source string, p Plan, e Assets, sel Rules, info *assistantwire.ArchiveSource) bool {
 	st := ReadStatus(d.data)[source]
 	if st.RequeueDeferred {
 		return true
@@ -68,11 +68,10 @@ func (d *historyDriver) deferredReleaseDue(source string, p *Plan, sel *kb.Selec
 	if st.HistoryFill != "" && st.HistoryFill != info.HistoryFill {
 		return true
 	}
-	for _, r := range planReading(*p, sel, ret) {
-		id := kb.ChatID(r.chat.FiledAs, r.chat.ID)
-		var hs kb.HistoryState
-		ok, err := ReadJSONFile(StatePathFor(d.data, id), &hs)
-		if err == nil && ok && hs.State == kb.HistoryDeferred && Covers(hs.Plan, r.need) &&
+	for _, r := range planReading(p, sel) {
+		id := archiveID(r.chat.FiledAs, r.chat.ID)
+		hs, ok, err := e.HistoryState(id)
+		if err == nil && ok && hs.State == kbwire.HistoryDeferred && Covers(hs.Plan, r.need) &&
 			hs.DeferredFill != "" && hs.DeferredFill != info.HistoryFill {
 			return true
 		}
@@ -82,27 +81,26 @@ func (d *historyDriver) deferredReleaseDue(source string, p *Plan, sel *kb.Selec
 
 // completion reads the authoritative checkpoints. Errors end scheduling without claiming
 // success. Deferred chats take precedence so a mode change can still release them.
-func (d *historyDriver) completion(source string, p *Plan, info *assistantwire.ArchiveSource, e *kb.Engine, sel *kb.Selection, ret kb.Retention) string {
+func (d *historyDriver) completion(source string, p Plan, info *assistantwire.ArchiveSource, e Assets, sel Rules) string {
 	personal := false
 	state := "done"
-	for _, r := range planReading(*p, sel, ret) {
-		var hs kb.HistoryState
-		ok, err := ReadJSONFile(StatePathFor(d.data, kb.ChatID(r.chat.FiledAs, r.chat.ID)), &hs)
+	for _, r := range planReading(p, sel) {
+		hs, ok, err := e.HistoryState(archiveID(r.chat.FiledAs, r.chat.ID))
 		if err != nil || !ok || !Covers(hs.Plan, r.need) {
 			return ""
 		}
 		switch {
-		case hs.State == kb.HistoryDeferred:
+		case hs.State == kbwire.HistoryDeferred:
 			state = "deferred"
 		case !hs.Finished():
 			return ""
-		case hs.State == kb.HistoryError && state != "deferred":
+		case hs.State == kbwire.HistoryError && state != "deferred":
 			state = "error"
 		}
 		personal = personal || !r.need.Whole
 	}
 	if info != nil && info.HistoryAnchors {
-		u := unlistedNeed(sel, ret, source)
+		u := unlistedNeed(sel, source)
 		if personal || u.Read {
 			cache, err := loadHistoryAnchors(d.data, source)
 			if err != nil || !cache.Done || (u.Read && u.Days > 0 && e != nil && !cache.covers(e.CutoffFor(u.Days))) {
@@ -119,18 +117,8 @@ func (d *historyDriver) completion(source string, p *Plan, info *assistantwire.A
 }
 
 // Covers: a read under plan covers need (nil plan: a state from before plans were kept, covering nothing).
-func Covers(plan *kb.ReadPlan, need kb.ReadPlan) bool {
+func Covers(plan *kbwire.ReadPlan, need kbwire.ReadPlan) bool {
 	return plan != nil && !need.Wider(*plan)
-}
-
-// revokeWidened takes the approval of the source's plan back when the selection now reads more than was approved,
-// saying how many chats that is (0: nothing taken back).
-func (d *historyDriver) revokeWidened(source string, sel *kb.Selection, ret kb.Retention) (int, error) {
-	p, ok, err := LoadPlan(d.data, source)
-	if err != nil || !ok {
-		return 0, err
-	}
-	return p.RevokeIfWidened(d.data, sel, ret)
 }
 
 // runOnce runs the sources that can run now, one after another under one lock and one backup, until none can.
@@ -139,23 +127,23 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 	if !cfg.On() {
 		return nil
 	}
-	if _, stopped := ReadStop(d.data); stopped {
-		return nil
-	}
-	e, err := d.eng(ctx)
+	e, err := d.assets(ctx)
 	if err != nil {
 		return err
 	}
-	d.zone = e.Store.Zone()
-	sel, ret := Selection(e)
+	if _, stopped := ReadStop(e); stopped || e.ReadOnly() {
+		return nil
+	}
+	d.zone = e.Zone()
+	sel := e.Selection()
 	// Approved plans first (no call at all otherwise), then what the connectors offer, then what is left to do. A plan
 	// the selection now reads more of than was approved loses its approval, and the owner is told.
 	var approved []assistantwire.KBHistorySource
 	for _, src := range cfg.Sources {
-		why, _ := d.historyBlock(src, nil, e, sel, ret)
+		why, p := d.historyBlock(src, nil, e, sel)
 		if why == "widened" {
 			d.source = src.Name
-			if n, err := d.revokeWidened(src.Name, sel, ret); err == nil && n > 0 {
+			if n, err := p.RevokeIfWidened(); err == nil && n > 0 {
 				h := halt(false, "plan_changed", "count", strconv.Itoa(n))
 				d.log(LogLine{Event: "end", historyReason: h.why})
 				if d.notify != nil {
@@ -189,14 +177,14 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 			d.setStatus(src.Name, func(st *SourceStatus) { st.State = "unavailable" })
 			continue
 		}
-		if why, _ := d.historyBlock(src, &info, e, sel, ret); why == "" {
+		if why, _ := d.historyBlock(src, &info, e, sel); why == "" {
 			runnable = append(runnable, src)
 		}
 	}
 	if len(runnable) == 0 {
 		return nil
 	}
-	d.zone = e.Store.Zone()
+	d.zone = e.Zone()
 	if d.key, err = LogKey(d.data); err != nil {
 		return err
 	}
@@ -232,8 +220,8 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 	}
 	for _, src := range runnable {
 		info := infos[src.Name]
-		sel, ret := Selection(e)
-		if why, _ := d.historyBlock(src, &info, e, sel, ret); why != "" { // the plan or the selection changed while another source ran
+		sel := e.Selection()
+		if why, _ := d.historyBlock(src, &info, e, sel); why != "" { // the plan or the selection changed while another source ran
 			continue
 		}
 		err := d.runSource(ctx, src, info)
@@ -249,7 +237,7 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 				if h.why.Code == "plan_changed" && d.notify != nil {
 					d.notify(ctx, d.source, h.why)
 				}
-				stop, stopped := ReadStop(d.data)
+				stop, stopped := ReadStop(e)
 				d.setStatus(src.Name, func(st *SourceStatus) {
 					st.State, st.Until = "idle", time.Time{}
 					if stopped { // a STOP made by hand or by kb_history_stop
@@ -272,7 +260,11 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 // stopAll stops the whole import for a person to look: STOP, a log line, the status and a push.
 func (d *historyDriver) stopAll(ctx context.Context, why historyReason) {
 	now := d.now()
-	if err := WriteStop(d.data, Stop{At: now.UTC(), historyReason: why, By: "driver", Source: d.source}); err != nil {
+	e, err := d.assets(ctx)
+	if err == nil {
+		err = WriteStop(e, Stop{At: now.UTC(), historyReason: why, By: "driver", Source: d.source})
+	}
+	if err != nil {
 		d.logf("kb history: write STOP: %v", err)
 	}
 	d.log(LogLine{Event: "stop", historyReason: why})
@@ -292,7 +284,7 @@ func (d *historyDriver) stopAll(ctx context.Context, why historyReason) {
 type historyWork struct {
 	chat     planChat
 	id       string // the knowledge-base chat id
-	need     kb.ReadPlan
+	need     kbwire.ReadPlan
 	retryAt  time.Time
 	retrying bool
 	verified bool // current run received a usable page for this chat
@@ -361,7 +353,7 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 			return err
 		}
 	}
-	e, err := d.eng(ctx)
+	e, err := d.assets(ctx)
 	if err != nil {
 		return halt(false, "kb_unavailable")
 	}
@@ -393,9 +385,9 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 	}
 	var search *historyAnchorSearch
 	if anchors != nil && days > 0 {
-		anchors.reach(d.now(), e.CutoffFor(days), e.Store.Zone())
+		anchors.reach(d.now(), e.CutoffFor(days), e.Zone())
 		if !anchors.Done {
-			search = &historyAnchorSearch{cache: anchors, zone: e.Store.Zone()}
+			search = &historyAnchorSearch{cache: anchors, zone: e.Zone()}
 			// Keep the full status mirror, scheduling whole chats plus personal chats that already have unread
 			// numeric anchor windows. Personal chats without ready anchors wait for stepAnchors to feed them or
 			// for finishSearch once the anchor search completes.
@@ -480,12 +472,12 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 		if err := d.gate(ctx); err != nil {
 			return false, err
 		}
-		p, ok, err := LoadPlan(d.data, name)
+		p, ok, err := e.LoadPlan(name)
 		if err != nil || !ok || p.ApprovedAt() == nil {
 			return false, halt(false, "plan_gone")
 		}
-		sel, ret := Selection(e)
-		released, err := releaseDeferredChats(ctx, e, name, *p, sel, ret, d.now().UTC())
+		sel := e.Selection()
+		released, err := releaseDeferredChats(ctx, e, name, p, sel, d.now().UTC())
 		if err != nil {
 			return false, failed(ctx, "state_save_failed", err)
 		}
@@ -580,8 +572,8 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 						if err := d.gate(ctx); err != nil {
 							return err
 						}
-						anchors.reach(d.now(), e.CutoffFor(need.Days), e.Store.Zone())
-						search = &historyAnchorSearch{cache: anchors, zone: e.Store.Zone()}
+						anchors.reach(d.now(), e.CutoffFor(need.Days), e.Zone())
+						search = &historyAnchorSearch{cache: anchors, zone: e.Zone()}
 					}
 					if !d.personalReadyDuringSearch(e, historyWork{chat: c, id: w.id, need: need}, anchors) {
 						work = append(work[:i], work[i+1:]...)
@@ -647,8 +639,8 @@ func (d *historyDriver) runSource(ctx context.Context, src assistantwire.KBHisto
 					if err := d.gate(ctx); err != nil {
 						return err
 					}
-					anchors.reach(d.now(), e.CutoffFor(need.Days), e.Store.Zone())
-					search = &historyAnchorSearch{cache: anchors, zone: e.Store.Zone()}
+					anchors.reach(d.now(), e.CutoffFor(need.Days), e.Zone())
+					search = &historyAnchorSearch{cache: anchors, zone: e.Zone()}
 					anchorTurn = true
 					restartedSearch = true
 				}
@@ -708,28 +700,28 @@ func carriedPauseUntil(status SourceStatus, now time.Time) time.Time {
 
 // sourceWork restores the queue and its status mirror from authoritative chat
 // checkpoints. Live releases are merged separately between steps.
-func (d *historyDriver) sourceWork(ctx context.Context, e *kb.Engine, anchors *historyAnchorsCache, requeueAll bool, fill string) ([]historyWork, int, error) {
-	p, _, err := LoadPlan(d.data, d.source)
+func (d *historyDriver) sourceWork(ctx context.Context, e Assets, anchors *historyAnchorsCache, requeueAll bool, fill string) ([]historyWork, int, error) {
+	p, _, err := e.LoadPlan(d.source)
 	if err != nil || p == nil {
 		return nil, 0, halt(false, "plan_gone")
 	}
-	sel, ret := Selection(e)
+	sel := e.Selection()
 	var work []historyWork
 	days := 0
 	if anchors != nil {
-		if u := unlistedNeed(sel, ret, d.source); u.Read {
+		if u := unlistedNeed(sel, d.source); u.Read {
 			days = u.Days
 		}
 	}
 	mirror := map[string]historyChatStatus{}
-	for _, r := range planReading(*p, sel, ret) {
-		w := historyWork{chat: r.chat, id: kb.ChatID(r.chat.FiledAs, r.chat.ID), need: r.need}
+	for _, r := range planReading(p, sel) {
+		w := historyWork{chat: r.chat, id: archiveID(r.chat.FiledAs, r.chat.ID), need: r.need}
 		st, err := d.loadState(e, w)
 		if err != nil {
 			return nil, 0, halt(true, "state_unreadable", "chat", historyHash(d.key, w.chat.FiledAs, w.chat.ID))
 		}
 		ref := historyHash(d.key, w.chat.FiledAs, w.chat.ID)
-		if st.State == kb.HistoryDeferred && (requeueAll || fill != "" && st.DeferredFill != "" && st.DeferredFill != fill) {
+		if st.State == kbwire.HistoryDeferred && (requeueAll || fill != "" && st.DeferredFill != "" && st.DeferredFill != fill) {
 			// Both manual and mode-based releases enforce the same visibility boundary.
 			releaseDeferred(&st)
 			if err := d.saveState(ctx, e, w, &st); err != nil {
@@ -737,7 +729,7 @@ func (d *historyDriver) sourceWork(ctx context.Context, e *kb.Engine, anchors *h
 			}
 		}
 		mirror[ref] = chatProgress(st)
-		active := !st.Finished() && st.State != kb.HistoryDeferred
+		active := !st.Finished() && st.State != kbwire.HistoryDeferred
 		// An unfinished search must still converge for completion(). Once
 		// complete, only a runnable personal read can extend its horizon.
 		if anchors != nil && !r.need.Whole && (!anchors.Done || active) {
@@ -754,19 +746,19 @@ func (d *historyDriver) sourceWork(ctx context.Context, e *kb.Engine, anchors *h
 }
 
 // chatProgress is the status.json view of a chat state.
-func chatProgress(st kb.HistoryState) historyChatStatus {
+func chatProgress(st kbwire.HistoryState) historyChatStatus {
 	return historyChatStatus{State: OrText(st.State, "pending"), Read: st.Read, Written: st.Written, Deferred: st.Deferred,
-		RetryWaiting: st.Retries > 0 && st.State == kb.HistoryRunning, Reason: st.DeferredReason, UpdatedAt: st.UpdatedAt}
+		RetryWaiting: st.Retries > 0 && st.State == kbwire.HistoryRunning, Reason: st.DeferredReason, UpdatedAt: st.UpdatedAt}
 }
 
 // enqueueReadyPersonalChats appends approved personal chats from touched that now have unread numeric anchor
 // windows and are not already active in work. Unlisted chats are intentionally ignored until anchors.Done triggers
 // addUnlisted.
-func (d *historyDriver) enqueueReadyPersonalChats(e *kb.Engine, work []historyWork, anchors *historyAnchorsCache, touched []string) ([]historyWork, error) {
+func (d *historyDriver) enqueueReadyPersonalChats(e Assets, work []historyWork, anchors *historyAnchorsCache, touched []string) ([]historyWork, error) {
 	if anchors == nil || len(touched) == 0 {
 		return work, nil
 	}
-	p, ok, err := LoadPlan(d.data, d.source)
+	p, ok, err := e.LoadPlan(d.source)
 	if err != nil || !ok {
 		return work, nil
 	}
@@ -774,7 +766,7 @@ func (d *historyDriver) enqueueReadyPersonalChats(e *kb.Engine, work []historyWo
 	for _, w := range work {
 		inWork[w.chat.ID] = true
 	}
-	sel, ret := Selection(e)
+	sel := e.Selection()
 	for _, chatID := range touched {
 		if inWork[chatID] {
 			continue
@@ -783,11 +775,11 @@ func (d *historyDriver) enqueueReadyPersonalChats(e *kb.Engine, work []historyWo
 		if c == nil {
 			continue // unlisted chats wait for addUnlisted at anchors.Done
 		}
-		need := Need(sel, ret, d.source, *c)
+		need := Need(sel, d.source, *c)
 		if !need.Read || need.Whole {
 			continue
 		}
-		w := historyWork{chat: *c, id: kb.ChatID(c.FiledAs, c.ID), need: need}
+		w := historyWork{chat: *c, id: archiveID(c.FiledAs, c.ID), need: need}
 		st, err := d.loadState(e, w)
 		if err != nil {
 			return nil, halt(true, "state_unreadable", "chat", historyHash(d.key, w.chat.FiledAs, w.chat.ID))
@@ -804,16 +796,19 @@ func (d *historyDriver) enqueueReadyPersonalChats(e *kb.Engine, work []historyWo
 }
 
 // chatNeed is the plan's chat and what the selection reads of it now; false when the plan no longer has it.
-func (d *historyDriver) chatNeed(ctx context.Context, id string) (planChat, kb.ReadPlan, bool) {
-	p, ok, err := LoadPlan(d.data, d.source)
+func (d *historyDriver) chatNeed(ctx context.Context, id string) (planChat, kbwire.ReadPlan, bool) {
+	e, err := d.assets(ctx)
+	if err != nil {
+		return planChat{}, kbwire.ReadPlan{}, false
+	}
+	p, ok, err := e.LoadPlan(d.source)
 	if err != nil || !ok {
-		return planChat{}, kb.ReadPlan{}, false
+		return planChat{}, kbwire.ReadPlan{}, false
 	}
 	c := chatOf(p, id)
-	e, err := d.eng(ctx)
-	if c == nil || err != nil {
-		return planChat{}, kb.ReadPlan{}, false
+	if c == nil {
+		return planChat{}, kbwire.ReadPlan{}, false
 	}
-	sel, ret := Selection(e)
-	return *c, Need(sel, ret, d.source, *c), true
+	sel := e.Selection()
+	return *c, Need(sel, d.source, *c), true
 }

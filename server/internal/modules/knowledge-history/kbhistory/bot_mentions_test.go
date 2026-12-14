@@ -10,7 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // With IgnoreBotSenders on, the backward (AnchorFilter) path must not treat bot/agent @-mentions as
@@ -31,15 +31,15 @@ func TestHistoryBackwardIgnoresBotMentionsButKeepsHumanAndMineContext(t *testing
 
 	src := &fakeHistory{
 		chats: groupChat("g"),
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 	}
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		mr := historyMessages(t, intPtr(3), intPtr(4), false)
-		r := mr.Rules[kb.RuleMentions]
+		r := mr.Rules["mentions"]
 		r.IgnoreBotSenders = boolPtr(true)
-		mr.Rules[kb.RuleMentions] = r
-		s.History[testSource] = kb.HistorySelection{Messages: mr}
+		mr.Rules["mentions"] = r
+		s.History[testSource] = testHistorySelection{Messages: mr}
 	})
 	ht.plan(true, nil)
 	ht.run()
@@ -57,11 +57,11 @@ func TestHistoryBackwardIgnoresBotMentionsButKeepsHumanAndMineContext(t *testing
 			t.Fatalf("expected position %d archived (human mention window or mine context):\n%s", p, text)
 		}
 	}
-	rules := ledgerRules(t, ht, "g")
-	if !rules[kb.RuleMentions] || !rules[kb.RuleMine] {
-		t.Fatalf("windows must be ledgered under mentions and mine, got %v", rules)
+	rules := windowRules(t, ht, "g")
+	if !rules["mentions"] || !rules["mine"] {
+		t.Fatalf("windows must be submitted under mentions and mine, got %v", rules)
 	}
-	if st := ht.state("g"); st.Mode != kb.HistoryAnchor {
+	if st := ht.state("g"); st.Mode != kbwire.HistoryAnchor {
 		t.Fatalf("mode = %q, want anchor", st.Mode)
 	}
 }
@@ -89,12 +89,12 @@ func TestHistoryPositionalBotSearchAnchorRejudgedFromAroundPage(t *testing.T) {
 		connectorwire.HistoryAnchor{Chat: "g", Position: msgs[300].Position, At: msgs[300].At, Mention: true},
 	)
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		mr := historyMessages(t, intPtr(50), intPtr(8), false)
-		r := mr.Rules[kb.RuleMentions]
+		r := mr.Rules["mentions"]
 		r.IgnoreBotSenders = boolPtr(true)
-		mr.Rules[kb.RuleMentions] = r
-		s.History[testSource] = kb.HistorySelection{Messages: mr}
+		mr.Rules["mentions"] = r
+		s.History[testSource] = testHistorySelection{Messages: mr}
 	})
 	ht.plan(true, nil)
 	ht.run()
@@ -112,11 +112,11 @@ func TestHistoryPositionalBotSearchAnchorRejudgedFromAroundPage(t *testing.T) {
 			t.Fatalf("expected position %d archived (human mention window or mine window):\n%s", p, text)
 		}
 	}
-	rules := ledgerRules(t, ht, "g")
-	if !rules[kb.RuleMentions] || !rules[kb.RuleMine] {
-		t.Fatalf("positional windows must be ledgered under mentions and mine, got %v", rules)
+	rules := windowRules(t, ht, "g")
+	if !rules["mentions"] || !rules["mine"] {
+		t.Fatalf("positional windows must be submitted under mentions and mine, got %v", rules)
 	}
-	if st := ht.state("g"); st.State != kb.HistoryDone {
+	if st := ht.state("g"); st.State != kbwire.HistoryDone {
 		t.Fatalf("chat not done: %+v", st)
 	}
 }
@@ -132,20 +132,20 @@ func TestHistoryBotFilterToggleOffWidensRevokesAndReapproves(t *testing.T) {
 	msgs[100].SenderType = "bot"
 	src := &fakeHistory{
 		chats: groupChat("g"),
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 	}
 	ht := newHistoryTest(t, src)
 	setFilter := func(on bool) {
-		ht.selection(func(s *kb.Selection) {
+		ht.selection(func(s *testSelection) {
 			mr := historyMessages(t, intPtr(50), intPtr(0), false) // mention anchor alone
-			r := mr.Rules[kb.RuleMentions]
+			r := mr.Rules["mentions"]
 			if on {
 				r.IgnoreBotSenders = boolPtr(true)
 			} else {
 				r.IgnoreBotSenders = nil
 			}
-			mr.Rules[kb.RuleMentions] = r
-			s.History[testSource] = kb.HistorySelection{Messages: mr}
+			mr.Rules["mentions"] = r
+			s.History[testSource] = testHistorySelection{Messages: mr}
 		})
 	}
 
@@ -155,7 +155,7 @@ func TestHistoryBotFilterToggleOffWidensRevokesAndReapproves(t *testing.T) {
 	// The owner turns the filter off: bot mentions are read again, which is a widening.
 	setFilter(false)
 	ht.run()
-	p, _, _ := LoadPlan(ht.data, testSource)
+	p, _, _ := ht.e.LoadPlan(testSource)
 	if p == nil || p.ApprovedAt() != nil {
 		t.Fatalf("expected the approval revoked after the filter toggle: %+v", p)
 	}
@@ -194,37 +194,37 @@ func TestHistoryPositionalDroppedBotAnchorDoesNotCoverOverlappingHumanGap(t *tes
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true},
 		chats: groupChat("g"),
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 	}
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		mr := historyMessages(t, intPtr(50), intPtr(50), false)
-		r := mr.Rules[kb.RuleMentions]
+		r := mr.Rules["mentions"]
 		r.IgnoreBotSenders = boolPtr(true)
-		mr.Rules[kb.RuleMentions] = r
-		s.History[testSource] = kb.HistorySelection{Messages: mr}
+		mr.Rules["mentions"] = r
+		s.History[testSource] = testHistorySelection{Messages: mr}
 	})
 	// Direct stepPositional calls still go through d.call's gate, which requires an approved plan
 	// (the full ht.run() flow creates it via ht.plan); approve the same selection the steps use.
 	ht.plan(true, nil)
-	sel, ret := Selection(ht.e)
+	sel := ht.e.Selection()
 	chat := planChat{ID: "g", Name: "Group g", Kind: "group", FiledAs: testSource}
 	w := historyWork{
 		chat: chat,
-		id:   kb.ChatID(testSource, "g"),
-		need: Need(sel, ret, testSource, chat),
+		id:   archiveID(testSource, "g"),
+		need: Need(sel, testSource, chat),
 	}
 	ht.d.source = testSource
 	ht.d.info = src.info
 	ht.d.remotePacer = newHistoryPacer(PaceFor(ht.cfg.Sources[0]), ht.d.rng, time.UTC, ht.clock.Now(), time.Time{})
 
 	ctx := context.Background()
-	st := &kb.HistoryState{
+	st := &kbwire.HistoryState{
 		Source: testSource, // PutHistoryState requires the source (loadState sets it in the real flow)
-		Mode:   kb.HistoryAnchor,
-		State:  kb.HistoryRunning,
-		Positions: &kb.PositionState{
-			Anchors: []kb.PositionAnchor{{Pos: 100, At: msgs[100].At}},
+		Mode:   kbwire.HistoryAnchor,
+		State:  kbwire.HistoryRunning,
+		Positions: &kbwire.PositionState{
+			Anchors: []kbwire.PositionAnchor{{Pos: 100, At: msgs[100].At}},
 		},
 	}
 
@@ -241,7 +241,7 @@ func TestHistoryPositionalDroppedBotAnchorDoesNotCoverOverlappingHumanGap(t *tes
 	}
 
 	// The overlapping human anchor (pos 160, ±50 -> [110,210]) is processed next.
-	st.Positions.Anchors = append(st.Positions.Anchors, kb.PositionAnchor{Pos: 160, At: msgs[160].At})
+	st.Positions.Anchors = append(st.Positions.Anchors, kbwire.PositionAnchor{Pos: 160, At: msgs[160].At})
 	for i := 0; i < 200 && !st.Positions.WindowsDone; i++ {
 		if _, err := ht.d.stepPositional(ctx, ht.e, w, st); err != nil {
 			t.Fatalf("human window step %d: %v", i, err)
@@ -287,7 +287,7 @@ func TestHistoryPositionalCoexistingBotAndHumanAnchorsNarrowBotPage(t *testing.T
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true},
 		chats: groupChat("g"),
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 		hook: func(_ int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 			if q.Around != "100" {
 				return connectorwire.HistoryPage{}, nil, false // let the default fake paging handle it
@@ -304,22 +304,22 @@ func TestHistoryPositionalCoexistingBotAndHumanAnchorsNarrowBotPage(t *testing.T
 		},
 	}
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		mr := historyMessages(t, intPtr(50), intPtr(50), false)
-		r := mr.Rules[kb.RuleMentions]
+		r := mr.Rules["mentions"]
 		r.IgnoreBotSenders = boolPtr(true)
-		mr.Rules[kb.RuleMentions] = r
-		s.History[testSource] = kb.HistorySelection{Messages: mr}
+		mr.Rules["mentions"] = r
+		s.History[testSource] = testHistorySelection{Messages: mr}
 	})
 	// Direct stepPositional calls still go through d.call's gate, which requires an approved plan
 	// (the full ht.run() flow creates it via ht.plan); approve the same selection the steps use.
 	ht.plan(true, nil)
-	sel, ret := Selection(ht.e)
+	sel := ht.e.Selection()
 	chat := planChat{ID: "g", Name: "Group g", Kind: "group", FiledAs: testSource}
 	w := historyWork{
 		chat: chat,
-		id:   kb.ChatID(testSource, "g"),
-		need: Need(sel, ret, testSource, chat),
+		id:   archiveID(testSource, "g"),
+		need: Need(sel, testSource, chat),
 	}
 	ht.d.source = testSource
 	ht.d.info = src.info
@@ -328,12 +328,12 @@ func TestHistoryPositionalCoexistingBotAndHumanAnchorsNarrowBotPage(t *testing.T
 	ctx := context.Background()
 	// Order the human anchor first so the reverse-indexed Around selection picks pos 100 for the
 	// first step (the slice is sorted only after the page parse, as in a resumed/appended state).
-	st := &kb.HistoryState{
+	st := &kbwire.HistoryState{
 		Source: testSource, // PutHistoryState requires the source (loadState sets it in the real flow)
-		Mode:   kb.HistoryAnchor,
-		State:  kb.HistoryRunning,
-		Positions: &kb.PositionState{
-			Anchors: []kb.PositionAnchor{
+		Mode:   kbwire.HistoryAnchor,
+		State:  kbwire.HistoryRunning,
+		Positions: &kbwire.PositionState{
+			Anchors: []kbwire.PositionAnchor{
 				{Pos: 160, At: msgs[160].At},
 				{Pos: 100, At: msgs[100].At},
 			},
@@ -403,12 +403,12 @@ func TestHistoryPositionalIncludeAllFalseDropsAtAllSearchAnchor(t *testing.T) {
 				connectorwire.HistoryAnchor{Chat: "g", Position: msgs[450].Position, At: msgs[450].At, Mention: true},
 			)
 			ht := newHistoryTest(t, src)
-			ht.selection(func(s *kb.Selection) {
+			ht.selection(func(s *testSelection) {
 				mr := historyMessages(t, intPtr(50), intPtr(tc.mentionCtx), false)
-				r := mr.Rules[kb.RuleMentions]
+				r := mr.Rules["mentions"]
 				r.IncludeAll = boolPtr(false)
-				mr.Rules[kb.RuleMentions] = r
-				s.History[testSource] = kb.HistorySelection{Messages: mr}
+				mr.Rules["mentions"] = r
+				s.History[testSource] = testHistorySelection{Messages: mr}
 			})
 			ht.plan(true, nil)
 			ht.run()
@@ -421,7 +421,7 @@ func TestHistoryPositionalIncludeAllFalseDropsAtAllSearchAnchor(t *testing.T) {
 			if got := ht.kept("g"); !slices.Equal(got, want) {
 				t.Fatalf("positional archived positions %v, want %v", got, want)
 			}
-			if st := ht.state("g"); st.State != kb.HistoryDone {
+			if st := ht.state("g"); st.State != kbwire.HistoryDone {
 				t.Fatalf("chat not done: %+v", st)
 			}
 		})
@@ -441,7 +441,7 @@ func TestHistoryPositionalDroppedAtAllAnchorPreservesOverlappingNamedMention(t *
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true},
 		chats: groupChat("g"),
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 		hook: func(_ int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 			if q.Around != "100" {
 				return connectorwire.HistoryPage{}, nil, false
@@ -455,32 +455,32 @@ func TestHistoryPositionalDroppedAtAllAnchorPreservesOverlappingNamedMention(t *
 		},
 	}
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		mr := historyMessages(t, intPtr(50), intPtr(50), false)
-		r := mr.Rules[kb.RuleMentions]
+		r := mr.Rules["mentions"]
 		r.IncludeAll = boolPtr(false)
-		mr.Rules[kb.RuleMentions] = r
-		s.History[testSource] = kb.HistorySelection{Messages: mr}
+		mr.Rules["mentions"] = r
+		s.History[testSource] = testHistorySelection{Messages: mr}
 	})
 	ht.plan(true, nil)
-	sel, ret := Selection(ht.e)
+	sel := ht.e.Selection()
 	chat := planChat{ID: "g", Name: "Group g", Kind: "group", FiledAs: testSource}
 	w := historyWork{
 		chat: chat,
-		id:   kb.ChatID(testSource, "g"),
-		need: Need(sel, ret, testSource, chat),
+		id:   archiveID(testSource, "g"),
+		need: Need(sel, testSource, chat),
 	}
 	ht.d.source = testSource
 	ht.d.info = src.info
 	ht.d.remotePacer = newHistoryPacer(PaceFor(ht.cfg.Sources[0]), ht.d.rng, time.UTC, ht.clock.Now(), time.Time{})
 
 	ctx := context.Background()
-	st := &kb.HistoryState{
+	st := &kbwire.HistoryState{
 		Source: testSource,
-		Mode:   kb.HistoryAnchor,
-		State:  kb.HistoryRunning,
-		Positions: &kb.PositionState{
-			Anchors: []kb.PositionAnchor{
+		Mode:   kbwire.HistoryAnchor,
+		State:  kbwire.HistoryRunning,
+		Positions: &kbwire.PositionState{
+			Anchors: []kbwire.PositionAnchor{
 				{Pos: 160, At: msgs[160].At},
 				{Pos: 100, At: msgs[100].At},
 			},

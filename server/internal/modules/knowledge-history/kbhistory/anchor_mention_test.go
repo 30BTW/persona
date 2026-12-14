@@ -1,4 +1,4 @@
-package kb
+package kbhistory
 
 import (
 	"encoding/json"
@@ -6,29 +6,31 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // runTwoClassAnchor reads msgs backwards in fixed-size pages (each page oldest first), resuming the filter from its
 // JSON state after every page when resume is set, and returns the emitted non-omission positions plus the near-class
 // membership the filter reported.
-func runTwoClassAnchor(t *testing.T, msgs []SourceMessage, mineSpan, mentionSpan, chunk int, resume bool) (kept []int, nearMine, nearMention map[int]bool) {
+func runTwoClassAnchor(t *testing.T, msgs []kbwire.SourceMessage, mineSpan, mentionSpan, chunk int, resume bool) (kept []int, nearMine, nearMention map[int]bool) {
 	t.Helper()
 	nearMine = map[int]bool{}
 	nearMention = map[int]bool{}
-	f := NewAnchorFilter(mine, mineSpan, nil)
-	f.MentionAnchor = func(m SourceMessage) bool { return m.Mentioned }
+	f := newAnchorFilter(mine, mineSpan, nil)
+	f.MentionAnchor = func(m kbwire.SourceMessage) bool { return m.Mentioned }
 	f.MentionSpan = mentionSpan
-	f.NearMine = func(m SourceMessage) {
+	f.NearMine = func(m kbwire.SourceMessage) {
 		var p int
 		fmt.Sscan(m.Position, &p)
 		nearMine[p] = true
 	}
-	f.NearMention = func(m SourceMessage) {
+	f.NearMention = func(m kbwire.SourceMessage) {
 		var p int
 		fmt.Sscan(m.Position, &p)
 		nearMention[p] = true
 	}
-	var out []SourceMessage
+	var out []kbwire.SourceMessage
 	for end := len(msgs); end > 0; {
 		start := max(0, end-chunk)
 		out = append(out, f.Push(msgs[start:end])...)
@@ -38,19 +40,19 @@ func runTwoClassAnchor(t *testing.T, msgs []SourceMessage, mineSpan, mentionSpan
 			if err != nil {
 				t.Fatal(err)
 			}
-			var st AnchorFilterState
+			var st kbwire.AnchorFilterState
 			if err := json.Unmarshal(raw, &st); err != nil {
 				t.Fatal(err)
 			}
-			f = NewAnchorFilter(mine, mineSpan, &st)
-			f.MentionAnchor = func(m SourceMessage) bool { return m.Mentioned }
+			f = newAnchorFilter(mine, mineSpan, &st)
+			f.MentionAnchor = func(m kbwire.SourceMessage) bool { return m.Mentioned }
 			f.MentionSpan = mentionSpan
-			f.NearMine = func(m SourceMessage) {
+			f.NearMine = func(m kbwire.SourceMessage) {
 				var p int
 				fmt.Sscan(m.Position, &p)
 				nearMine[p] = true
 			}
-			f.NearMention = func(m SourceMessage) {
+			f.NearMention = func(m kbwire.SourceMessage) {
 				var p int
 				fmt.Sscan(m.Position, &p)
 				nearMention[p] = true
@@ -59,7 +61,7 @@ func runTwoClassAnchor(t *testing.T, msgs []SourceMessage, mineSpan, mentionSpan
 	}
 	out = append(out, f.Flush()...)
 	for _, m := range out {
-		if m.Type == TypeOmitted {
+		if m.Type == kbwire.TypeOmitted {
 			continue
 		}
 		var p int
@@ -71,7 +73,7 @@ func runTwoClassAnchor(t *testing.T, msgs []SourceMessage, mineSpan, mentionSpan
 }
 
 // expectedTwoClassWindows is the union of ±span windows around mine and mention anchors.
-func expectedTwoClassWindows(msgs []SourceMessage, mineSpan, mentionSpan int) []int {
+func expectedTwoClassWindows(msgs []kbwire.SourceMessage, mineSpan, mentionSpan int) []int {
 	keep := map[int]bool{}
 	for i, m := range msgs {
 		switch {
@@ -145,14 +147,14 @@ func TestAnchorFilterTwoClassesOwnSpans(t *testing.T) {
 // A message matching both anchor predicates opens both classes: it is emitted once and reported to both near
 // callbacks (the two counters are independent).
 func TestAnchorFilterDualAnchorTriggersBothClasses(t *testing.T) {
-	f := NewAnchorFilter(mine, 5, nil)
-	f.MentionAnchor = func(m SourceMessage) bool { return m.Mentioned }
+	f := newAnchorFilter(mine, 5, nil)
+	f.MentionAnchor = func(m kbwire.SourceMessage) bool { return m.Mentioned }
 	f.MentionSpan = 2
 	var mineN, mentionN int
-	f.NearMine = func(SourceMessage) { mineN++ }
-	f.NearMention = func(SourceMessage) { mentionN++ }
-	m := SourceMessage{ID: "7", Position: "7", Mine: true, Mentioned: true}
-	out := f.Push([]SourceMessage{m})
+	f.NearMine = func(kbwire.SourceMessage) { mineN++ }
+	f.NearMention = func(kbwire.SourceMessage) { mentionN++ }
+	m := kbwire.SourceMessage{ID: "7", Position: "7", Mine: true, Mentioned: true}
+	out := f.Push([]kbwire.SourceMessage{m})
 	if len(out) != 1 || out[0].Position != "7" {
 		t.Fatalf("dual anchor emitted %d messages: %+v", len(out), out)
 	}
@@ -172,20 +174,20 @@ func TestAnchorFilterOverlappingWindowsDoNotTruncate(t *testing.T) {
 	msgs[mentionPos].Mentioned = true  // msgs[98] is a mention-only anchor, 2 positions older
 
 	var nearMine, nearMention = map[int]bool{}, map[int]bool{}
-	f := NewAnchorFilter(mine, 10, nil)
-	f.MentionAnchor = func(m SourceMessage) bool { return m.Mentioned }
+	f := newAnchorFilter(mine, 10, nil)
+	f.MentionAnchor = func(m kbwire.SourceMessage) bool { return m.Mentioned }
 	f.MentionSpan = 2
-	f.NearMine = func(m SourceMessage) { nearMine[mustPos(m)] = true }
-	f.NearMention = func(m SourceMessage) { nearMention[mustPos(m)] = true }
+	f.NearMine = func(m kbwire.SourceMessage) { nearMine[mustPos(m)] = true }
+	f.NearMention = func(m kbwire.SourceMessage) { nearMention[mustPos(m)] = true }
 
 	var kept []int
 	for _, m := range f.Push(msgs) { // one page: the filter scans the oldest-first slice newest to oldest
-		if m.Type != TypeOmitted {
+		if m.Type != kbwire.TypeOmitted {
 			kept = append(kept, mustPos(m))
 		}
 	}
 	for _, m := range f.Flush() {
-		if m.Type != TypeOmitted {
+		if m.Type != kbwire.TypeOmitted {
 			kept = append(kept, mustPos(m))
 		}
 	}
@@ -259,26 +261,26 @@ func TestAnchorFilterMentionSpanIsNotWidenedByMineRing(t *testing.T) {
 // A persisted filter state from the old single-class shape (no older_mention field) restores as the mine class, so
 // an Older window crossing a restart keeps reporting NearMine.
 func TestAnchorFilterStateDefaultsToMineClass(t *testing.T) {
-	st := AnchorFilterState{Older: 2}
+	st := kbwire.AnchorFilterState{Older: 2}
 	raw, err := json.Marshal(st)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var restored AnchorFilterState
+	var restored kbwire.AnchorFilterState
 	if err := json.Unmarshal(raw, &restored); err != nil {
 		t.Fatal(err)
 	}
 	if restored.OlderMention != 0 {
 		t.Fatal("missing older_mention must restore as zero (no mention window)")
 	}
-	f := NewAnchorFilter(mine, 5, &restored)
+	f := newAnchorFilter(mine, 5, &restored)
 	var got []int
-	f.NearMine = func(m SourceMessage) { got = append(got, mustPos(m)) }
-	f.NearMention = func(m SourceMessage) { t.Fatalf("NearMention called from a legacy mine window: %+v", m) }
+	f.NearMine = func(m kbwire.SourceMessage) { got = append(got, mustPos(m)) }
+	f.NearMention = func(m kbwire.SourceMessage) { t.Fatalf("NearMention called from a legacy mine window: %+v", m) }
 	// A page is oldest first; the filter scans it newest to oldest. The persisted Older=2 window belongs to the mine
 	// class, so both messages are reported NearMine in scan order (newest first).
 	base := time.Date(2025, 3, 1, 8, 0, 0, 0, time.UTC)
-	out := f.Push([]SourceMessage{
+	out := f.Push([]kbwire.SourceMessage{
 		{ID: "9", Position: "9", At: base.Add(9 * time.Minute)},
 		{ID: "10", Position: "10", At: base.Add(10 * time.Minute)},
 	})
@@ -290,7 +292,7 @@ func TestAnchorFilterStateDefaultsToMineClass(t *testing.T) {
 	}
 }
 
-func mustPos(m SourceMessage) int {
+func mustPos(m kbwire.SourceMessage) int {
 	var p int
 	fmt.Sscan(m.Position, &p)
 	return p

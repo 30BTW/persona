@@ -9,7 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -445,7 +445,7 @@ func TestHistoryAnchorAuthAndTransientErrorsNeverSplit(t *testing.T) {
 func TestHistoryAnchorDedupeAndYearAggregate(t *testing.T) {
 	data := t.TempDir()
 	at := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
-	msg := kb.SourceMessage{ID: "m-1", Position: "42", At: at, Mine: true}
+	msg := kbwire.SourceMessage{ID: "m-1", Position: "42", At: at, Mine: true}
 	writeLegacyAnchorCache(t, data, &historyAnchorsCache{Source: testSource, Anchors: []connectorwire.HistoryAnchor{
 		{Chat: "g", Position: "42", At: at, Mine: true, Message: &msg},
 		{Chat: "g", Position: "42", At: at, Mention: true},
@@ -507,7 +507,7 @@ func TestHistoryUnreadableChatWritesDuplicateSearchHitsOnce(t *testing.T) {
 	m := msgs[120]
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true},
-		convs: map[string][]kb.SourceMessage{}, // unreadable
+		convs: map[string][]kbwire.SourceMessage{}, // unreadable
 		anchors: map[int][]connectorwire.HistoryAnchor{
 			m.At.Year(): {
 				{Chat: "gone", Position: m.Position, At: m.At, Mine: true, Message: &m},
@@ -520,7 +520,7 @@ func TestHistoryUnreadableChatWritesDuplicateSearchHitsOnce(t *testing.T) {
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	ht.run()
-	p, _, _ := LoadPlan(ht.data, testSource)
+	p, _, _ := ht.e.LoadPlan(testSource)
 	if p == nil || chatOf(p, "gone") == nil {
 		t.Fatalf("unlisted chat not added: %+v", p)
 	}
@@ -529,7 +529,7 @@ func TestHistoryUnreadableChatWritesDuplicateSearchHitsOnce(t *testing.T) {
 	if got := ht.kept("gone"); len(got) != 1 || got[0] != 120 {
 		t.Fatalf("kept %v, want one copy of 120", got)
 	}
-	if st := ht.state("gone"); st.State != kb.HistoryUnreadable {
+	if st := ht.state("gone"); st.State != kbwire.HistoryUnreadable {
 		t.Fatalf("state = %+v, want unreadable", st)
 	}
 }

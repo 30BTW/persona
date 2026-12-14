@@ -4,25 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/textfmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // One step of a chat's import: one call (and the image downloads of the page it answered), its messages written,
-// its state saved. What the selection reads of the chat (historyWork.need, kb.Selection.ReadChat) decides how:
+// its state saved. What the selection reads of the chat (historyWork.need) decides how:
 //
 //   - whole: every message, read backwards from the newest page, going on only from the cursor each page answers (a
 //     limit is a hint: sources answer more or fewer), until the start of the conversation (AtStart, position 0) or
 //     as far back as the chat's days go (the source's back_days, else the deciding rule's).
 //   - personal (only what the mentions and mine rules keep), from a source that cannot search: the same read,
-//     through kb.AnchorFilter around the owner's messages (the mine rule's context on each side), and the messages
+//     through the anchor filter around the owner's messages (the mine rule's context on each side), and the messages
 //     that mention the owner on their own.
 //   - personal, from a source that can: windows by position around the anchors its search found
 //     (kbhistory/anchor.go).
@@ -32,7 +31,7 @@ import (
 // step makes the chat's next call; done: the chat needs none any more.
 func (d *historyDriver) step(ctx context.Context, work *historyWork, anchors *historyAnchorsCache) (bool, error) {
 	w := *work
-	e, err := d.eng(ctx)
+	e, err := d.assets(ctx)
 	if err != nil {
 		return false, halt(false, "kb_unavailable")
 	}
@@ -47,7 +46,7 @@ func (d *historyDriver) step(ctx context.Context, work *historyWork, anchors *hi
 	if st.Finished() {
 		return true, nil
 	}
-	if st.State == kb.HistoryDeferred {
+	if st.State == kbwire.HistoryDeferred {
 		// Waiting for another read mode or an explicit requeue: never read this chat again in the active queue.
 		// The scheduler removes it until source.go queues it again with its cursor intact.
 		return true, nil
@@ -87,24 +86,24 @@ func (d *historyDriver) step(ctx context.Context, work *historyWork, anchors *hi
 
 var errCheckpointOwner = errors.New("history: checkpoint belongs to another conversation")
 
-func (d *historyDriver) matchesCheckpoint(st kb.HistoryState, chat planChat) bool {
-	return st.Source == chat.FiledAs && (st.Connector == "" || st.Connector == d.source) && (st.SourceID == "" || st.SourceID == chat.ID)
+func (d *historyDriver) matchesCheckpoint(st kbwire.HistoryState, chat planChat) bool {
+	return st.Source == chat.FiledAs && (st.Connector == "" || st.Connector == d.source) && (st.SourceID == "" || string(st.SourceID) == chat.ID)
 }
 
 // loadState is the chat's state for what it reads now: a new one when there is none, or when the selection reads more
 // of the chat than the state's read covers (it starts over; what was written stays, and a page read twice adds
 // nothing). A read that goes on under a narrower selection covers only that from then on (State.Plan).
-func (d *historyDriver) loadState(e *kb.Engine, w historyWork) (kb.HistoryState, error) {
-	st, ok, err := e.Store.HistoryState(w.id)
+func (d *historyDriver) loadState(e Assets, w historyWork) (kbwire.HistoryState, error) {
+	st, ok, err := e.HistoryState(w.id)
 	if err != nil {
-		return kb.HistoryState{}, err
+		return kbwire.HistoryState{}, err
 	}
 	if ok && !d.matchesCheckpoint(st, w.chat) {
-		return kb.HistoryState{}, errCheckpointOwner
+		return kbwire.HistoryState{}, errCheckpointOwner
 	}
 	mode := historyMode(w.need)
 	if !ok || !Covers(st.Plan, w.need) {
-		st = kb.HistoryState{Source: w.chat.FiledAs, Mode: mode, State: kb.HistoryRunning, Read: st.Read, Written: st.Written,
+		st = kbwire.HistoryState{Source: w.chat.FiledAs, Mode: mode, State: kbwire.HistoryRunning, Read: st.Read, Written: st.Written,
 			Deferred: st.Deferred}
 	}
 	if !st.Finished() {
@@ -116,39 +115,34 @@ func (d *historyDriver) loadState(e *kb.Engine, w historyWork) (kb.HistoryState,
 		need := w.need
 		st.Plan, st.Mode = &need, mode
 	}
-	if st.State == kb.HistoryPaused {
-		st.State = kb.HistoryRunning
+	if st.State == kbwire.HistoryPaused {
+		st.State = kbwire.HistoryRunning
 	}
 	return st, nil
 }
 
-func (d *historyDriver) saveState(ctx context.Context, e *kb.Engine, w historyWork, st *kb.HistoryState) error {
-	st.Connector, st.SourceID = d.source, w.chat.ID
+func (d *historyDriver) saveState(ctx context.Context, e Assets, w historyWork, st *kbwire.HistoryState) error {
+	st.Connector, st.SourceID = d.source, kbwire.HistoryChatID(w.chat.ID)
 	st.UpdatedAt = d.now().UTC()
-	if err := e.Store.PutHistoryState(w.id, *st); err != nil {
+	if err := e.PutHistoryState(w.id, *st); err != nil {
 		return failed(ctx, "state_save_failed", err)
 	}
 	d.recordChatProgress(w.chat.FiledAs, w.chat.ID, *st)
 	return nil
 }
 
-// kbChat names the chat for WriteHistory.
-func (d *historyDriver) kbChat(w historyWork) *kb.Chat {
-	kind := w.chat.Kind
-	if kind == Unlisted {
-		kind = connectorwire.HistoryKindGroup
-	}
-	return &kb.Chat{Connector: d.source, Source: w.chat.FiledAs, SourceID: w.chat.ID, Kind: kind, Name: w.chat.Name}
+func (d *historyDriver) read(w historyWork) assistantwire.KBHistoryRead {
+	return assistantwire.KBHistoryRead{Source: d.source, Chat: w.chat.listing(), Need: w.need}
 }
 
 // historyMine picks the owner's own messages: the anchors the mine rule's context is read around.
-func historyMine(m kb.SourceMessage) bool { return m.Mine }
+func historyMine(m kbwire.SourceMessage) bool { return m.Mine }
 
 // historyMention: the message mentions the owner (by name, or an @all: the selection decides whether that counts).
-func historyMention(m kb.SourceMessage) bool { return m.Mentioned || m.MentionedAll }
+func historyMention(m kbwire.SourceMessage) bool { return m.Mentioned || m.MentionedAll }
 
 // historyKey tells messages apart within a read: the source's id, else where and when it is and what it says.
-func historyKey(m kb.SourceMessage) string {
+func historyKey(m kbwire.SourceMessage) string {
 	if m.ID != "" {
 		return m.ID
 	}
@@ -165,7 +159,7 @@ func historyKey(m kb.SourceMessage) string {
 //   - whole: every message. When a personal rule reads context, the filter around that class's anchors runs too, so
 //     the lines around them keep that rule's days: those it brings from newer pages are handed again, and
 //     WriteHistory notes the rule on the line already there.
-//   - personal: kb.AnchorFilter (its state kept between pages in st.Filter) keeps the owner's messages with the mine
+//   - personal: the anchor filter (its state kept between pages in st.Filter) keeps the owner's messages with the mine
 //     rule's context on each side and, when the mentions rule has a context, the mention anchors with their own
 //     context; when mention context is zero the messages that mention the owner are kept on their own, marking each
 //     gap with an omission line.
@@ -174,14 +168,14 @@ func historyKey(m kb.SourceMessage) string {
 // is reported to both and WriteHistory keeps it as long as the longer of both rules, never shorter than either. One
 // kept on its own (a mention outside every window with no mention context) is not near, as daily ingestion would
 // judge it.
-func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, mentionPred func(kb.SourceMessage) bool, st *kb.HistoryState, msgs []kb.SourceMessage, flush bool) ([]kb.SourceMessage, map[string]bool, map[string]bool) {
+func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, mentionPred func(kbwire.SourceMessage) bool, st *kbwire.HistoryState, msgs []kbwire.SourceMessage, flush bool) ([]kbwire.SourceMessage, map[string]bool, map[string]bool) {
 	whole := w.need.Whole
-	var out []kb.SourceMessage
+	var out []kbwire.SourceMessage
 	nearMine := map[string]bool{}
 	nearMention := map[string]bool{}
 	in := map[string]bool{}
-	add := func(m kb.SourceMessage) {
-		if m.Type == kb.TypeOmitted {
+	add := func(m kbwire.SourceMessage) {
+		if m.Type == kbwire.TypeOmitted {
 			if !whole { // a whole read leaves nothing out
 				out = append(out, m)
 			}
@@ -197,7 +191,7 @@ func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, mentionPr
 			add(m)
 		}
 	}
-	f := kb.NewAnchorFilter(nil, mineSpan, st.Filter)
+	f := newAnchorFilter(nil, mineSpan, st.Filter)
 	if mineSpan == 0 {
 		f.Span = -1 // the owner's messages alone
 	}
@@ -217,8 +211,8 @@ func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, mentionPr
 		f.MentionAnchor = mentionPred
 		f.MentionSpan = mentionSpan
 	}
-	f.NearMine = func(m kb.SourceMessage) { nearMine[historyKey(m)] = true }
-	f.NearMention = func(m kb.SourceMessage) { nearMention[historyKey(m)] = true }
+	f.NearMine = func(m kbwire.SourceMessage) { nearMine[historyKey(m)] = true }
+	f.NearMention = func(m kbwire.SourceMessage) { nearMention[historyKey(m)] = true }
 	if f.Anchor == nil && f.MentionAnchor == nil && f.Keep == nil {
 		return out, nearMine, nearMention
 	}
@@ -236,41 +230,29 @@ func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, mentionPr
 
 // A narrower selection can change how the next page must be read. Give the
 // scheduler the unchanged cursor so it can choose the right mode again.
-var errPageRescheduled = errors.New("history: page selection changed")
+var errPageRescheduled = kbwire.ErrHistoryReadChanged
 
 // pagePlan checks the exact chat after pacing and again before accepting a
 // reply. STOP keeps its usual boundary (before the next call). A withdrawn
 // source or approval cannot authorize a write or advance the cursor.
-func (d *historyDriver) pagePlan(ctx context.Context, w historyWork) (*Plan, error) {
+func (d *historyDriver) pagePlan(ctx context.Context, w historyWork) (time.Time, error) {
 	cfg := d.cfg(ctx)
 	if _, ok := cfg.Source(d.source); !cfg.On() || !ok {
-		return nil, halt(false, "not_listed")
+		return time.Time{}, halt(false, "not_listed")
 	}
-	e, err := d.eng(ctx)
+	e, err := d.assets(ctx)
 	if err != nil {
-		return nil, halt(false, "kb_unavailable")
+		return time.Time{}, halt(false, "kb_unavailable")
 	}
-	p, ok, err := LoadPlan(d.data, d.source)
-	if err != nil || !ok || p.Source() != d.source {
-		return nil, halt(false, "not_approved")
-	}
-	sel, ret := Selection(e)
-	archived, _ := e.Store.Chat(w.id)
-	facts, need, ok := p.ApprovedChat(sel, ret, w.id, archived)
-	if !ok {
+	at, err := e.Authorize(ctx, d.read(w))
+	if errors.Is(err, kbwire.ErrHistoryNotApproved) {
 		// Let the normal gate persist and report any widening.
 		if err := d.gate(ctx); err != nil {
-			return nil, err
+			return time.Time{}, err
 		}
-		return nil, halt(false, "not_approved")
+		return time.Time{}, halt(false, "not_approved")
 	}
-	if facts != chatFacts(d.source, w.chat) {
-		return nil, halt(false, "not_approved")
-	}
-	if need != w.need {
-		return nil, errPageRescheduled
-	}
-	return p, nil
+	return at, err
 }
 
 // page reads one page of the chat (one call).
@@ -296,7 +278,7 @@ func (d *historyDriver) page(ctx context.Context, w historyWork, q connectorwire
 			}
 			// A live requeue renews approval without replacing the listing.
 			// Both checks must still authorize the exact same work.
-			if !before.GeneratedAt().Equal(after.GeneratedAt()) {
+			if !before.Equal(after) {
 				return 0, "", "", halt(false, "not_approved")
 			}
 		}
@@ -349,10 +331,10 @@ func paceText(p *connectorwire.Pace) string {
 // answered handles what a page call came to before its messages are written: the gate ended the run (the chat is
 // paused), the call failed, the source paced or the chat is unreadable. handled false: the page is to be written.
 // unreadable writes what can be kept of an unreadable chat (nil: nothing).
-func (d *historyDriver) answered(ctx context.Context, e *kb.Engine, w historyWork, st *kb.HistoryState, page connectorwire.HistoryPage,
+func (d *historyDriver) answered(ctx context.Context, e Assets, w historyWork, st *kbwire.HistoryState, page connectorwire.HistoryPage,
 	c Call, callErr error, unreadable func() error) (handled, done bool, err error) {
 	if callErr != nil {
-		st.State, st.LastError = kb.HistoryPaused, "stopped"
+		st.State, st.LastError = kbwire.HistoryPaused, "stopped"
 		if serr := d.saveState(ctx, e, w, st); serr != nil {
 			return true, false, serr
 		}
@@ -373,7 +355,7 @@ func (d *historyDriver) answered(ctx context.Context, e *kb.Engine, w historyWor
 	}
 	if p := page.Pace; p != nil {
 		if p.Stop {
-			st.State, st.LastError = kb.HistoryPaused, "source_stop"
+			st.State, st.LastError = kbwire.HistoryPaused, "source_stop"
 			if err := d.saveState(ctx, e, w, st); err != nil {
 				return true, false, err
 			}
@@ -386,7 +368,7 @@ func (d *historyDriver) answered(ctx context.Context, e *kb.Engine, w historyWor
 		code := historyDeferredCode(page.DeferredReason)
 		if page.Retry && code != "visibility_excluded" {
 			if scheduleRetry(st, page.Remaining, d.now()) {
-				st.State, st.LastError = kb.HistoryRunning, ""
+				st.State, st.LastError = kbwire.HistoryRunning, ""
 				st.Deferred++
 				if err := d.saveState(ctx, e, w, st); err != nil {
 					return true, false, err
@@ -423,11 +405,11 @@ func historySourceStop(p *connectorwire.Pace) *Halt {
 
 // outcome acts on what a call came to for the chat: pause and read the same again, stop everything, or end the
 // chat (error, unreadable).
-func (d *historyDriver) outcome(ctx context.Context, e *kb.Engine, w historyWork, st *kb.HistoryState, c Call,
+func (d *historyDriver) outcome(ctx context.Context, e Assets, w historyWork, st *kbwire.HistoryState, c Call,
 	o historyOutcome, code string, unreadable func() error) (handled, done bool, err error) {
 	switch o {
 	case historyPauseIt:
-		st.State, st.LastError = kb.HistoryPaused, code
+		st.State, st.LastError = kbwire.HistoryPaused, code
 		if err := d.saveState(ctx, e, w, st); err != nil {
 			return true, false, err
 		}
@@ -439,7 +421,7 @@ func (d *historyDriver) outcome(ctx context.Context, e *kb.Engine, w historyWork
 		}
 		return true, false, d.after(ctx, c)
 	case StopIt:
-		st.State, st.LastError = kb.HistoryPaused, code
+		st.State, st.LastError = kbwire.HistoryPaused, code
 		if err := d.saveState(ctx, e, w, st); err != nil {
 			return true, false, err
 		}
@@ -455,18 +437,18 @@ func (d *historyDriver) outcome(ctx context.Context, e *kb.Engine, w historyWork
 				return true, false, err
 			}
 		}
-		st.State, st.LastError = kb.HistoryUnreadable, ""
+		st.State, st.LastError = kbwire.HistoryUnreadable, ""
 	case historyDeferred:
 		// Keep Cursor, Positions, Filter and the counters exactly as they were: the next read starts at the same
 		// place once the source can serve it. Done is false; returning done true only removes it from this run's
 		// active work queue.
-		st.State, st.LastError = kb.HistoryDeferred, code
+		st.State, st.LastError = kbwire.HistoryDeferred, code
 		st.Deferred++
 		st.DeferredReason = code
 		st.DeferredFill = d.info.HistoryFill
 	default:
 		clearRetry(st)
-		st.State, st.LastError = kb.HistoryError, code
+		st.State, st.LastError = kbwire.HistoryError, code
 	}
 	if err := d.saveState(ctx, e, w, st); err != nil {
 		return true, false, err
@@ -495,20 +477,12 @@ func (d *historyDriver) mediaEnabled() bool {
 // caller returns the halt without saving its state, so the page is read again on resume and its images with it (the
 // ones already saved are not downloaded twice). A write cut off by the run's context ending (a shutdown) ends the run
 // the same way, with no stop (failed). nearMine/nearMention are the window membership maps pick/stepPositional built.
-func (d *historyDriver) write(ctx context.Context, e *kb.Engine, w historyWork, msgs []kb.SourceMessage, nearMine, nearMention map[string]bool) (int, error) {
+func (d *historyDriver) write(ctx context.Context, e Assets, w historyWork, msgs []kbwire.SourceMessage, nearMine, nearMention map[string]bool) (int, error) {
 	if len(msgs) == 0 {
 		return 0, nil
 	}
-	facts := chatFacts(d.source, w.chat)
-	opt := kb.HistoryWrite{Mode: historyMode(w.need), Chat: &facts}
+	var opt assistantwire.KBHistoryWindow
 	writeOK := false
-	// Judge the batch with the same per-source history view the plan and the windows used: when the source has an
-	// independent History[source].Messages rule set, WriteHistory must not fall back to the daily selection (which
-	// could store or attribute the window messages differently).
-	if sel, _ := Selection(e); sel != nil {
-		view := sel.HistoryView(d.source)
-		opt.Selection = &view
-	}
 	if d.mediaEnabled() {
 		// The staging key must use the chat's filing source, the same identity the download closure stores and
 		// loads under (w.chat.FiledAs can differ from the connector's d.source for a chat filed under one of the
@@ -528,14 +502,17 @@ func (d *historyDriver) write(ctx context.Context, e *kb.Engine, w historyWork, 
 		}()
 	}
 	if len(nearMine) > 0 {
-		opt.NearMine = func(m kb.SourceMessage) bool { return nearMine[historyKey(m)] }
+		opt.NearMine = func(m kbwire.SourceMessage) bool { return nearMine[historyKey(m)] }
 	}
 	if len(nearMention) > 0 {
-		opt.NearMention = func(m kb.SourceMessage) bool { return nearMention[historyKey(m)] }
+		opt.NearMention = func(m kbwire.SourceMessage) bool { return nearMention[historyKey(m)] }
 	}
-	added, err := historyWriteKB(e, ctx, d.kbChat(w), msgs, opt)
+	added, err := e.WriteHistory(ctx, d.read(w), msgs, opt)
 	writeOK = err == nil
-	if errors.Is(err, kb.ErrDownloadAborted) {
+	if errors.Is(err, kbwire.ErrHistoryNotApproved) || errors.Is(err, errPageRescheduled) {
+		return 0, halt(false, "not_approved")
+	}
+	if errors.Is(err, kbwire.ErrDownloadAborted) {
 		if h := d.takeHalt(); h != nil {
 			return 0, h
 		}
@@ -555,7 +532,7 @@ func (d *historyDriver) takeHalt() error {
 }
 
 // stepBackwards reads the chat's next page backwards: every message (whole), or what the personal rules keep (pick).
-func (d *historyDriver) stepBackwards(ctx context.Context, e *kb.Engine, w historyWork, st *kb.HistoryState) (bool, error) {
+func (d *historyDriver) stepBackwards(ctx context.Context, e Assets, w historyWork, st *kbwire.HistoryState) (bool, error) {
 	page, c, callErr := d.page(ctx, w, connectorwire.HistoryQuery{Before: st.Cursor})
 	if handled, done, err := d.answered(ctx, e, w, st, page, c, callErr, nil); handled {
 		return done, err
@@ -568,14 +545,8 @@ func (d *historyDriver) stepBackwards(ctx context.Context, e *kb.Engine, w histo
 		_, done, err := d.outcome(ctx, e, w, st, c, historyChatError, "cursor_stuck", nil)
 		return done, err
 	}
-	sel, _ := Selection(e)
-	hsel := sel.HistoryView(d.source)
-	// The anchor predicate is the Selection's single mention rule for this chat's filing source, so the
-	// backward filter and WriteHistory's Evaluate apply include_all and IgnoreBotSenders identically.
-	mentionPred := func(m kb.SourceMessage) bool {
-		return hsel.MentionOwns(w.chat.FiledAs, kb.MessageFactsOf(m))
-	}
-	out, nearMine, nearMention := d.pick(w, hsel.MineContext(w.chat.FiledAs), hsel.MentionContext(w.chat.FiledAs), mentionPred, st, historyFrom(msgs, cut), reached)
+	rules := e.Selection().Anchors(d.source, w.chat.FiledAs)
+	out, nearMine, nearMention := d.pick(w, rules.Mine, rules.Mentions, rules.Mention, st, historyFrom(msgs, cut), reached)
 	added, err := d.write(ctx, e, w, out, nearMine, nearMention)
 	if err != nil {
 		return false, err
@@ -584,9 +555,9 @@ func (d *historyDriver) stepBackwards(ctx context.Context, e *kb.Engine, w histo
 	st.Written += added
 	st.LastError = ""
 	if reached {
-		st.State, st.Cursor = kb.HistoryDone, ""
+		st.State, st.Cursor = kbwire.HistoryDone, ""
 	} else {
-		st.State, st.Cursor = kb.HistoryRunning, page.Older
+		st.State, st.Cursor = kbwire.HistoryRunning, page.Older
 	}
 	if err := d.saveState(ctx, e, w, st); err != nil {
 		return false, err
@@ -598,7 +569,7 @@ func (d *historyDriver) stepBackwards(ctx context.Context, e *kb.Engine, w histo
 }
 
 // historyAtZero: a message at position 0, the first of a conversation whose positions are numbers.
-func historyAtZero(msgs []kb.SourceMessage) bool {
+func historyAtZero(msgs []kbwire.SourceMessage) bool {
 	for _, m := range msgs {
 		if m.Position == "0" {
 			return true
@@ -608,7 +579,7 @@ func historyAtZero(msgs []kb.SourceMessage) bool {
 }
 
 // historyBefore: a message is before the text retention.
-func historyBefore(msgs []kb.SourceMessage, cut time.Time) bool {
+func historyBefore(msgs []kbwire.SourceMessage, cut time.Time) bool {
 	for _, m := range msgs {
 		if !m.At.IsZero() && m.At.Before(cut) {
 			return true
@@ -618,8 +589,8 @@ func historyBefore(msgs []kb.SourceMessage, cut time.Time) bool {
 }
 
 // historyFrom are msgs at or after cut.
-func historyFrom(msgs []kb.SourceMessage, cut time.Time) []kb.SourceMessage {
-	var out []kb.SourceMessage
+func historyFrom(msgs []kbwire.SourceMessage, cut time.Time) []kbwire.SourceMessage {
+	var out []kbwire.SourceMessage
 	for _, m := range msgs {
 		if m.At.IsZero() || !m.At.Before(cut) {
 			out = append(out, m)
@@ -632,36 +603,32 @@ func historyFrom(msgs []kb.SourceMessage, cut time.Time) []kb.SourceMessage {
 // pictures are written (anything else that comes back is refused, so the line keeps its placeholder), and one saved
 // already (the page read again after a stop) is not asked for again. A transient error pauses and asks for the same
 // image again. A stop (a timeout, an unknown error, the gate during the wait, a pause that ran out) aborts the page's
-// write (kb.ErrDownloadAborted): the halt is acted on once WriteHistory returns, and the page is read again later.
+// write (kbwire.ErrDownloadAborted): the halt is acted on once WriteHistory returns, and the page is read again later.
 //
 // page records the references this page touches and owns the staging lifecycle: fetched bytes are persisted in the
 // on-disk media-staging cache so an aborted page's images survive into the resume (and a driver/process restart),
 // and the entries are released once the page's day files are written.
-func (d *historyDriver) download(ctx context.Context, w historyWork, page *mediaStagingPage) kb.DownloadFunc {
+func (d *historyDriver) download(ctx context.Context, w historyWork, page *mediaStagingPage) func(context.Context, string) (connectorwire.Media, error) {
 	filing := w.chat.FiledAs
 	if filing == "" {
 		filing = d.source
 	}
 	_ = pruneMediaStaging(d.data, d.now())
-	abort := func(err error) error {
+	abort := func(err error) (connectorwire.Media, error) {
 		d.halted = err
-		return kb.ErrDownloadAborted
+		return connectorwire.Media{}, kbwire.ErrDownloadAborted
 	}
-	return func(_ context.Context, ref, dst string) error {
+	return func(_ context.Context, ref string) (connectorwire.Media, error) {
 		if d.halted != nil {
-			return kb.ErrDownloadAborted
-		}
-		if info, err := os.Stat(dst); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
-			page.add(ref)
-			return nil
+			return connectorwire.Media{}, kbwire.ErrDownloadAborted
 		}
 		// #26616: a previous attempt of this same page (possibly in another process) may already have fetched this
 		// reference and staged its bytes before a later image aborted the page write. Reuse those bytes instead of
-		// asking the source again; they still pass saveHistoryImage's validation and the Engine's content-addressed
+		// asking the source again; the host still validates the image and handles content-addressed
 		// placement, which deduplicates the blob in attachments/by-hash.
 		if staged, ok := loadMediaStaging(d.data, filing, w.chat.ID, ref); ok {
 			page.add(ref)
-			return saveHistoryImage(staged, dst)
+			return staged, nil
 		}
 		for {
 			var m connectorwire.Media
@@ -690,10 +657,9 @@ func (d *historyDriver) download(ctx context.Context, w historyWork, page *media
 				if err := d.after(ctx, c); err != nil {
 					d.halted = err
 				}
-				return c.err
+				return connectorwire.Media{}, c.err
 			}
-			saveErr := saveHistoryImage(m, dst)
-			if saveErr == nil {
+			if assistantwire.HistoryImageAllowed(m) {
 				page.add(ref)
 				// Persist the fetched bytes before the page write can abort on a later image: the resume (or a
 				// restarted driver) reuses them via the staging cache instead of re-reading the source (#26616).
@@ -702,23 +668,9 @@ func (d *historyDriver) download(ctx context.Context, w historyWork, page *media
 				}
 			}
 			if err := d.after(ctx, c); err != nil {
-				d.halted = err // after the image is saved: the next one aborts, or the page is written and the run ends
+				d.halted = err // after the image was fetched: the next one aborts, or the page is written and the run ends
 			}
-			return saveErr
+			return m, nil
 		}
 	}
-}
-
-// saveHistoryImage writes an image the source handed over (0600): only a picture within the size an attachment may be.
-func saveHistoryImage(m connectorwire.Media, dst string) error {
-	if !strings.HasPrefix(strings.ToLower(m.Mime), "image/") {
-		return fmt.Errorf("not an image: %q", m.Mime)
-	}
-	if len(m.Data) == 0 || len(m.Data) > connectorwire.ArchiveMediaMost {
-		return fmt.Errorf("an image of %d bytes", len(m.Data))
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(dst, m.Data, 0o600)
 }

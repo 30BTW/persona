@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
@@ -27,7 +27,7 @@ import (
 // there; docs/assistant/knowledge.md "History import"):
 //
 //	history/plan-<source>.json     the chats a source lists and the approval (kb_history_plan; kbhistory/plan.go)
-//	history/state/<chat id>.json   how far each chat got (kb.Store.HistoryState)
+//	history/state/<chat id>.json   how far each chat got (kbwire.HistoryState)
 //	history/anchors-<source>.json  the owner's messages a searchable source found, by year: a snapshot line and append-only progress deltas (kbhistory/anchor.go)
 //	history/status.json            each source's state, last call, slowdown, pause and stop, for kb_history_status
 //	history/run.lock               one import at a time: a file lock and a lease with a heartbeat
@@ -330,7 +330,7 @@ func backupKB(data string, now time.Time) (string, error) {
 			return nil
 		}
 		slash := filepath.ToSlash(rel)
-		if d.IsDir() && (d.Name() == "attachments" || d.Name() == mediaStagingDirName || slash == kb.SearchIndexDir) {
+		if d.IsDir() && (d.Name() == "attachments" || d.Name() == mediaStagingDirName || slash == kbwire.SearchIndexDir) {
 			return filepath.SkipDir
 		}
 		if slash == ".lock" || slash == historyDirName+"/"+historyLockName {
@@ -437,9 +437,4 @@ func pruneKBBackups(dir string, keep int) ([]string, error) {
 		deleted = append(deleted, b.name)
 	}
 	return deleted, nil
-}
-
-// StatePathFor is a chat's state file, for tests that look at it.
-func StatePathFor(data, chatID string) string {
-	return filepath.Join(Dir(data), "state", kb.SafeID(chatID)+".json")
 }

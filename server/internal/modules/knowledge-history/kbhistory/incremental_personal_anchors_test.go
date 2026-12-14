@@ -9,7 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -23,7 +23,7 @@ func TestIncrementalPersonalDualTrackLocalPacerAndCarefulAnchors(t *testing.T) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 	}
 
 	var pageTimes []time.Time
@@ -37,9 +37,9 @@ func TestIncrementalPersonalDualTrackLocalPacerAndCarefulAnchors(t *testing.T) {
 	ht.cfg.Sources[0].PageLimit = 0 // track defaults: 100 local, 50 remote
 	noQuiet := assistantwire.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 3
-		s.History = map[string]kb.HistorySelection{
+		s.History = map[string]testHistorySelection{
 			testSource: {
 				BackDays: &days,
 				Messages: historyMessages(t, intPtr(5), intPtr(0), false),
@@ -80,7 +80,7 @@ func TestIncrementalPersonalDualTrackLocalPacerAndCarefulAnchors(t *testing.T) {
 		// By the time the first careful remote anchor call runs (>= 2 s), chat g must already have read its
 		// pre-cached window on localPacer, yet stay HistoryRunning (never HistoryDone) with WindowsDone=false.
 		st := ht.state("g")
-		if st.State != kb.HistoryRunning || st.Positions == nil || st.Positions.WindowsDone || len(st.Positions.Fallback) != 0 {
+		if st.State != kbwire.HistoryRunning || st.Positions == nil || st.Positions.WindowsDone || len(st.Positions.Fallback) != 0 {
 			t.Fatalf("chat g state during unfinished anchor search: %+v pos=%+v", st, st.Positions)
 		}
 		if q.Cursor == "resume-1" {
@@ -125,7 +125,7 @@ func TestIncrementalPersonalDualTrackLocalPacerAndCarefulAnchors(t *testing.T) {
 	if got := ht.kept("g"); !slices.Equal(got, span(235, 245)) {
 		t.Fatalf("kept = %v, want only anchor window %v", got, span(235, 245))
 	}
-	if st := ht.state("g"); st.State != kb.HistoryDone || st.Positions == nil || !st.Positions.WindowsDone {
+	if st := ht.state("g"); st.State != kbwire.HistoryDone || st.Positions == nil || !st.Positions.WindowsDone {
 		t.Fatalf("final state of chat g = %+v pos=%+v, want done with WindowsDone", st, st.Positions)
 	}
 	if st := ReadStatus(ht.data)[testSource]; st.State != "done" || st.Pace == nil || st.LocalPace == nil {
@@ -143,7 +143,7 @@ func TestIncrementalPersonalLiveFeedAndRestartNoReread(t *testing.T) {
 			src := &fakeHistory{
 				info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 				chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}},
-				convs: map[string][]kb.SourceMessage{"g": msgs},
+				convs: map[string][]kbwire.SourceMessage{"g": msgs},
 			}
 
 			ht := newHistoryTest(t, src)
@@ -151,9 +151,9 @@ func TestIncrementalPersonalLiveFeedAndRestartNoReread(t *testing.T) {
 			ht.cfg.Sources[0].PageLimit = 0
 			noQuiet := assistantwire.KBRange{0, 0}
 			ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-			ht.selection(func(s *kb.Selection) {
+			ht.selection(func(s *testSelection) {
 				days := 3
-				s.History = map[string]kb.HistorySelection{
+				s.History = map[string]testHistorySelection{
 					testSource: {
 						BackDays: &days,
 						Messages: historyMessages(t, intPtr(5), intPtr(0), false),
@@ -192,7 +192,7 @@ func TestIncrementalPersonalLiveFeedAndRestartNoReread(t *testing.T) {
 			src.anchorHook = func(q connectorwire.HistoryAnchorsQuery) (connectorwire.HistoryAnchors, error, bool) {
 				switch q.Cursor {
 				case "p1":
-					if st := ht.state("g"); st.State != kb.HistoryRunning || st.Positions == nil || st.Positions.WindowsDone {
+					if st := ht.state("g"); st.State != kbwire.HistoryRunning || st.Positions == nil || st.Positions.WindowsDone {
 						t.Fatalf("before p1: chat g state=%+v pos=%+v", st, st.Positions)
 					}
 					older := connectorwire.HistoryAnchor{Chat: "g", Position: "50", Mine: true, At: msgs[50].At}
@@ -207,7 +207,7 @@ func TestIncrementalPersonalLiveFeedAndRestartNoReread(t *testing.T) {
 					// before remote careful p2 arrives, while still keeping chat g in HistoryRunning.
 					if mode == "same_run_live_feed" {
 						st := ht.state("g")
-						if st.State != kb.HistoryRunning || st.Positions == nil || st.Positions.WindowsDone {
+						if st.State != kbwire.HistoryRunning || st.Positions == nil || st.Positions.WindowsDone {
 							t.Fatalf("at p2: chat g state=%+v pos=%+v", st, st.Positions)
 						}
 						if !slices.Equal(arounds, []string{"250", "50"}) {
@@ -226,7 +226,7 @@ func TestIncrementalPersonalLiveFeedAndRestartNoReread(t *testing.T) {
 					t.Fatalf("first run: got %v, want context.Canceled", err)
 				}
 				st := ht.state("g")
-				if (st.State != kb.HistoryRunning && st.State != kb.HistoryPaused) || st.Finished() ||
+				if (st.State != kbwire.HistoryRunning && st.State != kbwire.HistoryPaused) || st.Finished() ||
 					st.Positions == nil || st.Positions.WindowsDone ||
 					!historyCovered(st.Positions.Have, 250) || historyCovered(st.Positions.Have, 50) {
 					t.Fatalf("checkpoint before restart: state=%+v pos=%+v", st, st.Positions)
@@ -251,7 +251,7 @@ func TestIncrementalPersonalLiveFeedAndRestartNoReread(t *testing.T) {
 			if got := ht.kept("g"); !slices.Equal(got, wantKept) {
 				t.Fatalf("kept = %v, want %v", got, wantKept)
 			}
-			if st := ht.state("g"); st.State != kb.HistoryDone || st.Positions == nil || !st.Positions.WindowsDone {
+			if st := ht.state("g"); st.State != kbwire.HistoryDone || st.Positions == nil || !st.Positions.WindowsDone {
 				t.Fatalf("final state = %+v pos=%+v", st, st.Positions)
 			}
 		})
@@ -266,16 +266,16 @@ func TestIncrementalPersonalAnchorlessChatStaysRunningUntilSearchDone(t *testing
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "g1", Kind: "group"}, {ID: "g2", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{"g1": msgs1, "g2": msgs2},
+		convs: map[string][]kbwire.SourceMessage{"g1": msgs1, "g2": msgs2},
 	}
 
 	ht := newHistoryTest(t, src)
 	ht.cfg.Sources[0].Profile = historyProfileCareful
 	noQuiet := assistantwire.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 3
-		s.History = map[string]kb.HistorySelection{
+		s.History = map[string]testHistorySelection{
 			testSource: {
 				BackDays: &days,
 				Messages: historyMessages(t, intPtr(3), intPtr(0), false),
@@ -302,10 +302,10 @@ func TestIncrementalPersonalAnchorlessChatStaysRunningUntilSearchDone(t *testing
 	})
 
 	src.anchorHook = func(q connectorwire.HistoryAnchorsQuery) (connectorwire.HistoryAnchors, error, bool) {
-		if st2 := ht.state("g2"); st2.State == kb.HistoryDone {
+		if st2 := ht.state("g2"); st2.State == kbwire.HistoryDone {
 			t.Fatalf("anchorless chat g2 was marked done before search completed: %+v", st2)
 		}
-		if st1 := ht.state("g1"); st1.State != kb.HistoryRunning {
+		if st1 := ht.state("g1"); st1.State != kbwire.HistoryRunning {
 			t.Fatalf("chat g1 state during search = %+v, want running", st1)
 		}
 		if q.Cursor == "p1" {
@@ -319,10 +319,10 @@ func TestIncrementalPersonalAnchorlessChatStaysRunningUntilSearchDone(t *testing
 	if src.count("page g1") != 1 || src.count("page g2") != 0 {
 		t.Fatalf("unexpected page counts: calls=%v", src.calls)
 	}
-	if st1 := ht.state("g1"); st1.State != kb.HistoryDone || !slices.Equal(ht.kept("g1"), span(37, 43)) {
+	if st1 := ht.state("g1"); st1.State != kbwire.HistoryDone || !slices.Equal(ht.kept("g1"), span(37, 43)) {
 		t.Fatalf("chat g1 final state=%+v kept=%v", st1, ht.kept("g1"))
 	}
-	if st2 := ht.state("g2"); st2.State != kb.HistoryDone || len(ht.kept("g2")) != 0 {
+	if st2 := ht.state("g2"); st2.State != kbwire.HistoryDone || len(ht.kept("g2")) != 0 {
 		t.Fatalf("chat g2 final state=%+v kept=%v", st2, ht.kept("g2"))
 	}
 }
@@ -338,16 +338,16 @@ func TestIncrementalPersonalNonNumericPositionsWaitForSearchDone(t *testing.T) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "gnum", Kind: "group"}, {ID: "gop", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{"gnum": numMsgs, "gop": opMsgs},
+		convs: map[string][]kbwire.SourceMessage{"gnum": numMsgs, "gop": opMsgs},
 	}
 
 	ht := newHistoryTest(t, src)
 	ht.cfg.Sources[0].Profile = historyProfileCareful
 	noQuiet := assistantwire.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 3
-		s.History = map[string]kb.HistorySelection{
+		s.History = map[string]testHistorySelection{
 			testSource: {
 				BackDays: &days,
 				Messages: historyMessages(t, intPtr(2), intPtr(0), false),
@@ -384,10 +384,10 @@ func TestIncrementalPersonalNonNumericPositionsWaitForSearchDone(t *testing.T) {
 		return connectorwire.HistoryPage{}, nil, false
 	}
 	src.anchorHook = func(_ connectorwire.HistoryAnchorsQuery) (connectorwire.HistoryAnchors, error, bool) {
-		if stNum := ht.state("gnum"); stNum.State != kb.HistoryRunning || stNum.Positions == nil {
+		if stNum := ht.state("gnum"); stNum.State != kbwire.HistoryRunning || stNum.Positions == nil {
 			t.Fatalf("numeric chat gnum did not run incrementally: %+v", stNum)
 		}
-		if stOp := ht.state("gop"); stOp.State == kb.HistoryDone || stOp.Filter != nil || stOp.Positions != nil {
+		if stOp := ht.state("gop"); stOp.State == kbwire.HistoryDone || stOp.Filter != nil || stOp.Positions != nil {
 			t.Fatalf("non-numeric chat gop touched before anchors.Done: %+v", stOp)
 		}
 		return connectorwire.HistoryAnchors{}, nil, true
@@ -395,10 +395,10 @@ func TestIncrementalPersonalNonNumericPositionsWaitForSearchDone(t *testing.T) {
 
 	ht.run()
 
-	if stNum := ht.state("gnum"); stNum.State != kb.HistoryDone || !slices.Equal(ht.kept("gnum"), span(28, 32)) {
+	if stNum := ht.state("gnum"); stNum.State != kbwire.HistoryDone || !slices.Equal(ht.kept("gnum"), span(28, 32)) {
 		t.Fatalf("gnum final state=%+v kept=%v", stNum, ht.kept("gnum"))
 	}
-	if stOp := ht.state("gop"); stOp.State != kb.HistoryDone || stOp.Filter == nil || stOp.Positions != nil || !slices.Equal(ht.kept("gop"), span(3, 7)) {
+	if stOp := ht.state("gop"); stOp.State != kbwire.HistoryDone || stOp.Filter == nil || stOp.Positions != nil || !slices.Equal(ht.kept("gop"), span(3, 7)) {
 		t.Fatalf("gop final state=%+v kept=%v", stOp, ht.kept("gop"))
 	}
 }
@@ -411,16 +411,16 @@ func TestIncrementalPersonalDeferredLocalGapDoesNotLoopOrPrematurelyFinish(t *te
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 	}
 
 	ht := newHistoryTest(t, src)
 	ht.cfg.Sources[0].Profile = historyProfileCareful
 	noQuiet := assistantwire.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 3
-		s.History = map[string]kb.HistorySelection{
+		s.History = map[string]testHistorySelection{
 			testSource: {
 				BackDays: &days,
 				Messages: historyMessages(t, intPtr(5), intPtr(0), false),
@@ -465,7 +465,7 @@ func TestIncrementalPersonalDeferredLocalGapDoesNotLoopOrPrematurelyFinish(t *te
 	if src.count("page g") != 1 {
 		t.Fatalf("deferred chat g was retried during search: calls=%v", src.calls)
 	}
-	if st := ht.state("g"); st.State != kb.HistoryDeferred || st.DeferredReason != "local_gap" || st.DeferredFill != "local" {
+	if st := ht.state("g"); st.State != kbwire.HistoryDeferred || st.DeferredReason != "local_gap" || st.DeferredFill != "local" {
 		t.Fatalf("chat g state after local_gap = %+v", st)
 	}
 	if st := ReadStatus(ht.data)[testSource]; st.State != "deferred" {
@@ -480,7 +480,7 @@ func TestIncrementalPersonalDeferredLocalGapDoesNotLoopOrPrematurelyFinish(t *te
 	if got := ht.kept("g"); !slices.Equal(got, wantKept) {
 		t.Fatalf("kept after release = %v, want %v", got, wantKept)
 	}
-	if st := ht.state("g"); st.State != kb.HistoryDone {
+	if st := ht.state("g"); st.State != kbwire.HistoryDone {
 		t.Fatalf("chat g state after release = %+v, want done", st)
 	}
 }
@@ -494,20 +494,20 @@ func TestIncrementalPersonalDroppedBotMentionDoesNotResurrect(t *testing.T) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 	}
 
 	ht := newHistoryTest(t, src)
 	ht.cfg.Sources[0].Profile = historyProfileCareful
 	noQuiet := assistantwire.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 3
 		mr := historyMessages(t, intPtr(5), intPtr(5), false)
-		r := mr.Rules[kb.RuleMentions]
+		r := mr.Rules["mentions"]
 		r.IgnoreBotSenders = boolPtr(true)
-		mr.Rules[kb.RuleMentions] = r
-		s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days, Messages: mr}}
+		mr.Rules["mentions"] = r
+		s.History = map[string]testHistorySelection{testSource: {BackDays: &days, Messages: mr}}
 	})
 	ht.plan(true, nil)
 
@@ -529,7 +529,7 @@ func TestIncrementalPersonalDroppedBotMentionDoesNotResurrect(t *testing.T) {
 	})
 
 	src.anchorHook = func(q connectorwire.HistoryAnchorsQuery) (connectorwire.HistoryAnchors, error, bool) {
-		if st := ht.state("g"); st.State != kb.HistoryRunning || st.Positions == nil || len(st.Positions.Anchors) != 0 {
+		if st := ht.state("g"); st.State != kbwire.HistoryRunning || st.Positions == nil || len(st.Positions.Anchors) != 0 {
 			t.Fatalf("after dropping bot mention during search: state=%+v pos=%+v", st, st.Positions)
 		}
 		if q.Cursor == "p1" {
@@ -543,7 +543,7 @@ func TestIncrementalPersonalDroppedBotMentionDoesNotResurrect(t *testing.T) {
 	if src.count("page g") != 1 {
 		t.Fatalf("dropped bot mention was re-queried: calls=%v", src.calls)
 	}
-	if st := ht.state("g"); st.State != kb.HistoryDone || len(ht.kept("g")) != 0 {
+	if st := ht.state("g"); st.State != kbwire.HistoryDone || len(ht.kept("g")) != 0 {
 		t.Fatalf("final state=%+v kept=%v", st, ht.kept("g"))
 	}
 }
@@ -558,7 +558,7 @@ func TestIncrementalPersonalDroppedBotMentionSurvivesRestart(t *testing.T) {
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 		chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 	}
 
 	ht := newHistoryTest(t, src)
@@ -566,14 +566,14 @@ func TestIncrementalPersonalDroppedBotMentionSurvivesRestart(t *testing.T) {
 	ht.cfg.Sources[0].PageLimit = 0
 	noQuiet := assistantwire.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 3
 		mr := historyMessages(t, intPtr(5), intPtr(5), false)
-		r := mr.Rules[kb.RuleMentions]
+		r := mr.Rules["mentions"]
 		r.IgnoreBotSenders = boolPtr(true)
 		r.IncludeAll = boolPtr(false)
-		mr.Rules[kb.RuleMentions] = r
-		s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days, Messages: mr}}
+		mr.Rules["mentions"] = r
+		s.History = map[string]testHistorySelection{testSource: {BackDays: &days, Messages: mr}}
 	})
 	ht.plan(true, nil)
 
@@ -613,7 +613,7 @@ func TestIncrementalPersonalDroppedBotMentionSurvivesRestart(t *testing.T) {
 		t.Fatalf("pages after run 1 = %d, want 1", pagesAfterRun1)
 	}
 	st := ht.state("g")
-	if st.State != kb.HistoryRunning || st.Positions == nil || len(st.Positions.Anchors) != 0 ||
+	if st.State != kbwire.HistoryRunning || st.Positions == nil || len(st.Positions.Anchors) != 0 ||
 		!slices.Equal(st.Positions.Dropped, []int64{100, 110}) {
 		t.Fatalf("checkpoint before restart: state=%+v pos=%+v", st, st.Positions)
 	}
@@ -626,7 +626,7 @@ func TestIncrementalPersonalDroppedBotMentionSurvivesRestart(t *testing.T) {
 	if src.count("page g") != pagesAfterRun1 {
 		t.Fatalf("dropped mentions were resurrected after restart: pages=%d want %d (calls=%v)", src.count("page g"), pagesAfterRun1, src.calls)
 	}
-	if st := ht.state("g"); st.State != kb.HistoryDone || len(ht.kept("g")) != 0 ||
+	if st := ht.state("g"); st.State != kbwire.HistoryDone || len(ht.kept("g")) != 0 ||
 		!slices.Equal(st.Positions.Dropped, []int64{100, 110}) {
 		t.Fatalf("final state=%+v pos=%+v kept=%v", st, st.Positions, ht.kept("g"))
 	}
@@ -655,24 +655,24 @@ func TestIncrementalPersonalFallbackYearNotPrematurelyDoneOnRestartWithDroppedMe
 	src := &fakeHistory{
 		info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true},
 		chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}},
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 	}
 
 	ht := newHistoryTest(t, src)
 	ht.clock.t = now
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		days := 730
 		mr := historyMessages(t, intPtr(2), intPtr(2), false)
-		r := mr.Rules[kb.RuleMentions]
+		r := mr.Rules["mentions"]
 		r.IgnoreBotSenders = boolPtr(true)
-		mr.Rules[kb.RuleMentions] = r
-		s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days, Messages: mr}}
+		mr.Rules["mentions"] = r
+		s.History = map[string]testHistorySelection{testSource: {BackDays: &days, Messages: mr}}
 	})
 	p := ht.plan(true, nil)
-	sel, ret := Selection(ht.e)
+	sel := ht.e.Selection()
 	chat := *chatOf(p, "g")
-	need := Need(sel, ret, testSource, chat)
-	w := historyWork{chat: chat, id: kb.ChatID(testSource, "g"), need: need}
+	need := Need(sel, testSource, chat)
+	w := historyWork{chat: chat, id: archiveID(testSource, "g"), need: need}
 
 	// Completed anchor cache carrying the dropped bot mention at 100 and uncovered prevYear.
 	cut := ht.e.CutoffFor(730)
@@ -691,16 +691,16 @@ func TestIncrementalPersonalFallbackYearNotPrematurelyDoneOnRestartWithDroppedMe
 
 	// Seed checkpoint mid-way through the final fallback year (Year=prevYear, Fallback=nil, Dropped=[100]).
 	// Also test the direct window-completion guard (WindowsDone=false with Year!=0 and Fallback=nil) first.
-	midFallback := kb.HistoryState{
+	midFallback := kbwire.HistoryState{
 		Connector: testSource,
 		SourceID:  "g",
 		Source:    testSource,
-		Mode:      kb.HistoryAnchor,
-		State:     kb.HistoryRunning,
+		Mode:      kbwire.HistoryAnchor,
+		State:     kbwire.HistoryRunning,
 		Cursor:    "40",
-		Filter:    &kb.AnchorFilterState{},
+		Filter:    &kbwire.AnchorFilterState{},
 		Plan:      &need,
-		Positions: &kb.PositionState{
+		Positions: &kbwire.PositionState{
 			Dropped:     []int64{100},
 			WindowsDone: false,
 			Year:        prevYear,
@@ -715,7 +715,7 @@ func TestIncrementalPersonalFallbackYearNotPrematurelyDoneOnRestartWithDroppedMe
 	if err != nil {
 		t.Fatalf("stepPositional with active fallback Year: %v", err)
 	}
-	if done || midFallback.State != kb.HistoryRunning || !midFallback.Positions.WindowsDone || midFallback.Positions.Year != prevYear {
+	if done || midFallback.State != kbwire.HistoryRunning || !midFallback.Positions.WindowsDone || midFallback.Positions.Year != prevYear {
 		t.Fatalf("window completion prematurely finished active fallback year: done=%v state=%+v pos=%+v", done, midFallback, midFallback.Positions)
 	}
 
@@ -733,7 +733,7 @@ func TestIncrementalPersonalFallbackYearNotPrematurelyDoneOnRestartWithDroppedMe
 	if got := ht.kept("g"); !slices.Equal(got, span(18, 22)) {
 		t.Fatalf("fallback year messages lost or corrupted: kept=%v want %v", got, span(18, 22))
 	}
-	if st := ht.state("g"); st.State != kb.HistoryDone || st.Positions.Year != 0 || len(st.Positions.Fallback) != 0 {
+	if st := ht.state("g"); st.State != kbwire.HistoryDone || st.Positions.Year != 0 || len(st.Positions.Fallback) != 0 {
 		t.Fatalf("final fallback state = %+v pos=%+v", st, st.Positions)
 	}
 }
@@ -752,7 +752,7 @@ func TestIncrementalPersonalUnreadableWaitsForAllAnchorYears(t *testing.T) {
 			src := &fakeHistory{
 				info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
 				chats: []connectorwire.HistoryChat{{ID: "g", Kind: "group"}},
-				convs: map[string][]kb.SourceMessage{}, // intentionally unreadable
+				convs: map[string][]kbwire.SourceMessage{}, // intentionally unreadable
 			}
 
 			ht := newHistoryTest(t, src)
@@ -760,9 +760,9 @@ func TestIncrementalPersonalUnreadableWaitsForAllAnchorYears(t *testing.T) {
 			ht.cfg.Sources[0].PageLimit = 0
 			noQuiet := assistantwire.KBRange{0, 0}
 			ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
-			ht.selection(func(s *kb.Selection) {
+			ht.selection(func(s *testSelection) {
 				days := 3
-				s.History = map[string]kb.HistorySelection{
+				s.History = map[string]testHistorySelection{
 					testSource: {
 						BackDays: &days,
 						Messages: historyMessages(t, intPtr(5), intPtr(0), false),
@@ -818,7 +818,7 @@ func TestIncrementalPersonalUnreadableWaitsForAllAnchorYears(t *testing.T) {
 				}
 				switch q.Cursor {
 				case "p1":
-					if st := ht.state("g"); st.State != kb.HistoryRunning || st.Finished() {
+					if st := ht.state("g"); st.State != kbwire.HistoryRunning || st.Finished() {
 						t.Fatalf("at p1: unreadable chat transitioned early: %+v", st)
 					}
 					if scopedRefreshes != 0 {
@@ -831,7 +831,7 @@ func TestIncrementalPersonalUnreadableWaitsForAllAnchorYears(t *testing.T) {
 					if pageCalls != 1 {
 						t.Fatalf("at p2: unreadable chat was re-queried during search: pageCalls=%d", pageCalls)
 					}
-					if st := ht.state("g"); st.State != kb.HistoryRunning || st.Finished() {
+					if st := ht.state("g"); st.State != kbwire.HistoryRunning || st.Finished() {
 						t.Fatalf("at p2: unreadable chat transitioned early: %+v", st)
 					}
 					return connectorwire.HistoryAnchors{}, nil, true
@@ -843,7 +843,7 @@ func TestIncrementalPersonalUnreadableWaitsForAllAnchorYears(t *testing.T) {
 
 			ht.run()
 
-			if st := ht.state("g"); st.State != kb.HistoryUnreadable {
+			if st := ht.state("g"); st.State != kbwire.HistoryUnreadable {
 				t.Fatalf("final state = %+v, want unreadable", st)
 			}
 			if mode == "page_unreadable" {

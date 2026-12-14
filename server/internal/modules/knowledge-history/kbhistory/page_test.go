@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // A page in flight can outlive its source or its approval. Neither the
@@ -71,10 +71,10 @@ func TestHistoryLegacyCursorAndOverlappingPages(t *testing.T) {
 	src := directChat(30)
 	ht := newHistoryTest(t, src)
 	p := ht.plan(true, nil)
-	sel, ret := Selection(ht.e)
-	need := Need(sel, ret, testSource, *chatOf(p, "a"))
-	st := kb.HistoryState{Source: testSource, Plan: &need, State: kb.HistoryPaused, Cursor: "old/+==:12"}
-	if err := ht.e.Store.PutHistoryState(kb.ChatID(testSource, "a"), st); err != nil {
+	sel := ht.e.Selection()
+	need := Need(sel, testSource, *chatOf(p, "a"))
+	st := kbwire.HistoryState{Source: testSource, Plan: &need, State: kbwire.HistoryPaused, Cursor: "old/+==:12"}
+	if err := ht.e.PutHistoryState(archiveID(testSource, "a"), st); err != nil {
 		t.Fatal(err)
 	}
 	msgs := src.convs["a"]
@@ -93,7 +93,7 @@ func TestHistoryLegacyCursorAndOverlappingPages(t *testing.T) {
 	ht.run()
 	ht.run()
 	got := ht.state("a")
-	if src.pages != 3 || got.State != kb.HistoryDone || got.Read != 33 || got.Written != 30 || !slices.Equal(ht.kept("a"), span(0, 29)) {
+	if src.pages != 3 || got.State != kbwire.HistoryDone || got.Read != 33 || got.Written != 30 || !slices.Equal(ht.kept("a"), span(0, 29)) {
 		t.Fatalf("queries %+v, state %+v, kept %v", src.queries, got, ht.kept("a"))
 	}
 }
@@ -104,14 +104,14 @@ func TestHistoryLegacyCursorRejectsConflictingArchive(t *testing.T) {
 	src := directChat(30)
 	ht := newHistoryTest(t, src)
 	p := ht.plan(true, nil)
-	sel, ret := Selection(ht.e)
-	need := Need(sel, ret, testSource, *chatOf(p, "a"))
-	id := kb.ChatID(testSource, "a")
-	if err := ht.e.Store.PutChat(&kb.Chat{ID: id, Source: testSource, SourceID: "a.", Kind: "dm"}); err != nil {
+	sel := ht.e.Selection()
+	need := Need(sel, testSource, *chatOf(p, "a"))
+	id := archiveID(testSource, "a")
+	if err := ht.e.PutChat(&testChat{ID: id, Source: testSource, SourceID: "a.", Kind: "dm"}); err != nil {
 		t.Fatal(err)
 	}
-	st := kb.HistoryState{Source: testSource, State: kb.HistoryPaused, Plan: &need, Cursor: "15"}
-	if err := ht.e.Store.PutHistoryState(id, st); err != nil {
+	st := kbwire.HistoryState{Source: testSource, State: kbwire.HistoryPaused, Plan: &need, Cursor: "15"}
+	if err := ht.e.PutHistoryState(id, st); err != nil {
 		t.Fatal(err)
 	}
 	ht.run()
@@ -152,7 +152,7 @@ func TestHistoryPageStopDuringExclusion(t *testing.T) {
 		return connectorwire.HistoryPage{}, nil, false
 	}
 	ht.run()
-	stop, stopped := ReadStop(ht.data)
+	stop, stopped := ReadStop(ht.e)
 	if !stopped || stop.Code != "source_stop" || ht.state("a").Cursor != "15" {
 		t.Fatalf("stop %+v, state %+v", stop, ht.state("a"))
 	}

@@ -22,9 +22,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/kbwire"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/recordingwire"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Kinds of entities, also the directory names under the data dir.
@@ -323,18 +323,8 @@ func NewStore(dir string) (*Store, error) {
 	return s, nil
 }
 
-var unsafeID = lazyre.New(`[^\p{L}\p{N}._@+-]+`)
-
 // SafeID turns a source id into a directory name.
-func SafeID(s string) string {
-	s = unsafeID.ReplaceAllString(s, "_")
-	s = strings.Trim(s, "._")
-	if len(s) > 120 {
-		// Cut back to a whole character: a name that is not valid UTF-8 cannot be created on macOS.
-		s = strings.ToValidUTF8(s[:120], "")
-	}
-	return s
-}
+func SafeID(s string) string { return textfmt.SafeID(s) }
 
 func (s *Store) path(kind, id string, parts ...string) string {
 	return filepath.Join(append([]string{s.Dir, kind, SafeID(id)}, parts...)...)

@@ -19,4 +19,3 @@ recording internal/kb
 # consent plan, approve/revoke/widen rules, STOP record and checkpoint projection a declared core slice
 # (internal/kb/historyconsent with its adapter); the module's driver imports that slice and its adapter as it does
 # internal/kb, so the consent rules have one definition and the checkpoint answers without the module.
-knowledge-history internal/kb

@@ -6,14 +6,16 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Unlisted marks a chat found by search outside the source listing.
-const Unlisted = kb.HistoryUnlisted
+const Unlisted = "unlisted"
 
 // Plan is a host-held consent snapshot. The driver only sees its listing and decisions.
-type Plan = kb.HistoryPlan
+type Plan = assistantwire.KBHistoryPlan
+type Rules = assistantwire.KBHistoryRules
 
 // Stop is the driver's view of the STOP record: the file's time and the reason vocabulary the logs, status and
 // i18n reason lines use. The adapter owns the file JSON and the lenient hand-written reading; the wrappers map the
@@ -27,8 +29,8 @@ type Stop struct {
 
 // ReadStop reads STOP through the consent adapter; the bool says the file is present (an unreadable or plain-text
 // STOP counts as present and reads as stop_file).
-func ReadStop(data string) (Stop, bool) {
-	s, stopped := kb.ReadHistoryStop(data)
+func ReadStop(e Assets) (Stop, bool) {
+	s, stopped := e.ReadStop()
 	if !stopped {
 		return Stop{}, false
 	}
@@ -41,8 +43,8 @@ func ReadStop(data string) (Stop, bool) {
 }
 
 // WriteStop writes the driver's STOP view through the adapter in the pre-K2 JSON shape.
-func WriteStop(data string, st Stop) error {
-	return kb.WriteHistoryStop(data, assistantwire.KBHistoryStop{
+func WriteStop(e Assets, st Stop) error {
+	return e.WriteStop(assistantwire.KBHistoryStop{
 		At:     st.At,
 		Code:   st.Code,
 		Args:   st.Args,
@@ -52,17 +54,7 @@ func WriteStop(data string, st Stop) error {
 	})
 }
 
-// RemoveStop removes STOP (resume); absence is not an error.
-func RemoveStop(data string) error { return kb.RemoveHistoryStop(data) }
-
-// LoadPlan reads a source's plan record; false when there is no plan file.
-func LoadPlan(data, source string) (*Plan, bool, error) {
-	return kb.LoadHistoryPlan(data, source)
-}
-
-func Selection(e *kb.Engine) (*kb.Selection, kb.Retention) {
-	return e.HistorySelection()
-}
+func archiveID(source, id string) string { return textfmt.SafeID(source + "-" + id) }
 
 // planChat is the driver's working view of one listed chat with its filing resolved.
 type planChat struct {
@@ -80,14 +72,17 @@ type planChat struct {
 // consentRead is a chat the import reads with what the selection reads of it now.
 type consentRead struct {
 	chat planChat
-	need kb.ReadPlan
+	need kbwire.ReadPlan
 }
 
 // chatViews maps a plan record's chats to driver views, resolving the filing against the plan source.
 func chatViews(rec Plan) []planChat {
 	out := make([]planChat, 0, rec.ChatCount())
 	for c := range rec.Chats() {
-		filed := kb.HistoryChatFacts(rec.Source(), c).Source
+		filed := c.Source
+		if filed == "" {
+			filed = rec.Source()
+		}
 		out = append(out, planChat{
 			ID: c.ID, Name: c.Name, Kind: c.Kind, Muted: c.Muted, Collapsed: c.Collapsed,
 			Done: c.Done, Bot: c.Bot, Estimate: c.Estimate, FiledAs: filed,
@@ -97,8 +92,8 @@ func chatViews(rec Plan) []planChat {
 }
 
 // chatOf finds a listed chat view by its source-local id.
-func chatOf(p *Plan, id string) *planChat {
-	views := chatViews(*p)
+func chatOf(p Plan, id string) *planChat {
+	views := chatViews(p)
 	for i := range views {
 		if views[i].ID == id {
 			return &views[i]
@@ -107,13 +102,12 @@ func chatOf(p *Plan, id string) *planChat {
 	return nil
 }
 
-func chatFacts(connector string, c planChat) kb.ChatFacts {
-	return kb.HistoryChatFacts(connector, connectorwire.HistoryChat{Source: c.FiledAs, ID: c.ID, Kind: c.Kind,
-		Bot: c.Bot, Muted: c.Muted, Collapsed: c.Collapsed, Done: c.Done})
+func (c planChat) listing() connectorwire.HistoryChat {
+	return connectorwire.HistoryChat{Source: c.FiledAs, ID: c.ID, Kind: c.Kind, Name: c.Name, Bot: c.Bot, Muted: c.Muted, Collapsed: c.Collapsed, Done: c.Done, Estimate: c.Estimate}
 }
 
-func Need(sel *kb.Selection, ret kb.Retention, connector string, c planChat) kb.ReadPlan {
-	return sel.HistoryNeed(ret, connector, chatFacts(connector, c))
+func Need(sel Rules, connector string, c planChat) kbwire.ReadPlan {
+	return sel.Need(connector, c.listing())
 }
 
 // ListedChats maps the connector's listed chats to the candidates-route wire shape, applying the same overlay the
@@ -131,15 +125,15 @@ func ListedChats(list []connectorwire.HistoryChat) []connectorwire.HistoryChat {
 }
 
 // unlistedNeed is what the selection reads of a chat the search finds outside the list (judged as a group).
-func unlistedNeed(sel *kb.Selection, ret kb.Retention, connector string) kb.ReadPlan {
-	return Need(sel, ret, connector, planChat{Kind: Unlisted})
+func unlistedNeed(sel Rules, connector string) kbwire.ReadPlan {
+	return Need(sel, connector, planChat{Kind: Unlisted})
 }
 
 // planReading are the plan's chats the selection reads anything of now.
-func planReading(rec Plan, sel *kb.Selection, ret kb.Retention) []consentRead {
+func planReading(rec Plan, sel Rules) []consentRead {
 	var out []consentRead
 	for _, c := range chatViews(rec) {
-		if need := Need(sel, ret, rec.Source(), c); need.Read {
+		if need := Need(sel, rec.Source(), c); need.Read {
 			out = append(out, consentRead{chat: c, need: need})
 		}
 	}
@@ -151,10 +145,10 @@ type planGroups struct {
 	whole, personal, none []planChat
 }
 
-func groupPlan(rec Plan, sel *kb.Selection, ret kb.Retention) planGroups {
+func groupPlan(rec Plan, sel Rules) planGroups {
 	var g planGroups
 	for _, c := range chatViews(rec) {
-		switch need := Need(sel, ret, rec.Source(), c); {
+		switch need := Need(sel, rec.Source(), c); {
 		case !need.Read:
 			g.none = append(g.none, c)
 		case need.Whole:
@@ -174,18 +168,18 @@ func groupPlan(rec Plan, sel *kb.Selection, ret kb.Retention) planGroups {
 	return g
 }
 
-// historyMode is how a chat with need is read: whole (kb.HistoryFull) or only the personal rules (kb.HistoryAnchor),
+// historyMode is how a chat with need is read: whole (kbwire.HistoryFull) or only the personal rules (kbwire.HistoryAnchor),
 // as its state and the chat's HistoryMode record.
-func historyMode(need kb.ReadPlan) string {
+func historyMode(need kbwire.ReadPlan) string {
 	if need.Whole {
-		return kb.HistoryFull
+		return kbwire.HistoryFull
 	}
-	return kb.HistoryAnchor
+	return kbwire.HistoryAnchor
 }
 
 // unlistedChats also runs during completion checks. Index the plan once
 // instead of rebuilding its chat views for each cached search hit.
-func unlistedChats(p *Plan, anchors []connectorwire.HistoryAnchor) []connectorwire.HistoryChat {
+func unlistedChats(p Plan, anchors []connectorwire.HistoryAnchor) []connectorwire.HistoryChat {
 	listed := make(map[string]bool, p.ChatCount())
 	for c := range p.Chats() {
 		listed[c.ID] = true

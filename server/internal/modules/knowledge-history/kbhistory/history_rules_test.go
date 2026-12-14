@@ -2,8 +2,6 @@ package kbhistory
 
 import (
 	"context"
-	"encoding/json"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -12,23 +10,18 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // historyMessages builds a complete, valid history-only MessageRules document from the defaults: dm stays on, the
 // group kind rule is set by groupOn, and the personal contexts are explicit.
-func historyMessages(t *testing.T, mineCtx, mentionCtx *int, groupOn bool) *kb.MessageRules {
+func historyMessages(t *testing.T, mineCtx, mentionCtx *int, groupOn bool) *testMessageRules {
 	t.Helper()
-	mr := kb.Defaults().Messages
-	mr.Rules[kb.RuleMine] = kb.MessageRule{On: true, Context: mineCtx}
-	mr.Rules[kb.RuleMentions] = kb.MessageRule{On: true, IncludeAll: boolPtr(true), Context: mentionCtx}
-	mr.Rules[kb.RuleDM] = kb.MessageRule{On: true}
-	mr.Rules[kb.RuleGroup] = kb.MessageRule{On: groupOn}
-	s := kb.Defaults()
-	s.Messages = mr
-	if err := s.Validate(); err != nil {
-		t.Fatalf("history message fixture invalid: %v", err)
-	}
+	mr := testDefaults().Messages
+	mr.Rules["mine"] = testMessageRule{On: true, Context: mineCtx}
+	mr.Rules["mentions"] = testMessageRule{On: true, IncludeAll: boolPtr(true), Context: mentionCtx}
+	mr.Rules["dm"] = testMessageRule{On: true}
+	mr.Rules["group"] = testMessageRule{On: groupOn}
 	return &mr
 }
 
@@ -40,30 +33,14 @@ func groupChat(id string) []connectorwire.HistoryChat {
 	return []connectorwire.HistoryChat{{ID: id, Name: "Group " + id, Kind: "group", Estimate: 200}}
 }
 
-// ledgerRules reads the chat's retention ledger and returns every deciding rule name recorded for its lines.
-func ledgerRules(t *testing.T, ht *historyTest, chat string) map[string]bool {
+// windowRules reports the anchor classes the driver handed to the writer.
+func windowRules(t *testing.T, ht *historyTest, chat string) map[string]bool {
 	t.Helper()
-	path := ht.e.Store.Path(kb.KindChat, kb.ChatID(testSource, chat), "retention.json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read retention ledger: %v", err)
+	rules := map[string]bool{}
+	for name := range windowCounts(t, ht, chat) {
+		rules[name] = true
 	}
-	var led struct {
-		Rule  string                       `json:"rule"`
-		Lines map[string]map[string]string `json:"lines"`
-	}
-	if err := json.Unmarshal(raw, &led); err != nil {
-		t.Fatalf("parse retention ledger: %v", err)
-	}
-	out := map[string]bool{led.Rule: true}
-	for _, day := range led.Lines {
-		for _, rule := range day {
-			for _, name := range strings.Split(rule, "+") {
-				out[name] = true
-			}
-		}
-	}
-	return out
+	return rules
 }
 
 // The core scenario: daily collection keeps the whole group (the top-level group rule is on), but the source's
@@ -76,16 +53,16 @@ func TestHistoryIndependentRulesBackwardMentionWindows(t *testing.T) {
 	msgs[150].Mentioned = true
 	src := &fakeHistory{
 		chats: groupChat("g"),
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 	}
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
+	ht.selection(func(s *testSelection) {
 		// Daily rules: every active group is archived whole (the usual archived shape).
-		r := s.Messages.Rules[kb.RuleGroup]
+		r := s.Messages.Rules["group"]
 		r.On = true
-		s.Messages.Rules[kb.RuleGroup] = r
+		s.Messages.Rules["group"] = r
 		// History-only rules: groups personal, small explicit windows.
-		s.History[testSource] = kb.HistorySelection{Messages: historyMessages(t, intPtr(3), intPtr(4), false)}
+		s.History[testSource] = testHistorySelection{Messages: historyMessages(t, intPtr(3), intPtr(4), false)}
 	})
 	ht.plan(true, nil)
 	ht.run()
@@ -94,15 +71,15 @@ func TestHistoryIndependentRulesBackwardMentionWindows(t *testing.T) {
 	if got := ht.kept("g"); !slices.Equal(got, want) {
 		t.Fatalf("archived positions %v, want exactly %v", got, want)
 	}
-	rules := ledgerRules(t, ht, "g")
-	if !rules[kb.RuleMine] || !rules[kb.RuleMentions] {
-		t.Fatalf("window lines must be ledgered under mine/mentions rules, got %v", rules)
+	rules := windowRules(t, ht, "g")
+	if !rules["mine"] || !rules["mentions"] {
+		t.Fatalf("window lines must be submitted under mine/mentions rules, got %v", rules)
 	}
 	// The stored daily document is untouched: its group rule stays on.
-	if got := ht.sel.Load().Messages.Rules[kb.RuleGroup].On; !got {
+	if got := ht.sel.Load().Messages.Rules["group"].On; !got {
 		t.Fatal("the daily group rule was mutated by the history configuration")
 	}
-	if ht.state("g").Mode != kb.HistoryAnchor {
+	if ht.state("g").Mode != kbwire.HistoryAnchor {
 		t.Fatalf("personal history chat mode = %q, want anchor", ht.state("g").Mode)
 	}
 }
@@ -120,8 +97,8 @@ func TestHistoryIndependentRulesPositionalMentionWindow(t *testing.T) {
 		Chat: "g", Position: m.Position, At: m.At, Mention: true,
 	})
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
-		s.History[testSource] = kb.HistorySelection{Messages: historyMessages(t, intPtr(50), intPtr(8), false)}
+	ht.selection(func(s *testSelection) {
+		s.History[testSource] = testHistorySelection{Messages: historyMessages(t, intPtr(50), intPtr(8), false)}
 	})
 	ht.plan(true, nil)
 	ht.run()
@@ -130,11 +107,11 @@ func TestHistoryIndependentRulesPositionalMentionWindow(t *testing.T) {
 	if got := ht.kept("g"); !slices.Equal(got, want) {
 		t.Fatalf("positional archived positions %v, want %v", got, want)
 	}
-	rules := ledgerRules(t, ht, "g")
-	if !rules[kb.RuleMentions] {
-		t.Fatalf("mention window must be ledgered under the mentions rule, got %v", rules)
+	rules := windowRules(t, ht, "g")
+	if !rules["mentions"] {
+		t.Fatalf("mention window must be submitted under the mentions rule, got %v", rules)
 	}
-	if st := ht.state("g"); st.State != kb.HistoryDone {
+	if st := ht.state("g"); st.State != kbwire.HistoryDone {
 		t.Fatalf("chat not done: %+v", st)
 	}
 }
@@ -147,20 +124,20 @@ func TestHistoryMentionContextWideningRevokesAndReapproves(t *testing.T) {
 	msgs[100].Mentioned = true
 	src := &fakeHistory{
 		chats: groupChat("g"),
-		convs: map[string][]kb.SourceMessage{"g": msgs},
+		convs: map[string][]kbwire.SourceMessage{"g": msgs},
 	}
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
-		s.History[testSource] = kb.HistorySelection{Messages: historyMessages(t, intPtr(50), intPtr(0), false)}
+	ht.selection(func(s *testSelection) {
+		s.History[testSource] = testHistorySelection{Messages: historyMessages(t, intPtr(50), intPtr(0), false)}
 	})
 	ht.plan(true, nil)
 
 	// The owner widens the mention context to ±5 while the plan stays approved.
-	ht.selection(func(s *kb.Selection) {
-		s.History[testSource] = kb.HistorySelection{Messages: historyMessages(t, intPtr(50), intPtr(5), false)}
+	ht.selection(func(s *testSelection) {
+		s.History[testSource] = testHistorySelection{Messages: historyMessages(t, intPtr(50), intPtr(5), false)}
 	})
 	ht.run()
-	p, _, _ := LoadPlan(ht.data, testSource)
+	p, _, _ := ht.e.LoadPlan(testSource)
 	if p == nil || p.ApprovedAt() != nil {
 		t.Fatalf("expected the approval revoked after mention-context widening: %+v", p)
 	}
@@ -184,33 +161,26 @@ func TestHistoryMentionContextWideningRevokesAndReapproves(t *testing.T) {
 func TestHistoryPlanBackDaysPreservesMessages(t *testing.T) {
 	src := &fakeHistory{
 		chats: groupChat("g"),
-		convs: map[string][]kb.SourceMessage{"g": historyConv("g", 40, recentStart(40, time.Hour), time.Hour, 10)},
+		convs: map[string][]kbwire.SourceMessage{"g": historyConv("g", 40, recentStart(40, time.Hour), time.Hour, 10)},
 	}
 	ht := newHistoryTest(t, src)
-	ht.selection(func(s *kb.Selection) {
-		s.History[testSource] = kb.HistorySelection{Messages: historyMessages(t, intPtr(11), intPtr(7), false)}
+	ht.selection(func(s *testSelection) {
+		s.History[testSource] = testHistorySelection{Messages: historyMessages(t, intPtr(11), intPtr(7), false)}
 	})
 	ht.plan(true, nil)
 
 	tools := NewTools(Host{
 		Lang:   func(context.Context) i18n.Lang { return i18n.Lang("en") },
-		Engine: func(context.Context) (*kb.Engine, error) { return ht.e, nil },
-		Settings: func(context.Context) *assistantwire.KBSettings {
-			return &assistantwire.KBSettings{History: ht.cfg}
+		Assets: func(context.Context) (Assets, error) { return ht.e, nil },
+		Settings: func(context.Context) *assistantwire.KBHistory {
+			return ht.cfg
 		},
-		UpdateSelection: func(_ context.Context, f func(*kb.Selection) (bool, error)) (*kb.Selection, error) {
-			next := ht.sel.Load().Clone()
-			ok, err := f(&next)
-			if err != nil {
-				return nil, err
+		EditHistory: func(_ context.Context, source string, edit assistantwire.KBHistoryEdit) error {
+			if !edit.SetBackDays {
+				t.Fatal("missing back days change")
 			}
-			if ok {
-				if err := next.Validate(); err != nil {
-					return nil, err
-				}
-				ht.sel.Store(&next)
-			}
-			return &next, nil
+			ht.selection(func(s *testSelection) { v := s.History[source]; v.BackDays = edit.BackDays; s.History[source] = v })
+			return nil
 		},
 		Logf: func(string, ...any) {},
 	})
@@ -226,11 +196,11 @@ func TestHistoryPlanBackDaysPreservesMessages(t *testing.T) {
 	if h.Messages == nil {
 		t.Fatal("the history Messages rules were wiped by the back_days update")
 	}
-	if got := h.Messages.Rules[kb.RuleMentions].Context; got == nil || *got != 7 {
-		t.Fatalf("mention context not preserved: %+v", h.Messages.Rules[kb.RuleMentions])
+	if got := h.Messages.Rules["mentions"].Context; got == nil || *got != 7 {
+		t.Fatalf("mention context not preserved: %+v", h.Messages.Rules["mentions"])
 	}
-	if got := h.Messages.Rules[kb.RuleMine].Context; got == nil || *got != 11 {
-		t.Fatalf("mine context not preserved: %+v", h.Messages.Rules[kb.RuleMine])
+	if got := h.Messages.Rules["mine"].Context; got == nil || *got != 11 {
+		t.Fatalf("mine context not preserved: %+v", h.Messages.Rules["mine"])
 	}
 	if h.BackDays == nil || *h.BackDays != 7 {
 		t.Fatalf("back_days = %+v, want 7", h.BackDays)
@@ -241,7 +211,7 @@ func TestHistoryPlanBackDaysPreservesMessages(t *testing.T) {
 		t.Fatalf("kb_history_plan back_days null call: %v", err)
 	}
 	h = ht.sel.Load().History[testSource]
-	if h.Messages == nil || h.Messages.Rules[kb.RuleMentions].Context == nil || *h.Messages.Rules[kb.RuleMentions].Context != 7 {
+	if h.Messages == nil || h.Messages.Rules["mentions"].Context == nil || *h.Messages.Rules["mentions"].Context != 7 {
 		t.Fatalf("Messages lost after clearing back_days: %+v", h.Messages)
 	}
 	if h.BackDays != nil {

@@ -84,7 +84,7 @@ func lookupHistoryCheckpoint(e *kb.Engine, cfg *assistantwire.KBHistory, binding
 	}
 	// Before the writer recorded the raw identity, let matching canonical archive metadata establish ownership for
 	// an existing checkpoint.
-	if st.Source != filed || st.Connector != "" && st.Connector != connector || st.SourceID != "" && st.SourceID != cID ||
+	if st.Source != filed || st.Connector != "" && st.Connector != connector || st.SourceID != "" && string(st.SourceID) != cID ||
 		(st.Connector == "" || st.SourceID == "") && archived == nil ||
 		st.Plan == nil || !st.Plan.Read || st.Plan.Wider(need) || need.Wider(*st.Plan) ||
 		st.Read < 0 || st.Written < 0 {

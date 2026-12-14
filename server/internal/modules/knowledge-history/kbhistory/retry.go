@@ -3,7 +3,7 @@ package kbhistory
 import (
 	"time"
 
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 const (
@@ -16,7 +16,7 @@ const (
 // so compare only adjacent observations. A decrease releases the chat for its next paced turn.
 // Every answer consumes one of 256 attempts, even a decrease. Thus a sawtooth cannot run forever.
 // Only a committed page or release from hard deferral starts a fresh budget.
-func scheduleRetry(st *kb.HistoryState, remaining int64, now time.Time) bool {
+func scheduleRetry(st *kbwire.HistoryState, remaining int64, now time.Time) bool {
 	st.Retries++
 	st.RetryAt = time.Time{}
 	if remaining > 0 && remaining < st.RetryLast {
@@ -35,7 +35,7 @@ func scheduleRetry(st *kb.HistoryState, remaining int64, now time.Time) bool {
 	return true
 }
 
-func clearRetry(st *kb.HistoryState) {
+func clearRetry(st *kbwire.HistoryState) {
 	st.Retries, st.RetryLast, st.Stalls, st.RetryAt = 0, 0, 0, time.Time{}
 }
 
@@ -60,11 +60,11 @@ func nextHistoryWork(work []historyWork, start int, now time.Time) (int, time.Du
 // first resumed page must pass answered before the filter can emit any messages.
 // Only an explicit exclusion invalidates the checkpoint. An empty, non-nil filter
 // bypasses cached anchors and forces a fresh backward read under the selection.
-func releaseDeferred(st *kb.HistoryState) {
+func releaseDeferred(st *kbwire.HistoryState) {
 	if st.DeferredReason == "visibility_excluded" {
-		st.Cursor, st.Positions, st.Filter = "", nil, &kb.AnchorFilterState{}
+		st.Cursor, st.Positions, st.Filter = "", nil, &kbwire.AnchorFilterState{}
 	}
-	st.State, st.LastError = kb.HistoryRunning, ""
+	st.State, st.LastError = kbwire.HistoryRunning, ""
 	st.DeferredReason, st.DeferredFill = "", ""
 	clearRetry(st)
 }

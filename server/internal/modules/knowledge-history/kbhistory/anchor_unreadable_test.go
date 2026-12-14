@@ -7,7 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 func TestHistoryUnreadableChatMentionAndCutoff(t *testing.T) {
@@ -17,7 +17,7 @@ func TestHistoryUnreadableChatMentionAndCutoff(t *testing.T) {
 		m := msgs[120]
 		src := &fakeHistory{
 			info:  assistantwire.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true},
-			convs: map[string][]kb.SourceMessage{}, // unreadable
+			convs: map[string][]kbwire.SourceMessage{}, // unreadable
 			anchors: map[int][]connectorwire.HistoryAnchor{
 				m.At.Year(): {{
 					Chat:     "gone",
@@ -32,7 +32,7 @@ func TestHistoryUnreadableChatMentionAndCutoff(t *testing.T) {
 		ht.plan(true, nil)
 		ht.run()
 
-		p, _, _ := LoadPlan(ht.data, testSource)
+		p, _, _ := ht.e.LoadPlan(testSource)
 		if p == nil || chatOf(p, "gone") == nil {
 			t.Fatalf("unlisted chat not added to plan: %+v", p)
 		}
@@ -42,7 +42,7 @@ func TestHistoryUnreadableChatMentionAndCutoff(t *testing.T) {
 		if got := ht.kept("gone"); !slices.Equal(got, []int{120}) {
 			t.Fatalf("mention hit dropped on unreadable chat: kept %v, want [120]", got)
 		}
-		if st := ht.state("gone"); st.State != kb.HistoryUnreadable {
+		if st := ht.state("gone"); st.State != kbwire.HistoryUnreadable {
 			t.Fatalf("state = %+v, want unreadable", st)
 		}
 	})
@@ -53,7 +53,7 @@ func TestHistoryUnreadableChatMentionAndCutoff(t *testing.T) {
 		otherMsgs := dailyConv("other", 120, 114)
 		oldMsg, recentMsg := gMsgs[29], gMsgs[114]
 		anchorsByYear := map[int][]connectorwire.HistoryAnchor{}
-		for _, m := range []kb.SourceMessage{oldMsg, recentMsg} {
+		for _, m := range []kbwire.SourceMessage{oldMsg, recentMsg} {
 			mc := m
 			anchorsByYear[m.At.Year()] = append(anchorsByYear[m.At.Year()], connectorwire.HistoryAnchor{
 				Chat:     "g",
@@ -69,13 +69,13 @@ func TestHistoryUnreadableChatMentionAndCutoff(t *testing.T) {
 				{ID: "g", Kind: "group"},
 				{ID: "other", Kind: "group"},
 			},
-			convs:   map[string][]kb.SourceMessage{"other": otherMsgs}, // "g" is unreadable
+			convs:   map[string][]kbwire.SourceMessage{"other": otherMsgs}, // "g" is unreadable
 			anchors: anchorsByYear,
 		}
 		ht := newHistoryTest(t, src)
 		setBack := func(days int) {
-			ht.selection(func(s *kb.Selection) {
-				s.History = map[string]kb.HistorySelection{testSource: {BackDays: &days}}
+			ht.selection(func(s *testSelection) {
+				s.History = map[string]testHistorySelection{testSource: {BackDays: &days}}
 			})
 		}
 		setBack(120)
@@ -84,14 +84,14 @@ func TestHistoryUnreadableChatMentionAndCutoff(t *testing.T) {
 
 		// Now narrow back_days to 30 and enable "g" as a normal personal chat (w.need.Days == 30).
 		setBack(30)
-		ht.selection(func(s *kb.Selection) { s.RemoveItem(testSource, kb.ItemChat, "g") })
+		ht.selection(func(s *testSelection) { s.RemoveItem(testSource, "g") })
 		ht.plan(true, nil)
 		ht.run()
 
 		if got := ht.kept("g"); !slices.Equal(got, []int{114}) {
 			t.Fatalf("unreadable chat ignored back_days cutoff: kept %v, want [114]", got)
 		}
-		if st := ht.state("g"); st.State != kb.HistoryUnreadable {
+		if st := ht.state("g"); st.State != kbwire.HistoryUnreadable {
 			t.Fatalf("state = %+v, want unreadable", st)
 		}
 	})

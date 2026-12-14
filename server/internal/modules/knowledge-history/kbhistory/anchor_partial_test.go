@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -70,7 +70,7 @@ func TestHistoryPartiallySearchedYearFallsBack(t *testing.T) {
 					t.Fatalf("the owner's message at %d is missing (listed %d, missed %d): kept %v", p, listed, missed, kept)
 				}
 			}
-			if st := ht.state("g"); st.State != kb.HistoryDone || len(st.Positions.Fallback) != 0 || st.Positions.Year != 0 {
+			if st := ht.state("g"); st.State != kbwire.HistoryDone || len(st.Positions.Fallback) != 0 || st.Positions.Year != 0 {
 				t.Fatalf("state %+v %+v", st, st.Positions)
 			}
 		})

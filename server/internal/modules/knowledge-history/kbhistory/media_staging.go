@@ -58,7 +58,7 @@ func mediaStagingPath(data, source, chat, ref string) string {
 }
 
 // storeMediaStaging persists one validated image response atomically (0600). Empty payloads are ignored: only
-// bytes that passed saveHistoryImage are staged.
+// bytes that passed the image and size checks are staged.
 func storeMediaStaging(data, source, chat, ref string, m connectorwire.Media, now time.Time) error {
 	if len(m.Data) == 0 {
 		return nil

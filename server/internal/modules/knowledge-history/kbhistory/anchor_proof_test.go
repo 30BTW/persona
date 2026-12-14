@@ -7,22 +7,22 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
-func proofFixture(t *testing.T) (*historyTest, historyWork, *kb.HistoryState) {
+func proofFixture(t *testing.T) (*historyTest, historyWork, *kbwire.HistoryState) {
 	t.Helper()
 	msgs := historyConv("g", 200, recentStart(200, time.Hour), time.Hour, 100)
 	src := positionalSource("g", msgs, 100)
 	ht := newHistoryTest(t, src)
 	plan := ht.plan(true, nil)
-	sel, ret := Selection(ht.e)
+	sel := ht.e.Selection()
 	chat := *chatOf(plan, "g")
-	w := historyWork{chat: chat, id: kb.ChatID(testSource, "g"), need: Need(sel, ret, testSource, chat)}
+	w := historyWork{chat: chat, id: archiveID(testSource, "g"), need: Need(sel, testSource, chat)}
 	ht.d.source, ht.d.info = testSource, src.info
 	ht.d.remotePacer = newHistoryPacer(PaceFor(ht.cfg.Sources[0]), ht.d.rng, time.UTC, ht.clock.Now(), time.Time{})
-	st := &kb.HistoryState{Source: testSource, State: kb.HistoryRunning, Mode: kb.HistoryAnchor, Plan: &w.need,
-		Positions: &kb.PositionState{Anchors: []kb.PositionAnchor{{Pos: 100, Mine: true, At: msgs[100].At}}}}
+	st := &kbwire.HistoryState{Source: testSource, State: kbwire.HistoryRunning, Mode: kbwire.HistoryAnchor, Plan: &w.need,
+		Positions: &kbwire.PositionState{Anchors: []kbwire.PositionAnchor{{Pos: 100, Mine: true, At: msgs[100].At}}}}
 	return ht, w, st
 }
 
@@ -71,7 +71,7 @@ func TestHistoryAroundProof(t *testing.T) {
 			if got.Finished() || !slices.Equal(got.Positions.Have, tc.want) || got.Positions.WindowsDone || got.Written != 0 {
 				t.Fatalf("state %+v, positions %+v", got, got.Positions)
 			}
-			if tc.want == nil && (got.State != kb.HistoryDeferred || got.DeferredReason != "history_around_incomplete") || tc.want != nil && got.State != kb.HistoryRunning {
+			if tc.want == nil && (got.State != kbwire.HistoryDeferred || got.DeferredReason != "history_around_incomplete") || tc.want != nil && got.State != kbwire.HistoryRunning {
 				t.Fatalf("state %+v", got)
 			}
 		})
@@ -87,7 +87,7 @@ func TestHistoryAroundProofRequiresNewCoverage(t *testing.T) {
 	if _, _, ok := provedAround(page, q, [][2]int64{{0, 0}}, 0, 20); ok {
 		t.Fatal("accepted duplicate proof")
 	}
-	page.Messages = []kb.SourceMessage{{ID: "unexpected"}}
+	page.Messages = []kbwire.SourceMessage{{ID: "unexpected"}}
 	if _, _, ok := provedAround(page, q, nil, 0, 20); ok {
 		t.Fatal("a nonempty page cannot certify a deleted interval")
 	}
@@ -144,14 +144,14 @@ func TestHistoryVisibilityExclusionAtEveryAnchorStep(t *testing.T) {
 				ps.WindowsDone = true
 				ps.Year = ht.clock.Now().Year()
 				st.Cursor = "75"
-				st.Filter = &kb.AnchorFilterState{Ring: []kb.SourceMessage{{Text: "buffered"}}}
+				st.Filter = &kbwire.AnchorFilterState{Ring: []kbwire.SourceMessage{{Text: "buffered"}}}
 			}
 			oldHave := slices.Clone(ps.Have)
 			ht.src.hook = func(_ int, _ connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 				return connectorwire.HistoryPage{Deferred: true, DeferredReason: "visibility_excluded"}, nil, true
 			}
 			_, err := ht.d.stepPositional(ctx, ht.e, w, st)
-			if err != nil || ht.src.pages != 1 || st.State != kb.HistoryDeferred || st.Finished() || !slices.Equal(oldHave, ps.Have) || ht.text("g") != before {
+			if err != nil || ht.src.pages != 1 || st.State != kbwire.HistoryDeferred || st.Finished() || !slices.Equal(oldHave, ps.Have) || ht.text("g") != before {
 				t.Fatalf("state %+v, calls %v: %v", st, ht.src.calls, err)
 			}
 		})
@@ -174,23 +174,23 @@ func TestHistoryVisibilityRequeueRechecks(t *testing.T) {
 			}
 			ht.run()
 			ht.run()
-			if ht.src.pages != 1 || ht.state("g").State != kb.HistoryDeferred || ht.text("g") != "" {
+			if ht.src.pages != 1 || ht.state("g").State != kbwire.HistoryDeferred || ht.text("g") != "" {
 				t.Fatal("exclusion did not hold")
 			}
 			if mode == "fill" {
 				ht.src.info.HistoryFill = "ephemeral"
 			} else {
-				plan, _, err := LoadPlan(ht.data, testSource)
+				plan, _, err := ht.e.LoadPlan(testSource)
 				if err != nil {
 					t.Fatal(err)
 				}
-				sel, ret := Selection(ht.e)
-				if n, err := requeueDeferredChats(ht.e, testSource, *plan, sel, ret, ht.clock.Now()); err != nil || n != 1 {
+				sel := ht.e.Selection()
+				if n, err := requeueDeferredChats(ht.e, testSource, plan, sel, ht.clock.Now()); err != nil || n != 1 {
 					t.Fatalf("requeued %d: %v", n, err)
 				}
 			}
 			ht.run()
-			if ht.src.pages != 2 || ht.text("g") != "" || ht.state("g").State != kb.HistoryUnreadable {
+			if ht.src.pages != 2 || ht.text("g") != "" || ht.state("g").State != kbwire.HistoryUnreadable {
 				t.Fatalf("requeue leaked or skipped a check: %+v", ht.state("g"))
 			}
 		})
@@ -212,7 +212,7 @@ func TestHistoryUnreadableRequiresFreshSearchHit(t *testing.T) {
 		return connectorwire.HistoryAnchors{}, nil, true
 	}
 	ht.run()
-	if !checked || ht.state("g").State != kb.HistoryUnreadable || ht.text("g") != "" {
+	if !checked || ht.state("g").State != kbwire.HistoryUnreadable || ht.text("g") != "" {
 		t.Fatal("cached result was trusted")
 	}
 }
@@ -229,7 +229,7 @@ func TestHistoryDeferredRetryCannotFlushCachedHits(t *testing.T) {
 		return connectorwire.HistoryPage{Unreadable: true}, nil, true
 	}
 	ht.run()
-	if ht.src.pages != 2 || ht.text("g") != "" || ht.state("g").State != kb.HistoryUnreadable {
+	if ht.src.pages != 2 || ht.text("g") != "" || ht.state("g").State != kbwire.HistoryUnreadable {
 		t.Fatal("cached search hit escaped on retry")
 	}
 }
@@ -237,11 +237,11 @@ func TestHistoryDeferredRetryCannotFlushCachedHits(t *testing.T) {
 func TestHistoryReleaseOnlyInvalidatesExcludedCheckpoint(t *testing.T) {
 	for _, reason := range []string{"local_gap", "stalled:incomplete", "visibility_excluded"} {
 		t.Run(reason, func(t *testing.T) {
-			filter := &kb.AnchorFilterState{Ring: []kb.SourceMessage{{Text: "buffered"}}}
-			positions := &kb.PositionState{Have: [][2]int64{{45, 59}}}
-			st := kb.HistoryState{State: kb.HistoryDeferred, DeferredReason: reason, Cursor: "45", Filter: filter, Positions: positions}
+			filter := &kbwire.AnchorFilterState{Ring: []kbwire.SourceMessage{{Text: "buffered"}}}
+			positions := &kbwire.PositionState{Have: [][2]int64{{45, 59}}}
+			st := kbwire.HistoryState{State: kbwire.HistoryDeferred, DeferredReason: reason, Cursor: "45", Filter: filter, Positions: positions}
 			releaseDeferred(&st)
-			if st.State != kb.HistoryRunning || st.DeferredReason != "" {
+			if st.State != kbwire.HistoryRunning || st.DeferredReason != "" {
 				t.Fatalf("release failed: %+v", st)
 			}
 			if reason == "visibility_excluded" {
@@ -256,20 +256,20 @@ func TestHistoryReleaseOnlyInvalidatesExcludedCheckpoint(t *testing.T) {
 }
 
 func TestHistoryLocalGapRechecksBeforeFilterFlush(t *testing.T) {
-	for _, state := range []string{kb.HistoryDeferred, kb.HistoryUnreadable} {
+	for _, state := range []string{kbwire.HistoryDeferred, kbwire.HistoryUnreadable} {
 		t.Run(state, func(t *testing.T) {
 			ht, w, st := proofFixture(t)
 			buffered := ht.src.convs["g"][101]
 			buffered.Mentioned = true
-			st.Cursor, st.State, st.DeferredReason, st.Deferred = "101", kb.HistoryDeferred, "local_gap", 1
-			st.Filter = &kb.AnchorFilterState{Ring: []kb.SourceMessage{buffered}}
+			st.Cursor, st.State, st.DeferredReason, st.Deferred = "101", kbwire.HistoryDeferred, "local_gap", 1
+			st.Filter = &kbwire.AnchorFilterState{Ring: []kbwire.SourceMessage{buffered}}
 			st.Positions = nil
 			releaseDeferred(st)
 			ht.src.hook = func(_ int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 				if q.Before != "101" {
 					t.Fatalf("lost resume cursor: %+v", q)
 				}
-				if state == kb.HistoryDeferred {
+				if state == kbwire.HistoryDeferred {
 					return connectorwire.HistoryPage{Deferred: true, DeferredReason: "visibility_excluded"}, nil, true
 				}
 				return connectorwire.HistoryPage{Unreadable: true}, nil, true
@@ -282,7 +282,7 @@ func TestHistoryLocalGapRechecksBeforeFilterFlush(t *testing.T) {
 				saved.Filter.Ring[0].ID != buffered.ID || saved.Written != 0 || ht.text("g") != "" {
 				t.Fatalf("denied page consumed buffered context: %+v", saved)
 			}
-			if state == kb.HistoryDeferred && saved.DeferredReason != "visibility_excluded" {
+			if state == kbwire.HistoryDeferred && saved.DeferredReason != "visibility_excluded" {
 				t.Fatal("lost visibility exclusion")
 			}
 		})
@@ -343,12 +343,12 @@ func TestHistoryNonemptyAroundProof(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ht, w, st := proofFixture(t)
 			st.Positions.Anchors[0].Mine = false
-			ht.selection(func(s *kb.Selection) {
+			ht.selection(func(s *testSelection) {
 				s.Messages = *historyMessages(t, intPtr(50), intPtr(tc.span), false)
 			})
 			ht.plan(true, nil)
-			sel, ret := Selection(ht.e)
-			w.need = Need(sel, ret, testSource, w.chat)
+			sel := ht.e.Selection()
+			w.need = Need(sel, testSource, w.chat)
 			ht.src.hook = func(_ int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 				if q.Around != "100" {
 					t.Fatalf("query %+v", q)

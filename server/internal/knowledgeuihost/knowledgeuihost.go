@@ -1,6 +1,6 @@
 // Package knowledgeuihost is the seam between the core and the knowledge history import's module
 // (internal/modules/knowledge-history, docs/architecture/core-and-modules.md "Knowledge history import"): what the core asks of the module (Layer) and what the module
-// asks of the core (Host), each in terms both sides name (the standard library, the knowledge base, the contracts).
+// asks of the core (Host), each in terms both sides name (the standard library and the contracts).
 // The composition root (internal/modules/all) provides the module in the init of its file, under the module's build
 // constraint; without it nothing is provided and the core runs with no such layer: no history import, its tools and
 // its chat lists. The owner's consent plan, the STOP record and the import checkpoint are the core's
@@ -20,7 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
@@ -54,21 +53,17 @@ type Host interface {
 	Logf(format string, args ...any)
 	Lang(ctx context.Context) i18n.Lang
 	Location(ctx context.Context) *time.Location
-	// Engine is the knowledge base open now; WritableEngine the same only when it can be written.
-	Engine(ctx context.Context) (*kb.Engine, error)
-	WritableEngine(ctx context.Context) (*kb.Engine, error)
-	// Settings are the knowledge base's settings; History its history import's while the knowledge base is on and
-	// writable (nil otherwise).
-	Settings(ctx context.Context) *assistantwire.KBSettings
+	// HistoryAssets exposes only the history import operations on the open archive.
+	HistoryAssets(ctx context.Context) (assistantwire.KBHistoryAssets, error)
+	HistorySettings(ctx context.Context) *assistantwire.KBHistory
 	History(ctx context.Context) *assistantwire.KBHistory
-	// Connected: the manager is connected to the hub; Current is the knowledge base open now (nil: none).
+	// Connected: the manager is connected to the hub.
 	Connected() bool
-	Current() *kb.Engine
 	// Wake has the core's import loop look again now.
 	Wake()
 	// Notify pushes the import's notice to the owner.
 	Notify(ctx context.Context, title, body string)
-	UpdateSelection(ctx context.Context, f func(*kb.Selection) (bool, error)) (*kb.Selection, error)
+	EditHistory(ctx context.Context, source string, edit assistantwire.KBHistoryEdit) error
 	RefreshNames(ctx context.Context, connector string, chats []connectorwire.HistoryChat)
 	// The connectors' archives, through the hub (connectors.*).
 	Archives(ctx context.Context) ([]assistantwire.ArchiveSource, error)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -441,4 +442,37 @@ func TestHistoryAnchorsFiftyPageWritesStayProportionalToNewData(t *testing.T) {
 	if large > small+small/5+4096 {
 		t.Fatalf("page deltas grew with the existing store: small=%d large=%d", small, large)
 	}
+}
+
+func TestHistoryAnchorJournalKeepsLegacySourcePath(t *testing.T) {
+	data := t.TempDir()
+	const source = "..a/b..."
+	path := filepath.Join(Dir(data), "anchors-a_b.json")
+	c := anchorJournalTestCache()
+	c.Source = source
+	if err := writeJSONFile(path, c); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := loadHistoryAnchors(data, source)
+	if err != nil || restored == nil {
+		t.Fatalf("read legacy anchors: %v", err)
+	}
+	c.Format = 1 // The reader upgrades a legacy snapshot in memory.
+	assertAnchorStateEqual(t, restored, c)
+	for i, cursor := range []string{"resume", "next/+=="} {
+		restored.Years[0].Periods[0].Cursor = cursor
+		aggregateHistoryAnchorYear(&restored.Years[0])
+		if err := saveHistoryAnchors(data, source, restored, c.Since.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(raw, []byte("next/+==")) || restored.appendBytes == 0 {
+		t.Fatalf("expected a journal delta at the original path: %v", err)
+	}
+	got, err := loadHistoryAnchors(data, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAnchorStateEqual(t, got, restored)
 }

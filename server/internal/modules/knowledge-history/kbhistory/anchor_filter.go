@@ -1,17 +1,20 @@
-package kb
+package kbhistory
 
 import (
+	"cmp"
 	"slices"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // AnchorSpan is how many messages an anchor import keeps on each side of an anchor.
 const AnchorSpan = 50
 
-// AnchorFilter picks what an anchor import keeps from a conversation read backwards (newest to oldest), for sources
+// anchorFilter picks what an anchor import keeps from a conversation read backwards (newest to oldest), for sources
 // that cannot search for the anchors: each anchor (a message Anchor says is one: the owner's own, one that mentions
 // the owner) with the Span messages newer than it and the Span older. Windows that overlap or touch merge by
-// themselves; what falls between them is counted, never kept, and marked by one omission line (OmissionLine) in
+// themselves; what falls between them is counted, never kept, and marked by one omission line (kbwire.OmissionLine) in
 // each gap, including the gap before the newest window. Nothing is marked after the oldest window until Flush, and
 // a conversation without any anchor gets no line at all (no chat is made out of nothing).
 //
@@ -27,60 +30,24 @@ const AnchorSpan = 50
 //
 // It holds at most the largest configured span messages, and its state (State) is plain data to keep between pages,
 // so an import resumes mid-window after a restart.
-type AnchorFilter struct {
-	Anchor        func(SourceMessage) bool
-	MentionAnchor func(SourceMessage) bool
-	Keep          func(SourceMessage) bool
-	Kept          func(SourceMessage)
+type anchorFilter struct {
+	Anchor        func(kbwire.SourceMessage) bool
+	MentionAnchor func(kbwire.SourceMessage) bool
+	Keep          func(kbwire.SourceMessage) bool
+	Kept          func(kbwire.SourceMessage)
 	// NearMine/NearMention, when set, are called for every message the filter keeps inside an anchor window of the
 	// corresponding class (the anchor itself and its context messages). A message inside both classes' windows is
 	// reported to both.
-	NearMine    func(SourceMessage)
-	NearMention func(SourceMessage)
+	NearMine    func(kbwire.SourceMessage)
+	NearMention func(kbwire.SourceMessage)
 	Span        int // 0: AnchorSpan; negative: none (an anchor is kept alone)
 	MentionSpan int // the mention class's span; 0 with MentionAnchor set behaves as AnchorSpan (callers pass a positive span)
-	st          AnchorFilterState
+	st          kbwire.AnchorFilterState
 }
 
-// AnchorFilterState is an AnchorFilter between pages (HistoryState.Filter).
-type AnchorFilterState struct {
-	// Ring: the messages newer than the one read last that are not kept (yet), newest first, at most the largest
-	// span: they are kept if an anchor comes within that span.
-	Ring []SourceMessage `json:"ring,omitempty"`
-	// Older: how many more messages are kept on the older side of the last owner (mine-class) anchor. It is the
-	// original single counter and stays JSON-compatible with state files written before the second anchor class.
-	Older int `json:"older,omitempty"`
-	// OlderMention: how many more messages are kept on the older side of the last mention-class anchor. It is an
-	// independent counter so overlapping mine and mention windows never truncate each other; a message in both
-	// remaining ranges is reported to both near callbacks.
-	OlderMention int `json:"older_mention,omitempty"`
-	// Omitted and OmittedAt: the messages of the current gap left out so far, and the time of the oldest of them.
-	Omitted   int       `json:"omitted,omitempty"`
-	OmittedAt time.Time `json:"omitted_at,omitzero"`
-	// Windows: anchors' windows kept so far (merged ones count once); Kept: messages kept on their own (Keep). Read,
-	// Dropped: messages pushed, and left out.
-	Windows int `json:"windows,omitempty"`
-	Kept    int `json:"kept,omitempty"`
-	Read    int `json:"read,omitempty"`
-	Dropped int `json:"dropped,omitempty"`
-}
-
-// clean is the state without what must not be written to disk: senders' identity hints are raw and kept in memory
-// only (kbwire.SourceMessage), so buffered messages are kept without them.
-func (st AnchorFilterState) clean() AnchorFilterState {
-	if len(st.Ring) == 0 {
-		return st
-	}
-	st.Ring = slices.Clone(st.Ring)
-	for i := range st.Ring {
-		st.Ring[i].SenderHandles = nil
-	}
-	return st
-}
-
-// NewAnchorFilter is a filter that picks anchors with anchor, resuming from st (nil: a new import).
-func NewAnchorFilter(anchor func(SourceMessage) bool, span int, st *AnchorFilterState) *AnchorFilter {
-	f := &AnchorFilter{Anchor: anchor, Span: span}
+// newAnchorFilter is a filter that picks anchors with anchor, resuming from st (nil: a new import).
+func newAnchorFilter(anchor func(kbwire.SourceMessage) bool, span int, st *kbwire.AnchorFilterState) *anchorFilter {
+	f := &anchorFilter{Anchor: anchor, Span: span}
 	if st != nil {
 		f.st = *st
 		f.st.Ring = slices.Clone(st.Ring)
@@ -89,24 +56,24 @@ func NewAnchorFilter(anchor func(SourceMessage) bool, span int, st *AnchorFilter
 }
 
 // span is the owner-anchor class's context width on each side (negative Span: the anchor alone).
-func (f *AnchorFilter) span() int {
+func (f *anchorFilter) span() int {
 	if f.Span < 0 {
 		return 0
 	}
-	return or(f.Span, AnchorSpan)
+	return cmp.Or(f.Span, AnchorSpan)
 }
 
 // mentionSpanWidth is the mention-anchor class's context width on each side.
-func (f *AnchorFilter) mentionSpanWidth() int {
+func (f *anchorFilter) mentionSpanWidth() int {
 	if f.MentionSpan < 0 {
 		return 0
 	}
-	return or(f.MentionSpan, AnchorSpan)
+	return cmp.Or(f.MentionSpan, AnchorSpan)
 }
 
 // ringCap is how many buffered newer messages the ring may hold: the largest active window width, so a later anchor
 // of either class finds its full newer side.
-func (f *AnchorFilter) ringCap() int {
+func (f *anchorFilter) ringCap() int {
 	cap := f.span()
 	if f.MentionAnchor != nil {
 		cap = max(cap, f.mentionSpanWidth())
@@ -115,7 +82,7 @@ func (f *AnchorFilter) ringCap() int {
 }
 
 // near reports a window-kept message to the class's near callback, when one is set.
-func (f *AnchorFilter) near(m SourceMessage, mine bool) {
+func (f *anchorFilter) near(m kbwire.SourceMessage, mine bool) {
 	if mine {
 		if f.NearMine != nil {
 			f.NearMine(m)
@@ -128,13 +95,13 @@ func (f *AnchorFilter) near(m SourceMessage, mine bool) {
 }
 
 // State is the filter's state to keep between pages (with the buffered messages' identity hints left out).
-func (f *AnchorFilter) State() AnchorFilterState { return f.st.clean() }
+func (f *anchorFilter) State() kbwire.AnchorFilterState { return f.st.Clean() }
 
 // Push takes the next page read backwards: pages come newest first, but each page's messages oldest first (as
 // sources return a page). It returns what to write: the kept messages and the omission lines of the gaps that
 // closed, oldest first (WriteHistory takes them in any order, but within a minute this order is the one written).
-func (f *AnchorFilter) Push(page []SourceMessage) []SourceMessage {
-	var out []SourceMessage // newest first while it is built
+func (f *anchorFilter) Push(page []kbwire.SourceMessage) []kbwire.SourceMessage {
+	var out []kbwire.SourceMessage // newest first while it is built
 	mineWidth, mentionWidth := f.span(), f.mentionSpanWidth()
 	for i := len(page) - 1; i >= 0; i-- {
 		m := page[i]
@@ -232,7 +199,7 @@ func (f *AnchorFilter) Push(page []SourceMessage) []SourceMessage {
 }
 
 // drop lets go of a message no window took: left out, or kept on its own (Keep), which ends the gap before it.
-func (f *AnchorFilter) drop(out []SourceMessage, m SourceMessage) []SourceMessage {
+func (f *anchorFilter) drop(out []kbwire.SourceMessage, m kbwire.SourceMessage) []kbwire.SourceMessage {
 	if f.Keep == nil || !f.Keep(m) {
 		f.omit(m)
 		return out
@@ -246,8 +213,8 @@ func (f *AnchorFilter) drop(out []SourceMessage, m SourceMessage) []SourceMessag
 
 // Flush ends the conversation (its start, or the text retention, was reached): what is still buffered is left out,
 // and the gap after the oldest window gets its omission line.
-func (f *AnchorFilter) Flush() []SourceMessage {
-	var out []SourceMessage // newest first while it is built
+func (f *anchorFilter) Flush() []kbwire.SourceMessage {
+	var out []kbwire.SourceMessage // newest first while it is built
 	for _, m := range f.st.Ring {
 		out = f.drop(out, m)
 	}
@@ -259,7 +226,7 @@ func (f *AnchorFilter) Flush() []SourceMessage {
 	return out
 }
 
-func (f *AnchorFilter) omit(m SourceMessage) {
+func (f *anchorFilter) omit(m kbwire.SourceMessage) {
 	f.st.Omitted++
 	f.st.Dropped++
 	f.st.OmittedAt = m.At // read newest to oldest: the last one left out is the oldest
@@ -267,11 +234,11 @@ func (f *AnchorFilter) omit(m SourceMessage) {
 
 // closeGap ends the current gap, appending its omission line when mark says a window borders it (Flush of a
 // conversation without anchors writes nothing).
-func (f *AnchorFilter) closeGap(out []SourceMessage, mark bool) []SourceMessage {
+func (f *anchorFilter) closeGap(out []kbwire.SourceMessage, mark bool) []kbwire.SourceMessage {
 	if f.st.Omitted > 0 && mark {
 		// The oldest message left out stamps the line: it sorts after the older window (same batch, written in order)
 		// and before the newer one, which shares its minute only when the whole gap does.
-		out = append(out, OmissionLine(f.st.OmittedAt, f.st.Omitted))
+		out = append(out, kbwire.OmissionLine(f.st.OmittedAt, f.st.Omitted))
 	}
 	f.st.Omitted, f.st.OmittedAt = 0, time.Time{}
 	return out

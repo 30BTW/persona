@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // ---- the log and the status ----
@@ -84,7 +84,7 @@ type historyChatStatus struct {
 	Read     int    `json:"read"`
 	Written  int    `json:"written"`
 	Deferred int    `json:"deferred,omitempty"`
-	// RetryWaiting: the chat is still running after a page asked to be read again (kb.HistoryState.Retries > 0),
+	// RetryWaiting: the chat is still running after a page asked to be read again (kbwire.HistoryState.Retries > 0),
 	// so it waits for its retry. The key stays "retrying" in status.json.
 	RetryWaiting bool      `json:"retrying,omitempty"`
 	Reason       string    `json:"reason,omitempty"`
@@ -102,10 +102,10 @@ func (st *SourceStatus) recomputeTotals() {
 		if c.RetryWaiting {
 			st.RetryChats++
 		}
-		if c.State == kb.HistoryError {
+		if c.State == kbwire.HistoryError {
 			st.ErrorChats++
 		}
-		if c.State == kb.HistoryDeferred {
+		if c.State == kbwire.HistoryDeferred {
 			st.DeferredChats++
 		}
 	}
@@ -191,7 +191,7 @@ func (d *historyDriver) setStatus(source string, f func(*SourceStatus)) {
 // recordChatProgress mirrors a saved chat state into status.json under the log's hashed chat reference, never the
 // raw source id. It is best effort, like every status update: the state file, not this mirror, decides where the
 // import resumes.
-func (d *historyDriver) recordChatProgress(filing, rawID string, st kb.HistoryState) {
+func (d *historyDriver) recordChatProgress(filing, rawID string, st kbwire.HistoryState) {
 	id := historyHash(d.key, filing, rawID)
 	if d.source == "" || id == "" {
 		return
