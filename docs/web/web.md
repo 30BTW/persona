@@ -3754,8 +3754,9 @@ resumes the conversation's earlier session of it.
   after none waits asks). The dialog: "Switch Agent?", "The new Agent engine continues through a handoff summary, so
   reasoning and other content cannot be guaranteed to carry over perfectly; switching back still lets you continue the
   original engine's session. Switching also interrupts the prompt cache once and may increase token usage.", a "Don't
-  remind me again" checkbox, then **Switch Agent** and **Keep Current Agent** (in that order). The panel stays open under
-  it; **Keep Current Agent**, Escape, the backdrop and Back keep everything as it was; **Switch Agent** records the pick and
+  remind me again" checkbox, then **Keep Current Agent** and **Switch Agent**, laid out as every other confirmation (the
+  shared `Dialog` title, `text-meta` text, the primary action last; #32076). The panel stays open under
+  it; **Keep Current Agent**, the close button, Escape, the backdrop and Back keep everything as it was; **Switch Agent** records the pick and
   closes the panel. "Don't remind me again" is kept in this browser only when ticked and confirmed
   (`persona.engineSwitch.skipConfirm`; removing it brings the question back).
 - **Recording**: the same `POST …/modes {"launcher", "from", "model"?, "effort"?}` as a switch to another launcher; the node
