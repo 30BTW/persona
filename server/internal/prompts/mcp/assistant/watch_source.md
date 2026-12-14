@@ -24,7 +24,7 @@ Create, list, pause, resume, or delete deterministic watch rules over mail, Lark
     },
     "external_ref": {
       "type": "object",
-      "description": "Source to watch. Mail: provider mail with channel set to the account ID from mail_accounts (optional container mailbox). Lark: provider lark with optional container {kind: chat, id: oc_...} and item thread. GitHub: provider github with optional container {kind: repository, id: owner/repo} and item pull_request/issue. Subscription: provider subscription with optional container {kind: source, id: <source_id>}.",
+      "description": "Source to watch. Mail: provider mail with channel set to the account ID from mail_accounts (optional container mailbox). Lark: provider lark with optional container {kind: chat, id: oc_... or numeric chat ID} and item thread. GitHub: provider github with optional container {kind: repository, id: owner/repo} and item pull_request/issue. Subscription: provider subscription with optional container {kind: source, id: <source_id>}.",
       "properties": {
         "provider": {
           "type": "string",
