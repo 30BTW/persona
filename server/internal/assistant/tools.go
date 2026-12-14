@@ -1114,6 +1114,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			// SecretEnv: environment variables the Agent gets from secret providers, by reference, after the user
 			// approves on the phone (secret_handoff.go).
 			SecretEnv map[string]string `json:"secret_env"`
+			// RolePipeline: start this Agent as the first stage of a collaboration-role pipeline. The Agent's first
+			// prompt is that stage's prompt; the durable document is written once the Agent is linked.
+			RolePipeline *assistantwire.RolePipelinePlanSpec `json:"role_pipeline"`
 		}
 		if err := checkSecretEnvArg(args); err != nil {
 			return "", fmt.Errorf("%w; no agent was started", err)
@@ -1139,6 +1142,18 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", fmt.Errorf("%w; no agent was started", models.CheckStartHostName(a.Host))
 		}
 		a.Pool = strings.TrimSpace(a.Pool)
+		var rolePipeline *assistantwire.RolePipelineStartRequest
+		if a.RolePipeline != nil && a.RolePipeline.Enabled && s.rolePipelineOn(ctx) {
+			in, enabled := rolePipelineStartRequest(a.RolePipeline, s.collaborationRoles(ctx))
+			if enabled {
+				preview, err := normalizeRolePipeline("agent-start", a.Prompt, in, maxReworkRoundsOf(s.settings(ctx)), time.Now(), s.collaborationRoles(ctx))
+				if err != nil {
+					return "", fmt.Errorf("the role pipeline is not valid; no agent was started: %w", err)
+				}
+				a.Prompt = preview.Stages[0].Prompt
+				rolePipeline = &in
+			}
+		}
 		origin := s.callerOrigin(ctx, self)
 		intent := PlanTask{Prompt: a.Prompt, DistinctFrom: a.DistinctFrom}
 		if err := s.ensureTodosLoaded(ctx); err != nil {
@@ -1607,6 +1622,17 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		closedDuringStart, linkErr := s.linkStartedAgentTask(ctx, task, am, a.Cwd, res.Session.SessionID, cmp.Or(res.Session.Agent, fit.Snapshot), startRun)
 		warning := agentStartTaskWarning(closedDuringStart, linkErr)
 		note += dispatchcap.EchoLaunchPermission(params, resolved.Capability, resolved.LegacyMode)
+		if rolePipeline != nil && linkErr == nil {
+			// The Agent already runs on the first stage's prompt (a.Prompt above), so write the document without
+			// sending it again and bind this session to Stage 0. Every later receipt advances the same production
+			// dispatch path.
+			if saved, perr := s.createRolePipelineDocument(ctx, task, *rolePipeline, time.Now()); perr != nil {
+				warning += " The role pipeline was not recorded: " + clip(oneLine(perr.Error()), 160) + "."
+			} else if saved != nil && len(saved.Stages) > 0 {
+				st := saved.Stages[0]
+				s.bindRoleStageSession(ctx, task.ID, 0, am.ID, res.Session.SessionID, cmp.Or(res.Session.Agent, fit.Snapshot), st.Model, a.Cwd, st.ReadOnly, st.Worktree, time.Now())
+			}
+		}
 		return finish(fmt.Sprintf("Started on %s in %s: session %s, a task of this conversation (its card is in the conversation; "+
 			"%s).%s", am.Name, a.Cwd, res.Session.SessionID, told, note) + warning + dups), nil
 	}

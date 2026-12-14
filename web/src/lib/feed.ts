@@ -113,6 +113,8 @@ export interface PlanTask {
   covered_by?: PlanTaskCoveredBy;
   /** Whether this task was skipped or automatically covered on start/reconciliation. */
   skipped?: boolean;
+  /** collaboration_roles: run this task through a capability-driven role pipeline when the plan starts. */
+  role_pipeline?: import("./role-pipeline").RolePipelinePlanSpec;
 }
 
 export interface PlanStartOptions {
@@ -998,7 +1000,7 @@ onHubEvent("task_plan", (m) => {
 // ── actions ──
 
 /** The fields of a plan's task "Edit" lets the user change before it starts (iOS PlanEditSheet), ultracode included (#12). */
-export type PlanTaskEdit = Pick<PlanTask, "title" | "machine" | "cwd" | "model" | "permission" | "prompt" | "workspace"> & { ultracode: boolean };
+export type PlanTaskEdit = Pick<PlanTask, "title" | "machine" | "cwd" | "model" | "permission" | "prompt" | "workspace" | "role_pipeline"> & { ultracode: boolean };
 
 /**
  * The header naming the manager of conversation, for what its feed offers (a plan, a briefing's question): the routes

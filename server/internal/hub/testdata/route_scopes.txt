@@ -250,6 +250,7 @@ assistant.ask        GET /api/v1/assistant/capabilities
 -                    GET /api/v1/assistant/captures
 -                    GET /api/v1/assistant/cli-capabilities
 -                    GET /api/v1/assistant/conversation-projects
+-                    GET /api/v1/assistant/collaboration-roles
 -                    GET /api/v1/assistant/conversation-switches/{batch}
 -                    GET /api/v1/assistant/conversations/{id}/always
 spaces               GET /api/v1/assistant/conversations/{id}/categories
@@ -620,6 +621,7 @@ agents.archive_idle  GET /api/v1/sessions/archive-idle/audit
 agents.read          GET /api/v1/sessions/archived
 -                    GET /api/v1/sessions/content-search
 -                    GET /api/v1/sessions/{mid}/{sid}/agent-messages
+-                    GET /api/v1/sessions/{mid}/{sid}/checkpoints
 agents.read          GET /api/v1/sessions/{mid}/{sid}/info
 agents.read          GET /api/v1/sessions/{mid}/{sid}/items
 agents.read          GET /api/v1/sessions/{mid}/{sid}/items/{iid}/full
@@ -675,6 +677,7 @@ todos.read           GET /api/v1/todos/{id}/decisions
 -                    GET /api/v1/todos/{id}/handoffs
 -                    GET /api/v1/todos/{id}/images/{image}
 -                    GET /api/v1/todos/{id}/journey
+-                    GET /api/v1/todos/{id}/pipeline
 todos.read           GET /api/v1/todos/{id}/repositories
 todos.read           GET /api/v1/todos/{id}/timeline
 -                    GET /api/v1/todos/{id}/trace
@@ -1228,6 +1231,10 @@ todos.write          POST /api/v1/todos/{id}/decisions
 -                    POST /api/v1/todos/{id}/merge
 -                    POST /api/v1/todos/{id}/reconcile/confirm
 -                    POST /api/v1/todos/{id}/reconcile/dismiss
+-                    POST /api/v1/todos/{id}/pipeline
+-                    POST /api/v1/todos/{id}/pipeline/cancel
+-                    POST /api/v1/todos/{id}/pipeline/hot-swap
+-                    POST /api/v1/todos/{id}/pipeline/receipt
 -                    POST /api/v1/todos/{id}/retry
 -                    POST /api/v1/todos/{id}/send-result
 -                    POST /api/v1/todos/{id}/split
@@ -1281,6 +1288,7 @@ todos.write          POST /api/v1/todos/{id}/workspace-naming/preview
 -                    PUT /api/v1/assistant/capabilities/pinning
 -                    PUT /api/v1/assistant/capabilities/tool-surface
 -                    PUT /api/v1/assistant/conversation-groups
+-                    PUT /api/v1/assistant/collaboration-roles
 spaces               PUT /api/v1/assistant/conversations/{id}/categories
 -                    PUT /api/v1/assistant/conversations/{id}/group
 -                    PUT /api/v1/assistant/conversations/{id}/model

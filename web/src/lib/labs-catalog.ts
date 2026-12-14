@@ -1,6 +1,7 @@
 import type { AssistantInfo } from "./types";
 
-export const ASSISTANT_LABS = ["timeline_highlights", "collaboration_roles", "agents_highlights"] as const;
+export const COLLABORATION_WORKSPACE_LABS_ID = "collaboration_workspace";
+export const ASSISTANT_LABS = ["timeline_highlights", "collaboration_roles", "agents_highlights", COLLABORATION_WORKSPACE_LABS_ID] as const;
 export const UI_LABS = [
   "focused_directions", "task_detail_tabs", "rpg_role_icons",
   "todo_detail_layout", "verify_drawer", "review_report", "sidebar_keep_place", "code_projects",
@@ -19,13 +20,17 @@ export const TERMINAL_LABS_ID = "terminal";
 export const TERMINAL_LOCAL_OUTPUT_LABS_ID = "terminal-local-output";
 export const LABS_CATALOG = [...ASSISTANT_LABS, ...UI_LABS, TERMINAL_LABS_ID, TERMINAL_LOCAL_OUTPUT_LABS_ID] as const;
 export type LabId = (typeof LABS_CATALOG)[number];
-export type LabSettings = Pick<AssistantInfo, (typeof ASSISTANT_LABS)[number] | UILabId>;
+export type LabSettings = Pick<AssistantInfo, "timeline_highlights" | "collaboration_roles" | "agents_highlights" | UILabId>
+  & Partial<Pick<AssistantInfo, "workspace_checkpoint_rewind">>;
 export interface TerminalLabsSettings {
   webgl: boolean;
   localOutput: boolean;
 }
 
 function isAvailable(id: LabId, settings: LabSettings): boolean {
+  if (id === COLLABORATION_WORKSPACE_LABS_ID) {
+    return typeof settings.collaboration_roles === "boolean" || typeof settings.workspace_checkpoint_rewind === "boolean";
+  }
   return id === TERMINAL_LABS_ID || id === TERMINAL_LOCAL_OUTPUT_LABS_ID || settings[id] !== undefined;
 }
 
@@ -41,5 +46,9 @@ export function isUnseenLab(id: LabId, settings: LabSettings, terminal: Terminal
   if (!isAvailable(id, settings) || seen.includes(id) || pending.includes(id)) return false;
   if (id === TERMINAL_LABS_ID) return !terminal.webgl;
   if (id === TERMINAL_LOCAL_OUTPUT_LABS_ID) return !terminal.localOutput;
-  return settings[id] !== true && !(settings[id] === null && UI_LABS.some((lab) => lab === id && localUILabChoice(lab)));
+  if (id === COLLABORATION_WORKSPACE_LABS_ID) {
+    return settings.collaboration_roles !== true && settings.workspace_checkpoint_rewind !== true;
+  }
+  const value = settings[id];
+  return value !== true && !(value === null && UI_LABS.some((lab) => lab === id && localUILabChoice(lab)));
 }

@@ -55,6 +55,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		ExpectedAgentsHighlights     *bool                             `json:"expected_agents_highlights"`
 		ExpectedTimelineHighlights   *bool                             `json:"expected_timeline_highlights"`
 		ExpectedReadableWorkRows     *bool                             `json:"expected_readable_work_rows"`
+		ExpectedCheckpointRewind     *bool                             `json:"expected_workspace_checkpoint_rewind"`
 		ExpectedCollaborationRoles   *bool                             `json:"expected_collaboration_roles"`
 		ExpectedCoveredByTask        *bool                             `json:"expected_covered_by_task"`
 		ExpectedVisualAnswersDensity *string                           `json:"expected_visual_answers_density"`
@@ -137,7 +138,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		in.TodosV2AutoSeen != "" || in.TodosV2PendingReviewSLAHours != nil ||
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
-		in.IntegrationsV2 != nil || in.UILabs != (assistantwire.UILabs{}) || len(resets) != 0 || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.ReadableWorkRows != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
+		in.IntegrationsV2 != nil || in.UILabs != (assistantwire.UILabs{}) || len(resets) != 0 || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.ReadableWorkRows != nil || in.WorkspaceCheckpointRewind != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
 		settings.VisualAnswersTouched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
 		in.WorktreeBuildCache != nil || in.HealthStrengthAtlas != nil || in.SidebarDerivedNav != nil ||
 		in.MemoryDreaming != nil || in.OutboundVoiceGate != nil || in.MemoryEntityNonMain != nil || in.MemoryApplicability != nil || in.MemoryHandoffStanding != nil || in.ApprovalPlainExplain != nil || in.PromptWorkerSlim != nil || in.WaitUntil != nil) && !s.explicitSettingsTarget(w, r) {
@@ -564,6 +565,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.BoolLock("work guide", in.WorkGuide, in.ExpectedWorkGuide, v.workGuideOn()),
 			settings.BoolLock("agents_highlights", in.AgentsHighlights, in.ExpectedAgentsHighlights, v.agentsHighlightsOn()),
 			settings.BoolLock("timeline_highlights", in.TimelineHighlights, in.ExpectedTimelineHighlights, v.timelineHighlightsOn()),
+			settings.BoolLock("workspace_checkpoint_rewind", in.WorkspaceCheckpointRewind, in.ExpectedCheckpointRewind, v.workspaceCheckpointRewindOn()),
 			settings.BoolLock("readable_work_rows", in.ReadableWorkRows, in.ExpectedReadableWorkRows, settings.BoolOn(v.ReadableWorkRows)),
 			settings.BoolLock("collaboration_roles", in.CollaborationRoles, in.ExpectedCollaborationRoles, v.collaborationRolesOn()),
 			settings.BoolLock("covered_by_task", in.CoveredByTask, in.ExpectedCoveredByTask, coveredByTaskOn(*v)),
@@ -768,6 +770,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.CopyBool(&v.AutoApproveReversibleSettings, in.AutoApproveReversibleSettings),
 			settings.CopyBool(&v.AgentsHighlights, in.AgentsHighlights),
 			settings.CopyBool(&v.TimelineHighlights, in.TimelineHighlights),
+			settings.CopyBool(&v.WorkspaceCheckpointRewind, in.WorkspaceCheckpointRewind),
 			settings.CopyBool(&v.ReadableWorkRows, in.ReadableWorkRows),
 			settings.CopyBool(&v.CollaborationRoles, in.CollaborationRoles),
 			settings.CopyBool(&v.HealthStrengthAtlas, in.HealthStrengthAtlas),
@@ -1014,6 +1017,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		assistantwire.LabChoiceOf(beforeTodoSettings.AutoApproveReversibleSettings) != assistantwire.LabChoiceOf(saved.AutoApproveReversibleSettings) ||
 		saved.agentsHighlightsOn() != beforeTodoSettings.agentsHighlightsOn() ||
 		saved.timelineHighlightsOn() != beforeTodoSettings.timelineHighlightsOn() ||
+		saved.workspaceCheckpointRewindOn() != beforeTodoSettings.workspaceCheckpointRewindOn() ||
 		saved.collaborationRolesOn() != beforeTodoSettings.collaborationRolesOn() ||
 		settings.VisualAnswersChanged(beforeTodoSettings.VisualAnswersDensity, saved.VisualAnswersDensity, beforeTodoSettings.IntelligentUIV1, saved.IntelligentUIV1, beforeTodoSettings.VisualAnswersLane2B, saved.VisualAnswersLane2B) ||
 		settings.BoolOn(saved.WorktreeBuildCache) != settings.BoolOn(beforeTodoSettings.WorktreeBuildCache) ||

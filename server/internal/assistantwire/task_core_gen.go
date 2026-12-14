@@ -135,6 +135,8 @@ type TaskSummary struct {
 	// Why the task is idle, on an idle task when the manager knows. Absent on other phases and from older managers: a
 	// client then shows the phase alone.
 	Idle *CoreTaskIdle `json:"idle,omitempty"`
+	// The collaboration-role pipeline projection while that Labs switch is on; absent while it is off.
+	RolePipeline *RolePipelineSummary `json:"role_pipeline,omitempty"`
 }
 
 // TaskListCounts: server-computed counts over the matching, visible tasks before pagination. Needs you is part of
@@ -152,10 +154,42 @@ type TaskList struct {
 	NextCursor TaskPageCursor `json:"next_cursor,omitempty"`
 }
 
+type RolePipelineSummarySwap struct {
+	FromRole string `json:"from_role"`
+	ToRole   string `json:"to_role"`
+}
+
+type RolePipelineSummaryStage struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Role     string `json:"role"`
+	Runtime  string `json:"runtime,omitempty"`
+	Done     bool   `json:"done,omitempty"`
+	Current  bool   `json:"current,omitempty"`
+	SentBack bool   `json:"sent_back,omitempty"`
+}
+
+type RolePipelineSummary struct {
+	State           string                     `json:"state"`
+	Current         int                        `json:"current"`
+	Total           int                        `json:"total"`
+	ReworkRounds    int                        `json:"rework_rounds"`
+	MaxReworkRounds int                        `json:"max_rework_rounds"`
+	Stages          []RolePipelineSummaryStage `json:"stages"`
+	LastHead        string                     `json:"last_head,omitempty"`
+	LastArtifact    string                     `json:"last_artifact,omitempty"`
+	LastFinding     string                     `json:"last_finding,omitempty"`
+	LastSwap        *RolePipelineSummarySwap   `json:"last_swap,omitempty"`
+	UpdatedAt       time.Time                  `json:"updated_at"`
+}
+
 // taskCoreDefs makes a value of each definition, for tests that read examples by definition name.
 var taskCoreDefs = map[string]func() any{
-	"CoreTaskIdle":   func() any { return new(CoreTaskIdle) },
-	"TaskSummary":    func() any { return new(TaskSummary) },
-	"TaskListCounts": func() any { return new(TaskListCounts) },
-	"TaskList":       func() any { return new(TaskList) },
+	"CoreTaskIdle":             func() any { return new(CoreTaskIdle) },
+	"TaskSummary":              func() any { return new(TaskSummary) },
+	"TaskListCounts":           func() any { return new(TaskListCounts) },
+	"TaskList":                 func() any { return new(TaskList) },
+	"RolePipelineSummarySwap":  func() any { return new(RolePipelineSummarySwap) },
+	"RolePipelineSummaryStage": func() any { return new(RolePipelineSummaryStage) },
+	"RolePipelineSummary":      func() any { return new(RolePipelineSummary) },
 }

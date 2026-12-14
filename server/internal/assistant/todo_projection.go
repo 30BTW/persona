@@ -120,6 +120,7 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 	manager := s.taskManagerID()
 	visitTask := func(i int, view assistantwire.TodoSummary, wait *assistantwire.TodoWait, _ string, blocker assistantwire.TodoBlockerID) {
 		task := taskview.Summary(manager, &facts[i], view, wait, blocker != "")
+		task.RolePipeline = list[i].RolePipeline
 		task.Wait = taskview.NameBlockedBy(task.Wait, list[i].ActiveBlockers, nil)
 		p.tasks[i].summary, p.tasks[i].view, p.tasks[i].wait, p.tasks[i].nextChangeAt = task, view, wait, view.NextChangeAt
 	}

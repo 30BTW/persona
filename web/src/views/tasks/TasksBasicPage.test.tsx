@@ -271,6 +271,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+
 describe("TasksBasicPage", () => {
   // Round 2 review finding 5: a three-digit Needs-you count must not clip the label or overflow the
   // track at the narrow pane widths (about 260 px) and 390 px. jsdom performs no layout, so this

@@ -1,5 +1,5 @@
 import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
-import { useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { t } from "../../i18n";
 import { assistantEntries } from "../../lib/assistant-entries";
 import { useFeed } from "../../lib/feed";
@@ -15,6 +15,8 @@ import { progressOf, statusOf, TaskMark, useTaskLookup } from "../assistant/Task
 import { NeedsYouBody, taskStateLook } from "../assistant/TaskRows";
 import { TaskRowFrame, TaskRowLine } from "../assistant/TaskRowFrame";
 
+const RolePipelineMiniRail = lazy(() => import("../assistant/RolePipelineMiniRail"));
+
 export function conversationTasks(todos: readonly Todo[], sid: string, manager: string, fallbackManager: string) {
   return todos.filter((todo) => (todo.manager ?? fallbackManager) === manager &&
     (todo.origin === sid || todo.supervision?.supervisor === sid));
@@ -23,6 +25,7 @@ export function conversationTasks(todos: readonly Todo[], sid: string, manager: 
 export function ConversationTasksPanel({ sid, manager, onClose }: { sid: string; manager: string; onClose: () => void }) {
   const rpgIcons = useRpgRoleIcons();
   const todos = useStore((s) => conversationTasks(s.todos, sid, manager, defaultManager()));
+  const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
   const loaded = useStore((s) => s.todosLoaded);
   const error = useStore((s) => s.todosError);
   const lookup = useTaskLookup();
@@ -49,6 +52,7 @@ export function ConversationTasksPanel({ sid, manager, onClose }: { sid: string;
         <div className="flex flex-col gap-2">
           {needsYou.map((item) => <div key={item.key}>
             <NeedsYouBody item={item} onOpenChat={onClose} />
+            {rolesOn && item.kind === "task" && item.todo.role_pipeline && <Suspense fallback={null}><RolePipelineMiniRail todo={item.todo} /></Suspense>}
           </div>)}
           {/* the trays' row, so the panel's two halves are one list and not two shapes (#24888): the row opens the
               task, and the task panel is that Agent's own chat, so the Agent needs no link of its own */}

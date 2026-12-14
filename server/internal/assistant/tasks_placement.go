@@ -605,7 +605,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		effectiveAgyMode = ""
 	}
-	taskPrompt, promptContinues := t.Prompt, t.Continues
+	taskPrompt, promptContinues := cmpOr(t.rolePrompt, t.Prompt), t.Continues
 	var handoff *TodoContextHandoff
 	freshRerun := false
 	if t.HandoffID != "" {

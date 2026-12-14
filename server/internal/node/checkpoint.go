@@ -282,6 +282,18 @@ func uniqueStrings(in []string) []string {
 // captureCheckpoint writes one snapshot commit for session. turn zero chooses the next turn after the refs already
 // present. It returns a skip error for every expected refusal: outside Git, too large, too slow, or no index space.
 func (n *Node) captureCheckpoint(ctx context.Context, cwd, session string, turn int64) (checkpointResult, error) {
+	return n.captureCheckpointRef(ctx, cwd, session, turn, "")
+}
+
+// captureCheckpointRef is captureCheckpoint under a ref named here instead of the session's next turn: the
+// pre-restore backup. Its snapshot is pruned only when it is a turn's.
+func (n *Node) captureCheckpointRef(ctx context.Context, cwd, session string, turn int64, explicitRef string) (checkpointResult, error) {
+	return n.captureCheckpointRefLocked(ctx, cwd, session, turn, explicitRef, false)
+}
+
+// captureCheckpointRefLocked is captureCheckpointRef; assumeRepoLock skips taking the repository lock when the
+// caller already holds it (a restore writing its pre-restore snapshot).
+func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session string, turn int64, explicitRef string, assumeRepoLock bool) (checkpointResult, error) {
 	cfg := n.checkpointConfig()
 	ctx, cancel := context.WithTimeout(ctx, cfg.timeout)
 	defer cancel()
@@ -465,8 +477,10 @@ func (n *Node) captureCheckpoint(ctx context.Context, cwd, session string, turn 
 	if _, err := os.Stat(tmpPack); err != nil {
 		return fail("pack is not there")
 	}
-	repoUnlock := n.checkpointRepoLock(commonDir)
-	defer repoUnlock()
+	if !assumeRepoLock {
+		repoUnlock := n.checkpointRepoLock(commonDir)
+		defer repoUnlock()
+	}
 	gcLock, err := acquireCheckpointGCLock(commonDir)
 	if err != nil {
 		return fail(err.Error())
@@ -505,17 +519,22 @@ func (n *Node) captureCheckpoint(ctx context.Context, cwd, session string, turn 
 	if err := ctx.Err(); err != nil {
 		return fail("timed out")
 	}
-	ref := checkpointRefName(session, turn)
+	ref := explicitRef
+	if ref == "" {
+		ref = checkpointRefName(session, turn)
+	}
 	zero := strings.Repeat("0", len(commit))
 	if _, err := gitWithEnv(ctx, root, nil, "update-ref", ref, commit, zero); err != nil {
 		return fail(checkpointErrReason(ctx, err))
 	}
 	published = false
-	// The prune has its own deadline, not what the capture left of its own.
-	pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), checkpointPruneTimeout)
-	defer pcancel()
-	if err := n.pruneCheckpointRefs(pctx, root, session, cfg.keep); err != nil {
-		n.logf("checkpoint %s: prune: %v", checkpointSessionLabel(session), err)
+	if explicitRef == "" {
+		// The prune has its own deadline, not what the capture left of its own.
+		pctx, pcancel := context.WithTimeout(context.WithoutCancel(ctx), checkpointPruneTimeout)
+		defer pcancel()
+		if err := n.pruneCheckpointRefs(pctx, root, session, cfg.keep); err != nil {
+			n.logf("checkpoint %s: prune: %v", checkpointSessionLabel(session), err)
+		}
 	}
 	return checkpointResult{Ref: ref, Hash: commit, Turn: turn}, nil
 }
@@ -779,4 +798,275 @@ func gitWithEnvInput(ctx context.Context, dir string, env []string, in io.Reader
 		return out.String(), gitFailed(ctx, args, errb.String(), err)
 	}
 	return out.String(), nil
+}
+
+// ---- listing and restoring a session's turn checkpoints (Labs: workspace_checkpoint_rewind) ----
+
+// CheckpointTurnInfo is one captured turn, as the apps list it in the rewind menu.
+type CheckpointTurnInfo struct {
+	Turn      int64     `json:"turn"`
+	Ref       string    `json:"ref"`
+	Hash      string    `json:"hash"`
+	CreatedAt time.Time `json:"created_at"`
+	// Changed is how many files the turn's snapshot differs from the one before it.
+	Changed int `json:"changed"`
+}
+
+// CheckpointRestore is what restoreCheckpoint did: the files put back and the safety snapshot written first.
+type CheckpointRestore struct {
+	Turn       int64     `json:"turn"`
+	Ref        string    `json:"ref"`
+	Hash       string    `json:"hash"`
+	BackupRef  string    `json:"backup_ref"`
+	BackupHash string    `json:"backup_hash"`
+	Restored   int       `json:"restored"`
+	Removed    int       `json:"removed"`
+	Files      []string  `json:"files"`
+	At         time.Time `json:"at"`
+}
+
+// checkpointRepo is the repository root, its Git directory and the common directory shared by its worktrees.
+func (n *Node) checkpointRepo(ctx context.Context, cwd string) (root, gitDir, commonDir string, err error) {
+	dir, err := n.gitDir(cwd)
+	if err != nil {
+		return "", "", "", err
+	}
+	if _, err := os.Stat(dir); err != nil {
+		return "", "", "", errors.New("folder is not there")
+	}
+	out, err := git(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", "", "", errors.New("timed out")
+		}
+		return "", "", "", errors.New("not a Git repository")
+	}
+	root = strings.TrimSpace(out)
+	if root == "" {
+		return "", "", "", errors.New("not a Git repository")
+	}
+	gitDir, err = git(ctx, root, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", "", "", err
+	}
+	gitDir = strings.TrimSpace(gitDir)
+	out, err = git(ctx, root, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return "", "", "", err
+	}
+	commonDir = strings.TrimSpace(out)
+	if !filepath.IsAbs(commonDir) {
+		commonDir = filepath.Join(root, commonDir)
+	}
+	return root, gitDir, filepath.Clean(commonDir), nil
+}
+
+// checkpointSessionCwd is the session's working folder: cwd when the caller named one, else the node's own state.
+func (n *Node) checkpointSessionCwd(session, cwd string) string {
+	if cwd != "" {
+		return cwd
+	}
+	if n.state != nil {
+		if st, ok := n.state.get(session); ok {
+			return st.Cwd
+		}
+	}
+	return ""
+}
+
+// listCheckpoints reads the turn refs of a session, oldest first. A ref whose object is missing (a crashed writer,
+// a foreign pruner) is left out rather than listed as restorable.
+func (n *Node) listCheckpoints(ctx context.Context, session, cwd string) ([]CheckpointTurnInfo, error) {
+	if strings.TrimSpace(session) == "" {
+		return nil, errors.New("session is required")
+	}
+	cwd = n.checkpointSessionCwd(session, cwd)
+	if cwd == "" {
+		return nil, errors.New("the session has no known folder")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	root, _, commonDir, err := n.checkpointRepo(ctx, cwd)
+	if err != nil {
+		return nil, err
+	}
+	unlock := n.checkpointRepoLock(commonDir)
+	defer unlock()
+	refs, err := checkpointRefs(ctx, root, session)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CheckpointTurnInfo, 0, len(refs))
+	for _, r := range refs {
+		hashOut, err := git(ctx, root, "rev-parse", "--verify", "-q", r.Ref+"^{commit}")
+		if err != nil {
+			continue
+		}
+		hash := strings.TrimSpace(hashOut)
+		if hash == "" {
+			continue
+		}
+		info := CheckpointTurnInfo{Turn: r.Turn, Ref: r.Ref, Hash: hash}
+		if stamp, err := git(ctx, root, "show", "-s", "--format=%ct", hash); err == nil {
+			if sec, err := strconv.ParseInt(strings.TrimSpace(stamp), 10, 64); err == nil {
+				info.CreatedAt = time.Unix(sec, 0).UTC()
+			}
+		}
+		if changed, err := git(ctx, root, "diff-tree", "--no-commit-id", "--name-only", "--root", "-r", hash); err == nil {
+			for _, line := range strings.Split(changed, "\n") {
+				if strings.TrimSpace(line) != "" {
+					info.Changed++
+				}
+			}
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// restoreCheckpoint puts the working tree back to the snapshot commit of one turn, without touching HEAD, branches,
+// the index or commit history. A pre-restore ref keeps what was there first, so the restore itself is reversible.
+// Only files that differ from the snapshot are written or removed, so a restore does not rewrite an unchanged tree.
+func (n *Node) restoreCheckpoint(ctx context.Context, session string, turn int64, cwd string) (CheckpointRestore, error) {
+	if strings.TrimSpace(session) == "" || turn <= 0 {
+		return CheckpointRestore{}, errors.New("session and a positive turn are required")
+	}
+	cwd = n.checkpointSessionCwd(session, cwd)
+	if cwd == "" {
+		return CheckpointRestore{}, errors.New("the session has no known folder")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	root, gitDir, commonDir, err := n.checkpointRepo(ctx, cwd)
+	if err != nil {
+		return CheckpointRestore{}, err
+	}
+	// One restore or capture per repository at a time: the backup and the restore must see the same working tree.
+	unlock := n.checkpointRepoLock(commonDir)
+	defer unlock()
+	refs, err := checkpointRefs(ctx, root, session)
+	if err != nil {
+		return CheckpointRestore{}, err
+	}
+	var target *checkpointRef
+	for i := range refs {
+		if refs[i].Turn == turn {
+			target = &refs[i]
+			break
+		}
+	}
+	if target == nil {
+		return CheckpointRestore{}, rewindError("checkpoint_not_found", "no checkpoint for that turn")
+	}
+	hashOut, err := git(ctx, root, "rev-parse", "--verify", "-q", target.Ref+"^{commit}")
+	if err != nil {
+		return CheckpointRestore{}, rewindError("checkpoint_not_found", "the checkpoint's commit is not there")
+	}
+	hash := strings.TrimSpace(hashOut)
+	if hash == "" || hash != target.Hash {
+		return CheckpointRestore{}, rewindError("checkpoint_not_found", "the checkpoint moved; reload and try again")
+	}
+	// The safety snapshot is written before anything on disk changes. Its ref is outside the turn sequence, so it
+	// never appears as a rewind target itself.
+	// The safety ref sits beside the turn refs, never beneath one: a turn's ref is a file, not a directory.
+	backupRef := fmt.Sprintf("refs/persona/checkpoints/%s/pre-restore-%d", checkpointSessionComponent(session), time.Now().UTC().UnixNano())
+	backup, err := n.captureCheckpointRefLocked(ctx, cwd, session, 0, backupRef, true)
+	if err != nil {
+		return CheckpointRestore{}, fmt.Errorf("could not write the pre-restore backup: %w", err)
+	}
+	restored, removed, files, err := n.applyCheckpointTree(ctx, root, gitDir, hash)
+	if err != nil {
+		// The backup is there and nothing else is promised: say what went wrong and where the before-state is.
+		return CheckpointRestore{Turn: turn, Ref: target.Ref, Hash: hash, BackupRef: backup.Ref, BackupHash: backup.Hash},
+			fmt.Errorf("restore stopped: %w (the pre-restore snapshot is %s)", err, backup.Ref)
+	}
+	sort.Strings(files)
+	return CheckpointRestore{
+		Turn: turn, Ref: target.Ref, Hash: hash, BackupRef: backup.Ref, BackupHash: backup.Hash,
+		Restored: restored, Removed: removed, Files: files, At: time.Now().UTC(),
+	}, nil
+}
+
+// removeEmptyParents removes dir and its parents while they are empty, stopping at root. A directory that holds
+// anything else is left, as are the repository's own top-level directories.
+func removeEmptyParents(root, dir string) {
+	root = filepath.Clean(root)
+	for dir != root && strings.HasPrefix(dir, root+string(filepath.Separator)) {
+		if err := os.Remove(dir); err != nil {
+			return
+		}
+		dir = filepath.Dir(dir)
+	}
+}
+
+// applyCheckpointTree writes the files that differ between the working tree and commit hash, and deletes the ones
+// the working tree has that the snapshot does not. It uses a private index throughout.
+func (n *Node) applyCheckpointTree(ctx context.Context, root, gitDir, hash string) (restored, removed int, files []string, err error) {
+	indexPath, err := os.CreateTemp(gitDir, checkpointTempPrefix("restore-index"))
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	_ = indexPath.Close()
+	_ = os.Remove(indexPath.Name())
+	env := []string{"GIT_INDEX_FILE=" + indexPath.Name()}
+	defer func() {
+		_ = os.Remove(indexPath.Name())
+		_ = os.Remove(indexPath.Name() + ".lock")
+	}()
+	if _, err := gitWithEnv(ctx, root, env, "read-tree", hash); err != nil {
+		return 0, 0, nil, err
+	}
+	treeOut, err := gitWithEnv(ctx, root, env, "ls-tree", "-r", "-z", "--name-only", hash)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	inTree := make(map[string]bool)
+	for _, p := range splitNul(treeOut) {
+		inTree[p] = true
+	}
+	// Tracked files that differ from the snapshot (changed, added, deleted), and untracked files the snapshot
+	// does not have. Ignored files are in neither: they are not the session's to restore.
+	diffOut, err := git(ctx, root, "diff", "--name-only", "-z", hash, "--")
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	changed := splitNul(diffOut)
+	othersOut, err := git(ctx, root, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	// An untracked file the snapshot kept may itself have changed since (git diff does not compare untracked files
+	// to a commit), so every untracked path is restored from the snapshot; one it never had goes.
+	for _, p := range splitNul(othersOut) {
+		changed = append(changed, p)
+	}
+	changed = uniqueStrings(changed)
+	var write []string
+	for _, p := range changed {
+		if inTree[p] {
+			write = append(write, p)
+			continue
+		}
+		// A file the snapshot does not have: it was created after the turn, so it goes.
+		full := filepath.Join(root, filepath.FromSlash(p))
+		if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return restored, removed, files, fmt.Errorf("remove %s: %w", p, err)
+		}
+		removeEmptyParents(root, filepath.Dir(full))
+		removed++
+		files = append(files, "-"+p)
+	}
+	// checkout-index takes many paths at once; batches keep the argument list bounded.
+	for start := 0; start < len(write); start += 64 {
+		end := min(start+64, len(write))
+		args := append([]string{"checkout-index", "-f", "-q", "--"}, write[start:end]...)
+		if _, err := gitWithEnv(ctx, root, env, args...); err != nil {
+			return restored, removed, files, err
+		}
+	}
+	for _, p := range write {
+		restored++
+		files = append(files, "+"+p)
+	}
+	return restored, removed, files, nil
 }

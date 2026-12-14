@@ -69,6 +69,9 @@ var supervisedStarts = map[string]string{
 	"continueTimedOut": "clearTimedOut",
 	// the owner's cross-provider handoff keeps the to-do's ledger, or adopts its ordinary owner first
 	"executeOwnerTodoHandoff": "executeOwnerTodoHandoff",
+	// a stage handoff starts the next role's Agent on a to-do whose ledger runPlanTaskStart (or agent_start's
+	// prepareAgentTask) already made; it neither replaces nor closes that supervision.
+	"handoffRoleStage": "startPlanWithReleaseOptions",
 }
 
 // startOptOuts are the start paths that stay unsupervised on purpose, with why. Each is the user's own conversation or

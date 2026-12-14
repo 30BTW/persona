@@ -6,7 +6,7 @@ import { TaskGoal, GoalReturn } from "./TaskGoal";
 // chat no longer draws (their tests still do). The chat reaches views/assistant/Tasks.tsx from the first screen, so
 // these live here and load with the trays, the side panel and the board instead (startup-preload's budget). Only lazy
 // modules and tests import this file: Tasks.tsx must not, or all of it comes back to the first screen.
-import { memo, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, memo, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { sanitizeOneLine, type QueuedRunningTask, type RowSteps } from "../../lib/assistant-overview";
 import { taskMeter, taskSubtaskMeter, type TaskCardMetadata, type TaskMeter } from "../../lib/task-cards";
@@ -55,6 +55,7 @@ const TaskDeliverables = lazyPage(() => import("./TaskDeliverables").then((m) =>
 const TaskActivityDetail = lazyPage(() => import("./TaskActivityDetail").then((m) => m.TaskActivityDetail));
 const TaskSourceLabel = lazyPage(() => import("./TaskSourceLabel").then((m) => m.TaskSourceLabel));
 const TaskWaitInfo = lazyPage(() => import("./TaskWaitInfo").then((m) => m.TaskWaitInfo));
+const RolePipelineMiniRail = lazy(() => import("./RolePipelineMiniRail"));
 export const ParkedTasks = lazyPage(() => import("./ParkedTaskRow").then((m) => m.ParkedTaskRows));
 // the Finished tray's rows, seeing one and its empty line come with its first opening, in the Parked rows' chunk (#10922)
 export const FinishedTasks = lazyPage(() => import("./ParkedTaskRow").then((m) => m.FinishedTaskRows));
@@ -162,6 +163,7 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
   const todo = useTodo(card.todo_id);
   const task = useTaskNow(todo);
   const rpgIcons = useRpgRoleIcons();
+  const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
   const plans = useFeed((s) => s.plans);
   const feed = useFeed((s) => s.feeds[conversation] ?? EMPTY_FEED);
   const planned = card.plan_id !== undefined && card.index !== undefined ? plans[card.plan_id]?.tasks[card.index] : undefined;
@@ -315,7 +317,10 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
         <Suspense fallback={null}><TaskSourceLabel todo={sourceTodo} conversation={conversation} className={SOURCE_NARROW} /></Suspense>
         <div className="min-w-0 flex-1">{subtitle}</div>
       </div> : subtitle}
-      below={shownMeter && meterLabel && <TaskProgressMeter meter={shownMeter} label={meterLabel} blocked={blocked} title={title} labelled={!subtitle} />}
+      below={<>
+        {shownMeter && meterLabel && <TaskProgressMeter meter={shownMeter} label={meterLabel} blocked={blocked} title={title} labelled={!subtitle} />}
+        {rolesOn && todo?.role_pipeline && <Suspense fallback={null}><RolePipelineMiniRail todo={todo} /></Suspense>}
+      </>}
       stateAttrs={{ "data-task-status": isNew ? "just_finished" : rowIsFinished ? "done" : reviewing ? "review" : agentKey, "data-task-wait": !isNew && agentKey === "waiting" ? task?.wait ?? "unknown" : undefined }}
       stateClass={isNew ? "text-green" : rowIsFinished || reviewing ? "text-ink-2" : agentRowTone(agentKey, task?.wait)}
       state={stateLabel}

@@ -14,6 +14,7 @@ import { markLabsSeen } from "../../lib/labs-seen-write";
 import { agentsHighlightsLabsSource } from "../../lib/labs-agents-highlights";
 import { KB_TOPIC_TREE_ID, kbTopicTreeLabsSource } from "../../lib/labs-kb-topic-tree";
 import { collaborationRolesLabsSource } from "../../lib/labs-collaboration-roles";
+import { collaborationWorkspaceLabsSource } from "../../lib/labs-collaboration-workspace";
 import { coveredByTaskLabsSource } from "../../lib/labs-covered-by-task";
 import { sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
 import { codeProjectsLabsSource } from "../../lib/labs-code-projects";
@@ -57,6 +58,7 @@ const selectionMenu = selectionMenuLabsSource();
 const assistantSources = {
   timeline_highlights: timelineHighlightsLabsSource,
   collaboration_roles: collaborationRolesLabsSource,
+  collaboration_workspace: collaborationWorkspaceLabsSource,
   agents_highlights: agentsHighlightsLabsSource,
 };
 

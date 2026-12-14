@@ -11,5 +11,14 @@
   "no_text": "このメッセージには文字がないため、巻き戻せません。",
   "input_kept": "巻き戻しましたが、コンピューター側のClaudeの入力欄にこのメッセージが残っています。",
   "edit_last": "前のメッセージを編集",
-  "unsupported": "未対応"
+  "unsupported": "未対応",
+  "code_checkpoint_and_conversation": "コードと会話を巻き戻す（チェックポイント）",
+  "confirm_checkpoint_code": "会話を巻き戻し、このターンのチェックポイントからファイルを復元しますか？先に安全スナップショットを書き込みます。",
+  "checkpoint_detail": "ターン {turn} · {files} ファイル変更",
+  "checkpoint_detail_empty": "ターン {turn} · ファイル変更なし",
+  "done_checkpoint": "会話を巻き戻し、{count} ファイルを復元しました",
+  "done_checkpoint_no_changes": "会話を巻き戻しました。チェックポイントにファイル変更はありません",
+  "checkpoint_snapshot": "安全スナップショットを保存しました：{ref}",
+  "checkpoint_not_found": "このターンのチェックポイントがないため、何も変更していません。",
+  "checkpoint_restore_failed": "会話は巻き戻しましたが、ファイルを復元できませんでした。巻き戻し後、ディスク上のファイルは変更されていません。"
 }

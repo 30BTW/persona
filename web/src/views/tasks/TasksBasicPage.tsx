@@ -2,7 +2,7 @@
 // Fetches only `/api/v1/tasks` (never `board`) and renders a clean flat list alongside
 // an independent `(manager, id)` cold-read `TaskDetailView`.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { Suspense, lazy, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { TasksPageSlot, useHasTasksSlot, useTasksSlot } from "../../core/TasksSlots";
 import { formatDate, t } from "../../i18n";
 import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
@@ -11,6 +11,7 @@ import { defaultManager, useChosenManager, useShownManager } from "../../lib/man
 import { multiManager, useRoster } from "../../lib/managers";
 import { navigate } from "../../lib/router";
 import { composing } from "../../lib/send-history";
+import { useStore } from "../../lib/store";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { ONE_PANE, useMedia } from "../../lib/viewport";
 import { Button, cx, IconButton, Loading, Spinner, toast } from "../../ui/atoms";
@@ -59,6 +60,8 @@ export interface TasksBasicPageProps {
   onToggleSidebar?: () => void;
 }
 
+const RolePipelineMiniRail = lazy(() => import("../assistant/RolePipelineMiniRail"));
+
 const LIST_PAGE_LIMIT = 50;
 // Cap consecutive cursor pages that yield zero new matching rows so rolling-upgrade
 // Hub filtering or misbehaving cursors cannot loop forever.
@@ -88,6 +91,7 @@ function waitSummary(task: TaskSummary): string {
 
 export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSidebar }: TasksBasicPageProps) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
   const roster = useRoster();
   const chosenManager = useChosenManager();
   const shownManager = useShownManager();
@@ -878,6 +882,13 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                                 )}
                               </div>
                             </button>
+                            {rolesOn && task.role_pipeline && (
+                              <div className="px-3" onClick={(e) => e.stopPropagation()}>
+                                <Suspense fallback={null}>
+                                  <RolePipelineMiniRail todo={task} />
+                                </Suspense>
+                              </div>
+                            )}
                           </li>
                         );
                       })}

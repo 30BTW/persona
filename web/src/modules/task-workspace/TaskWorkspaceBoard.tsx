@@ -23,6 +23,7 @@ import { Empty } from "../../ui/Empty";
 import { ErrorDetailsText, ErrorNotice } from "../../ui/ErrorNotice";
 import { ListError, ListLoading } from "../../ui/ListError";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
+import RolePipelineMiniRail from "../../views/assistant/RolePipelineMiniRail";
 import { Icon } from "../../ui/icons";
 import type { MenuItem } from "../../ui/menu-model";
 import { SearchField } from "../../ui/SearchField";
@@ -217,6 +218,7 @@ export function TaskWorkspaceBoard({
   const [foldedDirections, setFoldedDirections] = useState<Record<string, boolean>>({});
   const [foldedProjects, setFoldedProjects] = useState<Record<string, boolean>>({});
   const [foldedStatuses, setFoldedStatuses] = useState<Record<string, boolean>>({});
+  const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
   const [collapsedParents, setCollapsedParents] = useState<Record<string, boolean>>({});
   const [revealedSelectionKey, setRevealedSelectionKey] = useState<string | null>(null);
   const [pastDirectionsOpen, setPastDirectionsOpen] = useState(false);
@@ -576,6 +578,7 @@ export function TaskWorkspaceBoard({
           hasPendingDecision: pendingDecisionByTask.has(id),
           direction: directionByTask.get(id),
           repos: reposByTask.get(id) ?? [],
+          rolePipeline: summary?.role_pipeline ?? cachedDetail?.role_pipeline,
         };
         if (group.key === "done") doneList.push(task);
         else if (group.key === "cancelled") cancelledList.push(task);
@@ -1253,6 +1256,12 @@ export function TaskWorkspaceBoard({
                   <span className="truncate">{t("task-workspace.parent_hint", { title: task.entry.parent_title })}</span>
                 </span>
               )}
+            </div>
+          )}
+
+          {rolesOn && task.rolePipeline && (
+            <div className="pl-4" onClick={(e) => e.stopPropagation()}>
+              <RolePipelineMiniRail todo={{ id: task.id, manager: task.manager, role_pipeline: task.rolePipeline }} />
             </div>
           )}
         </div>

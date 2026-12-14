@@ -120,6 +120,8 @@ export interface TaskSummary {
    * client then shows the phase alone.
    */
   idle?: CoreTaskIdle;
+  /** The collaboration-role pipeline projection while that Labs switch is on; absent while it is off. */
+  role_pipeline?: RolePipelineSummary;
 }
 
 /**
@@ -136,4 +138,33 @@ export interface TaskList {
   counts: TaskListCounts;
   /** Omitted on the last page. */
   next_cursor?: TaskPageCursor;
+}
+
+export interface RolePipelineSummarySwap {
+  from_role: string;
+  to_role: string;
+}
+
+export interface RolePipelineSummaryStage {
+  id: string;
+  kind: string;
+  role: string;
+  runtime?: string;
+  done?: boolean;
+  current?: boolean;
+  sent_back?: boolean;
+}
+
+export interface RolePipelineSummary {
+  state: string;
+  current: number;
+  total: number;
+  rework_rounds: number;
+  max_rework_rounds: number;
+  stages: RolePipelineSummaryStage[];
+  last_head?: string;
+  last_artifact?: string;
+  last_finding?: string;
+  last_swap?: RolePipelineSummarySwap;
+  updated_at: string;
 }

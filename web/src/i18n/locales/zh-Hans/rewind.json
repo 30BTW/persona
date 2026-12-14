@@ -11,5 +11,14 @@
   "no_text": "此消息不包含文本内容，无法回退到这里。",
   "input_kept": "已回退，但电脑上 Claude 的输入框中仍保留着此消息。",
   "edit_last": "编辑上一条消息",
-  "unsupported": "不支持回退"
+  "unsupported": "不支持回退",
+  "code_checkpoint_and_conversation": "回退代码和对话（检查点）",
+  "confirm_checkpoint_code": "回退对话并从这一回合的检查点恢复文件？会先写入安全快照。",
+  "checkpoint_detail": "第 {turn} 回合 · {files} 个文件有改动",
+  "checkpoint_detail_empty": "第 {turn} 回合 · 没有文件改动",
+  "done_checkpoint": "已回退对话，恢复了 {count} 个文件",
+  "done_checkpoint_no_changes": "已回退对话，该检查点没有文件改动",
+  "checkpoint_snapshot": "已保存安全快照：{ref}",
+  "checkpoint_not_found": "这一回合没有可用的检查点，什么都没有改动。",
+  "checkpoint_restore_failed": "对话已回退，但文件没能恢复。回退之后磁盘上的文件没有变化。"
 }

@@ -26,7 +26,7 @@ import { isSupersededFailedStart, type Todo } from "../../lib/todos";
 import { supersededFailedStartTargets } from "../../lib/todo-triage";
 import type { Machine } from "../../lib/types";
 import { namedLauncher, providerIdNote, providerTitle, useProviderNames } from "../../lib/provider-names";
-import { useChosenManager, useLinkManager } from "../../lib/manager-choice";
+import { useChosenManager, useLinkManager, useShownManager } from "../../lib/manager-choice";
 import { machineStartBlocked, planOffersUltracode, ULTRACODE_FEATURE } from "../../lib/ultracode";
 import { CardHead, CardQuestion } from "../../ui/CardHead";
 import { Button, cx, Loading, toast } from "../../ui/atoms";
@@ -42,6 +42,7 @@ const PlanEditDialog = lazyPage(() => import("./PlanEdit").then((m) => m.PlanEdi
 const SecondOpinionPanel = lazy(() => import("./SecondOpinionPanel"));
 
 const EMPTY_TODOS: Todo[] = [];
+const PlanPipelineChoice = lazy(() => import("./PlanPipelineChoice"));
 
 const PERMISSION: Record<string, string> = { acceptEdits: t("assistant-tasks.perm_accept_edits"), plan: t("assistant-tasks.perm_plan"), auto: t("assistant-tasks.perm_auto"), bypassPermissions: t("assistant-tasks.perm_bypass"), default: t("assistant-tasks.perm_default") };
 
@@ -171,6 +172,8 @@ export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoi
   const [legacyOverlap, setLegacyOverlap] = useState<{ planId: string; message: string; todoId: string; todoUrl: string }>({ planId: "", message: "", todoId: "", todoUrl: "" });
   const [runtimeConflicts, setRuntimeConflicts] = useState<{ planId: string; items: PlanTaskOverlap[] }>({ planId: "", items: [] });
   const [overrideStart, setOverrideStart] = useState<{ planId: string; map: Record<number, boolean> }>({ planId: "", map: {} });
+  const [pipelineChoice, setPipelineChoice] = useState<Record<number, import("../../lib/role-pipeline").RolePipelinePlanSpec | undefined>>({});
+  const planManager = useShownManager();
   const openOverlapTarget = (todoId: string, todoUrl: string) => {
     if (todoId) openTask(todoId);
     else if (todoUrl.startsWith("/")) navigate(todoUrl);
@@ -373,7 +376,10 @@ export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoi
   const grant = Boolean(schedule) && scheduleGrant;
   const startEdits = () => {
     const edits = planUltracodeToSend(plan, ultracode, ultracodeBlockedNow) ?? plan.tasks.map(() => ({}));
-    const all = edits.map((e, i) => workspaceChoice[i] === undefined ? e : { ...e, workspace: workspaceChoice[i] });
+    const all = edits.map((e, i) => {
+      const withWorkspace = workspaceChoice[i] === undefined ? e : { ...e, workspace: workspaceChoice[i] };
+      return pipelineChoice[i] === undefined ? withWorkspace : { ...withWorkspace, role_pipeline: pipelineChoice[i] };
+    });
     return all.some((e) => Object.keys(e).length) ? all : undefined;
   };
   const startWith = (edits?: Partial<PlanTask>[], options?: PlanStartOptions) =>
@@ -433,6 +439,12 @@ export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoi
           <div key={i} data-plan-task={i} className="flex min-w-0 flex-col gap-2 rounded-control bg-inset px-3 py-2.5">
             <div className={cx(c.isPreSkipped && "opacity-70")}>
               <PlanTaskRow n={i + 1} task={tTask} numbered={plan.tasks.length > 1} numberClass={numberClass} ultra={blocked && planOffersUltracode(tTask) ? { on: ultracode[i], blocked: blocked[i], usesDefault: !ultracode[i] && tTask.ultracode === undefined } : undefined} busy={busy} onUltra={(on) => setUltraChoice((ch) => ({ ...ch, [i]: on }))} />
+              {!tTask.readonly && c.willStart && (
+                <Suspense fallback={null}>
+                  <PlanPipelineChoice manager={planManager} value={pipelineChoice[i] ?? tTask.role_pipeline}
+                    onChange={(next) => setPipelineChoice((cur) => ({ ...cur, [i]: next }))} />
+                </Suspense>
+              )}
             </div>
             {sus && (
               <div role="status" data-plan-task-suspected={i} className="flex flex-col gap-2 rounded-control bg-orange-tint px-3 py-2 text-label text-orange">
@@ -474,9 +486,9 @@ export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoi
           </div>
         );
       })}
-      {scope && <label className={cx("flex cursor-pointer items-center gap-2", rememberClass, "text-ink-2")}>
-        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="accent-[var(--accent)]" />
-        {scope}
+      {scope && <label className={cx("flex cursor-pointer items-start gap-2", rememberClass, "text-ink-2")}>
+        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="mt-0.5 shrink-0 accent-[var(--accent)]" />
+        <span className="min-w-0 flex-1 break-all leading-snug">{scope}</span>
       </label>}
       {schedule && <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-0.5">
         <input id={grantId} type="checkbox" checked={scheduleGrant} onChange={(e) => setScheduleGrant(e.target.checked)} aria-describedby={`${grantId}-note`} className="accent-[var(--accent)]" />

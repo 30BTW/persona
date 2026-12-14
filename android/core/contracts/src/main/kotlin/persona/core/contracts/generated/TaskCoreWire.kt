@@ -188,6 +188,10 @@ data class TaskSummary(
      * client then shows the phase alone.
      */
     val idle: CoreTaskIdle? = null,
+    /**
+     * The collaboration-role pipeline projection while that Labs switch is on; absent while it is off.
+     */
+    @SerialName("role_pipeline") val rolePipeline: RolePipelineSummary? = null,
 )
 
 /**
@@ -208,4 +212,36 @@ data class TaskList(
      * Omitted on the last page.
      */
     @SerialName("next_cursor") val nextCursor: TaskPageCursor? = null,
+)
+
+@Serializable
+data class RolePipelineSummarySwap(
+    @SerialName("from_role") val fromRole: String,
+    @SerialName("to_role") val toRole: String,
+)
+
+@Serializable
+data class RolePipelineSummaryStage(
+    val id: String,
+    val kind: String,
+    val role: String,
+    val runtime: String? = null,
+    val done: Boolean? = null,
+    val current: Boolean? = null,
+    @SerialName("sent_back") val sentBack: Boolean? = null,
+)
+
+@Serializable
+data class RolePipelineSummary(
+    val state: String,
+    val current: Int,
+    val total: Int,
+    @SerialName("rework_rounds") val reworkRounds: Int,
+    @SerialName("max_rework_rounds") val maxReworkRounds: Int,
+    val stages: List<RolePipelineSummaryStage>,
+    @SerialName("last_head") val lastHead: String? = null,
+    @SerialName("last_artifact") val lastArtifact: String? = null,
+    @SerialName("last_finding") val lastFinding: String? = null,
+    @SerialName("last_swap") val lastSwap: RolePipelineSummarySwap? = null,
+    @SerialName("updated_at") val updatedAt: String,
 )

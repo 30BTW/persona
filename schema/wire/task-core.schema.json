@@ -71,7 +71,8 @@
         "phase": {"$ref": "#/$defs/CoreTaskPhase"},
         "updated_at": {"type": "string", "format": "date-time"},
         "wait": {"$ref": "task-wait.schema.json#/$defs/CoreTaskWait", "description": "The manager-selected wait when one is known."},
-        "idle": {"$ref": "#/$defs/CoreTaskIdle", "description": "Why the task is idle, on an idle task when the manager knows. Absent on other phases and from older managers: a client then shows the phase alone."}
+        "idle": {"$ref": "#/$defs/CoreTaskIdle", "description": "Why the task is idle, on an idle task when the manager knows. Absent on other phases and from older managers: a client then shows the phase alone."},
+        "role_pipeline": {"$ref": "#/$defs/RolePipelineSummary", "description": "The collaboration-role pipeline projection while that Labs switch is on; absent while it is off."}
       }
     },
     "TaskListCounts": {
@@ -93,6 +94,47 @@
         "tasks": {"type": "array", "items": {"$ref": "#/$defs/TaskSummary"}},
         "counts": {"$ref": "#/$defs/TaskListCounts"},
         "next_cursor": {"$ref": "#/$defs/TaskPageCursor", "description": "Omitted on the last page."}
+      }
+    },
+    "RolePipelineSummarySwap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from_role", "to_role"],
+      "properties": {
+        "from_role": {"type": "string"},
+        "to_role": {"type": "string"}
+      }
+    },
+    "RolePipelineSummaryStage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "role"],
+      "properties": {
+        "id": {"type": "string"},
+        "kind": {"type": "string"},
+        "role": {"type": "string"},
+        "runtime": {"type": "string"},
+        "done": {"type": "boolean"},
+        "current": {"type": "boolean"},
+        "sent_back": {"type": "boolean"}
+      }
+    },
+    "RolePipelineSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "current", "total", "rework_rounds", "max_rework_rounds", "stages", "updated_at"],
+      "properties": {
+        "state": {"type": "string"},
+        "current": {"type": "integer"},
+        "total": {"type": "integer"},
+        "rework_rounds": {"type": "integer"},
+        "max_rework_rounds": {"type": "integer"},
+        "stages": {"type": "array", "items": {"$ref": "#/$defs/RolePipelineSummaryStage"}},
+        "last_head": {"type": "string"},
+        "last_artifact": {"type": "string"},
+        "last_finding": {"type": "string"},
+        "last_swap": {"$ref": "#/$defs/RolePipelineSummarySwap"},
+        "updated_at": {"type": "string", "format": "date-time"}
       }
     }
   }

@@ -198,6 +198,11 @@ func (s *Service) autoReviewBegin(ctx context.Context, t Todo, work time.Time, r
 	if a := t.Supervision.AutoReview; a != nil && (a.Work == key || a.State == autoRunning) {
 		return true, ""
 	}
+	if s.rolePipelineOn(ctx) {
+		if p, err := s.loadRolePipeline(ctx, t.ID); err == nil && rolePipelineHasVerdictStage(p) {
+			return false, "handled by collaboration role pipeline"
+		}
+	}
 	c, targetDir, skip := s.autoReviewTarget(ctx, t)
 	if skip != "" {
 		return false, skip

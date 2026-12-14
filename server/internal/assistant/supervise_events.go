@@ -164,6 +164,13 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		return
 	}
 	key := work.UTC().Format(time.RFC3339Nano)
+	if err == nil && c.Verdict == verdictDone {
+		if blocked, detail := s.rolePipelineBlocksReview(ctx, t); blocked {
+			s.logf("task %s: %s", t.ID, detail)
+			s.noteProgress(ctx, t.ID, TaskProgress{Kind: upReportProgress, Text: detail, At: time.Now().UTC()})
+			return
+		}
+	}
 	// #18675: a deterministic whole-reply "No response requested." sentinel owns its own bounded recovery episode.
 	// Intercept before any generic stop signal (sigUnjudged/sigIdle); the watch planner sends the resume nudges and
 	// the one-time interrupted escalation. The persisted check already records not_done/interrupted.

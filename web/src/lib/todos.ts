@@ -242,6 +242,8 @@ export interface Todo {
   start_error?: string;
   /** The main conversation supervises it (#3124): what done means and where its review stands (lib/supervision.ts). */
   supervision?: Supervision;
+  /** Compact collaboration-role stage state while the Labs switch is on; absent off, for older hubs and when none runs. */
+  role_pipeline?: import("./task-core-wire").RolePipelineSummary;
   /** How far the work got (`plan` / `develop` / `review` / `merge` / `deploy` / `verify`, #2776); unset on hubs that
    * don't send it, and unknown values draw nothing (lib/todo-stage.ts). */
   stage?: string;

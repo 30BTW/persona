@@ -180,6 +180,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+
 describe("TaskWorkspaceBoard", () => {
   it("folds loose tasks and history and shows only actionable focused tabs", async () => {
     localStorage.setItem("persona.labs.focused_directions", "1");

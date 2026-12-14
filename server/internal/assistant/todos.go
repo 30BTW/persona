@@ -111,6 +111,9 @@ type Todo struct {
 	// Supervision: the task's ledger when the main conversation handed it out and follows it up (#3124,
 	// supervise.go); nil for any other todo. Clients that do not know it show the todo as ever.
 	Supervision *Supervision `json:"supervision,omitempty"`
+	// RolePipeline is the compact stage state while the collaboration_roles Labs switch is on; nil while it is off,
+	// for a to-do with no pipeline, and on hubs before it.
+	RolePipeline *assistantwire.RolePipelineSummary `json:"role_pipeline,omitempty"`
 	// Phase and WaitState come from the task stage ledger. They are present in
 	// either to-do mode once the task uses structured runtime reports.
 	Phase               assistantwire.TaskPhase      `json:"phase,omitempty"`
@@ -699,6 +702,8 @@ func (s *Service) removeTodoCheckedOpts(ctx context.Context, id string, check fu
 			return err
 		}
 	}
+	// The pipeline goes with its to-do; best effort, so a missing pipeline row never blocks the deletion.
+	s.deleteRolePipeline(ctx, id)
 
 	var goneSnap *Todo
 	s.todos.mu.Lock()
@@ -952,6 +957,15 @@ func copyTodoLocked(t *Todo) Todo {
 	}
 	out.criterionObservations = slices.Clone(t.criterionObservations)
 	out.Supervision = t.Supervision.clone()
+	if t.RolePipeline != nil {
+		summary := *t.RolePipeline
+		summary.Stages = slices.Clone(t.RolePipeline.Stages)
+		if t.RolePipeline.LastSwap != nil {
+			swap := *t.RolePipeline.LastSwap
+			summary.LastSwap = &swap
+		}
+		out.RolePipeline = &summary
+	}
 	if t.Thread != nil {
 		th := *t.Thread
 		out.Thread = &th
@@ -2506,6 +2520,10 @@ func (s *Service) linkTodoAgentMembership(ctx context.Context, todoID, mid, sid,
 	}
 	s.linksChanged(ctx)
 	s.todosChanged(ctx)
+	// A plan-created pipeline waits for its Agent: this is where its current stage's prompt goes out.
+	if startError == "" {
+		s.dispatchRolePipelineForTodo(ctx, todoID)
+	}
 	s.noteTodoCustody(ctx, todoID, mid, sid, source)
 	if !mode.allowDone && startError == "" {
 		if todo, ok := s.todoNow(todoID); ok {

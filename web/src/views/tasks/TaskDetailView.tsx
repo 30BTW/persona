@@ -6,7 +6,7 @@
 // deprecated "mark seen" removed, single-assistant name hidden, reading-first title/notes, and
 // progressive disclosure for empty secondary sections.
 
-import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { TaskDetailSlot } from "../../core/TasksSlots";
 import { formatDate, t } from "../../i18n";
 import { ApiError, credentialOwner, errorText, getToken, subscribeCredentialOwner } from "../../lib/api";
@@ -145,6 +145,7 @@ function linkedAgentTone(state: AgentState): LinkedAgentTone {
   if (state === "needs_you") return "attention";
   return state === "working" || state === "unread" ? "green" : "muted";
 }
+const RolePipelineRail = lazy(() => import("../assistant/RolePipelineRail"));
 
 export interface TaskDetailViewProps {
   taskId: string;
@@ -783,6 +784,7 @@ export function TaskDetailView({
   }), [taskId, effectiveManager, reload]);
 
   const task = detail?.task;
+  const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
   const targetManager = task?.manager || requestedManager || undefined;
   // Hand to an Agent (D4, #24893): the To-dos page's own dialog, on the to-do with the task's id (one ledger, one id)
   const [handingOver, setHandingOver] = useState(false);
@@ -2137,6 +2139,12 @@ export function TaskDetailView({
               <div className="rounded-control border border-line bg-inset px-3 py-2 text-tree-row text-ink-2">
                 {t("tasks-core.readonly_notice")}
               </div>
+            )}
+
+            {rolesOn && task.role_pipeline && (
+              <Suspense fallback={null}>
+                <RolePipelineRail todoId={task.id} manager={task.manager} />
+              </Suspense>
             )}
 
             {/* Structured Hero: Title, concise single-line meta & prominent wait banner */}

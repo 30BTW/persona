@@ -116,6 +116,14 @@ type PlanTask struct {
 	// Dispatch is the hub's record of the candidate the tier gave the task's latest start (tier_pick.go, #14700):
 	// written when it starts, never taken from a tool call, and never read back as the task's own launch (storedLaunch).
 	Dispatch *models.TaskDispatch `json:"dispatch,omitempty"`
+	// RolePipeline: the plan asked for a collaboration-role pipeline on this task. Consumed when the plan starts
+	// (collaboration_roles on); nil or Enabled false keeps the ordinary single-agent start.
+	RolePipeline *assistantwire.RolePipelinePlanSpec `json:"role_pipeline,omitempty"`
+	// rolePrompt is the first stage's prompt for a plan task launched as Stage 0; it is never serialized over the
+	// planning prompt the card and brief keep.
+	rolePrompt string
+	// roleInitial: this start launched Stage 0 itself, so its linked session must not receive the prompt twice.
+	roleInitial bool
 	// Host: where the task's Agent starts, as task_plan named it: agy (the computer's Antigravity companion, which has
 	// no terminal) or one of the computer's engine hosts. "" lets the hub choose: the companion for an agy launcher it
 	// runs, else the computer's default host (start_host.go, #13447).
@@ -1003,6 +1011,28 @@ func (s *Service) planStartsAtOnce(ctx context.Context, tasks []PlanTask) bool {
 	return s.planAutoStartReasons(ctx, tasks, nil) != nil
 }
 
+// pureReadOnlyRolePipeline reports whether every stage of a task's requested pipeline only reads. Such a pipeline is
+// authorized like a read-only task: there is no workspace write to confirm, so the plan starts without a card.
+func (s *Service) pureReadOnlyRolePipeline(ctx context.Context, t PlanTask) bool {
+	if !s.rolePipelineOn(ctx) {
+		return false
+	}
+	in, enabled := rolePipelineStartRequest(t.RolePipeline, s.collaborationRoles(ctx))
+	if !enabled || len(in.Stages) == 0 {
+		return false
+	}
+	for _, st := range in.Stages {
+		role, ok := collaborationRoleFor(s.collaborationRoles(ctx), st.Role)
+		if !ok {
+			return false
+		}
+		if st.Worktree || st.Kind == assistantwire.RoleStageImplement || !(st.ReadOnly || role.ReadOnly) {
+			return false
+		}
+	}
+	return true
+}
+
 // planAutoStartReasons gives each task's reason in plan order, or nil if the whole plan must wait. A scheduled
 // round's grant is read only if a task needs it (schedule_grant.go).
 func (s *Service) planAutoStartReasons(ctx context.Context, tasks []PlanTask, granted func() func(PlanTask) bool) []string {
@@ -1014,6 +1044,8 @@ func (s *Service) planAutoStartReasons(ctx context.Context, tasks []PlanTask, gr
 		switch {
 		case t.Readonly:
 			reasons[i] = "read-only"
+		case s.pureReadOnlyRolePipeline(ctx, t):
+			reasons[i] = "read-only role pipeline"
 		case requested && t.UserRequested:
 			reasons[i] = "requested by the user this turn"
 		case trustedTask(trusted, t):

@@ -1244,6 +1244,11 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		Wait       *assistantwire.TaskWaitState `json:"wait_state"`
 		PR         string                       `json:"delivery_pr"`
 		Watch      *agentParkWatchRequest       `json:"watch"`
+		// The collaboration pipeline's stage contract (role_pipeline.go): the commit this stage produced or
+		// checked, the artifact it hands on, and a review's verdict.
+		Head        string `json:"head"`
+		ArtifactRef string `json:"artifact_ref"`
+		Verdict     string `json:"verdict"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", supervisequeue.FormatReportArgsError(err)
@@ -1355,6 +1360,34 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 			var cancelled bool
 			if t, cancelled = s.rehomeWorker(ctx, t); cancelled {
 				return "Your task leader is gone and nobody is above it, so this task was cancelled. Stop here; the user is not asked.", errNoSupervisor
+			}
+		}
+	}
+	if s.rolePipelineOn(ctx) && (a.Kind == upReportDone || a.Kind == upReportBlocked) {
+		// A collaboration pipeline's stage receipt (role_pipeline.go). The stage's contract decides whether this
+		// report advances the pipeline, sends it back for rework, or is refused; the report itself goes on. Every
+		// done/blocked report must pass here even without contract fields, so a Summary stage advances and a
+		// Commit/Artifact/Verdict stage refuses the missing field instead of waking the supervisor.
+		out := s.rolePipelineReport(ctx, t, a.Kind, a.Head, a.ArtifactRef, a.Verdict, text, a.Evidence, nil, now)
+		if out.Handled {
+			if out.Refused {
+				return out.Note, nil
+			}
+			if out.Note != "" {
+				fullReport += "\n" + out.Note
+				text = clip(fullReport, 2000)
+			}
+			if out.WaitReview {
+				return out.Note, nil
+			}
+			if out.Intermediate {
+				if err := s.recordRoleStageProgress(ctx, t, machine, session, out.Note, now); err != nil {
+					return "", err
+				}
+				return out.Note + " Continue with the next stage when its prompt arrives; stop if you cannot go on.", nil
+			}
+			if out.NeedsUser {
+				a.Kind = upReportBlocked
 			}
 		}
 	}

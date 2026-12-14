@@ -306,10 +306,16 @@ type Settings struct {
 	TimelineHighlights *bool `json:"timeline_highlights,omitempty"`
 	ReadableWorkRows   *bool `json:"readable_work_rows,omitempty"`
 	// CollaborationRoles opts this assistant into collaboration roles and compact handoff (#26447).
-	CollaborationRoles   *bool  `json:"collaboration_roles,omitempty"`
-	VisualAnswersDensity string `json:"visual_answers_density,omitempty"`
-	IntelligentUIV1      *bool  `json:"intelligent_ui_v1,omitempty"`
-	VisualAnswersLane2B  *bool  `json:"visual_answers_lane2b,omitempty"`
+	CollaborationRoles *bool `json:"collaboration_roles,omitempty"`
+	// WorkspaceCheckpointRewind enables the Labs trial of atomic workspace and conversation rewind from a turn's
+	// hidden-Git-ref checkpoint (default off).
+	WorkspaceCheckpointRewind *bool `json:"workspace_checkpoint_rewind,omitempty"`
+	// CollaborationRoleCatalog holds the owner's configured collaboration roles (Settings › Models). Empty: the
+	// generic @codeinsight / @dev / @fast / @review defaults.
+	CollaborationRoleCatalog []assistantwire.CollaborationRoleConfig `json:"collaboration_role_catalog,omitempty"`
+	VisualAnswersDensity     string                                  `json:"visual_answers_density,omitempty"`
+	IntelligentUIV1          *bool                                   `json:"intelligent_ui_v1,omitempty"`
+	VisualAnswersLane2B      *bool                                   `json:"visual_answers_lane2b,omitempty"`
 	// WorktreeBuildCache opts into reusing warm Cargo target/ build caches across Git worktrees (#26264). nil is off (the default).
 	WorktreeBuildCache *bool `json:"worktree_build_cache,omitempty"`
 	// HealthStrengthAtlas enables the experimental exercise reference and muscle maps. Nil is off.
@@ -797,6 +803,12 @@ func (s *Service) autoApproveReversibleSettings(ctx context.Context, v Settings)
 		return *v.AutoApproveReversibleSettings
 	}
 	return s.hello(ctx).Assistant.AutoApproveReversibleSettings
+}
+
+// workspaceCheckpointRewindOn is the Labs trial of atomic workspace and conversation rewind, off until the owner
+// turns it on.
+func (v Settings) workspaceCheckpointRewindOn() bool {
+	return v.WorkspaceCheckpointRewind != nil && *v.WorkspaceCheckpointRewind
 }
 
 // labsPreference distinguishes an omitted Labs preference from an explicit opt-out.
@@ -1383,36 +1395,38 @@ type assistantView struct {
 	FoldRoutineRelayReplies bool `json:"fold_routine_relay_replies"`
 	MainBackgroundHoldsTurn bool `json:"main_background_holds_turn"`
 	// RecentTaskChats is in effect, like DoneNeedsDelivery.
-	RecentTaskChats               bool     `json:"recent_task_chats"`
-	WorkGuide                     bool     `json:"work_guide"`
-	PromptRuntimeSlim             bool     `json:"prompt_runtime_slim"`
-	AgentNotesDispatch            bool     `json:"agent_notes_dispatch"`
-	AgentNotesDispatchBytes       int      `json:"agent_notes_dispatch_bytes"`
-	AgentBackgroundSearch         bool     `json:"agent_background_search"`
-	ConversationTopicsContext     bool     `json:"conversation_topics_context"`
-	ConversationTopicsAuto        bool     `json:"conversation_topics_auto"`
-	TasksKernel                   bool     `json:"tasks_kernel"`
-	SettingsV2                    bool     `json:"settings_v2"`
-	TodosV2                       bool     `json:"todos_v2"`
-	TodosV2AutoSeen               string   `json:"todos_v2_auto_seen"`
-	TodosV2PendingReviewSLAHours  int      `json:"todos_v2_pending_review_sla_hours"`
-	TodosV2CanWaitSLAHours        int      `json:"todos_v2_can_wait_sla_hours"`
-	TodosV2FoldChildren           bool     `json:"todos_v2_fold_children"`
-	TodosV2QuietHours             string   `json:"todos_v2_quiet_hours"`
-	TodosV2DigestWindowMinutes    int      `json:"todos_v2_digest_window_minutes"`
-	IntegrationsV2                bool     `json:"integrations_v2"`
-	AgentsHighlights              bool     `json:"agents_highlights"`
-	TimelineHighlights            bool     `json:"timeline_highlights"`
-	ReadableWorkRows              bool     `json:"readable_work_rows"`
-	CollaborationRoles            bool     `json:"collaboration_roles"`
-	VisualAnswersDensity          string   `json:"visual_answers_density"`
-	IntelligentUIV1               bool     `json:"intelligent_ui_v1"`
-	VisualAnswersLane2B           bool     `json:"visual_answers_lane2b"`
-	WorktreeBuildCache            bool     `json:"worktree_build_cache"`
-	HealthStrengthAtlas           *bool    `json:"health_strength_atlas,omitempty"`
-	SidebarDerivedNav             bool     `json:"sidebar_derived_nav"`
-	LabsSeen                      []string `json:"labs_seen"`
-	AutoApproveReversibleSettings bool     `json:"auto_approve_reversible_settings"`
+	RecentTaskChats               bool                                    `json:"recent_task_chats"`
+	WorkGuide                     bool                                    `json:"work_guide"`
+	PromptRuntimeSlim             bool                                    `json:"prompt_runtime_slim"`
+	AgentNotesDispatch            bool                                    `json:"agent_notes_dispatch"`
+	AgentNotesDispatchBytes       int                                     `json:"agent_notes_dispatch_bytes"`
+	AgentBackgroundSearch         bool                                    `json:"agent_background_search"`
+	ConversationTopicsContext     bool                                    `json:"conversation_topics_context"`
+	ConversationTopicsAuto        bool                                    `json:"conversation_topics_auto"`
+	TasksKernel                   bool                                    `json:"tasks_kernel"`
+	SettingsV2                    bool                                    `json:"settings_v2"`
+	TodosV2                       bool                                    `json:"todos_v2"`
+	TodosV2AutoSeen               string                                  `json:"todos_v2_auto_seen"`
+	TodosV2PendingReviewSLAHours  int                                     `json:"todos_v2_pending_review_sla_hours"`
+	TodosV2CanWaitSLAHours        int                                     `json:"todos_v2_can_wait_sla_hours"`
+	TodosV2FoldChildren           bool                                    `json:"todos_v2_fold_children"`
+	TodosV2QuietHours             string                                  `json:"todos_v2_quiet_hours"`
+	TodosV2DigestWindowMinutes    int                                     `json:"todos_v2_digest_window_minutes"`
+	IntegrationsV2                bool                                    `json:"integrations_v2"`
+	AgentsHighlights              bool                                    `json:"agents_highlights"`
+	TimelineHighlights            bool                                    `json:"timeline_highlights"`
+	ReadableWorkRows              bool                                    `json:"readable_work_rows"`
+	CollaborationRoles            bool                                    `json:"collaboration_roles"`
+	WorkspaceCheckpointRewind     bool                                    `json:"workspace_checkpoint_rewind"`
+	CollaborationRoleCatalog      []assistantwire.CollaborationRoleConfig `json:"collaboration_role_catalog,omitempty"`
+	VisualAnswersDensity          string                                  `json:"visual_answers_density"`
+	IntelligentUIV1               bool                                    `json:"intelligent_ui_v1"`
+	VisualAnswersLane2B           bool                                    `json:"visual_answers_lane2b"`
+	WorktreeBuildCache            bool                                    `json:"worktree_build_cache"`
+	HealthStrengthAtlas           *bool                                   `json:"health_strength_atlas,omitempty"`
+	SidebarDerivedNav             bool                                    `json:"sidebar_derived_nav"`
+	LabsSeen                      []string                                `json:"labs_seen"`
+	AutoApproveReversibleSettings bool                                    `json:"auto_approve_reversible_settings"`
 	// MemoryExtensionStandingBytes is in effect: 4096, 8192, 16384 or 32768.
 	MemoryExtensionStandingBytes int `json:"memory_extension_standing_bytes"`
 	// MemoryEntityNonMain is in effect (the saved switch; default false): entity-mentioned memory also reaches the
@@ -1613,6 +1627,8 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		TimelineHighlights:              v.timelineHighlightsOn(),
 		ReadableWorkRows:                settings.BoolOn(v.ReadableWorkRows),
 		CollaborationRoles:              v.collaborationRolesOn(),
+		WorkspaceCheckpointRewind:       v.workspaceCheckpointRewindOn(),
+		CollaborationRoleCatalog:        append([]assistantwire.CollaborationRoleConfig{}, v.CollaborationRoleCatalog...),
 		VisualAnswersDensity:            settings.VisualAnswersDensityMode(v.VisualAnswersDensity),
 		IntelligentUIV1:                 settings.BoolOn(v.IntelligentUIV1),
 		VisualAnswersLane2B:             settings.BoolOn(v.VisualAnswersLane2B),

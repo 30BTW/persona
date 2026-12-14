@@ -17,11 +17,16 @@ import (
 
 // rewindNode is a node that answers session.rewind with answer/err and keeps what it was asked.
 type rewindNode struct {
-	mu     sync.Mutex
-	params []string
-	answer any
-	err    error
-	hub    *Hub
+	mu         sync.Mutex
+	params     []string
+	calls      []string
+	answer     any
+	err        error
+	hub        *Hub
+	points     []map[string]any
+	listErr    error
+	restore    map[string]any
+	restoreErr error
 }
 
 func newRewindNode(t *testing.T) *rewindNode {
@@ -34,11 +39,31 @@ func newRewindNode(t *testing.T) *rewindNode {
 	nodeSide.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		rn.mu.Lock()
 		defer rn.mu.Unlock()
-		if method != "session.rewind" {
-			return map[string]any{}, nil
+		rn.calls = append(rn.calls, method)
+		switch method {
+		case "checkpoint.list":
+			if rn.listErr != nil {
+				return nil, rn.listErr
+			}
+			points := rn.points
+			if points == nil {
+				points = []map[string]any{{"turn": 1}, {"turn": 2}, {"turn": 3}}
+			}
+			return map[string]any{"checkpoints": points}, nil
+		case "checkpoint.restore":
+			if rn.restoreErr != nil {
+				return nil, rn.restoreErr
+			}
+			if rn.restore != nil {
+				return rn.restore, nil
+			}
+			return map[string]any{"turn": 2, "hash": "cafe", "backup_ref": "refs/persona/checkpoints/s/pre-restore-1",
+				"backup_hash": "beef", "restored": 2, "removed": 1, "files": []string{"+a.txt", "+b.txt", "-c.txt"}}, nil
+		case "session.rewind":
+			rn.params = append(rn.params, string(params))
+			return rn.answer, rn.err
 		}
-		rn.params = append(rn.params, string(params))
-		return rn.answer, rn.err
+		return map[string]any{}, nil
 	}
 	go func() { _ = hubSide.Serve(ctx, n2hR) }()
 	go func() { _ = nodeSide.Serve(ctx, h2nR) }()
@@ -245,5 +270,81 @@ func TestSessionItemsPreservesTailBranches(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), `"tail_branches"`) || !strings.Contains(w.Body.String(), `"br_tail1"`) {
 		t.Fatalf("expected tail_branches preserved in sessionItems response, got %s", w.Body.String())
+	}
+}
+
+// The atomic checkpoint path proves the target exists, rewinds the conversation first, and restores files only after
+// that succeeded. The answer carries the restored files and the safety ref.
+func TestRewindCheckpointIsAtomicAndConversationFirst(t *testing.T) {
+	rn := newRewindNode(t)
+	rn.answer = map[string]any{"prompt": "fix it", "restore": "conversation", "code_restored": false, "input_cleared": true, "branch_id": "br1"}
+	w := rn.post(roleFull, "s1", `{"prompt":"fix it","occurrence":1,"restore":"code_and_conversation","checkpoint_turn":2}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("checkpoint rewind: %d %s", w.Code, w.Body.String())
+	}
+	rn.mu.Lock()
+	calls := append([]string(nil), rn.calls...)
+	conv := rn.params[0]
+	rn.mu.Unlock()
+	want := []string{"checkpoint.list", "session.rewind", "checkpoint.restore"}
+	if strings.Join(calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("calls = %v, want %v (conversation before any restore)", calls, want)
+	}
+	if !strings.Contains(conv, `"restore":"conversation"`) || strings.Contains(conv, "checkpoint") {
+		t.Fatalf("the conversation rewind was sent %s", conv)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["restore"] != "code_and_conversation" || got["conversation_rewound"] != true || got["code_restored"] != true ||
+		got["backup_ref"] != "refs/persona/checkpoints/s/pre-restore-1" || got["checkpoint_turn"] != float64(2) {
+		t.Fatalf("answer = %v", got)
+	}
+	if files, _ := got["restored_files"].([]any); len(files) != 3 {
+		t.Fatalf("restored_files = %v", got["restored_files"])
+	}
+}
+
+// A missing checkpoint is refused before conversation or file changes.
+func TestRewindCheckpointMissingTouchesNothing(t *testing.T) {
+	rn := newRewindNode(t)
+	rn.points = []map[string]any{{"turn": 1}}
+	w := rn.post(roleFull, "s1", `{"prompt":"fix it","occurrence":1,"restore":"code_and_conversation","checkpoint_turn":2}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"checkpoint_not_found"`) {
+		t.Fatalf("missing checkpoint: %d %s", w.Code, w.Body.String())
+	}
+	rn.mu.Lock()
+	calls := append([]string(nil), rn.calls...)
+	rn.mu.Unlock()
+	if strings.Join(calls, ",") != "checkpoint.list" {
+		t.Fatalf("calls = %v, want only the existence check", calls)
+	}
+}
+
+// A failed conversation rewind stops there: no restore call, no file touched.
+func TestRewindCheckpointConversationFailureSkipsRestore(t *testing.T) {
+	rn := newRewindNode(t)
+	rn.err = &rpc.Error{Code: "rewind_busy", Message: "wait"}
+	w := rn.post(roleFull, "s1", `{"prompt":"fix it","occurrence":1,"restore":"code_and_conversation","checkpoint_turn":2}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"rewind_busy"`) {
+		t.Fatalf("conversation refusal: %d %s", w.Code, w.Body.String())
+	}
+	rn.mu.Lock()
+	calls := append([]string(nil), rn.calls...)
+	rn.mu.Unlock()
+	if strings.Join(calls, ",") != "checkpoint.list,session.rewind" {
+		t.Fatalf("calls = %v, want no restore", calls)
+	}
+}
+
+// A restore failure after a successful conversation rewind says exactly that.
+func TestRewindCheckpointRestoreFailureReportsConversationRewound(t *testing.T) {
+	rn := newRewindNode(t)
+	rn.restoreErr = &rpc.Error{Code: "checkpoint_restore_failed", Message: "disk full"}
+	w := rn.post(roleFull, "s1", `{"prompt":"fix it","occurrence":1,"restore":"code_and_conversation","checkpoint_turn":2}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"checkpoint_restore_failed"`) ||
+		!strings.Contains(w.Body.String(), "conversation was rewound") {
+		t.Fatalf("restore failure: %d %s", w.Code, w.Body.String())
 	}
 }

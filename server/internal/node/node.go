@@ -3251,6 +3251,26 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, fmt.Errorf("bad params: %w", err)
 		}
 		return n.rewind(ctx, p.SessionID, o)
+	case "checkpoint.list": // the session's turn checkpoints, for the rewind menu (checkpoint.go)
+		if p.SessionID == "" {
+			return nil, errors.New("checkpoint.list needs session_id")
+		}
+		points, err := n.listCheckpoints(ctx, p.SessionID, p.Cwd)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"checkpoints": points}, nil
+	case "checkpoint.restore": // one turn's working tree back, after its conversation was rewound (checkpoint.go)
+		var a struct {
+			Turn int64 `json:"turn"`
+		}
+		if err := json.Unmarshal(params, &a); err != nil {
+			return nil, fmt.Errorf("bad params: %w", err)
+		}
+		if p.SessionID == "" || a.Turn <= 0 {
+			return nil, errors.New("checkpoint.restore needs session_id and a positive turn")
+		}
+		return n.restoreCheckpoint(ctx, p.SessionID, a.Turn, p.Cwd)
 	case "session.branches": // read-only Claude JSONL abandoned branch summaries (#18238)
 		branches, err := n.sessionBranches(p.SessionID)
 		if err != nil {

@@ -130,6 +130,7 @@
   "rewind_unsupported": "This session does not support the requested rewind.",
   "rewind_mismatch": "The selected message moved. Reload the conversation before rewinding.",
   "rewind_nothing": "There is no message to rewind to.",
+  "checkpoint_not_found": "No checkpoint was captured for that turn.",
   "rewind_failed": "Rewind could not be confirmed. Reload the conversation to check its current history.",
   "rewind_before_compact": "Messages before a context compaction cannot be rewound. You can branch to a new chat from there instead.",
   "rewind_retired_segment": "Messages from before switching engines or computers cannot be rewound.",

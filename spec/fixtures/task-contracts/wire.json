@@ -13,7 +13,40 @@
               "title": "Review the draft",
               "phase": "waiting",
               "updated_at": "2026-01-12T08:00:00Z",
-              "wait": {"kind": "dependency", "reason": "Waiting for the draft"}
+              "wait": {
+                "kind": "dependency",
+                "reason": "Waiting for the draft"
+              },
+              "role_pipeline": {
+                "state": "pending_review",
+                "current": 1,
+                "total": 2,
+                "rework_rounds": 0,
+                "max_rework_rounds": 2,
+                "stages": [
+                  {
+                    "id": "investigate",
+                    "kind": "investigate",
+                    "role": "@codeinsight",
+                    "runtime": "claude",
+                    "done": true
+                  },
+                  {
+                    "id": "review",
+                    "kind": "review",
+                    "role": "@review",
+                    "runtime": "claude",
+                    "done": true
+                  }
+                ],
+                "last_head": "0123456789abcdef0123456789abcdef01234567",
+                "last_artifact": "findings.md",
+                "last_swap": {
+                  "from_role": "@dev",
+                  "to_role": "@fast"
+                },
+                "updated_at": "2026-01-12T08:00:00Z"
+              }
             },
             {
               "id": "task-1",
@@ -23,7 +56,11 @@
               "updated_at": "2026-01-12T07:00:00Z"
             }
           ],
-          "counts": {"open": 4, "closed": 1, "needs_you": 2},
+          "counts": {
+            "open": 4,
+            "closed": 1,
+            "needs_you": 2
+          },
           "next_cursor": "page-2"
         }
       }
@@ -89,7 +126,14 @@
       "schema": "task-core",
       "expected": {
         "definition": "TaskList",
-        "value": {"tasks": [], "counts": {"open": 0, "closed": 0, "needs_you": 0}}
+        "value": {
+          "tasks": [],
+          "counts": {
+            "open": 0,
+            "closed": 0,
+            "needs_you": 0
+          }
+        }
       }
     },
     {

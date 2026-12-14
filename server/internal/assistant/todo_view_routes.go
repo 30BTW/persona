@@ -181,6 +181,9 @@ func (s *Service) hydrateTodoReadRows(ctx context.Context, list []listedTodo, br
 	slices.SortFunc(list, func(a, b listedTodo) int {
 		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), strings.Compare(a.ID, b.ID))
 	})
+	// The collaboration-role projection is one book read and at most one batch row read (zero while its Labs switch is
+	// off) and never one request per row.
+	s.hydrateTodoRolePipelines(ctx, list)
 	return list, nil
 }
 

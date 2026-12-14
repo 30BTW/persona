@@ -1006,6 +1006,9 @@ func (s *Service) planSupervisor(ctx context.Context, self, lead string) (string
 
 // applyPlanEdit takes what the user changed on the card; an empty field keeps the assistant's.
 func applyPlanEdit(t *PlanTask, e PlanTask) {
+	if e.RolePipeline != nil {
+		t.RolePipeline = e.RolePipeline
+	}
 	if e.ModelAliases != nil {
 		t.ModelAliases = e.ModelAliases
 	}

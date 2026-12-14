@@ -38,6 +38,22 @@ Hand part of your own task to workers: each task you give this starts a new codi
             "enum": ["worker"],
             "description": "required: worker; a worker cannot hand work on"
           },
+          "role_pipeline": {
+            "type": "object",
+            "properties": {
+              "enabled": {"type": "boolean"},
+              "stages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "role": {"type": "string"},
+                    "prompt": {"type": "string"}
+                  }
+                }
+              }
+            }
+          },
           "machine": {
             "type": "string",
             "description": "machine id; empty: the computer you run on"

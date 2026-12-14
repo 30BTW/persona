@@ -65,6 +65,19 @@ Use phase waiting and wait_state for unmet criteria awaiting an actor, PR, issue
       }
     },
     "delivery_pr": { "type": "string", "description": "full URL of the bound or owned delivery PR" },
+    "head": {
+      "type": "string",
+      "description": "A collaboration pipeline stage only: the full 40- or 64-character commit SHA this stage produced (implement) or checked (review). A review must name the exact commit the implementing stage reported."
+    },
+    "artifact_ref": {
+      "type": "string",
+      "description": "A collaboration pipeline stage only: a verifiable reference to what this stage hands on (a path, PR, issue or document)."
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["pass", "changes"],
+      "description": "A review stage only: pass the exact commit, or changes with every blocking problem in evidence."
+    },
     "handoff_receipt": {
       "type": "object",
       "required": ["todo_id", "id", "check"],

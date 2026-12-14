@@ -13,6 +13,7 @@ import type { ContextRef } from "./links";
 import { itemHeaders } from "./manager-choice";
 import { sourceOf } from "./message-source";
 import { promptsOf, rewindDone, rewindSession, rewindTarget, type RewindReason, type RewindRestore, type RewindResult, type RewindTarget } from "./rewind";
+import { takeCheckpointTurn } from "./rewind-checkpoints";
 import { stateName } from "./state-labels";
 import { isInterjectContext, parseUserText, replaceUserContextBlocks, tagAttrs, withoutViewErrors, type UserMessage } from "./turns";
 import type { BranchPayload, Item, Session, SessionCapabilities } from "./types";
@@ -566,13 +567,17 @@ export async function runRewindTo(opts: {
 }): Promise<RewindResult> {
   const target = rewindTargetForItem(opts.items, opts.messageId, { allowImageOnly: opts.allowImageOnly });
   if (!target) throw new Error(t("rewind.no_text"));
+  const checkpointTurn = takeCheckpointTurn(opts.draftKey);
   const res = await rewindSession(opts.mid, opts.sid, target, opts.restore, {
     targetItemId: target.targetItemId,
     expectedHistory: opts.expectedHistory,
     reason: "rewind",
+    ...(opts.restore === "code_and_conversation" ? { checkpointTurn } : {}),
   });
   const done = rewindDone(res, opts.restore);
   toast(done.text, done.tone);
+  // The restored prompt goes back into the composer on both paths; the checkpoint path keeps the files it restored
+  // on disk and leaves the safety ref with the node.
   if (res.input_cleared && opts.text.trim()) sendDraft(opts.draftKey, { type: "replace", text: opts.text });
   else if (!opts.declared && !opts.assistant && !res.input_cleared) toast(t("rewind.input_kept"), "info");
   return res;

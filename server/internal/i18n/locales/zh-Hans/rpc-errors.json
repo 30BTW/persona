@@ -130,6 +130,7 @@
   "rewind_unsupported": "此会话不支持所选的回退操作。",
   "rewind_mismatch": "所选消息的位置发生了变化，请刷新对话后再回退。",
   "rewind_nothing": "没有可以回退到的消息。",
+  "checkpoint_not_found": "这一回合没有可用的检查点。",
   "rewind_failed": "尚未确认回退结果，请刷新对话检查当前历史。",
   "rewind_before_compact": "早于上下文压缩的消息无法回退，可使用「从此处分叉为新对话」。",
   "rewind_retired_segment": "跨引擎或切换电脑前的消息不支持回退。",
