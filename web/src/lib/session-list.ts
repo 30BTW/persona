@@ -171,6 +171,9 @@ export class SessionList<T> {
   private roots: boolean;
   private crossMachineHierarchy: boolean;
   private onDelta?: (upsert: T[], remove: string[]) => void;
+  /** First-page / rebaseline reads never go through onDelta (their rows are the baseline, not a delta); a consumer
+   *  that must reconcile them registers here (#31841). */
+  private baselineListener?: (rows: T[]) => void;
   private pageCounts: () => boolean;
   private counted: boolean;
   private schedule?: SessionListOptions<T>["schedule"];
@@ -203,6 +206,9 @@ export class SessionList<T> {
   }
 
   isSummary(): boolean { return this.summary; }
+  /** Registers the listener for completed first-page / rebaseline reads; unlike onDelta it receives the baseline
+   *  rows, which include nothing the delta journal did not carry. */
+  setBaselineListener(listener?: (rows: T[]) => void): void { this.baselineListener = listener; }
   /** Whether every read sends `roots=1`: a list or counts read over the same collection sends it too. */
   isRoots(): boolean { return this.roots; }
   /** Whether every read sends `cross_machine_hierarchy=1`. */
@@ -521,6 +527,9 @@ export class SessionList<T> {
     this.frozenRevision = page.revision;
     this.checkpoint = page.revision;
     this.publish({ rows: this.visible(true), loaded: true, supported: this.snapshot.supported !== false, total: page.total, hasMore: !!this.cursor, ...(counts ? { counts } : {}) });
+    // A baseline carries rows no delta callback ever delivered (startup, reconnect without resume, 409 rebaseline):
+    // give the consumer the same chance to follow unlisted conversations (#31841).
+    if (this.current(generation)) this.baselineListener?.(page.sessions);
   }
 
   private async readDelta(generation: number, withCounts = false): Promise<PreparedDelta<T> | null> {

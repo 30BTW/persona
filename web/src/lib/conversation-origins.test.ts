@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoConversations, autoOrigin, externalFrom, externalOpening, externalOrigin, matchesOrigin, openerOf, originMarkLabel, parseOriginFilter, recentConversations, unlistedConversations } from "./conversation-origins";
+import { autoConversations, autoOrigin, externalFrom, externalOpening, externalOrigin, matchesOrigin, openerOf, originMarkLabel, parseOriginFilter, recentConversations, rowBelongsToAssistant, unlistedConversations } from "./conversation-origins";
 import type { Item, Session } from "./types";
 
 const conv = (id: string, extra: Partial<Session> = {}) => ({ machine_id: "hub", session_id: id, title: id, cwd: "", status: "idle", ...extra }) as Session;
@@ -178,6 +178,37 @@ describe("the sidebar's Recent (#4873, #5195)", () => {
       conv("remote", { machine_id: "m4", assistant: true }),
     ];
     expect(unlistedConversations(held, rows)).toEqual(["shared"]);
+  });
+
+  it("admits a same-manager conversation on another machine but keeps other managers isolated (#31841)", () => {
+    const held = { machine_id: "hub", manager: "assistant", main: "main", conversations: [] };
+    const rows = [
+      conv("spawned-mac", { machine_id: "mac", manager: "assistant", assistant: true, origin: "spawned" }),
+      conv("other-manager", { machine_id: "mac", manager: "m-2", assistant: true, origin: "spawned" }),
+      conv("unmarked", { machine_id: "mac", assistant: true, origin: "spawned" }),
+    ];
+    expect(unlistedConversations(held, rows)).toEqual(["spawned-mac"]);
+    // An older hub marks neither side: the machine rule still isolates the other computer.
+    expect(unlistedConversations({ machine_id: "hub", main: "main", conversations: [] }, rows)).toEqual([]);
+    // A manager on the answer but no manager on the row falls back to the machine rule.
+    expect(unlistedConversations({ machine_id: "hub", manager: "assistant", main: "main", conversations: [] },
+      [conv("spawned-hub", { machine_id: "hub", assistant: true, origin: "spawned" }), conv("spawned-mac2", { machine_id: "mac", assistant: true, origin: "spawned" })])).toEqual(["spawned-hub"]);
+  });
+
+  it("keeps manager isolation when the answer has an empty machine id but a manager (#31841 round 2)", () => {
+    // A secondary manager with no machine of its own answers machine_id: "" while carrying its manager.
+    const noHost = { machine_id: "", manager: "m-2" };
+    expect(rowBelongsToAssistant(noHost, conv("hub-assistant", { machine_id: "hub", manager: "assistant" }))).toBe(false);
+    expect(rowBelongsToAssistant(noHost, conv("mac-m2", { machine_id: "mac", manager: "m-2" }))).toBe(true);
+    // The empty machine id does not become a wildcard for the machine rule either.
+    expect(rowBelongsToAssistant(noHost, conv("empty", { machine_id: "", manager: "m-2" }))).toBe(true);
+    expect(unlistedConversations({ ...noHost, main: "main", conversations: [] }, [
+      conv("hub-assistant", { machine_id: "hub", manager: "assistant", assistant: true, origin: "spawned" }),
+      conv("mac-m2", { machine_id: "mac", manager: "m-2", assistant: true, origin: "spawned" }),
+    ])).toEqual(["mac-m2"]);
+    // Only a fixture that omits machine_id entirely and names no manager keeps the blanket fallback.
+    expect(rowBelongsToAssistant({}, conv("first"))).toBe(true);
+    expect(rowBelongsToAssistant({ manager: "m-2" }, conv("hub", { machine_id: "hub", manager: "assistant" }))).toBe(false);
   });
 
   it("does not request a refresh for internal agent rows", () => {

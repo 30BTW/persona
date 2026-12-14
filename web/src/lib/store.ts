@@ -50,7 +50,7 @@ import { NO_LINK, RESTARTING_MS, type ConnLink } from "./connection";
 import { unreachable } from "./shell";
 import { setOfflineProbe } from "./feedback";
 import { isExternalDirection, readDirectionTree } from "./direction-names";
-import { heldChatCount, unlistedConversations } from "./conversation-origins";
+import { heldChatCount, rowBelongsToAssistant, unlistedConversations } from "./conversation-origins";
 import { directionTreeAwaitsHello } from "./direction-tree";
 import { configureMessageFeedback, resetMessageFeedback } from "./message-send";
 import { afterEvent, afterHello, graceUntil, isResumed, NO_CURSOR, refusedDelay, RESTART_FAST_MS, retryDelay, shownConn, wsQuery, type Drop, type EventCursor } from "./reconnect";
@@ -358,6 +358,9 @@ runtimeSessions.subscribe(() => {
   }
   if (rows !== state.sessionSummaries || counts !== state.sessionCounts) set({ sessionSummaries: rows, sessionCounts: counts });
 });
+// readFirst / rebaseline rows never reach onDelta; follow them too so a conversation the held /assistant answer does
+// not list is read again (same-manager machines included), instead of waiting for a reload (#31841).
+runtimeSessions.setBaselineListener((rows) => followConversations(rows));
 runtimeAgents.subscribe(() => {
   const { rows } = runtimeAgents.getSnapshot();
   if (rows.length) holdNotedSeen(rows);
@@ -395,10 +398,15 @@ function listedOver(row: Session, listed: Session): Session {
 function followConversations(upsert: Session[]) {
   const a = state.assistant;
   if (!a || !upsert.length) return;
+  // A hub stamps each row with its manager: the same manager's conversations on another computer belong to this
+  // page's answer too (#31841). Rows without manager fall back to the single-machine rule.
+  const admitted = upsert.filter((row) => rowBelongsToAssistant(a, row));
+  if (!admitted.length) return;
+  askAboutUnlisted(admitted);
+  // Assistant conversation ids are globally unique, so the overlay map stays id-keyed; the kept details below stay
+  // host-machine-only because state.sessions is per machine.
   const changed = new Map<string, Session>();
-  for (const row of upsert) if (row.machine_id === a.machine_id) changed.set(row.session_id, row);
-  if (!changed.size) return;
-  askAboutUnlisted([...changed.values()]);
+  for (const row of admitted) changed.set(row.session_id, row);
   const ids = new Set(a.conversations.map((c) => c.session_id));
   let moved = false;
   const conversations = a.conversations.map((c) => {
@@ -412,7 +420,7 @@ function followConversations(upsert: Session[]) {
   let keptMoved = false;
   const nextKept = !kept || !runtimeSessions.isSummary() ? kept : kept.map((s) => {
     const row = changed.get(s.session_id);
-    if (!row || !(s.assistant || ids.has(s.session_id))) return s;
+    if (!row || row.machine_id !== a.machine_id || !(s.assistant || ids.has(s.session_id))) return s;
     const next = listedOver(s, row);
     if (next !== s) keptMoved = true;
     return next;
@@ -1956,11 +1964,19 @@ function readUnlisted(keys: string[]) {
 // current, to go with the sessions' own (one update, not two).
 function syncAssistant(mid: string, list: Session[]): Partial<State> {
   const a = state.assistant;
-  if (!a || a.machine_id !== mid) return {};
-  askAboutUnlisted(list);
+  if (!a) return {};
+  // A machine push is the assistant's own only by machine or by the stamped shared manager (#31841). The same-host
+  // fast path keeps the original whole-list behavior; a remote/empty envelope first stamps rows missing a machine with
+  // the envelope mid, then admits only belonging rows so unlisted asks and the overlay never touch the rest.
+  const sameHost = Boolean(a.machine_id) && a.machine_id === mid;
+  const admitted = sameHost ? list : list
+    .map((s) => (s.machine_id ? s : { ...s, machine_id: mid }))
+    .filter((s) => rowBelongsToAssistant(a, s));
+  if (!sameHost && !admitted.length) return {};
+  askAboutUnlisted(admitted);
   let changed = false;
   const convs = a.conversations.map((c) => {
-    const s = list.find((x) => x.session_id === c.session_id);
+    const s = admitted.find((x) => x.session_id === c.session_id && (!x.machine_id || !c.machine_id || x.machine_id === c.machine_id));
     if (!s) return c;
     // a push carries its machine's whole list, parsed anew in a full snapshot: a conversation it leaves as it was keeps
     // its object (the sidebar's memoized rows compare by identity)
