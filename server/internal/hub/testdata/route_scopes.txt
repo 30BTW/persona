@@ -951,6 +951,7 @@ market.refresh_own   POST /api/v1/extensions/-/self/market/refresh
 -                    POST /api/v1/extensions/{id}/-/restart
 -                    POST /api/v1/extensions/{id}/-/rollback
 -                    POST /api/v1/extensions/{id}/-/shortcut/{sid}
+-                    POST /api/v1/extensions/{id}/-/storage/purge
 -                    POST /api/v1/extensions/{id}/-/storage/restore
 -                    POST /api/v1/extensions/{id}/-/ui/{ui}
 -                    POST /api/v1/extensions/{id}/-/ui/{ui}/conversation/{action}

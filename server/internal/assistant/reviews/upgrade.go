@@ -66,7 +66,7 @@ func retireWeekly(ctx context.Context, tx pgx.Tx) error {
 	INSERT INTO extension_import_sources(extension_key, setting, value)
 	SELECT $1, key, value FROM retired WHERE value <> 'null'
 	UNION ALL SELECT $1, 'assistant.weekly_review', value FROM preferences WHERE value <> 'null'
-	ON CONFLICT (extension_key, setting) DO UPDATE SET value=excluded.value`, WeeklyID, weeklyReviewKeys)
+	ON CONFLICT (extension_key, setting) DO UPDATE SET value=excluded.value, retained_installed_at=NULL`, WeeklyID, weeklyReviewKeys)
 	if err != nil {
 		return err
 	}

@@ -686,8 +686,13 @@ Uninstall defaults to `keep_data=1` and atomically detaches business data before
 
 A new same-ID installation gets an empty namespace. It cannot list or read retained data on its own. Only the authenticated owner principal, not a full/paired/answer-only device role, a forged owner header or an extension token, may call:
 
-- `GET /api/v1/extensions/{id}/-/storage/retained`: opaque IDs, retirement times and encoded byte counts only.
+- `GET /api/v1/extensions/{id}/-/storage/retained` lists opaque IDs, generations, retirement times and encoded byte counts even after uninstall. A settings-only item has ID `settings` and no retirement time. It cannot be restored as business storage.
+- `POST /api/v1/extensions/{id}/-/storage/purge` takes `{source, generation}` copied from one listed item's `id` and `generation`. The owner can permanently remove that retirement offline without reinstalling the package or enabling a built-in. Removal includes the space, its sealed keys, matching import backups and any still-retained settings and files. A compatible reinstall takes ownership of its settings and file directories. Purging an older space leaves those and any active storage alone.
 - `POST /api/v1/extensions/{id}/-/storage/restore` with `{source, request_id}`: explicitly bind that exact retained space to the new installation. A changed request or another extension/installation is refused. Actual new data is never overwritten; an untouched empty namespace may be replaced. A lost restore response can be replayed with the same identity and payload.
+
+A restored space can be retired again under the same ID. Pass the generation back unchanged. An active space or a mismatched generation returns a conflict. A repeat after removal returns `purged: false`. A failed transaction puts back staged files. If removal fails after commit, `cleanup_failed` identifies files left for manual cleanup.
+
+Older managers discarded the original installation time on detached spaces. Those spaces use their retirement timestamp as the generation. Unlinked settings and their directories have their own entry so the owner can remove them separately. Clients must never fall back to uninstalling by public ID if the manager lacks this endpoint.
 
 Spaces retained before the hub recorded providers and versions remain recoverable only through this explicit owner request. They are never attached automatically. New uninstalls record provenance; an unknown or incompatible provider cannot use the legacy restore path.
 

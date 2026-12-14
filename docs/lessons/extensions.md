@@ -1,5 +1,10 @@
 # Lessons: extension settings lifecycle
 
+- An official package can leave a disabled built-in in its slot after uninstall (#31852). A retained space can
+  also keep its ID through restore and a second retirement. Match the retirement generation in the deletion
+  transaction and check the retained settings row before moving files. A compatible reinstall consumes that
+  row and adopts the directories even while the old business space remains detached.
+
 - During built-in migration, a disabled module ID can be a fence for an old producer (#31852). Capture prior
   manager settings with the first migration receipt, before another program writes a fence or removes an opt-in.
   Test each order and restart between commits. Sorting alone can make the wrong default reproducible.

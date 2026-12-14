@@ -390,7 +390,7 @@ func (r *Registry) Load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.recoverUninstalls(rows) // before the rows are read: a package put back is found where its row says
+	r.recoverUninstalls(ctx, rows) // before the rows are read: a package put back is found where its row says
 	r.mu.Lock()
 	r.dropStalePreviews()
 	clear(r.dormant)

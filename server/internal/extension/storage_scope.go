@@ -17,7 +17,7 @@ type StorageScope struct {
 	Granted     *StoragePermission
 	Secrets     *SecretsPermission
 	// Owner is set only from authenticated manager caller metadata for explicit
-	// restore, never from a source operation or HTTP request body.
+	// retention actions, never from a source operation or HTTP request body.
 	Owner bool
 	// Start is set only by the exact host initialization attempt to bind a new
 	// runtime. Ordinary calls cannot replace the active run with a stale one.
