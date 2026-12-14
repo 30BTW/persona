@@ -180,6 +180,7 @@ go server/internal/assistant/conversationtopics/topicprogress core
 go server/internal/assistant/convinturn core
 go server/internal/assistant/convpins core
 go server/internal/assistant/convpins/integration core
+go server/internal/assistant/convproject core
 go server/internal/assistant/convswitch core
 go server/internal/assistant/convswitch/integration core
 go server/internal/assistant/convtags core
@@ -903,6 +904,8 @@ web web/src/ui core
 web web/src/ui/brands core
 web web/src/ui/engines core
 web web/src/ui/font-assets core
+web web/src/ui/icon-library core
+web web/src/ui/icon-library/svg core
 web web/src/ui/model-panel core
 web web/src/ui/stream core
 web web/src/views core
