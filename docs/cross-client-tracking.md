@@ -64,7 +64,7 @@
 | [model-override-reset-restore](#model-override-reset-restore) | `P2` | `api-migration` | `shipped` | `gap` | `shipped` | `shipped` | `n/a` |
 | [model-switch-all](#model-switch-all) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `n/a` |
 | [model-pick-pin](#model-pick-pin) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `n/a` |
-| [share-first-use-and-one-dialog](#share-first-use-and-one-dialog) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `experiment` |
+| [share-first-use-and-one-dialog](#share-first-use-and-one-dialog) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `experiment` |
 | [share-default-hub-address](#share-default-hub-address) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `experiment` |
 | [question-option-previews](#question-option-previews) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `experiment` |
 | [published-pages-in-place-versions](#published-pages-in-place-versions) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `n/a` | `shipped` |
@@ -1023,7 +1023,7 @@
    - **Server** (`shipped`): First-share enrollment (`AutoEnrollFirstShareDevice`), the sharing site setting (`server/internal/hub/sharing_site.go`) and `show_tools` for Persona conversation shares (#26515).
    - **Web** (`shipped`): `web/src/sharing/SharingDialog.tsx`, `web/src/sharing/model.ts`, the menu layout (`web/src/views/agent-menu-layout.ts`), and Settings › Hub › Sharing links (#26515). Share defaults to the `⋯` menu (including old-hub/fallback headers, #30772) unless explicitly pinned in Interface Layout.
    - **iOS** (`shipped`): `AgentSharingSheet`, `AgentSharingModel`, `AssistantTopBar`, `ChatView`, `AgentActionMenu`, and Settings › Hub › Sharing links (`SharingSiteSettingsView`) (#26838, #26899). Neither Persona conversations (#29040, #31232) nor Agent sessions (#30772) render a standalone top-bar Share button; Persona opens Share as the title menu's first item (`assistant-share`), and Agent sessions open Share from the `⋯` menu (`agent-share`).
-   - **Android** (`gap`): `AgentShareSheet` still follows the earlier flow (#26554).
+   - **Android** (`shipped`): `AgentShareSheet`, `AgentShareModel`, `SharePreviewMarkdown`, `ChatChrome`, `AssistantMenu`, `AgentsScreen`, and Settings › Hub › Sharing links (`SharingSiteSettingsScreen`) (#26554, #31548). Share defaults to the Persona title menu's first item and the `⋯` / More menu (`core/conversation.share` default `more`) unless explicitly pinned in Interface Layout; developer items fold into one Developer submenu.
    - **Harmony** (`experiment`): One sheet checks links, catalog and sharing address on open. Settings and the sheet offer address setup. Both Persona conversations and Agent sessions default `core/conversation.share` to More (`⋯`) unless explicitly pinned (#30772, #31232). See #26769 for default and private sharing addresses.
 5. **Exit bar**: Every client opens one Share sheet from the conversation menu that lists missing prerequisites with their fixes, sets the sharing address, shows links with Stop sharing, and previews Markdown losslessly.
 6. **Evidence**:

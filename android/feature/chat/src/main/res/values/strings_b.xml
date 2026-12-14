@@ -76,6 +76,11 @@
     <string name="chat_chrome_mute">Mute notifications</string>
     <string name="chat_chrome_copy_resume">Copy resume command</string>
     <string name="chat_chrome_resume_copied">Resume command copied</string>
+    <string name="chat_chrome_copy_folder_path">Copy folder path</string>
+    <string name="chat_chrome_folder_path_copied">Folder path copied</string>
+    <string name="chat_chrome_copy_session_id">Copy session ID</string>
+    <string name="chat_chrome_session_id_copied">Session ID copied</string>
+    <string name="chat_chrome_developer">Developer</string>
     <string name="chat_chrome_close_agent">Close agent</string>
     <string name="chat_chrome_delete_chat">Delete chat</string>
     <string name="chat_chrome_notice_verify">Check</string>

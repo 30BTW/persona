@@ -72,6 +72,11 @@
     <string name="chat_chrome_mute">通知をミュート</string>
     <string name="chat_chrome_copy_resume">再開コマンドをコピー</string>
     <string name="chat_chrome_resume_copied">再開コマンドをコピーしました</string>
+    <string name="chat_chrome_copy_folder_path">フォルダパスをコピー</string>
+    <string name="chat_chrome_folder_path_copied">フォルダパスをコピーしました</string>
+    <string name="chat_chrome_copy_session_id">セッションIDをコピー</string>
+    <string name="chat_chrome_session_id_copied">セッションIDをコピーしました</string>
+    <string name="chat_chrome_developer">開発者向け</string>
     <string name="chat_chrome_close_agent">エージェントを閉じる</string>
     <string name="chat_chrome_delete_chat">チャットを削除</string>
     <string name="chat_chrome_notice_verify">確認</string>

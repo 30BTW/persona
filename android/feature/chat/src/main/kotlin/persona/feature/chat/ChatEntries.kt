@@ -258,10 +258,14 @@ fun ChatDestination(
         )
     val style = renderStyle ?: if (route.kind == persona.core.navigation.ConversationKind.Assistant ||
         shownMetadata.any { it.key == session && it.assistant }) ChatRenderStyle.Assistant else ChatRenderStyle.Agent
-    val sharingManager = shownMetadata.firstOrNull { it.key == session }?.manager?.takeIf { it.isNotBlank() }
-    val sharing = remember(wiring?.agentShares, sharingManager, session) {
-        wiring?.agentShares?.let { provider -> sharingManager?.let { owner -> { provider.forSession(session, owner) } } }
-    }?.takeIf { style == ChatRenderStyle.Agent }
+    val sharingKind = if (style == ChatRenderStyle.Assistant) ShareTargetKind.Assistant else ShareTargetKind.Agent
+    val sharingManager = shownSession?.manager?.takeIf { it.isNotBlank() }
+        ?: managerId?.takeIf { it.isNotBlank() }
+    val sharing = remember(wiring?.agentShares, sharingManager, session, sharingKind) {
+        wiring?.agentShares?.let { provider ->
+            sharingManager?.let { owner -> { provider.forSession(session, owner, sharingKind) } }
+        }
+    }
     val editor = rememberChatDraftEditor(if (historyReadOnly) null else wiring, session)
     val composer by (editor?.composer ?: remember { MutableStateFlow<ChatComposerState?>(null) }).collectAsStateWithLifecycle()
     val error by (editor?.error ?: remember { MutableStateFlow<Int?>(null) }).collectAsStateWithLifecycle()

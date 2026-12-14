@@ -366,30 +366,27 @@ internal fun AgentsScreen(
     // The list rows and the space page share one session menu and one space menu; [nested] rows sit under "Subtasks (N)".
     val resources = agentResources()
     val rowPlacement = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentRow)
+    val shareController = rememberAgentRowShareController { msg ->
+        if (feedback?.notice(msg, FeedbackStyle.Error) != true) toast.show(FeedbackNotice(msg, style = FeedbackStyle.Error))
+    }
     val rowMenu: @Composable (AgentSession, Boolean) -> List<JAction> = { row, nested ->
         val archiveAction = if (rowPlacement.shown(AgentArchive) && archives?.api?.supports(row.session.key) == true && row.session.canArchiveAgent &&
             everyRequest.none { it.sessionKey == row.session.key }) JAction(stringResource(R.string.agents_action_archive),
                 icon = PhIcons.Archive, enabled = archiveState.busy == null && !archiveState.loading && !operations.busy) { archiveTarget = row.session } else null
-        val forkOnline = groups.stateFor(row.session.machineId, connection) == ConnectionState.Online &&
-            page.machines.firstOrNull { it.id == row.session.machineId }?.online != false
+        val hubOnlineForRow = groups.stateFor(row.session.machineId, connection) == ConnectionState.Online
+        val forkOnline = hubOnlineForRow && page.machines.firstOrNull { it.id == row.session.machineId }?.online != false
+        val shareAction = shareController.actionFor(row.session)
         val takeoverActions = if (takeoverClient != null && !row.session.archived) {
             codexTakeoverMenuActions(row.session, takeoverCoordinator, enabled = !operations.busy && forkOnline)
         } else emptyList()
         val forkAction: (() -> Unit)? = if (row.session.canFork && !row.session.archived && model.hasOperations) ({
             model.fork(row.session) { forked -> open(forked) }
         }) else null
-        if (!row.session.isLive) buildList {
-            add(JAction(stringResource(R.string.agents_action_open_read_only), onClick = { openRow(row) }))
-            addAll(takeoverActions)
-            forkAction?.let {
-                add(JAction(stringResource(persona.feature.chat.R.string.chat_menu_fork), PersonaIcons.forkChat,
-                    enabled = !operations.busy && forkOnline, onClick = it))
-            }
-            archiveAction?.let(::add)
-            if (rowPlacement.shown(AgentDelete) && row.session.canDelete) add(JAction(stringResource(R.string.agents_action_delete_chat), destructive = true, enabled = !operations.busy) {
-                operationDialog = AgentOperationDialog.Delete(row.session)
-            })
-        }
+        if (!row.session.isLive) agentStoppedSessionMenuItems(
+            row, shareAction, hubOnlineForRow, forkOnline, operations.busy, takeoverActions, forkAction,
+            archiveAction, rowPlacement.shown(AgentDelete), onOpen = { openRow(row) },
+            onDelete = { operationDialog = AgentOperationDialog.Delete(row.session) },
+        )
         else AgentSessionMenuItems(row, row.id in page.preferences.pins.sessions, page.preferences.mutes.mutes(row), operations.busy,
             onOpen = { openRow(row) }, onPin = { model.pin(row) }, onMute = { model.mute(row) },
             onRead = { model.markRead(listOf(row)) }, onRename = { operationDialog = AgentOperationDialog.Rename(row.session) },
@@ -401,6 +398,8 @@ internal fun AgentsScreen(
             onClose = { operationDialog = AgentOperationDialog.Close(row.session) },
             // A Codex app-server thread the phone may join live (iOS "Join live").
             onAttach = if (row.session.canAttach) ({ model.attach(row.session) }) else null,
+            onShare = shareAction,
+            shareOnline = hubOnlineForRow,
             onFork = forkAction,
             forkOnline = forkOnline,
             takeoverActions = takeoverActions,
@@ -1053,6 +1052,92 @@ internal fun AgentsScreen(
         open = { open(it) }, reachable = ::reachable)
     OrcaWorktreeDialogs(worktrees)
     CloseSpaceHost(closeSpace)
+    AgentRowShareSheetHost(shareController, page.preferences, names::get)
+}
+
+@Stable
+internal class AgentRowShareController(
+    private val provider: persona.core.contracts.api.AgentSharesProvider?,
+    private val failureMessage: String,
+    private val onError: (String) -> Unit,
+) {
+    var active by mutableStateOf<Pair<Session, persona.core.contracts.api.AgentShares>?>(null)
+
+    fun actionFor(session: Session): (() -> Unit)? {
+        val shares = provider ?: return null
+        val manager = session.manager?.takeIf(String::isNotBlank) ?: return null
+        return {
+            try {
+                val kind = if (session.assistant) persona.core.contracts.api.ShareTargetKind.Assistant
+                else persona.core.contracts.api.ShareTargetKind.Agent
+                active = session to shares.forSession(session.key, manager, kind)
+            } catch (_: Exception) {
+                onError(failureMessage)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rememberAgentRowShareController(onError: (String) -> Unit): AgentRowShareController {
+    val provider = LocalAgentSharesProvider.current
+    val failureMessage = stringResource(persona.feature.chat.R.string.chat_agent_share_authority)
+    val latestOnError = rememberUpdatedState(onError)
+    return remember(provider, failureMessage) {
+        AgentRowShareController(provider, failureMessage) { latestOnError.value(it) }
+    }
+}
+
+@Composable
+internal fun agentShareAction(enabled: Boolean, onClick: () -> Unit): JAction = JAction(
+    stringResource(persona.feature.chat.R.string.chat_agent_share_title),
+    PersonaIcons.share,
+    enabled = enabled,
+    onClick = onClick,
+)
+
+@Composable
+internal fun agentStoppedSessionMenuItems(
+    row: AgentSession,
+    shareAction: (() -> Unit)?,
+    hubOnline: Boolean,
+    forkOnline: Boolean,
+    busy: Boolean,
+    takeoverActions: List<JAction>,
+    forkAction: (() -> Unit)?,
+    archiveAction: JAction?,
+    showDelete: Boolean,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+): List<JAction> = buildList {
+    shareAction?.let { add(agentShareAction(enabled = !busy && hubOnline, onClick = it)) }
+    add(JAction(stringResource(R.string.agents_action_open_read_only), onClick = onOpen))
+    addAll(takeoverActions)
+    forkAction?.let {
+        add(JAction(stringResource(persona.feature.chat.R.string.chat_menu_fork), PersonaIcons.forkChat,
+            enabled = !busy && forkOnline, onClick = it))
+    }
+    archiveAction?.let(::add)
+    if (showDelete && row.session.canDelete) {
+        add(JAction(stringResource(R.string.agents_action_delete_chat), destructive = true, enabled = !busy, onClick = onDelete))
+    }
+}
+
+@Composable
+internal fun AgentRowShareSheetHost(
+    controller: AgentRowShareController,
+    preferences: AgentsPreferencesSnapshot,
+    machineNameOf: (String) -> String?,
+) {
+    controller.active?.let { (session, api) ->
+        persona.feature.chat.AgentShareSheet(
+            session = session.key,
+            api = api,
+            onDismiss = { controller.active = null },
+            title = session.displayTitle(preferences.prefersHerdrTabName(session)),
+            computerName = machineNameOf(session.machineId).orEmpty(),
+        )
+    }
 }
 
 @Composable
@@ -1724,6 +1809,8 @@ internal fun AgentSessionMenuItems(
     onOpen: () -> Unit, onPin: () -> Unit, onMute: () -> Unit, onRead: () -> Unit,
     onRename: () -> Unit, onStopLoop: () -> Unit, onHandoff: () -> Unit, onClose: () -> Unit,
     onAttach: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
+    shareOnline: Boolean = true,
     onFork: (() -> Unit)? = null,
     forkOnline: Boolean = true,
     /** Explicit Codex takeover / continuation actions, placed as a group right after terminal items. */
@@ -1747,6 +1834,14 @@ internal fun AgentSessionMenuItems(
     val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentRow)
     val history = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentHistory)
     return placement.menu(buildList {
+        onShare?.let {
+            add(null to JAction(
+                stringResource(persona.feature.chat.R.string.chat_agent_share_title),
+                PersonaIcons.share,
+                enabled = !busy && shareOnline,
+                onClick = it,
+            ))
+        }
         if (pinned || !nested) add(AgentPin to JAction(stringResource(if (pinned) R.string.agents_action_unpin else R.string.agents_action_pin), PhIcons.PushPin, enabled = !busy, onClick = onPin))
         if (onInterrupt != null && (row.state == AgentState.Working || row.state == AgentState.NeedsYou) && session.canInterrupt)
             add(null to JAction(stringResource(R.string.agents_action_interrupt), PersonaIcons.interrupt, enabled = !busy, onClick = onInterrupt))

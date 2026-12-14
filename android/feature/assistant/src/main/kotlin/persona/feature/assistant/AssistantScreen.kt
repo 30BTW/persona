@@ -208,6 +208,7 @@ fun AssistantScreen(
     hubGroup: String? = null,
     composerUpload: persona.feature.chat.ComposerAttachmentUpload? = null,
     composerState: persona.feature.chat.ChatComposerState? = null,
+    agentShares: persona.core.contracts.api.AgentSharesProvider? = LocalAssistantHost.current?.agentShares,
 ) = PersonaTheme {
     AssistantScreenContent(
         AssistantScreenInputs(
@@ -248,6 +249,7 @@ fun AssistantScreen(
             hubGroup = hubGroup,
             composerUpload = composerUpload,
             composerState = composerState,
+            agentShares = agentShares,
         ),
     )
 }
@@ -291,6 +293,7 @@ private class AssistantScreenInputs(
     val hubGroup: String?,
     val composerUpload: persona.feature.chat.ComposerAttachmentUpload?,
     val composerState: persona.feature.chat.ChatComposerState?,
+    val agentShares: persona.core.contracts.api.AgentSharesProvider?,
 )
 
 @Stable
@@ -305,6 +308,8 @@ private class AssistantPageFlags {
     val spaceArchiveBusy = mutableStateOf(false)
     val spaceMenu = mutableStateOf(false)
     val menu = mutableStateOf(false)
+    val developerMenu = mutableStateOf(false)
+    val sharing = mutableStateOf<persona.core.contracts.api.AgentShares?>(null)
     val readinessHelp = mutableStateOf<persona.core.designsystem.ReadinessHelp?>(null)
     val mainClearAsk = mutableStateOf<(() -> Unit)?>(null)
     val mentionOpen = mutableStateOf(false)
@@ -1670,6 +1675,9 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext, headerActions
             pageManagement?.let { api -> assistantAttempt { api.config() }.onSuccess { view.menuConfig.value = it } }
         }
     }
+    LaunchedEffect(ctx.active, inputs.agentShares) {
+        flags.sharing.value = null
+    }
     val openConnectionDetails = persona.core.designsystem.rememberConnectionDetails(
         inputs.connection ?: persona.core.contracts.api.ConnectionState.Online,
         { inputs.navigator.navigate(persona.core.navigation.ConnectionSettingsRoute) },
@@ -1680,6 +1688,29 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext, headerActions
         val canDeleteActive = shown != null && conversationDeleteAllowed(
             shown, deleteSupported, ctx.snapshot.mainSession, ctx.snapshot.backgroundSupervisor,
         )
+        val shareProvider = inputs.agentShares
+        val shareFailure = stringResource(persona.feature.chat.R.string.chat_agent_share_authority)
+        val shareManager = shown?.manager?.takeIf(String::isNotBlank)
+            ?: ctx.snapshot.managerId.takeIf(String::isNotBlank)
+            ?: ctx.managerChoice.shown.takeIf(String::isNotBlank)
+            ?: ctx.managerChoice.defaultId.takeIf(String::isNotBlank)
+        val activeKey = ctx.active
+        val shareEnabled = inputs.hubOnline && inputs.connection in setOf(null, persona.core.contracts.api.ConnectionState.Online)
+        val onShare: (() -> Unit)? = if (activeKey != null && !inputs.demo && shareProvider != null && shareManager != null) {
+            {
+                try {
+                    flags.sharing.value = shareProvider.forSession(
+                        activeKey,
+                        shareManager,
+                        persona.core.contracts.api.ShareTargetKind.Assistant,
+                    )
+                } catch (_: Exception) {
+                    ctx.say(shareFailure)
+                }
+            }
+        } else {
+            null
+        }
         AssistantTitleMenu(
             ctx.assistantName, inputs.hubGroup, ctx.active, ctx.onMain, ctx.snapshot,
             view.assistantMachine.value, inputs.machines, view.menuConfig.value,
@@ -1699,8 +1730,45 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext, headerActions
             canDelete = canDeleteActive,
             onDelete = if (deleteSupported) ctx.history::requestDelete else null,
             showSessionInfo = headerActions.inMore(HeaderAction.Overview),
+            onShare = onShare,
+            shareEnabled = shareEnabled,
+            onDeveloper = { flags.developerMenu.value = true },
             extraActions = listOf(HeaderAction.NewChat, HeaderAction.Topics).filter(headerActions::inMore).map(headerActions.actions::getValue),
         )
+    }
+    if (flags.developerMenu.value) {
+        AssistantDeveloperMenu(
+            active = ctx.active,
+            onMain = ctx.onMain,
+            snapshot = ctx.snapshot,
+            assistantMachine = view.assistantMachine.value,
+            machines = inputs.machines,
+            menuConfig = view.menuConfig.value,
+            mainActions = ctx.mainActions,
+            mainConversation = ctx.mainConversation,
+            copy = ctx.copy,
+            showSessionInfo = headerActions.inMore(HeaderAction.Overview),
+            onDismiss = { flags.developerMenu.value = false },
+            onInfo = { view.info.value = it },
+            onCopyId = { ctx.copyId(it) },
+            onCopyDiagnostics = { ctx.copyDiagnostics(it) },
+            onCompact = { ctx.compactConversation() },
+        )
+    }
+    flags.sharing.value?.let { api ->
+        ctx.active?.let { key ->
+            val shown = ctx.snapshot.conversations.firstOrNull { it.key == key }
+            val titleText = if (ctx.onMain) stringResource(R.string.assistant_main_chat)
+                else shown?.title?.takeUnless { it.isBlank() || it == "Claude Code" }.orEmpty()
+            val machineName = inputs.machines.firstOrNull { it.id == key.machineId }?.displayName.orEmpty()
+            persona.feature.chat.AgentShareSheet(
+                session = key,
+                api = api,
+                onDismiss = { flags.sharing.value = null },
+                title = titleText,
+                computerName = machineName,
+            )
+        }
     }
     AssistantPageDialogs(
         mainConversation = ctx.mainConversation,

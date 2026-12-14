@@ -1,61 +1,46 @@
 package persona.feature.chat
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.view.View
+import android.content.ClipboardManager
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import persona.core.contracts.Machine
+import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
+import persona.core.contracts.UIPlacementAccess
+import persona.core.contracts.UIPlacementEditorState
+import persona.core.contracts.UIPlacementSnapshot
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.*
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
-import java.io.File
+import persona.core.moduleapi.LocalUIPlacementState
 
-/** 360dp Robolectric UI tests for default hub address sharing and private-network guidance (#26768). */
+/** 360dp Robolectric UI tests for Issue #26554 / DESIGN_SYSTEM.md §4.9 unified Share sheet and menus. */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
 class AgentShareDefaultHubUiTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun captureIfRequested(name: String) {
-        val dirPath = (System.getenv("PERSONA_SHARE_SHOTS_DIR") ?: System.getProperty("persona.share.shots.dir"))
-            ?.takeIf { it.isNotBlank() } ?: return
-        rule.waitForIdle()
-        @Suppress("UNCHECKED_CAST")
-        val bitmap = rule.runOnIdle {
-            val global = Class.forName("android.view.WindowManagerGlobal")
-            val instance = global.getMethod("getInstance").invoke(null)
-            val views = global.getDeclaredField("mViews").apply { isAccessible = true }.get(instance) as List<View>
-            Bitmap.createBitmap(views.first().width, views.first().height, Bitmap.Config.ARGB_8888).also { image ->
-                val canvas = Canvas(image)
-                views.forEach { view ->
-                    val pos = IntArray(2).also { view.getLocationOnScreen(it) }
-                    canvas.save()
-                    canvas.translate(pos[0].toFloat(), pos[1].toFloat())
-                    view.draw(canvas)
-                    canvas.restore()
-                }
-            }
-        }
-        val outDir = File(dirPath).also { it.mkdirs() }
-        File(outDir, "$name.png").outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-    }
-
-    @Test fun defaultHubSourceOpensStraightToSharingWithoutSetupStep() {
+    @Test fun defaultHubWithNoActiveLinksOpensStraightToShortCreateFormWithLosslessMarkdown() {
         val api = ShareModelApi().apply {
+            liveShares = emptyList()
             hubUrl = "https://persona.example.com"
             publicOriginForCreate = "https://persona.example.com"
             siteResponse = SharingSite(
@@ -71,13 +56,32 @@ class AgentShareDefaultHubUiTest {
         rule.setContent {
             PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
                 Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
-                    AgentShareSheet(SessionKey("synthetic-machine", "synthetic-session"), remember { api }, {})
+                    AgentShareSheet(
+                        SessionKey("synthetic-machine", "synthetic-session"),
+                        remember { api },
+                        onDismiss = {},
+                        title = "Release notes review",
+                    )
                 }
             }
         }
-        rule.onNodeWithText("New link").assertExists().assertIsEnabled()
-        rule.onNodeWithTag("agent-share-site-setup").assertDoesNotExist()
-        captureIfRequested("share-sheet-default-ready-light-360dp")
+        rule.onNodeWithTag("agent-share-form").assertExists()
+        rule.onNodeWithTag("agent-share-prerequisites").assertDoesNotExist()
+        rule.onNodeWithText("Release notes review").assertExists()
+        rule.onNodeWithText("Updated render_markdown in ~/dir.", substring = true).assertExists()
+        rule.onNodeWithTag("agent-share-tools-switch").assertExists()
+        rule.onNodeWithTag("agent-share-future-switch").assertExists()
+        rule.onNodeWithTag("agent-share-link-settings").assertExists()
+        rule.onNodeWithTag("agent-share-link-settings-body").assertDoesNotExist()
+        // Creating a link auto-copies the new URL to clipboard and shows the created-and-copied banner.
+        rule.onNodeWithTag("agent-share-submit").performClick()
+        rule.waitForIdle()
+        assertEquals(1, api.createCount)
+        assertNull(api.createRequest?.acknowledgement)
+        rule.onNodeWithTag("agent-share-created-banner").assertExists()
+        val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
+        val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        assertTrue("Expected auto-copied URL, got $copied", copied.startsWith("https://persona.example.com/share/"))
     }
 
     @Test fun privateNetworkWithPublicProxyShowsOneClickAndManualDisabledReasonLight() {
@@ -101,15 +105,15 @@ class AgentShareDefaultHubUiTest {
                 }
             }
         }
+        rule.onNodeWithTag("agent-share-prerequisites").assertExists()
         rule.onNodeWithText("Sharing needs an internet address").assertExists()
         rule.onNodeWithText("https://proxy.example.com").assertExists()
         rule.onNodeWithText("Use this address").assertExists().assertIsEnabled()
         rule.onNodeWithText("Use another address").assertExists()
-        rule.onNodeWithText("New link").assertDoesNotExist()
-        captureIfRequested("share-sheet-private-oneclick-light-360dp")
+        rule.onNodeWithTag("agent-share-form").assertDoesNotExist()
 
         // Switching to manual entry shows disabled Save with clear missing-input reason, then maps site_private_address.
-        rule.onNodeWithTag("agent-share-site-use-other").performClick()
+        rule.onNodeWithTag("agent-share-site-use-other").performScrollTo().performClick()
         rule.onNodeWithTag("agent-share-site-save").assertIsNotEnabled()
         rule.onNodeWithText("Enter an internet address to save.").assertExists()
         val lanHost = listOf(192, 168, 1, 5).joinToString(".")
@@ -118,38 +122,90 @@ class AgentShareDefaultHubUiTest {
         rule.onNodeWithTag("agent-share-site-save").assertIsEnabled().performClick()
         rule.onNodeWithText("Private or local network addresses", substring = true).assertExists()
 
-        // Returning to current address and tapping "Use this address" unlocks sharing immediately.
+        // Returning to current address and tapping "Use this address" unlocks the create form immediately.
         api.setSiteError = null
-        rule.onNodeWithTag("agent-share-site-back-current").performClick()
-        rule.onNodeWithTag("agent-share-site-use-current").performClick()
+        rule.onNodeWithTag("agent-share-site-back-current").performScrollTo().performClick()
+        rule.onNodeWithTag("agent-share-site-use-current").performScrollTo().performClick()
         assertEquals("https://proxy.example.com", api.savedOrigins.last())
-        rule.onNodeWithText("New link").assertExists().assertIsEnabled()
+        rule.onNodeWithTag("agent-share-form").assertExists()
     }
 
-    @Test fun privateNetworkWithPublicProxyRendersCleanlyInDarkMode() {
+    @Test fun multiPersonHubListsDeviceAndSitePrerequisitesTogetherWithoutInternalJargon() {
         val api = ShareModelApi().apply {
             liveShares = emptyList()
-            hubUrl = "https://proxy.example.com"
-            siteResponse = SharingSite(
-                origin = "",
-                defaultOrigin = "",
-                source = "",
-                ready = false,
-                http = false,
-                privateNetwork = true,
-                canEdit = true,
-            )
+            listError = AgentShareFailure("owner_enrollment_required", 403)
+            catalogError = AgentShareFailure("owner_enrollment_required", 403)
+            siteResponse = SharingSite(origin = "", ready = false, privateNetwork = true, canEdit = false, reason = "needs_admin")
         }
         rule.setContent {
-            PersonaTheme(style = AppStyle.Glass, darkTheme = true, reduceMotion = true) {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
                 Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
                     AgentShareSheet(SessionKey("synthetic-machine", "synthetic-session"), remember { api }, {})
                 }
             }
         }
+        rule.onNodeWithText("Before you can share, finish these steps").assertExists()
+        rule.onNodeWithTag("agent-share-need-device").assertExists()
+        rule.onNodeWithTag("agent-share-need-site").assertExists()
+        rule.onNodeWithText("Allow this device to share").assertExists()
         rule.onNodeWithText("Sharing needs an internet address").assertExists()
-        rule.onNodeWithText("Use this address").assertExists().assertIsEnabled()
-        captureIfRequested("share-sheet-private-oneclick-dark-360dp")
+        rule.onNodeWithTag("agent-share-form").assertDoesNotExist()
+        // Verify none of the internal words appear anywhere on screen.
+        for (forbidden in listOf("enrolled", "verified owner", "primary hub", "trusted administrator")) {
+            rule.onAllNodesWithText(forbidden, substring = true, ignoreCase = true).assertCountEquals(0)
+        }
+    }
+
+    @Test fun activeLinkRowSupportsStopSharingConfirmationAndFoldsPastLinks() {
+        val active = syntheticShare()
+        val expired = syntheticShare(status = "expired", publicUrl = null).copy(shareId = "old-1")
+        val api = ShareModelApi().apply {
+            share = active
+            liveShares = listOf(active, expired)
+            siteResponse = SharingSite(origin = "https://share.example.test", ready = true)
+        }
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
+                    AgentShareSheet(SessionKey("synthetic-machine", "synthetic-session"), remember { api }, {})
+                }
+            }
+        }
+        rule.onNodeWithTag("agent-share-row-sealed").assertExists()
+        rule.onNodeWithTag("agent-share-copy-sealed").assertExists()
+        rule.onNodeWithTag("agent-share-stop-sealed").assertExists()
+        rule.onNodeWithTag("agent-share-past-toggle").assertExists()
+        rule.onNodeWithTag("agent-share-past-list").assertDoesNotExist()
+
+        // Expand past links header.
+        rule.onNodeWithTag("agent-share-past-toggle").performScrollTo().performClick()
+        rule.onNodeWithTag("agent-share-past-list").assertExists()
+
+        // Stop sharing asks once in a confirmation dialog and revokes immediately.
+        rule.onNodeWithTag("agent-share-stop-sealed").performScrollTo().performClick()
+        rule.onNodeWithText("Stop sharing this link?").assertExists()
+        rule.onAllNodesWithText("Stop sharing").onLast().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("agent-share-row-sealed").assertDoesNotExist()
+        rule.onNodeWithText("Stopped and expired links (2)").assertExists()
+    }
+
+    @Test fun httpSharingShowsWarningBesideButtonAndSubmitsWithoutCheckbox() {
+        val api = ShareModelApi().apply {
+            liveShares = emptyList()
+            insecureTransport = true
+            siteResponse = SharingSite(origin = "http://share.example.test", ready = true, http = true)
+        }
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                AgentShareSheet(SessionKey("synthetic-machine", "synthetic-session"), remember { api }, {})
+            }
+        }
+        rule.onNodeWithTag("agent-share-http-warning").assertExists()
+        rule.onNodeWithTag("agent-share-submit").assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertEquals(1, api.createCount)
+        assertEquals(ShareAcknowledgement.insecureTransportOnly(), api.createRequest?.acknowledgement)
     }
 
     @Test fun unreadyViewerWithOriginAndCanEditTrueShowsUnreadyState() {
@@ -172,7 +228,7 @@ class AgentShareDefaultHubUiTest {
         }
         rule.onNodeWithTag("agent-share-site-unready").assertExists()
         rule.onNodeWithText("Sharing pages aren't installed yet").assertExists()
-        rule.onNodeWithText("New link").assertDoesNotExist()
+        rule.onNodeWithTag("agent-share-form").assertDoesNotExist()
     }
 
     @Test fun privateNetworkOnlyModeExplainsSharingIsOff() {
@@ -199,6 +255,98 @@ class AgentShareDefaultHubUiTest {
         rule.onNodeWithText("only works on your private network", substring = true).assertExists()
     }
 
+    @Test fun chatHeaderOverflowPutsShareFirstAndFoldsDeveloperItemsIntoOneSubmenu() {
+        val session = Session(
+            machineId = "mac",
+            sessionId = "sess-42",
+            title = "Release work",
+            assistant = true,
+            cwd = "/workspace/demo",
+            paneId = "w1:p1",
+            agent = "claude",
+        )
+        val machine = Machine("mac", name = "MacBook", online = true)
+        val menuOpen = mutableStateOf(false)
+        val rec = listOf(
+            UIPlacementBucket(
+                UIPlacementScope("global"),
+                UIPlacementRegionID("core/conversation.header"),
+                ConversationHeaderAction.entries.map {
+                    UIPlacementEntry(
+                        it.id,
+                        visibility = it.defaultVisibility,
+                        binding = UIPlacementBinding(hosts = listOf("android")),
+                    )
+                },
+            ),
+        )
+        val pinnedLayout = MutableStateFlow(
+            UIPlacementEditorState(
+                snapshot = UIPlacementSnapshot(
+                    layout = UIPlacementLayout(
+                        baseline = rec,
+                        overrides = listOf(
+                            UIPlacementBucket(
+                                UIPlacementScope("android:compact"),
+                                UIPlacementRegionID("core/conversation.header"),
+                                listOf(UIPlacementEntry(ConversationHeaderAction.Share.id, visibility = UIPlacementVisibility.Pinned)),
+                            ),
+                        ),
+                    ),
+                    recommendation = UIPlacementRecommendation(baseline = rec),
+                ),
+                access = UIPlacementAccess.Ready,
+            ),
+        )
+        val usePinned = mutableStateOf(false)
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                CompositionLocalProvider(
+                    LocalUIPlacementState provides if (usePinned.value) pinnedLayout else null,
+                ) {
+                    val scope = androidx.compose.runtime.rememberCoroutineScope()
+                    val chromeState = remember { ChatChromeState(rule.activity.resources, null, scope, {}, {}) }
+                    ChatHeader(
+                        session = session,
+                        machine = machine,
+                        sessions = listOf(session),
+                        state = chromeState,
+                        connection = ConnectionState.Online,
+                        readOnly = false,
+                        onBack = {},
+                        onOpenSession = null,
+                        onConnectionDetails = null,
+                        onOverlay = {},
+                        agentShares = { ShareModelApi().apply { targetKind = ShareTargetKind.Assistant } },
+                        menuOpen = menuOpen,
+                    )
+                }
+            }
+        }
+        // By default Share is in overflow (no standalone header button), and Developer items are folded.
+        rule.onNodeWithContentDescription("Share conversation").assertDoesNotExist()
+        rule.onNodeWithContentDescription("More actions").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Share conversation").assertExists()
+        rule.onNodeWithText("Developer").assertExists()
+        rule.onNodeWithText("Copy resume command").assertDoesNotExist()
+        rule.onNodeWithText("Copy folder path").assertDoesNotExist()
+        rule.onNodeWithText("Copy session ID").assertDoesNotExist()
+
+        // Opening Developer submenu exposes all developer-only items.
+        rule.onNodeWithText("Developer").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Session details").assertExists()
+        rule.onNodeWithText("Copy folder path").assertExists()
+        rule.onNodeWithText("Copy session ID").assertExists()
+        rule.onNodeWithText("Copy resume command").assertExists()
+
+        // When pinned via Interface Layout, Share button renders directly in the header for Persona conversations too.
+        usePinned.value = true
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Share conversation").assertExists()
+    }
+
     @Config(qualifiers = "zh-w360dp-h780dp-xhdpi")
     @Test fun localizedChinesePrivateNetworkGuidanceRendersCleanly() {
         val api = ShareModelApi().apply {
@@ -208,7 +356,9 @@ class AgentShareDefaultHubUiTest {
         }
         rule.setContent {
             PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
-                AgentShareSheet(SessionKey("synthetic-machine", "synthetic-session"), remember { api }, {})
+                Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
+                    AgentShareSheet(SessionKey("synthetic-machine", "synthetic-session"), remember { api }, {})
+                }
             }
         }
         rule.onNodeWithText("分享需要可从公网访问的地址").assertExists()
@@ -225,7 +375,9 @@ class AgentShareDefaultHubUiTest {
         }
         rule.setContent {
             PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
-                AgentShareSheet(SessionKey("synthetic-machine", "synthetic-session"), remember { api }, {})
+                Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
+                    AgentShareSheet(SessionKey("synthetic-machine", "synthetic-session"), remember { api }, {})
+                }
             }
         }
         rule.onNodeWithText("共有にはインターネットから開けるアドレスが必要です").assertExists()

@@ -1984,8 +1984,8 @@ items:
         status: shipped
         note: "`AgentSharingSheet`, `AgentSharingModel`, `AssistantTopBar`, `ChatView`, `AgentActionMenu`, and Settings › Hub › Sharing links (`SharingSiteSettingsView`) (#26838, #26899). Neither Persona conversations (#29040, #31232) nor Agent sessions (#30772) render a standalone top-bar Share button; Persona opens Share as the title menu's first item (`assistant-share`), and Agent sessions open Share from the `⋯` menu (`agent-share`)."
       android:
-        status: gap
-        note: "`AgentShareSheet` still follows the earlier flow (#26554)."
+        status: shipped
+        note: "`AgentShareSheet`, `AgentShareModel`, `SharePreviewMarkdown`, `ChatChrome`, `AssistantMenu`, `AgentsScreen`, and Settings › Hub › Sharing links (`SharingSiteSettingsScreen`) (#26554, #31548). Share defaults to the Persona title menu's first item and the `⋯` / More menu (`core/conversation.share` default `more`) unless explicitly pinned in Interface Layout; developer items fold into one Developer submenu."
       harmony:
         status: experiment
         note: "One sheet checks links, catalog and sharing address on open. Settings and the sheet offer address setup. Both Persona conversations and Agent sessions default `core/conversation.share` to More (`⋯`) unless explicitly pinned (#30772, #31232). See #26769 for default and private sharing addresses."

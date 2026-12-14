@@ -18,10 +18,13 @@ class HttpAgentShares(
     private val connection: OkHttpHubConnection,
     private val isCurrent: () -> Boolean,
 ) : AgentSharesProvider {
-    override fun forSession(session: SessionKey, manager: String): AgentShares {
+    override fun forSession(session: SessionKey, manager: String): AgentShares =
+        forSession(session, manager, ShareTargetKind.Agent)
+
+    override fun forSession(session: SessionKey, manager: String, kind: ShareTargetKind): AgentShares {
         if (!isCurrent()) throw AgentShareFailure("authority_changed")
         require(manager.isNotBlank())
-        return BoundShares(connection, connection.captureSharingFence(), session, manager, isCurrent)
+        return BoundShares(connection, connection.captureSharingFence(), session, manager, kind, isCurrent)
     }
 }
 
@@ -137,14 +140,20 @@ private class BoundShares(
     private val fence: HubSharingFence,
     private val session: SessionKey,
     private val manager: String,
+    private val kind: ShareTargetKind,
     private val isCurrent: () -> Boolean,
 ) : AgentShares {
+    override val targetKind: ShareTargetKind get() = kind
     override val connectedHubUrl: String? get() = fence.route.endpoint.url
     override fun requireCurrent() {
         if (!isCurrent()) throw AgentShareFailure("authority_changed")
         fence.requireCurrent()
     }
-    private fun sessionPath(vararg suffix: String): String = path("sessions", session.machineId, session.sessionId, *suffix)
+    private val sharesSegment: String get() = if (kind == ShareTargetKind.Assistant) "assistant-shares" else "agent-shares"
+    private fun sessionPath(vararg suffix: String): String = when (kind) {
+        ShareTargetKind.Assistant -> path("assistant-shares", "conversations", session.machineId, session.sessionId, *suffix)
+        ShareTargetKind.Agent -> path("sessions", session.machineId, session.sessionId, *suffix)
+    }
     private fun path(vararg segments: String): String = HttpUrl.Builder().scheme("https").host("example.test")
         .addPathSegments("api/v1").apply { segments.forEach(::addPathSegment) }.build().encodedPath
     private fun page(path: String, cursor: String?, snapshot: String? = null): String = HttpUrl.Builder()
@@ -182,19 +191,25 @@ private class BoundShares(
         page(sessionPath("share-preview", previewId), cursor), SharePreview.serializer())
     override suspend fun create(request: ShareCreateRequest): ShareCreated {
         if (request.machine != session.machineId || request.sessionId != session.sessionId) throw AgentShareFailure("session_conflict", 400)
-        return request(path("agent-shares"), ShareCreated.serializer(), "POST", sharingJson.encodeToString(ShareCreateRequest.serializer(), request))
+        return request(path(sharesSegment), ShareCreated.serializer(), "POST", sharingJson.encodeToString(ShareCreateRequest.serializer(), request))
     }
     override suspend fun list(): ShareList {
-        val url = HttpUrl.Builder().scheme("https").host("example.test").encodedPath(path("agent-shares"))
+        val url = HttpUrl.Builder().scheme("https").host("example.test").encodedPath(path(sharesSegment))
             .addQueryParameter("machine", session.machineId).addQueryParameter("session_id", session.sessionId).build()
         return request(url.encodedPath + "?" + url.encodedQuery, ShareList.serializer())
     }
-    override suspend fun get(shareId: String) = request(path("agent-shares", shareId), ShareDetail.serializer())
-    override suspend fun messages(shareId: String, cursor: String?) = request(page(path("agent-shares", shareId, "messages"), cursor), ShareMessages.serializer())
-    override suspend fun update(shareId: String, request: ShareUpdateRequest) = request(path("agent-shares", shareId), ShareResult.serializer(),
+    override suspend fun get(shareId: String) = request(path(sharesSegment, shareId), ShareDetail.serializer())
+    override suspend fun messages(shareId: String, cursor: String?) = request(page(path(sharesSegment, shareId, "messages"), cursor), ShareMessages.serializer())
+    override suspend fun update(shareId: String, request: ShareUpdateRequest) = request(path(sharesSegment, shareId), ShareResult.serializer(),
         "PATCH", sharingJson.encodeToString(ShareUpdateRequest.serializer(), request))
-    override suspend fun revoke(shareId: String, expectedRevision: Long) = request(path("agent-shares", shareId), ShareRevoked.serializer(),
+    override suspend fun revoke(shareId: String, expectedRevision: Long) = request(path(sharesSegment, shareId), ShareRevoked.serializer(),
         "DELETE", sharingJson.encodeToString(ShareRevokeRequest.serializer(), ShareRevokeRequest(expectedRevision)))
+    override suspend fun claimConfirm(): ShareOwnershipClaim {
+        if (kind != ShareTargetKind.Agent) throw AgentShareFailure("source_unsupported", 409)
+        return request(sessionPath("ownership-claim"), ShareOwnershipClaim.serializer(), "POST", """{"confirmed":true}""")
+    }
+    override suspend fun issueLink(shareId: String): ShareCreated =
+        request(path(sharesSegment, shareId, "link"), ShareCreated.serializer(), "POST", "{}")
 
     override suspend fun site(): SharingSite? = try {
         executeHubSharingRequest(

@@ -47,6 +47,7 @@ class AgentSharesWiringTest {
                             request.path!!.contains("/messages") -> """{"revision":1,"content_version":1,"messages":[]}"""
                             request.path!!.contains("share-preview") -> """{"preview_id":"preview","expires_at":"2099-01-01T00:00:00Z","policy_version":1,"selected_count":1,"omitted_count":0,"messages":[],"requires_insecure_transport_ack":true}"""
                             request.requestUrl!!.encodedPath == "/api/v1/agent-shares" -> """{"shares":[$metadata]}"""
+                            request.requestUrl!!.encodedPath == "/api/v1/assistant-shares" -> """{"shares":[$metadata]}"""
                             else -> """{"share":$metadata,"can_widen":false}"""
                         }
                         MockResponse().setBody(body)
@@ -100,7 +101,11 @@ class AgentSharesWiringTest {
                 val site = api.site()
                 assertEquals(SharingSite.SOURCE_DEFAULT, site?.source)
                 assertEquals("https://persona.example.test", api.setSite("").origin)
-                assertEquals(11, server.requests.size)
+                val assistantApi = requireNotNull(merged.agentShares).forSession(session, "explicit-manager", ShareTargetKind.Assistant)
+                assertEquals(ShareTargetKind.Assistant, assistantApi.targetKind)
+                assertEquals("sealed", assistantApi.list().shares.single().shareId)
+                assertEquals("/api/v1/assistant-shares", server.requests.last().requestUrl!!.encodedPath)
+                assertEquals(12, server.requests.size)
                 server.requests.forEach { request ->
                     if (request.requestUrl!!.encodedPath == "/api/v1/sharing/site") {
                         assertNull(request.getHeader(ManagerHeader))

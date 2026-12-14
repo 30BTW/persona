@@ -175,4 +175,54 @@ class AgentSharesContractTest {
             assertNull("Expected rejected origin for $raw", SharingSiteOrigin.publicOrigin(raw))
         }
     }
+
+    @Test fun simplifiedFlowEncodesMinimalHttpAckOpenAtTitleAndRedactsMetadataUrl() {
+        val httpOnlyAck = AgentShareJson.encodeToString(
+            ShareAcknowledgement.serializer(),
+            ShareAcknowledgement.insecureTransportOnly(),
+        )
+        assertEquals("""{"insecure_transport":true}""", httpOnlyAck)
+
+        val httpsCreate = AgentShareJson.encodeToString(
+            ShareCreateRequest.serializer(),
+            ShareCreateRequest(
+                clientRequestId = "req-1",
+                machine = "m1",
+                sessionId = "s1",
+                title = "Trip plan",
+                snapshotId = "snap-1",
+                snapshotVersion = "v1",
+                selection = ShareSelection.All,
+                includeFuture = false,
+                showTools = true,
+                openAt = "latest",
+                expiresInDays = 7,
+                acknowledgement = null,
+            ),
+        )
+        assertTrue(httpsCreate.contains(""""title":"Trip plan""""))
+        assertTrue(httpsCreate.contains(""""open_at":"latest""""))
+        assertTrue(httpsCreate.contains(""""show_tools":true"""))
+        assertFalse(httpsCreate.contains("acknowledgement"))
+
+        val withUrl = read("share", ShareMetadata.serializer()).copy(
+            publicUrl = "https://share.example.test/share/${"b".repeat(64)}",
+            openAt = "latest",
+        )
+        assertFalse(withUrl.toString().contains("share.example.test"))
+        assertFalse(withUrl.toString().contains("b".repeat(16)))
+        assertEquals("latest", withUrl.openAt)
+
+        val enrichedCatalog = AgentShareJson.decodeFromString(
+            ShareCatalog.serializer(),
+            """{"can_share":false,"reason":"ownership_unbound","can_claim":true,"claim_kind":"single_owner","agent_label":"Persona","omission_counts":{"tool_output":2},"automated_summary_warning":true,"requires_insecure_transport_ack":true,"transport_warning":"HTTP warning","messages":[]}""",
+        )
+        assertTrue(enrichedCatalog.canClaim)
+        assertEquals("single_owner", enrichedCatalog.claimKind)
+        assertEquals("Persona", enrichedCatalog.agentLabel)
+        assertEquals(mapOf("tool_output" to 2), enrichedCatalog.omissionCounts)
+        assertTrue(enrichedCatalog.automatedSummaryWarning)
+        assertTrue(enrichedCatalog.requiresInsecureTransportAck)
+        assertEquals("HTTP warning", enrichedCatalog.transportWarning)
+    }
 }

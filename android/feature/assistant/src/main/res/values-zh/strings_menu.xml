@@ -2,6 +2,8 @@
 <!-- The title menu's items and what they copy (iOS AssistantTopBar, AssistantCopyText). -->
 <resources>
     <string name="assistant_details">详细信息</string>
+    <string name="assistant_share">分享对话</string>
+    <string name="assistant_developer">开发者</string>
     <string name="assistant_connection_details">连接详情</string>
     <string name="assistant_copy_directory">拷贝目录</string>
     <string name="assistant_copy_info">拷贝信息</string>

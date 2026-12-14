@@ -800,6 +800,15 @@ internal fun mergedAgentsState(list: List<GroupNames>, states: List<AgentsWiring
             (creation(of(machine)).worktrees ?: throw HubFailure(HubError.NoNetwork)) to machine
         }
     }
+    val agentShares = if (states.none { it.agentShares != null }) null else object : AgentSharesProvider {
+        override fun forSession(session: SessionKey, manager: String): AgentShares =
+            forSession(session, manager, ShareTargetKind.Agent)
+
+        override fun forSession(session: SessionKey, manager: String, kind: ShareTargetKind): AgentShares {
+            val provider = stateFor(session.machineId)?.agentShares ?: throw AgentShareFailure("authority_changed")
+            return provider.forSession(session, manager, kind)
+        }
+    }
     return AgentsWiringState(
         scope = scope,
         operations = assistant?.let { conversations ->
@@ -810,5 +819,6 @@ internal fun mergedAgentsState(list: List<GroupNames>, states: List<AgentsWiring
         mainSender = states[chosen].mainSender,
         creationPreferences = states.firstNotNullOfOrNull { it.creationPreferences },
         archives = mergedAgentArchives(list, states.map { it.archives }),
+        agentShares = agentShares,
     )
 }

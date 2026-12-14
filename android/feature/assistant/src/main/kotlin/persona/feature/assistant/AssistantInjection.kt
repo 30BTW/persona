@@ -41,6 +41,8 @@ data class AssistantHostBindings(
     val hello: kotlinx.coroutines.flow.StateFlow<persona.core.contracts.api.SocketHello?>? = null,
     /** The selected hub's live socket connection, for real-time assistant invalidation events. */
     val connection: persona.core.contracts.api.HubConnection? = null,
+    /** Authority-bound sharing API provider for Persona conversations. */
+    val agentShares: persona.core.contracts.api.AgentSharesProvider? = null,
 )
 
 val LocalAssistantHost = staticCompositionLocalOf<AssistantHostBindings?> { null }

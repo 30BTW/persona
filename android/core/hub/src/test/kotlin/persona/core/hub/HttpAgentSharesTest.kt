@@ -340,6 +340,56 @@ class HttpAgentSharesTest {
         } }
     }
 
+    @Test fun assistantSharesRouteToAssistantEndpointsAndSupportClaimAndLinkRecovery() = runBlocking {
+        Server().use { server -> server.connection().use { connection ->
+            server.ready(connection)
+            val provider = HttpAgentShares(connection) { true }
+            val assistantApi = provider.forSession(session, "assistant", ShareTargetKind.Assistant)
+            assertEquals(ShareTargetKind.Assistant, assistantApi.targetKind)
+
+            server.result = catalog
+            assistantApi.catalog()
+            assertEquals("/api/v1/assistant-shares/conversations/machine%2Fone/session%3Fone/share-catalog?limit=100", server.last().path)
+
+            server.result = preview
+            assistantApi.preview(SharePreviewRequest("create", "snapshot", "v1", ShareSelection.All, false, true, 3))
+            assertEquals("/api/v1/assistant-shares/conversations/machine%2Fone/session%3Fone/share-preview", server.last().requestUrl!!.encodedPath)
+            val previewBody = Json.parseToJsonElement(server.last().body.readUtf8()).jsonObject
+            assertTrue(previewBody["show_tools"]!!.jsonPrimitive.boolean)
+
+            server.result = """{"share":$metadata,"public_url":"https://share.example.test/share/${"c".repeat(64)}"}"""
+            assistantApi.create(ShareCreateRequest("req-asst", session.machineId, session.sessionId,
+                "snapshot", "v1", ShareSelection.All, showTools = true, title = "My chat", openAt = "latest"))
+            assertEquals("/api/v1/assistant-shares", server.last().requestUrl!!.encodedPath)
+            val createBody = Json.parseToJsonElement(server.last().body.readUtf8()).jsonObject
+            assertEquals("My chat", createBody["title"]!!.jsonPrimitive.content)
+            assertEquals("latest", createBody["open_at"]!!.jsonPrimitive.content)
+            assertTrue(createBody["show_tools"]!!.jsonPrimitive.boolean)
+            assertFalse(createBody.containsKey("acknowledgement"))
+
+            server.result = """{"shares":[$metadata]}"""
+            assistantApi.list()
+            assertEquals("/api/v1/assistant-shares", server.last().requestUrl!!.encodedPath)
+
+            server.result = """{"share":$metadata,"public_url":"https://share.example.test/share/${"d".repeat(64)}"}"""
+            val recovered = assistantApi.issueLink("sealed")
+            assertEquals("/api/v1/assistant-shares/sealed/link", server.last().requestUrl!!.encodedPath)
+            assertEquals("POST", server.last().method)
+            assertTrue(recovered.publicUrl.endsWith("d".repeat(64)))
+
+            // Assistant conversations cannot run Agent session ownership-claim.
+            assertFailure("source_unsupported") { assistantApi.claimConfirm() }
+
+            // Agent sessions run POST /api/v1/sessions/{mid}/{sid}/ownership-claim with {"confirmed":true}.
+            val agentApi = provider.forSession(session, "manager-one", ShareTargetKind.Agent)
+            server.result = """{"owner_subject":"sub-1","owner_revision":1,"incarnation":"inc-1","audit_id":"aud-1"}"""
+            val claimed = agentApi.claimConfirm()
+            assertEquals("/api/v1/sessions/machine%2Fone/session%3Fone/ownership-claim", server.last().requestUrl!!.encodedPath)
+            assertEquals("""{"confirmed":true}""", server.last().body.readUtf8())
+            assertEquals("sub-1", claimed.ownerSubject)
+        } }
+    }
+
     private suspend fun assertFailure(code: String, block: suspend () -> Unit) {
         val failure = runCatching { block() }.exceptionOrNull() as? AgentShareFailure
         assertNotNull("Expected structural failure", failure)

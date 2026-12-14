@@ -8,49 +8,148 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.api.*
 import persona.core.designsystem.UiText
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 
-internal fun syntheticShare(status: String = "active") = ShareMetadata("sealed", 1, 1, ShareSelectionSummary("all", 101),
-    false, false, Instant.now().toString(), Instant.now().toString(), Instant.now().plusSeconds(3 * 86400).toString(), status, "frozen")
+internal fun syntheticShare(
+    status: String = "active",
+    publicUrl: String? = if (status == "active") "https://share.example.test/share/${"a".repeat(64)}" else null,
+) = ShareMetadata(
+    shareId = "sealed",
+    revision = 1,
+    contentVersion = 1,
+    selection = ShareSelectionSummary("all", 4),
+    includeFuture = false,
+    showTools = false,
+    openAt = "start",
+    createdAt = Instant.now().toString(),
+    updatedAt = Instant.now().toString(),
+    expiresAt = Instant.now().plus(3, ChronoUnit.DAYS).toString(),
+    status = status,
+    publicationStatus = "frozen",
+    pauseReason = null,
+    publicUrl = publicUrl,
+)
 
 internal open class ShareModelApi : AgentShares {
+    override var targetKind: ShareTargetKind = ShareTargetKind.Agent
     var current = true
     var createCount = 0
+    var claimCount = 0
+    var issueLinkCount = 0
     var previewRequests = mutableListOf<SharePreviewRequest>()
     var updateRequest: ShareUpdateRequest? = null
     var canWiden = true
+    var widenReason: String? = null
     var failCreate = false
+    var createError: AgentShareFailure? = null
+    var listError: AgentShareFailure? = null
+    var catalogError: AgentShareFailure? = null
     var insecureTransport = false
     var createRequest: ShareCreateRequest? = null
     var previewGate: CompletableDeferred<Unit>? = null
     var share = syntheticShare()
-    var liveShares = listOf(share)
+    var liveShares: List<ShareMetadata> = listOf(share)
+    var catalogResponse: ShareCatalog? = null
     var hubUrl: String? = null
     var siteResponse: SharingSite? = null
     var savedOrigins = mutableListOf<String>()
     var setSiteError: AgentShareFailure? = null
     var publicOriginForCreate: String? = null
+    var listCalls = 0
+    var catalogCalls = 0
+    var siteCalls = 0
+
     override val connectedHubUrl: String? get() = hubUrl
     override fun requireCurrent() { if (!current) throw AgentShareFailure("authority_changed") }
-    override suspend fun catalog(snapshotId: String?, cursor: String?) = ShareCatalog(true, canIncludeFuture = true,
-        snapshotId = "snapshot", snapshotVersion = "v1", expiresAt = "2099-01-01T00:00:00Z", complete = true,
-        totalMessages = 101, omittedMessages = 1, omissions = listOf("unknown_provenance"),
-        messages = listOf(ShareCatalogMessage(if (cursor == null) "recent" else "older", "user", "Synthetic input", true)),
-        nextCursor = if (cursor == null) "older-page" else null)
-    override suspend fun preview(request: SharePreviewRequest): SharePreview {
-        previewRequests += request; previewGate?.await()
-        return SharePreview("preview-${previewRequests.size}", "2099-01-01T00:00:00Z", 1, 101, 1,
-            listOf(ShareMessage("public-local", "assistant", "Synthetic final result")), "next-preview", requiresInsecureTransportAck = insecureTransport)
+
+    override suspend fun catalog(snapshotId: String?, cursor: String?): ShareCatalog {
+        catalogCalls++
+        catalogError?.let { throw it }
+        catalogResponse?.let { return it }
+        return ShareCatalog(
+            canShare = true,
+            canIncludeFuture = true,
+            snapshotId = "snapshot",
+            snapshotVersion = "v1",
+            expiresAt = "2099-01-01T00:00:00Z",
+            complete = true,
+            totalMessages = 4,
+            omittedMessages = 1,
+            omissions = listOf("unknown_provenance"),
+            omissionCounts = mapOf("unknown_provenance" to 1),
+            firstMessageAt = "2026-11-10T10:00:00Z",
+            lastMessageAt = "2026-11-10T10:15:00Z",
+            recentMessages = listOf(
+                ShareMessage("m1", "user", "Check `render_markdown` and ~/dir"),
+                ShareMessage("m2", "assistant", "Updated **render_markdown** in `~/dir`."),
+            ),
+            agentLabel = if (targetKind == ShareTargetKind.Assistant) "Persona" else null,
+            requiresInsecureTransportAck = insecureTransport,
+            transportWarning = if (insecureTransport) "HTTP sends the link without encryption." else null,
+            messages = listOf(
+                ShareCatalogMessage(if (cursor == null) "recent" else "older", "user", "Check render_markdown in ~/dir", true),
+            ),
+            nextCursor = if (cursor == null) "older-page" else null,
+        )
     }
-    override suspend fun previewPage(previewId: String, cursor: String) = SharePreview(previewId, "2099-01-01T00:00:00Z", 1, 101, 1,
-        listOf(ShareMessage("public-old", "user", "Synthetic old input")), requiresInsecureTransportAck = insecureTransport)
+
+    override suspend fun preview(request: SharePreviewRequest): SharePreview {
+        previewRequests += request
+        previewGate?.await()
+        return SharePreview(
+            previewId = "preview-${previewRequests.size}",
+            expiresAt = "2099-01-01T00:00:00Z",
+            policyVersion = 1,
+            canCreate = true,
+            selectedCount = 4,
+            omittedCount = 1,
+            messages = listOf(ShareMessage("public-local", "assistant", "Updated **render_markdown** in `~/dir`.")),
+            nextCursor = "next-preview",
+            requiresInsecureTransportAck = insecureTransport,
+            transportWarning = if (insecureTransport) "HTTP sends the link without encryption." else null,
+        )
+    }
+
+    override suspend fun previewPage(previewId: String, cursor: String) = SharePreview(
+        previewId = previewId,
+        expiresAt = "2099-01-01T00:00:00Z",
+        policyVersion = 1,
+        canCreate = true,
+        selectedCount = 4,
+        omittedCount = 1,
+        messages = listOf(ShareMessage("public-old", "user", "Check render_markdown in ~/dir")),
+        requiresInsecureTransportAck = insecureTransport,
+        transportWarning = if (insecureTransport) "HTTP sends the link without encryption." else null,
+    )
+
     override suspend fun create(request: ShareCreateRequest): ShareCreated {
-        createCount++; createRequest = request
+        createCount++
+        createRequest = request
+        createError?.let { throw it }
         if (failCreate) throw AgentShareFailure("request_failed")
         val origin = publicOriginForCreate ?: "${if (insecureTransport) "http" else "https"}://share.example.test"
-        return ShareCreated(share, "$origin/share/${"a".repeat(64)}")
+        val url = "$origin/share/${"a".repeat(64)}"
+        val made = share.copy(
+            shareId = "created-$createCount",
+            showTools = request.showTools,
+            includeFuture = request.includeFuture,
+            openAt = request.openAt,
+            publicUrl = url,
+        )
+        return ShareCreated(made, url)
     }
-    override suspend fun list() = ShareList(liveShares)
-    override suspend fun site(): SharingSite? = siteResponse
+
+    override suspend fun list(): ShareList {
+        listCalls++
+        listError?.let { throw it }
+        return ShareList(liveShares)
+    }
+
+    override suspend fun site(): SharingSite? {
+        siteCalls++
+        return siteResponse
+    }
+
     override suspend fun setSite(origin: String): SharingSite {
         savedOrigins += origin
         setSiteError?.let { throw it }
@@ -79,426 +178,312 @@ internal open class ShareModelApi : AgentShares {
         siteResponse = next
         return next
     }
-    override suspend fun get(shareId: String) = ShareDetail(share, canWiden)
-    override suspend fun messages(shareId: String, cursor: String?) = ShareMessages(share.revision, share.contentVersion,
-        listOf(ShareMessage(if (cursor == null) "editor-recent" else "editor-old", "user", "Synthetic sealed input")), if (cursor == null) "older-sealed" else null)
-    override suspend fun update(shareId: String, request: ShareUpdateRequest): ShareResult { updateRequest = request; return ShareResult(share.copy(revision = 2)) }
+
+    override suspend fun claimConfirm(): ShareOwnershipClaim {
+        claimCount++
+        catalogResponse = null
+        return ShareOwnershipClaim("sub-1", 1, "inc-1", "aud-1")
+    }
+
+    override suspend fun issueLink(shareId: String): ShareCreated {
+        issueLinkCount++
+        val url = "https://share.example.test/share/${"e".repeat(64)}"
+        val updated = liveShares.first { it.shareId == shareId }.copy(publicUrl = url)
+        return ShareCreated(updated, url)
+    }
+
+    override suspend fun get(shareId: String) = ShareDetail(
+        share = liveShares.firstOrNull { it.shareId == shareId } ?: share,
+        canWiden = canWiden,
+        reason = widenReason,
+        requiresInsecureTransportAck = insecureTransport,
+    )
+
+    override suspend fun messages(shareId: String, cursor: String?) = ShareMessages(
+        revision = share.revision,
+        contentVersion = share.contentVersion,
+        messages = listOf(ShareMessage(if (cursor == null) "editor-recent" else "editor-old", "user", "Synthetic sealed input")),
+        nextCursor = if (cursor == null) "older-sealed" else null,
+    )
+
+    override suspend fun update(shareId: String, request: ShareUpdateRequest): ShareResult {
+        updateRequest = request
+        val current = liveShares.firstOrNull { it.shareId == shareId } ?: share
+        return ShareResult(current.copy(revision = current.revision + 1))
+    }
+
     override suspend fun revoke(shareId: String, expectedRevision: Long): ShareRevoked {
-        assertEquals(share.revision, expectedRevision); liveShares = emptyList(); return ShareRevoked(shareId, 2, "revoked")
+        val current = liveShares.firstOrNull { it.shareId == shareId } ?: share
+        assertEquals(current.revision, expectedRevision)
+        liveShares = liveShares.map { if (it.shareId == shareId) it.copy(status = "revoked", revision = it.revision + 1, publicUrl = null) else it }
+        return ShareRevoked(shareId, current.revision + 1, "revoked")
     }
 }
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class AgentShareModelTest {
     @Test fun listDescribesOnlyActiveLiveFuturePublicationNotTheRetainedPreference() {
         for (status in listOf("active", "revoked", "expired")) {
             for (publication in listOf("live", "paused", "frozen")) {
                 for (future in listOf(false, true)) {
                     val share = syntheticShare(status).copy(includeFuture = future, publicationStatus = publication)
-                    assertEquals("$status / $publication / $future", status == "active" && publication == "live" && future,
-                        publishesFutureMessages(share))
+                    assertEquals(
+                        "$status / $publication / $future",
+                        status == "active" && publication == "live" && future,
+                        publishesFutureMessages(share),
+                    )
                 }
             }
         }
     }
 
-    @Test fun independentHttpLinkRequiresTransportConsentForExactPreviewAndPolicyChangesClearBothConsents() = runTest {
-        val api = ShareModelApi().apply { insecureTransport = true }
+    @Test fun openReadsListCatalogAndSiteTogetherAndHidesFormUntilAllPrerequisitesPass() = runTest {
+        // Fresh hub with private network: only sharing site missing.
+        val freshApi = ShareModelApi().apply {
+            liveShares = emptyList()
+            hubUrl = "https://proxy.example.com"
+            siteResponse = SharingSite(origin = "", ready = false, privateNetwork = true, canEdit = true)
+        }
+        val freshModel = AgentShareModel(freshApi, SessionKey("machine", "session"), this)
+        freshModel.open()
+        runCurrent()
+        assertEquals(1, freshApi.listCalls)
+        assertEquals(1, freshApi.catalogCalls)
+        assertEquals(1, freshApi.siteCalls)
+        assertEquals(SharePhase.Ready, freshModel.phase)
+        assertEquals(listOf(ShareMissing(ShareMissingCode.Site)), freshModel.missing)
+        assertFalse(freshModel.canCreate)
+        assertFalse(freshModel.showForm)
+
+        // Saving the sharing address satisfies the prerequisite and reveals the form immediately.
+        freshModel.useSuggestedSite()
+        runCurrent()
+        assertEquals(listOf("https://proxy.example.com"), freshApi.savedOrigins)
+        assertTrue(freshModel.missing.isEmpty())
+        assertTrue(freshModel.canCreate)
+        assertTrue(freshModel.showForm)
+        freshModel.close()
+    }
+
+    @Test fun multiPersonHubListsDeviceFirstAlongsideMissingSiteAndNeverShowsForm() = runTest {
+        val api = ShareModelApi().apply {
+            liveShares = emptyList()
+            listError = AgentShareFailure("owner_enrollment_required", 403)
+            catalogError = AgentShareFailure("owner_enrollment_required", 403)
+            siteResponse = SharingSite(origin = "", ready = false, privateNetwork = true, canEdit = false, reason = "needs_admin")
+        }
         val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.newShare(); runCurrent(); model.moreCatalog(); runCurrent()
-        model.mode("individual"); model.select("older")
-        model.preparePreview(); runCurrent(); model.acknowledge(true)
-        assertFalse(model.confirmed)
-        model.create(); runCurrent(); assertEquals(0, api.createCount)
-        model.preparePreview(); runCurrent(); model.acknowledge(true); model.acknowledgeTransport(true)
-        assertTrue(model.confirmed)
-        model.lifetime(7); assertFalse(model.acknowledged); assertFalse(model.transportAcknowledged)
-        model.preparePreview(); runCurrent(); model.acknowledge(true); model.acknowledgeTransport(true)
-        model.create(); runCurrent()
-        assertEquals(ShareSelection.Individual(listOf("older")), api.createRequest!!.selection)
-        assertEquals(7, api.createRequest!!.expiresInDays)
-        assertTrue(api.createRequest!!.acknowledgement.insecureTransport)
-        assertTrue(model.publicLink!!.startsWith("http://"))
+        model.open()
+        runCurrent()
+        assertEquals(SharePhase.Ready, model.phase)
+        assertNull(model.errorCode)
+        assertEquals(
+            listOf(ShareMissing(ShareMissingCode.Device), ShareMissing(ShareMissingCode.Site)),
+            model.missing,
+        )
+        assertFalse(model.canCreate)
+        assertFalse(model.showForm)
         model.close()
     }
 
-    @Test fun defaultsCompleteCatalogSelectionOlderPagesAndExactAcknowledgement() = runTest {
-        val api = ShareModelApi(); val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.newShare(); runCurrent()
-        assertFalse(model.includeFuture); assertFalse(model.showTools); assertEquals(3, model.days)
-        assertEquals(101, model.catalog!!.totalMessages)
-        model.moreCatalog(); runCurrent(); model.mode("from"); model.select("older")
-        model.preparePreview(); runCurrent()
-        assertEquals(ShareSelection.From("older"), api.previewRequests.single().selection)
-        assertEquals(2, model.previewMessages.size)
-        model.acknowledge(true); model.tools(true)
-        assertFalse(model.acknowledged); assertNull(model.preview)
-        model.create(); runCurrent(); assertEquals(0, api.createCount)
-        model.preparePreview(); runCurrent(); model.acknowledge(true); model.create(); model.create(); runCurrent()
-        assertEquals(1, api.createCount); assertNotNull(model.publicLink)
-        var copied: String? = null; model.copyLink { copied = it }
-        assertTrue(copied!!.startsWith("https://"))
-        // The link stays on screen after copying, until the user leaves it; then it is gone for good.
-        assertEquals(copied, model.publicLink)
-        model.finishLink(); assertNull(model.publicLink); assertEquals(AgentSharePage.List, model.page)
-        model.close()
-    }
-    @Test fun uncertainCreationRecoveryDoesNotRequireRevokingPreviouslyVerifiedExistingLinks() = runTest {
-        val api = ShareModelApi().apply { failCreate = true }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.refreshList(); runCurrent(); model.newShare(); runCurrent()
-        model.preparePreview(); runCurrent(); model.acknowledge(true); model.create(); runCurrent()
-        assertTrue(model.uncertainCreation)
-        val original = api.liveShares.single()
-        api.liveShares = listOf(original, original.copy(shareId = "uncertain-new"))
-        model.refreshList(); runCurrent(); model.newShare(); runCurrent()
-        assertTrue(model.uncertainCreation)
-        api.liveShares = listOf(original)
-        model.refreshList(); runCurrent(); model.newShare(); runCurrent()
-        assertFalse(model.uncertainCreation)
-        assertEquals(1, api.createCount)
-        assertEquals("active", api.liveShares.single().status)
-        model.close()
-    }
-
-    @Test fun lostCreateNeverRetriesAndRecoveryRequiresTokenlessInspectionAndRevocation() = runTest {
-        val api = ShareModelApi().apply { failCreate = true }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.newShare(); runCurrent(); model.preparePreview(); runCurrent(); model.acknowledge(true); model.create(); runCurrent()
-        model.create(); runCurrent(); assertEquals(1, api.createCount); assertTrue(model.uncertainCreation)
-        model.newShare(); runCurrent(); assertTrue(model.uncertainCreation)
-        model.refreshList(); runCurrent(); model.newShare(); runCurrent(); assertTrue(model.uncertainCreation)
-        model.edit("sealed"); runCurrent(); model.revoke(); runCurrent(); model.refreshList(); runCurrent(); model.newShare(); runCurrent()
-        assertFalse(model.uncertainCreation); assertEquals(1, api.createCount)
-        model.close()
-    }
-    @Test fun preCommitRefusalsUseSpecificGuidanceAndRequireFreshAcknowledgementBeforeRetry() = runTest {
+    @Test fun saveSiteMapsEveryHubSiteErrorCode() = runTest {
         val cases = listOf(
-            Triple("source_unsupported", 409, R.string.chat_agent_share_source),
-            Triple("source_incomplete", 409, R.string.chat_agent_share_source),
-            Triple("source_limit", 409, R.string.chat_agent_share_source_limit),
-            Triple("node_outdated", 409, R.string.chat_agent_share_node_outdated),
-            Triple("machine_offline", 503, R.string.chat_agent_share_machine_offline),
-            Triple("mesh_machine_unsupported", 409, R.string.chat_agent_share_mesh_machine_unsupported),
-            Triple("manager_unsupported", 409, R.string.chat_agent_share_manager_unsupported),
+            "site_invalid" to R.string.chat_agent_share_site_invalid,
+            "site_private_address" to R.string.chat_agent_share_site_private_address,
+            "site_same_as_app" to R.string.chat_agent_share_site_same_as_app,
+            "site_conflict" to R.string.chat_agent_share_site_conflict,
+            "site_private_network" to R.string.chat_agent_share_site_private_network,
+            "site_config" to R.string.chat_agent_share_site_config,
+            "site_member_hub" to R.string.chat_agent_share_site_member_hub,
+            "site_needs_admin" to R.string.chat_agent_share_site_needs_admin,
+            "unknown_code" to R.string.chat_agent_share_site_failure,
         )
-        for ((code, status, message) in cases) {
-            val api = object : ShareModelApi() {
-                var refused: ShareCreateRequest? = null
-
-                override suspend fun create(request: ShareCreateRequest): ShareCreated {
-                    if (refused == null) {
-                        refused = request
-                        throw AgentShareFailure(code, status)
-                    }
-                    return super.create(request)
-                }
+        for ((code, expectedRes) in cases) {
+            val api = ShareModelApi().apply {
+                siteResponse = SharingSite(origin = "", ready = false, privateNetwork = true, canEdit = true)
+                setSiteError = AgentShareFailure(code, 400)
             }
-            val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-            assertEquals(UiText.Res(message), failureText(code))
-            model.newShare(); runCurrent()
-            model.preparePreview(); runCurrent(); model.acknowledge(true)
-            model.create(); runCurrent()
-            assertEquals(code, UiText.Res(message), model.notice)
-            assertFalse(code, model.uncertainCreation)
-            assertNull(model.publicLink)
-            assertNull(model.preview)
-            assertFalse(model.confirmed)
-
-            model.create(); runCurrent()
-            assertEquals(0, api.createCount)
-            model.preparePreview(); runCurrent(); model.acknowledge(true)
-            model.create(); runCurrent()
-            assertEquals(1, api.createCount)
-            assertNotEquals(api.refused!!.clientRequestId, api.createRequest!!.clientRequestId)
-            assertNotNull(model.publicLink)
+            val model = AgentShareModel(api, SessionKey("m", "s"), this)
+            model.open()
+            runCurrent()
+            model.updateSiteDraft("https://share.example.com")
+            model.saveDraftSite()
+            runCurrent()
+            assertEquals("Failed mapping for $code", UiText.Res(expectedRes), model.siteError)
             model.close()
         }
     }
 
-    @Test fun mismatchedFailureStatusKeepsLinkCreationUncertain() = runTest {
-        val api = object : ShareModelApi() {
-            override suspend fun create(request: ShareCreateRequest): ShareCreated {
-                createCount++
-                throw AgentShareFailure("node_outdated", 502)
-            }
-        }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.newShare(); runCurrent()
-        model.preparePreview(); runCurrent(); model.acknowledge(true)
-        model.create(); runCurrent()
-        assertTrue(model.uncertainCreation)
-        assertEquals(UiText.Res(R.string.chat_agent_share_lost), model.notice)
-        assertNull(model.publicLink)
-        model.create(); runCurrent()
-        assertEquals(1, api.createCount)
-        model.close()
-    }
-
-    @Test fun offlineNarrowingUsesEditorIdsAndRevisionWithoutSourceCatalogOrPreview() = runTest {
-        val api = object : ShareModelApi() {
-            override suspend fun catalog(snapshotId: String?, cursor: String?): ShareCatalog = error("Offline narrowing must not reach source")
-            override suspend fun preview(request: SharePreviewRequest): SharePreview = error("Safe narrowing requires no preview")
-        }.apply { canWiden = false; share = share.copy(includeFuture = true, showTools = true) }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.edit("sealed"); runCurrent(); model.moreSealed(); runCurrent(); model.remove("editor-old")
-        model.future(false); model.tools(false); model.lifetime(1); assertFalse(model.needsPreview)
-        model.save(); runCurrent()
-        val request = api.updateRequest!!
-        assertEquals(listOf("editor-old"), request.removeMessageIds)
-        assertEquals(1L, request.expectedRevision); assertNull(request.acknowledgement)
-        assertNull(request.snapshotId); assertNull(request.selection)
-        assertEquals(false, request.includeFuture); assertEquals(false, request.showTools)
-        model.close()
-    }
-    @Test fun wideningAndFutureReenableBindShareContentVersionAndCreationBasedExpiry() = runTest {
-        val api = ShareModelApi(); val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.edit("sealed"); runCurrent(); model.future(true); model.tools(true); model.lifetime(30)
-        assertTrue(model.needsPreview)
-        model.save(); runCurrent(); assertNull(api.updateRequest)
-        model.preparePreview(); runCurrent(); val target = api.previewRequests.single()
-        assertEquals("update", target.operation); assertEquals(1L, target.expectedRevision); assertEquals(1L, target.expectedContentVersion)
-        assertNull(target.snapshotId); assertNull(target.selection)
-        assertEquals(Instant.parse(api.share.createdAt).plusSeconds(30L * 86400).toString(), target.expiresAt)
-        model.acknowledge(true); model.save(); runCurrent()
-        assertEquals(target.expiresAt, api.updateRequest!!.expiresAt)
-        assertEquals("preview-1", api.updateRequest!!.acknowledgement!!.previewId)
-        model.close()
-    }
-    @Test fun pausedFuturePreferenceRequiresExplicitReactivationAndFreshExactConsent() = runTest {
+    @Test fun directHttpCreateSendsInsecureTransportAcknowledgementWithoutPreviewOrCheckbox() = runTest {
         val api = ShareModelApi().apply {
+            liveShares = emptyList()
             insecureTransport = true
-            share = share.copy(includeFuture = true, publicationStatus = "paused", pauseReason = "source_incomplete")
+            siteResponse = SharingSite(origin = "http://share.example.test", ready = true, http = true, canEdit = true)
         }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.edit("sealed"); runCurrent()
-        assertTrue(model.canResumeFuture); assertFalse(model.changed); assertFalse(model.needsPreview)
-        model.save(); runCurrent(); assertNull(api.updateRequest)
-        // A preview obtained before the explicit resume action cannot authorize reactivation.
-        model.preparePreview(); runCurrent(); model.acknowledge(true); model.acknowledgeTransport(true)
-        model.resumeFuture()
-        assertTrue(model.includeFuture); assertTrue(model.changed); assertTrue(model.needsPreview)
-        assertNull(model.preview); assertFalse(model.confirmed)
-        model.save(); runCurrent(); assertNull(api.updateRequest)
-        model.preparePreview(); runCurrent()
-        val target = api.previewRequests.last()
-        assertEquals("update", target.operation); assertEquals(true, target.includeFuture)
-        assertEquals(1L, target.expectedRevision); assertEquals(1L, target.expectedContentVersion)
-        assertNull(target.selection); assertNull(target.snapshotId)
-        model.acknowledge(true); assertFalse(model.confirmed)
-        model.acknowledgeTransport(true); model.save(); runCurrent()
-        val request = api.updateRequest!!
-        assertEquals(true, request.includeFuture); assertEquals(1L, request.expectedContentVersion)
-        assertEquals("preview-2", request.acknowledgement!!.previewId)
-        assertTrue(request.acknowledgement!!.insecureTransport)
-        assertNull(request.selection); assertNull(request.removeMessageIds)
+        val model = AgentShareModel(api, SessionKey("machine", "session"), this, shareTitle = { "Release plan" })
+        model.open()
+        runCurrent()
+        assertTrue(model.showForm)
+        assertTrue(model.requiresTransportAck)
+        assertTrue(model.canSave)
+        assertTrue(api.previewRequests.isEmpty())
+
+        // Pressing Create link directly sends acknowledgement.insecure_transport = true and auto-tracks createdId.
+        model.toggleTools(true)
+        model.selectDays(7)
+        model.selectOpenAt(ShareOpenAt.Latest)
+        model.save()
+        runCurrent()
+        assertEquals(1, api.createCount)
+        val req = requireNotNull(api.createRequest)
+        assertEquals("Release plan", req.title)
+        assertTrue(req.showTools)
+        assertEquals(7, req.expiresInDays)
+        assertEquals("latest", req.openAt)
+        assertEquals(ShareAcknowledgement.insecureTransportOnly(), req.acknowledgement)
+        assertEquals("created-1", model.createdId)
+        assertFalse(model.creating)
+        assertTrue(model.activeShares.first().publicUrl!!.startsWith("http://"))
         model.close()
     }
 
-    @Test fun reactivationIsUnavailableOfflineOrAfterExpiryAndCannotMixWithMessageRemovals() = runTest {
-        val api = ShareModelApi().apply { share = share.copy(includeFuture = true, publicationStatus = "paused") }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.edit("sealed"); runCurrent(); model.remove("editor-recent"); model.resumeFuture()
-        assertFalse(model.resumingFuture); assertFalse(model.needsPreview)
-        model.remove("editor-recent"); model.resumeFuture(); assertTrue(model.resumingFuture)
-        model.future(false); assertFalse(model.resumingFuture); assertFalse(model.needsPreview)
-        api.canWiden = false; model.edit("sealed"); runCurrent()
-        assertFalse(model.canResumeFuture); model.resumeFuture(); assertFalse(model.changed)
-        api.canWiden = true; api.share = api.share.copy(status = "expired"); model.edit("sealed"); runCurrent()
-        assertFalse(model.canResumeFuture); model.resumeFuture(); assertFalse(model.changed)
-        model.close()
-    }
-
-    @Test fun closeDuringPreviewAndAuthorityChangeClearLateContentAndCapability() = runTest {
-        val api = ShareModelApi().apply { previewGate = CompletableDeferred() }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.newShare(); runCurrent(); model.preparePreview(); runCurrent(); model.close(); api.previewGate!!.complete(Unit); runCurrent()
-        assertNull(model.preview); assertTrue(model.previewMessages.isEmpty())
-        val other = ShareModelApi(); val active = AgentShareModel(other, SessionKey("machine", "session"), this)
-        active.newShare(); runCurrent(); active.preparePreview(); runCurrent(); active.acknowledge(true); active.create(); runCurrent()
-        other.current = false; var copies = 0; active.copyLink { copies++ }
-        assertEquals(0, copies); assertNull(active.publicLink); assertTrue(active.catalogMessages.isEmpty())
-        active.close()
-    }
-    @Test fun revisionConflictInvalidatesConfirmationAndCannotReviveExpiredShares() = runTest {
-        val api = object : ShareModelApi() {
-            override suspend fun update(shareId: String, request: ShareUpdateRequest): ShareResult = throw AgentShareFailure("revision_conflict", 409)
+    @Test fun assistantShareSupportsShowToolsAndOmitsAcknowledgementOnHttps() = runTest {
+        val api = ShareModelApi().apply {
+            targetKind = ShareTargetKind.Assistant
+            liveShares = emptyList()
+            siteResponse = SharingSite(origin = "https://persona.example.com", source = SharingSite.SOURCE_DEFAULT, ready = true, http = false)
         }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.edit("sealed"); runCurrent(); model.future(true); model.preparePreview(); runCurrent(); model.acknowledge(true)
-        model.save(); runCurrent(); assertFalse(model.acknowledged); assertNull(model.preview)
-        api.share = api.share.copy(status = "expired"); model.edit("sealed"); runCurrent(); assertFalse(model.editable)
-        model.save(); runCurrent(); assertNull(api.updateRequest)
+        val model = AgentShareModel(api, SessionKey("machine", "asst-session"), this)
+        model.open()
+        runCurrent()
+        assertEquals(ShareTargetKind.Assistant, model.targetKind)
+        assertFalse(model.requiresTransportAck)
+        model.toggleTools(true)
+        model.toggleFuture(true)
+        model.save()
+        runCurrent()
+        val req = requireNotNull(api.createRequest)
+        assertTrue(req.showTools)
+        assertTrue(req.includeFuture)
+        assertNull(req.acknowledgement)
         model.close()
     }
 
-    @Test fun selectedCountFollowsTheCompleteCatalogForEveryMode() = runTest {
-        val api = ShareModelApi(); val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.newShare(); runCurrent(); model.moreCatalog(); runCurrent()
-        assertEquals(101, model.selectedCount)
-        model.mode("from"); assertEquals(ShareSelection.From("recent"), model.selection); assertEquals(101, model.selectedCount)
-        model.select("older"); assertEquals(100, model.selectedCount)
-        model.mode("individual"); assertEquals(0, model.selectedCount); assertFalse(model.validSelection)
-        model.select("recent"); model.select("older"); assertEquals(2, model.selectedCount)
-        model.select("recent"); assertEquals(ShareSelection.Individual(listOf("older")), model.selection)
-        model.close()
-    }
-
-    @Test fun deniedCatalogKeepsItsReasonAndNeverPreviewsOrCreates() = runTest {
-        val cases = mapOf(
-            "ownership_unbound" to R.string.chat_agent_share_unbound,
-            "owner_enrollment_required" to R.string.chat_agent_share_enrollment,
-            "not_owner" to R.string.chat_agent_share_not_owner,
+    @Test fun selectionBlockersAndEditThirtyDayExpiryCapAreEnforced() = runTest {
+        val fixedNow = Instant.parse("2026-12-10T12:00:00Z")
+        val oldShare = syntheticShare().copy(
+            createdAt = fixedNow.minus(25, ChronoUnit.DAYS).toString(),
+            expiresAt = fixedNow.plus(2, ChronoUnit.DAYS).toString(),
         )
-        for ((code, message) in cases) {
-            val api = object : ShareModelApi() {
-                override suspend fun catalog(snapshotId: String?, cursor: String?) = ShareCatalog(false, code)
-            }
-            val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-            model.newShare(); runCurrent()
-            assertFalse(model.catalog!!.canShare)
-            assertEquals(code, model.catalog!!.reason)
-            assertEquals(UiText.Res(message), failureText(model.catalog!!.reason))
-            model.preparePreview(); runCurrent(); model.acknowledge(true); model.create(); runCurrent()
-            assertTrue(api.previewRequests.isEmpty()); assertEquals(0, api.createCount); assertNull(model.preview)
-            model.close()
-        }
-    }
-
-    @Test fun revokeUsesTheCurrentRevisionAndRevisionConflictAsksForARefresh() = runTest {
-        val api = ShareModelApi(); val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.refreshList(); runCurrent(); model.edit("sealed"); runCurrent()
-        model.revoke(); runCurrent()
-        assertEquals("revoked", model.shares.single().status); assertEquals(AgentSharePage.List, model.page)
-        val stale = object : ShareModelApi() {
-            override suspend fun revoke(shareId: String, expectedRevision: Long): ShareRevoked = throw AgentShareFailure("revision_conflict", 409)
-        }
-        val other = AgentShareModel(stale, SessionKey("machine", "session"), this)
-        other.refreshList(); runCurrent(); other.edit("sealed"); runCurrent(); other.revoke(); runCurrent()
-        assertEquals(persona.core.designsystem.UiText.Res(R.string.chat_agent_share_conflict), other.notice)
-        assertEquals("active", other.shares.single().status)
-        model.close(); other.close()
-    }
-
-    @Test fun sameOriginHttpAndHttpsShareLinksAreAcceptedWithDefaultHubSource() = runTest {
-        val hub = "https://persona.example.com"
         val api = ShareModelApi().apply {
-            hubUrl = hub
-            publicOriginForCreate = hub
-            siteResponse = SharingSite(
-                origin = hub,
-                defaultOrigin = hub,
-                source = SharingSite.SOURCE_DEFAULT,
-                ready = true,
-                http = false,
-                privateNetwork = false,
-                canEdit = true,
-            )
+            share = oldShare
+            liveShares = listOf(oldShare)
+            siteResponse = SharingSite(origin = "https://persona.example.com", ready = true)
         }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.refreshList(); runCurrent()
-        assertFalse(model.siteNeedsSetup)
-        assertTrue(model.canCreateNewLink)
-        model.newShare(); runCurrent(); model.preparePreview(); runCurrent(); model.acknowledge(true); model.create(); runCurrent()
-        assertEquals("$hub/share/${"a".repeat(64)}", model.publicLink)
-        model.close()
+        val model = AgentShareModel(api, SessionKey("m", "s"), this, nowProvider = { fixedNow })
+        model.open()
+        runCurrent()
 
-        // Same-origin HTTP link accepted when transport consent was acknowledged, rejected without consent.
-        val httpHub = "http://persona.example.com:8080"
-        assertTrue(isValidSharePublicUrl("$httpHub/share/${"b".repeat(64)}", allowHttp = true))
-        assertFalse(isValidSharePublicUrl("$httpHub/share/${"b".repeat(64)}", allowHttp = false))
-        assertFalse(isValidSharePublicUrl("https://persona.example.com/share/too-short", allowHttp = false))
-        assertFalse(isValidSharePublicUrl("https://user@persona.example.com/share/${"b".repeat(64)}", allowHttp = false))
-    }
+        // New link selection blockers: From without pick -> PickFrom; Individual without picks -> Unselected.
+        model.newLink()
+        model.mode("from")
+        assertEquals(ShareBlocker.PickFrom, model.blocker)
+        assertFalse(model.canSave)
+        model.select("recent")
+        assertNull(model.blocker)
+        assertTrue(model.canSave)
 
-    @Test fun nonEmptyOriginWithUnreadyViewerRemainsUnreadyEvenWhenCanEditIsTrue() = runTest {
-        val api = ShareModelApi().apply {
-            siteResponse = SharingSite(
-                origin = "https://persona.example.com",
-                defaultOrigin = "https://persona.example.com",
-                source = SharingSite.SOURCE_DEFAULT,
-                ready = false,
-                http = false,
-                privateNetwork = false,
-                canEdit = true,
-            )
-        }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.refreshList(); runCurrent()
-        assertTrue(model.siteNeedsSetup)
-        assertTrue(model.siteUnready)
-        assertFalse(model.canCreateNewLink)
-        model.newShare(); runCurrent()
-        assertEquals(AgentSharePage.List, model.page)
+        model.mode("individual")
+        assertEquals(ShareBlocker.Unselected, model.blocker)
+        assertFalse(model.canSave)
+        model.select("recent")
+        assertNull(model.blocker)
+        assertTrue(model.canSave)
+        model.cancelNewLink()
+
+        // Edit mode: created 25 days ago -> only 5 days remain under the 30-day cap!
+        // Keep, 1 day, 3 days allowed; 7 days and 30 days disabled!
+        model.edit(oldShare.shareId)
+        runCurrent()
+        assertEquals(ShareStage.Edit, model.stage)
+        assertEquals(ShareExpiryChoice.Keep, model.expiry)
+        assertEquals(ShareBlocker.Unchanged, model.blocker)
+        assertTrue(model.expiryAllowed(ShareExpiryChoice.Keep))
+        assertTrue(model.expiryAllowed(ShareExpiryChoice.Days(1)))
+        assertTrue(model.expiryAllowed(ShareExpiryChoice.Days(3)))
+        assertFalse(model.expiryAllowed(ShareExpiryChoice.Days(7)))
+        assertFalse(model.expiryAllowed(ShareExpiryChoice.Days(30)))
+
+        model.selectExpiry(ShareExpiryChoice.Days(3))
+        assertNull(model.blocker)
+        assertTrue(model.canSave)
+        model.save()
+        runCurrent()
+        assertNotNull(api.updateRequest?.expiresAt)
+        assertEquals(ShareStage.Home, model.stage)
         model.close()
     }
 
-    @Test fun privateNetworkOneClickManualSaveAndSiteErrorMappingWorkEndToEnd() = runTest {
+    @Test fun revokeStopsActiveLinkImmediatelyAndClaimConfirmsExternalSession() = runTest {
+        val active = syntheticShare()
         val api = ShareModelApi().apply {
-            hubUrl = "https://proxy.example.com:8443/chat"
-            siteResponse = SharingSite(
-                origin = "",
-                defaultOrigin = "",
-                source = "",
-                ready = false,
-                http = false,
-                privateNetwork = true,
-                canEdit = true,
-                reason = "",
-            )
+            share = active
+            liveShares = listOf(active)
+            catalogResponse = ShareCatalog(canShare = false, reason = "ownership_unbound", canClaim = true, claimKind = "single_owner")
+            siteResponse = SharingSite(origin = "https://persona.example.com", ready = true)
         }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.refreshList(); runCurrent()
-        assertTrue(model.siteNeedsSetup)
-        assertFalse(model.canCreateNewLink)
-        assertEquals("https://proxy.example.com:8443", model.suggestedPublicOrigin)
-        assertFalse(model.canSaveSite)
+        val model = AgentShareModel(api, SessionKey("m", "s"), this)
+        model.open()
+        runCurrent()
+        assertEquals(listOf(ShareMissing(ShareMissingCode.Claim)), model.missing)
+        assertFalse(model.showForm)
 
-        // Manual entry + server rejects private IP with site_private_address, then legacy site_same_as_app.
-        model.useManualSiteEntry(true)
-        assertTrue(model.manualSiteEntry)
-        val lanHost = listOf(192, 168, 1, 5).joinToString(".")
-        model.updateSiteDraft("http://$lanHost")
-        assertTrue(model.canSaveSite)
-        api.setSiteError = AgentShareFailure("site_private_address", 400)
-        model.saveDraftSite(); runCurrent()
-        assertEquals(UiText.Res(R.string.chat_agent_share_site_private_address), model.siteError)
+        // Claiming confirms ownership and reloads catalog.
+        model.claim()
+        runCurrent()
+        assertEquals(1, api.claimCount)
+        assertTrue(model.missing.isEmpty())
+        assertTrue(model.canCreate)
 
-        api.setSiteError = AgentShareFailure("site_same_as_app", 400)
-        model.saveDraftSite(); runCurrent()
-        assertEquals(UiText.Res(R.string.chat_agent_share_site_same_as_app), model.siteError)
-
-        // One-click "Use this address" succeeds and unlocks creating links.
-        api.setSiteError = null
-        model.useSuggestedSite(); runCurrent()
-        assertEquals("https://proxy.example.com:8443", api.savedOrigins.last())
-        assertFalse(model.siteNeedsSetup)
-        assertTrue(model.canCreateNewLink)
-        assertNull(model.siteError)
+        // Stopping an active share moves it to pastShares and clears activeShares.
+        var stoppedCalled = false
+        model.revoke(model.activeShares.single()) { stoppedCalled = true }
+        runCurrent()
+        assertTrue(stoppedCalled)
+        assertTrue(model.activeShares.isEmpty())
+        assertEquals(1, model.pastShares.size)
+        assertEquals("revoked", model.pastShares.single().status)
+        assertNull(model.pastShares.single().publicUrl)
         model.close()
     }
 
-    @Test fun privateNetworkOnlyModeSurfacesOffStateAndReadOnlyHubCannotEdit() = runTest {
-        val lanHost = listOf(192, 168, 1, 10).joinToString(".")
+    @Test fun legacyHashOnlyLinkCanIssueCopyableUrl() = runTest {
+        val legacy = syntheticShare(publicUrl = null)
         val api = ShareModelApi().apply {
-            hubUrl = "http://$lanHost:8080"
-            siteResponse = SharingSite(
-                origin = "",
-                defaultOrigin = "",
-                source = "",
-                ready = false,
-                http = false,
-                privateNetwork = true,
-                canEdit = false,
-                reason = "private_network",
-            )
+            share = legacy
+            liveShares = listOf(legacy)
+            siteResponse = SharingSite(origin = "https://persona.example.com", ready = true)
         }
-        val model = AgentShareModel(api, SessionKey("machine", "session"), this)
-        model.refreshList(); runCurrent()
-        assertTrue(model.siteNeedsSetup)
-        assertTrue(model.sitePrivateNetworkOff)
-        assertNull(model.suggestedPublicOrigin)
-        assertFalse(model.canSaveSite)
-        assertFalse(model.canCreateNewLink)
+        val model = AgentShareModel(api, SessionKey("m", "s"), this)
+        model.open()
+        runCurrent()
+        assertNull(model.activeShares.single().publicUrl)
+        model.issueLink(legacy.shareId)
+        runCurrent()
+        assertEquals(1, api.issueLinkCount)
+        assertTrue(model.activeShares.single().publicUrl!!.endsWith("e".repeat(64)))
+        assertTrue(legacy.shareId in model.issuedLinks)
         model.close()
+    }
+
+    @Test fun publicUrlValidationAcceptsSameOriginAndSeparateDomainHttpAndHttps() {
+        val token = "a".repeat(64)
+        assertTrue(isValidSharePublicUrl("https://persona.example.com/share/$token", allowHttp = false))
+        assertTrue(isValidSharePublicUrl("https://share.example.com:8443/share/$token", allowHttp = false))
+        assertFalse(isValidSharePublicUrl("http://share.example.com/share/$token", allowHttp = false))
+        assertTrue(isValidSharePublicUrl("http://share.example.com:8080/share/$token", allowHttp = true))
+        assertFalse(isValidSharePublicUrl("https://persona.example.com/share/short", allowHttp = true))
+        assertFalse(isValidSharePublicUrl("https://user:pass@persona.example.com/share/$token", allowHttp = true))
+        assertFalse(isValidSharePublicUrl("https://persona.example.com/share/$token?x=1", allowHttp = true))
     }
 }

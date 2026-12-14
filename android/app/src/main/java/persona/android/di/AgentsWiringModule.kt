@@ -140,11 +140,13 @@ private fun groupAgentsState(stack: GroupStack, assistant: AssistantConversation
         override suspend fun archive(key: SessionKey) = archiveApi().archive(key)
         override suspend fun restore(key: SessionKey) = archiveApi().restore(key)
     }
+    val agentShares = ChatWiringModule.agentShares(connection, ::current)
     fun build(route: persona.core.hub.HubRoute?) = AgentsWiringState(data.scope.path, bindings,
         creation = route?.let {
             HttpAgentCreationService(data.scope.path, it.endpoint.url, connection.token,
                 connection.http.client, isCurrent = { current() && connection.route.value == route })
-        }, drafts = drafts, mainSender = data.messages, creationPreferences = data.listPreferences, archives = archives)
+        }, drafts = drafts, mainSender = data.messages, creationPreferences = data.listPreferences, archives = archives,
+        agentShares = agentShares)
         .inGroup(names, data.coroutineScope)
     return combine(connection.route, connection.serverFeatures) { route, _ -> build(route) }.stateIn(data.coroutineScope, SharingStarted.Eagerly, build(connection.route.value))
 }

@@ -72,6 +72,11 @@
     <string name="chat_chrome_mute">屏蔽通知</string>
     <string name="chat_chrome_copy_resume">复制恢复命令</string>
     <string name="chat_chrome_resume_copied">已复制恢复命令</string>
+    <string name="chat_chrome_copy_folder_path">复制文件夹路径</string>
+    <string name="chat_chrome_folder_path_copied">已复制文件夹路径</string>
+    <string name="chat_chrome_copy_session_id">复制会话 ID</string>
+    <string name="chat_chrome_session_id_copied">已复制会话 ID</string>
+    <string name="chat_chrome_developer">开发者</string>
     <string name="chat_chrome_close_agent">关闭 Agent</string>
     <string name="chat_chrome_delete_chat">删除对话</string>
     <string name="chat_chrome_notice_verify">核对</string>

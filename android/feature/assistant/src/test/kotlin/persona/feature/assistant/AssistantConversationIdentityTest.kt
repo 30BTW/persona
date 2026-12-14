@@ -464,6 +464,8 @@ class AssistantConversationIdentityTest {
         // Open title menu via top bar title ("Growth") and trigger Compact context -> CompactionStatusLine renders.
         rule.onNode(hasText("Growth") and hasClickAction()).performClick()
         rule.waitForIdle()
+        rule.onNodeWithText("Developer").performClick()
+        rule.waitForIdle()
         rule.onNodeWithText("Compact context").performClick()
         rule.waitUntil(5_000) {
             rule.onAllNodesWithText("Compacting context…").fetchSemanticsNodes().isNotEmpty()
