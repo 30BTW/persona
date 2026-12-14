@@ -19,6 +19,7 @@ import persona.core.contracts.MachineComputer
 import persona.core.contracts.api.DoctorReport
 import persona.core.contracts.api.UsageAccount
 import persona.core.contracts.api.UsageWindows
+import persona.core.domain.usage.normalizeUsageAccountLabel
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -310,6 +311,7 @@ class HttpMachineManagement internal constructor(
 
     override suspend fun usageWindows(): List<UsageAccount> =
         JsonCodec.decodeFromJsonElement<UsageWindows>(call(api("usage", "windows"), "GET")).accounts
+            .map { account -> account.copy(accountLabel = normalizeUsageAccountLabel(account.accountLabel)) }
 
     private fun settings(body: JsonObject): List<ClaudeSetting> =
         (body["settings"] as? JsonArray).orEmpty().map { JsonCodec.decodeFromJsonElement<ClaudeSetting>(it) }

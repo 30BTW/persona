@@ -424,6 +424,33 @@ class HttpMachineManagementTest {
         assertEquals(emptyList<UsageAccount>(), machines.usageWindows())
     }
 
+    @Test fun usageWindowsDecodesOptionalAccountLabelsAndNormalizesBlanks() = withHub { server, machines ->
+        server.enqueue(MockResponse().setBody("""{"accounts":[
+            {"id":"agy-1","provider":"agy","name":"Google AI Ultra","plan":"Google AI Ultra",
+              "account_label":"  alex@example.com  ","reading_source":"rollout","future_opt":true,
+              "windows":[{"label":"5h","window_minutes":300,"used_percent":20.0,"resets_at":"2026-11-05T12:00:00Z"}],
+              "sampled_at":"2026-11-05T09:00:00Z"},
+            {"id":"codex-1","provider":"codex","name":"Codex Pro","plan":"pro",
+              "account_label":"Work\n Codex",
+              "windows":[{"label":"7d","window_minutes":10080,"used_percent":55.0,"resets_at":"2026-11-10T12:00:00Z"}],
+              "sampled_at":"2026-11-05T09:00:00Z"},
+            {"id":"codex-blank","provider":"codex","name":"Codex Pro","plan":"pro",
+              "account_label":"   \t  ",
+              "windows":[{"label":"5h","window_minutes":300,"used_percent":10.0}],
+              "sampled_at":"2026-11-05T09:00:00Z"},
+            {"id":"claude-legacy","provider":"claude","name":"Claude Max","plan":"max",
+              "windows":[{"label":"5h","window_minutes":300,"used_percent":35.0}],
+              "sampled_at":"2026-11-05T09:00:00Z"}
+        ]}"""))
+        val accounts = machines.usageWindows()
+        server.takeRequest().let { assertEquals("GET", it.method); assertEquals("/api/v1/usage/windows", it.path) }
+        assertEquals(listOf("agy-1", "codex-1", "codex-blank", "claude-legacy"), accounts.map { it.id })
+        assertEquals("alex@example.com", accounts[0].accountLabel)
+        assertEquals("Work Codex", accounts[1].accountLabel)
+        assertNull(accounts[2].accountLabel)
+        assertNull(accounts[3].accountLabel)
+    }
+
     @Test fun codexSettingsUseTheirOwnPathAndTheSameBody() = withHub { server, machines ->
         // The shape scripts/mock/mock_hub.py and server/internal/node/codexconfig.go answer with.
         val table = """{"settings":[{"key":"model_reasoning_effort","title":"思考强度","detail":"越高越慢、越仔细","type":"enum",
