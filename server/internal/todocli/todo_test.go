@@ -7,13 +7,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/clitext"
+	"github.com/nwverse/persona/server/internal/hubclient"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 const testToken = "fixture-device-credential"
@@ -97,6 +101,40 @@ func TestListResolveAndShow(t *testing.T) {
 	}
 }
 
+// TestNoteStampReadsTheUserZone: a note's stamp is in the user's zone as the Persona server reports it for the to-do's
+// manager, and in labelled UTC while the server does not know it or cannot answer, never in this computer's zone.
+func TestNoteStampReadsTheUserZone(t *testing.T) {
+	now := time.Date(2026, 12, 13, 14, 6, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		want       string
+	}{
+		{"user zone", `{"timezone":"Asia/Tokyo"}`, http.StatusOK, "[2026-12-13 23:06] "},
+		{"zone not known", `{}`, http.StatusOK, "[2026-12-13 14:06 UTC] "},
+		{"zone not valid", `{"timezone":"Not/AZone"}`, http.StatusOK, "[2026-12-13 14:06 UTC] "},
+		{"server unavailable", `{"error":"unavailable"}`, http.StatusServiceUnavailable, "[2026-12-13 14:06 UTC] "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setup(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != assistantPath || r.URL.Query().Get("manager") != "other" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				}
+				w.WriteHeader(tc.status)
+				io.WriteString(w, tc.body)
+			})
+			base, err := hubclient.BaseURL(os.Getenv("PERSONA_TODO_HUB"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := hubclient.New(base, testToken, i18n.En, 5*time.Second)
+			if got := noteStamp(t.Context(), c, url.Values{"manager": {"other"}}, now); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestBindingsAndWrites(t *testing.T) {
 	requests := make(chan string, 10)
 	setup(t, func(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +144,10 @@ func TestBindingsAndWrites(t *testing.T) {
 		}
 		if r.URL.Query().Get("manager") != "assistant" {
 			t.Error("wrong manager")
+		}
+		if r.Method == "GET" && r.URL.Path == assistantPath {
+			io.WriteString(w, `{"timezone":"Asia/Tokyo"}`)
+			return
 		}
 		if r.Method != "GET" {
 			body, _ := io.ReadAll(r.Body)

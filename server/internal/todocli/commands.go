@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	todosPath = "/api/v1/todos"
-	maxBytes  = 32 << 20
+	todosPath     = "/api/v1/todos"
+	assistantPath = "/api/v1/assistant"
+	maxBytes      = 32 << 20
 )
 
 type todo struct {
@@ -162,7 +163,7 @@ func (o options) execute(ctx context.Context, c *hubclient.Client, out io.Writer
 	case "note":
 		text := o.args[0]
 		if !o.replace {
-			text = time.Now().Format("[2006-01-02 15:04] ") + text
+			text = noteStamp(ctx, c, q, time.Now()) + text
 			if old := strings.TrimRight(d.Todo.Notes, "\r\n"); old != "" {
 				text = old + "\n\n" + text
 			}
@@ -216,6 +217,22 @@ func (o options) execute(ctx context.Context, c *hubclient.Client, out io.Writer
 		lines = append(lines, dir)
 	}
 	return o.print(out, d, lines...)
+}
+
+// noteStamp starts a note appended from the terminal: now in the user's time zone, which the Persona server keeps in the
+// assistant's settings (the phone and the web report it, and the server reads times in it), so every device shows the
+// same time whichever computer ran the command. While the server does not know the user's zone or cannot be asked, the
+// stamp is in UTC and says so, never in this computer's own zone, which nobody else can tell.
+func noteStamp(ctx context.Context, c *hubclient.Client, q url.Values, now time.Time) string {
+	var settings struct {
+		Timezone string `json:"timezone"`
+	}
+	if _, err := c.JSON(ctx, http.MethodGet, assistantPath, q, maxBytes, &settings); err == nil && settings.Timezone != "" {
+		if loc, err := time.LoadLocation(settings.Timezone); err == nil {
+			return now.In(loc).Format("[2006-01-02 15:04] ")
+		}
+	}
+	return now.UTC().Format("[2006-01-02 15:04 UTC] ")
 }
 
 func (o options) show(ctx context.Context, c *hubclient.Client, out io.Writer, path string, q url.Values, d detail) error {
