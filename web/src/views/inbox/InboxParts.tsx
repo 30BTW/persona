@@ -260,9 +260,9 @@ export function Chip({ on, onClick, children, title }: { on: boolean; onClick: (
   );
 }
 
-export function Count({ n, accent }: { n: number; accent?: boolean }) {
+export function Count({ n }: { n: number }) {
   return (
-    <span className={cx("inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-[10.5px] font-semibold tabular-nums", accent ? "bg-accent text-white" : "bg-field text-ink-2")}>
+    <span className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full px-1.5 text-[10.5px] font-semibold tabular-nums bg-field text-ink-2">
       {n > 99 ? "99+" : n}
     </span>
   );

@@ -157,7 +157,7 @@ export function TreeBranch({ branch, top, folded, onToggle, toggleLabel, icon, t
     <div data-tree-branch-row className={cx("relative z-10 flex w-full min-w-0 select-none items-center gap-1.5 rounded-control py-1 pl-2 text-label text-ink-2 hover:bg-hover [@media(pointer:coarse)]:min-h-11", alignDirectionEnd ? "sidebar-direction-end" : "pr-2")}>
       {onToggle ? (
         <button type="button" aria-expanded={!folded} aria-label={toggleLabel} onClick={onToggle} className="touch-hit flex shrink-0 items-center [@media(pointer:coarse)]:static">
-          <SidebarFoldChevron open={!folded} size={TREE_BRANCH_CHEVRON_SIZE} className="opacity-60 transition-transform" />
+          <SidebarFoldChevron open={!folded} size={TREE_BRANCH_CHEVRON_SIZE} className="text-ink-3 opacity-80 transition-transform" />
         </button>
       ) : (
         <span aria-hidden className="invisible flex shrink-0 items-center"><Icon name="chevron" size={TREE_BRANCH_CHEVRON_SIZE} stroke={2.4} /></span>
@@ -361,7 +361,7 @@ const TreeAgentRows = memo(function TreeAgentRows({ a, depth, showHost, keyPrefi
       <div className="flex items-center">
         {a.children.length > 0 && (
           <button type="button" aria-expanded={!folded} aria-label={t("lib-todo-tree.spawned_agents", { count: a.children.length })} onClick={toggle} className="touch-hit relative z-10 -mr-1 flex size-4 shrink-0 items-center justify-center text-ink-3">
-            <SidebarFoldChevron open={!folded} size={9} className="opacity-60 transition-transform" />
+            <SidebarFoldChevron open={!folded} size={9} className="opacity-80 transition-transform" />
           </button>
         )}
         <div className="min-w-0 flex-1">
@@ -370,7 +370,7 @@ const TreeAgentRows = memo(function TreeAgentRows({ a, depth, showHost, keyPrefi
       </div>
       {a.children.length > 0 && (
         <Collapse open={!folded} sidebarFold>
-          <div className="flex flex-col gap-px border-l border-line ml-2" inert={folded || undefined}>
+          <div className="flex flex-col gap-px border-l sidebar-guide ml-2" inert={folded || undefined}>
             {a.children.map((c, i) => <SpawnedAgentRows key={c.key} a={c} depth={depth + 1} taskTitle={taskTitle} position={i + 1} showHost={showHost} keyPrefix={keyPrefix} reg={reg} hover={hover} activeKey={withinAgent(c, activeKey)} go={go} onRowMenu={onRowMenu} />)}
           </div>
         </Collapse>
@@ -466,7 +466,7 @@ function RepoSection({ tree, reg, hover, activeKey, go, onRowMenu, selected, con
   const unread = <HiddenConversationUnread conversations={conversations} show={folded} />;
   const right = <>{target ? <span className={cx(MENU_HIDES, MENU_TOUCH_ROOM)}>{unread}</span> : unread}{target && <HeadingMenuButton label={t("workspace-tree.actions", { name: tree.name })} onOpen={(el) => actions.onWorkspaceMenu!(target, el)} />}</>;
   const conversationRows = conversations?.length && renderConversation ? (
-    <div data-code-project-chats={tree.key} {...conversationArrangeProps({ arrangeConversationDown, preloadConversationArrange })} className={cx("flex flex-col gap-px", !flat && "ml-2 mt-1 border-l border-line pl-2")}>
+    <div data-code-project-chats={tree.key} {...conversationArrangeProps({ arrangeConversationDown, preloadConversationArrange })} className={cx("flex flex-col gap-px", !flat && "ml-2 mt-1 border-l sidebar-guide pl-2")}>
       <WindowedRows items={conversations} holds={(c) => activeKey === `j:${c.session_id}`} render={renderConversation} />
     </div>
   ) : null;
@@ -533,7 +533,7 @@ function RepoWorktreeRows({ w, repo, row, activeKey, go, selected, ...actions }:
     <div ref={selectedRow} className="mt-px" data-workspace-key={w.workspace ? w.key : undefined}>
       <div className={cx("group/sec relative z-10 flex w-full min-w-0 items-center gap-1.5 whitespace-nowrap rounded-control py-1 pl-3 pr-2 text-left text-[11.5px] text-ink-2 hover:bg-hover", selected === w.key && "bg-hover")} {...(w.target && actions.onWorkspaceMenu ? contextMenuProps((at, anchor) => actions.onWorkspaceMenu!(w.target!, anchor, at)) : {})}>
         <button type="button" aria-label={t("workspace-tree.disclosure", { name: w.name })} aria-expanded={!folded} onClick={toggle} className="touch-hit relative flex min-h-7 shrink-0 items-center [@media(pointer:coarse)]:min-h-11">
-          <SidebarFoldChevron open={!folded} size={9} className="shrink-0 opacity-60 transition-transform" />
+          <SidebarFoldChevron open={!folded} size={9} className="shrink-0 text-ink-3 opacity-80 transition-transform" />
         </button>
         {w.main ? <Icon name="home" size={11} stroke={2} className="shrink-0 text-ink-3" /> : showWorktreeKind ? (
           <span className="flex shrink-0 items-center gap-1 text-ink-3">
@@ -1162,7 +1162,7 @@ function TabRow({ t: tab, ...p }: { t: HerdrTab } & TreeProps) {
               />
             );
             // the branches hang off the "Lead" on a thin line
-            return branch ? <div key={s.session_id} className="ml-[13px] border-l border-line pl-1">{pane}</div> : pane;
+            return branch ? <div key={s.session_id} className="ml-[13px] border-l sidebar-guide pl-1">{pane}</div> : pane;
           })}
         </div>
       </Collapse>

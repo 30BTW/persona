@@ -197,6 +197,12 @@ describe("the sidebar's usage strip", () => {
       host.remove();
     }
   });
+  it.each(["compact", "summary"] as const)("fades only the stale quota ring in %s mode", (mode) => {
+    const html = renderToStaticMarkup(<UsageBars variant={mode} accounts={[account("a", 68, 20, { stale: true })]} now={NOW} />);
+    expect(html).not.toMatch(/data-usage-item="quota"[^>]*opacity-60/);
+    expect(html).toMatch(/data-usage-ring[^>]*opacity-60/);
+  });
+
   it("marks a stale account", () => {
     expect(renderToStaticMarkup(<UsageBars accounts={[account("a", 10, 20, { stale: true })]} now={NOW} />)).toContain("数据已过期");
   });

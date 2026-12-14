@@ -1002,10 +1002,9 @@ function MenuRow({ item: it, asking, working, refCb, onHover, onChoose }: { item
       className={cx(
         "relative z-10 flex w-full items-center gap-2 rounded-[10px] px-2 pointer-coarse:min-h-11 text-left text-[12.5px] disabled:opacity-40",
         it.wrap || detail ? "min-h-8 py-1.5" : "h-8",
-        dangerNow ? "text-red" : accentNow ? "text-mode-acts" : "text-ink",
+        dangerNow ? "text-red" : accentNow ? "text-mode-acts" : it.dim ? "text-ink-2" : "text-ink",
         asking && "bg-red-tint font-medium",
         it.current && !asking && "bg-hover-2 font-medium",
-        it.dim && "opacity-55",
       )}
     >
       {it.state && <StatusMark state={it.state} />}

@@ -1074,7 +1074,7 @@ function PinnedShelf({ items, selected, account, mutes, machineMap }: {
                 )}
                 {(b.count || b.dot) && (
                   <span className="absolute -top-1 -right-1 z-20">
-                    {b.count ? <Count n={b.count} accent={!b.muted} /> : <span className={cx("block size-2.5 rounded-full ring-2 ring-page", b.muted ? "bg-ink-3" : "bg-accent")} />}
+                    {b.count ? <Count n={b.count} /> : <span className={cx("block size-2.5 rounded-full ring-2 ring-page", b.muted ? "bg-ink-3" : "bg-accent")} />}
                   </span>
                 )}
               </span>
@@ -1133,7 +1133,7 @@ const MessagingRow = memo(function MessagingRow({
             {c.mentioned && <span className="mr-1 font-medium text-attention">{t("messages.at_me")}</span>}
             {preview}
           </span>
-          {b.count ? <Count n={b.count} accent={!b.muted} /> : b.dot ? <span className={cx("size-2 shrink-0 rounded-full", b.muted ? "bg-ink-3" : "bg-accent")} /> : null}
+          {b.count ? <Count n={b.count} /> : b.dot ? <span className={cx("size-2 shrink-0 rounded-full", b.muted ? "bg-ink-3" : "bg-accent")} /> : null}
         </span>
       </span>
     </a>
@@ -1201,7 +1201,7 @@ const CodingAgentRow = memo(function CodingAgentRow({ s, selected, time, mutes, 
             )}
             {preview || t("messages.kind_coding")}
           </span>
-          {pending > 0 ? <Count n={pending} accent={!muted} /> : unreadDot ? <span className="size-2 shrink-0 rounded-full bg-accent" /> : null}
+          {pending > 0 ? <Count n={pending} /> : unreadDot ? <span className="size-2 shrink-0 rounded-full bg-accent" /> : null}
         </span>
       </span>
     </a>
@@ -1231,7 +1231,7 @@ const AgentRow = memo(function AgentRow({ s, selected, time }: { s: AgentSession
         </span>
         <span className="mt-0.5 flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate text-tree-row text-ink-2">{preview || t("messages.kind_agent")}</span>
-          {unread && <Count n={s.unreadCount} accent />}
+          {unread && <Count n={s.unreadCount} />}
         </span>
       </span>
     </a>
@@ -1264,7 +1264,7 @@ const ChatRow = memo(function ChatRow({ c, selected, time, account }: { c: LarkC
             {c.at_me && <span className="mr-1 font-medium text-attention">{c.at_all ? t("messages.at_all") : t("messages.at_me")}</span>}
             {preview}
           </span>
-          {b.count ? <Count n={b.count} accent={!b.muted} /> : b.dot ? <span className={cx("size-2 shrink-0 rounded-full", b.muted ? "bg-ink-3" : "bg-accent")} /> : null}
+          {b.count ? <Count n={b.count} /> : b.dot ? <span className={cx("size-2 shrink-0 rounded-full", b.muted ? "bg-ink-3" : "bg-accent")} /> : null}
         </span>
       </span>
     </a>

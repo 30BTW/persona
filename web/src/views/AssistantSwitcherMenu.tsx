@@ -109,8 +109,7 @@ function useAssistantItems({ roster, current, badges, now, onSwitch, onShowCode,
     label: m.name,
     tag: several && m.id === roster.default ? t("settings-managers.default") : undefined,
     detail: switcherLine(m, now, managerHostName(m, machines)),
-    lead: <AssistantAvatar id={m.id} name={m.name} isDefault={m.id === roster.default} size={28} status={statusLine(m, now).tone} ring="ring-surface" />,
-    // an offline one: the whole row faded (avatar, name and line), still chosen like the others
+    lead: <AssistantAvatar id={m.id} name={m.name} isDefault={m.id === roster.default} size={28} status={statusLine(m, now).tone} ring="ring-surface" className={!m.online && !m.installing ? "opacity-55" : undefined} />,
     dim: !m.online && !m.installing,
     ...(m.installing ? {} : { radio: true, checked: m.id === current, badge: m.id === current ? 0 : badges[m.id] ?? 0, badgeLabel: t("sidebar.switcher_count", { count: badges[m.id] ?? 0 }) }),
     onSelect: () => {

@@ -44,7 +44,7 @@ export interface MenuItem {
   badgeTone?: "needs" | "neutral";
   /** What a screen reader says for `badge` ("3 things waiting for you"); the number alone without it. */
   badgeLabel?: string;
-  /** The whole row is drawn faded (an offline assistant) yet chosen like any other, unlike `disabled`. */
+  /** Use secondary label ink for a selectable row such as an offline assistant. */
   dim?: boolean;
   state?: StatusMarkState;
   checked?: boolean;

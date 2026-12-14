@@ -335,7 +335,7 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
   const foldLabel = folded ? t("sidebar.direction_tasks_expand", { name }) : t("sidebar.direction_tasks_collapse", { name });
   const disclosure = !convPlacement.showDirectionTodos ? null : hasDisclosure ? (
     <button type="button" data-ui-placement={NAV_CONVERSATION_DIRECTION_TODOS} data-conversation-slot={unified ? "disclosure" : undefined} aria-expanded={!folded} aria-controls={unified && !folded ? panelId : undefined} aria-label={foldLabel} title={foldLabel} onClick={toggle} className={chevron}>
-      <SidebarFoldChevron open={!folded} size={9} className="opacity-60 transition-transform group-hover/chevron:opacity-100" />
+      <SidebarFoldChevron open={!folded} size={9} className="opacity-80 transition-transform group-hover/chevron:opacity-100" />
     </button>
   ) : (
     // nothing to open: the name stays in the column of the others

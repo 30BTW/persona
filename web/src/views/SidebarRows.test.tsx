@@ -301,6 +301,7 @@ describe("a personal agent's row", () => {
     expect(renderToStaticMarkup(<AgentRow {...props} s={recent} active={false} />)).toBe(read);
     const unread = renderToStaticMarkup(<AgentRow {...props} s={{ ...recent, unreadCount: 3 }} active={false} />);
     expect(unread).toMatch(/font-medium text-ink[^>]*>周报助手<\/span>/);
+    expect(unread).toMatch(/bg-field[^>]*text-ink-2[^>]*>3</);
     expect(unread).toMatch(/tabular-nums[^>]*>3<\/span>/);
   });
 });
