@@ -1,4 +1,4 @@
-//persistence and online/offline/reboot bookkeeping for assistant node_recovery.go.
+// persistence and online/offline/reboot bookkeeping for assistant node_recovery.go.
 package noderecovery
 
 import (
