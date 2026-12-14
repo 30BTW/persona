@@ -12,6 +12,11 @@ vi.mock("../lib/session-view", async (importOriginal) => ({
   terminalWaits: () => waits.on,
 }));
 
+vi.mock("../core/module-host", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../core/module-host")>()),
+  standaloneOn: () => true,
+}));
+
 import { t } from "../i18n";
 import { closePanel, getPanel, openPanel, type Panel } from "../lib/panel";
 import { currentPlatform } from "../lib/platform";
@@ -97,10 +102,10 @@ it("keeps the Terminal tab's terminal mounted, out of sight and reach, while ano
   act(() => tabs()[1]!.click());
   const term = host.querySelector('[data-kind="terminal"]');
   expect(term).not.toBeNull();
-  expect(host.querySelector("[data-workspace-terminal]")!.getAttribute("data-workspace-terminal")).toBe("shown");
+  expect(host.querySelector('[data-kept-panel="terminal"]')!.getAttribute("data-workspace-kept")).toBe("shown");
   act(() => tabs()[0]!.click());
-  const layer = host.querySelector("[data-workspace-terminal]")!;
-  expect(layer.getAttribute("data-workspace-terminal")).toBe("kept");
+  const layer = host.querySelector('[data-kept-panel="terminal"]')!;
+  expect(layer.getAttribute("data-workspace-kept")).toBe("kept");
   expect(layer.hasAttribute("inert")).toBe(true);
   expect(layer.getAttribute("aria-hidden")).toBe("true");
   expect(host.querySelector('[data-kind="files"]')).not.toBeNull();
@@ -123,4 +128,31 @@ it("marks the Terminal tab while the terminal waits on a dialog, until it is cho
   expect(tabs()[0]!.querySelector("[data-terminal-waits]")).toBeNull();
   act(() => tabs()[1]!.click());
   expect(tabs()[1]!.querySelector("[data-terminal-waits]")).toBeNull();
+});
+
+it("keeps the Screen tab's screen connected for 30 seconds after another tab is chosen, then lets it go", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+    Object.assign(getState(), { machines: [{ id: "m1", name: "Mac", online: true, computer: { enabled: true, screen_sharing: true } }] });
+    act(() => openPanel({ kind: "screen", mid: "m1" }));
+    await render();
+    const screen = host.querySelector('[data-kind="screen"]');
+    expect(screen).not.toBeNull();
+    act(() => tabs().find((b) => b.dataset.tab === "files")!.click());
+    expect(host.querySelector('[data-kept-panel="screen"]')!.getAttribute("data-workspace-kept")).toBe("kept");
+    act(() => vi.advanceTimersByTime(29_000));
+    act(() => tabs().find((b) => b.dataset.tab === "screen")!.click());
+    // back within 30 seconds: the same screen, never connected again
+    expect(host.querySelector('[data-kind="screen"]')).toBe(screen);
+    act(() => tabs().find((b) => b.dataset.tab === "files")!.click());
+    act(() => vi.advanceTimersByTime(30_000));
+    expect(host.querySelector('[data-kind="screen"]')).toBeNull();
+    // chosen again: a new one
+    act(() => tabs().find((b) => b.dataset.tab === "screen")!.click());
+    expect(host.querySelector('[data-kind="screen"]')).not.toBeNull();
+    expect(host.querySelector('[data-kind="screen"]')).not.toBe(screen);
+  } finally {
+    vi.useRealTimers();
+  }
 });

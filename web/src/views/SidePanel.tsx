@@ -355,11 +355,9 @@ export function SidePanelView({
     <IconButton icon="x" label={t("sidepanel.close")} onClick={onClose} />
   );
   const row = workspace?.row(<>{expandButton}{closeButton}</>);
-  // the Terminal tab's terminal stays mounted while another tab is shown (#30419), so its stream and screen are there
-  // the moment it is chosen again: in one place whether shown or not (moving it would mount it again), and kept the
-  // size it is shown at, invisible and out of reach (display:none would measure xterm at 100px and resize the pane)
-  const kept = row ? workspace?.terminal : undefined;
-  const keptShown = Boolean(kept && panel.kind === "terminal" && panel.mid === kept.mid && panel.sid === kept.sid);
+  // the Terminal and Screen tabs' own panels stay mounted while another tab is shown (#30419, KeptPanel)
+  const kept = row ? [workspace?.terminal, workspace?.screen].filter((p): p is NonNullable<typeof p> => Boolean(p)) : [];
+  const keptShown = kept.some((p) => keptKey(p) === keptKey(panel));
   const loading = fallback ?? <div data-panel-loading className="flex flex-1 items-center justify-center"><Loading /></div>;
   const content = (
     <PageBoundary key={contentKey} page={pageKey ?? JSON.stringify(panel)}>
@@ -420,26 +418,58 @@ export function SidePanelView({
             {row ? (
               <div className="relative flex min-h-0 flex-1 flex-col">
                 {content}
-                {kept && (
-                  <div
-                    data-workspace-terminal={keptShown ? "shown" : "kept"}
-                    inert={!keptShown || undefined}
-                    aria-hidden={!keptShown || undefined}
-                    className={keptShown ? "flex min-h-0 flex-1 flex-col" : "pointer-events-none invisible absolute inset-0 flex flex-col"}
-                  >
-                    <PageBoundary key={`terminal:${kept.mid}/${kept.sid}`} page={`terminal:${kept.mid}/${kept.sid}`}>
+                {kept.map((p) => (
+                  <KeptPanel key={keptKey(p)} kind={p.kind} shown={keptKey(p) === keptKey(panel)} releaseAfter={p.kind === "screen" ? SCREEN_KEPT_MS : undefined}>
+                    <PageBoundary page={keptKey(p)}>
                       <Suspense fallback={loading}>
-                        {renderPanel ? renderPanel(kept, { onClose, onBack: back }) : body(kept, onClose)}
+                        {renderPanel ? renderPanel(p, { onClose, onBack: back }) : body(p, onClose)}
                       </Suspense>
                     </PageBoundary>
-                  </div>
-                )}
+                  </KeptPanel>
+                ))}
               </div>
             ) : content}
           </SidePanelHeaderContext.Provider>
         </ComposerSurfaceContext.Provider>
       </div>
     </aside>
+  );
+}
+
+/** How long the Screen tab's screen stays connected once another tab is chosen (#30419, the owner's D5): its stream costs
+ *  the computer and the network far more than a terminal's text. */
+const SCREEN_KEPT_MS = 30_000;
+
+/** A workspace tab's own panel's identity: the Terminal tab's terminal, the Screen tab's screen; "" for any other. */
+function keptKey(p: Panel): string {
+  return p.kind === "terminal" ? `terminal:${p.mid}/${p.sid}` : p.kind === "screen" ? `screen:${p.mid}` : "";
+}
+
+/**
+ * A workspace tab's own panel kept mounted while another tab is shown (#30419), so its stream and picture are there the
+ * moment it is chosen again: in one place whether shown or not (moving it would mount it again), at the size it is shown
+ * at, invisible and out of reach (not display:none: xterm measures 100px in a hidden box and would resize the pane).
+ * `releaseAfter`: let go that long after it was hidden (the screen); without it, kept until the panel closes.
+ */
+function KeptPanel({ kind, shown, releaseAfter, children }: { kind: string; shown: boolean; releaseAfter?: number; children: ReactNode }) {
+  const [alive, setAlive] = useState(shown);
+  if (shown && !alive) setAlive(true);
+  useEffect(() => {
+    if (shown || releaseAfter === undefined) return;
+    const timer = setTimeout(() => setAlive(false), releaseAfter);
+    return () => clearTimeout(timer);
+  }, [shown, releaseAfter]);
+  if (!alive) return null;
+  return (
+    <div
+      data-kept-panel={kind}
+      data-workspace-kept={shown ? "shown" : "kept"}
+      inert={!shown || undefined}
+      aria-hidden={!shown || undefined}
+      className={shown ? "flex min-h-0 flex-1 flex-col" : "pointer-events-none invisible absolute inset-0 flex flex-col"}
+    >
+      {children}
+    </div>
   );
 }
 

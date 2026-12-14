@@ -57,5 +57,6 @@
   "ext_retry": "再試行",
   "ext_action_unavailable": "この画面ではまだこの操作を利用できません。下書きは保持されます。",
   "ext_action_failed": "現在は操作を完了できませんでした。下書きは保持されています。もう一度お試しください。",
-  "workspace": "ワークスペース"
+  "workspace": "ワークスペース",
+  "screen_reconnecting": "再接続しています。それまで前回の画面を表示します"
 }

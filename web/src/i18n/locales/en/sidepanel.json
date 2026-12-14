@@ -57,5 +57,6 @@
   "ext_retry": "Try again",
   "ext_action_unavailable": "This action isn’t connected in this view yet. Your draft remains saved.",
   "ext_action_failed": "Couldn’t complete that right now. Your draft is still saved—please try again.",
-  "workspace": "Workspace"
+  "workspace": "Workspace",
+  "screen_reconnecting": "Reconnecting · showing the last picture"
 }

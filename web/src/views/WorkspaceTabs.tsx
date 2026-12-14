@@ -65,6 +65,7 @@ const TEMP_ICON: Partial<Record<Panel["kind"], IconName>> = {
 export interface WorkspaceView {
   row: (end: ReactNode) => ReactNode;
   terminal?: Extract<Panel, { kind: "terminal" }>;
+  screen?: Extract<Panel, { kind: "screen" }>;
 }
 
 export function useWorkspaceRow(panel: Panel | null): WorkspaceView | undefined {
@@ -143,5 +144,5 @@ export function useWorkspaceRow(panel: Panel | null): WorkspaceView | undefined 
       <WorkspaceTabRow items={items} value={value} onChange={choose} onClose={() => closeTempTab(page, (id) => own[id])} end={end} />
     </Suspense>
   );
-  return { row, terminal: ws.terminal };
+  return { row, terminal: ws.terminal, screen: ws.screen };
 }

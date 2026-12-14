@@ -35,7 +35,8 @@ type Phase =
   | { kind: "connecting" }
   | { kind: "signin"; failed?: string }
   | { kind: "live" }
-  | { kind: "closed"; why: string };
+  /** `lost`: the connection dropped (not closed on purpose, not refused): the side panel's workspace tries it again. */
+  | { kind: "closed"; why: string; lost?: boolean };
 
 type Computer = { enabled?: boolean; screen_sharing?: boolean; displays?: unknown; screen_video?: { permission?: string; asked?: boolean } | unknown };
 /** A sign-in sent to the Mac: typed (and to keep or not), or the one the app kept (saved). */
@@ -176,7 +177,7 @@ export function ScreenView({ target }: { target: ScreenTarget }) {
       }
       if (gone || !screen.current) return;
       if (!signedURL) {
-        setPhase({ kind: "closed", why: desktopRef.current ? t("screen-share-screenview.desktop_connection_lost") : t("screen-share-screenview.connection_lost") });
+        setPhase({ kind: "closed", lost: true, why: desktopRef.current ? t("screen-share-screenview.desktop_connection_lost") : t("screen-share-screenview.connection_lost") });
         return;
       }
       const socket = new WebSocket(signedURL);
@@ -262,7 +263,7 @@ export function ScreenView({ target }: { target: ScreenTarget }) {
       r.addEventListener("disconnect", (e) => {
         releaseNoVNCCapture();
         const clean = (e as CustomEvent<{ clean: boolean }>).detail?.clean;
-        setPhase((p) => (p.kind === "signin" && p.failed ? p : { kind: "closed", why: clean ? t("screen-share-screenview.disconnected") : desktopRef.current ? t("screen-share-screenview.desktop_connection_lost") : t("screen-share-screenview.connection_lost") }));
+        setPhase((p) => (p.kind === "signin" && p.failed ? p : { kind: "closed", lost: !clean, why: clean ? t("screen-share-screenview.disconnected") : desktopRef.current ? t("screen-share-screenview.desktop_connection_lost") : t("screen-share-screenview.connection_lost") }));
       });
       rfb.current = r;
       setLink({ rfb: r, socket });
@@ -539,9 +540,36 @@ export function ScreenView({ target }: { target: ScreenTarget }) {
     setPhase({ kind: "connecting" });
   };
 
+  // Under the side panel's workspace tabs (#30419, target.retry): a dropped connection is tried again by itself after 1,
+  // 2, 4, 8, then every 15 seconds (the terminal's back-off, lib/terminal.ts backoff), counted down where it says so; the
+  // count starts over once the screen is live. Reconnect still tries at once.
+  const [retryIn, setRetryIn] = useState(0);
+  const drops = useRef(0);
+  useEffect(() => {
+    if (phase.kind === "live") drops.current = 0;
+    if (!target.retry || phase.kind !== "closed" || !phase.lost) return;
+    drops.current += 1;
+    let left = Math.min(15, 2 ** (drops.current - 1));
+    setRetryIn(left);
+    const tick = setInterval(() => {
+      left -= 1;
+      if (left > 0) return setRetryIn(left);
+      clearInterval(tick);
+      setRetryIn(0);
+      setAttempt((n) => n + 1);
+      setPhase({ kind: "connecting" });
+    }, 1000);
+    return () => {
+      clearInterval(tick);
+      setRetryIn(0);
+    };
+  }, [phase, target.retry]);
+
   const live = phase.kind === "live";
   return (
-    <div className={cx("flex h-dvh flex-col text-ink", target.embedded ? "bg-transparent" : "bg-canvas")}>
+    // data-screen-phase: what the side panel around a #panel=1 page reads (views/machines/ScreenPanel.tsx shows the last
+    // picture until this says live)
+    <div data-screen-phase={phase.kind} className={cx("flex h-dvh flex-col text-ink", target.embedded ? "bg-transparent" : "bg-canvas")}>
       {!target.embedded && (
       <header className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
         {/* in a chat's side panel the panel's header names the computer and closes it: the state alone here */}
@@ -684,6 +712,7 @@ export function ScreenView({ target }: { target: ScreenTarget }) {
               <div className="flex max-w-[360px] flex-col items-center gap-3 text-center">
                 {(phase.kind === "checking" || phase.kind === "connecting") && <Spinner size={18} />}
                 <p className="text-[13px] text-ink-2">{phaseText(phase, name)}</p>
+                {phase.kind === "closed" && retryIn > 0 && <p className="text-meta text-ink-3" data-screen-retry={retryIn}>{t("lib-connection.retry_in", { count: retryIn })}</p>}
                 {phase.kind === "closed" && (
                   <button type="button" onClick={reconnect} className="h-8 whitespace-nowrap rounded-control bg-surface px-3 text-[12.5px] font-medium shadow-btn hover:bg-hover">
                     {t("screen-share-screenview.reconnect")}

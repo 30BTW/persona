@@ -99,13 +99,20 @@ function memoryOf(page: WorkspacePage): Memory {
   return m;
 }
 
-/** What the workspace of `page` holds now: the chosen tab, the temporary tab's shown panel and the Terminal tab's
- *  terminal (kept connected while another tab is shown, until the panel closes), if any. */
-export function workspaceOf(page: WorkspacePage): { active?: WorkspaceTab; temp?: Panel; terminal?: Extract<Panel, { kind: "terminal" }> } {
+/** What the workspace of `page` holds now: the chosen tab, the temporary tab's shown panel, and the Terminal and Screen
+ *  tabs' own panels, which the side panel keeps mounted while another tab is shown (the terminal until the panel closes,
+ *  the screen for 30 s), if any. */
+export function workspaceOf(page: WorkspacePage): {
+  active?: WorkspaceTab;
+  temp?: Panel;
+  terminal?: Extract<Panel, { kind: "terminal" }>;
+  screen?: Extract<Panel, { kind: "screen" }>;
+} {
   const m = memoryOf(page);
   const temp = m.stacks.temp;
   const terminal = m.stacks.terminal?.find((p): p is Extract<Panel, { kind: "terminal" }> => p.kind === "terminal");
-  return { active: m.active, temp: temp?.[temp.length - 1], terminal };
+  const screen = m.stacks.screen?.find((p): p is Extract<Panel, { kind: "screen" }> => p.kind === "screen");
+  return { active: m.active, temp: temp?.[temp.length - 1], terminal, screen };
 }
 
 const listeners = new Set<() => void>();
