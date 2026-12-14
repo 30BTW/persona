@@ -28,9 +28,11 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -38,6 +40,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import persona.core.contracts.ExtensionUiEvent
 import persona.core.contracts.api.CatalogExtension
 import persona.core.contracts.api.ExtensionCatalog
 import persona.core.contracts.api.ExtensionDetail
@@ -47,6 +50,7 @@ import persona.core.contracts.api.ExtensionMarket
 import persona.core.contracts.api.ExtensionPermission
 import persona.core.contracts.api.ExtensionPreview
 import persona.core.contracts.api.ExtensionUiContext
+import persona.core.contracts.api.ExtensionUiPlace
 import persona.core.contracts.api.ExtensionUiResult
 import persona.core.contracts.api.ExtensionUiUnsupported
 import persona.core.contracts.api.ExtensionView
@@ -293,6 +297,137 @@ class ExtensionClientSupportTest {
         rule.onNodeWithText("Web only").assertIsDisplayed()
         assertEquals(1, rule.onAllNodesWithTag("extension-client-support-badges", useUnmergedTree = true).fetchSemanticsNodes().size)
         rule.onNodeWithText("Classic Notes").assertIsDisplayed()
+    }
+
+    @Test
+    fun extensionViewModelReloadUnsupportedClientClearsRenderedView() = runBlocking {
+        var mode = "ok"
+        val hubMessage = "This extension view isn’t available on this device."
+        val liveView = ExtensionView(
+            title = "Live Board",
+            sections = listOf(
+                ExtensionViewSection(
+                    items = listOf(
+                        ExtensionViewItem(type = "text", text = "Live board content"),
+                        ExtensionViewItem(type = "button", title = "Sync board", action = ExtensionViewAction(id = "sync")),
+                    ),
+                ),
+            ),
+        )
+        val api = object : ExtensionApiStub() {
+            override suspend fun renderUi(extension: String, ui: String, context: ExtensionUiContext?, state: String?): ExtensionView =
+                when (mode) {
+                    "ok" -> liveView
+                    "unsupported_client" -> throw ExtensionUiUnsupported(hubMessage, clientMessage = hubMessage)
+                    else -> throw ExtensionUiUnsupported()
+                }
+        }
+
+        val model = ExtensionViewModel(api, "web-board", "board")
+        model.load()
+        assertNotNull(model.state.value.view)
+        assertFalse(model.state.value.unsupported)
+        assertNull(model.state.value.unsupportedMessage)
+
+        // Reload (e.g. refresh_after, pull-to-refresh, resume redraw) receiving 404 unsupported_client must clear view.
+        mode = "unsupported_client"
+        model.load(keepTyped = true)
+        assertNull(model.state.value.view)
+        assertTrue(model.state.value.unsupported)
+        assertEquals(hubMessage, model.state.value.unsupportedMessage)
+        assertNull(model.state.value.error)
+
+        // Recovering to a supported view and then invalidating while shown also clears the stale view.
+        mode = "ok"
+        model.load()
+        assertNotNull(model.state.value.view)
+        model.shown(true)
+        mode = "unsupported_client"
+        model.invalidate()
+        assertNull(model.state.value.view)
+        assertTrue(model.state.value.unsupported)
+        assertEquals(hubMessage, model.state.value.unsupportedMessage)
+
+        // Embedded gateway mismatch (clientMessage == null) keeps unsupported = true with unsupportedMessage = null.
+        mode = "ok"
+        model.load()
+        assertNotNull(model.state.value.view)
+        mode = "gateway"
+        model.load(keepTyped = true)
+        assertTrue(model.state.value.unsupported)
+        assertNull(model.state.value.unsupportedMessage)
+        assertNull(model.state.value.error)
+    }
+
+    @Test
+    fun directExtensionUiPageReplacesRenderedViewWithUnsupportedNoticeOnReload() {
+        val hubNotice = "This extension view isn’t available on this device."
+        val events = MutableSharedFlow<ExtensionUiEvent>(extraBufferCapacity = 4)
+        var unsupportedNow = false
+        val api = object : ExtensionApiStub() {
+            override val uiEvents = events
+            override suspend fun renderUi(extension: String, ui: String, context: ExtensionUiContext?, state: String?): ExtensionView {
+                if (unsupportedNow) throw ExtensionUiUnsupported(hubNotice, clientMessage = hubNotice)
+                return ExtensionView(
+                    title = "Board Studio",
+                    sections = listOf(
+                        ExtensionViewSection(
+                            items = listOf(
+                                ExtensionViewItem(type = "text", text = "Live board content"),
+                                ExtensionViewItem(type = "button", title = "Sync board", action = ExtensionViewAction(id = "sync")),
+                            ),
+                        ),
+                    ),
+                )
+            }
+        }
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                ExtensionUiPage(api, extensionId = "web-board", uiId = "board", title = "Board Studio", onBack = {})
+            }
+        }
+        rule.waitUntil(timeoutMillis = 5_000) {
+            rule.onAllNodesWithText("Live board content").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("Live board content").assertIsDisplayed()
+        rule.onNodeWithText("Sync board").assertIsDisplayed().assertIsEnabled()
+
+        // Invalidate triggers reload -> 404 unsupported_client replaces the interactive view with the notice.
+        unsupportedNow = true
+        assertTrue(events.tryEmit(ExtensionUiEvent(extension = "web-board", id = "board", invalidate = true)))
+
+        rule.waitUntil(timeoutMillis = 5_000) {
+            rule.onAllNodesWithTag("extension-ui-unsupported-client").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText(hubNotice).assertIsDisplayed()
+        assertTrue(rule.onAllNodesWithText("Live board content").fetchSemanticsNodes().isEmpty())
+        assertTrue(rule.onAllNodesWithText("Sync board").fetchSemanticsNodes().isEmpty())
+        assertTrue(rule.onAllNodesWithText("Retry").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun launcherPageHidesEmbeddedSectionOnUnsupportedGateway() {
+        var renderCalls = 0
+        val api = object : ExtensionApiStub() {
+            override suspend fun uiPlaces(placement: String, launcher: String?, machine: String?): List<ExtensionUiPlace> =
+                listOf(ExtensionUiPlace(extension = "example-gateway", id = "panel", title = "Gateway Panel", placement = "launcher_section"))
+
+            override suspend fun renderUi(extension: String, ui: String, context: ExtensionUiContext?, state: String?): ExtensionView {
+                renderCalls++
+                throw ExtensionUiUnsupported()
+            }
+        }
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                LauncherPage(machines = null, extensions = api, machineId = "workstation", name = "work", onBack = {})
+            }
+        }
+        rule.waitUntil(timeoutMillis = 5_000) { renderCalls > 0 }
+        rule.waitForIdle()
+        assertTrue(rule.onAllNodesWithText("Gateway Panel").fetchSemanticsNodes().isEmpty())
+        assertTrue(rule.onAllNodesWithTag("extension-ui-unsupported-client").fetchSemanticsNodes().isEmpty())
     }
 
     @Test

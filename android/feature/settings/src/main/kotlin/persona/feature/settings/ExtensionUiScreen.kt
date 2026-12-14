@@ -342,7 +342,7 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
     // A view with refresh_after is drawn again while this page is on screen (docs/extensions/extensions.md "UI slots" "Refresh"),
     // one the extension invalidated (ui.invalidate) at once or when it shows again, and one back from a page pushed on it.
     KeepFresh(model, extensions.uiEvents)
-    val view = state.view
+    val view = state.view.takeUnless { state.unsupportedMessage != null }
     val placeName = stringResource(R.string.settings_dashboards_title)
     val header = DashboardPages.headerTitle(extensionId, uiId, view?.title, title) { placeName }
     // UI version 8: a columns view takes the pane's whole width, as many columns of cards as it has room for
@@ -355,7 +355,7 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
             if (view != null && view.sections.none { it.items.any(ExtensionViewText::drawable) }) item("page-empty") {
                 JEmptyState(stringResource(R.string.settings_ext_page_empty_title), stringResource(R.string.settings_ext_page_empty_text), icon = PhIcons.PuzzlePiece)
             }
-            extensionViewItems("page", state, handle, columns = columns)
+            if (state.unsupportedMessage == null) extensionViewItems("page", state, handle, columns = columns)
             item("page-end") { Spacer(Tokens.Space.xl) }
         }
     }
@@ -404,15 +404,15 @@ private fun DashboardOwnerLine() {
 /** Loading, an error with "Retry" when there is nothing to show yet, or the error above what is shown. */
 private fun LazyListScope.viewStatus(key: String, state: ExtensionViewState, onRetry: () -> Unit) {
     when {
-        state.view == null && state.error != null -> item("$key-error") {
-            JNotice(state.error.text(), Modifier.padding(top = Tokens.Space.m), status = Status.NeedsYou,
-                actionLabel = stringResource(R.string.settings_ext_retry), onAction = onRetry)
-        }
-        state.view == null && state.unsupportedMessage != null -> item("$key-unsupported-client") {
+        state.unsupportedMessage != null -> item("$key-unsupported-client") {
             JNotice(
                 state.unsupportedMessage.ifBlank { stringResource(R.string.settings_ext_view_unsupported_client) },
                 Modifier.padding(top = Tokens.Space.m).testTag("extension-ui-unsupported-client"),
             )
+        }
+        state.view == null && state.error != null -> item("$key-error") {
+            JNotice(state.error.text(), Modifier.padding(top = Tokens.Space.m), status = Status.NeedsYou,
+                actionLabel = stringResource(R.string.settings_ext_retry), onAction = onRetry)
         }
         state.view == null && !state.unsupported -> item("$key-loading") { JLoading() }
         state.error != null -> item("$key-error") {

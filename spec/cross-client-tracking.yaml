@@ -1199,15 +1199,15 @@ items:
         status: shipped
         note: "`ExtensionClientSupport.swift`, `ExtensionMarketModel.swift`, `ExtensionMarketViews.swift`, `ExtensionsModel.swift`, and `ExtensionsViews.swift` decode declared `clients` in canonical `ExtensionPlatform` order, render localized platform badges in marketplace and installed rows/details/previews, and display the unsupported-device notice while preserving all install and management actions."
       android:
-        status: gap
-        note: Existing Android request metadata enables server-side filtering and fallback. The native marketplace does not show platform badges yet.
+        status: shipped
+        note: "`ExtensionClientSupport.kt`, `ExtensionMarketScreen.kt`, `ExtensionsScreen.kt`, `ExtensionUiState.kt`, `ExtensionUiScreen.kt`, and `HttpExtensionManagement.kt` decode declared `clients` in canonical `ExtensionPlatform.ALL` order, render localized platform badges and unsupported-device notices across marketplace/preview/installed views, and display the hub's `404 unsupported_client` notice on direct extension pages while preserving all install and management actions."
       harmony:
         status: n/a
         note: The extension platform contract does not declare Harmony as a separate renderer.
     desktop_note: The desktop shell uses the Web platform. The contract accepts mac for native Mac renderer requests.
     exit_bar: Native clients display platform support while preserving their existing install and management actions.
     evidence:
-      issues: [22675, 23620]
+      issues: [22675, 23620, 31671, 31701]
       paths:
         - schema/extension/manifest.schema.json
         - server/internal/extmgr/extension_ui.go
@@ -1219,6 +1219,16 @@ items:
         - apple/Persona/Views/Settings/ExtensionsModel.swift
         - apple/Persona/Views/Settings/ExtensionsViews.swift
         - apple/PersonaTests/ExtensionClientSupportTests.swift
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/ExtensionMarkets.kt
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/HubExtension.kt
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/ExtensionUi.kt
+        - android/core/hub/src/main/kotlin/persona/core/hub/HttpExtensionManagement.kt
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionClientSupport.kt
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionMarketScreen.kt
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionsScreen.kt
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionUiState.kt
+        - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionUiScreen.kt
+        - android/feature/settings/src/test/kotlin/persona/feature/settings/ExtensionClientSupportTest.kt
         - docs/extensions/extensions.md
 
   - id: extension-compose-handoff
