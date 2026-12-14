@@ -86,36 +86,36 @@ func DeclinesGap(text, gap string) bool {
 	return false
 }
 
-// LandingEvidenceInput is the root-owned delivery facts the existence check needs.
-type LandingEvidenceInput struct {
-	TaskPRURL    string
-	Link         string
-	Links        []string
-	Checks       []assistantwire.ReviewCheck
-	PRURLPattern func(string) bool
-	OtherReview  func(string) bool
+// landingEvidence is the root-owned delivery facts the existence check needs.
+type landingEvidence struct {
+	taskPRURL    string
+	link         string
+	links        []string
+	checks       []assistantwire.ReviewCheck
+	prURLPattern func(string) bool
+	otherReview  func(string) bool
 }
 
-// HasLandingEvidence reports whether the review already cites an external
+// hasLandingEvidence reports whether the review already cites an external
 // landing artifact (PR/review URL or pr/deploy criterion artifact). Merge/live
 // state is enforced by the delivery gate; this is existence only.
-func HasLandingEvidence(in LandingEvidenceInput) bool {
-	if strings.TrimSpace(in.TaskPRURL) != "" {
+func hasLandingEvidence(in landingEvidence) bool {
+	if strings.TrimSpace(in.taskPRURL) != "" {
 		return true
 	}
-	if in.Link != "" && in.PRURLPattern(in.Link) {
+	if in.link != "" && in.prURLPattern(in.link) {
 		return true
 	}
-	if in.Link != "" && in.OtherReview(in.Link) {
+	if in.link != "" && in.otherReview(in.link) {
 		return true
 	}
-	for _, u := range in.Links {
+	for _, u := range in.links {
 		u = strings.TrimSpace(u)
-		if u != "" && (in.PRURLPattern(u) || in.OtherReview(u)) {
+		if u != "" && (in.prURLPattern(u) || in.otherReview(u)) {
 			return true
 		}
 	}
-	for _, c := range in.Checks {
+	for _, c := range in.checks {
 		for _, art := range c.Artifacts {
 			switch art.Kind {
 			case assistantwire.CriterionArtifactKindPr, assistantwire.CriterionArtifactKindDeploy:

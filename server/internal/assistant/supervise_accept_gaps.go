@@ -180,7 +180,7 @@ func (s *Service) acceptLandingGuards(ctx context.Context, t Todo, a taskReviewA
 		links[i] = l.URL
 	}
 	facts := func(rep string, items []proto.Item, code bool) acceptlanding.ReviewFacts {
-		return acceptlanding.ReviewFacts{TaskID: t.ID, Goal: brief.Goal, CompletionMode: brief.CompletionModeNow, TaskPRURL: t.PRURL, Link: a.Link, Links: links, Checks: checks, Note: a.Note, Reason: a.Reason, DeferredScope: a.DeferredScope, FollowUpTodoID: a.FollowUpTodoID, Report: rep, TurnItems: items, CodeContext: code, PRURLPattern: ciPRURL.MatchString, OtherReviewLink: otherReviewLink, Clip: clip}
+		return acceptlanding.NewReviewFacts(t.ID, brief.Goal, brief.CompletionModeNow).Delivery(t.PRURL, a.Link, links, checks).Review(a.Note, a.Reason, a.DeferredScope, a.FollowUpTodoID).Turn(rep, items, code, ciPRURL.MatchString, otherReviewLink, clip)
 	}
 	if on(cfg.AcceptGoalLandingCheck) {
 		if err := acceptlanding.G1Refusal(facts("", nil, false), true); err != nil {

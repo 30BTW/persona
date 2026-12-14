@@ -10,10 +10,10 @@ import (
 
 func guardFacts(mod func(*ReviewFacts)) ReviewFacts {
 	f := ReviewFacts{
-		TaskID: "t1", Goal: "可合入上游", Clip: clipRunes,
-		PRURLPattern:    func(s string) bool { return strings.Contains(s, "/pull/") },
-		OtherReviewLink: func(s string) bool { return false },
-		Checks:          []assistantwire.ReviewCheck{{Criterion: "c", Met: true}},
+		taskID: "t1", goal: "可合入上游", clip: clipRunes,
+		prURLPattern:    func(s string) bool { return strings.Contains(s, "/pull/") },
+		otherReviewLink: func(s string) bool { return false },
+		checks:          []assistantwire.ReviewCheck{{Criterion: "c", Met: true}},
 	}
 	if mod != nil {
 		mod(&f)
@@ -29,17 +29,17 @@ func TestG1GoalLandingGuard(t *testing.T) {
 		t.Fatalf("merge goal without PR must refuse: %v", err)
 	}
 	// PR evidence passes.
-	withPR := guardFacts(func(f *ReviewFacts) { f.TaskPRURL = "https://github.com/o/r/pull/1" })
+	withPR := guardFacts(func(f *ReviewFacts) { f.taskPRURL = "https://github.com/o/r/pull/1" })
 	if err := G1Refusal(withPR, true); err != nil {
 		t.Fatalf("PR evidence must pass: %v", err)
 	}
 	// A linked follow-up is the prescribed landing remedy and passes G1.
-	withFollow := guardFacts(func(f *ReviewFacts) { f.FollowUpTodoID, f.DeferredScope = "todo2", "push PR" })
+	withFollow := guardFacts(func(f *ReviewFacts) { f.followUpTodoID, f.deferredScope = "todo2", "push PR" })
 	if err := G1Refusal(withFollow, true); err != nil {
 		t.Fatalf("linked follow-up must pass: %v", err)
 	}
 	// A research goal does not demand landing.
-	research := guardFacts(func(f *ReviewFacts) { f.Goal = "调研崩溃原因并写报告" })
+	research := guardFacts(func(f *ReviewFacts) { f.goal = "调研崩溃原因并写报告" })
 	if err := G1Refusal(research, true); err != nil {
 		t.Fatalf("research goal must not demand landing: %v", err)
 	}
@@ -47,8 +47,8 @@ func TestG1GoalLandingGuard(t *testing.T) {
 
 func TestG2UnlandedFollowupGuard(t *testing.T) {
 	f := guardFacts(func(x *ReviewFacts) {
-		x.Goal = "修复登录 bug"
-		x.Note = "已在本地提交"
+		x.goal = "修复登录 bug"
+		x.note = "已在本地提交"
 	})
 	if err := G2Refusal(f, false); err != nil {
 		t.Fatalf("disabled guard must pass: %v", err)
@@ -57,24 +57,24 @@ func TestG2UnlandedFollowupGuard(t *testing.T) {
 		t.Fatalf("local commit without follow-up must refuse: %v", err)
 	}
 	withFollow := f
-	withFollow.FollowUpTodoID, withFollow.DeferredScope = "todo2", "push and open PR"
+	withFollow.followUpTodoID, withFollow.deferredScope = "todo2", "push and open PR"
 	if err := G2Refusal(withFollow, true); err != nil {
 		t.Fatalf("linked follow-up must pass: %v", err)
 	}
 	withPR := f
-	withPR.TaskPRURL = "https://github.com/o/r/pull/2"
+	withPR.taskPRURL = "https://github.com/o/r/pull/2"
 	if err := G2Refusal(withPR, true); err != nil {
 		t.Fatalf("PR evidence must pass: %v", err)
 	}
 	// Pure research/report goal is exempt.
-	research := guardFacts(func(x *ReviewFacts) { x.Goal = "调研并写报告"; x.Note = "report ready" })
+	research := guardFacts(func(x *ReviewFacts) { x.goal = "调研并写报告"; x.note = "report ready" })
 	if err := G2Refusal(research, true); err != nil {
 		t.Fatalf("research report must be exempt: %v", err)
 	}
 }
 
 func TestG3StructuredHandoffGuard(t *testing.T) {
-	f := guardFacts(func(x *ReviewFacts) { x.Goal = ""; x.Note = "PR、Issue、CI 由主对话收口" })
+	f := guardFacts(func(x *ReviewFacts) { x.goal = ""; x.note = "PR、Issue、CI 由主对话收口" })
 	if err := G3Refusal(f, false); err != nil {
 		t.Fatalf("disabled guard must pass: %v", err)
 	}
@@ -83,13 +83,13 @@ func TestG3StructuredHandoffGuard(t *testing.T) {
 	}
 	// Linked follow-up passes.
 	withFollow := f
-	withFollow.FollowUpTodoID, withFollow.DeferredScope = "todo2", "close PR in main"
+	withFollow.followUpTodoID, withFollow.deferredScope = "todo2", "close PR in main"
 	if err := G3Refusal(withFollow, true); err != nil {
 		t.Fatalf("linked follow-up must pass: %v", err)
 	}
 	// A successful agent_transfer tool call in the turn is structural.
 	withTransfer := f
-	withTransfer.TurnItems = []proto.Item{
+	withTransfer.turnItems = []proto.Item{
 		{Kind: proto.KindToolUse, ToolName: "agent_transfer", ToolUseID: "c1"},
 		{Kind: proto.KindToolResult, ToolUseID: "c1"},
 	}
@@ -97,7 +97,7 @@ func TestG3StructuredHandoffGuard(t *testing.T) {
 		t.Fatalf("agent_transfer must be structural: %v", err)
 	}
 	// Ordinary text without a handoff phrase passes.
-	plain := guardFacts(func(x *ReviewFacts) { x.Goal = ""; x.Note = "all checks green" })
+	plain := guardFacts(func(x *ReviewFacts) { x.goal = ""; x.note = "all checks green" })
 	if err := G3Refusal(plain, true); err != nil {
 		t.Fatalf("non-handoff review must pass: %v", err)
 	}

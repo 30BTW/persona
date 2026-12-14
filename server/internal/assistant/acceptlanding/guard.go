@@ -9,25 +9,53 @@ import (
 
 // ReviewFacts is the root-owned delivery/review facts the landing guards judge.
 // The root Service gathers these from its brief, review args, attribution and
-// delivery refs; this package stays free of the root Service type.
+// delivery refs; this package stays free of the root Service type. Its fields
+// stay unexported (an application package adds no exported-field record): build
+// it with NewReviewFacts, then Delivery, Review and Turn.
 type ReviewFacts struct {
-	TaskID          string
-	Goal            string
-	CompletionMode  assistantwire.CompletionMode
-	TaskPRURL       string
-	Link            string
-	Links           []string
-	Checks          []assistantwire.ReviewCheck
-	Note            string
-	Reason          string
-	DeferredScope   string
-	FollowUpTodoID  string
-	Report          string
-	TurnItems       []proto.Item
-	CodeContext     bool
-	PRURLPattern    func(string) bool
-	OtherReviewLink func(string) bool
-	Clip            func(string, int) string
+	taskID          string
+	goal            string
+	completionMode  assistantwire.CompletionMode
+	taskPRURL       string
+	link            string
+	links           []string
+	checks          []assistantwire.ReviewCheck
+	note            string
+	reason          string
+	deferredScope   string
+	followUpTodoID  string
+	report          string
+	turnItems       []proto.Item
+	codeContext     bool
+	prURLPattern    func(string) bool
+	otherReviewLink func(string) bool
+	clip            func(string, int) string
+}
+
+// NewReviewFacts starts the facts of task taskID's review: its brief's goal and effective completion mode.
+func NewReviewFacts(taskID, goal string, mode assistantwire.CompletionMode) ReviewFacts {
+	return ReviewFacts{taskID: taskID, goal: goal, completionMode: mode}
+}
+
+// Delivery adds what the delivery cites: the task's pull request URL, the review's link and links, and its checks.
+func (f ReviewFacts) Delivery(taskPRURL, link string, links []string, checks []assistantwire.ReviewCheck) ReviewFacts {
+	f.taskPRURL, f.link, f.links, f.checks = taskPRURL, link, links, checks
+	return f
+}
+
+// Review adds the review's note, reason, deferred scope and linked follow-up to-do.
+func (f ReviewFacts) Review(note, reason, deferredScope, followUpTodoID string) ReviewFacts {
+	f.note, f.reason, f.deferredScope, f.followUpTodoID = note, reason, deferredScope, followUpTodoID
+	return f
+}
+
+// Turn adds the attributed turn's report and items, whether the task is code work, and the root's matchers: a pull
+// request URL, another review link, and the clip that shortens quoted text.
+func (f ReviewFacts) Turn(report string, items []proto.Item, codeContext bool, prURLPattern, otherReviewLink func(string) bool,
+	clip func(string, int) string) ReviewFacts {
+	f.report, f.turnItems, f.codeContext = report, items, codeContext
+	f.prURLPattern, f.otherReviewLink, f.clip = prURLPattern, otherReviewLink, clip
+	return f
 }
 
 // G1Refusal implements the goal-vs-delivery alignment guard. It returns nil when
@@ -36,20 +64,20 @@ func G1Refusal(f ReviewFacts, enabled bool) error {
 	if !enabled {
 		return nil
 	}
-	demand, phrase := GoalDemand(f.Goal, f.CompletionMode)
+	demand, phrase := GoalDemand(f.goal, f.completionMode)
 	if !demand {
 		return nil
 	}
-	if HasLandingEvidence(LandingEvidenceInput{
-		TaskPRURL: f.TaskPRURL, Link: f.Link, Links: f.Links, Checks: f.Checks,
-		PRURLPattern: f.PRURLPattern, OtherReview: f.OtherReviewLink,
+	if hasLandingEvidence(landingEvidence{
+		taskPRURL: f.taskPRURL, link: f.link, links: f.links, checks: f.checks,
+		prURLPattern: f.prURLPattern, otherReview: f.otherReviewLink,
 	}) {
 		return nil
 	}
-	if f.FollowUpTodoID != "" && f.DeferredScope != "" {
+	if f.followUpTodoID != "" && f.deferredScope != "" {
 		return nil
 	}
-	return fmt.Errorf("accepted refused: goal landing not evidenced — the brief goal requires landing (%q) but the delivery has no pull request, merge or deploy evidence (only a local branch/commit or report). A local commit does not meet this goal. Either create a landing child to-do under this task and pass its id as follow_up_todo_id with deferred_scope, use verdict=rework to push the branch and open/finish the PR, or use verdict=needs_user to ask the owner whether the landing goal is dropped or changed. Nothing was written", f.Clip(phrase, 120))
+	return fmt.Errorf("accepted refused: goal landing not evidenced — the brief goal requires landing (%q) but the delivery has no pull request, merge or deploy evidence (only a local branch/commit or report). A local commit does not meet this goal. Either create a landing child to-do under this task and pass its id as follow_up_todo_id with deferred_scope, use verdict=rework to push the branch and open/finish the PR, or use verdict=needs_user to ask the owner whether the landing goal is dropped or changed. Nothing was written", f.clip(phrase, 120))
 }
 
 // G2Refusal implements the unlanded-delivery follow-up requirement.
@@ -57,23 +85,23 @@ func G2Refusal(f ReviewFacts, enabled bool) error {
 	if !enabled {
 		return nil
 	}
-	if HasLandingEvidence(LandingEvidenceInput{
-		TaskPRURL: f.TaskPRURL, Link: f.Link, Links: f.Links, Checks: f.Checks,
-		PRURLPattern: f.PRURLPattern, OtherReview: f.OtherReviewLink,
+	if hasLandingEvidence(landingEvidence{
+		taskPRURL: f.taskPRURL, link: f.link, links: f.links, checks: f.checks,
+		prURLPattern: f.prURLPattern, otherReview: f.otherReviewLink,
 	}) {
 		return nil
 	}
-	if f.FollowUpTodoID != "" && f.DeferredScope != "" {
+	if f.followUpTodoID != "" && f.deferredScope != "" {
 		return nil
 	}
-	if sig := LocalOnlySignal(f.Note, f.Reason, f.Report); sig != "" {
-		return followupRefusal(f.TaskID, "local-only delivery ("+sig+")")
+	if sig := LocalOnlySignal(f.note, f.reason, f.report); sig != "" {
+		return followupRefusal(f.taskID, "local-only delivery ("+sig+")")
 	}
-	if weak, art := WeakCloseoutArtifact(f.Report, f.Clip); weak {
-		return followupRefusal(f.TaskID, "weak closeout artifact ("+art+")")
+	if weak, art := WeakCloseoutArtifact(f.report, f.clip); weak {
+		return followupRefusal(f.taskID, "weak closeout artifact ("+art+")")
 	}
-	if ok, phrase := ProposalSignal(f.Goal, f.Note, f.Reason, f.Report, f.CodeContext); ok {
-		return followupRefusal(f.TaskID, "draft/proposal/report deliverable ("+phrase+")")
+	if ok, phrase := ProposalSignal(f.goal, f.note, f.reason, f.report, f.codeContext); ok {
+		return followupRefusal(f.taskID, "draft/proposal/report deliverable ("+phrase+")")
 	}
 	return nil
 }
@@ -87,16 +115,16 @@ func G3Refusal(f ReviewFacts, enabled bool) error {
 	if !enabled {
 		return nil
 	}
-	if f.FollowUpTodoID != "" && f.DeferredScope != "" {
+	if f.followUpTodoID != "" && f.deferredScope != "" {
 		return nil
 	}
-	text := f.Note + "\n" + f.Reason + "\n" + f.Report
+	text := f.note + "\n" + f.reason + "\n" + f.report
 	phrase := HandoffPhrase(text)
 	if phrase == "" {
 		return nil
 	}
-	if TurnHasStructuredHandoff(f.TurnItems) {
+	if TurnHasStructuredHandoff(f.turnItems) {
 		return nil
 	}
-	return fmt.Errorf("accepted refused: cross-conversation handoff is only a chat statement (%q). Closeout responsibility must be handed over structurally: create a linked landing child to-do (todo_create with part_of=%s or todo_split) and pass it as follow_up_todo_id with deferred_scope, call agent_transfer or todo_update with transfer_supervision=true to move supervision to the receiving conversation, or use agent_send with a handoff object. A sentence such as \"the main conversation handles PR/CI\" does not create a to-do and the work can be dropped. Nothing was written", f.Clip(phrase, 160), f.TaskID)
+	return fmt.Errorf("accepted refused: cross-conversation handoff is only a chat statement (%q). Closeout responsibility must be handed over structurally: create a linked landing child to-do (todo_create with part_of=%s or todo_split) and pass it as follow_up_todo_id with deferred_scope, call agent_transfer or todo_update with transfer_supervision=true to move supervision to the receiving conversation, or use agent_send with a handoff object. A sentence such as \"the main conversation handles PR/CI\" does not create a to-do and the work can be dropped. Nothing was written", f.clip(phrase, 160), f.taskID)
 }
