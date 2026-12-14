@@ -388,4 +388,85 @@
         <item quantity="one">%1$d line</item>
         <item quantity="other">%1$d lines</item>
     </plurals>
+    <string name="files_select">Select</string>
+    <string name="files_select_all">Select all</string>
+    <string name="files_deselect_all">Deselect all</string>
+    <plurals name="files_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="files_select_bar_download">Download</string>
+    <string name="files_select_bar_zip">ZIP</string>
+    <string name="files_select_bar_copy">Copy</string>
+    <string name="files_select_bar_move">Move</string>
+    <string name="files_select_bar_compress">Compress</string>
+    <string name="files_select_bar_trash">Trash</string>
+    <string name="files_copy_to">Copy to…</string>
+    <string name="files_copy_title">Copy “%1$s”</string>
+    <plurals name="files_copy_many_title">
+        <item quantity="one">Copy %1$d item</item>
+        <item quantity="other">Copy %1$d items</item>
+    </plurals>
+    <plurals name="files_move_many_title">
+        <item quantity="one">Move %1$d item</item>
+        <item quantity="other">Move %1$d items</item>
+    </plurals>
+    <string name="files_copy_here">Copy Here</string>
+    <string name="files_copy_inside_itself">A folder can’t be copied into itself.</string>
+    <string name="files_copy_conflict_message">Keep Both adds a numbered name. Replace moves the existing file to the computer’s Trash. Skip leaves it untouched.</string>
+    <string name="files_copy_skip">Skip</string>
+    <string name="files_copied">Copied “%1$s” to “%2$s”</string>
+    <plurals name="files_copied_many">
+        <item quantity="one">Copied %1$d item to “%2$s”</item>
+        <item quantity="other">Copied %1$d items to “%2$s”</item>
+    </plurals>
+    <plurals name="files_moved_many">
+        <item quantity="one">Moved %1$d item to “%2$s”</item>
+        <item quantity="other">Moved %1$d items to “%2$s”</item>
+    </plurals>
+    <plurals name="files_copied_skipped">
+        <item quantity="one">Copied %1$d, skipped %2$d</item>
+        <item quantity="other">Copied %1$d, skipped %2$d</item>
+    </plurals>
+    <string name="files_copy_skipped_all">Skipped existing items</string>
+    <string name="files_duplicate">Duplicate</string>
+    <string name="files_duplicated">Duplicated “%1$s”</string>
+    <plurals name="files_duplicated_many">
+        <item quantity="one">Duplicated %1$d item</item>
+        <item quantity="other">Duplicated %1$d items</item>
+    </plurals>
+    <string name="files_compress">Compress</string>
+    <string name="files_compress_title">Compress to ZIP</string>
+    <string name="files_compress_hint">In “%1$s”. Existing names get a numbered copy.</string>
+    <string name="files_compress_name">Archive name</string>
+    <string name="files_archive_default_name">Archive.zip</string>
+    <string name="files_compressed">Compressed into “%1$s”</string>
+    <string name="files_download_zip">Download as ZIP</string>
+    <string name="files_download_folder_zip">Download folder as ZIP</string>
+    <string name="files_zip_preparing">Preparing ZIP on computer…</string>
+    <string name="files_zip_progress_items">Zipping %1$d / %2$d items…</string>
+    <string name="files_zip_progress_bytes">Zipping %1$s / %2$s</string>
+    <string name="files_zip_progress_items_bytes">Zipping %1$d / %2$d · %3$s / %4$s</string>
+    <string name="files_copying_on_computer">Copying on computer…</string>
+    <string name="files_duplicating_on_computer">Duplicating on computer…</string>
+    <string name="files_compressing_on_computer">Compressing on computer…</string>
+    <string name="files_op_progress_items">%1$d / %2$d items</string>
+    <string name="files_op_progress_bytes">%1$s / %2$s</string>
+    <string name="files_op_progress_items_bytes">%1$d / %2$d items · %3$s / %4$s</string>
+    <string name="files_op_copying_label">Copying “%1$s”</string>
+    <plurals name="files_op_copying_many_label">
+        <item quantity="one">Copying %1$d item</item>
+        <item quantity="other">Copying %1$d items</item>
+    </plurals>
+    <string name="files_op_duplicating_label">Duplicating “%1$s”</string>
+    <string name="files_op_compressing_label">Compressing “%1$s”</string>
+    <string name="files_op_cancelled">Operation cancelled</string>
+    <plurals name="files_trash_many_title">
+        <item quantity="one">Move %1$d item to the Trash?</item>
+        <item quantity="other">Move %1$d items to the Trash?</item>
+    </plurals>
+    <plurals name="files_trashed_many">
+        <item quantity="one">Moved %1$d item to the Trash</item>
+        <item quantity="other">Moved %1$d items to the Trash</item>
+    </plurals>
 </resources>

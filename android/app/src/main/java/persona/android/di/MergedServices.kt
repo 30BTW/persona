@@ -535,8 +535,35 @@ internal fun routedFiles(lookup: (machineId: String) -> SessionFiles?): SessionF
     override suspend fun rename(machineId: String, cwd: String, path: String, name: String) = of(machineId).rename(machineId, cwd, path, name)
     override suspend fun move(machineId: String, cwd: String, path: String, directory: String, conflict: SessionMoveConflictPolicy?) =
         of(machineId).move(machineId, cwd, path, directory, conflict)
+    override suspend fun move(
+        machineId: String,
+        cwd: String,
+        paths: List<String>,
+        directory: String,
+        conflict: SessionMoveConflictPolicy?,
+    ) = of(machineId).move(machineId, cwd, paths, directory, conflict)
     override suspend fun trash(machineId: String, cwd: String, paths: List<String>) = of(machineId).trash(machineId, cwd, paths)
     override suspend fun restore(machineId: String, trashIds: List<String>) = of(machineId).restore(machineId, trashIds)
+    override fun copiesFiles(machineId: String) = lookup(machineId)?.copiesFiles(machineId) == true
+    override suspend fun copy(
+        machineId: String,
+        cwd: String,
+        paths: List<String>,
+        directory: String,
+        conflict: SessionMoveConflictPolicy?,
+        operationId: String?,
+    ) = of(machineId).copy(machineId, cwd, paths, directory, conflict, operationId)
+    override fun zipsFiles(machineId: String) = lookup(machineId)?.zipsFiles(machineId) == true
+    override suspend fun zip(
+        machineId: String,
+        cwd: String,
+        paths: List<String>,
+        name: String?,
+        directory: String?,
+        operationId: String?,
+    ) = of(machineId).zip(machineId, cwd, paths, name, directory, operationId)
+    override suspend fun fileOperation(machineId: String, operationId: String) =
+        of(machineId).fileOperation(machineId, operationId)
     override fun createsFolders(machineId: String) = lookup(machineId)?.createsFolders(machineId) == true
     override suspend fun makeFolder(machineId: String, cwd: String, directory: String, name: String) =
         of(machineId).makeFolder(machineId, cwd, directory, name)

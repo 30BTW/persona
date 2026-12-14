@@ -7,13 +7,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import persona.core.hub.HubFailure
+import java.util.UUID
 
 enum class FilesPane { Files, Git }
 
@@ -131,6 +134,8 @@ class FilesController(
     private val connection: StateFlow<ConnectionState>? = null,
     /** Background dispatcher for building and filtering large archive trees off the main thread. */
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Polling interval for `GET …/files/operations/{oid}` during long remote copy/zip calls. */
+    private val operationPollIntervalMs: Long = 250L,
 ) {
     private val mutable = MutableStateFlow(FilesState(root = cwd, here = cwd))
     val state = mutable.asStateFlow()
@@ -600,6 +605,20 @@ class FilesController(
     /** Whether this machine's hub offers text file creation and inline writes (`file_write`). */
     val writesTextFiles: Boolean get() = api.writesTextFiles(machineId)
 
+    /** Whether this machine's hub offers file copy and duplicate (`file_copy`). */
+    val copiesFiles: Boolean get() = api.copiesFiles(machineId)
+
+    /** Whether this machine's hub offers ZIP compression and multi-item/folder ZIP download (`file_zip`). */
+    val zipsFiles: Boolean get() = api.zipsFiles(machineId)
+
+    /** Creates a temporary node ZIP archive for download (`POST …/files/zip` without `dir`). */
+    suspend fun createDownloadZip(paths: List<String>, name: String, operationId: String): SessionZippedFile =
+        api.zip(machineId, cwd, paths, name = name, directory = null, operationId = operationId)
+
+    /** Polls progress for a running remote copy or zip operation (`GET …/files/operations/{oid}`). */
+    suspend fun fileOperation(operationId: String): SessionFileOperation =
+        api.fileOperation(machineId, operationId)
+
     /** Creates folder [name] inside [directory] (`files/mkdir`) and refreshes the listing. */
     suspend fun createFolder(directory: String, name: String): String {
         val created = api.makeFolder(machineId, cwd, directory, name)
@@ -675,32 +694,57 @@ class FilesController(
     private val mutableMove = MutableStateFlow<FileMove?>(null)
     internal val moveStatus = mutableMove.asStateFlow()
 
+    private val mutableRemoteOperation = MutableStateFlow<RemoteFileOperationProgress?>(null)
+    internal val remoteOperation = mutableRemoteOperation.asStateFlow()
+
+    private val mutableCopyConflict = MutableStateFlow<CopyConflictState?>(null)
+    internal val copyConflict = mutableCopyConflict.asStateFlow()
+
+    private var remoteOperationJob: Job? = null
+    private var remotePollJob: Job? = null
+
     /** The picker browses on the same machine without changing the folder behind it. */
     internal fun destinationBrowser(scope: CoroutineScope) = FilesController(api, machineId, cwd, scope, describe)
 
-    internal fun move(source: MoveSource, directory: String, report: (FileEdit) -> Unit) {
-        if (!editsFiles || mutableMove.value != null || !source.canMoveInto(directory)) return
-        sendMove(source, directory, null, report)
+    internal fun move(source: MoveSource, directory: String, report: (FileEdit) -> Unit) =
+        move(listOf(source), directory, report)
+
+    internal fun move(sources: List<MoveSource>, directory: String, report: (FileEdit) -> Unit) {
+        val request = MoveOrCopyRequest(sources, copying = false)
+        if (!editsFiles || mutableMove.value != null || !request.canLandIn(directory)) return
+        sendMove(sources, directory, null, report)
     }
 
     internal fun answerMove(conflict: FileMove.Conflict, policy: SessionMoveConflictPolicy?, report: (FileEdit) -> Unit) {
         if (mutableMove.value !== conflict) return
         if (policy == null) mutableMove.value = null
-        else sendMove(conflict.source, conflict.directory, policy, report)
+        else sendMove(conflict.sources, conflict.directory, policy, report)
     }
 
-    private fun sendMove(source: MoveSource, directory: String, policy: SessionMoveConflictPolicy?, report: (FileEdit) -> Unit) {
+    private fun sendMove(
+        sources: List<MoveSource>,
+        directory: String,
+        policy: SessionMoveConflictPolicy?,
+        report: (FileEdit) -> Unit,
+    ) {
         mutableMove.value = FileMove.Pending
         edits.launch {
             val moved = try {
-                api.move(machineId, cwd, source.path, directory, policy)
+                if (sources.size == 1) {
+                    listOf(api.move(machineId, cwd, sources.first().path, directory, policy))
+                } else {
+                    api.move(machineId, cwd, sources.map { it.path }, directory, policy)
+                }
             } catch (cancelled: CancellationException) {
                 mutableMove.value = null
                 throw cancelled
             } catch (error: Exception) {
-                val refusal = editRefusal(error, FilesPaths.name(source.path))
-                if (policy == null && HubFailure.from(error).status == 409 && refusal is EditRefusal.Exists) {
-                    mutableMove.value = FileMove.Conflict(source, directory, refusal.name)
+                val fallback = FilesPaths.name(sources.first().path)
+                val refusal = editRefusal(error, fallback)
+                val isExists = error is SessionFileExistsException ||
+                    (HubFailure.from(error).status == 409 && refusal is EditRefusal.Exists)
+                if (policy == null && isExists && refusal is EditRefusal.Exists) {
+                    mutableMove.value = FileMove.Conflict(sources, directory, refusal.name)
                 } else {
                     mutableMove.value = null
                     report(FileEdit.Failed(refusal))
@@ -714,7 +758,280 @@ class FilesController(
             directory()
             refreshGit()
             mutableMove.value = null
-            report(FileEdit.Moved(FilesPaths.name(moved.to), FilesPaths.name(directory)))
+            val firstName = moved.firstOrNull()?.let { FilesPaths.name(it.to) } ?: FilesPaths.name(sources.first().path)
+            report(FileEdit.Moved(firstName, FilesPaths.name(directory), count = moved.size.coerceAtLeast(1)))
+        }
+    }
+
+    /** Copies [sources] into [directory] with conflict resolution and cancellable progress polling. */
+    internal fun copy(
+        sources: List<MoveSource>,
+        directory: String,
+        label: String,
+        report: (FileEdit) -> Unit,
+    ) {
+        val request = MoveOrCopyRequest(sources, copying = true)
+        if (!copiesFiles || mutableRemoteOperation.value != null || !request.canLandIn(directory)) return
+        sendCopy(
+            sources = sources,
+            remainingPaths = request.paths,
+            directory = directory,
+            policy = null,
+            skippedCount = 0,
+            label = label,
+            report = report,
+        )
+    }
+
+    /** Answers a `409 exists` collision returned by [copy]. Each retry uses a fresh `operation_id`. */
+    internal fun answerCopyConflict(
+        conflict: CopyConflictState,
+        choice: CopyConflictChoice,
+        label: String,
+        report: (FileEdit) -> Unit,
+    ) {
+        if (mutableCopyConflict.value !== conflict) return
+        mutableCopyConflict.value = null
+        when (choice) {
+            CopyConflictChoice.Cancel -> Unit
+            CopyConflictChoice.KeepBoth -> sendCopy(
+                sources = conflict.sources,
+                remainingPaths = conflict.remainingPaths,
+                directory = conflict.directory,
+                policy = SessionMoveConflictPolicy.KeepBoth,
+                skippedCount = conflict.skippedCount,
+                label = label,
+                report = report,
+            )
+            CopyConflictChoice.Replace -> sendCopy(
+                sources = conflict.sources,
+                remainingPaths = conflict.remainingPaths,
+                directory = conflict.directory,
+                policy = SessionMoveConflictPolicy.Replace,
+                skippedCount = conflict.skippedCount,
+                label = label,
+                report = report,
+            )
+            CopyConflictChoice.Skip -> {
+                val exactRemoved = conflict.remainingPaths.filterNot { FilesPaths.name(it) == conflict.name }
+                val remaining = when {
+                    exactRemoved.size < conflict.remainingPaths.size -> exactRemoved
+                    else -> {
+                        val foldRemoved = conflict.remainingPaths.filterNot {
+                            FilesPaths.name(it).equals(conflict.name, ignoreCase = true)
+                        }
+                        if (foldRemoved.size < conflict.remainingPaths.size) foldRemoved
+                        else conflict.remainingPaths.drop(1)
+                    }
+                }
+                val newlySkipped = (conflict.remainingPaths.size - remaining.size).coerceAtLeast(1)
+                val totalSkipped = conflict.skippedCount + newlySkipped
+                if (remaining.isEmpty()) {
+                    report(FileEdit.SkippedAll)
+                } else {
+                    sendCopy(
+                        sources = conflict.sources,
+                        remainingPaths = remaining,
+                        directory = conflict.directory,
+                        policy = null,
+                        skippedCount = totalSkipped,
+                        label = label,
+                        report = report,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun sendCopy(
+        sources: List<MoveSource>,
+        remainingPaths: List<String>,
+        directory: String,
+        policy: SessionMoveConflictPolicy?,
+        skippedCount: Int,
+        label: String,
+        report: (FileEdit) -> Unit,
+    ) {
+        val operationId = UUID.randomUUID().toString()
+        launchRemoteOperation(
+            operationId = operationId,
+            kind = RemoteFileOperationKind.Copy,
+            label = label,
+            work = {
+                api.copy(machineId, cwd, remainingPaths, directory, conflict = policy, operationId = operationId)
+            },
+            onSuccess = { copied ->
+                listings.clear()
+                directory()
+                refreshGit()
+                val firstName = copied.firstOrNull()?.let { FilesPaths.name(it.to) }
+                    ?: FilesPaths.name(remainingPaths.first())
+                report(
+                    FileEdit.Copied(
+                        name = firstName,
+                        folder = FilesPaths.name(directory),
+                        count = copied.size.coerceAtLeast(1),
+                        skipped = skippedCount,
+                    ),
+                )
+            },
+            onError = { error ->
+                val fallback = FilesPaths.name(remainingPaths.first())
+                val refusal = editRefusal(error, fallback)
+                val isExists = error is SessionFileExistsException ||
+                    (HubFailure.from(error).status == 409 && refusal is EditRefusal.Exists)
+                if (policy == null && isExists && refusal is EditRefusal.Exists) {
+                    mutableCopyConflict.value = CopyConflictState(
+                        sources = sources,
+                        remainingPaths = remainingPaths,
+                        directory = directory,
+                        name = refusal.name,
+                        skippedCount = skippedCount,
+                    )
+                } else {
+                    report(FileEdit.Failed(refusal))
+                }
+            },
+        )
+    }
+
+    /** Duplicates [paths] inside their parent folder (`POST …/files/copy` with `conflict = "keep"`). */
+    internal fun duplicate(paths: List<String>, label: String, report: (FileEdit) -> Unit) {
+        if (!copiesFiles || paths.isEmpty() || mutableRemoteOperation.value != null) return
+        val targetDir = FilesPaths.parent(paths.first()) ?: state.value.here
+        val operationId = UUID.randomUUID().toString()
+        launchRemoteOperation(
+            operationId = operationId,
+            kind = RemoteFileOperationKind.Duplicate,
+            label = label,
+            work = {
+                api.copy(
+                    machineId = machineId,
+                    cwd = cwd,
+                    paths = paths,
+                    directory = targetDir,
+                    conflict = SessionMoveConflictPolicy.KeepBoth,
+                    operationId = operationId,
+                )
+            },
+            onSuccess = { copied ->
+                listings.clear()
+                directory()
+                refreshGit()
+                val firstName = copied.firstOrNull()?.let { FilesPaths.name(it.to) } ?: FilesPaths.name(paths.first())
+                report(FileEdit.Duplicated(firstName, count = copied.size.coerceAtLeast(1)))
+            },
+            onError = { error ->
+                report(FileEdit.Failed(editRefusal(error, FilesPaths.name(paths.first()))))
+            },
+        )
+    }
+
+    /** Compresses [paths] into a `.zip` archive inside [directory] (`POST …/files/zip`). */
+    internal fun compress(
+        paths: List<String>,
+        directory: String,
+        archiveName: String,
+        label: String,
+        report: (FileEdit) -> Unit,
+    ) {
+        if (!zipsFiles || paths.isEmpty() || mutableRemoteOperation.value != null) return
+        val wantedName = FilesPaths.ensureZipExtension(archiveName)
+        val operationId = UUID.randomUUID().toString()
+        launchRemoteOperation(
+            operationId = operationId,
+            kind = RemoteFileOperationKind.Compress,
+            label = label,
+            work = {
+                api.zip(
+                    machineId = machineId,
+                    cwd = cwd,
+                    paths = paths,
+                    name = wantedName,
+                    directory = directory,
+                    operationId = operationId,
+                )
+            },
+            onSuccess = { zipped ->
+                listings.clear()
+                directory()
+                refreshGit()
+                report(FileEdit.Compressed(zipped.name.ifBlank { wantedName }))
+            },
+            onError = { error ->
+                report(FileEdit.Failed(editRefusal(error, wantedName)))
+            },
+        )
+    }
+
+    /** Cancels an active copy, duplicate, or compress operation, propagating HTTP cancellation to the node. */
+    internal fun cancelRemoteOperation(report: ((FileEdit) -> Unit)? = null) {
+        val hadActive = remoteOperationJob != null || mutableRemoteOperation.value != null
+        remotePollJob?.cancel()
+        remotePollJob = null
+        remoteOperationJob?.cancel()
+        remoteOperationJob = null
+        mutableRemoteOperation.value = null
+        mutableCopyConflict.value = null
+        if (hadActive) {
+            report?.invoke(FileEdit.OperationCancelled)
+        }
+    }
+
+    private fun <T> launchRemoteOperation(
+        operationId: String,
+        kind: RemoteFileOperationKind,
+        label: String,
+        work: suspend () -> T,
+        onSuccess: (T) -> Unit,
+        onError: (Exception) -> Unit,
+    ) {
+        remotePollJob?.cancel()
+        remoteOperationJob?.cancel()
+        mutableCopyConflict.value = null
+        mutableRemoteOperation.value = RemoteFileOperationProgress(
+            operationId = operationId,
+            kind = kind,
+            label = label,
+        )
+        remotePollJob = scope.launch {
+            while (isActive) {
+                delay(operationPollIntervalMs)
+                val snapshot = runCatching { api.fileOperation(machineId, operationId) }.getOrNull() ?: continue
+                mutableRemoteOperation.update { current ->
+                    if (current?.operationId == operationId) {
+                        current.copy(
+                            filesDone = snapshot.filesDone,
+                            filesTotal = snapshot.filesTotal,
+                            bytesDone = snapshot.bytesDone,
+                            bytesTotal = snapshot.bytesTotal,
+                            serverProgressConfirmed = true,
+                        )
+                    } else current
+                }
+            }
+        }
+        remoteOperationJob = edits.launch {
+            try {
+                val result = work()
+                stopRemoteTracking(operationId)
+                onSuccess(result)
+            } catch (cancelled: CancellationException) {
+                stopRemoteTracking(operationId)
+                throw cancelled
+            } catch (error: Exception) {
+                stopRemoteTracking(operationId)
+                onError(error)
+            }
+        }
+    }
+
+    private fun stopRemoteTracking(operationId: String) {
+        if (mutableRemoteOperation.value?.operationId == operationId) {
+            remotePollJob?.cancel()
+            remotePollJob = null
+            remoteOperationJob = null
+            mutableRemoteOperation.value = null
         }
     }
 

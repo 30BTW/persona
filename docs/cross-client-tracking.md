@@ -39,7 +39,7 @@
 | [counts-view](#counts-view) | `P1` | `api-migration` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [question-reads-sync](#question-reads-sync) | `P1` | `sync-fix` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
 | [archived-agent-deeplink-search](#archived-agent-deeplink-search) | `P1` | `sync-fix` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
-| [remote-file-conflict-edit-zip](#remote-file-conflict-edit-zip) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `shipped` |
+| [remote-file-conflict-edit-zip](#remote-file-conflict-edit-zip) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [agent-engine-switch](#agent-engine-switch) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [scheduled-cron-editor](#scheduled-cron-editor) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [sidebar-navigation-sync](#sidebar-navigation-sync) | `P1` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
@@ -498,12 +498,12 @@
    - **Server** (`shipped`): Enforces `expected_mtime` and `expected_sha256` on `/files/write` and serves cancellable multi-item/directory `/files/zip` archives.
    - **Web** (`shipped`): `FileBrowserPanel` and `file-ops.ts` support CAS-checked remote text edits (with conflict handling) and multi-item/directory ZIP downloads.
    - **iOS** (`shipped`): `DevModels.swift`, `FolderEdits.swift`, and `FolderTransfers.swift` implement `/files/write` conflict-safe editing and `/files/zip` downloads.
-   - **Android** (`gap`): Supports single-file preview, compare, and download (`FileDownload.kt`, `FileEdits.kt`), but lacks CAS-checked remote text save (`expected_sha256`) and `/files/zip` multi-item/directory download.
+   - **Android** (`shipped`): `HubSessionFiles.kt`, `FileTextEditor.kt`, `FileCopyAndZip.kt`, `FileDownload.kt`, and `FilesScreen.kt` implement revision/SHA-256-checked `/files/write` with 409 conflict recovery plus cancellable `/files/copy`, `/files/zip`, `/files/operations/{oid}`, and multi-item/directory ZIP downloads.
    - **Harmony** (`shipped`): `RemoteFileEdit.ts`, `FileEditSheet.ets`, `SessionWorkspace.ets`, and `SessionTools.ets` enforce `expected_mtime`/`expected_sha256`-checked `/files/write` with conflict recovery and cancellable `/files/zip` multi-item/directory archive downloads.
 5. **Exit bar**: Android and Harmony support `expected_mtime`/`expected_sha256`-verified remote text editing with conflict recovery and `/files/zip` directory/multi-item downloads.
 6. **Evidence**:
-   - Issues: [#5947](https://github.com/nwverse/persona/issues/5947)
-   - Paths: `server/internal/hub/machine_files.go`, `server/internal/devices/fileoperation.go`, `web/src/lib/file-ops.ts`, `web/src/views/machines/FileBrowserPanel.tsx`, `apple/Shared/DevModels.swift`, `apple/Persona/Views/Session/FolderEdits.swift`, `apple/Persona/Views/Session/FolderTransfers.swift`, `android/feature/files/src/main/kotlin/persona/feature/files/FileDownload.kt`, `android/feature/files/src/main/kotlin/persona/feature/files/FileEdits.kt`, `harmony/entry/src/main/ets/core/RemoteFileEdit.ts`, `harmony/entry/src/main/ets/components/FileEditSheet.ets`, `harmony/entry/src/main/ets/models/SessionWorkspace.ets`, `harmony/entry/src/main/ets/components/SessionTools.ets`
+   - Issues: [#5947](https://github.com/nwverse/persona/issues/5947), [#31467](https://github.com/nwverse/persona/issues/31467), [#31509](https://github.com/nwverse/persona/issues/31509)
+   - Paths: `server/internal/hub/machine_files.go`, `server/internal/devices/fileoperation.go`, `web/src/lib/file-ops.ts`, `web/src/views/machines/FileBrowserPanel.tsx`, `apple/Shared/DevModels.swift`, `apple/Persona/Views/Session/FolderEdits.swift`, `apple/Persona/Views/Session/FolderTransfers.swift`, `android/core/contracts/src/main/kotlin/persona/core/contracts/api/SessionFiles.kt`, `android/core/hub/src/main/kotlin/persona/core/hub/HubSessionFiles.kt`, `android/feature/files/src/main/kotlin/persona/feature/files/FileTextEditor.kt`, `android/feature/files/src/main/kotlin/persona/feature/files/FileCopyAndZip.kt`, `android/feature/files/src/main/kotlin/persona/feature/files/FileDownload.kt`, `android/feature/files/src/main/kotlin/persona/feature/files/FileEdits.kt`, `android/feature/files/src/main/kotlin/persona/feature/files/FilesScreen.kt`, `harmony/entry/src/main/ets/core/RemoteFileEdit.ts`, `harmony/entry/src/main/ets/components/FileEditSheet.ets`, `harmony/entry/src/main/ets/models/SessionWorkspace.ets`, `harmony/entry/src/main/ets/components/SessionTools.ets`
 
 ### agent-engine-switch
 

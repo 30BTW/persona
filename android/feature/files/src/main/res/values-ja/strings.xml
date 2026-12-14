@@ -371,4 +371,75 @@
     <plurals name="files_editor_lines">
         <item quantity="other">%1$d 行</item>
     </plurals>
+    <string name="files_select">選択</string>
+    <string name="files_select_all">すべて選択</string>
+    <string name="files_deselect_all">選択解除</string>
+    <plurals name="files_selected_count">
+        <item quantity="other">%1$d 件を選択中</item>
+    </plurals>
+    <string name="files_select_bar_download">保存</string>
+    <string name="files_select_bar_zip">ZIP保存</string>
+    <string name="files_select_bar_copy">コピー</string>
+    <string name="files_select_bar_move">移動</string>
+    <string name="files_select_bar_compress">圧縮</string>
+    <string name="files_select_bar_trash">ゴミ箱</string>
+    <string name="files_copy_to">コピー先を選択…</string>
+    <string name="files_copy_title">「%1$s」をコピー</string>
+    <plurals name="files_copy_many_title">
+        <item quantity="other">%1$d 件をコピー</item>
+    </plurals>
+    <plurals name="files_move_many_title">
+        <item quantity="other">%1$d 件を移動</item>
+    </plurals>
+    <string name="files_copy_here">ここにコピー</string>
+    <string name="files_copy_inside_itself">フォルダ自身の中にはコピーできません。</string>
+    <string name="files_copy_conflict_message">「両方残す」は連番を付けて保存します。「置き換える」は既存ファイルをコンピュータのゴミ箱に移します。「スキップ」はそのまま残します。</string>
+    <string name="files_copy_skip">スキップ</string>
+    <string name="files_copied">「%1$s」を「%2$s」にコピーしました</string>
+    <plurals name="files_copied_many">
+        <item quantity="other">%1$d 件を「%2$s」にコピーしました</item>
+    </plurals>
+    <plurals name="files_moved_many">
+        <item quantity="other">%1$d 件を「%2$s」に移動しました</item>
+    </plurals>
+    <plurals name="files_copied_skipped">
+        <item quantity="other">%1$d 件をコピー、%2$d 件をスキップしました</item>
+    </plurals>
+    <string name="files_copy_skipped_all">重複した項目をスキップしました</string>
+    <string name="files_duplicate">複製</string>
+    <string name="files_duplicated">「%1$s」を複製しました</string>
+    <plurals name="files_duplicated_many">
+        <item quantity="other">%1$d 件を複製しました</item>
+    </plurals>
+    <string name="files_compress">圧縮</string>
+    <string name="files_compress_title">ZIP に圧縮</string>
+    <string name="files_compress_hint">「%1$s」に保存されます。同名のファイルがある場合は番号が付きます。</string>
+    <string name="files_compress_name">アーカイブ名</string>
+    <string name="files_archive_default_name">アーカイブ.zip</string>
+    <string name="files_compressed">「%1$s」に圧縮しました</string>
+    <string name="files_download_zip">ZIP としてダウンロード</string>
+    <string name="files_download_folder_zip">このフォルダを ZIP でダウンロード</string>
+    <string name="files_zip_preparing">コンピュータで ZIP を作成中…</string>
+    <string name="files_zip_progress_items">%1$d / %2$d 件を圧縮中…</string>
+    <string name="files_zip_progress_bytes">%1$s / %2$s を圧縮中</string>
+    <string name="files_zip_progress_items_bytes">%1$d / %2$d 件 · %3$s / %4$s</string>
+    <string name="files_copying_on_computer">コンピュータでコピー中…</string>
+    <string name="files_duplicating_on_computer">コンピュータで複製中…</string>
+    <string name="files_compressing_on_computer">コンピュータで圧縮中…</string>
+    <string name="files_op_progress_items">%1$d / %2$d 件</string>
+    <string name="files_op_progress_bytes">%1$s / %2$s</string>
+    <string name="files_op_progress_items_bytes">%1$d / %2$d 件 · %3$s / %4$s</string>
+    <string name="files_op_copying_label">「%1$s」をコピー中</string>
+    <plurals name="files_op_copying_many_label">
+        <item quantity="other">%1$d 件をコピー中</item>
+    </plurals>
+    <string name="files_op_duplicating_label">「%1$s」を複製中</string>
+    <string name="files_op_compressing_label">「%1$s」を圧縮中</string>
+    <string name="files_op_cancelled">操作をキャンセルしました</string>
+    <plurals name="files_trash_many_title">
+        <item quantity="other">%1$d 件をゴミ箱に入れますか？</item>
+    </plurals>
+    <plurals name="files_trashed_many">
+        <item quantity="other">%1$d 件をゴミ箱に入れました</item>
+    </plurals>
 </resources>

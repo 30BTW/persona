@@ -60,6 +60,8 @@ class HubSessionFiles internal constructor(
     private val readInline: suspend (String, InlineFileBudget) -> SessionFileContent = { path, budget ->
         stream(path).use { response -> withContext(decoding) { readInlineFile(response, budget) } }
     },
+    /** A POST for long-running remote copy/zip operations: the hub waits up to 10 minutes (`hub/fileedit.go`). */
+    private val longEditPost: suspend (String, String) -> Response = editPost,
 ) : SessionFiles {
     constructor(connection: OkHttpHubConnection, decoding: CoroutineDispatcher = Dispatchers.Default) :
         this(
@@ -73,6 +75,7 @@ class HubSessionFiles internal constructor(
             { path, headers -> connection.consumeStream(path, headers, ::readSessionLogTail) },
             { path, seconds -> connection.request(path, "GET", null, buffered = false, readTimeoutSeconds = seconds) },
             { path, budget -> connection.consumeStream(path, emptyMap()) { readInlineFile(it, budget) } },
+            { path, body -> connection.request(path, "POST", body.toRequestBody(JSON), readTimeoutSeconds = LONG_EDIT_TIMEOUT_SECONDS) },
         )
 
     companion object {
@@ -84,6 +87,8 @@ class HubSessionFiles internal constructor(
         const val THUMB_TIMEOUT_SECONDS = 35L
         /** Past the hub's 2 minutes for a file change, as iOS waits 130 s for a trash or a restore. */
         const val EDIT_TIMEOUT_SECONDS = 130L
+        /** Past the hub's 10 minutes for `files/copy` and `files/zip` (up to 2 GB, aligned with web `610_000 ms`). */
+        const val LONG_EDIT_TIMEOUT_SECONDS = 610L
         /** Past the hub's 75 s node RPC budget for `git/review` (`server/internal/hub/gitreview.go`). */
         const val REVIEW_TIMEOUT_SECONDS = 80L
         /** Past the hub's 60 s node RPC budget for `file/archive` (`server/internal/hub/archive.go`). */
@@ -234,8 +239,19 @@ class HubSessionFiles internal constructor(
         edit<SessionFilePath>(machineId, "rename", buildJsonObject { put("path", path); put("cwd", cwd); put("name", name) }).path
 
     override suspend fun move(machineId: String, cwd: String, path: String, directory: String, conflict: SessionMoveConflictPolicy?) =
-        edit<SessionMovedFiles>(machineId, "move", buildJsonObject {
-            putJsonArray("paths") { add(path) }
+        move(machineId, cwd, listOf(path), directory, conflict).singleOrNull()
+            ?: throw HubFailure(HubError.Protocol, retryable = false)
+
+    override suspend fun move(
+        machineId: String,
+        cwd: String,
+        paths: List<String>,
+        directory: String,
+        conflict: SessionMoveConflictPolicy?,
+    ): List<SessionMovedFile> {
+        require(machineId.isNotBlank() && paths.isNotEmpty() && paths.all { it.isNotBlank() } && directory.isNotBlank())
+        return edit<SessionMovedFiles>(machineId, "move", buildJsonObject {
+            putJsonArray("paths") { paths.forEach { add(it) } }
             put("cwd", cwd)
             put("dir", directory)
             when (conflict) {
@@ -243,7 +259,8 @@ class HubSessionFiles internal constructor(
                 SessionMoveConflictPolicy.Replace -> put("conflict", "replace")
                 null -> Unit
             }
-        }).moved.singleOrNull() ?: throw HubFailure(HubError.Protocol, retryable = false)
+        }).moved
+    }
 
     override suspend fun trash(machineId: String, cwd: String, paths: List<String>) =
         edit<SessionTrashedFiles>(machineId, "trash", buildJsonObject { putJsonArray("paths") { paths.forEach { add(it) } }; put("cwd", cwd) }).trashed
@@ -251,6 +268,76 @@ class HubSessionFiles internal constructor(
     override suspend fun restore(machineId: String, trashIds: List<String>) =
         edit<SessionRestoredFiles>(machineId, "restore", buildJsonObject { putJsonArray("trash_ids") { trashIds.forEach { add(it) } } })
             .restored.map { it.path }
+
+    override fun copiesFiles(machineId: String) = FILE_COPY_FEATURE in features()
+
+    override suspend fun copy(
+        machineId: String,
+        cwd: String,
+        paths: List<String>,
+        directory: String,
+        conflict: SessionMoveConflictPolicy?,
+        operationId: String?,
+    ): List<SessionMovedFile> {
+        require(machineId.isNotBlank() && paths.isNotEmpty() && paths.all { it.isNotBlank() } && directory.isNotBlank())
+        operationId?.let { require(it.isNotBlank() && it.toByteArray(Charsets.UTF_8).size <= 128) }
+        val fallbackName = paths.first().trimEnd('/').substringAfterLast('/').ifEmpty { paths.first() }
+        val body = buildJsonObject {
+            putJsonArray("paths") { paths.forEach { add(it) } }
+            put("cwd", cwd)
+            put("dir", directory)
+            when (conflict) {
+                SessionMoveConflictPolicy.KeepBoth -> put("conflict", "keep")
+                SessionMoveConflictPolicy.Replace -> put("conflict", "replace")
+                null -> Unit
+            }
+            operationId?.let { put("operation_id", it) }
+        }
+        return try {
+            longEdit<SessionCopiedFiles>(machineId, "copy", body).copied
+        } catch (failure: HubFailure) {
+            throw mapFileWriteConflict(failure, fallbackName) ?: failure
+        }
+    }
+
+    override fun zipsFiles(machineId: String) = FILE_ZIP_FEATURE in features()
+
+    override suspend fun zip(
+        machineId: String,
+        cwd: String,
+        paths: List<String>,
+        name: String?,
+        directory: String?,
+        operationId: String?,
+    ): SessionZippedFile {
+        require(machineId.isNotBlank() && paths.isNotEmpty() && paths.all { it.isNotBlank() })
+        operationId?.let { require(it.isNotBlank() && it.toByteArray(Charsets.UTF_8).size <= 128) }
+        val body = buildJsonObject {
+            putJsonArray("paths") { paths.forEach { add(it) } }
+            put("cwd", cwd)
+            directory?.takeIf(String::isNotBlank)?.let { put("dir", it) }
+            name?.takeIf(String::isNotBlank)?.let { put("name", it) }
+            operationId?.let { put("operation_id", it) }
+        }
+        return longEdit(machineId, "zip", body)
+    }
+
+    override suspend fun fileOperation(machineId: String, operationId: String): SessionFileOperation {
+        require(machineId.isNotBlank() && operationId.isNotBlank())
+        val path = HttpUrl.Builder().scheme("https").host("example.com")
+            .addPathSegments("api/v1/machines")
+            .addPathSegment(machineId)
+            .addPathSegments("files/operations")
+            .addPathSegment(operationId)
+            .build().encodedPath
+        return request(path).use { response ->
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            withContext(decoding) {
+                try { JsonCodec.decodeFromString<SessionFileOperation>(requireNotNull(response.body).string()) }
+                catch (error: SerializationException) { throw HubFailure(HubError.Protocol, retryable = false, cause = error) }
+            }
+        }
+    }
 
     override fun createsFolders(machineId: String) = FILE_MKDIR_FEATURE in features()
 
@@ -309,11 +396,23 @@ class HubSessionFiles internal constructor(
     }
 
     /** `POST …/files/{rename,move,trash,restore}` with [body]; the hub passes on the node's answer or refusal. */
-    private suspend inline fun <reified T> edit(machineId: String, operation: String, body: JsonObject): T {
+    private suspend inline fun <reified T> edit(machineId: String, operation: String, body: JsonObject): T =
+        postFileEdit(machineId, operation, body, editPost)
+
+    /** `POST …/files/{copy,zip}` with [body] and the 10-minute hub timeout. */
+    private suspend inline fun <reified T> longEdit(machineId: String, operation: String, body: JsonObject): T =
+        postFileEdit(machineId, operation, body, longEditPost)
+
+    private suspend inline fun <reified T> postFileEdit(
+        machineId: String,
+        operation: String,
+        body: JsonObject,
+        sender: suspend (String, String) -> Response,
+    ): T {
         require(machineId.isNotBlank())
         val path = HttpUrl.Builder().scheme("https").host("example.com")
             .addPathSegments("api/v1/machines").addPathSegment(machineId).addPathSegments("files/$operation").build().encodedPath
-        return editPost(path, body.toString()).use { response ->
+        return sender(path, body.toString()).use { response ->
             if (!response.isSuccessful) throw HubFailure.from(response)
             withContext(decoding) {
                 try { JsonCodec.decodeFromString<T>(requireNotNull(response.body).string()) }

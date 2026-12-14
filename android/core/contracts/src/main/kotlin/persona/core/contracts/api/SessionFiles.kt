@@ -37,6 +37,12 @@ const val FILE_MKDIR_FEATURE = "file_mkdir"
 /** Hub hello capability announcing text file creation and revision-safe writes (`POST /api/v1/machines/{mid}/files/write`). */
 const val FILE_WRITE_FEATURE = "file_write"
 
+/** Hub hello capability announcing remote file copy and duplicate (`POST /api/v1/machines/{mid}/files/copy`). */
+const val FILE_COPY_FEATURE = "file_copy"
+
+/** Hub hello capability announcing remote ZIP compression and multi-item/folder ZIP download (`POST /api/v1/machines/{mid}/files/zip`). */
+const val FILE_ZIP_FEATURE = "file_zip"
+
 /** Maximum text file size opened in the inline editor (1 MiB, matching web and iOS). */
 const val MAX_TEXT_EDIT_BYTES = 1L shl 20
 
@@ -164,11 +170,60 @@ interface SessionFiles {
      */
     suspend fun move(machineId: String, cwd: String, path: String, directory: String, conflict: SessionMoveConflictPolicy? = null): SessionMovedFile =
         throw UnsupportedOperationException("move")
+    /**
+     * `POST …/files/move`: one or more [paths] into [directory]. Without [conflict], any taken destination name refuses
+     * the whole move with `409 exists` before anything moves.
+     */
+    suspend fun move(
+        machineId: String,
+        cwd: String,
+        paths: List<String>,
+        directory: String,
+        conflict: SessionMoveConflictPolicy? = null,
+    ): List<SessionMovedFile> = paths.map { move(machineId, cwd, it, directory, conflict) }
     /** `POST …/files/trash`: [paths] to the machine's trash, each with the id [restore] takes to put it back. */
     suspend fun trash(machineId: String, cwd: String, paths: List<String>): List<SessionTrashedFile> =
         throw UnsupportedOperationException("trash")
     /** `POST …/files/restore` (Undo): what [trash] took put back where it was; the paths it is at again. */
     suspend fun restore(machineId: String, trashIds: List<String>): List<String> = throw UnsupportedOperationException("restore")
+    /** Whether [copy] works for [machineId] (its hub's `file_copy` capability). */
+    fun copiesFiles(machineId: String): Boolean = false
+    /**
+     * `POST …/files/copy` (docs/protocol/protocol.md "Changing files"): copies [paths] into [directory].
+     * A null [conflict] refuses the whole copy on `409 exists` ([SessionFileExistsException]);
+     * [SessionMoveConflictPolicy.KeepBoth] auto-numbers collisions (also used for Duplicate into the same folder),
+     * and [SessionMoveConflictPolicy.Replace] moves an existing file to the computer's Trash before copying.
+     * Cancelling the calling coroutine cancels the HTTP request and propagates cancellation to the node.
+     */
+    suspend fun copy(
+        machineId: String,
+        cwd: String,
+        paths: List<String>,
+        directory: String,
+        conflict: SessionMoveConflictPolicy? = null,
+        operationId: String? = null,
+    ): List<SessionMovedFile> = throw UnsupportedOperationException("copy")
+    /** Whether [zip] works for [machineId] (its hub's `file_zip` capability). */
+    fun zipsFiles(machineId: String): Boolean = false
+    /**
+     * `POST …/files/zip` (docs/protocol/protocol.md "Changing files"): zips [paths] into [directory] as [name],
+     * or when [directory] is null into a temporary node archive for [download]. Cancelling the calling coroutine
+     * cancels the HTTP request and propagates cancellation to the node.
+     */
+    suspend fun zip(
+        machineId: String,
+        cwd: String,
+        paths: List<String>,
+        name: String? = null,
+        directory: String? = null,
+        operationId: String? = null,
+    ): SessionZippedFile = throw UnsupportedOperationException("zip")
+    /**
+     * `GET …/files/operations/{oid}` (docs/protocol/protocol.md "Changing files"): polls progress for an in-flight
+     * or recently settled copy or zip operation. The original POST remains authoritative for completion and errors.
+     */
+    suspend fun fileOperation(machineId: String, operationId: String): SessionFileOperation =
+        throw UnsupportedOperationException("fileOperation")
     /** Whether [makeFolder] works for [machineId] (its hub's `file_mkdir` capability). */
     fun createsFolders(machineId: String): Boolean = false
     /**
@@ -275,6 +330,32 @@ enum class SessionMoveConflictPolicy { KeepBoth, Replace }
 @Serializable data class SessionMovedFile(val from: String, val to: String)
 
 @Serializable data class SessionMovedFiles(val moved: List<SessionMovedFile> = emptyList())
+
+@Serializable data class SessionCopiedFiles(val copied: List<SessionMovedFile> = emptyList())
+
+/** Answer of `POST /api/v1/machines/{mid}/files/zip`: the archive created in a folder or temporary download area. */
+@Serializable data class SessionZippedFile(
+    val path: String,
+    val name: String = "",
+    val size: Long = 0,
+    val files: Int = 0,
+)
+
+/** Answer of `GET /api/v1/machines/{mid}/files/operations/{oid}` (`proto.FileOperation`). */
+@Serializable data class SessionFileOperation(
+    val id: String,
+    val kind: String = "",
+    val state: String = "",
+    @SerialName("files_done") val filesDone: Int = 0,
+    @SerialName("files_total") val filesTotal: Int = 0,
+    @SerialName("bytes_done") val bytesDone: Long = 0,
+    @SerialName("bytes_total") val bytesTotal: Long = 0,
+) {
+    val running: Boolean get() = state == "running"
+    val done: Boolean get() = state == "done"
+    val failed: Boolean get() = state == "failed"
+    val cancelled: Boolean get() = state == "cancelled"
+}
 
 /** One path `POST …/files/trash` moved to the machine's trash, and the opaque id that puts it back. */
 @Serializable data class SessionTrashedFile(val path: String, @SerialName("trash_id") val trashId: String)

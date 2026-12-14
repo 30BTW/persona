@@ -59,6 +59,8 @@ fun SessionFilesScreen(
     initialLine: Int? = null,
     /** The hub connection: the pane reads again what failed once it is back online. */
     connection: StateFlow<ConnectionState>? = null,
+    /** Optional machine home directory used to detect read-only folders outside home. */
+    home: String? = null,
 ) {
     val asked = initialPath?.trim()?.takeIf { it.isNotEmpty() }
     // A path from the conversation that names its machine fully can open before the session's folder is known.
@@ -94,7 +96,7 @@ fun SessionFilesScreen(
             BackHandler(onBack = back)
             Box(modifier.fillMaxSize()) {
                 when (val top = state.selection) {
-                    null -> FilesBrowser(state, controller, downloads, pane, { pane = it }, onBackToChat, onInsertPath)
+                    null -> FilesBrowser(state, controller, downloads, home, pane, { pane = it }, onBackToChat, onInsertPath)
                     is FileSelection.Commit -> CommitPage(top.hash, state, controller, back)
                     is FileSelection.CommitFile -> CommitFilePage(top, state, controller, back)
                     is FileSelection.Compare -> ComparePage(top, state, controller, back)
@@ -116,6 +118,7 @@ private fun FilesBrowser(
     state: FilesState,
     controller: FilesController,
     downloads: FileDownloadHandle,
+    home: String?,
     pane: FilesPane,
     onPane: (FilesPane) -> Unit,
     onBackToChat: () -> Unit,
@@ -128,18 +131,28 @@ private fun FilesBrowser(
     var createMenu by remember { mutableStateOf(false) }
     var creating by rememberSaveable { mutableStateOf<NewItemKind?>(null) }
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
-    var trashing by rememberSaveable { mutableStateOf<String?>(null) }
-    var moving by remember { mutableStateOf<MoveSource?>(null) }
+    var trashing by remember { mutableStateOf<List<String>?>(null) }
+    var moveOrCopy by remember { mutableStateOf<MoveOrCopyRequest?>(null) }
+    var compressing by remember { mutableStateOf<Pair<List<String>, String>?>(null) }
+    val here = state.here
+    var selecting by rememberSaveable(here) { mutableStateOf(false) }
+    var selectedPaths by rememberSaveable(here) { mutableStateOf<List<String>>(emptyList()) }
     val moveStatus by controller.moveStatus.collectAsStateWithLifecycle()
+    val remoteOperation by controller.remoteOperation.collectAsStateWithLifecycle()
+    val copyConflict by controller.copyConflict.collectAsStateWithLifecycle()
     val downloadProgress by downloads.coordinator.progress.collectAsStateWithLifecycle()
     val activeDownload = downloadProgress
     val report = rememberFileEditReport(controller)
     val feedback = LocalAppFeedback.current
     val resources = LocalResources.current
-    val edits = controller.editsFiles
-    val canCreateFolder = controller.createsFolders && moveStatus == null
-    val canCreateText = controller.writesTextFiles && moveStatus == null
-    val here = state.here
+    val writable = FilesPaths.isWritable(here, home)
+    val opBusy = moveStatus != null || remoteOperation != null
+    val canEdit = controller.editsFiles && writable && !opBusy
+    val canCopy = controller.copiesFiles && writable && !opBusy
+    val canZipWrite = controller.zipsFiles && writable && !opBusy
+    val canZipDownload = controller.zipsFiles
+    val canCreateFolder = controller.createsFolders && writable && !opBusy
+    val canCreateText = controller.writesTextFiles && writable && !opBusy
     val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.FileBrowser)
     val workspace = rememberSecondaryPlacement(SecondaryPlacementRegion.FileWorkspace)
     val canShowGit = state.git?.isRepo != false
@@ -152,6 +165,53 @@ private fun FilesBrowser(
     val refresh = { controller.directory(); controller.refreshGit(); Unit }
     var showHistory by remember { mutableStateOf(false) }
     var workspaceMenu by remember { mutableStateOf(false) }
+    val visibleEntries = remember(state.directory, hidden) {
+        state.directory?.entries.orEmpty()
+            .filter { hidden || !it.name.startsWith('.') }
+            .sortedWith(compareByDescending<SessionFileEntry> { it.dir }.thenBy { it.name.lowercase() })
+    }
+    val baseDir = state.directory?.path?.ifEmpty { here } ?: here
+    val entryByPath = remember(visibleEntries, baseDir) {
+        visibleEntries.associateBy { joinRemotePath(baseDir, it.name) }
+    }
+    val selectedSet = remember(selectedPaths, entryByPath) {
+        selectedPaths.filterTo(LinkedHashSet()) { it in entryByPath }
+    }
+    val selectedEntries = remember(selectedSet, entryByPath) {
+        selectedSet.mapNotNull { path -> entryByPath[path]?.let { path to it } }
+    }
+    val exitSelection = {
+        selecting = false
+        selectedPaths = emptyList()
+    }
+    BackHandler(enabled = selecting) { exitSelection() }
+
+    val archiveDefaultName = stringResource(R.string.files_archive_default_name)
+    val startCompressSheet: (List<Pair<String, SessionFileEntry>>) -> Unit = { items ->
+        if (items.isNotEmpty()) {
+            val single = items.singleOrNull()
+            val suggested = FilesPaths.defaultArchiveName(
+                names = items.map { it.second.name },
+                fallback = archiveDefaultName,
+                isDir = single?.second?.dir == true,
+            )
+            compressing = items.map { it.first } to suggested
+        }
+    }
+    val startDuplicate: (List<String>) -> Unit = { paths ->
+        if (paths.isNotEmpty()) {
+            val label = resources.getString(R.string.files_op_duplicating_label, FilesPaths.name(paths.first()))
+            controller.duplicate(paths, label, report)
+        }
+    }
+    val copyLabelFor: (List<MoveSource>) -> String = { sources ->
+        if (sources.size == 1) {
+            resources.getString(R.string.files_op_copying_label, FilesPaths.name(sources.first().path))
+        } else {
+            resources.getQuantityString(R.plurals.files_op_copying_many_label, sources.size, sources.size)
+        }
+    }
+
     val workspaceActions = workspace.order(listOf(WorkspaceBrowser, WorkspaceGit, GitRefresh, GitHistory))
     val overflow = workspaceActions.filter(workspace::more).mapNotNull { action ->
         when (action) {
@@ -167,7 +227,25 @@ private fun FilesBrowser(
     val folderActions = placement.menu(buildList {
         if (canCreateFolder) add(null to JAction(stringResource(R.string.files_new_folder), PersonaIcons.folder) { creating = NewItemKind.Folder })
         if (canCreateText) add(null to JAction(stringResource(R.string.files_new_text), PersonaIcons.fileText) { creating = NewItemKind.TextFile })
-        add(FileHidden to JAction(stringResource(R.string.files_show_hidden), PhIcons.Eye, checked = hidden, separatorBefore = canCreateFolder || canCreateText) { hidden = !hidden })
+        if (visibleEntries.isNotEmpty()) {
+            add(null to JAction(stringResource(R.string.files_select), PersonaIcons.todo, separatorBefore = canCreateFolder || canCreateText) {
+                selecting = true
+                selectedPaths = emptyList()
+            })
+        }
+        if (canZipDownload) {
+            add(
+                null to JAction(
+                    stringResource(R.string.files_download_folder_zip),
+                    PersonaIcons.down,
+                    enabled = activeDownload == null,
+                ) {
+                    val zipName = FilesPaths.ensureZipExtension(FilesPaths.name(here).takeIf { it != "/" } ?: archiveDefaultName)
+                    downloads.saveDefault(FileDownloadTarget.forZip(listOf(here), zipName))
+                },
+            )
+        }
+        add(FileHidden to JAction(stringResource(R.string.files_show_hidden), PhIcons.Eye, checked = hidden, separatorBefore = true) { hidden = !hidden })
         state.parent?.let { add(null to JAction(stringResource(R.string.files_parent_folder), PhIcons.ArrowUp) { controller.up() }) }
         add(FileCopyPath to JAction(stringResource(R.string.files_copy_folder), PhIcons.Copy) { copy(here, pathCopied) })
         add(null to JAction(stringResource(R.string.files_insert_folder), PhIcons.CursorText) { onInsertPath(here) })
@@ -176,8 +254,15 @@ private fun FilesBrowser(
         if (canCreateFolder) add(JAction(stringResource(R.string.files_new_folder), PersonaIcons.folder) { creating = NewItemKind.Folder })
         if (canCreateText) add(JAction(stringResource(R.string.files_new_text), PersonaIcons.fileText) { creating = NewItemKind.TextFile })
     }
+    val selectionDownloadAsZip = selectedEntries.size > 1 || selectedEntries.singleOrNull()?.second?.dir == true
+    val selectionCanDownload = activeDownload == null && when {
+        selectedEntries.isEmpty() -> false
+        selectionDownloadAsZip -> canZipDownload
+        else -> true
+    }
+    val hasBottomBar = activeDownload != null || remoteOperation != null || moveStatus == FileMove.Pending || (selecting && !showingGit)
     JListPage(
-        title = FilesPaths.name(here), subtitle = here, onBack = onBackToChat, largeTitle = true,
+        title = FilesPaths.name(here), subtitle = here, onBack = { if (selecting) exitSelection() else onBackToChat() }, largeTitle = true,
         actions = {
             if (!showingGit || workspace.pinned(GitRefresh)) JIconButton(PersonaIcons.retry, refreshLabel, refresh, enabled = refreshEnabled)
             if (overflow.isNotEmpty()) Box {
@@ -185,13 +270,58 @@ private fun FilesBrowser(
                 JMenu(workspaceMenu, { workspaceMenu = false }, overflow)
             }
         },
-        bottomBar = when {
-            activeDownload != null -> ({ FileDownloadBar(activeDownload, downloads.coordinator::cancel) })
-            moveStatus == FileMove.Pending -> ({
-                Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Notice(stringResource(R.string.files_moving)) }
-            })
-            else -> null
-        },
+        bottomBar = if (hasBottomBar) ({
+            Column(Modifier.fillMaxWidth()) {
+                activeDownload?.let { FileDownloadBar(it, downloads.coordinator::cancel) }
+                remoteOperation?.let { FileOperationBar(it, onCancel = { controller.cancelRemoteOperation(report) }) }
+                if (moveStatus == FileMove.Pending) {
+                    Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Notice(stringResource(R.string.files_moving)) }
+                }
+                if (selecting && !showingGit) {
+                    FileSelectionBar(
+                        hasSelection = selectedEntries.isNotEmpty(),
+                        downloadAsZip = selectionDownloadAsZip,
+                        canDownload = selectionCanDownload,
+                        canCopy = controller.copiesFiles && writable,
+                        canMove = controller.editsFiles && writable,
+                        canCompress = controller.zipsFiles && writable,
+                        canTrash = controller.editsFiles && writable,
+                        busy = opBusy,
+                        onDownload = {
+                            val singleFile = selectedEntries.singleOrNull()?.takeIf { !it.second.dir }
+                            if (singleFile != null) {
+                                downloads.saveDefault(FileDownloadTarget.from(singleFile.first, singleFile.second, controller.cachedContent(singleFile.first)))
+                            } else if (selectedEntries.isNotEmpty()) {
+                                val singleDir = selectedEntries.singleOrNull()?.second?.takeIf { it.dir }
+                                val zipName = FilesPaths.defaultArchiveName(
+                                    names = selectedEntries.map { it.second.name },
+                                    fallback = archiveDefaultName,
+                                    isDir = singleDir != null,
+                                )
+                                downloads.saveDefault(FileDownloadTarget.forZip(selectedEntries.map { it.first }, zipName))
+                            }
+                            exitSelection()
+                        },
+                        onCopy = {
+                            moveOrCopy = MoveOrCopyRequest(selectedEntries.map { MoveSource(it.first, it.second.dir) }, copying = true)
+                            exitSelection()
+                        },
+                        onMove = {
+                            moveOrCopy = MoveOrCopyRequest(selectedEntries.map { MoveSource(it.first, it.second.dir) }, copying = false)
+                            exitSelection()
+                        },
+                        onCompress = {
+                            startCompressSheet(selectedEntries)
+                            exitSelection()
+                        },
+                        onTrash = {
+                            trashing = selectedEntries.map { it.first }
+                            exitSelection()
+                        },
+                    )
+                }
+            }
+        }) else null,
     ) {
         item("panes") {
             val changes = state.git?.files?.size?.takeIf { it > 0 }
@@ -205,37 +335,71 @@ private fun FilesBrowser(
             val chat = JSegment(stringResource(R.string.files_pane_chat))
             val active = if (showingGit) FilesPane.Git else FilesPane.Files
             JSegmented(listOf(chat) + tabs.map { it.second }, tabs.indexOfFirst { it.first == active }.let { if (it < 0) -1 else it + 1 },
-                { if (it == 0) onBackToChat() else onPane(tabs[it - 1].first) },
+                {
+                    exitSelection()
+                    if (it == 0) onBackToChat() else onPane(tabs[it - 1].first)
+                },
                 Modifier.padding(vertical = Tokens.Space.s))
         }
         if (!showingGit) {
             item("crumbs") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (state.belowRoot) JIconButton(PhIcons.ArrowUp, stringResource(R.string.files_up), controller::up)
-                    Crumbs(state.crumbs, onPick = { controller.directory(it) }, modifier = Modifier.weight(1f))
-                    if (createActions.isNotEmpty()) Box {
-                        JIconButton(
-                            icon = PersonaIcons.add,
-                            contentDescription = stringResource(R.string.files_new),
-                            onClick = {
-                                if (createActions.size == 1) {
-                                    creating = if (canCreateFolder) NewItemKind.Folder else NewItemKind.TextFile
-                                } else {
-                                    createMenu = true
-                                }
-                            },
-                            modifier = Modifier.testTag("files-new-action"),
-                        )
-                        JMenu(createMenu, { createMenu = false }, createActions)
+                if (selecting) {
+                    val allPaths = visibleEntries.map { joinRemotePath(baseDir, it.name) }
+                    val allSelected = allPaths.isNotEmpty() && selectedSet.size >= allPaths.size
+                    FileSelectionHeader(
+                        selectedCount = selectedSet.size,
+                        allSelected = allSelected,
+                        onCancel = exitSelection,
+                        onToggleAll = { selectedPaths = if (allSelected) emptyList() else allPaths },
+                    )
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (state.belowRoot) JIconButton(PhIcons.ArrowUp, stringResource(R.string.files_up), controller::up)
+                        Crumbs(state.crumbs, onPick = { controller.directory(it) }, modifier = Modifier.weight(1f))
+                        if (createActions.isNotEmpty()) Box {
+                            JIconButton(
+                                icon = PersonaIcons.add,
+                                contentDescription = stringResource(R.string.files_new),
+                                onClick = {
+                                    if (createActions.size == 1) {
+                                        creating = if (canCreateFolder) NewItemKind.Folder else NewItemKind.TextFile
+                                    } else {
+                                        createMenu = true
+                                    }
+                                },
+                                modifier = Modifier.testTag("files-new-action"),
+                            )
+                            JMenu(createMenu, { createMenu = false }, createActions)
+                        }
+                        if (folderActions.isNotEmpty()) JIconButton(PhIcons.DotsThree, stringResource(R.string.files_options), { menu = true })
                     }
-                    if (folderActions.isNotEmpty()) JIconButton(PhIcons.DotsThree, stringResource(R.string.files_options), { menu = true })
                 }
             }
-            val canEdit = edits && moveStatus == null
-            filesBrowser(state, controller, hidden, onInsertPath, placement, downloads = downloads, downloadBusy = activeDownload != null,
+            filesBrowser(
+                state = state,
+                controller = controller,
+                hidden = hidden,
+                insert = onInsertPath,
+                placement = placement,
+                downloads = downloads,
+                downloadBusy = activeDownload != null,
+                canZipDownload = canZipDownload,
+                selecting = selecting,
+                selectedPaths = selectedSet,
+                onToggleSelect = { path ->
+                    selectedPaths = if (path in selectedSet) selectedPaths.filterNot { it == path } else selectedPaths + path
+                },
+                onStartSelect = { path ->
+                    selecting = true
+                    selectedPaths = listOf(path)
+                },
                 rename = if (canEdit) ({ renaming = it }) else null,
-                move = if (canEdit) ({ moving = it }) else null,
-                trash = if (canEdit) ({ trashing = it }) else null)
+                duplicate = if (canCopy) ({ path -> startDuplicate(listOf(path)) }) else null,
+                copyTo = if (canCopy) ({ src -> moveOrCopy = MoveOrCopyRequest(listOf(src), copying = true) }) else null,
+                move = if (canEdit) ({ src -> moveOrCopy = MoveOrCopyRequest(listOf(src), copying = false) }) else null,
+                compress = if (canZipWrite) ({ path, entry -> startCompressSheet(listOf(path to entry)) }) else null,
+                trash = if (canEdit) ({ trashing = listOf(it) }) else null,
+            )
         } else gitBrowser(state, controller, includeHistory = workspace.pinned(GitHistory) || workspace.more(GitHistory) && showHistory)
     }
     if (menu && folderActions.isNotEmpty()) JActionSheet(folderActions, { menu = false }, title = stringResource(R.string.files_folder_actions))
@@ -265,16 +429,36 @@ private fun FilesBrowser(
             onDismiss = { creating = null },
         )
     }
+    compressing?.let { (paths, initialName) ->
+        CompressArchiveSheet(
+            folderName = FilesPaths.name(here),
+            initialName = initialName,
+            onCompress = { archiveName ->
+                val label = resources.getString(R.string.files_op_compressing_label, archiveName)
+                controller.compress(paths, here, archiveName, label, report)
+            },
+            onDismiss = { compressing = null },
+        )
+    }
     renaming?.let { path -> RenameFileDialog(FilesPaths.name(path), { controller.rename(path, it, report) }, { renaming = null }) }
-    trashing?.let { path -> TrashFileDialog(FilesPaths.name(path), { controller.trash(listOf(path), report) }, { trashing = null }) }
-    moving?.let { source ->
-        MoveDestinationSheet(source, controller, hidden, onDismiss = { moving = null }) { destination ->
-            moving = null
-            controller.move(source, destination, report)
+    trashing?.let { paths -> TrashFileDialog(paths, { controller.trash(paths, report) }, { trashing = null }) }
+    moveOrCopy?.let { request ->
+        MoveDestinationSheet(request, controller, hidden, onDismiss = { moveOrCopy = null }) { destination ->
+            moveOrCopy = null
+            if (request.copying) {
+                controller.copy(request.sources, destination, copyLabelFor(request.sources), report)
+            } else {
+                controller.move(request.sources, destination, report)
+            }
         }
     }
     (moveStatus as? FileMove.Conflict)?.let { conflict ->
         MoveConflictDialog(conflict) { policy -> controller.answerMove(conflict, policy, report) }
+    }
+    copyConflict?.let { conflict ->
+        CopyConflictDialog(conflict) { choice ->
+            controller.answerCopyConflict(conflict, choice, copyLabelFor(conflict.sources), report)
+        }
     }
 }
 
@@ -294,10 +478,27 @@ private fun Crumbs(levels: List<Pair<String, String>>, onPick: (String) -> Unit,
     }
 }
 
-/** File changes and single-file downloads are offered through each row's menu. */
-private fun LazyListScope.filesBrowser(state: FilesState, controller: FilesController, hidden: Boolean, insert: (String) -> Unit,
-    placement: SecondaryPlacement, downloads: FileDownloadHandle? = null, downloadBusy: Boolean = false,
-    rename: ((String) -> Unit)? = null, move: ((MoveSource) -> Unit)? = null, trash: ((String) -> Unit)? = null) {
+/** File changes and single-file or folder ZIP downloads are offered through each row's menu. */
+private fun LazyListScope.filesBrowser(
+    state: FilesState,
+    controller: FilesController,
+    hidden: Boolean,
+    insert: (String) -> Unit,
+    placement: SecondaryPlacement,
+    downloads: FileDownloadHandle? = null,
+    downloadBusy: Boolean = false,
+    canZipDownload: Boolean = false,
+    selecting: Boolean = false,
+    selectedPaths: Set<String> = emptySet(),
+    onToggleSelect: (String) -> Unit = {},
+    onStartSelect: ((String) -> Unit)? = null,
+    rename: ((String) -> Unit)? = null,
+    duplicate: ((String) -> Unit)? = null,
+    copyTo: ((MoveSource) -> Unit)? = null,
+    move: ((MoveSource) -> Unit)? = null,
+    compress: ((String, SessionFileEntry) -> Unit)? = null,
+    trash: ((String) -> Unit)? = null,
+) {
     val listing = state.directory
     when {
         listing == null && state.directoryError != null -> item { RetryState(stringResource(R.string.files_folder_failed), state.directoryError) { controller.directory() } }
@@ -318,18 +519,39 @@ private fun LazyListScope.filesBrowser(state: FilesState, controller: FilesContr
                 JGroupItem(GroupPosition.of(index, entries.size)) {
                     // Pictures, documents and videos show the machine's thumbnail in place of the icon (iOS FilesPane, #1370).
                     val thumbnail = if (!entry.dir && FileThumbnails.wanted(entry.name, entry.size)) controller.thumbnail(path, entry.size, entry.mtime) else null
-                    val target: (() -> FileDownloadTarget)? = if (!entry.dir && downloads != null) ({
-                        FileDownloadTarget.from(path, entry, controller.cachedContent(path))
-                    }) else null
-                    FileRow(entry, gitChange(state.git, path, entry.dir), now, placement, thumbnail = thumbnail,
-                        open = { if (entry.dir) controller.directory(path) else controller.push(FileSelection.File(path)) },
-                        copy = { copyText(path, pathCopied) }, insert = { insert(path) },
+                    val target: (() -> FileDownloadTarget)? = when {
+                        downloads == null -> null
+                        !entry.dir -> ({ FileDownloadTarget.from(path, entry, controller.cachedContent(path)) })
+                        canZipDownload -> ({ FileDownloadTarget.forZip(listOf(path), FilesPaths.ensureZipExtension(entry.name)) })
+                        else -> null
+                    }
+                    FileRow(
+                        entry = entry,
+                        change = gitChange(state.git, path, entry.dir),
+                        now = now,
+                        placement = placement,
+                        thumbnail = thumbnail,
+                        selecting = selecting,
+                        selected = path in selectedPaths,
+                        open = {
+                            if (selecting) onToggleSelect(path)
+                            else if (entry.dir) controller.directory(path)
+                            else controller.push(FileSelection.File(path))
+                        },
+                        copy = { copyText(path, pathCopied) },
+                        insert = { insert(path) },
+                        select = onStartSelect?.let { { it(path) } },
                         download = target?.let { t -> { downloads!!.saveDefault(t()) } },
                         saveAs = target?.let { t -> { downloads!!.saveAs(t()) } },
                         share = target?.let { t -> { downloads!!.share(t()) } },
                         downloadBusy = downloadBusy,
-                        rename = rename?.let { { it(path) } }, move = move?.let { { it(MoveSource(path, entry.dir)) } },
-                        trash = trash?.let { { it(path) } })
+                        rename = rename?.let { { it(path) } },
+                        duplicate = duplicate?.let { { it(path) } },
+                        copyTo = copyTo?.let { { it(MoveSource(path, entry.dir)) } },
+                        move = move?.let { { it(MoveSource(path, entry.dir)) } },
+                        compress = compress?.let { { it(path, entry) } },
+                        trash = trash?.let { { it(path) } },
+                    )
                 }
             }
             if (listing.truncated) item { Notice(stringResource(R.string.files_too_many, LocalizedFormats.number(MAX_LISTED, currentLocale)), padded = false) }
@@ -339,14 +561,32 @@ private fun LazyListScope.filesBrowser(state: FilesState, controller: FilesContr
 
 /**
  * One entry: its kind, the name (a hidden one quieter), size and when it changed, the Git change, ⋯. Its menu (⋯ or a long
- * press) inserts or copies the path, downloads or shares a file, and offers the available file changes (iOS `FilesPane.entryRow`).
+ * press) inserts or copies the path, downloads or shares a file (or folder as ZIP), and offers the available file changes.
  */
 @Composable
-private fun FileRow(entry: SessionFileEntry, change: SessionGitFile?, now: Instant, placement: SecondaryPlacement, open: () -> Unit, copy: () -> Unit, insert: () -> Unit,
+private fun FileRow(
+    entry: SessionFileEntry,
+    change: SessionGitFile?,
+    now: Instant,
+    placement: SecondaryPlacement,
+    open: () -> Unit,
+    copy: () -> Unit,
+    insert: () -> Unit,
     thumbnail: Pair<String, suspend (Int) -> ByteArray?>? = null,
-    download: (() -> Unit)? = null, saveAs: (() -> Unit)? = null, share: (() -> Unit)? = null, downloadBusy: Boolean = false,
-    rename: (() -> Unit)? = null, move: (() -> Unit)? = null,
-    trash: (() -> Unit)? = null) {
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    select: (() -> Unit)? = null,
+    download: (() -> Unit)? = null,
+    saveAs: (() -> Unit)? = null,
+    share: (() -> Unit)? = null,
+    downloadBusy: Boolean = false,
+    rename: (() -> Unit)? = null,
+    duplicate: (() -> Unit)? = null,
+    copyTo: (() -> Unit)? = null,
+    move: (() -> Unit)? = null,
+    compress: (() -> Unit)? = null,
+    trash: (() -> Unit)? = null,
+) {
     var menu by remember { mutableStateOf(false) }
     val palette = PersonaTheme.palette
     val resources = LocalResources.current
@@ -355,21 +595,56 @@ private fun FileRow(entry: SessionFileEntry, change: SessionGitFile?, now: Insta
     val actions = placement.menu(buildList {
         add(null to JAction(stringResource(R.string.files_insert_path), PhIcons.CursorText, onClick = insert))
         add(FileCopyPath to JAction(stringResource(R.string.files_copy_path), PhIcons.Copy, onClick = copy))
-        download?.let { add(DownloadPlacement to JAction(stringResource(R.string.files_download), PersonaIcons.down, enabled = !downloadBusy, separatorBefore = true, onClick = it)) }
+        select?.let { add(null to JAction(stringResource(R.string.files_select), PersonaIcons.todo, onClick = it)) }
+        download?.let {
+            val label = stringResource(if (entry.dir) R.string.files_download_zip else R.string.files_download)
+            add(DownloadPlacement to JAction(label, PersonaIcons.down, enabled = !downloadBusy, separatorBefore = true, onClick = it))
+        }
         saveAs?.let { add(null to JAction(stringResource(R.string.files_save_as), PersonaIcons.folder, enabled = !downloadBusy, separatorBefore = download == null, onClick = it)) }
         share?.let { add(null to JAction(stringResource(R.string.files_share), PersonaIcons.share, enabled = !downloadBusy, separatorBefore = download == null && saveAs == null, onClick = it)) }
-        rename?.let { add(FileRename to JAction(stringResource(R.string.files_rename), PersonaIcons.edit, separatorBefore = true, onClick = it)) }
-        move?.let { add(MovePlacement to JAction(stringResource(R.string.files_move), PersonaIcons.folder, separatorBefore = rename == null, onClick = it)) }
-        trash?.let { add(FileDelete to JAction(stringResource(R.string.files_trash), PersonaIcons.delete, destructive = true, separatorBefore = rename == null && move == null, onClick = it)) }
-    })
-    JRow(onClick = open, onLongClick = if (actions.isEmpty()) null else ({ menu = true }), trailing = {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (change != null) {
-                if (entry.dir) JTag(stringResource(R.string.files_changed), status = if (change.conflicted) Status.NeedsYou else Status.Unknown) else GitLetter(change)
-            }
-            if (actions.isNotEmpty()) JIconButton(PhIcons.DotsThree, stringResource(R.string.files_entry_actions, entry.name), { menu = true })
+        var editSeparated = false
+        rename?.let {
+            add(FileRename to JAction(stringResource(R.string.files_rename), PersonaIcons.edit, separatorBefore = !editSeparated, onClick = it))
+            editSeparated = true
         }
-    }) {
+        duplicate?.let {
+            add(null to JAction(stringResource(R.string.files_duplicate), PersonaIcons.copy, separatorBefore = !editSeparated, onClick = it))
+            editSeparated = true
+        }
+        copyTo?.let {
+            add(null to JAction(stringResource(R.string.files_copy_to), PersonaIcons.copy, separatorBefore = !editSeparated, onClick = it))
+            editSeparated = true
+        }
+        move?.let {
+            add(MovePlacement to JAction(stringResource(R.string.files_move), PersonaIcons.folder, separatorBefore = !editSeparated, onClick = it))
+            editSeparated = true
+        }
+        compress?.let {
+            add(null to JAction(stringResource(R.string.files_compress), PersonaIcons.archive, separatorBefore = !editSeparated, onClick = it))
+            editSeparated = true
+        }
+        trash?.let {
+            add(FileDelete to JAction(stringResource(R.string.files_trash), PersonaIcons.delete, destructive = true, separatorBefore = !editSeparated, onClick = it))
+        }
+    })
+    JRow(
+        onClick = open,
+        onLongClick = if (selecting || actions.isEmpty()) null else ({ menu = true }),
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (change != null) {
+                    if (entry.dir) JTag(stringResource(R.string.files_changed), status = if (change.conflicted) Status.NeedsYou else Status.Unknown) else GitLetter(change)
+                }
+                if (!selecting && actions.isNotEmpty()) {
+                    JIconButton(PhIcons.DotsThree, stringResource(R.string.files_entry_actions, entry.name), { menu = true })
+                }
+            }
+        },
+    ) {
+        if (selecting) {
+            FileSelectionMark(selected)
+            Spacer(Modifier.width(Tokens.Space.m))
+        }
         if (thumbnail != null) FileThumbnailIcon(thumbnail.first, fileIcon(entry.name), thumbnail.second)
         else JIcon(if (entry.dir) PhIcons.FolderSimple else fileIcon(entry.name), null, tint = palette.ink2, decorative = true)
         Spacer(Modifier.width(Tokens.Space.l))

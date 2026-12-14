@@ -232,13 +232,14 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                 BackHandler { closeFiles() }
                 val targetMachine = openedFileMachine ?: key.machineId
                 val targetCwd = if (openedFileMachine != null && openedFileMachine != key.machineId) "" else cwd.ifBlank { "~" }
+                val targetHome = machines.firstOrNull { it.id == targetMachine }?.home
                 CompositionLocalProvider(persona.core.designsystem.LocalSplitDetail provides null) {
                     SessionFilesScreen(route.copy(machineId = targetMachine, sessionId = key.sessionId), targetCwd, requireNotNull(session.files), ::closeFiles, { path ->
                         composer.value = insertFilePath(composer.value, path, insertionFocused)
                         closeFiles()
                         composer.focusRequest++
                     }, initialPane = pane!!, initialPath = openedPath, initialLine = openedLine,
-                        connection = connectionState)
+                        connection = connectionState, home = targetHome)
                 }
             }
             if (terminal != null && !assistant) CompositionLocalProvider(persona.core.designsystem.LocalSplitDetail provides null) {

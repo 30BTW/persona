@@ -905,14 +905,14 @@ items:
         status: shipped
         note: "`DevModels.swift`, `FolderEdits.swift`, and `FolderTransfers.swift` implement `/files/write` conflict-safe editing and `/files/zip` downloads."
       android:
-        status: gap
-        note: Supports single-file preview, compare, and download (`FileDownload.kt`, `FileEdits.kt`), but lacks CAS-checked remote text save (`expected_sha256`) and `/files/zip` multi-item/directory download.
+        status: shipped
+        note: "`HubSessionFiles.kt`, `FileTextEditor.kt`, `FileCopyAndZip.kt`, `FileDownload.kt`, and `FilesScreen.kt` implement revision/SHA-256-checked `/files/write` with 409 conflict recovery plus cancellable `/files/copy`, `/files/zip`, `/files/operations/{oid}`, and multi-item/directory ZIP downloads."
       harmony:
         status: shipped
         note: "`RemoteFileEdit.ts`, `FileEditSheet.ets`, `SessionWorkspace.ets`, and `SessionTools.ets` enforce `expected_mtime`/`expected_sha256`-checked `/files/write` with conflict recovery and cancellable `/files/zip` multi-item/directory archive downloads."
     exit_bar: Android and Harmony support `expected_mtime`/`expected_sha256`-verified remote text editing with conflict recovery and `/files/zip` directory/multi-item downloads.
     evidence:
-      issues: [5947]
+      issues: [5947, 31467, 31509]
       paths:
         - server/internal/hub/machine_files.go
         - server/internal/devices/fileoperation.go
@@ -921,8 +921,13 @@ items:
         - apple/Shared/DevModels.swift
         - apple/Persona/Views/Session/FolderEdits.swift
         - apple/Persona/Views/Session/FolderTransfers.swift
+        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/SessionFiles.kt
+        - android/core/hub/src/main/kotlin/persona/core/hub/HubSessionFiles.kt
+        - android/feature/files/src/main/kotlin/persona/feature/files/FileTextEditor.kt
+        - android/feature/files/src/main/kotlin/persona/feature/files/FileCopyAndZip.kt
         - android/feature/files/src/main/kotlin/persona/feature/files/FileDownload.kt
         - android/feature/files/src/main/kotlin/persona/feature/files/FileEdits.kt
+        - android/feature/files/src/main/kotlin/persona/feature/files/FilesScreen.kt
         - harmony/entry/src/main/ets/core/RemoteFileEdit.ts
         - harmony/entry/src/main/ets/components/FileEditSheet.ets
         - harmony/entry/src/main/ets/models/SessionWorkspace.ets

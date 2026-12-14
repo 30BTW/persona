@@ -726,8 +726,35 @@ internal fun SessionFiles.inGroup(names: GroupNames): SessionFiles {
             source.rename(names.rawMachine(machineId), cwd, path, name)
         override suspend fun move(machineId: String, cwd: String, path: String, directory: String, conflict: SessionMoveConflictPolicy?) =
             source.move(names.rawMachine(machineId), cwd, path, directory, conflict)
+        override suspend fun move(
+            machineId: String,
+            cwd: String,
+            paths: List<String>,
+            directory: String,
+            conflict: SessionMoveConflictPolicy?,
+        ) = source.move(names.rawMachine(machineId), cwd, paths, directory, conflict)
         override suspend fun trash(machineId: String, cwd: String, paths: List<String>) = source.trash(names.rawMachine(machineId), cwd, paths)
         override suspend fun restore(machineId: String, trashIds: List<String>) = source.restore(names.rawMachine(machineId), trashIds)
+        override fun copiesFiles(machineId: String) = source.copiesFiles(names.rawMachine(machineId))
+        override suspend fun copy(
+            machineId: String,
+            cwd: String,
+            paths: List<String>,
+            directory: String,
+            conflict: SessionMoveConflictPolicy?,
+            operationId: String?,
+        ) = source.copy(names.rawMachine(machineId), cwd, paths, directory, conflict, operationId)
+        override fun zipsFiles(machineId: String) = source.zipsFiles(names.rawMachine(machineId))
+        override suspend fun zip(
+            machineId: String,
+            cwd: String,
+            paths: List<String>,
+            name: String?,
+            directory: String?,
+            operationId: String?,
+        ) = source.zip(names.rawMachine(machineId), cwd, paths, name, directory, operationId)
+        override suspend fun fileOperation(machineId: String, operationId: String) =
+            source.fileOperation(names.rawMachine(machineId), operationId)
         override fun createsFolders(machineId: String) = source.createsFolders(names.rawMachine(machineId))
         override suspend fun makeFolder(machineId: String, cwd: String, directory: String, name: String) =
             source.makeFolder(names.rawMachine(machineId), cwd, directory, name)
