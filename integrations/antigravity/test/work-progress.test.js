@@ -69,3 +69,27 @@ test('an attributable native subagent protects its worker across the foreground 
   inventory.invokedSubagents.set(child, old)
   assert.equal(work.protectsWorker(worker, SESSION, new Map([[child, { status: 'RUNNING' }]]), inventory, true), false)
 })
+
+test('read-only inspectOnly sessions never own tasks or protect workers', (t) => {
+  const now = Date.now()
+  const child = '22222222-3333-4444-8555-666666666666'
+  const dir = mkdtempSync(join(tmpdir(), 'agy-progress-inspect-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const work = createWorkProgress(dir, state => state?.status === 'RUNNING', {}, () => {})
+  const at = new Date(now).toISOString()
+  const steps = [{
+    type: 'GENERIC', step_index: 0, status: 'RUNNING',
+    created_at: at,
+    content: 'Tool is running as a background task with task id: ' + SESSION + '/task-1',
+  }]
+  const tasks = extractBackground(steps, SESSION, now)
+  const inventory = { ...tasks, invokedSubagents: new Map([[child, at]]) }
+  const inspectWorker = {
+    proc: {},
+    startedAt: now,
+    loadedSessions: new Map([[SESSION, { loadedAt: now, inspectOnly: true }]]),
+    isSessionLoaded: () => true,
+  }
+  assert.deepEqual(ownedTasks(inspectWorker, SESSION, inventory), [])
+  assert.equal(work.protectsWorker(inspectWorker, SESSION, new Map([[child, { status: 'RUNNING' }]]), inventory, true), false)
+})

@@ -303,7 +303,7 @@ _sawMcpPreloadTimeout(child, startOffset) {
   if (!child || startOffset < 0) return false;
   return this._readNativeLogDelta(child, startOffset).includes(MCP_PRELOAD_TIMEOUT_MARKER);
 }
-isSessionLoaded(id){return(this.loadedSessions.get(id)?.loadedAt||0)>0}hasLoadedSessions(){for(const s of this.loadedSessions.values())if(s?.loadedAt>0)return!0;return!1}_beginSessionOp(id){const seq=++this.opSeq;return id?this.sessionInFlight.set(id,(this.sessionInFlight.get(id)||0)+1):this.newSessionInFlight++,seq}_endSessionOp(id){if(id){const n=(this.sessionInFlight.get(id)||0)-1;n>0?this.sessionInFlight.set(id,n):(this.sessionInFlight.delete(id),this.newSessionInFlight||this.sessionEvictedAt.delete(id))}else if(--this.newSessionInFlight<=0){this.newSessionInFlight=0;for(const k of this.sessionEvictedAt.keys())this.sessionInFlight.has(k)||this.sessionEvictedAt.delete(k)}}_sessionSeqValid(id,proc,seq){return!this.closed&&this.proc===proc&&seq>(this.sessionEvictedAt.get(id)||0)}
+isSessionLoaded(id){const s=this.loadedSessions.get(id);return(s?.loadedAt||0)>0&&!s.inspectOnly}hasLoadedSessions(){for(const s of this.loadedSessions.values())if(s?.loadedAt>0&&!s.inspectOnly)return!0;return!1}_beginSessionOp(id){const seq=++this.opSeq;return id?this.sessionInFlight.set(id,(this.sessionInFlight.get(id)||0)+1):this.newSessionInFlight++,seq}_endSessionOp(id){if(id){const n=(this.sessionInFlight.get(id)||0)-1;n>0?this.sessionInFlight.set(id,n):(this.sessionInFlight.delete(id),this.newSessionInFlight||this.sessionEvictedAt.delete(id))}else if(--this.newSessionInFlight<=0){this.newSessionInFlight=0;for(const k of this.sessionEvictedAt.keys())this.sessionInFlight.has(k)||this.sessionEvictedAt.delete(k)}}_sessionSeqValid(id,proc,seq){return!this.closed&&this.proc===proc&&seq>(this.sessionEvictedAt.get(id)||0)}
 evictSession(id, proc, seq) {
   if (!id || (proc !== undefined && this.proc !== proc)) return false;
   const current = this.loadedSessions.get(id);
@@ -315,15 +315,29 @@ evictSession(id, proc, seq) {
   }
   return true;
 }
+evictInspectOnlySession(id, proc) {
+  if (!id || (proc !== undefined && this.proc !== proc)) return false;
+  const current = this.loadedSessions.get(id);
+  if (!current?.inspectOnly) return false;
+  removeMcpReceipt(current.mcpReceipt);
+  this.loadedSessions.delete(id);
+  return true;
+}
 _recordLoadedSession(id, proc, seq, started, patch) {
   if (!this._sessionSeqValid(id, proc, seq)) return false;
   const prev = this.loadedSessions.get(id), candidate = Math.max(this.startedAt, started);
-  const loadedAt = prev?.loadedAt > 0 ? Math.min(prev.loadedAt, candidate) : candidate;
+  const prevOwned = (prev?.loadedAt || 0) > 0 && !prev.inspectOnly;
+  const nextInspectOnly = patch.inspectOnly === true && !prevOwned;
+  const loadedAt = nextInspectOnly
+    ? (prev?.loadedAt > 0 ? Math.min(prev.loadedAt, candidate) : candidate)
+    : prevOwned
+      ? (patch.inspectOnly === true ? prev.loadedAt : Math.min(prev.loadedAt, candidate))
+      : candidate;
   if (prev?.opSeq > seq) {
-    this.loadedSessions.set(id, { ...patch, ...prev, loadedAt });
+    this.loadedSessions.set(id, { ...patch, ...prev, loadedAt, inspectOnly: nextInspectOnly });
   } else {
     if (prev?.mcpReceipt !== patch.mcpReceipt) removeMcpReceipt(prev?.mcpReceipt);
-    this.loadedSessions.set(id, { ...prev, ...patch, loadedAt, opSeq: seq });
+    this.loadedSessions.set(id, { ...prev, ...patch, loadedAt, inspectOnly: nextInspectOnly, opSeq: seq });
   }
   return true;
 }
@@ -478,6 +492,7 @@ async newSession({ cwd, mcpServers = [], additionalDirectories = [] }, { timeout
 }
 async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories = [], opts = {}) {
   const signal = opts?.signal;
+  const inspectOnly = opts?.inspectOnly === true;
   if (signal?.aborted) throw abortError(signal);
   if (this.inbox || this.guest) this._assertInboxAttested();
   const seq = this._beginSessionOp(sessionId);
@@ -490,7 +505,7 @@ async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories
     const extraDirs = (Array.isArray(additionalDirectories) ? additionalDirectories.filter(Boolean) : []).map(dir => sessionPath(dir, this.launchCwd));
     const mcpKey = JSON.stringify(servers), extraDirsKey = JSON.stringify(extraDirs);
     const loaded = this.loadedSessions.get(sessionId);
-    if (loaded?.loadedAt > 0 && loaded.extraDirsKey === extraDirsKey &&
+    if (loaded?.loadedAt > 0 && (!loaded.inspectOnly || inspectOnly) && loaded.extraDirsKey === extraDirsKey &&
         (servers.length ? loaded.mcpKey === mcpKey && (!loaded.mcpReceipt || !mcpReceiptIssue(loaded.mcpReceipt)) : loaded.mcpKey)) return;
     if (!this._sessionSeqValid(sessionId, this.proc, seq)) return;
     const started = Date.now(), sessionCwd = sessionPath(cwd, this.launchCwd);
@@ -513,7 +528,7 @@ async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories
     }
     const optionsReset = { appliedModel: undefined, appliedMode: undefined, appliedEffort: undefined, appliedOrch: undefined };
     if (this._recordLoadedSession(sessionId, probe.child, seq, started, {
-      mcpKey, extraDirsKey, mcpReceipt: probe.receipt, ...optionsReset,
+      mcpKey, extraDirsKey, mcpReceipt: probe.receipt, inspectOnly, ...optionsReset,
     }) && res?.models?.availableModels) {
       this.availableModels = res.models.availableModels;
     }

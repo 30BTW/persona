@@ -7,7 +7,7 @@ import { explicitInput, lastRelevantStep, selectForegroundCompletion } from "./t
 interface Worker {
   proc: object | null;
   startedAt: number;
-  loadedSessions: ReadonlyMap<string, { loadedAt?: number }>;
+  loadedSessions: ReadonlyMap<string, { loadedAt?: number; inspectOnly?: boolean }>;
   isSessionLoaded(id: string): boolean;
 }
 
@@ -54,7 +54,7 @@ function workFloor(worker: Worker, id: string) {
 }
 
 export function ownedTasks(worker: Worker | undefined, id: string, tasks: Inventory) {
-  if (!worker?.proc || !worker.isSessionLoaded(id)) return [];
+  if (!worker?.proc || !worker.isSessionLoaded(id) || worker.loadedSessions.get(id)?.inspectOnly) return [];
   const floor = workFloor(worker, id);
   // An undated record can protect a loaded conversation without proving progress.
   return tasks.runningAll.filter(task => !(Date.parse(task.started_at ?? "") < floor));
@@ -160,6 +160,7 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
 
   // The worker can own tasks left by another turn, including one in a different loaded session.
   function protectsWorker(worker: Worker, id: string, states: ReadonlyMap<string, NativeState>, inventory: Inventory, finite: boolean) {
+    if (!worker.proc || !worker.isSessionLoaded(id) || worker.loadedSessions.get(id)?.inspectOnly) return false;
     if (ownedTasks(worker, id, inventory).some(task => !finite || task.command || task.kind === "workflow" || task.kind === "agent")) return true;
     const floor = workFloor(worker, id);
     for (const [child, at] of inventory.invokedSubagents ?? []) {

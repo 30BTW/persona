@@ -79,6 +79,10 @@ func (n *Node) projectAgyExits(list []proto.Session, terminalCapabilities bool, 
 		conversation := conversations[k]
 		source := companion[s.SessionID]
 		if state == agyLockHeld {
+			if len(s.Background) == 0 && len(source.paneBackground) > 0 {
+				agyBackgroundTasks{running: source.paneBackground, ended: s.BackgroundEnded()}.apply(s)
+				n.agyRuntimeTaskLogs(s, conversation, pass)
+			}
 			if !terminalCapabilities {
 				continue
 			}
@@ -96,12 +100,10 @@ func (n *Node) projectAgyExits(list []proto.Session, terminalCapabilities bool, 
 			len(s.Queued) > 0 || s.PendingInteractions > 0 {
 			continue
 		}
-		switch state {
-		case agyLockFree, agyLockMissing, agyLockUnprobed:
-		default:
+		if state != agyLockFree && state != agyLockMissing && state != agyLockUnprobed {
 			continue
 		}
-		reportedTasks := len(s.Background) > 0 || source.hasPaneBackground
+		reportedTasks := len(s.Background) > 0 || len(source.paneBackground) > 0
 		checkWork := s.Status == proto.StatusWorking || reportedTasks
 		if checkWork {
 			p := processes()
@@ -137,11 +139,7 @@ func (n *Node) agyRuntimeReadRow(h *runtimeConn, row proto.Session) proto.Sessio
 	return rows[0]
 }
 
-type agyExitProcessSnapshot struct {
-	complete bool
-	external bool
-	acp      bool
-}
+type agyExitProcessSnapshot struct{ complete, external, acp bool }
 
 // agyExitProcesses checks for a CLI that might still own work without a presence lock. Platforms that cannot
 // attribute an agy process to a conversation, including Windows, keep ambiguous rows until that process exits.
@@ -152,8 +150,7 @@ func agyExitProcesses() agyExitProcessSnapshot {
 	if err != nil {
 		return agyExitProcessSnapshot{}
 	}
-	var found agyExitProcessSnapshot
-	self := os.Getpid()
+	found, self := agyExitProcessSnapshot{}, os.Getpid()
 	for pid, proc := range procs {
 		if ctx.Err() != nil {
 			return agyExitProcessSnapshot{}
