@@ -2134,13 +2134,16 @@ Routes under `/api/v1/modules/personal-todos`:
 | `GET /items/{id}/handoff` | Main, eligible conversations and Agents, and localized quick asks. `handoff_conversations=all` includes every eligible conversation. |
 | `POST /items/{id}/handoff` | Deliver the item to Main or record a delivery from the app. Returns `{"item": ..., "session": ..., "reused": ...}`. |
 | `POST /items/{id}/delegate` | Legacy delegation for clients already using it. Returns 200 with `{"task_id": "todo_…"}` for the task on that manager. |
-| `GET /calendar?from=YYYY-MM-DD&to=YYYY-MM-DD` | Due entries on civil dates in the manager's configured time zone, from inclusive to exclusive. All-day dates keep their written date. `show_done=true` includes completed items. |
+| `GET /calendar?from=YYYY-MM-DD&to=YYYY-MM-DD` | Due entries on civil dates in the manager's configured time zone, from inclusive to exclusive. All-day dates keep their written date. `show_done=true` includes completed items. Like `GET /items`, it lists personal checklist items only, never a `schedule_only` task (below). |
 | `POST /import/reminders` | The Apple Reminders batch and result documented above. Both routes share the same per-field fingerprints and deletion tombstones. |
 
-Historical rows with both task work and a personal schedule can appear in the calendar under the same to-do ID.
-Their detail carries `schedule_only`, so clients can edit the schedule here and open the task to edit its content or
-completion. Section and checklist edits and both hand-off routes return 409 for these mixed items. Items outside the
-personal checklist return 404.
+A to-do that is both a task and a personal item (`schedule_only`: a task with a due date, reminder or priority, or a
+personal note later taken up as a task) keeps its ID here, but neither the list nor the calendar shows it (#31510).
+Its dates are the task's: `task_plan` gives every supervised task a deadline for the stuck watch
+(`server/internal/assistant/plan_due.go`), so the personal calendar would otherwise fill with Agent work, and a drag
+there would move a supervision deadline. The detail carries `schedule_only`, so a client that opens one by ID can edit
+the schedule here and open the task to edit its content or completion. Section and checklist edits and both hand-off
+routes return 409 for these mixed items. Items outside the personal checklist return 404.
 
 The manager stores the `section`, `checklist`, and recent `handoffs` on `pt_items`. It creates that row with a new
 item or on the first checklist edit or recorded hand-off for an eligible legacy item. Membership preserves scheduling

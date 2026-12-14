@@ -367,12 +367,11 @@ func TestPersonalTodosKeepMixedHistoryOnTheSameID(t *testing.T) {
 	}
 	projection := personalRequest[struct {
 		Entries []struct {
-			ID           string `json:"id"`
-			ScheduleOnly bool   `json:"schedule_only"`
+			ID string `json:"id"`
 		} `json:"entries"`
 	}](t, e, "GET", modapi.PersonalTodosPath+"/calendar?from=2026-12-01&to=2026-12-07", "", 200)
-	if len(projection.Entries) != 1 || projection.Entries[0].ID != "todo_mixed" || !projection.Entries[0].ScheduleOnly {
-		t.Fatalf("calendar did not project the legacy schedule by its original ID: %+v", projection)
+	if projection.Entries == nil || len(projection.Entries) != 0 {
+		t.Fatalf("the personal calendar should leave out the task with a schedule: %+v", projection)
 	}
 	personalRequest[personalItemResponse](t, e, "PATCH", path, `{"due_date":"2026-12-04"}`, 200)
 	if got := e.get("todo_mixed"); got.Title != "Shared task" || got.DoneAt != nil || got.DueDate != "2026-12-04" {
