@@ -539,6 +539,7 @@ go server/internal/domainkit/instant core
 go server/internal/domainkit/opt core
 go server/internal/domainkit/outcome core
 go server/internal/domainkit/slot core
+go server/internal/entityref core
 go server/internal/errreport core
 go server/internal/exportfile core
 go server/internal/execpoolhost core

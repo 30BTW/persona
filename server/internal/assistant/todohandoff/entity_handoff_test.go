@@ -1,0 +1,122 @@
+package todohandoff
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/nwverse/persona/server/internal/entityref"
+)
+
+func TestTwoLayerStageHandoff(t *testing.T) {
+	clusterRef, err := entityref.NewInternalKey(
+		"cluster_prod",
+		entityref.KindCluster(),
+		"501410382",
+		entityref.WithDisplayName("Production Cluster"),
+		entityref.WithDisplayURL("https://ops.example.com/clusters/501410382"),
+		entityref.WithProvenance(entityref.SourceConnector(), "ops/prod"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawInternalTask, err := entityref.NewInternalKey(
+		"task_internal",
+		entityref.KindTask(),
+		"918273645",
+		entityref.WithProvenance(entityref.SourceTool(), "queue"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prRef, err := entityref.NewHumanReference(
+		"pr_release",
+		entityref.KindPR(),
+		"#409",
+		entityref.WithDisplayName("Stabilize worker drain"),
+		entityref.WithDisplayURL("https://git.example.com/org/repo/pull/409"),
+		entityref.WithProvenance(entityref.SourceTool(), "repo"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("strips runtime wrappers and reasoning tags and formats human vs machine views cleanly", func(t *testing.T) {
+		rawSummary := handoffStartMarker + "\nold context\n" + handoffEndMarker +
+			"\n<system-reminder>internal note</system-reminder>\n" +
+			"<think>private scratchpad 501410382</think>\n" +
+			"<thinking>draft reasoning</thinking>\n" +
+			"<reasoning>check queue 918273645</reasoning>\n" +
+			"<analysis>hidden analysis</analysis>\n" +
+			"Production Cluster finished draining cleanly after PR #409 merged."
+		payload, err := BuildStageHandoffPayload(rawSummary, []entityref.Ref{clusterRef, rawInternalTask, prRef})
+		if err != nil {
+			t.Fatalf("BuildStageHandoffPayload: %v", err)
+		}
+		if payload.HumanSummary() != "Production Cluster finished draining cleanly after PR #409 merged." {
+			t.Fatalf("unexpected cleaned summary: %q", payload.HumanSummary())
+		}
+		if leaked := payload.ValidateNoInternalKeyLeak(); len(leaked) != 0 {
+			t.Fatalf("unexpected internal key leak: %+v", leaked)
+		}
+
+		humanText := FormatTwoLayerHandoff(payload, true)
+		if !strings.Contains(humanText, "- [Production Cluster](https://ops.example.com/clusters/501410382)") ||
+			!strings.Contains(humanText, "- [Stabilize worker drain](https://git.example.com/org/repo/pull/409)") {
+			t.Fatalf("human handoff missing display-first references:\n%s", humanText)
+		}
+		if strings.Contains(humanText, "918273645") {
+			t.Fatalf("human handoff leaked raw unnamed internal task key:\n%s", humanText)
+		}
+
+		machineText := FormatTwoLayerHandoff(payload, false)
+		if !strings.Contains(machineText, "Entity Refs (JSON):") ||
+			!strings.Contains(machineText, `"id": "501410382"`) ||
+			!strings.Contains(machineText, `"id": "918273645"`) ||
+			!strings.Contains(machineText, `"id": "#409"`) {
+			t.Fatalf("machine handoff missing structured refs:\n%s", machineText)
+		}
+
+		// Verify wire round-trip of the stage handoff payload.
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		var decoded entityref.HandoffPayload
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatalf("Unmarshal: %v", err)
+		}
+		if FormatTwoLayerHandoff(decoded, true) != humanText {
+			t.Fatalf("human format changed after JSON round-trip")
+		}
+	})
+
+	t.Run("unnamed-only refs remain transparent in human handoff", func(t *testing.T) {
+		payload, err := BuildStageHandoffPayload("Queued background verification.", []entityref.Ref{rawInternalTask})
+		if err != nil {
+			t.Fatal(err)
+		}
+		humanText := FormatTwoLayerHandoff(payload, true)
+		if !strings.Contains(humanText, "- unnamed task, id 918273645") {
+			t.Fatalf("expected transparent unnamed fallback:\n%s", humanText)
+		}
+	})
+
+	t.Run("detects internal key leak and rejects empty summary after cleaning", func(t *testing.T) {
+		payload, err := BuildStageHandoffPayload("集群501410382已重启完成。", []entityref.Ref{clusterRef})
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaked := payload.ValidateNoInternalKeyLeak()
+		if len(leaked) != 1 || leaked[0].Ref() != "cluster_prod" {
+			t.Fatalf("expected cluster_prod leak, got %+v", leaked)
+		}
+
+		if _, err := BuildStageHandoffPayload("<system-reminder>only hidden</system-reminder>", []entityref.Ref{clusterRef}); err == nil {
+			t.Fatal("expected error when cleaned summary is empty")
+		}
+		if _, err := BuildStageHandoffPayload("<think>only internal reasoning</think>", []entityref.Ref{clusterRef}); err == nil {
+			t.Fatal("expected error when summary only had reasoning tags")
+		}
+	})
+}
