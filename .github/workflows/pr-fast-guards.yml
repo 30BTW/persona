@@ -167,6 +167,8 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      - name: Cache standalone extension dependencies for offline tests
+        run: bash scripts/ci/cache-extension-deps.sh
       - name: Compare failing tests with the first parent
         env:
           BASE: ${{ needs.static.outputs.base }}

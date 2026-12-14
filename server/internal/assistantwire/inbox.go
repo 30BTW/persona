@@ -1,7 +1,6 @@
 package assistantwire
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"iter"
@@ -10,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/sdk/go/mailwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -526,10 +526,7 @@ func (a InboxMailAccount) Mailboxes() iter.Seq[InboxMailFolder] {
 // MailFolderKey preserves the account-only identity of historical INBOX data. Other IMAP names are case-sensitive
 // and may contain the delimiters used in an Inbox item ID or an archive cursor.
 func MailFolderKey(account, mailbox string) string {
-	if mailbox == "" || strings.EqualFold(mailbox, "INBOX") {
-		return account
-	}
-	return account + ":m:" + base64.RawURLEncoding.EncodeToString([]byte(mailbox))
+	return mailwire.FolderKey(account, mailbox)
 }
 
 // MailAddress is a mail's sender or recipient (mail.Address).

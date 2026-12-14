@@ -61,6 +61,7 @@ go server/extensions/engines-extra/... engines-extra
 go server/extensions/github/... github
 go server/extensions/imessage/... imessage
 go server/extensions/knowledge-history/... knowledge-history
+go server/extensions/mail/... mail
 go server/extensions/office/... office
 go server/extensions/openai-speech openai-speech
 go server/extensions/second-opinion second-opinion
@@ -78,6 +79,7 @@ go sdk/go core
 go sdk/go/ext core
 go sdk/go/exttest core
 go sdk/go/history core
+go sdk/go/mailwire core
 go sdk/go/textfmt core
 go sdk/go/wire core
 go server/cmd/briefing briefing

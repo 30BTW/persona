@@ -3,58 +3,59 @@ package mail
 import (
 	"encoding/json"
 
+	portable "github.com/nwverse/persona/server/extensions/mail"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/mailwire"
 )
 
-// The values the core and this module pass are mailwire's (the contract); the module names them as its own.
+// Only the service and storage interfaces remain specific to the host.
 type (
-	Address           = mailwire.Address
-	MailAccountID     = mailwire.MailAccountID
-	MailMessageID     = mailwire.MailMessageID
-	MailAttachmentID  = mailwire.MailAttachmentID
-	OAuthClientID     = mailwire.OAuthClientID
-	MailAccountStatus = mailwire.MailAccountStatus
-	MailboxRole       = mailwire.MailboxRole
-	MailAccount       = mailwire.MailAccount
-	OAuthCreds        = mailwire.OAuthCreds
-	AddAccountRequest = mailwire.AddAccountRequest
-	Mailbox           = mailwire.Mailbox
-	MailSummary       = mailwire.MailSummary
-	Attachment        = mailwire.Attachment
-	MailMessage       = mailwire.MailMessage
-	ListOptions       = mailwire.ListOptions
-	ListResult        = mailwire.ListResult
-	SetFlagsRequest   = mailwire.SetFlagsRequest
-	MoveRequest       = mailwire.MoveRequest
-	MoveResult        = mailwire.MoveResult
-	BatchMoveStatus   = mailwire.BatchMoveStatus
-	BatchMoveRequest  = mailwire.BatchMoveRequest
-	BatchMoveItem     = mailwire.BatchMoveItem
-	BatchMoveResult   = mailwire.BatchMoveResult
+	Address           = portable.Address
+	MailAccountID     = portable.MailAccountID
+	MailMessageID     = portable.MailMessageID
+	MailAttachmentID  = portable.MailAttachmentID
+	OAuthClientID     = portable.OAuthClientID
+	MailAccountStatus = portable.MailAccountStatus
+	MailboxRole       = portable.MailboxRole
+	MailAccount       = portable.MailAccount
+	OAuthCreds        = portable.OAuthCreds
+	AddAccountRequest = portable.AddAccountRequest
+	Mailbox           = portable.Mailbox
+	MailSummary       = portable.MailSummary
+	Attachment        = portable.Attachment
+	MailMessage       = portable.MailMessage
+	ListOptions       = portable.ListOptions
+	ListResult        = portable.ListResult
+	SetFlagsRequest   = portable.SetFlagsRequest
+	MoveRequest       = portable.MoveRequest
+	MoveResult        = portable.MoveResult
+	BatchMoveStatus   = portable.BatchMoveStatus
+	BatchMoveRequest  = portable.BatchMoveRequest
+	BatchMoveItem     = portable.BatchMoveItem
+	BatchMoveResult   = portable.BatchMoveResult
 	MoveOutcome       = mailwire.MoveOutcome
-	SendRequest       = mailwire.SendRequest
-	MessageIDs        = mailwire.MessageIDs
+	SendRequest       = portable.SendRequest
+	MessageIDs        = portable.MessageIDs
 	AccountRow        = mailwire.AccountRow
 	Records           = mailwire.Records
 )
 
 const (
-	AuthPassword = mailwire.AuthPassword
+	AuthPassword = portable.AuthPassword
 
-	ProviderGmail  = mailwire.ProviderGmail
-	ProviderIMAP   = mailwire.ProviderIMAP
-	ProviderFeishu = mailwire.ProviderFeishu
+	ProviderGmail  = portable.ProviderGmail
+	ProviderIMAP   = portable.ProviderIMAP
+	ProviderFeishu = portable.ProviderFeishu
 
-	MailAccountStatusOK    = mailwire.MailAccountStatusOK
-	MailAccountStatusError = mailwire.MailAccountStatusError
+	MailAccountStatusOK    = portable.MailAccountStatusOK
+	MailAccountStatusError = portable.MailAccountStatusError
 
-	RoleInbox   = mailwire.RoleInbox
-	RoleSent    = mailwire.RoleSent
-	RoleDrafts  = mailwire.RoleDrafts
-	RoleTrash   = mailwire.RoleTrash
-	RoleArchive = mailwire.RoleArchive
-	RoleJunk    = mailwire.RoleJunk
+	RoleInbox   = portable.RoleInbox
+	RoleSent    = portable.RoleSent
+	RoleDrafts  = portable.RoleDrafts
+	RoleTrash   = portable.RoleTrash
+	RoleArchive = portable.RoleArchive
+	RoleJunk    = portable.RoleJunk
 
 	ToolAccounts       = mailwire.ToolAccounts
 	ToolSearch         = mailwire.ToolSearch
@@ -66,12 +67,12 @@ const (
 	MaxSavedAttachment = mailwire.MaxSavedAttachment
 	MaxBatchMove       = mailwire.MaxBatchMove
 
-	BatchMoveMoved   = mailwire.BatchMoveMoved
-	BatchMoveMissing = mailwire.BatchMoveMissing
-	BatchMoveFailed  = mailwire.BatchMoveFailed
-	BatchMovePartial = mailwire.BatchMovePartial
-	BatchMoveUnknown = mailwire.BatchMoveUnknown
-	BatchMoveSkipped = mailwire.BatchMoveSkipped
+	BatchMoveMoved   = portable.BatchMoveMoved
+	BatchMoveMissing = portable.BatchMoveMissing
+	BatchMoveFailed  = portable.BatchMoveFailed
+	BatchMovePartial = portable.BatchMovePartial
+	BatchMoveUnknown = portable.BatchMoveUnknown
+	BatchMoveSkipped = portable.BatchMoveSkipped
 )
 
 var (

@@ -5,6 +5,7 @@
 # protocol's schema, another module) are named by their full import path.
 extensions/github/internal/wire
 extensions/imessage/reader/internal/wire
+extensions/mail/internal/wire
 internal/agentviewwire
 internal/aiwire
 internal/assistant/askround/askroundwire
@@ -36,4 +37,5 @@ internal/rpc
 internal/sessionhost
 internal/wireids
 github.com/nwverse/persona/sdk/go/history
+github.com/nwverse/persona/sdk/go/mailwire
 github.com/nwverse/persona/sdk/go/wire
