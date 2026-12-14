@@ -165,7 +165,7 @@ function CommentsButton({ count, active, onClick }: { count: number; active: boo
       title={label}
       onClick={onClick}
       className={cx(
-        "flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-1.5 text-[12px] font-medium tabular-nums transition-[background-color,color,transform] duration-150 active:scale-[0.94]",
+        "flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-1.5 text-label font-medium tabular-nums transition-[background-color,color,transform] duration-150 active:scale-[0.94]",
         active ? "bg-hover text-ink" : "text-ink-3 hover:bg-hover hover:text-ink",
       )}
     >
@@ -318,7 +318,7 @@ function DocPanel({ url, title, onClose }: { url: string; title?: string; onClos
               key={o.index}
               type="button"
               onClick={() => jump(o)}
-              className={cx("block w-full truncate rounded-control py-1.5 pr-2 text-left text-[13px] transition-colors hover:bg-hover", o.depth === 0 ? "font-medium text-ink" : "text-ink-2")}
+              className={cx("block w-full truncate rounded-control py-1.5 pr-2 text-left text-meta transition-colors hover:bg-hover", o.depth === 0 ? "font-medium text-ink" : "text-ink-2")}
               style={{ paddingLeft: 8 + o.depth * 16 }}
             >
               {o.text}
@@ -348,10 +348,10 @@ function SummaryCard({ text }: { text: string }) {
     <section aria-label={t("link-linkpanel.ai_summary")} className="mt-4 rounded-card bg-accent-tint/50 px-3.5 py-3 shadow-hairline">
       <div className="flex items-center gap-1.5">
         <Icon name="sparkles" size={13} className="shrink-0 text-accent-ink" />
-        <span className="flex-1 text-[12.5px] font-semibold text-ink">{t("link-linkpanel.ai_summary")}</span>
+        <span className="flex-1 text-tree-row font-semibold text-ink">{t("link-linkpanel.ai_summary")}</span>
         {long && (
           /* ui-placement-ok: expands or collapses the cached AI summary card */
-          <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="rounded px-1.5 py-0.5 text-[12px] whitespace-nowrap text-accent-ink hover:bg-accent-tint">
+          <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="rounded px-1.5 py-0.5 text-label whitespace-nowrap text-accent-ink hover:bg-accent-tint">
             {open ? t("link-linkpanel.collapse") : t("link-linkpanel.expand")}
           </button>
         )}
@@ -359,7 +359,7 @@ function SummaryCard({ text }: { text: string }) {
       <div
         ref={box}
         onClick={() => long && !open && setOpen(true)}
-        className={cx("mt-1.5 overflow-hidden text-[12.5px] text-ink-2 [&_p]:my-1", !open && long && "max-h-24 cursor-pointer [mask-image:linear-gradient(to_bottom,black_70%,transparent)]")}
+        className={cx("mt-1.5 overflow-hidden text-tree-row text-ink-2 [&_p]:my-1", !open && long && "max-h-24 cursor-pointer [mask-image:linear-gradient(to_bottom,black_70%,transparent)]")}
       >
         <DocMarkdown markdown={text} />
       </div>
@@ -404,12 +404,12 @@ function DocBody({
     <div ref={bodyRef} style={{ animation: `fade-in 200ms ease-out both` }}>
       <Pickable enabled={content.copy} snapshot={content} onPick={onPick} onComment={onComment}>
         <h1 className="text-[22px] leading-[1.3] font-semibold tracking-tight text-ink">{content.title}</h1>
-        {meta && <div className="mt-2 text-[12px] text-ink-3">{meta}</div>}
+        {meta && <div className="mt-2 text-label text-ink-3">{meta}</div>}
         {summary && <SummaryCard text={summary} />}
         <div className="mt-5" data-doc-body>{content.kind === "markdown" ? <DocMarkdown markdown={markdown} /> : <DocTree doc={content.doc} />}</div>
       </Pickable>
-      {content.partial && <p className="mt-4 text-[12px] text-ink-3">{t("link-linkpanel.partial")}</p>}
-      {!content.copy && <p className="mt-4 text-[12px] text-ink-3">{t("link-linkpanel.copy_forbidden")}</p>}
+      {content.partial && <p className="mt-4 text-label text-ink-3">{t("link-linkpanel.partial")}</p>}
+      {!content.copy && <p className="mt-4 text-label text-ink-3">{t("link-linkpanel.copy_forbidden")}</p>}
       <div className="mt-10 flex flex-wrap justify-center gap-2 border-t border-line pt-5">
         {comments && (comments.open > 0 || comments.writes) && (
           /* ui-placement-ok: opens document comments from the reader footer */
@@ -443,7 +443,7 @@ function Unsupported({ content, url }: { content: Extract<DocContent, { kind: "u
       )}
       <div>
         <div className="text-[15px] font-semibold text-ink">{content.title}</div>
-        <div className="mt-1 text-[12.5px] text-ink-2">{content.message}</div>
+        <div className="mt-1 text-tree-row text-ink-2">{content.message}</div>
       </div>
       <div className="mt-2 flex flex-wrap justify-center gap-2">
         {fileHref && (
@@ -451,7 +451,7 @@ function Unsupported({ content, url }: { content: Extract<DocContent, { kind: "u
             href={isHubApiURL(fileHref) ? fileOpenRoutePath(fileHref, { download: true, name: content.title }) : fileHref}
             download={content.title || true}
             onClick={(e) => (isHubApiURL(fileHref) ? onDownloadLinkClick(e, fileHref, content.title) : undefined)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-control bg-ink px-3 text-[12.5px] font-medium whitespace-nowrap text-surface"
+            className="inline-flex h-8 items-center gap-1.5 rounded-control bg-ink px-3 text-tree-row font-medium whitespace-nowrap text-surface"
           >
             <Icon name="arrowDown" size={14} stroke={2.1} /> {t("link-linkpanel.download")}
           </a>
@@ -472,8 +472,8 @@ function Failed({ message, onRetry, url }: { message: string; onRetry: () => voi
         <Icon name="info" size={20} />
       </span>
       <div>
-        <div className="text-[14.5px] font-semibold text-ink">{t("link-linkpanel.open_failed")}</div>
-        <div className="mt-1 max-w-[340px] text-[12.5px] text-ink-2">{message}</div>
+        <div className="text-card-title font-semibold text-ink">{t("link-linkpanel.open_failed")}</div>
+        <div className="mt-1 max-w-[340px] text-tree-row text-ink-2">{message}</div>
       </div>
       <div className="mt-1 flex flex-wrap justify-center gap-2">
         {/* ui-placement-ok: retries failed link reader load */}
@@ -581,14 +581,14 @@ function MomentsPanel({ id, url, onClose }: { id: string; url: string; onClose: 
           {post ? (
             <Pickable enabled onPick={pick}>
               <div className="flex items-center gap-2.5">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-field text-[13px] font-semibold text-ink-2">{(post.userName ?? "?").slice(0, 1)}</span>
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-field text-meta font-semibold text-ink-2">{(post.userName ?? "?").slice(0, 1)}</span>
                 <div className="min-w-0">
                   <div className="truncate text-[13.5px] font-semibold text-ink">{post.userName}</div>
-                  <div className="text-[11.5px] text-ink-3">{when(post.createTime)}</div>
+                  <div className="text-submeta text-ink-3">{when(post.createTime)}</div>
                 </div>
               </div>
               <p className="mt-3 text-[14.5px] leading-[1.7] whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{post.content?.text}</p>
-              <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[12px] text-ink-3">
+              <div className="mt-3 flex flex-wrap items-center gap-1.5 text-label text-ink-3">
                 {(post.categoryNames ?? []).map((c) => (
                   <span key={c} className="rounded-chip bg-field px-1.5 py-0.5 text-ink-2">
                     {c}
@@ -599,11 +599,11 @@ function MomentsPanel({ id, url, onClose }: { id: string; url: string; onClose: 
               </div>
               {comments.length > 0 && (
                 <div className="mt-6 border-t border-line pt-4">
-                  <div className="mb-2 text-[12px] font-medium text-ink-3">{t("link-linkpanel.comments_header", { count: comments.length })}</div>
+                  <div className="mb-2 text-label font-medium text-ink-3">{t("link-linkpanel.comments_header", { count: comments.length })}</div>
                   <div className="flex flex-col gap-3">
                     {comments.map((c) => (
-                      <div key={c.id} className="text-[13px] leading-[1.6]">
-                        <div className="text-[12px] text-ink-3">
+                      <div key={c.id} className="text-meta leading-[1.6]">
+                        <div className="text-label text-ink-3">
                           <span className="font-medium text-ink-2">{c.userName}</span>
                           {c.replyUserName && <> {tRich("link-linkpanel.replied_to", { name: <span className="font-medium text-ink-2">{c.replyUserName}</span> })}</>}
                           {when(c.createTime) && <> · {when(c.createTime)}</>}
@@ -653,9 +653,9 @@ function WebPanel({ url, title, onClose }: { url: string; title?: string; onClos
           <Icon name="web" size={22} />
         </span>
         <div className="max-w-[360px]">
-          <div className="text-[14.5px] font-semibold text-ink">{web ? t("link-linkpanel.web_title") : t("link-linkpanel.other_title")}</div>
-          <div className="mt-1 text-[12.5px] text-ink-2">{web ? t("link-linkpanel.web_detail") : t("link-linkpanel.other_detail")}</div>
-          <div className="mt-2 text-[12px] break-all text-ink-3">{url}</div>
+          <div className="text-card-title font-semibold text-ink">{web ? t("link-linkpanel.web_title") : t("link-linkpanel.other_title")}</div>
+          <div className="mt-1 text-tree-row text-ink-2">{web ? t("link-linkpanel.web_detail") : t("link-linkpanel.other_detail")}</div>
+          <div className="mt-2 text-label break-all text-ink-3">{url}</div>
         </div>
         {(copyVis !== "hidden" || (web && openTabVis === "pinned")) && (
           <div className="mt-1 flex flex-wrap justify-center gap-2">
@@ -804,7 +804,7 @@ function PickButton({ onClick, label, title, children }: { onClick: () => void; 
       type="button"
       title={title}
       onClick={onClick}
-      className="flex h-7 items-center gap-1.5 rounded-[5px] px-2 text-[12px] font-medium whitespace-nowrap transition-colors hover:bg-tooltip-border"
+      className="flex h-7 items-center gap-1.5 rounded-[5px] px-2 text-label font-medium whitespace-nowrap transition-colors hover:bg-tooltip-border"
     >
       {children}
       {label}
@@ -828,7 +828,7 @@ function EditDialog({ editing, onClose }: { editing: ContextRef | null; onClose:
       title={t("link-linkpanel.edit_title")}
       footer={
         <>
-          <span className="mr-auto truncate text-[11.5px] text-ink-3">{t("link-linkpanel.send_to", { target: handoffLabel() })}</span>
+          <span className="mr-auto truncate text-submeta text-ink-3">{t("link-linkpanel.send_to", { target: handoffLabel() })}</span>
           {/* ui-placement-ok: cancels the AI-edit prompt dialog */}
           <Button tone="quiet" onClick={onClose}>
             {t("common.cancel")}
@@ -840,7 +840,7 @@ function EditDialog({ editing, onClose }: { editing: ContextRef | null; onClose:
         </>
       }
     >
-      <blockquote className="line-clamp-4 border-l-2 border-line-strong pl-2.5 text-[12.5px] leading-[1.6] whitespace-pre-wrap text-ink-2">{editing?.text}</blockquote>
+      <blockquote className="line-clamp-4 border-l-2 border-line-strong pl-2.5 text-tree-row leading-[1.6] whitespace-pre-wrap text-ink-2">{editing?.text}</blockquote>
       <textarea
         autoFocus
         rows={3}
