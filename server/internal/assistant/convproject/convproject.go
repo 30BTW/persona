@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -159,7 +159,7 @@ var ErrNoConversation = i18n.Err("http-status.not_found")
 // Suggestions is how many projects an unbound conversation is offered.
 const Suggestions = 3
 
-var idRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+var idRe = lazyre.New(`^[A-Za-z0-9._-]{1,128}$`)
 
 // live is the live project name names (by slug, name or alias), nil for none.
 func live(e *kb.Engine, name string) *kb.Project {
