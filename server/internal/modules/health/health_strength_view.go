@@ -208,6 +208,9 @@ func drawStrengthPage(p strengthPageState, es []assistantwire.StrengthExercise, 
 					reference := strengthMuscleComponents(l, primary, secondary, false)
 					if entry, ok := strengthCatalogByKey(e.CatalogKey); ok {
 						reference = append([]wire.Component{text(tr("catalog_" + entry.key))}, reference...)
+						if entry.key == "machine_horizontal_leg_press" {
+							reference = append(reference, text(tr("catalog_horizontal_leg_press_description")))
+						}
 					}
 					if p.CatalogEdit != nil {
 						reference = append(reference, strengthCatalogEditor(e, l)...)

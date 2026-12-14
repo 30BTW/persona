@@ -22,11 +22,17 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 const testOfflineKey = "barbell_bench_press"
 
 func catalogTestArchive(t *testing.T, version, invalidPath string) ([]byte, [2][]byte) {
+	t.Helper()
+	return catalogTestArchiveForEntry(t, version, invalidPath, offlineExerciseIDs[testOfflineKey])
+}
+
+func catalogTestArchiveForEntry(t *testing.T, version, invalidPath, id string) ([]byte, [2][]byte) {
 	t.Helper()
 	var data bytes.Buffer
 	gz := gzip.NewWriter(&data)
@@ -41,7 +47,6 @@ func catalogTestArchive(t *testing.T, version, invalidPath string) ([]byte, [2][
 			t.Fatal(err)
 		}
 	}
-	id := offlineExerciseIDs[testOfflineKey]
 	refs := []string{id + "/0.jpg", id + "/1.jpg"}
 	index, err := json.Marshal([]catalogExercise{{
 		ID: id, Equipment: "barbell", Primary: []string{"chest"}, Secondary: []string{"triceps"},
@@ -77,6 +82,73 @@ func catalogTestArchive(t *testing.T, version, invalidPath string) ([]byte, [2][
 		t.Fatal(err)
 	}
 	return data.Bytes(), frames
+}
+
+func TestOfflineCatalogUsesReviewedMappingsForInstalledPack(t *testing.T) {
+	version := freeExerciseDB.version
+	dir := t.TempDir()
+	installed := filepath.Join(dir, version)
+	if err := os.Mkdir(installed, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const key, id = "cable_single_arm_lateral_raise", "Standing_Low-Pulley_Deltoid_Raise"
+	archive, _ := catalogTestArchiveForEntry(t, version, "", id)
+	release := catalogTestRelease(version, "", archive)
+	if _, err := unpackCatalog(t.Context(), bytes.NewReader(archive), installed, release); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a pack installed before the added mappings, with deliberately limited fixture assets.
+	oldMatches := []byte(`{"barbell_bench_press":"Barbell_Bench_Press_-_Medium_Grip"}`)
+	matchesPath := filepath.Join(installed, "matches.json")
+	if err := os.WriteFile(matchesPath, oldMatches, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "active.json"), []byte(`"`+version+`"`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := newOfflineCatalog(dir)
+	pack, phase, _ := c.state()
+	if phase != catalogInstalled || pack == nil {
+		t.Fatalf("installed catalog phase: %s", phase)
+	}
+	for key, want := range map[string]string{
+		"machine_seated_leg_curl":           "Seated_Leg_Curl",
+		"machine_hip_adduction":             "Thigh_Adductor",
+		"cable_single_arm_lateral_raise":    "Standing_Low-Pulley_Deltoid_Raise",
+		"dumbbell_lateral_raise":            "Side_Lateral_Raise",
+		"machine_chest_fly":                 "Butterfly",
+		"cable_close_grip_lat_pulldown":     "Close-Grip_Front_Lat_Pulldown",
+		"cable_underhand_lat_pulldown":      "Underhand_Cable_Pulldowns",
+		"cable_v_bar_lat_pulldown":          "V-Bar_Pulldown",
+		"barbell_close_grip_bench_press":    "Close-Grip_Barbell_Bench_Press",
+		"dumbbell_neutral_grip_bench_press": "Dumbbell_Bench_Press_with_Neutral_Grip",
+		"machine_horizontal_leg_press":      "",
+	} {
+		if got := pack.matches[key]; got != want {
+			t.Errorf("%s: got %q, want %q", key, got, want)
+		}
+	}
+	view := wire.View{Sections: make([]wire.Section, 2)}
+	c.addDetail(&view, strengthPageState{}, i18n.En, 15, pack, key)
+	var refs []string
+	for _, item := range view.Sections[1].Items {
+		if item.Src != nil {
+			refs = append(refs, item.Src.Ref)
+		}
+	}
+	if len(refs) != 2 || refs[0] != id+"/1.jpg" || refs[1] != id+"/0.jpg" {
+		t.Fatalf("start and finish frames: %v", refs)
+	}
+	for _, key := range []string{"machine_horizontal_leg_press", "machine_seated_leg_curl"} {
+		view := wire.View{Sections: make([]wire.Section, 2)}
+		c.addDetail(&view, strengthPageState{}, i18n.En, 15, pack, key)
+		if len(view.Sections) != 2 || view.Model != nil {
+			t.Fatalf("%s displayed a demo without a matched asset", key)
+		}
+	}
+	if raw, err := os.ReadFile(matchesPath); err != nil || !bytes.Equal(raw, oldMatches) {
+		t.Fatalf("opening an installed package rewrote its matches: %s, %v", raw, err)
+	}
 }
 
 func catalogTestRelease(version, url string, archive []byte) catalogRelease {
@@ -346,6 +418,12 @@ func TestOfflineCatalogPageAndMedia(t *testing.T) {
 	if requests.Load() != 1 {
 		t.Fatalf("archive requests = %d, want 1", requests.Load())
 	}
+	s.catalog.release.version = strings.Repeat("b", 40)
+	if w := catalogPage(t, s, overview, "offline_install", "en", 15, true); w.Code != 200 {
+		t.Fatalf("request update: %s", w.Body)
+	}
+	awaitCatalog(t, host.changed, s.catalog, catalogFailed)
+	// The previous package and exercise detail must still work after the failed update.
 	read := func(path, role string, bridge bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", path+"?w=320", nil)
 		r.Header.Set(RoleHeader, role)
