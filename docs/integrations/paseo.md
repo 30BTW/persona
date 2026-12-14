@@ -73,9 +73,11 @@ engines, the default engine's pins come first. A client that does not read `pin_
   80 archived in the last 7 days, and those the phone touched lately. They are read from Paseo's archive at connect, so a restarted bridge lists them again once it has read
   it (a read that fails, again every 2 minutes); while the bridge is away they stay, not running, as every row of Claude Code does ("Finding Paseo").
   Codex Agents started from Persona keep their ID in the same way: a valid `persona.session` label and a known Codex thread retain an offline row with
-  `codex_thread`, so node does not list that thread again as history. These rows share the same archive limits; distinct threads stay distinct, and a live
-  Agent naming a thread takes precedence over an archived row for that thread. Codex Agents started in Paseo itself keep their existing archive behavior.
-  Resuming a retained Codex Agent requires its original provider to remain enabled; it never imports that thread through a different provider.
+  `codex_thread`, so node does not list that thread again as history. Antigravity Agents started from Persona follow the same rule with `agy_conversation`,
+  retaining an offline row under their Persona ID so the local Antigravity companion does not list a second `agy-<conversation>` row for them (#31599).
+  These rows share the same archive limits; distinct threads and conversations stay distinct, and a live
+  Agent naming a thread or conversation takes precedence over an archived row for it. Codex and Antigravity Agents started in Paseo itself keep their existing archive behavior.
+  Resuming a retained Codex or Antigravity Agent requires its original provider to remain enabled; it never imports that conversation through a different provider.
   - A message to one goes to the Agent: Paseo takes it back from the archive first, keeping its labels, and it goes on under the same ID. `session.start` with `resume` set
     to that ID does the same through `import_agent` (see "Take over").
   - Past those limits node still keeps its record of an Agent Persona started (launcher, folder and `engine_runtime`, written when Paseo answers the start and kept by the hub, #10941): an
@@ -85,7 +87,7 @@ engines, the default engine's pins come first. A client that does not read `pin_
     Its row offers none of them (#8133): `capabilities` says `rewind`, `rewind_code`, `modes` and `model` false whatever the record it was archived with
     could do, and it lists no `efforts`; node narrows the row's capabilities by them (`docs/integrations/runtimes.md`).
     A rename goes to Paseo's record, which tells no list of it: the row takes the name from the bridge, and from Paseo's archive when the bridge reads it again (every 2 minutes, below).
-  - Deleted in Paseo, it leaves the list as below. The bridge uses the existing `transcript` / `codex_thread` fields, without a new protocol feature.
+  - Deleted in Paseo, it leaves the list as below. The bridge uses the `transcript` / `codex_thread` / `agy_conversation` fields.
 - **Deleted Agents** (#4629): an Agent deleted in Paseo (its App, `paseo delete`) leaves Persona too, and an archived one's Claude session is named no more (or its row leaves). Paseo 0.15
   tells every client of a deletion, archived Agents included (the list's removal, which does not say why: #8129), so the bridge asks Paseo for the Agent
   (`fetch_agent_request`: a deleted one is `agent: null`) and a deleted Agent is gone at once. Should a removal be missed (Paseo 0.14 told a deletion only to the client that
@@ -172,6 +174,11 @@ engines, the default engine's pins come first. A client that does not read `pin_
   listed once, as the Paseo Agent, not a second time as a read-only Codex history row, and the thread's own Codex sub-Agents hang off the Paseo Agent's row.
   When another program takes the thread up while the Paseo Agent is not running (the Codex App runs it, a shared app-server has it loaded), that program's row is listed too,
   with the thread's sub-Agents: a message from the phone goes where the thread is open.
+- **Agents running Antigravity** (#31599): the row names the local Antigravity CLI conversation UUID the Agent runs (`agy_conversation`), extracted from Paseo's
+  `persistence.metadata.pluginProviderPersistence.data.sessionId`, `plugin:{...}` session ID envelope, or a bare UUID. The built-in Antigravity companion discovers that same
+  conversation in `~/.gemini/antigravity-cli`; named, the chat is listed once, as the Paseo Agent (preserving Paseo's title, workspace, and wake-on-send when closed), and any
+  Antigravity sub-Agents hang off the Paseo Agent's row. If the Antigravity companion itself actively drives `agy-<conversation>` while the Paseo Agent is offline, both rows are
+  listed until the Paseo Agent runs again.
 - **State**:
 
   | In Paseo | In Persona |

@@ -1583,6 +1583,124 @@ test('archived Codex rows share a thread only once, and a live row takes precede
   assert.deepEqual(rows().filter((r) => r.codex_thread === thread).map((r) => r.session_id), ['paseo-live-codex'])
 })
 
+const AGY_PROVIDERS = { ...PROVIDERS, antigravity: { label: 'Antigravity' }, 'my-agy': { extends: 'antigravity', label: 'My Antigravity' } }
+const AGY_ENTRIES = [
+  ...ENTRIES,
+  { provider: 'antigravity', enabled: true, status: 'ready', label: 'Antigravity', models: [{ id: 'gemini', label: 'Gemini', isDefault: true }] },
+  { provider: 'my-agy', enabled: true, status: 'ready', label: 'My Antigravity', models: [{ id: 'gemini', label: 'Gemini', isDefault: true }] },
+]
+
+test('a Persona-started Antigravity session names agy_conversation through close, archive, bridge restart and resume (#31599)', async (t) => {
+  const conv1 = '2586fbd7-0a15-45b4-88d9-c9900c30a2f1'
+  const conv2 = '2586fbd7-0a15-45b4-88d9-c9900c30a2f2'
+  const conv3 = '2586fbd7-0a15-45b4-88d9-c9900c30a2f3'
+  const pluginSid = (id) => `plugin:${JSON.stringify({ version: 1, data: { sessionId: id } })}`
+  const ownAgy = agentSnapshot({
+    id: 'own-agy', provider: 'antigravity', cwd: '/tmp', title: 'Paseo-started AGy', status: 'closed',
+    runtimeInfo: { provider: 'antigravity', sessionId: pluginSid(conv3) },
+    persistence: { provider: 'antigravity', sessionId: pluginSid(conv3), metadata: { pluginProviderPersistence: { version: 1, data: { sessionId: conv3 } } } },
+  })
+  const { fake, node, bridge, paseo, rows } = await setup(t, {
+    providers: AGY_PROVIDERS,
+    entries: AGY_ENTRIES,
+    agents: [...Object.values(agents()).map((agent) => ({ agent, project: PROJECT })), { agent: ownAgy, project: PROJECT }],
+  })
+  await until('closed Paseo-started Antigravity row listed with agy_conversation', () => {
+    const r = rows().find((x) => x.session_id === 'paseo-own-agy')
+    return r?.status === 'offline' && r?.agy_conversation === conv3 && r?.capabilities?.a2a_wake_on_send === true
+  })
+
+  const started = await call(node, 'session.start', { cwd: '/tmp', prompt: 'Check Antigravity dedup', launcher: 'my-agy' })
+  const sid = started.session.session_id
+  const id = fake.requestsOf('agent.create.request').at(-1).agentId
+  fake.update(id, {
+    runtimeInfo: { provider: 'my-agy', sessionId: pluginSid(conv1) },
+    persistence: { provider: 'my-agy', sessionId: pluginSid(conv1), metadata: { pluginProviderPersistence: { version: 1, data: { sessionId: conv1 } } } },
+  })
+  const row = () => rows().find((r) => r.session_id === sid)
+  await until('agy_conversation known', () => row()?.agy_conversation === conv1)
+  await call(node, 'session.close', { session_id: sid })
+  await until('archived Antigravity session retained offline', () => row()?.status === 'offline')
+  assert.deepEqual([row().session_id, row().agy_conversation, row().agent, row().launcher], [sid, conv1, 'paseo', 'my-agy'])
+
+  const second = await call(node, 'session.start', { cwd: '/tmp', prompt: 'Second Antigravity check', launcher: 'antigravity' })
+  const secondId = fake.requestsOf('agent.create.request').at(-1).agentId
+  fake.update(secondId, { persistence: { provider: 'antigravity', sessionId: pluginSid(conv2) } })
+  await until('second agy_conversation known', () => rows().some((r) => r.session_id === second.session.session_id && r.agy_conversation === conv2))
+  await call(node, 'session.close', { session_id: second.session.session_id })
+  await until('both archived Antigravity sessions retained', () => rows().filter((r) => r.status === 'offline' && [conv1, conv2].includes(r.agy_conversation)).length === 2)
+  assert.ok(node.last('runtime.sessions').unlisted_transcripts.every((x) => x && ![conv1, conv2].includes(x)), 'Antigravity conversations never enter Claude unlisted_transcripts')
+
+  // A Paseo-originated Antigravity agent leaves the list when archived, matching Codex.
+  await call(node, 'session.close', { session_id: 'paseo-own-agy' })
+  await until('Paseo-originated Antigravity agent gone', () => !rows().some((r) => r.session_id === 'paseo-own-agy'))
+
+  // Across a bridge restart, retained Antigravity rows come back and restore with their original plugin sessionId.
+  bridge.stop()
+  const again = createPaseoBridge({ paseo: new PaseoClient({ home: paseo.home, retryMin: 30, retryMax: 100 }) },
+    { socketPath: node.path, retryMs: 30, pushDelayMs: 5, refreshMs: 0, callWait: 1500, sweepMs: 0 })
+  const mark = node.events.length
+  again.start()
+  t.after(() => again.stop())
+  const fresh = () => node.events.slice(mark).filter((e) => e.event === 'runtime.sessions').at(-1)?.params.sessions ?? []
+  await until('archived Antigravity row read after reconnect', () => fresh().some((r) => r.session_id === sid && r.status === 'offline' && r.agy_conversation === conv1))
+  assert.equal(fresh().some((r) => r.session_id === 'paseo-own-agy'), false)
+
+  await call(node, 'session.send', { session_id: sid, text: 'Continue in Paseo', client_msg_id: 'cm-agy-back' })
+  assert.equal(fake.requestsOf('send_agent_message_request').at(-1).agentId, id)
+  await until('same Antigravity session restored', () => fresh().some((r) => r.session_id === sid && r.status === 'working' && r.agy_conversation === conv1))
+  assert.equal(fake.agents.get(id).agent.archivedAt, null)
+
+  const resumed = await call(node, 'session.start', { cwd: '/tmp', resume: second.session.session_id })
+  const imp = fake.requestsOf('import_agent_request').at(-1)
+  assert.deepEqual([imp.provider, imp.sessionId, imp.labels['persona.session']], ['antigravity', pluginSid(conv2), second.session.session_id])
+  assert.equal(resumed.session.session_id, second.session.session_id)
+  assert.equal(fake.agents.get(secondId).agent.archivedAt, null)
+})
+
+for (const unavailable of ['disabled', 'missing']) test(`an archived Antigravity resume refuses its ${unavailable} provider instead of falling back to Claude (#31599)`, async (t) => {
+  const conv = '2586fbd7-0a15-45b4-88d9-c9900c30a2f4'
+  const pluginSid = `plugin:${JSON.stringify({ version: 1, data: { sessionId: conv } })}`
+  const kept = agentSnapshot({
+    id: 'kept-agy', provider: 'antigravity', labels: { 'persona.session': 'paseo-kept-agy' },
+    archivedAt: new Date().toISOString(), persistence: { provider: 'antigravity', sessionId: pluginSid },
+  })
+  const entries = unavailable === 'missing' ? AGY_ENTRIES.filter((e) => e.provider !== 'antigravity')
+    : AGY_ENTRIES.map((e) => e.provider === 'antigravity' ? { ...e, enabled: false } : e)
+  const { fake, node, rows } = await setup(t, {
+    providers: AGY_PROVIDERS, entries,
+    agents: [...Object.values(agents()).map((agent) => ({ agent, project: PROJECT })), { agent: kept, project: PROJECT }],
+  })
+  await until('retained Antigravity row', () => rows().some((r) => r.session_id === 'paseo-kept-agy'))
+  await assert.rejects(call(node, 'session.start', { cwd: '/tmp', resume: 'paseo-kept-agy' }), (e) => e.code === 'unavailable')
+  assert.equal(fake.requestsOf('import_agent_request').length, 0)
+  assert.ok(fake.agents.get(kept.id).agent.archivedAt)
+})
+
+test('archived Antigravity rows share a conversation only once, and a live row takes precedence (#31599)', async (t) => {
+  const conv = '2586fbd7-0a15-45b4-88d9-c9900c30a2f5'
+  const pluginSid = `plugin:${JSON.stringify({ version: 1, data: { sessionId: conv } })}`
+  const kept = (id, ago) => ({
+    agent: agentSnapshot({
+      id, provider: 'antigravity', labels: { 'persona.session': `paseo-${id}` },
+      archivedAt: new Date(Date.now() - ago).toISOString(), updatedAt: new Date(Date.now() - ago).toISOString(),
+      persistence: { provider: 'antigravity', sessionId: pluginSid },
+    }),
+    project: PROJECT,
+  })
+  const old = kept('older-agy', 60_000), latest = kept('newer-agy', 1000)
+  const { fake, rows } = await setup(t, {
+    providers: AGY_PROVIDERS, entries: AGY_ENTRIES,
+    agents: [...Object.values(agents()).map((agent) => ({ agent, project: PROJECT })), old, latest],
+  })
+  await until('newest archived Antigravity record', () => rows().some((r) => r.session_id === 'paseo-newer-agy'))
+  assert.deepEqual(rows().filter((r) => r.agy_conversation === conv).map((r) => r.session_id), ['paseo-newer-agy'])
+  const live = agentSnapshot({ id: 'live-agy', provider: 'antigravity', status: 'running', persistence: { provider: 'antigravity', sessionId: pluginSid } })
+  fake.upsert(live, PROJECT)
+  await until('live Antigravity row', () => rows().some((r) => r.session_id === 'paseo-live-agy'))
+  assert.deepEqual(rows().filter((r) => r.agy_conversation === conv).map((r) => r.session_id), ['paseo-live-agy'])
+})
+
 test('continuing a session an archived agent keeps: Paseo imports it into that agent, its label as it was', async (t) => {
   const { fake, node, a, rows } = await setup(t)
   await call(node, 'session.close', { session_id: 'paseo-e1' })

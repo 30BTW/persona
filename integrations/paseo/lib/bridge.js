@@ -14,9 +14,9 @@ import { promisify } from 'node:util'
 import { createRuntime, interactionId, light, page, RpcError, snippet } from '../../runtime-sdk/index.js'
 import {
   AUTO_ACCEPT, AUTO_ACCEPT_ROOTS, CHECK_LABEL, EFFORTS, KEPT, KEPT_LABEL, RUNTIME, SESSION_ID, SESSION_LABEL, WORKSPACE_ID, agentRoot, agentRow,
-  appAgent, archivedUnderOwnId, asksForTool, autoAcceptOf, claudeId, codexThreadOf, defaultProvider, effortFor, formModel, interactionOf,
-  launchersOf, linkedWorktree, parentAgentId, paseoCheckouts, paseoMode, projectSpaces, promptKey, providerRoots, responseOf, rewindOf,
-  sameKindProvider, sessionIdOf, slotNameOf, spaceIdOf, strayRecord, timelineItems, transcriptOf, workspacePinTime, workspaceRow,
+  agyConversationOf, appAgent, archivedUnderOwnId, asksForTool, autoAcceptOf, claudeId, codexThreadOf, defaultProvider, effortFor, formModel,
+  interactionOf, isAgyRoot, launchersOf, linkedWorktree, parentAgentId, paseoCheckouts, paseoMode, projectSpaces, promptKey, providerRoots,
+  responseOf, rewindOf, sameKindProvider, sessionIdOf, slotNameOf, spaceIdOf, strayRecord, timelineItems, transcriptOf, workspacePinTime, workspaceRow,
 } from './map.js'
 import { createLineage } from './lineage.js'
 import { createBackgroundWork } from './background-work.js'
@@ -715,7 +715,7 @@ export function createPaseoBridge(deps = {}, options = {}) {
     const own = new Set()
     for (const [id, u] of archived) {
       if (u.at < since) archived.delete(id)
-      else if (!u.transcript) continue // Codex rows name their thread, never a Claude transcript.
+      else if (!u.transcript) continue // Codex and Antigravity rows name their own conversation, never a Claude transcript.
       else if (archivedUnderOwnId(u.agent, roots)) own.add(u.transcript)
       else if (!listed.has(u.transcript)) out.add(u.transcript)
     }
@@ -734,11 +734,14 @@ export function createPaseoBridge(deps = {}, options = {}) {
   function archivedRows(s) {
     const transcripts = new Set()
     const threads = new Set()
+    const agys = new Set()
     for (const { agent } of agents.values()) {
       const t = transcriptOf(agent, roots)
       if (t) transcripts.add(t)
       const thread = codexThreadOf(agent, roots)
       if (thread) threads.add(thread)
+      const agy = agyConversationOf(agent, roots)
+      if (agy) agys.add(agy)
     }
     const ids = new Set()
     const rows = []
@@ -746,10 +749,12 @@ export function createPaseoBridge(deps = {}, options = {}) {
       if (!archivedUnderOwnId(u.agent, roots)) continue
       const sid = sessionIdOf(u.agent, roots)
       const thread = codexThreadOf(u.agent, roots)
-      if (bySession.has(sid) || ids.has(sid) || transcripts.has(u.transcript) || (thread && threads.has(thread))) continue
+      const agy = agyConversationOf(u.agent, roots)
+      if (bySession.has(sid) || ids.has(sid) || transcripts.has(u.transcript) || (thread && threads.has(thread)) || (agy && agys.has(agy))) continue
       ids.add(sid)
       if (u.transcript) transcripts.add(u.transcript)
       if (thread) threads.add(thread)
+      if (agy) agys.add(agy)
       const spaceId = s.idOf(u.project)
       const row = agentRow(u.agent, { project: u.project, roots, labels, spaceId, spaceName: s.names.get(spaceId), canon, archived: true })
       if (row) rows.push(row)
@@ -2861,7 +2866,8 @@ export function createPaseoBridge(deps = {}, options = {}) {
     // when it runs Claude Code, else the one this machine's Claude agents use most lately.
     const own = from?.persistence?.provider ?? from?.provider
     let provider = own && entries.some((e) => e.provider === own && e.enabled) ? own : undefined
-    if (kept && agentRoot(kept, roots) === 'codex' && !provider) throw new RpcError('Provider unavailable', 'unavailable')
+    const keptRoot = kept ? agentRoot(kept, roots) : ''
+    if (kept && (keptRoot === 'codex' || isAgyRoot(keptRoot)) && !provider) throw new RpcError('Provider unavailable', 'unavailable')
     provider ??= launchers.some((l) => l.name === params.launcher && roots[l.name] === 'claude') ? params.launcher : undefined
     if (!provider) {
       let latest
@@ -2874,7 +2880,9 @@ export function createPaseoBridge(deps = {}, options = {}) {
     if (!provider) throw new RpcError('Paseo 里没有跑 Claude Code 的 provider，接不了这个会话', 'unavailable')
     const transcript = kept ? transcriptOf(kept, roots) : id
     const thread = kept ? codexThreadOf(kept, roots) : undefined
-    const imp = { provider, sessionId: transcript ?? thread, cwd, labels: { [SESSION_LABEL]: id } }
+    const agy = kept ? agyConversationOf(kept, roots) : undefined
+    const agyRaw = agy ? (kept.persistence?.sessionId || kept.runtimeInfo?.sessionId || agy) : undefined
+    const imp = { provider, sessionId: transcript ?? thread ?? agyRaw, cwd, labels: { [SESSION_LABEL]: id } }
     const workspaceId = workspaceFor(from?.workspaceId, cwd)
     if (workspaceId) imp.workspaceId = workspaceId
     // The import has no limit of the node's call (a long conversation, a provider slow to start, #8130): past the
@@ -2897,7 +2905,8 @@ export function createPaseoBridge(deps = {}, options = {}) {
     const rowPlaceholder = {
       session_id: id, cwd, title: (from?.title ?? '').trim() || basename(cwd), status: 'idle', starting: true,
       updated_at: new Date().toISOString(), rev: Date.now(), ...placeOf(workspaceId, cwd), agent: appAgent(roots[provider] ?? provider),
-      launcher: provider, started_by_persona: true, ...(transcript ? { transcript } : thread ? { codex_thread: thread } : {}),
+      launcher: provider, started_by_persona: true,
+      ...(transcript ? { transcript } : thread ? { codex_thread: thread } : agy ? { agy_conversation: agy } : {}),
     }
     let markOpDone
     const opDone = new Promise((resolve) => { markOpDone = resolve })

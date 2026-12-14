@@ -214,8 +214,9 @@ type runtimeConn struct {
 	// What its list said beyond the rows the apps see: the terminal pane a session runs in (pane_id: the extension of a
 	// pi in a herdr pane, pi.go), how the terminal engine resumes one it lists offline (resume_argv), the Claude
 	// session whose transcript holds a session's conversation (transcript: a runtime running Claude Code through its
-	// SDK, Paseo; runtimetranscript.go), and the Codex thread a session's conversation is (codex_thread: a runtime
-	// running Codex, Paseo; runtimecodex.go), and the Claude sessions that conversation ran in before it
+	// SDK, Paseo; runtimetranscript.go), the Codex thread a session's conversation is (codex_thread: a runtime running
+	// Codex, Paseo; runtimecodex.go), the Antigravity conversation a session runs (agy_conversation: a runtime running
+	// Antigravity CLI, Paseo; runtimeagy.go), and the Claude sessions that conversation ran in before it
 	// (earlier_transcripts: a T3 Code thread whose provider thread was replaced; runtimetranscript.go).
 	panes       map[string]string
 	resume      map[string][]string
@@ -230,6 +231,7 @@ type runtimeConn struct {
 	// pendingPlanModes records approved plan target modes awaiting post-apply mode.set confirmation from the runtime.
 	pendingPlanModes map[string]pendingPlanMode
 	codexThreads     map[string]string
+	agyConversations map[string]string
 	// agyPaneBackground holds running tasks projected for a live terminal when the ACP row hides them.
 	agyPaneBackground map[string][]proto.BackgroundTask
 	// agyNative: the rows whose conversation Persona neither started nor continued, as the last list said

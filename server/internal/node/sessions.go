@@ -556,6 +556,11 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	if pass != nil {
 		pass.runtimes = n.runtimes.codexThreads() // conversations that are Codex threads here: listed once (runtimecodex.go)
 	}
+	agyClaims := n.runtimes.agyConversations() // conversations that are Antigravity CLI runs here: listed once (runtimeagy.go)
+	var agyCompanion map[string]agyCompanionRow
+	if len(agyClaims) > 0 {
+		agyCompanion = n.runtimes.agyCompanionRows()
+	}
 	peak := len(out)
 	j := from
 	var rowIDs map[string]bool // the runtimes' rows, where the line of a fork stops (aliasesOf)
@@ -566,6 +571,10 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			continue
 		}
 		if seen[s.SessionID] {
+			continue
+		}
+		if n.agyClaimedByRuntime(s, agyClaims, agyCompanion, pass) {
+			seen[s.SessionID] = true
 			continue
 		}
 		st, _ := n.decorateState(s, false)
@@ -700,6 +709,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	n.listRows.Store(int32(max(peak, len(out))))
 	// Terminal-owned Codex parents were already seen before history was added: over the whole list, before any row goes.
 	n.linkCodexSidesIn(out, pass)
+	reparentClaimedAgy(out, agyClaims, agyRuntimeIDs)
 	resolveCodexHierarchy(out)
 	// A conversation that moved between Claude Code and Codex is one row, the session running it now: the sessions it
 	// ran in before are left out (engine_switch.go).
