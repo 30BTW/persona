@@ -1,4 +1,4 @@
-Send IM text (not CLI/ask_user). Approval or oc_ bot-group grant; never switches identity. Reuse idempotency_key; verify uncertain. Optional brief fields feed pre-send checks.{{template "shared/mcp_language" .}}
+Send IM text (not CLI/ask_user). Approval or oc_ bot-group grant; never switches identity. Reuse idempotency_key; verify uncertain. Optional brief fields feed pre-send checks. {{template "shared/visible_write_entities" .}} {{template "shared/visible_write_im" .}}{{template "shared/mcp_language" .}}
 
 ```json
 {

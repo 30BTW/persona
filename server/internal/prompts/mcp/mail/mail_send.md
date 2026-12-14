@@ -1,4 +1,4 @@
-Send email after approval on the phone. Use a clear subject and body. For replies, pass the original Message-ID as in_reply_to and append it to the original References chain.{{template "shared/mcp_language" .}}
+Send email after phone approval with a clear subject and body. For replies, set in_reply_to to the original Message-ID and append it to the original References chain. {{template "shared/visible_write_entities" .}}{{template "shared/mcp_language" .}}
 
 ```json
 {

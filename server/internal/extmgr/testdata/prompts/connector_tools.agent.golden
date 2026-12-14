@@ -98,7 +98,7 @@
     },
     {
       "name": "mail_send",
-      "description": "Send email after approval on the phone. Use a clear subject and body. For replies, pass the original Message-ID as in_reply_to and append it to the original References chain.",
+      "description": "Send email after phone approval with a clear subject and body. For replies, set in_reply_to to the original Message-ID and append it to the original References chain. Name issues, tickets, clusters, services, tasks, docs, or code changes by verified title/link without repeating linked IDs; render code/DB enums/fields in plain words unless needed for debugging/search. If unnamed, state role + ID once (never invent names); keep exact IDs for search, logs (`LogID`/`trace_id`), or user requests.",
       "input_schema": {
         "type": "object",
         "properties": {
