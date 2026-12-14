@@ -20,6 +20,9 @@ import (
 
 func assertValidView(t *testing.T, v *wire.View, forbidden ...string) string {
 	t.Helper()
+	if !v.NoCache {
+		t.Fatal("vault views must set no_cache")
+	}
 	if err := wire.CheckView(v); err != nil {
 		raw, _ := json.MarshalIndent(v, "", "  ")
 		t.Fatalf("wire.CheckView failed: %v\nview:\n%s", err, raw)
@@ -85,20 +88,20 @@ func TestManifestAndHandshake(t *testing.T) {
 	if spec.Runtime == nil || spec.Runtime.Mode != "process" || spec.Runtime.RPC != "stdio" || !slices.Equal(spec.ActivationEvents, []string{"on_call"}) {
 		t.Fatal("expected an on-demand local process speaking protocol 1 over stdio")
 	}
-	if spec.Permissions != nil || spec.Upgrade != nil {
-		t.Fatal("the release manifest must omit permissions and upgrade")
+	if spec.Permissions == nil || spec.Permissions.Secrets == nil || !slices.Equal(spec.Permissions.Secrets.Keys, []string{"vault_key"}) || spec.Upgrade != nil {
+		t.Fatal("the release manifest must declare the vault_key permission and omit upgrade")
 	}
 	if len(spec.Secrets) != 1 || spec.Secrets[0].Name != "vault_key" || spec.Secrets[0].Required || spec.Secrets[0].Hint != nil {
 		t.Fatal("the setup page must work without a key and never show a hint")
 	}
-	if spec.Contributes == nil || len(spec.Contributes.UI) != 1 {
-		t.Fatal("expected a single navigation page")
+	if spec.Contributes == nil || len(spec.Contributes.UI) != 2 || spec.Contributes.UI[1].ID != "declarative" || spec.Contributes.UI[1].Placement != wire.PlacementExtensionPage {
+		t.Fatal("expected a navigation page and a declarative fallback")
 	}
 	page := spec.Contributes.UI[0]
 	if page.Placement != wire.PlacementNavPage || page.ID != spec.ID || page.Icon != "lock" || page.Title != spec.Name || spec.Name != "个人档案" {
 		t.Fatal("expected the Personal Profile navigation page with its lock icon")
 	}
-	init := exttest.Check(t, manifest, exttest.Serve(t, program()))
+	init := exttest.Check(t, manifest, exttest.Serve(t, legacyProgram()))
 	if init.Contributes != nil {
 		t.Fatal("initialize must use all contributions from the manifest without a subset override")
 	}
@@ -124,7 +127,7 @@ func TestFailClosedMissingInvalidWrongAndCorruptedVault(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var dataDir string
-			host := exttest.StartWith(t, manifest, exttest.Serve(t, program()), func(params *wire.InitializeParams) {
+			host := exttest.StartWith(t, manifest, exttest.Serve(t, legacyProgram()), func(params *wire.InitializeParams) {
 				dataDir = params.Extension.DataDir
 				if tc.key != "" {
 					params.Secrets = map[string]string{"vault_key": tc.key}
@@ -230,7 +233,7 @@ func TestFailClosedMissingInvalidWrongAndCorruptedVault(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var expectedBytes []byte
 			var vaultPath string
-			host := exttest.StartWith(t, manifest, exttest.Serve(t, program()), func(params *wire.InitializeParams) {
+			host := exttest.StartWith(t, manifest, exttest.Serve(t, legacyProgram()), func(params *wire.InitializeParams) {
 				expectedBytes = seedVault(t, params.Extension.DataDir)
 				vaultPath = filepath.Join(params.Extension.DataDir, "vault.pv")
 				if tc.mutate != nil {
