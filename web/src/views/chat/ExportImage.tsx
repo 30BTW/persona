@@ -47,6 +47,7 @@ import {
   type ShareDomStats,
   type ShareRemovedTextOp,
 } from "./share-image-dom";
+import { checkImageClipboardAvailability, copyExportedImage } from "./share-image-clipboard";
 import {
   clampShareWidth,
   clearSavedRedactTerms,
@@ -1113,18 +1114,32 @@ export function ExportImage({ open = true, source, onClose }: ExportImageProps) 
 
   const handleCopyImage = async () => {
     if (exporting || !messages || failed) return;
+    const availability = checkImageClipboardAvailability();
+    if (availability === "insecure_context") {
+      toast(t("chat-exportimage.copy_requires_secure_context"), "error");
+      return;
+    }
+    if (availability === "unsupported") {
+      toast(t("chat-exportimage.copy_unsupported"), "error");
+      return;
+    }
     setExporting("copy");
     try {
-      const blobs = await captureBlobs();
-      const first = blobs[0];
-      if (!first) throw new Error(t("chat-exportimage.failed"));
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": first })]);
-      toast(
-        blobs.length > 1 ? t("chat-exportimage.copied_first_page", { count: blobs.length }) : t("chat-exportimage.copied"),
-        "ok",
-      );
-    } catch {
-      toast(t("chat-exportimage.copy_failed"), "error");
+      const result = await copyExportedImage(captureBlobs);
+      if (result.ok) {
+        toast(
+          result.pageCount > 1
+            ? t("chat-exportimage.copied_first_page", { count: result.pageCount })
+            : t("chat-exportimage.copied"),
+          "ok",
+        );
+      } else if (result.reason === "insecure_context") {
+        toast(t("chat-exportimage.copy_requires_secure_context"), "error");
+      } else if (result.reason === "unsupported") {
+        toast(t("chat-exportimage.copy_unsupported"), "error");
+      } else {
+        toast(t("chat-exportimage.copy_failed"), "error");
+      }
     } finally {
       setExporting(null);
     }
