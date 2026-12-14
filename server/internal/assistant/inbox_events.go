@@ -177,8 +177,6 @@ func listedChain(it *InboxItem) []InboxChainEntry {
 	})
 }
 
-func tierWord(l i18n.Lang, tier string) string { return inboxcontext.TierWord(l, tier) }
-
 func triagedEntry(l i18n.Lang, it *InboxItem) InboxChainEntry {
 	text, detail := inboxcontext.TriagedEntryCopy(l, inboxautoagent.TriagedChainKey(it.Tier, it.Urgent, it.ResponseTier), it.Tier, it.Reason)
 	return InboxChainEntry{Kind: ChainTriaged, Text: text, Detail: detail, Via: ViaAssistant}

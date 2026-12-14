@@ -15,12 +15,14 @@ type watchControlAdapter struct {
 	st parkWatchStore
 }
 
-func (a watchControlAdapter) Lang(ctx context.Context) i18n.Lang        { return a.s.lang(ctx) }
-func (a watchControlAdapter) IsFull(r *http.Request) bool               { return fullRole(r) }
-func (a watchControlAdapter) LoadTodos(ctx context.Context) error       { return a.s.ensureTodosLoaded(ctx) }
-func (a watchControlAdapter) HasStore() bool                            { return a.st != nil }
-func (a watchControlAdapter) Logf(f string, args ...any)                { a.s.logf(f, args...) }
-func (a watchControlAdapter) StartSweep(c context.Context, t time.Time) { a.s.startParkWatchSweep(c, t) }
+func (a watchControlAdapter) Lang(ctx context.Context) i18n.Lang  { return a.s.lang(ctx) }
+func (a watchControlAdapter) IsFull(r *http.Request) bool         { return fullRole(r) }
+func (a watchControlAdapter) LoadTodos(ctx context.Context) error { return a.s.ensureTodosLoaded(ctx) }
+func (a watchControlAdapter) HasStore() bool                      { return a.st != nil }
+func (a watchControlAdapter) Logf(f string, args ...any)          { a.s.logf(f, args...) }
+func (a watchControlAdapter) StartSweep(c context.Context, t time.Time) {
+	a.s.startParkWatchSweep(c, t)
+}
 func (a watchControlAdapter) LockWrite() func() {
 	a.s.todos.writing.Lock()
 	return a.s.todos.writing.Unlock
