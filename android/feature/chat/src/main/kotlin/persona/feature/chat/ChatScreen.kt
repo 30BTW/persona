@@ -1482,6 +1482,7 @@ private fun ChatPageTopBar(
                     reviewApi = chrome.review,
                     pendingInteractions = ctx.pageRequests.requests,
                     withdrawnTail = ctx.pageAwait.withdrawnTail,
+                    onInspectContext = { openContextInspector(ctx) },
                 )
                 if (tabs && session != null && onOpenSibling != null) {
                     ChatSiblingTabs(session, siblingSessions, onOpenSibling, trailing = activityPill)
@@ -2083,6 +2084,19 @@ private fun ChatPageOverlaysHost(ctx: ChatPageContext) {
         imageLimits = ctx.imageLimits, canUploadPhotos = inputs.composerService != null,
         eligibilityOf = rewindEdit.eligibilityOf, onEditTarget = rewindEdit.onEditTarget,
         viewingHistory = rewindEdit.branchView.viewingHistory,
+        contextInspector = flags.contextInspector,
+        onInspectContext = { openContextInspector(ctx) },
+    )
+}
+
+private fun openContextInspector(ctx: ChatPageContext) {
+    ctx.flags.contextInspector.value = ContextInspector.build(
+        items = ctx.viewSnapshot.items,
+        lines = ctx.lines,
+        contextTokens = ctx.session?.contextTokens,
+        contextWindow = ctx.session?.contextWindow,
+        hasOlder = ctx.viewSnapshot.hasOlder,
+        canonicalItemIds = ctx.viewSnapshot.canonicalItemIds,
     )
 }
 

@@ -125,6 +125,7 @@ internal fun ChatHeader(
     topicsState: ConversationTopicsUiState? = null,
     topicsActions: ConversationTopicsActions? = null,
     onJumpToMessage: ((String) -> Unit)? = null,
+    onInspectContext: (() -> Unit)? = null,
     hostAbilities: HostAbilitiesSnapshot = LocalHostAbilities.current,
     reviewApi: ReviewApi? = null,
     pendingInteractions: List<Interaction> = emptyList(),
@@ -504,6 +505,7 @@ internal fun ChatHeader(
                 topicsState = effectiveTopicsState,
                 topicsActions = effectiveTopicsActions,
                 onJumpToMessage = onJumpToMessage ?: { itemId -> MessageJumps.request(target.machineId, target.sessionId, itemId) },
+                onInspectContext = onInspectContext,
                 onDismiss = {
                     savedOverviewIndex = 0
                     savedOverviewOffset = 0

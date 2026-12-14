@@ -121,6 +121,7 @@ internal fun SessionOverviewSheet(
     topicsState: ConversationTopicsUiState = ConversationTopicsUiState.Hidden,
     topicsActions: ConversationTopicsActions = ConversationTopicsActions(),
     onJumpToMessage: ((String) -> Unit)? = null,
+    onInspectContext: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val copyText = rememberCopy()
@@ -193,6 +194,7 @@ internal fun SessionOverviewSheet(
     val contextRows = remember(effectiveSession, info, res) {
         overviewContextRows(res, effectiveSession, info)
     }
+    val totalContextRowCount = contextRows.size + if (onInspectContext != null) 1 else 0
 
     val hasBackground = !effectiveSession.assistant && bgSections != null && (
         bgSession.loop != null ||
@@ -206,7 +208,7 @@ internal fun SessionOverviewSheet(
     val subagentsSectionMounted = !subagents.isEmpty || loadingEmbeddedSubagents || failedEmbeddedSubagents
 
     // Keep the scroll request pending until the Subagents section header is actually mounted in the list.
-    LaunchedEffect(scrollToSubagents, subagentsSectionMounted, topicsItemCount, envRows.size, contextRows.size, info != null, infoError != null) {
+    LaunchedEffect(scrollToSubagents, subagentsSectionMounted, topicsItemCount, envRows.size, totalContextRowCount, info != null, infoError != null) {
         if (!scrollToSubagents || !subagentsSectionMounted) return@LaunchedEffect
         val index = computeSubagentsHeaderIndex(
             topicsItemCount = topicsItemCount,
@@ -215,7 +217,7 @@ internal fun SessionOverviewSheet(
             envRowCount = envRows.size,
             hasInfoError = infoError != null && info == null,
             hasInfoLoading = info == null && infoError == null,
-            contextRowCount = contextRows.size,
+            contextRowCount = totalContextRowCount,
         )
         listState.scrollToItem(index)
         onSubagentsScrolled()
@@ -323,19 +325,7 @@ internal fun SessionOverviewSheet(
             }
 
             // 2. Context
-            if (contextRows.isNotEmpty()) {
-                item(key = "section-context") {
-                    JSectionHeader(
-                        title = stringResource(R.string.chat_overview_section_context),
-                        leading = {
-                            JIcon(PersonaIcons.context, null, size = Tokens.Size.markS, tint = PersonaTheme.palette.ink2, decorative = true)
-                        },
-                    )
-                }
-                itemsIndexed(contextRows, key = { idx, row -> "ctx:$idx:${row.label}" }) { index, row ->
-                    OverviewFactGroupRow(row, index, contextRows.size, copyText, res, onDismiss)
-                }
-            }
+            overviewContextSection(contextRows, copyText, res, onInspectContext, onDismiss)
 
             // 3. Subagents
             if (subagentsSectionMounted) {
@@ -492,6 +482,45 @@ internal fun SessionOverviewSheet(
         }
     }
     ConversationTopicsDialogs(topicsDialogs, topicsActions)
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.overviewContextSection(
+    contextRows: List<SessionInfoRow>,
+    copyText: CopyAction,
+    res: android.content.res.Resources,
+    onInspectContext: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val total = contextRows.size + if (onInspectContext != null) 1 else 0
+    if (total == 0) return
+    item(key = "section-context") {
+        JSectionHeader(
+            title = stringResource(R.string.chat_overview_section_context),
+            leading = {
+                JIcon(PersonaIcons.context, null, size = Tokens.Size.markS, tint = PersonaTheme.palette.ink2, decorative = true)
+            },
+        )
+    }
+    itemsIndexed(contextRows, key = { idx, row -> "ctx:$idx:${row.label}" }) { index, row ->
+        OverviewFactGroupRow(row, index, total, copyText, res, onDismiss)
+    }
+    if (onInspectContext != null) {
+        item(key = "ctx:inspect") {
+            JGroupItem(GroupPosition.of(contextRows.size, total)) {
+                JRow(
+                    title = stringResource(R.string.chat_context_inspector_open),
+                    subtitle = stringResource(R.string.chat_context_inspector_open_subtitle),
+                    leadingIcon = PersonaIcons.context,
+                    chevron = true,
+                    modifier = Modifier.testTag("overview-inspect-context"),
+                    onClick = {
+                        onDismiss()
+                        onInspectContext()
+                    },
+                )
+            }
+        }
+    }
 }
 
 private fun computeSubagentsHeaderIndex(
