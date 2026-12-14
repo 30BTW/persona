@@ -916,7 +916,7 @@ func (s *Component) SaveChannel(ctx context.Context, in proto.ChannelConfig, rev
 		Endpoints: in.Endpoints, Models: in.Models, ModelPolicy: in.ModelPolicy, Quota: in.Quota, Created: now, Updated: now}
 	if c.ModelPolicy != nil {
 		policy := *c.ModelPolicy
-		policy.DiscoveredAt = time.Time{}
+		policy.DiscoveredAt, policy.LastDiscovery = time.Time{}, nil
 		c.ModelPolicy = &policy
 	}
 	if i >= 0 {
@@ -936,9 +936,9 @@ func (s *Component) SaveChannel(ctx context.Context, in proto.ChannelConfig, rev
 		}
 		if c.ModelPolicy != nil {
 			policy := *c.ModelPolicy
-			policy.DiscoveredAt = time.Time{} // read-only: a client cannot forge a successful discovery
+			policy.DiscoveredAt, policy.LastDiscovery = time.Time{}, nil // read-only: a client cannot forge a discovery
 			if old.ModelPolicy != nil {
-				policy.DiscoveredAt = old.ModelPolicy.DiscoveredAt
+				policy.DiscoveredAt, policy.LastDiscovery = old.ModelPolicy.DiscoveredAt, old.ModelPolicy.LastDiscovery
 			}
 			c.ModelPolicy = &policy
 		}

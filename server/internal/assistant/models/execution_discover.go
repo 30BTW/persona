@@ -24,6 +24,10 @@ const discoveryMaxBytes = 4 << 20
 const discoveryTimeout = 15 * time.Second
 const discoveryMaxEfforts = 16
 
+// discoveryMaxModels is the hard bound on a discovery read, well above maxChannelModels: an upstream may list more
+// than a channel keeps (the filter and fitChannelModels cut it to the limit), but not without end.
+const discoveryMaxModels = 8 * maxChannelModels
+
 // Discovery failures intentionally contain no upstream URLs, bodies, headers or credentials.
 var errModelDiscovery = i18n.Err("assistant-execution.err_discovery")
 
@@ -165,7 +169,9 @@ func fetchDiscoveredModels(ctx context.Context, client *http.Client, address, ke
 			}
 			seen[m.Canonical] = true
 			out = append(out, m)
-			if len(out) > maxChannelModels {
+			if len(out) > discoveryMaxModels {
+				// More ids than any channel can list even after filtering: a refusal with no details, as every
+				// other discovery failure is, rather than a list no one could use.
 				return nil, errModelDiscovery
 			}
 		}
@@ -318,18 +324,101 @@ func (s *Component) discoverChannel(ctx context.Context, c *StoredChannel) error
 	if err != nil {
 		return err
 	}
-	merged, manual := mergeOwnedDiscovery(c.Models, c.DiscoveredModels, models, c.DiscoveryManual)
-	if len(merged) > maxChannelModels || len(merged) == 0 && c.ModelPolicy != nil && c.ModelPolicy.Mode == proto.ModelPolicyFixed {
+	filter, defaults, defaultEffort := discoveryRules(c.ModelPolicy)
+	filtered, skipped := filterDiscovered(models, filter)
+	// Levels are filled into the upstream's list itself, before the merge, so the snapshot kept below is the filled
+	// one: the next refresh reads a filled value as the upstream's, never as the owner's edit, while a level the owner
+	// ticked or cleared by hand differs from the snapshot and stays theirs (mergeOwnedDiscovery).
+	filled := fillDiscoveredEfforts(filtered, defaults, defaultEffort)
+	current := pruneFilteredDiscovered(c.Models, c.DiscoveredModels, c.DiscoveryManual, filter)
+	merged, manual := mergeOwnedDiscovery(current, c.DiscoveredModels, filtered, c.DiscoveryManual)
+	if len(merged) == 0 && c.ModelPolicy != nil && c.ModelPolicy.Mode == proto.ModelPolicyFixed {
 		return errModelDiscovery
 	}
-	c.Models, c.DiscoveredModels, c.DiscoveryManual = merged, models, manual
+	byHand, listed := map[string]bool{}, map[string]bool{}
+	for id := range manual {
+		byHand[id] = true
+	}
+	for _, m := range filtered {
+		listed[m.Canonical] = true
+	}
+	merged, over := fitChannelModels(merged, listed, byHand, maxChannelModels)
+	kept := map[string]bool{}
+	for _, m := range merged {
+		kept[m.Canonical] = true
+	}
+	snapshot := slices.DeleteFunc(slices.Clone(filtered), func(m proto.ChannelModel) bool { return !kept[m.Canonical] })
+	keptListed, keptFilled := 0, 0
+	for _, m := range snapshot {
+		keptListed++
+		if filled[m.Canonical] {
+			keptFilled++
+		}
+	}
+	c.Models, c.DiscoveredModels, c.DiscoveryManual = merged, snapshot, manual
 	p := proto.ModelPolicy{Mode: mode}
 	if c.ModelPolicy != nil {
 		p = *c.ModelPolicy
 	}
 	p.DiscoveredAt = time.Now().UTC()
+	p.LastDiscovery = &proto.DiscoveryReport{Listed: len(models), Filtered: skipped, Kept: keptListed, OverLimit: over,
+		Limit: maxChannelModels, Filled: keptFilled}
 	c.ModelPolicy = &p
 	return nil
+}
+
+// pruneFilteredDiscovered drops from current the models an earlier discovery brought in (they are in previous) that
+// the filter now skips, unless the owner edited one (masks): adding a filter shrinks a list discovered before it.
+// A model the owner added by hand is never in previous and stays whatever the filter says.
+func pruneFilteredDiscovered(current, previous []proto.ChannelModel, masks map[string][]string, f discoveryFilter) []proto.ChannelModel {
+	if f.Empty() {
+		return current
+	}
+	discovered := map[string]bool{}
+	for _, p := range previous {
+		discovered[p.Canonical] = true
+	}
+	return slices.DeleteFunc(slices.Clone(current), func(m proto.ChannelModel) bool {
+		return discovered[m.Canonical] && len(masks[m.Canonical]) == 0 && !f.Keep(m.Canonical)
+	})
+}
+
+// discoveryRules reads the filter and the default thinking levels (weakest first) a channel configures for what it
+// discovers; a save checks both (validModelDiscover).
+func discoveryRules(p *proto.ModelPolicy) (discoveryFilter, []string, string) {
+	if p == nil || p.Discover == nil {
+		return discoveryFilter{}, nil, ""
+	}
+	d := p.Discover
+	return parseDiscoveryFilter(d.Include, d.Exclude), proto.ProjectEfforts(d.Efforts, proto.EffortLevels), d.DefaultEffort
+}
+
+// fillDiscoveredEfforts gives the built-in catalog's thinking levels (catalogEfforts: vendor prefix and serving
+// channel suffixes aside) to the listed models the upstream said nothing about, and the channel's defaults to those the
+// catalog does not know either. A model with levels keeps them, and one the upstream says takes none
+// (effort via "none") gets none. It returns the canonical ids it filled.
+func fillDiscoveredEfforts(models []proto.ChannelModel, defaults []string, defaultEffort string) map[string]bool {
+	filled := map[string]bool{}
+	for i := range models {
+		m := &models[i]
+		if len(m.Efforts) > 0 || (m.EffortWire != nil && m.EffortWire.Via == proto.EffortNone) {
+			continue
+		}
+		levels, def := catalogEffortRow(m.Canonical)
+		if len(levels) == 0 {
+			levels, def = defaults, defaultEffort
+		}
+		if len(levels) == 0 {
+			continue
+		}
+		m.Efforts = slices.Clone(levels)
+		// An upstream default that is one of the levels stays; else the catalog's (or the channel's) default.
+		if !slices.Contains(levels, m.DefaultEffort) {
+			m.DefaultEffort = def
+		}
+		filled[m.Canonical] = true
+	}
+	return filled
 }
 
 // Refresh outside the mutation lock, then reject a stale write if configuration changed while the upstream ran.
@@ -448,9 +537,50 @@ func validModelDiscover(d *proto.ModelDiscover, endpoints []proto.ChannelEndpoin
 	if d.Protocol != "" && !slices.ContainsFunc(endpoints, func(e proto.ChannelEndpoint) bool { return e.Protocol == d.Protocol }) {
 		return false
 	}
+	if !validModelPatterns(d.Include) || !validModelPatterns(d.Exclude) || !validDefaultEfforts(d.Efforts, d.DefaultEffort) {
+		return false
+	}
 	if d.Path == "" {
 		return true
 	}
 	u, err := url.Parse(d.Path)
 	return err == nil && strings.HasPrefix(d.Path, "/") && !u.IsAbs() && u.Host == "" && u.Fragment == ""
+}
+
+// maxModelPatterns bounds each of a channel's Include and Exclude lists; maxModelPatternLen bounds one pattern.
+const (
+	maxModelPatterns   = 32
+	maxModelPatternLen = 128
+)
+
+// validModelPatterns reports whether patterns is a list a channel may store: at most maxModelPatterns, each non-empty
+// once trimmed, at most maxModelPatternLen bytes, and made only of what a model id holds plus "*" and "?".
+func validModelPatterns(patterns []string) bool {
+	if len(patterns) > maxModelPatterns {
+		return false
+	}
+	for _, p := range patterns {
+		p = strings.TrimSpace(p)
+		if p == "" || len(p) > maxModelPatternLen {
+			return false
+		}
+		if bare := strings.NewReplacer("*", "x", "?", "x").Replace(p); !proto.ValidModelID(bare) {
+			return false
+		}
+	}
+	return true
+}
+
+// validDefaultEfforts reports whether a channel's default levels are known levels, each once, and its default one of
+// them (or empty).
+func validDefaultEfforts(levels []string, def string) bool {
+	if len(levels) > len(proto.EffortLevels) {
+		return false
+	}
+	for i, l := range levels {
+		if !slices.Contains(proto.EffortLevels, l) || slices.Contains(levels[:i], l) {
+			return false
+		}
+	}
+	return def == "" || slices.Contains(levels, def)
 }

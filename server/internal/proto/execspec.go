@@ -275,6 +275,33 @@ type ModelDiscover struct {
 	Protocol WireProtocol `json:"protocol,omitempty"`
 	// Refresh is "save" to discover on save, or "manual" (the default); never polled per turn.
 	Refresh string `json:"refresh,omitempty"`
+	// Include, when set, keeps only the listed models whose id matches one of these patterns ("*" is any run of
+	// characters, "?" one character, case-insensitive, matched against the whole id including a vendor prefix).
+	Include []string `json:"include,omitempty"`
+	// Exclude skips the listed models whose id matches one of these patterns, after Include.
+	Exclude []string `json:"exclude,omitempty"`
+	// Efforts are the thinking levels given to a discovered model that neither the upstream nor the built-in
+	// catalog says anything about; empty: such a model stays without levels.
+	Efforts []string `json:"efforts,omitempty"`
+	// DefaultEffort is the default level that goes with Efforts; empty: none. It is one of Efforts.
+	DefaultEffort string `json:"default_effort,omitempty"`
+}
+
+// DiscoveryReport is what the last successful discovery kept of what the upstream listed (read-only, set by the hub).
+type DiscoveryReport struct {
+	// Listed is how many distinct valid model ids the upstream listed.
+	Listed int `json:"listed"`
+	// Filtered is how many of them Include / Exclude skipped.
+	Filtered int `json:"filtered,omitempty"`
+	// Kept is how many of them the channel now lists.
+	Kept int `json:"kept"`
+	// OverLimit is how many models were left out because the channel lists at most Limit (models the owner added
+	// by hand are kept first, then the ones the upstream lists, in its order).
+	OverLimit int `json:"over_limit,omitempty"`
+	// Limit is the most models one channel lists.
+	Limit int `json:"limit"`
+	// Filled is how many kept models took their thinking levels from the built-in catalog or the channel's defaults.
+	Filled int `json:"filled,omitempty"`
 }
 
 // ModelPolicy is how a channel declares its models.
@@ -285,6 +312,8 @@ type ModelPolicy struct {
 	Mode ModelPolicyMode `json:"mode"`
 	// Discover, when set, is where the model list is read from.
 	Discover *ModelDiscover `json:"discover,omitempty"`
+	// LastDiscovery is what the last successful discovery kept (read-only, like DiscoveredAt); nil before one.
+	LastDiscovery *DiscoveryReport `json:"last_discovery,omitempty"`
 }
 
 // EffectiveModelPolicy is the mode a channel with policy p and models runs under: p's own, else passthrough for a

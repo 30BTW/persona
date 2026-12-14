@@ -109,6 +109,36 @@ it("refreshes a saved channel and reloads authoritative models, with recoverable
   expect(testId<HTMLButtonElement>("channel-refresh-gw")!.disabled).toBe(false);
 });
 
+it("says how many models a refresh left out over the limit, and points to the filter", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (url.endsWith("/refresh-models")) return json({ ok: true, revision: 8, discovery: { listed: 264, kept: 256, over_limit: 8, limit: 256 } });
+    if (url.includes("/execution/health")) return json({ records: [] });
+    return json(view);
+  }));
+  await card();
+  await click(testId("channel-refresh-gw"));
+  expect(toast).toHaveBeenLastCalledWith(t("execution.models_refreshed_over_limit", { kept: 256, listed: 264, left: 8, limit: 256 }), "info");
+  expect(toast.mock.lastCall![0]).toContain("264");
+});
+
+it("shows the last refresh's cut on the row and says a filtered refresh in a sentence", async () => {
+  view.channels[0].model_policy = { mode: "passthrough", discover: { path: "/v1/models" }, last_discovery: { listed: 264, kept: 256, over_limit: 8, limit: 256 } };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, method: init?.method ?? "GET" });
+    if (url.endsWith("/refresh-models")) return json({ ok: true, revision: 8, discovery: { listed: 264, kept: 200, filtered: 64, limit: 256 } });
+    if (url.includes("/execution/health")) return json({ records: [] });
+    return json(view);
+  }));
+  await card();
+  expect(testId("channel-over-limit-gw")!.textContent).toContain("256");
+  expect(testId("channel-over-limit-bare")).toBeNull();
+  await click(testId("channel-refresh-gw"));
+  expect(toast).toHaveBeenLastCalledWith(t("execution.models_refreshed_filtered", { kept: 200, skipped: 64 }), "ok");
+});
+
 describe("Channels", () => {
   it("lists the channels with only whether a key and headers are kept, and ten points to go back to", async () => {
     await card();
@@ -140,6 +170,29 @@ describe("Channels", () => {
     for (const k of ["api_key", "headers", "has_key", "has_headers"]) expect(put.body).not.toHaveProperty(k);
     expect(toast).toHaveBeenCalledWith(t("execution.channel_saved", { channel: "gw" }), "ok");
     expect(document.querySelector("[data-channel-editor]")).toBeNull();
+  });
+
+  it("saves which models a refresh keeps and the levels for unknown models, and leaves an untouched channel's discovery alone", async () => {
+    view.channels[0].model_policy = { mode: "passthrough", discover: { path: "/v1/models", refresh: "save" } };
+    await card();
+    await click(testId("channel-edit-gw"));
+    await click(testId("channel-save"));
+    expect(writes()[0].body!.model_policy).toEqual({ mode: "passthrough", discover: { path: "/v1/models", refresh: "save" } });
+    calls = [];
+    await click(testId("channel-edit-gw"));
+    await click(document.querySelector<HTMLButtonElement>('[data-channel-editor] button[aria-expanded]'));
+    await type("channel-discovery-include", "vendor/*\n\n vendor/* ");
+    await type("channel-discovery-exclude", "*-region, *-preview");
+    await click(testId("channel-default-effort-high"));
+    await click(testId("channel-default-effort-low"));
+    await act(async () => {
+      const sel = testId<HTMLSelectElement>("channel-default-effort")!;
+      sel.value = "high";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(testId("channel-save"));
+    expect(writes()[0].body!.model_policy).toEqual({ mode: "passthrough", discover: { path: "/v1/models", refresh: "save",
+      include: ["vendor/*"], exclude: ["*-region", "*-preview"], efforts: ["low", "high"], default_effort: "high" } });
   });
 
   it("sends a typed key once, and checks a new channel before writing", async () => {

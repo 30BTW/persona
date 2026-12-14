@@ -59,9 +59,36 @@ export interface ChannelModel {
 
 export type ModelPolicyMode = "fixed" | "passthrough";
 
+/** Where a channel's models are read from, and what of them it keeps (docs/assistant/execution-spec.md "Model discovery"). */
+export interface ModelDiscover {
+  path: string;
+  protocol?: string;
+  refresh?: string;
+  /** Keep only models whose id matches one of these ("*" any run, "?" one character, case-insensitive). */
+  include?: string[];
+  /** Then skip models whose id matches one of these. */
+  exclude?: string[];
+  /** Thinking levels for a discovered model neither the upstream nor the built-in catalog knows. */
+  efforts?: string[];
+  default_effort?: string;
+}
+
+/** What the last refresh kept of what the upstream listed (read-only). */
+export interface DiscoveryReport {
+  listed: number;
+  filtered?: number;
+  kept: number;
+  over_limit?: number;
+  limit: number;
+  filled?: number;
+}
+
 export interface ModelPolicy {
   mode: ModelPolicyMode;
-  discover?: { path: string; protocol?: string; refresh?: string };
+  discover?: ModelDiscover;
+  discovered_at?: string;
+  /** Read-only: the hub ignores it on save. */
+  last_discovery?: DiscoveryReport;
 }
 
 /** One protocol a managed channel serves, where, and whether direct API calls may use it. */
@@ -322,7 +349,7 @@ export function clearExecutionCatalogCache(): void {
 }
 
 export const refreshExecutionChannelModels = (name: string, revision?: number) =>
-  api<unknown>(`/execution/channels/${enc(name)}/refresh-models`, { method: "POST", json: revision !== undefined ? { revision } : {} });
+  api<{ ok: boolean; revision: number; discovery?: DiscoveryReport }>(`/execution/channels/${enc(name)}/refresh-models`, { method: "POST", json: revision !== undefined ? { revision } : {} });
 
 export const syncExecutionChannelExtension = (name: string, revision?: number) => {
   clearExecutionCatalogCache();

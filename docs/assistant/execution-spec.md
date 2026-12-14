@@ -49,7 +49,7 @@ A managed channel declares:
   `<model>-<level>`), and per protocol an edge: `native`, `bridged_stable` or `bridged_experimental`, with an optional
   wire model id, effort transport and warnings.
 - `model_policy`: `fixed` runs only the listed models; `passthrough` runs any id and the list is a recommendation;
-  `discover` (a path, protocol and refresh) reads the gateway list on explicit refresh or an opted-in save. A channel with no
+  `discover` (a path, protocol, refresh, an optional include / exclude filter and default thinking levels) reads the gateway list on explicit refresh or an opted-in save. A channel with no
   policy is `passthrough` when it lists no models and `fixed` when it lists some, as before the field existed.
 - its usage source (`quota`: a gateway source and the `claude` or `codex` provider).
 
@@ -151,8 +151,29 @@ An unlisted UI `default` placeholder inherits the target route's model. Codex te
 request. Other refresh values are rejected. The standard model path retains the endpoint's API prefix without doubling `/v1`; other explicit paths are
 origin-relative. The Hub uses that endpoint's address, the channel's decrypted stored key,
 headers and proxy; it never resolves a secret-provider reference for discovery. Redirects are refused. A fetch has a
-15-second total timeout, 16-page limit, 4 MiB total response limit and 256 unique-model limit. Requests send `limit=100`
-and the preceding page's `last_id` as `after_id`; a missing, repeated or cycling cursor fails the whole refresh.
+15-second total timeout, 16-page limit, 4 MiB total response limit and a 2,048 unique-model read limit (8 × the
+channel's 256-model limit). Requests send `limit=100` and the preceding page's `last_id` as `after_id`; a missing,
+repeated or cycling cursor fails the whole refresh.
+
+**Filtering and the model limit.** A gateway often lists one id per serving channel or region (`vendor/model`,
+`model-region`), more than anyone picks from. `discover.include` keeps only ids that match one of its patterns and
+`discover.exclude` then skips matching ids (at most 32 patterns each, 128 bytes a pattern; `*` is any run of
+characters, `?` one character; matched case-insensitively against the whole id, vendor prefix included). A filter
+added later also removes the models an earlier refresh brought in that it now skips, unless the owner edited them;
+models the owner added by hand are never filtered. When more than 256 models remain, the refresh keeps 256 instead of
+failing: models the owner added or edited first, then the ones the upstream lists in its order, and models that only
+the previous snapshot had are dropped first. The response's `discovery` and the channel's read-only
+`model_policy.last_discovery` (`{listed, filtered, kept, over_limit, limit, filled}`) say what was kept, so Settings can
+say how many models were left out and point to the filter.
+
+**Thinking levels for models that declare none.** A listed model without `effort` levels (and not `via: "none"`) takes
+the built-in catalog's levels (`models_catalog.go`): its id is looked up as `CatalogModel` does (vendor prefix, date,
+`[1m]`, an unlisted newer generation), then with up to three trailing `-segments` removed one at a time, where a
+segment that starts with a digit (a version, a size, a date) is never removed, so `vendor/claude-opus-5-5-region`
+finds `claude-opus-5-5`. No vendor or channel name is hard-coded; the catalog decides. A model the catalog does not know
+takes the channel's `discover.efforts` / `discover.default_effort` (known levels, each once; the default is one of them),
+and with none set it stays without levels. The filled values are part of the upstream snapshot, so the levels the owner
+ticks or clears by hand afterwards stay theirs on every refresh.
 
 Standard `{data: [{id}]}` lists work without additional metadata. Optional `display_name`, `family`, `protocols`,
 `max_input_tokens`, `max_tokens`, `capabilities` and `effort` enrich the existing channel `models` list. Unknown fields
@@ -319,7 +340,7 @@ on it.
 | `PUT /api/v1/execution/channels/{name}` | `ChannelConfig` plus optional `revision` (409 when the catalog moved on); `{ok, channel, revision}`. `api_key` is the key itself, `api_key_reference` a reference read once ("Channel credentials"). Full role. |
 | `DELETE /api/v1/execution/channels/{name}?revision=` | `{ok, revision}`; 404 for an unknown channel. Full role. |
 | `POST /api/v1/execution/channels/rollback` | `{revision?}`; `{ok, revision}`; 404 with no such point. Full role. |
-| `POST /api/v1/execution/channels/{name}/refresh-models` | `{revision?}`; `{ok, revision}`. Full role; 404 if absent, 409 if stale, 400 on discovery failure with the old list kept. |
+| `POST /api/v1/execution/channels/{name}/refresh-models` | `{revision?}`; `{ok, revision, discovery}` (`discovery`: what the refresh kept, "Model discovery"). Full role; 404 if absent, 409 if stale, 400 on discovery failure with the old list kept. More models than the channel's limit is not a failure. |
 | `POST /api/v1/execution/channels/{name}/rotate-key` | `{revision?}`; `{ok, channel, revision, changed}`; 400 for a key typed in, 404 for an unknown channel, 409 / 503 `launcher_key_unresolved` when the provider does not answer ("Channel credentials"). Full role. |
 | `GET /api/v1/execution/catalog?machine=` | `ExecutionCatalog {runtimes, channels, machines, aliases, verdicts?}`; `aliases` read-only; with `machine`, every runtime × channel pair's verdict there, per listed model and effort (a Claude model listed without levels, or a launcher's own on a channel that lists none, at each level the built-in model catalog knows for it, #19494) |
 | `POST /api/v1/execution/validate` | `ExecutionValidateRequest {spec, machine?}` → `CombinationVerdict` |

@@ -18,7 +18,10 @@ import { ago } from "../../lib/format";
 import { useStore } from "../../lib/store";
 import { Button, Dialog, Loading, Pill, SECRET_INPUT, toast } from "../../ui/atoms";
 import { protocolLabel } from "./RuntimesCard";
-import { Group, SettingsHint } from "./SettingsParts";
+import { Disclosure, Group, SettingsHint } from "./SettingsParts";
+import { discoveryOutcome, hasDiscoveryRules, parsePatterns, patternsText, withDiscoveryRules } from "../../lib/channel-discovery";
+import { EFFORT_LEVELS } from "../../lib/providers";
+import { effortLabel } from "../../lib/routines";
 
 // ── opening one from elsewhere (a read-only launcher alias in Providers) ─────
 
@@ -179,8 +182,14 @@ export function ExecutionChannelsCard({ catalog }: { catalog?: ExecutionCatalog 
     refreshLock.current = true;
     setBusy(true);
     try {
-      await refreshExecutionChannelModels(name, view?.revision);
-      toast(t("execution.models_refreshed"), "ok");
+      const res = await refreshExecutionChannelModels(name, view?.revision);
+      const r = res?.discovery;
+      if (r && discoveryOutcome(r) === "over") {
+        // Not a failure: the hub kept what fits. Say how many it left out and where to choose which.
+        toast(t("execution.models_refreshed_over_limit", { kept: r.kept, listed: r.listed, left: r.over_limit ?? 0, limit: r.limit }), "info");
+      } else if (r?.filtered) {
+        toast(t("execution.models_refreshed_filtered", { kept: r.kept, skipped: r.filtered }), "ok");
+      } else toast(t("execution.models_refreshed"), "ok");
       reload();
     } catch (e) { failed(e); }
     finally { refreshLock.current = false; setBusy(false); }
@@ -329,6 +338,11 @@ export function ExecutionChannelsCard({ catalog }: { catalog?: ExecutionCatalog 
                   </div>
                 </div>
               )}
+              {discoveryOutcome(c.model_policy?.last_discovery) === "over" && (
+                <p data-testid={`channel-over-limit-${c.name}`} className="text-submeta text-ink-3">
+                  {t("execution.discovery_over_limit_note", { kept: c.model_policy?.last_discovery?.kept ?? 0, listed: c.model_policy?.last_discovery?.listed ?? 0, limit: c.model_policy?.last_discovery?.limit ?? 0 })}
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-submeta text-ink-3">{c.share === "selected" ? t("execution.scope_selected", { count: c.scope_machines?.length ?? 0 }) : c.share === "none" ? t("execution.scope_none") : t("execution.scope_all")}</span>
                 <span className="flex-1" />
@@ -429,6 +443,19 @@ export function ChannelEditor({ channel, revision, onClose, onSaved, onConflict 
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [conflict, setConflict] = useState(false);
+  const discover0 = channel?.model_policy?.discover;
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [includeText, setIncludeText] = useState(() => patternsText(discover0?.include));
+  const [excludeText, setExcludeText] = useState(() => patternsText(discover0?.exclude));
+  const [defaultEfforts, setDefaultEfforts] = useState<string[]>(() => discover0?.efforts ?? []);
+  const [defaultEffort, setDefaultEffort] = useState(() => discover0?.default_effort ?? "");
+  const rulesChanged = includeText !== patternsText(discover0?.include) || excludeText !== patternsText(discover0?.exclude) ||
+    defaultEfforts.join() !== (discover0?.efforts ?? []).join() || defaultEffort !== (discover0?.default_effort ?? "");
+  const toggleDefaultEffort = (e: string) => {
+    const next = defaultEfforts.includes(e) ? defaultEfforts.filter((x) => x !== e) : EFFORT_LEVELS.filter((x) => x === e || defaultEfforts.includes(x));
+    setDefaultEfforts(next);
+    if (!next.includes(defaultEffort)) setDefaultEffort("");
+  };
   const set = (patch: Partial<ChannelConfig>) => setDraft((d) => ({ ...d, ...patch }));
   const setEndpoint = (p: string, patch: Partial<ChannelEndpoint>) => set({ endpoints: draft.endpoints.map((e) => (e.protocol === p ? { ...e, ...patch } : e)) });
   const isNew = channel === null;
@@ -447,7 +474,11 @@ export function ChannelEditor({ channel, revision, onClose, onSaved, onConflict 
     setBusy(true);
     setConflict(false);
     try {
-      await saveExecutionChannel({ ...draft, name: draft.name.trim() }, revision);
+      // The rules are sent only when changed, so a channel whose discovery no one configured saves as before.
+      const policy = rulesChanged && draft.model_policy
+        ? { ...draft.model_policy, discover: withDiscoveryRules(draft.model_policy.discover, { include: parsePatterns(includeText), exclude: parsePatterns(excludeText), efforts: defaultEfforts, default_effort: defaultEffort }) }
+        : draft.model_policy;
+      await saveExecutionChannel({ ...draft, model_policy: policy, name: draft.name.trim() }, revision);
       toast(t("execution.channel_saved", { channel: draft.name.trim() }), "ok");
       onSaved();
     } catch (e) {
@@ -556,6 +587,41 @@ export function ChannelEditor({ channel, revision, onClose, onSaved, onConflict 
             <option value="fixed">{t("execution.model_policy_fixed")}</option>
           </select>
         </label>
+        <Disclosure title={t("execution.discovery_rules")} open={rulesOpen} onToggle={() => setRulesOpen((o) => !o)}
+          badge={hasDiscoveryRules(discover0) ? t("execution.discovery_rules_set") : undefined}>
+          <p className="text-submeta text-ink-3">{t("execution.discovery_rules_note")}</p>
+          <label className="block">
+            {label("include", t("execution.discovery_include"))}
+            <textarea data-testid="channel-discovery-include" rows={2} className={`${field} h-auto py-2 font-mono`} value={includeText} disabled={busy}
+              placeholder={t("execution.discovery_include_placeholder")} onChange={(e) => setIncludeText(e.target.value)} spellCheck={false} />
+          </label>
+          <label className="block">
+            {label("exclude", t("execution.discovery_exclude"))}
+            <textarea data-testid="channel-discovery-exclude" rows={2} className={`${field} h-auto py-2 font-mono`} value={excludeText} disabled={busy}
+              placeholder={t("execution.discovery_exclude_placeholder")} onChange={(e) => setExcludeText(e.target.value)} spellCheck={false} />
+          </label>
+          <fieldset className="flex flex-col gap-1.5">
+            <legend className="mb-1 text-label font-medium text-ink-2">{t("execution.discovery_default_efforts")}</legend>
+            <p className="text-submeta text-ink-3">{t("execution.discovery_default_efforts_note")}</p>
+            <div role="group" aria-label={t("execution.discovery_default_efforts")} className="flex flex-wrap gap-1">
+              {EFFORT_LEVELS.map((e) => (
+                <button key={e} type="button" data-testid={`channel-default-effort-${e}`} aria-pressed={defaultEfforts.includes(e)} disabled={busy} onClick={() => toggleDefaultEffort(e)}
+                  className={defaultEfforts.includes(e) ? "touch-hit h-6 whitespace-nowrap rounded-chip bg-accent-tint px-2 text-label font-medium text-accent" : "touch-hit h-6 whitespace-nowrap rounded-chip bg-inset px-2 text-label text-ink-3 shadow-hairline hover:text-ink-2"}>
+                  {effortLabel(e)}
+                </button>
+              ))}
+            </div>
+            {defaultEfforts.length > 0 && (
+              <label className="flex items-center gap-2 text-meta text-ink-2">
+                <span className="whitespace-nowrap">{t("execution.discovery_default_effort")}</span>
+                <select data-testid="channel-default-effort" className={field} value={defaultEffort} disabled={busy} onChange={(e) => setDefaultEffort(e.target.value)}>
+                  <option value="">{t("execution.automatic")}</option>
+                  {defaultEfforts.map((e) => <option key={e} value={e}>{effortLabel(e)}</option>)}
+                </select>
+              </label>
+            )}
+          </fieldset>
+        </Disclosure>
         <fieldset className="flex flex-col gap-1">
           <legend className="mb-1 text-label font-medium text-ink-2">{t("execution.channel_scope")}</legend>
           <select className={field} value={draft.share || "all"} disabled={busy} onChange={(e) => set({ share: e.target.value })}>
