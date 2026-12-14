@@ -34,6 +34,8 @@ data class SessionListFilter(
     val parentMachineId: String? = null,
     /** Merged group namespaces with botmux hidden. A single Hub always uses its plain (null) namespace. */
     val hiddenBotmuxHubs: Set<String?> = emptySet(),
+    /** Include directory-hidden sessions (`include_hidden=1`) for explicit hidden-session inspection. */
+    val includeHidden: Boolean = false,
 ) {
     fun forHub(namespace: String?) = copy(hiddenBotmuxHubs = if (namespace in hiddenBotmuxHubs) setOf(null) else emptySet())
 }

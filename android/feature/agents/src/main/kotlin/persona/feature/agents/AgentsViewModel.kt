@@ -77,6 +77,7 @@ internal data class AgentsPageState(
     /** The tap this page was built from. A throttled page from before the tap carries an older one (#9600). */
     val tapEpoch: Int = 0,
     val hiddenSessions: Set<SessionKey> = emptySet(),
+    val includeHidden: Boolean = false,
 )
 
 /**
@@ -153,7 +154,14 @@ internal class AgentsViewModel(
     private val messageIds = mutableMapOf<String, String>()
     private var changing = false
     private val settings = MutableStateFlow(AgentListSettings())
+    private val includeHidden = MutableStateFlow(false)
     private val seenVisit = MutableStateFlow(SeenVisit())
+
+    /** Temporarily includes or excludes directory-hidden sessions in this Agents list (#26541). */
+    fun toggleIncludeHidden() {
+        includeHidden.update { !it }
+        tapWake.update { it + 1 }
+    }
     private val workspaceCatalog = AgentsWorkspaceCatalog()
     private val workspaceRefresh = MutableStateFlow(0)
 
@@ -351,14 +359,17 @@ internal class AgentsViewModel(
         listPreferences.combine(repository.listStatus) { prefs, status -> prefs to status },
         combine(settings, groupFilter, assistant, visibleChat, heldChat.combine(finishedChat, ::HeldChats)) { settings, group, assistant, visible, held -> HeldInputs(settings, group, assistant, visible, held) }
             .combine(workspaceCatalog.listed) { inputs, workspaces -> ListInputs(inputs.settings, inputs.group, inputs.assistant, inputs.visible, inputs.held, workspaces) }
-            .combine(seenVisit, ::Pair),
-        combine(operationState, todosFlow.combine(directionsFlow, ::Pair), todosSupportedFlow, ::Triple)) { hubSessions, hubMachines, (localPrefs, pagination), (inputs, visit), (ops, todosAndTree, todosSupported) ->
+            .combine(seenVisit.combine(includeHidden, ::Pair), ::Pair),
+        combine(operationState, todosFlow.combine(directionsFlow, ::Pair), todosSupportedFlow, ::Triple)) { hubSessions, hubMachines, (localPrefs, pagination), (inputs, visitAndHidden), (ops, todosAndTree, todosSupported) ->
         val (settings, group, assistant, visible, held, workspaces) = inputs
+        val (visit, showHidden) = visitAndHidden
         val (todos, directions) = todosAndTree
         val now = Instant.now()
+        // Directory-hidden sessions stay excluded until "Include hidden sessions" is toggled on (#26541).
+        val directoryScoped = if (showHidden) hubSessions else hubSessions.filterNot { it.hiddenByDirectory }
         // The current assistant's (the hub's lists are every manager's, each row with its own).
-        val (hiddenSessions, visibleSessions) = if (localPrefs.hiddenBotmuxHubs.isEmpty()) emptyList<Session>() to hubSessions
-            else hubSessions.partition(localPrefs::hides)
+        val (hiddenSessions, visibleSessions) = if (localPrefs.hiddenBotmuxHubs.isEmpty()) emptyList<Session>() to directoryScoped
+            else directoryScoped.partition(localPrefs::hides)
         val everySession = if (assistant == null) visibleSessions else visibleSessions.filter { assistant.ownsOn(it.machineId, it.manager) }
         val everyMachine = if (assistant == null) hubMachines else hubMachines.filter { assistant.ownsOn(it.id, it.manager) }
         val source = if (group == null) everySession else everySession.filter { group.admits(it.machineId) }
@@ -403,7 +414,7 @@ internal class AgentsViewModel(
             requested.copy(quick = AgentQuickFilter.All, kept = emptySet())
         } else requested
         val context = listOf(prefs.range, effective.grouping, effective.sort, hidden, hideAgentHubs, effective.revealAgentIntroducedUnread, effective.quick, effective.query, effective.machineFilter,
-            prefs.pins, todos, directions, effective.workspaces, effective.spaceOrder)
+            prefs.pins, todos, directions, effective.workspaces, effective.spaceOrder, showHidden)
         if (context != previousContext) previous = null
         previousContext = context
         val effectiveScope = visitScope.copy(quick = effective.quick)
@@ -449,7 +460,8 @@ internal class AgentsViewModel(
                 it.copy(heldInList = it.id == heldSession).placingSeenRow(visitPlaces[it.id], prefs.mutes)
             }), pagination.spaceOrder)
             state.copy(spaces = spaces, spacesById = spacesByGroup(result, prefs.grouping, spaces), directionsAvailable = directions != null,
-                tapEpoch = maxOf(effective.tapEpoch, ops.tapEpoch), hiddenSessions = hiddenSessions.mapTo(mutableSetOf()) { it.key })
+                tapEpoch = maxOf(effective.tapEpoch, ops.tapEpoch), hiddenSessions = hiddenSessions.mapTo(mutableSetOf()) { it.key },
+                includeHidden = showHidden)
         }
     // The app (listContext set) builds only from the latest inputs and redraws at most every PAGE_MILLIS: with an
     // accessibility service on, Compose diffs the whole semantics tree on each recomposition, and one per pushed
@@ -521,14 +533,20 @@ internal class AgentsViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0), AgentsPageState())
 
     /** Network filters reset the frozen cursor; the repository discards responses from an older selection. */
-    private val remoteFilter = combine(settings, groupFilter, listPreferences.map { it.hiddenBotmuxHubs to it.seenRows }.distinctUntilChanged()) { settings, group, (hidden, seenRows) ->
+    private val remoteFilter = combine(
+        settings,
+        groupFilter,
+        listPreferences.map { it.hiddenBotmuxHubs to it.seenRows }.distinctUntilChanged(),
+        includeHidden,
+    ) { settings, group, (hidden, seenRows), showHidden ->
         // The Unread view can keep a row after the hub counts it as seen. Its complete membership includes those rows.
         val state = settings.quick.state?.wire.takeUnless { settings.quick == AgentQuickFilter.Unread && seenRows == AgentSeenRows.Stay }
         SessionListFilter(state = state, machineId = settings.machineFilter.takeIf { it.isNotEmpty() },
             // Range, assistant exclusion, host and preference membership are local until #6108 is implemented.
             // A generic server total is not the number of rows this page admits.
             query = hubQuery(settings.query), requiresCompleteMembership = true,
-            hiddenBotmuxHubs = group?.let { hidden.intersect(setOf(it.namespace)) } ?: hidden) to group
+            hiddenBotmuxHubs = group?.let { hidden.intersect(setOf(it.namespace)) } ?: hidden,
+            includeHidden = showHidden) to group
     }.distinctUntilChanged()
 
     fun countMachine(machine: AgentMachineGroup) = requestGroupCounts("machine:${machine.machine.id}",

@@ -678,9 +678,7 @@ internal fun AgentsScreen(
                     value = pluralStringResource(R.plurals.agents_mark_all_read_count, markAll.unread.size, markAll.unread.size),
                     chevron = false, onClick = { confirmRead = markAll })
             }
-            if (closeSpace?.pendingUndo != null) item("close-space-undo") {
-                CloseSpaceUndoBanner(closeSpace, Modifier.padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.xs))
-            }
+            if (closeSpace?.pendingUndo != null) item("close-space-undo") { CloseSpaceUndoBanner(closeSpace, Modifier.padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.xs)) }
             if (firstPageIncomplete) item("initial-state") {
                 if (page.pagination.failed) JNotice(
                     text = stringResource(persona.core.designsystem.R.string.designsystem_load_failed),
@@ -723,6 +721,7 @@ internal fun AgentsScreen(
             if (starPrompt != null && starState != null && page.loaded && page.list.groups.isEmpty() && firstRun && showsStarPill(starState)) {
                 item("star-pill") { StarPill(onStar = { starPrompt.star(context) }, onHide = starPrompt::hidePill) }
             }
+            agentsDirectoryBarItem(sidebar != null, page, model::toggleIncludeHidden)
             if (page.pagination.hasPrevious) item("sessions-previous", contentType = "pagination") {
                 JTextButton(stringResource(R.string.agents_page_previous), model::loadPrevious)
             }
@@ -894,16 +893,16 @@ internal fun AgentsScreen(
                             SlotRow(row, names[row.session.machineId], infoWithDelivery, now, page.preferences.compact,
                                 row.id in page.preferences.pins.sessions, page.preferences.mutes.mutes(row),
                                 depth = slot?.level ?: entry.depth, position = if (slot != null) GroupPosition(true, entry.last) else GroupPosition(entry.first, entry.last),
-                                located = entry.located,
+                                located = entry.located || page.preferences.grouping == AgentGrouping.Recent,
                                 onOpen = { openRow(row) }, menuItems = { rowMenu(row, entry.nested) },
                                 onClose = closeSwipe(row, operations.busy) { operationDialog = AgentOperationDialog.Close(row.session) },
                                 launcher = entry.launcher, branch = entry.branch, hideState = entry.inStateSection,
                                 requestCount = cardCounts[row.session.key] ?: 0, card = requestCards[row.session.key],
-                                mixesComputers = mixesComputers, showHost = showHost, style = page.preferences.rowStyle,
+                                mixesComputers = mixesComputers || page.preferences.grouping == AgentGrouping.Recent, showHost = showHost, style = page.preferences.rowStyle,
                                 preferHerdrTabName = page.preferences.prefersHerdrTabName(row.session),
                                 heldChildren = heldChildrenByParent[row.session.key].orEmpty(),
                                 onOpenSubagents = { openRowSubagents(row) },
-                                sideUnread = sideUnread, onOpenSide = { side -> model.opened(row); open(side) })
+                                sideUnread = sideUnread, onOpenSide = { side -> model.opened(row); open(side) }, directDirectory = page.preferences.grouping == AgentGrouping.Recent)
                             }
                         }
                     }
@@ -1614,6 +1613,8 @@ internal fun SlotRow(
     sideUnread: UnreadSideSummary? = null,
     /** Opens the named unread side session directly in one tap (#13524). */
     onOpenSide: ((SessionKey) -> Unit)? = null,
+    /** Flat Agents directory row (#26541): always names the computer, shows a fallback preview, and uses pending-approval plurals. */
+    directDirectory: Boolean = false,
 ) {
     var menu by remember { mutableStateOf(false) }
     val session = row.session
@@ -1650,7 +1651,10 @@ internal fun SlotRow(
         selected = isSessionSelected(LocalDetailKey.current, session.key),
         // What its card asks while it needs you, else why its host says it waits or stopped, where its work stands, its last words.
         // When only folded side sessions are unread, omit the parent's own already-seen preview so the side line stands in its place (#13524).
-        preview = if (sideUnread?.replacesPreview == true) null else session.rowLine(card, now, muted)?.text(), time = relativeTime(agentResources(), row.updatedAt, now),
+        preview = if (sideUnread?.replacesPreview == true) null else {
+            session.rowLine(card, now, muted)?.text()?.takeIf { it.isNotBlank() }
+                ?: if (directDirectory) stringResource(R.string.agents_dir_no_messages) else null
+        }, time = relativeTime(agentResources(), row.updatedAt, now),
         // Codex, a compatible CLI or what the hub calls a runtime's agent ("DSH"); a session with a source names it in its facts instead.
         agent = session.agentLabel.takeIf { !session.isClaude && source == null },
         statusText = content.stateWord?.text(),
@@ -1675,7 +1679,8 @@ internal fun SlotRow(
                 session.todo?.let { add(RowFact(stringResource(R.string.agents_row_todo, it.title))) }
                 if (primaryTab == null) slotLabel?.let { add(RowFact(it)) }
             }
-            if (requestCount > 0) add(RowFact(pluralStringResource(R.plurals.agents_row_requests, requestCount, requestCount), caution = true))
+            if (session.hiddenByDirectory) add(RowFact(stringResource(R.string.agents_hidden_badge)))
+            if (requestCount > 0) add(RowFact(pluralStringResource(if (directDirectory) R.plurals.agents_dir_pending_approvals else R.plurals.agents_row_requests, requestCount, requestCount), caution = true))
             session.loop?.let { add(RowFact(it.nextRunLabel(agentResources(), now))) }
             // a running workflow is in background too: counted once (#2935)
             session.backgroundCount.takeIf { it > 0 }?.let { add(RowFact(stringResource(R.string.agents_row_background, it))) }

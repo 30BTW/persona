@@ -8,6 +8,7 @@
     <string name="chat_session_review_busy">Agent が実行中、起動中、または別の回答を待っています</string>
     <string name="chat_session_review_running">レビューはすでに実行中です</string>
     <string name="chat_session_review_no_change">レビューする変更はありません</string>
+    <string name="chat_session_review_not_git">Git リポジトリが必要です</string>
     <string name="chat_session_review_checking">レビューできるか確認しています…</string>
     <string name="chat_session_review_starting">レビューを開始しています…</string>
     <string name="chat_session_review_requested">レビューをリクエストしました</string>

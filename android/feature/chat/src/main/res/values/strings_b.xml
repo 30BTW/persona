@@ -237,6 +237,7 @@
     <string name="chat_request_unsupported">This request can\'t be handled on the phone yet. Check and handle it on the computer.</string>
     <string name="chat_request_terminal_help">Using the terminal</string>
     <string name="chat_request_dismiss">Leave to computer</string>
+    <string name="chat_request_dismiss_hint">Closes this card without answering or declining. Reply in your computer\'s terminal.</string>
     <string name="chat_terminal_help_title">Handle on the computer</string>
     <string name="chat_terminal_help_text">Open the terminal on this session\'s computer, check the current question, then act.</string>
     <string name="chat_terminal_help_ok">Got it</string>

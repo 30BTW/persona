@@ -1604,6 +1604,16 @@ data class Delegate(
     val links: List<TodoCardLink>? = null,
 )
 
+/** Node's static assessment of a command submitted through a command gate; absent on older hubs. */
+@Serializable
+data class GatedCommandSummary(
+    val risk: String = "",
+    val script: Boolean = false,
+    val references: List<String> = emptyList(),
+    @SerialName("line_count") val lineCount: Int = 0,
+    @SerialName("local_files") val localFiles: Boolean = false,
+)
+
 @KeepGeneratedSerializer
 @Serializable(with = InteractionSerializer::class)
 data class Interaction(
@@ -1712,6 +1722,14 @@ data class Interaction(
     @SerialName("review_content_hash") val reviewContentHash: String? = null,
     /** Optional display evidence for a question. Kept as JSON so invalid evidence cannot discard the question. */
     @SerialName("context_view") val contextView: JsonElement? = null,
+    /** Node gate assessment for a gated shell command; absent on ordinary cards and older hubs. */
+    @SerialName("gated_command") val gatedCommand: GatedCommandSummary? = null,
+    /** Manager's shell-grammar proof that the command only reads; absent on older hubs. */
+    @SerialName("read_only_command") val readOnlyCommand: Boolean? = null,
+    /** True when the hub knows this permission card performs an outward write; absent on older hubs. */
+    @SerialName("outward_write") val outwardWrite: Boolean? = null,
+    /** Server-stamped classification for built-in approvals; absent on older hubs and ordinary tool cards. */
+    @SerialName("decision_class") val decisionClass: String? = null,
 ) {
     /** True when this card is an independent review card (`persona_session_review`). */
     val isSessionReview: Boolean get() = kind == "question" && toolName == SESSION_REVIEW_TOOL

@@ -123,6 +123,8 @@ internal data class NewAgentState(
     val pickedTier: PickerTier? = null,
     /** Where a start that keeps the default opens, as the hub says (#17650, [opensAsOrcaChat]); null: where it always did. */
     val defaultOpens: persona.core.contracts.api.DefaultOpens? = null,
+    /** Machine-level default launcher and optional default permission mode from `GET /launchers` (#26541). */
+    val launcherDefault: LauncherDefault? = null,
     val recent: List<AgentRecentDirectory> = emptyList(),
     val browser: AgentDirectories? = null,
     val browsing: Boolean = false,
@@ -252,6 +254,28 @@ internal data class NewAgentState(
     val modelLauncher: String get() = if (following) configuredLauncher?.name.orEmpty() else selection.launcher
     /** [modelLauncher] as this computer lists it; null before its launchers are read or when it lists no such one. */
     val runningLauncher: AgentLauncher? get() = launchers.firstOrNull { it.name == modelLauncher }
+    /**
+     * Effective permission mode when "Launcher default" (`""`) is selected (#26541, #26611).
+     * Reads `default_permission_mode` from the active launcher (falling back to the machine's
+     * default launcher or `default.permission_mode` when following defaults). Null on older hubs.
+     */
+    val resolvedDefaultPermissionMode: String? get() {
+        val active = runningLauncher?.defaultPermissionMode?.trim()?.takeIf { it.isNotEmpty() }
+        if (active != null) return active
+        val configured = if (following) configuredLauncher?.defaultPermissionMode?.trim()?.takeIf { it.isNotEmpty() } else null
+        if (configured != null) return configured
+        val defaultLauncherName = launcherDefault?.provider?.removePrefix("launcher.")?.takeIf { it.isNotEmpty() }
+        val fallbackLauncher: AgentLauncher? = if (following && runningLauncher == null) {
+            defaultLauncherName?.let { name -> launchers.firstOrNull { it.name == name } }
+                ?: launchers.firstOrNull()
+        } else {
+            null
+        }
+        val fallbackLauncherMode = fallbackLauncher?.defaultPermissionMode?.trim()?.takeIf { it.isNotEmpty() }
+        if (fallbackLauncherMode != null) return fallbackLauncherMode
+        val sameAsDefault = runningLauncher == null || defaultLauncherName == null || runningLauncher?.name == defaultLauncherName
+        return if (sameAsDefault) launcherDefault?.permissionMode?.trim()?.takeIf { it.isNotEmpty() } else null
+    }
     /** A separately registered runtime can also call its agent omp. Its advertised catalogue and options belong to it. */
     val ompCli: Boolean get() = runningLauncher?.let {
         it.agentType == "omp" && (it.source in nativeLauncherSources || ProtocolCompatibility.managedProvider(it.source))
@@ -548,7 +572,7 @@ internal class NewAgentViewModel(
         hostJob?.cancel()
         hostLists.clear()
         hostCarry = null
-        mutable.update { it.copy(machineId = id, startMachine = machine, selection = AgentDefaults(), launchers = emptyList(), unavailable = emptyList(), defaultOpens = null,
+        mutable.update { it.copy(machineId = id, startMachine = machine, selection = AgentDefaults(), launchers = emptyList(), unavailable = emptyList(), defaultOpens = null, launcherDefault = null,
             tiers = emptyList(), profile = null, pickedTier = null, recent = emptyList(),
             browser = null, browsing = false, loading = true, error = null, models = NewAgentModels(), model = "", pickedSetup = null,
             workspaces = emptyList(), workspace = null, folderBeforeWorkspace = "", providerMode = "", providerEffort = "", orchestrator = null,
@@ -590,6 +614,7 @@ internal class NewAgentViewModel(
                         ?: dirs.path
                     it.copy(loading = false, launchers = launchers, unavailable = listed.unavailable,
                         tiers = listed.tiers, profile = listed.tiersProfile, pickedTier = null, defaultOpens = listed.defaultOpens,
+                        launcherDefault = listed.default,
                         recent = dirs.recent.take(6), modelConfig = config,
                         selection = defaults.copy(cwd = it.space?.cwd ?: prefilledCwd ?: fallbackCwd,
                             launcher = launcher),
@@ -874,7 +899,7 @@ internal class NewAgentViewModel(
         val title = current.launchers.firstOrNull { it.name == held.launcher }?.title ?: held.launcher
         mutable.update {
             val listedNow = it.copy(hostLoading = false, launchers = launchers, unavailable = listed.unavailable, tiers = listed.tiers,
-                profile = listed.tiersProfile, defaultOpens = listed.defaultOpens, launchersHost = host,
+                profile = listed.tiersProfile, defaultOpens = listed.defaultOpens, launcherDefault = listed.default, launchersHost = host,
                 hostUnread = false, error = it.error.takeUnless { _ -> it.hostUnread })
             when (fit) {
                 NewAgentHost.Fit.Keep -> listedNow

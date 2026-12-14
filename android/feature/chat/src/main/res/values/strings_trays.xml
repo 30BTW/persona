@@ -157,4 +157,12 @@
         <item quantity="other">%1$d days</item>
     </plurals>
     <string name="chat_tray_parked_waiting_age">Waiting %1$s</string>
+    <string name="chat_tray_hint_needs">Questions and approvals waiting for you — tap to open</string>
+    <string name="chat_tray_hint_needs_empty">Nothing waiting for your answer right now</string>
+    <string name="chat_tray_hint_running">Agents and tasks currently working — tap to view progress</string>
+    <string name="chat_tray_hint_running_empty">Nothing in progress right now</string>
+    <string name="chat_tray_hint_parked">Paused tasks waiting for a later step — tap to view</string>
+    <string name="chat_tray_hint_finished">Recently completed work — tap to view</string>
+    <string name="chat_tray_hint_held">Notifications held during low-distraction mode — tap to view</string>
+    <string name="chat_tray_hint_to_decide">Pending questions and approvals in this chat — tap to open</string>
 </resources>

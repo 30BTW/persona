@@ -230,6 +230,7 @@
     <string name="chat_request_unsupported">このリクエストはまだスマートフォンで対応できません。コンピューターで確認して対応してください。</string>
     <string name="chat_request_terminal_help">ターミナルでの対応</string>
     <string name="chat_request_dismiss">コンピューターに任せる</string>
+    <string name="chat_request_dismiss_hint">回答や拒否をせずにカードを閉じます。コンピューターのターミナルで回答できます。</string>
     <string name="chat_terminal_help_title">コンピューターで対応</string>
     <string name="chat_terminal_help_text">このセッションのコンピューターでターミナルを開き、現在の質問を確認してから操作してください。</string>
     <string name="chat_terminal_help_ok">OK</string>

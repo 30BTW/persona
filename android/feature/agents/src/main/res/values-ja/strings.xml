@@ -61,7 +61,7 @@
         <item quantity="other">スペース%1$d個</item>
     </plurals>
     <plurals name="agents_count_sessions">
-        <item quantity="other">セッション%1$d個</item>
+        <item quantity="other">%1$d 件のセッション</item>
     </plurals>
     <string name="agents_count_pair">%1$s、%2$s</string>
     <string name="agents_flag_space_pinned">ピン留め中のスペース</string>

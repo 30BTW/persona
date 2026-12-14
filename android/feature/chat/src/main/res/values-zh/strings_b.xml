@@ -230,6 +230,7 @@
     <string name="chat_request_unsupported">这个请求还不能在手机上处理。到电脑上看一下再处理。</string>
     <string name="chat_request_terminal_help">终端处理说明</string>
     <string name="chat_request_dismiss">交给电脑处理</string>
+    <string name="chat_request_dismiss_hint">收起这张卡片，不会提交答案或拒绝请求。你可以在电脑的终端里回答。</string>
     <string name="chat_terminal_help_title">在电脑上处理</string>
     <string name="chat_terminal_help_text">请打开这个会话所在电脑的终端，核对当前问题后操作。</string>
     <string name="chat_terminal_help_ok">知道了</string>

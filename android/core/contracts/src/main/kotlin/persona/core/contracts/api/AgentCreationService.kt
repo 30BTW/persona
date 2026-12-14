@@ -297,6 +297,8 @@ data class AgentLauncher(
     @SerialName("supervision_policy") val supervisionPolicy: Boolean = false,
     /** Whether the node can start this launcher inside an existing shell pane (`panes.agent`, #5504). */
     @SerialName("run_here") val runHere: Boolean = false,
+    /** Effective permission mode when a new agent starts with "Launcher default"; absent on older hubs. */
+    @SerialName("default_permission_mode") val defaultPermissionMode: String? = null,
 ) {
     /** What people read for it: its display name, else its startup name (the web's `providerTitle`). */
     val title: String get() = launcherTitle(name, agentType, displayName?.trim()?.takeIf(String::isNotEmpty), baseUrl, source)
@@ -322,8 +324,11 @@ object AgentLauncherSerializer : JsonTransformingSerializer<AgentLauncher>(Agent
         val agent = sequenceOf("agent_type", "agent").mapNotNull { fields[it] as? JsonPrimitive }
             .firstOrNull { it != JsonNull && it.content.isNotEmpty() } ?: JsonPrimitive("claude")
         val modes = fields["permission_modes"]
-        val kept = if (modes == null || (modes is JsonArray && modes.all { it is JsonPrimitive && it.isString })) fields
+        val keptModes = if (modes == null || (modes is JsonArray && modes.all { it is JsonPrimitive && it.isString })) fields
             else fields - "permission_modes"
+        val defaultPerm = keptModes["default_permission_mode"]
+        val kept = if (defaultPerm == null || defaultPerm is JsonNull || (defaultPerm is JsonPrimitive && defaultPerm.isString)) keptModes
+            else keptModes - "default_permission_mode"
         return JsonObject((kept - "agent_type") + ("agent" to agent))
     }
 }
@@ -399,6 +404,7 @@ data class LauncherDefault(
     val provider: String = "",
     val model: String? = null,
     val effort: String? = null,
+    @SerialName("permission_mode") val permissionMode: String? = null,
     val orchestrator: OrchestratorConfig? = null,
     @SerialName("model_source") val modelSource: String? = null,
 )

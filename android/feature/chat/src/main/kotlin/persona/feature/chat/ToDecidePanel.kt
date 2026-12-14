@@ -70,7 +70,8 @@ internal fun ToDecideEntry(ids: List<String>, state: ToDecideState, showing: Boo
         else stringResource(R.string.chat_to_decide_arrived, arrived)
     AssistantTrayEntry(title, ids.size, AssistantTrayTone.Pending, showing,
         stringResource(if (showing) R.string.chat_tray_expanded else R.string.chat_tray_collapsed),
-        { if (showing) state.collapse(ids) else onShow() }, Modifier.testTag("assistant-entry-to-decide"))
+        { if (showing) state.collapse(ids) else onShow() }, Modifier.testTag("assistant-entry-to-decide"),
+        hint = stringResource(R.string.chat_tray_hint_to_decide))
 }
 
 @Composable
@@ -163,7 +164,8 @@ internal fun ToDecidePanel(
         }
     ) {
         val reviewKicker = reviewModel?.let { sessionReviewKicker(it) }
-        val dockHeadline = toDecideReviewHeadline(reviewModel, request.headline.text())
+        val fallbackTitle = if (request.kind == "permission") semanticPermissionTitle(request) else request.headline.text()
+        val dockHeadline = toDecideReviewHeadline(reviewModel, fallbackTitle)
         val dockKicker = if (compactDock) null else toDecideReviewKicker(card.title, reviewKicker)
         if (ids.size > 1 && !compactDock) ToDecidePosition(ids.size, index, select)
         key(request.id) {
@@ -178,7 +180,8 @@ internal fun ToDecidePanel(
         }
     }
     if (full) {
-        val fullTitle = toDecideReviewHeadline(reviewModel, request.headline.text())
+        val fullFallbackTitle = if (request.kind == "permission") semanticPermissionTitle(request) else request.headline.text()
+        val fullTitle = toDecideReviewHeadline(reviewModel, fullFallbackTitle)
         JSheet(onDismiss = { full = false }, title = fullTitle) {
             Column(Modifier.fillMaxHeight().imePadding()) {
                 if (ids.size > 1) ToDecidePosition(ids.size, index, select)

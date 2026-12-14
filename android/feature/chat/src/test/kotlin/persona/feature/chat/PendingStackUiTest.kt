@@ -129,6 +129,9 @@ class PendingStackUiTest {
         val inCard = hasAnyAncestor(hasTestTag("pending-card-prepared"))
         rule.onNode(hasText("Allow") and inCard).assertIsEnabled().performClick()
         settle()
+        // Opaque Bash permission without a recognized command requires two-tap confirmation (#26541).
+        rule.onNode(hasTestTag("permission-confirm-submit") and inCard).assertIsEnabled().performClick()
+        settle()
         assertEquals(listOf(retained.id to Resolution(allow = true)), answers)
     }
 

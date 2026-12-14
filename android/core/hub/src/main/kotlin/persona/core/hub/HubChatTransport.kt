@@ -150,6 +150,7 @@ class HubChatTransport internal constructor(
             filter.source?.let { addQueryParameter("source", it) }
             filter.provider?.let { addQueryParameter("provider", it) }
             if (null in filter.hiddenBotmuxHubs) addQueryParameter("exclude_pane_source", "feishu")
+            if (filter.includeHidden) addQueryParameter("include_hidden", "1")
             if (filter.query.isNotEmpty()) addQueryParameter("q", filter.query)
             cursor?.let { addQueryParameter("cursor", it) }
             since?.let { addQueryParameter("since", it) }

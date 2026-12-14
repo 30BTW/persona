@@ -265,7 +265,9 @@ object SessionModes {
      * The header's tone and symbol for [session]'s mode: a listed session's own approval as a mode not known, in no tone
      * under the plain permissions shield, never the raised hand.
      */
-    fun headerTone(session: Session): ModeTone = headerTone(current(session).takeUnless { ownApproval(session) })
+    fun headerTone(session: Session): ModeTone =
+        if (session.bypassPending) ModeTone.AllowsAllPending
+        else headerTone(current(session).takeUnless { ownApproval(session) })
     fun headerIcon(session: Session): PhIcon = headerIcon(current(session).takeUnless { ownApproval(session) })
 
     /**
@@ -537,13 +539,14 @@ internal fun ChatModeBar(
     val models = lists.list(machine, launcher, host)
     val running = AgentModelPanel.currentModelRow(models.list?.models.orEmpty(), session?.model)
     val bypass = session?.permissionMode == SessionModes.BYPASS
+    val bypassPending = session?.bypassPending == true
     val ultracodeOffered = Ultracode.offered(session, LocalHubFeatures.current)
     var ultracodeAsk by remember(session?.key) { mutableStateOf<Ultracode.Ask?>(null) }
     val latest by rememberUpdatedState(session)
     LaunchedEffect(session, ultracodeAsk) { ultracodeAsk?.let { ask -> if (session != null && Ultracode.spent(session, ask)) ultracodeAsk = null } }
-    // Allow Everything in the danger red, as the header, iOS and the web (#3957); amber read as Working.
+    // Keep Full access calm at rest; reserve danger tint strictly for pending switches requiring attention (#26541).
     JIconButton(PhIcons.SlidersHorizontal, stringResource(if (bypass) R.string.chat_modes_button_bypass else R.string.chat_modes_button), { open = true },
-        tint = if (bypass) PersonaTheme.palette.danger.text else null)
+        tint = if (bypassPending) PersonaTheme.palette.danger.text else null)
     var asked by remember(session?.key) { mutableStateOf<Pair<SessionModes.Confirmation, String>?>(null) }
     asked?.let { (kind, mode) ->
         if (session != null) ModeConfirmDialog(kind, mode, onDismiss = { asked = null }, note = SessionModes.bypassNote(session)?.let { stringResource(it) }) {
@@ -775,15 +778,22 @@ internal fun HeaderModeButton(
     val editable = state.available && online && switchable
     // A restart into Allow Everything that waits for the turn (#6513): the button keeps the mode the agent runs in and says it.
     val pending = SessionModes.pendingNote(session, resources)
+    val options = SessionModes.switchable(session)
+    val currentDetail = options.firstOrNull { it.id == mode }?.detail(resources)?.takeIf { it.isNotBlank() }
     fun change(to: String) {
         changing = true
         state.run(session, ChatAction.Modes(permissionMode = to)) { changing = false }
     }
     Box {
-        JModeButton(SessionModes.headerIcon(session), SessionModes.headerTone(session),
-            pending?.let { words + resources.getString(R.string.chat_modes_hint_separator) + it } ?: words, { open = true },
-            Modifier.testTag("chat-mode"), changing = changing)
-        val options = SessionModes.switchable(session)
+        JModeButton(
+            SessionModes.headerIcon(session),
+            SessionModes.headerTone(session),
+            pending?.let { words + resources.getString(R.string.chat_modes_hint_separator) + it } ?: words,
+            { open = true },
+            Modifier.testTag("chat-mode"),
+            changing = changing,
+            stateDescription = pending ?: currentDetail,
+        )
         val actions = options.mapIndexed { i, option ->
             JAction(option.title(resources), checked = option.id == mode, enabled = editable, subtitle = option.detail(resources).ifEmpty { null },
                 section = if (i == 0) words else null) {
@@ -792,8 +802,9 @@ internal fun HeaderModeButton(
         } + listOfNotNull(SessionModes.bypassUnavailable(session)?.let { option ->
             JAction(option.title(resources), enabled = false, subtitle = option.detail(resources)) {}
         })
-        // Why nothing can be picked: not running (or a runtime that can't), or the hub out of reach; else a restart that waits.
-        val baseNote = if (!editable) stringResource(if (!switchable) R.string.chat_modes_locked else R.string.chat_modes_offline) else pending
+        // Why nothing can be picked: not running (or a runtime that can't), or the hub out of reach; else a restart that waits or the mode's plain explanation.
+        val baseNote = if (!editable) stringResource(if (!switchable) R.string.chat_modes_locked else R.string.chat_modes_offline)
+        else pending ?: currentDetail
         val autoNote = SessionModes.autoDegradedNote(session)?.let { stringResource(it) }
         JMenu(open, { open = false }, actions, content = if (baseNote == null && autoNote == null) null else ({
             Column(Modifier.padding(horizontal = MenuTokens.itemPadding, vertical = MenuTokens.sectionPadding),

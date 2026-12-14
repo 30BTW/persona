@@ -150,4 +150,12 @@
         <item quantity="other">%1$d日</item>
     </plurals>
     <string name="chat_tray_parked_waiting_age">%1$s 待機中</string>
+    <string name="chat_tray_hint_needs">確認や承認待ちの項目 — タップして開く</string>
+    <string name="chat_tray_hint_needs_empty">現在、対応待ちの項目はありません</string>
+    <string name="chat_tray_hint_running">現在進行中のタスクとエージェント — タップして進捗を表示</string>
+    <string name="chat_tray_hint_running_empty">現在、進行中の作業はありません</string>
+    <string name="chat_tray_hint_parked">次のステップ待ちで一時停止中のタスク — タップして表示</string>
+    <string name="chat_tray_hint_finished">最近完了した作業 — タップして表示</string>
+    <string name="chat_tray_hint_held">通知抑制モードで保留中の通知 — タップして表示</string>
+    <string name="chat_tray_hint_to_decide">このチャットで保留中の質問や承認 — タップして開く</string>
 </resources>

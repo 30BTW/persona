@@ -228,6 +228,7 @@ internal fun Interaction.isLocalDiscard(blocked: String?): Boolean =
 private fun Interaction.cardTitle(): String = when {
     isCommandInputPermission -> stringResource(R.string.chat_command_input_waiting)
     dialog?.commandAsk != null -> stringResource(R.string.chat_command_ask_title, agentDisplayName ?: "Claude")
+    kind == "permission" && !isSecretRun && !isSecretHandoff -> semanticPermissionTitle(this)
     kind == "question" && format == "markdown" -> headline.text().let { title ->
         remember(title) { plainMarkdown(questionDisplayMarkdown(title).replace(QUESTION_MARKUP_BOUNDARY, "")) }
     }
@@ -365,24 +366,7 @@ internal fun InteractionForm(
                 canAllow = AnswerBuilder.build(interaction, AnswerAction.Allow, draft.copy(values = fieldValues), context).allowed,
                 onDeny = { act(AnswerAction.Deny) }, onAllow = { act(AnswerAction.Allow, draft.copy(values = fieldValues)) },
                 modifier = Modifier.padding(top = Tokens.Space.s)) else {
-                // "Always" is never offered when sender_options or voice-lint hard blocks are present or edited_text is modified.
-                val textEdited = interaction.hasEditableText && OutboundDraftHash.isTextChanged(interaction.editableText, draft.editedText)
-                val showAlways = interaction.offersAlways && !textEdited
-                DecisionButtons(
-                    primary = JAction(stringResource(R.string.chat_request_allow), enabled = enabled(AnswerAction.Allow)) { act(AnswerAction.Allow) },
-                    secondary = JAction(stringResource(R.string.chat_request_deny), enabled = enabled(AnswerAction.Deny)) { act(AnswerAction.Deny) },
-                    more = buildList {
-                        interaction.ownerApprovalPhrase?.let { phrase ->
-                            add(JAction(stringResource(R.string.chat_request_owner_reply, phrase),
-                                enabled = enabled(AnswerAction.OwnerReply)) { act(AnswerAction.OwnerReply) })
-                        }
-                        if (showAlways) add(JAction(interaction.alwaysActionLabel.text(),
-                            enabled = enabled(AnswerAction.Always)) { act(AnswerAction.Always) })
-                    },
-                )
-                interaction.alwaysScopeDetail?.takeIf { showAlways }?.let {
-                    Text(stringResource(R.string.chat_request_always_allows, it.text()), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
-                }
+                PermissionDecisionFooter(interaction, draft, ::enabled) { act(it) }
             }
             "plan" -> {
                 val recordedApproval = when (val mode = interaction.recordedPlanThen) {
@@ -516,6 +500,7 @@ internal fun InteractionForm(
                 }
                 PermissionVoiceLintBanner(interaction, draft, update, editable && !supervisorHeld)
                 PermissionRequestSummary(interaction)
+                PermissionApprovalSummaryLine(interaction)
                 if (!supervisorHeld) PermissionSenderPicker(interaction, draft, update, editable)
                 if (!supervisorHeld && !interaction.hasFieldsForm) PermissionEditableTextSection(interaction, draft, update, editable)
                 interaction.toolInput?.let { input ->
@@ -609,11 +594,22 @@ internal fun InteractionForm(
         }
         // The assistant's own secret cards have no terminal to go to and nothing to hand back (#1137, #3962).
         // A supervisor-held card is read-only: no hand back or answer path until escalated (#17453).
-        if (!supervisorHeld && !interaction.isSecretRun && !interaction.isSecretHandoff) Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-            if (onTerminal != null || showTerminalHelp) JTextButton(if (onTerminal != null) RequestExpiry.terminalLabel.text() else stringResource(R.string.chat_request_terminal_help),
-                { password = ""; if (onTerminal != null) onTerminal() else terminalHelp = true })
-            if (!interaction.noHandBack && ApprovalPolicy.actions(AnswerEntry.Conversation, interaction.kind, false).any { it.id == ApprovalAction.Dismiss }) {
-                JTextButton(stringResource(R.string.chat_request_dismiss), { act(AnswerAction.Dismiss) }, enabled = enabled(AnswerAction.Dismiss))
+        if (!supervisorHeld && !interaction.isSecretRun && !interaction.isSecretHandoff) {
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+            ) {
+                if (onTerminal != null || showTerminalHelp) JTextButton(
+                    if (onTerminal != null) RequestExpiry.terminalLabel.text() else stringResource(R.string.chat_request_terminal_help),
+                    { password = ""; if (onTerminal != null) onTerminal() else terminalHelp = true },
+                )
+                if (!interaction.noHandBack && ApprovalPolicy.actions(AnswerEntry.Conversation, interaction.kind, false).any { it.id == ApprovalAction.Dismiss }) {
+                    LeaveToComputerButton(
+                        enabled = enabled(AnswerAction.Dismiss),
+                        onClick = { act(AnswerAction.Dismiss) },
+                    )
+                }
             }
         }
     }
