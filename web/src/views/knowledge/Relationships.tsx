@@ -44,8 +44,8 @@ export function Relationships(props: Props) {
                 className="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-hover">
                 <Tile entry={x} size={30} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium text-ink" title={x.name}>{x.name}</span>
-                  {x.one_line && <span className="block truncate text-[12px] text-ink-3">{x.one_line}</span>}
+                  <span className="block truncate text-meta font-medium text-ink" title={x.name}>{x.name}</span>
+                  {x.one_line && <span className="block truncate text-label text-ink-3">{x.one_line}</span>}
                 </span>
                 {x.importance && <TonePill tone={importanceTone(x.importance)} strong>{importanceLabel(x.importance)}</TonePill>}
                 <Icon name="chevronRight" size={12} stroke={2.2} className="shrink-0 text-ink-3" />

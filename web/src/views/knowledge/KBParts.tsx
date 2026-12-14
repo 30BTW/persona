@@ -135,8 +135,8 @@ export function Marked({ text, query }: { text: string; query: string }) {
 export function SectionTitle({ title, count, right }: { title: React.ReactNode; count?: number | string; right?: React.ReactNode }) {
   return (
     <div className="mb-1.5 flex min-h-5 items-center gap-1.5 px-1">
-      <h2 className="truncate text-[12px] font-medium text-ink-3">{title}</h2>
-      {count !== undefined && <span className="text-[12px] text-ink-3 tabular-nums opacity-70">{count}</span>}
+      <h2 className="truncate text-label font-medium text-ink-3">{title}</h2>
+      {count !== undefined && <span className="text-label text-ink-3 tabular-nums opacity-70">{count}</span>}
       <span className="flex-1" />
       {right}
     </div>
@@ -152,7 +152,7 @@ export function Card({ children, className }: { children: React.ReactNode; class
 /** "Show all N" / "Show less", the last row of a card. */
 export function MoreRow({ open, label, onClick }: { open: boolean; label: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="flex h-9 w-full items-center gap-1.5 whitespace-nowrap px-4 text-left text-[12.5px] font-medium text-accent-ink transition-colors hover:bg-hover">
+    <button type="button" onClick={onClick} className="flex h-9 w-full items-center gap-1.5 whitespace-nowrap px-4 text-left text-tree-row font-medium text-accent-ink transition-colors hover:bg-hover">
       {open ? t("knowledge-kbparts.collapse") : label}
       <Icon name="chevron" size={12} stroke={2.2} className={cx("transition-transform duration-200", open && "rotate-180")} />
     </button>
