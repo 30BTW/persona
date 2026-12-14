@@ -26,7 +26,11 @@ import (
 // imessageNode is a Mac's node over the real RPC pipe, answering connector.* from answer (method → result or error).
 func imessageNode(t *testing.T, h *Manager, answer func(method string, params json.RawMessage) (any, error)) (*Machine, *[]string) {
 	t.Helper()
-	builtin := fakeNodesBuiltin
+	return imessageNodeWithProgram(t, h, fakeNodesBuiltin, answer)
+}
+
+func imessageNodeWithProgram(t *testing.T, h *Manager, builtin bool, answer func(method string, params json.RawMessage) (any, error)) (*Machine, *[]string) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h2nR, h2nW := io.Pipe()
 	n2hR, n2hW := io.Pipe()

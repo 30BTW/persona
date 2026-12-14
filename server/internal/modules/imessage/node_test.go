@@ -56,10 +56,15 @@ func TestLocalConnectorWithoutPermission(t *testing.T) {
 		len(list.Connectors[0].Guide) != 3 || list.Connectors[0].Via != "ssh" {
 		t.Errorf("list = %s", raw)
 	}
-	_, err = serveLocalConnector(ctx, r, true, "connector.older", json.RawMessage(`{"id":"imessage","chat":"imessage-000000000000"}`))
-	var re *rpc.Error
-	if !errors.As(err, &re) || re.Code != proto.CodeNoPermission {
-		t.Errorf("older = %v", err)
+	for _, tc := range []struct{ method, params string }{
+		{"connector.older", `{"id":"imessage","chat":"imessage-000000000000"}`},
+		{"connector.changes", `{"id":"imessage","cursor":"17","keep":"contacts"}`},
+	} {
+		result, err := serveLocalConnector(ctx, r, true, tc.method, json.RawMessage(tc.params))
+		var re *rpc.Error
+		if result != nil || !errors.As(err, &re) || re.Code != proto.CodeNoPermission {
+			t.Errorf("%s returned data or a cursor without permission: %v %v", tc.method, result, err)
+		}
 	}
 }
 

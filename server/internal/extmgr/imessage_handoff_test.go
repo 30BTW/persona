@@ -29,6 +29,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -1041,4 +1042,211 @@ func TestIMessageProviderModuleFlagFollowsRegistry(t *testing.T) {
 		t.Fatalf("switching connectors/imessage back on must report imessage on: %+v", h.reportModules())
 	}
 	waitForIMessageReport(reportsBeforeOn, true)
+}
+
+func imessageHistoryAnswer(method string, raw json.RawMessage) (any, error) {
+	var p struct{ ID, Chat, Keep, Before, Cursor string }
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, err
+	}
+	switch method {
+	case imessagewire.MethodOlder:
+		if p.ID != imessagewire.ID || p.Chat != "imessage-0123456789ab" || p.Before != "5.7" || p.Keep != "" {
+			return nil, fmt.Errorf("owner history request: %s", raw)
+		}
+		return json.RawMessage(imessageProviderMessagesPage), nil
+	case imessagewire.MethodChats:
+		return nil, imessagePageRPCError("no_permission")
+	case imessagewire.MethodChanges:
+		if p.ID != imessagewire.ID || p.Cursor != "17" || p.Keep != imessagewire.KeepContacts {
+			return nil, fmt.Errorf("archive request: %s", raw)
+		}
+		return json.RawMessage(`{"next":"17","batches":[]}`), nil
+	}
+	return imessageConnectorAnswer(method, raw)
+}
+
+// Exercise the same saved positions before migration, on the built-in extension
+// and with the official successor. The built-in still uses the module Remote.
+// Only nodes that announce the built-in program get the wrapped reader RPC.
+func TestIMessageReaderMatrix(t *testing.T) {
+	for _, mode := range []string{"legacy", "builtin", "official"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			const id = imessagewire.ID
+			var h *Manager
+			var mac *Machine
+			if mode == "official" {
+				h, mac, _ = imessageAIHoldHub(t, imessageHistoryAnswer)
+				waitConnectorOK(t, h, id)
+			} else {
+				needsIMessageModule(t)
+				h, _ = imessageMarketHub(t)
+				mac, _ = imessageNodeWithProgram(t, h, mode == "builtin", imessageHistoryAnswer)
+				if mode == "legacy" {
+					// A Mac still served from manager.json before the one-time migration.
+					h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+					h.applyIMessage()
+				} else {
+					setUpBuiltinIMessageRow(t, h, []string{"mac"}, true)
+				}
+			}
+			row := h.imessageRow()
+			machine, legacy := h.imessageSelection(row)
+			if machine != "mac" || legacy != (mode == "legacy") || !imessageOneConnectorIs(h, mode == "official") {
+				t.Fatalf("wrong reader: machine=%q legacy=%t row=%+v", machine, legacy, row)
+			}
+			reader := h.imessageSurface()
+			if reader == nil || reader.Machine() != machine {
+				t.Fatal("owner and archive readers disagree")
+			}
+			page, err := reader.MessagesPage(ctx, "imessage-0123456789ab", 1, "5.7")
+			if err != nil || !reflect.DeepEqual(page, imessageCannedMessages(t, imessageProviderMessagesPage)) {
+				t.Fatalf("owner history: %+v %v", page, err)
+			}
+			if _, err := reader.ChatsPage(ctx, 1, ""); !errors.Is(err, imessagewire.ErrNoPermission) {
+				t.Fatalf("privacy denial: %v", err)
+			}
+			mac.mu.Lock()
+			mac.info.OS = "linux"
+			mac.mu.Unlock()
+			if _, err := reader.MessagesPage(ctx, "imessage-0123456789ab", 1, "5.7"); !errors.Is(err, errNotAMachine) {
+				t.Fatalf("non-Darwin history: %v", err)
+			}
+			mac.mu.Lock()
+			mac.info.OS = "darwin"
+			mac.mu.Unlock()
+
+			read := func() (json.RawMessage, error) {
+				raw, _, err := h.AppCall(ctx, assistantwire.AppCall{AppID: assistantwire.AppConnectors, Method: assistantwire.ConnectorsChanges,
+					Params: json.RawMessage(`{"id":"imessage","cursor":"17","fence_version":1}`)})
+				return raw, err
+			}
+			raw, err := read()
+			var saved assistantwire.ChangesResult
+			if err != nil || json.Unmarshal(raw, &saved) != nil || saved.Next != "17" || saved.More || len(saved.Batches) != 0 || saved.Generation == "" {
+				t.Fatalf("replayed or lost checkpoint: %s %v", raw, err)
+			}
+			// Reject a second Mac without replacing the reader or retiring its page.
+			other, calls := extensionNodeMachine(t, h, "other", "darwin", "arm64", false)
+			setBuiltinHandoffs(other, id)
+			code, out := putTestExtensionConfig(t, h.routes(), "/api/v1/extensions/imessage/-/config", h.cfg.Token, `{"config":{"machines":["mac","other"]}}`)
+			if code != 400 || out["code"] != "invalid_config" || out["field"] != "machines" || h.imessageMachine(h.imessageRow()) != "mac" {
+				t.Fatalf("second Mac: %d %+v", code, out)
+			}
+			begin := func(token string) error {
+				return archiveReservation(t, h, assistantwire.ConnectorsArchiveBegin, saved.Generation, token)
+			}
+			token := randomHex(16)
+			if err := begin(token); err != nil {
+				t.Fatal(err)
+			}
+			if err := begin(token); err == nil {
+				t.Fatal("duplicate reservation admitted")
+			}
+			if err := archiveReservation(t, h, assistantwire.ConnectorsArchiveEnd, saved.Generation, token); err != nil {
+				t.Fatal(err)
+			}
+			if code, out := imessagePutAI(t, h, false); code != 200 {
+				t.Fatalf("disable: %d %v", code, out)
+			}
+			if raw, err := read(); !errors.Is(err, errIMessageArchiveRetired) || len(raw) != 0 {
+				t.Fatalf("disabled reader returned history: %s %v", raw, err)
+			}
+			if code, out := imessagePutAI(t, h, true); code != 200 {
+				t.Fatalf("resume: %d %v", code, out)
+			}
+			if err := begin(randomHex(16)); !errors.Is(err, errIMessageArchiveRetired) {
+				t.Fatalf("re-authorized reader accepted the old page: %v", err)
+			}
+			resumed, err := h.imessageArchive.snapshot(ctx)
+			if err != nil || resumed == saved.Generation {
+				t.Fatalf("no fresh generation after resume: %v", err)
+			}
+			if err := h.extensions.reg.SetConfig(ctx, id, mustIMessageMachinesJSON(t, "other"), "test"); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "legacy" {
+				if err := h.extensions.reg.SetEnabled(ctx, id, true, "test"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if next := h.imessageSurface(); next == nil || next.Machine() != "other" {
+				t.Fatal("the replacement Mac did not take over")
+			}
+			if err := archiveReservation(t, h, assistantwire.ConnectorsArchiveBegin, resumed, randomHex(16)); !errors.Is(err, errIMessageArchiveRetired) {
+				t.Fatalf("new Mac accepted the previous Mac's page: %v", err)
+			}
+			if mode == "official" {
+				checkIMessageLease(t, h, calls)
+			} else {
+				h.renewExtensionLeases(ctx)
+				if _, ok := h.leaseGrant("other", id); ok {
+					t.Fatal("built-in reader was leased as a package")
+				}
+			}
+		})
+	}
+}
+
+// A selected package must recover a stopped reader, then stop renewing it
+// when the owner disables the extension. Observe the RPCs on the fake Mac.
+func checkIMessageLease(t *testing.T, h *Manager, calls func() []browserCallSeen) {
+	t.Helper()
+	const id = imessagewire.ID
+	ctx := t.Context()
+	running := func() bool {
+		views := h.extensions.nodes.views(id)
+		return len(views) == 1 && views[0].MachineID == "other" && views[0].State == "running"
+	}
+	waitLong(t, "replacement Messages reader", running)
+	if _, ok := h.leaseGrant("other", id); !ok {
+		t.Fatal("reader started without a lease")
+	}
+	before := len(calls())
+	h.NodeEvent("other", "plugin.node.state", json.RawMessage(`{"id":"imessage","version":"1.0.0","state":"lease_expired"}`))
+	if running() {
+		t.Fatal("expiry report did not retire the running state")
+	}
+	h.renewExtensionLeases(ctx)
+	waitLong(t, "Messages reader after lease expiry", running)
+	var renewed, started int
+	for _, call := range calls()[before:] {
+		switch call.Method {
+		case "plugin.node.renew":
+			if !reflect.DeepEqual(call.Params["ids"], []any{id}) || call.Params["lease_seconds"] != float64(1800) {
+				t.Fatalf("unexpected renewal: %+v", call)
+			}
+			renewed++
+		case "plugin.node.start":
+			if call.Params["id"] == id {
+				if call.Params["keep"] != extension.KeepLease || call.Params["lease_seconds"] != float64(1800) {
+					t.Fatalf("restart lost its lease: %+v", call)
+				}
+				started++
+			}
+		}
+	}
+	if renewed != 1 || started != 1 {
+		t.Fatalf("lease recovery: %d renewals, %d starts", renewed, started)
+	}
+	before = len(calls())
+	if err := h.extensions.reg.SetEnabled(ctx, id, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	waitLong(t, "withdrawal of the disabled reader", func() bool {
+		return slices.ContainsFunc(calls()[before:], func(call browserCallSeen) bool {
+			programs, ok := call.Params["programs"].([]any)
+			return call.Method == "plugin.node.sync" && ok && len(programs) == 0
+		})
+	})
+	h.renewExtensionLeases(ctx)
+	if _, ok := h.leaseGrant("other", id); ok {
+		t.Fatal("disabled reader kept its lease")
+	}
+	for _, call := range calls()[before:] {
+		if call.Method == "plugin.node.renew" || call.Method == "plugin.node.start" && call.Params["id"] == id {
+			t.Fatalf("disabled reader: %+v", call)
+		}
+	}
 }

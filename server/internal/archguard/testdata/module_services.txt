@@ -11,9 +11,6 @@
 github (test) internal/connector
 github (test) internal/connector/conformance
 github (test) internal/subscriptions
-imessage (test) internal/connector
-imessage (test) internal/connector/conformance
-imessage (test) internal/subscriptions
 #
 # The Health module's water import runs its acceptance on the real SQL of the health_intake table too
 # (health_water_import_test.go, TestHealthWaterImportDatabase), which stays in internal/db.

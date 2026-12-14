@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -30,7 +29,7 @@ import (
 //     Hand-to-Persona-off result;
 //   - hub/tools.json: the rendered read-tool list (name, description, input_schema);
 //   - hub/tool_calls.json: each case persona_json_test.go runs, with its text and CallJSON answer;
-//   - hub/catalog.json: ReadCatalog sources and the inbox_things catalog answer after look.
+//   - hub/catalog.json: Catalog sources and the inbox_things catalog answer after look.
 //
 // The generated tree is committed in the package repository, pinned to PERSONA_IMESSAGE_PARITY_COMMIT; this
 // repository never commits generated goldens. The test skips unless PERSONA_IMESSAGE_PARITY_OUT is set, so ordinary
@@ -458,11 +457,11 @@ func writeHubCatalog(t *testing.T, ctx context.Context, hubDir string, now time.
 	}
 	c, _ := personaRemote(t, answers)
 	c.look(ctx, func(connectorwire.Scope) {})
-	sources, err := connector.ReadCatalog(ctx, c)
+	sources, err := c.Catalog(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	inboxOut, err := connector.CallCatalog(ctx, c, connectorwire.CatalogQuery{
+	inboxOut, err := c.CatalogCall(ctx, connectorwire.CatalogQuery{
 		Source: ID,
 		Tool:   inboxThings,
 		Args:   json.RawMessage(`{}`),

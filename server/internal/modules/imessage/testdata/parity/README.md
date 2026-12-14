@@ -117,9 +117,10 @@ tests use.
 
 ### `hub/catalog.json`
 
-`{sources, inbox_things}` after `look`: `sources` is `connector.ReadCatalog` (the catalog source with the four
-tools `chats`, `read`, `search`, `inbox_things`), and `inbox_things` is the `connector.CallCatalog` answer for
-`inbox_things` with `{}`.
+After `look`, the writer records the four tools (`chats`, `read`, `search`, `inbox_things`) from `Remote.Catalog`
+in `sources` and the `Remote.CatalogCall` answer for `inbox_things` with `{}` in `inbox_things`.
+`TestInboxThingsAreCollectsRows` in `internal/subscriptions` compares both with the connector framework's
+validated answers.
 
 ## Determinism
 
