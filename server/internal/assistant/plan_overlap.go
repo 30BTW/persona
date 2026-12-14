@@ -526,7 +526,7 @@ func (s *Service) deterministicTaskOverlap(ctx context.Context, self, excludePla
 			}
 		}
 		sameTitle := dispatchmatch.SameTitle(task.Title, todo.Title)
-		if sameReq && sameTitle {
+		if sameReq && sameTitle && (task.Readonly || !s.todoStages(ctx)[todo.ID].Readonly) {
 			return s.makeOverlapMatch(ctx, taskIndex, assistantwire.PlanOverlapCertaintyConfirmed, false, todo)
 		}
 		if sameReq && sameOriginOrDirection(self, task, todo) {
@@ -548,7 +548,7 @@ func (s *Service) deterministicTaskOverlap(ctx context.Context, self, excludePla
 			if !active && !reusable {
 				continue
 			}
-			if sameOriginOrDirection(self, task, todo) && s.effectiveScopeMatches(ctx, self, task, todo) {
+			if sameOriginOrDirection(self, task, todo) && s.effectiveScopeMatches(ctx, self, task, todo) && (task.Readonly || !s.todoStages(ctx)[todo.ID].Readonly) {
 				return s.makeOverlapMatch(ctx, taskIndex, assistantwire.PlanOverlapCertaintyConfirmed, false, todo)
 			}
 		} else if time.Since(*todo.DoneAt) > dispatchRecentClose || !s.reusableDispatchAgent(ctx, todo) {
@@ -882,7 +882,7 @@ func (s *Service) overlapErrorForMatch(ctx context.Context, caller string, task 
 	todo := match.todo
 	var err error
 	if s.todoStages(ctx)[todo.ID].Readonly && !task.Readonly {
-		err = i18n.Err("assistant-tasks.readonly_overlap", i18n.Args{"todo": todo.ID})
+		err = i18n.Err(dispatchmatch.ReadonlyOverlapErrorKey(todo.DoneAt != nil), i18n.Args{"todo": todo.ID})
 	} else {
 		ids := []string{todo.ID}
 		for _, id := range match.extraTodos {
@@ -900,10 +900,11 @@ func appendDistinctFrom(task *PlanTask, todoID, reason string) {
 	if task == nil || todoID == "" || reason == "" {
 		return
 	}
-	for _, existing := range task.DistinctFrom {
-		if strings.TrimSpace(existing.TodoID) == todoID {
-			return
+	if i := slices.IndexFunc(task.DistinctFrom, func(d TaskDistinctFrom) bool { return strings.TrimSpace(d.TodoID) == todoID }); i >= 0 {
+		if reason == ownerOverlapOverrideReason {
+			task.DistinctFrom[i].Reason = reason
 		}
+		return
 	}
 	task.DistinctFrom = append(task.DistinctFrom, TaskDistinctFrom{TodoID: todoID, Reason: reason})
 }
