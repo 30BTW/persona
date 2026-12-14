@@ -257,7 +257,7 @@ func kbIndexCause(err error) string {
 // model set up for it is none of these: the lane says once for each model use that it has no model, and once that one
 // answered it again.
 func (c *Component) RunLane(ctx context.Context, e *kb.Engine, l *Lane) {
-	st := &kbLaneStats{}
+	st := &kbLaneStats{observe: func(use, failure string) { c.observeKBModel(ctx, use, failure) }}
 	start := time.Now()
 	c.guarded(ctx, func() { l.run(context.WithValue(ctx, kbLaneStatsKey{}, st), e) })
 	took := time.Since(start)
@@ -280,15 +280,18 @@ func (c *Component) RunLane(ctx context.Context, e *kb.Engine, l *Lane) {
 	if calls > 0 || took >= kbPoll {
 		c.host.Logf("kb: %s lane: %s, %d model call(s), %d failed, %d put off", l.name, took.Round(time.Second), calls, st.failed.Load(), st.putOff.Load())
 	}
+	c.finishKBOutageRun(ctx, len(st.failures) > 0)
 }
 
 // kbLaneStats counts a lane run's model calls (kbCountedModel, through the run's context); unset holds the model uses
-// that had no model to go to, answered those a model answered.
+// that had no model to go to, answered those a model answered, and failures the latest reason by use.
 type kbLaneStats struct {
 	calls, failed, putOff atomic.Int32
 
 	mu              sync.Mutex
 	unset, answered map[string]bool
+	failures        map[string]string
+	observe         func(use, failure string)
 }
 
 func (st *kbLaneStats) mark(set *map[string]bool, use string) {
@@ -298,6 +301,19 @@ func (st *kbLaneStats) mark(set *map[string]bool, use string) {
 		*set = map[string]bool{}
 	}
 	(*set)[use] = true
+}
+
+func (st *kbLaneStats) failedCall(use string, err error) {
+	reason := ai.NoticeReason(err)
+	st.mu.Lock()
+	if st.failures == nil {
+		st.failures = make(map[string]string)
+	}
+	st.failures[use] = reason
+	st.mu.Unlock()
+	if st.observe != nil {
+		st.observe(use, reason)
+	}
 }
 
 // uses lists set, sorted; for the run's end, when no call is left.
@@ -357,9 +373,13 @@ func (c kbCountedModel) record(ctx context.Context, err error) error {
 		case err != nil:
 			st.calls.Add(1)
 			st.failed.Add(1)
+			st.failedCall(c.use, err)
 		default:
 			st.calls.Add(1)
 			st.mark(&st.answered, c.use)
+			if st.observe != nil {
+				st.observe(c.use, "")
+			}
 		}
 	}
 	return err

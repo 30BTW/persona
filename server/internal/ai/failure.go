@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -60,6 +61,33 @@ func LogReason(err error) string {
 }
 
 const gatewayErrorMessageMaxRunes = 120
+
+// NoticeReason is the first line of the logged reason, bounded and scrubbed for an owner notice.
+// The client has already removed the configured key and custom-header secrets from upstream errors.
+func NoticeReason(err error) string {
+	reason := LogReason(err)
+	var request *url.Error
+	if errors.As(err, &request) {
+		// The request URL can carry credentials in its query string or path.
+		prefix, tail, ok := strings.Cut(reason, request.Op+" ")
+		if quoted, quoteErr := strconv.QuotedPrefix(tail); ok && quoteErr == nil {
+			reason = prefix + request.Op + strings.TrimPrefix(tail, quoted)
+		} else {
+			reason = "model request failed"
+		}
+	}
+	if end := strings.IndexAny(reason, "\r\n\u0085\u2028\u2029"); end >= 0 {
+		reason = reason[:end]
+	}
+	reason = sanitizeGatewayMessage(reason)
+	if reason == "" {
+		return "model call failed"
+	}
+	if runes := []rune(reason); len(runes) > gatewayErrorMessageMaxRunes {
+		return string(runes[:gatewayErrorMessageMaxRunes-1]) + "…"
+	}
+	return reason
+}
 
 var (
 	gatewayBearerSecret = lazyre.New(`(?i)\bbearer\s+\S+`)

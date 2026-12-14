@@ -21,7 +21,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
 	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -33,33 +32,6 @@ import (
 	"github.com/nwverse/persona/server/internal/recordinghost"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// The recap time is the evening routine's, 30 minutes before (kb's): its time whether or not it is on; none in the
-// schedule is the default.
-func TestDayRecapClockIsTheEveningRoutines(t *testing.T) {
-	s := newServiceOn(t, newFakeHub(), newKBStore())
-	if h, m := s.eveningClock(); h != 21 || m != 30 {
-		t.Fatalf("default %d:%d", h, m)
-	}
-	setEvening(t, s, "19:15", false)
-	if h, m := s.eveningClock(); h != 19 || m != 15 {
-		t.Fatalf("off %d:%d", h, m)
-	}
-	sc, _ := s.schedule().LockedSchedule(context.Background())
-	sc.Tasks = slices.DeleteFunc(sc.Tasks, func(t schedule.Task) bool { return t.ID == "evening" })
-	sc.Mu.Unlock()
-	if h, m := s.eveningClock(); h != -1 || m != -1 {
-		t.Fatalf("without one %d:%d", h, m)
-	}
-	e := &kb.Engine{} // the recording module's name for a day recording (its Hook)
-	s.recordingHook(e)
-	if e.DayRecordingName == nil {
-		return // no recording module in this build
-	}
-	if got := e.DayRecordingName("2026-11-11"); got != i18n.T(s.lang(context.Background()), "assistant-day-recap.name", i18n.Args{"date": "2026-11-11"}) {
-		t.Fatalf("name %q", got)
-	}
-}
 
 // The manager's hello names recording_day, which the hub lists only from the default manager.
 func TestBusHelloNamesRecordingDay(t *testing.T) {

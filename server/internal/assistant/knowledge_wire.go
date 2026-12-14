@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -68,10 +69,6 @@ func (h knowledgeHost) SavedOwnerAliases(ctx context.Context) ([]string, bool) {
 	return v.OwnerAliases, ok
 }
 
-func (h knowledgeHost) RequestCtxLang(ctx context.Context) i18n.Lang {
-	return h.s.models().RequestCtxLang(ctx)
-}
-
 func (h knowledgeHost) TopicsNow() bool                   { return h.s.kbTopicsNow() }
 func (h knowledgeHost) ModuleSwitch() moduleswitch.Set    { return h.s.moduleSwitch }
 func (h knowledgeHost) PurposeModel(id string) *ai.Client { return h.s.models().PurposeModel(id) }
@@ -96,7 +93,11 @@ func (h knowledgeHost) DaySent(ctx context.Context, e *kb.Engine, p assistantwir
 	return kbsent.Day(ctx, h.s.store(), dayStart, e, p)
 }
 
-func (h knowledgeHost) EveningClock() (int, int)        { return h.s.eveningClock() }
+func (h knowledgeHost) EveningClock() (int, int) {
+	ctx, cancel := context.WithTimeout(h.s.runCtx(), 5*time.Second)
+	defer cancel()
+	return h.s.schedule().EveningClock(ctx)
+}
 func (h knowledgeHost) FinalPasses(ctx context.Context) { h.s.finalPasses(ctx) }
 func (h knowledgeHost) HubSweep(e *kb.Engine)           { h.s.hubSweep(e) }
 
@@ -125,4 +126,19 @@ func (h knowledgeHost) TaskLessonRoutes(engine func(http.ResponseWriter, *http.R
 // as the import's card.
 func (h knowledgeHost) HistoryNotice(ctx context.Context, title, body string) {
 	h.s.push(withCard(ctx, cardKBHistory), Notification{Subtitle: "Persona", Title: title, Body: body})
+}
+
+func (h knowledgeHost) OutageNotice(ctx context.Context, id, title, body string) error {
+	cfg := h.s.settings(ctx)
+	res, err := h.s.pushResult(withCard(ctx, cardKBOutage), Notification{
+		ID: id, Kind: "notify", Subtitle: "Persona", DeviceID: cfg.MachineID, SessionID: cfg.Main,
+		Title: title, Body: body, Asked: true, Level: "P1", RelatedKey: "kb-outage:" + id,
+		Link: deeplink.Knowledge(""),
+	})
+	if err == nil {
+		h.s.recordNotification(ctx, notificationEntry{id: id, pushLevel: "P1", kind: assistantwire.NotificationKindNotifyUser,
+			source: cardKBOutage, title: title, body: body, machineID: cfg.MachineID, sessionID: cfg.Main,
+			held: res.Held, heldReason: res.Reason})
+	}
+	return err
 }

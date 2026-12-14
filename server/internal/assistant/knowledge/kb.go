@@ -224,7 +224,7 @@ func (c *Component) kbOpenLocked(ctx context.Context, set assistantwire.KBSettin
 		Owner: c.host.Owner(ctx), Logf: c.host.Logf, TextDays: set.TextDays, AttachmentDays: set.AttachmentDays, TrashDays: set.TrashDays, SelectDays: set.SelectDays, AttachmentDaysBySource: set.AttachmentDaysBySource, HandleKey: k.key, Index: c.kbIndexEntity, Unindex: c.kbUnindex, RecordingDaysFunc: c.host.RecordingTextDaysNow, AudioDaysFunc: c.host.RecordingAudioDaysNow, MinutesDaysFunc: c.host.MinutesDaysNow, TranscriptionReady: c.host.TranscriptionReadyCached, EarlierMeetingsInAnswers: true, Changed: c.kbChanged, MineObserved: c.kbObserveOwner,
 		Selection: c.kbSelectionNow, TopicsOn: c.host.TopicsNow,
 		ProjectsExistingOnly: func() bool { return set.ProjectsExistingOnly },
-		// All-day recordings: the recap time from the evening routine's (recording_host.go); their names and the day's
+		// All-day recordings: the recap time from the evening routine's; their names and the day's
 		// push are the recording module's (recordingHook below).
 		DayRecapClock: c.host.EveningClock,
 		// A recording that says no language has its minutes, summary and recap in the owner's.

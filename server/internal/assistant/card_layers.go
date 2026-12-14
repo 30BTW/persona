@@ -109,6 +109,7 @@ const (
 	cardMemoryMerge        = "memory_merge"         // memorymerge_wire.go TellMerged (memorymerge/memory_merge.go)
 	cardCaptureSorted      = "capture_sorted"       // capture_sort.go
 	cardKBHistory          = "kb_history"           // kbhistory_service.go
+	cardKBOutage           = "kb_outage"            // knowledge_wire.go: a prolonged knowledge base outage
 	cardUntagged           = "untagged"             // a push no source was named for
 
 	// Per-why_owner decision and ask_escalate sources.
@@ -197,6 +198,7 @@ var cardCategories = map[string]int{
 	cardNotifyOwnerAsked:  cardCatSubscribed, // a one-time notify_user verified against the owner's own request in chat
 	cardStaleTodoOwner:    cardCatSubscribed, // the configurable stale-to-do owner escalation: a reminder with a deep link, not a decision card (#25944)
 	cardOwnerAccepted:     cardCatSubscribed, // the owner asked for the work themselves: its acceptance is the one push about it (#27015)
+	cardKBOutage:          cardCatSubscribed, // an owner alert when knowledge base processing has been failing for an hour
 
 	// 0, none of the six: a bug each time it reaches the owner.
 	cardConfirmOutbound:    cardCatNone, // work handed to another Agent: nobody outside sees it, the owner's identity is not used

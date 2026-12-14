@@ -296,6 +296,12 @@ no model set up for it (no provider with a key for the step's purpose) is neithe
 again` once a call for that purpose gets an answer (a failed call is no answer) (#10435; before, such a lane logged "1 model call(s), 1 failed" every 2 minutes). While the
 assistant is not connected, the knowledge base closes once no lane runs; a lane started goes on to the end of its run, as a round did.
 
+After a lane run with a real model failure, the manager sends one P1 owner notice if a model use has been failing for
+at least an hour. The notice names the uses still failing and shows the latest short error. New failing uses join the
+same outage. An answer clears its use, as do six hours without a successful or failed call for that use. Paused,
+unconfigured, and cancelled calls do not reset that clock. The outage ends once every use clears. The manager saves
+the failure times and notice receipt in `assistant.kb_outage` so they survive a restart.
+
 1. **Archive**: every 2 minutes (5 seconds after a Lark live event), inspect the 100 recently active chats in Lark's Messages list, reading only when the list timestamp is newer than the last archive.
    Fetch incrementally by cursor (`afterPosition`); a newly seen chat starts with its latest 100 messages. Append to that day's `messages/*.md` (dates and times in the user's timezone, see "Time zones" below).
    Download images / files / rich-text images to `attachments/<date>/` (up to 20 MB each), leaving `[附件](相对路径)` ("attachment; relative path") in the line; record Lark document links in `docs/`.

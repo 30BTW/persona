@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -23,6 +24,33 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/update"
 )
+
+func TestKnowledgeOutageNotice(t *testing.T) {
+	s, hub := newQuietServiceOn(t, &memStore{})
+	hub.notifyResult = NotifyResult{OK: true, Held: true, Reason: "ln_p1_held"}
+	const id = "kb-outage-example"
+	for range 2 {
+		if err := (knowledgeHost{s, s}).OutageNotice(t.Context(), id, "Knowledge base processing is delayed", "kb.compress failed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range hub.pushed() {
+		if n.ID != id || n.Kind != NotifyPush || !n.Asked || n.Level != "P1" || n.RelatedKey != "kb-outage:"+id || n.Link != "/kb" {
+			t.Fatalf("outage push: %+v", n)
+		}
+	}
+	var saved struct {
+		Items []assistantwire.NotificationRecord
+	}
+	if ok, err := s.store().Setting(t.Context(), notifylog.LogSettingKey, &saved); !ok || err != nil {
+		t.Fatalf("saved outage notice: found %v, error %v", ok, err)
+	}
+	if pushes, records := hub.pushed(), saved.Items; len(pushes) != 2 || len(records) != 1 || string(records[0].ID) != id ||
+		records[0].Source != "kb_outage" || records[0].PushLevel != "P1" || records[0].Kind != assistantwire.NotificationKindNotifyUser ||
+		!records[0].Held || records[0].HeldReason != "ln_p1_held" {
+		t.Fatalf("outage pushes: %+v, records: %+v", pushes, records)
+	}
+}
 
 // needsKnowledgeUIModule skips a test of the knowledge pages' module's behaviour when the build has none
 // (persona_without_knowledge_ui, persona_core_only).

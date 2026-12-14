@@ -250,7 +250,6 @@ func (f *fakeHub) setOwnerAliases(aliases ...string) {
 	f.mu.Unlock()
 }
 
-func (f *fakeHub) RequestCtxLang(ctx context.Context) i18n.Lang { return f.Lang(ctx) }
 func (f *fakeHub) TopicsNow() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -314,6 +313,11 @@ func (f *fakeHub) TaskLessonRoutes(func(http.ResponseWriter, *http.Request) *kb.
 // HistoryNotice pushes the notice through the fake base (Pushes), as the root pushes it with the import's card.
 func (f *fakeHub) HistoryNotice(ctx context.Context, title, body string) {
 	f.Push(ctx, assistantwire.Notification{Subtitle: "Persona", Title: title, Body: body})
+}
+
+func (f *fakeHub) OutageNotice(ctx context.Context, id, title, body string) error {
+	f.Push(ctx, assistantwire.Notification{ID: id, Title: title, Body: body})
+	return nil
 }
 
 // settingsDown: the saved settings cannot be read, the database (a kbStore) being down.

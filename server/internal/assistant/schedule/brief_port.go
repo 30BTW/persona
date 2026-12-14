@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -96,6 +97,27 @@ func (c *Component) MorningFactsDue(ctx context.Context, weekday int) bool {
 		}
 	}
 	return false
+}
+
+// EveningClock returns the evening routine's time even when it is off, so all-day recordings can recap 30 minutes
+// earlier. An unavailable schedule or a missing valid routine returns (-1, -1), which the caller takes as 21:30.
+func (c *Component) EveningClock(ctx context.Context) (int, int) {
+	sc, err := c.LockedSchedule(ctx)
+	if err != nil {
+		return -1, -1
+	}
+	defer sc.Mu.Unlock()
+	for _, t := range sc.Tasks {
+		if t.ID != "evening" {
+			continue
+		}
+		if m := Hhmm.FindStringSubmatch(t.Time); m != nil {
+			hh, _ := strconv.Atoi(m[1])
+			mm, _ := strconv.Atoi(m[2])
+			return hh, mm
+		}
+	}
+	return -1, -1
 }
 
 // ClaimFallbackReceipt reserves the send. The timestamp alone cannot prove

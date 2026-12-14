@@ -2,7 +2,7 @@ package assistant
 
 // What the recording module asks of the core (internal/recordinghost.Host): recordingHost hands each on to the
 // Service, and holds the parts of the core's work that are only the module's question (attendeeMachine, attendeeRow,
-// turnSettling, the evening routine's clock the day recaps keep).
+// turnSettling).
 
 import (
 	"context"
@@ -10,14 +10,12 @@ import (
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"maps"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -83,30 +81,6 @@ func (t *turnTracker) endedAt(key string) (time.Time, bool) {
 		return tr.endedAt, true
 	}
 	return time.Time{}, false
-}
-
-// eveningClock is the evening routine's time of day, whether or not it is on (kb.Engine.DayRecapClock: the recap is
-// due 30 minutes before it); -1 while the schedule can't be read or has no evening routine, which the knowledge base
-// takes as the default routine's 21:30.
-func (s *Service) eveningClock() (int, int) {
-	ctx, cancel := context.WithTimeout(s.runCtx(), 5*time.Second)
-	defer cancel()
-	sc, err := s.schedule().LockedSchedule(ctx)
-	if err != nil {
-		return -1, -1
-	}
-	defer sc.Mu.Unlock()
-	for _, t := range sc.Tasks {
-		if t.ID != "evening" {
-			continue
-		}
-		if m := schedule.Hhmm.FindStringSubmatch(t.Time); m != nil {
-			hh, _ := strconv.Atoi(m[1])
-			mm, _ := strconv.Atoi(m[2])
-			return hh, mm
-		}
-	}
-	return -1, -1
 }
 
 // channelRefused: a channel answered a send with a refusal of its own (a coded error, after the hub's tries), which
