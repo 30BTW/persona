@@ -8,7 +8,7 @@ import type { ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
 import { Button, Dialog, toast } from "../../../ui/atoms";
 import { Row } from "../SettingsParts";
 
-const BODY = "text-[12.5px] leading-relaxed text-ink-2";
+const BODY = "text-tree-row leading-relaxed text-ink-2";
 const noNames: ReadonlyMap<string, string> = new Map();
 
 /** Resolve a pack's installed names within the assistant that owns the page or dialog. */
@@ -102,8 +102,8 @@ export function UninstallDialog({ id, name, version, pack, client, onClose, onDo
           title={t("settings-extensionmarket.uninstall_members_title")} hint={t("settings-extensionmarket.uninstall_members_hint", { names: named(packMembers.map((p) => p.id)) })} />}
       </div>
       {dependents && <label className="mt-3 flex items-start gap-2.5 text-ink-2"><input type="checkbox" className="mt-0.5 accent-[var(--accent)]" checked={cascade} onChange={(e) => setCascade(e.target.checked)} />{t("settings-extensionmarket.disable_dependents", { names: dependents.map((d) => d.name).join(t("settings-extensionmarket.list_separator")) })}</label>}
-      {error && <p className="mt-2 rounded-[8px] bg-red-tint px-3 py-2 text-[12px] break-words text-red">{t("settings-extensionmarket.not_uninstalled", { error })}</p>}
-      {partial && <div role="alert" data-partial-uninstall className="mt-2 rounded-[8px] bg-orange-tint px-3 py-2.5 text-[12px] leading-relaxed break-words text-orange">
+      {error && <p className="mt-2 rounded-[8px] bg-red-tint px-3 py-2 text-label break-words text-red">{t("settings-extensionmarket.not_uninstalled", { error })}</p>}
+      {partial && <div role="alert" data-partial-uninstall className="mt-2 rounded-[8px] bg-orange-tint px-3 py-2.5 text-label leading-relaxed break-words text-orange">
         <p className="font-medium">{t("settings-extensionmarket.partial_title")}</p>
         <p className="mt-1">{t("settings-extensionmarket.partial_body", { name })}</p>
         <ul className="mt-1.5 space-y-1">
@@ -126,8 +126,8 @@ function UninstallChoice({ checked, onChange, title, hint }: { checked: boolean;
     <label className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 size-3.5 shrink-0 accent-[var(--accent)]" />
       <span className="min-w-0">
-        <span className="block text-[12.5px] font-medium text-ink">{title}</span>
-        <span className="mt-0.5 block text-[11.5px] leading-relaxed break-words text-ink-3">{hint}</span>
+        <span className="block text-tree-row font-medium text-ink">{title}</span>
+        <span className="mt-0.5 block text-submeta leading-relaxed break-words text-ink-3">{hint}</span>
       </span>
     </label>
   );
