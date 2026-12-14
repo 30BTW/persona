@@ -11,8 +11,8 @@ import (
 var manifest []byte
 
 // Module is the GitHub connector module (docs/architecture/core-and-modules.md "Provider seams"). The extension
-// manager registers its connector through its port (internal/extmgr/githubport), where the composition root provides
-// Provider; it registers nothing with the kernel yet, and its module.json declares no slot.
+// manager runs the standard program. The composition root also supplies Provider for the existing account probes
+// and compatibility hosts. The module declares no kernel slot.
 type Module struct{}
 
 // Info is the embedded manifest (module.json, checked against schema/module.schema.json).

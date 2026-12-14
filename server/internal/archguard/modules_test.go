@@ -147,12 +147,12 @@ func TestStandardExtensionImports(t *testing.T) {
 
 // A successful build can still pull an omitted module in through an indirect host import.
 func TestTrimmedCommandsExcludeOptionalPackages(t *testing.T) {
-	const github = "extensions/github"
+	github := []string{"extensions/github", "internal/modules/github"}
 	engines := []string{"extensions/engines-extra", "internal/modules/engines-extra"}
 	for tag, excluded := range map[string][]string{
-		"persona_without_github":        {github},
+		"persona_without_github":        github,
 		"persona_without_engines_extra": engines,
-		"persona_core_only":             append(engines, github),
+		"persona_core_only":             append(engines, github...),
 	} {
 		cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-tags", tag, "./cmd/...")
 		cmd.Dir = filepath.Join("..", "..")

@@ -42,6 +42,11 @@ func (h *Manager) yieldOwnConnector(id string) {
 // restoreOwnConnector puts the hub's own connector id back (the plugin's is gone, or could not be added).
 // The caller holds connectorChange(id).mu.
 func (h *Manager) restoreOwnConnector(id string) {
+	// A standard installation has its own rollback target. Never fill a
+	// disabled slot or the gap between processes with the legacy worker.
+	if id == githubwire.ID && h.standardGitHub() {
+		return
+	}
 	v, ok := h.migrated.LoadAndDelete(id)
 	if h.connectors.Get(id) != nil {
 		return
@@ -83,10 +88,10 @@ func (h *Manager) removeExtensionConnector(id string) {
 	ch := h.connectorChange(id)
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	if id == "github" {
+	if id == githubwire.ID {
+		h.connectors.RemoveAndWait(id)
 		h.clearGitHubExtToken()
-	}
-	if id == imessagewire.ID {
+	} else if id == imessagewire.ID {
 		// Keep the stopped slot visible until Replace publishes its successor.
 		// A disabled or uninstalled reader has no successor.
 		row := h.imessageRow()

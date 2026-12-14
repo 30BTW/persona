@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
+	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
@@ -51,7 +52,8 @@ func (h *Manager) addStandardBuiltin(reg *extension.Registry, desc builtinext.St
 	if err != nil {
 		return err
 	}
-	if builtinext.ProgramOff(h.modules(), desc.Subcommand) {
+	off := builtinext.ProgramOff(h.modules(), desc.Subcommand)
+	if off && manifest.ID != githubwire.ID {
 		reg.HoldModule(manifest.ID, true)
 		return nil
 	}
@@ -80,6 +82,10 @@ func (h *Manager) addStandardBuiltin(reg *extension.Registry, desc builtinext.St
 	}
 	if !desc.DisableBuiltinHandoff {
 		reg.AllowBuiltinHandoff(manifest.ID)
+	}
+	// The connector switch supports live enablement, even after starting off.
+	if off {
+		reg.HoldModule(manifest.ID, true)
 	}
 	return nil
 }

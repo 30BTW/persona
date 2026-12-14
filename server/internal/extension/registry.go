@@ -318,7 +318,7 @@ func (r *Registry) AddStandardBuiltin(m *Manifest, enabled bool, translations Tr
 	if _, err := CheckEngines(m, r.build); err != nil {
 		return err
 	}
-	if err := CheckTriageRules(m); err != nil {
+	if err := r.checkTriageRules(m, Source{Kind: SourceBuiltin}, false); err != nil {
 		return err
 	}
 	return r.addBuiltin(m, "", enabled, translations, true)
@@ -412,21 +412,7 @@ func (r *Registry) Load(ctx context.Context) error {
 			r.loadBuiltinRow(cur, row)
 			mutation.finishLocked()
 		case row.Source == SourceInstalled && cur != nil && cur.Record.Source == SourceBuiltin && r.handoffs[row.ID]:
-			// A pre-existing, unrelated install keeps its own slot. It has no
-			// authority to restore or expose a built-in under its identity.
-			next := r.loadInstalledRow(ctx, row)
-			if _, module := r.moduleHolds[row.ID]; module && cur.Record.standardBuiltin && !row.BuiltinPredecessor {
-				delete(r.handoffs, row.ID)
-				r.extensions[row.ID] = next
-				continue
-			}
-			r.yielded[row.ID] = cur
-			if !row.VerifiedBuiltinPredecessor() || r.keptOff[row.ID] != nil {
-				next.Problem = ErrIdentity.Error()
-				next.problemErr = ErrIdentity
-				next.Record.Enabled = false
-			}
-			r.extensions[row.ID] = next
+			r.loadHandoff(ctx, cur, row)
 		case row.Source == SourceInstalled && cur == nil:
 			mutation := r.settingsWriteLocked(row.ID)
 			r.extensions[row.ID] = r.loadInstalledRow(ctx, row)
@@ -922,4 +908,23 @@ func (m *settingsMutation) changed(c Change) {
 	if m.registry.OnChange != nil {
 		m.registry.OnChange(c)
 	}
+}
+
+// loadHandoff restores the signed successor and keeps the compiled rollback target. The caller holds r.mu.
+func (r *Registry) loadHandoff(ctx context.Context, cur *Extension, row Record) {
+	// A pre-existing, unrelated install keeps its own slot. It has no
+	// authority to restore or expose a built-in under its identity.
+	next := r.loadInstalledRow(ctx, row)
+	if _, module := r.moduleHolds[row.ID]; module && cur.Record.standardBuiltin && !row.BuiltinPredecessor {
+		delete(r.handoffs, row.ID)
+		r.extensions[row.ID] = next
+		return
+	}
+	r.yielded[row.ID] = cur
+	if !row.VerifiedBuiltinPredecessor() || r.keptOff[row.ID] != nil {
+		next.Problem = ErrIdentity.Error()
+		next.problemErr = ErrIdentity
+		next.Record.Enabled = false
+	}
+	r.extensions[row.ID] = next
 }

@@ -7,6 +7,7 @@ import (
 )
 
 func TestSyncEnumStrings(t *testing.T) {
+	checkEnum(t, []ReviewState{ReviewApproved, ReviewChangesRequested, ReviewCommented, ReviewDismissed, ReviewPending}, `["APPROVED","CHANGES_REQUESTED","COMMENTED","DISMISSED","PENDING"]`)
 	checkEnum(t, []CheckStatus{CheckQueued, CheckRunning, CheckCompleted, CheckWaiting, CheckRequested, CheckPending},
 		`["queued","in_progress","completed","waiting","requested","pending"]`)
 	checkEnum(t, []CommitState{CommitPending, CommitSuccess, CommitFailure, CommitError}, `["pending","success","failure","error"]`)

@@ -70,3 +70,22 @@ func (k InboxKind) Valid() bool {
 	}
 	return false
 }
+
+// ReviewState is the state returned by the pull request reviews endpoint.
+type ReviewState string
+
+const (
+	ReviewApproved         ReviewState = "APPROVED"
+	ReviewChangesRequested ReviewState = "CHANGES_REQUESTED"
+	ReviewCommented        ReviewState = "COMMENTED"
+	ReviewDismissed        ReviewState = "DISMISSED"
+	ReviewPending          ReviewState = "PENDING"
+)
+
+func (s ReviewState) Valid() bool {
+	switch s {
+	case ReviewApproved, ReviewChangesRequested, ReviewCommented, ReviewDismissed, ReviewPending:
+		return true
+	}
+	return false
+}

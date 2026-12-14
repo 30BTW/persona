@@ -20,10 +20,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/builtinext"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
-
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -33,11 +31,13 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -629,7 +629,9 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	// generic triage_rules install gate. The exemption is source- and slot-aware (imessageTriageRulesExempt): the
 	// id/shape alone is not proof of admission, so a dev directory, browser upload, remote plugin or private-market
 	// package with the same shape keeps the gate.
-	reg.TriageRulesExempt = imessageTriageRulesExempt
+	reg.TriageRulesExempt = func(m *extension.Manifest, source extension.Source, official bool) bool {
+		return imessageTriageRulesExempt(m, source, official) || (source.Kind == extension.SourceBuiltin || source.Kind == "market" && official) && githubHandoff(m)
+	}
 	var own []string
 	for _, c := range h.connectors.All() {
 		if !slices.Contains(connector.MigratableConnectors, c.ID()) { // a plugin may take these over (connectors_migrate.go)
@@ -660,6 +662,11 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	for _, m := range modapi.ExtensionModules() {
 		reg.HoldModule(string(m.ID), !h.modules().On(string(m.ID)))
 	}
+	// Remember the compiled slot on trimmed builds as well, so the
+	// previous built-in row stays dormant until an official installation.
+	if !h.standardGitHub() {
+		reg.HoldModule(githubwire.ID, !h.modules().On(githubwire.ID))
+	}
 	h.addStandardBuiltins(reg)
 	reg.Bootstraps = h.opts.BuiltinBootstraps
 	loadErr := reg.Load(ctx)
@@ -671,10 +678,14 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 		ps.agentSkillsState.hold()
 	}
 	h.fixMachineSettings(ctx, reg) // machine names typed into settings become ids (extension_machines.go)
-	reg.OnChange = ps.changed
 	ps.mu.Lock()
 	ps.reg = reg
 	ps.mu.Unlock()
+	// Adopt the host and proxy before either program can ask for a credential.
+	if p := reg.SnapshotExact(githubwire.ID); p != nil && h.trustedGitHub(p.Record, p.Full) {
+		h.migrateGitHubConfig(ctx, githubwire.ID)
+	}
+	reg.OnChange = ps.changed
 	go ps.refreshLeaseReadiness(ctx)        // the plugins' lease round answers from memory from the start (#18578)
 	ps.loadSandboxes(ctx)                   // before any of them starts (extension_sandbox.go)
 	ps.loadEventGrants(ctx, loadErr == nil) // the same: what an older install keeps hearing (event_scope_grants.go)
@@ -1048,6 +1059,9 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 		ps.restoreUpgradeBackup(id, *restore)
 	}
 	p, epoch := ps.reg.SnapshotExactWithSettingsEpoch(id)
+	if id == githubwire.ID && ps.reg.ModuleHeld(id) {
+		return nil, nil
+	}
 	if p == nil {
 		// An alias or dormant module still owns this slot.
 		if ps.reg.Get(id) == nil && !ps.reg.ModuleHeld(id) {
@@ -1164,9 +1178,6 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 		for _, c := range hp.conns {
 			if err := ps.h.addExtensionConnector(ctx, c, p.Record.Source == extension.SourceBuiltin && !p.Record.UsesPublicRuntime() && id != imessageExtensionID); err != nil {
 				ps.logf("plugin %s: %v", id, err)
-			} else if c.ID() == "github" {
-				// after this start: the move changes its settings, which restarts it
-				go ps.h.migrateGitHubConfig(ctx, id)
 			}
 		}
 	}
@@ -1399,6 +1410,9 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 	rt := m.Runtime
 	activation := m.Activation()
 	conns := m.Connectors()
+	if slices.Contains(m.Items("connectors"), githubwire.ID) && (ps.h == nil || !ps.h.trustedGitHub(p.Record, m)) {
+		return s, extension.ErrIdentity
+	}
 	s.RPC = rt.SpeaksRPC()
 	s.Startup = slices.Contains(activation, extension.OnStartup)
 	s.OnCall = slices.Contains(activation, extension.OnCall) && len(conns) == 0 // a connector's switch holds it instead
@@ -1753,7 +1767,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		for kind, d := range c.KindDescriptions {
 			extensionKinds.Store(c.ID+"/"+kind, d)
 		}
-		if p.Record.Source == extension.SourceBuiltin && !p.Record.UsesPublicRuntime() {
+		if c.ID == githubwire.ID || p.Record.Source == extension.SourceBuiltin && !p.Record.UsesPublicRuntime() {
 			extensionConnectors.Delete(c.ID)
 		} else if c.ID == imessagewire.ID && ps.h != nil && ps.h.approvedIMessageReader(p.Record, p.Manifest) {
 			extensionConnectors.Delete(c.ID)
@@ -1771,7 +1785,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 				Remote:            p.Record.Remote != nil,
 			}}
 		cfg.RecallNotBefore = hp.recallNotBefore // the program is not asked about a send before this install, whoever asks
-		if p.Record.Granted.GhLogin && ps.h != nil {
+		if c.ID == githubwire.ID && p.Record.Granted.GhLogin && ps.h != nil {
 			cfg.GhToken = ps.h.ghTokenFor
 		}
 		conn := proc.New(cfg)
@@ -1934,14 +1948,7 @@ func (h *Manager) addExtensionConnector(ctx context.Context, c *proc.Conn, off b
 	// Until its saved switches apply, the connector is registered off; the program starting for it must not be told
 	// so (see connectorChange.registering).
 	ch.registering.Lock()
-	registered := false
-	endRegistration := func() {
-		if !registered {
-			registered = true
-			ch.registering.Unlock()
-		}
-	}
-	defer endRegistration()
+	defer ch.registering.Unlock()
 	h.yieldOwnConnector(c.ID())
 	// Every imessage registration enters the package derivation with the host-off marker and StartOff's the id so
 	// Registry.Replace/Add inherit off and the package's Run/Watch cannot start before the saved switches are
@@ -1969,14 +1976,13 @@ func (h *Manager) addExtensionConnector(ctx context.Context, c *proc.Conn, off b
 	}
 	// Apply the saved options/feeds and derive the effective switch through the single imessage equation; with the
 	// bridge still absent the package stays off for the whole restore (no transient SetEnabled(true)).
-	h.restoreConnectorPreferences(c, cs, readErr, ch)
-	endRegistration()
-	if c.ID() == "github" {
+	if c.ID() == githubwire.ID {
 		h.clearGitHubExtToken()
 		if readErr == nil {
 			h.githubExtensionTaken(ctx, c, cs)
 		}
 	}
+	h.restoreConnectorPreferences(c, cs, readErr, ch)
 	return nil
 }
 

@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- When moving a connector into a standard built-in (#31852), replay the chosen account and preferences
+  before its first poll. Drain the old watcher before starting the replacement. Restoring the legacy
+  connector in that interval starts a second producer with access to the same sealed checkpoint.
+
 - A Messages ROWID belongs to one Mac (#31852). Bind a legacy cursor to its original Mac before the
   first selection change, even if syncing has yet to start. Keep each Mac's position in the same
   checkpoint as the archived page. Test a switch with an outstanding read and an admitted commit.

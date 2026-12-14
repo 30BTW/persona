@@ -38,6 +38,9 @@ func (h *Manager) needsTriageModel(rec extension.Record, m *extension.Manifest) 
 	if len(needs) == 0 {
 		return false
 	}
+	if h.trustedGitHub(rec, m) {
+		return false
+	}
 	if h.approvedIMessageReader(rec, m) {
 		return slices.ContainsFunc(needs, func(id string) bool { return id != imessagewire.ID })
 	}

@@ -3,16 +3,41 @@ package extmgr
 import (
 	"context"
 
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extmgr/githubport"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/netproxy"
 )
+
+// The legacy factory still provides account probes. Only an installation
+// managed by the extension registry may own a worker on a standard host.
+func (h *Manager) standardGitHub() bool {
+	_, ok := builtinext.LookupProgram(githubwire.ID)
+	return ok && h.extensions != nil
+}
 
 // syncGitHubConnector reconciles the live registry with this manager's published module switch.
 // moduleUpdates orders module writes and startup, and the connector lock orders same-ID handoffs and preference edits.
 func (h *Manager) syncGitHubConnector() bool {
 	if h.ctx == nil || h.ctx.Err() != nil {
 		return false
+	}
+	if h.standardGitHub() {
+		reg := h.extensions.reg
+		off := !h.modules().On(githubwire.ID)
+		if reg == nil || reg.ModuleHeld(githubwire.ID) == off {
+			return false
+		}
+		reg.HoldModule(githubwire.ID, off)
+		if !off {
+			// A config write invokes the registry's runtime callback synchronously.
+			p := reg.SnapshotExact(githubwire.ID)
+			if p != nil && h.trustedGitHub(p.Record, p.Full) && h.migrateGitHubConfig(h.ctx, githubwire.ID) {
+				return true
+			}
+		}
+		h.extensions.apply(h.ctx, githubwire.ID)
+		return true
 	}
 	ch := h.connectorChange(githubwire.ID)
 	ch.mu.Lock()
