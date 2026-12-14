@@ -244,12 +244,14 @@ func TestExtensionLeasesUnknownPastTheGrantRenewsNothing(t *testing.T) {
 	seen := &renewSeen{}
 	leaseMachine(h, "box", seen, nil)
 	renewRound(t, h, 20*time.Second)
+	// SetConfig starts a background sync that also reads the lease clock.
+	// Advance it before that sync and keep it fixed through recovery.
+	later := time.Now().Add(extensionLease + time.Minute)
+	h.extensionLeaseNow = func() time.Time { return later }
 	store.fail.Store(true)
 	if err := h.extensions.reg.SetConfig(context.Background(), "example-helper", json.RawMessage(`{"computers":["box","spare"]}`), "test"); err != nil {
 		t.Fatal(err)
 	}
-	later := time.Now().Add(extensionLease + time.Minute)
-	h.extensionLeaseNow = func() time.Time { return later }
 	before := len(seen.list())
 	renewRound(t, h, 20*time.Second)
 	if calls := seen.list()[before:]; renewedHelper(calls, 0, 1<<30) {
@@ -257,7 +259,6 @@ func TestExtensionLeasesUnknownPastTheGrantRenewsNothing(t *testing.T) {
 	}
 	// Known again: renewed in full.
 	store.fail.Store(false)
-	h.extensionLeaseNow = nil
 	before = len(seen.list())
 	renewRound(t, h, 20*time.Second)
 	if calls := seen.list()[before:]; !renewedHelper(calls, int(extensionLease/time.Second), int(extensionLease/time.Second)) {
