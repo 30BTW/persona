@@ -322,10 +322,10 @@ func TestBriefReportFactsAreFallbackOnly(t *testing.T) {
 	if run == nil || !run.FallbackOnly || run.Facts == nil {
 		t.Fatalf("Report has no retained fallback facts: %+v", run)
 	}
-	if got, claimed := s.briefClaim("s-report", "⏰ Evening report", "report-turn", false); got != nil || claimed {
+	if got, _, claimed := s.retainedBriefingRunner().ClaimMirror("s-report", "⏰ Evening report", "report-turn", false); got != nil || claimed {
 		t.Fatalf("a successful Report grew a Facts card: %+v (claimed %v)", got, claimed)
 	}
-	if got := s.briefPush("s-report", i18n.ZhHans, true); got != "" {
+	if got, _, _ := s.retainedBriefingRunner().ClaimPush("s-report", string(i18n.ZhHans), true); got != "" {
 		t.Fatalf("a successful Report grew a Facts push: %q", got)
 	}
 	if got := feedKinds(s, "s-report"); got != "" {

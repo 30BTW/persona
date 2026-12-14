@@ -463,10 +463,10 @@ func TestOnlyABriefingThatReachedTheOwnerEndsTheWait(t *testing.T) {
 	}
 	t.Run("the turn failed", func(t *testing.T) {
 		s, f, todo, _ := start(t)
-		if run, claimed := s.briefClaim("conv-briefing", "⏰ morning", "failed-turn", true); run != nil || claimed {
+		if run, _, claimed := s.retainedBriefingRunner().ClaimMirror("conv-briefing", "⏰ morning", "failed-turn", true); run != nil || claimed {
 			t.Fatal("a failed turn got the briefing card")
 		}
-		if got := s.briefPush("conv-briefing", i18n.ZhHans, false); got != "" || !askOf(s, todo.ID).ForBriefing {
+		if got, _, _ := s.retainedBriefingRunner().ClaimPush("conv-briefing", string(i18n.ZhHans), false); got != "" || !askOf(s, todo.ID).ForBriefing {
 			t.Fatalf("a turn that is not the run's ended the wait (%q)", got)
 		}
 		s.sweepWaitingDecisions(askOf(s, todo.ID).Deadline.Add(-decisionWaitNotice))
@@ -476,7 +476,7 @@ func TestOnlyABriefingThatReachedTheOwnerEndsTheWait(t *testing.T) {
 	})
 	t.Run("the finished push", func(t *testing.T) {
 		s, f, todo, _ := start(t)
-		if got := s.briefPush("conv-briefing", i18n.ZhHans, true); got == "" {
+		if got, _, _ := s.retainedBriefingRunner().ClaimPush("conv-briefing", string(i18n.ZhHans), true); got == "" {
 			t.Fatal("no counts for the run's push")
 		}
 		if a := askOf(s, todo.ID); a.ForBriefing || !a.AcceptedAt.IsZero() {

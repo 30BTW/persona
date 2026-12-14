@@ -270,22 +270,24 @@ func (r *Runner) CountsIn(f *modapi.BriefSnapshot, lang string) string {
 	return strings.Join(parts, r.prompts.Translate(lang, "assistant-briefing.count_sep", nil))
 }
 
-// Push is the text of the finished push of the routine run that conversation session is on: the counts Persona worked
-// out, "" when it is on none or its counts were said already. report: the turn is the one a scheduled run started, not
-// a message the owner sent into the conversation later. With that push the briefing has reached the owner: the
-// decisions that waited for one are no longer held (delivery.MarkListed).
-func (r *Runner) Push(session, lang string, report bool) string {
-	if !report {
-		return ""
+// ClaimPush reports the counts, the receipt for the hub callback and whether
+// the caller must suppress even an ordinary completion push for this turn.
+func (r *Runner) ClaimPush(session, lang string, report bool) (counts, receipt string, suppress bool) {
+	if r == nil || !report {
+		return "", "", false
 	}
-	run := r.book.takePush(session)
-	if run == nil || !r.delivery.admit("push", run.occurrence) {
-		return ""
+	run, duplicate := r.book.takePush(session)
+	if run == nil {
+		return "", "", duplicate
+	}
+	key := r.admit("push", run.occurrence)
+	if key == "" {
+		return "", "", true
 	}
 	if r.delivery.listed != nil {
 		r.delivery.listed(run.Facts)
 	}
-	return r.CountsIn(run.Facts, lang)
+	return r.CountsIn(run.Facts, lang), key, false
 }
 
 // Reached: the turn of the routine run that conversation session is on ended normally (watchScheduledRun). Its `brief`

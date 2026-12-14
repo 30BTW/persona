@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -18,11 +19,11 @@ func TestBriefRoutinePushSaysTheCounts(t *testing.T) {
 	needsBriefingModule(t)
 	ft := newFleetTestNoStore(t)
 	fastDone(ft)
-	ft.s.briefSetSessionRun("s1", &briefRun{Facts: &briefFacts{At: time.Now(), Lang: string(i18n.ZhHans),
+	ft.s.briefSetTaskRun("morning", &briefRun{Facts: &briefFacts{At: time.Now(), Lang: string(i18n.ZhHans),
 		SummarySections: []string{"waiting", "failed", "accept"},
 		Waiting:         make([]modapi.BriefBoardRow, 3), Failed: []modapi.BriefFailure{{ID: "r1"}}, FailedTotal: 1, Accept: make([]modapi.BriefBoardRow, 2)}})
-	work := proto.Session{SessionID: "s1", Title: "早报", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, PaneID: "p1",
-		UpdatedAt: time.Now()}
+	ft.s.briefSent(schedule.ScheduleRun{RefID: "morning", SessionID: "s1", Due: time.Now(), Retried: true})
+	work := proto.Session{Title: "早报", Cwd: "/code/app", Agent: "claude", Status: proto.StatusWorking, PaneID: "p1"}
 	turn := func(session, text string) {
 		w := work
 		w.SessionID, w.UpdatedAt = session, time.Now()
@@ -30,7 +31,6 @@ func TestBriefRoutinePushSaysTheCounts(t *testing.T) {
 		w.Status, w.LastText, w.UpdatedAt = proto.StatusDone, text, time.Now()
 		ft.sessions("mac", w)
 	}
-
 	ft.s.noteReportTurn("s1")
 	turn("s1", "今天先看登录崩溃的验收，其余都不急。")
 	got := ft.pushesOf(assistantwire.NotifyDone, 1, 2*time.Second)

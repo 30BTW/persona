@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -81,14 +82,15 @@ func retireWeekly(ctx context.Context, tx pgx.Tx) error {
 func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *storage.Seed, zone *time.Location) (bool, error) {
 	today := digestNow().In(zone)
 	firstDay := today.AddDate(0, 0, 1-digestKeptDays)
-	rows, err := tx.Query(ctx, `SELECT key, CASE WHEN key='assistant' THEN value->'weekly_review' ELSE value END
+	rows, err := tx.Query(ctx, `SELECT key, CASE WHEN key='assistant' THEN value->'weekly_review' ELSE value END,
+		(value->>'state'='preparing' OR value#>>'{meeting,state}'='booked') IS TRUE AS active
 		FROM settings WHERE value <> 'null' AND (key IN ('assistant','modules','weekly_review.index','weekly_review.schedule',
 		'weekly_review.pushed','weekly_review.meeting') OR (key=$3 AND value='true')
-		OR key ~ '^weekly_review\.review\.[0-9]{4}-W[0-9]{2}$' OR key BETWEEN $1 AND $2)
-		ORDER BY CASE WHEN starts_with(key,'weekly_review.digest.') THEN 4
-			WHEN NOT starts_with(key,'weekly_review.review.') THEN 0
-			WHEN key='weekly_review.review.' || (SELECT value->>'review' FROM settings WHERE key='weekly_review.meeting') THEN 1
-			WHEN value->>'state'='preparing' OR value#>>'{meeting,state}'='booked' THEN 2 ELSE 3 END,
+		OR starts_with(key,'weekly_review.review.') OR key BETWEEN $1 AND $2)
+		ORDER BY CASE WHEN starts_with(key,'weekly_review.digest.') THEN 2
+			WHEN starts_with(key,'weekly_review.review.') THEN 1 ELSE 0 END,
+			active DESC,
+			(key='weekly_review.review.' || (SELECT value->>'review' FROM settings WHERE key='weekly_review.meeting')) DESC,
 			key COLLATE "C" DESC FOR SHARE`, weeklyReviewKeys+"digest."+firstDay.Format(time.DateOnly), weeklyReviewKeys+"digest."+today.Format(time.DateOnly), db.BuiltinPriorManagerKey)
 	if err != nil {
 		return false, err
@@ -100,11 +102,13 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 	const keysRevisionsAndBlobRefs = storage.ValueMost
 	remaining := storage.DataMost - indexAndClock - keysRevisionsAndBlobRefs
 	index := assistantwire.WeeklyReviewList{Reviews: []assistantwire.WeeklyReviewSummary{}}
+	omitted := make(map[string]string)
 	var bookings []assistantwire.WeeklyReview
 	for rows.Next() {
 		var key string
 		var raw json.RawMessage
-		if err := rows.Scan(&key, &raw); err != nil {
+		var active bool
+		if err := rows.Scan(&key, &raw, &active); err != nil {
 			return false, err
 		}
 		if key == db.BuiltinPriorManagerKey {
@@ -129,7 +133,7 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 		key = strings.TrimPrefix(key, weeklyReviewKeys)
 		kind, suffix, _ := strings.Cut(key, ".")
 		size := len(raw)
-		if size > remaining || kind != "review" && size > storage.ValueMost {
+		if kind != "review" && size > min(remaining, storage.ValueMost) {
 			disabled = disabled || kind == "assistant"
 			continue
 		}
@@ -164,21 +168,18 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 				continue
 			}
 		case "review":
-			if len(index.Reviews) >= keptReviews || !extwire.ValidReviewWeek(suffix) {
+			review, reason := indexReview(&index, suffix, raw, remaining)
+			if reason != "" {
+				if active {
+					if reason == "invalid_week" {
+						return false, errors.New("cannot import active weekly review with invalid week")
+					}
+					return false, fmt.Errorf("cannot import active weekly review %s: %s", suffix, reason)
+				}
+				invalidHistory = invalidHistory || reason == "invalid_review"
+				omitted[suffix] = reason
 				continue
 			}
-			var review assistantwire.WeeklyReview
-			if json.Unmarshal(raw, &review) != nil || review.ID.String() != suffix || !review.State.Valid() {
-				invalidHistory = true
-				continue
-			}
-			candidate := append(index.Reviews, assistantwire.WeeklyReviewSummary{ID: review.ID, State: review.State,
-				From: review.From, To: review.To, Version: review.Version, Title: review.Title, UpdatedAt: review.UpdatedAt})
-			encoded, _ := json.Marshal(assistantwire.WeeklyReviewList{Reviews: candidate})
-			if len(encoded) > storage.ValueMost {
-				continue
-			}
-			index.Reviews = candidate
 			if review.Meeting != nil && review.Meeting.State == assistantwire.WeeklyReviewMeetingStateBooked {
 				bookings = append(bookings, review)
 			}
@@ -203,6 +204,16 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 	if invalidHistory && len(index.Reviews) == 0 {
 		return false, errors.New("no readable historical review")
 	}
+	// Keep recovery metadata beside the originals. It shares their transaction
+	// and purge lifetime without competing for the extension's storage budget.
+	if len(omitted) > 0 {
+		_, err := tx.Exec(ctx, `INSERT INTO extension_import_sources(extension_key,setting,value)
+			VALUES ($1,$2,jsonb_build_object('imported',$3::int,'omitted',$4::jsonb))`,
+			WeeklyID, weeklyMarker+".history", len(index.Reviews), omitted)
+		if err != nil {
+			return false, err
+		}
+	}
 	legacyCall := assistantwire.UrgentCallID(clock.Call)
 	clock.Call = ""
 	for _, review := range bookings {
@@ -223,6 +234,28 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 	})
 	raw, _ := json.Marshal(index)
 	return (enabled || priorManager) && !disabled, seed.Put("index", raw)
+}
+
+func indexReview(index *assistantwire.WeeklyReviewList, week string, raw json.RawMessage, remaining int) (assistantwire.WeeklyReview, string) {
+	var review assistantwire.WeeklyReview
+	switch {
+	case !extwire.ValidReviewWeek(week):
+		return review, "invalid_week"
+	case len(index.Reviews) >= keptReviews:
+		return review, "history_limit"
+	case len(raw) > remaining:
+		return review, "data_limit"
+	case json.Unmarshal(raw, &review) != nil || review.ID.String() != week || !review.State.Valid():
+		return review, "invalid_review"
+	}
+	candidate := append(index.Reviews, assistantwire.WeeklyReviewSummary{ID: review.ID, State: review.State,
+		From: review.From, To: review.To, Version: review.Version, Title: review.Title, UpdatedAt: review.UpdatedAt})
+	encoded, _ := json.Marshal(assistantwire.WeeklyReviewList{Reviews: candidate})
+	if len(encoded) > storage.ValueMost {
+		return review, "index_limit"
+	}
+	index.Reviews = candidate
+	return review, ""
 }
 
 func adoptBooking(ctx context.Context, tx pgx.Tx, row extension.Record, review assistantwire.WeeklyReview, clock *meetingClock, legacyCall assistantwire.UrgentCallID, zone *time.Location) error {

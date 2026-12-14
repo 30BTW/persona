@@ -301,9 +301,15 @@ rings meetings; there is no second scheduler or dual write.
   and time zone. A missing preference is not evidence of a fresh install.
   Existing managers keep the default-on module unless disabled; a fresh install with no prior choice stays off.
   The separate automatic preparation preference still defaults to off.
-- Under the manager writer lease, the first import rebuilds the newest 26 index entries from live weekly records,
+- Under the manager writer lease, the first import rebuilds up to 26 index entries from live weekly records,
   stores large reviews as complete key-bound blobs, and adopts open personal appointments and their calls in place,
   including bookings retained while regenerating a `preparing` review.
+  Booked and preparing reviews take priority over the previous clock and ordinary history. If one cannot
+  be indexed, the import rolls back. The clock breaks ties before the newest remaining weeks are selected.
+  For a partial import, inspect the `weekly-review` row in `extension_import_sources` whose `setting` is
+  `migrations.weekly_review.v1.history`. Its `imported` count and `omitted` map cover review records only.
+  Each omitted week names the limiting budget (`history_limit`, `data_limit`, `index_limit`) or bad input
+  (`invalid_week`, `invalid_review`). Look up the original under `weekly_review.review.<week>` in the same table.
   The installation, activation, storage and `migrations.weekly_review.v1` commit together. The marker outlives purge;
   a later install starts empty. A failed import leaves the source untouched and the slot unavailable until a retry
   on registry load. An existing installation wins without replaying the old settings.

@@ -4,6 +4,13 @@ Task-specific scheduling, runtime-directory and editor pitfalls, plus verificati
 Keep Task dispatch helpers in Task-owned modules and leave shared scheduler and Node entry points as orchestration.
 
 ## Assistant scheduling and delivery
+- For briefing delivery (#31852), correlate the manager's `briefing key=` logs with the timestamp in
+  `assistant.brief_fallbacks`. A refused admission (`receipt=not_submitted`) leaves this attempt unsent.
+  A lost database reply (`receipt=unknown`) withholds the send even if the timestamp committed. A committed
+  timestamp fences retries across versions. Without a channel callback the outcome stays unknown, including
+  after a restart. Only the mirror's first-card callback confirms that card. A push handoff to a device
+  route cannot confirm arrival. Keep the fallback and successful retry keys distinct.
+
 - Localized project prompt goldens must carry the template's existing source-state facts, including the empty project.
   Regenerate only the affected locale and case, inspect the diff, and retain the original no-language goldens,
   prompt body and comparison assertions.

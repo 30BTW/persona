@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -371,6 +372,11 @@ func TestWeeklyUpgradeBoundsHistory(test *testing.T) {
 	if len(state.Blobs) != 26 || len(state.Entries) != 26+35+2 {
 		test.Fatalf("entries=%d blobs=%d", len(state.Entries), len(state.Blobs))
 	}
+	omitted := make(map[string]string)
+	for week := 4; week <= 17; week++ {
+		omitted[fmt.Sprintf("2026-W%02d", week)] = "history_limit"
+	}
+	checkHistoryImport(test, database, 26, omitted)
 	for days := range 35 {
 		key := "digest." + today.AddDate(0, 0, -days).Format(time.DateOnly)
 		if state.Entries[key].Revision == "" {
@@ -414,6 +420,9 @@ func TestWeeklyUpgradeStorageBudget(test *testing.T) {
 	if err != nil || json.Unmarshal(raw, &list) != nil || len(list.Reviews) != 2 || list.Reviews[0].ID != "2026-W42" || list.Reviews[1].ID != "2026-W40" || len(state.Blobs) != 1 || len(state.Entries) != 3 {
 		test.Fatalf("quota selection: %s, %v; entries=%d blobs=%d", raw, err, len(state.Entries), len(state.Blobs))
 	}
+	checkHistoryImport(test, database, 2, map[string]string{
+		"2026-W44": "index_limit", "2026-W43": "data_limit", "2026-W41": "data_limit",
+	})
 	var originals int
 	if err := database.QueryRow(ctx, `SELECT count(*) FROM extension_import_sources WHERE extension_key=$1 AND starts_with(setting,'weekly_review.review.')`, WeeklyID).Scan(&originals); err != nil || originals != 5 {
 		test.Fatalf("unrecoverable originals: %d %v", originals, err)
@@ -462,10 +471,12 @@ func TestWeeklyUpgradeFailedBooking(test *testing.T) {
 func TestWeeklyUpgradePartialHistory(test *testing.T) {
 	database := reviewDatabase(test)
 	putLegacy(test, database, "weekly_review.review.2026-W41", json.RawMessage(`{"id":"2026-W45","state":"ready"}`))
+	putLegacy(test, database, "weekly_review.review.2026-W99", json.RawMessage(`{"id":"2026-W99","state":"failed"}`))
 	putLegacy(test, database, "weekly_review.review.2026-W40", json.RawMessage(`{"id":"2026-W40","state":"ready","title":"Healthy"}`))
 	putLegacy(test, database, "weekly_review.digest.2026-10-21", json.RawMessage(`{"date":"invalid"}`))
 	putLegacy(test, database, "assistant", json.RawMessage(`{"weekly_review":{"enabled":"unknown"}}`))
 	client := startWeekly(test, database)
+	checkHistoryImport(test, database, 1, map[string]string{"2026-W41": "invalid_review", "2026-W99": "invalid_week"})
 	if client.Enabled(test.Context()) {
 		test.Fatal("unreadable preferences enabled the producer")
 	}
@@ -586,5 +597,86 @@ func TestWeeklyUpgradeRescheduledBooking(test *testing.T) {
 	var count int
 	if err := database.QueryRow(ctx, `SELECT count(*) FROM appointment_call_receipts`).Scan(&count); err != nil || count != 0 {
 		test.Fatalf("old occurrence suppressed the new booking: %d %v", count, err)
+	}
+}
+
+func checkHistoryImport(t *testing.T, database *db.DB, imported int, omitted map[string]string) {
+	t.Helper()
+	var report struct {
+		Imported int               `json:"imported"`
+		Omitted  map[string]string `json:"omitted"`
+	}
+	checkWeekly(t, database.QueryRow(t.Context(), `SELECT value FROM extension_import_sources
+		WHERE extension_key=$1 AND setting=$2`, WeeklyID, weeklyMarker+".history").Scan(&report))
+	if report.Imported != imported || !maps.Equal(report.Omitted, omitted) {
+		t.Fatalf("unexpected history report: %+v", report)
+	}
+}
+
+func TestWeeklyUpgradeActiveHistoryAndPreviousWriter(t *testing.T) {
+	database := freshReviewDatabase(t)
+	ctx := t.Context()
+	due := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
+	todo := appointments.PersonalTodo("Meeting", "", due)
+	checkWeekly(t, database.CreateTodo(ctx, todo))
+	putLegacy(t, database, "weekly_review.review.2026-W01", json.RawMessage(`{"id":"2026-W01","state":"ready","meeting":{"state":"booked","todo_id":"`+todo.ID+`"}}`))
+	putLegacy(t, database, "weekly_review.review.2026-W02", assistantwire.WeeklyReview{
+		ID: "2026-W02", State: "preparing", Problem: strings.Repeat("x", storage.DataMost/2)})
+	// Even a previous clock must not let an inactive blob crowd out active work.
+	putLegacy(t, database, "weekly_review.meeting", meetingClock{Review: "2026-W40", At: due.Format(time.RFC3339)})
+	var key string
+	checkWeekly(t, database.QueryRow(ctx, `INSERT INTO settings(key,value) VALUES('weekly_review.review.2026-W40',
+		jsonb_build_object('id','2026-W40','state','ready','problem',repeat('x',$1))) RETURNING key`,
+		storage.DataMost/2).Scan(&key))
+	row := installedWeekly(t, database, true)
+	state := savedState(t, database)
+	if state.Entries["review.2026-W01"].Revision == "" || state.Entries["review.2026-W02"].Revision == "" {
+		t.Fatal("active reviews lost to older clock priority")
+	}
+	owner := assistantwire.AppointmentInstallation{Extension: WeeklyID, StorageID: WeeklyID, InstalledAt: row.InstalledAt}
+	before, err := database.Appointment(ctx, owner, "2026-W01")
+	checkWeekly(t, err)
+	if before.Binding == "" || before.DueAt == nil || !before.DueAt.Equal(due) {
+		t.Fatalf("missing adoption: %+v", before)
+	}
+	// v0.17.0 changes only the personal reminder. Its revision can predate ours.
+	_, err = database.TakeoverManagerWriterLease(ctx, "previous", time.Minute)
+	checkWeekly(t, err)
+	moved := due.Add(time.Hour)
+	checkWeekly(t, database.QueryRow(ctx, `UPDATE todos SET due_at=$2,updated_at=$3 WHERE id=$1 RETURNING id`,
+		todo.ID, moved, due.Add(-2*time.Hour)).Scan(&key))
+	lease, err := database.TakeoverManagerWriterLease(ctx, "returning", time.Minute)
+	checkWeekly(t, err)
+	database.SetWriterLease(lease)
+	installedWeekly(t, database, true)
+	after, err := database.Appointment(ctx, owner, before.Ref)
+	checkWeekly(t, err)
+	if after.Binding != before.Binding || after.TodoID != todo.ID || after.DueAt == nil || !after.DueAt.Equal(moved) {
+		t.Fatalf("lost previous writer's edit: %+v", after)
+	}
+	checkHistoryImport(t, database, 2, map[string]string{"2026-W40": "data_limit"})
+}
+
+func TestWeeklyUpgradeRejectsUnimportableActiveReview(t *testing.T) {
+	for reason, value := range map[string]any{
+		"data_limit":     assistantwire.WeeklyReview{ID: "2026-W42", State: "ready", Meeting: &assistantwire.WeeklyReviewMeeting{State: "booked"}, Problem: strings.Repeat("x", storage.DataMost)},
+		"invalid_review": json.RawMessage(`{"id":"2026-W41","state":"ready","meeting":{"state":"booked"}}`),
+		"index_limit":    assistantwire.WeeklyReview{ID: "2026-W42", State: "preparing", Title: strings.Repeat("x", storage.ValueMost)},
+	} {
+		t.Run(reason, func(t *testing.T) {
+			database := reviewDatabase(t)
+			putLegacy(t, database, "weekly_review.review.2026-W43", json.RawMessage(`{"id":"2026-W43","state":"ready"}`))
+			putLegacy(t, database, "weekly_review.review.2026-W42", value)
+			slot := loadWeekly(t, database).SnapshotExact(WeeklyID)
+			if slot.Record.Enabled || !strings.Contains(slot.Problem, "2026-W42") || !strings.Contains(slot.Problem, reason) {
+				t.Fatalf("active omission did not block activation: %q", slot.Problem)
+			}
+			var intact bool
+			checkWeekly(t, database.QueryRow(t.Context(), `SELECT count(*)=2 AND NOT EXISTS(SELECT FROM settings WHERE key=$1)
+				FROM settings WHERE starts_with(key,'weekly_review.review.')`, weeklyMarker).Scan(&intact))
+			if !intact {
+				t.Fatal("failed import retired the originals or sealed the migration")
+			}
+		})
 	}
 }

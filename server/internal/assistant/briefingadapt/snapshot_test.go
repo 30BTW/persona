@@ -287,8 +287,9 @@ func TestBookConcurrentRetentionBoundary(t *testing.T) {
 
 func TestClaimReceiptOutlivesFactsButNotItsOwnKeep(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		run := newRunner(nil)
-		run.SetSessionRun("chat", &modapi.BriefRun{Facts: &modapi.BriefSnapshot{At: time.Now()}})
+		run := newRunner(newFakeHost(t))
+		run.SetTaskRun("morning", &modapi.BriefRun{Facts: &modapi.BriefSnapshot{At: time.Now()}})
+		run.attach(modapi.BriefScheduleRun{RefID: "morning", SessionID: "chat", Due: time.Now()})
 		<-time.After(time.Minute)
 		if claimed, _ := run.Claim("chat", "⏰ Morning", "turn", false); claimed == nil {
 			t.Fatal("did not claim live facts")

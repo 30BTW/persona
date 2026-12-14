@@ -98,15 +98,22 @@ func (c *Component) MorningFactsDue(ctx context.Context, weekday int) bool {
 	return false
 }
 
-// ClaimFallbackReceipt persists the receipt before any channel is asked to send.
+// ClaimFallbackReceipt reserves the send. The timestamp alone cannot prove
+// delivery because the process can exit before the channel replies.
 func (c *Component) ClaimFallbackReceipt(ctx context.Context, key string) bool {
 	sc, err := c.LockedSchedule(ctx)
 	if err != nil {
+		c.host.Logf("briefing key=%q receipt=not_submitted: %v", key, err)
 		return false
 	}
 	defer sc.Mu.Unlock()
 	store := c.store()
-	if _, ok := sc.BriefFallbacks[key]; ok || sc.writerEpoch != writerEpoch(store) {
+	if _, ok := sc.BriefFallbacks[key]; ok {
+		c.host.Logf("briefing key=%q receipt=existing action=suppressed", key)
+		return false
+	}
+	if sc.writerEpoch != writerEpoch(store) {
+		c.host.Logf("briefing key=%q receipt=not_submitted: stale writer", key)
 		return false
 	}
 	if store == nil && strings.HasPrefix(key, "sent:") {
@@ -127,18 +134,19 @@ func (c *Component) ClaimFallbackReceipt(ctx context.Context, key string) bool {
 				newRev, saved, err := cas.CompareSettingRevision(wctx, BriefFallbacksKey, sc.FallbacksRev, cur)
 				if err != nil {
 					c.host.ObserveStoreWriteErr(err)
-					c.host.Logf("briefing fallback receipt %s: %v", key, err)
+					c.host.Logf("briefing key=%q receipt=unknown action=withheld: %v", key, err)
 					return false
 				}
 				if saved {
 					sc.FallbacksRev = newRev
 					sc.BriefFallbacks = cur
+					c.host.Logf("briefing key=%q receipt=committed delivery=unknown", key)
 					return true
 				}
 				var fresh map[string]time.Time
 				freshRev, _, err := cas.SettingWithRevision(wctx, BriefFallbacksKey, &fresh)
 				if err != nil {
-					c.host.Logf("reload briefing fallback receipts after conflict: %v", err)
+					c.host.Logf("briefing key=%q receipt=unknown action=withheld: reload after conflict: %v", key, err)
 					return false
 				}
 				if fresh == nil {
@@ -146,19 +154,21 @@ func (c *Component) ClaimFallbackReceipt(ctx context.Context, key string) bool {
 				}
 				sc.BriefFallbacks, sc.FallbacksRev = fresh, freshRev
 				if _, exists := fresh[key]; exists {
+					c.host.Logf("briefing key=%q receipt=existing action=suppressed", key)
 					return false
 				}
 				cur = maps.Clone(fresh)
 				cur[key] = now
 			}
-			c.host.Logf("briefing fallback receipt %s: %v", key, ErrScheduleCASConflict)
+			c.host.Logf("briefing key=%q receipt=not_submitted: %v", key, ErrScheduleCASConflict)
 			return false
 		}
 		if err := store.PutSetting(wctx, BriefFallbacksKey, next); err != nil {
 			c.host.ObserveStoreWriteErr(err)
-			c.host.Logf("briefing fallback receipt %s: %v", key, err)
+			c.host.Logf("briefing key=%q receipt=unknown action=withheld: %v", key, err)
 			return false
 		}
+		c.host.Logf("briefing key=%q receipt=committed delivery=unknown", key)
 	}
 	sc.BriefFallbacks = next
 	return true

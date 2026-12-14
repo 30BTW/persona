@@ -519,6 +519,8 @@ func (p briefDeliveryPort) PostMirror(ctx context.Context, to assistantwire.Lark
 
 func (p briefDeliveryPort) SendFallback(ctx context.Context, req modapi.BriefFallbackSend) {
 	s := p.s
+	r := s.retainedBriefingRunner()
+	receipt := briefingadapt.FallbackKey(req.Run.RefID, req.Run.Due)
 	l := i18n.Lang(req.Facts.Lang)
 	openLabel, openURL := s.openLink(ctx, req.Device.ID, req.Run.SessionID)
 	cards, plain, shown := s.scheduleCards(req.Facts, req.Label, "", req.Header, openLabel, openURL)
@@ -531,8 +533,8 @@ func (p briefDeliveryPort) SendFallback(ctx context.Context, req modapi.BriefFal
 		// Feishu failure can retry, but a newer answer still makes this old occurrence too late to post.
 		_, answer, turn, _ := s.channelLastTurnOf(ctx, req.Device.ID, req.Run.SessionID)
 		to := s.larkMirror(req.Device.ID, req.Run.SessionID, req.Label, false, answer, turn, delivery)
-		if r := s.retainedBriefingRunner(); r != nil {
-			r.PostMirror(ctx, to, string(l), cards, "f"+req.ID, func() { s.briefAsked(req.Facts, shown) })
+		if r != nil {
+			r.PostMirror(ctx, to, string(l), cards, "f"+req.ID, receipt, func() { s.briefAsked(req.Facts, shown) })
 		}
 	}
 
@@ -564,13 +566,13 @@ func (p briefDeliveryPort) SendFallback(ctx context.Context, req modapi.BriefFal
 		SessionID: req.Run.SessionID,
 		Title:     req.Label,
 		Body:      plain,
-	}, func(ctx context.Context, res NotifyResult, err error) {
+	}, r.ObservePush(receipt, func(ctx context.Context, res NotifyResult, err error) {
 		entry.held, entry.heldReason = res.Held, res.Reason
 		if err != nil {
 			entry.deliveryFailed, entry.deliveryReason = true, err.Error()
 		}
 		s.recordNotification(ctx, entry)
-	})
+	}))
 	s.briefListed(req.Facts)
 }
 

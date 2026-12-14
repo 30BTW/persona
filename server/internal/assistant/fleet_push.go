@@ -403,10 +403,17 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	if report && strings.HasPrefix(head, "⚠️") && s.briefOf(id) != nil {
 		return // the scheduled-run watcher sends the one fixed-facts fallback, not this model error
 	}
+	briefing := s.retainedBriefingRunner()
+	var receipt string
 	// A routine with facts says the counts it worked out (briefing.go) when it ended normally and asks nothing: a question
 	// is what the owner acts on, and a conversation of a space that redacts says only that there is news.
 	if !strings.HasPrefix(head, "⚠️") && !strings.HasPrefix(head, "⏳") && !sess.AwaitsReply && !redact {
-		if counts := s.briefPush(id, s.lang(context.Background()), report); counts != "" {
+		counts, key, suppress := briefing.ClaimPush(id, string(l), report)
+		if suppress {
+			return
+		}
+		receipt = key
+		if counts != "" {
 			text = counts
 		}
 	}
@@ -459,7 +466,7 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 		}
 	}
 	s.deliverCardThen("", Notification{ID: notifID, Kind: assistantwire.NotifyDone, DeviceID: machine, Subtitle: place, SessionID: id, Title: head,
-		Body: text, TookMS: took.Milliseconds(), LongMS: long.Milliseconds()}, recorded)
+		Body: text, TookMS: took.Milliseconds(), LongMS: long.Milliseconds()}, briefing.ObservePush(receipt, recorded))
 	// The same finished turn's one Feishu card (#4674); the sender re-checks the pushes switch and the conversations
 	// with their own Feishu path (main, scheduled task, health).
 	go s.feishuAgentDone(machine, sess, head, text, place, redact)
