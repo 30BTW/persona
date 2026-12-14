@@ -38,6 +38,7 @@ CALLERS = {
     "web/src/modules/health/HealthWorkspace.tsx",
 }
 CHILDREN = {
+    "web/src/ui/icon-library/Icon.tsx",
     "web/src/ui/icons.tsx",
     "web/src/views/StartSessionButton.tsx",
     "web/src/views/chat/ClaudeTakeoverAction.tsx",
