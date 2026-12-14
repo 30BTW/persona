@@ -109,6 +109,8 @@ func newWire(dialect string) wire {
 		return fakeWire{}
 	case DialectVolc:
 		return volcWire{}
+	case DialectPipeline:
+		return pipelineWire{}
 	}
 	return liveWire{}
 }
@@ -117,7 +119,7 @@ func newWire(dialect string) wire {
 // The codex dialect has no known text-only output field; calls on it drop upstream audio instead.
 func supportsTextOnly(w wire) bool {
 	switch w.(type) {
-	case liveWire, realtimeWire, fakeWire:
+	case liveWire, realtimeWire, fakeWire, pipelineWire:
 		return true
 	}
 	return false

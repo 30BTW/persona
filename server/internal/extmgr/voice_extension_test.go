@@ -229,7 +229,7 @@ func TestVoiceManifest(t *testing.T) {
 	if parsed.Kind() != "voice" || parsed.Name != i18n.T(i18n.En, "hub-voice_extension.manifest_name") || !parsed.Permissions.FullHub() || !slices.Equal(parsed.Activation(), []string{extension.OnStartup}) {
 		t.Fatalf("%+v", parsed)
 	}
-	wantSecrets := append([]string{voiceSecretKey, voiceTTSSecretKey}, voiceAvatarSecrets...)
+	wantSecrets := append([]string{voiceSecretKey, voiceSTTSecretKey, voiceTTSSecretKey}, voiceAvatarSecrets...)
 	if len(parsed.Secrets) != len(wantSecrets) {
 		t.Fatalf("the keys are optional secrets: %+v", parsed.Secrets)
 	}
@@ -244,6 +244,8 @@ func TestVoiceManifest(t *testing.T) {
 	}
 	for _, ok := range []string{`{}`, `{"url":"wss://live.example.com/v1/live","dialect":"codex","models":["gpt-live-1"],"input_rate":24000,"owner":"me"}`,
 		`{"url":"ws://gateway.example.com:8080/v1/live"}`,
+		`{"url":"http://127.0.0.1:11434/v1","dialect":"pipeline","stt_url":"http://127.0.0.1:8000/v1","stt_model":"Systran/faster-whisper-small","tts_url":"http://127.0.0.1:8880"}`,
+		`{"url":"https://llm.example.com/v1/chat/completions","dialect":"pipeline","stt_url":"https://stt.example.com/v1/audio/transcriptions"}`,
 		`{"tts_url":"https://tts.example.com","tts_model":"default","tts_default_voice":"af_heart","tts_sample_rate":24000}`,
 		`{"tts_url":"http://127.0.0.1:8880/prefix/v1/audio/speech","tts_model":"org/model-v1","tts_sample_rate":8000}`,
 		`{"tts_url":"http://[::1]:8880","tts_sample_rate":48000}`,
@@ -254,9 +256,11 @@ func TestVoiceManifest(t *testing.T) {
 			t.Errorf("%s: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{`{"url":"https://live.example.com"}`, `{"url":"wss://"}`, `{"dialect":"fake"}`, `{"input_rate":8000}`,
+	for _, bad := range []string{`{"url":"ftp://live.example.com"}`, `{"url":"wss://"}`, `{"url":"http://"}`, `{"dialect":"fake"}`, `{"input_rate":8000}`,
 		`{"models":["has space"]}`, `{"key_command":"cat ~/.ssh/id_rsa"}`, `{"ssh":"elsewhere"}`, `{"key_file":"/etc/shadow"}`,
-		`{"tools":true}`, `{"providers":[]}`, `{"key":"in the config"}`, `{"tts_key":"in the config"}`,
+		`{"tools":true}`, `{"providers":[]}`, `{"key":"in the config"}`, `{"stt_key":"in the config"}`, `{"tts_key":"in the config"}`,
+		`{"stt_url":"wss://stt.example.com"}`, `{"stt_url":"https://"}`, `{"stt_url":"https://user:pass@stt.example.com"}`,
+		`{"stt_url":"https://stt.example.com?k=1"}`, `{"stt_model":"has space"}`,
 		`{"tts_url":"wss://tts.example.com"}`, `{"tts_url":"https://"}`, `{"tts_url":"https://user:pass@tts.example.com"}`,
 		`{"tts_url":"https://tts.example.com?k=1"}`, `{"tts_model":"has space"}`,
 		`{"tts_default_voice":"has space"}`, `{"tts_sample_rate":7999}`, `{"tts_sample_rate":48001}`,
@@ -269,26 +273,40 @@ func TestVoiceManifest(t *testing.T) {
 	}
 	ts := voiceTranslations()
 	for _, l := range []i18n.Lang{i18n.ZhHans, i18n.Ja} {
-		if got := ts.Secret(l, parsed.Secrets[1]); got.Title != i18n.T(l, "hub-voice_extension.manifest_tts_key_title") {
+		if got := ts.Secret(l, parsed.Secrets[1]); got.Title != i18n.T(l, "hub-voice_extension.manifest_stt_key_title") {
+			t.Errorf("%s stt_key title = %q", l, got.Title)
+		}
+		if got := ts.Secret(l, parsed.Secrets[2]); got.Title != i18n.T(l, "hub-voice_extension.manifest_tts_key_title") {
 			t.Errorf("%s tts_key title = %q", l, got.Title)
 		}
 		for i, name := range voiceAvatarSecrets {
-			if got := ts.Secret(l, parsed.Secrets[2+i]); got.Title != i18n.T(l, "hub-voice_extension.manifest_"+name+"_title") {
+			if got := ts.Secret(l, parsed.Secrets[3+i]); got.Title != i18n.T(l, "hub-voice_extension.manifest_"+name+"_title") {
 				t.Errorf("%s %s title = %q", l, name, got.Title)
 			}
 		}
 		loc := ts.Schema(l, schema)
-		var foundTTSURL, foundAvatarURL bool
+		var foundSTTURL, foundSTTModel, foundPipelineChoice, foundTTSURL, foundAvatarURL bool
 		for _, f := range loc.Fields {
 			switch f.Name {
+			case "dialect":
+				for _, ch := range f.Enum {
+					if string(ch.Value) == `"pipeline"` && ch.Title == i18n.T(l, "hub-voice_extension.cfg_dialect_choice_pipeline") {
+						foundPipelineChoice = true
+					}
+				}
+			case "stt_url":
+				foundSTTURL = f.Title == i18n.T(l, "hub-voice_extension.manifest_stt_url_title")
+			case "stt_model":
+				foundSTTModel = f.Title == i18n.T(l, "hub-voice_extension.manifest_stt_model_title")
 			case "tts_url":
 				foundTTSURL = f.Title == i18n.T(l, "hub-voice_extension.manifest_tts_url_title")
 			case "avatar_url":
 				foundAvatarURL = f.Title == i18n.T(l, "hub-voice_extension.manifest_avatar_url_title")
 			}
 		}
-		if !foundTTSURL || !foundAvatarURL {
-			t.Errorf("%s tts_url or avatar_url field not translated", l)
+		if !foundSTTURL || !foundSTTModel || !foundPipelineChoice || !foundTTSURL || !foundAvatarURL {
+			t.Errorf("%s field translation missing: stt_url=%v stt_model=%v pipeline=%v tts_url=%v avatar_url=%v",
+				l, foundSTTURL, foundSTTModel, foundPipelineChoice, foundTTSURL, foundAvatarURL)
 		}
 	}
 	if m := voiceManifest(h, v, "talk", "语音"); m.ID != "talk" || m.Name != "语音" || m.Items("voice")[0] != "talk" {
@@ -612,7 +630,7 @@ func TestVoiceSetupAndTheKeyOutlivesItsAddress(t *testing.T) {
 		})
 
 		// A refused configuration (held to the schema) changes nothing, the key included.
-		code, out = putTestExtensionConfig(t, mux, base+"config", tok, `{"config": {"url": "https://elsewhere.example.com/v1/live"}}`)
+		code, out = putTestExtensionConfig(t, mux, base+"config", tok, `{"config": {"url": "ftp://elsewhere.example.com/v1/live"}}`)
 		if code != 400 || out["code"] != "invalid_config" || !keyStored() {
 			t.Fatalf("%d %v", code, out)
 		}
@@ -1001,4 +1019,77 @@ func TestVoiceDialDisabledAndEnabled(t *testing.T) {
 	}
 	_ = conn.CloseNow()
 	release()
+}
+
+// Pipeline dialect setup/needs_setup transitions, stt_key secret delivery, and keyless local endpoint activation (#32085).
+func TestVoicePipelineDialectAndKeylessLocalConfig(t *testing.T) {
+	store := newExtensionStore()
+	h := voiceHub(t, store)
+	mux, tok := h.routes(), h.cfg.Token
+	l := i18n.Default
+	base := "/api/v1/extensions/voice/-/"
+
+	chatSrv := newBearerService(t, "/v1/models", `{"object":"list","data":[{"id":"qwen2.5:7b"}]}`)
+	ttsSrv := newBearerService(t, "/v1/audio/voices", `{"voices":["af_heart"]}`)
+	liveSrv := newBearerService(t, "/v1/live/models", `{"models":[{"id":"local-live"}]}`)
+
+	if code, out := call(t, mux, "PUT", base+"enabled", tok, `{"enabled": true}`); code != 200 {
+		t.Fatalf("enable: %d %v", code, out)
+	}
+
+	// Pipeline without stt_url or tts_url surfaces setup_pipeline_stt_and_tts.
+	if code, out := putTestExtensionConfig(t, mux, base+"config", tok,
+		`{"config": {"dialect": "pipeline", "url": "`+chatSrv.URL+`/v1"}}`); code != 200 {
+		t.Fatalf("pipeline missing stt/tts: %d %v", code, out)
+	}
+	waitLong(t, "pipeline missing stt and tts", func() bool {
+		return slices.Contains(viewOf(h, voiceExtensionID).NeedsSetup, i18n.T(l, "hub-voice_extension.setup_pipeline_stt_and_tts"))
+	})
+
+	// Adding stt_url without tts_url surfaces setup_pipeline_tts.
+	if code, out := putTestExtensionConfig(t, mux, base+"config", tok,
+		`{"config": {"dialect": "pipeline", "url": "`+chatSrv.URL+`/v1", "stt_url": "http://127.0.0.1:8000/v1"}}`); code != 200 {
+		t.Fatalf("pipeline missing tts: %d %v", code, out)
+	}
+	waitLong(t, "pipeline missing tts", func() bool {
+		return slices.Contains(viewOf(h, voiceExtensionID).NeedsSetup, i18n.T(l, "hub-voice_extension.setup_pipeline_tts"))
+	})
+
+	// Saving optional stt_key seals it and delivers it in PERSONA_EXTENSION_SECRETS.
+	if code, out := call(t, mux, "PUT", base+"secrets/stt_key", tok, `{"value": "sk-stt-secret"}`); code != 200 || !secretSet(out, voiceSTTSecretKey) {
+		t.Fatalf("stt_key: %d %v", code, out)
+	}
+
+	// Completing stt_url + tts_url activates pipeline with NO API key and discovers models from /v1/models.
+	if code, out := putTestExtensionConfig(t, mux, base+"config", tok,
+		`{"config": {"dialect": "pipeline", "url": "`+chatSrv.URL+`/v1", "stt_url": "http://127.0.0.1:8000/v1", "stt_model": "whisper-1", "tts_url": "`+ttsSrv.URL+`"}}`); code != 200 {
+		t.Fatalf("pipeline full config: %d %v", code, out)
+	}
+	v := waitVoiceStatus(t, h, voiceExtensionID, host.StateRunning)
+	if len(v.NeedsSetup) != 0 || len(v.Warnings) != 0 {
+		t.Fatalf("pipeline running view = %+v", v)
+	}
+	env := envOf(t, h, voiceExtensionID)
+	var envSecrets map[string]string
+	if err := json.Unmarshal([]byte(env["PERSONA_EXTENSION_SECRETS"]), &envSecrets); err != nil || envSecrets[voiceSTTSecretKey] != "sk-stt-secret" {
+		t.Fatalf("PERSONA_EXTENSION_SECRETS = %q (%v)", env["PERSONA_EXTENSION_SECRETS"], err)
+	}
+	waitLong(t, "pipeline models discovered", func() bool {
+		code, models := call(t, mux, "GET", "/api/v1/extensions/voice/models", tok, "")
+		return code == 200 && models["default"] == "custom/qwen2.5:7b"
+	})
+
+	// Keyless loopback ws:// endpoint also activates without an API key.
+	if code, out := putTestExtensionConfig(t, mux, base+"config", tok,
+		`{"config": {"url": "`+liveSrv.liveURL()+`"}}`); code != 200 {
+		t.Fatalf("keyless loopback ws: %d %v", code, out)
+	}
+	v = waitVoiceStatus(t, h, voiceExtensionID, host.StateRunning)
+	if len(v.NeedsSetup) != 0 {
+		t.Fatalf("keyless loopback view = %+v", v)
+	}
+	waitLong(t, "keyless loopback live models", func() bool {
+		code, models := call(t, mux, "GET", "/api/v1/extensions/voice/models", tok, "")
+		return code == 200 && models["default"] == "custom/local-live"
+	})
 }

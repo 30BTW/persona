@@ -150,6 +150,22 @@ func (c *catalog) providerModels(ctx context.Context, p *Provider) (providerMode
 		}
 		return out, nil
 	}
+	if p.Dialect == DialectPipeline {
+		v, _, err := c.getOrLast("models:"+p.ID, func() (any, error) {
+			return fetchPipelineModels(ctx, p)
+		})
+		if err != nil && v == nil {
+			if p.DefaultModel != "" {
+				return providerModels{models: []ModelChoice{{ID: p.DefaultModel}}, def: p.DefaultModel}, nil
+			}
+			return providerModels{}, err
+		}
+		pm := v.(providerModels)
+		if len(pm.models) == 0 && p.DefaultModel != "" {
+			return providerModels{models: []ModelChoice{{ID: p.DefaultModel}}, def: p.DefaultModel}, nil
+		}
+		return pm, nil
+	}
 	// The last good list while the service's cannot be read: a call (and /voices) still finds its default model.
 	v, _, err := c.getOrLast("models:"+p.ID, func() (any, error) {
 		var res struct {
@@ -275,7 +291,7 @@ func (c *catalog) voices(ctx context.Context, id string) (voiceList, error) {
 		return stale(builtinVoices(p.Dialect)), nil
 	}
 	switch p.Dialect {
-	case DialectCodex, DialectRealtime, DialectFake, DialectVolc:
+	case DialectCodex, DialectRealtime, DialectFake, DialectVolc, DialectPipeline:
 		return builtinVoices(p.Dialect), nil
 	}
 	key := "voices:" + p.ID + "/" + model
@@ -445,7 +461,7 @@ func builtinVoices(dialect string) voiceList {
 	switch dialect {
 	case DialectCodex:
 		ids, def = codexVoices, "cove"
-	case DialectFake:
+	case DialectFake, DialectPipeline:
 		return voiceList{Voices: []VoiceChoice{}}
 	case DialectVolc:
 		return voiceList{Default: volcDefaultVoice, Voices: append([]VoiceChoice{}, volcVoices...)}
@@ -531,6 +547,78 @@ func getJSON(ctx context.Context, p *Provider, path string, q url.Values, out an
 		return &httpStatusError{path: u.Path, status: res.StatusCode, body: clipRunes(string(raw), 200)}
 	}
 	return json.Unmarshal(raw, out)
+}
+
+// fetchPipelineModels reads OpenAI-compatible GET .../v1/models (data[].id or models[].id) for DialectPipeline.
+func fetchPipelineModels(ctx context.Context, p *Provider) (providerModels, error) {
+	_, modelsURL, ok := DerivePipelineChatURL(p.URL)
+	if !ok {
+		return providerModels{}, errors.New("the service address does not parse")
+	}
+	u, err := url.Parse(modelsURL)
+	if err != nil {
+		return providerModels{}, errors.New("the service address does not parse")
+	}
+	key, err := p.credential(ctx)
+	if err != nil {
+		return providerModels{}, fmt.Errorf("%w: %w", errCredential, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
+	if err != nil {
+		return providerModels{}, err
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	res, err := p.httpClient().Do(req)
+	if err != nil {
+		return providerModels{}, err
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	if res.StatusCode != http.StatusOK {
+		return providerModels{}, &httpStatusError{path: u.Path, status: res.StatusCode, body: clipRunes(string(raw), 200)}
+	}
+	var parsed struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		Models []struct {
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			DisplayName string `json:"displayName"`
+			DisplaySnek string `json:"display_name"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return providerModels{}, err
+	}
+	out := providerModels{def: p.defaultModel()}
+	seen := map[string]bool{}
+	for _, m := range parsed.Data {
+		if !modelPattern.MatchString(m.ID) || seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		out.models = append(out.models, ModelChoice{ID: m.ID})
+	}
+	for _, m := range parsed.Models {
+		if !modelPattern.MatchString(m.ID) || seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		name := firstNonEmpty(m.Name, m.DisplayName, m.DisplaySnek)
+		if name == m.ID {
+			name = ""
+		}
+		out.models = append(out.models, ModelChoice{ID: m.ID, Name: name})
+	}
+	if out.def == "" && len(out.models) > 0 {
+		out.def = out.models[0].ID
+	}
+	return out, nil
 }
 
 func firstNonEmpty(s ...string) string {

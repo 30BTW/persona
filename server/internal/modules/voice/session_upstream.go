@@ -480,6 +480,9 @@ func dialUpstream(ctx context.Context, p *Provider, w wire, model string) (upLin
 	if p.Dialect == DialectFake {
 		return newFakeLink(), nil
 	}
+	if p.Dialect == DialectPipeline {
+		return newPipelineLink(ctx, p, model)
+	}
 	key, err := p.credential(ctx)
 	if err != nil {
 		return nil, err

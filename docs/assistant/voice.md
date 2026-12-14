@@ -1101,9 +1101,9 @@ Reject (ii), "add realtime type to model providers": it would need a new API ret
 
   ```json
   {"type":"object","properties":{
-    "url":{"type":"string","title":"Service address","description":"GPT-Live-compatible session address, wss://<host>/v1/live; ws:// is only for private networks, transmitting the Key in plaintext","pattern":"^wss?://"},
+    "url":{"type":"string","title":"Service address","description":"Session or chat API address: wss://<host>/v1/live (or ws:// on a trusted LAN) for realtime protocols, or http(s)://<host>/v1 for the STT + Chat LLM + TTS pipeline.","pattern":"^(?:wss?|https?)://[^/?#\\s]+"},
     "name":{"type":"string","title":"Name","default":"GPT-Live"},
-    "dialect":{"type":"string","title":"Protocol","oneOf":[{"const":"live","title":"GPT-Live"},{"const":"codex","title":"Codex (gpt-live-1-codex)"}],"default":"live"},
+    "dialect":{"type":"string","title":"Protocol","oneOf":[{"const":"live","title":"GPT-Live"},{"const":"codex","title":"Codex (gpt-live-1-codex)"},{"const":"realtime","title":"OpenAI Realtime (gpt-realtime)"},{"const":"pipeline","title":"OpenAI-compatible Pipeline (STT + Chat LLM + TTS)"}],"default":"live"},
     "models":{"type":"array","title":"Models","items":{"type":"string"},"description":"If empty, read the service's own model list"},
     "default_model":{"type":"string","title":"Default model"},
     "input_rate":{"type":"integer","title":"Microphone sample rate","enum":[16000,24000]},
@@ -1111,12 +1111,14 @@ Reject (ii), "add realtime type to model providers": it would need a new API ret
     "notes":{"type":"string","title":"Additional instructions for the voice assistant"},
     "archive_machine":{"type":"string","format":"machine","title":"Computer the calls are archived to"},
     "archive_dir":{"type":"string","title":"Archive folder","pattern":"^(~/|/)"},
+    "stt_url":{"type":"string","title":"STT Endpoint","pattern":"^https?://[^/?#@\\s]+(/[^?#\\s]*)?$"},
+    "stt_model":{"type":"string","title":"STT Model","maxLength":128,"pattern":"^\\S+$"},
     "tts_url":{"type":"string","title":"TTS Endpoint","pattern":"^https?://[^/?#@\\s]+(/[^?#\\s]*)?$"},
     "tts_model":{"type":"string","title":"TTS Model","maxLength":128,"pattern":"^\\S+$"},
     "tts_default_voice":{"type":"string","title":"TTS Default Voice","pattern":"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"},
     "tts_sample_rate":{"type":"integer","title":"TTS Sample Rate","minimum":8000,"maximum":48000}}}
   ```
-- **`secrets`**: `[{name: "key", title: "API Key", description: "Sent to the service address above as Authorization: Bearer."}, {name: "tts_key", title: "TTS API Key", description: "Optional API key, sent to the TTS endpoint above as Authorization: Bearer"}]`.
+- **`secrets`**: `[{name: "key", title: "API Key", description: "Sent to the service address above as Authorization: Bearer. Optional for keyless local endpoints and the pipeline protocol."}, {name: "stt_key", title: "STT API Key", description: "Optional API key, sent to the STT endpoint above as Authorization: Bearer"}, {name: "tts_key", title: "TTS API Key", description: "Optional API key, sent to the TTS endpoint above as Authorization: Bearer"}]`.
 - **Keys and addresses are set independently** (#28946):
   - Changing or clearing `url` keeps `key`, and changing or clearing `tts_url` keeps `tts_key`, whoever saves the settings (the settings page, an assistant settings card, any `SetConfig` caller). A key stays until the owner clears it.
   - Either key can be saved before its address; with no address it is simply unused (`GET /info.setup` says the address is missing).
@@ -1147,8 +1149,8 @@ Reject (ii), "add realtime type to model providers": it would need a new API ret
 | Environment variable | Contents |
 | --- | --- |
 | `PERSONA_EXTENSION_CONFIG` | Form config |
-| `PERSONA_EXTENSION_SECRETS` | `{"key": "…", "tts_key": "…"}` (decrypted only in process environment) |
-| `PERSONA_VOICE_HUB_CONFIG` (new) | Adopted entry's original `config` (`providers`, `default`, `owner`, `notes`, `archive_*`, `tts_*` except `tts_key`); entry `env` also retained |
+| `PERSONA_EXTENSION_SECRETS` | `{"key": "…", "stt_key": "…", "tts_key": "…"}` (decrypted only in process environment) |
+| `PERSONA_VOICE_HUB_CONFIG` (new) | Adopted entry's original `config` (`providers`, `default`, `owner`, `notes`, `archive_*`, `stt_*` except `stt_key`, `tts_*` except `tts_key`); entry `env` also retained |
 | `PERSONA_VOICE_GATEWAY_CONFIG` | The upstream a quota gateway extension's `gateway_url` and API key give (id `gateway`, codex dialect) |
 | `PERSONA_VOICE_VOLC_CONFIG` | The upstream the built-in Volcengine Speech extension's key gives (id `volc`, volc dialect, #1229, 5.11): only while that extension is on with a new-console key (an old console's App ID gives none). A change of it restarts the voice extension |
 | `PERSONA_HUB_URL` / `PERSONA_HUB_TOKEN` | Unchanged |
@@ -1157,11 +1159,12 @@ Reject (ii), "add realtime type to model providers": it would need a new API ret
 
 - If `PERSONA_EXTENSION_CONFIG` has `providers`, read old format for manual local-run compatibility.
 - Otherwise manager.json upstreams come first; form upstream with `url` appends as fixed id `custom`. Id collisions favor manager.json, with `/info.warnings` entry.
-- `owner` / `notes` / `archive_*` / `tts_*`: nonempty form values win (`tts_key` is a secret only, never read from manager.json, and attaches only when the form supplies `tts_url`). Invalid TTS values emit warnings (`tts_url`, `tts_model`, `tts_default_voice`, `tts_sample_rate`), and a bad `tts_url` disables TTS without stopping the extension (#17843).
+- `owner` / `notes` / `archive_*` / `stt_*` / `tts_*`: nonempty form values win (`stt_key` and `tts_key` are secrets only, never read from manager.json, and attach only when the form supplies `stt_url` or `tts_url` respectively). Invalid STT or TTS values emit warnings (`stt_url`, `stt_model`, `tts_url`, `tts_model`, `tts_default_voice`, `tts_sample_rate`) without stopping the extension (#17843, #32085).
+- **Keyless local endpoints** (#32085): the settings form activates without an API key when `dialect` is `pipeline` or when `url` is a plaintext `ws://` or `http://` endpoint on a loopback or private/local host (for example `ws://127.0.0.1:8080/v1/live` or `http://127.0.0.1:11434/v1`). Remote `wss://` endpoints still require `key`.
 - The form upstream has no `tools`: auto, declared unless its service refuses them (5.2, #1420).
-- **Start even without usable upstreams** (none, or form upstream missing Key and no `key_file` / `key_command`):
-  - `/health` 200, `/info.setup` explains, `/ws` returns `no_upstream`;
-  - manager adds "running but needs setup" hook following `hubJSONWaitsForTriageModel` (`extmgr/extension_inbox.go`), status `needs_setup`, "Missing: realtime voice service address and Key".
+- **Start even without usable upstreams** (none, form upstream missing Key for a remote endpoint, or `pipeline` missing `stt_url` / `tts_url`):
+  - `/health` 200, `/info.setup` explains (`url_and_key`, `key`, `url`, `pipeline_stt`, `pipeline_tts`, `pipeline_stt_and_tts`), `/ws` returns `no_upstream`;
+  - manager adds "running but needs setup" hook following `hubJSONWaitsForTriageModel` (`extmgr/extension_inbox.go`), status `needs_setup`, showing the localized missing requirement.
 - Selected model's upstream removed: no longer fatal, fall back to default and send nonfatal `model_unavailable`.
 
 ### 5.6 APIs
@@ -1779,6 +1782,24 @@ calls while the avatar is off.
 - **Not in v1**: hosted services' dialects (bitHuman, Beyond Presence, Anam, Simli, Tavus, D-ID), the Android client,
   `playback_position` sent on to an upstream that truncates, and the official package (5.12) until it is ported from
   this revision. A crashed extension leaves its room until the room's 4-hour timeout.
+
+### 5.14 Pipeline dialect (#32085)
+
+The `pipeline` dialect (`server/internal/modules/voice/pipeline_config.go`, `pipeline_wire.go`, `pipeline_link.go`) cascades three standard OpenAI-compatible HTTP services behind the existing `wire` and `upLink` interfaces so full-duplex voice calls, bound chats, function tools, barge-in, and avatars work with local or hosted Chat LLMs (Ollama, vLLM, llama.cpp, OpenAI-compatible gateways) with zero client protocol changes:
+
+| Setting | Source | Rules |
+| --- | --- | --- |
+| `dialect` | Form or manager.json | Set to `"pipeline"`. |
+| `url` | Form or manager.json | `http://` or `https://` Chat Completions base URL (`http://127.0.0.1:11434`, `http://127.0.0.1:11434/v1`) or full `…/chat/completions` URL (no userinfo, query, or fragment). Normalized to `…/v1/chat/completions` (or `…/chat/completions` when `/v1` or the suffix is already present), with sibling `…/models` for model discovery. API key (`key`) is optional. |
+| `stt_url` | Form or manager.json | Required for `pipeline`. `http://` or `https://` base URL (`http://127.0.0.1:8000`, `http://127.0.0.1:8000/v1`) or full `…/audio/transcriptions` URL (no userinfo, query, or fragment). Invalid values warn (`stt_url`) and disable pipeline STT. |
+| `stt_model` | Form or manager.json | Sent as `model` in STT multipart uploads; empty sends `"whisper-1"`. Invalid values warn (`stt_model`) and fall back to `"whisper-1"`. |
+| Secret `stt_key` | Extension secret only | Optional key sent as `Authorization: Bearer` only to the form's `stt_url`. |
+| `tts_url` / `tts_*` | Form or manager.json | Required for `pipeline`. Uses the existing streaming TTS bridge (5.10) so text deltas from the Chat LLM stream straight to 20 ms PCM16LE frames back to the client. |
+
+- **Setup and warnings**: when the settings form selects `pipeline` without a valid `stt_url` or without streaming TTS (`tts_url`), the form upstream is not activated: with no other upstream it reports `GET /info.setup` (`pipeline_stt`, `pipeline_tts`, or `pipeline_stt_and_tts`) and `needs_setup`; when another upstream from `manager.json` serves, it emits `pipeline_no_stt` / `pipeline_no_tts` warnings.
+- **Audio → VAD → STT**: incoming PCM16LE frames (16 kHz default, or 24 kHz) run through `pipelineVAD` using `gate.go`'s energy and noise-floor rule on 20 ms frames on the audio stream's sample clock (200 ms pre-roll, 60 ms speech onset confirmation, 100 ms minimum voiced filter, 660 ms trailing silence end-of-utterance, 30 s cap). Confirmed speech onset while an assistant reply is streaming or playing cancels the in-flight Chat Completions HTTP stream and emits `evInterrupted` so `ttsBridge` stops and sends `clear`. Completed utterances are wrapped as RIFF/WAVE mono PCM16LE and posted as `multipart/form-data` (`file=audio.wav`, `model`, `response_format=json`) to `stt_url`, emitting final `evUser` captions.
+- **Streaming Chat LLM and tool calls**: `pipelineLink` maintains per-session OpenAI Chat Completions message history (`system`, `user`, `assistant`, `tool`), implements `instructionsUpdater` and `quietContextWire` for silent mid-session updates, converts `session.Tools` into OpenAI `tools` definitions, and streams `POST <chat URL>` with `"stream": true`. SSE `delta.content` chunks emit `evAssistant{name: "text"}` directly into captions and `ttsBridge`; `delta.tool_calls` emit `evDelegation` + `evToolCall`, inject `role: "tool"` results back into history, and run a follow-up completion turn (automatically settling any still-pending async tool call if the user speaks again before it finishes, and retrying without `tools` if a local model rejects tool declarations with HTTP 400).
+- **Models and voices**: when `models` is empty, `GET /models` queries OpenAI-compatible `GET <models URL>` (`data[].id` or `models[].id`, falling back to `default_model` if configured). `GET /voices` serves the configured streaming TTS endpoint's voices.
 
 ## 6. iOS design
 

@@ -107,9 +107,10 @@ type Voice struct {
 
 // VoiceSources are where the voice extension's settings come from (the extension's own Sources).
 type VoiceSources struct {
-	// Form is the settings form, Key and TTSKey its secrets ("set" when only whether each is set is known).
+	// Form is the settings form, Key, STTKey and TTSKey its secrets ("set" when only whether each is set is known).
 	Form   json.RawMessage
 	Key    string
+	STTKey string
 	TTSKey string
 	// AvatarKey, AvatarRoomAPIKey and AvatarRoomAPISecret are the avatar stage's secrets (#29340), "set" likewise.
 	AvatarKey, AvatarRoomAPIKey, AvatarRoomAPISecret string
