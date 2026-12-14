@@ -127,8 +127,10 @@ class HubChatRepository(
         /** Detached pure-rewind branches from the latest page or items push (#18238). Guarded by [lock]. */
         var tailBranches: List<TailBranch> = emptyList()
         var tailBranchesHistory: String? = null
-        /** True only after an authoritative (non-fallback) latest page or catch-up committed. Guarded by [lock]. */
-        var anchored = false
+        /** True only after an authoritative (non-fallback) latest page or catch-up committed. Written under [lock]. */
+        @Volatile var anchored = false
+        /** True when disk cache restore populated non-empty items for this entry. Guarded by [lock]. */
+        var restoredFromCache = false
         /** True when displayed items came from a degraded `fallback: true` page. Guarded by [lock]. */
         var partial = false
         /** Tail `/items` load failure shown when empty or unanchored (#22336). Guarded by [lock]. */
@@ -149,6 +151,7 @@ class HubChatRepository(
         val pendingPageMeta = mutableMapOf<Long, PendingPageMeta>()
         val pendingBacklogFallbacks = mutableMapOf<Long, Boolean>()
         val pendingLivePushItems = mutableSetOf<Long>()
+        val pendingUnanchoredIncremental = mutableSetOf<Long>()
     }
 
     private data class PendingPageMeta(
@@ -231,12 +234,13 @@ class HubChatRepository(
                                 }
                             }
                             is PushPlan.UnanchoredIncremental -> {
+                                // Unanchored incremental WS pushes carry only live tail updates, not the first page;
+                                // never call firstPageIn(entry), which would clear firstPagePending and cancel notLoadedWait (#32010).
                                 if (entry.continuity.asynchronous) {
-                                    acceptAsync(entry, pushPlan.input)
+                                    acceptAsync(entry, pushPlan.input, unanchoredIncremental = true)
                                 } else {
                                     entry.lock.withLock {
                                         entry.continuity.accept(pushPlan.input)
-                                        firstPageIn(entry)
                                         publish(entry, verified = false)
                                     }
                                 }
@@ -552,15 +556,21 @@ class HubChatRepository(
                 val entry = entry(session)
                 entry.references++
                 if (entry.references == 1) {
-                    // Reopened while still subscribed: live events kept it current, no cold open needed.
-                    val warm = entry.lingering && entry.subscribed
+                    // Reopened while still subscribed and anchored: live events kept it current, no cold open needed.
+                    val warm = entry.lingering && entry.subscribed && entry.anchored
                     entry.release?.cancel()
                     entry.release = null
                     entry.lingering = false
-                    if (!warm) entry.opening = entry.scope.launch {
+                    if (!warm && entry.opening?.isActive != true) entry.opening = entry.scope.launch {
                         entry.ready.await()
                         // Cold opens always verify against a folded latest page, including when cache exists.
-                        entry.lock.withLock { entry.reconnected = true }
+                        entry.lock.withLock {
+                            entry.reconnected = true
+                            if (!entry.anchored && !entry.restoredFromCache && entry.pageError == null && !entry.partial) {
+                                entry.firstPagePending = true
+                                publish(entry, verified = false)
+                            }
+                        }
                         latest(entry, initial = true)
                         dispatch(entry, if (entry.continuity.asynchronous) acceptAsync(entry, Input.Reconnect)?.requests.orEmpty()
                             else entry.lock.withLock { entry.continuity.accept(Input.Reconnect)!!.requests })
@@ -932,9 +942,13 @@ class HubChatRepository(
                     val input = Input.Restore(ContinuityAdapter.State(cached.items, cached.history, cached.covered, cached.hasMore))
                     if (entry.continuity.asynchronous) {
                         acceptAsync(entry, input)
-                        entry.lock.withLock { publish(entry, verified = false) }
+                        entry.lock.withLock {
+                            entry.restoredFromCache = cached.items.isNotEmpty()
+                            publish(entry, verified = false)
+                        }
                     } else entry.lock.withLock {
                         entry.continuity.accept(input)
+                        entry.restoredFromCache = cached.items.isNotEmpty()
                         publish(entry, verified = false)
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
@@ -1116,6 +1130,7 @@ class HubChatRepository(
                 var hasLivePushItems = false
                 var hasMoreAfterPage = false
                 var hasFallbackPage = false
+                val unanchoredOpIds = mutableSetOf<Long>()
                 synchronized(entry.operations) {
                     result.operations.forEach { op ->
                         entry.pendingPageMeta.remove(op.id)?.let { meta ->
@@ -1135,6 +1150,9 @@ class HubChatRepository(
                         }
                         if (entry.pendingLivePushItems.remove(op.id)) {
                             hasLivePushItems = true
+                        }
+                        if (entry.pendingUnanchoredIncremental.remove(op.id)) {
+                            unanchoredOpIds.add(op.id)
                         }
                     }
                 }
@@ -1164,7 +1182,9 @@ class HubChatRepository(
                 } else if (result.contentApplied && entry.pageError == null) {
                     if (result.operations.any { it.content && it.id > entry.errorAfterOperation }) entry.eventError = null
                 }
-                if (result.contentApplied || hasAuthoritativePage || hasFallbackPage) firstPageIn(entry)
+                val hasNonUnanchoredContent = if (result.operations.isEmpty()) result.contentApplied && unanchoredOpIds.isEmpty()
+                    else result.operations.any { it.content && it.id !in unanchoredOpIds }
+                if (hasAuthoritativePage || hasFallbackPage || hasNonUnanchoredContent) firstPageIn(entry)
                 val settled = result.afterApplied || result.reloadApplied
                 val follow = settled && !hasFill && (overtaken || entry.continuity.behind) &&
                     entry.followupPages < 8 && (entry.followupCoverage == null || result.state.covered > entry.followupCoverage!!)
@@ -1225,8 +1245,17 @@ class HubChatRepository(
         pageMeta: PendingPageMeta? = null,
         backlogFallback: Boolean? = null,
         livePushItems: Boolean = false,
+        unanchoredIncremental: Boolean = false,
     ) = entry.inputs.withLock {
-        acceptAsyncLocked(entry, input, operation, pageMeta = pageMeta, backlogFallback = backlogFallback, livePushItems = livePushItems)
+        acceptAsyncLocked(
+            entry,
+            input,
+            operation,
+            pageMeta = pageMeta,
+            backlogFallback = backlogFallback,
+            livePushItems = livePushItems,
+            unanchoredIncremental = unanchoredIncremental,
+        )
     }
 
     /** Holding inputs. Commit metadata only after queue success. */
@@ -1238,12 +1267,14 @@ class HubChatRepository(
         pageMeta: PendingPageMeta? = null,
         backlogFallback: Boolean? = null,
         livePushItems: Boolean = false,
+        unanchoredIncremental: Boolean = false,
     ): ContinuityAdapter.Applied? {
         val id = operation ?: synchronized(entry.operations) { ++entry.nextOperation }
         synchronized(entry.operations) {
             if (pageMeta != null) entry.pendingPageMeta[id] = pageMeta
             if (backlogFallback != null) entry.pendingBacklogFallbacks[id] = backlogFallback
             if (livePushItems) entry.pendingLivePushItems.add(id)
+            if (unanchoredIncremental) entry.pendingUnanchoredIncremental.add(id)
         }
         val result = entry.continuity.accept(input, id)
         if (result != null) {
@@ -1251,6 +1282,7 @@ class HubChatRepository(
                 entry.pendingPageMeta.remove(id)
                 entry.pendingBacklogFallbacks.remove(id)
                 entry.pendingLivePushItems.remove(id)
+                entry.pendingUnanchoredIncremental.remove(id)
             }
         }
         onAccepted()
@@ -1939,8 +1971,10 @@ class HubChatRepository(
         }
         val items = entry.realtime.structuralItems(recorded)
         entry.realtime.publishLiveText(recorded)
-        // Loading only while nothing is shown and the hub has not answered for the chat yet: an empty chat is one it said is empty.
-        entry.state.update { it.copy(items = items, loading = entry.firstPagePending && items.isEmpty(),
+        // Loading while the hub has not answered for the chat yet and nothing was restored from disk cache:
+        // an unanchored incremental push or live draft arriving before the first page must not hide initial loading (#32010).
+        val initialLoading = entry.firstPagePending && (items.isEmpty() || (!entry.anchored && !entry.restoredFromCache))
+        entry.state.update { it.copy(items = items, loading = initialLoading,
             history = entry.reducer.history,
             streamingItemIds = entry.realtime.streamingItemIds(),
             liveText = entry.realtime.liveText(),
