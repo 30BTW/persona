@@ -9,7 +9,7 @@ This is the complete change flow and local check reference for people and Agents
   never commit or push to `main` directly.
 - **Persona Core is controlled**: a PR that changes a path in `schema/core-paths.txt` (tests-only changes excepted) carries the
   `core-change` label and a `## Why this must change the core` section, and requests the owners' review; `scripts/hooks/merge-pr.sh`
-  checks it (`CONTRIBUTING.md`, "Changing Persona Core"). Module directories are unaffected.
+  reports it. PR Fast Guards checks the label and explanation (`CONTRIBUTING.md`, "Changing Persona Core").
 - **Old issue numbers**: `#N` in lines written up to 2026-11-07 (`git blame`) refers to the previous tracker; new text cites current numbers (`docs/operations/collaboration.md`, "Rules").
 - **TestFlight feedback**: issues from crash reports or testers' feedback get the `testflight` label (or a `[TestFlight]` title prefix),
   with a scrubbed body and a dedupe marker (`docs/operations/collaboration.md`, "TestFlight feedback").
@@ -44,7 +44,7 @@ People and Agents follow the same steps, each with their own GitHub account. Tem
    `.github/pull_request_template.md`, including the principles self-check when the change touches UI, settings, defaults or counts.
    `merge-pr.sh` refuses a PR that links no issue or whose title or body is not English (`scripts/hooks/pr_text_check.py`).
 7. **Merge after local verification passes**: run the checks in "Build and verify" for every affected area, including workflow lint for
-   CI changes, and look at screenshots for UI changes. PRs run Core UI Governance, not full CI. A scheduler dispatches full CI
+   CI changes, and look at screenshots for UI changes. PRs run Core UI Governance and PR Fast Guards. A scheduler dispatches full CI
    on `main`; its failures are fixed separately and do not replace the PR's local verification (`docs/operations/testing.md`, "Hosted CI").
    Then `scripts/hooks/merge-pr.sh <number>` (scans the PR with this machine's private values, which CI does not have, then squash-merges
    and deletes the branch). Make sure the issue is closed.
@@ -55,7 +55,7 @@ People and Agents follow the same steps, each with their own GitHub account. Tem
 - Portable CI: `scripts/ci/server.sh`, `scripts/ci/web.sh`, `scripts/ci/android.sh`, `scripts/ci/apple.sh`, `scripts/ci/scripts.sh`;
   runtime/SDK checks: `scripts/ci/runtimes.sh`. Same scripts locally and on hosted runners, no private config or signing secrets.
   Dependencies, optional path filters, coverage and cost: `docs/operations/testing.md` ("Hosted CI"). Manual dispatch defaults to all
-  platform checks; no hosted repository guards run automatically on PRs.
+  platform checks; PRs run the incremental checks described above.
 - Server: `scripts/test/test-server.sh` (real Postgres on the hub machine); portable CI creates its own disposable Postgres 18 container.
   Format changed Go files before pushing (`gofmt -w` / `python3 scripts/ci/gofmt.py server sdk/go`, also run by `scripts/test/check-fast.sh`).
   Deploy: `scripts/deploy/deploy.sh [machine id…]`.

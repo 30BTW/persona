@@ -223,8 +223,9 @@ func TestExtensionGlueOnlyShrinks(t *testing.T) {
 	}
 	modapi, builtinext, extmgr := scan("modapi"), scan("builtinext"), scan("extmgr")
 	if !slices.Equal(builtinext.standard, standardExtensionAPI) {
-		t.Errorf("builtinext standard API is frozen: added %q, missing %q",
-			missing(builtinext.standard, standardExtensionAPI), missing(standardExtensionAPI, builtinext.standard))
+		t.Error(guardDiagnostic(t.Name(), fmt.Sprintf("builtinext standard API is frozen: added %q, missing %q",
+			missing(builtinext.standard, standardExtensionAPI), missing(standardExtensionAPI, builtinext.standard)),
+			"Restore the standard API and use the public SDK for new extensions"))
 	}
 	for _, guard := range []struct {
 		pkg, baseline string
@@ -239,14 +240,17 @@ func TestExtensionGlueOnlyShrinks(t *testing.T) {
 		t.Run(guard.pkg+"/"+guard.baseline, func(t *testing.T) {
 			allowed := readList(t, guard.baseline)
 			for _, name := range missing(guard.got, allowed) {
-				t.Errorf("internal/%s: %q is not in testdata/%s; record reductions only, use the public SDK for new extensions", guard.pkg, name, guard.baseline)
+				t.Error(guardDiagnostic(t.Name(), fmt.Sprintf("internal/%s: %q is not in testdata/%s", guard.pkg, name, guard.baseline),
+					"Move extension logic behind the public SDK"))
 			}
 			for _, name := range missing(allowed, guard.got) {
-				t.Errorf("remove %s from testdata/%s so it cannot return", name, guard.baseline)
+				t.Error(guardDiagnostic(t.Name(), fmt.Sprintf("testdata/%s still lists %s", guard.baseline, name),
+					"Remove the obsolete entry so it cannot return"))
 			}
 			if base, ok := testdataAtBase(t, mergeBase, guard.baseline); ok {
 				if added := extensionGlueAdded(t, guard.baseline, allowed, listLines(base)); len(added) > 0 {
-					t.Errorf("testdata/%s adds %q: legacy extension glue may only shrink", guard.baseline, added)
+					t.Error(guardDiagnostic(t.Name(), fmt.Sprintf("testdata/%s adds %q", guard.baseline, added),
+						"Revert new allowances and use the public SDK"))
 				}
 			}
 		})

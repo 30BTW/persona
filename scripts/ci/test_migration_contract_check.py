@@ -1,3 +1,5 @@
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -225,8 +227,13 @@ class ContractDDLUnitTests(unittest.TestCase):
             mig.write_text("CREATE TABLE items (id text PRIMARY KEY, extra text);\n", encoding="utf-8")
             violations = mcc.check(repo, base=base_sha)
             self.assertTrue(any("was edited" in line for line in violations), violations)
-
-
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(1, mcc.main(["--root", tmp, "--base", base_sha]))
+            violated, fix, verify = err.getvalue().splitlines()
+            self.assertIn(mig.name, violated)
+            self.assertTrue(violated.startswith("Violated: "))
+            self.assertRegex(fix, r"^Fix: .*new expand-only migration.*Never edit committed SQL")
+            self.assertEqual("Verify: python3 scripts/ci/migration_contract_check.py --base origin/main", verify)
 
 
 OLD = "20261209000000_old.sql"  # shipped: listed as on the base, so exempt from the gap rules

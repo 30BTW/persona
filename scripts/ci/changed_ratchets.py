@@ -22,7 +22,9 @@ entries must be hidden. Existing defaults cannot gain exposure, and protected en
 It also keeps migrated hosts guarded and holds their raw action and exemption counts to the base's counts or lower.
 The build-time ledger checks Core destinations, Settings categories and Labs against the same candidate tree.
 The Web and native host guards compare new mounts and actions at the controlled boundaries.
-Unlike the other ratchets, a conflict in a UI input is a check error. Use --ui-only for the lightweight PR gate.
+Unlike the other ratchets, a conflict in a UI input is a check error. Use --ui-only for Core UI Governance.
+--pr-static checks the other ratchets, reporting copy and review-round guesses as warnings. Raising a baseline
+still fails, including a baseline for an advisory check.
 
 Every other count baseline the change edits is held to never rising (#22564): any file with "baseline" in its name
 (.json or .txt), the prompt sizes and Android lint's baseline, read as counts by baseline_counts below. No entry may
@@ -302,7 +304,7 @@ def worse(got, allowed, base_got, base_allowed):
     return delta > max(base_delta, 0)
 
 
-def ratchet_failures(change, ratchet):
+def ratchet_failures(change, ratchet, *, advisory=False):
     """(failure lines, notes) for one ratchet on the files the change touches and the entries it edits."""
     rel = ratchet.baseline
     base_text = change.repo.blobs(change.base, [rel]).get(rel)
@@ -339,7 +341,7 @@ def ratchet_failures(change, ratchet):
         allowed = merged_counts.get(path, 0)
         base_got = ratchet.count(ratchet.decode(base_files[path])) if counted and path in base_files else 0
         if worse(got, allowed, base_got, base_counts.get(path, 0)):
-            failures.extend(ratchet.violations({path: got}, {path: allowed}))
+            (notes if advisory else failures).extend(ratchet.violations({path: got}, {path: allowed}))
     if ratchet.raised:
         current = {path: merged_counts[path] for path in sorted(edited) if path in merged_counts}
         # A file the change only moved keeps the entry it had (sleep_ratchet.carry_renames): moving is no raise.
@@ -989,16 +991,18 @@ def baseline_raises(change):
     return failures, notes
 
 
-def check(root, base, head):
+def check(root, base, head, *, pr_static=False):
     """(failure lines, notes, number of files checked) for merging head onto base."""
     change = Change(Repository(root), base, head)
     failures, notes, checked = [], [], set()
     for gate in (global_failures, ui_governance_failures, baseline_raises, round_files):
+        if pr_static and gate is ui_governance_failures:
+            continue
         found, skipped = gate(change)
-        failures.extend(found)
+        (notes if pr_static and gate is round_files else failures).extend(found)
         notes.extend(skipped)
     for ratchet in RATCHETS:
-        found, skipped = ratchet_failures(change, ratchet)
+        found, skipped = ratchet_failures(change, ratchet, advisory=pr_static and ratchet.covers is _copy_covers)
         failures.extend(found)
         notes.extend(skipped)
         checked.update(path for path in change.touched if ratchet.covers(path))
@@ -1010,7 +1014,9 @@ def main(argv=None):
     parser.add_argument("--base", required=True, help="the commit the change merges onto")
     parser.add_argument("--head", required=True, help="the change's head commit")
     parser.add_argument("--root", default=".", help="repository with both commits (default: the working directory)")
-    parser.add_argument("--ui-only", action="store_true", help="run only incremental Core UI Governance")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--ui-only", action="store_true", help="run only incremental Core UI Governance")
+    mode.add_argument("--pr-static", action="store_true", help="non-UI PR checks with advisory heuristics")
     args = parser.parse_args(argv)
     try:
         if args.ui_only:
@@ -1018,16 +1024,25 @@ def main(argv=None):
             if notes:
                 raise CheckError("Cannot verify Core UI Governance; resolve and retry: " + "; ".join(notes))
         else:
-            failures, notes, checked = check(args.root, args.base, args.head)
+            failures, notes, checked = check(args.root, args.base, args.head, pr_static=args.pr_static)
     except (CheckError, OSError) as error:
         print(error, file=sys.stderr)
         if args.ui_only:
             print("Core UI Governance could not verify the merge; check the inputs and retry.", file=sys.stderr)
         return 2
     for note in notes:
-        print("changed ratchets: " + note, file=sys.stderr)
+        if args.pr_static:
+            note = note.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(("::warning::" if args.pr_static else "") + "changed ratchets: " + note, file=sys.stderr)
     if failures:
-        print("\n".join(failures), file=sys.stderr)
+        if args.ui_only:  # UI governance reports one path-prefixed line per finding.
+            print("\n".join(failures), file=sys.stderr)
+            return 1
+        print("Violated: the merge adds ratchet failures", *failures, sep="\n", file=sys.stderr)
+        print("Fix: Correct the reported source or move tests to the feature they cover. Never raise baselines.",
+              file=sys.stderr)
+        flag = " --pr-static" if args.pr_static else ""
+        print(f"Verify: python3 scripts/ci/changed_ratchets.py{flag} --base origin/main --head HEAD", file=sys.stderr)
         return 1
     if args.ui_only:
         print("Core UI Governance: no new violations")

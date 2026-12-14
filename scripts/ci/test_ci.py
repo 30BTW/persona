@@ -242,6 +242,44 @@ class PullRequestBaseTests(unittest.TestCase):
         self.assertTrue(json.loads(stale)["web"])
         self.assertIn(self.tip, self.git("rev-list", self.opened + "..HEAD").split())
 
+    def test_fast_guards_use_the_first_parent_for_paths_and_core_rules(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = yaml.load((root / ".github/workflows/pr-fast-guards.yml").read_text(), Loader=yaml.BaseLoader)
+        steps = workflow["jobs"]["static"]["steps"]
+        select = next(step["run"] for step in steps if step.get("id") == "paths")
+        metadata = next(step["run"] for step in steps if "Core label" in step.get("name", ""))
+        self.git("checkout", "-q", "main")
+        for name in ("scripts/ci/android-shards.py", "scripts/privacy_check.py", "config.example.json",
+                     "scripts/hooks/core-change-check.py", "scripts/test/core_paths.py",
+                     "scripts/test/module_classification.py", "schema/core-paths.txt",
+                     "schema/module-classification.txt", "android/settings.gradle.kts"):
+            target = self.repo / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(root / name, target)
+        base = self.commit("server/main.go", "package main", "the base adds the guards and server code")
+        runner = self.output_file.parent
+        env = dict(os.environ, GITHUB_WORKSPACE=str(self.repo), GITHUB_EVENT_PATH=str(self.event_file),
+                   GITHUB_ENV=str(runner / "env"), GITHUB_OUTPUT=str(self.output_file), RUNNER_TEMP=str(runner))
+        for path, expected, core in (
+            ("docs/guide.md", [], False),
+            ("server/internal/db/migrations/CLAUDE.md", ["archguard=true", "migrations=true", "guides=true"], True),
+            ("schema/example.txt", ["archguard=true"], False),
+            ("schema/core-paths.txt", ["archguard=true"], True),
+        ):
+            self.git("checkout", "-q", "--detach", base)
+            head = self.commit(path, "guide", "edit a guide")
+            self.git("checkout", "-q", "--detach", base)
+            self.git("merge", "-q", "--no-ff", "-m", "synthetic merge", head)
+            self.output_file.write_text("")
+            env["PR_HEAD"] = head
+            subprocess.run(["bash", "-c", select], cwd=self.repo, env=env, check=True, capture_output=True)
+            self.assertEqual(["base=" + base, *expected], self.output_file.read_text().splitlines())
+            for labels, body, valid in (([], None, False), ([{"name": "core-change"}], "TBD", False),
+                                        ([{"name": "core-change"}], "## Why this must change the core\nShared rules", True)):
+                self.event_file.write_text(json.dumps({"pull_request": {"labels": labels, "body": body}}))
+                result = subprocess.run(["bash", "-e", "-c", metadata], cwd=self.repo, env=env, capture_output=True)
+                self.assertEqual(result.returncode, 0 if valid or not core else 1, (path, result.stderr))
+
     def test_event_base_sha_is_only_a_fallback(self):
         parents = (self.tip, self.head)
         self.assertEqual(paths.resolve_base(event=self.event, parents=parents), self.tip)
@@ -293,6 +331,9 @@ class ManualWorkflowTests(unittest.TestCase):
                     self.assertEqual(set(triggers['pull_request']), {'types'})
                     self.assertCountEqual(triggers['pull_request']['types'],
                                           ['opened', 'synchronize', 'reopened', 'ready_for_review', 'edited'])
+                elif workflow.name == 'pr-fast-guards.yml':
+                    self.assertEqual(triggers, {'pull_request': {'types': [
+                        'opened', 'synchronize', 'reopened', 'edited', 'labeled']}})
                 elif workflow.name == 'harmony-native.yml':
                     self.assertEqual(set(triggers), {'workflow_dispatch', 'pull_request'})
                     self.assertEqual(set(triggers['pull_request']), {'types'})
@@ -406,6 +447,23 @@ class ManualWorkflowTests(unittest.TestCase):
         self.assertIn('python3 -I -B "$RUNNER_TEMP/scripts/ci/changed_ratchets.py" --ui-only', check['run'])
         self.assertIn('--base "$base" --head HEAD', check['run'])
         self.assertNotRegex(check['run'], r'\b(?:PR_BASE|fetch|npm|npx|node)\b')
+
+    def test_fast_guards_use_read_only_merge_checkouts_and_scope_go(self):
+        path = Path(__file__).resolve().parents[2] / '.github/workflows/pr-fast-guards.yml'
+        workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(workflow['permissions'], {'contents': 'read'})
+        self.assertEqual(workflow['concurrency']['cancel-in-progress'], 'true')
+        self.assertIn('github.event.pull_request.number', workflow['concurrency']['group'])
+        self.assertNotIn('pull_request.base.sha', path.read_text())
+        jobs = workflow['jobs']
+        for job in jobs.values():
+            checkout = job['steps'][0]['with']
+            self.assertEqual(checkout['ref'], '${{ github.sha }}')
+            self.assertEqual(checkout['fetch-depth'], '2')
+            self.assertEqual(checkout['persist-credentials'], 'false')
+        self.assertNotIn('setup-go', str(jobs['static']))
+        self.assertEqual(jobs['archguard']['needs'], 'static')
+        self.assertIn("needs.static.outputs.archguard == 'true'", jobs['archguard']['if'])
 
     def test_standalone_scripts_checkout_can_merge_base_origin_main(self):
         root = Path(__file__).resolve().parents[2]

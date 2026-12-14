@@ -791,7 +791,10 @@ def main(argv=None):
         print(error, file=sys.stderr)
         return 2
     if violations:
-        print("\n".join(violations), file=sys.stderr)
+        print("Violated: " + "\n  ".join(violations), file=sys.stderr)
+        print("Fix: Restore shipped files. Use a new expand-only migration compatible with N-1. "
+              "Never edit committed SQL.", file=sys.stderr)
+        print("Verify: python3 scripts/ci/migration_contract_check.py --base origin/main", file=sys.stderr)
         return 1
     total = sum(len(migration_files(args.root, part)) for part in SETS)
     print("migration contract: {0} migration(s) verified expand-only (grandfathered: {1})".format(

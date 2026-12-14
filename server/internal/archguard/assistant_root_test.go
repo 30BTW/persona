@@ -663,7 +663,7 @@ func reportAssistantRoot(t *testing.T, v assistantRootVerdict) {
 		t.Log("notice: " + n)
 	}
 	for _, f := range v.failures {
-		t.Error(f)
+		t.Error(guardDiagnostic(t.Name(), f, "Move code and tests to the owning Assistant component"))
 	}
 }
 

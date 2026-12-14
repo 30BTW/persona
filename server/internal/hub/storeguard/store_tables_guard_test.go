@@ -397,9 +397,10 @@ func TestStoresTouchTheirOwnTables(t *testing.T) {
 			for _, m := range storeMethods(t, dir) {
 				for _, tb := range tablesTouched(funcs, m, all) {
 					if !slices.Contains(side.tables, tb) {
-						t.Errorf("internal/%s asks its store for %s, which touches %s: not a table of the %s set "+
-							"(internal/db/migrations/%s). Get it over the bus from the side that owns it, or move the "+
-							"table; docs/server/server.md \"Migrations\"", internalPath(dir), m, tb, side.set, side.set)
+						t.Errorf("Violated: internal/%s calls %s, which touches %s outside the %s table set.\n"+
+							"Fix: Request the data over the bus from the owning store. Never edit committed SQL.\n"+
+							"Verify: cd server && go test -count=1 ./internal/hub/storeguard -run '^TestStoresTouchTheirOwnTables$'",
+							internalPath(dir), m, tb, side.set)
 					}
 				}
 			}

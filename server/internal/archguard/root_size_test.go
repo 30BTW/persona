@@ -64,7 +64,8 @@ func TestRootPackageSizeOnlyShrinks(t *testing.T) {
 				}
 			}
 			for _, problem := range rootSizeProblems(counts, limits, baseCounts, baseLimits) {
-				t.Errorf("RULE %s-root internal/%s %s: move code and tests to a component or module; do not raise testdata/%s", pkg, pkg, problem, name)
+				t.Error(guardDiagnostic(t.Name(), fmt.Sprintf("RULE %s-root internal/%s %s", pkg, pkg, problem),
+					"Move code and tests to the owning component under internal/"+pkg+" or to a module"))
 			}
 		})
 	}
