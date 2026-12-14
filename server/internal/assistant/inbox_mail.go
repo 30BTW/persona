@@ -4,9 +4,9 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -148,6 +148,20 @@ func mailThread(subject string, from ...string) string {
 	return mailwire.ThreadKey(subject, sender)
 }
 
+// mailThreads retains the old subjectless thread for messages that still
+// belong to an item the owner or the assistant has acted on.
+func mailThreads(msgs []assistantwire.InboxMailSummary, stay map[uint32]bool) iter.Seq2[string, []assistantwire.InboxMailSummary] {
+	key := func(m assistantwire.InboxMailSummary) string {
+		if stay[m.UID] {
+			return subjectlessThread
+		}
+		return mailThread(m.Subject, m.From.Email)
+	}
+	return mailwire.Threads(msgs, key, func(m assistantwire.InboxMailSummary) uint32 {
+		return m.UID
+	})
+}
+
 // applyMail turns one account's latest pages into items: unseen messages grouped by folder and thread, and mail that
 // was already read when the inbox first saw it as items read and done (mailReadOnArrival).
 func (b *inboxBook) applyMail(a assistantwire.InboxMailAccount, msgs []assistantwire.InboxMailSummary, now time.Time) []*InboxItem {
@@ -197,21 +211,7 @@ func (b *inboxBook) applyMailFolder(a assistantwire.InboxMailAccount, f assistan
 	msgs := inboxreconcile.WithoutMailReplays(f.Messages, previous)
 	superseded, stay := b.supersedeSubjectless(index, msgs, now)
 	changed = append(changed, superseded...)
-	threads := map[string][]assistantwire.InboxMailSummary{}
-	var order []string
-	for _, m := range msgs {
-		t := mailThread(m.Subject, m.From.Email)
-		if stay[m.UID] {
-			t = subjectlessThread // the old item that keeps its mail (supersedeSubjectless)
-		}
-		if _, ok := threads[t]; !ok {
-			order = append(order, t)
-		}
-		threads[t] = append(threads[t], m)
-	}
-	for _, t := range order {
-		list := threads[t]
-		sort.Slice(list, func(i, j int) bool { return list[i].UID < list[j].UID })
+	for t, list := range mailThreads(msgs, stay) {
 		var unseen, seen []assistantwire.InboxMailSummary
 		for _, m := range list {
 			d, _ := time.Parse(time.RFC3339, m.Date)

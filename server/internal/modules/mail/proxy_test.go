@@ -195,10 +195,7 @@ func TestDialMailServerAtIPv6Literal(t *testing.T) {
 				return err
 			}},
 			{"raw IMAP", func() error {
-				c, err := s.rawDial(ctx, a)
-				if c != nil {
-					c.conn.Close()
-				}
+				_, err := s.imap().GmailSearch(ctx, a, "INBOX", "test", 0)
 				return err
 			}},
 			{"SMTP check", func() error { return s.checkSMTP(ctx, a) }},

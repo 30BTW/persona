@@ -47,7 +47,7 @@ func (s *IMAP) GetMessage(ctx context.Context, accountID string, uid uint32, mai
 		if len(msgs) == 0 {
 			return fmt.Errorf("message %d not found in %s", uid, mailbox)
 		}
-		out = MessageFrom(a, mailbox, msgs[0], s.host.Attachments)
+		out = MessageFrom(a, mailbox, msgs[0])
 		return nil
 	})
 	if err != nil {
@@ -95,7 +95,7 @@ func (s *IMAP) SeenFlags(ctx context.Context, accountID, mailbox string, uids []
 }
 
 // MessageFrom parses a fully fetched message.
-func MessageFrom(a *MailAccount, mailbox string, m *imapclient.FetchMessageBuffer, attachments func([]byte) []Attachment) *MailMessage {
+func MessageFrom(a *MailAccount, mailbox string, m *imapclient.FetchMessageBuffer) *MailMessage {
 	sum := envelopeSummary(a, mailbox, m)
 	msg := &MailMessage{MailSummary: sum, Attachments: []Attachment{}, References: []string{}, Cc: []Address{}}
 
@@ -108,7 +108,7 @@ func MessageFrom(a *MailAccount, mailbox string, m *imapclient.FetchMessageBuffe
 	if raw == nil && len(m.BodySection) > 0 {
 		raw = m.BodySection[0].Bytes
 	}
-	ParseMessage(raw, msg, attachments)
+	ParseMessage(raw, msg)
 	msg.HasAttach = len(msg.Attachments) > 0
 	msg.Snippet = TruncateRunes(strings.Join(strings.Fields(msg.Text), " "), SnippetRunes)
 	if msg.Snippet == "" {
@@ -118,7 +118,7 @@ func MessageFrom(a *MailAccount, mailbox string, m *imapclient.FetchMessageBuffe
 }
 
 // ParseMessage fills text, html, attachments and threading headers.
-func ParseMessage(raw []byte, msg *MailMessage, attachments func([]byte) []Attachment) {
+func ParseMessage(raw []byte, msg *MailMessage) {
 	if len(raw) == 0 {
 		return
 	}
@@ -157,9 +157,7 @@ func ParseMessage(raw []byte, msg *MailMessage, attachments func([]byte) []Attac
 		msg.HTML = body.html
 	}
 
-	if attachments != nil {
-		msg.Attachments = attachments(raw)
-	}
+	msg.Attachments = messageAttachments(raw)
 	if msg.Text == "" && msg.HTML != "" {
 		msg.Text = StripHTML(msg.HTML)
 	}
@@ -206,7 +204,7 @@ type bodyWalk struct {
 }
 
 // entity returns e's body. A part in an unknown charset counts with its raw body; one in an unknown transfer encoding
-// is skipped, as nextPart does.
+// is skipped, as nextAttachment does.
 func (w *bodyWalk) entity(e *gomessage.Entity, depth int) mailBody {
 	if mr := e.MultipartReader(); mr != nil {
 		if depth >= TextFromEntityMaxDepth {
@@ -242,12 +240,12 @@ func (w *bodyWalk) entity(e *gomessage.Entity, depth int) mailBody {
 			}
 		}
 	}
-	disposition, _, _ := strings.Cut(e.Header.Get("Content-Disposition"), ";")
+	disposition := headerToken(e.Header.Get("Content-Disposition"))
 	header := &gomail.AttachmentHeader{Header: e.Header}
 	mediaType := PartType(header)
 	isText, isHTML := strings.HasPrefix(mediaType, "text/plain"), strings.HasPrefix(mediaType, "text/html")
-	// Only text is body; text marked attachment is a file, as in fileAsAttachment.
-	if (!isText && !isHTML) || strings.EqualFold(strings.TrimSpace(disposition), "attachment") {
+	// Only text is body; text marked attachment is a file, as in nextAttachment.
+	if (!isText && !isHTML) || disposition == "attachment" {
 		return mailBody{}
 	}
 	var decoded bytes.Buffer

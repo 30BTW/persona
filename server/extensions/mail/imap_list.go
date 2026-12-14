@@ -119,11 +119,10 @@ func (s *IMAP) searchUIDs(ctx context.Context, c *imapclient.Client, a *MailAcco
 	if query != "" && a.Provider == ProviderGmail {
 		// Gmail query syntax needs X-GM-RAW, which the IMAP client library
 		// cannot express; use a short-lived raw connection.
-		if uids, err := s.host.GmailSearch(ctx, a, mailbox, query, beforeUID); err == nil {
+		if uids, err := s.GmailSearch(ctx, a, mailbox, query, beforeUID); err == nil {
 			return uidSearch{uids: uids}, nil
-		} else {
-			s.host.Logf("mail: X-GM-RAW search failed, falling back to TEXT search: %v", err)
 		}
+		s.host.Logf("mail: X-GM-RAW search failed, falling back to TEXT search")
 	}
 	criteria := belowUID(beforeUID)
 	if query != "" {
@@ -405,7 +404,7 @@ func hasFlag(flags []imap.Flag, want imap.Flag) bool {
 }
 
 // BodyStructureHasAttachments reports whether any part is an attachment: marked attachment, marked inline but a named
-// file that is neither text nor an image (as nextPart reads it), or unmarked, named and not text.
+// file that is neither text nor an image (as nextAttachment reads it), or unmarked, named and not text.
 func BodyStructureHasAttachments(bs imap.BodyStructure) bool {
 	if bs == nil {
 		return false
@@ -423,14 +422,12 @@ func BodyStructureHasAttachments(bs imap.BodyStructure) bool {
 		named := hasNamedParam(single.Params, "name")
 		if disp := single.Disposition(); disp != nil {
 			named = named || hasNamedParam(disp.Params, "filename")
-			token, _, _ := strings.Cut(disp.Value, ";")
-			switch strings.ToLower(strings.TrimSpace(token)) {
+			switch headerToken(disp.Value) {
 			case "attachment":
 				found = true
 				return false
 			case "inline":
-				major, _, _ := strings.Cut(mediaType, "/")
-				found = named && major != "" && major != "text" && major != "image" && major != "multipart"
+				found = named && !staysInline(mediaType)
 				return !found
 			}
 		}

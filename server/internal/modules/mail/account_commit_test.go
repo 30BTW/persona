@@ -2,13 +2,14 @@ package mail
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+
+	portable "github.com/nwverse/persona/server/extensions/mail"
 )
 
 var errAccountWrite = errors.New("injected account write failure")
@@ -112,7 +113,7 @@ func TestAccountCommitsSerializeSnapshots(t *testing.T) {
 								_, err = s.upsertAccount(a)
 							case "import":
 								a := commitTestAccount("first")
-								data, marshalErr := json.Marshal(exportedAccount{MailAccount: *a, OAuth: a.OAuth})
+								data, marshalErr := portable.EncodeTransfer(*a)
 								if marshalErr != nil {
 									panic(marshalErr)
 								}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 
 	portable "github.com/nwverse/persona/server/extensions/mail"
@@ -49,10 +48,6 @@ func (h imapHost) RecordLogin(a *MailAccount, err error) bool    { return h.reco
 func (h imapHost) Dial(ctx context.Context, a *MailAccount) (*imapclient.Client, error) {
 	return h.dialIMAP(ctx, a)
 }
-func (h imapHost) GmailSearch(ctx context.Context, a *MailAccount, box, q string, before uint32) ([]imap.UID, error) {
-	return h.gmailSearch(ctx, a, box, q, before)
-}
-func (imapHost) Attachments(raw []byte) []Attachment { return messageAttachments(raw) }
 func (h imapHost) Turn(id string) portable.AccountLock {
 	return portable.AccountLock(h.accountLock(id))
 }

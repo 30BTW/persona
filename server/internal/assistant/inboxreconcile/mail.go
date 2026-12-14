@@ -1,11 +1,10 @@
 package inboxreconcile
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"maps"
 	"slices"
 
+	"github.com/nwverse/persona/sdk/go/mailwire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -18,15 +17,8 @@ func NewestUID(msgs []assistantwire.InboxMailSummary) uint32 {
 	return newest
 }
 
-// An IMAP UID identifies a message only within its generation. Persist the
-// identities of all messages admitted to a thread, including ones no longer
-// on its current page. Message-ID is preferred, with a content fingerprint
-// for mail lacking one. Never use a bare UID across generations.
 func mailReceipt(m assistantwire.InboxMailSummary) string {
-	if m.MessageID != "" {
-		return "id:" + m.MessageID
-	}
-	return fmt.Sprintf("hash:%x", sha256.Sum256([]byte(m.From.Email+"\x00"+m.Date+"\x00"+m.Subject+"\x00"+m.Snippet)))
+	return mailwire.Receipt(m.MessageID, m.From.Email, m.Date, m.Subject, m.Snippet)
 }
 
 // IndexMail includes the last Message-ID of items stored before receipts.
@@ -54,8 +46,5 @@ func RememberMail(receipts []string, legacy string, msgs []assistantwire.InboxMa
 
 // WithoutMailReplays keeps the source page intact for the other readers.
 func WithoutMailReplays(msgs []assistantwire.InboxMailSummary, previous map[string]bool) []assistantwire.InboxMailSummary {
-	if len(previous) == 0 {
-		return msgs
-	}
-	return slices.DeleteFunc(slices.Clone(msgs), func(m assistantwire.InboxMailSummary) bool { return previous[mailReceipt(m)] })
+	return mailwire.WithoutReplays(msgs, previous, mailReceipt)
 }

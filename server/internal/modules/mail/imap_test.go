@@ -902,7 +902,7 @@ func TestListMessagesBeforeUIDOne(t *testing.T) {
 		IMAPPort:     ln.Addr().(*net.TCPAddr).Port,
 		IMAPSecurity: "none",
 	}
-	uids, err := s.gmailSearch(ctx, gmailAcct, "INBOX", "from:alice@example.com", 1)
+	uids, err := s.imap().GmailSearch(ctx, gmailAcct, "INBOX", "from:alice@example.com", 1)
 	if err != nil {
 		t.Fatalf("gmailSearch(beforeUID=1): %v", err)
 	}

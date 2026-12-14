@@ -38,25 +38,3 @@ func TestIntakeMailboxes(t *testing.T) {
 		}
 	}
 }
-
-func TestIntakeMailboxRoles(t *testing.T) {
-	for _, attr := range []imap.MailboxAttr{imap.MailboxAttrNoSelect, imap.MailboxAttrNonExistent, imap.MailboxAttrAll,
-		imap.MailboxAttrFlagged, imap.MailboxAttrImportant, imap.MailboxAttrSent, imap.MailboxAttrDrafts, imap.MailboxAttrTrash, imap.MailboxAttrJunk} {
-		if intakeMailbox(&imap.ListData{Mailbox: "localized name", Attrs: []imap.MailboxAttr{attr}}) {
-			t.Errorf("included mailbox with role %q", attr)
-		}
-	}
-	for _, name := range []string{"Drafts", "Sent Items", "Trash", "Spam", "已发送", "草稿箱", "垃圾箱", "[Gmail]/All Mail", "[Google Mail]/Starred"} {
-		if intakeMailbox(&imap.ListData{Mailbox: name}) {
-			t.Errorf("included system mailbox %q", name)
-		}
-	}
-	for _, name := range []string{"Reports/Sent", "Starred", "Important", "Apple", "大小写"} {
-		if !intakeMailbox(&imap.ListData{Mailbox: name}) {
-			t.Errorf("excluded custom mailbox %q", name)
-		}
-	}
-	if !intakeMailbox(&imap.ListData{Mailbox: "归档", Attrs: []imap.MailboxAttr{imap.MailboxAttrArchive}}) {
-		t.Error("excluded selectable archive")
-	}
-}

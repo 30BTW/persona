@@ -141,3 +141,57 @@ func TestMailAccountsAcrossKeyRotationAndRestart(t *testing.T) {
 		t.Fatal("deleted OAuth grant revived after restart")
 	}
 }
+
+// Only the receiving manager's key may open the rows after a transfer.
+func TestMailTransferResealsInPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := storagePostgres(t)
+	t.Cleanup(func() {
+		if err := db.ReplaceMailAccounts(context.Background(), nil); err != nil {
+			t.Error(err)
+		}
+	})
+	src, dst := t.TempDir(), t.TempDir()
+	from := openTestMail(t, src, &mailRows{})
+	to := openTestMail(t, dst, db)
+	fixtures := map[string]string{
+		"p": `{"id":"p","email":"p@example.com","auth":"password","password":"fixture-password"}`,
+		"o": `{"id":"o","email":"o@example.com","auth":"oauth2","provider":"gmail","oauth":{"client_id":"fixture","refresh_token":"fixture-refresh"}}`,
+	}
+	for id, seed := range fixtures {
+		if _, err := from.ImportAccount([]byte(seed)); err != nil {
+			t.Fatal(err)
+		}
+		transfer, err := from.ExportAccount(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := to.ImportAccount(transfer)
+		if err != nil || a.ID.String() != id || a.Password != "" || a.OAuth != nil {
+			t.Fatal("transfer lost identity or exposed credentials")
+		}
+	}
+	to.(io.Closer).Close()
+	rows, err := db.MailAccounts(ctx)
+	if err != nil || len(rows) != len(fixtures) {
+		t.Fatalf("read %d rows, %v", len(rows), err)
+	}
+	oldKey := secretkey.New(filepath.Join(src, "secret.key"))
+	reopened := openTestMail(t, dst, db)
+	for _, row := range rows {
+		sealed, want := row.PasswordEnc, "fixture-password"
+		if row.ID == "o" {
+			sealed, want = row.OAuthEnc, "fixture-refresh"
+		}
+		if sealed == "" || strings.Contains(string(row.Data), "fixture-") || strings.Contains(sealed, want) {
+			t.Fatal("missing sealed column or plaintext in storage")
+		}
+		if _, err := oldKey.Open(sealed); err == nil {
+			t.Fatal("sender key opened recipient ciphertext")
+		}
+		transfer, err := reopened.ExportAccount(row.ID)
+		if err != nil || !strings.Contains(string(transfer), want) {
+			t.Fatal("recipient could not recover its credential after restart")
+		}
+	}
+}

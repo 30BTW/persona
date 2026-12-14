@@ -97,7 +97,7 @@ func TestGmailSearchSortsAndDeduplicatesUIDsForPagination(t *testing.T) {
 		return dialAndLogin(a, "", nil)
 	}
 
-	uids, err := s.gmailSearch(ctx, gmailAcct, "INBOX", "from:alice@example.com", 0)
+	uids, err := s.imap().GmailSearch(ctx, gmailAcct, "INBOX", "from:alice@example.com", 0)
 	if err != nil {
 		t.Fatalf("gmailSearch: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestGmailSearchEncodesUTF7MailboxAndUTF8LiteralQuery(t *testing.T) {
 			*recs = nil
 			mu.Unlock()
 
-			uids, err := s.gmailSearch(ctx, acct, tc.mailbox, tc.query, tc.beforeUID)
+			uids, err := s.imap().GmailSearch(ctx, acct, tc.mailbox, tc.query, tc.beforeUID)
 			if err != nil {
 				t.Fatalf("gmailSearch(%q, %q): %v", tc.mailbox, tc.query, err)
 			}
@@ -327,7 +327,7 @@ func TestGmailSearchEncodesUTF7MailboxAndUTF8LiteralQuery(t *testing.T) {
 	rejectAcct := *acct
 	rejectAcct.IMAPPort = rejectPort
 	registerTestAccount(s, &rejectAcct)
-	if _, err := s.gmailSearch(ctx, &rejectAcct, "INBOX", "发票", 0); err == nil || !strings.Contains(err.Error(), "BADCHARSET") {
+	if _, err := s.imap().GmailSearch(ctx, &rejectAcct, "INBOX", "发票", 0); err == nil || !strings.Contains(err.Error(), "BADCHARSET") {
 		t.Fatalf("early rejection err = %v, want BADCHARSET error", err)
 	}
 }

@@ -24,8 +24,8 @@ type IMAPHost interface {
 	Grant(*MailAccount) (*Grant, error)
 	RecordLogin(*MailAccount, error) bool
 	Dial(context.Context, *MailAccount) (*imapclient.Client, error)
-	GmailSearch(context.Context, *MailAccount, string, string, uint32) ([]imap.UID, error)
-	Attachments([]byte) []Attachment
+	DialTCP(context.Context, *MailAccount, string) (net.Conn, error)
+	Authorize(context.Context, *MailAccount) (string, error)
 	Turn(string) AccountLock
 	UpdateSession(string, func(*Session))
 	Logf(string, ...any)

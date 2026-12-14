@@ -21,6 +21,9 @@ Coalesce the entire incoming batch by conversation key before constructing an In
 - Enforce a save limit while spooling, not after writing the attachment to disk (#9398). Keep reading and hashing the
   full decoded attachment when its identity depends on its content, so the ID still matches and the IMAP connection
   remains synchronized. Test a large attachment, the exact limit, a wrong ID, and a subsequent mailbox request.
+- Apply the same decoded size ceiling before serving an HTTP range or handing bytes to a tool (#31852). A small
+  range still needs the whole digest. Recheck the login after FETCH and remove the spool even when the caller
+  cancels or the account is removed before the server's final reply.
 
 ## Sending attachments
 

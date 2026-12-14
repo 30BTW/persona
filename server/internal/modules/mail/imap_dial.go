@@ -26,5 +26,4 @@ func dialAndLoginContext(ctx context.Context, a *MailAccount, authorize func() (
 	return portable.DialIMAP(ctx, a, func(ctx context.Context, addr string) (net.Conn, error) { return dialTCP(ctx, proxy, addr) }, authorize, loginRejected)
 }
 
-var imapSecurity = portable.IMAPSecurity
 var netDialer = net.Dialer{Timeout: networkTimeout}

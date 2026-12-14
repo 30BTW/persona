@@ -8,10 +8,10 @@ import (
 
 var bodyStructureHasAttachments = portable.BodyStructureHasAttachments
 
-func parseMessage(raw []byte, msg *MailMessage) { portable.ParseMessage(raw, msg, messageAttachments) }
+func parseMessage(raw []byte, msg *MailMessage) { portable.ParseMessage(raw, msg) }
 
 func messageFrom(a *MailAccount, mailbox string, m *imapclient.FetchMessageBuffer) *MailMessage {
-	return portable.MessageFrom(a, mailbox, m, messageAttachments)
+	return portable.MessageFrom(a, mailbox, m)
 }
 
 func (*Service) summaryFrom(a *MailAccount, mailbox string, m *imapclient.FetchMessageBuffer) MailSummary {
