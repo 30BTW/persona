@@ -51,6 +51,7 @@ COPY web/ ./
 # The Web build packages its matching extension for Settings.
 COPY browser-extension/ /src/browser-extension/
 COPY server/go.mod server/go.sum /src/server/
+COPY server/extensions/ /src/server/extensions/
 COPY sdk/go/ /src/sdk/go/
 COPY server/internal/passwordpake/ /src/server/internal/passwordpake/
 COPY server/cmd/password-wasm/ /src/server/cmd/password-wasm/

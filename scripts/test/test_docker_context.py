@@ -61,9 +61,12 @@ def stage_text(name):
     return stage
 
 
-def stage_copies(name):
+def stage_copies(name, before=None):
     """The repo paths `COPY <path> /src/<path>` brings into the Dockerfile stage `name`."""
-    return re.findall(r"(?m)^COPY (\S+) /src/(\S+)$", stage_text(name))
+    text = stage_text(name)
+    if before:
+        text = text[:text.index(before)]
+    return re.findall(r"(?m)^COPY (\S+) /src/(\S+)$", text)
 
 
 def covered(path, prefixes):
@@ -75,8 +78,8 @@ class DockerContextTests(unittest.TestCase):
     def setUp(self):
         self.let_in = [line[1:] for line in (ROOT / ".dockerignore").read_text().splitlines() if line.startswith("!")]
 
-    def assert_reaches(self, paths, stage):
-        copies = stage_copies(stage)
+    def assert_reaches(self, paths, stage, before=None):
+        copies = stage_copies(stage, before)
         for source, destination in copies:
             self.assertEqual(source, destination, "COPY keeps the repo path under /src")
         for path in sorted(paths):
@@ -93,9 +96,17 @@ class DockerContextTests(unittest.TestCase):
     def test_runtimepkg_sources_reach_the_build_stage(self):
         self.assert_reaches(runtimepkg_paths(), "build")
 
-    def test_local_extension_modules_reach_go_mod_download(self):
-        build = stage_text("build")
-        self.assertLess(build.index("COPY server/extensions/ /src/server/extensions/"), build.index("RUN go mod download"))
+    def test_local_replacements_reach_both_stages_before_go_resolves_modules(self):
+        # Both single-line replacements and entries inside replace (...) use =>.
+        server = ROOT / "server"
+        manifest = re.sub(r"//[^\n]*", "", (server / "go.mod").read_text())
+        targets = re.findall(r'=>\s*"?(\.{1,2}/[^"\s]+)', manifest)
+        modules = {(server / target).resolve().relative_to(ROOT).as_posix() + "/" for target in targets}
+        self.assertTrue(modules)
+        for module in modules:
+            self.assertTrue((ROOT / module / "go.mod").is_file(), module)
+        self.assert_reaches(modules, "web", before="RUN npm run pake:build")
+        self.assert_reaches(modules, "build", before="RUN go mod download")
 
     def test_web_imports_from_outside_web_reach_the_web_stage(self):
         self.assert_reaches(web_outside_paths(), "web")
