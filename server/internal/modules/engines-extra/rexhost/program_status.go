@@ -5,9 +5,9 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/nwverse/persona/server/extensions/engines-extra/rexcli"
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/modules/engines-extra/rexcli"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

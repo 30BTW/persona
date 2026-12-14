@@ -53,9 +53,10 @@ module task-workspace
 module second-opinion
 module web-publishing
 
-# Module roots and independently packaged standard extensions.
+# Module roots, standard extensions and portable driver clients.
 go server/extensions/briefing briefing
 go server/extensions/cache-monitor cache-monitor
+go server/extensions/engines-extra/... engines-extra
 go server/extensions/github/... github
 go server/extensions/imessage/... imessage
 go server/extensions/knowledge-history knowledge-history

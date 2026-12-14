@@ -85,6 +85,8 @@ WORKDIR /src/server
 # The extension SDK's wire types (sdk/go): server/go.mod replaces the module with ../sdk/go.
 COPY sdk/go/ /src/sdk/go/
 COPY server/go.mod server/go.sum ./
+# The local replacements in server/go.mod must be present when Go resolves the module graph.
+COPY server/extensions/ /src/server/extensions/
 RUN go mod download
 COPY server/ ./
 COPY --from=web /src/web/dist/ internal/hub/webdist/

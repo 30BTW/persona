@@ -93,6 +93,10 @@ class DockerContextTests(unittest.TestCase):
     def test_runtimepkg_sources_reach_the_build_stage(self):
         self.assert_reaches(runtimepkg_paths(), "build")
 
+    def test_local_extension_modules_reach_go_mod_download(self):
+        build = stage_text("build")
+        self.assertLess(build.index("COPY server/extensions/ /src/server/extensions/"), build.index("RUN go mod download"))
+
     def test_web_imports_from_outside_web_reach_the_web_stage(self):
         self.assert_reaches(web_outside_paths(), "web")
 

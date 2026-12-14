@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/engines-extra/rexcli"
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/modules/engines-extra/rexcli"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -333,6 +333,21 @@ func TestRexHostLaunchRenameSplitClose(t *testing.T) {
 	}
 	if len(f.calledMethod("session.close_window")) != 1 {
 		t.Fatalf("expected session.close_window")
+	}
+}
+
+func TestRexMissingBinary(t *testing.T) {
+	client := rexcli.NewWith(func() string { return "" }, nil)
+	if available, version := probe(t.Context(), client); available || version != "" {
+		t.Fatalf("missing binary: available=%t version=%q", available, version)
+	}
+	h := New(client)
+	if _, err := h.CreateSpace(t.Context(), "/work", "app"); !errors.Is(err, host.ErrNotRunning) {
+		t.Fatalf("start without Rex: %v", err)
+	}
+	err := h.SendText(t.Context(), host.ParsePane("rex:block:old"), "input")
+	if !errors.Is(err, host.ErrNotRunning) || !errors.Is(err, host.ErrNotDelivered) {
+		t.Fatalf("input without Rex: %v", err)
 	}
 }
 

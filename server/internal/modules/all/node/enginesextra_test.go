@@ -4,9 +4,12 @@ package node
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
@@ -121,5 +124,94 @@ esac`},
 		if got, err := os.ReadFile(actions); err != nil || string(got) != test.wantActions {
 			t.Errorf("%s actions: %q, %v", test.row.ID, got, err)
 		}
+	}
+}
+
+// A fresh host must rediscover a saved pane, including after its event stream
+// disconnects. Record every write attempt, even if the caller ignores an error.
+func TestRexDriverRestoresSavedPane(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test CLI uses a POSIX shell")
+	}
+	const script = `#!/bin/sh
+case "$*" in
+version) echo version >> "$ACTIONS"; echo 'rex 0.1.0' ;;
+"--autostart=false api call server.status") echo probe >> "$ACTIONS"; echo '{}' ;;
+"--autostart=false ls --json") echo '{"sessions":[{"session_id":"session:old"}]}' ;;
+"--autostart=false api call -s session:old session.view")
+  if [ -f "$CLOSED" ]; then
+    echo '{"session_id":"session:old","windows":[]}'
+  else
+    echo '{"session_id":"session:old","windows":[{"window_id":"window:old","layers":[{"blocks":[
+      {"block_id":"block:old","creator_name":"com.superlogical.terminal"}]}]}]}'
+  fi ;;
+"--autostart=false block call -s session:old -b block:old process") echo '{"foreground":{"pid":42,"name":"claude"}}' ;;
+"--autostart=false block call -s session:old -b block:old title") echo '{"title":"Existing agent"}' ;;
+"--autostart=false block call -s session:old -b block:old program_status") echo 'unknown block method' >&2; exit 1 ;;
+"--autostart=false capture -s session:old -b block:old --format=text --trim --unwrap") printf 'first\nlast\n' ;;
+"--autostart=false events --all --json")
+  echo '{"type":"session_event","payload":{"session_id":"session:old","event":{"type":"window_created"}}}'
+  echo 'connection refused' >&2; exit 1 ;;
+"--autostart=false api call -s session:old block.close -")
+  read -r body
+  echo "$body" > "$CLOSED"
+  echo close >> "$ACTIONS" ;;
+"--autostart=false api call -s session:old session.list_clients -") echo '{"clients":[]}' ;;
+"--autostart=false api call -s session:old session.destroy -")
+  echo destroy >> "$ACTIONS"
+  echo 'cleanup failed' >&2; exit 1 ;;
+*) echo "$*" >> "$ACTIONS"; exit 1 ;;
+esac
+`
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	actions, closed := filepath.Join(bin, "actions"), filepath.Join(bin, "closed")
+	t.Setenv("ACTIONS", actions)
+	t.Setenv("CLOSED", closed)
+	if err := os.WriteFile(filepath.Join(bin, "rex"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	off, _ := engineport.Get(moduleswitch.Off("engines-extra"))
+	if got := off.Probe(ctx, host.Rex); got != (proto.Engine{ID: "rex", Name: "Rex"}) || off.Open(host.Rex, nil) != nil {
+		t.Fatalf("disabled Rex: %+v", got)
+	}
+
+	drivers, _ := engineport.Get(moduleswitch.Set{})
+	pane := host.ParsePane("rex:block:old")
+	var diagnostic string
+	open := func() host.Host {
+		t.Helper()
+		if got := drivers.Probe(ctx, host.Rex); !got.Available || got.Version != "0.1.0" {
+			t.Fatalf("probe = %+v", got)
+		}
+		h := drivers.Open(host.Rex, func(format string, args ...any) { diagnostic = fmt.Sprintf(format, args...) })
+		a, err := h.Agent(ctx, pane)
+		if err != nil || a.PaneID != "rex:block:old" || a.WorkspaceID != "session:old" || a.Agent != "claude" {
+			t.Fatalf("saved pane without program status: %+v, %v", a, err)
+		}
+		return h
+	}
+	var changes int
+	err := open().(host.Watcher).Watch(ctx, nil, func(bool) { changes++ })
+	if !errors.Is(err, host.ErrNotRunning) || changes != 2 {
+		t.Fatalf("stream ended after %d callbacks: %v", changes, err)
+	}
+	h := open()
+	if got, err := h.Read(ctx, pane, host.ReadOpts{Source: "recent-unwrapped", Lines: 1}); err != nil || got != "last\n" {
+		t.Fatalf("scrollback = %q, %v", got, err)
+	}
+	if err := h.(host.Organizer).Close(ctx, pane, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(closed); err != nil || !strings.Contains(string(got), `"block_id":"block:old"`) {
+		t.Fatalf("closed block = %s, %v", got, err)
+	}
+	if !strings.Contains(diagnostic, "session:old") || !strings.Contains(diagnostic, "cleanup failed") {
+		t.Fatalf("missing cleanup diagnostic: %q", diagnostic)
+	}
+	if got, err := os.ReadFile(actions); err != nil || string(got) != "version\nprobe\nversion\nprobe\nclose\ndestroy\n" {
+		t.Fatalf("unexpected actions on saved session: %q, %v", got, err)
 	}
 }

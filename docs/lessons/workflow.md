@@ -254,6 +254,11 @@ tag's ref, which PRs cannot read. Without a recent `workflow_dispatch` run on
 Dockerfile change if PR build time matters. Re-runs of the same PR also no
 longer reuse that PR's previous build.
 
+When `server/go.mod` replaces a dependency with a local module, copy that module's `go.mod` into the image
+before `go mod download` (#31852). Go reads it even when the module uses only the standard library.
+Copying `server/extensions/` covers new local replacements without maintaining a second list in the Dockerfile.
+Changes to that directory invalidate the download layer, while edits under `server/internal/` still reuse it.
+
 Capture short `docker compose exec` output before checking it with `grep -q`.
 An early-closing grep can make Docker's output forwarding fail with exit 255
 under pipefail even when the expected text was printed. Command substitution

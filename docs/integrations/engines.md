@@ -547,11 +547,15 @@ process-control methods.
 
 ## Rex
 
-Rex is a multiplexing terminal driven through its `rex` CLI and server control API (`server/internal/modules/engines-extra/rexcli`,
-`server/internal/modules/engines-extra/rexhost`, wired through `server/internal/node/engineport`, #12334). `rex` is located on PATH, in `~/.local/bin/rex`, or on macOS inside
+Rex is a multiplexing terminal driven through its `rex` CLI and server control API (#12334). The client in
+`server/extensions/engines-extra/rexcli` uses only the Go standard library. Maintainers can build and test it
+offline from `server/extensions/engines-extra` with Go 1.25. The trusted adapter in
+`server/internal/modules/engines-extra/rexhost` uses that same client and keeps the terminal host contract inside the node.
+
+The client looks for `rex` on PATH, in `~/.local/bin/rex`, or on macOS inside
 `~/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex` and
-the Rex app bundles. Every command passes `--autostart=false` so probing and snapshotting never launch a Rex server
-unexpectedly.
+the Rex app bundles. The binary reports its version locally. Every server request passes `--autostart=false`
+so probing and snapshotting never launch a Rex server.
 
 - **Spaces, slots, panes**: Rex sessions are spaces, windows are slots, and `com.superlogical.terminal` blocks are
   panes stored as `rex:<block id>` (where `<block id>` is Rex's full `block:<uuid>`, matching the `REX_BLOCK`
