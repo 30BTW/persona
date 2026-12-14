@@ -23,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import android.content.res.Resources
 import androidx.lifecycle.Lifecycle
@@ -47,7 +48,12 @@ private val emptyConversationList = MutableStateFlow(InboxConversationList())
 
 /** [onOpenCard]: the app opens a request card outside any session on Agents (#5610); without it, Agents opens. */
 @Composable
-fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: ((persona.core.navigation.RequestRef) -> Unit)? = null) {
+fun InboxScreen(
+    repository: InboxRepository,
+    navigator: Navigator,
+    onOpenCard: ((persona.core.navigation.RequestRef) -> Unit)? = null,
+    historyApi: persona.core.contracts.api.InboxHistoryApi? = null,
+) {
     // The page lists the current assistant's inbox (docs/assistant/managers.md "Clients"): the hub's list is every
     // manager's, each item with its own, so another assistant's item still opens from a notification or a link.
     val listed by repository.snapshot.collectAsStateWithLifecycle()
@@ -85,6 +91,14 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
     // is no longer read. "" until the bar is first moved: the entry follows the stored search text until then. An item
     // opened from outside the list lands it where the item is ([InboxLanding]), from the first frame.
     val landing = LocalInboxLanding.current
+    val initialHistory = landing?.pendingHistory
+    var activeTab by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(if (initialHistory != null) InboxTab.History else InboxTab.Inbox)
+    }
+    var historyFocus by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialHistory?.focus) }
+    var historyFocusToken by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(initialHistory?.token ?: 0L) }
+    var landedFocusToken by remember { mutableStateOf(-1L) }
+    var focusedEntryId by remember { mutableStateOf<String?>(null) }
     var barChosen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(landing?.pending?.choice.orEmpty()) }
     var barSaved by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val bar = if (barChosen.isEmpty()) InboxBar.entered(query) else InboxBar.State(barChosen, barSaved.ifEmpty { null })
@@ -120,7 +134,15 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
         val page = landing?.pendingPage
         val overEntry = landing?.overEntry == true
         val to = landing?.take() ?: return@LaunchedEffect
-        if (to == InboxLanding.ENTERED) { barChosen = ""; barSaved = ""; return@LaunchedEffect }
+        if (to == InboxLanding.ENTERED) {
+            activeTab = InboxTab.Inbox
+            historyFocus = null
+            focusedEntryId = null
+            barChosen = ""
+            barSaved = ""
+            return@LaunchedEffect
+        }
+        activeTab = InboxTab.Inbox
         // overEntry follows enter: the fresh bar is Needs you (All only while a search is kept), then the
         // item's choice is picked.
         val moved = if (overEntry) {
@@ -156,6 +178,15 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
         { it.toList() }, { it.toSet() })) { mutableStateOf(emptySet<String>()) }
     fun endSelection() { selecting = false; picked = emptySet() }
     androidx.activity.compose.BackHandler(selecting) { endSelection() }
+    LaunchedEffect(landing?.pendingHistory, listActive) {
+        if (!listActive) return@LaunchedEffect
+        val request = landing?.takeHistory() ?: return@LaunchedEffect
+        endSelection()
+        activeTab = InboxTab.History
+        historyFocus = request.focus
+        historyFocusToken = request.token
+        focusedEntryId = null
+    }
     // Picked rows are the assistant's whose inbox showed them: another assistant ends the selection, so nothing it no
     // longer shows is acted on.
     var selectionOf by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(assistant.id) }
@@ -165,6 +196,62 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
     // Named on the history's requests and in the keys of what it read; "" (one manager, or a hub without a roster)
     // names none, as before.
     val historyManager = assistant.id.takeIf { assistant.roster?.isMulti == true }.orEmpty()
+    // Inbox History tab (#23024): notifications + today's held pushes while push grading is on.
+    val resolvedHistoryApi = historyApi ?: LocalInboxHistoryApi.current ?: injectedInboxHistoryApiOrNull()
+    val inboxClock = LocalInboxClock.current
+    val inboxZone = LocalInboxZone.current
+    val historyClock = remember(inboxClock, inboxZone) {
+        object : java.time.Clock() {
+            override fun getZone() = inboxZone
+            override fun withZone(zone: java.time.ZoneId) = this
+            override fun instant() = inboxClock()
+        }
+    }
+    val historyController = remember(resolvedHistoryApi, historyManager, assistant.roster?.defaultId, historyClock) {
+        InboxHistoryController(
+            api = resolvedHistoryApi,
+            scope = scope,
+            manager = historyManager.ifEmpty { null },
+            defaultManager = assistant.roster?.defaultId,
+            clock = historyClock,
+        )
+    }
+    val activeWaitingIds = remember(snapshot.interactions) { snapshot.interactions.mapTo(HashSet()) { it.id } }
+    LaunchedEffect(historyController, activeWaitingIds) {
+        historyController.updateWaitingIds(activeWaitingIds)
+    }
+    LaunchedEffect(activeTab, historyController) {
+        if (activeTab == InboxTab.History) {
+            historyController.loadIfNeeded()
+        }
+    }
+    LaunchedEffect(activeTab, resolvedHistoryApi, historyController) {
+        if (activeTab == InboxTab.History && resolvedHistoryApi != null) {
+            resolvedHistoryApi.invalidations.collect {
+                historyController.refresh(pull = false)
+            }
+        }
+    }
+    val historyScroll = rememberLazyListState()
+    val historyUrlOpener = rememberHistoryUrlOpener()
+    LaunchedEffect(activeTab, historyFocus, historyFocusToken, historyController.entries) {
+        if (activeTab != InboxTab.History) return@LaunchedEffect
+        val focusTarget = historyFocus ?: return@LaunchedEffect
+        if (landedFocusToken == historyFocusToken) return@LaunchedEffect
+        val targetId = InboxHistoryLogic.resolveFocusedEntryId(historyController.entries, focusTarget)
+            ?: return@LaunchedEffect
+        if (historyController.visibleEntries.none { it.id == targetId }) {
+            historyController.selectFilter(InboxHistoryFilter.All)
+        }
+        focusedEntryId = targetId
+        landedFocusToken = historyFocusToken
+        androidx.compose.runtime.withFrameNanos { }
+        val idx = historyController.visibleEntries.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            val headerOffset = (historyScroll.layoutInfo.totalItemsCount - historyController.visibleEntries.size).coerceAtLeast(0)
+            historyScroll.animateScrollToItem((headerOffset + idx).coerceAtLeast(0))
+        }
+    }
     // Done's history past the list's few days (#2576): merged in under Done; the list's own copy of an item wins.
     val history = remember(repository, historyManager) { InboxDoneHistory(repository, scope) }
     val listedIds = remember(snapshot.records) { snapshot.records.mapTo(HashSet()) { it.item.id } }
@@ -559,12 +646,36 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
             jumpTo = null
         }
         BindListTapMotion(listTapMotion)
+        val isHistory = activeTab == InboxTab.History && !selecting
+        val viewSwitchOptions = listOf(
+            JSegment(stringResource(R.string.inbox_title)),
+            JSegment(stringResource(R.string.inbox_tab_history)),
+        )
+        val viewSwitch: (@Composable (Boolean) -> Unit)? = if (selecting) null else ({ compact ->
+            JSegmented(
+                options = viewSwitchOptions,
+                selected = if (activeTab == InboxTab.History) 1 else 0,
+                onSelect = { index ->
+                    val next = if (index == 1) InboxTab.History else InboxTab.Inbox
+                    if (next != activeTab) {
+                        activeTab = next
+                        if (next == InboxTab.Inbox) {
+                            focusedEntryId = null
+                        } else {
+                            historyController.refresh(pull = false)
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("inbox-view-switch"),
+                compact = compact,
+            )
+        })
         JListPage(
             modifier = Modifier.inboxToastDock(LocalToastDock.current, LocalInboxListVisible.current),
             title = if (selecting) androidx.compose.ui.res.pluralStringResource(R.plurals.inbox_selected_count, picked.size, picked.size)
-                else stringResource(R.string.inbox_title),
+                else stringResource(if (isHistory) R.string.inbox_tab_history else R.string.inbox_title),
             // An offline assistant's nothing is not "all caught up": the empty state says it is offline instead.
-            summary = if (selecting || assistant.offline != null && snapshot.records.isEmpty() && snapshot.interactions.isEmpty()) null
+            summary = if (isHistory || selecting || assistant.offline != null && snapshot.records.isEmpty() && snapshot.interactions.isEmpty()) null
                 else inboxSummary(res, overall, ::working),
             subtitle = if (selecting) foldedPicked.takeIf { it > 0 }?.let { androidx.compose.ui.res.pluralStringResource(R.plurals.inbox_picked_folded, picked.size, picked.size, it) }
                 else inboxTitle(shownConnection).takeIf { shownConnection != ConnectionState.Online },
@@ -572,9 +683,12 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
             onTitleClick = if (selecting || shownConnection == ConnectionState.Online) null else connectionDetails,
             onBack = if (selecting) ({ endSelection() }) else null,
             largeTitle = !selecting,
-            state = scroll, refreshing = refreshing, onRefresh = { refresh() },
-            listScroll = listTapScroll(listTapMotion),
-            actions = if (selecting) ({
+            state = if (isHistory) historyScroll else scroll,
+            refreshing = if (isHistory) historyController.refreshing else refreshing,
+            onRefresh = if (isHistory) ({ historyController.refresh(pull = true) }) else ({ refresh() }),
+            listScroll = if (isHistory) null else listTapScroll(listTapMotion),
+            titleContent = viewSwitch,
+            actions = if (isHistory) ({}) else if (selecting) ({
                 // Select all: the rows shown now; then Deselect all takes them back out.
                 JTextButton(stringResource(if (allPicked) R.string.inbox_deselect_all else R.string.inbox_select_all), {
                     picked = if (allPicked) picked - visiblePickable.toSet() else picked + visiblePickable
@@ -604,6 +718,14 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
                 JIconButton(PhIcons.DotsThree, stringResource(R.string.inbox_more), { showMore = true })
             }),
         ) {
+          if (isHistory) {
+            inboxHistoryItems(
+                controller = historyController,
+                focusedEntryId = focusedEntryId,
+                navigator = navigator,
+                openUrl = historyUrlOpener,
+            )
+          } else {
           listIndex.positions.clear()
           val tapScope = ListTapLazyScope(this, listTapMotion, scroll)
           val keyed = KeyedListScope(tapScope, listIndex.positions)
@@ -813,6 +935,7 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
             tapScope.commit()
           }
           listIndex.counted = keyed.counted
+          }
         }
     }
     InboxFoldersSheets(foldersUi, foldersDerived.knownFolders, folderOwner.id, snapshot.contentSource)

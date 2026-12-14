@@ -175,8 +175,17 @@ object HubLinks {
             "agents", "a" -> if (p.size == 1) HubPage.Screen(AgentsRoute) else null
             "compare" -> if (p.size == 2) HubPage.Screen(CompareRunsRoute(p[1])) else null
             "inbox" -> when (p.size) {
-                1 -> HubPage.Screen(InboxRoute)
+                1 -> if (query.value("view").equals("history", ignoreCase = true)) {
+                    HubPage.Screen(InboxHistoryRoute(focus = query.value("focus")))
+                } else {
+                    HubPage.Screen(InboxRoute)
+                }
                 2 -> HubPage.Screen(InboxItemRoute(p[1], manager = query.value("manager")))
+                else -> null
+            }
+            "notifications" -> when (p.size) {
+                1 -> HubPage.Screen(InboxHistoryRoute(focus = query.value("focus")))
+                2 -> HubPage.Screen(InboxHistoryRoute(focus = query.value("focus") ?: p[1]))
                 else -> null
             }
             "todos" -> when {

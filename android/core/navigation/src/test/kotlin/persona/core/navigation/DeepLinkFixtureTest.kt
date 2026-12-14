@@ -74,6 +74,7 @@ class DeepLinkFixtureTest {
         AssistantRoute -> values("persona")
         AgentsRoute -> values("agents")
         InboxRoute -> values("inbox")
+        is InboxHistoryRoute -> values("inbox-history", "focus" to key.focus)
         is InboxItemRoute -> values("inbox-item", "id" to key.itemId, "manager" to key.manager)
         TodosRoute -> values("todos")
         is TodoDetailRoute -> values("todo", "id" to key.todoId)

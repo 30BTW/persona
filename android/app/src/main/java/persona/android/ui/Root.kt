@@ -497,8 +497,9 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
         if (!hadInboxOrigin && openAssistant(route.key, true)) return AppTab.Persona
         if (openPlace(route.key)) {
             // A widget, a quick action or a link to the Inbox enters it: on Needs you, also when a list of it sat under
-            // other pages with another choice (#9053).
-            if (route.key == InboxRoute) inboxLandings.getValue(AppTab.Persona).enter()
+            // other pages with another choice (#9053). A link to History opens the History tab at its focused record.
+            if (route.inboxHistory) inboxLandings.getValue(AppTab.Persona).openHistory(route.inboxHistoryFocus)
+            else if (route.key == InboxRoute) inboxLandings.getValue(AppTab.Persona).enter()
             return AppTab.Persona
         }
         val tab = route.open(stacks)
@@ -508,7 +509,8 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
             }
             keepMergedAgentTarget(agentsStack, route.key)
         }
-        if (route.key == InboxRoute) inboxLandings.getValue(tab).enter()
+        if (route.inboxHistory) inboxLandings.getValue(tab).openHistory(route.inboxHistoryFocus)
+        else if (route.key == InboxRoute) inboxLandings.getValue(tab).enter()
         return tab
     }
     /** Opens [route]; a card outside any session (#4808) also has Agents open its sheet, as its notification does. */
@@ -528,6 +530,9 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
                 if (!openPlace(route.key)) {
                     val tab = route.open(stacks)
                     if (tab == AppTab.Agents && currentMerged.value) keepMergedAgentTarget(agentsStack, route.key)
+                    if (route.inboxHistory) inboxLandings.getValue(tab).openHistory(route.inboxHistoryFocus)
+                } else if (route.inboxHistory) {
+                    inboxLandings.getValue(AppTab.Persona).openHistory(route.inboxHistoryFocus)
                 }
             }
             route.pairingLink?.let { MainActivity.pendingPairLink.value = it }
@@ -803,7 +808,12 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
         persona.core.moduleapi.LocalModulePlaces provides modulePlaces,
         LocalWindowLayout provides windowLayout,
         persona.core.moduleapi.LocalUIPlacementState provides services.uiPlacements?.state) {
-    ShellLinkHost(session, navigator, shell.feedback) {
+    ShellLinkHost(
+        session = session,
+        navigator = navigator,
+        feedback = shell.feedback,
+        onOpenInboxHistory = { focus -> inboxLandings.getValue(AppTab.Persona).openHistory(focus) },
+    ) {
         val uriHandler = LocalUriHandler.current
         // Each page shows the connection state in its own title, so the shell adds no banner above it.
         val style = PersonaTheme.style

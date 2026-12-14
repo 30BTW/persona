@@ -47,7 +47,13 @@ import java.util.UUID
  * main conversation and shows the Persona tab, as the inbox's own "Hand to Persona" does.
  */
 @Composable
-internal fun ShellLinkHost(session: ShellSession, navigator: Navigator, feedback: AppFeedback, content: @Composable () -> Unit) {
+internal fun ShellLinkHost(
+    session: ShellSession,
+    navigator: Navigator,
+    feedback: AppFeedback,
+    onOpenInboxHistory: ((String?) -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     // The paired sender is the connection's forwarding wrapper, not the outbox itself, so it is no
     // MainConversationSender: the main conversation comes from the pairing's chat wiring, as in a chat (ShellChat).
     // Before, "Hand to Persona" never showed on these pages (only demo mode's sender is one).
@@ -63,7 +69,7 @@ internal fun ShellLinkHost(session: ShellSession, navigator: Navigator, feedback
             send
         }
     }
-    val appLinks: (ChatAppLink) -> Unit = remember(session, navigator) {
+    val appLinks: (ChatAppLink) -> Unit = remember(session, navigator, onOpenInboxHistory) {
         fun open(page: HubPage, hub: String?, source: String) {
             val groups = session.groups.groups.value
             val selected = groups.selectedGroup()
@@ -71,7 +77,7 @@ internal fun ShellLinkHost(session: ShellSession, navigator: Navigator, feedback
                 session.assistant.assistant.value, groups, hub) ?: return
             if (route.hubGroupId != null && route.hubGroupId != selected?.id) {
                 if (source.isNotEmpty()) persona.android.MainActivity.pendingHubLink.value = source
-            } else openResolvedHubPage(route, navigator)
+            } else openResolvedHubPage(route, navigator, onOpenInboxHistory)
         }
         { link: ChatAppLink ->
             when (link) {
@@ -86,7 +92,7 @@ internal fun ShellLinkHost(session: ShellSession, navigator: Navigator, feedback
             }
         }
     }
-    val hubLinks: (String) -> Boolean = remember(session, navigator) {
+    val hubLinks: (String) -> Boolean = remember(session, navigator, onOpenInboxHistory) {
         { link: String ->
             val groups = session.groups.groups.value
             val selected = groups.selectedGroup()
@@ -98,7 +104,7 @@ internal fun ShellLinkHost(session: ShellSession, navigator: Navigator, feedback
                     persona.android.MainActivity.pendingHubLink.value = link
                     true
                 }
-                else -> openResolvedHubPage(route, navigator)
+                else -> openResolvedHubPage(route, navigator, onOpenInboxHistory)
             }
         }
     }
@@ -212,6 +218,16 @@ internal fun resolveHubPage(page: HubPage, namespace: String?, sessions: List<Se
             route(AppTab.Persona, KnowledgeDetailRoute(kind, page.id))
         }
         is HubPage.Screen -> {
+            val historyRoute = page.key as? persona.core.navigation.InboxHistoryRoute
+            if (historyRoute != null) {
+                return ResolvedRoute(
+                    AppTab.Persona,
+                    persona.core.navigation.InboxRoute,
+                    hubGroupId = target?.id,
+                    inboxHistory = true,
+                    inboxHistoryFocus = historyRoute.focus,
+                )
+            }
             val key = page.key.let {
                 // Named copying keeps the parsed range and all route defaults; manager-bearing screens navigate unchanged.
                 when (it) {
@@ -235,13 +251,18 @@ internal fun resolveHubPage(page: HubPage, namespace: String?, sessions: List<Se
 }
 
 /** Message and web links keep their existing direct-navigation behavior; cold starts apply the same route to the stacks. */
-private fun openResolvedHubPage(route: ResolvedRoute, navigator: Navigator): Boolean {
+private fun openResolvedHubPage(
+    route: ResolvedRoute,
+    navigator: Navigator,
+    onOpenInboxHistory: ((String?) -> Unit)? = null,
+): Boolean {
     if (route.focusComposer) {
         val chat = route.key as? ChatRoute
         if (chat != null) persona.feature.chat.ChatComposerFocus.request(SessionKey(chat.machineId, chat.sessionId))
         else persona.feature.assistant.AssistantComposerFocus.request()
     }
     if (route.key == AssistantRoute) navigator.selectTab(route.tab) else navigator.navigate(route.key)
+    if (route.inboxHistory) onOpenInboxHistory?.invoke(route.inboxHistoryFocus)
     return true
 }
 

@@ -336,4 +336,34 @@ class HubLinksTest {
         assertNull(page("https://proxy.example.com/s/m1/a", proxied))
         assertNull(page("https://proxy.example.com/personas/s/m1/a", proxied))
     }
+
+    @Test fun notificationsAndInboxHistoryLinksOpenHistoryAtOptionalFocus() {
+        assertEquals(HubPage.Screen(InboxHistoryRoute()), page("$hub/notifications"))
+        assertEquals(HubPage.Screen(InboxHistoryRoute("ntf-42")), page("$hub/notifications/ntf-42"))
+        assertEquals(HubPage.Screen(InboxHistoryRoute("run:r2")), page("$hub/notifications/run%3Ar2"))
+        assertEquals(HubPage.Screen(InboxHistoryRoute()), page("$hub/inbox?view=history"))
+        assertEquals(HubPage.Screen(InboxHistoryRoute("ntf-42")), page("$hub/inbox?view=history&focus=ntf-42"))
+        assertEquals(HubPage.Screen(InboxHistoryRoute()), page("persona://open/notifications"))
+        assertEquals(HubPage.Screen(InboxHistoryRoute("ntf-7")), page("persona://open/notifications/ntf-7"))
+        assertEquals(HubPage.Screen(InboxHistoryRoute("ntf-9")), page("persona://open/inbox?view=history&focus=ntf-9"))
+        assertEquals(HubPage.Screen(InboxHistoryRoute("ntf-11")), page("persona://open?route=%2Fnotifications%2Fntf-11"))
+        assertEquals(HubPage.Screen(InboxHistoryRoute("ntf-12")), page("persona://open?route=%2Finbox%3Fview%3Dhistory%26focus%3Dntf-12"))
+        assertEquals(HubPage.Screen(InboxRoute), page("$hub/inbox?view=list"))
+        assertNull(page("$hub/notifications/a/b"))
+
+        val router = Router()
+        val resolved = router.parse(RouteInput.DeepLink("persona://open/notifications/ntf-42"))
+        assertNotNull(resolved)
+        assertEquals(AppTab.Persona, resolved!!.tab)
+        assertEquals(InboxRoute, resolved.key)
+        assertTrue(resolved.inboxHistory)
+        assertEquals("ntf-42", resolved.inboxHistoryFocus)
+
+        val resolvedInboxHistory = router.parse(RouteInput.DeepLink("persona://open/inbox?view=history&focus=run%3A9"))
+        assertNotNull(resolvedInboxHistory)
+        assertEquals(AppTab.Persona, resolvedInboxHistory!!.tab)
+        assertEquals(InboxRoute, resolvedInboxHistory.key)
+        assertTrue(resolvedInboxHistory.inboxHistory)
+        assertEquals("run:9", resolvedInboxHistory.inboxHistoryFocus)
+    }
 }

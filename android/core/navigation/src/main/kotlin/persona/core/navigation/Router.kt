@@ -32,6 +32,10 @@ class ResolvedRoute(
     val parent: NavKey? = null,
     /** The hub group this page belongs to; the shell selects it before opening when needed. */
     val hubGroupId: String? = null,
+    /** True when the Inbox should open on its History tab (`/notifications`, `/inbox?view=history`). */
+    val inboxHistory: Boolean = false,
+    /** Optional notification or timeline record id to scroll to and highlight in History. */
+    val inboxHistoryFocus: String? = null,
 )
 
 /** The launcher's "Ask Persona": the Persona tab with the cursor in its composer, cold start or not. */
@@ -59,6 +63,7 @@ class Router(
         AssistantRoute -> ResolvedRoute(AppTab.Persona, key)
         AgentsRoute -> ResolvedRoute(AppTab.Agents, key)
         InboxRoute -> ResolvedRoute(AppTab.Persona, key)
+        is InboxHistoryRoute -> ResolvedRoute(AppTab.Persona, InboxRoute, inboxHistory = true, inboxHistoryFocus = key.focus)
         SettingsRoute -> ResolvedRoute(AppTab.Persona, key)
         NewTodoRoute -> ResolvedRoute(AppTab.Agents, key)
         is CompareRunsRoute -> key.takeIf { it.groupId.isNotBlank() }?.let { ResolvedRoute(AppTab.Agents, it) }

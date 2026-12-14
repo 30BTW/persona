@@ -15,6 +15,8 @@ import kotlinx.serialization.Serializable
 @Serializable @SerialName("persona.core.navigation.UsageCalendarRoute") data object UsageCalendarRoute : NavKey
 @Serializable @SerialName("persona.core.navigation.AgentsRoute") data object AgentsRoute : NavKey
 @Serializable @SerialName("persona.core.navigation.InboxRoute") data object InboxRoute : NavKey
+/** Deep-link entry for Inbox › History (`/notifications`, `/notifications/<id>`, `/inbox?view=history[&focus=<id>]`). */
+@Serializable @SerialName("persona.core.navigation.InboxHistoryRoute") data class InboxHistoryRoute(val focus: String? = null) : NavKey
 @Serializable @SerialName("persona.core.navigation.LarkMessagesRoute") data object LarkMessagesRoute : NavKey
 @Serializable @SerialName("persona.core.navigation.SettingsRoute") data object SettingsRoute : NavKey
 @Serializable @SerialName("persona.core.navigation.ConnectionSettingsRoute") data object ConnectionSettingsRoute : NavKey
