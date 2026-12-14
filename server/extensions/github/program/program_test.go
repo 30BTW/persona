@@ -108,3 +108,28 @@ func TestLogoutBeforeAuthReplay(t *testing.T) {
 		t.Fatalf("logout failed to retain the checkpoint: %v", err)
 	}
 }
+
+// The knowledge base can request an enabled feed before sign-in and after logout.
+func TestSignedOutArchivePreservesCursor(t *testing.T) {
+	p := New()
+	h := exttest.Start(t, p.Manifest, exttest.Serve(t, p))
+	if err := h.Call("connector.auth.set", wire.ConnectorAuthSource{Contribution: id, Source: gh.SourceDevice}, nil); err != nil {
+		t.Fatal(err)
+	}
+	const cursor = `{"since":"2026-01-02T03:04:05Z","threads":{"example/repo#12":"2026-01-02T03:04:05Z"}}`
+	check := func() {
+		t.Helper()
+		var page wire.ConnectorChangesResult
+		if err := h.Call("connector.archive.changes", wire.ConnectorChangesParams{Contribution: id, Cursor: cursor, Limit: 20}, &page); err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Batches) != 0 || page.More || page.Next != cursor {
+			t.Fatalf("expected an empty page at the original cursor, got %+v", page)
+		}
+	}
+	check()
+	if err := h.Call("connector.logout", wire.ConnectorParams{Contribution: id}, nil); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}

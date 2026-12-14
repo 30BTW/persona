@@ -168,8 +168,12 @@ func (c *connector) reply(ctx context.Context, p wire.ConnectorInboxReply) (wire
 
 func (c *connector) changes(ctx context.Context, p wire.ConnectorChangesParams) (wire.ConnectorChangesResult, error) {
 	ctx, _ = c.inbox.Bind(ctx)
+	account := c.current()
+	if !account.Known() {
+		return wire.ConnectorChangesResult{Next: p.Cursor}, nil
+	}
 	reader := gh.NewArchive(c.read, c.ratesLow, c.searchQuotaLow, gh.ArchiveListPages, gh.ArchiveForget)
-	page, next, more, err := reader.Changes(ctx, p.Cursor, p.Limit, c.current().Login())
+	page, next, more, err := reader.Changes(ctx, p.Cursor, p.Limit, account.Login())
 	result := wire.ConnectorChangesResult{Next: next, More: more}
 	for _, b := range page {
 		chat := b.Chat
