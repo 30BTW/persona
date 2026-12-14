@@ -2889,6 +2889,13 @@ way down to it, its one line and up to 30 of its points (4,000 characters at mos
 screen, or of Persona's main chat, as a context card, and the person writes the question. Nothing is sent until they
 press Send, and no new protocol or setting is added. Off, neither button is drawn.
 
+**Sources on the topic tree map** (`web/src/lib/kb-map-sources.ts`). With the switch on, the map's panel for a topic,
+a subtopic or a group of topics says how many points it stands on and from how many sources, and lists the biggest
+sources (a chat summary or a project, named by the topic's own links) with the number of points each backs. Each row opens that
+entry's page. A group with no points of its own counts everything under it. A point's panel shows the day each source
+said it, and a subtopic section of a topic page shows the same totals. Only sources the topic's detail names are
+counted, as on the topic page today; nothing new is read from the hub. Off, the panels and the page are as before.
+
 **Collaboration roles** (#26447, `web/src/lib/labs-collaboration-roles.ts`) is an opt-in trial for the selected Assistant.
 It defaults to off. `GET /api/v1/assistant` reports the boolean `collaboration_roles`. Settings saves it for that
 explicit manager with `PUT /api/v1/assistant` and checks `expected_collaboration_roles` to avoid overwriting another

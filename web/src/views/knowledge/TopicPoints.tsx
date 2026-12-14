@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { type KBDetail, type KBEntry } from "../../lib/kb";
 import { groupPoints, pointDay, pointSources, pointWarns, type PointGroup, type TopicPoint, pointKindLabel } from "../../lib/kb-points";
+import { supportOf } from "../../lib/kb-map-sources";
 import { SUGGESTED_DEPTH } from "../../lib/kb-tree";
 import { href } from "../../lib/router";
 import { kbTopicTree, subscribeKbTopicTree } from "../../lib/labs-kb-topic-tree-store";
@@ -47,6 +48,7 @@ export function TopicPoints({ detail, onOpen }: { detail: KBDetail; onOpen: (e: 
                 onClick={() => giveContext(groupAskContext(detail.id, String(detail.meta?.name ?? detail.id), g))}>{t("knowledge-topicpoints.ask")}</Button>
             ) : undefined} />
           <Card>
+            {nested && <Support g={g} links={links} />}
             <Points points={g.points} links={links} onOpen={onOpen} />
             {nested ? g.groups.map((sub) => <Nested key={sub.path.join("/")} g={sub} links={links} onOpen={onOpen} />) : g.groups.map((sub) => (
               <div key={sub.path.join("/")} className="border-t border-line first:border-t-0">
@@ -86,6 +88,15 @@ function Nested({ g, links, onOpen }: { g: PointGroup; links?: KBEntry[] | null;
       {g.groups.map((sub) => <Nested key={sub.path.join("/")} g={sub} links={links} onOpen={onOpen} />)}
     </div>
   );
+}
+
+/** The topic tree: how many points a subtopic holds and how many sources they came from (the sources a point names are
+ *  under each point; this is the total for the subtopic, subtopics below it included). */
+function Support({ g, links }: { g: PointGroup; links?: KBEntry[] | null }) {
+  const all = flat(g);
+  const n = supportOf(all.map((point) => ({ point, links }))).sources.length;
+  if (!n) return null;
+  return <p className="px-4 py-2 text-submeta text-ink-3" data-support="">{t("knowledge-topicpoints.support", { points: t("knowledge-topicpoints.support_points", { count: all.length }), count: n })}</p>;
 }
 
 /** A group's points with its subgroups' (the page nests once; deeper paths read as their subtopic). */

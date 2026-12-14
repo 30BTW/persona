@@ -14,6 +14,7 @@ import { applyFolds, pickAgain, readPlace, wayTo, withFold, withPick, writePlace
 import { buildProjectMap, buildTopicMap, buildTopicTreeMap, layout, links, moved, pointsUnder, walk, type Box, type Layout, type MapNode, type Placed, type SummaryItem, type TopicData } from "../../lib/kb-map";
 import { buildTreeMap, canMove, nodeId, SUGGESTED_DEPTH, type Verdict } from "../../lib/kb-tree";
 import { topicAskContext } from "../../lib/kb-map-ask";
+import { supportOf } from "../../lib/kb-map-sources";
 import { navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
 import { kbTopicTree, subscribeKbTopicTree } from "../../lib/labs-kb-topic-tree-store";
@@ -937,7 +938,7 @@ const Panel = memo(function Panel({ node, root, parents, failed, onOpen }: { nod
   for (let p = parents.get(node.id); p && p.kind !== "root"; p = parents.get(p.id)) crumbs.unshift(p.title);
   if (node.kind === "root") return node.view === "topics" ? <TopicsRootPanel root={root} failed={failed} onOpen={onOpen} /> : <ProjectsRootPanel root={root} failed={failed} />;
   if (node.point) return <PointPanel node={node} crumbs={crumbs} />;
-  if (node.isTopic) return <TopicPanel node={node} crumbs={crumbs} onOpen={onOpen} ask={root.tree === true} />;
+  if (node.isTopic) return <TopicPanel node={node} crumbs={crumbs} onOpen={onOpen} ask={root.tree === true} support={root.tree === true} />;
   if (node.kind === "project") return <ProjectPanel node={node} crumbs={crumbs} />;
   return (
     <div className="p-5">
@@ -1007,7 +1008,7 @@ function TopicsRootPanel({ root, failed, onOpen }: { root: MapNode; failed: numb
   );
 }
 
-function TopicPanel({ node, crumbs, onOpen, ask }: { node: MapNode; crumbs: string[]; onOpen: (n: MapNode) => void; ask: boolean }) {
+function TopicPanel({ node, crumbs, onOpen, ask, support }: { node: MapNode; crumbs: string[]; onOpen: (n: MapNode) => void; ask: boolean; support: boolean }) {
   const points = pointsUnder(node);
   // The topic tree only: the topic (or subtopic) and its points go to Persona's chat as a context card. A node's id is
   // `t:<slug>` or `t:<slug>/<subtopic>…`, so the slug names the topic page the card points back to.
@@ -1019,6 +1020,7 @@ function TopicPanel({ node, crumbs, onOpen, ask }: { node: MapNode; crumbs: stri
       {node.deep && <p className="mt-1.5 text-label text-attention">{t("knowledge-knowledgemap.deep_hint", { levels: node.deep.levels, suggested: SUGGESTED_DEPTH })}</p>}
       {node.body && <div className="mt-3"><Callout title={t("knowledge-knowledgemap.topic_about")}>{node.body}</Callout></div>}
       <KindCounts points={points} />
+      {support && <Support points={points} />}
       {node.open && <OpenButton open={node.open} />}
       {ask && points.length > 0 && (
         <div className="mt-2">
@@ -1046,6 +1048,33 @@ function TopicPanel({ node, crumbs, onOpen, ask }: { node: MapNode; crumbs: stri
   );
 }
 
+/** The topic tree: what a topic, a subtopic or a group of topics stands on, its points and the sources they came from,
+ *  each source a button that opens it (a chat summary or a project's page). A group with no points of its own counts what
+ *  is under it. */
+function Support({ points }: { points: MapNode[] }) {
+  const { sources } = supportOf(points.map((n) => ({ point: n.point!, links: n.links })));
+  if (!sources.length) return null;
+  return (
+    <section className="mb-3" data-support="">
+      <SectionTitle title={t("knowledge-knowledgemap.support_title")} count={t("knowledge-knowledgemap.points", { count: points.length }) + " · " + t("knowledge-knowledgemap.sources_count", { count: sources.length })} />
+      <Card>
+        {sources.slice(0, 8).map(({ entry, points: n }) => (
+          <button key={`${entry.kind}/${entry.id}`} type="button" title={t("knowledge-knowledgemap.support_open", { name: entry.name })} onClick={() => navigate({ name: "kb", kind: entry.kind, id: entry.id })}
+            className="flex min-h-11 w-full items-center gap-2 px-4 py-2.5 text-left text-tree-row text-ink hover:bg-hover pointer-fine:min-h-8">
+            <Icon name={entry.kind === "chats" ? "chat" : "layers"} size={13} stroke={2} className="shrink-0 text-ink-3" />
+            <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+            <span className="shrink-0 text-submeta text-ink-3 tabular-nums">{t("knowledge-knowledgemap.points", { count: n })}</span>
+            <Icon name="chevronRight" size={12} stroke={2.2} className="shrink-0 text-ink-3" />
+          </button>
+        ))}
+      </Card>
+    </section>
+  );
+}
+
+/** The day the source said it, when the point records one. */
+const said = (p: NonNullable<MapNode["point"]>, s: { kind: string; id: string }) => p.sources?.find((x) => x.kind === s.kind && x.id === s.id)?.day;
+
 function PointPanel({ node, crumbs }: { node: MapNode; crumbs: string[] }) {
   const p = node.point!;
   const sources = pointSources(p, node.links);
@@ -1064,9 +1093,10 @@ function PointPanel({ node, crumbs }: { node: MapNode; crumbs: string[] }) {
           <Card>
             {sources.map((s) => (
               <button key={`${s.kind}/${s.id}`} type="button" onClick={() => navigate({ name: "kb", kind: s.kind, id: s.id })}
-                className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[12.5px] text-ink hover:bg-hover">
+                className="flex min-h-11 w-full items-center gap-2 px-4 py-2.5 text-left text-tree-row text-ink hover:bg-hover pointer-fine:min-h-8">
                 <Icon name={s.kind === "chats" ? "chat" : "layers"} size={13} stroke={2} className="shrink-0 text-ink-3" />
                 <span className="min-w-0 flex-1 truncate">{s.name}</span>
+                {said(p, s) && <span className="shrink-0 text-submeta text-ink-3 tabular-nums">{pointDay(said(p, s)!)}</span>}
                 <Icon name="chevronRight" size={12} stroke={2.2} className="shrink-0 text-ink-3" />
               </button>
             ))}

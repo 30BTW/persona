@@ -75,4 +75,17 @@ describe("a topic's page with the topic tree", () => {
     expect(cards[0]!.text).toContain("Peas go in first");
     expect(cards[0]!.text).toContain("Tomatoes start on the sill");
   });
+
+  it("on: a subtopic says how many points and sources it stands on; off, nothing", () => {
+    const withSources: KBDetail = {
+      ...detail,
+      links: [{ kind: "chats", id: "c1", name: "Seed swap chat", relevance: 0 }, { kind: "chats", id: "c2", name: "Planting plan", relevance: 0 }],
+      points: detail.points!.map((p, i) => ({ ...p, sources: [{ kind: "chats", id: i % 2 ? "c2" : "c1" }] })),
+    };
+    for (const on of [true, false]) {
+      localStorage.setItem(KB_TOPIC_TREE_KEY, on ? "1" : "0");
+      act(() => root.render(<TopicPoints detail={withSources} onOpen={() => {}} />));
+      expect(host.querySelector("[data-support]")?.textContent ?? "").toBe(on ? "4 points from 2 sources" : "");
+    }
+  });
 });
