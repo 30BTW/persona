@@ -1431,33 +1431,72 @@ class CoreUIGovernanceTests(CommandCase):
         self.commit("Shrink the host inventory")
         self.assertIn("loses its migrated guard", self.ui()[2])
 
+    def seed_workflow_guards(self):
+        for script in (ROOT / "scripts/ci").rglob("*.py"):
+            if not script.name.startswith("test_"):
+                self.write(script.relative_to(ROOT), script.read_text())
+        for path in ("scripts/test/core_paths.py", "scripts/test/module_classification.py"):
+            self.write(path, (ROOT / path).read_text())
+
+    def test_sparse_workflow_checks_the_merge_after_main_advances(self):
+        self.write("docs/example.md", "A guide")
+        self.commit("Update the guide")
+        head = self.git("rev-parse", "change")
+        # Only the newer main contains the guards needed to check this PR.
+        self.git("checkout", "-q", "main")
+        self.seed_workflow_guards()
+        self.commit("Install guards on main")
+        base = self.git("rev-parse", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Synthetic merge", "change")
+
+        result = self.run_sparse_workflow(head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Checking {base} + {head} with guards from {base}", result.stdout)
+        self.assertIn("Core UI Governance: no new violations", result.stdout)
+
+    def test_sparse_workflow_rejects_a_different_pr_head(self):
+        self.write("docs/example.md", "A guide")
+        self.commit("Update the guide")
+        self.git("checkout", "-q", "main")
+        stale_head = self.git("rev-parse", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Synthetic merge", "change")
+
+        result = self.run_sparse_workflow(stale_head)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("PR head", result.stderr)
+
+    def test_sparse_workflow_requires_exactly_two_parents(self):
+        self.git("commit", "-q", "--allow-empty", "-m", "First change")
+        head = self.git("rev-parse", "change")
+        self.git("checkout", "-q", "-b", "other", "main")
+        self.git("commit", "-q", "--allow-empty", "-m", "Second change")
+        self.git("checkout", "-q", "main")
+        self.git("commit", "-q", "--allow-empty", "-m", "Advance main")
+        result = self.run_sparse_workflow(head)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("exactly two parents", result.stderr)
+
+        self.git("merge", "-q", "-m", "Octopus merge", "change", "other")
+        result = self.run_sparse_workflow(head)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("exactly two parents", result.stderr)
+
     def test_workflow_uses_base_code_and_the_shallow_merge_tree(self):
-        self.run_sparse_workflow(web_mount=False)
+        self.check_sparse_violations(web_mount=False)
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_sparse_workflow_executes_only_the_base_parser_with_the_base_pin(self):
-        self.run_sparse_workflow(web_mount=True)
+        self.check_sparse_violations(web_mount=True)
 
-    def run_sparse_workflow(self, web_mount):
-        import yaml
-
-        root = Path(__file__).resolve().parents[2]
-        workflow = yaml.load((root / ".github/workflows/ui-governance.yml").read_text(), Loader=yaml.BaseLoader)
-        checkout_step, step = workflow["jobs"]["governance"]["steps"]
-        inputs = checkout_step["with"]
-
+    def check_sparse_violations(self, web_mount):
         def seed():
             self.seed_parity()
             self.seed_registry()
             self.seed_header()
-            self.write(web.PARSER.relative_to(root), web.PARSER.read_text())
+            self.write(web.PARSER.relative_to(ROOT), web.PARSER.read_text())
             self.write("unrelated.bin", "A root blob the UI gate must not fetch.\n")
             self.write("web/src/untouched.ts", "export const unrelated = 1;")
-            for script in (root / "scripts/ci").rglob("*.py"):
-                if not script.name.startswith("test_"):
-                    self.write(script.relative_to(root), script.read_text())
-            for path in ("scripts/test/core_paths.py", "scripts/test/module_classification.py"):
-                self.write(path, (root / path).read_text())
+            self.seed_workflow_guards()
 
         self.on_main(seed)
         self.git("merge", "-q", "main")
@@ -1467,7 +1506,7 @@ class CoreUIGovernanceTests(CommandCase):
         self.write("scripts/ci/ui_governance/native_host_guard.py", "raise SystemExit(0)\n")
         self.write(native.INDEX, '@Builder phoneHeader() { Button(label).onClick(run) }')
         if web_mount:
-            self.write(web.PARSER.relative_to(root), "process.exit(0);")
+            self.write(web.PARSER.relative_to(ROOT), "process.exit(0);")
             self.write(web.LOCK, '{"candidate": "not trusted"}')
             self.edit("web/package.json", '"scripts": {', '"scripts": {"preinstall": "exit 72",')
             self.write(web.HOST, HEADER.replace(ANCHOR, ANCHOR + '<Suspense><ChatWidthToggle /></Suspense>'))
@@ -1477,9 +1516,25 @@ class CoreUIGovernanceTests(CommandCase):
         self.commit("Try to approve a new control with the candidate checker")
         self.git("checkout", "-q", "main")
         self.git("merge", "-q", "--no-ff", "-m", "Synthetic merge", "change")
-        self.git("config", "uploadpack.allowFilter", "true")
         unrelated = [self.git("rev-parse", "HEAD:" + path) for path in
                      ("unrelated.bin", "web/src/untouched.ts", "web/index.html", "web/src/views/AgentsPage.tsx", web.LOCK)]
+        result = self.run_sparse_workflow(self.git("rev-parse", "change"), web_mount, unrelated)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("raw/<button>", result.stderr)
+        self.assertIn("ui-placement-ok:", result.stderr)
+        self.assertIn("new_trial", result.stderr)
+        self.assertIn(native.INDEX, result.stderr)
+        if web_mount:
+            self.assertIn("ChatWidthToggle", result.stderr)
+
+    def run_sparse_workflow(self, pr_head, web_mount=False, unrelated=()):
+        import yaml
+
+        workflow = yaml.load((ROOT / ".github/workflows/ui-governance.yml").read_text(), Loader=yaml.BaseLoader)
+        checkout_step, step = workflow["jobs"]["governance"]["steps"]
+        inputs = checkout_step["with"]
+
+        self.git("config", "uploadpack.allowFilter", "true")
         with tempfile.TemporaryDirectory() as runner:
             checkout = Path(runner) / "checkout"
             self.git("clone", "-q", "--no-checkout", "--depth=" + inputs["fetch-depth"],
@@ -1488,25 +1543,19 @@ class CoreUIGovernanceTests(CommandCase):
             self.git("-C", str(checkout), "sparse-checkout", "set", mode, inputs["sparse-checkout"])
             self.git("-C", str(checkout), "checkout", "-q", "--detach", "HEAD")
             env = dict(os.environ, GITHUB_WORKSPACE=str(checkout), RUNNER_TEMP=runner, GITHUB_EVENT_NAME="pull_request",
-                       PR_BASE=self.git("rev-parse", "HEAD^1"), PR_HEAD=self.git("rev-parse", "HEAD^2"))
+                       PR_HEAD=pr_head)
             if web_mount:
                 env["PERSONA_UI_TYPESCRIPT"] = str(WEB_TS)
             else:
                 env["PERSONA_UI_FETCH_TYPESCRIPT"] = step["env"]["PERSONA_UI_FETCH_TYPESCRIPT"]
             result = subprocess.run(["bash", "-c", step["run"]], cwd=checkout, env=env, capture_output=True,
                                     text=True, timeout=30)
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn("raw/<button>", result.stderr)
-            self.assertIn("ui-placement-ok:", result.stderr)
-            self.assertIn("new_trial", result.stderr)
-            self.assertIn(native.INDEX, result.stderr)
-            if web_mount:
-                self.assertIn("ChatWidthToggle", result.stderr)
             self.assertFalse((checkout / "web").exists())
             self.assertFalse((checkout / registry.LEDGER).exists())
             objects = self.git("-C", str(checkout), "rev-list", "--objects", "--missing=print", "HEAD")
             for oid in unrelated:
                 self.assertIn("?" + oid, objects.splitlines(), "the gate downloaded an unrelated blob")
+            return result
 
 
 class MainTests(CommandCase):

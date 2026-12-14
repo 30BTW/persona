@@ -20,8 +20,9 @@ n=0 failed=""; for f in $(find scripts -name 'test_*.py' -not -path '*/node_modu
 
 **Core UI Governance** runs on every PR, independently of full CI. Maintainers can also dispatch
 `.github/workflows/ui-governance.yml` with an open PR number. A depth-two checkout contains the synthetic merge and its
-parents. The job verifies both parents against the PR event. With `blob:none` and non-cone sparse checkout of
-`/scripts/ci/`, it archives the base parent's guards and reads the merge as Git objects. No client or Go build runs.
+parents. The job requires exactly two parents. On PR events the second must match the PR head. The first is the
+base used for the merge, which can be newer than the event's base. With `blob:none` and non-cone sparse checkout
+of `/scripts/ci/`, the job archives the first parent's guards and reads the merge as Git objects. No client or Go build runs.
 The merge hook runs the same gate as part of the full changed ratchets; `pr_watch_verify.py` uses `--ui-only` in
 `semantic_only`. From a trusted checkout containing both commits, reproduce it with:
 
