@@ -322,8 +322,8 @@ func backgroundSnapshot(snap prompts.Snapshot) prompts.Snapshot {
 	return snap
 }
 
-// tierLookupTools are the tools that tell a model profile's tiers in full (what each runs on and is for), the one
-// assistant conversations load up front (tool_loading.go coreTools) first.
+// tierLookupTools are the tools that tell a model profile's tiers in full (what each runs on and is for), the one in
+// toolfold.LegacyCoreTools first.
 var tierLookupTools = []string{"model_profiles_list", "model_profile_get"}
 
 // tierLookup is the tool the conversation session on machine can read the tiers of the profile in use with: the first
