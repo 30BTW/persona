@@ -134,6 +134,78 @@ func TestProviderAliasContractsPostgres(t *testing.T) {
 	}
 }
 
+func TestProviderKeyRotationPostgres(t *testing.T) {
+	for _, kind := range []string{"fresh", "handoff"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			old, next := newMarketKey(t), newMarketKey(t)
+			useOfficialMarket(t, "github:example/plugins", old.text)
+			h := providerHost(t, reviewAlias)
+			if kind == "handoff" {
+				loadProviders(t, h, reviewAlias)
+			} else {
+				loadProviders(t, h)
+			}
+			signedProvider(t, h, old, reviewAlias, "1.1.0", providerManifest(t, reviewAlias))
+			rec, _, err := h.marketEntry("official", reviewAlias)
+			if err != nil {
+				t.Fatal(err)
+			}
+			loadProviders(t, h)
+			slot, err := h.BuiltinInstallation(ctx, reviewAlias)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime := testInstallationRuntime(t, slot, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+			if err := runtime.proc.Wait(ctx); err != nil {
+				t.Fatal(err)
+			}
+			changes := settings.NewModuleChanges(nil)
+			changes.BindAliases(h)
+			check := func() {
+				t.Helper()
+				view := assistantwire.ModuleSwitchView{}
+				if err := h.ProjectModuleAliases(ctx, &view); err != nil || !slices.Contains(view.HotReload, reviewAlias) ||
+					!slices.Contains(changes.Features(ctx, nil), "module."+reviewAlias) {
+					t.Fatalf("lost switch or module flag: %+v %v", view, err)
+				}
+			}
+			check()
+
+			// Rotate the catalog signature without upgrading the installed package.
+			catalog, err := extension.ParseCatalog(rec.Index, old.text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			extension.Official.SigningKey = next.text
+			extension.Official.PreviousSigningKeys = []string{old.text}
+			rec.SigningKey, rec.Index = next.text, next.sign(catalog.Payload)
+			if err := h.marketStore().PutExtensionMarket(ctx, rec); err != nil {
+				t.Fatal(err)
+			}
+			reg := loadProviders(t, h)
+			check()
+			rotated, err := h.BuiltinInstallation(ctx, reviewAlias)
+			if err != nil || rotated.FreshOfficial() != (kind == "fresh") || rotated.provider.Record.MarketKey != old.text ||
+				!rotated.provider.Record.InstalledAt.Equal(slot.provider.Record.InstalledAt) {
+				t.Fatalf("rotation changed installation identity: %v", err)
+			}
+			if err := rotated.SetEnabled(ctx, false, "owner"); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "fresh" {
+				for _, key := range []string{"", newMarketKey(t).text} {
+					p := reg.SnapshotExact(reviewAlias)
+					p.Record.MarketKey = key
+					if reg.ContributionProvider(ctx, p) {
+						t.Fatal("accepted an unsigned or forged package from the official catalog")
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestProviderFreshOfficialPostgres(t *testing.T) {
 	ctx := t.Context()
 	key := newMarketKey(t)

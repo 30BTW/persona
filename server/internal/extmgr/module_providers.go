@@ -25,8 +25,14 @@ func (h *Manager) verifyContribution(ctx context.Context, p *extension.Extension
 	if !slices.Contains(h.opts.BuiltinModuleAliases, m.ID) || !m.Runtime.SpeaksRPC() {
 		return extension.VerifiedProvenance{}
 	}
+	// The catalog must verify today. The installed package may have been
+	// verified by an official key that has since rotated.
+	signedSpec := func(id string) (string, bool) {
+		market, ok := h.moduleMarket(ctx, id)
+		return market.Spec, ok && market.ID == id && market.HasTrustedSignature()
+	}
 	for _, alias := range modapi.ExtensionAliases() {
-		if string(alias.ID) != m.ID {
+		if !approvedModuleProvider(alias, p.Record, signedSpec) {
 			continue
 		}
 		if alias.RequiresHTTP && !m.Runtime.HTTP {
@@ -38,7 +44,7 @@ func (h *Manager) verifyContribution(ctx context.Context, p *extension.Extension
 				return extension.VerifiedProvenance{}
 			}
 		}
-		return h.verifiedProvenance(ctx, p.Record)
+		return extension.OfficialSigned()
 	}
 	return extension.VerifiedProvenance{}
 }
@@ -170,15 +176,20 @@ func (h *Manager) marketSpec(id string) (string, bool) {
 }
 
 func (h *Manager) marketSpecFor(ctx context.Context, id string) (string, bool) {
+	market, ok := h.moduleMarket(ctx, id)
+	return market.Spec, ok
+}
+
+func (h *Manager) moduleMarket(ctx context.Context, id string) (extension.MarketRecord, bool) {
 	if h.marketsLoad(ctx) != nil {
-		return "", false
+		return extension.MarketRecord{}, false
 	}
 	ms := h.marketsState()
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	s := ms.byID[id]
 	if s == nil {
-		return "", false
+		return extension.MarketRecord{}, false
 	}
-	return s.rec.Spec, true
+	return s.rec, true
 }

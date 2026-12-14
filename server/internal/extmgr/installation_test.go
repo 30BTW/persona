@@ -39,7 +39,15 @@ func testHTTPInstallation(test *testing.T, handler http.HandlerFunc) (Installati
 	if err != nil {
 		test.Fatal(err)
 	}
-	socket := filepath.Join(manager.cfg.dir, "fixture.sock")
+	runtime := testInstallationRuntime(test, slot, handler)
+	programs.reg.OnChange = func(change extension.Change) { programs.applyRuntime(test.Context(), change.ID, nil) }
+	return slot, runtime
+}
+
+func testInstallationRuntime(test *testing.T, slot Installation, handler http.HandlerFunc) *hubExtension {
+	test.Helper()
+	row := slot.provider.Record
+	socket := filepath.Join(slot.host.cfg.dir, "fixture.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		test.Fatal(err)
@@ -47,13 +55,12 @@ func testHTTPInstallation(test *testing.T, handler http.HandlerFunc) (Installati
 	server := &http.Server{Handler: handler}
 	go func() { _ = server.Serve(listener) }()
 	test.Cleanup(func() { _ = server.Close() })
-	runtime := &hubExtension{id: standardID, socket: socket, recallNotBefore: row.InstalledAt, recordUpdatedAt: row.UpdatedAt, settingsEpoch: &slot.epoch}
-	runtime.setProxy(standardID)
-	runtime.proc = host.Start(test.Context(), host.Spec{ID: standardID, HTTP: true, Socket: socket, Attached: true, Startup: true})
+	runtime := &hubExtension{id: row.ID, socket: socket, recallNotBefore: row.InstalledAt, recordUpdatedAt: row.UpdatedAt, settingsEpoch: &slot.epoch}
+	runtime.setProxy(row.ID)
+	runtime.proc = host.Start(test.Context(), host.Spec{ID: row.ID, HTTP: true, Socket: socket, Attached: true, Startup: true})
 	test.Cleanup(runtime.stop)
-	programs.byID[standardID] = runtime
-	programs.reg.OnChange = func(change extension.Change) { programs.applyRuntime(test.Context(), change.ID, nil) }
-	return slot, runtime
+	slot.host.extensions.byID[row.ID] = runtime
+	return runtime
 }
 
 func TestInstallationDispatchAllowsConcurrentReadAndRevocation(test *testing.T) {
