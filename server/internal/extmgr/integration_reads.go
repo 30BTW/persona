@@ -130,13 +130,6 @@ func (h *Manager) SnapshotModuleAliases(ctx context.Context, view *assistantwire
 		if _, compiled := builtinext.LookupProgram(id); !compiled && h.extensions.reg.GetExact(id) == nil {
 			continue
 		}
-		slot, err := h.BuiltinInstallation(ctx, id)
-		if err != nil {
-			return err
-		}
-		if approved != nil {
-			approved.Capture(slot.provider.Record, slot.epoch)
-		}
 		set := func(values []string, present bool) []string {
 			values = slices.DeleteFunc(slices.Clone(values), func(value string) bool { return value == id })
 			if present {
@@ -144,6 +137,27 @@ func (h *Manager) SnapshotModuleAliases(ctx context.Context, view *assistantwire
 				slices.Sort(values)
 			}
 			return values
+		}
+		slot, reason := h.snapshotBuiltinInstallation(id)
+		if reason != "" {
+			if approved != nil {
+				return extension.ErrIdentity
+			}
+			if view.Unavailable == nil {
+				view.Unavailable = make(map[assistantwire.CapabilityModuleID]assistantwire.CapabilityReasonCode)
+			}
+			view.Unavailable[assistantwire.CapabilityModuleID(id)] = reason
+			// A legacy disabled entry may only fence a retired producer.
+			// Older clients also build switches from the opt-in list.
+			view.Disabled = set(view.Disabled, false)
+			view.Enabled = set(view.Enabled, false)
+			view.OptIn = set(view.OptIn, false)
+			view.Loaded = set(view.Loaded, false)
+			view.HotReload = set(view.HotReload, false)
+			continue
+		}
+		if approved != nil {
+			approved.Capture(slot.provider.Record, slot.epoch)
 		}
 		view.Disabled = set(view.Disabled, !slot.Enabled())
 		view.Enabled = set(view.Enabled, slot.Enabled() && slices.Contains(view.OptIn, id))

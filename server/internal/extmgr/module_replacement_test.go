@@ -55,7 +55,7 @@ func TestModuleReplacementPostgres(t *testing.T) {
 	const mixed = `{"disabled":["glasses"],"enabled":["cache-monitor"]}`
 	for _, scenario := range []string{
 		"commit", "second enable refused", "second write failed", "unchanged alias moved",
-		"alias switched back", "concurrent ordinary edit", "split stores", "single switch host",
+		"alias damaged", "alias switched back", "concurrent ordinary edit", "split stores", "single switch host",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
@@ -136,6 +136,12 @@ func TestModuleReplacementPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 				wantErr = approval.ErrStale
+			case "alias damaged":
+				reg.GetExact(secondAlias).Problem = "installation unavailable"
+				if _, err := changes.Prepare(ctx, store, emptyModuleCatalog{}, json.RawMessage(request)); !errors.Is(err, extension.ErrIdentity) {
+					t.Fatalf("prepared an incomplete approval: %v", err)
+				}
+				wantErr = extension.ErrIdentity
 			case "alias switched back":
 				for _, on := range []bool{true, false} {
 					if err := reg.SetEnabled(ctx, secondAlias, on, "owner"); err != nil {
@@ -179,6 +185,10 @@ func TestModuleReplacementPostgres(t *testing.T) {
 				check(mixed)
 			}
 			err = changes.Replace(ctx, target, proposal)
+			if scenario == "alias damaged" {
+				// The next projection should recover without restarting.
+				reg.GetExact(secondAlias).Problem = ""
+			}
 			if scenario == "second write failed" {
 				if err == nil || !strings.Contains(err.Error(), "second alias write") {
 					t.Fatalf("fault was not reached: %v", err)

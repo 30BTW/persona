@@ -267,11 +267,14 @@ func (c *ModuleChanges) ProjectAliases(ctx context.Context, view *assistantwire.
 	return c.aliases.ProjectModuleAliases(ctx, view)
 }
 
-func (c *ModuleChanges) projected(ctx context.Context, sw ModuleSwitch, approved *extension.BuiltinSwitches) (ModuleSwitch, []string, error) {
-	if c.aliases == nil {
-		return sw, nil, nil
-	}
-	view := assistantwire.ModuleSwitchView{Disabled: sw.Disabled, Enabled: sw.Enabled, OptIn: ModuleOptIns(nil)}
+func (sw ModuleSwitch) aliasView() assistantwire.ModuleSwitchView {
+	return assistantwire.ModuleSwitchView{Disabled: sw.Disabled, Enabled: sw.Enabled, OptIn: ModuleOptIns(nil)}
+}
+
+// A full replacement needs a known choice for every alias, both when
+// preparing the card and when checking it again before the transaction.
+func (c *ModuleChanges) approvalSwitch(ctx context.Context, sw ModuleSwitch, approved *extension.BuiltinSwitches) (ModuleSwitch, []string, error) {
+	view := sw.aliasView()
 	var err error
 	if batch, ok := c.aliases.(moduleAliasBatch); ok && approved != nil {
 		err = batch.SnapshotModuleAliases(ctx, &view, approved)
@@ -281,6 +284,9 @@ func (c *ModuleChanges) projected(ctx context.Context, sw ModuleSwitch, approved
 	if err != nil {
 		return ModuleSwitch{}, nil, err
 	}
+	if len(view.Unavailable) != 0 {
+		return ModuleSwitch{}, nil, extension.ErrIdentity
+	}
 	return ModuleSwitch{Disabled: view.Disabled, Enabled: view.Enabled}.canonical(), view.HotReload, nil
 }
 
@@ -289,18 +295,21 @@ func (c *ModuleChanges) JSON(ctx context.Context, st platform.Store) (string, er
 	if err != nil {
 		return "", err
 	}
-	projected, _, err := c.projected(ctx, saved, nil)
-	if err != nil {
+	view := saved.aliasView()
+	if err := c.ProjectAliases(ctx, &view); err != nil {
 		return "", err
 	}
-	raw, err := json.Marshal(projected)
+	raw, err := json.Marshal(struct {
+		ModuleSwitch
+		Unavailable map[assistantwire.CapabilityModuleID]assistantwire.CapabilityReasonCode `json:"unavailable,omitempty"`
+	}{ModuleSwitch{Disabled: view.Disabled, Enabled: view.Enabled}.canonical(), view.Unavailable})
 	return string(raw), err
 }
 
 func (c *ModuleChanges) Prepare(ctx context.Context, st platform.Store, catalog moduleCatalog, raw json.RawMessage) (ModuleReplacement, error) {
 	proposal, err := PrepareModuleReplacement(ctx, st, catalog, raw)
 	if err == nil {
-		proposal.before, proposal.aliases, err = c.projected(ctx, proposal.stored, &proposal.installations)
+		proposal.before, proposal.aliases, err = c.approvalSwitch(ctx, proposal.stored, &proposal.installations)
 		// The projection explicitly lists disabled opt-in aliases even when
 		// the request simply omitted them. Show the same value on the card.
 		for _, id := range proposal.aliases {
@@ -344,7 +353,7 @@ func (c *ModuleChanges) PatchAs(ctx context.Context, st platform.Store, in assis
 func (c *ModuleChanges) Replace(ctx context.Context, st platform.Store, proposal ModuleReplacement) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	current, aliases, err := c.projected(ctx, proposal.stored, nil)
+	current, aliases, err := c.approvalSwitch(ctx, proposal.stored, nil)
 	if err != nil {
 		return err
 	}

@@ -23,6 +23,11 @@
   only after the whole batch is visible. Fail the second database write in a test as well as the second enable
   check. Only the former proves that a successful first write rolls back.
 
+- A module PUT returns the whole switch view after committing one choice (#31852). A broken installation
+  elsewhere can make that successful write look like a failure. Test the HTTP receipt and the next startup
+  with an enabled installation whose legacy producer is marked disabled. Keep the marker in storage and
+  omit the installation from both choice lists while its identity is in doubt.
+
 - A managed key can pass a write/read test and still fail after host key rotation (#31301). Preserve the same
   authenticated installation, name and space when checking backups and resealing both active and retained rows.
   Test an explicit restore after rotation, not just the live installation.

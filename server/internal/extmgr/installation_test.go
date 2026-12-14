@@ -163,7 +163,7 @@ func TestInstallationAliasTracksReadiness(test *testing.T) {
 	check(false, false)
 }
 
-func TestInstallationAliasRejectsBrokenBootstrap(test *testing.T) {
+func TestModuleAliasIsolatesBrokenBootstrap(test *testing.T) {
 	manager := newTestManager(test)
 	manager.opts.BuiltinModuleAliases = []string{standardID}
 	manager.extensions = newExtensionsWith(manager.cfg.dir, nil, manager.logf, manager)
@@ -171,11 +171,22 @@ func TestInstallationAliasRejectsBrokenBootstrap(test *testing.T) {
 	if err := manager.addStandardBuiltin(registry, standardFixture()); err != nil {
 		test.Fatal(err)
 	}
-	registry.GetExact(standardID).Problem = "bootstrap failed"
-	view := assistantwire.ModuleSwitchView{Disabled: []string{"other"}}
-	if err := manager.ProjectModuleAliases(test.Context(), &view); err == nil || len(view.Loaded) != 0 || !slices.Equal(view.Disabled, []string{"other"}) {
-		test.Fatalf("failed bootstrap projected an owner choice: %+v, %v", view, err)
+	provider := registry.GetExact(standardID)
+	check := func(reason assistantwire.CapabilityReasonCode) {
+		test.Helper()
+		view := assistantwire.ModuleSwitchView{
+			Enabled: []string{standardID}, Disabled: []string{"other", standardID}, OptIn: []string{standardID},
+			HotReload: []string{standardID}, Loaded: []string{standardID},
+		}
+		if err := manager.ProjectModuleAliases(test.Context(), &view); err != nil ||
+			view.Unavailable[standardID] != reason || len(view.Loaded)+len(view.Enabled)+len(view.OptIn)+len(view.HotReload) != 0 ||
+			!slices.Equal(view.Disabled, []string{"other"}) {
+			test.Fatalf("invalid installation projected a switch: %+v, %v", view, err)
+		}
 	}
+	check(assistantwire.CapabilityReasonCodeOwnerUnverified)
+	provider.Problem = "bootstrap failed"
+	check(assistantwire.CapabilityReasonCodeModuleLoadFailed)
 	rows, err := manager.CapabilityExtensions(test.Context())
 	if err != nil || len(rows) != 1 || rows[0].Provider.Loaded || rows[0].Availability.State == assistantwire.IntegrationStateAvailable {
 		test.Fatalf("failed bootstrap was available: %+v, %v", rows, err)

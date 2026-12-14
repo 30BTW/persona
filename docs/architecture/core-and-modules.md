@@ -227,7 +227,10 @@ Because a missing flag means off, every flag a client gates on has to be announc
   client-only and extension-supplied modules.
   `PUT /api/v1/assistant/modules` takes `{"module":"<id>","state":"enabled"}` and returns the
   same view. `state` accepts `enabled` or `disabled`. The request sets one override atomically and preserves the other
-  switches.
+  switches. When the manager cannot verify an installation, the HTTP view and the settings tool include
+  an optional `unavailable` map from module ID to capability reason code. The ID is absent from the switch,
+  opt-in, loaded and hot-reload lists. Its saved choice stays untouched. Other switches still work. A full
+  replacement requires every installation on the approval card to be readable through commit.
   Name the target explicitly with `X-Persona-Manager` for a write. Reads can also use the roster default.
 - On the web, **Settings › Integrations** shows each assistant's built-in capabilities and their settings. The catalog
   chooses the real resource for a built-in module that shares its address with a service, extension or connector.
