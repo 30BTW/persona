@@ -81,5 +81,83 @@ async function hydrateSessionParts(queryRows, sessionId, messages, hasTable, { w
     return { ...m, content: list.map((x) => x.part) }
   })
 }
+const BG_SHELL_RUNNING_LIMIT = 50
+const BG_SHELL_ENDED_LIMIT = 20
+const BG_SHELL_RETAIN_MS = 24 * 60 * 60 * 1000
+const BG_ENDED_STATUS = {
+  completed: 'completed',
+  done: 'completed',
+  finished: 'completed',
+  failed: 'failed',
+  error: 'failed',
+  cancelled: 'killed',
+  canceled: 'killed',
+  killed: 'killed',
+  stopped: 'stopped',
+}
+function validEpochMs(v) {
+  const n = Number(v)
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+// Loads OpenCode 2.x background shell jobs from the `job` table for a batch of session IDs.
+// Running jobs map to Persona `background` (capped at 50); recent non-running jobs within 24h
+// map to `background_ended` (oldest first, capped at 20). Skips queries when `job` is absent.
+async function loadBackgroundShells(queryRows, sessionIds, hasTable, nowMs = Date.now()) {
+  const bySession = new Map()
+  if (!Array.isArray(sessionIds) || sessionIds.length === 0) return bySession
+  const ids = [...new Set(sessionIds.filter((id) => typeof id === 'string' && id))]
+  if (ids.length === 0) return bySession
+  if (typeof hasTable === 'function' && !(await hasTable())) return bySession
+  const cutoff = nowMs - BG_SHELL_RETAIN_MS
+  const jobRows = []
+  for (let i = 0; i < ids.length; i += SESSION_PART_CHUNK) {
+    const chunk = ids.slice(i, i + SESSION_PART_CHUNK)
+    const placeholders = chunk.map(() => '?').join(',')
+    const batch = await queryRows(
+      `select id, notification_id, session_id, title, status, recovery, time_created, time_updated from job where kind = 'shell' and session_id in (${placeholders}) and (status = 'running' or time_updated >= ?) order by time_created asc, notification_id asc`,
+      ...chunk,
+      cutoff,
+    )
+    if (Array.isArray(batch)) jobRows.push(...batch)
+  }
+  for (const r of jobRows) {
+    const sid = typeof r?.session_id === 'string' ? r.session_id : ''
+    const id = (typeof r?.id === 'string' && r.id.trim()) || (typeof r?.notification_id === 'string' && r.notification_id.trim()) || ''
+    if (!sid || !id) continue
+    let command = ''
+    if (typeof r.recovery === 'string' && r.recovery) {
+      try {
+        const rec = JSON.parse(r.recovery)
+        if (typeof rec?.command === 'string') command = rec.command.trim()
+      } catch {}
+    }
+    const title = typeof r.title === 'string' ? r.title.trim() : ''
+    const description = title && title !== command ? title : ''
+    const startedMs = validEpochMs(r.time_created) || validEpochMs(r.time_updated) || nowMs
+    const task = { id, kind: 'shell', started_at: new Date(startedMs).toISOString() }
+    if (description) task.description = description
+    if (command) task.command = command
+    const rawStatus = typeof r.status === 'string' ? r.status.trim().toLowerCase() : ''
+    let entry = bySession.get(sid)
+    if (!entry) {
+      entry = { running: [], ended: [] }
+      bySession.set(sid, entry)
+    }
+    if (rawStatus === 'running') {
+      if (entry.running.length < BG_SHELL_RUNNING_LIMIT) entry.running.push(task)
+    } else {
+      const endedMs = validEpochMs(r.time_updated) || startedMs
+      if (endedMs < cutoff) continue
+      task.status = BG_ENDED_STATUS[rawStatus] ?? 'ended'
+      task.ended_at = new Date(endedMs).toISOString()
+      entry.ended.push({ endedMs, task })
+    }
+  }
+  for (const entry of bySession.values()) {
+    entry.ended.sort((a, b) => a.endedMs - b.endedMs)
+    entry.ended = entry.ended.slice(-BG_SHELL_ENDED_LIMIT).map((x) => x.task)
+  }
+  return bySession
+}
 function contextTokens(msg){const t=msg?.tokens;return t?(t.input??0)+(t.cache?.read??0)+(t.cache?.write??0):0}function liveText(texts){return[...texts.entries()].sort((a,b)=>a[0]-b[0]).map(([,t])=>t).join("")}function permissionCard(req){const action=String(req?.action??""),resources=Array.isArray(req?.resources)?req.resources.map(String):[],first=resources[0]??"";let input;switch(action){case"shell":case"bash":input={command:first};break;case"read":case"write":case"edit":input={file_path:first};break;case"webfetch":input={url:first};break;default:input=resources.length?{resources}:{}}return{tool_name:toolName(action),tool_input:input,summary:snippet(first||action)}}const KNOWN_ACP_TOOLS=new Set(["shell","bash","read","write","edit","grep","glob","webfetch","websearch","subagent","task","skill","question","todowrite"]);function acpToolRawName(tc){const rawInput=tc?.rawInput&&typeof tc.rawInput=="object"?tc.rawInput:{},kind=String(tc?.kind||"").toLowerCase(),title=typeof tc?.title=="string"?tc.title.trim():"",titleWord=(title.split(/\s+/)[0]||"").toLowerCase(),explicit=typeof rawInput.tool=="string"?rawInput.tool.trim():"";if(explicit){const low=explicit.toLowerCase();return KNOWN_ACP_TOOLS.has(low)?low:explicit}return kind==="execute"||typeof rawInput.command=="string"?"bash":kind==="edit"?rawInput.content!==void 0&&rawInput.oldString===void 0&&rawInput.old_string===void 0||titleWord==="write"?"write":"edit":kind==="read"?"read":kind==="search"?titleWord==="glob"||rawInput.pattern===void 0&&rawInput.glob!==void 0?"glob":"grep":kind==="fetch"?"webfetch":KNOWN_ACP_TOOLS.has(titleWord)?titleWord:title.split(/\s+/)[0]||kind||"tool"}function acpPermissionCard(params){const tc=params?.toolCall??{},rawInput=tc.rawInput&&typeof tc.rawInput=="object"?tc.rawInput:{},title=typeof tc.title=="string"?tc.title.trim():"",rawName=acpToolRawName(tc),input=toolInput(rawName,rawInput),summary=snippet(rawInput.command||rawInput.file_path||rawInput.filePath||rawInput.path||rawInput.url||title||rawName),hasAlways=(Array.isArray(params?.options)?params.options:[]).some(o=>o?.kind==="allow_always");return{raw_name:rawName,tool_name:toolName(rawName),tool_input:input,summary,...hasAlways?{always_label:`\u603B\u662F\u5141\u8BB8 ${toolName(rawName)}`}:{}}}const DATA_URI_RE=/^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/;function v1ImageOf(parts,index){const p=Array.isArray(parts)?parts[index]:void 0;if(!p||p.type!=="file")return;const mime=typeof p.mime=="string"?p.mime:"";if(mime.startsWith("image/")){if(typeof p.data=="string"&&p.data)return{mime,data:p.data};if(typeof p.url=="string"){const m=DATA_URI_RE.exec(p.url);if(m)return{mime:m[1]||mime,data:m[2].replace(/\s+/g,"")}}}}function v1ToolResultText(state){if(!state||typeof state!="object")return"";if(state.status==="error"||state.error&&state.status!=="completed"){const e=state.error,errText=typeof e=="string"?e:e?.message??(e?JSON.stringify(e):"");return[typeof state.output=="string"?state.output:textParts(state.content),errText].filter(Boolean).join(`
-`)||"\u51FA\u9519\u4E86"}return typeof state.output=="string"?state.output:textParts(state.content)}function v1SessionItems(messages,partsByMessage,{clientMsgIdFor}={}){const items=[];let last="",model="",provider="",tokens=0,hasAssistant=!1,userOrdinal=0;for(let mIdx=0;mIdx<messages.length;mIdx++){const row=messages[mIdx],seq=mIdx+1;let msg;try{msg=typeof row.data=="string"?JSON.parse(row.data):row.data??{}}catch{msg={}}const role=msg.role,at=ts(msg.time?.created??row.time_created),parts=(partsByMessage.get(row.id)??[]).map(pr=>{try{return typeof pr.data=="string"?JSON.parse(pr.data):pr.data??{}}catch{return{}}}),add=(n,it)=>items.push({id:`${seq}#${n}`,seq,ts:at,...it});if(role==="user"){userOrdinal++;let emittedText=!1;parts.forEach((p,i)=>{if(p?.type==="text"&&typeof p.text=="string"){const shown=visibleUserText(p.text);if(shown){const cm=emittedText?void 0:clientMsgIdFor?.(userOrdinal,shown);emittedText=!0,add(i,{role:"user",kind:"text",text:shown,...cm?{client_msg_id:cm}:{}})}}else p?.type==="file"&&(typeof p.mime=="string"&&p.mime.startsWith("image/")?add(i,{role:"user",kind:"image",image:{mime:p.mime,data:"",lazy:!0}}):add(i,{role:"user",kind:"text",text:`\uFF3B\u9644\u4EF6 ${p.filename??p.name??p.mime??""}\uFF3D`}))})}else if(role==="assistant"){hasAssistant=!0,msg.modelID&&(model=msg.modelID),msg.providerID&&(provider=msg.providerID);const t=contextTokens(msg);if(t>0&&(tokens=t),parts.forEach((p,i)=>{if(p?.type==="reasoning"&&p.text)add(2*i,{role:"assistant",kind:"thinking",text:p.text});else if(p?.type==="text"&&p.text)add(2*i,{role:"assistant",kind:"text",text:p.text}),last=assistantPreview(p.text)??last;else if(p?.type==="tool"){const state=p.state??{},rawName=p.tool||p.name||"tool",callId=p.callID||p.id||`call_${seq}_${i}`;add(2*i,{role:"assistant",kind:"tool_use",tool_name:toolName(rawName),tool_use_id:callId,tool_input:toolInput(rawName,state.input)}),(state.status==="completed"||state.status==="error")&&add(2*i+1,{role:"user",kind:"tool_result",tool_use_id:callId,is_error:state.status==="error",text:v1ToolResultText(state)})}else p?.type==="compaction"&&add(2*i,{role:"system",kind:"notice",text:"\u5DF2\u538B\u7F29\u4E0A\u4E0B\u6587"})}),msg.finish==="error"||msg.error)if(msg.error?.name==="MessageAbortedError"||msg.error?.type==="aborted")add(2*parts.length,{role:"system",kind:"notice",text:"\u5DF2\u4E2D\u65AD"});else{const errStr=errorText(msg.error?.data??msg.error);add(2*parts.length,{role:"system",kind:"notice",text:errStr?`\u51FA\u9519\u4E86\uFF1A${snippet(errStr)}`:"\u51FA\u9519\u4E86"})}else FINISH_NOTES[msg.finish]&&add(2*parts.length,{role:"system",kind:"notice",text:FINISH_NOTES[msg.finish]})}}return{items,toSeq:messages.length,lastText:last,model,provider,tokens,hasAssistant,userCount:userOrdinal}}export{acpPermissionCard,acpToolRawName,contextTokens,fromRow,hydrateSessionParts,imageOf,lastText,liveText,loadBlobImage,messageItems,permissionCard,promptWithContext,resultText,toolInput,toolName,v1ImageOf,v1SessionItems,visibleUserText};
+`)||"\u51FA\u9519\u4E86"}return typeof state.output=="string"?state.output:textParts(state.content)}function v1SessionItems(messages,partsByMessage,{clientMsgIdFor}={}){const items=[];let last="",model="",provider="",tokens=0,hasAssistant=!1,userOrdinal=0;for(let mIdx=0;mIdx<messages.length;mIdx++){const row=messages[mIdx],seq=mIdx+1;let msg;try{msg=typeof row.data=="string"?JSON.parse(row.data):row.data??{}}catch{msg={}}const role=msg.role,at=ts(msg.time?.created??row.time_created),parts=(partsByMessage.get(row.id)??[]).map(pr=>{try{return typeof pr.data=="string"?JSON.parse(pr.data):pr.data??{}}catch{return{}}}),add=(n,it)=>items.push({id:`${seq}#${n}`,seq,ts:at,...it});if(role==="user"){userOrdinal++;let emittedText=!1;parts.forEach((p,i)=>{if(p?.type==="text"&&typeof p.text=="string"){const shown=visibleUserText(p.text);if(shown){const cm=emittedText?void 0:clientMsgIdFor?.(userOrdinal,shown);emittedText=!0,add(i,{role:"user",kind:"text",text:shown,...cm?{client_msg_id:cm}:{}})}}else p?.type==="file"&&(typeof p.mime=="string"&&p.mime.startsWith("image/")?add(i,{role:"user",kind:"image",image:{mime:p.mime,data:"",lazy:!0}}):add(i,{role:"user",kind:"text",text:`\uFF3B\u9644\u4EF6 ${p.filename??p.name??p.mime??""}\uFF3D`}))})}else if(role==="assistant"){hasAssistant=!0,msg.modelID&&(model=msg.modelID),msg.providerID&&(provider=msg.providerID);const t=contextTokens(msg);if(t>0&&(tokens=t),parts.forEach((p,i)=>{if(p?.type==="reasoning"&&p.text)add(2*i,{role:"assistant",kind:"thinking",text:p.text});else if(p?.type==="text"&&p.text)add(2*i,{role:"assistant",kind:"text",text:p.text}),last=assistantPreview(p.text)??last;else if(p?.type==="tool"){const state=p.state??{},rawName=p.tool||p.name||"tool",callId=p.callID||p.id||`call_${seq}_${i}`;add(2*i,{role:"assistant",kind:"tool_use",tool_name:toolName(rawName),tool_use_id:callId,tool_input:toolInput(rawName,state.input)}),(state.status==="completed"||state.status==="error")&&add(2*i+1,{role:"user",kind:"tool_result",tool_use_id:callId,is_error:state.status==="error",text:v1ToolResultText(state)})}else p?.type==="compaction"&&add(2*i,{role:"system",kind:"notice",text:"\u5DF2\u538B\u7F29\u4E0A\u4E0B\u6587"})}),msg.finish==="error"||msg.error)if(msg.error?.name==="MessageAbortedError"||msg.error?.type==="aborted")add(2*parts.length,{role:"system",kind:"notice",text:"\u5DF2\u4E2D\u65AD"});else{const errStr=errorText(msg.error?.data??msg.error);add(2*parts.length,{role:"system",kind:"notice",text:errStr?`\u51FA\u9519\u4E86\uFF1A${snippet(errStr)}`:"\u51FA\u9519\u4E86"})}else FINISH_NOTES[msg.finish]&&add(2*parts.length,{role:"system",kind:"notice",text:FINISH_NOTES[msg.finish]})}}return{items,toSeq:messages.length,lastText:last,model,provider,tokens,hasAssistant,userCount:userOrdinal}}export{acpPermissionCard,acpToolRawName,contextTokens,fromRow,hydrateSessionParts,imageOf,lastText,liveText,loadBackgroundShells,loadBlobImage,messageItems,permissionCard,promptWithContext,resultText,toolInput,toolName,v1ImageOf,v1SessionItems,visibleUserText};

@@ -2213,3 +2213,69 @@ test('companion handles OpenCode 2.x ACP effort configOption (id="effort", categ
     return row && row.model === 'acme-plan/plain-chat' && row.efforts === undefined && row.effort === undefined
   })
 })
+
+test('companion surfaces OpenCode 2.x background shells on live ACP sessions and keeps offline rows free of running tasks', async (t) => {
+  const n = await startFakeNode(t)
+  const nowMs = Date.now()
+  const v2db = new DatabaseSync(':memory:')
+  v2db.exec(`
+    create table session_v2 (
+      id text primary key, parent_id text, directory text not null, title text, model text,
+      revert text, time_created integer not null, time_updated integer not null, time_archived integer
+    );
+    create table session_message (
+      id text primary key, session_id text not null, seq integer not null, type text not null, data text not null, time_updated integer not null
+    );
+    create table job (
+      notification_id text primary key, id text not null, session_id text not null, child_session_id text,
+      kind text not null, title text, status text not null, output text, error text, recovery text not null,
+      time_created integer not null, time_updated integer not null
+    );
+  `)
+  v2db.prepare('insert into session_v2 (id, parent_id, directory, title, model, revert, time_created, time_updated, time_archived) values (?,?,?,?,?,?,?,?,?)')
+    .run('ses_disk_off', null, '/w/off', 'Disk session', null, null, nowMs - 3600_000, nowMs - 60_000, null)
+  const insertJob = v2db.prepare('insert into job (notification_id, id, session_id, child_session_id, kind, title, status, output, error, recovery, time_created, time_updated) values (?,?,?,?,?,?,?,?,?,?,?,?)')
+  // Offline disk session has both a stale running row and a recent completed row: only background_ended is shown.
+  insertJob.run('n_off_run', 'sh_off_run', 'ses_disk_off', null, 'shell', 'Stale running', 'running', null, null, JSON.stringify({ kind: 'shell', command: 'sleep 99' }), nowMs - 600_000, nowMs - 600_000)
+  insertJob.run('n_off_done', 'sh_off_done', 'ses_disk_off', null, 'shell', 'Finished check', 'completed', null, null, JSON.stringify({ kind: 'shell', command: 'npm test' }), nowMs - 300_000, nowMs - 120_000)
+
+  const acp = new FakeAcpClient()
+  const companion = createTestCompanion({
+    socketPath: n.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    openDb: async () => ({ all: (sql, ...p) => v2db.prepare(sql).all(...p), close() {} }),
+    acp,
+    discoverModels: async () => [],
+  })
+  t.after(() => companion.stop())
+  await companion.start()
+  await n.ready
+
+  const started = await n.peer.call('session.start', { cwd: '/w/live' })
+  const liveId = started.session.session_id
+  insertJob.run('n_live_run', 'sh_live_run', liveId, null, 'shell', 'Live build', 'running', null, null, JSON.stringify({ kind: 'shell', command: 'make build' }), nowMs - 60_000, nowMs - 60_000)
+  insertJob.run('n_live_err', 'sh_live_err', liveId, null, 'shell', 'Live lint', 'error', null, null, JSON.stringify({ kind: 'shell', command: 'make lint' }), nowMs - 120_000, nowMs - 30_000)
+  companion.runtime.sessionsChanged(0)
+
+  await until('companion reports live background and offline background_ended', () => {
+    const list = n.last('runtime.sessions')?.sessions ?? []
+    const liveRow = list.find((r) => r.session_id === liveId)
+    const offRow = list.find((r) => r.session_id === 'ses_disk_off')
+    return liveRow?.background?.length === 1 && liveRow?.background_ended?.length === 1 && offRow?.background_ended?.length === 1
+  })
+  const list = n.last('runtime.sessions').sessions
+  const liveRow = list.find((r) => r.session_id === liveId)
+  const offRow = list.find((r) => r.session_id === 'ses_disk_off')
+  assert.equal(liveRow.background[0].id, 'sh_live_run')
+  assert.equal(liveRow.background[0].kind, 'shell')
+  assert.equal(liveRow.background[0].description, 'Live build')
+  assert.equal(liveRow.background[0].command, 'make build')
+  assert.equal(liveRow.background_ended[0].id, 'sh_live_err')
+  assert.equal(liveRow.background_ended[0].status, 'failed')
+  assert.equal(offRow.status, 'offline')
+  assert.equal(offRow.background, undefined, 'offline disk rows must not claim running background tasks')
+  assert.equal(offRow.background_ended[0].id, 'sh_off_done')
+  assert.equal(offRow.background_ended[0].status, 'completed')
+})

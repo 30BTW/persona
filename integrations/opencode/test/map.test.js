@@ -8,6 +8,7 @@ import {
   imageOf,
   lastText,
   liveText,
+  loadBackgroundShells,
   messageItems,
   permissionCard,
   promptWithContext,
@@ -212,4 +213,163 @@ test('hydrateSessionParts fills empty assistant content from session_part in ord
   await hydrateSessionParts(async (sql, ...params) => { wholeCalls.push({ sql, params }); return [] }, 'ses_big', many, async () => true, { wholeSession: true })
   assert.equal(wholeCalls.length, 1)
   assert.deepEqual(wholeCalls[0].params, ['ses_big'])
+})
+
+test('loadBackgroundShells maps OpenCode 2.x job rows, enforces 24h cutoff and caps, and skips missing tables', async () => {
+  const nowMs = Date.parse('2026-12-14T12:00:00.000Z')
+  const h = 60 * 60 * 1000
+  let skippedCalls = 0
+  const absent = await loadBackgroundShells(async () => { skippedCalls++; return [] }, ['ses_1'], async () => false, nowMs)
+  assert.equal(skippedCalls, 0)
+  assert.equal(absent.size, 0)
+
+  const queries = []
+  const rows = [
+    {
+      id: 'sh_run_titled',
+      notification_id: 'msg_1',
+      session_id: 'ses_1',
+      title: 'Run test suite',
+      status: 'running',
+      recovery: JSON.stringify({ kind: 'shell', sessionID: 'ses_1', shellID: 'sh_run_titled', command: 'npm test' }),
+      time_created: nowMs - 2 * h,
+      time_updated: nowMs - 2 * h,
+    },
+    {
+      id: 'sh_run_same_title',
+      notification_id: 'msg_2',
+      session_id: 'ses_1',
+      title: 'make watch',
+      status: 'running',
+      recovery: JSON.stringify({ kind: 'shell', sessionID: 'ses_1', shellID: 'sh_run_same_title', command: 'make watch' }),
+      time_created: nowMs - 30 * h, // >24h old but still running
+      time_updated: nowMs - 30 * h,
+    },
+    {
+      id: 'sh_done',
+      notification_id: 'msg_3',
+      session_id: 'ses_1',
+      title: 'Build',
+      status: 'completed',
+      recovery: JSON.stringify({ kind: 'shell', command: 'npm run build' }),
+      time_created: nowMs - 3 * h,
+      time_updated: nowMs - 2 * h,
+    },
+    {
+      id: 'sh_err',
+      notification_id: 'msg_4',
+      session_id: 'ses_1',
+      title: 'Lint',
+      status: 'error',
+      recovery: '{invalid json',
+      time_created: nowMs - 4 * h,
+      time_updated: nowMs - 1 * h,
+    },
+    {
+      id: 'sh_cancel',
+      notification_id: 'msg_5',
+      session_id: 'ses_1',
+      title: null,
+      status: 'cancelled',
+      recovery: JSON.stringify({ kind: 'shell', command: 'sleep 300' }),
+      time_created: nowMs - 5 * h,
+      time_updated: nowMs - 30 * 60 * 1000,
+    },
+    {
+      id: 'sh_stale',
+      notification_id: 'msg_6',
+      session_id: 'ses_1',
+      title: 'Old job',
+      status: 'completed',
+      recovery: JSON.stringify({ kind: 'shell', command: 'echo old' }),
+      time_created: nowMs - 30 * h,
+      time_updated: nowMs - 25 * h,
+    },
+  ]
+  const map = await loadBackgroundShells(
+    async (sql, ...params) => { queries.push({ sql, params }); return rows },
+    ['ses_1', 'ses_1'],
+    async () => true,
+    nowMs,
+  )
+  assert.equal(queries.length, 1)
+  assert.deepEqual(queries[0].params, ['ses_1', nowMs - 24 * h])
+
+  const entry = map.get('ses_1')
+  assert.deepEqual(entry.running, [
+    {
+      id: 'sh_run_titled',
+      kind: 'shell',
+      description: 'Run test suite',
+      command: 'npm test',
+      started_at: new Date(nowMs - 2 * h).toISOString(),
+    },
+    {
+      id: 'sh_run_same_title',
+      kind: 'shell',
+      command: 'make watch',
+      started_at: new Date(nowMs - 30 * h).toISOString(),
+    },
+  ])
+  assert.deepEqual(entry.ended, [
+    {
+      id: 'sh_done',
+      kind: 'shell',
+      description: 'Build',
+      command: 'npm run build',
+      started_at: new Date(nowMs - 3 * h).toISOString(),
+      status: 'completed',
+      ended_at: new Date(nowMs - 2 * h).toISOString(),
+    },
+    {
+      id: 'sh_err',
+      kind: 'shell',
+      description: 'Lint',
+      started_at: new Date(nowMs - 4 * h).toISOString(),
+      status: 'failed',
+      ended_at: new Date(nowMs - 1 * h).toISOString(),
+    },
+    {
+      id: 'sh_cancel',
+      kind: 'shell',
+      command: 'sleep 300',
+      started_at: new Date(nowMs - 5 * h).toISOString(),
+      status: 'killed',
+      ended_at: new Date(nowMs - 30 * 60 * 1000).toISOString(),
+    },
+  ])
+
+  // Caps running at 50 and ended at the newest 20 (oldest first).
+  const manyRows = []
+  for (let i = 0; i < 60; i++) {
+    manyRows.push({
+      id: `sh_r_${i}`,
+      notification_id: `n_r_${i}`,
+      session_id: 'ses_cap',
+      title: `run ${i}`,
+      status: 'running',
+      recovery: JSON.stringify({ kind: 'shell', command: `cmd ${i}` }),
+      time_created: nowMs - (60 - i) * 1000,
+      time_updated: nowMs - (60 - i) * 1000,
+    })
+  }
+  for (let i = 0; i < 25; i++) {
+    manyRows.push({
+      id: `sh_e_${i}`,
+      notification_id: `n_e_${i}`,
+      session_id: 'ses_cap',
+      title: `end ${i}`,
+      status: 'done',
+      recovery: JSON.stringify({ kind: 'shell', command: `done ${i}` }),
+      time_created: nowMs - (100 - i) * 1000,
+      time_updated: nowMs - (25 - i) * 1000,
+    })
+  }
+  const capped = await loadBackgroundShells(async () => manyRows, ['ses_cap'], async () => true, nowMs)
+  assert.equal(capped.get('ses_cap').running.length, 50)
+  assert.equal(capped.get('ses_cap').running[0].id, 'sh_r_0')
+  assert.equal(capped.get('ses_cap').running[49].id, 'sh_r_49')
+  assert.equal(capped.get('ses_cap').ended.length, 20)
+  assert.equal(capped.get('ses_cap').ended[0].id, 'sh_e_5')
+  assert.equal(capped.get('ses_cap').ended[19].id, 'sh_e_24')
 })

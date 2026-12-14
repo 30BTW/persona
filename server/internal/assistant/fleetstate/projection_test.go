@@ -109,3 +109,57 @@ func TestBackgroundWaiting(t *testing.T) {
 		}
 	}
 }
+
+// An OpenCode session whose foreground turn ended (done or idle) while background shell jobs remain running projects
+// to working with background_working=true, and settles back once those shells move to background_ended (#32087).
+func TestOpencodeBackgroundShellProjection(t *testing.T) {
+	now := time.Now().UTC()
+	endedAt := now.Add(-time.Minute)
+	running := []proto.BackgroundTask{{
+		ID:          "sh_run_1",
+		Kind:        proto.BackgroundTaskKindShell,
+		Description: "Run integration tests",
+		Command:     "npm test",
+		StartedAt:   now.Add(-5 * time.Minute),
+	}}
+	for _, tc := range []struct {
+		name      string
+		status    string
+		wantIdle  string
+		withShell bool
+	}{
+		{"done turn with running shell", proto.StatusDone, proto.StateUnread, true},
+		{"idle turn with running shell", proto.StatusIdle, proto.StateIdle, true},
+		{"done turn after shell ended", proto.StatusDone, proto.StateUnread, false},
+		{"idle turn after shell ended", proto.StatusIdle, proto.StateIdle, false},
+	} {
+		sess := proto.Session{
+			Agent:     "opencode",
+			SessionID: "ses_oc_bg",
+			Status:    tc.status,
+			UpdatedAt: now,
+		}
+		if tc.withShell {
+			sess.Background = running
+		} else {
+			sess.SetBackgroundEnded([]proto.BackgroundTask{{
+				ID:        "sh_run_1",
+				Kind:      proto.BackgroundTaskKindShell,
+				Status:    proto.BackgroundTaskStatusCompleted,
+				StartedAt: now.Add(-5 * time.Minute),
+				EndedAt:   &endedAt,
+			}})
+		}
+		hostState := fleetstate.AgentState(sess, time.Time{})
+		state, bgWorking := fleetstate.StateWithBackground(hostState, sess)
+		if tc.withShell {
+			if state != proto.StateWorking || !bgWorking {
+				t.Errorf("%s: got state=%q background_working=%v, want working/true", tc.name, state, bgWorking)
+			}
+		} else {
+			if state != tc.wantIdle || bgWorking {
+				t.Errorf("%s: got state=%q background_working=%v, want %s/false", tc.name, state, bgWorking, tc.wantIdle)
+			}
+		}
+	}
+}

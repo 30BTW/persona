@@ -32,6 +32,7 @@ import {
   hydrateSessionParts,
   imageOf,
   lastText,
+  loadBackgroundShells,
   loadBlobImage,
   messageItems,
   promptWithContext,
@@ -561,6 +562,8 @@ export function createOpencodeCompanion(options = {}) {
 
   let partsFor
   let partsPresent = false
+  let jobsFor
+  let jobsPresent = false
 
   async function database() {
     if (db) return db
@@ -571,6 +574,8 @@ export function createOpencodeCompanion(options = {}) {
       schemaKind = ''
       partsFor = undefined
       partsPresent = false
+      jobsFor = undefined
+      jobsPresent = false
     } catch (err) {
       dbFailedAt = now()
       log(`persona: opencode db: ${err.message}`)
@@ -584,6 +589,8 @@ export function createOpencodeCompanion(options = {}) {
       schemaKind = ''
       partsFor = undefined
       partsPresent = false
+      jobsFor = undefined
+      jobsPresent = false
     }
   }
 
@@ -608,6 +615,10 @@ export function createOpencodeCompanion(options = {}) {
         partsFor = db
         partsPresent = true
       }
+      if (db && tables.has('job')) {
+        jobsFor = db
+        jobsPresent = true
+      }
     } else if (tables.has('session') && tables.has('message') && tables.has('part')) {
       schemaKind = 'v1'
     }
@@ -622,6 +633,16 @@ export function createOpencodeCompanion(options = {}) {
     partsPresent = found.length > 0
     if (partsPresent) partsFor = d
     return partsPresent
+  }
+
+  async function hasJobTable() {
+    const d = await database()
+    if (!d) return false
+    if (jobsFor === d && jobsPresent) return true
+    const found = await queryRows("select 1 as ok from sqlite_master where type = 'table' and name = 'job'")
+    jobsPresent = found.length > 0
+    if (jobsPresent) jobsFor = d
+    return jobsPresent
   }
 
   async function readDbSessionMeta(id) {
@@ -1034,10 +1055,22 @@ export function createOpencodeCompanion(options = {}) {
         ...(model ? { model } : {}),
       })
     }
+    const bgMap = await loadBackgroundShells(
+      queryRows,
+      rows.map((r) => live.get(r.session_id)?.native || r.session_id),
+      hasJobTable,
+      now(),
+    )
+    for (const r of rows) {
+      const bg = bgMap.get(live.get(r.session_id)?.native || r.session_id)
+      if (!bg) continue
+      if (r.status !== 'offline' && bg.running.length > 0) r.background = bg.running
+      if (bg.ended.length > 0) r.background_ended = bg.ended
+    }
     return rt.recent(rows, {
       days: listDays,
       max: maxSessions,
-      pinned: (r) => r.status === 'working' || r.status === 'blocked',
+      pinned: (r) => r.status === 'working' || r.status === 'blocked' || (r.background?.length ?? 0) > 0,
       id: (r) => r.session_id,
       updatedAt: (r) => Date.parse(r.updated_at) || 0,
     })
@@ -1085,6 +1118,10 @@ export function createOpencodeCompanion(options = {}) {
         if (db === d && tables.has('session_part')) {
           partsFor = d
           partsPresent = true
+        }
+        if (db === d && tables.has('job')) {
+          jobsFor = d
+          jobsPresent = true
         }
         kind = 'v2'
       } else if (tables.has('session') && tables.has('message') && tables.has('part')) {

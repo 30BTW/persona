@@ -641,9 +641,7 @@ func runtimeWork(s *proto.Session, agy bool, preview func(id, text string) strin
 		s.Subagents = nil
 	}
 	s.Background = runtimeBackground(s.Background, maxRuntimeBackground, agy)
-	if agy {
-		s.SetBackgroundEnded(runtimeBackground(s.BackgroundEnded(), agyBackgroundEndedLimit, agy))
-	}
+	s.SetBackgroundEnded(runtimeBackground(s.BackgroundEnded(), agyBackgroundEndedLimit, agy))
 }
 
 func clipRuntimeTaskText(t string) string {

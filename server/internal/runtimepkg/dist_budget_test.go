@@ -558,7 +558,10 @@ func TestDistBudget(t *testing.T) {
 	// minified from `src/provider.js` (#31729) takes the packages to 476,276 B, so the budget comes back to 476,491 B
 	// plus the 154 B of the Windows junction change above (#31711), without #31689's 513 B: 476,645 B, 369 B above the
 	// measured size (Go 1.27.3).
-	const budget = 476_645
+	// Subsequent Antigravity changes on main (087d293b2d) measured 476,853 B; surfacing OpenCode 2.x background shell
+	// jobs from the `job` table and refreshing on job/shell events (`integrations/opencode/lib/{map,opencode,companion}.js`,
+	// #32087) adds 1,482 B packed (476,853 B -> 478,335 B, Go 1.27.3).
+	const budget = 478_335
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
