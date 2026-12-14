@@ -121,8 +121,16 @@ func (h settingsHost) FleetAutonomyDevicePref(ctx context.Context, call assistan
 func (h settingsHost) ManagerSettings(ctx context.Context) iter.Seq[assistantwire.Setting] {
 	return func(yield func(assistantwire.Setting) bool) {
 		lang := h.Lang(ctx)
+		v, readable := h.s.settingsLastGood(ctx)
 		for _, s := range h.s.managedOwnSettings(ctx) {
-			if !yield(settings.LocalizeAgentKnowledgeSetting(s.Setting, lang)) {
+			entry := settings.LocalizeAgentKnowledgeSetting(s.Setting, lang)
+			if s.catalogValue != nil {
+				entry.Title = s.cardTitle(lang)
+				if readable {
+					entry.Value = s.catalogValue(v)
+				}
+			}
+			if !yield(entry) {
 				return
 			}
 		}

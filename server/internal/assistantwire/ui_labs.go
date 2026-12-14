@@ -24,4 +24,9 @@ type UILabs struct {
 	FocusedDirections LabChoice `json:"focused_directions"`
 	TaskDetailTabs    LabChoice `json:"task_detail_tabs"`
 	RPGRoleIcons      LabChoice `json:"rpg_role_icons"`
+	TodoDetailLayout  LabChoice `json:"todo_detail_layout"`
+	VerifyDrawer      LabChoice `json:"verify_drawer"`
+	ReviewReport      LabChoice `json:"review_report"`
+	SidebarKeepPlace  LabChoice `json:"sidebar_keep_place"`
+	CodeProjects      LabChoice `json:"code_projects"`
 }

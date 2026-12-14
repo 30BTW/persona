@@ -245,5 +245,6 @@
   "rpg_role_custom_error_format": "请选择 PNG、WebP、JPEG、GIF 或 SVG 格式的图片。",
   "rpg_role_custom_error_size": "图片体积过大，请换一张较小的图片。",
   "rpg_role_custom_error_decode": "无法解析该图片，请换一张重试。",
-  "rpg_role_custom_error_storage": "无法写入浏览器本地存储，请清理空间或先恢复部分图标默认。"
+  "rpg_role_custom_error_storage": "无法写入浏览器本地存储，请清理空间或先恢复部分图标默认。",
+  "scope_shared_web": "适用于此助手在各设备上的网页版和桌面版。"
 }

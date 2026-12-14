@@ -312,5 +312,7 @@
   "switch_all_pick_source_tier": "按档位开始的",
   "switch_all_pick_source_switch": "会话切换写入的",
   "switch_all_pick_source_chat": "聊天命令设置的",
-  "switch_all_pick_source_last_good": "恢复到上次可用设置"
+  "switch_all_pick_source_last_good": "恢复到上次可用设置",
+  "reversible_settings_title": "允许助手更改可撤销的设置",
+  "reversible_settings_hint": "部分界面和实验室设置无需确认。可以请助手撤销更改。"
 }

@@ -26,7 +26,7 @@ func InternalFleetAutoApproved(key string) bool {
 		return false
 	}
 	if ReversibleSettingAutoApproved(key) {
-		return true
+		return !strings.HasPrefix(key, "labs.")
 	}
 	if _, ok := DirectionPromptID(key); ok {
 		return true

@@ -245,5 +245,6 @@
   "rpg_role_custom_error_format": "Please choose a PNG, WebP, JPEG, GIF, or SVG image.",
   "rpg_role_custom_error_size": "Image is too large. Please choose a smaller file.",
   "rpg_role_custom_error_decode": "Could not read this image. Please try another file.",
-  "rpg_role_custom_error_storage": "Could not save in browser storage. Free up space or reset another icon."
+  "rpg_role_custom_error_storage": "Could not save in browser storage. Free up space or reset another icon.",
+  "scope_shared_web": "This assistant on the web and desktop across your devices."
 }

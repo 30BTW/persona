@@ -245,5 +245,6 @@
   "rpg_role_custom_error_format": "PNG・WebP・JPEG・GIF・SVG 形式の画像を選択してください。",
   "rpg_role_custom_error_size": "画像サイズが大きすぎます。より小さいファイルを選択してください。",
   "rpg_role_custom_error_decode": "画像を読み込めませんでした。別のファイルをお試しください。",
-  "rpg_role_custom_error_storage": "ブラウザのローカルストレージに保存できませんでした。空き容量を確保するか他のアイコンをリセットしてください。"
+  "rpg_role_custom_error_storage": "ブラウザのローカルストレージに保存できませんでした。空き容量を確保するか他のアイコンをリセットしてください。",
+  "scope_shared_web": "このアシスタントのウェブ版とデスクトップ版で、複数のデバイスに適用されます。"
 }

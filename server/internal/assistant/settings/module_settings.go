@@ -29,6 +29,7 @@ type moduleValueHost interface {
 	BriefingSetting(context.Context) (modapi.Setting, bool)
 	Store() platform.Store
 	Hello(context.Context) assistantwire.Hello
+	ReversibleSettingsEnabled(context.Context) bool
 	ReadModuleValue(context.Context, string) json.RawMessage
 	UpdateModuleValue(context.Context, string, func(*ModuleValue) error) error
 }
@@ -131,7 +132,7 @@ func (values ModuleValues) Prepare(ctx context.Context, key string, raw json.Raw
 	after, _ := json.Marshal(next)
 	oldView, newView := setting.Value(stored), setting.Value(next)
 	policy := values.host.Hello(ctx).Assistant
-	automatic := policy.AutoApproveReversibleSettings && ReversibleSettingAutoApproved(key) ||
+	automatic := ReversibleSettingAutoApproved(key) && values.host.ReversibleSettingsEnabled(ctx) ||
 		policy.InternalFleetAutonomy && InternalFleetAutoApproved(key)
 	if automatic && bytes.Equal(before, after) || !automatic && bytes.Equal(oldView, newView) {
 		return nil, key + " is unchanged", nil

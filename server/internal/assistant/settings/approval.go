@@ -199,13 +199,16 @@ func CardToolInput(toolName, key, title, action string, value json.RawMessage, p
 	return shown
 }
 
-// AutoApproveReversibleSettingsKey is the administrator switch recorded in the decision history.
+// AutoApproveReversibleSettingsKey is the owner switch recorded in the decision history.
 const AutoApproveReversibleSettingsKey = "assistant.auto_approve_reversible_settings"
 
 // ReversibleSettingAutoApproved is the complete allowlist. Adding a setter descriptor alone cannot bypass a card.
 func ReversibleSettingAutoApproved(key string) bool {
 	switch key {
-	case "assistant.main_background_folded", "assistant.recent_task_chats", "assistant.briefing_waits":
+	case "assistant.main_background_folded", "assistant.recent_task_chats", "assistant.briefing_waits",
+		"labs.todo_detail_layout", "labs.verify_drawer", "labs.review_report", "labs.sidebar_keep_place",
+		"labs.code_projects", "labs.timeline_highlights",
+		"labs.agents_highlights", "labs.visual_answers_density", "labs.intelligent_ui_v1":
 		return true
 	default:
 		return false

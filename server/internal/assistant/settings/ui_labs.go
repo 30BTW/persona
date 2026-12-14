@@ -1,39 +1,125 @@
 package settings
 
-import "github.com/nwverse/persona/server/internal/assistantwire"
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+)
+
+type uiLabField struct {
+	id    string
+	field func(*assistantwire.UILabs) *assistantwire.LabChoice
+}
+
+// Only these preferences are exposed through persona_settings.
+var toolLabs = []uiLabField{
+	{"todo_detail_layout", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.TodoDetailLayout }},
+	{"verify_drawer", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.VerifyDrawer }},
+	{"review_report", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.ReviewReport }},
+	{"sidebar_keep_place", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.SidebarKeepPlace }},
+	{"code_projects", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.CodeProjects }},
+}
+
+var uiLabFields = append(toolLabs,
+	uiLabField{"focused_directions", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.FocusedDirections }},
+	uiLabField{"task_detail_tabs", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.TaskDetailTabs }},
+	uiLabField{"rpg_role_icons", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.RPGRoleIcons }},
+)
+
+// UILabResets distinguishes an explicit null with an expectation from an omitted field.
+func UILabResets(raw json.RawMessage, patch assistantwire.UILabs, expected map[string]*bool) map[string]bool {
+	var resets map[string]bool
+	for _, lab := range uiLabFields {
+		if _, ok := expected[lab.id]; ok && *lab.field(&patch) == assistantwire.LabUnset && HasPatchKey(raw, lab.id) {
+			if resets == nil {
+				resets = make(map[string]bool)
+			}
+			resets[lab.id] = true
+		}
+	}
+	return resets
+}
+
+// PatchUILabs checks the device's last read inside the settings transaction.
+func PatchUILabs(current *assistantwire.UILabs, patch assistantwire.UILabs, expected map[string]*bool, resets map[string]bool) error {
+	updated := *current
+	for _, lab := range uiLabFields {
+		next := *lab.field(&patch)
+		if next == assistantwire.LabUnset && !resets[lab.id] {
+			continue
+		}
+		field := lab.field(&updated)
+		if want, ok := expected[lab.id]; ok && *field != assistantwire.LabChoiceOf(want) {
+			return fmt.Errorf("%w: %s setting changed", ErrLabsConflict, lab.id)
+		}
+		*field = next
+	}
+	*current = updated
+	return nil
+}
 
 // UILabsChanged distinguishes an explicit opt-out from an unset preference.
 func UILabsChanged(before, after assistantwire.UILabs) bool {
 	return before != after
 }
 
-// PatchUILabs checks the device's last read inside the settings transaction.
-func PatchUILabs(current *assistantwire.UILabs, patch assistantwire.UILabs, expected map[string]*bool, resetFocus, resetTabs, resetIcons bool) error {
-	// Only an explicit null accompanied by its last observed value requests a reset.
-	writeFocus := patch.FocusedDirections != assistantwire.LabUnset || resetFocus
-	writeTabs := patch.TaskDetailTabs != assistantwire.LabUnset || resetTabs
-	writeIcons := patch.RPGRoleIcons != assistantwire.LabUnset || resetIcons
-	// Check all requested fields before applying any part of the patch.
-	if want, ok := expected["focused_directions"]; ok && writeFocus &&
-		current.FocusedDirections != assistantwire.LabChoiceOf(want) {
-		return ErrLabsConflict
+// HasPatchKey reports whether top-level JSON object raw contains key, using case-insensitive
+// matching to stay consistent with Go's encoding/json struct-field decoding.
+func HasPatchKey(raw json.RawMessage, key string) bool {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return false
 	}
-	if want, ok := expected["task_detail_tabs"]; ok && writeTabs &&
-		current.TaskDetailTabs != assistantwire.LabChoiceOf(want) {
-		return ErrLabsConflict
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return false
 	}
-	if want, ok := expected["rpg_role_icons"]; ok && writeIcons &&
-		current.RPGRoleIcons != assistantwire.LabChoiceOf(want) {
-		return ErrLabsConflict
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		k, ok := tok.(string)
+		if !ok {
+			return false
+		}
+		if strings.EqualFold(k, key) {
+			return true
+		}
+		if err := skipJSONValue(dec); err != nil {
+			return false
+		}
 	}
-	if writeFocus {
-		current.FocusedDirections = patch.FocusedDirections
+	return false
+}
+
+func skipJSONValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
 	}
-	if writeTabs {
-		current.TaskDetailTabs = patch.TaskDetailTabs
+	delim, ok := tok.(json.Delim)
+	if !ok || (delim != '{' && delim != '[') {
+		return nil
 	}
-	if writeIcons {
-		current.RPGRoleIcons = patch.RPGRoleIcons
+	depth := 1
+	for depth > 0 {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+		}
 	}
 	return nil
 }

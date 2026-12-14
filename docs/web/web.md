@@ -2766,10 +2766,19 @@ reader gets there and stays after they leave). The selected assistant's `labs_se
 assistant's settings omit the field. The renderer choice itself is still per browser. The Labs category reads the
 lightweight `web/src/lib/labs-catalog.ts` and assistant state. The configuration forms load only when needed.
 
-A browser-local experiment outside the seen-tracking catalog: **Keep the sidebar in place** (#21604,
+The selected assistant shares **Keep the sidebar in place**, **New To verify drawer**, **New to-do details**,
+**Clearer task reviews** and **Code projects** across Web and desktop. Older hubs omit the fields and Web keeps
+the browser's existing choices. An upgraded hub sends null until a choice is saved. Web honors an existing browser
+opt-in until the hub stores an explicit value, which then takes precedence. The Code projects lens selection stays local.
+
+In Settings under Safety approvals, owners can let Assistant change reversible display preferences and Labs directly.
+This is off by default. Assistant records each direct change in decision history with its original value for undo.
+The Web sandbox for visual answers and changes to the permission itself still require owner confirmation.
+
+**Keep the sidebar in place** (#21604,
 `web/src/lib/labs-sidebar-keep-place.ts`), off by default. On, opening an Agent from a to-do group in the sidebar holds the
 sidebar's scroll (`holdSidebarScroll`) instead of revealing the same Agent in the Agents section; clicks in the Agents
-section always reveal. Off, nothing changes. The browser stores explicit on and off as `1` and `0` respectively;
+section always reveal. Off, nothing changes. On older hubs the browser stores explicit on and off as `1` and `0` respectively;
 Reset removes the key. A missing key, including one cleared by an older version, still means off.
 
 **Graph cards that fit a phone** (#30400, `web/src/lib/labs-graph-narrow.ts`) is a browser-local experiment outside the
@@ -2799,11 +2808,11 @@ Agents, with progress on hover. Turning it off immediately restores the classic 
 catalog, off by default. Turning it on puts the panel beside an Agent or Persona chat under a row of tabs (see "Side
 panels"), at once. Turning it off goes back to one panel at a time; nothing open is lost.
 
-**New To verify drawer** (#24095) is a browser-local experiment outside the seen-tracking catalog, off by default.
+**New To verify drawer** (#24095) is off by default.
 Turning it on immediately gives the main chat's To verify drawer more room, puts the selected task's summary and
 deliverables first, and keeps the review actions in reach. Turning it off restores the original drawer.
 
-**New to-do details** (#24096, `web/src/lib/labs-todo-detail-layout.ts`) is a browser-local experiment, off by default.
+**New to-do details** (#24096, `web/src/lib/labs-todo-detail-layout.ts`) is off by default.
 It changes the layout of open and newly opened to-dos immediately. Turning it off restores the previous layout while
 preserving the same saved to-do data. The trial can use the existing task view or the classic to-do list.
 
@@ -2814,8 +2823,8 @@ dashboard. Turning it off restores the original overview and detail return actio
 records, and drafts. The Labs page shows both layouts using the same sample content and keeps the trial inactive when Health
 is unavailable. The tracking issue records the trial feedback and the decision to graduate or remove it.
 
-**Clearer task reviews** (#24097, `web/src/lib/labs-review-report.ts`) is off by default and applies only in the current
-browser. Once saved, it explains who handles reviews, shows the existing check count in the Assistant tray and opens task
+**Clearer task reviews** (#24097, `web/src/lib/labs-review-report.ts`) is off by default. Once saved, it
+explains who handles reviews, shows the existing check count in the Assistant tray and opens task
 conversations with a short preview of the latest report. The tray describes a current reply only for tasks assigned to
 that conversation. Other rows use the task's review state. Turning the trial off restores the previous tray and full
 report behavior immediately. Use feedback on the clarity of the tray and access to full reports to decide whether to

@@ -1,21 +1,15 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { UILabId } from "./labs-catalog";
-import { sameManager } from "./manager-choice";
-import { useStore } from "./store";
+import { localUILabChoice, uiLabStorageKey as key, type UILabId } from "./labs-catalog";
+import { sameManager, shownManager } from "./manager-choice";
+import { getState, subscribe, useStore } from "./store";
 
-// Keep old-manager preferences in the lazy feature and Settings chunks.
-const key = (id: UILabId) => `persona.labs.${id}`;
-
-export function localUILabEnabled(id: UILabId) {
-  try { return localStorage.getItem(key(id)) === "1"; }
-  catch { return false; }
-}
-
-export function writeLocalUILab(id: UILabId, enabled: boolean) {
+export function writeLocalUILab(id: UILabId, enabled: boolean | null) {
+  // The sidebar trial stores an explicit opt-out separately from a reset.
+  const value = enabled ? "1" : id === "sidebar_keep_place" && enabled === false ? "0" : null;
   try {
-    if (enabled) localStorage.setItem(key(id), "1");
-    else localStorage.removeItem(key(id));
-    if (localStorage.getItem(key(id)) !== (enabled ? "1" : null)) return false;
+    if (value === null) localStorage.removeItem(key(id));
+    else localStorage.setItem(key(id), value);
+    if (localStorage.getItem(key(id)) !== value) return false;
   } catch {
     return false;
   }
@@ -38,6 +32,31 @@ export function subscribeLocalUILab(id: UILabId, changed: () => void) {
 export function useUILab(id: UILabId, manager?: string) {
   const saved = useStore(({ assistant }) => sameManager(assistant?.manager, manager) ? assistant?.[id] : undefined);
   const subscribe = useCallback((changed: () => void) => subscribeLocalUILab(id, changed), [id]);
-  const local = useSyncExternalStore(subscribe, () => localUILabEnabled(id), () => false);
+  const local = useSyncExternalStore(subscribe, () => localUILabChoice(id) ?? false, () => false);
   return saved ?? local;
+}
+
+// Some features read their preference outside React, including sidebar navigation.
+export function uiLabPreference(id: UILabId) {
+  const read = () => {
+    const { assistant } = getState();
+    const saved = sameManager(assistant?.manager, shownManager()) ? assistant?.[id] : undefined;
+    return saved ?? localUILabChoice(id) ?? false;
+  };
+  return {
+    read,
+    writeLocal: (on: boolean | null) => writeLocalUILab(id, on),
+    subscribe(changed: () => void) {
+      let previous = read();
+      const refresh = () => {
+        const next = read();
+        if (previous === next) return;
+        previous = next;
+        changed();
+      };
+      const stopHub = subscribe(refresh);
+      const stopLocal = subscribeLocalUILab(id, refresh);
+      return () => { stopHub(); stopLocal(); };
+    },
+  };
 }

@@ -314,5 +314,7 @@
   "switch_all_pick_source_tier": "Started on a tier",
   "switch_all_pick_source_switch": "Set by a conversation switch",
   "switch_all_pick_source_chat": "Set by a chat command",
-  "switch_all_pick_source_last_good": "Put back on the last working setting"
+  "switch_all_pick_source_last_good": "Put back on the last working setting",
+  "reversible_settings_title": "Let Assistant change reversible settings",
+  "reversible_settings_hint": "Skip approval for some display and Labs changes. Ask Assistant to undo them."
 }

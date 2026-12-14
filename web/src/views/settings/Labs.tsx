@@ -15,10 +15,10 @@ import { agentsHighlightsLabsSource } from "../../lib/labs-agents-highlights";
 import { KB_TOPIC_TREE_ID, kbTopicTreeLabsSource } from "../../lib/labs-kb-topic-tree";
 import { collaborationRolesLabsSource } from "../../lib/labs-collaboration-roles";
 import { coveredByTaskLabsSource } from "../../lib/labs-covered-by-task";
-import { SIDEBAR_KEEP_PLACE_ID, sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
-import { CODE_PROJECTS_LABS_ID, codeProjectsLabsSource } from "../../lib/labs-code-projects";
+import { sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
+import { codeProjectsLabsSource } from "../../lib/labs-code-projects";
 import { SIDEBAR_DERIVED_NAV_ID, sidebarDerivedNavLabsSource } from "../../lib/labs-sidebar-derived-nav";
-import { VERIFY_DRAWER_LABS_ID, verifyDrawerLabsSource } from "../../lib/labs-verify-drawer";
+import { verifyDrawerLabsSource } from "../../lib/labs-verify-drawer";
 import { uiLabSource } from "../../lib/ui-lab-source";
 import { todoDetailLayoutLabsSource } from "../../lib/labs-todo-detail-layout";
 import { reviewReportLabsSource } from "../../lib/labs-review-report";
@@ -49,13 +49,8 @@ export interface LabsModule {
 
 const terminal = terminalLabsSource();
 const terminalLocalOutput = terminalLocalOutputLabsSource();
-const keepPlace = sidebarKeepPlaceLabsSource();
 const kbTopicTree = kbTopicTreeLabsSource();
-const codeProjects = codeProjectsLabsSource();
-const verifyDrawer = verifyDrawerLabsSource();
 const sideWorkspace = workspaceLabsSource();
-const todoDetail = todoDetailLayoutLabsSource();
-const reviewReport = reviewReportLabsSource();
 const sessionInsights = sessionInsightsLabsSource();
 const graphNarrow = graphNarrowLabsSource();
 const selectionMenu = selectionMenuLabsSource();
@@ -192,8 +187,8 @@ const RoleIconOverridesPanel = lazy(() => import("./RoleIconOverridesPanel"));
 
 function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly LabId[] }) {
   const healthManager = useKnownDefault();
-  const card = (id: LabId, source: ConfigurationSource, field: string = id) => (
-    <div key={source.key} className="mb-6">
+  const card = (id: LabId, source: ConfigurationSource, field: string = id, group?: string) => (
+    <div key={source.key} data-settings-group={group} className="mb-6">
       <ConfigurationForm
         source={source}
         tocTitle={labTocTitle}
@@ -244,17 +239,17 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
           <ConfigurationForm source={healthStrengthAtlasLabsSource(healthManager)} tocTitle={labTocTitle} />
         </div>
       )}
-      <div data-settings-group="todo-detail-layout-lab" className="mb-6"><ConfigurationForm source={todoDetail} tocTitle={labTocTitle} /></div>
+      {card("todo_detail_layout", todoDetailLayoutLabsSource(manager), "layout", "todo-detail-layout-lab")}
       <div data-settings-group="health-workspace-lab" className="mb-6"><HealthWorkspaceLab /></div>
       {card(TERMINAL_LABS_ID, terminal, TERMINAL_LABS_FIELD)}
       {card(TERMINAL_LOCAL_OUTPUT_LABS_ID, terminalLocalOutput, TERMINAL_LOCAL_OUTPUT_FIELD)}
-      <div key={SIDEBAR_KEEP_PLACE_ID} className="mb-6"><ConfigurationForm source={keepPlace} tocTitle={labTocTitle} /></div>
+      {card("sidebar_keep_place", sidebarKeepPlaceLabsSource(manager), "keep_place")}
       <div key={KB_TOPIC_TREE_ID} className="mb-6"><ConfigurationForm source={kbTopicTree} tocTitle={labTocTitle} /></div>
-      <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} tocTitle={labTocTitle} /></div>
+      {card("code_projects", codeProjectsLabsSource(manager), "enabled")}
       <div key={`${SIDEBAR_DERIVED_NAV_ID}:${manager}`} className="mb-6"><ConfigurationForm source={sidebarDerivedNavLabsSource(manager)} tocTitle={labTocTitle} /></div>
-      <div key={VERIFY_DRAWER_LABS_ID} data-settings-group="verify-drawer-lab" className="mb-6"><ConfigurationForm source={verifyDrawer} tocTitle={labTocTitle} /></div>
+      {card("verify_drawer", verifyDrawerLabsSource(manager), "enabled", "verify-drawer-lab")}
       <div key={WORKSPACE_LABS_ID} data-settings-group="side-workspace-lab" className="mb-6"><ConfigurationForm source={sideWorkspace} tocTitle={labTocTitle} /></div>
-      <div key={reviewReport.key} data-settings-group="review-report-lab" className="mb-6"><ConfigurationForm source={reviewReport} tocTitle={labTocTitle} /></div>
+      {card("review_report", reviewReportLabsSource(manager), "review_report", "review-report-lab")}
       <div key={sessionInsights.key} data-settings-group="session-insights-lab" className="mb-6"><ConfigurationForm source={sessionInsights} tocTitle={labTocTitle} /></div>
       <div key={GRAPH_NARROW_ID} data-settings-group="graph-narrow-lab" className="mb-6"><GraphNarrowLab /></div>
       <div key={SELECTION_MENU_LABS_ID} data-settings-group="selection-menu-lab" className="mb-6"><ConfigurationForm source={selectionMenu} tocTitle={labTocTitle} /></div>

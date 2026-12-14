@@ -1541,6 +1541,9 @@ export interface AutoFreshSegmentSettings {
   max_tokens_max?: number;
 }
 
+/** The hub returns null until a choice is saved. Older hubs omit unsupported fields. */
+export type UILabChoice = boolean | null;
+
 export interface AssistantInfo extends TodoReadMetadata {
   /** Omitted by older hubs; zero is an authoritative empty list. */
   sidebar?: { unarchived_chat_count: number } | null;
@@ -1548,6 +1551,12 @@ export interface AssistantInfo extends TodoReadMetadata {
   machine_handoffs?: boolean;
   /** Opt in to the Sorting model for complex approval explanations. Omitted by older managers. */
   approval_plain_explain?: boolean;
+  auto_approve_reversible_settings?: boolean;
+  todo_detail_layout?: UILabChoice;
+  verify_drawer?: UILabChoice;
+  review_report?: UILabChoice;
+  sidebar_keep_place?: UILabChoice;
+  code_projects?: UILabChoice;
   /** The manager that answered, including the default whose request carried no manager header. */
   manager?: string;
   dictation_transcription_mode?: "auto" | "hub" | "device";
@@ -1624,7 +1633,7 @@ export interface AssistantInfo extends TodoReadMetadata {
   /** Experimental Agents Highlights tab Labs toggle (#18803, #18807); off by default and absent from older hubs. */
   agents_highlights?: boolean;
   /** null until saved, absent on managers without this UI lab. */
-  focused_directions?: boolean | null;
+  focused_directions?: UILabChoice;
   /** Visual answer density preference: "auto" (default), "compact", or "text_only". */
   visual_answers_density?: "auto" | "compact" | "text_only";
   /** Phase 1 borderless container & semantic `--p-*` theme injection Lab toggle; off by default. */
@@ -1638,8 +1647,8 @@ export interface AssistantInfo extends TodoReadMetadata {
   /** More legible chat work rows Labs toggle (#30031); off by default and absent from older managers. */
   readable_work_rows?: boolean;
   /** Absent on older hubs, null until a shared choice is saved. */
-  task_detail_tabs?: boolean | null;
-  rpg_role_icons?: boolean | null;
+  task_detail_tabs?: UILabChoice;
+  rpg_role_icons?: UILabChoice;
   /** Additive receipts for Labs experiments. Older managers omit the field. */
   labs_seen?: string[];
   conversations: Session[];

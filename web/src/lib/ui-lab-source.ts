@@ -1,26 +1,20 @@
 import { t } from "../i18n";
 import { api, ApiError, credentialOwner } from "./api";
 import { checkUpdate, CONFIGURATION_VERSION, ConfigurationError, type ConfigurationDocument, type ConfigurationSource } from "./configuration/contract";
-import type { UILabId } from "./labs-catalog";
+import { localUILabChoice, type UILabId } from "./labs-catalog";
 import { MANAGER_HEADER, sameManager, shownManager } from "./manager-choice";
 import { getState, onHubEvent, patchAssistant } from "./store";
 import type { AssistantInfo } from "./types";
-import { localUILabEnabled, subscribeLocalUILab, writeLocalUILab } from "./ui-lab-preferences";
+import { subscribeLocalUILab, writeLocalUILab } from "./ui-lab-preferences";
 
 type Profile = Pick<AssistantInfo, "manager" | "settings_revision" | UILabId>;
 
-export function uiLabSource(manager: string, id: UILabId): ConfigurationSource {
-  const headers = { [MANAGER_HEADER]: manager };
-  function document(profile: Profile): ConfigurationDocument {
-    if (!sameManager(profile.manager, manager)) throw new ConfigurationError("configuration_unavailable");
+export function uiLabSource(manager: string, id: "focused_directions" | "task_detail_tabs" | "rpg_role_icons"): ConfigurationSource {
+  return uiLabFormSource(manager, id, id, (enabled, revision, shared) => {
     const icons = id === "rpg_role_icons";
     const taskTabs = id === "task_detail_tabs";
-    const raw = profile[id];
-    const shared = raw !== undefined;
-    const enabled = raw ?? localUILabEnabled(id);
     return {
-      schema_version: CONFIGURATION_VERSION, id,
-      revision: shared ? `hub:${raw}` : String(enabled),
+      schema_version: CONFIGURATION_VERSION, id, revision,
       title: t(icons ? "settings-labs.area_sidebar" : taskTabs ? "tasks-core.title" : "settings-labs.todo_detail_area"),
       groups: [{ id, title: t("settings-labs.trial"), fields: [{
         id, kind: "toggle", default: false,
@@ -36,13 +30,28 @@ export function uiLabSource(manager: string, id: UILabId): ConfigurationSource {
       }] }],
       values: { [id]: enabled },
     };
+  });
+}
+
+export function uiLabFormSource(manager: string | undefined, id: UILabId, field: string,
+  render: (enabled: boolean, revision: string, shared: boolean) => ConfigurationDocument,
+  writeLocal = (on: boolean) => writeLocalUILab(id, on)): ConfigurationSource {
+  const headers = manager ? { [MANAGER_HEADER]: manager } : undefined;
+  function document(profile: Profile): ConfigurationDocument {
+    if (manager && !sameManager(profile.manager, manager)) throw new ConfigurationError("configuration_unavailable");
+    const raw = profile[id];
+    const local = localUILabChoice(id);
+    const enabled = raw ?? local ?? false;
+    const revision = raw !== undefined ? `hub:${raw}` : String(id === "sidebar_keep_place" ? local : enabled);
+    return render(enabled, revision, raw !== undefined);
   }
-  const read = async (signal?: AbortSignal) => document(await api<Profile>("/assistant", { headers, signal }));
+  const read = async (signal?: AbortSignal) => document(manager ? await api<Profile>("/assistant", { headers, signal }) : {});
   return {
-    key: `labs:${id}:${manager}`,
+    key: `labs:${id}${manager ? `:${manager}` : ""}`,
     read,
     subscribe(changed) {
       const local = subscribeLocalUILab(id, changed);
+      if (!manager) return local;
       const hub = onHubEvent("assistant_settings", (event) => {
         if (event.manager === manager) changed();
       });
@@ -55,11 +64,14 @@ export function uiLabSource(manager: string, id: UILabId): ConfigurationSource {
       // Recheck local-only forms in case the manager has upgraded since the read.
       const refused = checkUpdate(shared ? document({ manager, [id]: expected }) : await read(signal), update);
       if (refused) throw refused;
-      const next = update.changes?.[id] === true;
+      const reset = update.reset?.includes(field);
+      const next = !reset && update.changes?.[field] === true;
       if (!shared) {
-        if (!writeLocalUILab(id, next)) throw new ConfigurationError("storage_failed", t("settings-labs.save_failed"));
+        const saved = reset && id === "sidebar_keep_place" ? writeLocalUILab(id, null) : writeLocal(next);
+        if (!saved) throw new ConfigurationError("storage_failed", t("settings-labs.save_failed"));
         return document({ manager });
       }
+      if (!manager) throw new ConfigurationError("configuration_unavailable");
       try {
         const profile = await api<Profile>("/assistant", {
           method: "PUT", headers, signal, json: { [id]: next, expected_ui_labs: { [id]: expected } },

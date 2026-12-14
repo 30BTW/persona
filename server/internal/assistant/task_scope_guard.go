@@ -1,13 +1,13 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 )
 
 // A scope or estimate change must not push a finished, card-less review further out of sight (#12648). A supervised
@@ -135,60 +135,6 @@ func criteriaSetDiffers(before, after []string) bool {
 	return false
 }
 
-// jsonHasKey reports whether top-level JSON object raw contains key, using case-insensitive
-// matching to stay consistent with Go's encoding/json struct-field decoding.
 func jsonHasKey(raw json.RawMessage, key string) bool {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	tok, err := dec.Token()
-	if err != nil {
-		return false
-	}
-	delim, ok := tok.(json.Delim)
-	if !ok || delim != '{' {
-		return false
-	}
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return false
-		}
-		k, ok := tok.(string)
-		if !ok {
-			return false
-		}
-		if strings.EqualFold(k, key) {
-			return true
-		}
-		if err := skipJSONValue(dec); err != nil {
-			return false
-		}
-	}
-	return false
-}
-
-func skipJSONValue(dec *json.Decoder) error {
-	tok, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	delim, ok := tok.(json.Delim)
-	if !ok || (delim != '{' && delim != '[') {
-		return nil
-	}
-	depth := 1
-	for depth > 0 {
-		tok, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		if d, ok := tok.(json.Delim); ok {
-			switch d {
-			case '{', '[':
-				depth++
-			case '}', ']':
-				depth--
-			}
-		}
-	}
-	return nil
+	return settings.HasPatchKey(raw, key)
 }

@@ -26,6 +26,17 @@
       "exit": "Preserve the previous sidebar grouping when withdrawing the projects option."
     },
     {
+      "id": "lab:code_projects",
+      "classification": "experiment",
+      "owner": "labs",
+      "hosts": [
+        "web"
+      ],
+      "stage": "trial",
+      "requiresTriState": true,
+      "exit": "Keep the browser’s active lens and ordinary grouping independent of the shared choice."
+    },
+    {
       "id": "lab:collaboration_roles",
       "classification": "experiment",
       "owner": "labs",
@@ -163,6 +174,17 @@
       "exit": "Verify review decisions remain available in the previous report."
     },
     {
+      "id": "lab:review_report",
+      "classification": "experiment",
+      "owner": "labs",
+      "hosts": [
+        "web"
+      ],
+      "stage": "trial",
+      "requiresTriState": true,
+      "exit": "Restore the original review tray across devices without changing review decisions."
+    },
+    {
       "id": "lab:rpg_role_icons",
       "classification": "experiment",
       "owner": "labs",
@@ -228,6 +250,17 @@
       "stage": "trial",
       "requiresTriState": true,
       "exit": "Compare scroll retention with reveal-on-open before choosing either behavior."
+    },
+    {
+      "id": "lab:sidebar_keep_place",
+      "classification": "experiment",
+      "owner": "labs",
+      "hosts": [
+        "web"
+      ],
+      "stage": "trial",
+      "requiresTriState": true,
+      "exit": "Restore reveal-on-open and preserve explicit browser opt-outs on older hubs."
     },
     {
       "id": "lab:task_detail_tabs",
@@ -311,6 +344,17 @@
       "exit": "Verify the previous detail layout preserves edits and navigation."
     },
     {
+      "id": "lab:todo_detail_layout",
+      "classification": "experiment",
+      "owner": "labs",
+      "hosts": [
+        "web"
+      ],
+      "stage": "trial",
+      "requiresTriState": true,
+      "exit": "Restore the previous detail layout across devices without changing saved to-dos."
+    },
+    {
       "id": "lab:verify-drawer",
       "classification": "experiment",
       "owner": "labs",
@@ -321,6 +365,17 @@
       "stage": "trial",
       "requiresTriState": true,
       "exit": "Verify pending reviews and actions survive switching back to the previous drawer."
+    },
+    {
+      "id": "lab:verify_drawer",
+      "classification": "experiment",
+      "owner": "labs",
+      "hosts": [
+        "web"
+      ],
+      "stage": "trial",
+      "requiresTriState": true,
+      "exit": "Restore the original drawer across devices and keep all pending reviews available."
     },
     {
       "id": "lab:visual_answers_density",

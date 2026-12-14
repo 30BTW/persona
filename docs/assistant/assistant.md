@@ -673,7 +673,8 @@ setting key's namespace. Search matches words against keys, categories, titles, 
 The assistant's settings component reads the manager and extension catalogs locally and requests the hub's own
 entries through `settings.list_filtered`. Each owner filters its own metadata before returning summaries.
 A disconnected or older hub can leave its catalog unavailable while the other entries remain usable. The hub
-keeps the original `settings.list` route for older Managers. Setting changes use the existing owner and its approval flow.
+keeps the original `settings.list` route for older Managers. The `labs` category lists shared experiments with their
+current and default values, approval tier and reversibility. Setting changes use the existing owner and its approval flow.
 
 The node selects the built-in `persona-settings` skill by default when preparing an Assistant workspace. A user's or
 extension's skill of the same name takes precedence. The short tool description points to the skill, whose index opens
@@ -689,8 +690,11 @@ card never shows them (they could carry what it redacts). Everything is in the c
 already shows, so an app that predates it needs no update. A setting classed irreversible (`proto.SettingDecisionClass`)
 says it cannot be fully undone; any other says it can be set back.
 
-Which settings change without a card stays as it was: only the reversible allowlist behind
-`assistant.auto_approve_reversible_settings`. Settings that grant authority (`assistant.rulebooks`, whose writers then
+In Settings under Safety approvals the owner can enable `assistant.auto_approve_reversible_settings`. This permission
+defaults to off. It lets Assistant change allowlisted settings, including Tier 1 Labs, directly. Every such change
+records the stored value for undo and checks that the setting and permission still match before saving.
+The Web sandbox for visual answers and changes to this permission require explicit owner approval.
+Settings that grant authority (`assistant.rulebooks`, whose writers then
 write rules without a card, standing authorizations), credentials, outward identity and the irreversible ones keep their
 card; the context lines make it one informed tap rather than a question back. The hub's own settings (`app.tool
 persona_settings`) ignore the two inputs and keep their own cards.

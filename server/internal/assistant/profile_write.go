@@ -15,7 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
-	"github.com/nwverse/persona/server/internal/assistant/integrationscompat"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/launcherlist"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -130,19 +129,15 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-schedule.bad_permission_mode", i18n.Args{"mode": strconv.Quote(in.DefaultPermissionMode)}))
 		return
 	}
-	_, hasExpectedTabs := in.ExpectedUILabs["task_detail_tabs"]
-	resetTabs := hasExpectedTabs && in.TaskDetailTabs == assistantwire.LabUnset && jsonHasKey(raw, "task_detail_tabs")
-	_, hasExpectedIcons := in.ExpectedUILabs["rpg_role_icons"]
-	resetIcons := hasExpectedIcons && in.RPGRoleIcons == assistantwire.LabUnset && jsonHasKey(raw, "rpg_role_icons")
-	_, hasExpectedFocus := in.ExpectedUILabs["focused_directions"]
-	resetFocus := hasExpectedFocus && in.FocusedDirections == assistantwire.LabUnset && jsonHasKey(raw, "focused_directions")
+	resets := settings.UILabResets(raw, in.UILabs, in.ExpectedUILabs)
 	if (in.Permission != nil || in.WorkGuide != nil || in.PromptRuntimeSlim != nil || in.ConversationTopicsContext != nil || in.ConversationTopicsAuto != nil ||
+		in.AutoApproveReversibleSettings != nil ||
 		in.AgentNotesDispatch != nil || in.AgentNotesDispatchBytes != nil || in.AgentBackgroundSearch != nil ||
 		in.TodosV2 != nil || in.RestartAutoResume != nil || in.TasksKernel != nil || jsonHasKey(raw, "tasks_kernel") || in.SettingsV2.isSet() ||
 		in.TodosV2AutoSeen != "" || in.TodosV2PendingReviewSLAHours != nil ||
 		in.TodosV2CanWaitSLAHours != nil || in.TodosV2FoldChildren != nil ||
 		in.TodosV2QuietHoursPatch != nil || in.TodosV2DigestWindowMinutes != nil ||
-		in.IntegrationsV2 != nil || in.UILabs != (assistantwire.UILabs{}) || resetFocus || resetTabs || resetIcons || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.ReadableWorkRows != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
+		in.IntegrationsV2 != nil || in.UILabs != (assistantwire.UILabs{}) || len(resets) != 0 || in.AgentsHighlights != nil || in.TimelineHighlights != nil || in.ReadableWorkRows != nil || in.CollaborationRoles != nil || in.MemoryExtensionStandingBytes != nil ||
 		settings.VisualAnswersTouched(in.VisualAnswersDensityRaw, in.IntelligentUIV1, in.VisualAnswersLane2B) ||
 		in.WorktreeBuildCache != nil || in.HealthStrengthAtlas != nil || in.SidebarDerivedNav != nil ||
 		in.MemoryDreaming != nil || in.OutboundVoiceGate != nil || in.MemoryEntityNonMain != nil || in.MemoryApplicability != nil || in.MemoryHandoffStanding != nil || in.ApprovalPlainExplain != nil || in.PromptWorkerSlim != nil || in.WaitUntil != nil) && !s.explicitSettingsTarget(w, r) {
@@ -152,42 +147,17 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, unavailableModuleSetting("health_strength_atlas"))
 		return
 	}
-	// The graduated fields are compatibility inputs. Keep the saved Labs values for binary rollback.
-	switch {
-	case in.TodosV2 != nil && !*in.TodosV2:
-		apierr.WriteCode(w, http.StatusConflict, "todos_v2_graduated", i18n.Err("assistant-profile.todos_v2_graduated"))
-		return
-	case in.TasksKernel != nil && !*in.TasksKernel:
-		apierr.WriteCode(w, http.StatusConflict, "tasks_kernel_graduated", i18n.Err("assistant-profile.tasks_kernel_graduated"))
-		return
-	case in.SettingsV2.state == labsOff:
-		apierr.WriteCode(w, http.StatusConflict, "settings_v2_graduated", i18n.Err("assistant-profile.settings_v2_graduated"))
+	if !settings.AcceptGraduatedLabs(w, in.TodosV2, in.ExpectedTodosV2, in.TasksKernel, in.ExpectedTasksKernel,
+		in.IntegrationsV2, in.ExpectedIntegrationsV2, in.SettingsV2.state == labsOff) {
 		return
 	}
-	if !integrationscompat.AcceptIntegrationsV2Write(w, in.IntegrationsV2, in.ExpectedIntegrationsV2) {
-		return
-	}
-	if (in.TodosV2 != nil && in.ExpectedTodosV2 != nil && !*in.ExpectedTodosV2) ||
-		(in.TasksKernel != nil && in.ExpectedTasksKernel != nil && !*in.ExpectedTasksKernel) {
-		apierr.WriteCode(w, http.StatusConflict, "configuration_conflict", i18n.Err("extension-status.settings_moved"))
-		return
-	}
-	// Compatibility-only patches can use the same path as Labs receipts.
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) == nil {
-		for key := range fields {
-			if strings.EqualFold(key, "settings_v2") {
-				delete(fields, key)
-			}
+	if settings.OnlyLabsSeen(raw, in.LabsSeen != nil) {
+		if err := settings.PutLabsSeen(ctx, settingsHost{s, s}, labsSeen); err != nil {
+			writeSettingsSaveError(w, err)
+		} else {
+			apierr.WriteJSON(w, response())
 		}
-		if len(fields) == 0 || len(fields) == 1 && in.LabsSeen != nil {
-			if err := settings.PutLabsSeen(ctx, settingsHost{s, s}, labsSeen); err != nil {
-				writeSettingsSaveError(w, err)
-			} else {
-				apierr.WriteJSON(w, response())
-			}
-			return
-		}
+		return
 	}
 	if err := settings.ValidateVisualAnswers(in.VisualAnswersDensityRaw, in.ExpectedVisualAnswersDensity, &in.VisualAnswersDensity); err != nil {
 		apierr.Write(w, http.StatusBadRequest, err)
@@ -578,7 +548,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	saved, err := s.updateSettingsSave(ctx, func(v *Settings) error {
 		beforeTodoSettings = *v
-		if err := settings.PatchUILabs(&v.UILabs, in.UILabs, in.ExpectedUILabs, resetFocus, resetTabs, resetIcons); err != nil {
+		if err := settings.PatchUILabs(&v.UILabs, in.UILabs, in.ExpectedUILabs, resets); err != nil {
 			return err
 		}
 		if in.OwnerWordsTriagePatch != nil {
@@ -795,6 +765,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		settings.ApplyOptionalBools(
 			settings.CopyBool(&v.TodosV2FoldChildren, in.TodosV2FoldChildren),
+			settings.CopyBool(&v.AutoApproveReversibleSettings, in.AutoApproveReversibleSettings),
 			settings.CopyBool(&v.AgentsHighlights, in.AgentsHighlights),
 			settings.CopyBool(&v.TimelineHighlights, in.TimelineHighlights),
 			settings.CopyBool(&v.ReadableWorkRows, in.ReadableWorkRows),
@@ -1040,6 +1011,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		saved.todosV2QuietHours() != beforeTodoSettings.todosV2QuietHours() ||
 		saved.todosV2DigestWindowMinutes() != beforeTodoSettings.todosV2DigestWindowMinutes() ||
 		settings.UILabsChanged(beforeTodoSettings.UILabs, saved.UILabs) ||
+		assistantwire.LabChoiceOf(beforeTodoSettings.AutoApproveReversibleSettings) != assistantwire.LabChoiceOf(saved.AutoApproveReversibleSettings) ||
 		saved.agentsHighlightsOn() != beforeTodoSettings.agentsHighlightsOn() ||
 		saved.timelineHighlightsOn() != beforeTodoSettings.timelineHighlightsOn() ||
 		saved.collaborationRolesOn() != beforeTodoSettings.collaborationRolesOn() ||

@@ -14,12 +14,13 @@ import (
 type AutoReversibleSave[S any] struct {
 	update  func(ctx context.Context, assign func(*S) error, check func(S) error) (S, error)
 	changed func(ctx context.Context)
+	enabled func(context.Context, S) bool
 }
 
 // NewAutoReversibleSave is the write update makes under the owner's lock, changed told after it unless a custom save ran.
 func NewAutoReversibleSave[S any](update func(ctx context.Context, assign func(*S) error, check func(S) error) (S, error),
-	changed func(ctx context.Context)) AutoReversibleSave[S] {
-	return AutoReversibleSave[S]{update: update, changed: changed}
+	changed func(ctx context.Context), enabled func(context.Context, S) bool) AutoReversibleSave[S] {
+	return AutoReversibleSave[S]{update: update, changed: changed, enabled: enabled}
 }
 
 // AutoReversible runs one audited, cardless reversible setting change through the write-ahead history writer. It
@@ -67,6 +68,9 @@ func AutoReversible[S any](ctx context.Context, store any, logf func(string, ...
 			wantBefore = checkRaw
 		}
 		_, err := save.update(ctx, func(v *S) error { return assign(v) }, func(v S) error {
+			if switchKey == AutoApproveReversibleSettingsKey && !save.enabled(ctx, v) {
+				return fmt.Errorf("%w: automatic reversible settings changes were turned off", approvalops.ErrStale)
+			}
 			if !bytes.Equal(current(v), wantBefore) {
 				return fmt.Errorf("%w: %s changed concurrently", approvalops.ErrStale, key)
 			}

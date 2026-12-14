@@ -266,7 +266,8 @@ type Settings struct {
 	// (#24589). The topic board itself does not depend on it. An unset preference is off.
 	ConversationTopicsContext *bool `json:"conversation_topics_context,omitempty"`
 	// ConversationTopicsAuto enables automatic topic organization after settled turns. An unset preference is off.
-	ConversationTopicsAuto *bool `json:"conversation_topics_auto,omitempty"`
+	ConversationTopicsAuto        *bool `json:"conversation_topics_auto,omitempty"`
+	AutoApproveReversibleSettings *bool `json:"auto_approve_reversible_settings,omitempty"`
 	// TasksKernel retains the old Labs preference for binary rollback.
 	TasksKernel labsPreference `json:"tasks_kernel,omitzero"`
 	// SettingsV2 stores the original Labs preference for a pre-GA binary after rollback.
@@ -784,6 +785,18 @@ func (v Settings) promptWorkerSlimOn() bool {
 func (s *Service) collaborationRolesEnabled(ctx context.Context) bool {
 	v, _ := s.settingsLastGood(ctx)
 	return v.collaborationRolesOn()
+}
+
+func (s *Service) reversibleSettingsEnabled(ctx context.Context) bool {
+	v, ok := s.settingsLastGood(ctx)
+	return ok && s.autoApproveReversibleSettings(ctx, v)
+}
+
+func (s *Service) autoApproveReversibleSettings(ctx context.Context, v Settings) bool {
+	if v.AutoApproveReversibleSettings != nil {
+		return *v.AutoApproveReversibleSettings
+	}
+	return s.hello(ctx).Assistant.AutoApproveReversibleSettings
 }
 
 // labsPreference distinguishes an omitted Labs preference from an explicit opt-out.
@@ -1370,35 +1383,36 @@ type assistantView struct {
 	FoldRoutineRelayReplies bool `json:"fold_routine_relay_replies"`
 	MainBackgroundHoldsTurn bool `json:"main_background_holds_turn"`
 	// RecentTaskChats is in effect, like DoneNeedsDelivery.
-	RecentTaskChats              bool     `json:"recent_task_chats"`
-	WorkGuide                    bool     `json:"work_guide"`
-	PromptRuntimeSlim            bool     `json:"prompt_runtime_slim"`
-	AgentNotesDispatch           bool     `json:"agent_notes_dispatch"`
-	AgentNotesDispatchBytes      int      `json:"agent_notes_dispatch_bytes"`
-	AgentBackgroundSearch        bool     `json:"agent_background_search"`
-	ConversationTopicsContext    bool     `json:"conversation_topics_context"`
-	ConversationTopicsAuto       bool     `json:"conversation_topics_auto"`
-	TasksKernel                  bool     `json:"tasks_kernel"`
-	SettingsV2                   bool     `json:"settings_v2"`
-	TodosV2                      bool     `json:"todos_v2"`
-	TodosV2AutoSeen              string   `json:"todos_v2_auto_seen"`
-	TodosV2PendingReviewSLAHours int      `json:"todos_v2_pending_review_sla_hours"`
-	TodosV2CanWaitSLAHours       int      `json:"todos_v2_can_wait_sla_hours"`
-	TodosV2FoldChildren          bool     `json:"todos_v2_fold_children"`
-	TodosV2QuietHours            string   `json:"todos_v2_quiet_hours"`
-	TodosV2DigestWindowMinutes   int      `json:"todos_v2_digest_window_minutes"`
-	IntegrationsV2               bool     `json:"integrations_v2"`
-	AgentsHighlights             bool     `json:"agents_highlights"`
-	TimelineHighlights           bool     `json:"timeline_highlights"`
-	ReadableWorkRows             bool     `json:"readable_work_rows"`
-	CollaborationRoles           bool     `json:"collaboration_roles"`
-	VisualAnswersDensity         string   `json:"visual_answers_density"`
-	IntelligentUIV1              bool     `json:"intelligent_ui_v1"`
-	VisualAnswersLane2B          bool     `json:"visual_answers_lane2b"`
-	WorktreeBuildCache           bool     `json:"worktree_build_cache"`
-	HealthStrengthAtlas          *bool    `json:"health_strength_atlas,omitempty"`
-	SidebarDerivedNav            bool     `json:"sidebar_derived_nav"`
-	LabsSeen                     []string `json:"labs_seen"`
+	RecentTaskChats               bool     `json:"recent_task_chats"`
+	WorkGuide                     bool     `json:"work_guide"`
+	PromptRuntimeSlim             bool     `json:"prompt_runtime_slim"`
+	AgentNotesDispatch            bool     `json:"agent_notes_dispatch"`
+	AgentNotesDispatchBytes       int      `json:"agent_notes_dispatch_bytes"`
+	AgentBackgroundSearch         bool     `json:"agent_background_search"`
+	ConversationTopicsContext     bool     `json:"conversation_topics_context"`
+	ConversationTopicsAuto        bool     `json:"conversation_topics_auto"`
+	TasksKernel                   bool     `json:"tasks_kernel"`
+	SettingsV2                    bool     `json:"settings_v2"`
+	TodosV2                       bool     `json:"todos_v2"`
+	TodosV2AutoSeen               string   `json:"todos_v2_auto_seen"`
+	TodosV2PendingReviewSLAHours  int      `json:"todos_v2_pending_review_sla_hours"`
+	TodosV2CanWaitSLAHours        int      `json:"todos_v2_can_wait_sla_hours"`
+	TodosV2FoldChildren           bool     `json:"todos_v2_fold_children"`
+	TodosV2QuietHours             string   `json:"todos_v2_quiet_hours"`
+	TodosV2DigestWindowMinutes    int      `json:"todos_v2_digest_window_minutes"`
+	IntegrationsV2                bool     `json:"integrations_v2"`
+	AgentsHighlights              bool     `json:"agents_highlights"`
+	TimelineHighlights            bool     `json:"timeline_highlights"`
+	ReadableWorkRows              bool     `json:"readable_work_rows"`
+	CollaborationRoles            bool     `json:"collaboration_roles"`
+	VisualAnswersDensity          string   `json:"visual_answers_density"`
+	IntelligentUIV1               bool     `json:"intelligent_ui_v1"`
+	VisualAnswersLane2B           bool     `json:"visual_answers_lane2b"`
+	WorktreeBuildCache            bool     `json:"worktree_build_cache"`
+	HealthStrengthAtlas           *bool    `json:"health_strength_atlas,omitempty"`
+	SidebarDerivedNav             bool     `json:"sidebar_derived_nav"`
+	LabsSeen                      []string `json:"labs_seen"`
+	AutoApproveReversibleSettings bool     `json:"auto_approve_reversible_settings"`
 	// MemoryExtensionStandingBytes is in effect: 4096, 8192, 16384 or 32768.
 	MemoryExtensionStandingBytes int `json:"memory_extension_standing_bytes"`
 	// MemoryEntityNonMain is in effect (the saved switch; default false): entity-mentioned memory also reaches the
@@ -1583,6 +1597,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		AgentBackgroundSearch:           settings.BoolOn(v.AgentBackgroundSearch),
 		ConversationTopicsContext:       settings.BoolOn(v.ConversationTopicsContext),
 		ConversationTopicsAuto:          settings.BoolOn(v.ConversationTopicsAuto),
+		AutoApproveReversibleSettings:   s.autoApproveReversibleSettings(ctx, v),
 		TasksKernel:                     true,
 		SettingsV2:                      true,
 		TodosV2:                         true,

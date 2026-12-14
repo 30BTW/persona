@@ -193,6 +193,10 @@ func moduleStored(v Settings, key string) json.RawMessage {
 	return nil
 }
 
+func (host settingsHost) ReversibleSettingsEnabled(ctx context.Context) bool {
+	return host.s.reversibleSettingsEnabled(ctx)
+}
+
 func (host settingsHost) ReadModuleValue(ctx context.Context, key string) json.RawMessage {
 	return moduleStored(host.s.settings(ctx), key)
 }
