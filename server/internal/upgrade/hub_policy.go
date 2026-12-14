@@ -120,7 +120,8 @@ func ParseHubPolicy(raw []byte) (HubPolicy, error) {
 func (rules hubPolicyWire) validate() (HubPolicy, error) {
 	p := HubPolicy{rules}
 	if (rules.Format != preflightFormat && (rules.Format != 0 || !p.Empty())) ||
-		rules.HubFrom < 0 || rules.ManagerFrom < 0 || rules.Client.MinAppBuild < 0 || rules.Client.MinClientProtocol < 0 {
+		validatePredecessor(db.HubMigrationTrack(), rules.HubFrom) != nil || validatePredecessor(db.ManagerMigrationTrack(), rules.ManagerFrom) != nil ||
+		rules.Client.MinAppBuild < 0 || rules.Client.MinClientProtocol < 0 {
 		return HubPolicy{}, errors.New("invalid Hub preflight declaration")
 	}
 	for _, ref := range rules.Retired {

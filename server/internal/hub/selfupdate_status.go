@@ -194,6 +194,10 @@ func publicUpdateView(v updateView, lang i18n.Lang) updateView {
 		switch {
 		case out.Upgrade.Attempt == nil && out.Upgrade.Risk == proto.HubUpgradeRiskHardBlock:
 			out.Error = su(lang, "upgrade_checks_blocked")
+			if v.BridgeVersion != nil {
+				out.BridgeVersion = installupgrade.PublicBridgeVersion(*v.BridgeVersion)
+				out.Error = i18n.Localize(installupgrade.BridgeMessage(*out.BridgeVersion), lang)
+			}
 			out.Why = out.Error
 		case out.Upgrade.Attempt != nil && out.Upgrade.Attempt.Phase == proto.HubUpgradePhaseRecoveryBlocked:
 			out.Error = su(lang, "broadcast_recovery")

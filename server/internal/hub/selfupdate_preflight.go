@@ -31,38 +31,7 @@ const updatePreflightLimit = 30 * time.Second
 // hubMigrationContractCheck inspects embedded SQL migrations for destructive contract DDL (overridable in tests).
 var hubMigrationContractCheck = db.CheckEmbeddedMigrations
 
-func migrationContractFindings(check func(db.Sets) ([]db.MigrationContractViolation, error)) ([]proto.HubUpgradeCheck, error) {
-	if check == nil {
-		check = db.CheckEmbeddedMigrations
-	}
-	violations, err := check(db.AllSets)
-	if err != nil {
-		return nil, err
-	}
-	if len(violations) == 0 {
-		return nil, nil
-	}
-	var checks []proto.HubUpgradeCheck
-	seen := map[proto.HubUpgradeAffected]bool{}
-	for _, v := range violations {
-		affected := proto.HubUpgradeAffectedHubDatabase
-		if v.Part == "manager" {
-			affected = proto.HubUpgradeAffectedManagerDatabase
-		}
-		if seen[affected] {
-			continue
-		}
-		seen[affected] = true
-		checks = append(checks, proto.HubUpgradeCheck{
-			Category: proto.HubUpgradeCategoryDb,
-			Severity: proto.HubUpgradeSeverityBlocking,
-			Code:     proto.HubUpgradeCodeDatabaseIncompatible,
-			Affected: []proto.HubUpgradeAffected{affected},
-			NextStep: proto.HubUpgradeNextStepReviewUpdate,
-		})
-	}
-	return checks, nil
-}
+var migrationContractFindings = installupgrade.MigrationContractFindings
 
 func (u *updater) candidateRiskLocked(r *update.Published) proto.HubUpgradeRisk {
 	if r != nil && r == u.upgradeFor && u.upgradeStatus != nil {
@@ -80,6 +49,7 @@ type preflightResult struct {
 	clients []proto.HubUpgradeClient
 	impact  map[clientImpact]struct{}
 	problem string
+	bridge  *string
 	plan    installupgrade.CutoverPlan
 }
 
@@ -125,7 +95,7 @@ func (u *updater) setPreflightLocked(r *update.Published, result preflightResult
 	} else {
 		r = nil
 	}
-	u.upgradeFor, u.upgradeProblem = r, result.problem
+	u.upgradeFor, u.upgradeProblem, u.upgradeBridge = r, result.problem, result.bridge
 	u.setUpgradeStatusLocked(id, result.checks, nil)
 	if u.upgradeStatus.Risk == proto.HubUpgradeRiskClientCompatWarning &&
 		(!same || u.clientConfirmation == nil || !maps.Equal(u.clientConfirmation.impact, result.impact)) {
@@ -234,7 +204,9 @@ func (u *updater) candidatePreflight(ctx context.Context, r *update.Published, b
 			return topology(reason)
 		}
 		for _, active := range databases.startupTracks() {
-			snapshot.RequireDatabaseStartup(active.track, active.generation, active.ledger.CompatibilitySnapshot(active.track))
+			if err := snapshot.RecordStartup(active.track, active.generation, active.ledger); err != nil {
+				return topology("upgrade_database")
+			}
 		}
 		// Undeclared releases retain the baseline contract. A candidate declaring preflight must attest
 		// to its write windows even on a generation-one installation.
@@ -275,6 +247,10 @@ func (u *updater) candidatePreflight(ctx context.Context, r *update.Published, b
 	}
 	if candidateCommand {
 		result.checks, err = installupgrade.RunHubPreflight(ctx, bin, policy, snapshot)
+		if bridge := installupgrade.BridgeRecommendation(err); bridge != nil {
+			result.bridge, result.checks = bridge, []proto.HubUpgradeCheck{topologyFinding("upgrade_controlled_runner")}
+			return result
+		}
 	} else {
 		// A release may raise a client floor without opting in to the command.
 		result.checks = policy.Evaluate(snapshot)

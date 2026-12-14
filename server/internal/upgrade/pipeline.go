@@ -18,31 +18,45 @@ func validatePredecessor(track db.MigrationTrack, from int64) error {
 // the last predecessor, or zero for direct startup. Selection grants no permission
 // to execute a step. Each step still needs its own locked prerequisite check.
 func (r Registry) ResolveMigrationRange(policy db.CompatibilityPolicy, fromGeneration int64, ledger db.MigrationLedger) ([]MigrationUnit, error) {
-	if err := validatePredecessor(policy.Track, fromGeneration); err != nil {
+	track := policy.Track
+	live := ledger.Generation(track)
+	steps, err := r.resolveMigrationRange(policy, fromGeneration, live, ledger.Fresh(), ledger.Receipts(track), ledger.ClassifyAt)
+	if err == nil && len(steps) != 0 && !steps[0].migration.Matches(ledger) {
+		return nil, fmt.Errorf("%w: %s/%s cannot start at generation %d", db.ErrMigrationPrerequisite, track, steps[0].ID(), live)
+	}
+	return steps, err
+}
+
+// The candidate and the stopped installer use the same planner. Both ledger
+// views classify ordinary milestones at the final generation, never at an
+// intermediate generation the candidate need not support for normal service.
+func (r Registry) resolveMigrationRange(policy db.CompatibilityPolicy, from, live int64, fresh bool, receipts []db.MigrationReceipt,
+	classify func(db.CompatibilityPolicy, int64) (db.Compatibility, error)) ([]MigrationUnit, error) {
+	if err := validatePredecessor(policy.Track, from); err != nil {
 		return nil, err
 	}
-	live := ledger.Generation(policy.Track)
-	target := max(live, fromGeneration+1)
-	// Only the final generation must support service. A truly empty database
-	// starts through Open at Write.Min and has no controlled history to migrate.
-	if err := ledger.RequireWritableAt(policy, target); err != nil || ledger.Fresh() {
+	target := max(live, from+1)
+	result, err := classify(policy, target)
+	if err != nil || fresh {
 		return nil, err
 	}
-	steps, err := r.resolveSteps(policy.Track, ledger.Receipts(policy.Track), target)
-	if err != nil || len(steps) == 0 {
+	if !result.Writable {
+		return nil, fmt.Errorf("%w: %s generation %d, missing milestones %v", db.ErrUnsupportedGeneration, policy.Track, target, result.MissingMigrations)
+	}
+	steps, err := r.resolveSteps(policy.Track, receipts, target)
+	if err != nil {
 		return nil, err
 	}
-	// Matches checks the part-aware ledger, ordinary history and first step's milestones
-	// at the real generation. Later steps also require their explicit milestones
-	// on entry. Ordinary SQL covered by a cutoff belongs to the transaction.
-	if !steps[0].migration.Matches(ledger) {
-		return nil, fmt.Errorf("%w: %s/%s cannot start at generation %d", db.ErrMigrationPrerequisite, policy.Track, steps[0].ID(), live)
+	if int64(len(steps)) != target-live {
+		return nil, fmt.Errorf("%w: %s receipts disagree with generation %d", db.ErrMigrationPrerequisite, policy.Track, live)
 	}
-	for _, unit := range steps[1:] {
-		for _, name := range unit.migration.RequiredMigrations {
-			if !ledger.HasMigration(policy.Track, name) {
-				return nil, fmt.Errorf("%w: %s/%s requires %s", db.ErrMigrationPrerequisite, policy.Track, unit.ID(), name)
-			}
+	for _, unit := range steps {
+		if len(unit.migration.RequiredMigrations) == 0 {
+			continue
+		}
+		policy.RequiredMigrations = unit.migration.RequiredMigrations
+		if check, err := classify(policy, target); err != nil || !check.Writable {
+			return nil, fmt.Errorf("%w: %s/%s requires %v", db.ErrMigrationPrerequisite, policy.Track, unit.ID(), check.MissingMigrations)
 		}
 	}
 	return steps, nil

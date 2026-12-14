@@ -94,9 +94,10 @@ func TestCandidatePreflightChecksProjectedMilestones(t *testing.T) {
 		{"legacy generation-only caller", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			request := publishedCandidateRequest(t, proto.Protocol, generations+tc.facts)
+			const source = `{"format":1,"hub_from_generation":1}`
+			request := fmt.Sprintf(`{"format":1,"policy":%s,"snapshot":{"build":10,"protocol":%d%s}}`, source, proto.Protocol, generations+tc.facts)
 			var out bytes.Buffer
-			err := upgrade.ServeHubPreflightWithChecks(t.Context(), strings.NewReader(request), &out, 10, upgrade.HubMigrationRegistry(), compatibility, nil)
+			err := upgrade.ServeHubPreflightWithRegistry(t.Context(), strings.NewReader(request), &out, 10, []byte(source), upgrade.HubMigrationRegistry(), compatibility)
 			if err != nil {
 				t.Fatal(err)
 			}

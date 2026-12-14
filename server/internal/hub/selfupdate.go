@@ -176,6 +176,7 @@ type updater struct {
 	developmentStarted  time.Time
 	upgradeStatus       *proto.HubUpgradeStatus // immutable snapshot, protected by mu
 	upgradeFor          *update.Published       // the selection the checks belong to
+	upgradeBridge       *string                 // nil for ordinary checks, empty for a bridge without a verified version
 	upgradeProblem      string                  // localized key for a declared check that could not run
 	clientConfirmation  *clientConfirmation
 	lastClientNotice    map[clientImpact]struct{}
@@ -1033,6 +1034,7 @@ type updateView struct {
 	Channel          string                    `json:"channel"`
 	CanUpdate        bool                      `json:"can_update"`
 	Why              string                    `json:"why_not,omitempty"`
+	BridgeVersion    *string                   `json:"bridge_version,omitempty"`
 	Latest           *latestView               `json:"latest,omitempty"`
 	State            string                    `json:"state"`
 	Progress         string                    `json:"progress,omitempty"`
@@ -1190,7 +1192,10 @@ func (u *updater) viewIn(l i18n.Lang) updateView {
 	v.State = controlledUpdateState(v.State, v.Upgrade)
 	if v.Upgrade != nil && v.Upgrade.Attempt == nil && v.Upgrade.Risk == proto.HubUpgradeRiskHardBlock {
 		v.Error = su(l, "upgrade_checks_blocked")
-		if u.upgradeProblem != "" {
+		if u.upgradeBridge != nil {
+			v.BridgeVersion = u.upgradeBridge
+			v.Error = i18n.Localize(installupgrade.BridgeMessage(*u.upgradeBridge), l)
+		} else if u.upgradeProblem != "" {
 			v.Error = su(l, u.upgradeProblem)
 		}
 		v.CanUpdate, v.Why = false, v.Error

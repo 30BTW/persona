@@ -105,7 +105,14 @@ func inspectUpgradeWithContract(ctx context.Context, home string, declaration fu
 		}
 	}
 	for _, active := range databases.startupTracks() {
-		result, err := active.ledger.ClassifyAt(compatibility(active.track), active.generation)
+		window := compatibility(active.track)
+		if active.generation-active.ledger.Generation(active.track) > 1 {
+			if _, err := hubCutoverRegistry().ResolveMigrationRange(window, active.generation-1, active.ledger); err != nil {
+				return incompatibleStart, i18n.Err("upgrade-recovery.check_predecessor")
+			}
+			continue
+		}
+		result, err := active.ledger.ClassifyAt(window, active.generation)
 		if err != nil {
 			return unknownStart, i18n.Err("upgrade-recovery.check_declaration")
 		}
