@@ -283,6 +283,9 @@ internal fun ChatActions.inGroup(names: GroupNames): ChatActions {
                 is AgentStartResult.Created -> AgentStartResult.Created(names.session(r.session))
                 else -> r
             }
+        override suspend fun questionReads(session: SessionKey) = source.questionReads(names.raw(session))
+        override suspend fun markQuestionsRead(session: SessionKey, ids: List<String>) =
+            source.markQuestionsRead(names.raw(session), ids)
     }
 }
 

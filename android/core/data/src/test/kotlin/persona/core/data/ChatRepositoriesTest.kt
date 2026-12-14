@@ -563,13 +563,31 @@ class ChatRepositoriesTest {
         assertEquals(reply.id, transport.imageItemId)
         // #5305: forking the shown reply sends the node its transcript id.
         var forkedAt: String? = null
-        repository.trackActions(object : ChatActions {
+        var readsLoadedFor: SessionKey? = null
+        var readsMarked: Pair<SessionKey, List<String>>? = null
+        val trackedActions = repository.trackActions(object : ChatActions {
             override suspend fun isMuted(session: Session) = false
             override suspend fun execute(session: Session, action: ChatAction) = ChatActionResult.Done
             override suspend fun verify(session: Session, action: ChatAction) = ChatActionResult.Done
             override suspend fun fork(session: Session, atItemId: String) = "forked".also { forkedAt = atItemId }
-        }).fork(Session(key.machineId, key.sessionId), draftId)
+            override suspend fun questionReads(session: SessionKey): QuestionReadsResult<QuestionReadsSnapshot> {
+                readsLoadedFor = session
+                return QuestionReadsResult.Ok(QuestionReadsSnapshot("2026-11-01T09:00:00Z", listOf("q1")))
+            }
+            override suspend fun markQuestionsRead(session: SessionKey, ids: List<String>): QuestionReadsResult<Unit> {
+                readsMarked = session to ids
+                return QuestionReadsResult.Ok(Unit)
+            }
+        })
+        trackedActions.fork(Session(key.machineId, key.sessionId), draftId)
         assertEquals(reply.id, forkedAt)
+        assertEquals(
+            QuestionReadsResult.Ok(QuestionReadsSnapshot("2026-11-01T09:00:00Z", listOf("q1"))),
+            trackedActions.questionReads(key),
+        )
+        assertEquals(QuestionReadsResult.Ok(Unit), trackedActions.markQuestionsRead(key, listOf("q2")))
+        assertEquals(key, readsLoadedFor)
+        assertEquals(key to listOf("q2"), readsMarked)
 
         event(ScreenEvent(key.machineId, key.sessionId, "屏幕内容", "working"))
         val screenId = snapshot.items.last().id

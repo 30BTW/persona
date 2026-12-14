@@ -148,6 +148,7 @@ fun ChatScreen(
         val local by (storage?.localStorage ?: remember { kotlinx.coroutines.flow.MutableStateFlow<ChatStorageSnapshot?>(null) })
             .collectAsStateWithLifecycle()
         val scopedReadingKey = readingKey ?: local?.let { ChatReadingKey(it.scope, sessionKey.path) }
+        val questionReads = rememberChatQuestionReads(chrome.actions.takeUnless { historyReadOnly })
         key(sessionKey, scopedReadingKey) {
             val readOnlyRefusal = androidx.compose.ui.res.stringResource(R.string.chat_read_only_history)
             val pageSender = remember(sender, historyReadOnly) { if (historyReadOnly) ReadOnlyMessageSender(sender, readOnlyRefusal) else sender }
@@ -165,6 +166,7 @@ fun ChatScreen(
                     historyReadOnly = historyReadOnly, historyFooter = historyFooter,
                     historySession = historySession, healthChat = healthChat,
                     onLatestItemChanged = onLatestItemChanged,
+                    questionReads = questionReads,
                 ),
             )
         }
@@ -206,6 +208,7 @@ private class ChatPageInputs(
     val historySession: Session?,
     val healthChat: Boolean,
     val onLatestItemChanged: ((Item?) -> Unit)?,
+    val questionReads: QuestionReadsSynchronizer?,
 )
 
 @Stable
@@ -480,6 +483,7 @@ private class ChatPageContext(
     val liveAnswerId: String?,
     val replyUsage: Map<String, ReplyUsageView>,
     val starredChat: StarredChatContext,
+    val onQuestionReadJump: (String) -> Unit,
 ) {
     val key: SessionKey get() = inputs.key
     val session: Session? get() = pageSession.session
@@ -1041,6 +1045,23 @@ private fun ChatPage(inputs: ChatPageInputs) {
         persona = renderStyle == ChatRenderStyle.Assistant, hideAnswerId = liveAnswerId, catalog = chrome.actions,
     )
     val starredChat = rememberStarredChat(key, renderStyle, session, personaName, viewSnapshot.canonicalItemIds)
+    val questionReadsActive = lifecycle == Lifecycle.State.RESUMED && !pageCovered && !readOnly && !rewindEdit.branchView.viewingHistory
+    val onQuestionReadJump = rememberChatQuestionReadsEffect(
+        key = key,
+        synchronizer = inputs.questionReads,
+        turns = pageProjection.projection.turns,
+        lines = pageLines.lines,
+        liveTurnId = pageProjection.projection.liveTurnId,
+        live = pageAwait.live,
+        streamingItemIds = viewSnapshot.streamingItemIds,
+        liveAnswerId = liveAnswerId,
+        canonicalItemIds = viewSnapshot.canonicalItemIds,
+        list = pageReader.list,
+        virtualReplies = virtualReplies,
+        conversationActive = questionReadsActive,
+        canObserveLayout = questionReadsActive && snapshot.verified && pageHeaderFold.chatList.restored &&
+            !pageHeaderFold.chatList.programmaticScroll && !pageHeaderFold.search.pending && !pageHeaderFold.search.returning,
+    )
     val ctx = ChatPageContext(
         inputs = inputs, actions = actions, saveables = saveables, flags = flags, pageSources = pageSources, pageSession = pageSession,
         snapshot = snapshot, liveItems = liveItems, pageCloseout = pageCloseout, canSend = canSend,
@@ -1064,7 +1085,7 @@ private fun ChatPage(inputs: ChatPageInputs) {
         lastUserId = lastUserId, continueText = continueText, taskState = taskState, pushedDetail = pushedDetail,
         modelActions = modelActions, pageCovered = pageCovered, pageListKeys = pageListKeys, virtualReplies = virtualReplies,
         replacement = replacement, pageLinks = pageLinks, liveAnswerId = liveAnswerId,
-        replyUsage = replyUsage, starredChat = starredChat,
+        replyUsage = replyUsage, starredChat = starredChat, onQuestionReadJump = onQuestionReadJump,
     )
     actions.current = ctx
     flags.timelineFollow.value = actions.onFollowEnd
@@ -1128,6 +1149,7 @@ private fun ChatPage(inputs: ChatPageInputs) {
         navigationKey = navigationKey,
         hasWithheld = hasWithheldState,
         onRevealWithheld = actions.onRevealWithheldTimeline,
+        onJumpToRow = onQuestionReadJump,
     )
     ChatPageBodyHost(ctx)
 }
@@ -2020,6 +2042,7 @@ private fun ChatPageReaderHost(ctx: ChatPageContext, pagePaddingValues: PaddingV
         subagentCards = ctx.pageLines.subagentCards, messageMenu = ctx.messageMenu,
         turnLauncher = ctx.session?.launcher, hasPendingCards = ctx.pageRequests.requests.isNotEmpty(),
         supervisionActivities = ctx.pageLines.assistantPresentation.supervisionActivities,
+        onJumpToRow = ctx.onQuestionReadJump,
     )
 }
 

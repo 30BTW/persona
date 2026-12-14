@@ -488,6 +488,9 @@ class HubChatRepository(
             delegate.startCodexContinuation(session, info, operationId)
         override suspend fun codexContinuationOperation(session: Session, operationId: String) =
             delegate.codexContinuationOperation(session, operationId)
+        override suspend fun questionReads(session: SessionKey) = delegate.questionReads(session)
+        override suspend fun markQuestionsRead(session: SessionKey, ids: List<String>) =
+            delegate.markQuestionsRead(session, ids)
     }
 
     /** The composer shares interruption state with menu actions. Failed requests leave it unchanged. */

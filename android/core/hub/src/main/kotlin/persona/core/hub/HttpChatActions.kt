@@ -319,6 +319,68 @@ class HttpChatActions internal constructor(
         return CodexContinuationReceipt.receiptOutcome(receipt, session.machineId)
     }
 
+    override suspend fun questionReads(session: SessionKey): QuestionReadsResult<QuestionReadsSnapshot> {
+        require(session.machineId.isNotBlank() && session.sessionId.isNotBlank())
+        val path = api("sessions", session.machineId, session.sessionId, "question-reads")
+        return try {
+            request(path, "GET", null).use { response ->
+                if (response.code == 404 || response.code == 405) return QuestionReadsResult.Unsupported
+                if (!response.isSuccessful) throw HubFailure.from(response)
+                val body = response.body?.string().orEmpty()
+                val obj = try {
+                    JsonCodec.parseToJsonElement(body) as? JsonObject
+                } catch (error: SerializationException) {
+                    throw HubFailure(HubError.Protocol, "invalid question-reads payload", cause = error, retryable = true)
+                } ?: throw HubFailure(HubError.Protocol, "invalid question-reads payload", retryable = true)
+                val since = (obj["since"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.contentOrNull?.takeIf(String::isNotBlank)
+                val rawIds = obj["ids"]
+                val ids = when (rawIds) {
+                    null, is JsonNull -> emptyList()
+                    is JsonArray -> rawIds.mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.contentOrNull }
+                    else -> throw HubFailure(HubError.Protocol, "invalid question-reads ids", retryable = true)
+                }
+                QuestionReadsResult.Ok(QuestionReadsSnapshot(since = since, ids = ids))
+            }
+        } catch (failure: HubFailure) {
+            if (failure.status == 404 || failure.status == 405) QuestionReadsResult.Unsupported
+            else throw failure
+        }
+    }
+
+    override suspend fun markQuestionsRead(session: SessionKey, ids: List<String>): QuestionReadsResult<Unit> {
+        require(session.machineId.isNotBlank() && session.sessionId.isNotBlank())
+        if (ids.isEmpty()) return QuestionReadsResult.Ok(Unit)
+        require(ids.size <= QUESTION_READS_MAX_BATCH) { "question-reads batch exceeds $QUESTION_READS_MAX_BATCH" }
+        ids.forEach { id ->
+            require(id.isNotEmpty() && id.toByteArray(Charsets.UTF_8).size <= QUESTION_READS_MAX_ID_BYTES) {
+                "invalid question-read id"
+            }
+        }
+        val path = api("sessions", session.machineId, session.sessionId, "question-reads")
+        val body = buildJsonObject {
+            put("ids", JsonArray(ids.map(::JsonPrimitive)))
+        }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        return try {
+            request(path, "POST", body).use { response ->
+                if (response.code == 404 || response.code == 405) return QuestionReadsResult.Unsupported
+                if (!response.isSuccessful) throw HubFailure.from(response)
+                val raw = response.body?.string().orEmpty()
+                val obj = try {
+                    JsonCodec.parseToJsonElement(raw) as? JsonObject
+                } catch (error: SerializationException) {
+                    throw HubFailure(HubError.Protocol, "invalid question-reads acknowledgement", cause = error, retryable = true)
+                }
+                if (obj?.get("ok")?.let { it as? JsonPrimitive }?.booleanOrNull != true) {
+                    throw HubFailure(HubError.Protocol, "question-reads missing acknowledgement", retryable = true)
+                }
+                QuestionReadsResult.Ok(Unit)
+            }
+        } catch (failure: HubFailure) {
+            if (failure.status == 404 || failure.status == 405) QuestionReadsResult.Unsupported
+            else throw failure
+        }
+    }
+
     override suspend fun info(session: Session): SessionInfo =
         request(api("sessions", session.machineId, session.sessionId, "info"), "GET", null).use {
             if (!it.isSuccessful) throw HubFailure.from(it)

@@ -107,6 +107,7 @@ internal class VirtualChatReplies {
     }
 
     fun hasPlan(lineKey: String, item: Item): Boolean = plans[lineKey]?.itemId == item.id
+    fun tileCount(lineKey: String): Int = plans[lineKey]?.tiles?.size ?: 1
     fun fullText(item: Item): String? = expanded[item.id]
     fun showFullText(item: Item, text: String) { expanded[item.id] = text }
     fun body(lineKey: String): ReplyBody? = plans[lineKey]?.body

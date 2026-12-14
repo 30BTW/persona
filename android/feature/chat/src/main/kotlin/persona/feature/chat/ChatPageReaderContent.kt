@@ -129,6 +129,7 @@ internal fun ChatPageReaderContent(
     onReadEarlierText: (SessionKey, Item) -> Unit,
     hasPendingCards: Boolean = false,
     supervisionActivities: Map<String, persona.core.domain.tasks.SupervisionActivity> = emptyMap(),
+    onJumpToRow: ((String) -> Unit)? = null,
 ) {
     val horizontalPadding = pagePadding
     val res = LocalResources.current
@@ -138,6 +139,7 @@ internal fun ChatPageReaderContent(
     val cardScope = rememberCoroutineScope()
     val jumpLines by rememberUpdatedState(lines)
     val jumpUpdates by rememberUpdatedState(textUpdates)
+    val jumpRead by rememberUpdatedState(onJumpToRow)
     val cardJump: (String, String) -> Unit = remember(chatList, cardScope, virtualReplies) {
         { lineKey, viewKey ->
             cardScope.launch {
@@ -145,10 +147,14 @@ internal fun ChatPageReaderContent(
                 val target = if (item != null && (item.isLongReply(jumpUpdates[item.id]?.text) || virtualReplies.hasPlan(lineKey, item))) {
                     virtualReplies.prepareNavigation(lineKey, item.id, viewKey.substringAfterLast('/').toIntOrNull())
                 } else lineKey
-                if (target == lineKey) chatList.scrollToRecord(lineKey)
-                else {
+                if (target == lineKey) {
+                    chatList.scrollToRecord(lineKey)
+                    jumpRead?.invoke(lineKey)
+                } else {
                     withFrameNanos { }
-                    chatList.scrollToEntry(ChatListEntry(target), alignTop = true)
+                    if (chatList.scrollToEntry(ChatListEntry(target), alignTop = true)) {
+                        jumpRead?.invoke(lineKey)
+                    }
                 }
             }
         }

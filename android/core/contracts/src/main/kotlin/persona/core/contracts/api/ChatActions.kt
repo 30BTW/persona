@@ -6,6 +6,7 @@ import persona.core.contracts.ModelPrice
 import persona.core.contracts.QueueEdit
 import persona.core.contracts.Session
 import persona.core.contracts.SessionInfo
+import persona.core.contracts.SessionKey
 
 sealed interface ChatAction {
     data object Interrupt : ChatAction
@@ -162,6 +163,39 @@ interface ChatActions {
     /** Reconcile an unconfirmed Codex continuation start (`GET /api/v1/ops/{operationId}`). */
     suspend fun codexContinuationOperation(session: Session, operationId: String): AgentStartResult =
         throw UnsupportedOperationException("Codex continuation receipt unavailable")
+
+    /**
+     * Load the conversation's per-question read marks (`GET /api/v1/sessions/{mid}/{sid}/question-reads`,
+     * docs/protocol/protocol.md "Question reads", #18592). Older hubs without the route (HTTP 404/405) return
+     * [QuestionReadsResult.Unsupported]; transient network or server errors throw.
+     */
+    suspend fun questionReads(session: SessionKey): QuestionReadsResult<QuestionReadsSnapshot> =
+        QuestionReadsResult.Unsupported
+
+    /**
+     * Record completed answers as read (`POST /api/v1/sessions/{mid}/{sid}/question-reads`, at most
+     * [QUESTION_READS_MAX_BATCH] ids per request). Older hubs without the route (HTTP 404/405) return
+     * [QuestionReadsResult.Unsupported]; transient network or server errors throw.
+     */
+    suspend fun markQuestionsRead(session: SessionKey, ids: List<String>): QuestionReadsResult<Unit> =
+        QuestionReadsResult.Unsupported
+}
+
+/** Server limits for `POST /api/v1/sessions/{mid}/{sid}/question-reads`. */
+const val QUESTION_READS_MAX_BATCH = 200
+const val QUESTION_READS_MAX_ID_BYTES = 256
+
+/** Per-question read marks loaded from the hub for a conversation. */
+@kotlinx.serialization.Serializable
+data class QuestionReadsSnapshot(
+    val since: String? = null,
+    val ids: List<String> = emptyList(),
+)
+
+/** Outcome of a hub `question-reads` call: either a value or HTTP 404/405 (older hub / unsupported route). */
+sealed interface QuestionReadsResult<out T> {
+    data class Ok<T>(val value: T) : QuestionReadsResult<T>
+    data object Unsupported : QuestionReadsResult<Nothing>
 }
 
 /** What "Rewind to here" restores: the conversation alone, or the files changed after the message too. */

@@ -429,39 +429,10 @@ internal class MergedShellServices(private val stacks: GroupStacks) {
     val files: SessionFiles = routedFiles { stacks.of(it)?.files }
     val skillCatalog: SkillCatalogApi = routedSkillCatalog { stacks.of(it)?.skillCatalog }
 
-    val actions: ChatActions = object : ChatActions {
-        private fun of(session: Session) = stacks.of(session.machineId)?.actions ?: throw HubFailure(HubError.NoNetwork)
-        override suspend fun isMuted(session: Session) = of(session).isMuted(session)
-        override suspend fun execute(session: Session, action: ChatAction) = of(session).execute(session, action)
-        override suspend fun verify(session: Session, action: ChatAction) = of(session).verify(session, action)
-        override suspend fun continueStart(session: Session, choice: String) = of(session).continueStart(session, choice)
-        override suspend fun editQueue(session: Session, keep: List<Int>) = of(session).editQueue(session, keep)
-        override suspend fun sendQueuedNow(session: Session) = of(session).sendQueuedNow(session)
-        override suspend fun retryUndelivered(session: Session, messageId: String) = of(session).retryUndelivered(session, messageId)
-        override suspend fun deleteUndelivered(session: Session, messageId: String) = of(session).deleteUndelivered(session, messageId)
-        override suspend fun info(session: Session) = of(session).info(session)
-        override suspend fun completeRow(session: Session) = of(session).completeRow(session)
-        override suspend fun completeRow(session: Session, includeArchived: Boolean) =
-            of(session).completeRow(session, includeArchived)
-        override suspend fun childRows(session: Session) = of(session).childRows(session)
-        override suspend fun childPage(session: Session, since: String?) = of(session).childPage(session, since)
-        override suspend fun interactionHistory(session: Session) = of(session).interactionHistory(session)
-        override suspend fun restoreModel(session: Session) = of(session).restoreModel(session)
-        override suspend fun catalogPrices(ids: List<String>): Map<String, ModelPrice?> {
-            val stack = stacks.selected.value ?: stacks.stacks.value.firstOrNull() ?: throw HubFailure(HubError.NoNetwork)
-            return stack.actions.catalogPrices(ids)
-        }
-        override suspend fun fork(session: Session, atItemId: String) = of(session).fork(session, atItemId)
-        override suspend fun rewind(session: Session, target: RewindTarget, restore: RewindRestore) = of(session).rewind(session, target, restore)
-        override suspend fun sendEditedMessage(
-            session: Session,
-            text: String,
-            clientMessageId: String,
-            editGroupId: String?,
-            reuseImagesFromItemId: String?,
-            clearDraft: String?,
-        ) = of(session).sendEditedMessage(session, text, clientMessageId, editGroupId, reuseImagesFromItemId, clearDraft)
-    }
+    val actions: ChatActions = routedChatActions(
+        lookup = { machineId -> stacks.of(machineId)?.actions },
+        catalogTarget = { (stacks.selected.value ?: stacks.stacks.value.firstOrNull())?.actions },
+    )
 
     /** Every group's dashboard in one; [plain] builds the API of one group's connection (null while it has no route). */
     fun metrics(plain: (GroupStack) -> MachineMetricsApi?): MachineMetricsApi = object : MachineMetricsApi {
@@ -550,6 +521,51 @@ internal fun routedTerminalPanes(
  * [MergedShellServices.skillCatalog]: routes every [SkillCatalogApi] call to the hub group owning [machineId]
  * with its un-namespaced machine id (`GroupKeys.raw`). No open group fails as offline so calls never cross hubs.
  */
+internal fun routedChatActions(
+    lookup: (machineId: String) -> ChatActions?,
+    catalogTarget: () -> ChatActions? = { lookup("") },
+): ChatActions = object : ChatActions {
+    private fun of(machineId: String) = lookup(machineId) ?: throw HubFailure(HubError.NoNetwork)
+    override suspend fun isMuted(session: Session) = of(session.machineId).isMuted(session)
+    override suspend fun execute(session: Session, action: ChatAction) = of(session.machineId).execute(session, action)
+    override suspend fun verify(session: Session, action: ChatAction) = of(session.machineId).verify(session, action)
+    override suspend fun continueStart(session: Session, choice: String) = of(session.machineId).continueStart(session, choice)
+    override suspend fun editQueue(session: Session, keep: List<Int>) = of(session.machineId).editQueue(session, keep)
+    override suspend fun sendQueuedNow(session: Session) = of(session.machineId).sendQueuedNow(session)
+    override suspend fun retryUndelivered(session: Session, messageId: String) = of(session.machineId).retryUndelivered(session, messageId)
+    override suspend fun deleteUndelivered(session: Session, messageId: String) = of(session.machineId).deleteUndelivered(session, messageId)
+    override suspend fun info(session: Session) = of(session.machineId).info(session)
+    override suspend fun completeRow(session: Session) = of(session.machineId).completeRow(session)
+    override suspend fun completeRow(session: Session, includeArchived: Boolean) =
+        of(session.machineId).completeRow(session, includeArchived)
+    override suspend fun childRows(session: Session) = of(session.machineId).childRows(session)
+    override suspend fun childPage(session: Session, since: String?) = of(session.machineId).childPage(session, since)
+    override suspend fun interactionHistory(session: Session) = of(session.machineId).interactionHistory(session)
+    override suspend fun restoreModel(session: Session) = of(session.machineId).restoreModel(session)
+    override suspend fun catalogPrices(ids: List<String>): Map<String, ModelPrice?> =
+        (catalogTarget() ?: throw HubFailure(HubError.NoNetwork)).catalogPrices(ids)
+    override suspend fun fork(session: Session, atItemId: String) = of(session.machineId).fork(session, atItemId)
+    override suspend fun rewind(session: Session, target: RewindTarget, restore: RewindRestore) = of(session.machineId).rewind(session, target, restore)
+    override suspend fun sendEditedMessage(
+        session: Session,
+        text: String,
+        clientMessageId: String,
+        editGroupId: String?,
+        reuseImagesFromItemId: String?,
+        clearDraft: String?,
+    ) = of(session.machineId).sendEditedMessage(session, text, clientMessageId, editGroupId, reuseImagesFromItemId, clearDraft)
+    override suspend fun codexTakeoverInfo(session: Session) = of(session.machineId).codexTakeoverInfo(session)
+    override suspend fun codexTakeover(session: Session, token: String, confirmStop: Boolean) =
+        of(session.machineId).codexTakeover(session, token, confirmStop)
+    override suspend fun startCodexContinuation(session: Session, info: CodexTakeoverInfo, operationId: String) =
+        of(session.machineId).startCodexContinuation(session, info, operationId)
+    override suspend fun codexContinuationOperation(session: Session, operationId: String) =
+        of(session.machineId).codexContinuationOperation(session, operationId)
+    override suspend fun questionReads(session: SessionKey) = of(session.machineId).questionReads(session)
+    override suspend fun markQuestionsRead(session: SessionKey, ids: List<String>) =
+        of(session.machineId).markQuestionsRead(session, ids)
+}
+
 internal fun routedSkillCatalog(lookup: (machineId: String) -> SkillCatalogApi?): SkillCatalogApi = object : SkillCatalogApi {
     private fun of(machineId: String) = lookup(machineId) ?: throw HubFailure(HubError.NoNetwork)
     override suspend fun sessionSkills(machineId: String, sessionId: String): SkillCatalogResponse? =

@@ -98,9 +98,11 @@ internal fun searchVisibleLines(lines: List<ChatLine>, itemId: String?): List<Ch
 internal fun ChatSearchNavigation(
     search: ChatSearchState, list: ChatListState, lines: List<ChatLine>, foldFailed: Set<String> = emptySet(),
     navigationKey: suspend (String) -> String = { it },
+    onJumpToRow: ((String) -> Unit)? = null,
 ) {
     val resources = LocalResources.current
     val resolve by rememberUpdatedState(navigationKey)
+    val jumpRead by rememberUpdatedState(onJumpToRow)
     LaunchedEffect(search.pending, search.selected, lines, foldFailed) {
         val hit = search.selected ?: return@LaunchedEffect
         if (!search.pending) return@LaunchedEffect
@@ -118,6 +120,7 @@ internal fun ChatSearchNavigation(
                 if (list.scrollToEntry(ChatListEntry(target), alignTop = true)) {
                     search.pending = false
                     search.highlight = step.rowId
+                    jumpRead?.invoke(step.rowId)
                 }
             }
         }
