@@ -1474,9 +1474,12 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   the root reaches it through `s.models()` (`models_wire.go`, with its `Host`), which makes it for a `Service` a test
   builds as a literal too. It still registers its routes itself through `Host.Handle`, as they were before the move.
   The start routes joined it later (#7891): the Agent presets a computer can start
-  (`GET /api/v1/assistant/worker-presets`, `server/internal/assistant/models/start_preset_routes.go`), which the root's
-  Agent-to-Agent overviews also read through `MachinePresets`, and a launcher's start options
-  (`server/internal/assistant/models/session_start_options.go`); the root's `New` registers both through `s.models()`.
+  (`GET /api/v1/assistant/worker-presets`, `server/internal/assistant/models/start_preset_routes.go`), and a
+  launcher's start options (`server/internal/assistant/models/session_start_options.go`); the root's `New` registers
+  both through `s.models()`. So did the Agent presets Agents read before they start one
+  (`server/internal/assistant/models/agent_presets.go`): `dispatch_read`'s overview and `a2a_sessions`' computers,
+  read through `MachinePresets`, and where an `a2a_send` launch's card says it goes. The root keeps the forwarders
+  `dispatch.go` calls and passes `a2a_sessions` its own check of which computers Agent-to-Agent may reach.
   The root's integration tests of these clusters stay in the root while they need the root's own code or state; the
   hooks they seed and read its state through, and the two rediscovery waits the root's `TestMain` shortens, are its
   `hooks.go`. The 147 tests of those clusters that need no root production code are internal tests of the component,

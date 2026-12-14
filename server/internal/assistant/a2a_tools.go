@@ -156,7 +156,7 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 		kept, _ = a2adirectory.CapToBytes(kept, a2adirectory.MaxPeerJSONBytes)
 		return a2adirectory.SessionsResponse(
 			a.CatalogOnly, a.Presets, scope, kept, total, len(kept), truncated,
-			s.a2aComputers(ctx, cfg, a.Machine),
+			s.models().A2AComputers(ctx, cfg, a.Machine, s.a2aMachineAllowed),
 			dispatchlimit.Advertised(s.hello(ctx).Agents.Dispatch.Limit()),
 		), nil
 	case "a2a_read":
@@ -203,7 +203,7 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 					if err := s.resolveA2ALaunch(ctx, cfg, c.Ref, a.a2aRef, a.Context, launch); err != nil {
 						return nil, err
 					}
-					where = s.a2aLaunchWhere(ctx, launch)
+					where = models.LaunchWhere(s.lang(ctx), launch.CWD, launch.Tier, launch.Resolved)
 				}
 				if err := s.a2aConfirm(ctx, c.Ref, a.a2aRef, launch != nil, where, a.Text, args); err != nil {
 					return nil, err

@@ -53,7 +53,7 @@ internal/assistant/kblark app-exported-record Minute #13449
 internal/assistant/kblark app-exported-record Result #13449
 internal/assistant/kernel app-exported-record 1
 internal/assistant/knowledge app-exported-record 1
-internal/assistant/models app-exported-record 85
+internal/assistant/models app-exported-record 86
 internal/assistant/models app-named-primitive 1
 internal/assistant/navprefs app-exported-record 4
 internal/assistant/northstar app-exported-record 11

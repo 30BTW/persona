@@ -36,6 +36,17 @@ func (s *Service) routeOrcaChat(ctx context.Context, m Device, own models.StartP
 	return s.models().RouteOrcaChat(ctx, m, own, params, agent)
 }
 
+// presetsOn and writePresets are the models' PresetsOn and WritePresets (models/agent_presets.go), under the names
+// dispatch.go's overview for dispatch_read calls them by; a2aComputer is the models' A2AComputer, a row of
+// a2a_sessions' computers.
+func (s *Service) presetsOn(ctx context.Context, machines []Device) models.Presets {
+	return s.models().PresetsOn(ctx, machines)
+}
+
+var writePresets = models.WritePresets
+
+type a2aComputer = models.A2AComputer
+
 // modelsHost is the models component's Host: the Service it forwards to, held in a field (platform_host.go says why).
 type modelsHost struct {
 	platform.Base
