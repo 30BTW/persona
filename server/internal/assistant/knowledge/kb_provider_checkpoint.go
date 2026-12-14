@@ -26,79 +26,45 @@ func (c *Component) kbHistoryCheckpoint(ctx context.Context, b assistantwire.KBI
 	return engine, cp, ok
 }
 
-// historyCheckpoint resolves the binding's exact connector/chat and returns the wire projection.
+// Match the raw chat and filing as well as the normalized archive path. Only
+// the public progress fields leave the host, never a cursor or chat identity.
 func lookupHistoryCheckpoint(e *kb.Engine, cfg *assistantwire.KBHistory, binding assistantwire.KBImportProvider, day string, now time.Time) (wire.KBImportCheckpointResult, bool) {
 	connector := binding.Connector.String()
 	chatID := kb.ChatID(binding.FiledAs, string(binding.SourceID))
-	cp, ok := historyCheckpointForChat(e, cfg, connector, binding.FiledAs, string(binding.SourceID), chatID, day, now)
-	if !ok {
-		return wire.KBImportCheckpointResult{}, false
-	}
-	// The caller rechecks the installation binding; the projection also proves the matched plan chat is exactly the
-	// bound source chat and filing (the old module seam's wrapper check).
-	if cp.SourceID != string(binding.SourceID) || cp.FiledAs != binding.FiledAs {
-		return wire.KBImportCheckpointResult{}, false
-	}
-	return wire.KBImportCheckpointResult{
-		Approval: cp.Approval,
-		State:    wire.KBImportState(cp.State),
-		Read:     cp.Read,
-		Written:  cp.Written,
-	}, true
-}
-
-// historyCheckpoint is the progress of one owner-approved chat. SourceID and FiledAs are checked against the host's
-// installation binding before any result is sent.
-type historyCheckpointView struct {
-	State    string
-	Read     int
-	Written  int
-	Approval string
-	SourceID string `json:"-"`
-	FiledAs  string `json:"-"`
-}
-
-// historyCheckpointForChat reads the host importer's durable progress for an exact chat. A missing plan, a stopped
-// import or an ambiguous archive identity all withhold the projection.
-func historyCheckpointForChat(e *kb.Engine, cfg *assistantwire.KBHistory, connector, bindingFiledAs, bindingSourceID, chatID, day string, now time.Time) (historyCheckpointView, bool) {
 	if e == nil || e.Store == nil || e.Store.ReadOnly() || cfg == nil || !cfg.On() || connector == "" ||
 		connector != kb.SafeID(connector) || chatID == "" || chatID != kb.SafeID(chatID) {
-		return historyCheckpointView{}, false
+		return wire.KBImportCheckpointResult{}, false
 	}
 	if _, ok := cfg.Source(connector); !ok {
-		return historyCheckpointView{}, false
+		return wire.KBImportCheckpointResult{}, false
 	}
 	if _, stopped := kb.ReadHistoryStop(e.Store.Dir); stopped {
-		return historyCheckpointView{}, false
+		return wire.KBImportCheckpointResult{}, false
 	}
 	p, ok, err := kb.LoadHistoryPlan(e.Store.Dir, connector)
 	if err != nil || !ok || p.Source() != connector {
-		return historyCheckpointView{}, false
+		return wire.KBImportCheckpointResult{}, false
 	}
 	sel, ret := e.HistorySelection()
-	facts, need, ok := p.ApprovedChat(sel, ret, chatID)
-	if !ok {
-		return historyCheckpointView{}, false
+	archived, exists := e.Store.Chat(chatID)
+	facts, need, ok := p.ApprovedChat(sel, ret, chatID, archived)
+	if !ok || facts.ID != string(binding.SourceID) || facts.Source != binding.FiledAs {
+		return wire.KBImportCheckpointResult{}, false
 	}
 	cID, filed := facts.ID, facts.Source
-	archived, exists := e.Store.Chat(chatID)
-	if exists && (archived.ID != chatID || archived.Source != filed || archived.SourceID != cID ||
-		archived.Connector != connector && !(archived.Connector == "" && filed == connector)) {
-		return historyCheckpointView{}, false
-	}
 	if day != "" {
 		// Sent markers cover only the owner's messages. Other message rules (such as mentions) may retain this chat
 		// for a longer time. Judge the owner's marker with the same per-source history view as the read plan.
 		mine := sel.HistoryEvaluate(ret, connector, facts, kb.MessageFacts{Mine: true})
 		if !mine.Store || mine.Days <= 0 {
-			return historyCheckpointView{}, false
+			return wire.KBImportCheckpointResult{}, false
 		}
 		zone := e.Store.Zone()
 		today := now.In(zone)
 		date, err := time.ParseInLocation(time.DateOnly, day, zone)
 		if !exists || err != nil || date.Format(time.DateOnly) != day || day > today.Format(time.DateOnly) ||
 			day < today.AddDate(0, 0, -min(need.Days, mine.Days)).Format(time.DateOnly) {
-			return historyCheckpointView{}, false
+			return wire.KBImportCheckpointResult{}, false
 		}
 	}
 	// Hash only the approval's identity, never the moving cursor or message data.
@@ -108,10 +74,10 @@ func historyCheckpointForChat(e *kb.Engine, cfg *assistantwire.KBHistory, connec
 		Need                        kb.ReadPlan
 	}{connector, filed, cID, p.GeneratedAt(), *p.ApprovedAt(), need})
 	sum := sha256.Sum256(data)
-	out := historyCheckpointView{State: "pending", Approval: hex.EncodeToString(sum[:]), SourceID: cID, FiledAs: filed}
+	out := wire.KBImportCheckpointResult{State: wire.KBImportStatePending, Approval: hex.EncodeToString(sum[:])}
 	st, exists, err := e.Store.HistoryState(chatID)
 	if err != nil {
-		return historyCheckpointView{}, false
+		return wire.KBImportCheckpointResult{}, false
 	}
 	if !exists {
 		return out, true
@@ -122,13 +88,13 @@ func historyCheckpointForChat(e *kb.Engine, cfg *assistantwire.KBHistory, connec
 		(st.Connector == "" || st.SourceID == "") && archived == nil ||
 		st.Plan == nil || !st.Plan.Read || st.Plan.Wider(need) || need.Wider(*st.Plan) ||
 		st.Read < 0 || st.Written < 0 {
-		return historyCheckpointView{}, false
+		return wire.KBImportCheckpointResult{}, false
 	}
 	switch st.State {
 	case kb.HistoryRunning, kb.HistoryPaused, kb.HistoryDone, kb.HistoryError, kb.HistoryUnreadable:
-		out.State, out.Read, out.Written = st.State, st.Read, st.Written
+		out.State, out.Read, out.Written = wire.KBImportState(st.State), st.Read, st.Written
 		return out, true
 	default:
-		return historyCheckpointView{}, false
+		return wire.KBImportCheckpointResult{}, false
 	}
 }

@@ -234,6 +234,10 @@ func (h *Manager) kbHistoryCall(ctx context.Context, p assistantwire.AppCall) (j
 			return nil, true, err
 		}
 	}
+	if h.connectors == nil {
+		return nil, true, errArchiveOff
+	}
+	revision := h.connectors.ArchiveRevision(params.ID)
 	if _, err := h.kbArchive(ctx, params.ID); err != nil {
 		return nil, true, err
 	}
@@ -281,6 +285,9 @@ func (h *Manager) kbHistoryCall(ctx context.Context, p assistantwire.AppCall) (j
 		return nil, true, err
 	}
 	raw, err := json.Marshal(out)
+	if _, denied := h.kbArchive(ctx, params.ID); denied != nil || h.connectors.ArchiveRevision(params.ID) != revision {
+		return nil, true, errArchiveOff
+	}
 	return raw, true, err
 }
 

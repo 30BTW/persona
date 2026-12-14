@@ -201,7 +201,7 @@ func (p *HistoryPlan) Review(data string, sel *Selection, ret Retention, refresh
 
 // ApprovedChat requires an unambiguous archive identity and an explicit
 // approval for this chat, even when the unlisted group was approved.
-func (p HistoryPlan) ApprovedChat(sel *Selection, ret Retention, chatID string) (ChatFacts, ReadPlan, bool) {
+func (p HistoryPlan) ApprovedChat(sel *Selection, ret Retention, chatID string, archived *Chat) (ChatFacts, ReadPlan, bool) {
 	if w, err := p.Check(sel, ret); err != nil || w.Changed {
 		return ChatFacts{}, ReadPlan{}, false
 	}
@@ -214,6 +214,12 @@ func (p HistoryPlan) ApprovedChat(sel *Selection, ret Retention, chatID string) 
 			}
 			matched = f
 		}
+	}
+	// An old checkpoint may have only a normalized path. Do not hand its
+	// cursor or progress to a different raw chat that shares the path.
+	if archived != nil && (archived.ID != chatID || archived.Source != matched.Source || archived.SourceID != matched.ID ||
+		archived.Connector != p.Source() && !(archived.Connector == "" && matched.Source == p.Source())) {
+		return ChatFacts{}, ReadPlan{}, false
 	}
 	approved, ok := p.record.Approved[matched.ID]
 	if matched.ID == "" || !ok {

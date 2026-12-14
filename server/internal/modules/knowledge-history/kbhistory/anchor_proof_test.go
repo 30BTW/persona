@@ -343,7 +343,12 @@ func TestHistoryNonemptyAroundProof(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ht, w, st := proofFixture(t)
 			st.Positions.Anchors[0].Mine = false
-			w.need.MentionContext = tc.span
+			ht.selection(func(s *kb.Selection) {
+				s.Messages = *historyMessages(t, intPtr(50), intPtr(tc.span), false)
+			})
+			ht.plan(true, nil)
+			sel, ret := Selection(ht.e)
+			w.need = Need(sel, ret, testSource, w.chat)
 			ht.src.hook = func(_ int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
 				if q.Around != "100" {
 					t.Fatalf("query %+v", q)

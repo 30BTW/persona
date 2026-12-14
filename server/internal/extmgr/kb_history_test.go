@@ -20,6 +20,7 @@ type historyExample struct {
 	*sourceExample
 	anchors      bool
 	localAnchors bool
+	onPage       func()
 	queries      []connectorwire.HistoryQuery
 	found        []connectorwire.HistoryAnchorsQuery
 }
@@ -42,6 +43,9 @@ func (h *historyExample) HistoryChats(context.Context) ([]connectorwire.HistoryC
 
 func (h *historyExample) History(ctx context.Context, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error) {
 	h.queries = append(h.queries, q)
+	if h.onPage != nil {
+		h.onPage()
+	}
 	switch q.Chat {
 	case "slow": // answers only when the caller gives up
 		<-ctx.Done()
@@ -197,5 +201,42 @@ func TestKBHistoryTimeoutNotRetried(t *testing.T) {
 	}
 	if len(hist.queries) != 1 {
 		t.Fatalf("the connector was asked %d times, want once", len(hist.queries))
+	}
+}
+
+func TestKBHistoryRevokedDuringPage(t *testing.T) {
+	for _, change := range []string{"archive off", "connector off", "off and on", "replacement"} {
+		t.Run(change, func(t *testing.T) {
+			h := newTestManager(t)
+			h.connectors = connector.NewRegistry(nil)
+			hist := &historyExample{sourceExample: &sourceExample{}}
+			if err := h.addConnector(hist); err != nil {
+				t.Fatal(err)
+			}
+			hist.onPage = func() {
+				var err error
+				switch change {
+				case "archive off", "off and on":
+					err = h.connectors.SetFeed("example", connector.FeedArchive, false)
+					if err == nil && change == "off and on" {
+						err = h.connectors.SetFeed("example", connector.FeedArchive, true)
+					}
+				case "connector off":
+					err = h.connectors.SetEnabled("example", false)
+				case "replacement":
+					_, err = h.connectors.Replace(&historyExample{sourceExample: &sourceExample{}})
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, handled, err := h.kbSourcesCall(t.Context(), assistantwire.AppCall{
+				AppID: assistantwire.AppConnectors, Method: assistantwire.ConnectorsHistory,
+				Params: json.RawMessage(`{"id":"example","query":{"chat":"g1","before":"legacy+2/"}}`),
+			})
+			if !handled || !errors.Is(err, errArchiveOff) || len(out) != 0 || len(hist.queries) != 1 || hist.queries[0].Before != "legacy+2/" {
+				t.Fatalf("retired source returned %s, err %v, requests %+v", out, err, hist.queries)
+			}
+		})
 	}
 }

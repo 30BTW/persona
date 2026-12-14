@@ -234,6 +234,45 @@ func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, mentionPr
 	return out, nearMine, nearMention
 }
 
+// A narrower selection can change how the next page must be read. Give the
+// scheduler the unchanged cursor so it can choose the right mode again.
+var errPageRescheduled = errors.New("history: page selection changed")
+
+// pagePlan checks the exact chat after pacing and again before accepting a
+// reply. STOP keeps its usual boundary (before the next call). A withdrawn
+// source or approval cannot authorize a write or advance the cursor.
+func (d *historyDriver) pagePlan(ctx context.Context, w historyWork) (*Plan, error) {
+	cfg := d.cfg(ctx)
+	if _, ok := cfg.Source(d.source); !cfg.On() || !ok {
+		return nil, halt(false, "not_listed")
+	}
+	e, err := d.eng(ctx)
+	if err != nil {
+		return nil, halt(false, "kb_unavailable")
+	}
+	p, ok, err := LoadPlan(d.data, d.source)
+	if err != nil || !ok || p.Source() != d.source {
+		return nil, halt(false, "not_approved")
+	}
+	sel, ret := Selection(e)
+	archived, _ := e.Store.Chat(w.id)
+	facts, need, ok := p.ApprovedChat(sel, ret, w.id, archived)
+	if !ok {
+		// Let the normal gate persist and report any widening.
+		if err := d.gate(ctx); err != nil {
+			return nil, err
+		}
+		return nil, halt(false, "not_approved")
+	}
+	if facts != chatFacts(d.source, w.chat) {
+		return nil, halt(false, "not_approved")
+	}
+	if need != w.need {
+		return nil, errPageRescheduled
+	}
+	return p, nil
+}
+
 // page reads one page of the chat (one call).
 func (d *historyDriver) page(ctx context.Context, w historyWork, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, Call, error) {
 	pc := d.pagePacer()
@@ -243,7 +282,24 @@ func (d *historyDriver) page(ctx context.Context, w historyWork, q connectorwire
 	}
 	var page connectorwire.HistoryPage
 	c, err := d.call(ctx, pc, "history", w.chat.FiledAs, w.chat.ID, false, func(cctx context.Context) (int, string, string, error) {
+		before, err := d.pagePlan(ctx, w)
+		if err != nil {
+			return 0, "", "", err
+		}
 		p, err := d.src.Page(cctx, d.source, q)
+		// Errors and pace hints never commit a page. In particular, a source
+		// stop still applies to other chats if this chat just lost approval.
+		if err == nil && p.Pace == nil {
+			after, check := d.pagePlan(ctx, w)
+			if check != nil {
+				return 0, "", "", check
+			}
+			// A live requeue renews approval without replacing the listing.
+			// Both checks must still authorize the exact same work.
+			if !before.GeneratedAt().Equal(after.GeneratedAt()) {
+				return 0, "", "", halt(false, "not_approved")
+			}
+		}
 		page = p
 		if p.Fill != "" {
 			if d.info.HistoryFill != "" && p.Fill != d.info.HistoryFill {
@@ -301,6 +357,15 @@ func (d *historyDriver) answered(ctx context.Context, e *kb.Engine, w historyWor
 			return true, false, serr
 		}
 		return true, false, callErr
+	}
+	if c.err != nil && ctx.Err() != nil {
+		return true, false, ctx.Err()
+	}
+	if c.err == errPageRescheduled {
+		return true, false, d.after(ctx, c)
+	}
+	if _, halted := c.err.(*Halt); halted {
+		return true, false, c.err
 	}
 	if c.err != nil {
 		outcome, code := c.Classify()
