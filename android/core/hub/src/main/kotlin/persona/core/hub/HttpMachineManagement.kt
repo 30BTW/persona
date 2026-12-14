@@ -1,8 +1,13 @@
 package persona.core.hub
 
+import persona.core.contracts.Hello
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.Machine
 import persona.core.contracts.MachineLinkSwitch
+import persona.core.contracts.PersonaSessionFilterEvent
+import persona.core.contracts.ServerEvent
+import persona.core.contracts.SessionsListEvent
+import persona.core.contracts.pushManager
 import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.ClaudeSetting
 import persona.core.contracts.api.ClaudeDirsState
@@ -10,8 +15,12 @@ import persona.core.contracts.api.LauncherQuotaAnswer
 import persona.core.contracts.api.HerdrState
 import persona.core.contracts.api.MachineManagement
 import persona.core.contracts.api.MachineMove
+import persona.core.contracts.api.MachinePersonaSessionFilter
+import persona.core.contracts.api.MachinePersonaSessionFilterCodec
+import persona.core.contracts.api.MachinePersonaSessionFilterScope
 import persona.core.contracts.api.MachineRemoveResult
 import persona.core.contracts.api.NO_TERMINAL_ENGINE
+import persona.core.contracts.api.PersonaSessionFilterSignal
 import persona.core.contracts.ComputerApp
 import persona.core.contracts.ComputerAppsAnswer
 import persona.core.contracts.MachineBrowser
@@ -20,6 +29,9 @@ import persona.core.contracts.api.DoctorReport
 import persona.core.contracts.api.UsageAccount
 import persona.core.contracts.api.UsageWindows
 import persona.core.domain.usage.normalizeUsageAccountLabel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -33,14 +45,22 @@ import okhttp3.Response
  */
 class HttpMachineManagement internal constructor(
     private val requestWithHeaders: suspend (String, String, RequestBody?, Map<String, String>, Long?) -> Response,
+    private val events: Flow<ServerEvent>,
 ) : MachineManagement {
     internal constructor(
-        request: suspend (String, String, RequestBody?, Long?) -> Response,
-    ) : this({ path, method, body, _, timeout -> request(path, method, body, timeout) })
+        requestWithHeaders: suspend (String, String, RequestBody?, Map<String, String>, Long?) -> Response,
+    ) : this(requestWithHeaders, emptyFlow())
 
-    constructor(connection: OkHttpHubConnection) : this({ path, method, body, headers, timeout ->
-        connection.request(path, method, body, headers = headers, readTimeoutSeconds = timeout)
-    })
+    internal constructor(
+        request: suspend (String, String, RequestBody?, Long?) -> Response,
+    ) : this({ path, method, body, _, timeout -> request(path, method, body, timeout) }, emptyFlow())
+
+    constructor(connection: OkHttpHubConnection) : this(
+        requestWithHeaders = { path, method, body, headers, timeout ->
+            connection.request(path, method, body, headers = headers, readTimeoutSeconds = timeout)
+        },
+        events = connection.events,
+    )
 
     override suspend fun launchers(machineId: String): List<AgentLauncher> =
         (call(api("machines", machineId, "launchers"), "GET")["launchers"] as? JsonArray).orEmpty()
@@ -119,6 +139,81 @@ class HttpMachineManagement internal constructor(
     override suspend fun botmux(machineId: String): Boolean? = boolSwitch(machineId, "botmux")
 
     override suspend fun setBotmux(machineId: String, on: Boolean): Boolean = setBoolSwitch(machineId, "botmux", on)
+
+    override suspend fun personaSessionFilter(machineId: String, manager: String?): MachinePersonaSessionFilter? {
+        require(machineId.isNotBlank())
+        return try {
+            val body = call(api("machines", machineId, "persona-session-filter"), "GET")
+            MachinePersonaSessionFilterCodec.decodeMachine(body)
+                ?: throw HubFailure(HubError.Protocol, "hub answered persona-session-filter without on", retryable = false)
+        } catch (failure: HubFailure) {
+            if (!isMissingRoute(failure)) throw failure
+            try {
+                val legacyBody = call(legacyPersonaSessionFilterPath(manager), "GET")
+                MachinePersonaSessionFilterCodec.decodeLegacy(legacyBody)
+                    ?: throw HubFailure(HubError.Protocol, "hub answered legacy persona-session-filter without on", retryable = false)
+            } catch (legacyFailure: HubFailure) {
+                if (isMissingRoute(legacyFailure)) null else throw legacyFailure
+            }
+        }
+    }
+
+    override suspend fun setPersonaSessionFilter(
+        machineId: String,
+        on: Boolean,
+        scope: MachinePersonaSessionFilterScope,
+        manager: String?,
+    ): MachinePersonaSessionFilter {
+        require(machineId.isNotBlank())
+        val payload = buildJsonObject { put("on", on) }
+        if (scope == MachinePersonaSessionFilterScope.Hub) {
+            val legacyBody = call(legacyPersonaSessionFilterPath(manager), "PUT", payload)
+            return MachinePersonaSessionFilterCodec.decodeLegacy(legacyBody)
+                ?: throw HubFailure(HubError.Protocol, "hub answered legacy persona-session-filter without on", retryable = false)
+        }
+        return try {
+            val body = call(api("machines", machineId, "persona-session-filter"), "PUT", payload)
+            MachinePersonaSessionFilterCodec.decodeMachine(body)
+                ?: throw HubFailure(HubError.Protocol, "hub answered persona-session-filter without on", retryable = false)
+        } catch (failure: HubFailure) {
+            if (!isMissingRoute(failure)) throw failure
+            val legacyBody = call(legacyPersonaSessionFilterPath(manager), "PUT", payload)
+            MachinePersonaSessionFilterCodec.decodeLegacy(legacyBody)
+                ?: throw HubFailure(HubError.Protocol, "hub answered legacy persona-session-filter without on", retryable = false)
+        }
+    }
+
+    override fun personaSessionFilterChanges(machineId: String, manager: String?): Flow<PersonaSessionFilterSignal> {
+        val expectedManager = pushManager(manager)
+        return events.mapNotNull { event ->
+            when (event) {
+                is PersonaSessionFilterEvent -> {
+                    val targetMachine = event.machineId?.takeIf { it.isNotBlank() }
+                    val matches = if (targetMachine != null) {
+                        targetMachine == machineId
+                    } else {
+                        pushManager(event.manager) == expectedManager
+                    }
+                    if (matches) PersonaSessionFilterSignal.FilterChanged else null
+                }
+                is Hello -> PersonaSessionFilterSignal.Reconnected
+                is SessionsListEvent -> PersonaSessionFilterSignal.SessionsChanged
+                else -> null
+            }
+        }
+    }
+
+    private fun isMissingRoute(failure: HubFailure): Boolean = failure.status == 404 || failure.status == 405
+
+    private fun legacyPersonaSessionFilterPath(manager: String?): String {
+        val trimmed = manager?.trim()?.takeIf { it.isNotEmpty() }
+        val url = HttpUrl.Builder().scheme("https").host("example.com")
+            .addPathSegment("api").addPathSegment("v1")
+            .addPathSegment("machines").addPathSegment("persona-session-filter")
+            .apply { if (trimmed != null) addQueryParameter(ManagerQuery, trimmed) }
+            .build()
+        return if (url.encodedQuery != null) "${url.encodedPath}?${url.encodedQuery}" else url.encodedPath
+    }
 
     override suspend fun setOrcaChatStarts(machineId: String, on: Boolean): Boolean = setBoolSwitch(machineId, "orca-chat-starts", on)
 

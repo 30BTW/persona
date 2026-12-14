@@ -79,6 +79,8 @@ internal fun MachinesScreen(
     }
     // "Also show botmux sessions": read once per machine page; an older hub leaves it unanswered and the page draws no switch.
     if (actions != null && machineId != null) LaunchedEffect(actions, machineId) { actions.loadBotmux(machineId) }
+    MachinePersonaFilterEffects(actions, machineId, machine?.manager)
+    val personaFilter = acting.personaSessionFilter?.takeIf { acting.personaSessionFilterMachineId == machineId }
     val deployLine: @Composable (Machine?) -> Unit = { info ->
         if (info != null && showsDeploy(info)) MachineDeployLine(info, info.id in acting.deployStarting, actions?.let { { it.deploy(info.id) } })
     }
@@ -228,7 +230,10 @@ internal fun MachinesScreen(
         state = listState,
         actions = {
             if (machineId == null && adds && canAdd) JIconButton(PhIcons.Plus, stringResource(ReadinessActionId.AddComputer.label), addComputer)
-            JIconButton(PhIcons.ArrowClockwise, stringResource(R.string.machines_refresh), model::refresh)
+            JIconButton(PhIcons.ArrowClockwise, stringResource(R.string.machines_refresh), onClick = {
+                model.refresh()
+                if (machineId != null) actions?.loadPersonaSessionFilter(machineId, machine?.manager)
+            })
         },
     ) {
         if (state.loading) item("loading") { JLinearProgress(null, Modifier.fillMaxWidth()) }
@@ -296,6 +301,14 @@ internal fun MachinesScreen(
                     canRemoveMachine(machine, hubFeatures, model.sessions.supportsFeature(machine.id, MachineRemoveFeature))
                 })
             item("sessions-title") { JSectionHeader(stringResource(R.string.machines_sessions_title), count = agents.size) }
+            if (personaFilter?.on == true && actions != null) item("persona-session-filter") {
+                MachinePersonaFilterChip(
+                    filter = personaFilter,
+                    saving = acting.personaSessionFilterSaving,
+                    onDismiss = { actions.turnOffPersonaSessionFilter(machineId, machine?.manager) },
+                    modifier = Modifier.padding(bottom = Tokens.Space.m),
+                )
+            }
             if (agents.isEmpty()) item("no-sessions") { JNotice(stringResource(R.string.machines_no_sessions)) }
             val shownAgents = visibleMachineAgents(agents, allAgents)
             items(shownAgents, key = { "session-${it.sessionId}" }, contentType = { "session" }) { session ->

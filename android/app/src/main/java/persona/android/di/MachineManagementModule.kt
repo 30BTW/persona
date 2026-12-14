@@ -74,9 +74,21 @@ object MachineManagementModule {
 
     // The machine ids come from the merged lists: each call goes to the group the id names, on that group's connection.
     // Subscription quota belongs to a hub: every open group's, each on its own hub, as the overview lists every group's machines.
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Provides @Singleton fun machines(stacks: GroupStacks): MachineManagement = mergedMachineManagement(object : MachineRoutes {
         override suspend fun <T> on(machineId: String, call: suspend (MachineManagement) -> T): T =
             stacks.use(GroupKeys.namespaceOf(machineId)) { call(stacks.machines(it).inGroup(it.names)) }
+
+        override fun <T> flowOn(machineId: String, observe: (MachineManagement) -> Flow<T>): Flow<T> {
+            val namespace = GroupKeys.namespaceOf(machineId)
+            return stacks.stacks
+                .map { list -> list.firstOrNull { it.namespace == namespace } }
+                .distinctUntilChanged()
+                .flatMapLatest { stack ->
+                    if (stack == null) emptyFlow()
+                    else observe(stacks.machines(stack).inGroup(stack.names))
+                }
+        }
     }, usage = {
         stacks.stacks.value.map { stack ->
             GroupUsageRead(stack.namespace.orEmpty()) { stacks.use(stack.namespace) { stacks.machines(it).usageWindows() } }

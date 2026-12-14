@@ -313,6 +313,16 @@ internal fun mergedMachineManagement(
         routes.on(machineId) { it.setEngineHosts(machineId, hosts, default) }
     override suspend fun botmux(machineId: String) = routes.on(machineId) { it.botmux(machineId) }
     override suspend fun setBotmux(machineId: String, on: Boolean) = routes.on(machineId) { it.setBotmux(machineId, on) }
+    override suspend fun personaSessionFilter(machineId: String, manager: String?) =
+        routes.on(machineId) { it.personaSessionFilter(machineId, manager) }
+    override suspend fun setPersonaSessionFilter(
+        machineId: String,
+        on: Boolean,
+        scope: MachinePersonaSessionFilterScope,
+        manager: String?,
+    ) = routes.on(machineId) { it.setPersonaSessionFilter(machineId, on, scope, manager) }
+    override fun personaSessionFilterChanges(machineId: String, manager: String?) =
+        routes.flowOn(machineId) { it.personaSessionFilterChanges(machineId, manager) }
     override suspend fun setOrcaChatStarts(machineId: String, on: Boolean) = routes.on(machineId) { it.setOrcaChatStarts(machineId, on) }
     override suspend fun claudeSettings(machineId: String) = routes.on(machineId) { it.claudeSettings(machineId) }
     override suspend fun setClaudeSetting(machineId: String, key: String, value: kotlinx.serialization.json.JsonElement) =
@@ -377,6 +387,7 @@ internal class GroupUsage {
 /** Runs a call on the machine management of the group [machineId] names, in that group's lifetime (GroupStacks.use). */
 internal interface MachineRoutes {
     suspend fun <T> on(machineId: String, call: suspend (MachineManagement) -> T): T
+    fun <T> flowOn(machineId: String, observe: (MachineManagement) -> Flow<T>): Flow<T> = emptyFlow()
 }
 
 /** Terminal, files, chat actions and machine metrics for the shell: each call goes to its machine's group. */

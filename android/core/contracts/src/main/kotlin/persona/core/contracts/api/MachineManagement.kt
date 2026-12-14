@@ -7,6 +7,8 @@ import persona.core.contracts.CoreText
 import persona.core.contracts.Machine
 import persona.core.contracts.MachineLinkSwitch
 import persona.core.contracts.WireSerializer
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.KeepGeneratedSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -88,6 +90,29 @@ interface MachineManagement {
 
     /** `PUT /api/v1/machines/{id}/botmux {"on"}`: saved at once, also while offline; returns the setting in force. */
     suspend fun setBotmux(machineId: String, on: Boolean): Boolean = throw UnsupportedOperationException("botmux switch")
+
+    /**
+     * `GET /api/v1/machines/{id}/persona-session-filter` (with legacy fallback `GET /api/v1/machines/persona-session-filter`
+     * on 404/405, G20 #26746 / #26762). Null when the hub predates both routes (404/405 on both): no filter chip.
+     */
+    suspend fun personaSessionFilter(machineId: String, manager: String? = null): MachinePersonaSessionFilter? = null
+
+    /**
+     * `PUT /api/v1/machines/{id}/persona-session-filter {"on"}` (or legacy `PUT /api/v1/machines/persona-session-filter`
+     * when [scope] is [MachinePersonaSessionFilterScope.Hub] or the per-computer route answers 404/405).
+     */
+    suspend fun setPersonaSessionFilter(
+        machineId: String,
+        on: Boolean,
+        scope: MachinePersonaSessionFilterScope = MachinePersonaSessionFilterScope.Machine,
+        manager: String? = null,
+    ): MachinePersonaSessionFilter = throw UnsupportedOperationException("persona session filter")
+
+    /**
+     * Pushed invalidation stream for [machineId]'s Persona-only session filter (`persona_session_filter`, reconnect `hello`,
+     * and `sessions_list` count refresh hints). Empty when unavailable (demo mode or unit-test fakes).
+     */
+    fun personaSessionFilterChanges(machineId: String, manager: String? = null): Flow<PersonaSessionFilterSignal> = emptyFlow()
 
     /**
      * `PUT /api/v1/machines/{id}/orca-chat-starts {"on"}`: "Start new Agents as Orca chats" (#17650), saved at once, also

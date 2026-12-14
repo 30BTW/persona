@@ -372,6 +372,16 @@ data class AssistantWatchesEvent(val manager: String? = null) : ServerEvent
 data class ModelProfileChangedEvent(val manager: String? = null) : ServerEvent
 
 /**
+ * Broadcast when a computer's (or legacy manager-wide) Persona-only session filter or its hidden-session accounting
+ * changes (`proto.PersonaSessionFilterEventType`, #26244 / #26746). An absent [machineId] applies to the whole [manager].
+ */
+@Serializable
+data class PersonaSessionFilterEvent(
+    @SerialName("machine_id") val machineId: String? = null,
+    val manager: String? = null,
+) : ServerEvent
+
+/**
  * The hub's navigation record changed (`PUT /api/v1/navigation`, docs/protocol/protocol.md "Navigation"):
  * carries the changed fields so every device updates at once.
  */
@@ -544,6 +554,10 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
                 manager = (obj["manager"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content,
             )
             "model_profile" -> input.json.decodeFromJsonElement<ModelProfileChangedEvent>(obj)
+            "persona_session_filter" -> PersonaSessionFilterEvent(
+                machineId = (obj["machine_id"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content,
+                manager = (obj["manager"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content,
+            )
             "navigation" -> NavigationEvent(NavigationWire.decode(JsonObject(obj - "type")))
             "workspace_board" -> decodeWorkspaceBoardEvent(obj)
             "workspace_board_settings" -> decodeWorkspaceBoardSettingsEvent(obj)
@@ -629,6 +643,10 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
                 value.manager?.takeIf(String::isNotBlank)?.let { put("manager", it) }
             }
             is ModelProfileChangedEvent -> "model_profile" to output.json.encodeToJsonElement(value)
+            is PersonaSessionFilterEvent -> "persona_session_filter" to buildJsonObject {
+                value.machineId?.takeIf(String::isNotBlank)?.let { put("machine_id", it) }
+                value.manager?.takeIf(String::isNotBlank)?.let { put("manager", it) }
+            }
             is TaskPlanEvent -> "task_plan" to output.json.encodeToJsonElement(value)
             is AssistantViewEvent -> "assistant_view" to output.json.encodeToJsonElement(value)
             is AssistantViewActionEvent -> "assistant_view_action" to output.json.encodeToJsonElement(value)
