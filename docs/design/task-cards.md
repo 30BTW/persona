@@ -137,76 +137,76 @@ The unified specification for the four conclusion states is in §3.3.
 - Padding: cards on both ends are 16 (iOS `Space.l`, Web `p-4`); gaps 8 / 12 correspond to `Space.s` / `Space.m`, already matching.
 - Font sizes: Web's hard-coded `text-[14.5px] / [13px] / [12px] / [12.5px]` must be consolidated into named tokens (§4), otherwise consistency cannot be checked; the `12.5px` step has no iOS counterpart and is merged into 12 or 13.
 
-## 3. 融合后的卡片结构
+## 3. The merged card structure
 
-### 3.1 计划卡（待开始）
+### 3.1 Plan card (waiting to start)
 
 ```
 ┌──────────────────────────────────────────┐
 │ ☰ Start like this            (label,caption strong, secondary)
-│ ① 任务标题                    (heading / 14.5 semibold)
-│   [机器] [目录] [模型] [权限]  (chip 一行，可换行；只读时权限换成「Read-only」accent)
-│   为什么这样安排              (caption, secondary)
-│   ▸ 验收标准 brief            (折叠，Web 已有，iOS 补)
-│ ② …（多任务：编号 + 分隔线）
+│ ① Task title                 (heading / 14.5 semibold)
+│   [Machine] [Directory] [Model] [Permission]  (one chip row, wraps; in read-only mode the permission chip becomes an accent "Read-only" chip)
+│   Why this arrangement       (caption, secondary)
+│   ▸ Acceptance-criteria brief (folded; already on Web, iOS to add)
+│ ② … (multiple tasks: numbering + divider)
 │ ☐ Start these directly from now on
-├──────────────────────────────────────────┤  ← 吸底
+├──────────────────────────────────────────┤  ← pinned to bottom
 │ [   Start / Start N tasks   ] [Edit] [Don't start]
 └──────────────────────────────────────────┘
 ```
 
-字段顺序以 Web 为准（多出 brief 和工作区），按钮行吸底、主按钮撑满。已开始 / 已放弃后收成一行小字（「Started N tasks」/「Not started · N tasks」），失败的任务另起红色行。
+Field order follows Web (Web also has the brief and workspace); the button row is pinned to the bottom and the primary button fills the width. Once started, or dismissed with Don't start, the card collapses to one small line ("Started N tasks" / "Not started · N tasks"); a failed task gets a separate red line.
 
-### 3.2 执行中的进度行（托盘）和交接卡
+### 3.2 Progress rows of running tasks (tray) and the hand-off card
 
 ```
-进度行：  [状态标记]  标题                              状态字（右列）  ›
-                      第二行：在做什么 / 原因 / 重置时间
-交接卡：  [↳]  标题  [NEW]                                        ↗
-          🕐 11 min · 状态字
-          （失败：Didn't start: <原因>，红色）
+Progress row:  [status mark]  Title          Status word (right column)  ›
+                              Second line: what is being done / reason / reset time
+Hand-off card:  [↳]  Title  [NEW]                                  ↗
+                🕐 11 min · status word
+                (failure: Didn't start: <reason>, in red)
 ```
 
-| 状态 | 标记 | 状态字 / 颜色 | 第二行 |
+| State | Mark | Status word / color | Second line |
 | --- | --- | --- | --- |
-| Working | 转圈（`ai`） | Working，secondary | 在做什么，一行；后台任务数 |
-| Starting | 空心圈 + `caution` 点 | Starting，secondary | PR 号 / 「Starting the agent」 |
-| Needs you | `caution` 实心点 | Needs you，`attention` / `cautionText` | 它在等什么（「Waiting for your answer」或问题本身）；行外圈 1.5 pt `danger` 描边仅在卡片形态下 |
-| Usage limit | 时钟，`caution` | Usage limit，`caution` | 原因 + 重置时间；行尾 ⓘ |
-| Interrupted | ⓘ，`danger` | Interrupted，`danger` | 打断原因 |
-| Failed to start | ⓘ，`danger` | Didn't start，`danger` | 原因 |
-| Unread / Done | ✓，`positive` / secondary | Unread / Done | 最后一句话（一行） |
+| Working | Spinner (`ai`) | Working, secondary | What is being done, one line; number of background tasks |
+| Starting | Hollow circle + `caution` dot | Starting, secondary | PR number / "Starting the agent" |
+| Needs you | Filled `caution` dot | Needs you, `attention` / `cautionText` | What the task is waiting for ("Waiting for your answer" or the question itself); a 1.5 pt `danger` outer ring around the row only in card form |
+| Usage limit | Clock, `caution` | Usage limit, `caution` | Reason + reset time; trailing ⓘ |
+| Interrupted | ⓘ, `danger` | Interrupted, `danger` | Interruption reason |
+| Failed to start | ⓘ, `danger` | Didn't start, `danger` | Reason |
+| Unread / Done | ✓, `positive` / secondary | Unread / Done | Last sentence (one line) |
 
-### 3.3 结论卡（四态）
+### 3.3 Conclusion cards (four states)
 
 ```
 ┌──────────────────────────────────────────┐
-│ [图标]  标题（done / stopped / didn't start / interrupted）
-│         摘要（Markdown，4 行；放不下出现「Show all」）
-│         [PR #N]  [View]      （失败时：[Retry]；PR 在 App 内链接卡片里打开）
-│         （复核中时：灰字一行「Waiting for review · N criteria」）
+│ [Icon]  Title (done / stopped / didn't start / interrupted)
+│         Summary (Markdown, 4 lines; "Show all" appears when the summary does not fit)
+│         [PR #N]  [View]      (on failure: [Retry]; the PR opens in an in-app link card)
+│         (while under review: one gray line, "Waiting for review · N criteria")
 └──────────────────────────────────────────┘
 ```
 
-| 态 | 图标 | 底色 | 按钮 |
+| State | Icon | Background | Buttons |
 | --- | --- | --- | --- |
-| Done | ✓ 实心，`positive` | `positive` 12% | PR、View |
-| Stopped（没做完） | 时钟，secondary | `Fill.well` / `--field` | PR、View |
-| Failed to start | ✕ 实心，`danger` | `danger` 12%（Web `--danger-wash`） | Use <launcher> instead (when offered), Retry |
-| Interrupted | ✕ 实心，`danger` | `danger` 12%（Web `--danger-wash`） | Continue、View |
+| Done | Filled ✓, `positive` | `positive` 12% | PR, View |
+| Stopped (not done yet) | Clock, secondary | `Fill.well` / `--field` | PR, View |
+| Failed to start | Filled ✕, `danger` | `danger` 12% (Web `--danger-wash`) | Use <launcher> instead (when offered), Retry |
+| Interrupted | Filled ✕, `danger` | `danger` 12% (Web `--danger-wash`) | Continue, View |
 
 Failed-start remedies (#10452): the alternative launcher comes first only with `task_retry_launcher` and plan-task `retry_with`, on its own measured full-width row so its complete label never squeezes Retry / Remove; the ordinary Retry / Remove row keeps its old layout and Retry needs no `plan_id`. A `shell_waiting` question appears above those actions only with `todo_start_answer` and a live `kept_until`, using the shared choice-card pattern in `DESIGN_SYSTEM.md` 3.3. The task answer restarts the task on the hub and never resends chat messages.
 
-### 3.4 要你拍板
+### 3.4 Needs your decision
 
 ```
-标题                                  （secondaryMedium / 14 medium）
-结论一句（verdict）                    （caption）
-Recommended: …                         （caption secondary）
-Waited 2 h · 来自 Agent「…」
-窄屏：  [ Open ]  [ Later ]  [ Don't handle ]
-        [      Take recommendation (满宽，主按钮)      ]
-宽屏：  文字在左，按钮在右（和现在一致）
+Title                                  (secondaryMedium / 14 medium)
+One-line conclusion (verdict)          (caption)
+Recommended: …                         (caption secondary)
+Waited 2 h · from Agent …
+Narrow screen:  [ Open ]  [ Later ]  [ Don't handle ]
+                [      Take recommendation (full width, primary button)      ]
+Wide screen:  text on the left, buttons on the right (as now)
 ```
 
 ## 4. 双端共用 token 表
