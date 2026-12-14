@@ -436,7 +436,7 @@ func sentOnce(f *fakeHub) []string {
 
 // Hold the first start outside the fake's lock, as a slow node would.
 type threadAdmissionHub struct {
-	Hub
+	Hub       Hub
 	starts    atomic.Int32
 	entered   chan struct{}
 	release   chan struct{}
@@ -445,7 +445,7 @@ type threadAdmissionHub struct {
 	failFirst bool
 }
 
-func (h *threadAdmissionHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+func (h *threadAdmissionHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	isStart := p.Method == DeviceAssistantSend
 	if p.Method == assistantwire.DeviceChannelStart {
 		var request assistantwire.ChannelStartRequest
@@ -487,7 +487,7 @@ func admissionChannelService(t *testing.T, threads bool, store Store) (*Service,
 	if store == nil {
 		store = &memStore{}
 	}
-	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return store }, Logf: testLogf(t)}))
+	s := withSettings(t, f, New(Options{Hub: &hubOver{Hub: f, deviceCall: h.deviceCall}, Store: func() Store { return store }, Logf: testLogf(t)}))
 	return s, f, h
 }
 

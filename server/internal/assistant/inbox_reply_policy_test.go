@@ -3157,7 +3157,7 @@ func replyPolicyAgentStartPolicyChangeDuringSettings(t *testing.T, handed bool) 
 	it.Suggestion = g
 	blocking := &inboxGroupStateWakeBlockingHelloHub{Hub: h.f, entered: make(chan struct{}), release: make(chan struct{})}
 	blocking.armed.Store(true)
-	h.Service.hub = blocking
+	h.Service.hub = &hubOver{Hub: h.f, hello: blocking.hello}
 	before := h.f.startCount()
 	done := make(chan error, 1)
 	go func() {

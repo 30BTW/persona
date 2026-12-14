@@ -782,7 +782,7 @@ func TestExternalAgentKindChecksNeverReadTheOrdinaryShell(t *testing.T) {
 						t.Fatal("the model metadata cache was not primed")
 					}
 					var ordinary atomic.Int32
-					s.hub = externalInventoryContextHub{Hub: f, list: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+					s.hub = externalInventoryContextHub(f, func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 						var params map[string]any
 						if err := json.Unmarshal(call.Params, &params); err != nil {
 							return nil, err
@@ -795,7 +795,7 @@ func TestExternalAgentKindChecksNeverReadTheOrdinaryShell(t *testing.T) {
 							<-ctx.Done()
 						}
 						return nil, errors.New("example login shell failed")
-					}}
+					})
 					ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 					defer cancel()
 					var params map[string]any
@@ -991,16 +991,14 @@ func TestExternalColdInventoryFailsClosed(t *testing.T) {
 	}
 }
 
-type externalInventoryContextHub struct {
-	Hub
-	list func(context.Context, DeviceCall) (json.RawMessage, error)
-}
-
-func (h externalInventoryContextHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	if p.Method == DeviceLaunchersList {
-		return h.list(ctx, p)
-	}
-	return h.Hub.DeviceCall(ctx, p)
+// externalInventoryContextHub is f with list answering launchers.list.
+func externalInventoryContextHub(f Hub, list func(context.Context, DeviceCall) (json.RawMessage, error)) *hubOver {
+	return &hubOver{Hub: f, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+		if p.Method == DeviceLaunchersList {
+			return list(ctx, p)
+		}
+		return f.DeviceCall(ctx, p)
+	}}
 }
 
 func TestExternalColdInventoryRefreshKeepsCallerContextAndBound(t *testing.T) {
@@ -1018,7 +1016,7 @@ func TestExternalColdInventoryRefreshKeepsCallerContextAndBound(t *testing.T) {
 			}
 			defer cancel()
 			calls := 0
-			s.hub = externalInventoryContextHub{Hub: f, list: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+			s.hub = externalInventoryContextHub(f, func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 				calls++
 				if string(p.Params) != `{"refresh":true,"source":"external"}` {
 					return json.Marshal(models.LauncherListing{Source: proto.ExternalLauncherSource})
@@ -1036,7 +1034,7 @@ func TestExternalColdInventoryRefreshKeepsCallerContextAndBound(t *testing.T) {
 				cancel()
 				<-ctx.Done()
 				return nil, ctx.Err()
-			}}
+			})
 			requireExternalError(t, s.sendModel(parent, "server", "main", map[string]any{}, i18n.En), "target_not_found")
 			if calls != 2 {
 				t.Fatalf("canceled inventory calls=%d, want 2", calls)

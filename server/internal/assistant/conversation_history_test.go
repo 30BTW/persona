@@ -708,26 +708,6 @@ func TestConversationHistoryOfflineIdleProbeBackoff(t *testing.T) {
 	}
 }
 
-type deadlineCheckingHub struct {
-	Hub
-	delayMethod string
-	delay       time.Duration
-}
-
-func (h *deadlineCheckingHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	if p.Method == h.delayMethod && h.delay > 0 {
-		select {
-		case <-time.After(h.delay):
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return h.Hub.DeviceCall(ctx, p)
-}
-
 type deadlineHistoryStore struct {
 	mu    sync.Mutex
 	pages []db.ConversationPage
@@ -767,7 +747,19 @@ func TestHistoryRememberPersistsWhenCallerContextNearlyExpired(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.setSessions("server", proto.Session{SessionID: "main-chat", Assistant: true, Rev: 100})
 	s := New(Options{
-		Hub:  &deadlineCheckingHub{Hub: f, delayMethod: "session.item", delay: 40 * time.Millisecond},
+		Hub: &hubOver{Hub: f, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+			if p.Method == "session.item" {
+				select {
+				case <-time.After(40 * time.Millisecond):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return f.DeviceCall(ctx, p)
+		}},
 		Logf: func(string, ...any) {},
 	})
 	st := &deadlineHistoryStore{}

@@ -913,24 +913,6 @@ func TestHeldRunsNextTurnStartsItsCountsAgain(t *testing.T) {
 	}
 }
 
-// slowReactHub is a fake hub on which putting the "OnIt" reaction on message slow takes a while (Feishu slow to
-// answer, as it is now and then).
-type slowReactHub struct {
-	Hub
-	slow string
-}
-
-func (h slowReactHub) AppCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
-	if p.AppID == AppFeishu && p.Method == FeishuReact {
-		var m map[string]any
-		_ = json.Unmarshal(p.Params, &m)
-		if m["message_id"] == h.slow && m["emoji"] == "OnIt" {
-			time.Sleep(300 * time.Millisecond)
-		}
-	}
-	return h.Hub.AppCall(ctx, p)
-}
-
 // Messages sent to the bot one right after another go into the conversation in the order they came, and the one
 // answer covering them replies to the last. Each used to be handled on its own: one slower to pass on (its reaction,
 // a picture to download, a quote to read) was overtaken by the next, the conversation read them the wrong way round,
@@ -946,7 +928,18 @@ func TestFeishuMessagesGoInInTheOrderTheyCame(t *testing.T) {
 	})
 	f.answerApp(AppFeishu, FeishuUnreact, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	st := &memStore{}
-	s := withSettings(t, f, New(Options{Hub: slowReactHub{Hub: f, slow: "om_1"}, Store: func() Store { return st }, Logf: testLogf(t)}))
+	// Putting the "OnIt" reaction on om_1 takes a while (Feishu slow to answer, as it is now and then).
+	hub := &hubOver{Hub: f, appCall: func(ctx context.Context, p AppCall) (json.RawMessage, error) {
+		if p.AppID == AppFeishu && p.Method == FeishuReact {
+			var m map[string]any
+			_ = json.Unmarshal(p.Params, &m)
+			if m["message_id"] == "om_1" && m["emoji"] == "OnIt" {
+				time.Sleep(300 * time.Millisecond)
+			}
+		}
+		return f.AppCall(ctx, p)
+	}}
+	s := withSettings(t, f, New(Options{Hub: hub, Store: func() Store { return st }, Logf: testLogf(t)}))
 	ctx := context.Background()
 	for _, m := range []struct{ id, text string }{{"om_1", "一"}, {"om_2", "二"}, {"om_3", "三"}} {
 		raw, _ := json.Marshal(map[string]any{"message": map[string]any{"message_id": m.id, "chat_id": "oc_1", "chat_type": "p2p",
@@ -1084,15 +1077,15 @@ func TestFeishuMessageNotHandledPassesTheTurnOn(t *testing.T) {
 	}
 }
 
-// stuckHub is a fake hub on which downloading message stuck's picture does not answer until let go.
+// stuckHub is a fake hub's app calls (appCall): downloading message stuck's picture does not answer until let go.
 type stuckHub struct {
-	Hub
+	Hub     Hub
 	stuck   string
 	letGo   chan struct{}
 	pending chan struct{}
 }
 
-func (h stuckHub) AppCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
+func (h stuckHub) appCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
 	if p.AppID == AppFeishu && p.Method == FeishuResource {
 		var m map[string]any
 		_ = json.Unmarshal(p.Params, &m)
@@ -1120,7 +1113,7 @@ func TestFeishuStuckMessageHoldsTheNextOnlySoLong(t *testing.T) {
 	h := stuckHub{Hub: f, stuck: "om_pic", letGo: make(chan struct{}), pending: make(chan struct{})}
 	defer close(h.letGo)
 	st := &memStore{}
-	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
+	s := withSettings(t, f, New(Options{Hub: &hubOver{Hub: f, appCall: h.appCall}, Store: func() Store { return st }, Logf: testLogf(t)}))
 	s.setLarkTiming("turn_wait", 200*time.Millisecond)
 	ctx := context.Background()
 	pic, _ := json.Marshal(map[string]any{"message": map[string]any{"message_id": "om_pic", "chat_id": "oc_1", "chat_type": "p2p",

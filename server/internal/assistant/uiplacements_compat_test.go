@@ -21,12 +21,12 @@ import (
 
 // navigationHub keeps what the service broadcasts, whole.
 type navigationHub struct {
-	Hub
+	Hub  Hub
 	mu   sync.Mutex
 	sent []map[string]any
 }
 
-func (h *navigationHub) Broadcast(ctx context.Context, b Broadcast) {
+func (h *navigationHub) broadcast(ctx context.Context, b Broadcast) {
 	var m map[string]any
 	_ = json.Unmarshal(b.Message, &m)
 	h.mu.Lock()
@@ -46,7 +46,7 @@ func (h *navigationHub) take() []map[string]any {
 func navigationService(t *testing.T, st Store) (*Service, *navigationHub) {
 	t.Helper()
 	h := &navigationHub{Hub: &fakeHub{}}
-	o := Options{Hub: h, Logf: testLogf(t)}
+	o := Options{Hub: &hubOver{Hub: h.Hub, broadcast: h.broadcast}, Logf: testLogf(t)}
 	if st != nil {
 		o.Store = func() Store { return st }
 	}

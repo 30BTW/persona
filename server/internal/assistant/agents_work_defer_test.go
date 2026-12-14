@@ -175,20 +175,6 @@ func TestRestoredWorkCardGainsCancellation(t *testing.T) {
 	}
 }
 
-type workCardReadHookHub struct {
-	Hub
-	beforeSessionRead func()
-}
-
-func (h *workCardReadHookHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	if p.Method == DeviceSessionsList && h.beforeSessionRead != nil {
-		hook := h.beforeSessionRead
-		h.beforeSessionRead = nil
-		hook()
-	}
-	return h.Hub.DeviceCall(ctx, p)
-}
-
 func TestWorkCardTickCannotRestoreConcurrentlyCancelledCard(t *testing.T) {
 	st := &failingDeferredWorkStore{}
 	s, f, ix := deferredCardFixture(t, st)
@@ -200,8 +186,13 @@ func TestWorkCardTickCannotRestoreConcurrentlyCancelledCard(t *testing.T) {
 	s.work.mu.Lock()
 	delete(s.work.cards, ix.ID)
 	s.work.mu.Unlock()
-	setHub(s, &workCardReadHookHub{Hub: f, beforeSessionRead: func() {
-		answerCard(t, s, ix.ID, proto.Resolution{Cancel: true})
+	cancelled := false // the card is cancelled once, as recovery first lists the node's sessions
+	setHub(s, &hubOver{Hub: f, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+		if p.Method == DeviceSessionsList && !cancelled {
+			cancelled = true
+			answerCard(t, s, ix.ID, proto.Resolution{Cancel: true})
+		}
+		return f.DeviceCall(ctx, p)
 	}})
 	s.cardTick(context.Background(), s.newWorkView(context.Background()), [2]string{"box", "s1"}, time.Now())
 	if len(s.workCards()) != 0 || entryOf(t, s, "s1").InteractionID != "" {

@@ -143,29 +143,22 @@ func TestFleetSessionsPatchTold(t *testing.T) {
 	}
 }
 
-type fleetPatchFailHub struct {
-	*lineHub
-	fail bool
-}
-
-func (h *fleetPatchFailHub) Tell(event string, params any) error {
-	if event == assistantwire.EventFleetSessionsPatch && h.fail {
-		h.fail = false
-		return errors.New("write failed")
-	}
-	return h.lineHub.Tell(event, params)
-}
-
 func TestFleetSessionsPatchFailedWriteStartsWhole(t *testing.T) {
 	_, d, h, _, lists := sentFleet(t, 1, 12)
 	h.Hub.(*fakeHub).setHello(func(p *Hello) { p.SessionsPatch = true })
-	failing := &fleetPatchFailHub{lineHub: h, fail: true}
-	s := New(Options{Hub: failing, Logf: func(string, ...any) {}, Devices: d})
+	fail := true // the next sessions patch written fails
+	s := New(Options{Hub: &hubOver{Hub: h.Hub, tell: func(event string, params any) error {
+		if event == assistantwire.EventFleetSessionsPatch && fail {
+			fail = false
+			return errors.New("write failed")
+		}
+		return h.tell(event, params)
+	}}, Logf: func(string, ...any) {}, Devices: d})
 	s.publishSessions("box00")
 	d.setSessions("box00", slices.Clone(lists["box00"][1]))
 	s.publishSessions("box00")
 	s.publishSessions("box00")
-	if failing.fail || h.toldOf(assistantwire.EventFleetSessions) != 2 || h.toldOf(assistantwire.EventFleetSessionsPatch) != 0 {
+	if fail || h.toldOf(assistantwire.EventFleetSessions) != 2 || h.toldOf(assistantwire.EventFleetSessionsPatch) != 0 {
 		t.Fatal("the same list after a failed patch write must be sent whole")
 	}
 }

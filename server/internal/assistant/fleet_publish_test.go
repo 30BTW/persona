@@ -41,7 +41,7 @@ func TestFleetEventsGoOutAsTheSameLine(t *testing.T) {
 	h := newLineHub(&wire, true)
 	d := newFleetDevs()
 	d.add("mac", `Mac <1> & "two"`)
-	s := New(Options{Hub: h, Logf: func(string, ...any) {}, Devices: d})
+	s := New(Options{Hub: &hubOver{Hub: h.Hub, tell: h.tell}, Logf: func(string, ...any) {}, Devices: d})
 	nasty := []proto.Session{
 		{SessionID: "s1", Agent: "claude", PaneID: "p1", Status: proto.StatusWorking, Cwd: "/code/\xff\xfe bad/\xe2\x82",
 			Title: `<b>fix</b> & "ship" \ it`, LastText: "a\u2028b\u2029c \x00\x1f\x7f </script>"},

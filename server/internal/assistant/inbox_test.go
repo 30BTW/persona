@@ -1225,14 +1225,14 @@ func TestInboxAppliesThingsAFailedSourceCarries(t *testing.T) {
 	}
 }
 
-// failingCollectHub is the test hub, except that collecting the sources now (inbox.collect) fails with err while it
-// is set.
+// failingCollectHub is the test hub's app calls (appCall), except that collecting the sources now (inbox.collect)
+// fails with err while it is set.
 type failingCollectHub struct {
-	Hub
+	Hub Hub
 	err error
 }
 
-func (h *failingCollectHub) AppCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
+func (h *failingCollectHub) appCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
 	if h.err != nil && p.AppID == AppInbox && p.Method == assistantwire.InboxCollect {
 		return nil, h.err
 	}
@@ -1246,7 +1246,7 @@ func TestInboxRefreshSaysWhenTheCollectFailed(t *testing.T) {
 	h := newInboxHub(t)
 	h.addConnector(&inboxConnector{things: []connector.InboxThing{thing("a", time.Now())}}, false)
 	bridge := &failingCollectHub{Hub: h.Service.hub, err: errors.New("hand the round to the manager: context deadline exceeded")}
-	setHub(h.Service, bridge)
+	setHub(h.Service, &hubOver{Hub: bridge.Hub, appCall: bridge.appCall})
 	said := map[any]bool{}
 	for _, l := range []i18n.Lang{i18n.En, i18n.Ja} {
 		status, body := serveJSON(t, h.Service, "POST", "/api/v1/inbox/refresh?sources=all", string(l), `{}`)

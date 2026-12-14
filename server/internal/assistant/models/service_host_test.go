@@ -1615,7 +1615,7 @@ func providerPushes(f *serviceHost) []assistantwire.DeviceCall {
 
 // providerReadFixture is the root's providerReadFixture (models_read_failure_test): an API provider and a runnable
 // one seeded through the real handlers, every secret synthetic, the machine's shell aliases importAliases (the root's
-// providerReadHub; here its nodes' answer to launchers.zshrc), and the store failing as providerReadFailureStore says.
+// fixture hub answers launchers.zshrc with them; here its nodes do), and the store failing as providerReadFailureStore says.
 func providerReadFixture(t *testing.T) (*Component, *serviceHost, *providerReadFailureStore) {
 	t.Helper()
 	f := newFakeHub().withMachine()

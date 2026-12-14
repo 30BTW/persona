@@ -480,7 +480,7 @@ func TestSessionsChangedDoesNotDrainAfterARelayReadFailure(t *testing.T) {
 		Hierarchy: &proto.SessionHierarchy{CreationID: todo.ID}, StartedByPersona: true, Status: proto.StatusDone, UpdatedAt: time.Now()}
 	d := DeviceSessions{MachineID: "box", Sessions: []proto.Session{idle, confirmed}}
 	hub := &stalledAssistantSendHub{Hub: f, started: make(chan struct{}), release: make(chan struct{}), attempts: make(chan string, 2)}
-	setHub(s, hub)
+	setHub(s, &hubOver{Hub: f, deviceCall: hub.deviceCall})
 
 	st.readFailure.Store(true)
 	st.failRelayRead.Store(true)
@@ -625,7 +625,7 @@ func TestDelayedCreationRecognitionWithoutUnknownDoesNotWrite(t *testing.T) {
 // stalledAssistantSendHub blocks a relay send without fakeHub's mutex held, so the test can link the confirmed session
 // while that send is genuinely in flight.
 type stalledAssistantSendHub struct {
-	Hub
+	Hub      Hub
 	started  chan struct{}
 	release  chan struct{}
 	attempts chan string
@@ -634,7 +634,7 @@ type stalledAssistantSendHub struct {
 	inDoubt  bool
 }
 
-func (h *stalledAssistantSendHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+func (h *stalledAssistantSendHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Method != DeviceAssistantSend {
 		return h.Hub.DeviceCall(ctx, p)
 	}
@@ -1045,7 +1045,7 @@ func TestAgentStartConfirmationWithdrawsDrainingStartUnknown(t *testing.T) {
 	}
 	started, release := make(chan struct{}), make(chan struct{})
 	hub := &stalledAssistantSendHub{Hub: f, started: started, release: release, attempts: make(chan string, 4)}
-	setHub(s, hub)
+	setHub(s, &hubOver{Hub: f, deviceCall: hub.deviceCall})
 	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 	s.drainRelays("server", []proto.Session{idle})
 	recvWithin(t, started, time.Second, "the queue head did not enter its first send")
@@ -1104,7 +1104,7 @@ func TestAgentStartConfirmationAcknowledgesOtherSignalsAfterSuccessfulHead(t *te
 				t.Fatal("the mixed digest was not admitted to the durable relay queue")
 			}
 			hub := &stalledAssistantSendHub{Hub: f, started: make(chan struct{}), release: make(chan struct{}), attempts: make(chan string, 2), succeed: !inDoubt, inDoubt: inDoubt}
-			setHub(s, hub)
+			setHub(s, &hubOver{Hub: f, deviceCall: hub.deviceCall})
 			idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 			s.drainRelays("server", []proto.Session{idle})
 			select {

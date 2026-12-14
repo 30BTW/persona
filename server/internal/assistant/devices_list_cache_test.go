@@ -26,12 +26,12 @@ import (
 )
 
 type devicesCacheHub struct {
-	Hub
+	Hub   Hub
 	reads atomic.Int32
 	list  func(read int32) (json.RawMessage, error)
 }
 
-func (h *devicesCacheHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+func (h *devicesCacheHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Device == DeviceAll && p.Method == DeviceDevicesList {
 		read := h.reads.Add(1)
 		if h.list != nil {
@@ -44,7 +44,7 @@ func (h *devicesCacheHub) DeviceCall(ctx context.Context, p DeviceCall) (json.Ra
 func newDevicesCacheService(t *testing.T) (*Service, *devicesCacheHub, *fakeHub) {
 	t.Helper()
 	h := &devicesCacheHub{Hub: newFakeHub()}
-	s := New(Options{Hub: h, Logf: testLogf(t)})
+	s := New(Options{Hub: &hubOver{Hub: h.Hub, deviceCall: h.deviceCall}, Logf: testLogf(t)})
 	freezeDeviceListCache(s)
 	return s, h, h.Hub.(*fakeHub)
 }

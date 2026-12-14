@@ -1519,6 +1519,56 @@ func (o *devicesOver) CallNode(ctx context.Context, id, method string, params js
 	return o.Devices.CallNode(ctx, id, method, params)
 }
 
+// hubOver is a Hub with some methods replaced, as storeOver is for a Store: the shared type of the tests' failing, held
+// or watched hubs. A func field set runs instead of the method of its name; a nil one runs the Hub's own.
+type hubOver struct {
+	Hub
+	hello         func(ctx context.Context) (Hello, error)
+	deviceCall    func(ctx context.Context, p DeviceCall) (json.RawMessage, error)
+	appCall       func(ctx context.Context, p AppCall) (json.RawMessage, error)
+	notifyRequest func(ctx context.Context, p NotifyRequest) (NotifyResult, error)
+	broadcast     func(ctx context.Context, b Broadcast)
+	tell          func(event string, params any) error
+}
+
+func (o *hubOver) Hello(ctx context.Context) (Hello, error) {
+	if o.hello != nil {
+		return o.hello(ctx)
+	}
+	return o.Hub.Hello(ctx)
+}
+func (o *hubOver) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+	if o.deviceCall != nil {
+		return o.deviceCall(ctx, p)
+	}
+	return o.Hub.DeviceCall(ctx, p)
+}
+func (o *hubOver) AppCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
+	if o.appCall != nil {
+		return o.appCall(ctx, p)
+	}
+	return o.Hub.AppCall(ctx, p)
+}
+func (o *hubOver) NotifyRequest(ctx context.Context, p NotifyRequest) (NotifyResult, error) {
+	if o.notifyRequest != nil {
+		return o.notifyRequest(ctx, p)
+	}
+	return o.Hub.NotifyRequest(ctx, p)
+}
+func (o *hubOver) Broadcast(ctx context.Context, b Broadcast) {
+	if o.broadcast == nil {
+		o.Hub.Broadcast(ctx, b)
+		return
+	}
+	o.broadcast(ctx, b)
+}
+func (o *hubOver) Tell(event string, params any) error {
+	if o.tell != nil {
+		return o.tell(event, params)
+	}
+	return o.Hub.Tell(event, params)
+}
+
 type switchGateMemStore struct {
 	Store
 	logicalSwitchStore

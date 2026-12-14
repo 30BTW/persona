@@ -267,27 +267,6 @@ func (u *unloadedAgentDirsSpy) CachedHiddenAgentDirs(string) ([]proto.HiddenAgen
 	return nil, "", false
 }
 
-type noIOHub struct {
-	Hub
-	calls atomic.Int64
-}
-
-func (h *noIOHub) Hello(ctx context.Context) (Hello, error) {
-	h.calls.Add(1)
-	if h.Hub == nil {
-		return Hello{}, nil
-	}
-	return h.Hub.Hello(ctx)
-}
-
-func (h *noIOHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	h.calls.Add(1)
-	if h.Hub == nil {
-		return nil, nil
-	}
-	return h.Hub.DeviceCall(ctx, p)
-}
-
 func TestResolveInteractionSessionTitleNilHubAndZeroIOHotPath(t *testing.T) {
 	// Zero-value Service (s.hub == nil) must never panic in withTask or resolveInteractionSessionTitle.
 	bare := withKnowledge(&Service{})
@@ -301,7 +280,14 @@ func TestResolveInteractionSessionTitleNilHubAndZeroIOHotPath(t *testing.T) {
 
 	// withTask hot path must perform zero DB reads and zero hub RPCs while still resolving cached titles.
 	// Using a quiet Service with nil embedded Hub/Store ensures ANY accidental I/O fails immediately.
-	hubSpy := &noIOHub{}
+	var hubCalls atomic.Int64
+	hubSpy := &hubOver{hello: func(context.Context) (Hello, error) {
+		hubCalls.Add(1)
+		return Hello{}, nil
+	}, deviceCall: func(context.Context, DeviceCall) (json.RawMessage, error) {
+		hubCalls.Add(1)
+		return nil, nil
+	}}
 	var storeReads atomic.Int64
 	storeSpy := &storeOver{setting: func(context.Context, string, any) (bool, error) {
 		storeReads.Add(1)
@@ -337,8 +323,8 @@ func TestResolveInteractionSessionTitleNilHubAndZeroIOHotPath(t *testing.T) {
 	if gotNoRec.SessionTitle != "Persona" {
 		t.Fatalf("withTask leader without record = %q, want Persona", gotNoRec.SessionTitle)
 	}
-	if hubSpy.calls.Load() != 0 {
-		t.Fatalf("withTask performed %d hub RPC calls, want 0", hubSpy.calls.Load())
+	if hubCalls.Load() != 0 {
+		t.Fatalf("withTask performed %d hub RPC calls, want 0", hubCalls.Load())
 	}
 	if storeReads.Load() != 0 {
 		t.Fatalf("withTask performed %d store reads, want 0", storeReads.Load())

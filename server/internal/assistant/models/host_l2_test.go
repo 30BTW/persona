@@ -158,8 +158,8 @@ func checkHooksOnL2(f *serviceHost) *checkHooksL2 {
 // launchers.list with the root fake hub's gate (fakeHub.launcherGate: when set, each answer waits until it closes or
 // the call gives up), a machine's list for a start in its engine host when the call names one
 // (fakeHub.hostLaunchers), and a test's own answer to every launchers.list in the hub's place (onLaunchersList, the
-// root's concurrentLauncherHub). A test makes it the component's host (useHostL2) before it runs anything on the
-// component.
+// root's hubOver deviceCall in TestLauncherListCacheServesStaleWhileRefreshing). A test makes it the component's host
+// (useHostL2) before it runs anything on the component.
 type hostL2 struct {
 	*serviceHost
 	gate            chan struct{}

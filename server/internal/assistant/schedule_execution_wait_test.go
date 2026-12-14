@@ -26,13 +26,13 @@ import (
 // taskExecutionUpgradeHub models the node's pre-write capability gate. An upgrade makes strict calls acceptable;
 // an attested inherited ordinary task can use the old protocol until then.
 type taskExecutionUpgradeHub struct {
-	Hub
+	Hub        Hub
 	compatible atomic.Bool
 	mu         sync.Mutex
 	strict     []DeviceCall
 }
 
-func (h *taskExecutionUpgradeHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+func (h *taskExecutionUpgradeHub) deviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 	if call.Method != DeviceAssistantSend && call.Method != assistantwire.DeviceAssistantDirectory {
 		return h.Hub.DeviceCall(ctx, call)
 	}
@@ -91,7 +91,7 @@ func newTaskExecutionWaitFixture(t *testing.T, path, assistantConfig string) *ta
 	f := readyHub()
 	h := &taskExecutionUpgradeHub{Hub: f}
 	h.compatible.Store(true)
-	s := newTaskExecutionWaitService(t, f, h, assistantConfig)
+	s := newTaskExecutionWaitService(t, f, &hubOver{Hub: f, deviceCall: h.deviceCall}, assistantConfig)
 	task := schedule.Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatOnce, At: time.Now().Add(-time.Minute), Enabled: true}
 	want := map[string]any{"task_execution": true}
 	switch path {
@@ -404,7 +404,7 @@ func TestTaskExecutionActualLegacyFallbackRunHistory(t *testing.T) {
 			f := readyHub()
 			h := &taskExecutionUpgradeHub{Hub: f}
 			h.compatible.Store(resumed)
-			s := newTaskExecutionWaitService(t, f, h, "")
+			s := newTaskExecutionWaitService(t, f, &hubOver{Hub: f, deviceCall: h.deviceCall}, "")
 			setTasks(s, schedule.Task{ID: "job", Title: "Default task", Prompt: "Check files", Repeat: schedule.RepeatOnce, At: time.Now(), Enabled: true})
 			if resumed {
 				first, err := runNow(t, s, "job")

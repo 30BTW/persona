@@ -138,7 +138,7 @@ func TestTaskExecutionUnavailableDoesNotSend(t *testing.T) {
 }
 
 type taskDirectoryWaitHub struct {
-	Hub
+	Hub     Hub
 	entered chan struct{}
 	release chan struct{}
 }
@@ -231,7 +231,7 @@ func TestTaskExecutionLegacyEditMergesConcurrentRun(t *testing.T) {
 	}
 }
 
-func (h taskDirectoryWaitHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+func (h taskDirectoryWaitHub) deviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 	// Only the slow save's check of its own directory waits: a run of a task in the default directory resolves that
 	// directory too (resolvedTaskCwd, #15004), and goes through.
 	var p struct {
@@ -262,7 +262,7 @@ func TestTaskExecutionSaveAllowsConcurrentScheduleActivity(t *testing.T) {
 			f := newFakeHub().withMachine()
 			h := taskDirectoryWaitHub{f, make(chan struct{}), make(chan struct{})}
 			st := &memStore{}
-			s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
+			s := withSettings(t, f, New(Options{Hub: &hubOver{Hub: f, deviceCall: h.deviceCall}, Store: func() Store { return st }, Logf: testLogf(t)}))
 			now := time.Now()
 			jobRuns := tc.name == "same task runs"
 			setTasks(s,
@@ -554,28 +554,29 @@ func TestTaskRunResolvesItsDefaultDirectory(t *testing.T) {
 	}
 }
 
-type olderTaskNodeHub struct{ Hub }
-
-func (h olderTaskNodeHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
-	if call.Method == DeviceAssistantSend || call.Method == assistantwire.DeviceAssistantDirectory {
-		var params map[string]json.RawMessage
-		if err := json.Unmarshal(call.Params, &params); err != nil {
-			return nil, err
+// olderTaskNodeHub is f on a node older than scheduled task execution.
+func olderTaskNodeHub(f Hub) *hubOver {
+	return &hubOver{Hub: f, deviceCall: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+		if call.Method == DeviceAssistantSend || call.Method == assistantwire.DeviceAssistantDirectory {
+			var params map[string]json.RawMessage
+			if err := json.Unmarshal(call.Params, &params); err != nil {
+				return nil, err
+			}
+			if call.Method == assistantwire.DeviceAssistantDirectory || string(params["task_execution"]) == "true" && string(params[devicewire.LegacyTaskExecution]) != "true" {
+				return nil, &rpc.Error{Code: proto.CodeNodeOutdated, Message: "node lacks scheduled task execution"}
+			}
+			if string(params["task_execution"]) == "true" && string(params[devicewire.LegacyTaskExecution]) == "true" {
+				devicewire.MarkLegacyTaskExecution(ctx)
+			}
+			delete(params, "task_execution")
+			delete(params, devicewire.LegacyTaskExecution)
+			if len(params["session_id"]) != 0 {
+				delete(params, "cwd")
+			}
+			call.Params, _ = json.Marshal(params)
 		}
-		if call.Method == assistantwire.DeviceAssistantDirectory || string(params["task_execution"]) == "true" && string(params[devicewire.LegacyTaskExecution]) != "true" {
-			return nil, &rpc.Error{Code: proto.CodeNodeOutdated, Message: "node lacks scheduled task execution"}
-		}
-		if string(params["task_execution"]) == "true" && string(params[devicewire.LegacyTaskExecution]) == "true" {
-			devicewire.MarkLegacyTaskExecution(ctx)
-		}
-		delete(params, "task_execution")
-		delete(params, devicewire.LegacyTaskExecution)
-		if len(params["session_id"]) != 0 {
-			delete(params, "cwd")
-		}
-		call.Params, _ = json.Marshal(params)
-	}
-	return h.Hub.DeviceCall(ctx, call)
+		return f.DeviceCall(ctx, call)
+	}}
 }
 
 func TestTaskExecutionStrictContextsRefuseAnOlderNode(t *testing.T) {
@@ -584,7 +585,7 @@ func TestTaskExecutionStrictContextsRefuseAnOlderNode(t *testing.T) {
 			f := readyHub()
 			f.hello.Assistant.TaskExecutionWaitSeconds = ptr(1)
 			st := &memStore{}
-			s := withSettings(t, f, New(Options{Hub: olderTaskNodeHub{f}, Store: func() Store { return st }, Logf: testLogf(t)}))
+			s := withSettings(t, f, New(Options{Hub: olderTaskNodeHub(f), Store: func() Store { return st }, Logf: testLogf(t)}))
 			task := schedule.Task{ID: "job", Title: "Check", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true}
 			switch name {
 			case "directory":
@@ -641,7 +642,7 @@ func TestTaskExecutionDefaultRunsOnAnOlderNode(t *testing.T) {
 			f := readyHub()
 			var h Hub = f
 			if oldNode {
-				h = olderTaskNodeHub{f}
+				h = olderTaskNodeHub(f)
 			}
 			s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return nil }, Logf: testLogf(t)}))
 			setTasks(s, schedule.Task{ID: "job", Title: "Default task", Prompt: "Check files", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, At: time.Now()})

@@ -31,15 +31,15 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// pagesHub is the fake hub with what the pages' tests read: every message the apps were sent, whole, and the hub's
-// web address (the link to a conversation in a page's footer).
+// pagesHub is the fake hub's broadcast and appCall with what the pages' tests read: every message the apps were sent,
+// whole, and the hub's web address (the link to a conversation in a page's footer).
 type pagesHub struct {
-	Hub
+	Hub      Hub
 	lock     sync.Mutex
 	messages []map[string]any
 }
 
-func (h *pagesHub) Broadcast(ctx context.Context, b Broadcast) {
+func (h *pagesHub) broadcast(ctx context.Context, b Broadcast) {
 	var m map[string]any
 	_ = json.Unmarshal(b.Message, &m)
 	h.lock.Lock()
@@ -48,7 +48,7 @@ func (h *pagesHub) Broadcast(ctx context.Context, b Broadcast) {
 	h.Hub.Broadcast(ctx, b)
 }
 
-func (h *pagesHub) AppCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
+func (h *pagesHub) appCall(ctx context.Context, p AppCall) (json.RawMessage, error) {
 	if p.AppID == AppFeishu && p.Method == FeishuStatusGet {
 		return json.Marshal(FeishuStatus{PublicURL: "https://hub.example.com/"})
 	}
@@ -100,7 +100,7 @@ func pagesTestService(t *testing.T, also ...func(string, ...any)) (*Service, *pa
 			also[0](format, args...)
 		}
 	}
-	s := withSettings(t, f, New(Options{Hub: hub, Store: func() Store { return st }, Logf: logf}))
+	s := withSettings(t, f, New(Options{Hub: &hubOver{Hub: f, broadcast: hub.broadcast, appCall: hub.appCall}, Store: func() Store { return st }, Logf: logf}))
 	setSettings(t, s, func(v *Settings) {
 		on := true
 		*v = Settings{MachineID: "server", MainMachineID: "server", Main: "main-1", Timezone: "UTC", Dashboards: &on}

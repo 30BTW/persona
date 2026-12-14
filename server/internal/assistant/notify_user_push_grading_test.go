@@ -19,11 +19,11 @@ import (
 )
 
 type briefingFirstSendHub struct {
-	Hub
+	Hub  Hub
 	send func(DeviceCall) (json.RawMessage, error)
 }
 
-func (h briefingFirstSendHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+func (h *briefingFirstSendHub) deviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 	if call.Method == DeviceAssistantSend {
 		return h.send(call)
 	}
@@ -44,7 +44,7 @@ func TestNotifyUserDuringFirstScheduledBriefingSend(t *testing.T) {
 			fake := readyHub()
 			fake.notifyResult = NotifyResult{OK: true, GradingBasis: assistantwire.GradingBasisScheduledBriefing}
 			hub := &briefingFirstSendHub{Hub: fake}
-			s := newTaskExecutionWaitService(t, fake, hub, "")
+			s := newTaskExecutionWaitService(t, fake, &hubOver{Hub: fake, deviceCall: hub.deviceCall}, "")
 			task := schedule.Task{ID: "rt_first", Title: "First briefing", Prompt: "Summarize the queue",
 				Repeat: schedule.RepeatDaily, Enabled: true, EveryRunNotice: true}
 			task.NoticeGrant = task.NoticeBasis()

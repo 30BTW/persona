@@ -784,12 +784,12 @@ func TestAnswerThatDidNotGoPutsTheCardBack(t *testing.T) {
 }
 
 type launcherRefreshWorkHub struct {
-	Hub
+	Hub      Hub
 	t        *testing.T
 	attempts int
 }
 
-func (h *launcherRefreshWorkHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+func (h *launcherRefreshWorkHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Method != DeviceSessionSend {
 		return h.Hub.DeviceCall(ctx, p)
 	}
@@ -815,7 +815,7 @@ func TestWorkCardContinueWaitsForManagedLauncherRefresh(t *testing.T) {
 	ft := newFleetTestNoStore(t)
 	s := ft.s
 	h := &launcherRefreshWorkHub{Hub: ft.f, t: t}
-	s.hub = h
+	s.hub = &hubOver{Hub: ft.f, deviceCall: h.deviceCall}
 	now := time.Now().UTC()
 	row := proto.Session{SessionID: "s1", Agent: "claude", PaneID: "w1:p1", Launcher: "work", Status: proto.StatusDone, UpdatedAt: now}
 	ft.d.setSessions("mac", []proto.Session{row})

@@ -142,19 +142,15 @@ func TestProviderSkipsComputersWithTheirOwnService(t *testing.T) {
 	}
 }
 
-type blockedOwnServiceHub struct{ Hub }
-
-func (h blockedOwnServiceHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	if p.Method == models.DeviceLaunchersOwnService {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	return h.Hub.DeviceCall(ctx, p)
-}
-
 func TestPickerOwnServiceKeepsTheLastAnswerWhenTimeRunsOut(t *testing.T) {
 	s, f := scopeService(t)
-	s.hub = blockedOwnServiceHub{Hub: f}
+	s.hub = &hubOver{Hub: f, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+		if p.Method == models.DeviceLaunchersOwnService {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return f.DeviceCall(ctx, p)
+	}}
 	previous := proto.OwnServiceState{Agent: "claude", Known: true, Own: true, Via: "login"}
 	s.models().ModelsConfigState().OwnMu.Lock()
 	s.models().ModelsConfigState().Own = map[string]models.OwnSeen{"mac/claude": {St: previous, At: time.Now().Add(-2 * models.OwnServiceFresh)}}

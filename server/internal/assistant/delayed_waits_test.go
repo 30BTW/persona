@@ -611,14 +611,14 @@ func TestUnknownRetryOutcomeSurvivesHistoryTruncation(t *testing.T) {
 }
 
 type releaseSessionsHub struct {
-	Hub
+	Hub     Hub
 	once    sync.Once
 	read    chan struct{}
 	release chan struct{}
 	limited proto.Session
 }
 
-func (h *releaseSessionsHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+func (h *releaseSessionsHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Method == DeviceSessionsList {
 		h.once.Do(func() {
 			close(h.read)
@@ -660,7 +660,7 @@ func TestPartialRestoreDoesNotRequeueLiveReceiptClaim(t *testing.T) {
 	limited := limitTurn("s1", time.Now().Add(time.Hour), true)
 	limited.MachineID, limited.Agent, limited.UpdatedAt = "box", "claude", time.Now()
 	hub := &releaseSessionsHub{Hub: f, read: make(chan struct{}), release: make(chan struct{}), limited: limited}
-	second.hub = hub
+	second.hub = &hubOver{Hub: f, deviceCall: hub.deviceCall}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	second.running.Store(&ctx)

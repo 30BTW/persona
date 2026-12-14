@@ -18,14 +18,14 @@ import (
 )
 
 type workAnswerDeliveryHub struct {
-	Hub
+	Hub     Hub
 	mu      sync.Mutex
 	owners  []bool
 	ids     []string
 	failure error
 }
 
-func (h *workAnswerDeliveryHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+func (h *workAnswerDeliveryHub) deviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 	if call.Method == DeviceSessionSend {
 		var p struct {
 			ID string `json:"client_msg_id"`
@@ -47,10 +47,10 @@ func workAnswerDeliveryFixture(t *testing.T) (*fleetTest, *workAnswerDeliveryHub
 	t.Helper()
 	ft := newFleetTest(t)
 	h := &workAnswerDeliveryHub{Hub: ft.f}
-	ft.s.hub = h
+	ft.s.hub = &hubOver{Hub: ft.f, deviceCall: h.deviceCall}
 	ft.s.devs = &devicesOver{Devices: ft.d, callNode: func(ctx context.Context, machine, method string, raw json.RawMessage) (json.RawMessage, error) {
 		if method == DeviceSessionSend {
-			return h.DeviceCall(ctx, DeviceCall{Device: machine, Method: method, Params: raw})
+			return h.deviceCall(ctx, DeviceCall{Device: machine, Method: method, Params: raw})
 		}
 		return ft.d.CallNode(ctx, machine, method, raw)
 	}}

@@ -388,18 +388,18 @@ func TestCIWatchPullRequestReferences(t *testing.T) {
 
 // ciSwapHub can move the session exactly while the manager is outside its lock.
 type ciSwapHub struct {
-	Hub
+	Hub      Hub
 	onHello  func()
 	onDevice func(DeviceCall)
 }
 
-func (h *ciSwapHub) Hello(ctx context.Context) (Hello, error) {
+func (h *ciSwapHub) hello(ctx context.Context) (Hello, error) {
 	if h.onHello != nil {
 		h.onHello()
 	}
 	return h.Hub.Hello(ctx)
 }
-func (h *ciSwapHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+func (h *ciSwapHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if h.onDevice != nil {
 		h.onDevice(p)
 	}
@@ -440,7 +440,7 @@ func TestCIWatchOldResultCannotWakeNewTurn(t *testing.T) {
 		f.sessions["box"] = []proto.Session{c}
 		f.mu.Unlock()
 	}
-	setHub(s, h)
+	setHub(s, &hubOver{Hub: h.Hub, hello: h.hello, deviceCall: h.deviceCall})
 	s.ext = fakeCIExtensions{call: func(context.Context, string, int) (githubwire.PRCheckSnapshot, time.Time, bool, error) {
 		armed = true
 		return githubwire.PRCheckSnapshot{Count: 1, Fingerprint: "old", Failures: []string{"old failure"}}, time.Time{}, true, nil
@@ -495,7 +495,7 @@ func TestCIWatchGuardCannotOverwriteNewTurn(t *testing.T) {
 				}
 				s.work.mu.Unlock()
 			}
-			setHub(s, h)
+			setHub(s, &hubOver{Hub: h.Hub, hello: h.hello, deviceCall: h.deviceCall})
 			s.workWake(ctx, s.newWorkView(ctx), [2]string{"box", "ci"}, at)
 			got := entryOf(t, s, "ci")
 			if !swapped || got.Work.CI == nil || got.Work.CI.Number != 13 || !got.TurnAt.Equal(turnEnd.Add(time.Minute)) {
@@ -681,7 +681,7 @@ func TestCIWatchTriageDoesNotReviveAfterTurnStarts(t *testing.T) {
 			}
 		}
 	}
-	setHub(s, h)
+	setHub(s, &hubOver{Hub: h.Hub, hello: h.hello, deviceCall: h.deviceCall})
 	triage(t, s, "ci")
 	if calls < 2 {
 		t.Fatalf("only %d transcript reads", calls)
@@ -847,7 +847,7 @@ func TestCIWatchRetiredWhileTranscriptReadIsBlocked(t *testing.T) {
 					}
 				}
 			}
-			setHub(s, h)
+			setHub(s, &hubOver{Hub: h.Hub, hello: h.hello, deviceCall: h.deviceCall})
 			go func() { defer close(done); s.triageTurn(ctx, s.newWorkView(ctx), "box", c) }()
 			select {
 			case <-entered:
@@ -1464,7 +1464,7 @@ func TestNonCIWaitStillRejectsActivityDuringTriage(t *testing.T) {
 			}
 		}
 	}
-	setHub(s, h)
+	setHub(s, &hubOver{Hub: h.Hub, hello: h.hello, deviceCall: h.deviceCall})
 	triage(t, s, "ci")
 	if gets != 2 {
 		t.Fatalf("session reads %d", gets)
