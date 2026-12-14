@@ -26,6 +26,7 @@ let conversations: Session[];
 let assistantReads: number;
 let assistantFails: number; // the next reads of /assistant that answer 503
 let assistantHeld: Promise<void> | null; // the next read of /assistant answers once this settles, with what it read when asked
+let answerExtra: Record<string, unknown>; // more fields of every /assistant answer (its manager, its sidebar total)
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -33,6 +34,7 @@ beforeEach(() => {
   assistantReads = 0;
   assistantFails = 0;
   assistantHeld = null;
+  answerExtra = {};
   conversations = [working("main"), working("leader", { turn_error: "API Error: 503", turn_error_kind: "server" })];
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("location", { protocol: "http:", host: "demo" });
@@ -43,7 +45,7 @@ beforeEach(() => {
     if (url.pathname === "/api/v1/assistant") {
       assistantReads++;
       if (assistantFails > 0 && assistantFails--) return Response.json({ error: "database down" }, { status: 503 });
-      const answer = Response.json({ machine_id: "hub", main: "main", background_supervisor: "bg", conversations });
+      const answer = Response.json({ machine_id: "hub", main: "main", background_supervisor: "bg", conversations, ...answerExtra });
       const held = assistantHeld;
       assistantHeld = null;
       if (held) await held;
@@ -78,9 +80,10 @@ async function connectAndSettle(features = ["sessions_list", "sessions_lookup"])
 }
 
 describe("the hub's sidebar total", () => {
+  // A total the held chats (main and leader) cover; one above them reads the answer again (#31841, below).
   it("takes live changes, including zero, without reloading the snapshot", async () => {
     await connectAndSettle();
-    for (const count of [3, 4, 3, 4, 3, 0]) {
+    for (const count of [2, 1, 2, 1, 2, 0]) {
       Socket.last.push({ type: "assistant_settings", manager: "assistant", sidebar: { unarchived_chat_count: count } });
       await settle();
       expect(getState().assistant?.sidebar?.unarchived_chat_count).toBe(count);
@@ -316,6 +319,70 @@ describe("a conversation made elsewhere comes into Recent (#10190)", () => {
     expect(assistantReads).toBe(1);
     expect(recent()).toEqual(["lark", "leader"]);
     Socket.last.push({ type: "sessions_delta", machine_id: "hub", upsert: [lark({ state: "working", status: "working" })], remove: [] });
+    await settle();
+    expect(assistantReads).toBe(1);
+  });
+});
+
+// #31841: a conversation the assistant opens with conversation_new can reach the hub's list without any list row of it
+// reaching the page (the list's rows are its only other way in, #10190, and that way stops after three reads, takes only
+// the assistant's own computer's rows, …). The hub's sidebar total counts it at once: a total above the chats the page
+// holds says one is missing, and the page reads the assistant again, once for that total.
+describe("a total above the chats the page holds reads them again (#31841)", () => {
+  const spawned = (extra: Partial<Session> = {}) => row("spawned", { assistant: true, origin: "spawned", origin_ref: "leader", updated_at: "2026-11-16T05:02:00Z", ...extra });
+  const total = (count: number) => Socket.last.push({ type: "assistant_settings", manager: "assistant", sidebar: { unarchived_chat_count: count } });
+  // the hub's answer carries its manager and the total it counts from the chats it lists
+  const answers = (count: number) => { answerExtra = { manager: "assistant", sidebar: { unarchived_chat_count: count } }; };
+  beforeEach(() => answers(2));
+
+  it("a conversation_new conversation no list row brought comes into Recent and the forward picker's chats", async () => {
+    await connectAndSettle();
+    expect(recent()).toEqual(["leader"]);
+    conversations = [...conversations, spawned()];
+    answers(3);
+    total(3); // main, leader and the new one
+    await settle();
+    await settle();
+    expect(assistantReads).toBe(1);
+    expect(recent()).toEqual(["spawned", "leader"]);
+    expect(conversation("spawned")).toMatchObject({ origin: "spawned", origin_ref: "leader" });
+    expect(getState().assistant?.sidebar?.unarchived_chat_count).toBe(3);
+    // the same total again (a reconnect's resend) and one the held chats already cover read nothing
+    total(3);
+    total(2);
+    await settle();
+    expect(assistantReads).toBe(1);
+  });
+
+  it("reads once for a total the answer still falls short of, and again only for a new total", async () => {
+    await connectAndSettle();
+    total(3); // the hub counts a chat its next answer does not list yet
+    await settle();
+    await settle();
+    expect(assistantReads).toBe(1);
+    expect(recent()).toEqual(["leader"]);
+    total(3);
+    await settle();
+    expect(assistantReads).toBe(1);
+    conversations = [...conversations, spawned(), spawned({ session_id: "spawned-2" })];
+    answers(4);
+    total(4);
+    await settle();
+    await settle();
+    expect(assistantReads).toBe(2);
+    expect(new Set(recent())).toEqual(new Set(["spawned", "spawned-2", "leader"]));
+  });
+
+  it("counts the held chats as the hub counts them: each once, not archived, an aside, a space's or another manager's", async () => {
+    conversations = [working("main"), working("leader"), working("leader"), working("old", { archived: true }), working("side", { origin: "aside" }),
+      working("health", { space: "health" }), working("theirs", { manager: "other" }), working("intro", { agent_introduced: true })];
+    await connectAndSettle();
+    answers(3);
+    total(2);
+    await settle();
+    expect(assistantReads).toBe(0);
+    total(3);
+    await settle();
     await settle();
     expect(assistantReads).toBe(1);
   });

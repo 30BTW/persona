@@ -172,6 +172,20 @@ export function recentConversations(
   return byConversationOrder(recent, order);
 }
 
+/** How many of the held answer's conversations the hub's sidebar total (`assistant_settings` `sidebar`, #29131) counts,
+ *  counted as the hub counts them (server/internal/assistant/sidebar Count): each id once, the main conversation too,
+ *  none archived, deleted, introduced by an agent, a side chat, a space's or another manager's. A pushed total above it
+ *  says the hub lists a conversation this answer does not hold (#31841). */
+export function heldChatCount(assistant: Pick<AssistantInfo, "conversations"> & Partial<Pick<AssistantInfo, "manager">>): number {
+  const ids = new Set<string>();
+  for (const c of assistant.conversations) {
+    if (c.assistant === false || c.archived || c.deleted || c.agent_introduced || c.space || isAside(c)) continue;
+    if (c.manager && assistant.manager && c.manager !== assistant.manager) continue;
+    ids.add(c.session_id);
+  }
+  return ids.size;
+}
+
 /** The assistant's conversations in `rows` (its machine's, as the session list or a push brings them) that the held
  *  answer of GET /api/v1/assistant does not list (#10190): one made elsewhere while the page is open (an integration's
  *  POST /api/v1/assistant/conversations, a chat started on the phone), or the background supervisor the hub made or
