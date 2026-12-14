@@ -21,6 +21,18 @@ import { NAV_SIDEBAR_USAGE, projectSidebarFooter, SIDEBAR_FOOTER_REGION } from "
 import { setChatComposerWidth, setChatWidth, useChatComposerWidth, useChatWidth } from "../../ui/look-chat";
 import { useSidebarConversationTreeEnabled, writeSidebarConversationTreeEnabled } from "../../lib/sidebar-conversation-tree";
 import { DIRECTIONS_MAX_VISIBLE_PRESETS, setDirectionsMaxVisible, useDirectionsMaxVisible } from "../../lib/sidebar-directions";
+import {
+  DIRECTIONS_ORDER_OPTIONS,
+  setDirectionsOrder,
+  setSidebarTimeSort,
+  TIME_SORT_BUCKETS,
+  TIME_SORT_REFRESHES,
+  useDirectionsOrder,
+  useSidebarTimeSort,
+  type DirectionsOrder,
+  type TimeSortBucket,
+  type TimeSortRefresh,
+} from "../../lib/sidebar-time-sort";
 import { USAGE_ALERT_MAX, USAGE_ALERT_MIN, useSidebarUsageMode, useUsageAlertAt, type SidebarUsageMode } from "../../lib/sidebar-usage";
 import { setSidebarUsageMode, setUsageAlertAt, SIDEBAR_USAGE_MODES, USAGE_ALERT_STEP } from "../../lib/sidebar-usage-settings";
 import { setSidebarIconMode, useSidebarIconMode } from "../../lib/sidebar-icons";
@@ -182,6 +194,72 @@ export function DirectionsCountRow() {
     <Row label={t("ui-look.directions_max_visible")} hint={t("ui-look.directions_max_visible_hint")} wrapHint stackOnNarrow anchor="directions-max-visible">
       <Segmented label={t("ui-look.directions_max_visible")} value={String(count)} options={options.map((value) => ({ v: String(value), label: label(value) }))} onChange={(value) => setDirectionsMaxVisible(Number(value))} />
     </Row>
+  );
+}
+
+/** "Directions order": default manual drag-and-drop order, or opt-in sorting by recent activity (lib/sidebar-time-sort.ts). */
+export function DirectionsOrderRow() {
+  const order = useDirectionsOrder();
+  const label = t("ui-look.directions_order");
+  return (
+    <Row label={label} hint={t("ui-look.directions_order_hint")} wrapHint stackOnNarrow anchor="directions-order">
+      <Segmented<DirectionsOrder>
+        label={label}
+        value={order}
+        options={DIRECTIONS_ORDER_OPTIONS.map((v) => ({ v, label: t(`ui-look.directions_order_${v}`) }))}
+        onChange={setDirectionsOrder}
+      />
+    </Row>
+  );
+}
+
+/** "Steady time sorting": opt-in time-bucketed sorting with configurable refresh cadence (lib/sidebar-time-sort.ts). */
+export function SidebarTimeSortRows() {
+  const prefs = useSidebarTimeSort();
+  const label = t("ui-look.sidebar_time_sort");
+  const hintId = useId();
+  const bucketLabel = t("ui-look.sidebar_time_sort_bucket");
+  const refreshLabel = t("ui-look.sidebar_time_sort_refresh");
+  return (
+    <>
+      <Row label={label} hint={t("ui-look.sidebar_time_sort_hint")} hintId={hintId} wrapHint wrapLabel anchor="sidebar-time-sort">
+        <Switch on={prefs.enabled} onChange={(enabled) => setSidebarTimeSort({ enabled })} label={label} describedBy={hintId} />
+      </Row>
+      {prefs.enabled && (
+        <>
+          <Row
+            label={bucketLabel}
+            hint={t("ui-look.sidebar_time_sort_bucket_hint")}
+            indented
+            wrapHint
+            stackOnNarrow
+            anchor="sidebar-time-sort-bucket"
+          >
+            <Segmented<TimeSortBucket>
+              label={bucketLabel}
+              value={prefs.bucket}
+              options={TIME_SORT_BUCKETS.map((v) => ({ v, label: t(`ui-look.time_bucket_${v}`) }))}
+              onChange={(bucket) => setSidebarTimeSort({ bucket })}
+            />
+          </Row>
+          <Row
+            label={refreshLabel}
+            hint={t("ui-look.sidebar_time_sort_refresh_hint")}
+            indented
+            wrapHint
+            stackOnNarrow
+            anchor="sidebar-time-sort-refresh"
+          >
+            <Segmented<TimeSortRefresh>
+              label={refreshLabel}
+              value={prefs.refresh}
+              options={TIME_SORT_REFRESHES.map((v) => ({ v, label: t(`ui-look.time_refresh_${v}`) }))}
+              onChange={(refresh) => setSidebarTimeSort({ refresh })}
+            />
+          </Row>
+        </>
+      )}
+    </>
   );
 }
 

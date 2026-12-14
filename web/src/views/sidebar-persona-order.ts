@@ -78,6 +78,8 @@ export function personaChatOrder(o: {
   /** While the sidebar holds the block still (use-held-persona-chats.ts): each chat's time and kind as of the hold. */
   timeOf?: (c: Session) => string | undefined;
   kindOf?: (c: Session) => AlwaysKind | undefined;
+  /** Optional stabilized comparator for Recent chats when opt-in time-bucket sorting is enabled. */
+  compareRecent?: (a: Session, b: Session) => number;
 }): PersonaChatOrder {
   const a = o.assistant;
   const showPinnedSection = o.sections?.showPinnedSection ?? true;
@@ -112,6 +114,7 @@ export function personaChatOrder(o: {
     a?.conversation_order,
     o.timeOf,
     displayedPinIds,
+    o.compareRecent,
   );
   const chats = withPendingTags(own, o.preview.tags);
   const groupableChats = displayedPins.length > 0 ? withPendingTags([...displayedPins, ...own], o.preview.tags) : chats;

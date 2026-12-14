@@ -22,6 +22,7 @@ import { onShownHint } from "../../lib/shown-hints";
 import { useFolded } from "../../lib/use-folded";
 import { nestUnderParents, type StableRowOrder } from "../../lib/side-sessions";
 import { useHeldOrder } from "../../lib/sidebar-engaged";
+import { useSidebarTimeSort, useStabilizedTimeOrder } from "../../lib/sidebar-time-sort";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { PHONE, useMedia } from "../../lib/viewport";
 import { Button, Collapse, cx, Menu, SidebarFoldChevron } from "../../ui/atoms";
@@ -61,6 +62,10 @@ export interface GroupedSource<T> {
   rowOrder?: StableRowOrder<T>;
   /** Keep an open section's rows in the order they are drawn in while the sidebar is in use (the activity order). */
   hold?: boolean;
+  /** Whether recent-activity ordering is active (eligible for opt-in stabilized time-bucket sorting). */
+  byUpdate?: boolean;
+  /** Row activity timestamp in epoch ms for stabilized time-bucket ordering. */
+  activeAt?: (row: T) => number;
   /** Row identities excluded from rendered section rows (e.g. in-flight launches shown under Starting). */
   excludeIdentities?: ReadonlySet<string>;
   /** The list's own noteRows: hears each page of rows a section reads. */
@@ -459,7 +464,21 @@ function GroupRows<T>({ group, dimension, scope, source, renderRow, onExcluded, 
     if (!extras.length) return base;
     return [...base, ...extras].sort(rowOrder?.compare ?? compare);
   }, [unheldRows, hideIds, heldRows, excludeIdentities, identity, rowOrder, compare]);
-  const visibleRows = useHeldOrder(shownBase, identity, hold) as T[];
+  const timeSort = useSidebarTimeSort();
+  const stabilizeRows = Boolean(source.byUpdate && timeSort.enabled && source.activeAt);
+  const stabilizedRows = useStabilizedTimeOrder(
+    shownBase,
+    identity,
+    (row) => source.activeAt?.(row) ?? 0,
+    {
+      enabled: stabilizeRows,
+      bucket: timeSort.bucket,
+      refresh: timeSort.refresh,
+      frozen: hold,
+    },
+  );
+  const heldRowsOrder = useHeldOrder(shownBase, identity, hold && !stabilizeRows) as T[];
+  const visibleRows = (stabilizeRows ? stabilizedRows : heldRowsOrder) as T[];
   useEffect(() => {
     onExcluded?.(excluded);
     return () => onExcluded?.(0);

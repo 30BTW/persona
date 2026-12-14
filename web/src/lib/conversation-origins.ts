@@ -159,13 +159,16 @@ export function recentConversations(
   order?: readonly string[],
   timeOf: (c: Session) => string | undefined = (c) => c.updated_at,
   excluded?: readonly string[] | ReadonlySet<string>,
+  compare?: (a: Session, b: Session) => number,
 ): Session[] {
   const lead = new Set(leaders);
   if (excluded) for (const id of excluded) lead.add(id);
+  const byRecent = compare ?? ((a: Session, b: Session) =>
+    byTime(timeOf(b), timeOf(a)) || (a.session_id < b.session_id ? -1 : a.session_id > b.session_id ? 1 : 0));
   const recent = conversations
     .filter((c) => c.session_id !== main && !lead.has(c.session_id) && !c.archived
       && (withTasks || (!(background && c.session_id === background) && autoOrigin(c, background) !== "task")))
-    .sort((a, b) => byTime(timeOf(b), timeOf(a)) || (a.session_id < b.session_id ? -1 : a.session_id > b.session_id ? 1 : 0));
+    .sort(byRecent);
   return byConversationOrder(recent, order);
 }
 

@@ -22,6 +22,7 @@ import { shortPath } from "../../lib/format";
 import { removeStoredValue, storedValue, storeValue } from "../../lib/compatibility";
 import { ACTIVE_WINDOWS, activeWindow, splitByActivity, windowStart, type ActiveWindow } from "../../lib/session-activity";
 import { useHeldOrder } from "../../lib/sidebar-engaged";
+import { useSidebarTimeSort, useStabilizedTimeOrder } from "../../lib/sidebar-time-sort";
 import { useFolded } from "../../lib/use-folded";
 import { nestUnderParents, type StableRowOrder } from "../../lib/side-sessions";
 import { sameValue } from "../../lib/stable-lines";
@@ -317,9 +318,45 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   // "Sort Agents by recent activity": the computers' and spaces' sections by their newest session, as far as the root's
   // newest page tells (the hub reads no group's time); the ones it has none of keep their order after them, and the
   // sessions on no space stay last. Its to-dos, projects and states keep their own orders there too.
+  const timeSort = useSidebarTimeSort();
   const byUpdate = Boolean(grouping?.byUpdate) && (dimension === "machine" || dimension === "group");
+  const stabilizeRows = Boolean(grouping?.byUpdate) && timeSort.enabled && Boolean(activeAt);
+  const stabilizeGroups = byUpdate && timeSort.enabled && Boolean(activeAt) && Boolean(placeOf);
+  const groupLatestAt = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!stabilizeGroups || !countedGroups || !placeOf || !activeAt) return map;
+    const rows = rootPage.rows.map((row) => ({ place: placeOf(row), ms: activeAt(row) }));
+    for (const g of countedGroups) {
+      if (g.rest) {
+        map.set(g.key, -1);
+        continue;
+      }
+      let latest = 0;
+      for (const row of rows) {
+        if (holdsPlace(g, dimension as GroupDimension, row.place) && row.ms > latest) latest = row.ms;
+      }
+      map.set(g.key, latest);
+    }
+    return map;
+  }, [stabilizeGroups, countedGroups, placeOf, activeAt, rootPage.rows, dimension]);
+  const stabilizedGroups = useStabilizedTimeOrder(
+    countedGroups ?? [],
+    (g) => g.key,
+    (g) => (g.rest ? 0 : (groupLatestAt.get(g.key) ?? 0)),
+    {
+      enabled: stabilizeGroups,
+      bucket: timeSort.bucket,
+      refresh: timeSort.refresh,
+      frozen: Boolean(grouping?.hold),
+    },
+  );
   const rankedGroups = useMemo(() => {
     if (!byUpdate || !countedGroups || !placeOf) return countedGroups;
+    if (stabilizeGroups) {
+      const rest = stabilizedGroups.filter((g) => g.rest);
+      const regular = stabilizedGroups.filter((g) => !g.rest);
+      return [...regular, ...rest];
+    }
     const places = rootPage.rows.map(placeOf);
     const rank = (g: SessionGroup) => {
       if (g.rest) return places.length + 1;
@@ -327,8 +364,8 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
       return at < 0 ? places.length : at;
     };
     return countedGroups.map((g) => ({ g, at: rank(g) })).sort((a, b) => a.at - b.at).map(({ g }) => g);
-  }, [byUpdate, countedGroups, placeOf, rootPage.rows, dimension]);
-  const heldGroups = useHeldOrder(rankedGroups ?? [], (g) => g.key, Boolean(grouping?.hold) && byUpdate);
+  }, [byUpdate, countedGroups, placeOf, stabilizeGroups, stabilizedGroups, rootPage.rows, dimension]);
+  const heldGroups = useHeldOrder(rankedGroups ?? [], (g) => g.key, Boolean(grouping?.hold) && byUpdate && !stabilizeGroups);
   const allGroups = rankedGroups ? (heldGroups as SessionGroup[]) : rankedGroups;
   // Merge any held seen rows' sections once before byComputer grouping and the empty-state check so switching
   // groupings or remounting never strands rows or hides the empty-state fallback (#12585, #19618).
@@ -386,8 +423,21 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
     () => excludeIdentities?.size ? page.rows.filter((row) => !excludeIdentities.has(identity(row))) : page.rows,
     [page.rows, excludeIdentities, identity],
   );
-  // held still while someone uses the sidebar under the activity order: a row updates in place, it does not move
-  const pageRows = useHeldOrder(visibleRows, identity, Boolean(grouping?.hold)) as T[];
+  // held still while someone uses the sidebar under the activity order: a row updates in place, it does not move.
+  // When opt-in stabilized time sorting is enabled under byUpdate, bucket & refresh cadence layer on top of hover hold.
+  const stabilizedVisibleRows = useStabilizedTimeOrder(
+    visibleRows,
+    identity,
+    (row) => activeAt?.(row) ?? 0,
+    {
+      enabled: stabilizeRows,
+      bucket: timeSort.bucket,
+      refresh: timeSort.refresh,
+      frozen: Boolean(grouping?.hold),
+    },
+  );
+  const heldVisibleRows = useHeldOrder(visibleRows, identity, Boolean(grouping?.hold) && !stabilizeRows) as T[];
+  const pageRows = (stabilizeRows ? stabilizedVisibleRows : heldVisibleRows) as T[];
   const visiblePageTotal = Math.max(0, page.total - (page.rows.length - visibleRows.length));
   // Activity totals need their own newest-first transport groups: structural presentation can put an unrelated older
   // row between a recent side session and its parent, which must not end the transport's recent prefix (#11801).
@@ -542,8 +592,8 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   };
   const chooseGroup = (key: string) => setPicked(key ? groups.find((g) => g.key === key) ?? null : null);
   // an open section reads the collection as the list above it does
-  const source: GroupedSource<T> = useMemo(() => ({ path, identity, compare, removeIdentity, event, summary: summaryMode, roots: rootsMode, crossMachineHierarchy: crossMachineMode, parentOf, rowOrder, excludeIdentities, hold: Boolean(grouping?.hold), noteRows }),
-    [path, identity, compare, removeIdentity, event, summaryMode, rootsMode, crossMachineMode, parentOf, rowOrder, excludeIdentities, grouping?.hold, noteRows]);
+  const source: GroupedSource<T> = useMemo(() => ({ path, identity, compare, removeIdentity, event, summary: summaryMode, roots: rootsMode, crossMachineHierarchy: crossMachineMode, parentOf, rowOrder, excludeIdentities, hold: Boolean(grouping?.hold), byUpdate: Boolean(grouping?.byUpdate), activeAt, noteRows }),
+    [path, identity, compare, removeIdentity, event, summaryMode, rootsMode, crossMachineMode, parentOf, rowOrder, excludeIdentities, grouping?.hold, grouping?.byUpdate, activeAt, noteRows]);
   const openRow = sections && isOpen && placeOf ? (rootPage.rows.find(isOpen) ?? openSession) : undefined;
   const autoMore = useRef(0);
   useEffect(() => {

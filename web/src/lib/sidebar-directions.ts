@@ -1,11 +1,18 @@
 // Browser-local visibility preferences and folding helpers for the Web sidebar's Directions section (#31791).
 // Stored in localStorage in this browser only, synchronized across tabs via the `storage` event, and removed when at
 // default (0 = no automatic folding, matching lib/sidebar-display.ts and lib/sidebar-recent.ts).
-import { useSyncExternalStore } from "react";
+import { useMemo, useRef, useSyncExternalStore } from "react";
 import type { SidebarDirectionEntry } from "./direction-conversations";
 import type { LeaderCounts } from "./direction-names";
+import { taskAgents, type DirectionTree } from "./direction-tree";
 import type { FoldedCounts } from "./folded-counts";
 import { activityOf, backgroundWaiting } from "./format";
+import {
+  useDirectionsOrder,
+  useSidebarTimeSort,
+  useStabilizedTimeOrder,
+} from "./sidebar-time-sort";
+import { timeMs } from "./times";
 import type { Session } from "./types";
 
 export const DIRECTIONS_FOLD_KEY = "directions";
@@ -135,6 +142,110 @@ export function directionFoldedCounts(
     else if (conv && isUnread(conv)) result.unread++;
   }
   return result;
+}
+
+const sessionRefKey = (machineId: string, sessionId: string) => `${machineId}\u0000${sessionId}`;
+
+/** Indexes live sessions by `(machine_id, session_id)` to their latest activity timestamp in epoch ms. */
+export function indexSessionActivityMs(sessions: readonly Session[]): ReadonlyMap<string, number> {
+  const index = new Map<string, number>();
+  for (const s of sessions) {
+    const ms = timeMs(s.updated_at);
+    if (ms <= 0) continue;
+    const key = sessionRefKey(s.machine_id, s.session_id);
+    const prev = index.get(key) ?? 0;
+    if (ms > prev) index.set(key, ms);
+  }
+  return index;
+}
+
+/**
+ * Computes a Direction's latest activity timestamp (epoch ms) across its own session
+ * (conversation or external agent) and its active subtree (filed sessions and task agents).
+ */
+export function directionActivityTimeMs(
+  entry: SidebarDirectionEntry,
+  directionTree: DirectionTree | null | undefined,
+  sessionActivityMs: ReadonlyMap<string, number>,
+): number {
+  let latest = entry.conversation ? timeMs(entry.conversation.updated_at) : 0;
+  const consider = (ms: number) => {
+    if (ms > latest) latest = ms;
+  };
+  if (entry.external?.machine_id && entry.external?.session_id) {
+    consider(sessionActivityMs.get(sessionRefKey(entry.external.machine_id, entry.external.session_id)) ?? 0);
+  }
+  const node = directionTree?.directions.find((d) => d.id === entry.id && !d.secretary);
+  if (node) {
+    for (const filed of node.sessions ?? []) {
+      if (filed.at) consider(timeMs(filed.at));
+      consider(sessionActivityMs.get(sessionRefKey(filed.machine_id, filed.session_id)) ?? 0);
+    }
+    for (const task of node.tasks ?? []) {
+      for (const agent of taskAgents(task)) {
+        consider(sessionActivityMs.get(sessionRefKey(agent.machine_id, agent.session_id)) ?? 0);
+      }
+    }
+  }
+  return latest;
+}
+
+/**
+ * Orders sidebar Directions according to the user's local preference:
+ * - `"manual"` (default): preserves `assistant.leaders` manual order untouched.
+ * - `"recent"`: sorts by latest activity across the Direction session and its active subtree,
+ *   using the shared stabilized time-bucket / refresh-cadence primitive when enabled, or exact-timestamp
+ *   sorting layered with hover/focus hold when stabilization is off.
+ */
+export function useOrderedSidebarDirections(
+  directions: readonly SidebarDirectionEntry[],
+  directionTree: DirectionTree | null | undefined,
+  agentSessions: readonly Session[],
+  frozen: boolean,
+): readonly SidebarDirectionEntry[] {
+  const orderMode = useDirectionsOrder();
+  const timeSort = useSidebarTimeSort();
+  const recentMode = orderMode === "recent";
+
+  const liveActivity = useMemo(() => {
+    if (!recentMode) return new Map<string, number>();
+    const sessionIndex = indexSessionActivityMs(agentSessions);
+    const map = new Map<string, number>();
+    for (const entry of directions) {
+      map.set(entry.id, directionActivityTimeMs(entry, directionTree, sessionIndex));
+    }
+    return map;
+  }, [recentMode, directions, directionTree, agentSessions]);
+
+  const stabilized = useStabilizedTimeOrder(
+    directions,
+    (entry) => entry.id,
+    (entry) => liveActivity.get(entry.id) ?? 0,
+    {
+      enabled: recentMode && timeSort.enabled,
+      bucket: timeSort.bucket,
+      refresh: timeSort.refresh,
+      frozen,
+    },
+  );
+
+  // When Directions are sorted by recent activity with stabilized bucketing OFF, still honor hover/focus hold.
+  const heldExactRef = useRef<Map<string, number>>(new Map());
+  if (!recentMode || timeSort.enabled) {
+    if (heldExactRef.current.size > 0) heldExactRef.current = new Map();
+  } else if (!frozen || heldExactRef.current.size === 0) {
+    heldExactRef.current = liveActivity;
+  }
+  const exactActivity = heldExactRef.current;
+
+  return useMemo(() => {
+    if (!recentMode) return directions;
+    if (timeSort.enabled) return stabilized;
+    return directions
+      .map((entry, idx) => ({ entry, ms: exactActivity.get(entry.id) ?? liveActivity.get(entry.id) ?? 0, idx }))
+      .sort((a, b) => (b.ms - a.ms) || (a.idx - b.idx))
+      .map(({ entry }) => entry);
+  }, [recentMode, timeSort.enabled, directions, stabilized, exactActivity, liveActivity]);
 }
 
 // Sync across browser tabs (including storage.clear(), where e.key === null).
