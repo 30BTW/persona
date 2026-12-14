@@ -37,7 +37,8 @@ import { holdNotedSeen, recordMarkedSeen, releaseOpenSeen, releaseSeen, resetSee
 import type { TodoBoardProjection, TodoBoardRead, TodoClosedCursor, TodoReadMetadata, TodoWriteDelta } from "./todo-board-wire";
 import type { AssistantInfo, Interaction, Item, Machine, MeshHub, Session } from "./types";
 import type { Resolution } from "./answered";
-import { answersIn, type DelegatedAnswer, type Reanswer } from "./delegate";
+import type { DelegatedAnswer, Reanswer } from "./delegate";
+import { answersIn } from "./delegate-reads";
 import { nextLaunchExpiry, registerLaunchRowObserver, settledLaunches } from "./launch-handoff";
 import type { AgentLaunch } from "./new-agent";
 import { isClosedForHistory, isSpacesSupported, makeSessionLookup, TODO_LIST_CLOSED_LIMIT, type SessionLookup, type Todo } from "./todos";

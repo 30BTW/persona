@@ -7,7 +7,7 @@ import { splitQuotes } from "../../lib/drafts";
 import { isApprovalResult, parseInjected, taskOfInjected } from "../../lib/injected";
 import { fullItem } from "../../lib/api";
 import { getSession, useStore } from "../../lib/store";
-import { withoutCutMark } from "../../lib/tool-detail";
+import { withoutCutMark } from "../../lib/tool-detail-reads";
 import type { Injected, Item } from "../../lib/types";
 import { parseUserText, type UserMessage } from "../../lib/turns";
 import { cx } from "../../ui/atoms";

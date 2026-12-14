@@ -9,12 +9,9 @@ import type { Resolution } from "./answered";
 import { itemHeaders } from "./manager-choice";
 import type { Delegate, Interaction, Question } from "./types";
 import { timeMs } from "./times";
+import { answersIn } from "./delegate-reads";
 
-/** The assistant is still deciding whether it may answer this question for the user: nothing was pushed yet, and an
- *  answer given here wins. Only questions are ever delegated. */
-export function isDelegating(ix: Interaction): boolean {
-  return ix.kind === "question" && ix.delegating === true;
-}
+export { answersIn, isDelegating } from "./delegate-reads";
 
 export interface DelegateLine {
   key: keyof Delegate;
@@ -135,12 +132,6 @@ export interface DelegatedAnswer {
 export interface Reanswer {
   answers: Record<string, string>;
   at: number;
-}
-
-/** A question's answers as sent on the wire: only the text ones. */
-export function answersIn(v: unknown): Record<string, string> {
-  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
-  return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"));
 }
 
 /** What the answers are now: the assistant's, with what the user changed since. */

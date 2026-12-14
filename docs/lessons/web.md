@@ -227,6 +227,16 @@ case folding in `lib/file-find.ts` added about 250 B to the palette's chunk when
 the file list's loader) goes in a module it imports on first use (`views/palette/FilesSection.tsx` imports
 `lib/file-find.ts` with `import()`), with only what it draws kept static (`lib/file-hits.ts`).
 
+A re-export does not keep a module off the first screen (#31625). `src/chunk-groups.ts` puts every module in App's static
+import closure into `app-first`, so a first-screen file that imports one helper from a module puts everything of that
+module any page uses on every first screen, also when the module only re-exports the helper from a smaller file (#16955
+relied on Rollup leaving such a module out; the Vite 8 chunk groups do not). Move the helper to its own file and have the
+first-screen importers name that file; the old module re-exports it for its lazy callers and tests. `lib/model-change.ts`
+reading `isOrchestratorModelId` through `lib/orchestrator-models.ts`'s re-export instead of from
+`lib/orchestrator-model-id.ts` measured 632 B more (ja). Before such a split, check what the rest of the module takes
+with it: `lib/extension-ui.ts`, on the first screen only for `KNOWN_ITEMS`, would move `lib/extension-ui-v6.ts` into the
+idle tier through the idle chart and view pages, over `IDLE_TIER_BUDGET`.
+
 ## Split a click-only overlay without moving its owner state
 
 A lazy overlay saves useful first-screen code only when its items and rendering move too. Keep the button or chip,

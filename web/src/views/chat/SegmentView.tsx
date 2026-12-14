@@ -10,7 +10,7 @@ import { agentStatus, isNestedSubagentStep, nestedSubagentStatus, nestingKey, su
 import { turnImages } from "../../lib/turn-images";
 import { estimateTurnToolViews } from "../../lib/turn-tool-view-estimate";
 import { exchangeSteps, parseUserText, segmentIdentity, isLoopTick, isOwnMessage, toolChip, type Context, type Segment, type SideRequest, type UserMessage } from "../../lib/turns";
-import { withoutCutMark } from "../../lib/tool-detail";
+import { withoutCutMark } from "../../lib/tool-detail-reads";
 import { usageKey } from "../../lib/turn-usage";
 import type { Item } from "../../lib/types";
 import { ENGINE_SWITCH_KIND, legacyEngineSwitch } from "../../lib/engine-switch";

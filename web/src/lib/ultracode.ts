@@ -11,7 +11,8 @@ import { flushPushes, getSession, hubHas, upsertSession } from "./store";
 import type { PlanTask } from "./feed";
 import type { SessionLookup, Todo } from "./todos";
 import type { Machine, Session } from "./types";
-import { isWarn, liveAccounts, sampleAge, windowMinutes, type UsageAccount } from "./usage-windows";
+import { isWarn, liveAccounts, sampleAge, windowMinutes } from "./usage-live";
+import type { UsageAccount } from "./usage-windows";
 
 /** The hub takes the switch (hello `features`): an older hub never shows it. */
 export const ULTRACODE_FEATURE = "ultracode";

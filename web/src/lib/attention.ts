@@ -7,7 +7,7 @@ import { useSyncExternalStore } from "react";
 import { activityOf, stateOf } from "./format";
 import { agentKey } from "./pins";
 import { homeKey } from "./folded-rows";
-import { isDelegating } from "./delegate";
+import { isDelegating } from "./delegate-reads";
 import { supervisorHeld, supervisorHeldOnly } from "./supervisor-held";
 import { isMuted } from "./session-actions";
 import type { AgentMutes } from "./agent-groups";

@@ -20,7 +20,7 @@ import { cx, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { parseAnsi } from "../../lib/ansi";
 import { NARROW, useMedia } from "../../ui/media-query";
-import { patchDiffs, withoutCutMark } from "../../lib/tool-detail";
+import { patchDiffs, withoutCutMark } from "../../lib/tool-detail-reads";
 import { changePath, editLines } from "../../lib/turn-changes";
 import { useChatContext } from "./chat-context";
 import { useFullText } from "./FullText";
