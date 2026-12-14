@@ -145,6 +145,23 @@ func TestStandardExtensionImports(t *testing.T) {
 	}
 }
 
+// A successful build can still pull the GitHub extension in through a host import.
+func TestTrimmedCommandsExcludeGitHubExtension(t *testing.T) {
+	for _, tag := range []string{"persona_without_github", "persona_core_only"} {
+		cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-tags", tag, "./cmd/...")
+		cmd.Dir = filepath.Join("..", "..")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list with %s: %v\n%s", tag, err, out)
+		}
+		for _, dep := range strings.Fields(string(out)) {
+			if under(dep, modulePath+"extensions/github") {
+				t.Errorf("%s includes %s: keep GitHub extension imports inside the optional module", tag, dep)
+			}
+		}
+	}
+}
+
 // A nested Go module is outside the server's ./... pattern. Check its full
 // test dependency graph offline as well as the direct imports in every build.
 func TestStandardExtensionsArePortable(t *testing.T) {

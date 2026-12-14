@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/serve"
 	"github.com/nwverse/persona/server/internal/githubwire"
@@ -289,7 +288,7 @@ func (h *Manager) readGitHubExtToken(ctx context.Context, auth githubAuth) (stri
 		if err := json.Unmarshal(raw, &sec); err != nil {
 			return "", fmt.Errorf("invalid stored GitHub credential: %w", err)
 		}
-		if !gh.MatchesHost(sec.Host, "github.com") {
+		if sec.Host != "" && !strings.EqualFold(sec.Host, "github.com") {
 			return "", nil
 		}
 		return strings.TrimSpace(sec.Token), nil

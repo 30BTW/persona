@@ -1,15 +1,16 @@
 package extmgr
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
-	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/connector/serve"
@@ -25,7 +26,11 @@ import (
 
 const githubAuthKey = "github_auth"
 
-type githubAuth = gh.AuthSource
+// The manager keeps the source choice even in builds without the GitHub module.
+type githubAuth struct {
+	Source  string `json:"source"`
+	Machine string `json:"machine,omitempty"`
+}
 
 // githubMachine is a computer GitHub's token can come from, with its gh login as GitHub sees it.
 type githubMachine struct {
@@ -84,11 +89,10 @@ func (h *Manager) githubChoice(ctx context.Context) (githubAuth, bool) {
 			return a, true
 		}
 	}
-	var machine string
-	if h.cfg.GitHub != nil {
-		machine = h.cfg.GitHub.Auth.FromMachine
+	if cfg := h.cfg.GitHub; cfg.Configured() {
+		return githubAuth{Source: githubwire.SourceMachine, Machine: cfg.Auth.FromMachine}, false
 	}
-	return gh.DefaultSource(machine), false
+	return githubAuth{Source: githubwire.SourceDevice}, false
 }
 
 // restoreGitHubSource applies a choice made while an extension owned the connector slot.
@@ -246,15 +250,22 @@ func (h *Manager) githubAuthRoutes(api *http.ServeMux) {
 	})
 }
 
+func githubAuthHost(host string) string {
+	return strings.ToLower(cmp.Or(host, "github.com"))
+}
+
 // ghTokenFor answers an extension's credentials.gh_token (one granted gh_login, the GitHub connector that took the
 // hub's place): the token of machine's gh login, as the hub's own connector reads it. The token goes to that program
 // only, never to a log; why there is none goes as the connector protocol's codes.
 func (h *Manager) ghTokenFor(ctx context.Context, machine, host string) (string, error) {
-	host = gh.Host(host)
+	host = githubAuthHost(host)
 	allowed := func() bool {
 		a, _ := h.githubChoice(ctx)
+		if a.Source != githubwire.SourceMachine || machine == "" || a.Machine != machine {
+			return false
+		}
 		configured, _ := h.githubExtensionSettings(h.connectors.Get(githubwire.ID))
-		return gh.AllowsMachine(a, machine, host, configured)
+		return githubAuthHost(configured) == host
 	}
 	denied := &rpc.Error{Code: serve.CodeNotPermitted, Message: i18n.T(i18n.From(ctx), "http-status.forbidden")}
 	if !allowed() {

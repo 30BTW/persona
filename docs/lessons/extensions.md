@@ -8,6 +8,9 @@
   Compare the saved sign-in on reload, retire conflicting epochs, and check the selected computer and
   host again after a token request returns. Test a revoked login separately from restoring business data.
 
+- A trimmed build can succeed while a manager import still brings in the GitHub extension (#31852).
+  Check the command dependency graph with `go list -deps` under both `persona_without_github` and `persona_core_only`.
+
 - A reserved skill name can outlive its built-in command (#31852). Keep the name reserved for verified
   packages even on trimmed nodes. Include the available built-ins in the Agent plugin version so a different
   build never reuses a directory that still contains a script it cannot run.
