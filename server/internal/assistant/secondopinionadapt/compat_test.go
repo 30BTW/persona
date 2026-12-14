@@ -1,11 +1,10 @@
-//go:build !persona_core_only && !persona_without_second_opinion
-
 package secondopinionadapt_test
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -39,7 +38,6 @@ func TestMain(main *testing.M) {
 		return
 	}
 	extension.Official = extension.OfficialMarket{}
-	builtinext.RegisterStandard(builtinext.StandardExtension{Module: reviewID, Subcommand: reviewID, Manifest: secondopinion.Manifest, Locales: secondopinion.Locales, Run: secondopinion.Run, EnabledByDefault: true})
 	os.Exit(dbtest.Main(main))
 }
 
@@ -51,6 +49,15 @@ type storedHost struct {
 func (host storedHost) ReviewSettings() secondopinionadapt.Settings { return host.store }
 
 func TestSecondOpinionHandoff(test *testing.T) {
+	if _, compiled := builtinext.LookupProgram(reviewID); compiled {
+		testReviewProvider(test, "")
+	} else {
+		test.Run("FreshOfficial", func(t *testing.T) { testReviewProvider(t, "official") })
+		test.Run("Untrusted", func(t *testing.T) { testReviewProvider(t, "community") })
+	}
+}
+
+func testReviewProvider(test *testing.T, marketID string) {
 	if os.Getenv(dbtest.Env) == "" {
 		test.Skip(dbtest.Env + " not set")
 	}
@@ -68,6 +75,10 @@ func TestSecondOpinionHandoff(test *testing.T) {
 	var calls atomic.Int32
 	started, resume := make(chan struct{}), make(chan struct{})
 	fake, _ := reviewFixture(test, func(out http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodPost || req.URL.Path != "/v1/messages" {
+			http.NotFound(out, req)
+			return
+		}
 		if calls.Add(1) == 4 {
 			close(started)
 			select {
@@ -126,28 +137,27 @@ func TestSecondOpinionHandoff(test *testing.T) {
 			}
 		}
 	}
-	ready()
-	web := func(body string, status int) assistantwire.SecondOpinionResponse {
+	httpRequest := func(method, path, body string, status int) []byte {
 		test.Helper()
-		req := httptest.NewRequestWithContext(ctx, "POST", assistantwire.SecondOpinionPath+"/review", strings.NewReader(body))
+		req := httptest.NewRequestWithContext(ctx, method, assistantwire.SecondOpinionPath+path, strings.NewReader(body))
 		req.Header.Set(assistantwire.RoleHeader, "full")
 		out := httptest.NewRecorder()
 		mux.ServeHTTP(out, req)
+		if out.Code != status {
+			test.Fatalf("%s %s: %d want %d: %s", method, path, out.Code, status, out.Body)
+		}
+		return out.Body.Bytes()
+	}
+	web := func(body string, status int) assistantwire.SecondOpinionResponse {
+		test.Helper()
+		raw := httpRequest("POST", "/review", body, status)
 		var report assistantwire.SecondOpinionResponse
-		if out.Code != status || status == 200 && json.Unmarshal(out.Body.Bytes(), &report) != nil {
-			test.Fatalf("review: %d want %d: %s", out.Code, status, out.Body)
+		if status == 200 {
+			checkReview(test, json.Unmarshal(raw, &report))
 		}
 		return report
 	}
 	const plan = `{"kind":"plan","plan_id":"plan"}`
-	web(`{"kind":"plan","plan_id":"plan","draft_tasks":[{},{}]}`, 400)
-	web(`{"kind":"plan","plan_id":"plan","unknown":true}`, 400)
-	web(`{"kind":"plan","plan_id":"unknown"}`, 404)
-	web(`{"kind":"decision","todo_id":"decision","context_files":["file.txt"]}`, 400)
-	first := web(plan, 200)
-	if first.Cached || !first.AdvisoryOnly || first.Quota.Used != 2 || first.Quota.Limit != 4 || first.Summary != "Review complete" {
-		test.Fatalf("legacy plan: %+v", first)
-	}
 	owner := connector.WithOwnerCaller(connector.WithToolCallScope(ctx, true, false))
 	owner = connector.WithCallContext(owner, connector.CallContext{ConversationID: "conversation"})
 	call := func(ctx context.Context, session, args string, assistant bool) assistantwire.SecondOpinionResponse {
@@ -158,6 +168,96 @@ func TestSecondOpinionHandoff(test *testing.T) {
 			test.Fatalf("review tool: %+v", result)
 		}
 		return report
+	}
+	if marketID != "" {
+		unavailable := func() {
+			test.Helper()
+			httpRequest("GET", "/status", "", 404)
+			httpRequest("GET", "/policy", "", 404)
+			httpRequest("PUT", "/policy", `{"daily_limit":2}`, 404)
+			web(plan, 404)
+			if client.Available(ctx) || !client.Call(owner, "local", "conversation", json.RawMessage(plan), true).IsError {
+				test.Fatal("unavailable provider exposed a tool")
+			}
+		}
+		unavailable()
+		market.install(test, marketID)
+		slot, err := market.host.BuiltinInstallation(ctx, reviewID)
+		if marketID == "community" {
+			if !errors.Is(err, extension.ErrIdentity) {
+				test.Fatalf("community package resolved as a provider: %v", err)
+			}
+			unavailable()
+			return
+		}
+		if err != nil || !slot.FreshOfficial() {
+			test.Fatalf("expected independent installation: %v", err)
+		}
+		var status assistantwire.SecondOpinionStatus
+		checkReview(test, json.Unmarshal(httpRequest("GET", "/status", "", 200), &status))
+		if !status.Configured || status.ProviderRepoAllowlistCount != 0 || status.DailyLimit != 10 {
+			test.Fatalf("inherited policy: %+v", status)
+		}
+		ready()
+		if tool, ok := client.Tool(ctx); !ok || tool.Name != secondopinionadapt.Alias {
+			test.Fatalf("missing alias: %+v", tool)
+		}
+		if !client.Call(connector.WithToolCallScope(ctx, true, false), "local", "agent", json.RawMessage(`{"kind":"decision","todo_id":"decision","context_files":["file.txt"]}`), false).IsError || fake.readCalls != 0 {
+			test.Fatal("inherited file access")
+		}
+		httpRequest("PUT", "/policy", `{"daily_limit":2}`, 200)
+		var saved assistantwire.SecondOpinionPolicy
+		checkReview(test, json.Unmarshal(httpRequest("GET", "/policy", "", 200), &saved))
+		if saved.DailyLimit != 2 || len(saved.ProviderRepoAllowlist) != 0 {
+			test.Fatalf("independent policy: %+v", saved)
+		}
+		first := call(owner, "conversation", plan, true)
+		if first.Cached || first.Quota.Used != 1 || first.Quota.Limit != 2 || first.Summary != "Review complete" {
+			test.Fatalf("fresh review: %+v", first)
+		}
+		start()
+		ready()
+		if cached := web(plan, 200); !cached.Cached || cached.OpinionID != first.OpinionID {
+			test.Fatalf("lost cache on restart: %+v", cached)
+		}
+		const refresh = `{"kind":"plan","plan_id":"plan","force_refresh":true}`
+		if next := web(refresh, 200); next.Quota.Used != 2 || next.Quota.Limit != 2 {
+			test.Fatalf("shared quota: %+v", next)
+		}
+		web(refresh, 429)
+		if !client.Call(owner, "local", "conversation", json.RawMessage(refresh), true).IsError || calls.Load() != 2 {
+			test.Fatal("tool bypassed daily limit")
+		}
+		for _, key := range []string{"second_opinion.cache.v1", "second_opinion.reviewed.v1"} {
+			var raw json.RawMessage
+			if found, err := store.Setting(ctx, key, &raw); found || err != nil {
+				test.Fatalf("fresh review touched %s: %v", key, err)
+			}
+		}
+		client.RecordPlanOutcome(ctx, "plan", assistantwire.SecondOpinionActionApprovedAsIs, first.ContentHash)
+		if event := fake.events[len(fake.events)-1]; event.Kind != "second_opinion_outcome" {
+			test.Fatalf("fresh review outcome: %+v", event)
+		}
+		market.admin(test, "DELETE", reviewAdmin+"?keep_data=false", "", 200)
+		unavailable()
+		var policy assistantwire.SecondOpinionPolicy
+		var quota map[string]int
+		if ok, err := store.Setting(ctx, secondopinionadapt.PolicySettingKey, &policy); err != nil || !ok || policy.DailyLimit != 4 || len(policy.ProviderRepoAllowlist) != 1 {
+			test.Fatalf("legacy policy changed: %+v %v", policy, err)
+		}
+		if ok, err := store.Setting(ctx, "second_opinion.quota.v1", &quota); err != nil || !ok || quota["project|2026-12-06"] != 1 {
+			test.Fatalf("legacy quota changed: %+v %v", quota, err)
+		}
+		return
+	}
+	ready()
+	web(`{"kind":"plan","plan_id":"plan","draft_tasks":[{},{}]}`, 400)
+	web(`{"kind":"plan","plan_id":"plan","unknown":true}`, 400)
+	web(`{"kind":"plan","plan_id":"unknown"}`, 404)
+	web(`{"kind":"decision","todo_id":"decision","context_files":["file.txt"]}`, 400)
+	first := web(plan, 200)
+	if first.Cached || !first.AdvisoryOnly || first.Quota.Used != 2 || first.Quota.Limit != 4 || first.Summary != "Review complete" {
+		test.Fatalf("legacy plan: %+v", first)
 	}
 	if cached := call(owner, "conversation", plan, true); !cached.Cached || cached.OpinionID != first.OpinionID || calls.Load() != 1 {
 		test.Fatalf("shared cache: %+v", cached)

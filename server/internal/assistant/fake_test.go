@@ -1483,7 +1483,7 @@ func withSettings(t testing.TB, f *fakeHub, s *Service) *Service {
 	}
 	s.handoffs = newFailingHandoffStore(nil, nil, nil)
 	installTestTrackKinds(s)
-	if s.backgroundComponents.briefing != nil && !s.moduleRuntime.Current().SwitchedOff("briefing") {
+	if briefingCompiled() && !s.moduleRuntime.Current().SwitchedOff("briefing") {
 		s.backgroundComponents.briefing = s.newBriefing(testBriefing)
 	}
 	f.fakeModel(t)

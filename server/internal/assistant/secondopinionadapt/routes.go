@@ -1,6 +1,7 @@
 package secondopinionadapt
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,7 +19,8 @@ const (
 
 func (client *Client) serve(out http.ResponseWriter, req *http.Request) {
 	ctx := req.Context()
-	if _, ok := client.installation(ctx); !ok {
+	slot, ok := client.installation(ctx)
+	if !ok {
 		http.NotFound(out, req)
 		return
 	}
@@ -29,6 +31,7 @@ func (client *Client) serve(out http.ResponseWriter, req *http.Request) {
 		apierr.Write(out, http.StatusForbidden, errors.New("review not allowed"))
 		return
 	}
+	ctx = context.WithValue(ctx, reviewInstallation{}, slot)
 	var result any
 	var err error
 	switch {

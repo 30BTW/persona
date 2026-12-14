@@ -47,9 +47,6 @@ func TestRoutesAreTheWireOnes(t *testing.T) {
 				path != "/api/v1/assistant/health/tell" && path != "/api/v1/assistant/health/workouts"
 		})
 	}
-	if _, bundled := builtinext.LookupProgram("second-opinion"); !bundled {
-		want = slices.DeleteFunc(want, func(route string) bool { return strings.Contains(route, assistantwire.SecondOpinionPath+"/") })
-	}
 	if _, bundled := builtinext.LookupProgram("weekly-review"); !bundled {
 		want = slices.DeleteFunc(want, func(r string) bool {
 			return strings.Contains(r, " /api/v1/weekly-review") && r != assistantwire.WeeklyReviewsRoute && r != assistantwire.WeeklyReviewRoute

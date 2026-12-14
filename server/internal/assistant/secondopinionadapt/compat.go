@@ -9,7 +9,6 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -29,21 +28,24 @@ type installationHost interface {
 }
 
 func Bind(host Host, extensions func() any, lang func(context.Context) i18n.Lang, register func(string, http.HandlerFunc)) *Client {
-	client := &Client{host: host, language: lang}
-	if _, compiled := builtinext.LookupProgram(ID); compiled {
-		client.extensions = extensions
-		for _, route := range []string{"POST " + reviewPath, "GET " + assistantwire.SecondOpinionPath + "/status", "GET " + assistantwire.SecondOpinionPath + "/policy", "PUT " + assistantwire.SecondOpinionPath + "/policy"} {
-			register(route, client.serve)
-		}
+	// Routes are sealed before the extension manager starts. Resolve the provider on each request.
+	client := &Client{host: host, language: lang, extensions: extensions}
+	for _, route := range []string{"POST " + reviewPath, "GET " + assistantwire.SecondOpinionPath + "/status", "GET " + assistantwire.SecondOpinionPath + "/policy", "PUT " + assistantwire.SecondOpinionPath + "/policy"} {
+		register(route, client.serve)
 	}
 	return client
 }
 
 func (client *Client) installation(ctx context.Context) (extmgr.Installation, bool) {
+	slot, ok := client.provider(ctx)
+	return slot, ok && slot.Enabled()
+}
+
+func (client *Client) provider(ctx context.Context) (extmgr.Installation, bool) {
 	if client != nil && client.extensions != nil {
 		if host, ok := client.extensions().(installationHost); ok {
 			slot, err := host.BuiltinInstallation(ctx, ID)
-			return slot, err == nil && slot.Enabled()
+			return slot, err == nil
 		}
 	}
 	return extmgr.Installation{}, false
@@ -66,6 +68,15 @@ func (client *Client) Tool(ctx context.Context) (proto.Tool, bool) {
 
 func HideNative(tools []proto.Tool) []proto.Tool {
 	return slices.DeleteFunc(tools, func(def proto.Tool) bool { return def.Name == Tool })
+}
+
+// Pin policy, quotas and results to the provider that admitted this request,
+// including the review.run callback made by its tool.
+type reviewInstallation struct{}
+
+func settingKey(ctx context.Context, key string) string {
+	slot, _ := ctx.Value(reviewInstallation{}).(extmgr.Installation)
+	return slot.ReviewSettingKey(key)
 }
 
 type callKey struct{}
@@ -97,6 +108,7 @@ func (client *Client) Call(ctx context.Context, machine, session string, args js
 	if json.Unmarshal(args, &input) != nil || input.DraftTasks != nil || input.Lang != "" {
 		return proto.TextResult("invalid review request", true)
 	}
+	ctx = context.WithValue(ctx, reviewInstallation{}, slot)
 	state := callState{input, client.language(ctx), make(chan receipt, 1)}
 	result := slot.CallReviewTool(context.WithValue(ctx, callKey{}, state), machine, session, Tool, args, assistant)
 	if result.IsError || len(result.Content) != 1 {
@@ -166,6 +178,7 @@ func (client *Client) Review(ctx context.Context, caller assistantwire.SecondOpi
 	if !ok {
 		return report, unavailable
 	}
+	ctx = context.WithValue(ctx, reviewInstallation{}, slot)
 	current := func() bool {
 		if _, live := slot.ReviewTool(ctx, Tool); live {
 			return true

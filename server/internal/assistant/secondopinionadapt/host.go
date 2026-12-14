@@ -92,14 +92,14 @@ func (p *Client) setting(ctx context.Context, key string, dst any) (bool, error)
 	if store == nil {
 		return false, reviewUnavailable
 	}
-	return store.Setting(ctx, key, dst)
+	return store.Setting(ctx, settingKey(ctx, key), dst)
 }
 func (p *Client) putSetting(ctx context.Context, key string, value any) error {
 	store := p.host.ReviewSettings()
 	if store == nil {
 		return reviewUnavailable
 	}
-	return store.PutSetting(ctx, key, value)
+	return store.PutSetting(ctx, settingKey(ctx, key), value)
 }
 
 // ClassifyDecisionAcceptAction categorizes a decision acceptance for adoption telemetry.
@@ -242,6 +242,14 @@ func (p *Client) RecordDecisionOutcome(ctx context.Context, todoID wireids.TodoI
 func (p *Client) recordOutcome(ctx context.Context, key string, planID assistantwire.PlanID, todoID wireids.TodoID, action assistantwire.SecondOpinionAction, finalHash string) {
 	if p == nil || p.host == nil || key == "" {
 		return
+	}
+	// A decision can arrive after its reviewer was switched off.
+	if p.extensions != nil {
+		slot, ok := p.provider(ctx)
+		if !ok {
+			return
+		}
+		ctx = context.WithValue(ctx, reviewInstallation{}, slot)
 	}
 	p.mu.Lock()
 	m := p.loadReviewedLocked(ctx)

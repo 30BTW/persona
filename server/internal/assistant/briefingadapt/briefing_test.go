@@ -154,6 +154,12 @@ func newFakeHost(t *testing.T) *fakeHost {
 	}
 }
 
+func NewInstalledTestRunner(t *testing.T, resolve Resolve) *Runner {
+	runner := newRunner(newFakeHost(t))
+	runner.resolve = resolve
+	return runner
+}
+
 func newRunner(host *fakeHost) *Runner {
 	if host == nil {
 		return &Runner{logf: func(string, ...any) {}, resolve: testResolve}

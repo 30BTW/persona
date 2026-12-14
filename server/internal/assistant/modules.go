@@ -15,7 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 	"github.com/nwverse/persona/server/internal/larkhost"
@@ -66,9 +65,7 @@ func (host settingsHost) CurrentModuleSnapshot() settings.ModuleSnapshot {
 
 // loadModules seals the Core route bindings and supplies the ports once per Manager.
 func (s *Service) loadModules(mods []modapi.Module, off []string) {
-	if _, compiled := builtinext.LookupProgram(briefingadapt.ID); compiled {
-		s.backgroundComponents.briefing = s.newBriefing(briefingadapt.Installed(func() any { return s.ext }))
-	}
+	s.backgroundComponents.briefing = s.newBriefing(briefingadapt.Installed(func() any { return s.ext }))
 	s.origins.publishing = webpublishadapt.Bind(webPublishHost{viewsHost{s, s, s, s}}, func() any { return s.ext }, s.appCall)
 	s.moduleChanges = settings.NewModuleChanges(func(_ context.Context, sw ModuleSwitch) error {
 		return s.moduleRuntime.Publish(sw, func(toolsChanged bool) {
@@ -213,7 +210,7 @@ func (host settingsHost) UpdateModuleValue(ctx context.Context, key string, assi
 func unavailableModuleSetting(key string) error { return settings.UnavailableModuleSetting(key) }
 
 // briefingWaits are the wait rules of the routine facts' module for the settings v; false when no module gives the
-// routine facts (the briefing is off or not compiled in).
+// routine facts (no verified provider is enabled).
 func (s *Service) briefingWaits(ctx context.Context, v Settings) (briefingadapt.WaitRules, bool) {
 	if !s.backgroundComponents.briefing.Enabled(ctx) {
 		return nil, false

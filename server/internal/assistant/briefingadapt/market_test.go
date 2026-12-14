@@ -1,5 +1,3 @@
-//go:build !persona_core_only && !persona_without_briefing
-
 package briefingadapt_test
 
 import (
@@ -12,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,6 +26,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/extensions/briefing"
+	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 const briefingAdmin = "/api/v1/extensions/" + briefingadapt.ID + "/-/"
@@ -114,6 +115,12 @@ func briefingMarket(test *testing.T, database *db.DB, bundle string) string {
 	}
 	now := time.Now()
 	check(test, database.PutExtensionMarket(test.Context(), extension.MarketRecord{ID: id, Spec: extension.Official.Spec + "@" + id, SigningKey: extension.Official.SigningKey, Index: index, FetchedAt: &now, AddedAt: now}))
+	// The same archive from a different publisher must never serve the alias.
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	check(test, err)
+	other, err := extension.SignCatalog(payload, priv)
+	check(test, err)
+	check(test, database.PutExtensionMarket(test.Context(), extension.MarketRecord{ID: "community", Spec: "github:example/community", TrustedKeys: []string{extension.FormatSigningKey(pub)}, Index: other, FetchedAt: &now, AddedAt: now}))
 	return ca
 }
 
@@ -138,23 +145,41 @@ func (client *marketClient) preview(test *testing.T, market string, status int) 
 	raw := client.admin(test, "POST", "/api/v1/extensions/-/catalog/preview", fmt.Sprintf(`{"market":%q,"extension":%q}`, market, briefingadapt.ID), status)
 	if status == 200 {
 		check(test, json.Unmarshal(raw, &preview))
-		if !preview.Upgrade || preview.ID == "" || preview.Digest == "" || preview.Market != market {
-			test.Fatalf("invalid handoff preview: %.500s", raw)
+		if preview.ID == "" || preview.Digest == "" || preview.Market != market {
+			test.Fatalf("invalid market preview: %.500s", raw)
 		}
 	}
 	return preview
 }
 
+func (client *marketClient) install(test *testing.T, market string) {
+	test.Helper()
+	preview := client.preview(test, market, 200)
+	if preview.Upgrade {
+		test.Fatal("fresh install offered a handoff")
+	}
+	client.admin(test, "POST", "/api/v1/extensions/-/install", fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q}`, preview.ID, preview.Digest), 200)
+}
+
 func (client *marketClient) handoff(test *testing.T) {
 	test.Helper()
 	preview := client.preview(test, "official", 200)
-	if preview.MorePermissions || preview.Manifest.ID != briefingadapt.ID || !preview.Manifest.Runtime.HTTP {
+	if !preview.Upgrade || preview.MorePermissions || preview.Manifest.ID != briefingadapt.ID || !preview.Manifest.Runtime.HTTP {
 		test.Fatal("same-source package changed permissions or runtime shape")
 	}
 	client.admin(test, "POST", briefingAdmin+"upgrade", fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q}`, preview.ID, preview.Digest), 200)
 }
 
 func TestBriefingHandoffAndRestart(test *testing.T) {
+	if _, compiled := builtinext.LookupProgram(briefingadapt.ID); compiled {
+		testBriefingProvider(test, "")
+	} else {
+		test.Run("FreshOfficial", func(t *testing.T) { testBriefingProvider(t, "official") })
+		test.Run("Untrusted", func(t *testing.T) { testBriefingProvider(t, "community") })
+	}
+}
+
+func testBriefingProvider(test *testing.T, marketID string) {
 	const id = briefingadapt.ID
 	ctx := test.Context()
 	if os.Getenv(dbtest.Env) == "" {
@@ -231,6 +256,53 @@ func TestBriefingHandoffAndRestart(test *testing.T) {
 		check(test, market.host.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: id, State: state}, "test"))
 	}
 	start()
+	if marketID != "" {
+		hub := assistant.NewBusHub(assistant.BusOptions{ConfigFile: filepath.Join(test.TempDir(), "config.json")})
+		service := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Logf: test.Logf})
+		service.SetExtensions(market.host)
+		runner := briefingadapt.NewInstalledTestRunner(test, resolve)
+		task := modapi.BriefTaskInfo{ID: "morning", Facts: true}
+		checkRoutine := func(enabled bool) {
+			test.Helper()
+			waits := service.Tool(ctx, assistant.ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "conversation", Arguments: json.RawMessage(`{"action":"get","key":"assistant.briefing_waits"}`)})
+			if waits.IsError == enabled || runner.Enabled(ctx) != enabled {
+				test.Fatalf("runner enabled=%t, want %t, Assistant setting: %+v", runner.Enabled(ctx), enabled, waits)
+			}
+			at := time.Now().UTC()
+			text, skipped, prepared := runner.Prepare(ctx, task, at, nil)
+			if skipped || prepared != enabled || (text != "") != enabled {
+				test.Fatalf("routine facts: prepared=%t skipped=%t text=%q", prepared, skipped, text)
+			}
+			if enabled {
+				runner.Sent(modapi.BriefScheduleRun{RefID: task.ID, SessionID: "chat", Due: at})
+				run := runner.SessionRun("chat")
+				if run == nil || !run.Facts.At.Equal(at) || len(run.Facts.SummarySections) == 0 {
+					test.Fatalf("missing prepared snapshot: %+v", run)
+				}
+			}
+		}
+		checkRoutine(false)
+		market.install(test, marketID)
+		slot, err := market.host.BuiltinInstallation(ctx, id)
+		if marketID == "community" {
+			if !errors.Is(err, extension.ErrIdentity) {
+				test.Fatalf("community package resolved as a provider: %v", err)
+			}
+			checkRoutine(false)
+			return
+		}
+		if err != nil || !slot.FreshOfficial() {
+			test.Fatalf("expected independent installation: %v", err)
+		}
+		checkRoutine(true)
+		change("disabled")
+		checkRoutine(false)
+		change("enabled")
+		checkRoutine(true)
+		market.admin(test, "DELETE", briefingAdmin+"?keep_data=false", "", 200)
+		checkRoutine(false)
+		return
+	}
 	verify(true, extension.SourceBuiltin)
 	start()
 	verify(true, extension.SourceBuiltin)
@@ -269,7 +341,6 @@ func TestMain(main *testing.M) {
 		}
 		return
 	}
-	builtinext.RegisterStandard(builtinext.StandardExtension{Module: briefingadapt.ID, Subcommand: briefingadapt.ID, Manifest: briefing.Manifest, Locales: briefing.Locales, Run: briefing.Run, EnabledByDefault: true})
 	os.Exit(dbtest.Main(main))
 }
 
