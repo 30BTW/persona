@@ -14,5 +14,9 @@
   "updating": "Updating…",
   "setup_title": "Set up {name}",
   "missing_settings": "Required settings",
-  "open_settings": "Open extension settings"
+  "open_settings": "Open extension settings",
+  "copied_label": "Copied {label}",
+  "copied_clear": "Copied · Clears in {seconds}s if unchanged",
+  "copied_label_clear": "Copied {label} · Clears in {seconds}s if unchanged",
+  "sheet_default_title": "Details"
 }

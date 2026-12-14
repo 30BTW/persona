@@ -12,7 +12,7 @@ export const VIEW_MAX_ENTRIES = 24;
 export const STATE_MAX_BYTES = 16 * 1024;
 export const STATE_MAX_ENTRIES = 48;
 /** The UI version a page drawn over the app socket asks for (views/settings/NativeExtensionUI.tsx). */
-export const NATIVE_UI_VERSION = 7;
+export const NATIVE_UI_VERSION = 18;
 
 /** Which page: an extension's page (`ui`) opened with its first state, drawn in a language. */
 export interface KeptPage {
@@ -26,6 +26,8 @@ export interface KeptPage {
 interface DrawnPage extends KeptPage {
   version: number;
   manager?: string;
+  /** True when cached from the native UI stream (distinct from HTTP views sharing the same version). */
+  native?: boolean;
 }
 
 export interface KeptKey extends DrawnPage {
@@ -41,7 +43,9 @@ export interface KeptStateKey {
 
 const INDEX = "ext-views";
 const STATE_INDEX = "ext-states";
-const parts = (k: KeptKey) => [k.extension, k.ui, k.state, k.language, k.version, k.manager];
+const parts = (k: KeptKey) => (k.native
+  ? [k.extension, k.ui, k.state, k.language, k.version, k.manager, "native"]
+  : [k.extension, k.ui, k.state, k.language, k.version, k.manager]);
 const same = (a: KeptKey, b: KeptKey) => JSON.stringify(parts(a)) === JSON.stringify(parts(b));
 const entry = (scope: string | null, k: KeptKey) => scopedKey(scope, `ext-view:${fingerprint(JSON.stringify(parts(k)))}`);
 const stateParts = (k: KeptStateKey) => [k.extension, k.ui, k.manager];
@@ -49,7 +53,9 @@ const sameState = (a: KeptStateKey, b: KeptStateKey) => JSON.stringify(statePart
 const stateEntry = (scope: string | null, k: KeptStateKey) => scopedKey(scope, `ext-state:${fingerprint(JSON.stringify(stateParts(k)))}`);
 const bytes = (raw: string) => new TextEncoder().encode(raw).length;
 const valid = (k: Partial<KeptKey> | null): k is KeptKey =>
-  !!k && [k.extension, k.ui, k.state, k.language, k.manager].every((x) => typeof x === "string") && Number.isSafeInteger(k.version);
+  !!k && [k.extension, k.ui, k.state, k.language, k.manager].every((x) => typeof x === "string")
+  && Number.isSafeInteger(k.version)
+  && (k.native === undefined || typeof k.native === "boolean");
 const validState = (k: Partial<KeptStateKey> | null): k is KeptStateKey =>
   !!k && [k.extension, k.ui, k.manager].every((x) => typeof x === "string");
 
@@ -77,12 +83,19 @@ function save(scope: string | null, list: KeptKey[], gone: KeptKey[]) {
  * The page's last view drawn with one of `versions` (the ones the page may ask with now) by `manager`'s extension, if
  * one is kept in this hub and sign-in scope.
  */
-export function readKeptView(page: KeptPage, versions: readonly number[], manager: string, scope = feedCacheScope()): { key: KeptKey; view: UIView } | null {
+export function readKeptView(
+  page: KeptPage,
+  versions: readonly number[],
+  manager: string,
+  scope = feedCacheScope(),
+  opts?: { native?: boolean },
+): { key: KeptKey; view: UIView } | null {
   const list = index(scope);
   for (let i = list.length - 1; i >= 0; i--) {
     const k = list[i];
     if (k.extension !== page.extension || k.ui !== page.ui || k.state !== page.state || k.language !== page.language) continue;
     if (k.manager !== manager || !versions.includes(k.version)) continue;
+    if (opts?.native !== undefined && Boolean(k.native) !== opts.native) continue;
     try {
       const raw = localStorage.getItem(entry(scope, k) ?? "");
       if (raw && bytes(raw) <= VIEW_MAX_BYTES && !containsCredential(raw)) return { key: k, view: readView(JSON.parse(raw)) };
@@ -215,9 +228,29 @@ function forgetPage<Key extends KeptStateKey>(
   } catch { return; }
 }
 
+/** Returns true if any action in the view carries a sensitive clipboard copy payload. */
+function hasSensitiveCopy(view: UIView): boolean {
+  const isSensitive = (a?: { copy?: { sensitive?: boolean } }) => a?.copy?.sensitive === true;
+  if (isSensitive(view.search?.action) || isSensitive(view.filter?.action) || isSensitive(view.tabs?.action) || isSensitive(view.review?.discard)) return true;
+  if (view.review?.buttons.some((b) => isSensitive(b.action))) return true;
+  for (const s of view.sections) {
+    if (isSensitive(s.link?.action) || isSensitive(s.more?.action)) return true;
+    for (const it of s.items) {
+      if (isSensitive(it.action) || isSensitive(it.button?.action) || isSensitive(it.control?.action)) return true;
+      if (it.actions?.some((a) => isSensitive(a.action))) return true;
+      if (it.buttons?.some((b) => isSensitive(b.action))) return true;
+      if (it.crumbs?.some((c) => isSensitive(c.action))) return true;
+      if (it.tiles?.some((tile) => isSensitive(tile.action) || isSensitive(tile.control?.action) || tile.actions?.some((a) => isSensitive(a.action)))) return true;
+      if (it.nodes?.some((n) => isSensitive(n.action))) return true;
+      if (it.markers?.some((m) => isSensitive(m.action))) return true;
+    }
+  }
+  return false;
+}
+
 /** Keep a drawing and optionally its active state under the captured sign-in scope. */
 export function keepView(page: DrawnPage, view: UIView, scope = feedCacheScope(), rememberState = false): boolean {
-  if (view.no_cache) {
+  if (view.no_cache || hasSensitiveCopy(view)) {
     forgetPage(page, scope, index(scope), save);
     forgetPage(page, scope, stateIndex(scope), saveStates);
     return false;

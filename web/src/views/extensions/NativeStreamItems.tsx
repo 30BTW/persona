@@ -23,6 +23,7 @@ export function nativeRenderGap(view: View, media?: NativeMedia, navigate?: Nati
     if ("$expr" in value) return "UI v14 binding";
     for (const [name, child] of Object.entries(value)) {
       if (name === "values") continue; // scalar callback maps are data, not native component properties
+      if (name === "visible") continue; // UI v18 native streams evaluate BindableBoolean visible locally
       if (name === "color" && "text" in value) return "badge.color";
       if ((name === "reply" || name === "open") && typeof child === "string" || name === "pop" && child === true || name === "page" && typeof child === "string") return "assistant-only action navigation";
       if (name === "icon" && typeof child === "string" && !supportsIcon(iconOf(child))) return `icon.${child}`;

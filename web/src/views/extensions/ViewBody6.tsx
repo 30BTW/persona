@@ -201,7 +201,7 @@ export function useRowMenu(actions: UIRowAction[] | undefined, glyphs: Record<st
   const items: MenuItem[] = (actions ?? []).map((a, i) => ({
     key: `${i}:${a.title}`,
     label: a.title,
-    icon: glyphOf(a.icon, glyphs),
+    icon: glyphOf(a.icon, glyphs) ?? (a.action.copy ? "copy" : undefined),
     danger: a.role === "destructive",
     divider: a.role === "destructive" && i > 0,
     onSelect: () => onPress(a.action, a.role === "destructive"),

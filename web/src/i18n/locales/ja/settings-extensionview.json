@@ -14,5 +14,9 @@
   "updating": "更新中…",
   "setup_title": "{name} を設定",
   "missing_settings": "必要な設定",
-  "open_settings": "拡張機能の設定を開く"
+  "open_settings": "拡張機能の設定を開く",
+  "copied_label": "{label}をコピーしました",
+  "copied_clear": "コピーしました・変更がなければ {seconds} 秒後に消去",
+  "copied_label_clear": "{label}をコピーしました・変更がなければ {seconds} 秒後に消去",
+  "sheet_default_title": "詳細"
 }

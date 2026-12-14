@@ -14,5 +14,9 @@
   "updating": "正在更新…",
   "setup_title": "设置 {name}",
   "missing_settings": "必填设置",
-  "open_settings": "打开扩展设置"
+  "open_settings": "打开扩展设置",
+  "copied_label": "已复制{label}",
+  "copied_clear": "已复制 · 若未更改将在 {seconds} 秒后清空",
+  "copied_label_clear": "已复制{label} · 若未更改将在 {seconds} 秒后清空",
+  "sheet_default_title": "详情"
 }

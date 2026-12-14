@@ -100,11 +100,13 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
   const name = owned ? undefined : nameBesideTitle(place?.extension_name, title);
   // one heading, under which a Dashboards page adds its ownership line
   const heading = <h1 className="min-w-0 truncate text-[14px] font-semibold text-ink">{title}</h1>;
-  // Custom bundles and links to a Dashboards page use the full page route.
+  // Custom bundles and full-page links to a Dashboards page use the full page route; sheets stay in-place overlays.
   const openPage = useCallback(
     (p: UIPush) => {
       if (!p.ui || p.ui === ui) return false;
-      if (pages ? p.state : !findPlace(extension, p.ui)?.web_bundle) return false;
+      const isBundle = Boolean(findPlace(extension, p.ui)?.web_bundle);
+      if (p.presentation === "sheet" && !isBundle) return false;
+      if (pages ? p.state : !isBundle) return false;
       navigate(pageRoute(extension, p.ui, p.state));
       return true;
     },
