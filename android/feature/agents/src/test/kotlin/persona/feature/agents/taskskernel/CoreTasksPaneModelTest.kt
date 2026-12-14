@@ -1,0 +1,235 @@
+package persona.feature.agents.taskskernel
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import persona.core.contracts.AgentState
+import persona.core.contracts.Interaction
+import persona.core.contracts.Session
+import persona.core.contracts.SessionKey
+import persona.core.contracts.Todo
+import persona.core.contracts.TodoAgent
+import persona.core.contracts.api.TaskAddress
+import persona.core.contracts.generated.TaskID
+import persona.core.contracts.generated.TaskManagerID
+import persona.core.domain.tasks.indexPendingCards
+
+class CoreTasksPaneModelTest {
+    private val manager = TaskManagerID("assistant")
+    private val taskAddress = TaskAddress(manager, TaskID("task-1"))
+
+    @Test
+    fun `360dp phone keeps single-column flow without detail or session panes`() {
+        val layout = resolveCoreTasksPaneLayout(
+            availableWidthDp = 360f,
+            hasListPane = true,
+            prefs = CoreTasksPanePrefs(),
+        )
+        assertFalse(layout.wide)
+        assertTrue(layout.showList)
+        assertFalse(layout.showDetail)
+        assertFalse(layout.showSession)
+        assertFalse(layout.detailAutoFolded)
+    }
+
+    @Test
+    fun `1280dp wide window shows list, detail, and session panes side by side`() {
+        val layout = resolveCoreTasksPaneLayout(
+            availableWidthDp = 1280f,
+            hasListPane = true,
+            prefs = CoreTasksPanePrefs(),
+        )
+        assertTrue(layout.wide)
+        assertTrue(layout.showList)
+        assertTrue(layout.showDetail)
+        assertTrue(layout.showSession)
+        assertFalse(layout.detailAutoFolded)
+        assertEquals(CoreTasksPaneMetrics.LIST_PANE_WIDTH_DP, layout.listWidthDp, 0.01f)
+        assertTrue(layout.detailWidthDp >= CoreTasksPaneMetrics.DETAIL_MIN_DP)
+        assertTrue(layout.sessionWidthDp >= CoreTasksPaneMetrics.SESSION_MIN_DP)
+    }
+
+    @Test
+    fun `900dp medium window auto-folds detail first without mutating user preferences`() {
+        val prefs = CoreTasksPanePrefs(detailFolded = false, sessionFolded = false)
+        val medium = resolveCoreTasksPaneLayout(
+            availableWidthDp = 900f,
+            hasListPane = true,
+            prefs = prefs,
+        )
+        assertTrue(medium.wide)
+        assertTrue(medium.showList)
+        assertFalse(medium.showDetail)
+        assertTrue(medium.showSession)
+        assertTrue(medium.detailAutoFolded)
+        assertFalse(prefs.detailFolded)
+        assertFalse(prefs.sessionFolded)
+
+        // Widening back restores all three panes because prefs were never overwritten.
+        val widened = resolveCoreTasksPaneLayout(
+            availableWidthDp = 1280f,
+            hasListPane = true,
+            prefs = prefs,
+        )
+        assertTrue(widened.showDetail)
+        assertTrue(widened.showSession)
+        assertFalse(widened.detailAutoFolded)
+    }
+
+    @Test
+    fun `toggling detail while auto-folded at 900dp swaps to detail by folding session and never leaves both closed`() {
+        val initialPrefs = CoreTasksPanePrefs()
+        val autoFolded = resolveCoreTasksPaneLayout(900f, hasListPane = true, prefs = initialPrefs)
+        assertTrue(autoFolded.detailAutoFolded)
+
+        val afterOpenDetail = toggleDetailPane(autoFolded, initialPrefs)
+        assertFalse(afterOpenDetail.detailFolded)
+        assertTrue(afterOpenDetail.sessionFolded)
+
+        val detailOnly = resolveCoreTasksPaneLayout(900f, hasListPane = true, prefs = afterOpenDetail)
+        assertTrue(detailOnly.showDetail)
+        assertFalse(detailOnly.showSession)
+
+        // Toggling session back re-opens session (auto-folding detail again at 900dp).
+        val afterShowSession = toggleSessionPane(detailOnly, afterOpenDetail)
+        assertFalse(afterShowSession.sessionFolded)
+        val restored = resolveCoreTasksPaneLayout(900f, hasListPane = true, prefs = afterShowSession)
+        assertFalse(restored.showDetail)
+        assertTrue(restored.showSession)
+        assertTrue(restored.detailAutoFolded)
+    }
+
+    @Test
+    fun `explicit fold preferences never leave both detail and session closed`() {
+        val foldDetail = CoreTasksPanePrefs(detailFolded = false, sessionFolded = true).withDetailFolded(true)
+        assertTrue(foldDetail.detailFolded)
+        assertFalse(foldDetail.sessionFolded)
+
+        val foldSession = CoreTasksPanePrefs(detailFolded = true, sessionFolded = false).withSessionFolded(true)
+        assertFalse(foldSession.detailFolded)
+        assertTrue(foldSession.sessionFolded)
+    }
+
+    @Test
+    fun `direct task detail route shows side-by-side session on wide screens and single pane on narrow`() {
+        val narrow = resolveCoreTasksPaneLayout(400f, hasListPane = false, prefs = CoreTasksPanePrefs())
+        assertFalse(narrow.wide)
+        assertFalse(narrow.showList)
+        assertTrue(narrow.showDetail)
+        assertFalse(narrow.showSession)
+
+        val wide = resolveCoreTasksPaneLayout(960f, hasListPane = false, prefs = CoreTasksPanePrefs())
+        assertTrue(wide.wide)
+        assertFalse(wide.showList)
+        assertTrue(wide.showDetail)
+        assertTrue(wide.showSession)
+    }
+
+    @Test
+    fun `primary agent prefers NeedsYou over Working over Unread over Idle and respects pending owner cards`() {
+        val idle = TodoAgent(machineId = "m1", sessionId = "s-idle", title = "Idle agent")
+        val unread = TodoAgent(machineId = "m1", sessionId = "s-unread", title = "Unread agent")
+        val working = TodoAgent(machineId = "m1", sessionId = "s-work", title = "Working agent")
+        val needsYou = TodoAgent(machineId = "m1", sessionId = "s-needs", title = "Needs you agent")
+
+        val sessions = listOf(
+            Session(machineId = "m1", sessionId = "s-idle", state = "idle"),
+            Session(machineId = "m1", sessionId = "s-unread", state = "unread"),
+            Session(machineId = "m1", sessionId = "s-work", state = "working"),
+            Session(machineId = "m1", sessionId = "s-needs", state = "working"),
+        )
+        val pending = indexPendingCards(
+            listOf(
+                Interaction(id = "ix-1", machineId = "m1", sessionId = "s-needs", kind = "question", delegating = false),
+            ),
+        )
+
+        val linked = splitTaskLinkedAgents(
+            agents = listOf(idle, unread, working, needsYou),
+            doneAt = null,
+            sessions = sessions,
+            pendingCards = pending,
+        )
+        assertEquals(needsYou, primaryActiveTaskAgent(linked.active))
+        assertEquals(CoreTaskPaneDot.NeedsYou, paneDotForAgent(linked, needsYou))
+        assertEquals(CoreTaskPaneDot.Working, paneDotForAgent(linked, working))
+        assertEquals(CoreTaskPaneDot.Unread, paneDotForAgent(linked, unread))
+        assertNull(paneDotForAgent(linked, idle))
+
+        // Without needsYou, Working wins over Unread and Idle.
+        val withoutNeeds = splitTaskLinkedAgents(
+            agents = listOf(idle, unread, working),
+            doneAt = null,
+            sessions = sessions,
+            pendingCards = emptyMap(),
+        )
+        assertEquals(working, primaryActiveTaskAgent(withoutNeeds.active))
+
+        // Explicit in-place pick overrides primary while still linked, and falls back if unlinked.
+        assertEquals(unread, selectPaneAgent(withoutNeeds, unread.key))
+        assertEquals(working, selectPaneAgent(withoutNeeds, SessionKey("m1", "s-gone")))
+    }
+
+    @Test
+    fun `done task falls back to latest history agent and no-agent task returns null`() {
+        val older = TodoAgent(
+            machineId = "m1",
+            sessionId = "s-old",
+            linkedAt = "2026-12-01T10:00:00Z",
+            releasedAt = "2026-12-01T11:00:00Z",
+        )
+        val newer = TodoAgent(
+            machineId = "m1",
+            sessionId = "s-new",
+            linkedAt = "2026-12-02T10:00:00Z",
+            releasedAt = "2026-12-02T11:00:00Z",
+        )
+        val linked = splitTaskLinkedAgents(
+            agents = listOf(older, newer),
+            doneAt = "2026-12-02T12:00:00Z",
+            sessions = emptyList(),
+            pendingCards = emptyMap(),
+        )
+        assertTrue(linked.active.isEmpty())
+        assertEquals(newer, selectPaneAgent(linked, pickedKey = null))
+        assertNull(paneDotForAgent(linked, newer))
+
+        val empty = splitTaskLinkedAgents(emptyList(), doneAt = null, sessions = emptyList(), pendingCards = emptyMap())
+        assertNull(selectPaneAgent(empty, pickedKey = null))
+    }
+
+    @Test
+    fun `resolveTaskSubtasks filters parent, excludes cancelled and sorts by urgency`() {
+        val todos = listOf(
+            Todo(id = "task-1", title = "Parent", manager = "assistant"),
+            Todo(id = "sub-done", title = "Finished subtask", partOf = "task-1", manager = "assistant", doneAt = "2026-12-10T10:00:00Z"),
+            Todo(id = "sub-cancel", title = "Cancelled subtask", partOf = "task-1", manager = "assistant", cancelledAt = "2026-12-10T10:00:00Z"),
+            Todo(id = "sub-other-mgr", title = "Other manager subtask", partOf = "task-1", manager = "other"),
+            Todo(
+                id = "sub-work",
+                title = "Working subtask",
+                partOf = "task-1",
+                manager = "assistant",
+                agents = listOf(TodoAgent("m1", "s-work")),
+            ),
+            Todo(
+                id = "sub-needs",
+                title = "Needs you subtask",
+                partOf = "task-1",
+                manager = "assistant",
+                agents = listOf(TodoAgent("m1", "s-needs")),
+            ),
+        )
+        val sessions = listOf(
+            Session(machineId = "m1", sessionId = "s-work", state = "working"),
+            Session(machineId = "m1", sessionId = "s-needs", state = "needs_you"),
+        )
+        val subtasks = resolveTaskSubtasks(taskAddress, todos, sessions, emptyMap())
+        assertEquals(listOf("sub-needs", "sub-work", "sub-done"), subtasks.map { it.address.id.raw })
+        assertEquals(CoreTaskPaneDot.NeedsYou, subtasks[0].dot)
+        assertEquals(CoreTaskPaneDot.Working, subtasks[1].dot)
+        assertTrue(subtasks[2].done)
+    }
+}

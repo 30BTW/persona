@@ -4134,7 +4134,7 @@ Current gaps against this contract are listed in `docs/design/HIG_AUDIT.md`. No 
 | Icons | SF Symbols | Hugeicons free set, converted (`web/src/ui/icon-library`) | Phosphor, by meaning (`spec/icons/meanings.json`) | web has no map |
 | Text size setting | Small/Standard/Large | same ratios | none | missing on Android |
 | Sidebar session preview | Long-press menu | Fine-pointer hover card (#15342) | Preview in the action sheet | platform-specific disclosure |
-| Task and its conversation side by side | Outside scope of #30043 | Three panes on wide windows, task row hover card (#30043) | Outside scope of #30043 | Web layout |
+| Task and its conversation side by side | Outside scope of #30043 | Three panes on wide windows, task row hover card (#30043) | Three panes on wide windows, detail folds first at medium width (#30174) | Web layout |
 | Composer references | Picker results use each client's existing composer | Inline references at the caret (#15409) | Picker results use each client's existing composer | platform-specific editing |
 | Chat question rail | Outside scope of #15813 | Dense scroll track and on-demand preview and jump | Outside scope of #15813 | Web interaction |
 | Extension page setup | Outside scope of #16553 | Missing settings and a link to that installation's settings on a direct page visit | Outside scope of #16553 | Web deep-link recovery |

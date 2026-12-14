@@ -1336,6 +1336,9 @@ internal fun PersonaShell(session: ShellSession, openNavigation: MutableState<((
         CompositionLocalProvider(LocalAmbience provides ambience, LocalLargeWindowInput provides regular,
             LocalInboxItemPages provides inboxItemPages,
             LocalInboxTriageSetup provides triageSetup, LocalAssistantSidebarHost provides sidebar,
+            persona.feature.agents.taskskernel.LocalTasksSessionPaneRenderer provides { slot ->
+                ShellTasksSessionPane(slot, session, navigator, shell.feedback, { openWithCard(it, fromPage = true) }, ::chatTerminal)
+            },
             LocalSidebarUsage provides sidebarUsage.takeIf { merged && session.machines != null }) {
           AssistantStackNavigationProbe(stackEvidence.route, stackEvidence.selectedKey)
           // Only roots own the drawer's opening gesture. A pushed page keeps the edge for system Back.
