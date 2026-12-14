@@ -266,6 +266,9 @@ type Store struct {
 	// topicMu: a topic's points.json read-modify-write (the distill and merge steps, forgetting a source) and the
 	// sources' distill marks (topic_distill.go). Acquire before metaMu.
 	topicMu sync.Mutex
+	// userTopicEdit: when the user last changed a topic by hand, unix nanoseconds, 0 for never since this process
+	// started (topic_user_edit.go).
+	userTopicEdit atomic.Int64
 	// topicMarks, distillHashes and distillLogCounts cache source marks, chat summary hashes and project timeline
 	// line counts (topic_distill_cache.go, #26351). Each cache has its own leaf lock.
 	topicMarks       distillFileCache[topicMark]

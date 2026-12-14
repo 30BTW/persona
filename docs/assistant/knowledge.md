@@ -333,6 +333,8 @@ assistant is not connected, the knowledge base closes once no lane runs; a lane 
    The memory input has at most 5 outcomes, 5 effective decisions and 3 pitfalls, newest first by kind. Each decision keeps its reason, the outcome matched by its durable record ID (never the legacy turn/item tuple), source time and verification; distinct conflicting IDs stay separate, and missing fields stay unrecorded. `summary.md` has a fixed **Decisions and reasons** section. The exact memory records join the frozen-input commit guard and freshness evidence, so a change during the model call cannot commit a stale summary. For freshness, each bounded record's ID and content hash are compared with the summary's recorded cutoff; new or changed records contribute to the existing uncovered-evidence review count. A `memory.jsonl` with no usable records (missing, empty, malformed or unreadable) adds no memory block, creates no file and needs no migration; the old summary/timeline/chat input is unchanged.
 3b. **Topics** (#3783, `kb/topic_distill.go`, `kb/topic_merge.go`; "Topics" below): in the topics lane, at most 2 distill calls (new timeline lines or a changed chat summary → candidate
    knowledge points) and 2 merges (a topic's candidates folded into its points) per run, two calls at a time, while `assistant.kb_topics` is on.
+3c. **Daily tidy of topics** (`assistant/knowledge/kb_organize.go`; "Daily tidying of topics (Labs)" below): in the organize lane, beside the topics lane, once a day after the user's day is over,
+   while `kb.organizing` is on (off by default): new points under the subtopics a topic has, small subtopics folded, new topics filed under a parent.
 4. **Documents / meetings / events**: every 30 minutes read Lark calendar (yesterday through 8 days ahead, busy events) and the latest 30 meetings, fill titles for 10 documents (first line of Markdown export),
    and send new or changed items to the model in batches of 40 for tags and project links, at most 3 calls per round; items left over are tagged in the next rounds without reading the sources again.
    The items of a batch whose call failed wait like a chat whose compression failed, and the next batch goes on; an item whose title, time or place changed since is tried at once (#4246; before, tagging had no per-round limit and the same failing batch was sent every half hour).
@@ -1221,6 +1223,74 @@ Grouping flat topics for the user to confirm once: the group first, in a pending
  "pending": true, "batch": "<batch from the first answer>"}
 ```
 
+### Daily tidying of topics (Labs)
+
+A Labs trial, off by default, in the organize lane (`assistant/knowledge/kb_organize.go`), which runs beside the topics lane: once a
+day it keeps the topics' subtopics and tree in order, through the edits above and nothing else. It is the built-in pipeline's
+(`kb.PipelineWriter`) organizing pass; the weekly pass that comes after it is a later change.
+
+- **The switch** is the settings document `kb.organizing` (`kb_organizing_settings.go`), kept in the settings table as `kb.selection` is,
+  read through a cache that is refreshed after a `PUT` and every 5 minutes. A missing document, or one that cannot be read, is off.
+  The document is `{"enabled": false, "limits": {"daily_topics": 20, "daily_calls": 16}}`: `enabled` is the one switch (the Labs card
+  "Organize the knowledge map regularly"); `limits` is optional, 1 to 60 topics and 1 to 48 model calls a day, and absent or 0
+  means the defaults shown. `GET` and `PUT /api/v1/kb/organizing/settings` are the user's own: an extension or a read-only device
+  is refused (403). The `PUT` takes the whole document (an unknown field is refused; `limits` left out keeps the saved ones)
+  and an optional `expected_enabled`, the value the caller read, answered with 409 when the switch is not that any more. The weekly
+  pass will add `weekly` (a boolean; absent follows `enabled`), `machine`, `launcher` and `model` to this same document, so
+  a document saved now reads on as it is. The assistant's root package has no field for it.
+- **Off means stopped, and nothing is lost.** With the switch off, or the topics off (`assistant.kb_topics`), the lane returns before it
+  reads a topic or calls a model, and a run in progress stops before its next model call and its next topic. Turning it off keeps
+  `kb.organizing_daily` and every batch: what was applied can still be undone, and turning it on again goes on from where it was.
+- **When it runs.** All of: the switch is on; the user's local time (the saved zone) is 03:00 or later; today was not tidied
+  (one run a day); the topics lane ran and left no work (its last run did not stop at its cap); the user has not changed a topic
+  in the last 10 minutes (`Engine.TopicEditedByUserAt`: a `PUT` or `kb_update` on a topic, since the process started; their
+  answers to an organizing batch do not count); and something is new. The first time it looks (the switch just turned on) it only records every topic
+  as it is: those points are old, and the tidy places the points that come after. A look that finds nothing new uses up neither the
+  day nor a model call, and is not repeated for 30 minutes.
+- **What it does**, in this order, for at most 20 topics a day (most new points first; the rest wait for the next day with their
+  marks unmoved) and 16 model calls (placement first; a topic with no call left for it waits):
+  1. **New points go under the topic's subtopics.** The new points are those at a topic's root with a number above the highest it
+     saw. The model (purpose `kb.topics`, thinking off, at most 4,000 tokens of answer, several small topics to one call, each call's
+     input at most 9 KB: samples go first, then deep subtopics, then the newest of the new points) is shown the topic's
+     numbered subtopics and answers a number for each new point, or 0 to leave it at the root. Only a listed new point, only a
+     listed subtopic: a number the topic does not have, or a point that was not listed as new, is dropped before anything is sent. It
+     never makes a subtopic and never moves an old point. An answer that ran out of room is asked again once, in halves. A topic
+     whose top-level subtopics alone do not fit one call keeps its new points where they are (seen, not asked again), and
+     one topic's points go to at most 50 subtopics a day.
+  2. **A subtopic of fewer than 2 points is folded** into the level above, in a topic of 20 points or more, the deepest first, at
+     most 10 a topic a day. No model.
+  3. **A subtopic whose name is clearly wrong is renamed**: at most 2 a topic a day, never onto a sibling's name.
+  4. **A topic made since the first look is filed under a parent**, asked once, in one call: the model is shown the new topics and the
+     others, and a parent it names that was not listed is dropped. A parent the user (or another extension) holds is not changed.
+  It does not merge topics, make group topics, rename topics or touch a pending batch of the user's.
+- **Only through the interface.** Each topic's edits go through `Engine.OrganizeTopic` twice: as a dry run, then for real, with the
+  fingerprint of the topic as the model was shown it (`kb.get`'s `fingerprint`). A topic that changed since (the answer is `stale`)
+  is given up for the day whole, nothing written, its marks unmoved; the lane never sends it again with a newer fingerprint. The folds
+  are worked out on the topic as it is after the first call, with its own fingerprint. All the day's calls go into one batch,
+  which the first call opens and the others join.
+- **Undo.** The day's batch is in `GET /api/v1/kb-organizing` and in the state (`today.batch`, then `runs[].batch`); `PUT
+  /api/v1/kb/topics/{id}/organizing` with `{"action": "undo", "batch": …}` for any topic it names puts back the whole batch, newest
+  first, leaving what changed since (45 days, as every batch).
+- **Progress** is the settings document `kb.organizing_daily`, which only the organize lane writes: a mark per topic (the highest point
+  number seen, a sum of its points, name and parent), today's calls, topics, batch and tally, the reason it waits (`new_content`,
+  `done_today`, `topics_lane`, `user_editing`, `model`), and a summary of each of the last 30 days. It does not use Memory
+  dreaming's journal (no `memorydream` import): the batch log is the interface's own.
+- **The two lanes write one directory.** The topics lane (`DistillTopics`, `RefreshTopics`) and this one both write `topics/`. Every
+  write of a topic's points takes `Store.topicMu`: the distill step's filing of candidates, the merge step's write (it asks the model with
+  no lock held and applies the answer only if the points and the candidates are what it asked about, `topicFingerprint`, paths
+  included), forgetting a source, the user's `PUT`, and an organizing call, which takes `applyMu` and then `topicMu` for its whole read,
+  check and write (nothing takes them the other way round). A merge asked before an organizing write answers for a tree that is gone
+  and is dropped, to be asked again next round. The tidy's fingerprint leaves out the candidates the topics lane files (`pending`), so
+  those do not stop it; a merge that landed, or any change of the points, name, one line, aliases, pinned facts or parent, does. The
+  merge step's repair of a topic left marked dirty with no candidates by a stop between its two writes (`settleDirtyTopic`) reads the
+  points under `topicMu` too: it used to write a copy read before the lock was let go, which could put back paths an organizing
+  pass moved in between.
+
+For example, with the switch on, a topic `greenhouse` has subtopics `Watering` and `Watering / Drip lines`, and two new points at its root.
+The lane shows the model both subtopics and the two points, the model answers the number of `Watering / Drip lines` for one and 0 for
+the other, and the lane sends `{"kind": "topics", "id": "greenhouse", "expected_fingerprint": "…", "dry_run": true, "move_points":
+[{"ids": ["p41"], "to": ["Watering", "Drip lines"]}], "why": "daily tidy"}` and then the same without `dry_run`.
+
 ## Who uses it
 
 - **Persona (main chat and other chats)**: CLAUDE.md describes the layout and requires "keep context flowing"; MCP tools `kb_search` (full text) / `kb_list` (sorted list) /
@@ -1526,6 +1596,8 @@ and a disabled knowledge base (`kb.enabled: false`) returns 503 as before.
 | `PUT /api/v1/kb/{kind}/{id}` | Edit (fields as in `kb_update`); create a project if absent. A project's `parent` / `milestone` / `milestones` change answers `undo` and `tree` too |
 | `PUT /api/v1/kb/topics/{id}/organizing` | The user's `confirm`, `reject` or `undo` of an organizing batch that names the topic (`{"action", "batch"}`, "Organizing topics"); answers the outcomes; 404 for a batch that does not name it |
 | `GET /api/v1/kb-organizing` | Every organizing batch kept, newest first (`batches`), those no topic names any more included |
+| `GET /api/v1/kb/organizing/settings` | The organizing switch and its limits (`enabled`, `limits`), the defaults filled in; off when none was saved ("Daily tidying of topics (Labs)"); the user's own: 403 for an extension or a read-only device |
+| `PUT /api/v1/kb/organizing/settings` | The whole document, validated (`enabled` is required, an unknown field and a limit out of range are 400); `expected_enabled` is compare-and-swap (409); the user's own: 403 for an extension or a read-only device |
 | `DELETE /api/v1/kb/projects/{id}` | Soft-delete a project ("Deleting a project" above); returns its trash entry (`id`, `kind`, `slug`, `name`, `deleted_at`, `unlinked`); 404 for unknown or merged projects |
 | `DELETE /api/v1/kb/recordings/{id}` | Delete a stored recording (files, index row, project links; a tombstone stays for `recording_audio_days`); `{"deleted": bool}`, `false` when there was none; 400 for an id that is no UUID. The knowledge base's own route: it answers with or without the recording module ("Recordings without the recording module" above) |
 | `GET /api/v1/kb-trash` | Deleted projects, newest first (`items`: trash entries) |

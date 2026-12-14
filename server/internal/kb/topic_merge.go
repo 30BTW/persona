@@ -83,6 +83,25 @@ func topicFingerprint(points, batch []TopicPoint) []byte {
 	return raw
 }
 
+// settleDirtyTopic writes meta.json again for a topic that is marked dirty (it has candidates) but has none: a stop
+// between writing points.json and meta.json left it so. The points and the meta are read together under topicMu, the
+// lock the write is made under: a copy read before the lock was let go could be older than a write another pass made in
+// between, such as an organizing pass moving points (topic_organize.go), and would put its paths back.
+func (e *Engine) settleDirtyTopic(slug string) error {
+	s := e.Store
+	s.topicMu.Lock()
+	defer s.topicMu.Unlock()
+	t, ok := s.Topic(slug)
+	if !ok || !t.Dirty {
+		return nil
+	}
+	f, err := s.topicFile(slug)
+	if err != nil {
+		return err
+	}
+	return s.writeTopic(t, f, time.Now().UTC())
+}
+
 func (e *Engine) mergeTopic(ctx context.Context, slug string) error {
 	s := e.Store
 	s.topicMu.Lock()
@@ -93,12 +112,7 @@ func (e *Engine) mergeTopic(ctx context.Context, slug string) error {
 		return err
 	}
 	if len(f.Pending) == 0 {
-		s.topicMu.Lock()
-		defer s.topicMu.Unlock()
-		if t, ok = s.Topic(slug); ok && t.Dirty {
-			return s.writeTopic(t, f, time.Now().UTC())
-		}
-		return nil
+		return e.settleDirtyTopic(slug)
 	}
 	batch := f.Pending[:min(len(f.Pending), mergeBatch)]
 	asked := topicFingerprint(f.Points, batch)

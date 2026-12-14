@@ -61,6 +61,13 @@ func init() {
 	Routes = append(Routes, "PUT /api/v1/kb/topics/{id}/organizing", "GET /api/v1/kb-organizing")
 }
 
+// The organizing switch with its limits, the user's to read and change (the assistant's kb_organizing_settings.go,
+// docs/assistant/knowledge.md "Daily tidying of topics (Labs)"). The central Routes literal in bus.go takes no new name,
+// so they are appended here, from the domain's own file.
+func init() {
+	Routes = append(Routes, "GET /api/v1/kb/organizing/settings", "PUT /api/v1/kb/organizing/settings")
+}
+
 var (
 	KBListMethod            = buswire.Method[KBListParams, KBListResult]{Name: MethodKBList}
 	KBRecentMethod          = buswire.Method[KBRecentParams, KBRecentResult]{Name: MethodKBRecent}

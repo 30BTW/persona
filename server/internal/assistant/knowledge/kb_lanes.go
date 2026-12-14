@@ -17,7 +17,7 @@ import (
 
 // The knowledge base's background work runs in lanes (#4247), each in its own goroutine, so one lane's slow step (a
 // meeting's minutes, a slow model) no longer holds back the others. The lanes are split by what they write, so no two
-// write the same thing at once:
+// write the same thing at once, but for topics and organize, which both write topics/ (see organize):
 //
 //   - archive: the sources, compression, project rewrites, recordings' summaries and retention, duplicate projects,
 //     Moments links, item tagging and pruning (chats, projects, people, items); its steps keep their order, so the
@@ -25,6 +25,13 @@ import (
 //     project rewrites and finished projects look at every chat or project, so not at every kick (kbScanEvery);
 //   - topics: knowledge points' distill and merge (topics and their sources' marks, under the store's topicMu); not at
 //     every kick either (kbScanEvery): finding what to distill lists all chats and projects and checks file stamps;
+//   - organize: the daily tidy of the topics' subtopics and tree (kb_organize.go; Labs, off until kb.organizing is on).
+//     It writes topics/ too, so it is not apart from topics by what it writes. What keeps them apart is the topic
+//     organizing interface (kb.Engine.OrganizeTopic): a call holds applyMu and then topicMu from its read to its write,
+//     the topics lane's writes hold topicMu, and a call carries the fingerprint of the topic as the lane read it and is
+//     refused whole when the topic is not that any more, so a write of the topics lane in between costs the lane
+//     the topic for the day, never a point or a path. Its own progress (kbOrganizeRuns, kb.organizing_daily) only this
+//     lane touches; it reads only whether the topics lane has work left (kbScans.settled);
 //   - minutes: meeting minutes from recordings (the recordings' minutes, under recMu);
 //   - titles: the live titles of recordings still recording (their meta.json, under recMu), so one never waits for a
 //     long meeting's minutes;
@@ -107,11 +114,14 @@ func (k *kbLanes) startDue(prepare func() bool, run func(l *Lane)) {
 
 // LaneSet is the knowledge base's lanes; r is the archive lane's own bookkeeping (only that lane touches it).
 func (c *Component) LaneSet(r *Rounds) *kbLanes {
-	indexed := &kbIndexRuns{} // the index lane's bookkeeping (only that lane touches it)
-	topics := &kbScans{}      // the topics lane's (only that lane touches it)
+	indexed := &kbIndexRuns{}                    // the index lane's bookkeeping (only that lane touches it)
+	topics := &kbScans{}                         // the topics lane's (only that lane touches it; the organize lane reads settled)
+	organized := &kbOrganizeRuns{topics: topics} // the organize lane's (only that lane touches it)
 	return newKBLanes(
 		&Lane{name: "archive", run: func(ctx context.Context, e *kb.Engine) { c.kbArchiveLane(ctx, e, r) }},
 		&Lane{name: "topics", run: func(ctx context.Context, e *kb.Engine) { c.kbTopicsLane(ctx, e, topics) }},
+		// The daily tidy of the topics' subtopics and tree, a Labs trial (kb_organize.go): beside topics, as both write topics/.
+		&Lane{name: "organize", run: func(ctx context.Context, e *kb.Engine) { c.kbOrganizeLane(ctx, e, organized) }},
 		// The three recording lanes below are the recording module's (kb.Engine.RecordingProvider): without it they
 		// run and do nothing, and what is stored stays as it is.
 		// Meetings' minutes (modules/recording/writers/minutes.go): a recording's can take many calls, so they have their own lane.

@@ -1026,6 +1026,9 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 		if uu.replayPrimaryApplied {
 			return id, nil
 		}
+		if writer == UserWriter {
+			e.Store.noteUserTopicEdit(e.now()) // a pass that rearranges topics waits while the user is at it (TopicEditedByUserAt)
+		}
 		// The curation owns the points (topics.go); by hand the name, the one line, aliases, tags and pinned facts,
 		// which the merge reads and never overwrites.
 		if u.Summary != "" {
