@@ -430,11 +430,7 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 		m.d.logf("[%s] node %s speaks node protocol %d (min manager %d, missing %v): this manager speaks %d (min node %d), %s: update it",
 			m.cfg.ID, info.Version, info.Protocol, info.ProtocolMin, compat.Missing, nodeproto.Version, nodeproto.MinVersion, compat.Incompatible)
 	} else if v := m.d.nodeTarget(info); buildDiffers(v, info.Version) {
-		msg := "an update is offered"
-		if m.cfg.Kind == "local" && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
-			msg = "the resident node has not switched; the hub retries the idle restart while this executable is still running"
-		}
-		m.d.logf("[%s] node %s is not build %s (node protocol %d): %s", m.cfg.ID, info.Version, v, info.Protocol, msg)
+		m.d.logf("[%s] node %s is not build %s (node protocol %d): %s", m.cfg.ID, info.Version, v, info.Protocol, nodeVersionMismatchLog(m.cfg.Kind, info))
 	}
 	m.d.reportNow()
 	m.d.learnUID(p, info.MachineUID)
@@ -521,6 +517,17 @@ func (m *Machine) serve(ctx context.Context, c *nodeConn) error {
 	}
 	return err
 }
+
+func nodeVersionMismatchLog(kind string, info proto.NodeInfo) string {
+	if isMacBundleManaged(info) {
+		return "managed by Persona Link.app; hub node update skipped"
+	}
+	if kind == "local" && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+		return "the resident node has not switched; the hub retries the idle restart while this executable is still running"
+	}
+	return "an update is offered"
+}
+
 func (m *Machine) rewatchRefused(ctx context.Context, peer *rpc.Peer, ids []string, wait time.Duration, tries int) {
 	for try := 0; len(ids) > 0 && sleepCtx(ctx, wait); try++ {
 		left := ids[:0]

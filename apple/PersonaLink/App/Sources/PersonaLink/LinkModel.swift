@@ -349,13 +349,23 @@ enum LinkText {
         environment["PERSONA_LANG"] = linkLanguage
         return environment
     }
-    /// The installed persona-link, else the App's own. When bundled SMAppService LaunchAgents are present,
-    /// prefer the bundled executable inside `Persona Link.app/Contents/Helpers/`.
+    /// The installed persona-link, else the App's own. Prefer the bundled executable inside
+    /// `Persona Link.app/Contents/Helpers/` only when bundled SMAppService LaunchAgents are actively registered.
     nonisolated static var helperURL: URL {
+        resolvedHelperURL(serviceManager: ServiceManager())
+    }
+
+    nonisolated static func resolvedHelperURL(
+        serviceManager: ServiceManager,
+        bundledHelperURL: URL = bundledHelperURL,
+        installedHelperURL: URL = installedHelperURL,
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> URL {
         resolvedHelperURL(
             bundledHelperURL: bundledHelperURL,
             installedHelperURL: installedHelperURL,
-            bundleManaged: ServiceManager.defaultHasBundledAgents
+            bundleManaged: serviceManager.supportsBundledAgents && serviceManager.snapshot().anyRegistered,
+            isExecutable: isExecutable
         )
     }
 
@@ -635,6 +645,18 @@ enum LinkText {
         serviceBusy = serviceBusyDepth > 0
     }
 
+    nonisolated static func shouldAutoMigrateBundledAgents(
+        serviceManager manager: ServiceManager,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Bool {
+        guard manager.supportsBundledAgents,
+              LegacyMigration.bundleHasConfiguredUpdater(bundleURL: manager.bundleURL),
+              !manager.snapshot().anyRegistered else {
+            return false
+        }
+        return LegacyMigration(home: home, serviceManager: manager).hasLegacyPlists()
+    }
+
     /// Coalesces launch auto-migration and user-initiated service installation into one active task.
     private func runBundledMigration(autoOnly: Bool) async -> LegacyMigration.Outcome? {
         if let existing = activeMigrationTask {
@@ -645,8 +667,7 @@ enum LinkText {
         let manager = serviceManager
         if autoOnly {
             let needsAuto = await Task.detached(priority: .utility) {
-                guard manager.supportsBundledAgents, !manager.snapshot().anyRegistered else { return false }
-                return LegacyMigration(serviceManager: manager).hasLegacyPlists()
+                Self.shouldAutoMigrateBundledAgents(serviceManager: manager)
             }.value
             guard needsAuto else { return nil }
             if let existing = activeMigrationTask {
