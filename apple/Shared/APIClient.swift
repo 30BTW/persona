@@ -2109,6 +2109,29 @@ nonisolated struct APIClient: Sendable {
         try await post(sp(k) + "/queue/send-now", timeout: 30)
     }
 
+    /// Response from `POST /api/v1/assistant/conversations/{id}/relays/deliver` (`assistantwire.RelaysDeliverReply`).
+    /// `queuedCount` counts kept relays admitted for delivery, not completed turns.
+    nonisolated struct RelaysDeliverReply: Decodable, Equatable, Sendable {
+        var queuedCount: Int
+
+        enum CodingKeys: String, CodingKey {
+            case queuedCount = "queued_count"
+        }
+    }
+
+    /// Promotes kept quiet or deferred relays in an assistant conversation to delivery (`POST …/relays/deliver`).
+    func deliverQueuedRelays(_ conversationID: String) async throws -> RelaysDeliverReply {
+        let reply: RelaysDeliverReply = try await post(
+            "/api/v1/assistant/conversations/\(Self.enc(conversationID))/relays/deliver",
+            timeout: 30,
+            as: RelaysDeliverReply.self
+        )
+        guard reply.queuedCount >= 0 else {
+            throw APIError(status: 500, message: String(localized: "Couldn't queue messages for delivery. Try again. [Queue Strip]"))
+        }
+        return reply
+    }
+
     struct AssistantState: Codable, Equatable, Sendable {
         /// One ordinary pinned conversation entry from `GET /api/v1/assistant` (#31269).
         struct ConversationPin: Codable, Hashable, Equatable, Sendable {

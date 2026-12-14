@@ -3931,6 +3931,7 @@ struct ChatView: View {
                                    photoMarks: model.chat(key).queuePhotoMarks,
                                    sendsNow: session?.steersQueue == true, reorders: session?.reordersQueue == true,
                                    edits: session?.canEditQueue == true,
+                                   canDeliverRelays: viewing == nil && model.canDeliverQueuedRelays(key),
                                    persona: session?.assistant == true ? model.assistantShownName : nil,
                                    agentName: session?.agentLabel ?? "Claude")
                     }

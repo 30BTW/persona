@@ -23,6 +23,10 @@ nonisolated enum QueueStripHint {
         }
         return Text("Sends the queued messages to the agent now. A command it is running keeps running in the background; a reply it is writing starts again with your message. [Queue Strip]")
     }
+
+    static func deliverRelays() -> Text {
+        Text("Queues waiting messages from other conversations for delivery without interrupting what is running. [Queue Strip]")
+    }
 }
 
 /// Input typed while Claude works and not yet taken, shown above the composer instead of in the chat.
@@ -49,6 +53,8 @@ struct QueueStrip: View {
     var reorders = false
     /// Take Back to Edit / Delete (`Session.canEditQueue`, `capabilities.queue_edit`).
     var edits = false
+    /// Deliver kept quiet or deferred relays (`AppModel.canDeliverQueuedRelays`).
+    var canDeliverRelays = false
     /// A Persona chat names the persona; an Agent chat names its agent (`agentName`).
     var persona: String? = nil
     /// The Agent chat's agent as its row names it (`Session.agentLabel`): Claude, Codex, a Paseo provider such as Grok
@@ -56,6 +62,8 @@ struct QueueStrip: View {
     var agentName = "Claude"
     private var agent: String { persona ?? agentName }
     private let relays: [QueuedRelay?]
+    private var deliverInHeader: Bool { canDeliverRelays && !(sendsNow && own > 0) }
+    private var deliveringRelays: Bool { model.deliveringRelays.contains(key) }
     @State private var busy = false
     @State private var expanded = false
     /// Messages from other conversations collapse into one line until the owner opens them (#6394).
@@ -66,7 +74,8 @@ struct QueueStrip: View {
     private static let visibleRows: CGFloat = 3
 
     init(key: SessionKey, queued: [String], own: Int, sending: [PendingMessage] = [], photoMarks: [Int] = [],
-         sendsNow: Bool = false, reorders: Bool = false, edits: Bool = false, persona: String? = nil, agentName: String = "Claude") {
+         sendsNow: Bool = false, reorders: Bool = false, edits: Bool = false, canDeliverRelays: Bool = false,
+         persona: String? = nil, agentName: String = "Claude") {
         self.key = key
         self.queued = queued
         self.own = own
@@ -75,6 +84,7 @@ struct QueueStrip: View {
         self.sendsNow = sendsNow
         self.reorders = reorders
         self.edits = edits
+        self.canDeliverRelays = canDeliverRelays
         self.persona = persona
         self.agentName = agentName
         relays = queued.dropFirst(own).map { QueuedRelay($0) }
@@ -94,6 +104,9 @@ struct QueueStrip: View {
                     edits: edits,
                     relayedCount: relayedCount,
                     drawnCount: drawnCount,
+                    canDeliverRelays: canDeliverRelays && !deliverInHeader,
+                    deliveringRelays: deliveringRelays,
+                    onDeliverRelays: deliverRelays,
                     relayedExpanded: $relayedExpanded,
                     rowHeight: $rowHeight,
                     busy: $busy
@@ -157,8 +170,9 @@ struct QueueStrip: View {
     /// queue is being handed over. It sends at one tap, as on the web (#7169, #7154): nothing is lost, the messages only
     /// go now rather than at the next step, and Delete and Stop act at one tap too (`docs/design/DESIGN_SYSTEM.md` 4.4).
     @ViewBuilder private var sendNowButton: some View {
-        if busy {
+        if busy || (deliverInHeader && deliveringRelays) {
             ProgressView().controlSize(.mini)
+                .accessibilityLabel(deliverInHeader && deliveringRelays ? Text("Queuing… [Queue Strip]") : Text("Sending… [Queue Strip]"))
         } else if sendsNow, own > 0 {
             Button(action: sendNow) {
                 Label("Send Now [Queue Strip]", systemImage: Theme.Icon.sendNow).lineLimit(1).fixedSize()
@@ -167,6 +181,14 @@ struct QueueStrip: View {
             .foregroundStyle(Theme.accent)
             .accessibilityHint(QueueStripHint.sendNow(persona: persona))
             .accessibilityIdentifier("queue-send-now")
+        } else if deliverInHeader {
+            Button(action: deliverRelays) {
+                Label("Deliver now [Queue Strip]", systemImage: Theme.Icon.sendNow).lineLimit(1).fixedSize()
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Theme.accent)
+            .accessibilityHint(QueueStripHint.deliverRelays())
+            .accessibilityIdentifier("queue-deliver-relays")
         }
     }
 
@@ -182,6 +204,13 @@ struct QueueStrip: View {
         Task {
             await model.sendQueuedNow(key)
             busy = false
+        }
+    }
+
+    private func deliverRelays() {
+        Haptics.tap()
+        Task {
+            await model.deliverQueuedRelays(key)
         }
     }
 }
@@ -201,9 +230,13 @@ struct QueueRowsView: View {
     var edits: Bool = true
     var relayedCount: Int
     var drawnCount: Int
+    var canDeliverRelays: Bool = false
+    var deliveringRelays: Bool = false
+    var onDeliverRelays: (() -> Void)? = nil
     @Binding var relayedExpanded: Bool
     @Binding var rowHeight: CGFloat
     @Binding var busy: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
@@ -211,27 +244,7 @@ struct QueueRowsView: View {
                 ownRow(i)
             }
             if relayedCount > 0 {
-                Button {
-                    withAnimation(Theme.Motion.state) { relayedExpanded.toggle() }
-                } label: {
-                    HStack(spacing: Theme.Space.s) {
-                        ThemedIcon(Theme.Icon.sendNow).font(Theme.Font.label).foregroundStyle(.secondary)
-                        Text("\(relayedCount) messages from other conversations are waiting [Queue Strip]")
-                            .font(Theme.Font.secondary)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        DisclosureChevron(open: relayedExpanded)
-                            .font(Theme.Font.captionStrong)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, Theme.Space.m)
-                    .padding(.vertical, Theme.Space.s)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("queue-relayed-summary")
-                .accessibilityLabel(Text("\(relayedCount) messages from other conversations are waiting [Queue Strip]"))
+                relayedSummaryRow
                 if relayedExpanded {
                     ForEach(own..<queued.count, id: \.self) { i in
                         relayedRow(i)
@@ -244,6 +257,60 @@ struct QueueRowsView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
             if drawnCount > 0 { rowHeight = h / CGFloat(drawnCount) }
+        }
+    }
+
+    private var relayedSummaryRow: some View {
+        let layout = typeSize >= Theme.interfaceLargestTypeSize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.xs))
+            : AnyLayout(HStackLayout(spacing: Theme.Space.s))
+        return layout {
+            Button {
+                withAnimation(Theme.Motion.state) { relayedExpanded.toggle() }
+            } label: {
+                HStack(spacing: Theme.Space.s) {
+                    ThemedIcon(Theme.Icon.sendNow).font(Theme.Font.label).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text("\(relayedCount) messages from other conversations are waiting [Queue Strip]")
+                        .font(Theme.Font.secondary)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(typeSize >= Theme.interfaceLargestTypeSize ? 2 : 1)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    DisclosureChevron(open: relayedExpanded)
+                        .font(Theme.Font.captionStrong)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.Space.m)
+                .padding(.vertical, Theme.Space.s)
+                .tapTargetHeight(alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("queue-relayed-summary")
+            .accessibilityLabel(Text("\(relayedCount) messages from other conversations are waiting [Queue Strip]"))
+            if canDeliverRelays, let onDeliverRelays {
+                if deliveringRelays {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tapTargetFrame()
+                        .accessibilityLabel(Text("Queuing… [Queue Strip]"))
+                } else {
+                    Button(action: onDeliverRelays) {
+                        Text("Deliver now [Queue Strip]")
+                            .font(Theme.Font.captionStrong)
+                            .lineLimit(1)
+                            .tapTargetHeight()
+                    }
+                    .themedButton()
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(busy || deliveringRelays)
+                    .accessibilityHint(QueueStripHint.deliverRelays())
+                    .accessibilityIdentifier("queue-deliver-relays")
+                }
+            }
         }
     }
 
@@ -307,7 +374,7 @@ struct QueueRowsView: View {
         let source = relay.map { String(localized: "From \($0.source)") }
         let body = QueuedWords.spoken(draft)
         let words = [source, body].compactMap { $0 }.joined(separator: " · ")
-        let noWake = relay?.noWake == true
+        let delivery = relay?.delivery ?? .normal
         return Menu {
             Button {
                 let copy = QueuedDraft(q).text
@@ -323,7 +390,7 @@ struct QueueRowsView: View {
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     if let source { Text(source).font(Theme.Font.labelStrong).lineLimit(1) }
                     QueuedWords(draft: draft)
-                    (noWake ? Text("Arrives with the next message [Queue Strip]") : Text("Arrives when this turn ends [Queue Strip]"))
+                    Self.relayedTimingText(delivery)
                         .font(Theme.Font.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -334,11 +401,31 @@ struct QueueRowsView: View {
             .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
         }
         .disabled(busy)
-        .accessibilityLabel(noWake
-            ? Text("Item \(i + 1): \(words), arrives with the next message [Queue Strip]")
-            : Text("Item \(i + 1): \(words), arrives when this turn ends [Queue Strip]"))
+        .accessibilityLabel(Self.relayedAccessibilityLabel(index: i, words: words, delivery: delivery))
         .accessibilityIdentifier("queue-item")
         .accessibilityHint(Text("Copy [Readiness Views d37380]"))
+    }
+
+    private static func relayedTimingText(_ delivery: QueuedRelay.Delivery) -> Text {
+        switch delivery {
+        case .normal:
+            Text("Arrives when this turn ends [Queue Strip]")
+        case .quiet:
+            Text("Arrives with the next message [Queue Strip]")
+        case .deferred:
+            Text("Arrives later or with the next message [Queue Strip]")
+        }
+    }
+
+    private static func relayedAccessibilityLabel(index: Int, words: String, delivery: QueuedRelay.Delivery) -> Text {
+        switch delivery {
+        case .normal:
+            Text("Item \(index + 1): \(words), arrives when this turn ends [Queue Strip]")
+        case .quiet:
+            Text("Item \(index + 1): \(words), arrives with the next message [Queue Strip]")
+        case .deferred:
+            Text("Item \(index + 1): \(words), arrives later or with the next message [Queue Strip]")
+        }
     }
 
     /// A message of this phone's not yet reported queued (#1461): its words, and what became of the send.

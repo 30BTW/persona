@@ -339,4 +339,194 @@ struct QueueSteerTests {
         store.updateQueuePhotoMarks(queued: ["relay"], own: 0)
         #expect(store.queuePhotoMarks.isEmpty, "relayed rows never borrow a local pending message's photos")
     }
+
+    @Test func deliverQueuedRelaysGatingMatchesContract() throws {
+        let quiet = "来自「日报」（不唤醒）：备忘"
+        let deferred = "来自「日报」（稍后唤醒）：下午再看"
+        let ordinary = "来自「日报」：会自动送达"
+        let key = SessionKey(machineID: "m", sessionID: "s")
+        let ref = MachineRef(group: "", id: "m")
+
+        func makeModel(extra: String, online: Bool = true, compactionInFlight: Bool = false) throws -> AppModel {
+            let model = AppModel(stateFolder: Self.scratch())
+            model.linksUpForTests = online
+            model.applySessions([ref: [try session(extra)]])
+            if compactionInFlight { model.compactionRequests[key] = Date() }
+            return model
+        }
+
+        // Eligible: assistant, editable, online, non-compacting, quiet or deferred relay in tail.
+        #expect(try makeModel(extra: #","assistant":true,"queued":["\#(quiet)"],"queued_relayed":1"#).canDeliverQueuedRelays(key))
+        #expect(try makeModel(extra: #","assistant":true,"queued":["\#(deferred)"],"queued_relayed":1"#).canDeliverQueuedRelays(key))
+        #expect(try makeModel(extra: #","assistant":true,"queued":["我的一","\#(quiet)"],"queued_relayed":1"#).canDeliverQueuedRelays(key))
+
+        // Ineligible: ordinary relay only, or quiet lookalike in owner's own queue.
+        #expect(try !makeModel(extra: #","assistant":true,"queued":["\#(ordinary)"],"queued_relayed":1"#).canDeliverQueuedRelays(key))
+        #expect(try !makeModel(extra: #","assistant":true,"queued":["\#(quiet)","\#(ordinary)"],"queued_relayed":1"#).canDeliverQueuedRelays(key))
+        #expect(try !makeModel(extra: #","assistant":true,"queued":["\#(quiet)"],"queued_relayed":0"#).canDeliverQueuedRelays(key))
+
+        // Ineligible: non-assistant, non-editable, archived, deleted, guest, aside, compacting, offline.
+        #expect(try !makeModel(extra: #","assistant":false,"queued":["\#(quiet)"],"queued_relayed":1"#).canDeliverQueuedRelays(key))
+        #expect(try !makeModel(extra: #","assistant":true,"queued":["\#(quiet)"],"queued_relayed":1"# + Self.caps(send: false)).canDeliverQueuedRelays(key))
+        #expect(try !makeModel(extra: #","assistant":true,"archived":true,"queued":["\#(quiet)"],"queued_relayed":1"#).canDeliverQueuedRelays(key))
+        #expect(try !makeModel(extra: #","assistant":true,"deleted":true,"queued":["\#(quiet)"],"queued_relayed":1"#).canDeliverQueuedRelays(key))
+        #expect(try !makeModel(extra: #","assistant":true,"guest":true,"queued":["\#(quiet)"],"queued_relayed":1"#).canDeliverQueuedRelays(key))
+        #expect(try !makeModel(extra: #","assistant":true,"origin":"aside","queued":["\#(quiet)"],"queued_relayed":1"#).canDeliverQueuedRelays(key))
+        #expect(try !makeModel(extra: #","assistant":true,"compaction":{"state":"running"},"queued":["\#(quiet)"],"queued_relayed":1"#).canDeliverQueuedRelays(key))
+        #expect(try !makeModel(extra: #","assistant":true,"queued":["\#(quiet)"],"queued_relayed":1"#, compactionInFlight: true).canDeliverQueuedRelays(key))
+        #expect(try !makeModel(extra: #","assistant":true,"queued":["\#(quiet)"],"queued_relayed":1"#, online: false).canDeliverQueuedRelays(key))
+    }
+
+    @Test func deliverQueuedRelaysDistinguishesAdmissionEmptyAndFailureWithoutManufacturingMessages() async throws {
+        let quiet = "来自「日报」（不唤醒）：备忘"
+        let key = SessionKey(machineID: "m", sessionID: "target/1")
+        let ref = MachineRef(group: "", id: "m")
+        let route = "/api/v1/assistant/conversations/target%2F1/relays/deliver"
+        let json = #"{"machine_id":"m","session_id":"target/1","title":"t","cwd":"/tmp/p","status":"idle","state":"idle","assistant":true,"queued":["\#(quiet)"],"queued_relayed":1}"#
+        let row = try JSON.decoder.decode(Session.self, from: Data(json.utf8))
+
+        // Admission (> 0): reports queue admission, leaves queued rows visible, manufactures no owner message.
+        let hub = FakeHub()
+        var replies: [Result<Data, Error>] = [
+            .success(Data(#"{"queued_count":2}"#.utf8)),
+            .success(Data(#"{"queued_count":0}"#.utf8)),
+            .failure(APIError(status: 500, message: "unavailable")),
+            .success(Data(#"{"queued_count":-1}"#.utf8)),
+        ]
+        hub.on("POST", route) { _ in try replies.removeFirst().get() }
+
+        let model = AppModel(stateFolder: Self.scratch())
+        model.apiForTests = hub.client
+        model.linksUpForTests = true
+        model.visibleSession = key
+        model.applySessions([ref: [row]])
+
+        await model.deliverQueuedRelays(key)
+        #expect(hub.sent("POST", route).count == 1)
+        #expect(hub.requests.allSatisfy { $0.path == route }, "must not send an owner message")
+        #expect(model.chat(key).pending.isEmpty, "must not manufacture a local owner message")
+        #expect(model.session(key)?.queued == [quiet], "queued rows stay visible until the hub projects the update")
+        #expect(model.toast?.style == .success)
+        #expect(model.toast?.message == String(localized: "Queued \(2) messages for delivery. [Queue Strip]"))
+
+        // Empty (0): harmless info toast.
+        await model.deliverQueuedRelays(key)
+        #expect(model.toast?.style == .info)
+        #expect(model.toast?.message == String(localized: "No messages were waiting for delivery. [Queue Strip]"))
+
+        // Failure: error toast and queued rows stay visible.
+        await model.deliverQueuedRelays(key)
+        #expect(model.toast?.style == .error)
+        #expect(model.toast?.message == String(localized: "Couldn't queue messages for delivery. Try again. [Queue Strip]"))
+        #expect(model.session(key)?.queued == [quiet])
+
+        // Malformed negative count: treated as failure.
+        model.toast = nil
+        await model.deliverQueuedRelays(key)
+        #expect(model.toast?.style == .error)
+        #expect(hub.sent("POST", route).count == 4)
+    }
+
+    @Test func deliverQueuedRelaysSingleFlightGuardPreventsDoubleSubmit() async throws {
+        let quiet = "来自「日报」（稍后唤醒）：备忘"
+        let key = SessionKey(machineID: "m", sessionID: "s")
+        let ref = MachineRef(group: "", id: "m")
+        let route = "/api/v1/assistant/conversations/s/relays/deliver"
+
+        let hub = FakeHub()
+        var release: CheckedContinuation<Data, Error>?
+        hub.onAsync("POST", route) { _ in
+            try await withCheckedThrowingContinuation { continuation in
+                release = continuation
+            }
+        }
+
+        let model = AppModel(stateFolder: Self.scratch())
+        model.apiForTests = hub.client
+        model.linksUpForTests = true
+        model.visibleSession = key
+        model.applySessions([ref: [try session(#","assistant":true,"queued":["\#(quiet)"],"queued_relayed":1"#)]])
+
+        let first = Task { await model.deliverQueuedRelays(key) }
+        for _ in 0..<50 where release == nil { await Task.yield() }
+        #expect(release != nil)
+        #expect(model.deliveringRelays.contains(key))
+
+        // Second tap while first is in flight is ignored.
+        await model.deliverQueuedRelays(key)
+        #expect(hub.sent("POST", route).count == 1)
+
+        release?.resume(returning: Data(#"{"queued_count":1}"#.utf8))
+        await first.value
+        #expect(!model.deliveringRelays.contains(key))
+        #expect(model.toast?.style == .success)
+    }
+
+    @Test(arguments: [true, false])
+    func deliverQueuedRelaysSuppressesLateFeedbackAfterConversationSwitch(succeeds: Bool) async throws {
+        let quiet = "来自「日报」（不唤醒）：备忘"
+        let keyA = SessionKey(machineID: "m", sessionID: "s")
+        let keyB = SessionKey(machineID: "m", sessionID: "other")
+        let ref = MachineRef(group: "", id: "m")
+        let route = "/api/v1/assistant/conversations/s/relays/deliver"
+
+        // Case 1: switch A -> B while request is in flight.
+        do {
+            let hub = FakeHub()
+            var release: CheckedContinuation<Data, Error>?
+            hub.onAsync("POST", route) { _ in
+                try await withCheckedThrowingContinuation { continuation in
+                    release = continuation
+                }
+            }
+            let model = AppModel(stateFolder: Self.scratch())
+            model.apiForTests = hub.client
+            model.linksUpForTests = true
+            model.visibleSession = keyA
+            model.applySessions([ref: [try session(#","assistant":true,"queued":["\#(quiet)"],"queued_relayed":1"#)]])
+
+            let task = Task { await model.deliverQueuedRelays(keyA) }
+            for _ in 0..<50 where release == nil { await Task.yield() }
+            #expect(release != nil)
+
+            model.visibleSession = keyB
+            if succeeds {
+                release?.resume(returning: Data(#"{"queued_count":1}"#.utf8))
+            } else {
+                release?.resume(throwing: APIError(status: 500, message: "unavailable"))
+            }
+            await task.value
+            #expect(model.toast == nil, "late response from A must not show a toast in B")
+        }
+
+        // Case 2: switch A -> B -> A while request is still in flight.
+        do {
+            let hub = FakeHub()
+            var release: CheckedContinuation<Data, Error>?
+            hub.onAsync("POST", route) { _ in
+                try await withCheckedThrowingContinuation { continuation in
+                    release = continuation
+                }
+            }
+            let model = AppModel(stateFolder: Self.scratch())
+            model.apiForTests = hub.client
+            model.linksUpForTests = true
+            model.visibleSession = keyA
+            model.applySessions([ref: [try session(#","assistant":true,"queued":["\#(quiet)"],"queued_relayed":1"#)]])
+
+            let task = Task { await model.deliverQueuedRelays(keyA) }
+            for _ in 0..<50 where release == nil { await Task.yield() }
+            #expect(release != nil)
+
+            model.visibleSession = keyB
+            model.visibleSession = keyA
+            if succeeds {
+                release?.resume(returning: Data(#"{"queued_count":1}"#.utf8))
+            } else {
+                release?.resume(throwing: APIError(status: 500, message: "unavailable"))
+            }
+            await task.value
+            #expect(model.toast == nil, "stale response from before an A->B->A switch must stay silent")
+        }
+    }
 }

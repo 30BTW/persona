@@ -721,12 +721,17 @@ final class AppModel {
         #endif
         return .standard
     }
+    /// Incremented whenever `visibleSession` changes, so late conversation-scoped responses stay silent after A -> B -> A switches.
+    @ObservationIgnored private var visibleSessionGeneration: UInt64 = 0
     /// Session whose chat is on screen; its completion pings are suppressed.
     var visibleSession: SessionKey? {
         didSet {
             if heldInList != visibleSession { heldInList = nil; heldJustFinished = false }
             // the recently opened conversations: the home screen menu's (#2191)
-            if visibleSession != oldValue { RecentChatsStore.shared.shown(visibleSession) }
+            if visibleSession != oldValue {
+                visibleSessionGeneration &+= 1
+                RecentChatsStore.shared.shown(visibleSession)
+            }
         }
     }
     /// The open agent that was Unread or Just finished: the Agents list keeps it in that section until
@@ -5869,6 +5874,67 @@ final class AppModel {
             Haptics.tap()
         } catch {
             show(error)
+        }
+    }
+
+    /// Conversations with a `POST …/relays/deliver` request currently in flight (per-conversation double-submit guard).
+    private(set) var deliveringRelays: Set<SessionKey> = []
+
+    /// Whether the owner can promote kept quiet or deferred relays in `key` to delivery right now.
+    /// Matches Web (`QueuePanel.tsx`) and HarmonyOS (`RelayDelivery.ets`): assistant conversation,
+    /// owner-editable, online, not compacting, not demo, and at least one quiet or deferred relay waiting.
+    func canDeliverQueuedRelays(_ key: SessionKey) -> Bool {
+        guard !isDemo, isLive(key.group), let session = session(key) else { return false }
+        return Self.canDeliverQueuedRelays(session: session, compactionInFlight: compactionRequests[key] != nil)
+    }
+
+    nonisolated static func canDeliverQueuedRelays(session: Session, compactionInFlight: Bool = false) -> Bool {
+        guard session.assistant,
+              session.canSend,
+              session.archived != true,
+              session.deleted != true,
+              session.guest != true,
+              session.origin != "aside",
+              session.compaction?.state != .running,
+              !compactionInFlight,
+              let queued = session.queued,
+              session.ownQueuedCount < queued.count else { return false }
+        return queued.dropFirst(session.ownQueuedCount).contains { QueuedRelay($0)?.noWake == true }
+    }
+
+    /// Promotes kept quiet or deferred relays in an assistant conversation to delivery without manufacturing an owner
+    /// message (`POST /api/v1/assistant/conversations/{id}/relays/deliver`). Guarded per conversation against double
+    /// submission, leaves queued rows untouched until the hub projects the update, and suppresses late feedback after a
+    /// conversation switch.
+    func deliverQueuedRelays(_ key: SessionKey) async {
+        guard !deliveringRelays.contains(key), canDeliverQueuedRelays(key), let api = api(key.group) else { return }
+        let startedGeneration = visibleSessionGeneration
+        let startedVisible = visibleSession
+        deliveringRelays.insert(key)
+        defer { deliveringRelays.remove(key) }
+        let isSameConversation = { [weak self] () -> Bool in
+            guard let self else { return false }
+            return self.visibleSession == key
+                && self.visibleSessionGeneration == startedGeneration
+                && startedVisible == key
+        }
+        do {
+            let reply = try await api.deliverQueuedRelays(key.sessionID)
+            guard isSameConversation() else { return }
+            if reply.queuedCount > 0 {
+                Haptics.success()
+                toast = Toast(String(localized: "Queued \(reply.queuedCount) messages for delivery. [Queue Strip]"), style: .success)
+            } else {
+                toast = Toast(String(localized: "No messages were waiting for delivery. [Queue Strip]"), style: .info)
+            }
+        } catch {
+            guard isSameConversation() else { return }
+            if (error as? APIError)?.code == DemoText.code {
+                toast = Toast(DemoText.notSent)
+                return
+            }
+            Haptics.error()
+            toast = Toast(String(localized: "Couldn't queue messages for delivery. Try again. [Queue Strip]"), style: .error)
         }
     }
 

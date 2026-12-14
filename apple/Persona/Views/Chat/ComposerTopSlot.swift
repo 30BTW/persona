@@ -38,15 +38,28 @@ struct ComposerQueuedTop: View {
         if !queued.isEmpty || !sending.isEmpty {
             let relays = queued.dropFirst(own).map { QueuedRelay($0) }
             let sendsNow = session?.steersQueue == true
+            let canDeliverRelays = model.canDeliverQueuedRelays(key)
+            let deliveringRelays = model.deliveringRelays.contains(key)
+            let deliverInHeader = canDeliverRelays && !(sendsNow && own > 0)
             let photoMarks = chat.queuePhotoMarks
             let persona = model.assistantShownName
             let total = queued.count + sending.count
             let relayedCount = max(queued.count - own, 0)
             let drawnCount = own + sending.count + (relayedCount > 0 ? (relayedExpanded ? relayedCount : 1) : 0)
             let preview = Self.collapsedPreview(queued: queued, own: own, sending: sending, photoMarks: photoMarks)
+            let relayedSubtitle = preview == nil && relayedCount > 0 ? Self.collapsedRelayedSubtitle(relays: relays, count: relayedCount) : nil
 
             VStack(alignment: .leading, spacing: 0) {
-                header(total: total, preview: preview, own: own, sendsNow: sendsNow, persona: persona)
+                header(
+                    total: total,
+                    preview: preview,
+                    relayedSubtitle: relayedSubtitle,
+                    own: own,
+                    sendsNow: sendsNow,
+                    deliverInHeader: deliverInHeader,
+                    deliveringRelays: deliveringRelays,
+                    persona: persona
+                )
                 if expanded {
                     ScrollView {
                         QueueRowsView(
@@ -60,6 +73,9 @@ struct ComposerQueuedTop: View {
                             edits: session?.canEditQueue == true,
                             relayedCount: relayedCount,
                             drawnCount: drawnCount,
+                            canDeliverRelays: canDeliverRelays && !deliverInHeader,
+                            deliveringRelays: deliveringRelays,
+                            onDeliverRelays: deliverRelays,
                             relayedExpanded: $relayedExpanded,
                             rowHeight: $rowHeight,
                             busy: $busy
@@ -87,19 +103,21 @@ struct ComposerQueuedTop: View {
         }
     }
 
-    private func header(total: Int, preview: QueuedDraft?, own: Int, sendsNow: Bool, persona: String) -> some View {
+    private func header(total: Int, preview: QueuedDraft?, relayedSubtitle: Text?, own: Int, sendsNow: Bool,
+                        deliverInHeader: Bool, deliveringRelays: Bool, persona: String) -> some View {
         let layout = typeSize >= Theme.interfaceLargestTypeSize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Space.xs))
             : AnyLayout(HStackLayout(spacing: Theme.Space.m))
         return layout {
-            toggleButton(total: total, preview: preview)
-            sendNowButton(own: own, sendsNow: sendsNow, persona: persona)
+            toggleButton(total: total, preview: preview, relayedSubtitle: relayedSubtitle)
+            headerAction(own: own, sendsNow: sendsNow, deliverInHeader: deliverInHeader,
+                         deliveringRelays: deliveringRelays, persona: persona)
         }
         .padding(.horizontal, Theme.Space.xl)
         .padding(.vertical, Theme.Space.sm)
     }
 
-    private func toggleButton(total: Int, preview: QueuedDraft?) -> some View {
+    private func toggleButton(total: Int, preview: QueuedDraft?, relayedSubtitle: Text?) -> some View {
         Button {
             Haptics.tap()
             withAnimation(Theme.Motion.reduced ? nil : Theme.Motion.state) { expanded.toggle() }
@@ -124,6 +142,12 @@ struct ComposerQueuedTop: View {
                     QueuedPreviewLine(draft: preview)
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)
+                } else if !expanded, let relayedSubtitle {
+                    relayedSubtitle
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(typeSize >= Theme.interfaceLargestTypeSize ? 2 : 1)
+                        .multilineTextAlignment(.leading)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -137,9 +161,12 @@ struct ComposerQueuedTop: View {
     }
 
     @ViewBuilder
-    private func sendNowButton(own: Int, sendsNow: Bool, persona: String) -> some View {
-        if busy {
-            ProgressView().controlSize(.mini).tapTargetFrame()
+    private func headerAction(own: Int, sendsNow: Bool, deliverInHeader: Bool, deliveringRelays: Bool, persona: String) -> some View {
+        if busy || (deliverInHeader && deliveringRelays) {
+            ProgressView()
+                .controlSize(.mini)
+                .tapTargetFrame()
+                .accessibilityLabel(deliverInHeader && deliveringRelays ? Text("Queuing… [Queue Strip]") : Text("Sending… [Queue Strip]"))
         } else if sendsNow, own > 0 {
             Button(action: sendNow) {
                 Text("Send Now [Queue Strip]")
@@ -151,6 +178,17 @@ struct ComposerQueuedTop: View {
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityHint(QueueStripHint.sendNow(persona: persona))
             .accessibilityIdentifier("queue-send-now")
+        } else if deliverInHeader {
+            Button(action: deliverRelays) {
+                Text("Deliver now [Queue Strip]")
+                    .font(Theme.Font.captionStrong)
+                    .lineLimit(1)
+                    .tapTargetHeight()
+            }
+            .themedButton()
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityHint(QueueStripHint.deliverRelays())
+            .accessibilityIdentifier("queue-deliver-relays")
         }
     }
 
@@ -160,6 +198,24 @@ struct ComposerQueuedTop: View {
             await model.sendQueuedNow(key)
             busy = false
         }
+    }
+
+    private func deliverRelays() {
+        Haptics.tap()
+        Task {
+            await model.deliverQueuedRelays(key)
+        }
+    }
+
+    /// Collapsed subtitle when only relayed messages are waiting in the queue.
+    private static func collapsedRelayedSubtitle(relays: [QueuedRelay?], count: Int) -> Text {
+        if !relays.isEmpty, relays.allSatisfy({ $0?.deferred == true }) {
+            return Text("Arrives later or with the next message [Queue Strip]")
+        }
+        if !relays.isEmpty, relays.allSatisfy({ $0?.delivery == .quiet }) {
+            return Text("Arrives with the next message [Queue Strip]")
+        }
+        return Text("\(count) messages from other conversations are waiting [Queue Strip]")
     }
 
     /// The first own or sending queued message, for the collapsed top edge's one line (`QueuedPreviewLine`); nil when
