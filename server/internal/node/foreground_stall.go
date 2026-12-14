@@ -171,7 +171,7 @@ func foregroundScreenUsable(agent, text string) bool {
 			return false
 		}
 	case "claude":
-		if m := tuiTasksRe.FindStringSubmatch(plain); m != nil && strings.TrimLeft(m[1], "0") != "" {
+		if screen.ClaudeHasRunningTask(plain) {
 			return false
 		}
 	}

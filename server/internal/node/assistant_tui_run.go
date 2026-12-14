@@ -90,6 +90,12 @@ func (b *tuiBridge) control(ctx context.Context, l []byte, started bool) bool {
 	var err error
 	switch subtype {
 	case "initialize":
+		if started {
+			// The node uses initialize to refresh its inventory even when the screen has not changed.
+			b.mu.Lock()
+			b.taskInventory.Reset()
+			b.mu.Unlock()
+		}
 	case "interrupt": // the stream-json request; the apps' Stop ends the process, as for claude -p (assistantInterrupt)
 		if now, _ := c.Request["send_now"].(bool); now {
 			err = errors.New("send now is not available while the assistant runs in interactive Claude Code")

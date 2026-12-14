@@ -253,16 +253,16 @@ func TestTUIMessageText(t *testing.T) {
 }
 
 // Background work is read off the mode line, so the node keeps a process whose shell still runs.
-func TestBackgroundTasksFromTheScreen(t *testing.T) {
-	plain := "  ◐ Bash: sleep 40\n  ⏵⏵ bypass permissions on · 1 shell · ← 2 agents\n"
-	if got := backgroundTasks(plain); !slices.Equal(got, []string{"Bash: sleep 40"}) {
-		t.Fatalf("tasks %q", got)
-	}
-	if got := backgroundTasks("  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"); len(got) != 0 {
-		t.Fatalf("tasks on an idle screen %q", got)
-	}
-	if !tuiSpinnerRe.MatchString("· Zesting…\n") || tuiSpinnerRe.MatchString("✻ Brewed for 4s · done 2:14 AM\n") {
-		t.Fatal("spinner")
+func TestTUIInitializeReportsUnchangedBackgroundTasks(t *testing.T) {
+	const screen = "bypass permissions on · 1 shell"
+	var out bytes.Buffer
+	b := &tuiBridge{out: &tuiOut{w: &out}, tr: newTUITranslator()}
+	b.screenState(screen)
+	out.Reset()
+	b.control(context.Background(), []byte(`{"type":"control_request","request_id":"r","request":{"subtype":"initialize"}}`), true)
+	b.screenState(screen)
+	if !bytes.Contains(out.Bytes(), []byte(`"subtype":"background_tasks_changed"`)) {
+		t.Fatalf("initialize did not re-emit the unchanged snapshot: %s", out.Bytes())
 	}
 }
 

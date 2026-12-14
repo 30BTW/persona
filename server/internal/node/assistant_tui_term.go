@@ -60,13 +60,12 @@ type tuiBridge struct {
 	client *exec.Cmd
 	ptmx   *os.File
 
-	mu        sync.Mutex
-	tr        *tuiTranslator
-	offset    int64     // where the transcript's new lines start
-	path      string    // the transcript, once found
-	rowAt     time.Time // when the transcript last grew
-	tasks     string    // the background tasks last reported, as a key
-	tasksSent bool      // a list went out at all
+	mu            sync.Mutex
+	tr            *tuiTranslator
+	offset        int64                      // where the transcript's new lines start
+	path          string                     // the transcript, once found
+	rowAt         time.Time                  // when the transcript last grew
+	taskInventory screen.ClaudeTaskInventory // last reported background-task key and refresh flag
 
 	clientOut  *tuiTail      // what the tmux client printed, last bytes
 	clientDone chan struct{} // closed once the tmux client exited and what it printed is in clientOut
