@@ -9,6 +9,15 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func TestListKeyQueueDelivery(t *testing.T) {
+	row := proto.Session{Queued: []string{"same", "same"}, Hierarchy: &proto.SessionHierarchy{QueuedUnconfirmed: []int{0}}}
+	before := listKey([]proto.Session{row})
+	row.Hierarchy.QueuedUnconfirmed = []int{1}
+	if listKey([]proto.Session{row}) == before {
+		t.Fatal("a change of delivery state must publish even when the text is unchanged")
+	}
+}
+
 func listKey(list []proto.Session) string { return ListKey(list, 0) }
 
 // listKeyFmt is the formatting reference for the fields tracked by listKey.

@@ -1,5 +1,7 @@
 import { createQueueJournal, type Input, type QueueState, type Receipt } from "../../runtime-sdk/lib/queue-journal.js";
 import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { isImageReference, readMediaImage } from "./media.js";
 import { cleanUserText } from "./map.js";
 import { atOrAfter, comparableInput } from "./prompt-session.js";
 import { sessionFile, type SessionIdentity } from "./session-state.js";
@@ -23,7 +25,7 @@ function digest(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }
 
-type NativeStep = TurnStep & { client_msg_id?: string; native_step_index?: number };
+type NativeStep = TurnStep & { client_msg_id?: string; native_step_index?: number; media?: unknown[] };
 
 function echoDigest(index: number | undefined, text: string, createdAt?: string) {
   // A rewind can replace a prompt with identical text at the same ordinal and step.
@@ -34,9 +36,23 @@ function matchesCursor(input: QueuedInput, step: NativeStep): boolean {
   // agy normally omits the client ID. A previous identical prompt, a synthetic echo or a
   // photo placeholder cannot establish delivery. Only use the native export at the captured cursor.
   const d = input.dispatch!;
-  if (input.images.length || !(step.step_index! > d.after) || !atOrAfter(Date.parse(step.created_at!), d.at)) return false;
+  if (step.status !== "DONE" || !Number.isSafeInteger(step.step_index) ||
+      !(step.step_index! > d.after) || !atOrAfter(Date.parse(step.created_at!), d.at)) return false;
   const text = comparableInput(cleanUserText(input.text));
-  return !!text && comparableInput(cleanUserText(step.content)) === text;
+  return (!!text || !!input.images.length) && comparableInput(cleanUserText(step.content)) === text &&
+    (step.media == null ? !input.images.length : Array.isArray(step.media) && step.media.length === input.images.length);
+}
+
+async function matchesImages(input: QueuedInput, step: NativeStep, brain: string) {
+  for (const [i, image] of input.images.entries()) {
+    const ref = step.media?.[i];
+    if (!isImageReference(ref) || ref.mime_type !== image.mime) return false;
+    // readMediaImage validates local paths, size and signature and returns canonical base64.
+    const native = await readMediaImage(ref, brain);
+    if (!native) return undefined;
+    if (native.data !== image.data) return false;
+  }
+  return true;
 }
 
 export function createQueuedInputs(agyDir: string, identity: SessionIdentity) {
@@ -53,7 +69,7 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity) {
   const checked = new WeakMap<State, WeakRef<readonly NativeStep[]>>();
   const ordinalIndex = new WeakMap<State, Map<number, Receipt<Echo>>>();
 
-  function reconcile(rawId: string, steps: readonly NativeStep[]) {
+  async function reconcile(rawId: string, steps: readonly NativeStep[], stopped: () => boolean) {
     const state = journal.state(rawId);
     if (!state || checked.get(state)?.deref() === steps) return;
     const byId = new Map<string, QueuedInput>(), byOrdinal = new Map<number, QueuedInput | null>();
@@ -65,18 +81,26 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity) {
     }
     if (!byOrdinal.size) return;
     const confirmed = new Map<QueuedInput, Echo>();
-    let ordinal = 0;
+    let ordinal = 0, missingMedia = false;
     for (const step of steps) {
       if (!explicitInput(step)) continue;
       ordinal++;
       const input = step.client_msg_id ? byId.get(step.client_msg_id) : byOrdinal.get(ordinal);
       if (!input || confirmed.has(input) || !step.client_msg_id && !matchesCursor(input, step)) continue;
+      if (!step.client_msg_id && input.images.length) {
+        const match = await matchesImages(input, step, join(agyDir, "brain", rawId));
+        // The transcript can arrive before the media file. Allow a later read of the same steps.
+        if (match === undefined) missingMedia = true;
+        if (!match) continue;
+      }
       confirmed.set(input, {
         ordinal, digest: echoDigest(step.native_step_index ?? step.step_index, cleanUserText(step.content), step.created_at),
       });
     }
+    // A queue edit, another export or shutdown can race the asynchronous file read.
+    if (stopped() || journal.state(rawId) !== state) return;
     if (!confirmed.size) {
-      checked.set(state, new WeakRef(steps));
+      if (!missingMedia) checked.set(state, new WeakRef(steps));
       return;
     }
     return journal.confirm(rawId, confirmed);

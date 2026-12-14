@@ -1857,6 +1857,7 @@ export function upsertSession(s: Session, opts: { undelivered?: boolean } = {}) 
       merged.workflows = s.workflows;
       if (s.queued === undefined) delete merged.queued;
       else merged.queued = s.queued;
+      if (s.queued_unconfirmed === undefined) delete merged.queued_unconfirmed;
       if (s.queued_relayed === undefined) delete merged.queued_relayed;
       else merged.queued_relayed = s.queued_relayed;
     } else {
@@ -1964,6 +1965,7 @@ function syncAssistant(mid: string, list: Session[]): Partial<State> {
     if (typeof s.waiting !== "boolean") {
       if (s.queued === undefined) delete next.queued;
       else next.queued = s.queued;
+      if (s.queued_unconfirmed === undefined) delete next.queued_unconfirmed;
       if (s.queued_relayed === undefined) delete next.queued_relayed;
       else next.queued_relayed = s.queued_relayed;
     }

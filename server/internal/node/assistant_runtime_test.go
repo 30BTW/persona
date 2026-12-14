@@ -169,12 +169,15 @@ func TestRuntimeAssistantQueue(t *testing.T) {
 	}
 	host.mu.Unlock()
 	_ = host.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{
-		{SessionID: id, Status: proto.StatusWorking, Queued: []string{"first", ""}}, {SessionID: child, IsSubagent: true},
+		{SessionID: id, Status: proto.StatusWorking, Queued: []string{"first", ""}, Hierarchy: &proto.SessionHierarchy{QueuedUnconfirmed: []int{0}}}, {SessionID: child, IsSubagent: true},
 	}})
 	waitFor(t, "runtime queue listed", func() bool {
 		rows := listed(t, n)
 		return len(rows[id].Queued) == 2 && rows[child].Capabilities != nil
 	})
+	if row := listed(t, n)[id]; row.Hierarchy == nil || !slices.Equal(row.Hierarchy.QueuedUnconfirmed, []int{0}) || row.TurnError != "" {
+		t.Fatalf("runtime review state lost: %+v", row)
+	}
 	for sid, want := range map[string]bool{id: true, child: false} {
 		caps := listed(t, n)[sid].Capabilities
 		if caps == nil || caps.QueueEdit == nil || caps.QueueSendNow == nil || *caps.QueueEdit != want || *caps.QueueSendNow != want {
@@ -197,11 +200,12 @@ func TestRuntimeAssistantQueue(t *testing.T) {
 	}
 	edit := "session.queue.edit"
 	sendNow := "session.queue.send_now"
-	out, err = nodeCall(t, n, edit, map[string]any{"session_id": id, "keep": []int{1}})
+	out, err = nodeCall(t, n, edit, map[string]any{"session_id": id, "keep": []int{1},
+		"expected_queue": []string{"first", ""}, "expected_unconfirmed": []int{0}})
 	if err != nil || string(out) != `{"queue":["first",""],"images":[null,[{"mime":"image/png","data":"aW1hZ2U="}]]}` {
 		t.Fatalf("assistant queue edit: %s, %v", out, err)
 	}
-	if calls := host.got(edit); len(calls) != 1 || string(calls[0]) != `{"keep":[1],"session_id":"`+id+`"}` {
+	if calls := host.got(edit); len(calls) != 1 || string(calls[0]) != `{"expected_queue":["first",""],"expected_unconfirmed":[0],"keep":[1],"session_id":"`+id+`"}` {
 		t.Fatalf("forwarded edit: %s", calls)
 	}
 	if out, err := nodeCall(t, n, sendNow, map[string]any{"session_id": id}); err != nil || string(out) != `{"sent":true}` {

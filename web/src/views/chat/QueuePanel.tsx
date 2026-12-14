@@ -106,6 +106,7 @@ interface Row extends QueueEntry {
   i: number;
   /** The user's own (not from another conversation). */
   own: boolean;
+  unconfirmed?: boolean;
 }
 
 interface Drag {
@@ -223,10 +224,10 @@ function QueuePanelBody({
     return queued.map((raw, i): Row => {
       const nth = seen.get(raw) ?? 0;
       seen.set(raw, nth + 1);
-      return { ...(confirmed[i] ?? { raw, id: `${nth}:${raw}` }), i, own: i < own };
+      return { ...(confirmed[i] ?? { raw, id: `${nth}:${raw}` }), i, own: i < own, unconfirmed: session.queued_unconfirmed?.includes(i) };
     });
-  }, [queued, own, confirmed]);
-  const queueKey = `${own}\u0000${queued.join("\u0000")}`;
+  }, [queued, own, confirmed, session.queued_unconfirmed]);
+  const queueKey = `${session.queued_unconfirmed ?? ""}:${own}\u0000${queued.join("\u0000")}`;
   const holdOrder = held && held.queue === queueKey ? held.order : null;
   const locked = busy !== null || withdraw !== null || holdOrder !== null || drag !== null;
 
@@ -234,6 +235,7 @@ function QueuePanelBody({
   const order = drag ? (movedTo(own, drag.from, drag.to) ?? identity) : (holdOrder ?? identity);
   // Only the owner's own rows reorder and fold; the relayed ones live behind their own collapsed line (#6394).
   const ownRows = rows.filter((r) => r.own);
+  const nextInput = ownRows.findIndex((r) => !r.unconfirmed);
   const relayedRows = useMemo(() => rows.slice(own).map((row) => ({ row, source: relayedFrom(row.raw) })), [rows, own]);
   const quietCount = relayedRows.filter(({ source }) => source?.noWake).length;
   const mixedRelays = quietCount > 0 && quietCount < relayedRows.length;
@@ -351,7 +353,11 @@ function QueuePanelBody({
           ? ((await targetEdit(keep)) ?? undefined)
           : await api<QueueEditResult>(`${sessionPath(targetMid, targetSid)}/queue`, {
               method: "POST",
-              json: { keep, ...(session.agent === "codex" ? { expected_queue: ownRows.map((row) => row.raw) } : {}) },
+              json: {
+                keep,
+                ...(session.agent === "codex" || session.queued_unconfirmed?.length ? { expected_queue: ownRows.map((row) => row.raw) } : {}),
+                ...(session.queued_unconfirmed?.length ? { expected_unconfirmed: session.queued_unconfirmed } : {}),
+              },
             });
         // Return the accepted edit result even if a queue-emptying push unmounted QueuePanel before HTTP resolved.
         matched = result?.queue !== undefined
@@ -473,7 +479,7 @@ function QueuePanelBody({
     const targetSid = session.session_id;
     const targetSendNow = onSendNow;
     const targetAgent = agent;
-    const mine = { order: runtimeSource ? identity.slice(1) : [], queue: queueKey };
+    const mine = { order: runtimeSource ? identity.filter((i) => i !== nextInput) : [], queue: queueKey };
     void run(row.id, async (ctx) => {
       if (targetSendNow) await targetSendNow();
       else await api(`${sessionPath(targetMid, targetSid)}/queue/send-now`, { method: "POST", json: {} });
@@ -569,7 +575,8 @@ function QueuePanelBody({
       // Codex optimistic row offer Send now too; the node resolves the first
       // queue entry itself when the click carries no projected text. Other
       // agents keep the confirmed-row-only behaviour.
-      takesNow={takesNow && (row.i >= 0 || session.agent === "codex")}
+      takesNow={takesNow && !row.unconfirmed && (row.i >= 0 || session.agent === "codex")}
+      primary={nextInput >= 0 ? row.i === nextInput : pos === 0}
       sendNowTip={sendNowTip}
       explain={explain}
       explainId={explainId}
@@ -709,7 +716,7 @@ function QueuePanelBody({
             <Icon name="clock" size={12} stroke={2} className="text-ink-3" />
           </span>
           <span className="shrink-0 font-medium whitespace-nowrap">
-            {hasWait ? t("chat-queuepanel.status_short") : t("chat-queuepanel.status")}
+            {hasWait || session.queued_unconfirmed?.length ? t("chat-queuepanel.status_short") : t("chat-queuepanel.status")}
           </span>
           {hasWait && (
             <>
@@ -1008,6 +1015,7 @@ function QueueRow({
   editable,
   movable,
   takesNow,
+  primary,
   sendNowTip,
   explain,
   explainId,
@@ -1034,6 +1042,7 @@ function QueueRow({
   editable: boolean;
   movable: boolean;
   takesNow: boolean;
+  primary: boolean;
   sendNowTip: string;
   /** What sending now does, as Send now's tooltip and description. */
   explain: string;
@@ -1065,7 +1074,8 @@ function QueueRow({
   // the quotes, the words, then what came with them in words (for the label and the tooltip: "2 photos, 1 context")
   const carried = marks.map((m) => markWords(m.kind, m.count)).join(t("chat-queuepanel.mark_join"));
   const said = [...quotes.map(quoteSaid), words, carried].filter(Boolean).join(" · ") || t("chat-queuepanel.no_text");
-  const label = t("chat-queuepanel.row_label", { n, text: said });
+  const review = row.unconfirmed ? t("chat-queuepanel.unconfirmed") : "";
+  const label = t("chat-queuepanel.row_label", { n, text: review ? `${review} · ${said}` : said });
   // the whole message as a tooltip, only when its line (or a quote in it) is cut
   const fit = (e: React.SyntheticEvent<HTMLElement>) => {
     const el = e.currentTarget;
@@ -1073,7 +1083,7 @@ function QueueRow({
     else el.removeAttribute("title");
   };
   const buttons = (editable ? 2 : 0) + (takesNow ? 1 : 0);
-  const alwaysShowSendNow = n === 1 && takesNow;
+  const alwaysShowSendNow = primary && takesNow;
   const editButtons = editable && (
     <>
       <button type="button" data-queue-edit disabled={locked} onClick={onEdit} aria-label={t("chat-queuepanel.edit_label", { n })} title={t("chat-queuepanel.edit")} className={ROUND}>
@@ -1116,6 +1126,11 @@ function QueueRow({
         </button>
       ) : (
         <span aria-hidden className="size-5 shrink-0" />
+      )}
+      {review && (
+        <span className="shrink-0 rounded-chip bg-ink/[0.05] px-1.5 text-submeta font-medium text-ink-2" title={t("chat-queuepanel.unconfirmed_tip")}>
+          {review}
+        </span>
       )}
       {photoCount > 0 && (
         <QueuedPhotoThumbs
@@ -1187,7 +1202,7 @@ function QueueRow({
             </button>
           </div>
         ) : (
-          <div data-queue-actions className={cx("flex shrink-0 items-center gap-1", ON_ACTIVE)}>
+          <div data-queue-actions className={cx("flex shrink-0 items-center gap-1", !review && ON_ACTIVE)}>
             {takesNow && (
               <button
                 type="button"

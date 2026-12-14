@@ -861,12 +861,18 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			return nil, errRuntimeUnsupported(label, "这个操作"), true
 		}
 		var edit struct {
-			Keep json.RawMessage `json:"keep"`
+			Keep                json.RawMessage `json:"keep"`
+			ExpectedQueue       []string        `json:"expected_queue"`
+			ExpectedUnconfirmed []int           `json:"expected_unconfirmed"`
 		}
 		if err := json.Unmarshal(params, &edit); err != nil {
 			return nil, err, true
 		}
 		editParams := map[string]any{"session_id": p.SessionID}
+		if edit.ExpectedUnconfirmed != nil {
+			editParams["expected_queue"] = edit.ExpectedQueue
+			editParams["expected_unconfirmed"] = edit.ExpectedUnconfirmed
+		}
 		if keep := bytes.TrimSpace(edit.Keep); len(keep) > 0 && !bytes.Equal(keep, []byte("null")) {
 			editParams["keep"] = edit.Keep
 		}

@@ -620,7 +620,9 @@ on-demand model panel, not the everyday Assistant home (#6887).
   card, as wide and as round (`rounded-card`, 14 px; #24437 replaced the tab on its top edge). List: at most 196 px,
   then it scrolls; padding 6 px on every side, the composer card's inset, so a row's 8 px corners are concentric with
   the card's 14 px ones (#25229). The header (**Queued, not sent yet**) puts its clock in the rows' 20 px handle
-  column, so its words start where every row's do. Row: 8 px radius, 4 px vertical padding in a 1 px clear border, 6 px gap, one
+  column, so its words start where every row's do. When an earlier message may already have been delivered (#31800),
+  use the short **Queued** heading. Mark that row **Delivery unconfirmed**, keep Edit and Delete visible for review
+  and show the Send now pill beside the first message still waiting to be sent. Row: 8 px radius, 4 px vertical padding in a 1 px clear border, 6 px gap, one
   line of 13 px / 1.25 text, `ink-2` at rest and `ink` with the `hover` fill while hovered or focused; no visible
   number (labels carry the index). Left, a 20 px drag handle (`grip` icon, 12 px, `ink-3`) shown with the row's actions;
   right, 20 px round buttons with a `line` ring on `surface` (↑ Send now 12 px, pencil and trash 11 px), shown on hover

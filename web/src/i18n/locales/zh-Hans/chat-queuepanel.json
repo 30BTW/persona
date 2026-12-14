@@ -1,6 +1,8 @@
 {
   "region": "排队中的消息",
   "status": "已排队，尚未发送",
+  "unconfirmed": "送达待确认",
+  "unconfirmed_tip": "请先查看对话，避免重复发送。可编辑取回这条消息，或将它从队列中删除。",
   "status_short": "已排队",
   "ambient_running": "后台仍在运行",
   "waiting_on": "等待「{task}」",

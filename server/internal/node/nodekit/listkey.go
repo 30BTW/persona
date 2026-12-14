@@ -32,6 +32,9 @@ func ListKey(list []proto.Session, size int) string {
 		}
 		w.int(s.UpdatedAt.Unix()/10, '|')
 		w.quotes(s.Queued)
+		if h := s.Hierarchy; h != nil && len(h.QueuedUnconfirmed) > 0 {
+			fmt.Fprintf(&w.b, "unconfirmed:%v", h.QueuedUnconfirmed)
+		}
 		w.b.WriteByte('|')
 		w.str(s.Suggestion, '|')
 		w.str(s.SpawnFrom, '\n')

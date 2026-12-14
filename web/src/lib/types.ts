@@ -489,6 +489,8 @@ export interface Session {
   pending_interactions?: number;
   unseen_result?: boolean;
   queued?: string[];
+  /** Zero-based positions in queued that may already have been delivered. Review or withdraw only. */
+  queued_unconfirmed?: number[];
   /** In a Persona chat, the last this many of `queued` came from other conversations: the assistant delivers them when
    *  the turn ends, and the strip's actions leave them alone (#4342). */
   queued_relayed?: number;

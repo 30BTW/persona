@@ -1480,10 +1480,16 @@ policy, use Edit to return each input to the composer and resend it with the cur
 For several such inputs, take them back and resend them in order, then use Send Now once all are refreshed.
 
 Before writing a queued prompt to ACP, including a steer into a running turn, the companion saves a dispatch
-marker. An unconfirmed dispatch stays visible and blocks resuming the queue. Check the conversation before
-withdrawing it. A matching explicit native user input clears the marker and the payload. When the export lacks
-a client ID, this requires a text-only match at the expected input ordinal, after the saved step and at or after
-dispatch. The companion keeps the last 512 confirmed or withdrawn client IDs to suppress retries after a restart.
+marker. If delivery is uncertain, the input stays visible for review. Its zero-based index in `Session.queued`
+appears in `queued_unconfirmed`. Send Now and automatic handoff skip these inputs. Check the conversation before
+using Edit to recover one or Delete to withdraw it. A review edit can include `expected_queue` and
+`expected_unconfirmed` so a late receipt cannot shift a different input into the selected position.
+
+An explicit native user input with a matching client ID clears the marker and payload. Without a client ID, a
+completed input must match the expected ordinal, follow the saved step and have a timestamp at or after dispatch.
+The normalized text and ordered attachments must match, including an empty caption for photos alone. Each photo
+requires the same media type and exact bytes from the native export or a readable local file.
+The companion keeps the last 512 confirmed or withdrawn client IDs to suppress retries after a restart.
 
 An explicit `/compact` settles (`session.compaction.settled`) as soon as the export shows a new `CHECKPOINT` (#28400).
 For automatic compaction the node sends `silent_compaction: true`. The companion reports `session.compaction.checkpoint`

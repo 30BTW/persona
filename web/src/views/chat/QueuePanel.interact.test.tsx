@@ -45,6 +45,35 @@ const key = (el: Element, k: string) => act(() => el.dispatchEvent(new KeyboardE
 const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
 
 describe("QueuePanel row actions", () => {
+  it("keeps unconfirmed rows reviewable and hides only the next unsent input on Send now", async () => {
+    const runtime: Session = {
+      ...session, agent: "agy", source_kind: "runtime", capabilities: { queue_edit: true, queue_send_now: true },
+      queued: ["Earlier", "Next", "Later"], queued_unconfirmed: [0, 2],
+    };
+    vi.mocked(api).mockResolvedValue({});
+    render(<QueuePanel session={runtime} draftKey="qp-review" canEdit />);
+    expect(host.querySelector("[data-queue-header]")?.textContent).toContain(t("chat-queuepanel.status_short"));
+    expect(within(0, "[data-send-now]")).toBeNull();
+    expect(within(0, "[data-queue-edit]")).not.toBeNull();
+    expect(within(2, "[data-queue-delete]")).not.toBeNull();
+    expect(rows()[0].getAttribute("aria-label")).toContain(t("chat-queuepanel.unconfirmed"));
+    click(within(1, "[data-send-now]"));
+    await settle();
+    expect(texts()).toEqual(["Earlier", "Later"]);
+    expect(host.querySelector("[data-send-now]")).toBeNull();
+    expect(calls()).toEqual([["/sessions/m/s/queue/send-now", {}]]);
+  });
+
+  it("binds a review edit to the displayed queue even for identical photo-only rows", async () => {
+    vi.mocked(api).mockResolvedValue({ queue: ["", ""] });
+    const runtime: Session = { ...session, agent: "agy", source_kind: "runtime", capabilities: { queue_edit: true },
+      queued: ["", ""], queued_unconfirmed: [0] };
+    render(<QueuePanel session={runtime} draftKey="qp-stale-review" canEdit />);
+    click(within(0, "[data-queue-delete]"));
+    await settle();
+    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [1], expected_queue: ["", ""], expected_unconfirmed: [0] }]]);
+  });
+
   it("pulls a message back to edit or deletes it, re-queueing the others in order", async () => {
     vi.mocked(api).mockResolvedValue({ queue: ["第一条", "第二条", "第三条"] });
     render(<QueuePanel session={session} draftKey="qp-edit" canEdit />);

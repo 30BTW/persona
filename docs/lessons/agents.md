@@ -150,6 +150,10 @@ dequeue loses it if setup fails. Waiting until after the ACP write to mark dispa
 can repeat work. Persist the marker in `beforeSend` and reconcile against the native export, including a late
 append after a client has primed the history cache. Test both sides of the write with a fresh companion.
 
+A dispatch marker belongs to one input (#31800). When an older attempt lacks delivery evidence, select the
+first unsent input and remove that exact entry on write. Shifting the first visible row instead loses the
+review copy and leaves the written input in the queue. Test a late receipt while a review edit is pending.
+
 ## Flush finished turns and pre-publish dequeued inputs before slow setup (#22388)
 
 Between turns in Antigravity's `runQueue` (`integrations/antigravity/lib/runtime.js`), deferring `syncTranscriptAppend` until after `queuedTurns` shifts—and waiting for

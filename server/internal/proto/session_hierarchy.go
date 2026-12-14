@@ -113,6 +113,9 @@ type SessionHierarchy struct {
 	// OutputTokens is cumulative generated output, not the latest context size or transcript revision.
 	// Stored here so ordinary Session rows stay inside their 1,536-byte allocation size class.
 	OutputTokens int32 `json:"output_tokens,omitempty"`
+	// QueuedUnconfirmed lists zero-based positions in Queued that may already have been delivered.
+	// These inputs are available for review and withdrawal, never for automatic replay.
+	QueuedUnconfirmed []int `json:"queued_unconfirmed,omitempty"`
 	// View is the session as every client draws it: one of five phases, why, whether its row counts in the Agents
 	// list's Needs you, and its rank (docs/protocol/agent-states.md "Five phases", #15397), encoded as the top-level
 	// "view" key. The manager computes it on the lists it publishes (assistant/agentview); state and status stay as
@@ -330,7 +333,7 @@ func (h *SessionHierarchy) empty() bool {
 		h.FoldedUnder == "" && h.FoldedUnderMachineID == "" && h.FoldedAs == "" && h.FoldedSide == "" &&
 		h.ParentMachineID == "" && h.A2ATaskID == "" && h.SubagentOrigin == "" &&
 		h.Children == nil && len(h.EngineHistory) == 0 && h.CompletedTodo == nil && len(h.Aliases) == 0 &&
-		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && h.OutputTokens == 0 && !h.Deleted && h.View == nil && !h.BotmuxExternalTrigger &&
+		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && h.OutputTokens == 0 && len(h.QueuedUnconfirmed) == 0 && !h.Deleted && h.View == nil && !h.BotmuxExternalTrigger &&
 		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
 		h.ActivitySummary == "" && h.ActivityOriginal == "" &&
 		h.CurrentCwd == "" && h.CurrentWorktree == "" && h.CurrentBranch == ""
@@ -424,6 +427,7 @@ func (s *Session) hierarchy() SessionHierarchy {
 	}
 	h.EngineHistory = slices.Clone(h.EngineHistory)
 	h.Aliases = slices.Clone(h.Aliases)
+	h.QueuedUnconfirmed = slices.Clone(h.QueuedUnconfirmed)
 	h.BackgroundEnded = slices.Clone(h.BackgroundEnded)
 	h.ContextBreakdown = h.ContextBreakdown.Clone()
 	h.Routes = slices.Clone(h.Routes)

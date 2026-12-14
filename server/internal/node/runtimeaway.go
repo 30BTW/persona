@@ -74,6 +74,11 @@ func (b *runtimeRegistry) leftRows(h *runtimeConn, id string) {
 // refused as away, which says why); a child that waited for the user is under its creator again.
 func awayRow(s proto.Session) proto.Session {
 	s.Status, s.Queued, s.Background = proto.StatusOffline, nil, nil
+	if s.Hierarchy != nil && len(s.Hierarchy.QueuedUnconfirmed) > 0 {
+		h := *s.Hierarchy
+		h.QueuedUnconfirmed = nil
+		s.Hierarchy = &h
+	}
 	s.Starting, s.StartError = false, ""
 	if p := s.AskingParentSessionID(); p != "" {
 		s.SetAskingParentSessionID("")

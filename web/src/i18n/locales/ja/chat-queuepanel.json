@@ -1,6 +1,8 @@
 {
   "region": "送信待ちのメッセージ",
   "status": "送信待ち（未送信）",
+  "unconfirmed": "配信未確認",
+  "unconfirmed_tip": "再送する前に会話を確認してください。編集で入力欄に戻すか、キューから削除できます。",
   "status_short": "送信待ち",
   "ambient_running": "バックグラウンドで実行中",
   "waiting_on": "「{task}」の完了待ち",

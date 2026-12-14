@@ -1,6 +1,8 @@
 {
   "region": "Queued messages",
   "status": "Queued, not sent yet",
+  "unconfirmed": "Delivery unconfirmed",
+  "unconfirmed_tip": "Check the chat before sending again. Edit to recover this message or delete it from the queue.",
   "status_short": "Queued",
   "ambient_running": "Running in background",
   "waiting_on": "Waiting on {task}",
