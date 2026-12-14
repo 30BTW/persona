@@ -294,6 +294,7 @@ go server/internal/assistant/managedworkspace core
 go server/internal/assistant/managerhost core
 go server/internal/assistant/managerhost/integration core
 go server/internal/assistant/mcpdedup core
+go server/internal/assistant/mcpdiscovery core
 go server/internal/assistant/mcpwaitreport core
 go server/internal/assistant/meetingtools core
 go server/internal/assistant/memoryapp core

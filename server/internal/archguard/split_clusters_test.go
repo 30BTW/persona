@@ -612,6 +612,12 @@ var movedClusters = []struct {
 	// that left was a Service method, which the check does not read, so the row lists none: the root may not declare
 	// again a name the package exports.
 	{"assistant", "assistant/secretfill", nil, nil},
+	// The MCP tool discovery (#7891): the assistant's answer to a personad mcp tool discovery, the revision that names
+	// the list and the watch for its next change, a component whose Host adapter and forwarders are in the root's
+	// mcp_tools_changes.go, which stays as its side, so the row has no prefix. The set declared no top-level name the
+	// root gave up (revisionDiscoveryKey stays as an alias; the rest were Service methods, which the check does not
+	// read), so the row lists none, and the root may not declare a name the package exports.
+	{"assistant", "assistant/mcpdiscovery", nil, nil},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

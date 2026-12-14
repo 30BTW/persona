@@ -2642,6 +2642,21 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   waits the root's tests shorten; no root type is in it. The root's fill tests run it through a whole `Service` on the
   hand-off rig; the cases of a computer that cannot take a fill, the facts, the rules, the card, the approvals and the
   refusals are the component's own tests, on a fake `Host`.
+- **The MCP tool discovery** is `assistant/mcpdiscovery` (#7891, `mcp.tools` in `docs/protocol/protocol.md`): the
+  assistant's answer to a `personad mcp` tool discovery, the tools a session may list with the revision that names
+  that list and its catalog digest, and, when the caller already holds the current revision, the watch that waits for
+  the next change or the heartbeat before it lists again. It moved with the codemod
+  (`server/scripts/assistant_extract/mcpdiscovery.map` has the replay command, which runs after the commit that put
+  the discovery in a file of its own, and the hand edits). It holds no state, so the root makes it at each use and the
+  `Service` gains no field. The root keeps the file's name, `mcp_tools_changes.go`, for its side: the `Host` adapter,
+  the forwarders `sessionMCPToolsSince` and `mcpVisibilityDiscoveryFailure` (which keep `fleet_events.go`
+  unchanged), `revisionDiscoveryKey` as an alias of the component's `RevisionKey` (which `task_leader.go` reads), and
+  what stays in the root: the heartbeat and the watch-event hook the root's tests set, the discovery context and the
+  extension manager's callback. Its `Host` embeds nothing: the discovery context, the visibility decision, the
+  dispatch guard's sample and its part of the revision, the change cursor, the module capture, the tool language, the
+  tools, the heartbeat, the watch-event hook and the user's language. The root's discovery tests run it through a
+  whole `Service`; the answer and its revision, the visibility it names, failing closed, a failed or empty list and the
+  watch's change, heartbeat and cancellation are the component's own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
