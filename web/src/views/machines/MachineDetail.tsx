@@ -42,6 +42,7 @@ import { alertLabel, launcherFailing, launcherHealthStale, launcherNotLoggedIn, 
 import { channelLabel, executionHealth } from "../../lib/execution";
 import { hubLabel, routeText } from "../../lib/mesh";
 import { machineDeployment } from "../../lib/machine-deploy";
+import { isPending, machineErrorText } from "../../lib/add-computer";
 import { classifyConnection } from "../../lib/node-health";
 import { SCREEN_PAGE, screenPath, showsScreen } from "../../lib/computer";
 import { openRemoteScreenSpatialWindow, useSpatialActive } from "../../lib/spatial";
@@ -263,7 +264,9 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
   // a linked hub's computer is that hub's to give (`not_movable`): in a mesh every computer names its hub
   const selfHub = useStore((s) => s.mesh.find((x) => x.self)?.hub_id);
   const ownHub = !m?.hub_id || !selfHub || m.hub_id === selfHub; // one of this hub's own computers
-  const connFailure = m && !expectedDisconnect && !goneWith ? classifyConnection(m) : null;
+  const pending = Boolean(m && isPending(m));
+  const coded = m && !expectedDisconnect && !goneWith && !pending ? machineErrorText(m.error_code) : "";
+  const connFailure = m && !expectedDisconnect && !goneWith && !coded ? classifyConnection(m) : null;
   const panesOn = useStore(s => s.features.includes("terminal_panes"));
   const homeShells = useHomeShells();
   // whether this computer keeps My terminals: its terminal listing, read once here where the hub opens them
@@ -379,17 +382,19 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
         </div>
         {!online && !expectedDisconnect && (
           <div className="mx-4 mb-3.5 rounded-[8px] bg-red-tint px-2.5 py-1.5 text-label text-red" data-offline-box>
-            {/* The plain reason and next step lead when the error text says why; the raw error then goes last, small and
-                grey, for whoever debugs it. Without a known reason the raw text (or the generic line) stays first. */}
+            {/* The plain reason and next step lead when error_code or the error text says why; the raw error then goes
+                last, small and grey, for whoever debugs it. Without a known reason the raw text (or the generic line) stays first. */}
             {goneWith ? (
               <p className="break-words font-medium" data-error-code="manager_offline" title={m.error}>{t("settings-managers.machine_offline", { name: goneWith.name })}</p>
+            ) : coded ? (
+              <p className="break-words font-medium" data-error-code={m.error_code}>{coded}</p>
             ) : connFailure ? (
               <p className="break-words font-medium" data-failure={connFailure.kind}>{t("node-health.failure_line", { title: connFailure.title, next: connFailure.next })}</p>
             ) : (
               <p className="break-words">{m.error || t("machines-machinedetail.unreachable")}</p>
             )}
             <p className="mt-0.5 text-red/80">{[m.last_seen && ago(m.last_seen) && t("machines-machinedetail.last_seen", { when: ago(m.last_seen) }), connectionText(m)].filter(Boolean).join(" · ")}</p>
-            {connFailure && m.error && <p className="mt-1 break-words font-mono text-[11px] text-ink-3" data-raw-error>{m.error}</p>}
+            {(coded || connFailure) && m.error && <p className="mt-1 break-words font-mono text-[11px] text-ink-3" data-raw-error>{m.error}</p>}
           </div>
         )}
         {online && m.error && <p className="mx-4 mb-3.5 rounded-[8px] bg-red-tint px-2.5 py-1.5 text-label text-red">{m.error}</p>}
