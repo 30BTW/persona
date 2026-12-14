@@ -411,6 +411,16 @@ the new snapshot decides whether the record still belongs to the pane's Agent.
 - The Companion's first `session/resume` both attaches `personad mcp` and triggers native agy's initial catalog read. A task role linked only after `session.start` returns is therefore too late for that catalog; `notifications/tools/list_changed` is not evidence that agy lists again. Create with no MCP, return the real `agy-<uuid>` as `starting: true`, link the role and supervision relationship, then let the ordinary first `session.send` resume with MCP and prompt.
 - Rolling upgrades need no new activation RPC: an older Companion ignores `defer_mcp` and finishes normally, so only an answer actually marked `starting: true` gets the post-link send. Keep the same `client_msg_id` across the start and activation. Close a definite unused start, but never close or retry an uncertain activation whose prompt may already be running.
 
+## A trim that kept agy's declarations whole later hid tools from it (#31520)
+
+agy 1.5.26 loads an ACP server's tools lazily through its own `call_mcp_tool` and refuses any name missing from that
+server's `tools/list` ("tool kb_search is not enabled for server persona_<hex>"). The Antigravity proxy's folded-list
+trim (26 KB, meta-tools smallest) was written for builds that declared every tool up front, so after that release it
+only removed tools the model still called by name. Gate a proxy rule that rests on how agy loads tools on the version
+agy reports in ACP `initialize` (`agentInfo.version`, handed to the proxy as `PERSONA_AGY_VERSION`), keep the old rule
+for older or unknown versions, and read agy's changelog for loading changes when it updates. The refusal comes from
+agy, not Persona: check the proxy's `tools/list` for that scene and language before suspecting permissions.
+
 ## Project MCP enums only in agy's tool declarations (#9944)
 
 agy can turn a valid boolean enum such as `task_review`'s `evidence.ready: enum [true]` into an empty Gemini string

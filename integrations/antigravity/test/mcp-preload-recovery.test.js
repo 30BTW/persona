@@ -144,6 +144,8 @@ function makeHarness(t, cfg, clientOpts = {}, dir = mkdtempSync(join(tmpdir(), '
 }
 
 const MCP_SERVERS = [{ name: 'persona', command: 'node', args: ['mcp.mjs'], env: [] }]
+// What agy receives: the companion adds the version agy reported (1.5.20 in this fake) for the proxy.
+const SENT_SERVERS = [{ ...MCP_SERVERS[0], env: [{ name: 'PERSONA_AGY_VERSION', value: '1.5.20' }] }]
 const PROXY = fileURLToPath(new URL('../mcp-proxy.mjs', import.meta.url))
 const UPSTREAM = fileURLToPath(new URL('./fake-mcp-server.mjs', import.meta.url))
 function proxiedMcp(dir, tools) {
@@ -245,7 +247,7 @@ describe('agy acp MCP preload timeout detection and recovery', () => {
     const res = await client.ensureSessionLoaded('s-recover', dir, MCP_SERVERS)
     const resumes = calls().filter((c) => c.method === 'session/resume')
     assert.equal(resumes.length, 2, 'should retry session/resume once after preload timeout')
-    assert.deepEqual(resumes[1].params.mcpServers, MCP_SERVERS)
+    assert.deepEqual(resumes[1].params.mcpServers, SENT_SERVERS)
     assert.equal(res?.models?.availableModels?.[0]?.id, 'm-resume-2')
     assert.equal(client.loadedSessions.get('s-recover')?.mcpKey, JSON.stringify(MCP_SERVERS))
     assert.deepEqual(preloadLogs(logs).map(({ method, outcome }) => [method, outcome]), [
@@ -260,7 +262,7 @@ describe('agy acp MCP preload timeout detection and recovery', () => {
     const resumes = calls().filter((c) => c.method === 'session/resume')
     assert.equal(resumes.length, 1, 'should recover session/new preload timeout with session/resume')
     assert.equal(resumes[0].params.sessionId, 'sess-fresh-1')
-    assert.deepEqual(resumes[0].params.mcpServers, MCP_SERVERS)
+    assert.deepEqual(resumes[0].params.mcpServers, SENT_SERVERS)
     assert.equal(client.loadedSessions.get('sess-fresh-1')?.mcpKey, JSON.stringify(MCP_SERVERS))
     assert.equal(client.availableModels?.[0]?.id, 'm-resume-1')
     assert.deepEqual(preloadLogs(logs).map(({ method, outcome }) => [method, outcome]), [

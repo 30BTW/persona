@@ -1393,7 +1393,11 @@ while oversized folded cores (such as the leader core exceeding Agy's declaratio
 weighted budget with both meta-tools kept strictly smaller than every other declared tool (#10756); withheld core tools
 are merged into `persona_tools_search` (and `work_tools_search` / empty-name `persona_call`) responses and rewritten
 from `persona_tool_call` / `persona_call` into direct upstream `tools/call` requests so server-side per-name rules and
-gates keep working without deadlocking (#25770).
+gates keep working without deadlocking (#25770). agy 1.5.26 and later load an ACP server's tools lazily through
+`call_mcp_tool` and refuse a name missing from its `tools/list` ("tool X is not enabled for server persona_<hex>"), so
+for them the proxy passes a folded list through whole, with schema cleaning only and no eager-load hint. The companion
+hands the proxy the version agy reports in its ACP `initialize` reply (`agentInfo.version`) as `PERSONA_AGY_VERSION` on
+the `persona` server's `mcpServers` entry; an older, unknown or unreported version keeps the trim (#31520).
 
 Ordinary local sessions get an ACP identity before their first Persona MCP discovery. A managed prompt requires
 the current ACP worker and a nonempty tool list from its Persona proxy. A preload timeout or failed discovery

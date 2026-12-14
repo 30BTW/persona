@@ -336,17 +336,22 @@ _prepareMcp(params, child, probe) {
   probe.receipt = undefined;
   probe.child = child;
   probe.offset = params.mcpServers.length ? this._nativeLogOffset(child) : -1;
-  const persona = this.verifyPersonaMcp && !this.guest && params.mcpServers.find(server => server.name === "persona");
-  if (!persona) return params;
-  const receipt = join(this.nativeLogs.get(child).directory, `mcp-${this.nextId}`);
-  try {
-    writeFileSync(receipt, "", { flag: "wx", mode: 0o600 });
-  } catch {
-    throw this._mcpUnavailable("mcp.setup", "receipt_unavailable");
+  const persona = !this.guest && params.mcpServers.find(server => server.name === "persona");
+  if (!persona || !this.verifyPersonaMcp && !this.agentVersion) return params;
+  let { args, env } = persona;
+  if (this.verifyPersonaMcp) {
+    const receipt = join(this.nativeLogs.get(child).directory, `mcp-${this.nextId}`);
+    try {
+      writeFileSync(receipt, "", { flag: "wx", mode: 0o600 });
+    } catch {
+      throw this._mcpUnavailable("mcp.setup", "receipt_unavailable");
+    }
+    probe.receipt = receipt;
+    args = [args[0], "--receipt", receipt, ...args.slice(1)];
   }
-  probe.receipt = receipt;
-  const args = [persona.args[0], "--receipt", receipt, ...persona.args.slice(1)];
-  return { ...params, mcpServers: params.mcpServers.map(server => server === persona ? { ...server, args } : server) };
+  // mcp-proxy.mjs passes a folded tool list through whole for agy 1.5.26 and later, which reports its version here.
+  if (this.agentVersion) env = [...env || [], { name: "PERSONA_AGY_VERSION", value: this.agentVersion }];
+  return { ...params, mcpServers: params.mcpServers.map(server => server === persona ? { ...server, args, env } : server) };
 }
 _mcpPreloadIssue(probe) {
   if (this._sawMcpPreloadTimeout(probe.child, probe.offset)) return "preload_timeout";

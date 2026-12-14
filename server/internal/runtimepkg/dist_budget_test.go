@@ -544,7 +544,10 @@ func TestDistBudget(t *testing.T) {
 	// Keeping acknowledged Antigravity follow-ups across companion restarts (#17774), including the
 	// shared runtime-sdk queue journal, adds 4,315 B packed (471,680 B on 7aba74b4e7 to 475,995 B
 	// on 3bdc9fdd2a, measured with Go 1.27.1).
-	const budget = 475_995
+	// Handing agy's ACP-reported version to the Antigravity MCP proxy (`PERSONA_AGY_VERSION`, `lib/acp.js`) and the
+	// proxy's check that keeps the whole folded tool list for agy 1.5.26 and later (`mcp-proxy.mjs`, #31520) add
+	// 167 B packed (475,995 B on main d4e5e00bd6 to 476,162 B); the owner approved this raise on 2026-12-14.
+	const budget = 476_162
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

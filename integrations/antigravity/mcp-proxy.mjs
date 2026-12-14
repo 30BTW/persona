@@ -168,6 +168,12 @@ const LEADER_PRIORITY = [
   "supervision_finish", "agent_read", "todo_create", "agent_send",
   "task_plan", "task_review", "leader_progress", "todo_update",
 ];
+// The agy version comes from agy's ACP initialize reply (agentInfo.version): the companion passes it to this proxy as
+// PERSONA_AGY_VERSION on the persona server's ACP mcpServers entry. agy 1.5.26 and later load ACP servers' tools
+// lazily through call_mcp_tool and refuse any name missing from this server's tools/list, so a folded list passes
+// through whole there instead of being trimmed to AGENT_BUDGET. An unknown or unparsable version keeps the trim.
+const [agyMajor, agyMinor, agyPatch] = (process.env.PERSONA_AGY_VERSION || "").split(".").map((n) => parseInt(n, 10) || 0);
+const AGY_LAZY_TOOLS = agyMajor * 1e6 + agyMinor * 1e3 + agyPatch >= 1005026;
 
 const receipt = process.argv[2] === "--receipt" ? process.argv[3] : undefined;
 const offset = receipt ? 4 : 2;
@@ -619,7 +625,7 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
         upstreamFolded = true;
         advertised = all;
         const totalW = all.reduce((sum, t) => sum + size(t) + 256, 0);
-        if (totalW > AGENT_BUDGET) {
+        if (!AGY_LAZY_TOOLS && totalW > AGENT_BUDGET) {
           const kept = new Set();
           let budget = 0;
           let metaMax = 0;
