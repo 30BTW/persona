@@ -367,25 +367,27 @@ internal fun AgentCommunicationGrantsSection(
 
     val failureText = stringResource(DesignR.string.designsystem_agent_comm_revoke_failed)
     val revokedToast = stringResource(DesignR.string.designsystem_agent_comm_revoked_toast)
-    JSectionHeader(
-        title = stringResource(DesignR.string.designsystem_agent_comm_section_title),
-        count = grants.size,
-        modifier = Modifier.testTag("session-info-agent-comm-header"),
-    )
-    grants.forEachIndexed { index, grant ->
-        if (index > 0) Spacer(Modifier.height(Tokens.Space.s))
-        AgentCommunicationGrantCard(
-            grant = grant,
-            machineDisplayName = machine?.displayName,
-            busy = revokingId != null,
-            revoking = revokingId == grant.id,
-            onRevokeClick = {
-                if (revokingId == null) {
-                    revokeError = null
-                    confirming = grant
-                }
-            },
+    Column(Modifier.fillMaxWidth()) {
+        JSectionHeader(
+            title = stringResource(DesignR.string.designsystem_agent_comm_section_title),
+            count = grants.size,
+            modifier = Modifier.testTag("session-info-agent-comm-header"),
         )
+        grants.forEachIndexed { index, grant ->
+            if (index > 0) Spacer(Modifier.height(Tokens.Space.s))
+            AgentCommunicationGrantCard(
+                grant = grant,
+                machineDisplayName = machine?.displayName,
+                busy = revokingId != null,
+                revoking = revokingId == grant.id,
+                onRevokeClick = {
+                    if (revokingId == null) {
+                        revokeError = null
+                        confirming = grant
+                    }
+                },
+            )
+        }
     }
 
     confirming?.let { target ->

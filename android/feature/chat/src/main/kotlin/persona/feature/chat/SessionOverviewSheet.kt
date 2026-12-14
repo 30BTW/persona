@@ -214,6 +214,7 @@ internal fun SessionOverviewSheet(
             topicsItemCount = topicsItemCount,
             hasExternalLink = effectiveSession.externalLink != null,
             hasDelegated = !effectiveSession.assistant,
+            hasAgentCommGrants = !effectiveSession.assistant,
             envRowCount = envRows.size,
             hasInfoError = infoError != null && info == null,
             hasInfoLoading = info == null && infoError == null,
@@ -292,6 +293,9 @@ internal fun SessionOverviewSheet(
             if (!session.assistant) {
                 item(key = "delegated-history") {
                     DelegatedHistorySection(session, state)
+                }
+                item(key = "agent-comm-grants") {
+                    AgentCommunicationGrantsSection(session, machine, state)
                 }
             }
 
@@ -527,6 +531,7 @@ private fun computeSubagentsHeaderIndex(
     topicsItemCount: Int,
     hasExternalLink: Boolean,
     hasDelegated: Boolean,
+    hasAgentCommGrants: Boolean,
     envRowCount: Int,
     hasInfoError: Boolean,
     hasInfoLoading: Boolean,
@@ -535,6 +540,7 @@ private fun computeSubagentsHeaderIndex(
     var idx = 1 + topicsItemCount // header + Conversation Topics items (0 when empty)
     if (hasExternalLink) idx++
     if (hasDelegated) idx++
+    if (hasAgentCommGrants) idx++
     idx += 1 + envRowCount // section-environment + rows
     if (hasInfoError || hasInfoLoading) idx++
     if (contextRowCount > 0) idx += 1 + contextRowCount // section-context + rows
