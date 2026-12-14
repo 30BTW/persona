@@ -454,8 +454,9 @@ func taskRoots(items []*row, todos []*todo) map[wireids.TodoID]wireids.TodoID {
 	return roots
 }
 
-// split sorts one conversation's entries (lib/assistant-entries.ts assistantEntries).
-func (b *book) split(in *assistantwire.TrayInput, loc *time.Location) entries {
+// splitAnalysis sorts one conversation's entries (lib/assistant-entries.ts assistantEntries) with the round's
+// shared list-wide analysis.
+func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, analysis *Analysis) entries {
 	conversation, main := string(in.Conversation), string(in.Main)
 	backgroundSupervisor := string(in.BackgroundSupervisor)
 	todos := make([]*todo, len(in.Todos))
@@ -477,7 +478,7 @@ func (b *book) split(in *assistantwire.TrayInput, loc *time.Location) entries {
 	for _, t := range todos {
 		byID[t.ID] = t // the last of an id, as the web's Map keeps it
 	}
-	superseded := supersededFailedStarts(todos, now)
+	superseded := analysis.superseded
 	var asking, deciding, verify, open, shelved, parked, review, finished []*row
 	idle := map[wireids.TodoID]bool{}
 	folded := map[string]bool{}

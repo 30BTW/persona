@@ -21,11 +21,24 @@ func Sort(in assistantwire.TrayInput, loc *time.Location) assistantwire.Conversa
 // SortWith is Sort with the sessions given as pointers into the caller's own lists (in.Sessions is not read), so a
 // live round sorts every conversation without copying a row: the tray only reads them.
 func SortWith(in assistantwire.TrayInput, sessions []*proto.Session, loc *time.Location) assistantwire.ConversationTrayEntries {
+	return sortWithAnalysis(in, sessions, loc, nil)
+}
+
+// SortWithAnalysis is SortWith with the list-wide analysis already computed for this round. Every conversation in a
+// round has the same to-dos and moment, so the teller computes it once and shares it; a nil analysis computes it here.
+func SortWithAnalysis(in assistantwire.TrayInput, sessions []*proto.Session, loc *time.Location, analysis *Analysis) assistantwire.ConversationTrayEntries {
+	return sortWithAnalysis(in, sessions, loc, analysis)
+}
+
+func sortWithAnalysis(in assistantwire.TrayInput, sessions []*proto.Session, loc *time.Location, analysis *Analysis) assistantwire.ConversationTrayEntries {
 	if loc == nil {
 		loc = time.UTC
 	}
+	if analysis == nil {
+		analysis = Analyze(in.Todos, in.Now)
+	}
 	b := newBook(sessions, in.Interactions, in.Now, in.SideFold)
-	e := b.split(&in, loc)
+	e := b.splitAnalysis(&in, loc, analysis)
 	byID := make(map[wireids.TodoID]*todo, len(in.Todos))
 	todos := make([]*todo, len(in.Todos))
 	for i := range in.Todos {

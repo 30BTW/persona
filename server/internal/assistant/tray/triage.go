@@ -470,6 +470,22 @@ func bestByRoot(todos []*todo, u unionFind, qualifies func(*todo) bool) map[wire
 	return best
 }
 
+// Analysis is the conversation-independent triage of one to-do list at one moment. A tray round sorts every
+// conversation from the same list and now, so the teller builds one and shares it; without this, each conversation
+// normalizes every title and PR link again.
+type Analysis struct {
+	superseded map[wireids.TodoID]bool
+}
+
+// Analyze works out the list-wide facts every conversation's tray shares.
+func Analyze(todos []assistantwire.TrayTodo, now time.Time) *Analysis {
+	ptrs := make([]*todo, len(todos))
+	for i := range todos {
+		ptrs[i] = &todos[i]
+	}
+	return &Analysis{superseded: supersededFailedStarts(ptrs, ms(now))}
+}
+
 // supersededFailedStarts are the failed starts whose work a related active or finished to-do covers
 // (lib/todo-triage.ts supersededFailedStartTargets, the server's projection.SupersededTargetsAt): history, nothing
 // left to retry.

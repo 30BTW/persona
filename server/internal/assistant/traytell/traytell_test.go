@@ -14,10 +14,19 @@ import (
 // round is what one live round hands the teller.
 type round struct {
 	gen      uint64
-	rows     []byte
+	rows     func() []byte
 	plans    func([]string) []byte
 	in       assistantwire.TrayInput
 	sessions []*proto.Session
+}
+
+func trayRowsJSON(t testing.TB, rows []assistantwire.TrayTodo) func() []byte {
+	t.Helper()
+	raw, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() []byte { return raw }
 }
 
 func (tl *Teller) run(r round) []assistantwire.ConversationTrayEvent {
@@ -47,15 +56,12 @@ func fixtureRound(t *testing.T, name string) (round, assistantwire.ConversationT
 		if c.Name != name {
 			continue
 		}
-		rows, err := json.Marshal(c.Input.Todos)
-		if err != nil {
-			t.Fatal(err)
-		}
+		rows := c.Input.Todos
 		sessions := make([]*proto.Session, len(c.Input.Sessions))
 		for i := range c.Input.Sessions {
 			sessions[i] = &c.Input.Sessions[i]
 		}
-		return round{gen: 1, rows: rows, sessions: sessions,
+		return round{gen: 1, rows: trayRowsJSON(t, rows), sessions: sessions,
 			in: assistantwire.TrayInput{Main: c.Input.Main, Interactions: c.Input.Interactions, Now: c.Input.Now}}, c.Expected.Tray
 	}
 	t.Fatalf("no case %s", name)
@@ -123,7 +129,7 @@ func TestAConversationWhoseTasksWentIsToldOnceEmpty(t *testing.T) {
 	if budget.Rev != 1 || budget.Entries.Running.N != 1 {
 		t.Fatalf("budget-chat first told %+v", budget)
 	}
-	r.gen, r.rows = 2, []byte(`[]`)
+	r.gen, r.rows = 2, trayRowsJSON(t, []assistantwire.TrayTodo{})
 	gone := tl.run(r)
 	var emptied *assistantwire.ConversationTrayEvent
 	for i := range gone {
@@ -146,11 +152,11 @@ func TestPlansAreLoadedOncePerList(t *testing.T) {
 	var tl Teller
 	r, _ := fixtureRound(t, "steps_fold_under_their_parent")
 	var rows []assistantwire.TrayTodo
-	if err := json.Unmarshal(r.rows, &rows); err != nil {
+	if err := json.Unmarshal(r.rows(), &rows); err != nil {
 		t.Fatal(err)
 	}
 	rows[0].PlanID = "p-trip"
-	r.rows, _ = json.Marshal(rows)
+	r.rows = trayRowsJSON(t, rows)
 	loads := 0
 	r.plans = func(ids []string) []byte {
 		loads++
@@ -168,5 +174,26 @@ func TestPlansAreLoadedOncePerList(t *testing.T) {
 	tl.run(r)
 	if loads != 2 || tl.plans["p-trip"].Conversation != "main-chat" || tl.plans["p-trip"].Tasks[0].TodoID != wireids.TodoID("t-trip") {
 		t.Fatalf("loads %d, plans %+v", loads, tl.plans)
+	}
+}
+
+func TestListRowsAreEncodedOnlyForANewGeneration(t *testing.T) {
+	var tl Teller
+	r, _ := fixtureRound(t, "steps_fold_under_their_parent")
+	encode := r.rows
+	calls := 0
+	r.rows = func() []byte {
+		calls++
+		return encode()
+	}
+	tl.run(r)
+	tl.run(r)
+	if calls != 1 {
+		t.Fatalf("rows encoded %d times for one generation", calls)
+	}
+	r.gen = 2
+	tl.run(r)
+	if calls != 2 {
+		t.Fatalf("rows encoded %d times after a new generation", calls)
 	}
 }
