@@ -317,6 +317,9 @@ A view that fetches once per id cannot recover when the store puts the same id b
 
 ## A rollout line is told by its own top-level type (#3159)
 
+- The Assistant token report lost a whole rollout when an empty or damaged line preceded its session metadata.
+  Use the same first typed record for discovery and accounting. Stop there even if the directory does not match,
+  so later metadata cannot pull an unrelated session into the report (#31656).
 - `ParseLine` switches a file to the Codex parser for good on the first rollout line. A substring test for
   `"type":"event_msg"` and `"payload"` also matched a Claude line whose tool input had that shape (an MCP call is
   enough), and every later line of the session then parsed to nothing. `isCodexLine` keeps the substring test as a cheap

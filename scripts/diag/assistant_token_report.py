@@ -80,6 +80,19 @@ def jsonl_files(root, pattern="*.jsonl"):
             yield path
 
 
+def first_record(path):
+    """Skip damaged lines, but never look past a typed record for a different session's metadata."""
+    with open(path, encoding="utf-8-sig", errors="replace") as stream:
+        for line in stream:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and isinstance(entry.get("type"), str) and entry["type"]:
+                return entry
+    return {}
+
+
 def default_codex_files():
     """Select the assistant's rollouts by their recorded working directory, never all Codex sessions."""
     home = os.path.expanduser(os.environ.get("CODEX_HOME", "~/.codex"))
@@ -87,8 +100,7 @@ def default_codex_files():
     for directory in ("sessions", "archived_sessions"):
         for path in jsonl_files(os.path.join(home, directory), "rollout-*.jsonl"):
             try:
-                with open(path, errors="replace") as f:
-                    first = object_or_empty(json.loads(f.readline()))
+                first = first_record(path)
                 cwd = object_or_empty(first.get("payload")).get("cwd")
                 if first.get("type") == "session_meta" and isinstance(cwd, str) and cwd and os.path.realpath(cwd) == assistant:
                     yield path
@@ -234,12 +246,7 @@ class Report:
     def add_file(self, path):
         if self.breakdown is not None:
             self.breakdown.add_file(path, self.includes_timestamp)
-        with open(path, errors="replace") as f:
-            try:
-                first = json.loads(f.readline())
-            except ValueError:
-                first = {}
-        if isinstance(first, dict) and first.get("type") == "session_meta":
+        if first_record(path).get("type") == "session_meta":
             return self.add_codex_file(path)
         self.files += 1
         kind = "before_first_message"
@@ -247,7 +254,7 @@ class Report:
         # message id -> usage counted so far and whether the response began in the window; Claude Code writes one
         # line per content block. Lines before --since still keep this state and the round kind, but count nothing.
         seen = {}
-        with open(path, errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             for line_number, line in enumerate(f):
                 try:
                     e = json.loads(line)
@@ -327,7 +334,7 @@ class Report:
             # complete textual item to an entire raw text part, never to an arbitrary prefix.
             return pending is not None and (pending[0] == text or text in pending[2])
 
-        with open(path, errors="replace") as f:
+        with open(path, encoding="utf-8-sig", errors="replace") as f:
             for line in f:
                 try:
                     e = json.loads(line)
