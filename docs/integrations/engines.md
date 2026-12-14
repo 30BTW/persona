@@ -519,9 +519,13 @@ process-control methods.
 
 ## Tern
 
-[Tern](https://stencil.so) is Stencil's multiplexing terminal. The node drives it through its `tern` command line (`server/internal/modules/engines-extra/terncli`,
-`server/internal/modules/engines-extra/ternhost`, wired through `server/internal/node/engineport`, #2154): nothing else to install, and `tern` is found on PATH, in `~/.local/bin` or in the app bundle
-(`/Applications/Tern.app/Contents/MacOS/tern`), so a node with only the system's PATH (launchd, systemd) finds it too.
+[Tern](https://stencil.so) is Stencil's multiplexing terminal. The node drives it through its `tern` CLI (#2154).
+The client in `server/extensions/engines-extra/terncli` uses only the Go standard library. Maintainers can build
+and test it offline from `server/extensions/engines-extra` with Go 1.25. The trusted adapter in
+`server/internal/modules/engines-extra/ternhost` uses the same client through the existing node registration.
+
+The client looks for `tern` on PATH, then in `~/.local/bin`, then on macOS in the system or user Tern app bundle.
+This lets a node running under launchd or systemd find Tern even with only the system PATH.
 
 - **Spaces, slots, panes**: Tern's sessions are spaces and their tabs slots; every terminal block is a pane, `tern:<block id>` (the number Tern
   puts in the block's processes as `TERN_PANE`, which hooks read: `nodeclient.HookPane`). Browser and file blocks are not panes. Every open window is

@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/engines-extra/terncli"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/modules/engines-extra/terncli"
 )
 
 func TestTernLive(t *testing.T) {

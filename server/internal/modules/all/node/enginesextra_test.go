@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,9 +78,9 @@ func TestExtraEngineProbeAndLaunch(t *testing.T) {
 		wantActions string
 		script      string
 	}{
-		{proto.Engine{ID: "tern", Name: "Tern", Version: "0.9.13"}, "tern:9", "create\nrun\n", `case "$*" in
+		{proto.Engine{ID: "tern", Name: "Tern", Version: "0.9.13"}, "tern:9", "inspect\ninspect\ncreate\nrun\n", `case "$*" in
 --version) echo 'tern 0.9.13' ;;
-"inspect --window  --json") [ "$DOWN" = 1 ] && exit 1; echo '{}' ;;
+"inspect --window  --json") echo inspect >> "$ACTIONS"; [ "$DOWN" = 1 ] && exit 1; echo '{}' ;;
 "new --window  session app --cwd /work/app --json") echo create >> "$ACTIONS"; echo '{"session":7,"tab":8,"block":9}' ;;
 "run --window  9 agent") echo run >> "$ACTIONS" ;;
 *) echo unexpected >> "$ACTIONS"; exit 1 ;;
@@ -213,5 +214,122 @@ esac
 	}
 	if got, err := os.ReadFile(actions); err != nil || string(got) != "version\nprobe\nversion\nprobe\nclose\ndestroy\n" {
 		t.Fatalf("unexpected actions on saved session: %q, %v", got, err)
+	}
+}
+
+// Reopening a saved pane after a disconnect must never create a session or
+// run a command. Log unexpected calls even if the host ignores their errors.
+func TestTernDriverRestoresSavedPane(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("test CLI uses a POSIX shell")
+	}
+	const script = `#!/bin/sh
+case "$*" in
+--version) echo version >> "$ACTIONS"; echo 'tern 0.9.13 (8c6dfbd)' ;;
+"inspect --window  --json") echo '{"clients":[{"kind":"window","window":"w2"}]}' ;;
+"inspect --window w2 --json")
+  if [ -f "$CLOSED" ]; then
+    echo '{"sessions":[{"id":7,"tabs":[]}]}'
+  else
+    echo '{"sessions":[{"id":7,"tabs":[{"id":8,"blocks":[{"id":9,"program":"/bin/sh","live":true}]}]}]}'
+  fi ;;
+"process --window w2 9 --json") echo '{"pane":9,"foreground":{"pid":42,"name":"claude","argv":["claude"]}}' ;;
+"capture --window w2 9 --scrollback") printf 'first\nlast\n' ;;
+"events --window  --filter "*)
+  echo '{"event":"bell","pane":9}'
+  echo 'no Tern is running' >&2; exit 1 ;;
+"close --window w2 9") : > "$CLOSED"; echo close >> "$ACTIONS" ;;
+"kill --window w2 session 7") echo kill >> "$ACTIONS"; echo 'permission denied' >&2; exit 1 ;;
+*) echo "$*" >> "$ACTIONS"; exit 1 ;;
+esac
+`
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home)
+	actions := filepath.Join(home, "actions")
+	t.Setenv("ACTIONS", actions)
+	t.Setenv("CLOSED", filepath.Join(home, "closed"))
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "tern"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	off, _ := engineport.Get(moduleswitch.Off("engines-extra"))
+	if got := off.Probe(ctx, host.Tern); got != (proto.Engine{ID: "tern", Name: "Tern"}) || off.Open(host.Tern, nil) != nil {
+		t.Fatalf("disabled Tern: %+v", got)
+	}
+
+	drivers, _ := engineport.Get(moduleswitch.Set{})
+	pane := host.ParsePane("tern:9")
+	var diagnostic string
+	open := func() host.Host {
+		t.Helper()
+		if got := drivers.Probe(ctx, host.Tern); got != (proto.Engine{ID: "tern", Name: "Tern", Available: true, Version: "0.9.13"}) {
+			t.Fatalf("probe = %+v", got)
+		}
+		h := drivers.Open(pane.Kind, func(format string, args ...any) { diagnostic = fmt.Sprintf(format, args...) })
+		a, err := h.Agent(ctx, pane)
+		if err != nil || a.PaneID != "tern:9" || a.WorkspaceID != "7" || a.TabID != "8" || a.Agent != "claude" {
+			t.Fatalf("saved pane: %+v, %v", a, err)
+		}
+		return h
+	}
+	var changes []bool
+	err := open().(host.Watcher).Watch(ctx, nil, func(urgent bool) { changes = append(changes, urgent) })
+	if !errors.Is(err, host.ErrNotRunning) || !slices.Equal(changes, []bool{false, true}) {
+		t.Fatalf("stream ended after %v: %v", changes, err)
+	}
+	h := open()
+	if got, err := h.Read(ctx, pane, host.ReadOpts{Source: "recent", Lines: 1}); err != nil || got != "last\n" {
+		t.Fatalf("scrollback = %q, %v", got, err)
+	}
+	if err := h.(host.Organizer).Close(ctx, pane, "7", "8"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diagnostic, "session 7") || !strings.Contains(diagnostic, "permission denied") {
+		t.Fatalf("missing cleanup diagnostic: %q", diagnostic)
+	}
+	if got, err := os.ReadFile(actions); err != nil || string(got) != "version\nversion\nclose\nkill\n" {
+		t.Fatalf("unexpected actions on saved session: %q, %v", got, err)
+	}
+}
+
+// On Linux the resident node may have only a system PATH. A non-executable
+// local file and a macOS app bundle must both leave Tern unavailable.
+func TestTernDriverRequiresExecutableOnLinux(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux binary lookup")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home)
+	for dir, mode := range map[string]os.FileMode{
+		".local/bin":                           0o600,
+		"Applications/Tern.app/Contents/MacOS": 0o700,
+	} {
+		dir = filepath.Join(home, dir)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "tern"), []byte("#!/bin/sh\necho '{}'\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := t.Context()
+	drivers, _ := engineport.Get(moduleswitch.Set{})
+	if got := drivers.Probe(ctx, host.Tern); got != (proto.Engine{ID: "tern", Name: "Tern"}) {
+		t.Fatalf("unavailable Tern: %+v", got)
+	}
+	h := drivers.Open(host.Tern, nil)
+	if _, err := h.(host.Launcher).CreateSpace(ctx, "/work", "app"); !errors.Is(err, host.ErrNotRunning) {
+		t.Fatalf("start without Tern: %v", err)
+	}
+	err := h.SendText(ctx, host.ParsePane("tern:9"), "input")
+	if !errors.Is(err, host.ErrNotRunning) || !errors.Is(err, host.ErrNotDelivered) {
+		t.Fatalf("input without Tern: %v", err)
 	}
 }
