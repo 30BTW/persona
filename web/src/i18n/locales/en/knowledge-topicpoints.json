@@ -13,5 +13,7 @@
   "point_question": "Open question",
   "point_plain": "Point",
   "deep_hint": "{levels} levels deep. That works, but {suggested} levels or fewer are easier to read.",
-  "deep_crumb": "In {path}"
+  "deep_crumb": "In {path}",
+  "ask": "Ask about this",
+  "ask_title": "Add this subtopic's points to Persona's chat as context"
 }

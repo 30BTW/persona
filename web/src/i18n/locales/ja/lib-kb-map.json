@@ -21,5 +21,7 @@
   "other_body": "「{topic}」の直下にある、サブトピックに分けられていないポイント",
   "topics_root": "ナレッジ",
   "topics_root_sub": "トピック別",
-  "topics_root_sub_tree": "トピック別・階層"
+  "topics_root_sub_tree": "トピック別・階層",
+  "ask_context_title": "トピック：{name}",
+  "ask_more": "…このトピックにはほかに {count} 件のポイントがあります。"
 }

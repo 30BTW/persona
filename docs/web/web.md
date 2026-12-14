@@ -2882,6 +2882,13 @@ visit, so the map does not start from the root. Only the topic tree does this, s
 stay the same when the map is rebuilt. A kept node that no longer exists is skipped; a picked one that is gone falls
 back to the nearest topic above it that is still there. Nothing is sent to the hub.
 
+**Ask Persona about a topic** (`web/src/lib/kb-map-ask.ts`). With the switch on, the map's panel for a topic or subtopic
+has an "Ask Persona about this topic" button, and each subtopic section of a topic page has an "Ask about this" one.
+Both use the existing "Add as context" hand-off (`giveContext`, `web/src/views/link/handoff.ts`): the topic's name, the
+way down to it, its one line and up to 30 of its points (4,000 characters at most) go into the composer of the chat on
+screen, or of Persona's main chat, as a context card, and the person writes the question. Nothing is sent until they
+press Send, and no new protocol or setting is added. Off, neither button is drawn.
+
 **Collaboration roles** (#26447, `web/src/lib/labs-collaboration-roles.ts`) is an opt-in trial for the selected Assistant.
 It defaults to off. `GET /api/v1/assistant` reports the boolean `collaboration_roles`. Settings saves it for that
 explicit manager with `PUT /api/v1/assistant` and checks `expected_collaboration_roles` to avoid overwriting another

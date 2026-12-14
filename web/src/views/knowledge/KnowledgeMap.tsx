@@ -13,6 +13,7 @@ import { pointDay, pointSources, pointWarns, POINT_KINDS, pointKindLabel } from 
 import { applyFolds, pickAgain, readPlace, wayTo, withFold, withPick, writePlace, type Place } from "../../lib/kb-map-place";
 import { buildProjectMap, buildTopicMap, buildTopicTreeMap, layout, links, moved, pointsUnder, walk, type Box, type Layout, type MapNode, type Placed, type SummaryItem, type TopicData } from "../../lib/kb-map";
 import { buildTreeMap, canMove, nodeId, SUGGESTED_DEPTH, type Verdict } from "../../lib/kb-tree";
+import { topicAskContext } from "../../lib/kb-map-ask";
 import { navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
 import { kbTopicTree, subscribeKbTopicTree } from "../../lib/labs-kb-topic-tree-store";
@@ -23,6 +24,7 @@ import { onSegmentKey } from "../../ui/Segmented";
 import { scrollBehavior } from "../../ui/stream/motion";
 import { settingsHref } from "../../lib/settings-href";
 import { currentKBScope } from "./cache";
+import { giveContext } from "../link/handoff";
 import { ErrorBox } from "./KBList";
 import { Card, SectionTitle, TonePill } from "./KBParts";
 import { moveProject, nodeMenu, ProjectHome, TreeRootPanel, useTreeData } from "./ProjectTree";
@@ -935,7 +937,7 @@ const Panel = memo(function Panel({ node, root, parents, failed, onOpen }: { nod
   for (let p = parents.get(node.id); p && p.kind !== "root"; p = parents.get(p.id)) crumbs.unshift(p.title);
   if (node.kind === "root") return node.view === "topics" ? <TopicsRootPanel root={root} failed={failed} onOpen={onOpen} /> : <ProjectsRootPanel root={root} failed={failed} />;
   if (node.point) return <PointPanel node={node} crumbs={crumbs} />;
-  if (node.isTopic) return <TopicPanel node={node} crumbs={crumbs} onOpen={onOpen} />;
+  if (node.isTopic) return <TopicPanel node={node} crumbs={crumbs} onOpen={onOpen} ask={root.tree === true} />;
   if (node.kind === "project") return <ProjectPanel node={node} crumbs={crumbs} />;
   return (
     <div className="p-5">
@@ -1005,8 +1007,11 @@ function TopicsRootPanel({ root, failed, onOpen }: { root: MapNode; failed: numb
   );
 }
 
-function TopicPanel({ node, crumbs, onOpen }: { node: MapNode; crumbs: string[]; onOpen: (n: MapNode) => void }) {
+function TopicPanel({ node, crumbs, onOpen, ask }: { node: MapNode; crumbs: string[]; onOpen: (n: MapNode) => void; ask: boolean }) {
   const points = pointsUnder(node);
+  // The topic tree only: the topic (or subtopic) and its points go to Persona's chat as a context card. A node's id is
+  // `t:<slug>` or `t:<slug>/<subtopic>…`, so the slug names the topic page the card points back to.
+  const askPersona = () => giveContext(topicAskContext(node.id.slice(2).split("/")[0]!, [...crumbs, node.title], points.map((p) => p.point!), node.body));
   return (
     <div className="p-5">
       <h2 className="text-[18px] font-semibold leading-snug text-ink">{node.title}</h2>
@@ -1015,6 +1020,11 @@ function TopicPanel({ node, crumbs, onOpen }: { node: MapNode; crumbs: string[];
       {node.body && <div className="mt-3"><Callout title={t("knowledge-knowledgemap.topic_about")}>{node.body}</Callout></div>}
       <KindCounts points={points} />
       {node.open && <OpenButton open={node.open} />}
+      {ask && points.length > 0 && (
+        <div className="mt-2">
+          <Button tone="accent" icon="spark" className="min-h-11 pointer-fine:min-h-8" title={t("knowledge-knowledgemap.ask_title")} onClick={askPersona}>{t("knowledge-knowledgemap.ask")}</Button>
+        </div>
+      )}
       {node.kids.filter((k) => k.isTopic).map((k) => (
         <button key={k.id} type="button" onClick={() => onOpen(k)} className="mt-2 flex w-full items-center gap-2 border-t border-line py-2 text-left text-[12.5px] text-ink hover:text-accent-ink">
           <Icon name="book" size={13} stroke={2} className="shrink-0 text-ink-3" /><span className="truncate">{k.title}</span>

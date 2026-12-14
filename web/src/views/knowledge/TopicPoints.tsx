@@ -8,6 +8,9 @@ import { groupPoints, pointDay, pointSources, pointWarns, type PointGroup, type 
 import { SUGGESTED_DEPTH } from "../../lib/kb-tree";
 import { href } from "../../lib/router";
 import { kbTopicTree, subscribeKbTopicTree } from "../../lib/labs-kb-topic-tree-store";
+import { groupAskContext } from "../../lib/kb-map-ask";
+import { giveContext } from "../link/handoff";
+import { Button } from "../../ui/atoms";
 import { Card, onPlainClick, SectionTitle, TonePill } from "./KBParts";
 
 export function TopicPoints({ detail, onOpen }: { detail: KBDetail; onOpen: (e: KBEntry) => void }) {
@@ -37,7 +40,12 @@ export function TopicPoints({ detail, onOpen }: { detail: KBDetail; onOpen: (e: 
       )}
       {root.groups.map((g) => (
         <section key={g.path.join("/")}>
-          <SectionTitle title={g.path[g.path.length - 1]} count={count(g)} />
+          <SectionTitle title={g.path[g.path.length - 1]} count={count(g)}
+            right={nested && count(g) > 0 ? (
+              // the topic tree only: this subtopic's points go to Persona's chat as a context card
+              <Button tone="secondary" icon="spark" size="sm" className="min-h-11 pointer-fine:min-h-8" title={t("knowledge-topicpoints.ask_title")}
+                onClick={() => giveContext(groupAskContext(detail.id, String(detail.meta?.name ?? detail.id), g))}>{t("knowledge-topicpoints.ask")}</Button>
+            ) : undefined} />
           <Card>
             <Points points={g.points} links={links} onOpen={onOpen} />
             {nested ? g.groups.map((sub) => <Nested key={sub.path.join("/")} g={sub} links={links} onOpen={onOpen} />) : g.groups.map((sub) => (
