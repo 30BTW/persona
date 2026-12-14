@@ -363,6 +363,7 @@ class AgentShareModelTest {
         model.save()
         runCurrent()
         val req = requireNotNull(api.createRequest)
+        assertNull(req.title)
         assertTrue(req.showTools)
         assertTrue(req.includeFuture)
         assertNull(req.acknowledgement)

@@ -205,6 +205,21 @@ class AgentSharesContractTest {
         assertTrue(httpsCreate.contains(""""show_tools":true"""))
         assertFalse(httpsCreate.contains("acknowledgement"))
 
+        // Omitting title keeps the key out of the JSON body so the hub uses its own fallback.
+        val untitledCreate = AgentShareJson.encodeToString(
+            ShareCreateRequest.serializer(),
+            ShareCreateRequest(
+                clientRequestId = "req-2",
+                machine = "m1",
+                sessionId = "s1",
+                title = null,
+                snapshotId = "snap-1",
+                snapshotVersion = "v1",
+                selection = ShareSelection.All,
+            ),
+        )
+        assertFalse(untitledCreate.contains(""""title""""))
+
         val withUrl = read("share", ShareMetadata.serializer()).copy(
             publicUrl = "https://share.example.test/share/${"b".repeat(64)}",
             openAt = "latest",

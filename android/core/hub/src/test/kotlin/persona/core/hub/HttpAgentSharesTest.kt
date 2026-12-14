@@ -86,6 +86,7 @@ class HttpAgentSharesTest {
             assertEquals(false, body["show_tools"]!!.jsonPrimitive.boolean)
             assertEquals(3, body["expires_in_days"]!!.jsonPrimitive.int)
             assertEquals(buildJsonObject { put("mode", "all") }, body["selection"])
+            assertFalse("Untitled create request must omit title", body.containsKey("title"))
             assertEquals("preview", body["acknowledgement"]!!.jsonObject["preview_id"]!!.jsonPrimitive.content)
             server.result = """{"shares":[$metadata]}"""; assertEquals("sealed", api.list().shares.single().shareId)
             assertEquals(session.machineId, server.last().requestUrl!!.queryParameter("machine"))

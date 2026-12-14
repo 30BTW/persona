@@ -2,7 +2,6 @@ package persona.feature.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -757,15 +756,13 @@ private fun ShareCatalogSelection(model: AgentShareModel, title: String) {
             JNotice(stringResource(R.string.chat_agent_share_automated_summary_warning), status = Status.NeedsYou, icon = PersonaIcons.error)
         }
         Text(stringResource(R.string.chat_agent_share_selection), style = PersonaTheme.type.bodyStrong, color = palette.ink)
-        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            JSegmented(
-                options = segments,
-                selected = selectedIdx,
-                onSelect = { idx -> if (!model.busy) model.mode(modeKeys[idx]) },
-                modifier = Modifier.testTag("agent-share-mode-segmented"),
-                compact = true,
-            )
-        }
+        JSegmented(
+            options = segments,
+            selected = selectedIdx,
+            onSelect = { idx -> if (!model.busy) model.mode(modeKeys[idx]) },
+            modifier = Modifier.testTag("agent-share-mode-segmented"),
+            compact = true,
+        )
         if (model.selection == ShareSelection.All) {
             val total = catalog.totalMessages.takeIf { it > 0 } ?: model.catalogMessages.size
             val range = formatShareTimeRange(catalog.firstMessageAt, catalog.lastMessageAt)
@@ -775,7 +772,14 @@ private fun ShareCatalogSelection(model: AgentShareModel, title: String) {
             JCard(Modifier.fillMaxWidth().testTag("agent-share-summary"), padding = Tokens.Space.m) {
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
                     if (title.isNotBlank()) {
-                        Text(title, style = PersonaTheme.type.bodyStrong, color = palette.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            title,
+                            Modifier.testTag("agent-share-summary-title"),
+                            style = PersonaTheme.type.bodyStrong,
+                            color = palette.ink,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     val countText = pluralStringResource(R.plurals.chat_agent_share_summary_messages, total, total)
                     Text(
@@ -959,15 +963,13 @@ private fun ShareOptionsSection(model: AgentShareModel) {
                         JSegment(stringResource(R.string.chat_agent_share_open_at_start)),
                         JSegment(stringResource(R.string.chat_agent_share_open_at_latest)),
                     )
-                    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                        JSegmented(
-                            options = openOptions,
-                            selected = if (model.openAt == ShareOpenAt.Latest) 1 else 0,
-                            onSelect = { idx -> if (!blocked) model.selectOpenAt(if (idx == 1) ShareOpenAt.Latest else ShareOpenAt.Start) },
-                            modifier = Modifier.testTag("agent-share-open-at"),
-                            compact = true,
-                        )
-                    }
+                    JSegmented(
+                        options = openOptions,
+                        selected = if (model.openAt == ShareOpenAt.Latest) 1 else 0,
+                        onSelect = { idx -> if (!blocked) model.selectOpenAt(if (idx == 1) ShareOpenAt.Latest else ShareOpenAt.Start) },
+                        modifier = Modifier.testTag("agent-share-open-at"),
+                        compact = true,
+                    )
                 }
             }
         }
@@ -1094,6 +1096,7 @@ private fun ShareMessageSnippet(
             // Owner's own messages stay plain text as typed, never rewriting characters.
             Text(
                 message.text,
+                Modifier.testTag("agent-share-snippet-plain"),
                 style = type.callout,
                 color = palette.ink,
                 maxLines = 3,
@@ -1106,6 +1109,7 @@ private fun ShareMessageSnippet(
             }
             Text(
                 annotated,
+                Modifier.testTag("agent-share-snippet-markdown"),
                 style = type.callout,
                 color = palette.ink,
                 maxLines = 3,

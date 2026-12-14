@@ -73,9 +73,10 @@ class AgentShareShotsTest {
         dark: Boolean,
         wide: Boolean = false,
         title: String = "Release checklist",
+        style: AppStyle = AppStyle.Glass,
     ) {
         rule.setContent {
-            PersonaTheme(style = AppStyle.Glass, darkTheme = dark, reduceMotion = true) {
+            PersonaTheme(style = style, darkTheme = dark, reduceMotion = true) {
                 CompositionLocalProvider(LocalWindowLayout provides WindowLayout(regular = wide)) {
                     Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
                         AgentShareSheet(
@@ -130,6 +131,48 @@ class AgentShareShotsTest {
             messages = listOf(
                 ShareCatalogMessage("m1", "user", "Check render_markdown in ~/dir and verify 2 * 3 stays intact.", true),
                 ShareCatalogMessage("m2", "assistant", "Updated **render_markdown** in `~/dir` and verified *lossless* output.", true),
+            ),
+        )
+    }
+
+    private fun verbatimTitleAndTableApi() = ShareModelApi().apply {
+        liveShares = emptyList()
+        siteResponse = SharingSite(origin = "https://persona.example.com", source = SharingSite.SOURCE_DEFAULT, ready = true)
+        catalogResponse = ShareCatalog(
+            canShare = true,
+            canIncludeFuture = true,
+            snapshotId = "synthetic-snapshot",
+            snapshotVersion = "v1",
+            expiresAt = "2099-01-01T00:00:00Z",
+            complete = true,
+            totalMessages = 2,
+            firstMessageAt = "2026-12-10T09:00:00Z",
+            lastMessageAt = "2026-12-10T09:05:00Z",
+            recentMessages = listOf(
+                ShareMessage(
+                    "m1",
+                    "user",
+                    "Run each verbatim:\n1) find ~/project -not -path '*/.*' | sort\n2) du -sh ~/project/*",
+                ),
+                ShareMessage(
+                    "m2",
+                    "assistant",
+                    "Here is a summary.\n\n| Item | Notes |\n| --- | --- |\n| Calendar | Meetings and reminders |",
+                ),
+            ),
+            messages = listOf(
+                ShareCatalogMessage(
+                    "m1",
+                    "user",
+                    "Run each verbatim:\n1) find ~/project -not -path '*/.*' | sort\n2) du -sh ~/project/*",
+                    true,
+                ),
+                ShareCatalogMessage(
+                    "m2",
+                    "assistant",
+                    "Here is a summary.\n\n| Item | Notes |\n| --- | --- |\n| Calendar | Meetings and reminders |",
+                    true,
+                ),
             ),
         )
     }
@@ -241,4 +284,38 @@ class AgentShareShotsTest {
         rule.onNodeWithTag("agent-share-row-active-1").assertExists()
         capture("04-active-links-wide-840dp-dark")
     }
+
+    private fun runVerbatimStyleShot(style: AppStyle, dark: Boolean, fileName: String) {
+        renderSheet(
+            verbatimTitleAndTableApi(),
+            dark = dark,
+            wide = false,
+            title = "Read-only folder check",
+            style = style,
+        )
+        rule.onNodeWithTag("agent-share-summary-title").assertTextEquals("Read-only folder check")
+        rule.onNodeWithTag("agent-share-snippet-plain")
+            .assertTextContains("find ~/project -not -path '*/.*' | sort", substring = true)
+        rule.onNodeWithTag("agent-share-snippet-markdown")
+            .assertTextContains("Calendar · Meetings and reminders", substring = true)
+        capture(fileName)
+    }
+
+    @Test fun verbatimTitleAndTableGlassLight() =
+        runVerbatimStyleShot(AppStyle.Glass, dark = false, fileName = "05-verbatim-share-glass-360dp-light")
+
+    @Test fun verbatimTitleAndTableGlassDark() =
+        runVerbatimStyleShot(AppStyle.Glass, dark = true, fileName = "05-verbatim-share-glass-360dp-dark")
+
+    @Test fun verbatimTitleAndTableBriefLight() =
+        runVerbatimStyleShot(AppStyle.Brief, dark = false, fileName = "05-verbatim-share-brief-360dp-light")
+
+    @Test fun verbatimTitleAndTableBriefDark() =
+        runVerbatimStyleShot(AppStyle.Brief, dark = true, fileName = "05-verbatim-share-brief-360dp-dark")
+
+    @Test fun verbatimTitleAndTableBoardLight() =
+        runVerbatimStyleShot(AppStyle.Board, dark = false, fileName = "05-verbatim-share-board-360dp-light")
+
+    @Test fun verbatimTitleAndTableBoardDark() =
+        runVerbatimStyleShot(AppStyle.Board, dark = true, fileName = "05-verbatim-share-board-360dp-dark")
 }

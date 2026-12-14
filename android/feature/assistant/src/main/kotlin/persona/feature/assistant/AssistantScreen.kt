@@ -1798,9 +1798,15 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext, headerActions
     }
     flags.sharing.value?.let { api ->
         ctx.active?.let { key ->
-            val shown = ctx.snapshot.conversations.firstOrNull { it.key == key }
-            val titleText = if (ctx.onMain) stringResource(R.string.assistant_main_chat)
-                else shown?.title?.takeUnless { it.isBlank() || it == "Claude Code" }.orEmpty()
+            val words = conversationWords()
+            val mainTitle = ctx.assistantName.trim().ifEmpty { stringResource(R.string.assistant_main_chat) }
+            val titleText = assistantShareTitle(
+                active = key,
+                onMain = ctx.onMain,
+                snapshot = ctx.snapshot,
+                words = words,
+                mainTitle = mainTitle,
+            )
             val machineName = inputs.machines.firstOrNull { it.id == key.machineId }?.displayName.orEmpty()
             persona.feature.chat.AgentShareSheet(
                 session = key,

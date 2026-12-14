@@ -62,7 +62,7 @@ internal fun RequestCard(
         kind = request.decisionKind, headline = request.cardTitle(res), title = request.sessionTitle ?: stringResource(R.string.agents_request_session),
         modifier = Modifier.padding(bottom = 12.dp.dense), source = source.takeIf { it.isNotBlank() },
         expires = if (readOnly) stringResource(R.string.agents_request_handled) else countdown(request.expiresAt, now),
-        summary = markdownPreview(cardSummary).lineSequence().firstOrNull(), onOpen = onOpen,
+        summary = request.oneLineCardSummary(res), onOpen = onOpen,
         note = blockedNote, expandedByDefault = false,
         body = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp.dense)) {
@@ -94,6 +94,8 @@ internal fun RequestCard(
                                 position = index + 1 to question.options.size)
                         }
                     }
+                    "screen" -> Text(cardSummary, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink,
+                        maxLines = 4, overflow = TextOverflow.Ellipsis)
                     else -> Text(cardLinkAnnotatedString(markdownPreview(cardSummary), inlineCodeStyle = true), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink,
                         maxLines = 4, overflow = TextOverflow.Ellipsis)
                 }

@@ -149,4 +149,23 @@ class GlassNeedsYouCardTest {
         assertTrue(SemanticsProperties.Disabled in rule.onNodeWithText("Allow").fetchSemanticsNode().config)
         assertTrue(SemanticsProperties.Disabled in rule.onNodeWithText("Deny").fetchSemanticsNode().config)
     }
+
+    @Test fun glassRequestAskLineKeepsCommandsAndTerminalPromptsVerbatim() {
+        val res = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().resources
+        val globBash = bashCard.copy(
+            toolInput = buildJsonObject { put("command", "find . -not -path '*/.*' | sort;\n  du -sh *") },
+        )
+        assertEquals(
+            "Bash: find . -not -path '*/.*' | sort; du -sh *",
+            glassRequestAskLine(globBash, res),
+        )
+        val screen = Interaction(
+            id = "ix_screen",
+            machineId = "mac",
+            sessionId = "s1",
+            kind = "screen",
+            dialog = persona.core.contracts.ScreenDialog(question = "Run `ls *.go`?"),
+        )
+        assertEquals("Run `ls *.go`?", glassRequestAskLine(screen, res))
+    }
 }

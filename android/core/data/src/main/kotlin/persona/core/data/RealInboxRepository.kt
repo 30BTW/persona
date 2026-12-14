@@ -9,6 +9,7 @@ import persona.core.contracts.InboxFolderMove
 import persona.core.contracts.InboxFolderSettingsPatch
 import persona.core.contracts.InboxFolderState
 import persona.core.contracts.InboxFolders
+import persona.core.contracts.Interaction
 import persona.core.contracts.InboxLinkedTask
 import persona.core.contracts.LarkEvent
 import persona.core.contracts.ManagersEvent
@@ -18,6 +19,7 @@ import persona.core.contracts.OutboundSendersResponse
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.*
 import persona.core.contracts.generated.InboxStoredSources
+import persona.core.domain.plainMarkdown
 import persona.core.domain.answer.OutboundSenderRules
 import persona.core.domain.inbox.InboxInteraction
 import persona.core.domain.inbox.InboxItem
@@ -39,6 +41,34 @@ import kotlin.time.TimeSource
 import persona.core.inbox.*
 
 enum class LarkWindowSyncState { Cached, Syncing, Complete, Incomplete, Failed }
+
+private val InboxAskWhitespace = Regex("\\s+")
+
+/**
+ * One-line ask for an Inbox waiting-agent row (#27823, web `interactionAskLine`):
+ * tool approvals (`permission`) and terminal prompts (`screen`) keep commands and globs verbatim with whitespace
+ * folded; questions, plans and forms are stripped of Markdown.
+ */
+internal fun inboxInteractionAskLine(interaction: Interaction): String? {
+    fun literal(text: String?) = text?.replace(InboxAskWhitespace, " ")?.trim()?.takeIf(String::isNotEmpty)
+    fun prose(text: String?) = literal(text?.let(::plainMarkdown))
+    fun jsonString(key: String) = ((interaction.toolInput as? JsonObject)?.get(key) as? JsonPrimitive)
+        ?.takeIf { it.isString }?.content?.takeIf(String::isNotBlank)
+    return when (interaction.kind) {
+        "permission" -> literal(
+            interaction.summary?.takeIf(String::isNotBlank)
+                ?: jsonString("command")
+                ?: jsonString("description")
+                ?: interaction.toolTitle?.takeIf(String::isNotBlank)
+                ?: interaction.toolName?.takeIf(String::isNotBlank),
+        )
+        "screen" -> literal(interaction.dialog?.question?.takeIf(String::isNotBlank) ?: interaction.summary)
+        "plan" -> prose((interaction.plan ?: interaction.summary)?.lineSequence()?.firstOrNull(String::isNotBlank))
+        "question" -> prose(interaction.questions?.firstOrNull()?.question?.takeIf(String::isNotBlank) ?: interaction.summary)
+        "elicitation" -> prose(interaction.elicitation?.message?.takeIf(String::isNotBlank) ?: interaction.summary)
+        else -> prose(interaction.summary)
+    }
+}
 
 /** How many of the done history's records [RealInboxRepository] keeps for changes to them (#2974). */
 private const val PAGED_BACK_KEPT = 2_000
@@ -338,14 +368,7 @@ class RealInboxRepository(
         scope.launch {
             combine(sessions.sessions, interactions.pending, sessions.listStatus) { agents, waiting, status ->
                 Triple(agents.map { AgentSession(it) }, waiting.filterNot { it.isDisplayMirror }.map {
-                    val askLine = when (it.kind) {
-                        "plan" -> (it.plan ?: it.summary)?.lineSequence()?.map { line -> line.trim().trimStart('#').trim() }
-                            ?.firstOrNull { line -> line.isNotEmpty() }
-                        "question" -> it.questions?.firstOrNull()?.question?.takeIf { q -> q.isNotBlank() } ?: it.summary
-                        "permission" -> ((it.toolInput as? JsonObject)?.get("command") as? kotlinx.serialization.json.JsonPrimitive)
-                            ?.takeIf { c -> c.isString }?.content?.takeIf { c -> c.isNotBlank() } ?: it.summary
-                        else -> it.summary
-                    }?.trimStart('#')?.trim()?.takeIf { s -> s.isNotEmpty() }
+                    val askLine = inboxInteractionAskLine(it)
                     InboxInteraction(it.id, it.machineId, it.sessionId, it.createdAt,
                         agents.firstOrNull { agent -> agent.key == it.sessionKey }?.displayTitle.orEmpty(), it.summary, it.headline.shown,
                         manager = it.manager, kind = it.kind, askLine = askLine)

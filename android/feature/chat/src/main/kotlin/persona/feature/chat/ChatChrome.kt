@@ -45,6 +45,7 @@ import persona.core.domain.sort.deleteConfirmation
 import persona.core.domain.sort.displayTabName
 import persona.core.domain.sort.displayTitle
 import persona.core.domain.sort.displayTitleDetail
+import persona.core.domain.sort.shareTitle
 import persona.core.domain.sort.isRex
 import persona.core.domain.sort.isTern
 import persona.core.domain.sort.resumeCommand
@@ -403,7 +404,7 @@ internal fun ChatHeader(
                 session = target.key,
                 api = api,
                 onDismiss = { sharing = null },
-                title = target.displayTitle(preferHerdrTabName),
+                title = target.shareTitle(preferHerdrTabName),
                 computerName = machine?.displayName.orEmpty(),
             )
         }

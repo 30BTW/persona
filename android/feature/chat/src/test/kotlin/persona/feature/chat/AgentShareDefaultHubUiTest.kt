@@ -67,7 +67,7 @@ class AgentShareDefaultHubUiTest {
         }
         rule.onNodeWithTag("agent-share-form").assertExists()
         rule.onNodeWithTag("agent-share-prerequisites").assertDoesNotExist()
-        rule.onNodeWithText("Release notes review").assertExists()
+        rule.onNodeWithTag("agent-share-summary-title").assertTextEquals("Release notes review")
         rule.onNodeWithText("Updated render_markdown in ~/dir.", substring = true).assertExists()
         rule.onNodeWithTag("agent-share-tools-switch").assertExists()
         rule.onNodeWithTag("agent-share-future-switch").assertExists()
@@ -77,11 +77,61 @@ class AgentShareDefaultHubUiTest {
         rule.onNodeWithTag("agent-share-submit").performClick()
         rule.waitForIdle()
         assertEquals(1, api.createCount)
+        assertEquals("Release notes review", api.createRequest?.title)
         assertNull(api.createRequest?.acknowledgement)
         rule.onNodeWithTag("agent-share-created-banner").assertExists()
         val clipboard = rule.activity.getSystemService(ClipboardManager::class.java)
         val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
         assertTrue("Expected auto-copied URL, got $copied", copied.startsWith("https://persona.example.com/share/"))
+    }
+
+    @Test fun shareSheetOmitsTitleWhenPlaceholderAndKeepsOwnerWordsVerbatimAlongsideTableReply() {
+        val typed = "Run each verbatim:\n1) find ~/project -not -path '*/.*' | sort\n2) du -sh ~/project/*\nThen summarize **briefly**."
+        val reply = "Here is a summary.\n\n| Item | Notes |\n| --- | --- |\n| Calendar | Meetings and reminders |"
+        val api = ShareModelApi().apply {
+            liveShares = emptyList()
+            siteResponse = SharingSite(origin = "https://persona.example.com", source = SharingSite.SOURCE_DEFAULT, ready = true)
+            catalogResponse = ShareCatalog(
+                canShare = true,
+                canIncludeFuture = true,
+                snapshotId = "synthetic-snapshot",
+                snapshotVersion = "v1",
+                expiresAt = "2099-01-01T00:00:00Z",
+                complete = true,
+                totalMessages = 2,
+                firstMessageAt = "2026-12-10T09:00:00Z",
+                lastMessageAt = "2026-12-10T09:05:00Z",
+                recentMessages = listOf(
+                    ShareMessage("m1", "user", typed),
+                    ShareMessage("m2", "assistant", reply),
+                ),
+                messages = listOf(
+                    ShareCatalogMessage("m1", "user", typed, true),
+                    ShareCatalogMessage("m2", "assistant", reply, true),
+                ),
+            )
+        }
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
+                    AgentShareSheet(
+                        SessionKey("synthetic-machine", "synthetic-session"),
+                        remember { api },
+                        onDismiss = {},
+                        title = "",
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag("agent-share-summary").assertExists()
+        rule.onNodeWithTag("agent-share-summary-title").assertDoesNotExist()
+        rule.onNodeWithTag("agent-share-snippet-plain").assertTextEquals(typed)
+        rule.onNodeWithTag("agent-share-snippet-markdown").assertTextContains("Calendar · Meetings and reminders", substring = true)
+        rule.onAllNodesWithText("| --- |", substring = true).assertCountEquals(0)
+        rule.onNodeWithTag("agent-share-submit").performClick()
+        rule.waitForIdle()
+        assertEquals(1, api.createCount)
+        assertNull("Untitled share must omit title", api.createRequest?.title)
     }
 
     @Test fun privateNetworkWithPublicProxyShowsOneClickAndManualDisabledReasonLight() {

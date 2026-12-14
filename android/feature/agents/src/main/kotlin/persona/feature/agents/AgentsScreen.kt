@@ -1136,7 +1136,7 @@ internal fun AgentRowShareSheetHost(
             session = session.key,
             api = api,
             onDismiss = { controller.active = null },
-            title = session.displayTitle(preferences.prefersHerdrTabName(session)),
+            title = session.shareTitle(preferences.prefersHerdrTabName(session)),
             computerName = machineNameOf(session.machineId).orEmpty(),
         )
     }

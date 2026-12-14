@@ -153,6 +153,17 @@ class AgentsListInfoTest {
     @Test fun requestCardsPreviewPlansWithoutMarkdownSyntax() {
         assertEquals("支持 HEIC\n1. 用 sips 转成 JPEG\n加粗说明", markdownPreview("## 支持 HEIC\n\n1. 用 `sips` 转成 JPEG\n**加粗**说明\n"))
         assertEquals("普通文字", markdownPreview("普通文字"))
+        val bash = Interaction(
+            "p",
+            kind = "permission",
+            toolName = "Bash",
+            summary = "find . -not -path '*/.*' | sort;\n  du -sh * __init__.py",
+        )
+        assertEquals("find . -not -path '*/.*' | sort; du -sh * __init__.py", bash.oneLineCardSummary(res))
+        val screen = Interaction("s", kind = "screen", dialog = ScreenDialog(question = "Run `ls *.go`?"))
+        assertEquals("Run `ls *.go`?", screen.oneLineCardSummary(res))
+        val plan = Interaction("pl", kind = "plan", plan = "## **Support** HEIC\n1. Use `sips`")
+        assertEquals("Support HEIC", plan.oneLineCardSummary(res))
     }
 
     /** #4338 A1: Needs You is one row per waiting session, as iOS's `AgentsNeedsYou` and the tab's badge count them. */
