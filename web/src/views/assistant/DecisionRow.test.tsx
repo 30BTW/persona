@@ -1192,8 +1192,9 @@ describe("a decision in the Needs you tray", () => {
     await mount();
     const detail = row().querySelector<HTMLElement>("[data-decision-question]")!;
     const background = row().querySelector<HTMLElement>("[data-decision-background]")!;
-    expect(detail.textContent).toBe(question);
-    expect(background.textContent).toBe(ask.background);
+    // Markdown keeps the paragraphs; textContent normalizes the breaks between them.
+    expect(detail.textContent?.replace(/\s+/g, " ").trim()).toBe(question.replace(/\s+/g, " ").trim());
+    expect(background.textContent?.trim()).toBe(ask.background!.trim());
     expect(detail.className).not.toMatch(/line-clamp/);
     expect(background.className).not.toMatch(/line-clamp/);
     expect(row().querySelector("[data-decision-expand]")).toBeNull();
@@ -1268,6 +1269,133 @@ describe("a decision in the Needs you tray", () => {
     const opener = evidence.querySelector<HTMLButtonElement>('button[aria-label*="Desktop light"]')!;
     act(() => opener.click());
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"] img[src="https://example.com/desktop-light.png"]')).not.toBeNull());
+  });
+
+  // The card's inverted pyramid: the decision, then its way in and risk, then what changed, then the
+  // folded review detail, so a 1,000-word review log cannot push the new fact and the buttons to the bottom.
+  it("leads with the decision, its links and risk, then the new context, then the folded review detail", async () => {
+    ask = {
+      ...decision,
+      headline: "Ship the 10% rollout today?",
+      detail: [
+        "## Independent review",
+        "- Canary all green",
+        "- Error rate 0.1%",
+        "- Rollback tested",
+        "",
+        "Earlier decision: Ship after the freeze（选择卡 ix_492c8349db5b）",
+        "",
+        "What changed: **canary has been green for two hours** and the freeze ended",
+      ].join("\n"),
+      link: "https://github.com/nwverse/persona/pull/85",
+      why_owner: "irreversible",
+      default: "never",
+      deadline: undefined,
+    };
+    await mount();
+    const ordered = [...row().querySelectorAll("[data-decision-question], [data-decision-links], [data-decision-context], [data-decision-detail]")];
+    expect(ordered.map((el) =>
+      el.hasAttribute("data-decision-question") ? "question"
+        : el.hasAttribute("data-decision-links") ? "links"
+          : el.hasAttribute("data-decision-context") ? "context" : "detail")).toEqual(["question", "links", "context", "detail"]);
+    expect(row().querySelector<HTMLElement>("[data-decision-question]")!.textContent).toBe(ask.headline);
+    // the way in and the risk sit directly under the decision, in the links row
+    expect(row().querySelector<HTMLAnchorElement>('[data-decision-links] a[data-decision-link="external"]')!.textContent).toBe("PR #85");
+    expect(row().querySelector("[data-decision-links] [data-decision-mark]")!.textContent).toBe(t("assistant-decisionrow.irreversible"));
+    // what changed is bold markdown, always visible, and never carries the internal card id
+    const changed = row().querySelector<HTMLElement>("[data-decision-new-context]")!;
+    expect(changed.querySelector("strong")!.textContent).toBe("canary has been green for two hours");
+    expect(changed.textContent).not.toContain("ix_492c8349db5b");
+    const prior = row().querySelector<HTMLElement>("[data-decision-prior-decision]")!;
+    expect(prior.textContent).toContain("Ship after the freeze");
+    expect(prior.textContent).not.toContain("选择卡");
+    // the detail starts folded into one bar naming its heading and item count
+    const toggle = row().querySelector<HTMLButtonElement>("[data-decision-evidence-toggle]")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("Independent review");
+    expect(toggle.textContent).toContain(t("assistant-decisionrow.detail_items", { count: 3 }));
+    expect(row().querySelector("[data-decision-detail] li")).toBeNull();
+    act(() => toggle.click());
+    await vi.waitFor(() => {
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(row().querySelectorAll("[data-decision-detail] li")).toHaveLength(3);
+    });
+    expect(row().querySelector("[data-decision-detail]")!.textContent).not.toContain("What changed");
+    expect(posts).toHaveLength(0);
+  });
+
+  it("shows a short plain explanation whole, with no fold bar at all (PR #22425)", async () => {
+    ask = { ...decision, headline: "Should we proceed?", detail: "The canary is green and nothing else changed." };
+    await mount();
+    expect(row().querySelector("[data-decision-evidence-toggle]")).toBeNull();
+    expect(row().querySelector('[data-testid="decision-evidence-expand"]')).toBeNull();
+    const detail = row().querySelector<HTMLElement>("[data-decision-detail]")!;
+    expect(detail.textContent).toBe("The canary is green and nothing else changed.");
+    expect(detail.className).not.toMatch(/line-clamp|question-body-preview/);
+  });
+
+  it("folds long structured evidence without a context summary into a faded preview", async () => {
+    ask = {
+      ...decision,
+      headline: "Ship the rollout?",
+      detail: ["## Verification", "- Alpha", "- Beta", "- Gamma", "- Delta", "- Epsilon", "- Zeta"].join("\n"),
+    };
+    await mount();
+    const toggle = row().querySelector<HTMLButtonElement>('[data-testid="decision-evidence-expand"]')!;
+    expect(toggle).not.toBeNull();
+    expect(toggle.textContent).toBe(t("ui-disclosure.full_text"));
+    expect(row().querySelector("[data-decision-detail]")!.textContent).toContain("Verification");
+    act(() => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toBe(t("ui-disclosure.show_less"));
+    expect(row().querySelector("[data-decision-evidence-toggle]")).toBeNull();
+  });
+
+  it("restores literal \\n in decision prose before drawing its Markdown", async () => {
+    ask = { ...decision, headline: "Release?", detail: "## Review\\n- canary green\\n- rollback tested\\n- error 0.1%" };
+    await mount();
+    const detail = row().querySelector<HTMLElement>("[data-decision-detail]")!;
+    expect(detail.textContent).toContain("Review");
+    expect(detail.querySelectorAll("li")).toHaveLength(3);
+    expect(row().querySelector("[data-decision-detail]")!.textContent).not.toContain("\\n");
+  });
+
+  it("keeps fenced code as code, not as headings or list markers", async () => {
+    ask = { ...decision, headline: "Inspect the output?", detail: '## Review\n```json\n{"ok": true}\n```\n- alpha\n- beta\n- gamma' };
+    await mount();
+    const code = row().querySelector<HTMLElement>("[data-decision-detail] pre code")!;
+    expect(code.textContent).toContain('{"ok": true}');
+    expect(row().querySelectorAll("[data-decision-detail] li")).toHaveLength(3);
+  });
+
+  it("keeps the safe Markdown subset: no raw HTML, no javascript link, comparison signs intact", async () => {
+    ask = { ...decision, headline: "Compare x > 2?", detail: "The check is <script>alert(1)</script> [safe](javascript:alert(1)) and x > 2 holds." };
+    await mount();
+    const detail = row().querySelector<HTMLElement>("[data-decision-detail]")!;
+    expect(detail.querySelector("script")).toBeNull();
+    expect(detail.querySelector('a[href^="javascript"]')).toBeNull();
+    expect(detail.textContent).toContain("x > 2 holds.");
+  });
+
+  it("reads the English and Japanese context labels while the UI is in another language, and resets the fold for a new round", async () => {
+    ask = { ...decision, headline: "Ship?", detail: "## Review\n- one\n- two\n- three\n\nEarlier decision: Wait\n\nWhat changed: canary green" };
+    await mount();
+    expect(row().querySelector("[data-decision-context]")!.textContent).toContain(t("assistant-decisionrow.context_changed"));
+    expect(row().querySelector("[data-decision-prior-decision]")!.textContent).toContain("Wait");
+    // The row is a new round's when asked_at changes: its evidence fold starts closed again.
+    act(() => root.unmount());
+    host.remove();
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root.render(<DecisionRow todo={todo} ask={ask!} />));
+    const first = host.querySelector<HTMLButtonElement>("[data-decision-evidence-toggle]")!;
+    act(() => first.click());
+    await vi.waitFor(() => expect(first.getAttribute("aria-expanded")).toBe("true"));
+    act(() => root.render(<DecisionRow todo={todo} ask={{ ...ask!, asked_at: "2026-11-11T09:00:00Z", detail: "## Next round\n- one\n- two\n- three\n\n変わったこと：still green" }} />));
+    const next = host.querySelector<HTMLButtonElement>("[data-decision-evidence-toggle]")!;
+    expect(next.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("[data-decision-new-context]")!.textContent).toContain("still green");
   });
 });
 

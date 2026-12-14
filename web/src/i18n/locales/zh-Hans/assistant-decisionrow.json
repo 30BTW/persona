@@ -52,5 +52,9 @@
   "source_from_main": "来自主对话，{date}",
   "source_from_other": "来自和 Persona 的一个对话，{date}",
   "source_stands": "现状：{stands}",
-  "source_said": "{head}：“{said}”"
+  "source_said": "{head}：“{said}”",
+  "context_changed": "新情况",
+  "context_prior": "此前决定",
+  "review_details": "复核详情",
+  "detail_items": "{count} 项"
 }

@@ -146,7 +146,7 @@ describe("a brief item", () => {
     const detail = "Review the screenshot and preserve the current actions. ".repeat(12);
     drawDecision({ id: "long-detail", title: "Release", detail, waited_s: 0, asked_at: ASKED });
     const description = host.querySelector("[title]");
-    expect(host.textContent).toContain(detail);
+    expect(host.textContent?.replace(/\s+/g, " ")).toContain(detail.replace(/\s+/g, " ").trim());
     expect(host.querySelector(".line-clamp-4")).toBeNull();
     expect(description?.getAttribute("title")).not.toBe(detail);
   });

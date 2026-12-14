@@ -52,5 +52,9 @@
   "source_from_main": "From the main conversation, {date}",
   "source_from_other": "From a conversation with Persona, {date}",
   "source_stands": "Where it stands: {stands}",
-  "source_said": "{head}: “{said}”"
+  "source_said": "{head}: “{said}”",
+  "context_changed": "What changed",
+  "context_prior": "Earlier decision",
+  "review_details": "Review details",
+  "detail_items": "{count} items"
 }

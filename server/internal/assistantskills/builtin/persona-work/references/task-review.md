@@ -26,7 +26,10 @@
 
 ## `needs_user`
 
-- `headline` (preferred, up to 120 characters): the concise core question for the first screen. `reason` is its legacy alias; more than 120 characters splits into a collapsed panel. Put long rationale or metrics in `evidence_detail` (up to 2000 characters, shown collapsed).
+- `headline` (preferred, up to 120 characters): one sentence naming the decision itself for the first screen (for example "Ship the 10% rollout today?"), not a review log or verification narration. `reason` is its legacy alias; more than 120 characters splits into a collapsed panel.
+- `new_context` is the owner's TL;DR, two or three short lines: what changed since the earlier position and the key numbers or risk that makes the decision due now. Do not paste the whole review there.
+- `evidence_detail` (up to 2000 characters) holds the supporting detail under the decision: short Markdown points with real line breaks (a `##` heading and `-` bullets), not one unbroken paragraph. Never write internal card or interaction ids (`ix_…`), raw JSON, tool names or other internal identifiers into the owner-facing text.
+- Put long rationale or metrics in `evidence_detail`, after the concise `new_context`; the card shows the new context first and keeps the detail folded.
 - `visual_evidence` (optional, `needs_user` only, shown inside the collapsed panel without pushing action buttons off the mobile first screen):
   - `screenshots` (up to 4): `{label?, caption?, img_key?, path?, machine_id?, preview_url?}` — at least one of `img_key` (pre-uploaded Feishu key), `path` (PNG/JPEG/WebP/GIF `<= 5 MiB`, canonical absolute path strictly inside a task-bound agent's non-root `Cwd` or configured artifact root; no `~` or `..`), or `preview_url` (`http`/`https`). Upload or file errors degrade gracefully to `preview_url` or a note without blocking card delivery; privacy-blocked tasks never upload screenshots.
   - `metrics` (up to 8): `{metric, before?, after?, delta?, status?}` (`before` or `after` required; `status`: `improved`, `regressed`, `unchanged`, `pass`, `fail`, `warn`).
