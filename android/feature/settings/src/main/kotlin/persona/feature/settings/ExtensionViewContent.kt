@@ -81,7 +81,16 @@ internal class ExtensionViewHandle(
     /** UI version 6: a date, time or datetime field was tapped: its picker opens. */
     val pick: (ExtensionViewItem) -> Unit = {},
     val bind: ((String, JsonElement) -> Unit)? = null,
-)
+) {
+    private val folds = mutableMapOf<String, MutableState<Boolean>>()
+
+    fun fold(section: ExtensionViewSection, index: Int): MutableState<Boolean>? {
+        if (section.collapsible != true) return null
+        val id = section.key ?: "section:$index"
+        return nativeLocal?.slot(id, "section-fold") { section.collapsed == true }
+            ?: folds.getOrPut(id) { mutableStateOf(section.collapsed == true) }
+    }
+}
 
 /**
  * The view's dialogs (a button's confirm, a choice field's choices) and the way its buttons go: an action's toast
@@ -95,6 +104,7 @@ internal fun rememberExtensionView(model: ExtensionViewModel, appLink: (String) 
                                    onOpenTarget: ((AssistantOpenTarget) -> Unit)? = null): ExtensionViewHandle {
     val scope = rememberCoroutineScope()
     val feedback = LocalAppFeedback.current
+    val copy by rememberUpdatedState(extensionCopy())
     val uri = LocalUriHandler.current
     val res = LocalResources.current
     val state by model.state.collectAsState()
@@ -110,6 +120,7 @@ internal fun rememberExtensionView(model: ExtensionViewModel, appLink: (String) 
     val openTarget by rememberUpdatedState(onOpenTarget)
     val open: (String) -> Unit = { url -> if (!routes(url) && ExtensionViewText.isHttps(url)) { val _ = runCatching { uri.openUri(url) } } }
     fun show(outcome: ExtensionActionOutcome) {
+        outcome.copy?.let(copy)
         outcome.toast?.let { feedback?.notice(it) }
         outcome.error?.let { feedback?.notice(it.text(res)) }
         outcome.openTarget?.let { target -> openTarget?.invoke(target) }
@@ -145,7 +156,8 @@ internal fun rememberExtensionView(model: ExtensionViewModel, appLink: (String) 
             tab = { value -> scope.launch { show(model.tab(value)) } },
             review = review,
             change = { control, value ->
-                if (!control.action.confirm.isNullOrBlank()) confirmingControl = control to value
+                if (control.action.copy != null) run(control.action)
+                else if (!control.action.confirm.isNullOrBlank()) confirmingControl = control to value
                 else { model.hold(control.name, value); scope.launch { show(model.change(control, value)) } }
             },
             hold = model::hold,
@@ -227,10 +239,12 @@ internal fun LazyListScope.extensionViewItems(key: String, state: ExtensionViewS
         val sectionKey = streamSectionKeys?.get(s)?.let { "$key-section-$it" } ?: "$key-s$s"
         val title = section.title?.takeIf { it.isNotBlank() }
         // UI version 8: the section's icon and link are drawn with its title; a section with neither, as before
-        if ((title != null || ExtensionColumns.head(section)) && showTitles) item("$sectionKey-title") {
-            SectionHead(section, state, handle.forNode?.invoke(streamSectionKeys?.get(s).orEmpty()) ?: handle)
+        val fold = handle.fold(section, s)
+        if (fold != null || (title != null || ExtensionColumns.head(section)) && showTitles) item("$sectionKey-title") {
+            SectionHead(section, state, handle.forNode?.invoke(streamSectionKeys?.get(s).orEmpty()) ?: handle, fold)
         }
         else if (position > 0) item("$sectionKey-gap") { Spacer(Modifier.padding(top = Tokens.Space.l)) }
+        if (fold?.value == true) return@forEachIndexed
         val drawable = section.items.filter { streamSectionKeys != null || ExtensionViewText.drawable(it) }
         val keys = if (streamSectionKeys != null) drawable.map { it.key!! } else ExtensionViewText.itemKeys(drawable)
         val visible = drawable.indices.filter { state.isVisible(drawable[it].visible) }
@@ -243,10 +257,10 @@ internal fun LazyListScope.extensionViewItems(key: String, state: ExtensionViewS
         var i = 0
         while (i < items.size) {
             val start = i
-            if (ExtensionViewText.grouped(items[i])) while (i < items.size && ExtensionViewText.grouped(items[i])) i++ else i++
+            i = ExtensionColumns.runEnd(section, items, start)
             val run = items.subList(start, i)
             // UI version 8: a section whose rows go side by side draws a run of them as one block of lines
-            if (ExtensionColumns.sideBySide(section) && ExtensionViewText.grouped(run.first())) {
+            if (ExtensionColumns.sideBySide(section) && ExtensionColumns.inRun(section, run.first())) {
                 val runKey = rowKey(start)
                 item("$runKey-lines") {
                     val moving = Modifier.itemMotion(this, PersonaTheme.reduceMotion, PersonaTheme.motion.standard)
@@ -530,17 +544,20 @@ internal fun ExtensionViewColumn(state: ExtensionViewState, handle: ExtensionVie
             view.title?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.headline, color = v35?.ink ?: palette.ink) }
             view.sections.filter { state.isVisible(it.visible) }.forEach { section ->
                 // UI version 8: the section's icon and link beside its title, and its rows side by side where there is room
-                if (ExtensionColumns.head(section)) SectionCardHead(section, state, handle)
+                val fold = rememberFold(section)
+                if (fold != null) SectionHead(section, state, handle, fold)
+                else if (ExtensionColumns.head(section)) SectionCardHead(section, state, handle)
                 else section.title?.takeIf { it.isNotBlank() }?.let {
                     Text(it, style = if (intelligent) type.micro else type.caption, color = v35?.ink3 ?: palette.ink2)
                 }
+                if (fold?.value == true) return@forEach
                 val items = state.visibleItems(section).filter(ExtensionViewText::drawable)
                 var i = 0
                 while (i < items.size) {
                     val start = i
-                    if (ExtensionViewText.grouped(items[i])) while (i < items.size && ExtensionViewText.grouped(items[i])) i++ else i++
+                    i = ExtensionColumns.runEnd(section, items, start)
                     val run = items.subList(start, i)
-                    if (ExtensionViewText.grouped(run.first()) && ExtensionColumns.sideBySide(section)) SideBySideRows(section, run, state, handle)
+                    if (ExtensionColumns.inRun(section, run.first()) && ExtensionColumns.sideBySide(section)) SideBySideRows(section, run, state, handle)
                     else if (ExtensionViewText.grouped(run.first())) JGroup(rows = run.map { item -> { GroupedItem(item, state, handle) } })
                     else run.forEach { StandaloneItem(it, state, handle, first = true) }
                 }
@@ -597,8 +614,11 @@ internal fun ExtensionCardContent(state: ExtensionViewState, handle: ExtensionVi
             val items = state.visibleItems(section).filter(ExtensionViewText::drawableOnCard)
             if (items.isEmpty() && section.footer.isNullOrBlank()) return@forEach
             // UI version 8: the section's icon and link beside its title, and its rows side by side where there is room
-            if (ExtensionColumns.head(section)) SectionCardHead(section, state, handle)
+            val fold = rememberFold(section)
+            if (fold != null) SectionHead(section, state, handle, fold)
+            else if (ExtensionColumns.head(section)) SectionCardHead(section, state, handle)
             else section.title?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.caption, color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (fold?.value == true) return@forEach
             if (ExtensionColumns.sideBySide(section)) CardLines(section, items, state, handle)
             else items.forEach { item -> CardItem(item, state, handle) }
             section.footer?.takeIf { it.isNotBlank() }?.let { Text(it, style = type.caption, color = palette.ink3) }
@@ -613,7 +633,7 @@ private fun CardLines(section: ExtensionViewSection, items: List<ExtensionViewIt
         val per = ExtensionColumns.perLine(section.columns, maxWidth)
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
             ExtensionColumns.lines(items, per).forEach { line ->
-                if (line.size == 1 && (line.first().type != "row" || per == 1)) CardItem(line.first(), state, handle)
+                if (line.size == 1 && (!ExtensionColumns.singleColumn(line.first()) || per == 1)) CardItem(line.first(), state, handle)
                 else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
                     line.forEach { item -> Box(Modifier.weight(1f)) { CardItem(item, state, handle) } }
                     repeat(per - line.size) { Spacer(Modifier.weight(1f)) }
@@ -678,7 +698,8 @@ private fun ReactiveItem(
     compact: Boolean = false,
 ) {
     val inherited = LocalReactiveViewModel.current
-    val model = handle.bind?.let { ReactiveViewModelState(state.viewModel, it) } ?: inherited
+    val model = handle.bind?.let { ReactiveViewModelState(state.viewModel, it) }
+        ?: if (handle.nativeLocal != null) inherited.copy(model = state.viewModel, interactive = false) else inherited
     CompositionLocalProvider(LocalReactiveViewModel provides model) {
         when (item.type) {
             "cell_strip" -> ExtensionCellStrip(item, modifier, compact)

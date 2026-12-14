@@ -17,6 +17,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import persona.core.contracts.GroupKeys
@@ -31,8 +33,10 @@ import persona.core.contracts.api.ExtensionManagement
 import persona.core.contracts.api.ExtensionUiContext
 import persona.core.contracts.api.ExtensionUiPlace
 import persona.core.contracts.api.ExtensionViewPush
+import persona.core.contracts.generated.ExtensionPushPresentation
 import persona.core.navigation.ExtensionUiRoute
 import persona.core.designsystem.*
+import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
 import persona.core.domain.views.AssistantOpenTarget
 import kotlinx.coroutines.CancellationException
@@ -47,6 +51,46 @@ import persona.core.contracts.generated.ExtensionNotifyAction
 // page (launcher_section). The UI slots of Settings › Extensions and a machine's page are in ExtensionSlots.kt.
 
 val LocalExtensionPageVisible = compositionLocalOf { true }
+
+internal val LocalExtensionSheetClose = compositionLocalOf<(() -> Unit)?> { null }
+
+@Composable
+internal fun ExtensionSheetClose() {
+    LocalExtensionSheetClose.current?.let { close ->
+        JIconButton(PersonaIcons.close, stringResource(persona.core.designsystem.R.string.designsystem_close), close)
+    }
+}
+
+@Composable
+internal fun extensionPush(
+    extensions: ExtensionManagement?,
+    destination: (ExtensionViewPush) -> ExtensionUiRoute?,
+    onPage: (ExtensionUiRoute) -> Unit,
+    onAsk: ((String) -> Unit)? = null,
+    onCompose: ((String, String?) -> Unit)? = null,
+    onSettings: ((String, String?) -> Unit)? = null,
+    onPhoneSettings: (() -> Unit)? = null,
+    onConversation: ((String, String) -> Unit)? = null,
+    onOpenTask: ((String) -> Unit)? = null,
+): (ExtensionViewPush) -> Unit {
+    var sheet by remember(extensions) { mutableStateOf<ExtensionUiRoute?>(null) }
+    sheet?.let { route ->
+        val close = { sheet = null }
+        JSheet(close, contentPadding = Tokens.Space.flush, bottomPadding = Tokens.Space.flush) {
+            CompositionLocalProvider(LocalViewModelStoreOwner provides rememberViewModelStoreOwner(),
+                LocalExtensionSheetClose provides close, LocalIsSidebarRoot provides false) {
+                ExtensionUiPage(extensions, route.extensionId, route.uiId, route.title, close, route.state, route.depth,
+                    manager = route.manager, onPush = { close(); onPage(it) }, onAsk = onAsk, onCompose = onCompose,
+                    onSettings = onSettings, onPhoneSettings = onPhoneSettings, onConversation = onConversation, onOpenTask = onOpenTask)
+            }
+        }
+    }
+    return { push ->
+        destination(push)?.let { route ->
+            if (push.presentation == ExtensionPushPresentation.Sheet && extensions != null) sheet = route else onPage(route)
+        }
+    }
+}
 
 /**
  * Settings › Extensions › one › a page it draws, or a nav page opened from the settings home; or (UI version 3) a page the
@@ -132,7 +176,7 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
     // Depth 0 is the sidebar root: the shell's sidebar button replaces Back (iOS sidebarRootPage). Deeper pages keep Back.
     // onPop and "Set Up with…" still call [onBack]. On a lone root that switches to the conversation (AppNavigator.back).
     val back = { conversations?.show(false); onBack() }
-    val barBack = if (depth == 0 && LocalIsSidebarRoot.current) null else back
+    val barBack = if (LocalExtensionSheetClose.current != null || depth == 0 && LocalIsSidebarRoot.current) null else back
     val notification = if (notificationActionToken == null) null else {
         val context = LocalContext.current
         val activity = context as? Activity
@@ -221,12 +265,10 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
     if (adapter != null && !nativeUnsupported) {
         require(adapter.session.identity.extension == extensionId && adapter.session.identity.contribution == uiId)
         // The bar hides Back at a regular-width root; a stream pop still leaves the page (onBack).
-        NativeExtensionStreamPage(adapter, title, back, showBack = barBack != null, onPush = { push ->
-            ExtensionViewText.pushed(extensionId, uiId, title, depth, push, binding?.manager ?: pageManager)?.let {
-                page?.show(false)
-                onPush(it)
-            }
-        }, presentations = owned?.presentations, onOpenTarget = routeOpenTarget, onPhoneSettings = onPhoneSettings)
+        val push = extensionPush(extensions, { ExtensionViewText.pushed(extensionId, uiId, title, depth, it, binding?.manager ?: pageManager) },
+            { page?.show(false); onPush(it) }, onAsk, onCompose, onSettings, onPhoneSettings, onConversation, onOpenTask)
+        NativeExtensionStreamPage(adapter, title, back, showBack = barBack != null, onPush = push,
+            presentations = owned?.presentations, onOpenTarget = routeOpenTarget, onPhoneSettings = onPhoneSettings)
         return
     }
     if (extensions == null) {
@@ -272,9 +314,9 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
                 true
             }
         }
-    }, onPush = { push ->
-        ExtensionViewText.pushed(extensionId, uiId, title, depth, push, pageManager)?.let { model.covered(); onPush(it) }
-    }, onPop = back, onOpenTarget = routeOpenTarget)
+    }, onPush = extensionPush(extensions, { ExtensionViewText.pushed(extensionId, uiId, title, depth, it, pageManager) },
+        { model.covered(); onPush(it) }, onAsk, onCompose, onSettings, onPhoneSettings, onConversation, onOpenTask),
+        onPop = back, onOpenTarget = routeOpenTarget)
     var notificationActionStarted by remember(model) { mutableStateOf(false) }
     LaunchedEffect(model, notification) {
         val execution = notification?.execution
@@ -293,7 +335,7 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
     val header = DashboardPages.headerTitle(extensionId, uiId, view?.title, title) { placeName }
     // UI version 8: a columns view takes the pane's whole width, as many columns of cards as it has room for
     ExtensionPageWidth(view) { columns, fullWidth ->
-        JListPage(title = header, onBack = barBack, largeTitle = false,
+        JListPage(title = header, onBack = barBack, largeTitle = false, actions = { ExtensionSheetClose() },
             refreshing = state.loading && view != null, onRefresh = { scope.launch { model.load(keepTyped = true) } }, fullWidth = fullWidth) {
             if (DashboardPages.showsOwner(extensionId, uiId)) item("page-owner") { DashboardOwnerLine() }
             if (nativeNotice) item("native-unsupported") { JNotice(stringResource(R.string.settings_ext_native_unsupported)) }
@@ -410,7 +452,8 @@ fun LauncherPage(machines: MachineManagement?, extensions: ExtensionManagement?,
         key(place.extension, place.id) {
             LaunchedEffect(model) { model.load() }
             KeepFresh(model, extensions?.uiEvents)
-            Triple(place, model.state.collectAsState().value, rememberExtensionView(model, onPush = { onOpen(ExtensionViewText.opened(place, it)) }))
+            Triple(place, model.state.collectAsState().value, rememberExtensionView(model,
+                onPush = extensionPush(extensions, { ExtensionViewText.opened(place, it) }, onOpen)))
         }
     }
     fun reload() = scope.launch {

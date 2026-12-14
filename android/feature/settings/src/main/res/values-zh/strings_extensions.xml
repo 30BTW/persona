@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_ext_copy_failed">无法复制到剪贴板</string>
+    <string name="settings_ext_section">分区</string>
     <string name="settings_ext_dep_ok">已满足</string>
     <string name="settings_ext_dep_missing">未安装</string>
     <string name="settings_ext_dep_disabled">需要先启用</string>

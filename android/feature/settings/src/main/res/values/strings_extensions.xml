@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Settings › Extensions and the extensions' pages (English is the fallback, docs/protocol/i18n.md); values-zh and values-ja hold the same keys. -->
 <resources>
+    <string name="settings_ext_copy_failed">Couldn’t copy to the clipboard</string>
+    <string name="settings_ext_section">Section</string>
     <string name="settings_ext_dep_ok">Met</string>
     <string name="settings_ext_dep_missing">Not installed</string>
     <string name="settings_ext_dep_disabled">Turn it on first</string>

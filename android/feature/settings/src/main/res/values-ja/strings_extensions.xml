@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_ext_copy_failed">クリップボードにコピーできませんでした</string>
+    <string name="settings_ext_section">セクション</string>
     <string name="settings_ext_dep_ok">満たしています</string>
     <string name="settings_ext_dep_missing">未インストール</string>
     <string name="settings_ext_dep_disabled">先に有効化が必要</string>

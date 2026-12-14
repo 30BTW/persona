@@ -39,7 +39,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
+import persona.core.contracts.generated.ExtensionCopyAction
 import persona.core.domain.views.ViewExpr
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.intellij.markdown.MarkdownElementTypes
@@ -59,7 +59,7 @@ import kotlin.math.roundToLong
 // renderer is in ExtensionViewContent.kt; the pages that hold one are in ExtensionUiScreen.kt.
 
 /** Whether [ExtensionViewAction] triggers a server callback, a pushed page, a validated local open target, or a local v14 `set`. */
-internal fun ExtensionViewAction.hasTarget(): Boolean = id.isNotEmpty() || push != null || !open.isNullOrEmpty() || !set.isNullOrEmpty()
+internal fun ExtensionViewAction.hasTarget(): Boolean = copy != null || id.isNotEmpty() || push != null || !open.isNullOrEmpty() || !set.isNullOrEmpty()
 
 internal object ExtensionViewText {
     /** The four tones an extension may give, as the app's role colours; anything else is neutral. */
@@ -1029,6 +1029,7 @@ internal data class ExtensionViewState(
     val sending: Set<String> = emptySet(),
     /** Some hosts keep view bindings separate from the wire page. */
     val visibilityModel: Map<String, JsonElement>? = null,
+    val edited: Set<String> = emptySet(),
 ) {
     val viewModel: Map<String, JsonElement> get() = visibilityModel ?: view?.model.orEmpty()
     fun isVisible(visible: JsonElement?): Boolean = visible == null || ViewExpr.evalBoolean(visible, viewModel)
@@ -1053,6 +1054,7 @@ internal data class ExtensionActionOutcome(
     val push: ExtensionViewPush? = null,
     val pop: Boolean = false,
     val openTarget: AssistantOpenTarget? = null,
+    val copy: ExtensionCopyAction? = null,
 )
 
 /**
@@ -1102,9 +1104,29 @@ internal class ExtensionViewModel(
         return ExtensionUiResult(conversation = intent)
     }
 
-    private fun retainedValues(view: ExtensionView, state: ExtensionViewState): Map<String, String> {
-        val fresh = ExtensionViewText.fields(view)
-        return fresh + state.values.filterKeys { it in fresh || it == view.filter?.name }
+    private fun ExtensionViewState.withSnapshot(next: ExtensionView, resetThrough: ExtensionViewState? = null): ExtensionViewState {
+        val fresh = ExtensionViewText.fields(next)
+        fun inputs(page: ExtensionView?) = page?.sections.orEmpty().flatMap { it.items }
+            .filter { it.name in edited }.associate { it.name to (it.type to it.kind) }
+        val previous = inputs(view)
+        val incoming = inputs(next)
+        val drafts = values.filter { (name, value) ->
+            name in edited && (name in fresh || name == next.filter?.name) && previous[name] == incoming[name] &&
+                resetThrough?.values?.get(name) != value
+        }
+        return copy(view = ExtensionCodeReview.keepLoaded(view, next), values = fresh + drafts, edited = drafts.keys,
+            visibilityModel = next.bindFields(next.model.orEmpty(), drafts))
+    }
+
+    private fun ExtensionViewState.withItems(items: List<ExtensionViewItem>): ExtensionViewState {
+        val page = view ?: return this
+        val next = ExtensionCodeReview.patchView(page, items)
+        if (next === page) return this
+        val keys = items.mapNotNull { it.key }.toSet()
+        val changedFields = items.any { it.type == "field" } || page.sections.any { section ->
+            section.items.any { it.type == "field" && it.key in keys }
+        }
+        return if (changedFields) withSnapshot(next) else copy(view = next)
     }
 
     /**
@@ -1113,15 +1135,16 @@ internal class ExtensionViewModel(
      * fields the new view still has, as on the web and iOS; the first draw, Retry, pull to refresh and a press that answers
      * nothing take the extension's values.
      */
-    suspend fun load(keepTyped: Boolean = false) {
+    suspend fun load(keepTyped: Boolean = false) = loadSnapshot(state.value.takeUnless { keepTyped })
+
+    private suspend fun loadSnapshot(resetThrough: ExtensionViewState?) {
         if (state.value.loading) return
         mutable.update { it.copy(loading = true) }
         try {
             val view = pageRequest { api.renderUi(extension, ui, context, currentState()) }
             // drawn again for the same page: the diffs loaded since stay (UI version 5)
             mutable.update {
-                it.copy(view = ExtensionCodeReview.keepLoaded(it.view, view), values = if (keepTyped) retainedValues(view, it) else ExtensionViewText.fields(view),
-                    error = null, failure = null, unsupported = false)
+                it.withSnapshot(view, resetThrough).copy(error = null, failure = null, unsupported = false)
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: ExtensionUiUnsupported) { mutable.update { it.copy(unsupported = true, error = null) } }
@@ -1180,11 +1203,13 @@ internal class ExtensionViewModel(
         return outcome
     }
 
-    fun edit(name: String, value: String) = mutable.update { it.copy(values = it.values + (name to value)) }
+    fun edit(name: String, value: String) = mutable.update { state ->
+        state.copy(values = state.values + (name to value), edited = state.edited + name,
+            visibilityModel = state.view?.bindFields(state.viewModel, mapOf(name to value)))
+    }
 
     fun bind(name: String, value: JsonElement) = mutable.update { state ->
-        val view = state.view ?: return@update state
-        state.copy(view = view.copy(model = JsonObject(ViewExpr.applyControlBind(state.viewModel, name, value))))
+        state.copy(visibilityModel = ViewExpr.applyControlBind(state.viewModel, name, value))
     }
 
     /** The latest value waiting for a control whose change is on its way (sent once that one is back). */
@@ -1199,6 +1224,7 @@ internal class ExtensionViewModel(
      * extension's value); nothing back draws the page again; a failure puts back the extension's last value.
      */
     suspend fun change(control: persona.core.contracts.api.ExtensionRowControl, value: String): ExtensionActionOutcome {
+        control.action.copy?.let { return ExtensionActionOutcome(copy = it) }
         val name = control.name.takeIf { it.isNotEmpty() } ?: return ExtensionActionOutcome()
         if (control.action.id.isEmpty()) return ExtensionActionOutcome()
         hold(name, value)
@@ -1227,9 +1253,9 @@ internal class ExtensionViewModel(
         val nextView = result.view
         when {
             nextView != null -> mutable.update { s ->
-                s.copy(view = ExtensionCodeReview.keepLoaded(s.view, nextView), values = retainedValues(nextView, s), error = null, drawnAt = now())
+                s.withSnapshot(nextView).copy(error = null, drawnAt = now())
             }
-            result.items.isNotEmpty() -> mutable.update { s -> s.copy(view = s.view?.let { ExtensionCodeReview.patchView(it, result.items) }) }
+            result.items.isNotEmpty() -> mutable.update { it.withItems(result.items) }
             result.conversation == null && result.toast == null && result.openUrl == null && result.push == null && !result.pop -> redraw()
         }
         ExtensionActionOutcome(result.toast?.takeIf { it.isNotBlank() }, result.openUrl?.takeIf(opens), push = result.push, pop = result.pop)
@@ -1242,7 +1268,7 @@ internal class ExtensionViewModel(
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { return }
         mutable.update { s ->
-            s.copy(view = ExtensionCodeReview.keepLoaded(s.view, view), values = retainedValues(view, s), drawnAt = now())
+            s.withSnapshot(view).copy(drawnAt = now())
         }
     }
 
@@ -1263,16 +1289,17 @@ internal class ExtensionViewModel(
      * keeping what is being typed into its fields; [before] marks the state while it goes, [loadingMore] the section
      * spinning. An answer that a later one has overtaken is dropped.
      */
-    internal suspend fun quietly(id: String, values: Map<String, String>, loadingMore: Int? = null,
+    internal suspend fun quietly(action: ExtensionViewAction, values: Map<String, String>, loadingMore: Int? = null,
                                  before: (ExtensionViewState) -> ExtensionViewState): ExtensionActionOutcome {
+        action.copy?.let { return ExtensionActionOutcome(copy = it) }
         val ask = ++asked
         mutable.update { before(it).copy(loadingMore = loadingMore ?: it.loadingMore) }
         return try {
-            val result = actionResult(id, values)
+            val result = actionResult(action.id, values)
             if (ask == asked) result.view?.let { view ->
                 mutable.update { s ->
                     // What was typed stays; the view's new fields come in with its values.
-                    s.copy(view = ExtensionCodeReview.keepLoaded(s.view, view), values = retainedValues(view, s), error = null, drawnAt = now())
+                    s.withSnapshot(view).copy(error = null, drawnAt = now())
                 }
             }
             ExtensionActionOutcome(result.toast?.takeIf { it.isNotBlank() }, result.openUrl?.takeIf(opens), push = result.push, pop = result.pop)
@@ -1286,14 +1313,14 @@ internal class ExtensionViewModel(
      * comes near): sent with the action's own [values]; its components go in place, a new view replaces the page keeping
      * what is typed. Says what was answered; null when it failed.
      */
-    suspend fun fetch(action: ExtensionViewAction, values: Map<String, String>): ExtensionUiResult? = try {
+    suspend fun fetch(action: ExtensionViewAction, values: Map<String, String>): ExtensionUiResult? = if (action.copy != null) null else try {
         val result = actionResult(action.id, values + action.values.orEmpty())
         val view = result.view
         when {
             view != null -> mutable.update { s ->
-                s.copy(view = ExtensionCodeReview.keepLoaded(s.view, view), values = retainedValues(view, s), drawnAt = now())
+                s.withSnapshot(view).copy(drawnAt = now())
             }
-            result.items.isNotEmpty() -> mutable.update { s -> s.copy(view = s.view?.let { ExtensionCodeReview.patchView(it, result.items) }) }
+            result.items.isNotEmpty() -> mutable.update { it.withItems(result.items) }
         }
         result
     } catch (cancelled: CancellationException) { throw cancelled }
@@ -1304,11 +1331,10 @@ internal class ExtensionViewModel(
      * submits. A new view replaces the page; nothing back draws it again.
      */
     suspend fun press(action: ExtensionViewAction, values: Map<String, String>? = null): ExtensionActionOutcome {
+        action.copy?.let { return ExtensionActionOutcome(copy = it) }
         action.set?.let { mutations ->
             mutable.update { state ->
-                val view = state.view
-                val model = view?.model ?: return@update state
-                state.copy(view = view.copy(model = JsonObject(ViewExpr.applySet(model, mutations))))
+                state.copy(visibilityModel = ViewExpr.applySet(state.viewModel, mutations))
             }
             return ExtensionActionOutcome()
         }
@@ -1328,13 +1354,15 @@ internal class ExtensionViewModel(
             val result = actionResult(action.id, ExtensionViewText.sent(action, current.values, values))
             val nextView = result.view
             when {
-                nextView != null -> mutable.update { it.copy(view = ExtensionCodeReview.keepLoaded(it.view, nextView),
-                    values = if (result.conversation != null) retainedValues(nextView, it) else ExtensionViewText.fields(nextView),
-                    error = null, drawnAt = now()) }
+                nextView != null -> mutable.update { it.withSnapshot(nextView, current.takeIf { result.conversation == null })
+                    .copy(error = null, drawnAt = now()) }
                 // UI version 5: components in place, or lines for a diff, say enough
-                result.items.isNotEmpty() -> mutable.update { s -> s.copy(view = s.view?.let { ExtensionCodeReview.patchView(it, result.items) }) }
+                result.items.isNotEmpty() -> mutable.update { it.withItems(result.items) }
                 result.lines != null -> Unit
-                result.conversation == null && result.toast == null && result.openUrl == null && result.push == null && !result.pop -> { mutable.update { it.copy(acting = null) }; load() }
+                result.conversation == null && result.toast == null && result.openUrl == null && result.push == null && !result.pop -> {
+                    mutable.update { it.copy(acting = null) }
+                    loadSnapshot(current)
+                }
             }
             ExtensionActionOutcome(result.toast?.takeIf { it.isNotBlank() }, result.openUrl?.takeIf(opens), push = result.push, pop = result.pop)
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -1358,7 +1386,7 @@ internal suspend fun ExtensionViewModel.search(query: String): ExtensionActionOu
         put("q", query)
         view.filter?.takeIf { it.name.isNotEmpty() }?.let { f -> (state.value.values[f.name] ?: f.value)?.let { put(f.name, it) } }
     }
-    return quietly(search.id, values) { it.copy(query = query) }
+    return quietly(search, values) { it.copy(query = query) }
 }
 
 /** The filter beside the search box was set to [value]: its action with `{name: value}` and the search's `q`. */
@@ -1371,14 +1399,14 @@ internal suspend fun ExtensionViewModel.filter(value: String): ExtensionActionOu
         q?.let { put("q", it) }
     }
     edit(filter.name, value)
-    return quietly(filter.action.id, values) { it }
+    return quietly(filter.action, values) { it }
 }
 
 /** The end of section [index] came on screen, or its "Load more" was tapped: its action, once until the answer is back. */
 internal suspend fun ExtensionViewModel.more(index: Int, section: ExtensionViewSection): ExtensionActionOutcome {
     val action = section.more?.action?.takeIf { it.id.isNotEmpty() } ?: return ExtensionActionOutcome()
     if (state.value.loadingMore != null || state.value.loading) return ExtensionActionOutcome()
-    return quietly(action.id, emptyMap(), loadingMore = index) { it }
+    return quietly(action, emptyMap(), loadingMore = index) { it }
 }
 
 internal data class ExtensionPlacesState(
@@ -1429,7 +1457,7 @@ internal suspend fun ExtensionViewModel.tab(value: String): ExtensionActionOutco
         view.filter?.takeIf { it.name.isNotEmpty() }?.let { f -> (state.value.values[f.name] ?: f.value)?.let { put(f.name, it) } }
     }
     edit(tabs.name, value)
-    return quietly(tabs.action.id, values) { it }
+    return quietly(tabs.action, values) { it }
 }
 
 /**

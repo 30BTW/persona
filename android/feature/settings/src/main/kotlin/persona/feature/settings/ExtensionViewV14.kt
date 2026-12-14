@@ -100,6 +100,19 @@ internal data class ReactiveViewModelState(
 
 internal val LocalReactiveViewModel = staticCompositionLocalOf { ReactiveViewModelState() }
 
+internal fun ExtensionView.bindFields(model: Map<String, JsonElement>, drafts: Map<String, String>): Map<String, JsonElement> {
+    if (drafts.isEmpty()) return model
+    var result = model
+    for (section in sections) for (item in section.items) {
+        val binding = item.bind ?: continue
+        if (item.type != "field" || item.kind == "secret") continue
+        val value = drafts[item.name] ?: continue
+        val input = if (item.kind == "toggle") JsonPrimitive(value == "true") else JsonPrimitive(value)
+        result = ViewExpr.applyControlBind(result, binding, input)
+    }
+    return result
+}
+
 /** True when rendering inside a unified v3.5 borderless flat editorial card container. */
 internal val LocalIntelligentCardSurface = staticCompositionLocalOf { false }
 

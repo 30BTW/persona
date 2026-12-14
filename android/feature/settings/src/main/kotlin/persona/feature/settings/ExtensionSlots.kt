@@ -296,7 +296,7 @@ internal fun rememberExtensionCards(
                             true
                         } else false
                     },
-                    onPush = { onOpen(ExtensionViewText.opened(place, it)) })) { scope.launch { model.load() } }
+                    onPush = extensionPush(slots.api as? ExtensionManagement, { ExtensionViewText.opened(place, it) }, onOpen))) { scope.launch { model.load() } }
         }
     }
 }
@@ -323,7 +323,7 @@ fun rememberMachineExtensionSections(slots: ExtensionSlots?, machineId: String,
             LaunchedEffect(model) { model.load() }
             KeepFresh(model, slots.invalidations)
             Triple(place to model, model.state.collectAsState().value,
-                rememberExtensionView(model, onPush = { onOpen(ExtensionViewText.opened(place, it)) }))
+                rememberExtensionView(model, onPush = extensionPush(slots.api as? ExtensionManagement, { ExtensionViewText.opened(place, it) }, onOpen)))
         }
     }
     return {
