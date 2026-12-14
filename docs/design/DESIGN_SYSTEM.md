@@ -312,6 +312,9 @@ A media stage has a radius proportional to its width, so its corners keep their 
 (`--radius-stage`, 8% of the side: about 6 px on the voice call's 72 px avatar tile in a short Picture-in-Picture strip;
 #29853).
 
+A square icon tile uses `rounded-tile` (`--radius-tile`, 25% of the side). The 28 px extension offer tile has a 7 px
+radius, consistent with the other logo tiles' 7/9/11 px radii. Role icons from 16–28 px have 4–7 px radii (#31728).
+
 ### 2.5 Sizes
 
 `Theme.Size` (`apple/Shared/Design/Theme.swift:457-570`) always goes through `scaledFrame`.

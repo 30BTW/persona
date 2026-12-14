@@ -41,11 +41,7 @@ export function RpgRoleIcon({
   const rpgRole = SLOT_TO_RPG_ROLE[slot];
   const src = useRoleIconSrc(slot);
   const label = title ?? rpgRoleLabel(slot);
-  const frameClass = size <= 16
-    ? "rounded-[4px] p-[1px]"
-    : size >= 24
-      ? "rounded-[6px] p-[1px]"
-      : "rounded-[5px] p-[1.5px]";
+  const framePadding = size <= 16 || size >= 24 ? "p-[1px]" : "p-[1.5px]";
   return (
     <img
       src={src}
@@ -60,8 +56,8 @@ export function RpgRoleIcon({
       data-role-slot={slot}
       style={{ width: size, height: size, imageRendering: "auto" }}
       className={cx(
-        "box-border inline-block shrink-0 select-none bg-ink/[0.07] object-contain ring-1 ring-inset ring-line/70",
-        frameClass,
+        "box-border inline-block shrink-0 select-none rounded-tile bg-ink/[0.07] object-contain ring-1 ring-inset ring-line/70",
+        framePadding,
         className,
       )}
     />

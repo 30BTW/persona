@@ -370,6 +370,9 @@
   /* A media stage (the voice call's avatar frame): a share of its own width, so its corners keep their look as it
      resizes (about 24 px on the 304 px stage, 9 px on the 112 px compact one) and match the page's larger surfaces. */
   --radius-stage: 8%;
+  /* A square icon tile: a quarter of its side, so its corners follow its size (7 px on a 28 px extension logo tile,
+     4/5/6 px on 16/20/24 px role icons). */
+  --radius-tile: 25%;
   /* The sidebar's own two corners, for the sidebar only (docs/design/DESIGN_SYSTEM.md 2.4): a row and its highlight,
      and the fill a group of rows sits on (the row's 7 px plus the fill's 4 px padding, concentric). */
   --radius-row: 7px;
