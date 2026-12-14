@@ -1,10 +1,11 @@
 // Package rulebooks is the assistant's managed rulebooks (docs/assistant/rulebooks.md): the assistant.rulebooks and
 // assistant.factbooks settings, the extensions' managed calls (list, write, withdraw) with their writer checks and the
 // factbooks component's dispatch, the rulebook_read tool, the rendering every reader shares, and the read-only copies
-// a computer's node keeps of a rulebook. It moved out of the root package as one component (docs/server/architecture.md
-// "The assistant root package"): it reaches the rest of the assistant only through its Host, and the root reaches it
-// only through its exported methods. A leader's rulebooks in its context stay in the root (leader_rulebooks.go), which
-// reads them through the root's forwarders in rulebooks_wire.go.
+// a computer's node keeps of a rulebook, and a leader's rulebooks in its context (leader_rulebooks.go). It moved out of
+// the root package as one component (docs/server/architecture.md "The assistant root package"): it reaches the rest of
+// the assistant only through its Host, and the root reaches it only through its exported methods. The root's
+// leader_rulebooks.go keeps the names its callers use for a leader's section, and hands LeaderSection the root's
+// memory keys and its owner check.
 //
 //persona:layer application
 package rulebooks
@@ -47,11 +48,12 @@ type Host interface {
 	// OwnerReader says whether a tool call from conversation session on machine is the owner's own: not a guest's
 	// conversation (Service.guestOf), nor one that writes to other people (isOutwardReader) (1 uses).
 	OwnerReader(ctx context.Context, machine string, session string) bool
-	// IsLeader is Service.isLeader (1 uses).
+	// IsLeader says whether conversation id is a direction's leader: Service.supervisionRoleOf(ctx, id).IsLeader(), its
+	// supervision role, not the settings' leaders list Service.isLeader reads (2 uses).
 	IsLeader(ctx context.Context, id string) bool
-	// DirectionProject is the project of the direction conversation id leads (Service.directionSnapshot); "" when
-	// there is none (1 uses).
-	DirectionProject(ctx context.Context, id string) string
+	// DirectionProject is the project of the direction conversation id leads (Service.directionSnapshot), and whether
+	// that direction is open (it has not ended); "", false when there is none (2 uses).
+	DirectionProject(ctx context.Context, id string) (project string, open bool)
 	// EntriesReadAccess is Service.entriesReadAccess: whether the extension's live grant reads the ledger (1 uses).
 	EntriesReadAccess(id string) (bool, bool)
 	// EntriesChanged tells the extensions that subscribed that a ledger entry changed (the hub's EntriesEvent); nil

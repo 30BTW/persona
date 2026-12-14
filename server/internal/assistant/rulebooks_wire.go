@@ -21,7 +21,8 @@ import (
 
 // The managed rulebooks' side of the root package (#7891, internal/assistant/rulebooks): the Host the component
 // reaches the rest of the assistant through, and the forwarders by which the rest reads it under the names it had.
-// leader_rulebooks.go, which #19908's lane owns, and the settings tool's list (settings_tool.go) call these.
+// The settings tool's list (settings_tool.go) calls these; a leader's rulebooks in its context are the component's
+// LeaderSection, which leader_rulebooks.go forwards to.
 
 // rulebooksRef is the Service's rulebooksComponent field: the rulebooks component and the tone cards (tonecards), each
 // made at its first use.
@@ -53,19 +54,6 @@ func (s *Service) rulebooks() *rulebooks.Component {
 func (s *Service) LoadRulebooks(ctx context.Context) []assistantwire.RulebookConfig {
 	return s.rulebooks().LoadRulebooks(ctx)
 }
-
-// rulebookEntries are a rulebook's ledger entries (rulebooks.Component.Entries).
-func (s *Service) rulebookEntries(ctx context.Context, slug string, personal bool) ([]proto.AssistantEntry, error) {
-	return s.rulebooks().Entries(ctx, slug, personal)
-}
-
-// RenderRulebook renders a rulebook's entries (rulebooks.Render).
-func RenderRulebook(cfg assistantwire.RulebookConfig, entries []proto.AssistantEntry, now time.Time) assistantwire.RulebookRender {
-	return rulebooks.Render(cfg, entries, now)
-}
-
-// rulebookActive says whether e is an active rule at now (rulebooks.Active).
-func rulebookActive(e proto.AssistantEntry, now time.Time) bool { return rulebooks.Active(e, now) }
 
 // The settings assistant.rulebooks and assistant.factbooks, as the settings tool lists them.
 
@@ -144,11 +132,11 @@ func (h rulebooksHost) IsLeader(ctx context.Context, id string) bool {
 	return h.s.supervisionRoleOf(ctx, id).IsLeader()
 }
 
-func (h rulebooksHost) DirectionProject(ctx context.Context, id string) string {
+func (h rulebooksHost) DirectionProject(ctx context.Context, id string) (string, bool) {
 	if d, ok, _ := h.s.directionSnapshot(ctx, id); ok {
-		return d.Project
+		return d.Project, d.EndedAt == nil
 	}
-	return ""
+	return "", false
 }
 
 func (h rulebooksHost) EntriesReadAccess(id string) (bool, bool) { return h.s.entriesReadAccess(id) }

@@ -74,24 +74,24 @@ owner conversation (main, leaders, side chats; not guests or outward-writing con
 Markdown or as entries, by group, words, review due, with history or one entry by id. It is the hub's own tool, so a
 memory extension's `memory_sources` does not withhold it.
 
-`rulebooks.Render(cfg, entries, now)` (`assistant/rulebooks/rulebooks.go`; the root's `RenderRulebook` forwards to it)
-is the one renderer: active rules (status active, not expired at `now`) by `cfg.Groups` order, then unlisted groups by
-name, then ungrouped ones under "Other"; within a group by priority (highest first), key, id; each rule its
-`compact_text` or `text` on one line. Everything else is the history, oldest first. It returns the Markdown, its line
-and byte counts and SHA-256, the active count, and the ids expiring within a week or due for review. The same entries
-render the same bytes in any order.
+`rulebooks.Render(cfg, entries, now)` (`assistant/rulebooks/rulebooks.go`) is the one renderer: active rules (status
+active, not expired at `now`) by `cfg.Groups` order, then unlisted groups by name, then ungrouped ones under "Other";
+within a group by priority (highest first), key, id; each rule its `compact_text` or `text` on one line. Everything else
+is the history, oldest first. It returns the Markdown, its line and byte counts and SHA-256, the active count, and the
+ids expiring within a week or due for review. The same entries render the same bytes in any order.
 
 ## In a leader's context
 
 A rulebook whose `audience.inject_snapshot` is on and whose `audience.roles` name a leader (`leader`, or
 `leader:<conversation id or direction project>`), with `audience.project`, when set, equal to the direction's project,
-goes into that leader's `<persona-context>` snapshot (`assistant/leader_rulebooks.go`, called from `withLeaderMemory`;
-template `prompts/assistant/snapshot_rulebooks.md`). Each rulebook is one top-level snapshot line whose heading never
-changes, its active rules indented under it, so the node's section diff (`node/assistant_context.go`) sends nothing for
-an unchanged rulebook and only the changed one otherwise, without restarting the leader or breaking its cached prefix.
-Past `snapshot_max_bytes` (default 12288) every rule with priority 90 or more stays, even past the size; the others
-join by priority while they fit, and a line under the rules says how many were left out and that `rulebook_read` has
-them all. Personal rules go in only where the owner's personal memory may.
+goes into that leader's `<persona-context>` snapshot (`assistant/rulebooks/leader_rulebooks.go`, called from
+`withLeaderMemory` through the root's `leader_rulebooks.go`; template `prompts/assistant/snapshot_rulebooks.md`). Each
+rulebook is one top-level snapshot line whose heading never changes, its active rules indented under it, so the node's
+section diff (`node/assistant_context.go`) sends nothing for an unchanged rulebook and only the changed one otherwise,
+without restarting the leader or breaking its cached prefix. Past `snapshot_max_bytes` (default 12288) every rule with
+priority 90 or more stays, even past the size; the others join by priority while they fit, and a line under the rules
+says how many were left out and that `rulebook_read` has them all. Personal rules go in only where the owner's personal
+memory may.
 
 ## A read-only copy on a computer
 

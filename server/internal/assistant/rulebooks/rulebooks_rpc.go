@@ -160,7 +160,7 @@ func (c *Component) rulebookWriterRole(ctx context.Context, cfg assistantwire.Ru
 			if want == session {
 				return true
 			}
-			if p := c.host.DirectionProject(ctx, session); p != "" && p == want {
+			if p, _ := c.host.DirectionProject(ctx, session); p != "" && p == want {
 				return true
 			}
 		}

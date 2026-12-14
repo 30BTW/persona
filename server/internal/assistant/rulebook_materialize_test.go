@@ -68,7 +68,7 @@ func TestSendRulebookViewSkipsWhatWasConfirmedAndFollowsExpiry(t *testing.T) {
 	if len(got) != 1 || got[0].TargetSlug != "example-view" || got[0].Rev != 2 || got[0].Reason != rulebooks.ViewExpiry {
 		t.Fatalf("first push: %+v", got)
 	}
-	r := RenderRulebook(cfg, entries, now)
+	r := rulebooks.Render(cfg, entries, now)
 	if got[0].ActiveSHA256 != r.ActiveSHA256 || got[0].ActiveMarkdown != r.ActiveMarkdown {
 		t.Fatalf("push does not carry the rendering")
 	}

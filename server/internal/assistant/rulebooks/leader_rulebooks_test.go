@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_supervise
-
-package assistant
+package rulebooks
 
 import (
 	"fmt"
@@ -56,7 +54,7 @@ func TestFitRulebookSnapshotKeepsHardLines(t *testing.T) {
 	// Within the size: the whole rendering, nothing left out.
 	cfg.SnapshotMaxBytes = 1 << 20
 	md, omitted, count := fitRulebookSnapshot(cfg, entries, now)
-	if omitted != 0 || count != 43 || md != RenderRulebook(cfg, entries, now).ActiveMarkdown {
+	if omitted != 0 || count != 43 || md != Render(cfg, entries, now).ActiveMarkdown {
 		t.Fatalf("whole: omitted %d count %d", omitted, count)
 	}
 

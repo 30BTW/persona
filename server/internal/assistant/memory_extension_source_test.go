@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extmgr"
@@ -565,6 +566,54 @@ func TestContextTurnDedupAndLeaderFallback(t *testing.T) {
 	s.Context(ctx, ContextParams{MachineID: "qa-machine", SessionID: "qa-lead"})
 	if got, want := queryIDs("qa-lead", `{"tag":"deploy"}`), []string{"qa-global"}; !slices.Equal(got, want) {
 		t.Fatalf("leader turn 1 recall = %v, want %v", got, want)
+	}
+}
+
+// A leader's rulebooks (the rulebooks component's LeaderSection) key the turn's dedup as the memory sections check it
+// (normalizeMemoryLine), read the personal rules only on the owner's computer (ownersPersonal) and take the project of
+// the leader's direction while it is open. Outside a turn's dedup (leaderRulebooksSection) it is the same text.
+func TestLeaderRulebooksKeyTheTurnAsTheMemorySections(t *testing.T) {
+	ctx := context.Background()
+	s, f, st, _ := memoryAssembleService(t)
+	f.setSessions("qa-machine", proto.Session{SessionID: "qa-lead", MachineID: "qa-machine", Assistant: true, Status: proto.StatusIdle})
+	if _, err := s.makeDirection(ctx, "qa-lead", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	leader := assistantwire.RulebookAudience{Roles: []string{"leader"}, InjectSnapshot: true}
+	alphaOnly := assistantwire.RulebookAudience{Roles: []string{"leader"}, Project: "proj-alpha", InjectSnapshot: true}
+	setSettings(t, s, func(v *Settings) {
+		v.Rulebooks = []assistantwire.RulebookConfig{{Slug: "lead", Title: "Lead", Audience: leader}, {Slug: "alpha", Title: "Alpha", Audience: alphaOnly}}
+	})
+	rule := func(id, book, text string) proto.AssistantEntry {
+		return proto.AssistantEntry{ID: proto.AssistantEntryID(id), Type: "rule", Status: "active", Text: text, Rule: &proto.AssistantEntryRule{Rulebook: book, Key: id}}
+	}
+	review, own, alpha := rule("qa-review", "lead", "Check  the REVIEW\n date."), rule("qa-own", "lead", "An  OWN rule."), rule("qa-alpha", "alpha", "An ALPHA  rule.")
+	review.Rule.CompactText, own.Scope.Personal = "**Review**  FIRST", true
+	entries := []proto.AssistantEntry{review, own, alpha}
+	s.setStore(func() Store { return &entriesMemStore{infoCategoryMemStore: st, entries: entries} })
+	ended := time.Now()
+	for _, c := range []struct {
+		machine        string
+		endedAt        *time.Time
+		personal, proj bool
+	}{{"qa-machine", nil, true, true}, {"other-box", nil, false, true}, {"qa-machine", &ended, true, false}} {
+		s.directions.mu.Lock()
+		s.directions.m["qa-lead"].Project, s.directions.m["qa-lead"].EndedAt = "proj-alpha", c.endedAt
+		s.directions.mu.Unlock()
+		dedup := memrecall.NewTurnDedup()
+		text := s.leaderRulebooksSectionWith(ctx, c.machine, "qa-lead", dedup)
+		if plain := s.leaderRulebooksSection(ctx, c.machine, "qa-lead"); plain != text {
+			t.Errorf("%s, direction ended %v: the section without a turn's dedup is\n%s\nwant\n%s", c.machine, c.endedAt != nil, plain, text)
+		}
+		for key, want := range map[[2]string]bool{
+			{"qa-review", ""}: true, {"", normalizeMemoryLine(review.Text)}: true, {"", normalizeMemoryLine(review.Rule.CompactText)}: true,
+			{"qa-own", ""}: c.personal, {"", normalizeMemoryLine(own.Text)}: c.personal,
+			{"qa-alpha", ""}: c.proj, {"", normalizeMemoryLine(alpha.Text)}: c.proj,
+		} {
+			if dedup.Has(key[0], key[1]) != want {
+				t.Errorf("%s, direction ended %v: dedup has %q is %v, want %v:\n%s", c.machine, c.endedAt != nil, key, !want, want, text)
+			}
+		}
 	}
 }
 

@@ -1692,10 +1692,13 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   `s.rulebooks()` (`rulebooks_wire.go`, with its `Host` over `platform.Base`), which makes it on first use in the
   `Service` field that held that state, so the move adds no field. The `Host` asks in narrow words (the saved books,
   the owner's computer, the main conversation, whether a reader is the owner's own, a direction's project, the hub's
-  entries events), so no root type is in its signatures. A leader's rulebooks in its context stay in the root
-  (`leader_rulebooks.go`, which #19908's lane owns), and so does the settings tool's list; both read the component
-  through one-line forwarders under the names they had (`LoadRulebooks`, `rulebookEntries`, `RenderRulebook`,
-  `rulebookActive`, the four settings get/set), so neither changed. The root's integration tests stay in the root
+  entries events), so no root type is in its signatures. A leader's rulebooks in its context are the component's too
+  (`LeaderSection`, moved later with `server/scripts/assistant_extract/rulebooksleader.map`): the `Host`'s
+  `DirectionProject` also answers whether the direction is open, and the root's `leader_rulebooks.go`, which #19908's
+  lane owns, keeps the names its callers use as forwarders that hand the section the root's own owner check
+  (`ownersPersonal`) and memory keys (`normalizeMemoryLine`), so the turn's dedup keys stay the memory sections'. The
+  settings tool's list reads the component through one-line forwarders under the names it had (`LoadRulebooks`, the
+  four settings get/set), so it did not change. The root's integration tests stay in the root
   while they build a `Service`; its view tests reach the copies' state, and its factbooks settings test the saved
   factbooks, through `hooks.go`, and the tests that need no root production code (the rendering, the setting's check,
   an entry's scope and id, the write's strict params) are the component's own.

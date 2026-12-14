@@ -117,8 +117,8 @@ var movedClusters = []struct {
 	{"assistant", "assistant/logicalhistory", []string{"logical_history", "logical_navigation",
 		"conversation_branches"}, nil},
 	// The managed rulebooks (#7891): the rulebooks' and factbooks' settings, the extensions' managed calls, the
-	// rulebook_read tool, the rendering and the copies on computers. leader_rulebooks.go (a leader's rulebooks in its
-	// context) and rulebooks_wire.go stay in the root and match none of these prefixes.
+	// rulebook_read tool, the rendering and the copies on computers. leader_rulebooks.go (the root's forwarders of a
+	// leader's rulebooks in its context) and rulebooks_wire.go stay in the root and match none of these prefixes.
 	{"assistant", "assistant/rulebooks", []string{"rulebook_", "rulebooks.go", "rulebooks_rpc"}, nil},
 	// The conversation switch book (#7891): the conversations_switch tool and routes, the durable batches of logical
 	// switches, restore and cancel, the wake, and the marks the automatic batches carry. convswitch_wire.go is the
@@ -663,6 +663,13 @@ var movedClusters = []struct {
 	// were Service methods, which the check does not read.
 	{"assistant", "assistant/task/taskfiles", nil, []string{"taskFileMostBytes", "taskFilesMostBytes", "taskFileLine",
 		"taskFilePath", "oldNodeUpload"}},
+	// A leader's rulebooks in its context (#7891): the section a leader's context snapshot carries, which rulebooks name
+	// the leader and the rules that fit a rulebook's snapshot size joined the rulebooks component
+	// (scripts/assistant_extract/rulebooksleader.map). The root keeps the file's name, leader_rulebooks.go, for its
+	// forwarders leaderRulebooksSectionWith and leaderRulebooksSection, so the row has no prefix. It lists the set's
+	// own top-level names that left, which the package keeps unexported.
+	{"assistant", "assistant/rulebooks", nil, []string{"rulebookSnapshotMaxBytes", "rulebookHardPriority",
+		"rulebookForLeader", "fitRulebookSnapshot", "fitRulebookSnapshotEntries"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
