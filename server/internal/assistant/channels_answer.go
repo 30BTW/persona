@@ -116,8 +116,7 @@ func (s *Service) checkChannelRun(id string) (unrelated bool) {
 		s.finishChannelRun(r, &channel.Result{Note: step.Note, Quiet: step.Note == "", End: step.End})
 		return
 	}
-	// The end was not seen (it came before the watch, or never), or the message was not there last time: look now and
-	// then, not every second.
+	// The end was not seen, or the message was not there last time: look now and then, not every second.
 	c.mu.Lock()
 	if (!snap.Seen || prog.notFound) && look.Now.Sub(prog.checked) < 10*time.Second {
 		c.mu.Unlock()
@@ -156,8 +155,7 @@ func (s *Service) checkChannelRun(id string) (unrelated bool) {
 	}
 	if !res.Quiet && res.Note == "" && res.End == "" {
 		empty := strings.TrimSpace(res.Answer) == "" || channel.Placeholder(res.Answer)
-		// The node says a turn is over a moment before its last words are in the transcript: a turn read as over
-		// without words at its end is read again for a few seconds before it counts as one without an answer.
+		// The node can say the turn is over just before its last words are in: a wordless end is re-read for a few seconds.
 		c.mu.Lock()
 		unsure := !rd.Words || empty
 		if !unsure {
@@ -262,19 +260,16 @@ func (s *Service) readTurn(ctx context.Context, r *channel.Run) (channel.Reading
 }
 
 // finishChannelRun sends a run's answer and ends it, or — held — keeps it for the turn its background work starts.
-// The run stays until its answer is handed to the hub: a sink that can't be reached now (the bus, the hub, a
-// plugin's program restarting, a channel not listed for now) is tried again on the next look, for a while
-// (channelAnswerTries), with the same refs (a plugin sends a ref once). Giving up, and an end that sends nothing, are logged.
-// It reports an unrelated end only after its cleanup completed; a pending retry still owns the turn.
+// A sink that can't be reached now is tried again on the next look (channelAnswerTries), with the same refs. Giving
+// up, an end that sends nothing, and an answer whose run is over or has no live progress are logged.
 func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelated bool) {
 	c := &s.chans
 	c.mu.Lock()
 	prog := c.live[r.ID]
 	if prog != nil {
 		// Its answer is about to go out, so a later message must not fold this run in. It is marked before waiting
-		// for prog.mu: a progress update may hold that lock for a while. When it was marked only after the lock, a
-		// message that came in that time folded this run in, and the same answer went out twice: here, under its own
-		// message, and again in the later message's answer.
+		// for prog.mu: a progress update may hold that lock for a while; marked after it, a message that came in
+		// that time folded this run in and the same answer went out twice.
 		if c.answering == nil {
 			c.answering = map[string]bool{}
 		}
@@ -282,6 +277,9 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 	}
 	c.mu.Unlock()
 	if prog == nil {
+		if res != nil && res.Answer != "" { // its progress is gone (a restart, or it ended just now): said, not silent (#31323)
+			s.logf("channels: %s: the run has no live progress; its answer (%d bytes) is not sent", r.ID, len(res.Answer))
+		}
 		return
 	}
 	defer func() {
@@ -292,6 +290,9 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 	prog.mu.Lock()
 	defer prog.mu.Unlock()
 	if prog.finished {
+		if res != nil && res.Answer != "" {
+			s.logf("channels: %s: the run had already ended; its answer (%d bytes) is not sent", r.ID, len(res.Answer))
+		}
 		return
 	}
 	c.mu.Lock()
@@ -453,8 +454,7 @@ func (s *Service) channelTurnEnded(ctx context.Context, machine, session string)
 			unrelated = true
 		}
 	}
-	// An old held wait can end during these checks. Reconsider the new turn only for that confirmed unrelated end;
-	// a remaining run or an answer actually sent still suppresses its mirrors through channelAnswered.
+	// Only a confirmed unrelated end reopens the mirrors: a remaining run or an answer sent still suppresses them (channelAnswered).
 	if (len(ids) == 0 || unrelated) && !s.quietTaskTurn(ctx, machine, session) && !s.channelAnswered(ctx, machine, session) {
 		s.feishuMirrorChecked(ctx, machine, session, true)
 		s.extensionMirrorChecked(ctx, machine, session, true)

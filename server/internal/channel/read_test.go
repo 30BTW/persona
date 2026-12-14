@@ -1263,3 +1263,84 @@ func TestReadTurnKeepsTurnThroughAbsorbedForeignMessage(t *testing.T) {
 		t.Fatalf("folded run = %q, all=%v", texts(got), all)
 	}
 }
+
+// #31323: the conversation's status said the turn was over while Claude Code was still working (an in-turn
+// auto-compaction). The transcript's last items were tool results then; the run must not answer with the passing line
+// written before the tool call. It waits while the turn is in flight, and answers when its real last words arrive.
+func TestReadTurnInFlightTurnIsNotAnswered(t *testing.T) {
+	now := time.Now()
+	recent := func(it proto.Item) proto.Item { it.TS = now.Add(-30 * time.Second); return it }
+	src := &pagedSource{page: 50, items: numbered(
+		userSays("lark-1", "各台机器是否正常？"), agentSays("我查实时机器指标，再给你合并结论。"),
+		recent(toolUse), recent(toolResult))}
+	r := &Run{MsgIDs: []string{"lark-1"}}
+	rd, err := ReadTurn(t.Context(), src, r)
+	if err != nil || !rd.Found || rd.Words || !rd.InFlight {
+		t.Fatalf("reading = %+v, %v", rd, err)
+	}
+	if got := rd.Answer; got != "我查实时机器指标，再给你合并结论。" {
+		t.Fatalf("answer so far %q", got)
+	}
+	if res := r.Decide(rd, Look{Now: now, Exists: true}); res != nil {
+		t.Fatalf("an in-flight turn was answered: %+v", res)
+	}
+	// A failed or offline conversation still ends the run as before, and a stopped turn is not held either.
+	if res := r.Decide(rd, Look{Now: now, Exists: true, Failed: true}); res == nil || res.End != EndError {
+		t.Fatalf("a failed turn: %+v", res)
+	}
+	if res := r.Decide(rd, Look{Now: now, Exists: true, Offline: true}); res == nil {
+		t.Fatal("an offline turn was held")
+	}
+	// Silence past InFlightMost, or a transcript without timestamps, falls back to the usual settle rule.
+	stale := rd
+	stale.LastItemAt = now.Add(-10 * time.Minute)
+	if res := r.Decide(stale, Look{Now: now, Exists: true}); res == nil {
+		t.Fatal("a turn silent past InFlightMost was held")
+	}
+	undated := rd
+	undated.LastItemAt = time.Time{}
+	if res := r.Decide(undated, Look{Now: now, Exists: true}); res == nil {
+		t.Fatal("a turn without timestamps was held")
+	}
+	// The turn goes on: an auto-compaction, more tool calls, then its real answer and the turn's duration.
+	src.items = numbered(
+		userSays("lark-1", "各台机器是否正常？"), agentSays("我查实时机器指标，再给你合并结论。"), toolUse, toolResult,
+		proto.Item{Role: "system", Kind: proto.KindNotice, Text: transcript.CompactedNotice, TS: now.Add(-20 * time.Second)},
+		agentSays("初查有两台负载异常。"), toolUse, toolResult,
+		agentSays("**结论：5 台正常，2 台负载异常。**"), proto.Item{Role: "system", Kind: "turn_duration", TS: now})
+	rd, err = ReadTurn(t.Context(), src, r)
+	if err != nil || !rd.Found || !rd.Words || rd.InFlight {
+		t.Fatalf("finished turn = %+v, %v", rd, err)
+	}
+	res := r.Decide(rd, Look{Now: now, Exists: true})
+	if res == nil || res.Answer != "**结论：5 台正常，2 台负载异常。**" {
+		t.Fatalf("the real answer: %+v", res)
+	}
+}
+
+// An interrupted turn whose tail is a tool call still ends (its stop notice says how), and a turn that ended on a
+// duration marker without words is not taken as still running.
+func TestReadTurnInFlightTurnEndedStillEnds(t *testing.T) {
+	now := time.Now()
+	interrupted := &pagedSource{page: 50, items: numbered(
+		userSays("lark-1", "run it"), agentSays("Running it."), toolUse, toolResult,
+		proto.Item{Role: "system", Kind: proto.KindNotice, Text: transcript.InterruptedNotice, TS: now})}
+	r := &Run{MsgIDs: []string{"lark-1"}}
+	rd, err := ReadTurn(t.Context(), interrupted, r)
+	if err != nil || !rd.Found || rd.Stopped == "" {
+		t.Fatalf("interrupted = %+v, %v", rd, err)
+	}
+	if res := r.Decide(rd, Look{Now: now, Exists: true}); res == nil {
+		t.Fatal("an interrupted turn was held")
+	}
+	wordless := &pagedSource{page: 50, items: numbered(
+		userSays("lark-1", "run it"), toolUse, toolResult,
+		proto.Item{Role: "system", Kind: "turn_duration", TS: now})}
+	rd, err = ReadTurn(t.Context(), wordless, r)
+	if err != nil || !rd.Found {
+		t.Fatalf("wordless = %+v, %v", rd, err)
+	}
+	if rd.InFlight {
+		t.Fatal("a turn closed by its duration marker reads as still running")
+	}
+}
