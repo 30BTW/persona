@@ -14,6 +14,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -176,5 +179,60 @@ class HttpKnowledgeRepository(
         }
         checkScope()
         return decoded["kb_topics"]?.let { (it as? JsonPrimitive)?.booleanOrNull } ?: enabled
+    }
+
+    override suspend fun liveMeetingRoom(id: String): MeetingLiveRoomState {
+        val raw = get<JsonObject>(
+            url("recordings", recording(id), "live").newBuilder()
+                .addQueryParameter("parts", "room")
+                .build(),
+        )
+        return decodeMeetingLiveRoomState(raw)
+    }
+
+    override suspend fun setMeetingAttendance(id: String, role: MeetingAttendanceRole): MeetingLiveRoomState {
+        checkScope()
+        val body = JsonCodec.encodeToString(MeetingAttendanceRequest.serializer(), MeetingAttendanceRequest(role.wire))
+        val request = Request.Builder()
+            .url(url("recordings", recording(id), "attendance").withRequestManager())
+            .header("Authorization", "Bearer $token")
+            .put(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        val answer = http.newCall(request).awaitResponse().use { response ->
+            checkScope()
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            response.body?.string() ?: throw HubFailure(HubError.Protocol)
+        }
+        val decoded = withContext(dispatcher) {
+            try { JsonCodec.decodeFromString<JsonObject>(answer) }
+            catch (error: SerializationException) { throw HubFailure(HubError.Protocol, cause = error) }
+        }
+        checkScope()
+        return decodeMeetingLiveRoomState(decoded)
+    }
+
+    private fun decodeMeetingLiveRoomState(raw: JsonObject): MeetingLiveRoomState {
+        val attendance = (raw["attendance"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val canSpeak = (raw["can_speak"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+        val speakUnavailable = (raw["speak_unavailable"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val room = (raw["room"] as? JsonObject)?.let { obj ->
+            MeetingLiveRoom(
+                state = (obj["state"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
+                machineId = (obj["machine_id"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
+                sessionId = (obj["session_id"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull,
+            )
+        }
+        val revs = (raw["revs"] as? JsonObject)?.entries?.mapNotNull { (key, value) ->
+            val primitive = (value as? JsonPrimitive)?.takeUnless { it.isString } ?: return@mapNotNull null
+            val rev = primitive.longOrNull ?: primitive.doubleOrNull?.takeIf { it.isFinite() }?.toLong() ?: return@mapNotNull null
+            key to rev
+        }?.toMap()
+        return MeetingLiveRoomState(
+            attendance = attendance,
+            canSpeak = canSpeak,
+            speakUnavailable = speakUnavailable,
+            room = room,
+            revs = revs,
+        )
     }
 }

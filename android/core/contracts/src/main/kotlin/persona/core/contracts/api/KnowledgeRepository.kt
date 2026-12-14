@@ -3,8 +3,11 @@ package persona.core.contracts.api
 import persona.core.contracts.CoreText.Key
 import persona.core.contracts.CoreText
 import persona.core.contracts.HubScope
+import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.KSerializer
@@ -81,6 +84,8 @@ data class KnowledgeDetail(
     val points: List<TopicPoint>? = null,
     /** A recording whose in-flight state nothing can settle, and why ([RecordingPaused]); null when it is not paused. */
     val paused: RecordingPaused? = null,
+    /** Persona's attendance role when carried directly on a recording detail; `meta.attendance` is the primary wire home. */
+    val attendance: String? = null,
 )
 
 /**
@@ -260,6 +265,57 @@ data class MeetingHandoffRequest(
     val transcript: Boolean,
 )
 
+/**
+ * Persona's live speaking role in a hub-hosted online meeting (`participant` / `listener`, #27632, #28521).
+ * Other recording attendance values (`off`, `notes`, or unknown hub strings) parse as null.
+ */
+enum class MeetingAttendanceRole(val wire: String) {
+    Participant("participant"),
+    Listener("listener");
+
+    companion object {
+        fun fromWire(value: String?): MeetingAttendanceRole? = when (value?.trim()?.lowercase()) {
+            "participant" -> Participant
+            "listener" -> Listener
+            else -> null
+        }
+    }
+}
+
+/** Room status carried on `GET /api/v1/recordings/{id}/live?parts=room`. */
+@Serializable
+data class MeetingLiveRoom(
+    val state: String? = null,
+    @SerialName("machine_id") val machineId: String? = null,
+    @SerialName("session_id") val sessionId: String? = null,
+) {
+    val isEnded: Boolean get() = state?.trim()?.lowercase() in setOf("ended", "deleted")
+}
+
+/**
+ * Snapshot of a live meeting's attendance and room speaking capability from
+ * `GET /api/v1/recordings/{id}/live?parts=room` or `PUT /api/v1/recordings/{id}/attendance` (#28521).
+ * Every field is nullable/defaulted so older hubs or future wire values decode without error.
+ */
+@Serializable
+data class MeetingLiveRoomState(
+    val attendance: String? = null,
+    @SerialName("can_speak") val canSpeak: Boolean? = null,
+    @SerialName("speak_unavailable") val speakUnavailable: String? = null,
+    val room: MeetingLiveRoom? = null,
+    val revs: Map<String, Long>? = null,
+) {
+    val role: MeetingAttendanceRole? get() = MeetingAttendanceRole.fromWire(attendance)
+    val roomRev: Long? get() = revs?.get("room")
+    val roomEnded: Boolean? get() = room?.state?.takeIf { it.isNotBlank() }?.let { room.isEnded }
+}
+
+/** Request body for `PUT /api/v1/recordings/{id}/attendance`. */
+@Serializable
+data class MeetingAttendanceRequest(
+    val attendance: String,
+)
+
 /** An immutable repository belongs to exactly one pairing generation. */
 interface KnowledgeRepository {
     val scope: HubScope
@@ -294,9 +350,19 @@ interface KnowledgeRepository {
     /** Enables or disables background knowledge-point topic curation (`PUT /api/v1/assistant` with `kb_topics`). */
     suspend fun setTopicsCurationEnabled(enabled: Boolean): Boolean =
         throw UnsupportedOperationException("Topics curation unavailable")
+
+    /** Reads a live meeting's room state, attendance role and speaking capability (`GET /api/v1/recordings/{id}/live?parts=room`, #28521). */
+    suspend fun liveMeetingRoom(id: String): MeetingLiveRoomState =
+        throw UnsupportedOperationException("Live meeting room unavailable")
+
+    /** Switches Persona's live attendance role (`PUT /api/v1/recordings/{id}/attendance`, #28521). */
+    suspend fun setMeetingAttendance(id: String, role: MeetingAttendanceRole): MeetingLiveRoomState =
+        throw UnsupportedOperationException("Meeting attendance unavailable")
 }
 
 /** The composition root clears this before disposing a pairing's HTTP client. */
 interface KnowledgeConnection {
     val current: StateFlow<KnowledgeRepository?>
+    /** Hub push events for this pairing (such as `meeting_live` and `hello` on reconnect); empty when not wired. */
+    val events: Flow<ServerEvent> get() = emptyFlow()
 }

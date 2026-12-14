@@ -4,10 +4,13 @@ package persona.module.knowledge
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import persona.core.contracts.Hello
 import persona.core.contracts.HubScope
 import persona.core.contracts.GroupKeys
+import persona.core.contracts.MeetingLiveEvent
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
+import persona.core.contracts.pushManager
 import persona.core.contracts.api.*
 import persona.core.designsystem.UiText
 import persona.core.designsystem.operationFeedback
@@ -262,6 +265,14 @@ internal class KnowledgeDetailViewModel(
     val meetingHandoffWork = _meetingHandoff.asStateFlow()
     private val _meetingSheet = MutableStateFlow<KnowledgeMeetingHandoffSheet?>(null)
     val meetingHandoffSheet = _meetingSheet.asStateFlow()
+    private val _meetingAttendance = MutableStateFlow(MeetingAttendanceState())
+    val meetingAttendance = _meetingAttendance.asStateFlow()
+    private var attendanceReadJob: Job? = null
+    private var attendanceSwitchJob: Job? = null
+    private var attendanceReading = false
+    private var attendanceReadAgain = false
+    private var attendanceReadAfterSwitch = false
+    private var attendanceScope: HubScope? = null
     private val opened = Channel<KnowledgeHandoff>(Channel.BUFFERED)
     /** Each question handed over, and where it went. */
     val handoffs = opened.receiveAsFlow()
@@ -284,7 +295,7 @@ internal class KnowledgeDetailViewModel(
 
     init {
         viewModelScope.launch {
-            connection.current.collect {
+            connection.current.collect { repository ->
                 sendJob?.cancel()
                 attempt = null
                 _sending.value = KnowledgeSending()
@@ -292,12 +303,143 @@ internal class KnowledgeDetailViewModel(
                 _minutes.value = KnowledgeMinutesWork()
                 _meetingHandoff.value = KnowledgeMeetingHandoffWork()
                 _meetingSheet.value = null
+                attendanceReadJob?.cancel()
+                attendanceSwitchJob?.cancel()
+                attendanceReading = false
+                attendanceReadAgain = false
+                attendanceReadAfterSwitch = false
+                if (repository == null || attendanceScope != repository.scope) {
+                    attendanceScope = repository?.scope
+                    _meetingAttendance.value = MeetingAttendanceState()
+                }
                 while (opened.tryReceive().isSuccess) { }
+                if (kind == KnowledgeKind.Recordings && repository != null) {
+                    refreshMeetingAttendance()
+                }
+            }
+        }
+        if (kind == KnowledgeKind.Recordings) {
+            viewModelScope.launch {
+                connection.events.collect { event ->
+                    when (event) {
+                        is Hello -> refreshMeetingAttendance()
+                        is MeetingLiveEvent -> {
+                            val targetOwner = owner ?: AssistantManagerChoice.current.value.shown
+                            if (event.recordingId.equals(id, ignoreCase = true) &&
+                                pushManager(event.manager) == targetOwner &&
+                                MeetingAttendanceState.wantsRead(event.changed, event.revs, _meetingAttendance.value.roomRev)
+                            ) {
+                                refreshMeetingAttendance()
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
             }
         }
     }
 
-    fun refresh() { revision.update { it + 1 } }
+    fun refresh() {
+        revision.update { it + 1 }
+        if (kind == KnowledgeKind.Recordings) refreshMeetingAttendance()
+    }
+
+    /** Called when the screen or app returns to the foreground so remote attendance changes arrive promptly. */
+    fun onForegroundResume() {
+        if (kind == KnowledgeKind.Recordings) refreshMeetingAttendance()
+    }
+
+    /**
+     * Reads `GET /api/v1/recordings/{id}/live?parts=room`, coalesced to one in-flight read at a time.
+     * Any read started before a local switch cannot overwrite the switched role (`epoch != writes`).
+     */
+    fun refreshMeetingAttendance() {
+        if (kind != KnowledgeKind.Recordings) return
+        if (connection.current.value == null || _meetingAttendance.value.unsupported) return
+        if (attendanceReading) {
+            attendanceReadAgain = true
+            return
+        }
+        attendanceReading = true
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                var again = true
+                while (again) {
+                    attendanceReadAgain = false
+                    readMeetingAttendanceOnce()
+                    again = attendanceReadAgain && !_meetingAttendance.value.unsupported
+                }
+            } finally {
+                if (attendanceReadJob === coroutineContext[Job]) {
+                    attendanceReading = false
+                }
+            }
+        }
+        attendanceReadJob = job
+        job.start()
+    }
+
+    private suspend fun readMeetingAttendanceOnce() {
+        val repository = connection.current.value ?: return
+        val epoch = _meetingAttendance.value.writes
+        val answer = try {
+            checkCurrent(repository)
+            withContext(pins) { repository.liveMeetingRoom(id) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: UnsupportedOperationException) {
+            if (connection.current.value === repository) {
+                _meetingAttendance.update { it.copy(unsupported = true, canSpeak = false) }
+            }
+            return
+        } catch (_: Exception) {
+            return
+        }
+        if (connection.current.value !== repository) return
+        val (next, applied) = _meetingAttendance.value.applyRead(answer, epoch)
+        if (applied) {
+            _meetingAttendance.value = next
+        } else if (next.busy) {
+            attendanceReadAfterSwitch = true
+        } else {
+            attendanceReadAgain = true
+        }
+    }
+
+    /**
+     * Optimistically switches Persona between Participant and Listener (`PUT /api/v1/recordings/{id}/attendance`),
+     * settling with the hub's response or rolling back with the hub's failure reason inline.
+     */
+    fun setMeetingAttendance(role: MeetingAttendanceRole) {
+        if (kind != KnowledgeKind.Recordings) return
+        val repository = connection.current.value ?: return
+        val currentPage = page.value
+        val detail = currentPage.detail
+        if (detail != null && currentPage.scope != repository.scope) return
+        val fallback = detail?.let { RecordingFacts.of(it.meta, it.attendance).attendance }
+        val current = _meetingAttendance.value.shown(fallback)
+        val (started, ok) = _meetingAttendance.value.begin(role, current)
+        if (!ok) return
+        _meetingAttendance.value = started
+        attendanceSwitchJob = viewModelScope.launch {
+            try {
+                checkCurrent(repository)
+                val answer = withContext(pins) { repository.setMeetingAttendance(id, role) }
+                checkCurrent(repository)
+                _meetingAttendance.update { it.succeeded(answer) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (connection.current.value === repository) {
+                    _meetingAttendance.update { it.failed(meetingAttendanceError(error)) }
+                }
+            }
+            if (connection.current.value === repository && attendanceReadAfterSwitch) {
+                attendanceReadAfterSwitch = false
+                refreshMeetingAttendance()
+            }
+        }
+    }
 
     /** Hands [question] about the entry to the main chat; [kindName] is the entry's kind in the app's language. */
     fun ask(question: String, kindName: String) {

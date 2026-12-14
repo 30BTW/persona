@@ -163,7 +163,10 @@ class AppServices @Inject constructor(
                 if (app.hub.value !== hub) return@collectLatest
                 val socket = hub.connection
                 val knowledgeState = MutableStateFlow<KnowledgeRepository?>(null)
-                val knowledgeConnection = object : KnowledgeConnection { override val current = knowledgeState.asStateFlow() }
+                val knowledgeConnection = object : KnowledgeConnection {
+                    override val current = knowledgeState.asStateFlow()
+                    override val events = socket.events
+                }
                 fun current() = app.hub.value === hub
                 // Each carried module's part of this pairing (Modules.kt); its calls follow the live route with the pairing's
                 // pinned client and active route's token, like metrics.
@@ -399,6 +402,8 @@ internal class OnlyWithRoute(private val delegate: KnowledgeRepository, private 
     override suspend fun handOff(id: String, request: MeetingHandoffRequest) = routed { delegate }.handOff(id, request)
     override suspend fun topicsCurationEnabled() = routed { delegate }.topicsCurationEnabled()
     override suspend fun setTopicsCurationEnabled(enabled: Boolean) = routed { delegate }.setTopicsCurationEnabled(enabled)
+    override suspend fun liveMeetingRoom(id: String) = routed { delegate }.liveMeetingRoom(id)
+    override suspend fun setMeetingAttendance(id: String, role: MeetingAttendanceRole) = routed { delegate }.setMeetingAttendance(id, role)
 }
 
 @Module

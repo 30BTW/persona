@@ -300,6 +300,19 @@ data class HubUpdateEvent(val update: persona.core.contracts.api.HubUpdateStatus
 @Serializable(with = KnowledgeSelectionEventSerializer::class)
 data class KnowledgeSelectionEvent(val manager: String? = null) : ServerEvent
 
+/**
+ * Content-free invalidation for one recording's live meeting state (`meeting_live`,
+ * `docs/assistant/meeting-minutes.md` "The meeting_live event"): names which parts changed
+ * and each part's revision when known. An absent [manager] names the hub's default assistant.
+ */
+@Serializable
+data class MeetingLiveEvent(
+    @SerialName("recording_id") val recordingId: String = "",
+    val changed: List<String> = emptyList(),
+    val revs: Map<String, Long> = emptyMap(),
+    val manager: String? = null,
+) : ServerEvent
+
 /** One assistant's saved prompts changed. An absent manager names the hub's default assistant. */
 @Serializable
 data class SavedPromptsEvent(val manager: String? = null) : ServerEvent
@@ -419,6 +432,20 @@ private fun decodeWorkspaceBoardSettingsEvent(obj: JsonObject): WorkspaceBoardSe
     manager = (obj["manager"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content,
 )
 
+private fun decodeMeetingLiveEvent(obj: JsonObject): MeetingLiveEvent {
+    val recordingId = (obj["recording_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+    val changed = (obj["changed"] as? JsonArray)?.mapNotNull { element ->
+        (element as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+    }.orEmpty()
+    val revs = (obj["revs"] as? JsonObject)?.entries?.mapNotNull { (key, value) ->
+        val primitive = (value as? JsonPrimitive)?.takeUnless { it.isString } ?: return@mapNotNull null
+        val rev = primitive.longOrNull ?: primitive.doubleOrNull?.takeIf { it.isFinite() }?.toLong() ?: return@mapNotNull null
+        key to rev
+    }?.toMap().orEmpty()
+    val manager = (obj["manager"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+    return MeetingLiveEvent(recordingId = recordingId, changed = changed, revs = revs, manager = manager)
+}
+
 /** A malformed optional extension payload degrades to the ordinary alert instead of dropping the whole event. */
 private fun decodeNotifyEvent(json: Json, obj: JsonObject): NotifyEvent {
     val extension = try {
@@ -475,6 +502,7 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             "extension_ui_stream" -> ExtensionUiStreamEvent(NativeStreamSchema.parse(obj.toString(), "UIStreamServerEnvelope"))
             "hub_update" -> input.json.decodeFromJsonElement<HubUpdateEvent>(obj)
             "kb_selection" -> input.json.decodeFromJsonElement<KnowledgeSelectionEvent>(obj)
+            "meeting_live" -> decodeMeetingLiveEvent(obj)
             "managers" -> ManagersEvent
             "counts" -> decodeCountsEvent(obj)
             "subscription" -> input.json.decodeFromJsonElement<SubscriptionEvent>(obj)
@@ -562,6 +590,7 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
             is ExtensionUiEvent -> "extension_ui" to output.json.encodeToJsonElement(value)
             is HubUpdateEvent -> "hub_update" to output.json.encodeToJsonElement(value)
             is KnowledgeSelectionEvent -> "kb_selection" to output.json.encodeToJsonElement(value)
+            is MeetingLiveEvent -> "meeting_live" to output.json.encodeToJsonElement(value)
             ManagersEvent -> "managers" to JsonObject(emptyMap())
             is CountsEvent -> "counts" to buildJsonObject {
                 put("manager", value.manager)

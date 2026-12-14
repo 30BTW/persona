@@ -95,4 +95,38 @@ class KnowledgeRouteTest {
         assertTrue(kept.setTopicsCurationEnabled(true))
         assertEquals(listOf("get", "set:false", "get", "set:true"), calls)
     }
+
+    @Test fun onlyWithRouteForwardsMeetingAttendanceAndFailsWithNoNetworkWhenOffline() = runTest {
+        val calls = mutableListOf<String>()
+        val inner = object : KnowledgeRepository {
+            override val scope = HubScope("hub1", "gen1")
+            override suspend fun list(kind: KnowledgeKind, tag: String?) = KnowledgeList()
+            override suspend fun detail(kind: KnowledgeKind, id: String): KnowledgeDetail = error("unused")
+            override suspend fun search(query: String): List<KnowledgeHit> = emptyList()
+            override suspend fun liveMeetingRoom(id: String): MeetingLiveRoomState {
+                calls += "live:$id"
+                return MeetingLiveRoomState(attendance = "listener", canSpeak = true)
+            }
+            override suspend fun setMeetingAttendance(id: String, role: MeetingAttendanceRole): MeetingLiveRoomState {
+                calls += "set:$id:${role.wire}"
+                return MeetingLiveRoomState(attendance = role.wire, canSpeak = true)
+            }
+        }
+        var route = false
+        val kept = OnlyWithRoute(inner) { route }
+
+        val liveErr = runCatching { kept.liveMeetingRoom("r1") }.exceptionOrNull() as HubFailure
+        assertEquals(HubError.NoNetwork, liveErr.kind)
+        val setErr = runCatching { kept.setMeetingAttendance("r1", MeetingAttendanceRole.Participant) }.exceptionOrNull() as HubFailure
+        assertEquals(HubError.NoNetwork, setErr.kind)
+        assertEquals(emptyList<String>(), calls)
+
+        route = true
+        val live = kept.liveMeetingRoom("r1")
+        assertEquals(MeetingAttendanceRole.Listener, live.role)
+        assertEquals(true, live.canSpeak)
+        val updated = kept.setMeetingAttendance("r1", MeetingAttendanceRole.Participant)
+        assertEquals(MeetingAttendanceRole.Participant, updated.role)
+        assertEquals(listOf("live:r1", "set:r1:participant"), calls)
+    }
 }

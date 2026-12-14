@@ -43,6 +43,7 @@ import persona.core.designsystem.icons.PhIcon
 import persona.core.designsystem.icons.PhIcons
 import persona.core.designsystem.icons.PersonaIcons
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -340,6 +341,7 @@ internal fun KnowledgeDetailScreen(
     val minutesWork by model.minutesWork.collectAsStateWithLifecycle()
     val meetingWork by model.meetingHandoffWork.collectAsStateWithLifecycle()
     val handoffSheet by model.meetingHandoffSheet.collectAsStateWithLifecycle()
+    val meetingAttendance by model.meetingAttendance.collectAsStateWithLifecycle()
     val sessionFlow = remember(model) { model.sessions?.sessions ?: flowOf(emptyList<Session>()) }
     val machineFlow = remember(model) { model.sessions?.machines ?: flowOf(emptyList<Machine>()) }
     val sessionRows by sessionFlow.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -371,6 +373,21 @@ internal fun KnowledgeDetailScreen(
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(model, lifecycle) {
+        var away = false
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> away = true
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> if (away) {
+                    away = false
+                    model.onForegroundResume()
+                }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(model, lifecycle, navigator) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             // The Persona page shows the current assistant's main conversation; another assistant's opens by itself.
@@ -457,8 +474,8 @@ internal fun KnowledgeDetailScreen(
                         topicPoints(detail, entry.name) { point, crumbs -> openPoint = point to crumbs }
                     }
                     val recording = entry.isRecording
-                    val facts = if (recording) RecordingFacts.of(detail.meta) else null
-                    facts?.let { recordingFacts(it) }
+                    val facts = if (recording) RecordingFacts.of(detail.meta, detail.attendance) else null
+                    facts?.let { recordingFacts(it, meetingAttendance, access.writes, model::setMeetingAttendance) }
                     detail.importedMeeting?.let { imported ->
                         item("imported-notes", contentType = "row") {
                             JGroupItem(GroupPosition.Single) {
@@ -612,8 +629,13 @@ private fun TimelineLine(line: KnowledgeLogLine, newest: Boolean) {
     }
 }
 
-/** "Recording": when it started, how long, on which device, in which language; "Transcribing" until the transcript is done. */
-private fun LazyListScope.recordingFacts(facts: RecordingFacts) {
+/** "Recording": when it started, how long, on which device, in which language, Persona's role; "Transcribing" until the transcript is done. */
+private fun LazyListScope.recordingFacts(
+    facts: RecordingFacts,
+    attendance: MeetingAttendanceState,
+    recordingWritable: Boolean,
+    onSelectAttendance: (MeetingAttendanceRole) -> Unit,
+) {
     item("recording-header", contentType = "section") { JSectionHeader(stringResource(R.string.knowledge_ui_recording_info)) }
     item("recording-facts", contentType = "facts") {
         val locale = currentLocale
@@ -625,12 +647,29 @@ private fun LazyListScope.recordingFacts(facts: RecordingFacts) {
             recordingDevice(facts.device)?.let { add(stringResource(R.string.knowledge_ui_recording_device) to it.label()) }
             language?.let { add(stringResource(R.string.knowledge_ui_recording_language) to it) }
         }
-        val count = rows.size + if (facts.complete) 0 else 1
+        val shownRole = attendance.shown(facts.attendance)
+        val switchable = shownRole != null && attendance.offersSwitch(
+            recordingEnded = facts.ended || facts.trimmed,
+            recordingWritable = recordingWritable,
+        )
+        val hasPersonaRow = shownRole != null
+        val count = rows.size + (if (hasPersonaRow) 1 else 0) + (if (facts.complete) 0 else 1)
         Column {
             rows.forEachIndexed { index, (title, value) ->
                 JGroupItem(GroupPosition.of(index, count)) { JRow(title, value = value) }
             }
-            if (!facts.complete) JGroupItem(GroupPosition.of(rows.size, count)) {
+            if (shownRole != null) {
+                JGroupItem(GroupPosition.of(rows.size, count)) {
+                    MeetingAttendanceRow(
+                        role = shownRole,
+                        switchable = switchable,
+                        busy = attendance.busy,
+                        problem = attendance.problem,
+                        onSelect = onSelectAttendance,
+                    )
+                }
+            }
+            if (!facts.complete) JGroupItem(GroupPosition.of(rows.size + if (hasPersonaRow) 1 else 0, count)) {
                 JRow(stringResource(R.string.knowledge_ui_recording_transcribing), subtitle = stringResource(R.string.knowledge_ui_recording_transcribing_note),
                     leading = { JStatusDot(Status.Working) })
             }
@@ -696,6 +735,7 @@ private fun languageName(tag: String, locale: java.util.Locale): String? {
 private fun RecordingDevice.label(): String = stringResource(when (this) {
     RecordingDevice.Phone -> R.string.knowledge_ui_recording_phone
     RecordingDevice.Watch -> R.string.knowledge_ui_recording_watch
+    RecordingDevice.Lark -> R.string.knowledge_ui_recording_lark
 })
 
 @Composable
