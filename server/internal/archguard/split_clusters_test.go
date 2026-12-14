@@ -483,6 +483,16 @@ var movedClusters = []struct {
 	// Service methods, which the check does not read, or names the root keeps as forwarders.
 	{"assistant", "assistant/toolnodewait", nil, []string{"toolCallKey", "asToolCall", "isToolCall", "toolNodeWait",
 		"toolNodeContext", "roundAge"}},
+	// The inline agent wait (#7891, #10224): the loop agent_send, agent_start and task_plan run after a dispatch, which
+	// reads the agent until its reply, a question the input raised, a failure or the deadline settles the outcome. A
+	// library with no Host, beside the rules it already held. agent_wait.go moved whole and the root keeps no file of
+	// that name (the Service's side is in agent_send_wake.go), so the prefix is the file's full name, which the root's
+	// agent_wait_test.go does not change (the check does not read tests). The row lists the root's top-level names that
+	// left: agentWaitTarget is the package's Target, and agentWaitInput and agentWaitObservation, the root's wrappers of
+	// FindInput and Observe, are gone. agentWaitResult stays as an alias, agentWaitPoll and fixedWaitTarget stay, and
+	// the rest were Service methods, which the check does not read.
+	{"assistant", "assistant/agentwait", []string{"agent_wait.go"}, []string{"agentWaitTarget", "agentWaitInput",
+		"agentWaitObservation"}},
 	// The attachments (#7891, #2437): which paths the assistant may hand an agent as the user's attachments, and the
 	// hand-off itself, a component on platform.Base whose accessor, Host adapter and forwarders are in
 	// file_transfer.go. The root's attachments_*test.go files keep their names (the check does not read tests). The row

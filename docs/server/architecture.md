@@ -2464,6 +2464,20 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   tool call with the package's `AsToolCall` itself. The root's tests of a silent node stay in the root (they run tool
   calls on a whole `Service` through a hub whose node never answers, and read the devices' resource samples); the
   bound, the tests' waits and the error's text are the package's own tests.
+- **The inline agent wait** is `assistant/agentwait` (#7891, #10224), a library with no `Host`: when `agent_send`,
+  `agent_start` or `task_plan` is asked to wait for a dispatched input's reply (`wait_seconds`), `Wait` reads the
+  agent's session, its recent exchanges and the pending questions through `platform.Base` until the reply to this
+  exact input, a question it raised, a failed dispatch, an agent it cannot read or the deadline settles the outcome it
+  appends to the receipt. The package already held the rules the loop applies (which exchange is this input's reply,
+  which question it raised, when the transcript is due to be read again). `agent_wait.go` moved with the codemod
+  (`server/scripts/assistant_extract/agentwait.map` has the replay command, which runs after the commit that took the
+  `Service` out of it, and the hand edits), and the root keeps no file for it. The root's side is in
+  `agent_send_wake.go`: `waitAgentReply` and `waitAgentReplyWithOutcome`, which `tools.go` and `tasks_plan.go` call,
+  hand `Wait` the `Service` as its `platform.Base`, the poll interval `agentWaitPoll` the root's tests shorten, and
+  `tools.go`'s `questionSummary` for a question's summary; `fixedWaitTarget` and the alias `agentWaitResult` keep their
+  names for `tools.go` and the root's tests. The root's agent wait tests stay in the root: they dispatch and wait
+  through a whole `Service` and its tools. Each way a wait ends, the calls it makes, its poll interval and when it reads
+  the transcript again are the package's own tests, on a `platformtest.FakeBase`.
 - **The usage-limit waits** are `assistant/limitwait` (#31033), application code with no `Host`: it completes what a
   session list says of a subscription's usage limit (`DecorateLimit`), says when the limit resets, whether the
   session waits it out or is taken up after it and when the manager continues its work, and reads the

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -61,7 +62,26 @@ type agentSendWaitTarget struct {
 	outcome           string
 }
 
-func shouldTrackAgentSendWake(text string, attachments int, obs *agentWaitResult) bool {
+// agentWaitPoll is how often the inline wait of agent_send, agent_start and task_plan (agentwait.Wait) reads the
+// agent; tests shorten it. agentWaitResult is the wait's outcome under the name agent_send_wake_test.go uses.
+var agentWaitPoll = agentwait.PollInterval
+
+type agentWaitResult = agentwait.Result
+
+func fixedWaitTarget(machine, session string) agentwait.Target {
+	return func(context.Context) (string, string, error) { return machine, session, nil }
+}
+
+func (s *Service) waitAgentReply(ctx context.Context, receipt, inputID string, wait time.Duration, target agentwait.Target) string {
+	text, _ := s.waitAgentReplyWithOutcome(ctx, receipt, inputID, wait, target)
+	return text
+}
+
+func (s *Service) waitAgentReplyWithOutcome(ctx context.Context, receipt, inputID string, wait time.Duration, target agentwait.Target) (string, *agentwait.Result) {
+	return agentwait.Wait(ctx, s, receipt, inputID, wait, agentWaitPoll, target, questionSummary)
+}
+
+func shouldTrackAgentSendWake(text string, attachments int, obs *agentwait.Result) bool {
 	if attachments == 0 && exitText(text) {
 		return false
 	}

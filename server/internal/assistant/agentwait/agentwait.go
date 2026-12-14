@@ -1,9 +1,8 @@
-// Package agentwait holds the pure correlation rules for the bounded inline observation
-// that agent_send and task_plan run while waiting for a dispatched input's reply. The
-// polling loop and its node RPCs stay in the assistant root (they orchestrate Service
-// calls); the rules that decide whether a recent-exchanges page contains this exact
-// input's completed reply are here so they can be tested without a Service harness and
-// shared by every wait entry point.
+// Package agentwait is the bounded inline observation that agent_send, agent_start and task_plan run while waiting
+// for a dispatched input's reply. Wait (wait.go) is the loop: it reads the agent's session, its recent exchanges and
+// the pending questions through platform.Base until an outcome settles or the wait ends. The rules in this file decide
+// whether a recent-exchanges page holds this exact input's completed reply, which pending question the input raised
+// and when a read is due, so they can be tested without a Service harness and shared by every wait entry point.
 //
 //persona:layer library
 package agentwait
