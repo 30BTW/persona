@@ -60,7 +60,6 @@
 /server/cmd/web-publishing/
 /server/cmd/weekly-review/
 /server/internal/lark/
-/server/internal/orcart/
 /server/internal/protectedapps/
 /server/internal/modules/engines-extra/
 /server/internal/modules/execution-pools/
@@ -77,7 +76,6 @@
 /server/internal/modules/screen-share/
 /server/internal/modules/task-workspace/
 /server/internal/modules/voice/
-/server/internal/node/orcahost/
 /server/scripts/transcribelive/
 /web/eslint.modules.config.mjs @chyroc @szupzj18
 /web/src/core/module-boundary.lint.test.ts @chyroc @szupzj18

@@ -145,9 +145,15 @@ func TestStandardExtensionImports(t *testing.T) {
 	}
 }
 
-// A successful build can still pull the GitHub extension in through a host import.
-func TestTrimmedCommandsExcludeGitHubExtension(t *testing.T) {
-	for _, tag := range []string{"persona_without_github", "persona_core_only"} {
+// A successful build can still pull an omitted module in through an indirect host import.
+func TestTrimmedCommandsExcludeOptionalPackages(t *testing.T) {
+	const github = "extensions/github"
+	engines := []string{"extensions/engines-extra", "internal/modules/engines-extra"}
+	for tag, excluded := range map[string][]string{
+		"persona_without_github":        {github},
+		"persona_without_engines_extra": engines,
+		"persona_core_only":             append(engines, github),
+	} {
 		cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-tags", tag, "./cmd/...")
 		cmd.Dir = filepath.Join("..", "..")
 		out, err := cmd.CombinedOutput()
@@ -155,8 +161,10 @@ func TestTrimmedCommandsExcludeGitHubExtension(t *testing.T) {
 			t.Fatalf("go list with %s: %v\n%s", tag, err, out)
 		}
 		for _, dep := range strings.Fields(string(out)) {
-			if under(dep, modulePath+"extensions/github") {
-				t.Errorf("%s includes %s: keep GitHub extension imports inside the optional module", tag, dep)
+			for _, pkg := range excluded {
+				if under(dep, modulePath+pkg) {
+					t.Errorf("%s includes %s: keep imports of %s behind its build tag", tag, dep, pkg)
+				}
 			}
 		}
 	}

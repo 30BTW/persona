@@ -285,19 +285,19 @@ func (h *watchStubHost) Watch(ctx context.Context, _ []host.PaneRef, _ func(bool
 func TestEnginesExtraRuntimeSwitch(t *testing.T) {
 	useWatchDrivers(t, "module."+testExtraModule)
 
-	n, _ := testNode(t)
+	n, herdr, orca := startNode(t)
 	core, tern, rex := newWatchHost(host.HerdrCore), newWatchHost(host.Tern), newWatchHost(host.Rex)
-	n.hosts = host.NewRegistry(core, tern, rex)
-	c := proto.EngineChoice{Hosts: []string{proto.EngineHerdrCore, proto.EngineTern, proto.EngineRex}, Default: proto.EngineHerdrCore}
-	n.eng.name, n.eng.set = proto.LegacyEngine(c), &c
-	n.agents = map[string]host.Agent{
-		"core": {Agent: "claude", PaneID: "herdr-core:1"},
-		"tern": {Agent: "claude", PaneID: "tern:11"},
-		"rex":  {Agent: "claude", PaneID: "rex:12"},
-	}
+	n.hosts.Set(herdr, core, orca, tern, rex)
+	n.eng.set.Hosts = append(n.eng.set.Hosts, host.Tern, host.Rex)
 	n.layouts = map[string]layout{host.HerdrCore: {}, host.Tern: {}, host.Rex: {}}
 	termContexts := make(map[string]context.Context)
-	for _, id := range []string{"core", "tern", panePrefix + "rex:12"} {
+	corePanes := map[string]string{"herdr": herdrPane, "orca": orcaPane, "core": "herdr-core:1"}
+	for id, pane := range corePanes {
+		n.agents[id] = claudeIn(pane, id, proto.StatusWorking)
+	}
+	n.agents["tern"] = claudeIn("tern:11", "tern", proto.StatusWorking)
+	n.agents["rex"] = claudeIn("rex:block:old", "rex", proto.StatusWorking)
+	for _, id := range []string{"herdr", "orca", "core", "tern", panePrefix + "rex:block:old"} {
 		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 		termContexts[id] = ctx
@@ -306,15 +306,13 @@ func TestEnginesExtraRuntimeSwitch(t *testing.T) {
 	n.eng.mu.Lock()
 	n.resetSignals()
 	n.eng.mu.Unlock()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	n.watchEngine(ctx)
+	n.watchEngine(t.Context())
 	waitFor(t, "all three watchers to open", func() bool {
 		return core.open.Load() == 1 && tern.open.Load() == 1 && rex.open.Load() == 1
 	})
 
 	configureNode(t, n, map[string]any{"hub_features": []string{moduleswitch.Marker}})
-	if n.hosts.Get(host.Tern) != nil || n.hosts.Get(host.Rex) != nil || n.hosts.Get(host.HerdrCore) != core {
+	if !slices.Equal(n.hosts.All(), []host.Host{herdr, core, orca}) {
 		t.Fatalf("off: registry has %v", n.hosts.All())
 	}
 	waitFor(t, "the extra watchers to stop", func() bool { return tern.open.Load() == 0 && rex.open.Load() == 0 })
@@ -324,16 +322,16 @@ func TestEnginesExtraRuntimeSwitch(t *testing.T) {
 		}
 	}
 	n.mu.Lock()
-	_, ternAgent := n.agents["tern"]
-	_, rexAgent := n.agents["rex"]
-	_, coreAgent := n.agents["core"]
-	layouts := len(n.layouts)
-	_, coreLayout := n.layouts[host.HerdrCore]
-	n.mu.Unlock()
-	if ternAgent || rexAgent || !coreAgent || layouts != 1 || !coreLayout {
-		t.Errorf("off: agents kept (tern=%t, rex=%t, core=%t), layouts=%d", ternAgent, rexAgent, coreAgent, layouts)
+	for id, pane := range corePanes {
+		if n.agents[id].PaneID != pane || n.terms[id] == nil || termContexts[id].Err() != nil {
+			t.Errorf("off: lost %s session or stream", id)
+		}
 	}
-	for _, id := range []string{"tern", panePrefix + "rex:12"} {
+	if _, ok := n.layouts[host.HerdrCore]; !ok || len(n.layouts) != 1 || len(n.agents) != len(corePanes) {
+		t.Errorf("off: agents %v, layouts %v", n.agents, n.layouts)
+	}
+	n.mu.Unlock()
+	for _, id := range []string{"tern", panePrefix + "rex:block:old"} {
 		if n.termStreamOf(id) != nil || termContexts[id].Err() != context.Canceled {
 			t.Errorf("off: %s terminal stream survived", id)
 		}
@@ -414,15 +412,10 @@ func TestEnginesExtraStaleHostRefreshDropped(t *testing.T) {
 	n.mu.Lock()
 	_, agents := n.hostAgents[host.Tern]
 	_, layout := n.layouts[host.Tern]
-	var listed []string
-	for id, a := range n.agents {
-		if host.ParsePane(a.PaneID).Kind == host.Tern {
-			listed = append(listed, id)
-		}
-	}
+	listed := len(n.agents) // the core host has no agents
 	n.mu.Unlock()
-	if agents || layout || len(listed) > 0 {
-		t.Fatalf("removed tern host written back: hostAgents=%v layout=%v agents=%v", agents, layout, listed)
+	if agents || layout || listed != 0 {
+		t.Fatalf("removed tern host written back: hostAgents=%v layout=%v agents=%d", agents, layout, listed)
 	}
 
 	// Switched back on, a fresh Tern host is the registered one: the old instance's answers stay out, the fresh one's
@@ -471,12 +464,20 @@ func useWatchDrivers(t *testing.T, flags ...string) {
 
 func TestEnginesExtraSavedChoiceSurvivesReconnect(t *testing.T) {
 	useWatchDrivers(t)
-	n, _, _ := herdrNode(t)
+	n, herdr, orca := startNode(t)
+	t.Cleanup(n.engLists.Wait)
 	n.sessionListingPending.Store(true)
 	cwd := t.TempDir()
 	sessions := []struct{ id, kind, pane string }{{sidA, host.Tern, "tern:11"}, {sidB, host.Rex, "rex:block:old"}}
 	for _, s := range sessions {
 		n.state.put(s.id, sessionState{Pane: s.pane, Cwd: cwd, Launcher: "claude"})
+		// Even before the saved engine choice arrives, its missing driver must not redirect a resume.
+		_, err := request(t, n, "session.start", map[string]any{"resume_session_id": s.id})
+		code, data := refusalOf(t, err)
+		if code != engineMissing || data["engine"] != s.kind || data["delivered"] != "none" ||
+			herdr.asked()+orca.asked() != 0 {
+			t.Errorf("resume %s: %v, herdr=%d orca=%d", s.pane, data, herdr.asked(), orca.asked())
+		}
 	}
 	choice := proto.EngineChoice{Hosts: []string{host.HerdrCore, host.Tern, host.Rex}, Default: host.HerdrCore}
 	if _, err := request(t, n, "engine.use", map[string]any{"hosts": choice.Hosts, "default": choice.Default}); err != nil {
@@ -492,8 +493,12 @@ func TestEnginesExtraSavedChoiceSurvivesReconnect(t *testing.T) {
 		if !isRefusal(err, engineMissing) || !strings.Contains(err.Error(), proto.EngineNames[s.kind]) {
 			t.Fatalf("resume without %s: %v", s.kind, err)
 		}
+		if err := n.sendText(t.Context(), s.pane, "hello"); err == nil || !strings.Contains(err.Error(), s.kind) {
+			t.Errorf("input to %s without its driver: %v", s.pane, err)
+		}
 	}
-	configureNode(t, n, map[string]any{"hub_features": []string{moduleswitch.Marker, "module." + testExtraModule}})
+	// An older hub publishes no module marker. The selected drivers become available again.
+	configureNode(t, n, map[string]any{"machine_id": "computer", "hub_features": []string{}})
 	for _, s := range sessions {
 		launcher, ok := n.hosts.Get(s.kind).(*watchStubHost)
 		start := map[string]any{"cwd": cwd, "host": s.kind, "prompt": "hi"}
@@ -602,12 +607,7 @@ func TestEnginesExtraTerminalEndReleasesEngineLocks(t *testing.T) {
 // node.configure switches it under (applyHubModules), so a switch going off while an engine.use waits its turn makes
 // that engine.use fail instead of applying a Tern set the switch no longer allows (#20028).
 func TestEnginesExtraUseChecksSwitchUnderUseLock(t *testing.T) {
-	extraPort := extraPortForTest()
-
-	prevHub := hubModules.Load()
-	t.Cleanup(func() { hubModules.Store(prevHub) })
-	hubModules.Store(&moduleswitch.Set{}) // every module on
-
+	useWatchDrivers(t, "module."+testExtraModule)
 	n, _, _ := herdrNode(t)
 	ctx := t.Context()
 	want := proto.EngineChoice{Hosts: []string{proto.EngineHerdrCore, proto.EngineTern}, Default: proto.EngineHerdrCore}
@@ -620,10 +620,8 @@ func TestEnginesExtraUseChecksSwitchUnderUseLock(t *testing.T) {
 			n.eng.use.Unlock()
 			unlockedChecks.Add(1)
 		}
-		return extraPort.Get(nodeModules())
+		return prevExtra()
 	}
-	t.Cleanup(func() { extraEngines = prevExtra })
-	t.Cleanup(n.engLists.Wait)
 
 	// Direct check: useEngineChoice must hold n.eng.use whenever it checks the engines-extra switch.
 	if err := n.useEngineChoice(ctx, want); err != nil {
@@ -672,7 +670,7 @@ func TestEnginesExtraUseChecksSwitchUnderUseLock(t *testing.T) {
 		go func() { defer wg.Done(); <-start; n.applyHubModules([]string{moduleswitch.Marker}) }()
 		close(start)
 		wg.Wait()
-		if _, on := extraPort.Get(nodeModules()); on {
+		if _, on := prevExtra(); on {
 			t.Fatalf("round %d: engines-extra still on after node.configure switched it off", i)
 		}
 		if n.hosts.Get(host.Tern) != nil {
