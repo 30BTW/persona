@@ -299,15 +299,37 @@ func nudgeKey(id string, kind nudgeKind) string {
 	return "nudge-" + hex.EncodeToString(sum[:12])
 }
 
-// nudgeText is the one line: what the card asks, in the user's language. A permission's is the tool only, never the
-// command or the path it would run on.
+// maxNudgeRunes is the one-line limit of a nudge, including its task/session context.
+const (
+	maxNudgeRunes   = 140
+	nudgeWhereRunes = 32
+)
+
+// fitNudgeLine keeps a nudge on one line and within maxNudgeRunes. clip's ellipsis is one rune, so cutting at one
+// less than the limit leaves room for it. Text already inside the limit is returned unchanged.
+func fitNudgeLine(s string) string {
+	s = oneLine(s)
+	if len([]rune(s)) <= maxNudgeRunes {
+		return s
+	}
+	return clip(s, maxNudgeRunes-1)
+}
+
+// nudgeText is the one line: what the card asks, in the user's language, and which task or session waits when the core
+// knows one. A permission's is the tool only, never the command or the path it would run on.
 func (s core) nudgeText(ctx context.Context, ix proto.Interaction) string {
 	l := s.botLang(ctx)
+	where := askWhere(s.h.AskView(ctx, ix), nudgeWhereRunes)
 	what := ""
 	switch ix.Kind {
 	case proto.IxPermission:
 		if ix.ToolName != "" {
-			return i18n.T(l, "assistant-feishu_cards.nudge_permission", i18n.Args{"tool": s.h.IxToolName(ix)})
+			tool := s.h.IxToolName(ix)
+			if where != "" {
+				return fitNudgeLine(i18n.T(l, "assistant-feishu_cards.nudge_permission_with_where",
+					i18n.Args{"where": where, "tool": tool}))
+			}
+			return fitNudgeLine(i18n.T(l, "assistant-feishu_cards.nudge_permission", i18n.Args{"tool": tool}))
 		}
 	case proto.IxQuestion:
 		what = firstQuestion(ix)
@@ -322,9 +344,16 @@ func (s core) nudgeText(ctx context.Context, ix proto.Interaction) string {
 	}
 	what = clip(oneLine(firstLine(what)), 100)
 	if what == "" {
-		return i18n.T(l, "assistant-feishu_cards.nudge_bare")
+		if where != "" {
+			return fitNudgeLine(i18n.T(l, "assistant-feishu_cards.nudge_bare_with_where", i18n.Args{"where": where}))
+		}
+		return fitNudgeLine(i18n.T(l, "assistant-feishu_cards.nudge_bare"))
 	}
-	return i18n.T(l, "assistant-feishu_cards.nudge", i18n.Args{"what": what})
+	if where != "" {
+		return fitNudgeLine(i18n.T(l, "assistant-feishu_cards.nudge_with_where",
+			i18n.Args{"where": where, "what": what}))
+	}
+	return fitNudgeLine(i18n.T(l, "assistant-feishu_cards.nudge", i18n.Args{"what": what}))
 }
 
 // cardNudged: the card asking interaction id was nudged under (the waiting-for-you board marks its row).

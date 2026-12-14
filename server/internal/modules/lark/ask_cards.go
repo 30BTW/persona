@@ -903,9 +903,74 @@ func ixWho(v assistantwire.AskView) (title, sub string) {
 	return task, dotJoin(agent, machine, secondary)
 }
 
-// ixCard starts the card asking ix: who asks in the header, orange (the owner is to act), its kind as a tag.
+// cleanAskTitle makes the header title safe for a folded line. The core falls back to "Persona" when it knows no
+// title; that names no specific conversation, so it is treated as absent. Like a card title, it is one line and an
+// email address in a task name is masked before it can reach a plain-text notification.
+func cleanAskTitle(title string) string {
+	title = oneLine(maskEmails(title))
+	if title == "Persona" {
+		return ""
+	}
+	return title
+}
+
+// askWhere is the bounded task/session title a nudge or summary can add.
+func askWhere(v assistantwire.AskView, limit int) string {
+	title, _ := ixWho(v)
+	return clip(cleanAskTitle(title), limit)
+}
+
+// maxAskSummaryRunes is botcard.NewCard's summary limit. When a title is appended, reserve room for it instead of
+// letting the card's final clip cut the context off.
+const (
+	maxAskSummaryRunes = 60
+	summaryWhereRunes  = 20
+)
+
+// ixSummaryWithWhere keeps the existing action phrase at the start of a card summary and adds the asking task or
+// session after it. Room is reserved for the context so the card's final 60-rune clip cannot cut it away.
+func ixSummaryWithWhere(l i18n.Lang, summary, where string) string {
+	if where == "" {
+		return summary
+	}
+	overhead := len([]rune(i18n.T(l, "assistant-feishu_cards.ask_summary_with_where",
+		i18n.Args{"summary": "", "where": where})))
+	budget := maxAskSummaryRunes - overhead - 1 // one rune for Clip's ellipsis
+	if budget < 8 {
+		budget = 8
+	}
+	summary = clip(oneLine(summary), budget)
+	return i18n.T(l, "assistant-feishu_cards.ask_summary_with_where", i18n.Args{"summary": summary, "where": where})
+}
+
+// summaryShowsWhere reports whether the identifying prefix of the unclipped title is already inside the part of
+// summary the card will display. It must test the title before Clip adds an ellipsis: a longer title's clipped form
+// is not a substring of the place that ixTaskPlace wrote into a terminal summary.
+func summaryShowsWhere(summary, title string) bool {
+	runes := []rune(title)
+	if len(runes) > summaryWhereRunes {
+		title = string(runes[:summaryWhereRunes])
+	}
+	if title == "" {
+		return true
+	}
+	runes = []rune(summary)
+	if len(runes) > maxAskSummaryRunes {
+		runes = runes[:maxAskSummaryRunes]
+	}
+	return strings.Contains(string(runes), title)
+}
+
+// ixCard starts the card asking ix: who asks in the header, orange (the owner is to act), its kind as a tag. The
+// chat-list summary carries the same task/session context, because that is all the user sees when the card is folded.
 func ixCard(l i18n.Lang, v assistantwire.AskView, kind, summary string) *botcard.Card {
 	title, sub := ixWho(v)
+	contextTitle := cleanAskTitle(title)
+	where := clip(contextTitle, summaryWhereRunes)
+	if v.Terminal && summaryShowsWhere(summary, contextTitle) {
+		where = "" // a terminal dialog's summary already carries its task, agent and computer place
+	}
+	summary = ixSummaryWithWhere(l, summary, where)
 	return botcard.NewCard(title, botcard.Orange, summary).Subtitle(sub).Tag(i18n.T(l, kind), botcard.Orange)
 }
 

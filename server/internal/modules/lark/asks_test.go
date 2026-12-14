@@ -198,6 +198,102 @@ func TestAskCardIsLaidOutFromTheView(t *testing.T) {
 	}
 }
 
+// The chat-list / notification summary is what remains visible when the card is folded. It keeps its existing action
+// phrase at the start and names the task after it, with room reserved so the 60-rune card summary does not clip the
+// context away. Permission summaries still carry only the tool, never the command, path or arguments.
+func TestAskCardSummaryNamesTheTask(t *testing.T) {
+	const task = "[Docs] Fix the guide"
+	v := assistantwire.AskView{Agent: "worker", Machine: "machine", Task: task, Tool: "Bash"}
+	permission := proto.Interaction{Kind: proto.IxPermission, ToolName: "Bash", Summary: "SECRET-COMMAND-MARKUP",
+		Reason: "SECRET-REASON-MARKER", ToolInput: []byte(`{"command":"SECRET-ARG-MARKER"}`)}
+	for _, tc := range []struct {
+		name string
+		ix   proto.Interaction
+		want string
+	}{
+		{"permission", permission, "Needs approval: Bash"},
+		{"question", proto.Interaction{Kind: proto.IxQuestion, Questions: []proto.Question{{Question: "Choose the release window"}}}, "Asks:"},
+		{"plan", proto.Interaction{Kind: proto.IxPlan, Plan: "Ship the release"}, "Plan needs your approval"},
+		{"screen", proto.Interaction{Kind: proto.IxScreen, Dialog: &dialogwire.Dialog{Question: "Continue?"}}, "Waiting in the terminal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := interactionCard(i18n.En, tc.ix, v)
+			if card.Config == nil || card.Config.Summary == nil {
+				t.Fatal("the card has no chat-list summary")
+			}
+			got := card.Config.Summary.Content
+			for _, want := range []string{tc.want, task} {
+				if !strings.Contains(got, want) {
+					t.Errorf("summary %q lacks %q", got, want)
+				}
+			}
+			if strings.Contains(got, "\n") || len([]rune(got)) > 60 {
+				t.Errorf("summary is not one short line: %q", got)
+			}
+			for _, secret := range []string{"SECRET-COMMAND-MARKUP", "SECRET-REASON-MARKER", "SECRET-ARG-MARKER"} {
+				if strings.Contains(got, secret) {
+					t.Errorf("permission summary leaked %q: %q", secret, got)
+				}
+			}
+		})
+	}
+}
+
+func TestAskCardSummaryWithoutTaskKeepsOriginal(t *testing.T) {
+	ix := proto.Interaction{Kind: proto.IxPermission, ToolName: "Bash"}
+	for _, v := range []assistantwire.AskView{{Tool: "Bash"}, {Agent: "Persona", Tool: "Bash"}} {
+		card := interactionCard(i18n.En, ix, v)
+		if card.Config == nil || card.Config.Summary == nil {
+			t.Fatal("the card has no summary")
+		}
+		got := card.Config.Summary.Content
+		want := i18n.T(i18n.En, "assistant-feishu_cards.permission_summary", i18n.Args{"tool": "Bash"})
+		if got != want {
+			t.Errorf("summary = %q, want original %q", got, want)
+		}
+	}
+}
+
+func TestAskCardSummaryKeepsLongTaskAndTerminalPlace(t *testing.T) {
+	v := assistantwire.AskView{Agent: "worker", Machine: "machine", Task: "TASK-" + strings.Repeat("x", 200), Tool: "Bash"}
+	permission := proto.Interaction{Kind: proto.IxPermission, ToolName: "Bash"}
+	card := interactionCard(i18n.En, permission, v)
+	got := card.Config.Summary.Content
+	if !strings.Contains(got, "TASK-") || len([]rune(got)) > 60 {
+		t.Errorf("long task was clipped out or the summary is too long: %q", got)
+	}
+
+	// A terminal dialog's summary already includes the task and agent place; the shared helper must not add it twice.
+	// Cover tasks just over the 20-rune summary-title budget: the clipped title ends in an ellipsis and is not a
+	// substring of the full place, so the duplicate check must use the unclipped prefix.
+	terminal := proto.Interaction{Kind: proto.IxScreen, Dialog: &dialogwire.Dialog{Question: "Continue?"}}
+	v.Terminal = true
+	for _, task := range []string{
+		"[Docs] Fix the guide",
+		"[Docs] Fix the guide!",
+		"整理第三季度差旅报销数据并生成部门汇总表格",
+	} {
+		v.Task = task
+		card = interactionCard(i18n.En, terminal, v)
+		got = card.Config.Summary.Content
+		if n := strings.Count(got, task); n != 1 {
+			t.Errorf("terminal summary names %q %d times: %q", task, n, got)
+		}
+		if !strings.Contains(got, "worker") || !strings.Contains(got, "machine") {
+			t.Errorf("terminal summary lost its agent/machine place for %q: %q", task, got)
+		}
+	}
+
+	// A long terminal question can push that place past the 60-rune cut; reserve room and add the title once.
+	v.Task = "[Docs] Fix the guide"
+	terminal.Dialog.Question = strings.Repeat("Q", 200)
+	card = interactionCard(i18n.En, terminal, v)
+	got = card.Config.Summary.Content
+	if !strings.Contains(got, v.Task) || strings.Count(got, v.Task) != 1 || len([]rune(got)) > 60 {
+		t.Errorf("long terminal summary lost or repeated the task: %q", got)
+	}
+}
+
 // Every interaction card variant must render its conversation link as a real open_url PageBtn (never inside a callback
 // overflow with multi_url/"_open"), keep Dismiss in a callback-only overflow on question cards, and omit invalid URLs.
 func TestInteractionCardsNeverPutURLsInOverflow(t *testing.T) {
