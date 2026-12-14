@@ -105,6 +105,7 @@ go server/internal/assistant/a2acontinuation core
 go server/internal/assistant/a2adirectory core
 go server/internal/assistant/a2ahop core
 go server/internal/assistant/acceptgap core
+go server/internal/assistant/acceptlanding core
 go server/internal/assistant/activityread core
 go server/internal/assistant/admissionapi core
 go server/internal/assistant/acceptexpiry core
