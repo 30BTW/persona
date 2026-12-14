@@ -447,6 +447,39 @@ describe("ExtensionView UI v18 primitives", () => {
     expect(mock.toasts.at(-1)).toEqual({ text: "Staging key copied", tone: "ok" });
   });
 
+  it("keeps native section folds independent across toggles and reordered snapshots", async () => {
+    const identity = { owner: "o1", hubGroup: "g1", extension: "demo", contribution: "form", navigation: "nav1" };
+    const session = new ExtensionUIStreamSession({
+      identity,
+      context: { platform: "web", ui_version: 18, stream: { protocol: 1, components: ["text"] } },
+      transport: { send: async () => {} },
+    });
+    const snapshot: UIStreamSnapshot = {
+      protocol: 1, session: "s1", epoch: "e1", version: 1, root_key: "root",
+      view: { sections: [
+        { key: "first", title: "First", collapsible: true, items: [{ key: "one", type: "text", text: "One" }] },
+        { key: "second", title: "Second", collapsible: true, collapsed: true, items: [{ key: "two", type: "text", text: "Two" }] },
+      ] },
+    };
+    const headers = () => [...host.querySelectorAll<HTMLButtonElement>("[data-section-collapsible] button[aria-expanded]")];
+    const folds = () => headers().map((button) => [button.textContent, button.getAttribute("aria-expanded")]);
+    try {
+      await act(async () => root.render(<ExtensionStreamSections identity={identity} availableAdapter={session} fallback={null} />));
+      await act(async () => { expect(session.receiveSnapshot(snapshot)).toBe(true); });
+      expect(folds()).toEqual([["First", "true"], ["Second", "false"]]);
+      await act(async () => headers()[0].click());
+      expect(folds()).toEqual([["First", "false"], ["Second", "false"]]);
+      await act(async () => headers()[1].click());
+      expect(folds()).toEqual([["First", "false"], ["Second", "true"]]);
+      await act(async () => {
+        expect(session.receiveSnapshot({ ...snapshot, version: 2, view: { sections: [...snapshot.view.sections].reverse() } })).toBe(true);
+      });
+      expect(folds()).toEqual([["Second", "true"], ["First", "false"]]);
+    } finally {
+      await act(async () => { session.close(); });
+    }
+  });
+
   it("supports Field.bind visibility and local Action.copy inside native stream sections without sending stream events", async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", { clipboard: { writeText } });

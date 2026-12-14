@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
-	"slices"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -56,6 +55,20 @@ func FitNativeFor(raw []byte, slot UISlot, version int, unsupported []string, la
 	return fitted, nil
 }
 
+func nativeListKey(value any, shortened bool) string {
+	node, _ := value.(map[string]any)
+	if key, ok := node["key"].(string); ok {
+		return "node:" + key
+	}
+	if shortened {
+		action, _ := node["action"].(map[string]any)
+		if id, ok := action["id"].(string); ok {
+			return "action:" + id
+		}
+	}
+	return ""
+}
+
 func restorePresence(source, old, next any) any {
 	if reflect.DeepEqual(old, next) {
 		return source
@@ -88,25 +101,24 @@ func restorePresence(source, old, next any) any {
 		}
 		// Native keyed lists may have lost/replaced elements during fitting. Never
 		// restore an old sibling's data at a shifted array index.
-		previousKeys := make(map[any]int, len(b))
-		for i, candidate := range b {
-			if node, ok := candidate.(map[string]any); ok && node["key"] != nil {
-				previousKeys[node["key"]] = i
+		shortened := len(n) < len(b)
+		sourceIndexes := make(map[string]int, len(b))
+		for index, candidate := range b {
+			if key := nativeListKey(candidate, shortened); key != "" {
+				sourceIndexes[key] = index
 			}
 		}
-		for i, value := range n {
-			index := i
-			if node, ok := value.(map[string]any); ok && node["key"] != nil {
+		for position, value := range n {
+			index := position
+			if key := nativeListKey(value, shortened); key != "" {
 				var found bool
-				index, found = previousKeys[node["key"]]
+				index, found = sourceIndexes[key]
 				if !found {
-					index = -1
+					continue
 				}
-			} else if ok && node["action"] != nil && len(n) < len(b) {
-				index = slices.IndexFunc(b, func(candidate any) bool { return reflect.DeepEqual(candidate, value) })
 			}
-			if index >= 0 && index < len(s) && index < len(b) {
-				n[i] = restorePresence(s[index], b[index], value)
+			if index < len(s) && index < len(b) {
+				n[position] = restorePresence(s[index], b[index], value)
 			}
 		}
 		return n

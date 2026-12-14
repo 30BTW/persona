@@ -7,7 +7,6 @@ import { Collapse, cx, EASE, Spinner } from "../../ui/atoms";
 import { DisclosureChevron } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
 import { ROW_ICON } from "./icon-map";
-import type { NativeLocal } from "./native-state";
 import { useNativeState } from "./native-state";
 import type { ViewHandlers } from "./ViewBody";
 import { glyphOf } from "./ViewBody6";
@@ -18,7 +17,7 @@ export interface CollapsibleSectionProps {
   compact?: boolean;
   bare?: boolean;
   card?: boolean;
-  local?: NativeLocal;
+  nodeHandlers?: ViewHandlers["nodeHandlers"];
   busy: string;
   canPress?: ViewHandlers["canPress"];
   onPress: ViewHandlers["onPress"];
@@ -26,8 +25,9 @@ export interface CollapsibleSectionProps {
 }
 
 export function CollapsibleSection({
-  section, embedded, compact, bare, card, local, busy, canPress, onPress, children,
+  section, embedded, compact, bare, card, nodeHandlers, busy, canPress, onPress, children,
 }: CollapsibleSectionProps) {
+  const local = section.key ? nodeHandlers?.(section.key).local : undefined;
   const [expanded, setExpanded] = useNativeState(local, "section-open", section.collapsed !== true);
   const panelId = useId();
   const glyph = glyphOf(section.icon, ROW_ICON);

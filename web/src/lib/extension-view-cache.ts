@@ -6,6 +6,7 @@
 // recently drawn goes first. A secret field's value, a view holding the sign-in token and one over the size are not kept.
 import { containsCredential, feedCacheScope, fingerprint, scopedKey } from "./feed-cache";
 import { readView, type UIView } from "./extension-ui";
+import { isObject } from "./extension-ui-read";
 
 export const VIEW_MAX_BYTES = 64 * 1024;
 export const VIEW_MAX_ENTRIES = 24;
@@ -98,7 +99,10 @@ export function readKeptView(
     if (opts?.native !== undefined && Boolean(k.native) !== opts.native) continue;
     try {
       const raw = localStorage.getItem(entry(scope, k) ?? "");
-      if (raw && bytes(raw) <= VIEW_MAX_BYTES && !containsCredential(raw)) return { key: k, view: readView(JSON.parse(raw)) };
+      if (raw && bytes(raw) <= VIEW_MAX_BYTES && !containsCredential(raw)) {
+        const view: unknown = JSON.parse(raw);
+        if (!hasSensitiveCopy(view)) return { key: k, view: readView(view) };
+      }
     } catch {
       // unreadable: dropped below
     }
@@ -229,23 +233,10 @@ function forgetPage<Key extends KeptStateKey>(
 }
 
 /** Returns true if any action in the view carries a sensitive clipboard copy payload. */
-function hasSensitiveCopy(view: UIView): boolean {
-  const isSensitive = (a?: { copy?: { sensitive?: boolean } }) => a?.copy?.sensitive === true;
-  if (isSensitive(view.search?.action) || isSensitive(view.filter?.action) || isSensitive(view.tabs?.action) || isSensitive(view.review?.discard)) return true;
-  if (view.review?.buttons.some((b) => isSensitive(b.action))) return true;
-  for (const s of view.sections) {
-    if (isSensitive(s.link?.action) || isSensitive(s.more?.action)) return true;
-    for (const it of s.items) {
-      if (isSensitive(it.action) || isSensitive(it.button?.action) || isSensitive(it.control?.action)) return true;
-      if (it.actions?.some((a) => isSensitive(a.action))) return true;
-      if (it.buttons?.some((b) => isSensitive(b.action))) return true;
-      if (it.crumbs?.some((c) => isSensitive(c.action))) return true;
-      if (it.tiles?.some((tile) => isSensitive(tile.action) || isSensitive(tile.control?.action) || tile.actions?.some((a) => isSensitive(a.action)))) return true;
-      if (it.nodes?.some((n) => isSensitive(n.action))) return true;
-      if (it.markers?.some((m) => isSensitive(m.action))) return true;
-    }
-  }
-  return false;
+function hasSensitiveCopy(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasSensitiveCopy);
+  if (!isObject(value)) return false;
+  return (isObject(value.copy) && value.copy.sensitive === true) || Object.values(value).some(hasSensitiveCopy);
 }
 
 /** Keep a drawing and optionally its active state under the captured sign-in scope. */

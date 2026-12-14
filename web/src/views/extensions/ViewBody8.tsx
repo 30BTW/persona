@@ -37,7 +37,7 @@ function SectionSlot({ section, embedded, compact, unified, card, h }: { section
   if (section.collapsible === true && !unified && !pinned) {
     const inner: UISection = { ...section, title: undefined, footer: undefined, icon: undefined, link: undefined, collapsible: false };
     return (
-      <CollapsibleSection section={section} embedded={embedded} compact={compact} card={card} local={h.local} busy={h.busy} canPress={h.canPress} onPress={h.onPress}>
+      <CollapsibleSection section={section} embedded={embedded} compact={compact} card={card} nodeHandlers={h.nodeHandlers} busy={h.busy} canPress={h.canPress} onPress={h.onPress}>
         <Section section={inner} embedded={embedded} compact={compact} bare {...h} />
       </CollapsibleSection>
     );
