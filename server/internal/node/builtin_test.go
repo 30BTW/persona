@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
+	"github.com/nwverse/persona/server/internal/node/imessageport"
 	"github.com/nwverse/persona/server/internal/node/iphoneport"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -117,8 +118,10 @@ func TestBuiltinProgramsInInfoAndNeverAPackage(t *testing.T) {
 	if !slices.Equal(builtinProgramIDs, []string{"cua", "ego", "imessage", "iphone"}) {
 		t.Fatalf("builtin_programs %v", builtinProgramIDs)
 	}
-	// node.info lists iphone only with the phone-extra module (internal/node/iphoneport).
-	want := []string{"cua", "ego", "imessage"}
+	want := []string{"cua", "ego"}
+	if imessageport.Serve(moduleswitch.Set{}) != nil {
+		want = append(want, "imessage")
+	}
 	if iphoneport.Get(moduleswitch.Set{}) != nil {
 		want = append(want, "iphone")
 	}

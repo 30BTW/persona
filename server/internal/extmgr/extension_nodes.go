@@ -26,7 +26,6 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -1134,6 +1133,18 @@ func (h *Manager) nodesCall(ctx context.Context, id string, params json.RawMessa
 		return nil, &rpc.Error{Code: extension.CodeUnsupported, Message: "nodes.call: machine and method"}
 	}
 	pl := h.extensions.reg.SnapshotExact(id)
+	if id == imessageExtensionID && pl != nil && pl.Record.Source == extension.SourceBuiltin {
+		reader := h.imessageProvider.Load()
+		if reader == nil || reader.machineID != p.Machine || !reader.revision.Equal(pl.Record.UpdatedAt) || h.imessageMachine(pl) != p.Machine {
+			return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "nodes.call: not the selected Mac"}
+		}
+		if err := h.authorizeIMessageCall(p.Method, p.Params); err != nil {
+			return nil, err
+		}
+		var out json.RawMessage
+		err := h.callIMessageMac(ctx, p.Machine, h.imessageEpoch.Load(), p.Method, p.Params, &out)
+		return out, err
+	}
 	if pl == nil || pl.Manifest.NodeProgram() == nil {
 		return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "nodes.call: the plugin has no program on computers"}
 	}
@@ -1153,18 +1164,8 @@ func (h *Manager) nodesCall(ctx context.Context, id string, params json.RawMessa
 		if !h.approvedIMessageReader(pl.Record, pl.Manifest) {
 			return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "nodes.call: only the official Messages extension may read Messages"}
 		}
-		if err := imessageNodeCallScope(p.Method, p.Params); err != nil {
+		if err := h.authorizeIMessageCall(p.Method, p.Params); err != nil {
 			return nil, err
-		}
-		// Hand to Persona is enforced by the host, not trusted to the package (design §5):
-		// imessageContentHanded is a lock-free atomic snapshot of the bridge (presence + the live Hand-to-Persona
-		// AI flag), the live visibility config combined with the record's published capability bit, and the derived
-		// Package record E (the switch applied to the registry under the per-id lock). It never takes the connector
-		// Registry lock, so an off AI/visibility flip closes the gate before its reconcile runs. Otherwise the four
-		// content reads answer not_handed (including the pre-reconciliation window and a generic switch changed
-		// while held). connector.list stays allowed via scope.
-		if imessageContentMethod(p.Method) && !h.imessageContentHanded() {
-			return nil, &rpc.Error{Code: imessagewire.CodeNotHanded, Message: "Hand to Persona is off for Messages"}
 		}
 	}
 	if !m.isOnline() {

@@ -8,20 +8,20 @@ import (
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/conformance"
-	"github.com/nwverse/persona/server/internal/extmgr/imessageport"
+	"github.com/nwverse/persona/server/internal/connector/conformance/imessagetest"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	_ "github.com/nwverse/persona/server/internal/modules/all"
-	"github.com/nwverse/persona/server/internal/modules/imessage/imessagetest"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
+func init() { imessagetest.RunChild() }
+
 func TestIMessageConformance(t *testing.T) {
-	c := imessagetest.Open(t, imessageport.Factory(moduleswitch.Set{}))
+	c := imessagetest.Open(t)
 	conformance.Check(t, c)
 }
 
 func TestIMessageReadOnlyAdmission(t *testing.T) {
-	c := imessagetest.Open(t, imessageport.Factory(moduleswitch.Set{}))
+	c := imessagetest.Open(t)
 	reg := connector.NewRegistry(nil)
 	if err := reg.Add(c); err != nil {
 		t.Fatal(err)

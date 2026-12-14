@@ -70,7 +70,12 @@ func (h *Manager) addStandardBuiltin(reg *extension.Registry, desc builtinext.St
 	}
 	manifest.Runtime.Command = extension.Command{Path: "personad"}
 	manifest.Runtime.Args = []string{desc.Subcommand}
-	if err := reg.AddStandardBuiltin(manifest, desc.EnabledByDefault, translations); err != nil {
+	if manifest.ID == imessageExtensionID {
+		err = addIMessageBuiltin(reg, manifest)
+	} else {
+		err = reg.AddStandardBuiltin(manifest, desc.EnabledByDefault, translations)
+	}
+	if err != nil {
 		return err
 	}
 	if !desc.DisableBuiltinHandoff {

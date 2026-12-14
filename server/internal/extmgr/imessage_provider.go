@@ -1,16 +1,5 @@
 package extmgr
 
-// Manager-side scope of the official iMessage package (#16271): who may supply the Messages reader on a Mac, which
-// nodes may run the package's node program, and exactly which node RPCs the package's hub program may make
-// (T16271-4). The node-side hand-off (the built-in reader yielding to a running package) is T16271-3 in
-// internal/node; the package's connector registration and the atomic exactly-one swap are T16271-5.
-//
-// T16271-6 adds providerReader: the host-side imessageSurface bridge for an approved installed row. It asks the picked
-// Mac directly through the same imessageCall path the module Remote uses, with only the app's own scoped reads
-// (connector.list for status, connector.chats and connector.older for pages; never keep), decodes into the
-// imessagewire contract types and maps answers and failures to the same JSON, states and HTTP codes as the built-in.
-// The Hand-to-Persona registry hold and the nodes.call not_handed gate are T16271-7.
-
 import (
 	"context"
 	"encoding/json"
@@ -43,6 +32,12 @@ func (h *Manager) approvedIMessageReader(rec extension.Record, m *extension.Mani
 	return m != nil && approvedIMessageProvider(rec, h.marketSpec) && builtinHandoffShape(imessagewire.ID, m)
 }
 
+// Only the compiled registration or a verified market successor owns this slot.
+func (h *Manager) trustedIMessageReader(row *extension.Extension) bool {
+	return row != nil && row.Record.ID == imessagewire.ID && (row.Record.Source == extension.SourceBuiltin && len(row.Manifest.Connectors()) != 0 ||
+		h.approvedIMessageReader(row.Record, row.Manifest))
+}
+
 func (h *Manager) applyIMessageProvider(machine string, revision time.Time) {
 	reader := h.imessageProvider.Load()
 	if reader != nil && reader.machineID == machine && reader.revision.Equal(revision) {
@@ -69,10 +64,7 @@ func (h *Manager) stopIMessageProviderForShutdown() {
 	h.replaceIMessageProviderLocked(nil)
 }
 
-// imessageProviderMachineOnline pokes the providerReader's status loop when the Mac it reads just connected, the same
-// event the connector registry delivers to the module Remote via Registry.MachineOnline (NodeConnected in serve.go).
-// The bridge is not itself a registered connector (the package's proc.Conn is), so it needs the event source hooked
-// explicitly.
+// The owner view checks status independently of the connector's sharing switch.
 func (h *Manager) imessageProviderMachineOnline(machine string) {
 	if err := h.imessageSettingsMu.lock(context.Background()); err != nil {
 		return
@@ -81,8 +73,6 @@ func (h *Manager) imessageProviderMachineOnline(machine string) {
 	if p := h.imessageProvider.Load(); p != nil && p.Machine() == machine {
 		h.imessageArchive.rotate()
 		p.MachineOnline(machine)
-	} else if r := h.imessage(); r != nil && r.Machine() == machine {
-		h.imessageArchive.rotate()
 	}
 }
 
@@ -96,14 +86,9 @@ func (h *Manager) replaceIMessageProviderLocked(next *providerReader) {
 	}
 }
 
-// Messages connector regimes classify which kind of connector currently holds id imessage, because the
-// package-only hold equation applies only to the approved package regime; the compiled-in module Remote keeps its
-// previous in-module Hand-to-Persona path and its registry switch is exactly the stored generic choice. They are
-// plain int constants (not a named primitive type) so the archguard app-named-primitive ratchet for this package
-// does not grow.
+// Both the built-in and its official successor use the same package hold.
 const (
-	imessageRegimeNone    = iota // no connector registered under the id
-	imessageRegimeBuiltin        // the compiled-in imessagewire.Remote
+	imessageRegimeNone = iota // no connector registered under the id
 	imessageRegimePackage
 	imessageRegimeOther
 	imessageRegimeOutgoing // a proc.Conn whose owner is no longer the current row (a rollback/restart swap in flight)
@@ -132,25 +117,19 @@ type imessageSwitchRecord struct {
 	visibilityBlocked bool
 }
 
-func (h *Manager) imessageRegimeOf(c connector.Connector) (int, imessageSurface) {
+func (h *Manager) imessageRegimeOf(c connector.Connector) (int, *providerReader) {
 	if c == nil {
 		return imessageRegimeNone, nil
 	}
 	row := h.imessageRow()
-	if remote, ok := c.(imessagewire.Remote); ok {
-		if row == nil || row.Record.Source == extension.SourceBuiltin && remote.Machine() == h.imessageMachine(row) {
-			return imessageRegimeBuiltin, moduleIMessageSurface{remote}
-		}
-		return imessageRegimeBuiltin, nil
-	}
 	if _, ok := c.(*proc.Conn); !ok {
 		return imessageRegimeOther, nil
 	}
 	owner := h.extensions.ownerOf(c)
-	if owner == nil || row == nil || owner.id != row.Record.ID || row.Record.Source == extension.SourceBuiltin || !owner.recordUpdatedAt.Equal(row.Record.UpdatedAt) {
+	if owner == nil || row == nil || owner.id != row.Record.ID || !owner.recordUpdatedAt.Equal(row.Record.UpdatedAt) {
 		return imessageRegimeOutgoing, nil
 	}
-	if !h.approvedIMessageReader(row.Record, row.Manifest) {
+	if !h.trustedIMessageReader(row) {
 		return imessageRegimeOther, nil
 	}
 	reader := h.imessageProvider.Load()
@@ -165,7 +144,7 @@ func (h *Manager) imessageSharingAllowed(c connector.Connector) bool {
 	return reader != nil && reader.AI()
 }
 
-// imessageHeldBy reports the package-only hold for one published bridge snapshot: its Hand-to-Persona atomic is
+// imessageHeldBy reports the sharing hold for one published bridge snapshot: its Hand-to-Persona atomic is
 // off, or Inbox visibility blocks the imessage source. It reads only the bridge atomic, the manager config and the
 // atomically published switch record (the visibility capability bit); it takes no connector-Registry lock and does
 // not call Registry.Get/Enabled/All. The authoritative Registry-backed V is sampled only inside the ch.mu-held
@@ -191,7 +170,7 @@ func (h *Manager) imessageHeld(id string) bool {
 //
 //	Package:          E = ¬U ∧ G ∧ B≠nil ∧ B.AI ∧ ¬V   (B≠nil implies the archive fence is initialized, I3)
 //	Outgoing:         E = false
-//	Builtin/Other/None: E = ¬U ∧ G                      (the base behaviour; the built-in enforces AI in-module, I4)
+//	Other/None:       E = ¬U ∧ G
 func (h *Manager) imessageSwitchLocked(c connector.Connector, generic, unread bool) bool {
 	regime, reader := h.imessageRegimeOf(c)
 	rec := imessageSwitchRecord{
@@ -302,8 +281,7 @@ func (h *Manager) applyIMessageHoldLocked(ctx context.Context, ch *connectorChan
 		}
 		return
 	}
-	// A base regime (Builtin/Other) with no package hold recorded owns its switch through the ordinary restore and
-	// commit paths: no store read and no registry write here, so pure built-in flows are unchanged (I4).
+	// Unrelated connectors use the ordinary settings restore path.
 	if regime != imessageRegimePackage && (prev == nil || !prev.hostOff) {
 		return
 	}
@@ -371,17 +349,11 @@ func (h *Manager) imessageContentHanded() bool {
 	return rec != nil && rec.regime == imessageRegimePackage && rec.ready && rec.effective
 }
 
-// setIMessageAI flips the Messages surface's Hand-to-Persona atomic and, only for the package providerReader
-// surface, immediately reconciles the registry switch before the caller's fallible store/fence steps. For the
-// compiled-in module surface this is exactly s.SetAI(on): the built-in enforces the choice inside its own Remote
-// and its registry switch remains the stored generic choice, so the built-in path is unchanged (I4). Callers hold
-// imessageSettingsMu on the route/transition paths; the reconcile takes connectorChange(imessage).mu in the
-// mandated order.
-func (h *Manager) setIMessageAI(ctx context.Context, s imessageSurface, on bool) {
+// Close the sharing gate before any fallible store or archive operation.
+// Lock order is imessageSettingsMu then connectorChange(imessage).mu.
+func (h *Manager) setIMessageAI(ctx context.Context, s *providerReader, on bool) {
 	s.SetAI(on)
-	if _, ok := s.(*providerReader); ok {
-		h.applyIMessageHold(context.WithoutCancel(ctx))
-	}
+	h.applyIMessageHold(context.WithoutCancel(ctx))
 }
 
 // imessageContentMethod reports whether method returns conversation content rather than the connector.list status
@@ -394,9 +366,8 @@ func imessageContentMethod(method string) bool {
 	return false
 }
 
-// providerReader is the host's owner view while the official package holds
-// the connector slot. Its status stays available when sharing is off. The
-// host alone reads unfiltered pages and localizes failures per request.
+// providerReader serves the owner's unfiltered pages and status for either
+// installation. Only the host can perform these reads when sharing is off.
 type providerReader struct {
 	machineID string
 	revision  time.Time
@@ -419,10 +390,6 @@ type providerReader struct {
 	done chan struct{} // closed when run returns (stopped on replacement/removal or manager shutdown)
 }
 
-var _ imessageSurface = (*providerReader)(nil)
-
-// How often the provider status loop checks: the same cadence as the module Remote's Run (5 minutes when all is
-// well, 1 minute while the status is not ok).
 const (
 	providerCheckOK    = 5 * time.Minute
 	providerCheckRetry = time.Minute
@@ -462,8 +429,6 @@ func (p *providerReader) SetAI(on bool) { p.ai.Store(on) }
 
 func (p *providerReader) AI() bool { return p.ai.Load() }
 
-// MachineOnline pokes the loop when the reader's Mac just connected (NodeConnected ->
-// Manager.imessageProviderMachineOnline), the way the registry delivers MachineOnline to the module Remote.
 func (p *providerReader) MachineOnline(id string) {
 	if id == p.machineID {
 		p.pokeCheck()
@@ -527,9 +492,7 @@ func (p *providerReader) Check(ctx context.Context) {
 	p.errText = i18n.T(p.userLang(), "hub-imessage.not_a_mac", i18n.Args{"name": p.name})
 }
 
-// Detail is the status for the app. Synthesized failure text is re-rendered in the request language (the background
-// Check stores the user language for the connector row); the reader's own entry error and guide are copied verbatim,
-// exactly as the module Remote copies them.
+// Detail localizes host errors per request and preserves the Mac's own guide.
 func (p *providerReader) Detail(_ context.Context, lang i18n.Lang) imessagewire.Detail {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -550,11 +513,7 @@ func (p *providerReader) Detail(_ context.Context, lang i18n.Lang) imessagewire.
 	return d
 }
 
-// lastCheck returns the reader's most recent connector.list answer as the connectors-list row presents it while
-// the registry hold masks the connector's own disabled status: the state string, the stored error text and cloned
-// guide/via. It takes only the reader's mutex; the request-language re-rendering of synthesized failures happens
-// in Detail for the /api/v1/imessage route, while the list row shows the last check's stored words exactly as the
-// module Remote's Status does for its row.
+// A sharing hold hides the connector status. Show the owner's last check instead.
 func (p *providerReader) lastCheck() (status, errText string, guide []string, via string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -599,14 +558,18 @@ func (m *Machine) handsOff(id string) bool {
 	return slices.Contains(m.info.BuiltinHandoffs, id)
 }
 
-// imessageNodeCallScope is the scoped reader contract for the official package's hub program calling nodes.call for
-// id imessage (design §3): connector.list is the status read and needs no keep mode; the content reads
-// (connector.chats/older/changes/search) are allowed only with keep=contacts, the conversations with contacts the
-// assistant may use. The host's own Messages view reads every conversation (keep all) through the module Remote's
-// imessageCall path and never passes this gate. Every other method or keep mode is permission_denied.
-//
-// The additional content condition that Hand to Persona is on and Inbox visibility does not block imessage is
-// enforced right after this scope check in nodesCall with the imessagewire.CodeNotHanded error (T16271-7).
+func (h *Manager) authorizeIMessageCall(method string, params json.RawMessage) error {
+	if err := imessageNodeCallScope(method, params); err != nil {
+		return err
+	}
+	if imessageContentMethod(method) && !h.imessageContentHanded() {
+		return &rpc.Error{Code: imessagewire.CodeNotHanded, Message: "Hand to Persona is off for Messages"}
+	}
+	return nil
+}
+
+// Both installation sources may check status and read contact-scoped pages.
+// Only the owner's routes may read all conversations.
 func imessageNodeCallScope(method string, params json.RawMessage) error {
 	// The authenticated caller and outer machine selection bind the reader.
 	// A nested payload cannot supply its own routing or archive identity.

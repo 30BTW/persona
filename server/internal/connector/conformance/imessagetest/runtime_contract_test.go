@@ -1,4 +1,4 @@
-package imessage
+package imessagetest
 
 import (
 	"context"
@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 	standard "github.com/nwverse/persona/server/extensions/imessage"
 	"github.com/nwverse/persona/server/extensions/imessage/reader"
-	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 )
 
@@ -40,7 +40,7 @@ func TestReaderRuntimeScope(t *testing.T) {
 func TestReaderResumesArchiveAndSubscriptionHistory(t *testing.T) {
 	reader := fixture(t)
 	open := func() *Remote {
-		return NewRemote(Config{Machine: "mac"}, "Mac", func(ctx context.Context, method string, params, out any) error {
+		return newRemote("mac", "Mac", func(ctx context.Context, method string, params, out any) error {
 			raw, err := json.Marshal(params)
 			if err != nil {
 				return err
@@ -71,7 +71,7 @@ func TestReaderResumesArchiveAndSubscriptionHistory(t *testing.T) {
 	if again, cursor, more, err := resumed.Changes(ctx, next, 0); err != nil || len(again) != 0 || cursor != next || more {
 		t.Fatalf("checkpoint replayed or lost: %+v %q %t %v", again, cursor, more, err)
 	}
-	query := connectorwire.CatalogQuery{Tool: "read", Args: json.RawMessage(fmt.Sprintf(`{"chat":%q,"before":%q}`, thread, page.Before))}
+	query := wire.ConnectorCatalogCallParams{Tool: "read", Args: json.RawMessage(fmt.Sprintf(`{"chat":%q,"before":%q}`, thread, page.Before))}
 	answer, err := resumed.CatalogCall(ctx, query)
 	var history struct{ Messages []struct{ ID, Thread string } }
 	if err != nil || json.Unmarshal([]byte(answer), &history) != nil || len(history.Messages) != 1 || history.Messages[0].ID != "18" || history.Messages[0].Thread != thread {
@@ -90,7 +90,7 @@ func TestReaderRevocationDiscardsInFlightContent(t *testing.T) {
 	for _, resume := range []bool{false, true} {
 		t.Run(fmt.Sprintf("resume=%t", resume), func(t *testing.T) {
 			var remote *Remote
-			remote = NewRemote(Config{Machine: "mac"}, "Mac", func(_ context.Context, method string, params, out any) error {
+			remote = newRemote("mac", "Mac", func(_ context.Context, method string, params, out any) error {
 				if params.(map[string]any)["keep"] != KeepContacts {
 					t.Fatalf("unscoped request: %v", params)
 				}
@@ -108,7 +108,7 @@ func TestReaderRevocationDiscardsInFlightContent(t *testing.T) {
 				t.Errorf("retired archive page: %+v %q %t %v", batches, next, more, err)
 			}
 			remote.SetAI(true)
-			query := connectorwire.CatalogQuery{Tool: "read", Args: json.RawMessage(`{"chat":"imessage-0123456789ab"}`)}
+			query := wire.ConnectorCatalogCallParams{Tool: "read", Args: json.RawMessage(`{"chat":"imessage-0123456789ab"}`)}
 			if answer, err := remote.CatalogCall(t.Context(), query); answer != "" || err == nil {
 				t.Errorf("retired subscription returned history: %s %v", answer, err)
 			}

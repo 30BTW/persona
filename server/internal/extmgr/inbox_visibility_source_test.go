@@ -9,7 +9,6 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/subscriptions"
 )
 
@@ -150,12 +149,10 @@ func TestInboxVisibilitySelectedIMessageCannotEnableAI(t *testing.T) {
 	imessageNode(t, h, func(method string, _ json.RawMessage) (any, error) {
 		return json.RawMessage(`{"connectors":[{"id":"imessage","status":"ok"}]}`), nil
 	})
-	if err := h.addIMessage(imessagewire.Config{Machine: "mac"}); err != nil {
-		t.Fatal(err)
-	}
-	h.imessage().SetAI(false)
+	startTestMessages(t, h, "mac", false)
+	h.imessageSurface().SetAI(false)
 	code, out := call(t, h.routes(), "PUT", "/api/v1/imessage/settings", h.cfg.Token, `{"ai":true}`)
-	if code != http.StatusConflict || h.imessage().AI() {
-		t.Fatalf("selected unsupported iMessage enablement: code=%d AI=%v response=%v", code, h.imessage().AI(), out)
+	if code != http.StatusConflict || h.imessageSurface().AI() {
+		t.Fatalf("selected unsupported iMessage enablement: code=%d AI=%v response=%v", code, h.imessageSurface().AI(), out)
 	}
 }

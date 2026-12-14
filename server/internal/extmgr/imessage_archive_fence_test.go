@@ -239,14 +239,12 @@ func TestIMessageSettingReadFailureFailsClosedAndRecovers(t *testing.T) {
 			h := newTestManager(t)
 			h.store = store
 			h.connectors = connector.NewRegistry(nil)
-			if err := h.addIMessage(imessagewire.Config{Machine: "example"}); err != nil {
-				t.Fatal(err)
-			}
-			if h.imessage().AI() || !h.imessageAIPending.Load() {
+			startTestMessages(t, h, "example", false)
+			if h.imessageSurface().AI() || !h.imessageAIPending.Load() {
 				t.Fatal("unreadable saved choice enabled iMessage")
 			}
 			_ = h.kbArchives(ctx)
-			if h.imessage().AI() || !h.imessageAIPending.Load() {
+			if h.imessageSurface().AI() || !h.imessageAIPending.Load() {
 				t.Fatal("a failed retry enabled iMessage")
 			}
 			store.fail.Store(false)
@@ -255,7 +253,7 @@ func TestIMessageSettingReadFailureFailsClosedAndRecovers(t *testing.T) {
 			} else {
 				_ = h.kbArchives(ctx)
 			}
-			if h.imessage().AI() != saved || h.imessageAIPending.Load() {
+			if h.imessageSurface().AI() != saved || h.imessageAIPending.Load() {
 				t.Fatalf("did not restore saved choice %t", saved)
 			}
 			_, err := h.imessageArchive.snapshot(ctx)
@@ -277,9 +275,7 @@ func TestIMessageSettingRefreshRecoversSavedChoice(t *testing.T) {
 	h := newTestManager(t)
 	h.store = store
 	h.connectors = connector.NewRegistry(nil)
-	if err := h.addIMessage(imessagewire.Config{Machine: "example"}); err != nil {
-		t.Fatal(err)
-	}
+	startTestMessages(t, h, "example", false)
 	store.fail.Store(false)
 	code, out := call(t, h.routes(), "GET", "/api/v1/imessage", h.cfg.Token, "")
 	if code != 200 || out["ai"] != true || h.imessageAIPending.Load() {
@@ -566,9 +562,7 @@ func TestIMessageArchivePendingResponseIsLocalized(t *testing.T) {
 	store.settings[imessageArchiveReservationsKey] = json.RawMessage(`{"version":1,"tokens":["bad"]}`)
 	h.store = store
 	h.connectors = connector.NewRegistry(nil)
-	if err := h.addIMessage(imessagewire.Config{Machine: "example"}); err != nil {
-		t.Fatal(err)
-	}
+	startTestMessages(t, h, "example", false)
 	mux := h.routes()
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		code, out := computerLocaleRequest(t, mux, "PUT", "/api/v1/imessage/settings", `{"ai":false}`, h.cfg.Token, lang)
@@ -583,9 +577,7 @@ func TestIMessageLegacyArchiveCallerFailsClosed(t *testing.T) {
 	h := newTestManager(t)
 	h.store = newMemStore()
 	h.connectors = connector.NewRegistry(nil)
-	if err := h.addIMessage(imessagewire.Config{Machine: "example"}); err != nil {
-		t.Fatal(err)
-	}
+	startTestMessages(t, h, "example", false)
 	_, handled, err := h.kbSourcesCall(context.Background(), assistantwire.AppCall{AppID: assistantwire.AppConnectors,
 		Method: assistantwire.ConnectorsChanges, Params: json.RawMessage(`{"id":"imessage","cursor":""}`)})
 	if !handled || err == nil || !strings.Contains(err.Error(), "fencing") {

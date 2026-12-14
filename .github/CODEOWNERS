@@ -67,7 +67,6 @@
 /server/internal/modules/execution-pools/
 /server/internal/modules/github/
 /server/internal/modules/health/
-/server/internal/modules/imessage/
 /server/internal/modules/lark/
 /server/internal/modules/mail/
 /server/internal/modules/office/

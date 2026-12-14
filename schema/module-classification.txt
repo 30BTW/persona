@@ -532,6 +532,7 @@ go server/internal/component core
 go server/internal/configuration core
 go server/internal/connector core
 go server/internal/connector/conformance core
+go server/internal/connector/conformance/imessagetest core
 go server/internal/connector/proc core
 go server/internal/connector/serve core
 go server/internal/connectorwire core
@@ -570,7 +571,6 @@ go server/internal/extension/sourcevalidate core
 go server/internal/extension/uistream core
 go server/internal/extmgr core
 go server/internal/extmgr/githubport core
-go server/internal/extmgr/imessageport core
 go server/internal/extmgr/mailport core
 go server/internal/extmgr/storage core
 go server/internal/extwire core

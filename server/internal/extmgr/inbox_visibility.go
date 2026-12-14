@@ -84,11 +84,6 @@ func (h *Manager) inboxVisibilitySubscriptionAllowed(id, backing string) bool {
 
 // enforceIMessageVisibility also stops its background Watch loop, which otherwise constructs unread DM context before
 // Collect is called. The user's stored Hand-to-Persona choice is not rewritten; the runtime source simply stays off.
-// The surface is whichever provider serves the id: the module Remote (built-in row) or the providerReader bridge
-// (approved official package row, #16271 T16271-6). For the package the visibility block is also a Hand-to-Persona
-// hold: setIMessageAI flips the bridge AI flag false and reconciles the registry switch under the lock order
-// (imessageSettingsMu -> connectorChange(imessage).mu). For the module Remote it is only the in-module SetAI(false),
-// preserving the built-in path.
 func (h *Manager) enforceIMessageVisibility() {
 	if h == nil || h.connectors == nil || !h.inboxVisibilityBlocksSource(imessagewire.ID) {
 		return

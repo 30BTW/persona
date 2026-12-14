@@ -1,4 +1,4 @@
-package imessage
+package imessagetest
 
 import (
 	"bytes"
@@ -91,7 +91,7 @@ func TestPackagedToolDescriptors(t *testing.T) {
 		t.Fatal(err)
 	}
 	data = append(data, '\n')
-	const path = "../../../extensions/imessage/tools.json"
+	const path = "../../../../extensions/imessage/tools.json"
 	if os.Getenv("UPDATE_GOLDEN") != "" {
 		if err := os.WriteFile(path, data, 0644); err != nil {
 			t.Fatal(err)

@@ -263,7 +263,6 @@ What switched off means, by seam (each port follows `Set.On`; a build without th
 | --- | --- | --- |
 | Kernel slots (`settings`, `feature`, `hub_routes`, `mcp_tools`, `background_jobs`, schedule facts) | every module | Not loaded: no setting, route, tool or job, and its `module.<id>` flag is gone from the hello |
 | `server/internal/extmgr/githubport` | `github` | No built-in GitHub connector: not registered, listed or polled; `/api/v1/connectors/github/auth` answers 404 |
-| `server/internal/extmgr/imessageport` | `imessage` | No Messages connector or built-in `imessage` extension; `/api/v1/imessage` answers that it is not configured. An installed official `imessage` package row is held dormant by the same switch (not listed, no connector or node program, no `module.imessage` flag); its config, `imessage.ai`, Inbox items and knowledge-base data stay |
 | `server/internal/extmgr/mailport` | `mail` | Mail is not opened: the mail routes answer 404, no `mail_*` tool or mail connector, no `mail.accounts` setting |
 | `server/internal/builtinext` (`RegisterStandard`, `ProvideVoice`) | `volc`, `voice` | The built-in extension is not registered or started; no meeting transcribes with it |
 | `server/internal/builtinext` (`AddProgram`) | `volc`, `voice` | The extension host starts no `personad volc` / `personad voice`, a `hub.json` entry's included (`ProgramOff`: it fails as the unknown subcommand would). The subcommand stays in the binary |
@@ -425,58 +424,26 @@ validate repositories even in builds without GitHub. Credentials, HTTP requests 
 The extension has its own Go module. Run `GOWORK=off GOPROXY=off go test -race -count=1 ./...` from its directory.
 `TestStandardExtensionsArePortable` checks standalone modules that the server's `./...` pattern skips.
 
-The iMessage connector (`server/internal/modules/imessage`, #13936) is the same kind of connector, with a second side:
-the reader of a Mac's Messages runs in that Mac's node. The manager reaches the connector through the contract
-`server/internal/imessagewire` (the id, manager.json's `imessage` section, the `Caller` and its errors, the `Remote`
-interface it drives) and the port `server/internal/extmgr/imessageport`, which `server/internal/modules/all` fills.
-The built-in module reads Messages through `server/extensions/imessage/reader`. The reader owns SQLite access,
-contact matching, typedstream decoding and cursors. It has no server-internal dependencies. The manager still
-decodes the page and status shapes in `imessagewire`. `TestReaderPagesMatchHostContract` checks the reader's
-output against those shapes on synthetic data.
-For owners reading Messages on one selected Mac, the Darwin program in `server/extensions/imessage/cmd/imessage-node`
-and the built-in fallback share one dispatcher. The program uses the extension SDK over stdio. Its `node.json`
-fragment declares only the single-Mac picker and the leased reader. The manager still verifies the official
-source and selection before starting a package. A computer without the handoff capability keeps its built-in
-reader and reports the upgrade requirement. There is no separate local command that bypasses the host.
-The node reaches the fallback for the hub's `connector.*` RPCs (`imessage.ServeLocal`) through the port
-`server/internal/node/imessageport`, which the node's composition root `server/internal/modules/all/node` fills;
-`server/internal/nodecmd` links that root (it is listed in `testdata/module_roots.txt`, and a root may import either
-list), so `personad node`, persona-node and the manager's local node all have it, and persona-node still links no part
-of the manager. With the module left out (`persona_without_imessage`, `persona_core_only`) the manager has no Messages
-connector or built-in Messages extension, `/api/v1/imessage` answers that it is not configured
-(`TestManagerWithoutIMessage`), and the node answers as a computer without Messages does. Its `module.json` declares
-`feature` = `module.imessage`. Switched off in the `modules` row, both ports hand out nothing: the manager registers no
-Messages connector or extension (`TestManagerWithoutIMessage` runs both ways), so it sends the node no `connector.*`
-call, and a node whose hub announces no `module.imessage` answers as a computer without Messages. "Builds without the connector
-modules" in `scripts/ci/server.sh` runs with `persona_without_imessage` too, and `scripts/ci/core-only-smoke.py`
-checks that a core-only hub has no `imessage` extension.
+For people reading Messages on one selected Mac, the built-in and the verified official package use
+the same read-only Manager program and Darwin reader in `server/extensions/imessage`. The tagged composition
+roots register the standard program and its local handler. The Manager uses the connector protocol and
+`server/internal/imessagewire` for owner pages. It never imports the reader. The host preserves the
+`module.imessage` flag, the settings target and the original consent for the built-in. Only the package
+requires installation of a leased program and approval of its added permissions.
 
-The same id is also the seam for the official Messages package (#16271): the manager keeps one connector of id
-`imessage` at a time, including during the hand-off. The module Remote (`imessagewire.Remote` through `imessageport`)
-is built only while the registry's `imessage` row is the compiled-in built-in or absent; the manager.json
-`imessage.machine` fallback applies only in that state. An installed row of the same id makes the generic extension
-path register the package's `*proc.Conn`; the module Remote is retained until that connector passes validation and is
-then swapped atomically by `addExtensionConnector` through `connector.Registry.Replace` (one registry lock covers the
-old entry's removal and the new entry's insertion), so concurrent readers never see zero or two connectors and a
-failed registration leaves the Remote serving; `applyIMessage`'s non-built-in branch leaves the Remote in place for
-the ordering where the row reconciliation runs before the package connector is built. The reverse package ->
-built-in rollback is the same atomic swap in the other direction: `removeExtensionConnector` keeps the package
-`*proc.Conn` registered for a restorable rollback (module present, built-in row, a Mac configured) and, after
-releasing the per-id connector lock, `applyIMessage` builds the module Remote and replaces the incumbent through
-`Registry.Replace` under one registry lock, so concurrent `All`/`Get` readers never observe zero connectors during
-the rollback (the concurrent `TestIMessageProviderConnectorRollbackNeverZeroOrTwo` sampler holds it under `-race`);
-removals that cannot restore the built-in use the ordinary `Registry.Remove`. Only the
-approved official provider (`approvedIMessageProvider` in `server/internal/extmgr/imessage_provider.go`: the official
-market with the current or retired official signing key) is admitted like the built-in — its connector is not marked
-as an extension-triage source, so its Inbox items enter as the built-in's did, and the connectors list and
-Integration reads label the row as the `imessage` extension with no account auth; a non-official row of the same id
-keeps the ordinary extension triage. The lock order is the Messages settings lock before the per-id connector
-change lock. The node-side hand-off of the reader and the scoped node calls are described in
-`docs/extensions/extensions.md` ("Programs running on computers").
+The host checks provenance and the exact reader contract before a package can take the reserved slot.
+It resolves the selected Mac and migrates the old `imessage.machine` setting once. On a change of Mac or
+provider it revokes the old generation, joins outstanding reads and withdraws the lease before the next
+reader starts. A stopped connector stays in the registry until its replacement is ready for an atomic
+swap. The archive fence rejects retired replies and keeps each Mac's cursor separate. Turning off sharing
+or hiding the Inbox source stops content reads without changing the owner's saved connector switch or
+taking away their Messages view. See `docs/extensions/extensions.md` ("Programs running on computers").
 
-For the official package the host also enforces **Hand to Persona** (`imessage.ai`, stored in the manager settings and defaulting to on) instead of trusting the package to honour it (#16271, T16271-7). The manager keeps one derived switch record (`Manager.imessageSwitch`, written only under `connectorChange(imessage).mu`) and classifies the live connector by regime (`imessageRegimeOf`: none / builtin `imessagewire.Remote` / approved package `*proc.Conn` with a picked Mac / other package conn / outgoing during a rollback-restart swap). The effective registry switch E is the single value written for the id: in the package regime `E = ¬U ∧ G ∧ B≠nil ∧ B.AI ∧ ¬V` (unread preferences U, the stored generic switch G, the atomic `providerReader` bridge B whose presence implies the archive fence is initialized, and the Inbox-visibility block V); outgoing is off; the built-in/other/none regimes keep the base `E = ¬U ∧ G` behaviour. The record also atomically publishes the connector manifest's Inbox-visibility capability bit (sampled from the live connector under the per-id lock); the lock-free predicate `imessageHeld` and gate `imessageContentHanded` read only the bridge AI atomic, the visibility config and one record snapshot (combining live config with the published capability) and never take `connector.Registry`'s lock via `Get/Enabled/All`, which is the slice's required no-lock predicate. The owner's switch S (`connectorSwitchShown`: the recorded G while `hostOff`, else the registry switch) is what the Settings row, the extension contribution toggle and the program's `active.connectors` read, and a generic-switch commit restarts the owning extension when S changes even while the package is held. One reconciler (`applyIMessageHoldLocked`) serves startup restore, unread retry, the settings commit, registration and removal/rollback; readiness is an input, so a transient settings-read failure during registration stays unread and every retry/commit before the fence and bridge exist derives off — the pre-bridge window is closed by the derivation rather than a caller flag. The lock order is `connectorChange(imessage).restart` → runtime lock → `imessageSettingsMu` → `connectorChange(imessage).mu` → `registering`.
-
-A held package is registry-disabled: its loops stop, it offers no `imessage_*` tool, an Inbox round marks it Off without calling `Collect`, and the id-keyed archive fence (initialized before the bridge is published) refuses archive admissions. Every `SetAI` transition on the `providerReader` surface reconciles immediately, before the fallible settings write or fence call; the module Remote surface goes through `setIMessageAI` as exactly `SetAI`, so the compiled-in path does no package hold or extra settings read. The `nodes.call` content gate (`imessageContentHanded`, a lock-free atomic snapshot of the bridge AI, the live visibility config plus the published capability bit, and the Package record's readiness/E) answers the additive contract code `imessagewire.CodeNotHanded` (`"not_handed"`) for `connector.chats/older/changes/search` unless the Package record, E and the live AI/visibility state all allow; it reads no live registry switch and takes no Registry lock; `connector.list` stays allowed, and an off AI flip closes the gate before its reconcile acquires the per-id lock while a visibility config change closes it via the live config before the enforce reconcile. In the reverse hand-off the departing package conn is derived outgoing and held off for the atomic Replace, and `applyIMessage`'s built-in branch defers the G restoration over every exit including the same-Mac fast path, using the recorded G with zero store reads when possible, so the inherited off state cannot leave the built-in falsely disabled (its own AI flag still carries the stored off choice and enforces Hand to Persona inside the module). The connectors list re-presents the stored generic switch as `enabled: true` with the provider reader's last status and the Mac name while only the package hold applies; a genuinely off G stays disabled, and the state survives a restart through `restoreConnectorSwitches`. The compiled-in module path is unchanged and the existing `TestIMessageAISwitch` and `TestIMessageArchive` tests pass unchanged; the ordering, transient-read, rollback, generic-switch and lock-free-predicate regressions are `TestIMessageProviderAIHandOffNeverEnabledBeforeBridge`, `TestIMessageProviderAIRetryAndCommitBeforeBridge`, `TestIMessageProviderAIGateClosesBeforeReconcile`, `TestIMessageProviderAIRollbackKeepsBuiltinEnabled`, `TestIMessageProviderAIGenericSwitchWhileHeld` and `TestIMessageProviderLockFreeGateAtomic` (the last also AST-pins that the lock-free reader bodies never call the Registry lock methods) in `server/internal/extmgr/imessage_provider_ai_test.go`; the Hand-to-Persona AI set and the lock-free test are race-clean. The cutover itself is opened by T16271-8 (#16271): the built-in `imessage` row registers `Registry.AllowBuiltinHandoff`, `modapi.ExtensionModules` lists `imessage` (`connectors/imessage`), and the catalog offers the official `imessage` package only when its manifest has the per-id hand-off shape; the same row, Mac, switch, installation time and `imessage.ai` carry through the upgrade, restart, orphan adoption on a build without the module and rollback, exactly as for volc and voice (`server/internal/extmgr/imessage_handoff_test.go`).
+Older Managers can call either `connector.*` or `plugin.node.call`. The node routes both to the live lease
+when present. Otherwise `server/internal/node/imessageport` forwards to `imessage.ServeLocal` and preserves
+the RPC error codes. With `persona_without_imessage` or `persona_core_only`, neither command graph links
+the extension. The node can accept an official handoff but advertises no built-in Messages reader.
+Without an active installation the Manager exposes no connector and returns 404 on `/api/v1/imessage`.
 
 The `lark` module (#13404) is of the same kind as mail: code the manager runs in process, which the extension host
 drives. The core declares what it needs of the Feishu / Lark bot's client in `server/internal/botport` (the client's REST calls,

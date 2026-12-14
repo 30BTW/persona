@@ -111,11 +111,15 @@ if [ "$lane" = all ] || [ "$lane" = core-node ]; then
   fi
 fi
 if [ "$lane" = all ] || [ "$lane" = core-node ]; then
-  if [ -d server/internal/modules/github ] || [ -d server/internal/modules/imessage ]; then
-    # The connector modules (docs/architecture/core-and-modules.md "Provider seams"): GitHub and iMessage reach the
-    # extension manager through their ports (iMessage's node side through the node's), so the core without either builds,
-    # the manager registers no such connector (the connector, inbox, sent and golden tests pass; those that need the
-    # module skip), the assistant's CI checks still run on githubwire and the node answers as one without Messages.
+  if [ -d server/internal/modules/github ] || [ -d server/extensions/imessage ]; then
+    # A trimmed Manager registers no built-in Messages program. The node still
+    # accepts an official handoff, but neither command graph links the reader.
+    ci_run 'Messages stays out of trimmed commands' 180 bash -ec '
+      cd server
+      for t in persona_without_imessage persona_core_only; do
+        deps=$(go list -deps -tags "$t" ./cmd/...)
+        if grep -F "/server/extensions/imessage" <<<"$deps"; then exit 1; fi
+      done'
     GOFLAGS="$TEST_GOFLAGS" ci_run 'Builds without the connector modules' 900 bash -c 'cd server && for t in persona_without_github persona_without_imessage; do go test -tags "$t" -count=1 -timeout=6m ./internal/githubwire/... ./internal/imessagewire/... ./internal/connector/... ./cmd/persona-node/... && go test -tags "$t" -count=1 -timeout=6m -run "GitHub|IMessage|Connector|Inbox|Sent|Recall|Golden|Subscription|Market|Audit" ./internal/extmgr/ && go test -tags "$t" -count=1 -timeout=6m -run "TestCI|TestIMessage|Builtin|LocalConnector" ./internal/assistant/ ./internal/assistant/owndb/ ./internal/node/ || exit 1; done'
   fi
 fi

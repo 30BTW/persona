@@ -1,6 +1,7 @@
-package imessage
+package imessagetest
 
 import (
+	standard "github.com/nwverse/persona/server/extensions/imessage"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -9,7 +10,7 @@ import (
 
 // Every inbox kind the manifest declares has its own description for the models (prompts/inbox/kinds/imessage.md).
 func TestKindsAreDescribed(t *testing.T) {
-	m := (*Remote)(nil).Manifest()
+	m := standard.ConnectorManifest()
 	if len(m.Kinds) == 0 {
 		t.Fatal("no kinds declared")
 	}

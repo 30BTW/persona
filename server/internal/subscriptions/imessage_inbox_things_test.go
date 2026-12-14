@@ -11,14 +11,14 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connector/conformance/imessagetest"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/extmgr/imessageport"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	_ "github.com/nwverse/persona/server/internal/modules/all"
-	"github.com/nwverse/persona/server/internal/modules/imessage/imessagetest"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/subscriptions"
 )
+
+func init() { imessagetest.RunChild() }
 
 const inboxThings = "inbox_things"
 
@@ -32,7 +32,7 @@ func inboxThingsRecipe() subscriptions.Recipe {
 // (its read-only check) as a subscription calls it, the existing read tools are still in it.
 func TestInboxThingsAreCollectsRows(t *testing.T) {
 	ctx := t.Context()
-	c := imessagetest.Open(t, imessageport.Factory(moduleswitch.Set{}))
+	c := imessagetest.Open(t)
 	want, err := c.Collect(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestInboxThingsAreCollectsRows(t *testing.T) {
 // the rows its Collect does (#6317, G1 of the migration): the same fixtures, through the real subscription service.
 func TestTheSwitchedFeedHandsCollectsRows(t *testing.T) {
 	ctx := t.Context()
-	c := imessagetest.Open(t, imessageport.Factory(moduleswitch.Set{}))
+	c := imessagetest.Open(t)
 	want, err := c.Collect(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestTheSwitchedFeedHandsCollectsRows(t *testing.T) {
 // and after another.
 func TestTheKeptAnswerHandsWhatIMessagesFeedHandedBefore(t *testing.T) {
 	ctx := t.Context()
-	c := imessagetest.Open(t, imessageport.Factory(moduleswitch.Set{}))
+	c := imessagetest.Open(t)
 	store, clock := subscriptions.NewMemStore(), &stepClock{t: time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)}
 	svc := subscriptions.New(subscriptions.Options{Store: store, Connectors: oneConnector{c}, Clock: clock,
 		Location: func() *time.Location { return time.UTC }})

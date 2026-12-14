@@ -20,7 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/extmgr/mailport"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/subscriptions"
 )
@@ -275,16 +274,6 @@ func (h *Manager) integrationConnectors(ctx context.Context, catalog bool) ([]as
 				manifest.Has(connector.CapArchive) || manifest.Has(connector.CapInbox) || manifest.InboxSwitch}
 		if owner := h.extensions.ownerOf(c); owner != nil {
 			v.OwnerExtension, v.Builtin = assistantwire.IntegrationResourceID(owner.id), false
-		} else if c.ID() == imessagewire.ID && h.extensions != nil {
-			// applyIMessage registers the host adapter for the built-in settings extension; the approved official
-			// package's connector is the same id and its row owns the integration too (its proc.Conn normally reaches
-			// the owner branch above).
-			if _, ok := c.(imessagewire.Remote); ok {
-				if p := h.extensions.reg.Snapshot(imessageExtensionID); p != nil &&
-					(p.Record.Source == extension.SourceBuiltin || approvedIMessageProvider(p.Record, h.marketSpec)) {
-					v.OwnerExtension = assistantwire.IntegrationResourceID(p.Record.ID)
-				}
-			}
 		}
 		if catalog {
 			identifyIntegrationConnector(c, &v)

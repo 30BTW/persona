@@ -24,4 +24,4 @@ for arch in arm64 amd64; do
 done
 ```
 
-The Manager embeds the read tool descriptions and schemas in `tools.json`. After changing the host prompts, regenerate the file from the `server` directory with `UPDATE_GOLDEN=1 go test -count=1 -run '^TestPackagedToolDescriptors$' ./internal/modules/imessage` and review the diff.
+The Manager embeds the read tool descriptions and schemas in `tools.json`. After changing the host prompts, regenerate the file from the `server` directory with `UPDATE_GOLDEN=1 go test -count=1 -run '^TestPackagedToolDescriptors$' ./internal/connector/conformance/imessagetest` and review the diff.

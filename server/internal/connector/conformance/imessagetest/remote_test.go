@@ -1,4 +1,4 @@
-package imessage
+package imessagetest
 
 import (
 	"context"
@@ -8,8 +8,51 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/ext"
+	standard "github.com/nwverse/persona/server/extensions/imessage"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/imessagewire"
 )
+
+const (
+	ID           = imessagewire.ID
+	KeepContacts = imessagewire.KeepContacts
+)
+
+var (
+	ErrNoChat       = imessagewire.ErrNoChat
+	ErrNoPermission = imessagewire.ErrNoPermission
+	ErrOffline      = imessagewire.ErrOffline
+	ErrNodeTooOld   = imessagewire.ErrNodeTooOld
+)
+
+// Exercise the standard connector against the same Mac answers as the
+// owner's unfiltered pages. Only the host receives unfiltered access.
+type Remote struct {
+	*standard.Remote
+	imessagewire.OwnerPages
+}
+
+func newRemote(id, name string, call imessagewire.Caller) *Remote {
+	c := standard.NewRemote(id, name, func(ctx context.Context, method string, params, out any) error {
+		err := call(ctx, method, params, out)
+		switch err {
+		case ErrOffline:
+			return &ext.Error{Code: "offline", Message: err.Error()}
+		case ErrNodeTooOld:
+			return &ext.Error{Code: "node_too_old", Message: err.Error()}
+		case ErrNoPermission:
+			return &ext.Error{Code: "no_permission", Message: err.Error()}
+		}
+		return err
+	})
+	return &Remote{c, imessagewire.NewOwnerPages(call, c.Refresh)}
+}
+
+func detail(c *Remote) imessagewire.Detail {
+	s, via := c.ReaderStatus()
+	return imessagewire.Detail{Machine: s.Account, Status: s.State, Error: s.Error, Guide: s.Guide, Via: via, AI: c.AI()}
+}
 
 // node answers the connector's calls the way a Mac's node would, from list (connector.list) or with err.
 type node struct {
@@ -36,7 +79,7 @@ func (n *node) call(_ context.Context, method string, params, out any) error {
 func TestRemoteStatus(t *testing.T) {
 	ctx := context.Background()
 	n := &node{list: `{"connectors":[{"id":"imessage","status":"ok","via":"ssh"}]}`}
-	c := NewRemote(Config{Machine: "m1"}, "示例 Mac", n.call)
+	c := newRemote("m1", "示例 Mac", n.call)
 	if st := c.Status(ctx); st.State == connectorwire.StateOK {
 		t.Fatal("ok before asking")
 	}
@@ -47,7 +90,7 @@ func TestRemoteStatus(t *testing.T) {
 
 	n.list = `{"connectors":[{"id":"imessage","status":"no_permission","error":"macOS 不让 Persona 读","guide":["一","二","三"],"via":"launchd"}]}`
 	c.Check(ctx)
-	if d := c.Detail(ctx); d.Status != connectorwire.StateNoPermission || len(d.Guide) != 3 || d.Via != "launchd" || d.Machine != "示例 Mac" {
+	if d := detail(c); d.Status != connectorwire.StateNoPermission || len(d.Guide) != 3 || d.Via != "launchd" || d.Machine != "示例 Mac" {
 		t.Errorf("no permission: %+v", d)
 	}
 
@@ -61,7 +104,7 @@ func TestRemoteStatus(t *testing.T) {
 		if st := c.Status(ctx); st.State != connectorwire.StateError || st.Error != want {
 			t.Errorf("%v: %+v", err, st)
 		}
-		if d := c.Detail(ctx); len(d.Guide) != 0 {
+		if d := detail(c); len(d.Guide) != 0 {
 			t.Errorf("%v: guide %v", err, d.Guide)
 		}
 	}
@@ -80,7 +123,7 @@ func TestRemoteStatus(t *testing.T) {
 func TestRemoteReads(t *testing.T) {
 	ctx := context.Background()
 	n := &node{}
-	c := NewRemote(Config{Machine: "m1"}, "示例 Mac", n.call)
+	c := newRemote("m1", "示例 Mac", n.call)
 	page, err := c.Chats(ctx, 20, "123.imessage-0123456789ab")
 	if err != nil || len(page.Chats) != 1 || page.Chats[0].Name != "张三" {
 		t.Fatalf("chats %+v %v", page, err)
@@ -110,7 +153,7 @@ func TestRemoteReads(t *testing.T) {
 	checks := make(chan struct{}, 2)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	c = NewRemote(Config{Machine: "m1"}, "Mac", func(ctx context.Context, method string, params, out any) error {
+	c = newRemote("m1", "Mac", func(ctx context.Context, method string, params, out any) error {
 		if method == "connector.list" {
 			checks <- struct{}{}
 			return nil

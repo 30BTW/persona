@@ -43,10 +43,7 @@ func (h *Manager) addConnector(c connector.Connector) error {
 	return h.connectors.Add(c)
 }
 
-// replaceConnector registers c by atomically replacing the connector already holding its id. It is the hand-off
-// path for a reserved id whose previous provider is the compiled-in module (the imessage module Remote -> the
-// official package's proc.Conn, #16271 T16271-5 follow-up): the hub-tool shadow check and the registry swap both
-// complete before the incumbent is dropped, so a refused replacement leaves the previous connector serving.
+// Check tool names before switching the registered Messages program atomically.
 func (h *Manager) replaceConnector(c connector.Connector) error {
 	if err := h.checkConnectorTools(c); err != nil {
 		return err

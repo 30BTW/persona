@@ -1,11 +1,8 @@
 # iMessage parity goldens (opt-in writer)
 
-This directory holds the **writer**, not the generated goldens. `parity_writer_test.go`
-(`TestWriteParityGoldens`) is an opt-in test that records what the built-in iMessage connector answers on the
-reader's synthetic Mac home and what the built-in hub-side `Remote` produces from canned node answers. The
-official `imessage` package in `nwverse/persona-extensions` commits the tree the writer produces, pinned to the
-persona commit it was generated from, and its parity tests replay every file against the ported reader and hub
-program. This repository never commits generated goldens.
+`TestWriteParityGoldens` records the standard reader's answers on a synthetic Mac home and the
+standard connector's output for canned node replies. The writer pins this tree to the Persona commit
+under test for comparison with packaged builds. Keep generated files outside the checkout.
 
 ## Run the writer
 
@@ -15,7 +12,7 @@ and macOS qualifies) on `PATH`:
 ```sh
 PERSONA_IMESSAGE_PARITY_OUT=<dir> \
 PERSONA_IMESSAGE_PARITY_COMMIT=$(git rev-parse HEAD) \
-  go test -count=1 -run TestWriteParityGoldens ./internal/modules/imessage/
+  go test -count=1 -run TestWriteParityGoldens ./internal/connector/conformance/imessagetest/
 ```
 
 `PERSONA_IMESSAGE_PARITY_OUT` is the directory the tree is written into (created if missing).

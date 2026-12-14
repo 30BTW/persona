@@ -223,6 +223,13 @@
   the declared directory's components before discovery. Open files without following links when reading the payload
   because a development folder can change between discovery and opening.
 
+## Draining a Messages reader
+
+When changing Macs or providers, close admission and join outstanding node reads before stopping the
+connector process. Stopping it first cancels its RPC contexts and can make the switch finish while a read
+is still pending. `TestIMessageInFlightSwitchPostgres` holds a real request at the synthetic Mac and
+checks the retired reply against the archive fence.
+
 ## Settings recovery and connector identity
 
 - A failed initial settings read is unknown state, not a fresh install (#12676). Decode into a temporary defaulted value, publish only on success, and gate both mutations and status reports until then; reporting an empty owner can make a downstream manager clear valid pairing state. A later successful lookup must also restart the saved enabled transport, with one shared retry cooldown across readers and writers.

@@ -654,16 +654,6 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	if err := reg.AddBuiltinTranslated(iphoneManifest(h), "", false, iphoneTranslations()); err != nil { // the same, for paired iPhones (iphone.go)
 		h.logf("plugin iphone: %v", err)
 	}
-	if m := imessageManifest(h); m != nil { // which Mac's Messages (imessage_extension.go); none without the module
-		if err := reg.AddBuiltinTranslated(m, "", false, imessageTranslations()); err != nil {
-			h.logf("plugin imessage: %v", err)
-		} else {
-			// #16271: the official imessage package may take this row over (catalog upgrade, rollback and orphan
-			// adoption as for volc/voice); a node that announces builtin_handoffs runs the package's reader instead of
-			// the compiled-in one.
-			reg.AllowBuiltinHandoff(imessageExtensionID)
-		}
-	}
 	h.addVoiceExtension(ctx, reg, store) // `personad voice`, taking hub.json's entry of it over (voice_extension.go)
 	// The rows of a module an installed extension may supply wait unread while nothing may serve them: a built-in's
 	// row on a build without it, or any row of a module the modules setting switched off (module_providers.go).
@@ -1007,7 +997,7 @@ func (ps *extensions) reconcileRuntime(ctx context.Context, id string, rollbackF
 			ps.logf("imessage: retiring reader: %v", err)
 			return nil, nil
 		}
-		defer h.applyIMessageLocked(true)
+		defer h.applyIMessageLocked()
 	}
 	return ps.applyRuntime(ctx, id, rollbackFrom)
 }
@@ -1076,6 +1066,17 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 	if c, ok := p.Legacy.(ExtensionConfig); ok {
 		hp.kind = c.Kind
 	}
+	// Run the standard connector with the original manager.json selection
+	// until the one-time settings migration succeeds. Never persist this view.
+	needsMac := false
+	if id == imessageExtensionID && p.Record.Source == extension.SourceBuiltin {
+		machine, legacy := ps.h.imessageSelection(p)
+		needsMac = machine == ""
+		if legacy && !needsMac {
+			p.Record.Enabled = true
+			p.Record.Config, _ = json.Marshal(map[string][]string{"machines": {machine}})
+		}
+	}
 	if p.Record.Enabled && p.Problem == "" { // the extensions whose gates the assistant is given (assistantGates), running or not
 		hp.gateCommands = gateCommandsOf(p)
 	}
@@ -1088,6 +1089,8 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 		hp.status = extensionDisabled
 	case p.Problem != "":
 		hp.status, hp.err = extensionIncompatible, p.Problem
+	case needsMac:
+		hp.status = extensionNeedsSetup
 	case len(missing) > 0:
 		l := ps.h.contextLang(ctx)
 		hp.status, hp.err = extensionNeedsSetup, i18n.T(l, "hub-extensions.missing", i18n.Args{"fields": strings.Join(missing, i18n.T(l, "hub-extensions.list_separator"))})
@@ -1159,7 +1162,7 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 	}
 	if hp.proc != nil && ps.h != nil && ps.h.connectors != nil {
 		for _, c := range hp.conns {
-			if err := ps.h.addExtensionConnector(ctx, c, p.Record.Source == extension.SourceBuiltin && !p.Record.UsesPublicRuntime()); err != nil {
+			if err := ps.h.addExtensionConnector(ctx, c, p.Record.Source == extension.SourceBuiltin && !p.Record.UsesPublicRuntime() && id != imessageExtensionID); err != nil {
 				ps.logf("plugin %s: %v", id, err)
 			} else if c.ID() == "github" {
 				// after this start: the move changes its settings, which restarts it
@@ -1433,7 +1436,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			s.Args = rt.Args
 		}
 		s.Dir = p.Dir
-		s.CleanEnv = p.Record.UsesPublicRuntime() || p.Record.Source == extension.SourceDev // not the hub's own credentials
+		s.CleanEnv = id == imessageExtensionID || p.Record.UsesPublicRuntime() || p.Record.Source == extension.SourceDev // not the hub's own credentials
 		dataDir := ps.reg.DataDir(id)
 		if err := os.MkdirAll(dataDir, 0o700); err != nil {
 			return s, err
@@ -1753,10 +1756,6 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		if p.Record.Source == extension.SourceBuiltin && !p.Record.UsesPublicRuntime() {
 			extensionConnectors.Delete(c.ID)
 		} else if c.ID == imessagewire.ID && ps.h != nil && ps.h.approvedIMessageReader(p.Record, p.Manifest) {
-			// The approved official Messages package supplies the same id the built-in module used: its connector is
-			// admitted like the built-in's (its Inbox items enter directly, without extension triage), and
-			// addExtensionConnector atomically swaps the module Remote for this proc.Conn so the id has one connector
-			// at every step of the hand-off.
 			extensionConnectors.Delete(c.ID)
 		} else {
 			extensionConnectors.Store(c.ID, p.Record.Source)
@@ -1922,13 +1921,9 @@ func (h *Manager) addExtensionConnector(ctx context.Context, c *proc.Conn, off b
 	ch := h.connectorChange(c.ID())
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	// The official package's connector takes the id from the built-in module Remote (#16271, T16271-5 follow-up).
-	// The Remote is retained until the package connector passes the hub-tool shadow check and registry validation,
-	// and the registry swaps the two atomically (Registry.Replace): readers never observe zero or two connectors of
-	// id imessage during the hand-off, and a registration that fails leaves the module Remote serving. This path holds
-	// connectorChange(imessage).mu and must not take imessageSettingsMu (the lock order is the other way:
-	// imessageSettingsMu first, then this lock).
-	swapIMessageRemote := c.ID() == imessagewire.ID && h.imessage() != nil
+	// A Messages transition leaves the drained slot visible until the
+	// replacement passes validation. Both directions use Registry.Replace.
+	swapMessages := c.ID() == imessagewire.ID && h.connectors.Get(c.ID()) != nil
 	if off {
 		h.connectorsOff.Store(c.ID(), true)
 	}
@@ -1960,18 +1955,13 @@ func (h *Manager) addExtensionConnector(ctx context.Context, c *proc.Conn, off b
 		h.connectors.StartOff(c.ID())
 	}
 	var addErr error
-	if swapIMessageRemote {
+	if swapMessages {
 		addErr = h.replaceConnector(c)
 	} else {
 		addErr = h.addConnector(c)
 	}
 	if addErr != nil {
 		if c.ID() == imessagewire.ID {
-			// The package registration was rejected after StartOff marked/cancelled the incumbent (the swap case):
-			// reconcile the retained incumbent from this registration's own settings read under the same connector
-			// lock. The regime classifier sees the module Remote (Builtin) plus the hostOff marker, so the
-			// reconciler restores exactly the stored generic switch G (or the unread fail-closed state) instead of
-			// leaving the id disabled by the package hold.
 			h.applyIMessageHoldLocked(ctx, ch, &connectorSettingsRead{cs: cs, err: readErr})
 		}
 		h.restoreOwnConnector(c.ID())
@@ -2076,14 +2066,6 @@ func (ps *extensions) connectorSwitched(ctx context.Context, id string, on bool)
 	c := ps.h.connectors.Get(id)
 	if c == nil {
 		return
-	}
-	// The built-in reader has no process owner. Drain it on disable too,
-	// so switching it back on cannot revive an outstanding read or commit.
-	if id == imessageExtensionID && !on {
-		if _, builtin := c.(imessagewire.Remote); builtin {
-			ps.apply(ps.runtimeContext(ctx), id)
-			return
-		}
 	}
 	owner := ""
 	ps.mu.Lock()

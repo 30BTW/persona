@@ -22,6 +22,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/imessagewire"
+	"github.com/nwverse/persona/server/internal/node/imessageport"
 	"github.com/nwverse/persona/server/internal/node/iphoneport"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -43,21 +44,19 @@ var builtinHandoffs = map[string]bool{imessagewire.ID: true}
 // supply Messages through the hand-off.
 func builtinHandoffsInfo() []string { return []string{imessagewire.ID} }
 
-// builtinProgramIDs is builtin_programs, in a fixed order.
+// builtinProgramIDs lists the reserved slots in announcement order.
 var builtinProgramIDs = []string{"cua", "ego", "imessage", "iphone"}
 
-// builtinProgramsInfo is builtin_programs as node.info says them: iphone only when the build has the phone-extra
-// module (internal/node/iphoneport) and the hub has not switched it off (modules.go), so a hub offers no phone control on a computer without it. Its id stays reserved
-// (builtinPrograms): no extension's package takes it.
+// Only advertise available readers. A trimmed node still supports package
+// handoff, and the reserved IDs keep their N-1 RPC routing.
 func builtinProgramsInfo() []string {
-	if iphoneport.Get(nodeModules()) != nil {
-		return builtinProgramIDs
-	}
+	enabled := nodeModules()
 	out := make([]string, 0, len(builtinProgramIDs))
 	for _, id := range builtinProgramIDs {
-		if id != "iphone" {
-			out = append(out, id)
+		if id == imessagewire.ID && imessageport.Serve(enabled) == nil || id == "iphone" && iphoneport.Get(enabled) == nil {
+			continue
 		}
+		out = append(out, id)
 	}
 	return out
 }

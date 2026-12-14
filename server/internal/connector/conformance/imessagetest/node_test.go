@@ -1,4 +1,4 @@
-package imessage
+package imessagetest
 
 import (
 	"bytes"
@@ -19,7 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const messagesHome = "../../../extensions/imessage/reader/testdata/home"
+const messagesHome = "../../../../extensions/imessage/reader/testdata/home"
 
 func fixtureSQLite(t *testing.T) string {
 	t.Helper()

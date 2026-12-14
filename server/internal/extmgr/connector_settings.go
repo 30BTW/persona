@@ -81,11 +81,7 @@ func (h *Manager) connectorOnForProgram(id string) bool {
 	return h.connectorSwitchShown(id)
 }
 
-// connectorSwitchShown is the owner's switch for id: the persisted generic choice G (the Settings › Connectors row,
-// the extension contribution toggle and the program's active.connectors), kept separate from the effective registry
-// switch E. For the Messages package regime the record's hostOff marks that the registry switch is the derived one
-// and may differ from G; there S is rec.known ∧ rec.generic ∧ ¬rec.unread. For every other id — and for the
-// built-in/other regimes — S is the registry switch itself, so all non-Messages behaviour is unchanged.
+// The Messages hold pauses processing without changing the owner's saved switch.
 func (h *Manager) connectorSwitchShown(id string) bool {
 	if id == imessagewire.ID {
 		if rec := h.imessageSwitch.Load(); rec != nil && rec.hostOff {

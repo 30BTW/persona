@@ -32,7 +32,7 @@ Out of scope: source-specific browsing pages (`docs/extensions/feishu.md` ("Pers
 
 ## I. `Connector` interface
 
-Code lives in `server/internal/connector` (interfaces, `Registry`, generic `gate` and status), and the SPI in `server/internal/connectorwire`; the built-in GitHub and iMessage connectors are modules (`modules/github`, `modules/imessage`).
+Code lives in `server/internal/connector` (interfaces, `Registry`, generic `gate` and status), and the SPI in `server/internal/connectorwire`; GitHub uses `modules/github` and Messages uses `server/extensions/imessage`.
 During migration, Lark, Moments and `mail` initially stay in `hub` behind adapters to avoid moving too much at once. `connector` depends on `kb` data types (`SourceChat`, `SourceMessage`, `Item`),
 not `hub`; hub owns the `Registry`.
 
@@ -246,7 +246,7 @@ remote plugins that only connect to the socket (`ssh -R`) still work. The plugin
 ### Third form: node as a local `connector` (data on Mac)
 
 Some data exists only on a computer (iMessage `chat.db`, future local notes, photos…), inaccessible to the hub. The node already connects to the hub over ssh with bidirectional RPC,
-so it reads local data while the hub registers a `connector` (`modules/imessage/remote.go`: an RPC-forwarding adapter).
+so it reads local data while the hub registers a `connector` through the standard Manager program (`server/extensions/imessage/manager.go`).
 
 New hub → node methods (old nodes return `unknown method`, treated as no local connectors):
 
@@ -424,12 +424,12 @@ and `repo` is sufficient, so users need not generate another token.
 
 Hand to AI (#528, user 2026-11-03: "iMessage text can be given to AI, like Lark"): node `connector.changes` returns new messages incrementally by `ROWID` (first fetch starts 30 days back), `connector.search` supports assistant search;
 by default, expose only conversations with a contact-book member or in which I have spoken (exclude unsaved short-code senders such as codes, banks and delivery services). Redact verification codes in AI text, not in App-only viewing.
-Hub side (`modules/imessage/persona.go`): with "Share with Persona" enabled (hub setting `imessage.ai`, on by default), implement `Archive` (knowledge-base conversations `imessage-<conversation hash>`, people `imessage-<number hash>`),
+Hub side (`server/extensions/imessage/persona.go`): with "Share with Persona" enabled (hub setting `imessage.ai`, on by default), implement `Archive` (knowledge-base conversations `imessage-<conversation hash>`, people `imessage-<number hash>`),
 `Inbox` (check recent conversations every 2 minutes: unread enters `Inbox`, direct chats need you, groups are FYI; reading elsewhere or my reply completes it; "`Reply` in Messages" is an `sms:` link, Persona does not send),
 `ReadTools` (`imessage_chats` / `imessage_read` / `imessage_search`). Disabled means none are exposed; stored data is deleted separately: `DELETE /api/v1/imessage/data` (only while disabled) calls `kb.Engine.ForgetSource("imessage")`
 to remove conversations, people, project references and their timeline entries, cursors (projects marked for rewriting, summaries rebuilt from remaining data), then index rows and `Inbox` items. Deleted conversations under compression cannot be written back.
 
-Implemented (#449, `server/internal/modules/imessage`, node `connector.*` RPC in `docs/protocol/protocol.md`): merge conversations by person (multiple iMessage / SMS / RCS `chat`s for one number form one conversation; groups use `guid`),
+Implemented (#449, `server/extensions/imessage/reader`, node `connector.*` RPC in `docs/protocol/protocol.md`): merge conversations by person (multiple iMessage / SMS / RCS `chat`s for one number form one conversation; groups use `guid`),
 with hashed ids; contact matching uses the last 10 phone digits, then last 7 if unique. On missing permission, `connector.list` gives guidance by node execution `model`: ssh requires "Remote Login › Allow full disk access for remote users";
 launchd-resident node (`scripts/deploy/node-launchd.sh`) requires permission for `personad` itself (deployment replaces the binary, possibly requiring reauthorization; the helper step fixes this).
 The built-in module uses the reader in `server/extensions/imessage/reader`. Its `testdata/home` contains synthetic

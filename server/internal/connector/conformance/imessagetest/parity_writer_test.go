@@ -1,4 +1,4 @@
-package imessage
+package imessagetest
 
 import (
 	"context"
@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 	standard "github.com/nwverse/persona/server/extensions/imessage"
 	"github.com/nwverse/persona/server/extensions/imessage/reader"
-	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 )
 
@@ -34,7 +34,7 @@ import (
 //
 // The generated tree is committed in the package repository, pinned to PERSONA_IMESSAGE_PARITY_COMMIT; this
 // repository never commits generated goldens. The test skips unless PERSONA_IMESSAGE_PARITY_OUT is set, so ordinary
-// `go test ./internal/modules/imessage/` runs are unchanged. The tree format and the command are documented in
+// `go test ./internal/connector/conformance/imessagetest/` runs are unchanged. The tree format and the command are documented in
 // testdata/parity/README.md.
 func TestWriteParityGoldens(t *testing.T) {
 	out := os.Getenv("PERSONA_IMESSAGE_PARITY_OUT")
@@ -247,7 +247,7 @@ func parityCallErrorAnswer(kind string, err error) any {
 type parityStatusGolden struct {
 	Name   string               `json:"name"`
 	Answer any                  `json:"answer"`
-	Status connectorwire.Status `json:"status"`
+	Status wire.ConnectorStatus `json:"status"`
 	Detail imessagewire.Detail  `json:"detail"`
 }
 
@@ -290,7 +290,7 @@ func writeHubStatus(t *testing.T, ctx context.Context, hubDir string, readerResu
 
 	golden := make([]parityStatusGolden, 0, len(cases))
 	for _, tc := range cases {
-		c := NewRemote(Config{Machine: "m-studio"}, "Studio Mac", tc.caller)
+		c := newRemote("m-studio", "Studio Mac", tc.caller)
 		c.SetZone(func() *time.Location { return time.UTC })
 		c.Check(ctx)
 		st := c.Status(ctx)
@@ -300,7 +300,7 @@ func writeHubStatus(t *testing.T, ctx context.Context, hubDir string, readerResu
 			Name:   tc.name,
 			Answer: tc.answer,
 			Status: st,
-			Detail: c.Detail(ctx),
+			Detail: detail(c),
 		})
 	}
 	parityWriteJSON(t, filepath.Join(hubDir, "status.json"), golden)
@@ -315,7 +315,7 @@ func writeHubInbox(t *testing.T, ctx context.Context, hubDir string, now time.Ti
 		"connector.older": olderPage,
 	}
 	c, _ := personaRemote(t, answers)
-	c.look(ctx, func(connectorwire.Scope) {})
+	c.Look(ctx, func(string) {})
 	things, err := c.Collect(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -326,7 +326,7 @@ func writeHubInbox(t *testing.T, ctx context.Context, hubDir string, now time.Ti
 		t.Fatal(err)
 	}
 	if thingsOff == nil {
-		thingsOff = []connectorwire.InboxThing{}
+		thingsOff = []wire.ConnectorInboxThing{}
 	}
 	parityWriteJSON(t, filepath.Join(hubDir, "inbox.json"), map[string]any{
 		"now":           now.Format(time.RFC3339Nano),
@@ -356,7 +356,7 @@ func writeHubArchive(t *testing.T, ctx context.Context, hubDir string, changesFi
 		t.Fatal(err)
 	}
 	if offBatches == nil {
-		offBatches = []connectorwire.ChatBatch{}
+		offBatches = []wire.ConnectorChatBatch{}
 	}
 	parityWriteJSON(t, filepath.Join(hubDir, "archive.json"), map[string]any{
 		"answers": map[string]json.RawMessage{"connector.changes": rawChanges},
@@ -439,12 +439,12 @@ func writeHubCatalog(t *testing.T, ctx context.Context, hubDir string, now time.
 		"connector.older": olderPage,
 	}
 	c, _ := personaRemote(t, answers)
-	c.look(ctx, func(connectorwire.Scope) {})
+	c.Look(ctx, func(string) {})
 	sources, err := c.Catalog(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	inboxOut, err := c.CatalogCall(ctx, connectorwire.CatalogQuery{
+	inboxOut, err := c.CatalogCall(ctx, wire.ConnectorCatalogCallParams{
 		Source: ID,
 		Tool:   standard.InboxThings,
 		Args:   json.RawMessage(`{}`),

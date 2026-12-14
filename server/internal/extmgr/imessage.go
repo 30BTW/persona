@@ -10,42 +10,19 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/extmgr/imessageport"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Messages (modules/imessage, docs/plans/plan-connectors.md "5"): the app reads one Mac's Messages through that Mac's node;
-// the hub passes the pages along and keeps none of them. With "Hand to Persona" on (the user's switch, on by default,
-// imessageAIKey) the real conversations also go to the knowledge base, the inbox and the assistant's tools
-// (modules/imessage/persona.go). No number or message is logged (only the connector, the Mac and the kind of failure).
+// The owner can read all conversations on the selected Mac. Only the
+// contact-scoped extension reads may reach the Inbox, knowledge base or tools.
 
 // imessageAIKey is the settings key of "Hand to Persona": absent means on.
 const imessageAIKey = "imessage.ai"
 
-// errNoIMessageModule: this build has no iMessage module (imessageport), so there is no Messages connector to make.
-var errNoIMessageModule = errors.New("this build has no iMessage module")
-
-// newIMessageRemote builds the module's Messages Remote for cfg without registering it in the registry. It applies
-// the "Hand to Persona" choice and the archive fence exactly as addIMessage did; callers that need an atomic
-// hand-off (the package -> built-in rollback) register it through Registry.Replace instead of Add.
-func (h *Manager) newIMessageRemote(cfg imessagewire.Config) (imessagewire.Remote, error) {
-	newRemote := imessageport.Factory(h.modules())
-	if newRemote == nil {
-		return nil, errNoIMessageModule
-	}
-	c := newRemote(cfg, h.machineName(cfg.Machine), h.imessageCall(cfg.Machine))
-	c.SetZone(h.userLocation)
-	h.configureIMessageReader(c)
-	return c, nil
-}
-
-func (h *Manager) configureIMessageReader(reader interface {
-	Machine() string
-	SetAI(bool)
-}) {
+func (h *Manager) configureIMessageReader(reader *providerReader) {
 	h.rememberIMessageMac(reader.Machine())
 	on, err := h.imessageAI(context.Background())
 	if err != nil {
@@ -54,14 +31,6 @@ func (h *Manager) configureIMessageReader(reader interface {
 	}
 	h.imessageArchive.init(on, h.store)
 	reader.SetAI(on)
-}
-
-func (h *Manager) addIMessage(cfg imessagewire.Config) error {
-	c, err := h.newIMessageRemote(cfg)
-	if err != nil {
-		return err
-	}
-	return h.addConnector(c)
 }
 
 // imessageAI is the user's "Hand to Persona" choice: on unless they turned it off.
@@ -115,7 +84,7 @@ func (h *Manager) reconcileIMessageAI(ctx context.Context) {
 	} else {
 		// Fail closed: flip the surface and reconcile the package registry hold before the fallible fence disable
 		// so a fence error returns with the package already stopped (the lock order imessageSettingsMu ->
-		// connectorChange.mu holds). For the module Remote this only flips its in-module AI flag.
+		// connectorChange.mu holds).
 		h.setIMessageAI(ctx, s, false)
 		if err := h.imessageArchive.disable(ctx); err != nil {
 			return
@@ -136,49 +105,62 @@ func (h *Manager) imessageCall(machine string) imessagewire.Caller {
 	return func(ctx context.Context, method string, params, out any) error {
 		h.imessageReads.RLock()
 		defer h.imessageReads.RUnlock()
-		if epoch != h.imessageEpoch.Load() {
-			return errIMessageArchiveRetired
-		}
-		m := h.localMachine(machine)
-		if m == nil {
-			return errNotAMachine
-		}
-		m.mu.Lock()
-		system := m.info.OS
-		m.mu.Unlock()
-		if system != "darwin" {
-			if system == "" && !m.isOnline() {
-				return imessagewire.ErrOffline
-			}
-			return errNotAMachine
-		}
-		generation := h.imessageArchive.generation.Load()
-		err := m.callBuiltinProgram(ctx, imessageExtensionID, method, params, out)
-		if epoch != h.imessageEpoch.Load() || imessageContentMethod(method) && generation != h.imessageArchive.generation.Load() {
-			return errIMessageArchiveRetired
-		}
-		var re *rpc.Error
-		switch {
-		case err == nil:
-			return nil
-		case errors.Is(err, errOffline):
-			return imessagewire.ErrOffline
-		case errors.As(err, &re) && strings.HasPrefix(re.Message, "unknown method"):
-			return imessagewire.ErrNodeTooOld
-		case errors.As(err, &re) && re.Code == proto.CodeNoPermission:
-			return imessagewire.ErrNoPermission
-		case errors.As(err, &re) && re.Code == proto.CodeNoChat:
-			return imessagewire.ErrNoChat
-		case errors.As(err, &re) && re.Code == imessagewire.CodeReaderNotRunning:
-			return imessagewire.ErrReaderNotRunning
-		}
-		return fmt.Errorf("%s: %w", method, err)
+		return imessageOwnerError(method, h.callIMessageMac(ctx, machine, epoch, method, params, out))
 	}
 }
 
-func (h *Manager) imessage() imessagewire.Remote {
-	c, _ := h.connectors.Get(imessagewire.ID).(imessagewire.Remote)
-	return c
+// The caller holds imessageReads across admission, the node request and its reply.
+func (h *Manager) callIMessageMac(ctx context.Context, machine string, epoch uint64, method string, params, out any) error {
+	if epoch != h.imessageEpoch.Load() {
+		return errIMessageArchiveRetired
+	}
+	m := h.localMachine(machine)
+	if m == nil {
+		return errNotAMachine
+	}
+	m.mu.Lock()
+	system := m.info.OS
+	m.mu.Unlock()
+	if system != "darwin" {
+		if system == "" && !m.isOnline() {
+			return &rpc.Error{Code: extensionNodeOffline, Message: imessagewire.ErrOffline.Error()}
+		}
+		return errNotAMachine
+	}
+	generation := h.imessageArchive.generation.Load()
+	err := m.callBuiltinProgram(ctx, imessageExtensionID, method, params, out)
+	if epoch != h.imessageEpoch.Load() || imessageContentMethod(method) && generation != h.imessageArchive.generation.Load() {
+		return errIMessageArchiveRetired
+	}
+	// Keep the node's protocol codes intact for the standard program.
+	var re *rpc.Error
+	switch {
+	case errors.Is(err, errOffline):
+		return &rpc.Error{Code: extensionNodeOffline, Message: imessagewire.ErrOffline.Error()}
+	case errors.As(err, &re) && strings.HasPrefix(re.Message, "unknown method"):
+		return &rpc.Error{Code: "node_too_old", Message: imessagewire.ErrNodeTooOld.Error()}
+	}
+	return err
+}
+
+func imessageOwnerError(method string, err error) error {
+	var re *rpc.Error
+	if !errors.As(err, &re) {
+		return err
+	}
+	switch re.Code {
+	case extensionNodeOffline:
+		return imessagewire.ErrOffline
+	case "node_too_old":
+		return imessagewire.ErrNodeTooOld
+	case proto.CodeNoPermission:
+		return imessagewire.ErrNoPermission
+	case proto.CodeNoChat:
+		return imessagewire.ErrNoChat
+	case imessagewire.CodeReaderNotRunning:
+		return imessagewire.ErrReaderNotRunning
+	}
+	return fmt.Errorf("%s: %w", method, err)
 }
 
 func (h *Manager) imessageRoutes(api *http.ServeMux) {
@@ -336,8 +318,7 @@ func (h *Manager) deleteIMessage(w http.ResponseWriter, r *http.Request, archive
 		return
 	}
 	// The stored choice is off; flip the surface and reconcile the package hold before the fallible fence disable
-	// so a fence failure returns 503 with the package already stopped (fail-closed). For the module Remote this is
-	// only its in-module AI flip, exactly as before the host hold machinery.
+	// so a fence failure returns 503 with the package already stopped (fail-closed).
 	h.setIMessageAI(ctx, s, false)
 	if err := h.imessageArchive.disable(ctx); err != nil {
 		h.logf("imessage: archive disable did not finish: %v", err)
@@ -360,7 +341,7 @@ func (h *Manager) deleteIMessage(w http.ResponseWriter, r *http.Request, archive
 }
 
 // imessageFailed answers a read that failed, with a code the app acts on; only the kind of failure is logged.
-func (h *Manager) imessageFailed(w http.ResponseWriter, s imessageSurface, lang i18n.Lang, what string, err error) {
+func (h *Manager) imessageFailed(w http.ResponseWriter, s *providerReader, lang i18n.Lang, what string, err error) {
 	msg := s.Explain(err, lang)
 	switch {
 	case errors.Is(err, imessagewire.ErrNoChat):

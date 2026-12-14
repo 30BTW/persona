@@ -1,4 +1,4 @@
-package imessage
+package imessagetest
 
 import (
 	"context"
@@ -8,9 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	standard "github.com/nwverse/persona/server/extensions/imessage"
-	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/modules/imessage/imessagetest"
 )
 
 // scripted is a Mac's node answering each method with fixed JSON, recording the params it was asked with.
@@ -47,13 +46,13 @@ func (s *scripted) sent(method string) []string {
 func personaRemote(t *testing.T, answers map[string]string) (*Remote, *scripted) {
 	t.Helper()
 	n := &scripted{answers: answers}
-	c := NewRemote(Config{Machine: "m1"}, "示例 Mac", n.call)
+	c := newRemote("m1", "示例 Mac", n.call)
 	c.SetZone(func() *time.Location { return time.UTC })
 	c.Check(context.Background())
 	return c, n
 }
 
-const zhangJSON = imessagetest.Contact
+const zhangJSON = Contact
 
 func TestChangesGoToTheKnowledgeBase(t *testing.T) {
 	ctx := context.Background()
@@ -102,16 +101,16 @@ func TestChangesGoToTheKnowledgeBase(t *testing.T) {
 	}
 }
 
-func chatsPage(now time.Time) string { return imessagetest.ChatsPage(now) }
+func chatsPage(now time.Time) string { return ChatsPage(now) }
 
-const olderPage = imessagetest.OlderPage
+const olderPage = OlderPage
 
 func TestTheInboxSeesUnreadConversations(t *testing.T) {
 	ctx := context.Background()
 	c, n := personaRemote(t, map[string]string{"connector.chats": chatsPage(time.Now()), "connector.older": olderPage})
 	var scopes []string
-	changed := func(s connectorwire.Scope) { scopes = append(scopes, string(s)) }
-	c.look(ctx, changed)
+	changed := func(s string) { scopes = append(scopes, string(s)) }
+	c.Look(ctx, changed)
 	things, _ := c.Collect(ctx)
 	if len(things) != 4 || strings.Join(scopes, ",") != "chats,inbox" {
 		t.Fatalf("%d things, scopes %v", len(things), scopes)
@@ -127,7 +126,7 @@ func TestTheInboxSeesUnreadConversations(t *testing.T) {
 	if group.Kind != "group" || group.Label != "群聊" || group.Tier != "fyi" || group.Extra != nil || group.OpenURL != "" || group.Sender != "张三" {
 		t.Errorf("group = %+v", group)
 	}
-	if alice.Done != connectorwire.DoneReplied || alice.Context != "" || !li.Read || li.Context != "" {
+	if alice.Done != wire.ConnectorDoneReplied || alice.Context != "" || !li.Read || li.Context != "" {
 		t.Errorf("answered / read = %+v / %+v", alice, li)
 	}
 	// Each unread conversation's last messages are read once for its newest message.
@@ -135,7 +134,7 @@ func TestTheInboxSeesUnreadConversations(t *testing.T) {
 		t.Errorf("older %v", got)
 	}
 	scopes = nil
-	c.look(ctx, changed)
+	c.Look(ctx, changed)
 	if len(scopes) != 0 || len(n.sent("connector.older")) != 2 {
 		t.Errorf("nothing new: scopes %v, %d reads", scopes, len(n.sent("connector.older")))
 	}
@@ -144,9 +143,7 @@ func TestTheInboxSeesUnreadConversations(t *testing.T) {
 	if things, _ := c.Collect(ctx); len(things) != 0 {
 		t.Errorf("off: %d things", len(things))
 	}
-	if err := c.Reply(ctx, connectorwire.InboxReply{Thread: "imessage-000000000001", Text: "好"}); err == nil {
-		t.Error("Persona sent a message")
-	}
+
 }
 
 // When the Mac's history read fails (or has not caught up yet), an unread direct chat has no text for the model to
@@ -155,13 +152,13 @@ func TestTheInboxSeesUnreadConversations(t *testing.T) {
 func TestTheInboxAppliesTheRuleWhenHistoryIsUnavailable(t *testing.T) {
 	ctx := context.Background()
 	c, _ := personaRemote(t, map[string]string{"connector.chats": chatsPage(time.Now())}) // no "connector.older" answer: the read fails
-	c.look(ctx, func(connectorwire.Scope) {})
+	c.Look(ctx, func(string) {})
 	things, _ := c.Collect(ctx)
 	if len(things) != 4 {
 		t.Fatalf("%d things", len(things))
 	}
 	zhang, group := things[0], things[1]
-	if zhang.Kind != "dm" || zhang.Tier != connectorwire.TierAction || zhang.Context != "" {
+	if zhang.Kind != "dm" || zhang.Tier != wire.ConnectorTierAction || zhang.Context != "" {
 		t.Errorf("张三 = %+v", zhang)
 	}
 	// A group's own fixed FYI tier and a read/replied chat never read history at all; unaffected either way.
@@ -268,13 +265,13 @@ func TestSetAIFalseDuringInFlightLookDoesNotCacheOrSkipFutureSync(t *testing.T) 
 		}
 	}
 
-	c := NewRemote(Config{Machine: "m1"}, "Example Mac", call)
+	c := newRemote("m1", "Example Mac", call)
 	c.SetZone(func() *time.Location { return time.UTC })
 	c.Check(ctx)
 
 	var scopesMu sync.Mutex
 	var scopes []string
-	changed := func(s connectorwire.Scope) {
+	changed := func(s string) {
 		scopesMu.Lock()
 		scopes = append(scopes, string(s))
 		scopesMu.Unlock()
@@ -283,7 +280,7 @@ func TestSetAIFalseDuringInFlightLookDoesNotCacheOrSkipFutureSync(t *testing.T) 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.look(ctx, changed)
+		c.Look(ctx, changed)
 	}()
 
 	<-inOlder
@@ -304,7 +301,7 @@ func TestSetAIFalseDuringInFlightLookDoesNotCacheOrSkipFutureSync(t *testing.T) 
 
 	// Re-enabling AI must still emit ScopeChats and ScopeInbox for the messages that arrived.
 	c.SetAI(true)
-	c.look(ctx, changed)
+	c.Look(ctx, changed)
 	if historyReads != 3 {
 		t.Fatalf("expected a fresh read of both unread conversations after reauthorization, got %d total reads", historyReads)
 	}
@@ -314,8 +311,4 @@ func TestSetAIFalseDuringInFlightLookDoesNotCacheOrSkipFutureSync(t *testing.T) 
 	if strings.Join(gotOn, ",") != "chats,inbox" {
 		t.Fatalf("scopes after re-enabling AI = %v, want [chats inbox]", gotOn)
 	}
-}
-
-func (c *Remote) look(ctx context.Context, changed func(connectorwire.Scope)) {
-	c.Remote.Look(ctx, func(scope string) { changed(connectorwire.Scope(scope)) })
 }
