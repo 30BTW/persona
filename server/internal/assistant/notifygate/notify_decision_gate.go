@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -127,12 +128,12 @@ func (c *Component) ownerSubscribedScheduledTask(ctx context.Context, machine, s
 	return schedule.Task{}, false
 }
 
-// cappedNotifyLevel applies a track's push_cap (the root's track_attention.go) to a notify_user or phone_notify level.
+// cappedNotifyLevel applies a track's push_cap (track_attention.go) to a notify_user or phone_notify level.
 func (c *Component) cappedNotifyLevel(ctx context.Context, session, rawLevel string) string {
-	if session == "" || !c.host.AnyTrackCapped(ctx) {
+	if session == "" || !c.AnyTrackCapped(ctx) {
 		return rawLevel
 	}
-	return c.host.CappedLevel(assistantwire.NotifyPush, rawLevel, c.host.TrackPushCap(ctx, session))
+	return trackdispatch.CappedLevel(assistantwire.NotifyPush, rawLevel, c.trackPushCap(ctx, session))
 }
 
 func ownerQuoteToken(machine, session string, it proto.Item, norm string, zeroOcc int) string {

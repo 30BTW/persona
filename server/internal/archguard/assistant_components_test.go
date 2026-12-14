@@ -53,7 +53,7 @@ var componentHooks = []struct {
 	{"internal/assistant/sessionreview/hooks.go", 16}, // the root's session review tests: the book's key and stored form, a review's id prefix, the send answer, the delivery mark, two answered states, a lost write's error, a restart's forgetting, the runs a turn end holds, a review written, failed, finished or answered, and two lookups (#7891)
 	{"internal/assistant/healthtell/hooks.go", 6},     // the root's Tell Health tests: a round and a delivery on their own store, the store's interface, the training chat's setting and pointer, and the retry interval (#7891)
 	{"internal/assistant/task/recovery/hooks.go", 1},  // the root's restart recovery test: the delivery's session check (#7891)
-	{"internal/assistant/notifygate/hooks.go", 1},     // the root's live-round test: the owner-subscribed task the gate finds for a conversation (#7891)
+	{"internal/assistant/notifygate/hooks.go", 2},     // the root's live-round test: the owner-subscribed task the gate finds for a conversation; the root's quiet tests: the low-distraction switch's override (#7891)
 	{"internal/assistant/infotag/hooks.go", 2},        // the root's tagging tests: the turn's budget, and a conversation tagged by the model, an agent or the user (#7891)
 	{"internal/assistant/suggestnext/hooks.go", 2},    // the root's suggestion tests: the call-end knob and the reported step (#7891)
 	// the root's category tests: the model's pick they fake, the idle queue they wait for and a model call of their

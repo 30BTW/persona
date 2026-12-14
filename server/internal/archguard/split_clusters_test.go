@@ -287,9 +287,11 @@ var movedClusters = []struct {
 	// delivery, the context handoff and snapshot, the plan recovery and the continuation guards) stays in the root.
 	{"assistant", "assistant/task/recovery", []string{"todo_recovery"}, nil},
 	// The notify decision gate (#7891): which notify_user and phone_notify calls may ring the phone, under push
-	// grading too, the internal schedule callers, phone_notify's gate arguments and its held answer. notifygate_wire.go
-	// (the Host, the owner quotes' bookkeeping on the notifications book, and the forwarders fleet_tools.go and
-	// tools.go call) matches no prefix; the root's integration tests keep their file's name.
+	// grading too, the internal schedule callers, phone_notify's gate arguments and its held answer; then the hub's
+	// low-distraction switch and a track's push_cap. notifygate_wire.go (the Host, the owner quotes' bookkeeping on the
+	// notifications book, and the forwarders fleet_tools.go and tools.go call), push_quiet.go and track_attention.go
+	// (the switch's type and the forwarders under their old names) match no prefix; the root's integration tests keep
+	// their file's name.
 	{"assistant", "assistant/notifygate", []string{"notify_decision_gate"}, nil},
 	// The information tagging (#7891): a conversation's categories, the tagging of each turn after it ends and of a text
 	// on its way out, with the answers kept and the wait a send settles. infotag_wire.go (the Host, and the forwarders
@@ -670,6 +672,11 @@ var movedClusters = []struct {
 	// own top-level names that left, which the package keeps unexported.
 	{"assistant", "assistant/rulebooks", nil, []string{"rulebookSnapshotMaxBytes", "rulebookHardPriority",
 		"rulebookForLeader", "fitRulebookSnapshot", "fitRulebookSnapshotEntries"}},
+	// A track's push_cap joined the notify decision gate (#7891, #13472; the notify gate's row, above). The push levels'
+	// rules are trackdispatch's; the root's track_attention.go keeps the forwarders other root files call (cappedLevel,
+	// cardPush) and gave up pushLevelRank, which only the moved code read, and impliedLevel, which nothing called; the
+	// row lists both.
+	{"assistant", "assistant/trackdispatch", nil, []string{"pushLevelRank", "impliedLevel"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

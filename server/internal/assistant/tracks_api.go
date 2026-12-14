@@ -35,8 +35,8 @@ const trackRhythmCreatedBy = trackapi.RhythmCreatedBy
 // wireTrack is e as the apps see it. Only the root's tests call it (custody_ledger_test.go).
 func wireTrack(e trackEntry) assistantwire.Track { return trackapi.WireTrack(&trackRow{e}) }
 
-// trackRow is a registered track as the components read it (trackapi.Track, captures.Track): track_registry.go's
-// trackEntry, as it is.
+// trackRow is a registered track as the components read it (trackapi.Track, captures.Track, notifygate.Track):
+// track_registry.go's trackEntry, as it is.
 type trackRow struct{ e trackEntry }
 
 func (r *trackRow) Supervisor() string                    { return r.e.Supervisor }

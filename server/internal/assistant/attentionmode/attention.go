@@ -17,15 +17,15 @@ import (
 // Attention modes (#13503, docs/server/server.md "Attention modes"): the user sets a mode for a while (fragment,
 // immersive, quiet), and it reinterprets the push levels until it ends by itself and is normal again. This manager
 // keeps the mode (assistant.attention) and reports it to the hub in its profile (assistantwire.Profile.Attention); the
-// hub's push filter reads it there (hub/push_attention.go, assistantwire.DecideAttention). In the root package, a mode
-// other than normal counts as the low-distraction switch being on (push_quiet.go quietModeOn), immersive mode takes
-// every question an agent reports to its supervisor as one that can wait (agent_control.go). A track's push_cap is
-// not the mode's business: the root's track_attention.go holds every push to it, once, in pushResult and deliver. The
-// mode never touches hub.ln_mode, so when it ends the switch is what it was.
+// hub's push filter reads it there (hub/push_attention.go, assistantwire.DecideAttention). A mode other than normal
+// counts as the low-distraction switch being on (notifygate's QuietModeOn), and in the root package immersive mode
+// takes every question an agent reports to its supervisor as one that can wait (agent_control.go). A track's push_cap
+// is not the mode's business: notifygate's CapPush holds every push to it, once, in the root's pushResult and deliver.
+// The mode never touches hub.ln_mode, so when it ends the switch is what it was.
 
 const attentionSettingsKey = "assistant.attention"
 
-// attentionCacheTTL bounds how often the mode is read from the database while something keeps asking (quietModeOn
+// attentionCacheTTL bounds how often the mode is read from the database while something keeps asking (QuietModeOn
 // runs on every card's tick); a change made here refreshes it at once.
 const attentionCacheTTL = 15 * time.Second
 

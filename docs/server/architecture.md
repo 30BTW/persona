@@ -2128,11 +2128,19 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   conversations rather than the settings, and whether an owner quote was used up. The quotes used up stay in the
   root, in the wire file, because they live on the notifications book under its lock (`notifylog_wire.go`).
   `card_layers.go`'s two card sources (its test parses that file by name) and `fleet_push.go`'s `reportLead` are
-  handed to `New`, and `track_attention.go`'s level cap (#19908's file) is reached through the `Host`, so none is
-  copied. `fleet_tools.go` and `tools.go` compile unchanged through one-line forwarders in the wire file, and the
-  schedule's adapter asks the component for the internal callers. The root's integration tests run the gate through
-  a whole `Service` (the tools, the schedule's live rounds, the tracks' caps, the notifications log) and reach one
-  unexported step through `hooks.go`; the component's own tests run on a `platformtest.FakeBase`.
+  handed to `New`, so none is copied. `fleet_tools.go` and `tools.go` compile unchanged through one-line forwarders
+  in the wire file, and the schedule's adapter asks the component for the internal callers. The hub's low-distraction
+  switch as the assistant honours it (`push_quiet.go`) and a track's push_cap (`track_attention.go`) joined the gate
+  later, with the codemod (`server/scripts/assistant_extract/notifyquiet.map`): the switch's override for tests is the
+  `Service`'s `pushQuiet` field, whose type `quietSwitch` is an alias of the component's `Quiet`, handed to `New`; the
+  `Host` reads the registry's tracks as the component's `Track` (the root's `trackRow`, `tracks_api.go`) and a
+  conversation's space, and the push levels' rules are `trackdispatch`'s. The root keeps both files' names for its
+  side: `quietModeOn`, `leaderReportLevel`, `capTrackPush` and `anyTrackCapped` forward to the component, and
+  `quietHoldsAsk`, `askKind`, `cappedLevel` and `cardPush` stay, so their callers (`acceptance_ask.go`,
+  `todo_v2_attention_gate.go`, `fleet_push.go`, `service.go` and the rest) are unchanged. The root's integration tests
+  run the gate through a whole `Service` (the tools, the schedule's live rounds, the tracks' caps, the low-distraction
+  switch, the notifications log) and reach one unexported step and the switch's override through `hooks.go`; the
+  component's own tests run on a `platformtest.FakeBase`.
 - **The information tagging** is `assistant/infotag` (#7891): a conversation's information categories (its track's
   floor and what was tagged since, which only the user takes away), the tagging of each turn after it ends and of a
   text on its way out by the `info.tag` use, and the reads of those categories. `info_tag.go` moved with the codemod
@@ -2572,7 +2580,7 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   edits). Its state is the `Service`'s `attention` field, whose type `attentionClock` is an alias of the component's
   `Clock`, so the `Service` gains no field: the root makes the component at each use on that field through
   `s.attentionMode()`, and every use reads one cache. The root keeps `attention.go` for its side: the alias, the
-  accessor, the `Host` adapter, and one-line forwarders that keep `agent_control.go`, `profile.go`, `push_quiet.go`,
+  accessor, the `Host` adapter, and one-line forwarders that keep `agent_control.go`, `profile.go`,
   `notifygate_wire.go`, `service.go` and `service_run.go` unchanged; `attentionDefersQuestion` reads the task's origin
   and supervising conversation from the `Todo` and hands the component those two. Its `Host` embeds `platform.Routes`
   and names the store, the log, the profile's report, a conversation's space, the assistant's machine and whether a

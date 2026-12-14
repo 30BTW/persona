@@ -2356,11 +2356,7 @@ func runToolOn(s *Service, machine, self, name string, args any) (string, error)
 }
 
 // setQuietForTest makes quietModeOn answer on without the store; nil goes back to reading it.
-func (s *Service) setQuietForTest(on *bool) {
-	s.pushQuiet.mu.Lock()
-	s.pushQuiet.force = on
-	s.pushQuiet.mu.Unlock()
-}
+func (s *Service) setQuietForTest(on *bool) { s.pushQuiet.ForceForTest(on) }
 
 func pushQuietFor(t *testing.T, s *Service, on bool) {
 	t.Helper()
