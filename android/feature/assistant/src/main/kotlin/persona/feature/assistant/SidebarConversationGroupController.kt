@@ -20,7 +20,9 @@ import persona.core.contracts.api.AssistantManagement
 import persona.core.contracts.api.AssistantRepository
 import persona.core.contracts.api.AssistantSnapshot
 import persona.core.contracts.api.CONVERSATION_GROUPS_MAX
+import persona.core.contracts.api.CONVERSATION_GROUP_TAGS_MAX
 import persona.core.contracts.api.ConversationGroup
+import persona.core.contracts.api.ConversationGroupAnswer
 import persona.core.contracts.api.ConversationGroupConflictException
 import persona.core.contracts.api.ConversationGroupNotFoundException
 import persona.core.contracts.api.ConversationGroupUnconfirmedException
@@ -40,10 +42,12 @@ import persona.core.domain.renamedConversationGroupTags
 
 /**
  * Coordinates sidebar conversation group mutations (#25988, aligned with web `conversation-groups-save.ts`):
- * - Applies immediate local previews so the UI responds without waiting for the round trip.
- * - Sends atomic conditional writes carrying `expected_conversation_groups`.
- * - Rolls back previews on failure, refreshes authoritative hub state, and shows localized errors (409/404/in-doubt).
- * - Offers Undo on Ungroup (chats retain their original tag; Undo restores the exact pre-ungroup list).
+ * - Keeps optimistic previews strictly in display state (`previewGroups` / `previewTags`), scoped to
+ *   `previewManagerId` so manager switches never leak previews or pollute `RealAssistantRepository` before confirmation.
+ * - Serializes writes under [lock] and re-reads the live [AssistantSnapshot] inside the lock so consecutive edits
+ *   always compute `expected_conversation_groups` against the latest confirmed snapshot for the original manager.
+ * - Requires both an acknowledged hub reply and a confirmed post-write `repository.refresh()` matching the target
+ *   state before offering Undo on Ungroup or migrating per-device fold keys on Rename.
  */
 @Stable
 internal class SidebarConversationGroupController(
@@ -59,6 +63,10 @@ internal class SidebarConversationGroupController(
 ) {
     private val lock = Mutex()
 
+    /** Manager identity owning the active display preview; prevents cross-manager leakage. */
+    var previewManagerId: String? by mutableStateOf(null)
+        private set
+
     /** Optimistic ordered groups while a group write is in flight; null when idle. */
     var previewGroups: List<ConversationGroup>? by mutableStateOf(null)
         private set
@@ -70,8 +78,9 @@ internal class SidebarConversationGroupController(
     var busy: Boolean by mutableStateOf(false)
         private set
 
-    /** Applies any in-flight optimistic group list and chat tag overrides onto [snapshot]. */
+    /** Applies any in-flight optimistic group list and chat tag overrides onto [snapshot] for its owning manager only. */
     fun applyPreview(snapshot: AssistantSnapshot): AssistantSnapshot {
+        if (previewManagerId != snapshot.managerId) return snapshot
         val nextGroups = previewGroups
         val nextTags = previewTags
         if (nextGroups == null && nextTags.isEmpty()) return snapshot
@@ -88,7 +97,13 @@ internal class SidebarConversationGroupController(
         )
     }
 
-    private fun currentExpected(snapshot: AssistantSnapshot = repository.assistant.value): List<ConversationGroup> =
+    private fun clearPreview() {
+        previewManagerId = null
+        previewGroups = null
+        previewTags = emptyMap()
+    }
+
+    private fun currentExpected(snapshot: AssistantSnapshot): List<ConversationGroup> =
         effectiveConversationGroups(
             setting = snapshot.conversationGroups,
             tagFilters = snapshot.conversationTagFilters,
@@ -104,6 +119,23 @@ internal class SidebarConversationGroupController(
         if (!sent) {
             toast.show(FeedbackNotice(message, action = action, style = style))
         }
+    }
+
+    private fun reportText(text: String) {
+        onFailure?.invoke(text)
+        showNotice(text, style = FeedbackStyle.Error)
+    }
+
+    private fun reportLimit(detail: String, isMove: Boolean) {
+        val text = resources.getString(
+            if (isMove) R.string.assistant_group_move_failed else R.string.assistant_group_save_failed,
+            detail,
+        )
+        reportText(text)
+    }
+
+    private fun reportUnconfirmed() {
+        reportText(resources.getString(R.string.assistant_group_unconfirmed))
     }
 
     private fun reportError(error: Exception, isMove: Boolean) {
@@ -134,50 +166,104 @@ internal class SidebarConversationGroupController(
                 )
             }
         }
-        onFailure?.invoke(text)
-        showNotice(text, style = FeedbackStyle.Error)
+        reportText(text)
+    }
+
+    private suspend fun refreshAuthoritative(): Boolean = try {
+        repository.refresh()
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun matchesConfirmed(
+        originManagerId: String,
+        expectedGroups: List<ConversationGroup>,
+        requireExplicitList: Boolean,
+        expectedTags: Map<SessionKey, List<String>> = emptyMap(),
+        extraCheck: (AssistantSnapshot) -> Boolean = { true },
+    ): Boolean {
+        val after = repository.assistant.value
+        if (after.managerId != originManagerId || !after.conversationGroupsConditional) return false
+        if (requireExplicitList && after.conversationGroups.entries == null) return false
+        if (currentExpected(after) != expectedGroups) return false
+        for ((key, tags) in expectedTags) {
+            val row = after.conversations.firstOrNull { it.key == key } ?: return false
+            if (row.tags.orEmpty() != tags) return false
+        }
+        return extraCheck(after)
     }
 
     /** Moves [session] into [destination] (or removes it from its group when [destination] is blank). */
     fun moveChatToGroup(session: Session, destination: String, color: String? = null) {
         val api = management ?: return
-        val snapshot = repository.assistant.value
-        if (!snapshot.conversationGroupsConditional) return
-        val expected = currentExpected(snapshot)
+        val originManagerId = repository.assistant.value.managerId
         val target = destination.trim()
-        val isNew = target.isNotEmpty() && expected.none { it.tag == target }
-        if (isNew && expected.size >= CONVERSATION_GROUPS_MAX) return
-        val nextTags = movedConversationGroupTags(session.tags, expected, target) ?: return
-        val chosenColor = color?.takeIf(String::isNotBlank) ?: nextConversationGroupColor(expected)
-        val optimisticGroups = if (isNew) expected + ConversationGroup(target, chosenColor) else expected
         haptics(Haptic.Tap)
         scope.launch {
             lock.withLock {
-                busy = true
-                if (isNew) previewGroups = optimisticGroups
-                previewTags = previewTags + (session.key to nextTags)
-                try {
-                    api.setConversationGroup(
-                        session = session.key,
-                        group = target,
-                        color = if (isNew) chosenColor else null,
-                        expected = expected,
+                val live = repository.assistant.value
+                if (live.managerId != originManagerId || !live.conversationGroupsConditional) return@withLock
+                val expected = currentExpected(live)
+                val liveSession = live.conversations.firstOrNull { it.key == session.key } ?: session
+                val isNew = target.isNotEmpty() && expected.none { it.tag == target }
+                if (isNew && expected.size >= CONVERSATION_GROUPS_MAX) {
+                    reportLimit(resources.getString(R.string.assistant_group_too_many, CONVERSATION_GROUPS_MAX), isMove = true)
+                    return@withLock
+                }
+                val nextTags = movedConversationGroupTags(liveSession.tags, expected, target)
+                if (nextTags == null) {
+                    reportLimit(
+                        resources.getString(R.string.assistant_group_tags_too_many, CONVERSATION_GROUP_TAGS_MAX),
+                        isMove = true,
                     )
-                    assistantAttempt { repository.refresh() }
-                } catch (cancelled: CancellationException) {
-                    withContext(NonCancellable) {
-                        previewGroups = null
-                        previewTags = previewTags - session.key
+                    return@withLock
+                }
+                val chosenColor = color?.takeIf(String::isNotBlank) ?: nextConversationGroupColor(expected)
+                val optimisticGroups = if (isNew) expected + ConversationGroup(target, chosenColor) else expected
+                val expectedTagMap = mapOf(liveSession.key to nextTags)
+                busy = true
+                previewManagerId = originManagerId
+                if (isNew) previewGroups = optimisticGroups
+                previewTags = expectedTagMap
+                var failure: Exception? = null
+                var mayHaveCommitted = false
+                try {
+                    try {
+                        val answer: ConversationGroupAnswer = api.setConversationGroup(
+                            session = liveSession.key,
+                            group = target,
+                            color = if (isNew) chosenColor else null,
+                            expected = expected,
+                        )
+                        mayHaveCommitted = answer.ok
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        failure = error
+                        mayHaveCommitted = error is ConversationGroupUnconfirmedException
                     }
+                    val refreshed = refreshAuthoritative()
+                    val confirmed = mayHaveCommitted && refreshed && matchesConfirmed(
+                        originManagerId = originManagerId,
+                        expectedGroups = optimisticGroups,
+                        requireExplicitList = isNew,
+                        expectedTags = expectedTagMap,
+                    )
+                    if (!confirmed) {
+                        if (failure != null && !mayHaveCommitted) {
+                            reportError(failure, isMove = true)
+                        } else {
+                            reportUnconfirmed()
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    withContext(NonCancellable) { clearPreview() }
                     throw cancelled
-                } catch (error: Exception) {
-                    previewGroups = null
-                    previewTags = previewTags - session.key
-                    assistantAttempt { repository.refresh() }
-                    reportError(error, isMove = true)
                 } finally {
-                    previewGroups = null
-                    previewTags = previewTags - session.key
+                    clearPreview()
                     busy = false
                 }
             }
@@ -186,126 +272,186 @@ internal class SidebarConversationGroupController(
 
     /** Reorders [tag] to [targetIndex] in the ordered group list. */
     fun moveGroup(tag: String, targetIndex: Int) {
-        val snapshot = repository.assistant.value
-        if (!snapshot.conversationGroupsConditional) return
-        val expected = currentExpected(snapshot)
-        val next = moveConversationGroupTo(expected, tag, targetIndex)
-        if (next == expected) return
-        saveGroups(next, expected)
+        val originManagerId = repository.assistant.value.managerId
+        runListMutation(
+            originManagerId = originManagerId,
+            computeNext = { expected ->
+                val next = moveConversationGroupTo(expected, tag, targetIndex)
+                if (next == expected) null else next
+            },
+        )
     }
 
     /** Updates [tag]'s color immediately. */
     fun recolorGroup(tag: String, color: String) {
-        val snapshot = repository.assistant.value
-        if (!snapshot.conversationGroupsConditional) return
-        val expected = currentExpected(snapshot)
-        val next = expected.map { if (it.tag == tag) it.copy(color = color) else it }
-        if (next == expected) return
-        saveGroups(next, expected)
+        val originManagerId = repository.assistant.value.managerId
+        runListMutation(
+            originManagerId = originManagerId,
+            computeNext = { expected ->
+                val next = expected.map { if (it.tag == tag) it.copy(color = color) else it }
+                if (next == expected) null else next
+            },
+        )
     }
 
-    /** Removes [tag] from the group list (chats keep their tag) and offers Undo to restore the exact previous list. */
+    /**
+     * Removes [tag] from the group list (chats keep their tag). Shows an Undo toast ONLY after both the hub write
+     * and a fresh `repository.refresh()` confirm the post-ungroup list for the original manager.
+     */
     fun ungroup(tag: String) {
-        val snapshot = repository.assistant.value
-        if (!snapshot.conversationGroupsConditional) return
-        val expected = currentExpected(snapshot)
-        val next = expected.filterNot { it.tag == tag }
-        if (next.size == expected.size) return
-        saveGroups(next, expected) {
-            val undo = FeedbackAction(resources.getString(R.string.assistant_group_undo)) {
-                saveGroups(next = expected, expected = next)
-            }
-            showNotice(
-                message = resources.getString(R.string.assistant_group_ungrouped, tag),
-                action = undo,
-                style = FeedbackStyle.Info,
-            )
-        }
+        val originManagerId = repository.assistant.value.managerId
+        runListMutation(
+            originManagerId = originManagerId,
+            computeNext = { expected ->
+                val next = expected.filterNot { it.tag == tag }
+                if (next.size == expected.size) null else next
+            },
+            onConfirmed = { previousExpected, confirmedNext ->
+                val undo = FeedbackAction(resources.getString(R.string.assistant_group_undo)) {
+                    undoUngroup(
+                        originManagerId = originManagerId,
+                        postUngroupExpected = confirmedNext,
+                        restoreGroups = previousExpected,
+                    )
+                }
+                showNotice(
+                    message = resources.getString(R.string.assistant_group_ungrouped, tag),
+                    action = undo,
+                    style = FeedbackStyle.Info,
+                )
+            },
+        )
     }
 
-    /** Saves [next] conditionally against [expected] via `PUT /api/v1/assistant/conversation-groups`. */
-    fun saveGroups(
-        next: List<ConversationGroup>,
-        expected: List<ConversationGroup>,
-        onConfirmed: (() -> Unit)? = null,
+    private fun undoUngroup(
+        originManagerId: String,
+        postUngroupExpected: List<ConversationGroup>,
+        restoreGroups: List<ConversationGroup>,
+    ) {
+        runListMutation(
+            originManagerId = originManagerId,
+            computeNext = { liveExpected ->
+                if (liveExpected != postUngroupExpected) null else restoreGroups
+            },
+        )
+    }
+
+    private fun runListMutation(
+        originManagerId: String,
+        computeNext: (expected: List<ConversationGroup>) -> List<ConversationGroup>?,
+        onConfirmed: ((expected: List<ConversationGroup>, next: List<ConversationGroup>) -> Unit)? = null,
     ) {
         val api = management ?: return
         haptics(Haptic.Tap)
         scope.launch {
             lock.withLock {
+                val live = repository.assistant.value
+                if (live.managerId != originManagerId || !live.conversationGroupsConditional) return@withLock
+                val expected = currentExpected(live)
+                val next = computeNext(expected) ?: return@withLock
                 busy = true
-                val previousSetting = repository.assistant.value.conversationGroups
+                previewManagerId = originManagerId
                 previewGroups = next
-                var updateRepo: suspend (ConversationGroupsSetting) -> Unit = {}
+                var failure: Exception? = null
+                var mayHaveCommitted = false
                 try {
-                    updateRepo = repository.conversationGroupsUpdater()
-                    updateRepo(ConversationGroupsSetting(next, supported = true))
-                    api.saveConversationGroups(groups = next, expected = expected)
-                    assistantAttempt { repository.refresh() }
-                    onConfirmed?.invoke()
-                } catch (cancelled: CancellationException) {
-                    withContext(NonCancellable) {
-                        previewGroups = null
-                        updateRepo(previousSetting)
+                    try {
+                        val answer = api.saveConversationGroups(groups = next, expected = expected)
+                        mayHaveCommitted = answer.ok
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        failure = error
+                        mayHaveCommitted = error is ConversationGroupUnconfirmedException
                     }
+                    val refreshed = refreshAuthoritative()
+                    val confirmed = mayHaveCommitted && refreshed && matchesConfirmed(
+                        originManagerId = originManagerId,
+                        expectedGroups = next,
+                        requireExplicitList = true,
+                    )
+                    if (confirmed) {
+                        onConfirmed?.invoke(expected, next)
+                    } else if (failure != null && !mayHaveCommitted) {
+                        reportError(failure, isMove = false)
+                    } else {
+                        reportUnconfirmed()
+                    }
+                } catch (cancelled: CancellationException) {
+                    withContext(NonCancellable) { clearPreview() }
                     throw cancelled
-                } catch (error: Exception) {
-                    previewGroups = null
-                    updateRepo(previousSetting)
-                    assistantAttempt { repository.refresh() }
-                    reportError(error, isMove = false)
                 } finally {
-                    previewGroups = null
+                    clearPreview()
                     busy = false
                 }
             }
         }
     }
 
-    /** Renames [from] to [to] across the group list, tag filters, and every chat. */
-    fun renameGroup(from: String, to: String) {
+    /**
+     * Renames [from] to [to] across the group list, tag filters, and every chat.
+     * Per-device fold preference migration ([onRenameFold] + [onConfirmedRename]) runs ONLY after both hub write
+     * and fresh `repository.refresh()` confirm the rename on the original manager.
+     */
+    fun renameGroup(
+        from: String,
+        to: String,
+        onConfirmedRename: ((from: String, to: String) -> Unit)? = null,
+    ) {
         val api = management ?: return
-        val snapshot = repository.assistant.value
-        if (!snapshot.conversationGroupsConditional) return
+        val originManagerId = repository.assistant.value.managerId
         val trimmedTo = to.trim()
         if (trimmedTo.isEmpty() || trimmedTo == from) return
-        val expected = currentExpected(snapshot)
-        val optimisticGroups = expected.map { if (it.tag == from) it.copy(tag = trimmedTo) else it }
-        val optimisticTags = buildMap {
-            for (chat in snapshot.conversations) {
-                renamedConversationGroupTags(chat.tags, from, trimmedTo)?.let { put(chat.key, it) }
-            }
-        }
         haptics(Haptic.Tap)
         scope.launch {
             lock.withLock {
-                busy = true
-                val previousSetting = repository.assistant.value.conversationGroups
-                previewGroups = optimisticGroups
-                previewTags = previewTags + optimisticTags
-                var updateRepo: suspend (ConversationGroupsSetting) -> Unit = {}
-                try {
-                    updateRepo = repository.conversationGroupsUpdater()
-                    updateRepo(ConversationGroupsSetting(optimisticGroups, supported = true))
-                    api.renameConversationGroup(from = from, to = trimmedTo, expected = expected)
-                    onRenameFold(from, trimmedTo)
-                    assistantAttempt { repository.refresh() }
-                } catch (cancelled: CancellationException) {
-                    withContext(NonCancellable) {
-                        previewGroups = null
-                        previewTags = previewTags - optimisticTags.keys
-                        updateRepo(previousSetting)
+                val live = repository.assistant.value
+                if (live.managerId != originManagerId || !live.conversationGroupsConditional) return@withLock
+                val expected = currentExpected(live)
+                if (expected.none { it.tag == from }) return@withLock
+                val optimisticGroups = expected.map { if (it.tag == from) it.copy(tag = trimmedTo) else it }
+                val optimisticTags = buildMap {
+                    for (chat in live.conversations) {
+                        renamedConversationGroupTags(chat.tags, from, trimmedTo)?.let { put(chat.key, it) }
                     }
+                }
+                busy = true
+                previewManagerId = originManagerId
+                previewGroups = optimisticGroups
+                previewTags = optimisticTags
+                var failure: Exception? = null
+                var mayHaveCommitted = false
+                try {
+                    try {
+                        val answer = api.renameConversationGroup(from = from, to = trimmedTo, expected = expected)
+                        mayHaveCommitted = answer.ok
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        failure = error
+                        mayHaveCommitted = error is ConversationGroupUnconfirmedException
+                    }
+                    val refreshed = refreshAuthoritative()
+                    val confirmed = mayHaveCommitted && refreshed && matchesConfirmed(
+                        originManagerId = originManagerId,
+                        expectedGroups = optimisticGroups,
+                        requireExplicitList = true,
+                        expectedTags = optimisticTags,
+                        extraCheck = { after -> after.conversations.none { it.tags?.contains(from) == true } },
+                    )
+                    if (confirmed) {
+                        onRenameFold(from, trimmedTo)
+                        onConfirmedRename?.invoke(from, trimmedTo)
+                    } else if (failure != null && !mayHaveCommitted) {
+                        reportError(failure, isMove = false)
+                    } else {
+                        reportUnconfirmed()
+                    }
+                } catch (cancelled: CancellationException) {
+                    withContext(NonCancellable) { clearPreview() }
                     throw cancelled
-                } catch (error: Exception) {
-                    previewGroups = null
-                    previewTags = previewTags - optimisticTags.keys
-                    updateRepo(previousSetting)
-                    assistantAttempt { repository.refresh() }
-                    reportError(error, isMove = false)
                 } finally {
-                    previewGroups = null
-                    previewTags = previewTags - optimisticTags.keys
+                    clearPreview()
                     busy = false
                 }
             }

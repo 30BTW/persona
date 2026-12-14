@@ -36,9 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -122,72 +122,59 @@ internal fun conversationGroupColorLabelRes(color: String): Int = when (color.lo
 }
 
 /**
- * Per-group fold state backed by [SidebarFoldStore] with edge-triggered active-chat reveal:
- * selecting a conversation inside a folded group reveals that group temporarily without overwriting
- * the saved fold preference, so the active conversation is never hidden (#25988).
+ * Per-group fold state backed by [SidebarFoldStore] with pure, side-effect-free active-chat reveal:
+ * - Never mutates snapshot state during composition.
+ * - Both selecting a chat inside a folded group AND moving the currently selected chat into a folded group
+ *   temporarily reveal that group on the same frame without overwriting the saved fold preference (#25988).
+ * - Tapping the capsule while it holds the active chat explicitly collapses it for that `(active, group)` pair
+ *   and persists the choice; navigating away or switching chats restores normal reveal behavior.
  */
 @Stable
 internal class SidebarTagGroupsFoldState(
     private val store: SidebarFoldStore,
 ) {
-    private val persisted = mutableStateMapOf<String, Boolean>()
-    private val heldOpen = mutableStateMapOf<String, Boolean>()
-    private var lastActiveKey: SessionKey? = null
+    private val overrides = mutableStateMapOf<String, Boolean>()
+    private var manuallyCollapsedLocation by mutableStateOf<Pair<SessionKey?, String?>?>(null)
 
-    fun sync(sections: List<ConversationGroupSection<Session>>, active: SessionKey?, shadeConversations: Boolean) {
-        val visibleActive = if (shadeConversations) active else null
-        val activeChanged = visibleActive != lastActiveKey
-        if (activeChanged) lastActiveKey = visibleActive
-        val activeGroupTag = visibleActive?.let { key ->
-            sections.firstOrNull { section -> section.items.any { it.key == key } }?.group?.tag
-        }
-        for (section in sections) {
-            val tag = section.group.tag
-            if (tag !in persisted) {
-                persisted[tag] = store.isTagGroupFolded(tag)
-            }
-            if (activeChanged) {
-                heldOpen[tag] = tag == activeGroupTag
-            } else if (tag == activeGroupTag && heldOpen[tag] == null) {
-                heldOpen[tag] = true
-            }
-        }
+    fun isFolded(tag: String, active: SessionKey? = null, activeGroupTag: String? = null): Boolean {
+        val heldHere = active != null && tag == activeGroupTag &&
+            manuallyCollapsedLocation != (active to activeGroupTag)
+        if (heldHere) return false
+        return overrides[tag] ?: store.isTagGroupFolded(tag)
     }
 
-    fun isFolded(tag: String): Boolean {
-        if (heldOpen[tag] == true) return false
-        return persisted[tag] ?: store.isTagGroupFolded(tag)
-    }
-
-    fun toggle(tag: String) {
-        val nextFolded = !isFolded(tag)
-        heldOpen[tag] = false
-        persisted[tag] = nextFolded
+    fun toggle(tag: String, active: SessionKey? = null, activeGroupTag: String? = null) {
+        val nextFolded = !isFolded(tag, active, activeGroupTag)
+        overrides[tag] = nextFolded
         store.setTagGroupFolded(tag, nextFolded)
+        manuallyCollapsedLocation = when {
+            nextFolded && active != null && tag == activeGroupTag -> active to activeGroupTag
+            !nextFolded && manuallyCollapsedLocation?.second == tag -> null
+            else -> manuallyCollapsedLocation
+        }
     }
 
     fun onRenamed(from: String, to: String) {
         store.renameTagGroupFold(from, to)
-        val was = persisted.remove(from)
-        if (was != null) persisted[to] = was
-        val held = heldOpen.remove(from)
-        if (held != null) heldOpen[to] = held
+        val was = overrides.remove(from)
+        if (was != null) overrides[to] = was
+        val collapsed = manuallyCollapsedLocation
+        if (collapsed != null && collapsed.second == from) {
+            manuallyCollapsedLocation = collapsed.first to to
+        }
     }
 }
 
 @Composable
 internal fun rememberTagGroupsFoldState(
     store: SidebarFoldStore,
-    sections: List<ConversationGroupSection<Session>>,
-    active: SessionKey?,
-    shadeConversations: Boolean,
-): SidebarTagGroupsFoldState {
-    val state = remember(store) { SidebarTagGroupsFoldState(store) }
-    state.sync(sections, active, shadeConversations)
-    return state
-}
+): SidebarTagGroupsFoldState = remember(store) { SidebarTagGroupsFoldState(store) }
 
-/** Draws the 2dp vertical group-colored bar beside expanded group rows without altering row measure passes. */
+/**
+ * Draws a seamless 2dp vertical group-colored rail beside expanded group rows without altering row measure passes.
+ * Rounds only the outer top/bottom caps ([isFirst] / [isLast]) and overlaps internal edges by 0.5px so adjacent
+ * LazyColumn rows never show a 1px seam or corner notch.
+ */
 internal fun Modifier.conversationGroupSideBar(
     barColor: Color,
     narrowDrawer: Boolean,
@@ -197,16 +184,28 @@ internal fun Modifier.conversationGroupSideBar(
     .padding(start = if (narrowDrawer) Tokens.Space.s else Tokens.Space.xs)
     .drawBehind {
         val barWidth = Tokens.Space.xxs.toPx()
-        val topInset = if (isFirst) Tokens.Space.xs.toPx() else 0f
-        val bottomInset = if (isLast) Tokens.Space.xs.toPx() else 0f
-        val barHeight = (size.height - topInset - bottomInset).coerceAtLeast(0f)
-        if (barHeight > 0f) {
-            drawRoundRect(
-                color = barColor,
-                topLeft = Offset(x = Tokens.Space.xs.toPx(), y = topInset),
-                size = Size(width = barWidth, height = barHeight),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
-            )
+        val left = Tokens.Space.xs.toPx()
+        val top = if (isFirst) Tokens.Space.xs.toPx() else -0.5f
+        val bottom = if (isLast) size.height - Tokens.Space.xs.toPx() else size.height + 0.5f
+        if (bottom > top) {
+            val cap = CornerRadius(barWidth / 2f, barWidth / 2f)
+            val topRadius = if (isFirst) cap else CornerRadius.Zero
+            val bottomRadius = if (isLast) cap else CornerRadius.Zero
+            val path = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = left,
+                        top = top,
+                        right = left + barWidth,
+                        bottom = bottom,
+                        topLeftCornerRadius = topRadius,
+                        topRightCornerRadius = topRadius,
+                        bottomRightCornerRadius = bottomRadius,
+                        bottomLeftCornerRadius = bottomRadius,
+                    ),
+                )
+            }
+            drawPath(path = path, color = barColor)
         }
     }
     .padding(start = Tokens.Space.s)
@@ -215,6 +214,8 @@ internal fun Modifier.conversationGroupSideBar(
 internal fun LazyListScope.sidebarTagGroupsSection(
     sections: List<ConversationGroupSection<Session>>,
     foldState: SidebarTagGroupsFoldState,
+    active: SessionKey?,
+    shadeConversations: Boolean,
     counts: Map<String, LeaderCounts>,
     narrowDrawer: Boolean,
     editable: Boolean,
@@ -224,9 +225,13 @@ internal fun LazyListScope.sidebarTagGroupsSection(
     onGroupMenu: (ConversationGroup) -> Unit,
     row: @Composable (Session, GroupPosition, Boolean, String) -> Unit,
 ) {
+    val visibleActive = if (shadeConversations) active else null
+    val activeGroupTag = visibleActive?.let { key ->
+        sections.firstOrNull { section -> section.items.any { it.key == key } }?.group?.tag
+    }
     sections.forEach { section ->
         val group = section.group
-        val folded = foldState.isFolded(group.tag)
+        val folded = foldState.isFolded(group.tag, visibleActive, activeGroupTag)
         val tally = if (folded) directionFoldedCounts(section.items, counts) else null
         val hasDisclosure = section.items.any { conversationHome(it).hasSidebarChildren(hiddenFiledKeys = pinnedKeys) }
         item(key = "tag-group-head:${group.tag}") {
@@ -238,7 +243,7 @@ internal fun LazyListScope.sidebarTagGroupsSection(
                 editable = editable,
                 narrowDrawer = narrowDrawer,
                 highlighted = false,
-                onToggle = { foldState.toggle(group.tag) },
+                onToggle = { foldState.toggle(group.tag, visibleActive, activeGroupTag) },
                 onLongPress = if (editable) ({ onGroupMenu(group) }) else null,
                 onEdit = if (editable) ({ onEditGroup(group) }) else null,
             )

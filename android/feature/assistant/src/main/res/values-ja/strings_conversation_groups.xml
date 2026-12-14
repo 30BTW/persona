@@ -26,6 +26,8 @@
     <string name="assistant_group_done">完了</string>
     <string name="assistant_group_cancel">キャンセル</string>
     <string name="assistant_group_too_long">グループ名は最大 %1$d 文字です。</string>
+    <string name="assistant_group_too_many">グループは最大 %1$d 個までです。</string>
+    <string name="assistant_group_tags_too_many">1 つのチャットに付けられるタグは最大 %1$d 個です。</string>
     <string name="assistant_group_name_taken">同じ名前のグループがすでにあります。</string>
     <string name="assistant_group_not_found">そのグループはすでに存在しません。</string>
     <string name="assistant_group_drop_here">ここにチャットをドラッグ</string>

@@ -2314,14 +2314,15 @@ internal fun AssistantDrawer(
     val conversationDrag = arranger?.let { controller ->
         rememberConversationDrag(listState, controller) { groups.others.map { it.sessionId } }
     }
-    val tagGroupsFoldState = rememberTagGroupsFoldState(foldStore, groups.sidebarGroups, active, shadeConversations)
+    val tagGroupsFoldState = rememberTagGroupsFoldState(foldStore)
     val resolvedGroupActions = groupActions ?: groupController?.let { controller ->
         SidebarGroupActions(
             pending = controller.busy,
             onMoveChat = controller::moveChatToGroup,
             onRename = { from, to ->
-                tagGroupsFoldState.onRenamed(from, to)
-                controller.renameGroup(from, to)
+                controller.renameGroup(from, to) { confirmedFrom, confirmedTo ->
+                    tagGroupsFoldState.onRenamed(confirmedFrom, confirmedTo)
+                }
             },
             onRecolor = controller::recolorGroup,
             onMove = controller::moveGroup,
@@ -2333,6 +2334,47 @@ internal fun AssistantDrawer(
     var groupEditor by remember { mutableStateOf<ConversationGroupEditorTarget?>(null) }
     var moveToGroupChat by remember { mutableStateOf<Session?>(null) }
     val groupDefinitions = groups.groupDefinitions
+    val arrangedForDrag = remember(arranging, groups.others, arrangeUi.drag?.order, arrangeUi.order) {
+        if (arranging) orderConversations(groups.others, arrangeUi.drag?.order ?: arrangeUi.order) else emptyList()
+    }
+    val groupedArrange = arranging && canEditGroups && groupDefinitions.isNotEmpty()
+    val partitionedArrange = remember(groupedArrange, arrangedForDrag, groupDefinitions) {
+        if (groupedArrange) persona.core.domain.partitionConversationsByGroup(arrangedForDrag, groupDefinitions, Session::tags)
+        else null
+    }
+    SideEffect {
+        val drag = conversationDrag ?: return@SideEffect
+        if (groupedArrange && partitionedArrange != null) {
+            val sessionById = arrangedForDrag.associateBy { it.sessionId }
+            val groupById = buildMap {
+                partitionedArrange.sections.forEach { sec ->
+                    sec.items.forEach { put(it.sessionId, sec.group.tag) }
+                }
+                partitionedArrange.ungrouped.forEach { put(it.sessionId, "") }
+            }
+            val dropTargets = buildMap {
+                partitionedArrange.sections.forEach { sec ->
+                    put("arrange-group-head:${sec.group.tag}", sec.group.tag)
+                    put("arrange-group-empty:${sec.group.tag}", sec.group.tag)
+                    sec.items.forEach { put("arrange:${it.sessionId}", sec.group.tag) }
+                }
+                put("arrange-ungrouped-head", "")
+                partitionedArrange.ungrouped.forEach { put("arrange:${it.sessionId}", "") }
+            }
+            drag.groupDropTargets = { dropTargets }
+            drag.currentGroupOf = { id -> groupById[id].orEmpty() }
+            drag.onDropIntoGroup = { sessionId, targetGroup ->
+                val droppedSession = sessionById[sessionId]
+                if (droppedSession != null && droppedSession.sessionId != groups.background) {
+                    resolvedGroupActions?.onMoveChat?.invoke(droppedSession, targetGroup, null)
+                }
+            }
+        } else {
+            drag.groupDropTargets = { emptyMap() }
+            drag.currentGroupOf = { "" }
+            drag.onDropIntoGroup = null
+        }
+    }
     val holdsActiveChat = shadeConversations && active != null && active != groups.main?.key && (
         groups.directions.any { it.key == active } ||
             groups.pinned.any { it.key == active } ||
@@ -2501,34 +2543,8 @@ internal fun AssistantDrawer(
                     headerKey = "arrange-pinned-header", headingTestTag = null,
                     row = { session, pos -> ordinaryRow(session, pos, pinnedHasDisclosure, true) },
                 )
-                val arranged = orderConversations(groups.others, arrangeUi.drag?.order ?: arrangeUi.order)
-                val groupedArrange = canEditGroups && groupDefinitions.isNotEmpty()
-                if (groupedArrange) {
-                    val partitionedArrange = persona.core.domain.partitionConversationsByGroup(arranged, groupDefinitions, Session::tags)
-                    val sessionById = arranged.associateBy { it.sessionId }
-                    val groupById = buildMap {
-                        partitionedArrange.sections.forEach { sec ->
-                            sec.items.forEach { put(it.sessionId, sec.group.tag) }
-                        }
-                        partitionedArrange.ungrouped.forEach { put(it.sessionId, "") }
-                    }
-                    val dropTargets = buildMap {
-                        partitionedArrange.sections.forEach { sec ->
-                            put("arrange-group-head:${sec.group.tag}", sec.group.tag)
-                            put("arrange-group-empty:${sec.group.tag}", sec.group.tag)
-                            sec.items.forEach { put("arrange:${it.sessionId}", sec.group.tag) }
-                        }
-                        put("arrange-ungrouped-head", "")
-                        partitionedArrange.ungrouped.forEach { put("arrange:${it.sessionId}", "") }
-                    }
-                    drag.groupDropTargets = { dropTargets }
-                    drag.currentGroupOf = { id -> groupById[id].orEmpty() }
-                    drag.onDropIntoGroup = { sessionId, targetGroup ->
-                        val droppedSession = sessionById[sessionId]
-                        if (droppedSession != null && droppedSession.sessionId != groups.background) {
-                            resolvedGroupActions?.onMoveChat?.invoke(droppedSession, targetGroup, null)
-                        }
-                    }
+                val arranged = arrangedForDrag
+                if (groupedArrange && partitionedArrange != null) {
                     partitionedArrange.sections.forEach { section ->
                         val group = section.group
                         item(key = "arrange-group-head:${group.tag}") {
@@ -2565,10 +2581,22 @@ internal fun AssistantDrawer(
                                     ),
                                 ) {
                                     ArrangeConversationItem(session, GroupPosition.of(index, section.items.size), drag,
-                                        canMoveUp = arranged.indexOfFirst { it.sessionId == session.sessionId } > 0,
-                                        canMoveDown = arranged.indexOfFirst { it.sessionId == session.sessionId } < arranged.lastIndex,
-                                        onMoveUp = { writesScope.launch { controller.moveUp(session.sessionId, activityIds) } },
-                                        onMoveDown = { writesScope.launch { controller.moveDown(session.sessionId, activityIds) } },
+                                        canMoveUp = index > 0,
+                                        canMoveDown = index < section.items.lastIndex,
+                                        onMoveUp = {
+                                            if (index > 0) {
+                                                writesScope.launch {
+                                                    controller.moveToNeighbor(session.sessionId, section.items[index - 1].sessionId, activityIds)
+                                                }
+                                            }
+                                        },
+                                        onMoveDown = {
+                                            if (index < section.items.lastIndex) {
+                                                writesScope.launch {
+                                                    controller.moveToNeighbor(session.sessionId, section.items[index + 1].sessionId, activityIds)
+                                                }
+                                            }
+                                        },
                                         named = if (session.sessionId == groups.background) stringResource(R.string.assistant_background_supervisor) else null)
                                 }
                             }
@@ -2596,15 +2624,25 @@ internal fun AssistantDrawer(
                     }
                     itemsIndexed(partitionedArrange.ungrouped, key = { _, session -> "arrange:" + session.sessionId }) { index, session ->
                         ArrangeConversationItem(session, GroupPosition.of(index, partitionedArrange.ungrouped.size), drag,
-                            canMoveUp = arranged.indexOfFirst { it.sessionId == session.sessionId } > 0,
-                            canMoveDown = arranged.indexOfFirst { it.sessionId == session.sessionId } < arranged.lastIndex,
-                            onMoveUp = { writesScope.launch { controller.moveUp(session.sessionId, activityIds) } },
-                            onMoveDown = { writesScope.launch { controller.moveDown(session.sessionId, activityIds) } },
+                            canMoveUp = index > 0,
+                            canMoveDown = index < partitionedArrange.ungrouped.lastIndex,
+                            onMoveUp = {
+                                if (index > 0) {
+                                    writesScope.launch {
+                                        controller.moveToNeighbor(session.sessionId, partitionedArrange.ungrouped[index - 1].sessionId, activityIds)
+                                    }
+                                }
+                            },
+                            onMoveDown = {
+                                if (index < partitionedArrange.ungrouped.lastIndex) {
+                                    writesScope.launch {
+                                        controller.moveToNeighbor(session.sessionId, partitionedArrange.ungrouped[index + 1].sessionId, activityIds)
+                                    }
+                                }
+                            },
                             named = if (session.sessionId == groups.background) stringResource(R.string.assistant_background_supervisor) else null)
                     }
                 } else {
-                    drag.groupDropTargets = { emptyMap() }
-                    drag.onDropIntoGroup = null
                     itemsIndexed(arranged, key = { _, session -> "arrange:" + session.sessionId }) { index, session ->
                         ArrangeConversationItem(session, GroupPosition.of(index, arranged.size), drag,
                             canMoveUp = index > 0, canMoveDown = index < arranged.lastIndex,
@@ -2696,6 +2734,8 @@ internal fun AssistantDrawer(
                 sidebarTagGroupsSection(
                     sections = groups.sidebarGroups,
                     foldState = tagGroupsFoldState,
+                    active = active,
+                    shadeConversations = shadeConversations,
                     counts = groups.counts,
                     narrowDrawer = narrowDrawer,
                     editable = canEditGroups,

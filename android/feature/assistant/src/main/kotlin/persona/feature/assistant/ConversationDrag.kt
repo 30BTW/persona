@@ -180,9 +180,14 @@ internal class ConversationDragState(
         val id = dragging ?: return
         val order = arranger.ui.value.drag?.order ?: return
         val visible = rows(order)
-        val to = conversationDragMove(order, visible.map {
+        val spans = visible.map {
             ConversationRowSpan((it.key as String).removePrefix("arrange:"), it.offset, it.size)
-        }, id, pickedTop + travel) ?: return
+        }
+        val to = if (groupDropTargets().isNotEmpty()) {
+            conversationIntraGroupDragMove(order, spans, currentGroupOf, id, pickedTop + travel)
+        } else {
+            conversationDragMove(order, spans, id, pickedTop + travel)
+        } ?: return
         val first = list.firstVisibleItemIndex
         if (visible.any { it.index == first && (it.key == itemKey(id) || it.key == itemKey(order[to])) }) {
             list.requestScrollToItem(first, list.firstVisibleItemScrollOffset)
@@ -313,6 +318,22 @@ internal fun conversationDragMove(order: List<String>, rows: List<ConversationRo
         if (index < self && middle < row.middle) target = minOf(target, index)
     }
     return if (target == self) null else order.indexOf(shown[target])
+}
+
+/**
+ * Intra-group variant of [conversationDragMove] for grouped Arrange mode: restricts the comparison to visible rows
+ * belonging to the dragged row's own group so interleaved flat [order] indices stay consistent with grouped layout.
+ */
+internal fun conversationIntraGroupDragMove(
+    order: List<String>,
+    rows: List<ConversationRowSpan>,
+    groupOf: (String) -> String,
+    dragged: String,
+    top: Float,
+): Int? {
+    val ownGroup = groupOf(dragged)
+    val sameGroupRows = rows.filter { groupOf(it.id) == ownGroup }
+    return conversationDragMove(order, sameGroupRows, dragged, top)
 }
 
 internal fun conversationEdgeScrollVelocity(

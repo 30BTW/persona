@@ -26,6 +26,8 @@
     <string name="assistant_group_done">完成</string>
     <string name="assistant_group_cancel">取消</string>
     <string name="assistant_group_too_long">分组名最多 %1$d 个字符。</string>
+    <string name="assistant_group_too_many">最多只能保留 %1$d 个分组。</string>
+    <string name="assistant_group_tags_too_many">一段对话最多加 %1$d 个标签。</string>
     <string name="assistant_group_name_taken">已经有同名的分组了。</string>
     <string name="assistant_group_not_found">该分组已不存在。</string>
     <string name="assistant_group_drop_here">把对话拖到这里</string>

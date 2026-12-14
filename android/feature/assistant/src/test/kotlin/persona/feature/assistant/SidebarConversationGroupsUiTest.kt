@@ -55,6 +55,7 @@ import persona.core.contracts.api.ConversationGroup
 import persona.core.contracts.api.ConversationGroupAnswer
 import persona.core.contracts.api.ConversationGroupConflictException
 import persona.core.contracts.api.ConversationGroupNotFoundException
+import persona.core.contracts.api.ConversationGroupUnconfirmedException
 import persona.core.contracts.api.ConversationGroupsSetting
 import persona.core.contracts.api.ConversationTagFilters
 import persona.core.contracts.api.LeaderCounts
@@ -228,10 +229,64 @@ class SidebarConversationGroupsUiTest {
         rule.onNodeWithText("Kyoto itinerary").assertIsDisplayed()
         assertTrue(store.isTagGroupFolded("Planning"))
 
+        // Tapping the capsule while holding the active chat explicitly collapses it.
+        rule.onNodeWithTag("sidebar-group-capsule-Planning").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText("Kyoto itinerary").assertCountEquals(0)
+
         // Renaming fold preference carries the saved choice cleanly.
         store.renameTagGroupFold("Planning", "Trips")
         assertFalse(store.isTagGroupFolded("Planning"))
         assertTrue(store.isTagGroupFolded("Trips"))
+    }
+
+    @Test fun movingCurrentlySelectedChatIntoFoldedGroupRevealsItWithoutOverwritingPreference() {
+        val store = SidebarFoldStore(context)
+        store.setTagGroupFolded("Planning", true)
+
+        var snap by mutableStateOf(sampleSnapshot())
+        val active = SessionKey("hub", "c4") // currently ungrouped "Dinner ideas"
+
+        rule.setContent {
+            val projected = conversationGroups(snap, "", words)
+            CompositionLocalProvider(LocalAppStyleStore provides AppStyleStore(context), LocalHomeDrawer provides true) {
+                PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                    Box(Modifier.width(360.dp).height(900.dp).background(PersonaTheme.palette.background)) {
+                        AssistantDrawer(
+                            query = "",
+                            onQuery = {},
+                            groups = projected,
+                            active = active,
+                            hasMain = true,
+                            onEnd = null,
+                            onMain = {},
+                            onOpen = {},
+                            onInfo = {},
+                            onNew = {},
+                            onSettings = {},
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        // Planning starts folded while active c4 is ungrouped.
+        rule.onAllNodesWithText("Kyoto itinerary").assertCountEquals(0)
+        rule.onNodeWithText("Dinner ideas").assertIsDisplayed()
+
+        // Move the already-selected c4 into folded Planning without changing active SessionKey.
+        rule.runOnIdle {
+            snap = snap.copy(
+                conversations = snap.conversations.map {
+                    if (it.sessionId == "c4") it.copy(tags = listOf("cooking", "Planning")) else it
+                },
+            )
+        }
+        rule.waitForIdle()
+        // Planning auto-reveals immediately so active c4 stays visible, while persisted fold remains true.
+        rule.onNodeWithText("Dinner ideas").assertIsDisplayed()
+        rule.onNodeWithText("Kyoto itinerary").assertIsDisplayed()
+        assertTrue(store.isTagGroupFolded("Planning"))
     }
 
     @Test fun chatMenuGroupMenuAndEditorSupportCreateMoveRemoveReorderEditAndUngroup() {
@@ -344,14 +399,21 @@ class SidebarConversationGroupsUiTest {
         val repo = FakeGroupRepository(initial)
         var failNextMove: Exception? = null
         var failNextRename: Exception? = null
+        var failNextSave: Exception? = null
+        var failNextRefresh = false
         val savedCalls = mutableListOf<Pair<List<ConversationGroup>, List<ConversationGroup>>>()
+        val migratedFolds = mutableListOf<Pair<String, String>>()
         val api = object : FakeGroupManagement() {
             override suspend fun saveConversationGroups(
                 groups: List<ConversationGroup>,
                 expected: List<ConversationGroup>,
             ): ConversationGroupAnswer {
+                failNextSave?.let {
+                    failNextSave = null
+                    throw it
+                }
                 savedCalls += groups to expected
-                repo.setGroups(groups)
+                repo.stageRemoteGroups(groups)
                 return ConversationGroupAnswer(ok = true, changed = true)
             }
 
@@ -365,6 +427,23 @@ class SidebarConversationGroupsUiTest {
                     failNextMove = null
                     throw it
                 }
+                val live = repo.assistant.value
+                val nextTags = persona.core.domain.movedConversationGroupTags(
+                    live.conversations.first { it.key == session }.tags,
+                    expected.orEmpty(),
+                    group,
+                ).orEmpty()
+                val nextGroups = if (group.isNotBlank() && expected.orEmpty().none { it.tag == group }) {
+                    expected.orEmpty() + ConversationGroup(group, color ?: "blue")
+                } else {
+                    expected.orEmpty()
+                }
+                repo.stageRemoteSnapshot(
+                    live.copy(
+                        conversationGroups = ConversationGroupsSetting(nextGroups, supported = true),
+                        conversations = live.conversations.map { if (it.key == session) it.copy(tags = nextTags) else it },
+                    ),
+                )
                 return ConversationGroupAnswer(ok = true, changed = true)
             }
 
@@ -377,7 +456,25 @@ class SidebarConversationGroupsUiTest {
                     failNextRename = null
                     throw it
                 }
+                val live = repo.assistant.value
+                repo.stageRemoteSnapshot(
+                    live.copy(
+                        conversationGroups = ConversationGroupsSetting(
+                            expected.orEmpty().map { if (it.tag == from) it.copy(tag = to) else it },
+                            supported = true,
+                        ),
+                        conversations = live.conversations.map { c ->
+                            persona.core.domain.renamedConversationGroupTags(c.tags, from, to)?.let { c.copy(tags = it) } ?: c
+                        },
+                    ),
+                )
                 return ConversationGroupAnswer(ok = true, changed = true)
+            }
+        }
+        repo.onRefresh = {
+            if (failNextRefresh) {
+                failNextRefresh = false
+                throw IllegalStateException("HTTP 503 committing")
             }
         }
         lateinit var controller: SidebarConversationGroupController
@@ -396,6 +493,7 @@ class SidebarConversationGroupsUiTest {
                     haptics = {},
                     feedback = null,
                     toast = toast,
+                    onRenameFold = { from, to -> migratedFolds += from to to },
                     onFailure = { failures += it },
                 )
                 Box(Modifier.width(360.dp).height(200.dp)) {
@@ -405,9 +503,10 @@ class SidebarConversationGroupsUiTest {
         }
         rule.waitForIdle()
 
-        // Ungroup removes group (chats keep original tags) and shows Undo toast.
+        // 1. Ungroup never mutates repository pre-write, confirms via refresh, keeps chat tags, and supports Undo.
         rule.runOnIdle { controller.ungroup("Planning") }
         rule.waitForIdle()
+        assertEquals(0, repo.directUpdateCalls)
         assertEquals(listOf("Reading", "Ideas"), repo.assistant.value.conversationGroups.entries?.map { it.tag })
         assertTrue(repo.assistant.value.conversations.first { it.sessionId == "c2" }.tags.orEmpty().contains("Planning"))
         rule.onNodeWithText("Ungrouped Planning").assertIsDisplayed()
@@ -416,27 +515,64 @@ class SidebarConversationGroupsUiTest {
         assertEquals(listOf("Planning", "Reading", "Ideas"), repo.assistant.value.conversationGroups.entries?.map { it.tag })
         assertEquals(2, savedCalls.size)
 
-        // Move failure rolls back preview and reports error.
+        // 2. Sequential edits under lock re-read fresh expected (recolor then move uses updated color in expected).
+        savedCalls.clear()
+        rule.runOnIdle {
+            controller.recolorGroup("Planning", "green")
+            controller.moveGroup("Planning", 1)
+        }
+        rule.waitForIdle()
+        assertEquals(2, savedCalls.size)
+        assertEquals("green", savedCalls[1].second.first { it.tag == "Planning" }.color)
+        assertEquals(listOf("Reading", "Planning", "Ideas"), repo.assistant.value.conversationGroups.entries?.map { it.tag })
+
+        // 3. Refresh 503 after 502 unconfirmed does NOT overwrite repository and does NOT offer Undo.
+        val beforeUnconfirmed = repo.assistant.value.conversationGroups
+        failNextSave = ConversationGroupUnconfirmedException("in doubt")
+        failNextRefresh = true
+        rule.runOnIdle { controller.ungroup("Ideas") }
+        rule.waitForIdle()
+        assertEquals(0, repo.directUpdateCalls)
+        assertEquals(beforeUnconfirmed, repo.assistant.value.conversationGroups)
+        assertTrue(failures.last().contains("Couldn't confirm"))
+        rule.onAllNodesWithText("Undo").assertCountEquals(0)
+
+        // 4. Move failure rolls back preview and reports error; over-limit (>10 tags) surfaces error instead of silent no-op.
         failNextMove = IllegalStateException("offline")
         rule.runOnIdle { controller.moveChatToGroup(repo.assistant.value.conversations.first { it.sessionId == "c4" }, "Planning") }
         rule.waitForIdle()
         assertTrue(controller.previewTags.isEmpty())
         assertTrue(failures.last().contains("Couldn't move"))
 
-        // Rename 409 conflict & 404 not found roll back and surface clear localized feedback.
+        val tenTagsChat = Session("hub", "ten-tags", title = "Full", tags = (1..10).map { "t$it" })
+        rule.runOnIdle { controller.moveChatToGroup(tenTagsChat, "Planning") }
+        rule.waitForIdle()
+        assertTrue(failures.last().contains("10"))
+
+        // 5. Rename 409/404 does NOT migrate fold keys; confirmed rename DOES migrate fold keys.
         failNextRename = ConversationGroupConflictException("There is already a group with that name.")
         rule.runOnIdle { controller.renameGroup("Planning", "Reading") }
         rule.waitForIdle()
         assertNull(controller.previewGroups)
+        assertTrue(migratedFolds.isEmpty())
         assertTrue(failures.last().contains("already a group"))
 
         failNextRename = ConversationGroupNotFoundException("That group no longer exists.")
         rule.runOnIdle { controller.renameGroup("Planning", "Missing") }
         rule.waitForIdle()
+        assertTrue(migratedFolds.isEmpty())
         assertTrue(failures.last().contains("no longer exists"))
+
+        rule.runOnIdle { controller.renameGroup("Planning", "Travel") }
+        rule.waitForIdle()
+        assertEquals(listOf("Planning" to "Travel"), migratedFolds)
+
+        // 6. Manager-scoped preview never leaks onto another manager's snapshot.
+        val otherManagerSnap = initial.copy(manager = "work", managerId = "work")
+        assertEquals(otherManagerSnap, controller.applyPreview(otherManagerSnap))
     }
 
-    @Test fun dragDropTargetResolvesCrossGroupAndUngroupedDrops() {
+    @Test fun dragDropTargetAndIntraGroupDragWorkWithInterleavedFlatOrder() {
         val spans = listOf(
             ConversationRowSpan("arrange-group-head:Planning", top = 0, size = 48),
             ConversationRowSpan("arrange:c1", top = 48, size = 56),
@@ -459,6 +595,34 @@ class SidebarConversationGroupsUiTest {
         assertEquals("", conversationGroupDropTarget(spans, targets, "arrange:c1", draggedCenterY = 210f, currentGroup = "Planning"))
         // Dragging grouped c1 over its own group returns null (allows normal intra-group ordering).
         assertNull(conversationGroupDropTarget(spans, targets, "arrange:c1", draggedCenterY = 20f, currentGroup = "Planning"))
+
+        // Intra-group drag when flat order interleaves ungrouped c4 between grouped c1 and c2:
+        val flatOrder = listOf("c1", "c4", "c2", "c5")
+        val groupedSpans = listOf(
+            ConversationRowSpan("c1", top = 0, size = 60),
+            ConversationRowSpan("c2", top = 60, size = 60),
+            ConversationRowSpan("c4", top = 160, size = 60),
+            ConversationRowSpan("c5", top = 220, size = 60),
+        )
+        val groupMap = mapOf("c1" to "Planning", "c2" to "Planning", "c4" to "", "c5" to "")
+        // Plain conversationDragMove fails because grouped display order differs from flatOrder;
+        assertNull(conversationDragMove(flatOrder, groupedSpans, "c1", top = 70f))
+        // Intra-group drag move restricts to Planning's rows and moves c1 to c2's index (2) in flatOrder.
+        assertEquals(2, conversationIntraGroupDragMove(flatOrder, groupedSpans, { groupMap[it].orEmpty() }, "c1", top = 70f))
+        // Moving ungrouped c4 down past c5 moves c4 to c5's index (3) in flatOrder.
+        assertEquals(3, conversationIntraGroupDragMove(flatOrder, groupedSpans, { groupMap[it].orEmpty() }, "c4", top = 230f))
+
+        // ConversationArranger.moveToNeighbor swaps c1 directly to c2's position across interleaved c4.
+        val writtenOrders = mutableListOf<List<String>>()
+        val arranger = ConversationArranger(
+            prepare = { { } },
+            write = { order -> writtenOrders += order; order },
+        )
+        kotlinx.coroutines.runBlocking {
+            arranger.start(flatOrder)
+            arranger.moveToNeighbor("c1", "c2", flatOrder)
+        }
+        assertEquals(listOf(listOf("c4", "c2", "c1", "c5")), writtenOrders)
     }
 
     @Test fun capture360dpConversationGroupsGallery() {
@@ -621,13 +785,25 @@ class SidebarConversationGroupsUiTest {
 
     private class FakeGroupRepository(initial: AssistantSnapshot) : AssistantRepository {
         private val state = MutableStateFlow(initial)
+        private var remote: AssistantSnapshot = initial
+        var directUpdateCalls: Int = 0
+            private set
+        var onRefresh: () -> Unit = {}
+
         override val assistant: StateFlow<AssistantSnapshot> = state.asStateFlow()
-        override suspend fun refresh() = Unit
+        override suspend fun refresh() {
+            onRefresh()
+            state.value = remote
+        }
         override suspend fun updateConversationGroups(value: ConversationGroupsSetting) {
+            directUpdateCalls++
             state.value = state.value.copy(conversationGroups = value)
         }
-        fun setGroups(groups: List<ConversationGroup>) {
-            state.value = state.value.copy(conversationGroups = ConversationGroupsSetting(groups, supported = true))
+        fun stageRemoteGroups(groups: List<ConversationGroup>) {
+            remote = remote.copy(conversationGroups = ConversationGroupsSetting(groups, supported = true))
+        }
+        fun stageRemoteSnapshot(next: AssistantSnapshot) {
+            remote = next
         }
     }
 
