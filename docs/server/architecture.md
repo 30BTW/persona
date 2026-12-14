@@ -2588,6 +2588,20 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   the records' read after a restart, a book read with one pending archive and one call of the worker through
   `hooks.go`; the backoff, a refusal's clearing, the answers of the tool, a wish made during a call, the wait for the
   answer and the follow of Persona's own restore are the component's own tests, on a fake `Host`.
+- **The extension memory read** is `assistant/memoryread` (#7891, `docs/extensions/extensions.md` "Assistant memory"):
+  what an extension granted `assistant.memory.read` reads of the assistant's memory (`assistant.memory`), the memory
+  files of every space it may be shown, the main track's first, without the index, with their frontmatter read and,
+  when asked, their text within the bounds `assistantwire` sets. The read moved with the codemod
+  (`server/scripts/assistant_extract/memoryread.map` has the replay command, which runs after the commit that put the
+  read in a file of its own, and the hand edits). It is a library: it holds no domain concept, and its effects, the
+  memory call and the log, are its `Host`'s. It holds no state, so the root makes it at each use through
+  `s.memoryRead()` and the `Service` gains no field. The root keeps the file's name, `memory_rpc.go`, for its side: the
+  accessor, the `Host` adapter, the forwarder `extensionMemory` (which keeps `conversations_rpc.go` unchanged), and what
+  stays in the root: the spaces an extension may be shown (`memorySpaces`), the codes of a failed memory call
+  (`memoryCallError`) and `errMemoryMachineOffline`, which `profile.go` returns. Its `Host` embeds nothing: the spaces,
+  whether the reading extension is shown a space, one memory call, the codes of its failures and the log. The root's
+  extension memory tests run `assistant.memory` through a whole `Service`; the spaces read, a track's failure, the
+  main track's, the frontmatter and the bounds are the component's own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

@@ -296,6 +296,7 @@ go server/internal/assistant/meetingtools core
 go server/internal/assistant/memoryapp core
 go server/internal/assistant/memorydream core
 go server/internal/assistant/memorymerge core
+go server/internal/assistant/memoryread core
 go server/internal/assistant/memrecall core
 go server/internal/assistant/missingreply core
 go server/internal/assistant/modeleval core

@@ -566,6 +566,14 @@ var movedClusters = []struct {
 	// row has no prefix. It lists the root's top-level names that left; setupTierOf was a Service method, which the
 	// check does not read.
 	{"assistant", "assistant/availability", nil, []string{"tierBelow", "tierModelName", "supervisorTier", "setupTierCount"}},
+	// The extension memory read (#7891): what an extension granted assistant.memory.read reads of the assistant's
+	// memory, a component that holds no state. The root keeps the file's name, memory_rpc.go, for its side (the
+	// accessor, the Host adapter, the forwarder extensionMemory, and memorySpaces, memoryCallError and
+	// errMemoryMachineOffline, which stay), so the row has no prefix: memory_*.go are other things. It lists the set's
+	// own top-level names that left, which the package keeps unexported; the rest were Service methods, which the check
+	// does not read.
+	{"assistant", "assistant/memoryread", nil, []string{"memoryIndexFile", "memoryFileWire", "cutUTF8",
+		"memoryFrontmatter", "unquoteYAML"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
