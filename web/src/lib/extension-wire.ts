@@ -1196,6 +1196,36 @@ export interface AgentFilterItem {
 }
 
 /**
+ * Who reads what a write tool produces, declared by the tool or connector (never model-overridable): read_only (no
+ * external write), machine_or_admin (machine/system/API state only), owner_internal (owner-only notes, tasks or
+ * private views), or human_external (content visible to other people, observed by Persona's visible-write boundary).
+ */
+export type VisibleWriteAudience = "read_only" | "machine_or_admin" | "owner_internal" | "human_external" | (string & {});
+export const VISIBLE_WRITE_AUDIENCES = ["read_only", "machine_or_admin", "owner_internal", "human_external"] as const;
+
+/**
+ * Content syntax carried in visible_text_fields so Persona's visible-write boundary parses inline formatting, links
+ * and tables cleanly: plain (default), markdown, html, or xml_fragment.
+ */
+export type VisibleWriteFormat = "plain" | "markdown" | "html" | "xml_fragment" | (string & {});
+export const VISIBLE_WRITE_FORMATS = ["plain", "markdown", "html", "xml_fragment"] as const;
+
+/**
+ * Visible-write classification for one exact write action of a connector (Manifest.VisibleWrites).
+ */
+export interface ConnectorVisibleWrite {
+  /** The exact action name, the connector's id and _ first. */
+  action: string;
+  audience: VisibleWriteAudience;
+  format?: VisibleWriteFormat;
+  /**
+   * Argument JSON field paths carrying human-visible prose (supports top-level, dot-nested and array-wildcard paths
+   * such as operations[].text).
+   */
+  visible_text_fields?: string[];
+}
+
+/**
  * One write action's policy (docs/extensions/connectors.md "Write policies").
  */
 export interface ConnectorWritePolicy {
@@ -1230,6 +1260,21 @@ export interface ConnectorItem {
    * action whose name sends, pays, deletes or touches credentials is refused.
    */
   write_policies?: ConnectorWritePolicy[];
+  /**
+   * Visible-write audience, format and field metadata for exact write actions of this connector (each exact action at
+   * most once).
+   */
+  visible_writes?: ConnectorVisibleWrite[];
+  /**
+   * Connector-specific opaque internal handle prefixes (for example usr_ or ch_) containing at least one delimiter
+   * (_, -, or :) observed when leaked into human-visible prose.
+   */
+  handle_prefixes?: string[];
+  /**
+   * Destination-platform autolink prefixes (for example # or !) that render as clickable links and are exempted from
+   * bare-reference observations.
+   */
+  autolinks?: string[];
   poll_seconds?: number;
   kinds?: string[];
   kind_descriptions?: Record<string, string>;
@@ -1476,6 +1521,12 @@ export interface MCPToolItem {
   input_schema: MCPToolInputSchema;
   access: MCPToolAccess;
   sensitivity?: MCPToolSensitivity;
+  audience?: VisibleWriteAudience;
+  /**
+   * Argument JSON field paths carrying human-visible prose when audience is human_external (supports top-level,
+   * dot-nested and array-wildcard paths).
+   */
+  visible_text_fields?: string[];
   /**
    * The coding Agents Persona starts get the tool too; honoured only for a package from the official marketplace or
    * one under extension dev. Without it only the assistant's conversations get it.

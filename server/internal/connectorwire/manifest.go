@@ -77,6 +77,14 @@ type Manifest struct {
 	// win, and the hub refuses a policy for an action whose name reads as sending, paying, deleting or touching
 	// credentials (CheckWritePolicies).
 	WritePolicies []WritePolicy
+	// VisibleWrites declares visible-write audience, format, and prose field paths for exact write actions.
+	VisibleWrites []VisibleWritePolicy
+	// HandlePrefixes registers connector-specific opaque handle prefixes (for example "usr_" or "ch_") observed when
+	// leaked into human-visible writes.
+	HandlePrefixes []string
+	// Autolinks registers destination-platform autolink prefixes (for example "#" or "!") exempted from bare-reference
+	// observations.
+	Autolinks []string
 	// Poll is how often the hub asks Archive for changes; 0 is the hub's default.
 	Poll time.Duration
 	// InboxSwitch: it brings things into the Inbox through a path of the manager's own, not Collect (mail, #5307), and
@@ -129,6 +137,16 @@ func (m Manifest) WritePolicyFor(name string) (WritePolicy, bool) {
 		}
 	}
 	return WritePolicy{}, false
+}
+
+// VisibleWritePolicyFor is the visible-write policy declared for the exact action name, if there is one.
+func (m Manifest) VisibleWritePolicyFor(name string) (VisibleWritePolicy, bool) {
+	for _, p := range m.VisibleWrites {
+		if p.Action == name {
+			return p, true
+		}
+	}
+	return VisibleWritePolicy{}, false
 }
 
 // matching is whether a pattern (path.Match) matches name.

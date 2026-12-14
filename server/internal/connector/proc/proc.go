@@ -191,7 +191,10 @@ func sameManifest(declared, said connector.Manifest) bool {
 	a, b := norm(declared), norm(said)
 	return slices.Equal(a.Capabilities, b.Capabilities) && slices.Equal(a.Hosts, b.Hosts) && slices.Equal(a.AgentTools, b.AgentTools) &&
 		slices.Equal(a.Unlisted, b.Unlisted) && slices.Equal(a.ConfirmAlways, b.ConfirmAlways) &&
-		slices.Equal(a.WritePolicies, b.WritePolicies) && a.Poll == b.Poll && slices.Equal(a.Kinds, b.Kinds) &&
+		slices.Equal(a.WritePolicies, b.WritePolicies) &&
+		slices.EqualFunc(a.VisibleWrites, b.VisibleWrites, func(x, y connector.VisibleWritePolicy) bool { return x.Equal(y) }) &&
+		slices.Equal(a.HandlePrefixes, b.HandlePrefixes) && slices.Equal(a.Autolinks, b.Autolinks) &&
+		a.Poll == b.Poll && slices.Equal(a.Kinds, b.Kinds) &&
 		slices.Equal(a.ArchiveSources, b.ArchiveSources) && a.MetaDescription == b.MetaDescription && a.CLI == b.CLI
 }
 

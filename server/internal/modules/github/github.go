@@ -295,8 +295,23 @@ func (c *Connector) Manifest() connectorwire.Manifest {
 		Capabilities: []connectorwire.Capability{connectorwire.CapStatus, connectorwire.CapTools, connectorwire.CapActions, connectorwire.CapEvents,
 			connectorwire.CapInbox, connectorwire.CapSettle, connectorwire.CapArchive, connectorwire.CapLogin, connectorwire.CapOptions, connectorwire.CapThreads,
 			connectorwire.CapMachines},
-		Hosts: []string{c.cfg.Host()},
-		Kinds: []string{"review_requested", "mention", "team_mention", "assign", "author", "ci_failed"},
+		Hosts:     []string{c.cfg.Host()},
+		Kinds:     []string{"review_requested", "mention", "team_mention", "assign", "author", "ci_failed"},
+		Autolinks: []string{"#"},
+		VisibleWrites: []connectorwire.VisibleWritePolicy{
+			{
+				Action:            "github_comment",
+				Audience:          connectorwire.VisibleWriteAudienceHumanExternal,
+				Format:            connectorwire.VisibleWriteFormatMarkdown,
+				VisibleTextFields: []string{"body"},
+			},
+			{
+				Action:            "github_review",
+				Audience:          connectorwire.VisibleWriteAudienceHumanExternal,
+				Format:            connectorwire.VisibleWriteFormatMarkdown,
+				VisibleTextFields: []string{"body"},
+			},
+		},
 	}
 }
 

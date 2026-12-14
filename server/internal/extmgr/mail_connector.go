@@ -33,8 +33,25 @@ func (mailConnector) Name() string { return "邮件" }
 // Manifest: the coding agents get mail too; IMAP is slow and Gmail goes through a proxy, so it is asked for changes
 // less often. Its inbox is the mail rounds' (readMail), with the Add to Inbox switch (#5307).
 func (mailConnector) Manifest() connector.Manifest {
-	return connector.Manifest{Capabilities: []connector.Capability{connector.CapTools, connector.CapActions, connector.CapArchive},
-		AgentTools: []string{"mail_*"}, ConfirmAlways: []string{mailwire.ToolMove}, Poll: kbMailPoll, InboxSwitch: true}
+	return connector.Manifest{
+		Capabilities:  []connector.Capability{connector.CapTools, connector.CapActions, connector.CapArchive},
+		AgentTools:    []string{"mail_*"},
+		ConfirmAlways: []string{mailwire.ToolMove},
+		VisibleWrites: []connector.VisibleWritePolicy{
+			{
+				Action:            mailwire.ToolSend,
+				Audience:          connector.VisibleWriteAudienceHumanExternal,
+				Format:            connector.VisibleWriteFormatPlain,
+				VisibleTextFields: []string{"subject", "text", "html"},
+			},
+			{
+				Action:   mailwire.ToolMove,
+				Audience: connector.VisibleWriteAudienceOwnerInternal,
+			},
+		},
+		Poll:        kbMailPoll,
+		InboxSwitch: true,
+	}
 }
 
 // Archive paging: a page per ListMessages, at most mailArchivePages of them per mailbox and call, at

@@ -1162,6 +1162,44 @@ type AgentFilterItem struct {
 	FirstMessagePrefixes []string `json:"first_message_prefixes,omitempty"`
 }
 
+// VisibleWriteAudience: who reads what a write tool produces, declared by the tool or connector (never
+// model-overridable): read_only (no external write), machine_or_admin (machine/system/API state only), owner_internal
+// (owner-only notes, tasks or private views), or human_external (content visible to other people, observed by
+// Persona's visible-write boundary).
+const (
+	VisibleWriteAudienceReadOnly       = "read_only"
+	VisibleWriteAudienceMachineOrAdmin = "machine_or_admin"
+	VisibleWriteAudienceOwnerInternal  = "owner_internal"
+	VisibleWriteAudienceHumanExternal  = "human_external"
+)
+
+// VisibleWriteAudiences are the values of VisibleWriteAudience, in order.
+var VisibleWriteAudiences = []string{"read_only", "machine_or_admin", "owner_internal", "human_external"}
+
+// VisibleWriteFormat: content syntax carried in visible_text_fields so Persona's visible-write boundary parses inline
+// formatting, links and tables cleanly: plain (default), markdown, html, or xml_fragment.
+const (
+	VisibleWriteFormatPlain       = "plain"
+	VisibleWriteFormatMarkdown    = "markdown"
+	VisibleWriteFormatHtml        = "html"
+	VisibleWriteFormatXmlFragment = "xml_fragment"
+)
+
+// VisibleWriteFormats are the values of VisibleWriteFormat, in order.
+var VisibleWriteFormats = []string{"plain", "markdown", "html", "xml_fragment"}
+
+// ConnectorVisibleWrite: visible-write classification for one exact write action of a connector
+// (Manifest.VisibleWrites).
+type ConnectorVisibleWrite struct {
+	// The exact action name, the connector's id and _ first.
+	Action   string `json:"action"`
+	Audience string `json:"audience"`
+	Format   string `json:"format,omitempty"`
+	// Argument JSON field paths carrying human-visible prose (supports top-level, dot-nested and array-wildcard paths
+	// such as operations[].text).
+	VisibleTextFields []string `json:"visible_text_fields,omitempty"`
+}
+
 // ConnectorWritePolicy: one write action's policy (docs/extensions/connectors.md "Write policies").
 type ConnectorWritePolicy struct {
 	// The exact action name, the connector's id and _ first.
@@ -1190,13 +1228,22 @@ type ConnectorItem struct {
 	// assistant.entries.write / withdraw, which the hub authorizes itself, so it runs without a card for a conversation
 	// among the rulebook's writers. A connector_gate rule, confirm_always and the hub's own checks still win, and an
 	// action whose name sends, pays, deletes or touches credentials is refused.
-	WritePolicies    []ConnectorWritePolicy `json:"write_policies,omitempty"`
-	PollSeconds      int                    `json:"poll_seconds,omitempty"`
-	Kinds            []string               `json:"kinds,omitempty"`
-	KindDescriptions map[string]string      `json:"kind_descriptions,omitempty"`
-	ArchiveSources   []string               `json:"archive_sources,omitempty"`
-	MetaDescription  string                 `json:"meta_description,omitempty"`
-	CLI              string                 `json:"cli,omitempty"`
+	WritePolicies []ConnectorWritePolicy `json:"write_policies,omitempty"`
+	// Visible-write audience, format and field metadata for exact write actions of this connector (each exact action at
+	// most once).
+	VisibleWrites []ConnectorVisibleWrite `json:"visible_writes,omitempty"`
+	// Connector-specific opaque internal handle prefixes (for example usr_ or ch_) containing at least one delimiter (_,
+	// -, or :) observed when leaked into human-visible prose.
+	HandlePrefixes []string `json:"handle_prefixes,omitempty"`
+	// Destination-platform autolink prefixes (for example # or !) that render as clickable links and are exempted from
+	// bare-reference observations.
+	Autolinks        []string          `json:"autolinks,omitempty"`
+	PollSeconds      int               `json:"poll_seconds,omitempty"`
+	Kinds            []string          `json:"kinds,omitempty"`
+	KindDescriptions map[string]string `json:"kind_descriptions,omitempty"`
+	ArchiveSources   []string          `json:"archive_sources,omitempty"`
+	MetaDescription  string            `json:"meta_description,omitempty"`
+	CLI              string            `json:"cli,omitempty"`
 	// The connector sends messages in the user's name by itself, not through the hub's write gate (a read tool that also
 	// replies, say). Its program may then record each one in the sent-as-user ledger with sent.record, and the install
 	// preview says so.
@@ -1449,6 +1496,10 @@ type MCPToolItem struct {
 	InputSchema MCPToolInputSchema `json:"input_schema"`
 	Access      string             `json:"access"`
 	Sensitivity string             `json:"sensitivity,omitempty"`
+	Audience    string             `json:"audience,omitempty"`
+	// Argument JSON field paths carrying human-visible prose when audience is human_external (supports top-level,
+	// dot-nested and array-wildcard paths).
+	VisibleTextFields []string `json:"visible_text_fields,omitempty"`
 	// The coding Agents Persona starts get the tool too; honoured only for a package from the official marketplace or
 	// one under extension dev. Without it only the assistant's conversations get it.
 	Agents bool `json:"agents,omitempty"`
@@ -6245,10 +6296,18 @@ type ConnectorManifest struct {
 	// assistant.entries.write / withdraw, which the hub authorizes itself, so it runs without a card for a conversation
 	// among the rulebook's writers. A connector_gate rule, confirm_always and the hub's own checks still win, and an
 	// action whose name sends, pays, deletes or touches credentials is refused.
-	WritePolicies  []ConnectorWritePolicy `json:"write_policies,omitempty"`
-	PollSeconds    int                    `json:"poll_seconds,omitempty"`
-	Kinds          []string               `json:"kinds,omitempty"`
-	ArchiveSources []string               `json:"archive_sources,omitempty"`
+	WritePolicies []ConnectorWritePolicy `json:"write_policies,omitempty"`
+	// Visible-write audience, format and field metadata for exact write actions of this connector (each exact action at
+	// most once).
+	VisibleWrites []ConnectorVisibleWrite `json:"visible_writes,omitempty"`
+	// Connector-specific opaque internal handle prefixes containing at least one delimiter (_, -, or :) observed by
+	// Persona's visible-write boundary.
+	HandlePrefixes []string `json:"handle_prefixes,omitempty"`
+	// Destination-platform autolink prefixes exempted from bare-reference observations.
+	Autolinks      []string `json:"autolinks,omitempty"`
+	PollSeconds    int      `json:"poll_seconds,omitempty"`
+	Kinds          []string `json:"kinds,omitempty"`
+	ArchiveSources []string `json:"archive_sources,omitempty"`
 	// Optional current history read mode, for example local or ephemeral; runtime information, not a capability.
 	HistoryFill     string `json:"history_fill,omitempty"`
 	MetaDescription string `json:"meta_description,omitempty"`
@@ -14573,6 +14632,7 @@ var newDef = map[string]func() any{
 	"ErrorReportsItem":                func() any { return new(ErrorReportsItem) },
 	"TunnelItem":                      func() any { return new(TunnelItem) },
 	"AgentFilterItem":                 func() any { return new(AgentFilterItem) },
+	"ConnectorVisibleWrite":           func() any { return new(ConnectorVisibleWrite) },
 	"ConnectorWritePolicy":            func() any { return new(ConnectorWritePolicy) },
 	"ConnectorItem":                   func() any { return new(ConnectorItem) },
 	"TrackAttention":                  func() any { return new(TrackAttention) },

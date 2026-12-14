@@ -57,8 +57,12 @@ type ConnectorItem struct {
 	// WritePolicies are the connector's promises about some of its write actions (connector.Manifest.WritePolicies,
 	// docs/extensions/connectors.md "Write policies"): reversible, the resource argument and a hub-guarded ledger.
 	WritePolicies []connectorwire.WritePolicy `json:"write_policies,omitempty"`
-	PollSeconds   int                         `json:"poll_seconds,omitempty"`
-	Kinds         []string                    `json:"kinds,omitempty"`
+	// VisibleWrites, HandlePrefixes, Autolinks: visible-write boundary metadata (connector.Manifest).
+	VisibleWrites  []connectorwire.VisibleWritePolicy `json:"visible_writes,omitempty"`
+	HandlePrefixes []string                           `json:"handle_prefixes,omitempty"`
+	Autolinks      []string                           `json:"autolinks,omitempty"`
+	PollSeconds    int                                `json:"poll_seconds,omitempty"`
+	Kinds          []string                           `json:"kinds,omitempty"`
 	// KindDescriptions tell the models what each kind of its inbox things is (the "kind: ..." line in the inbox's prompts), by
 	// kind: a plugin's connector says it itself (a built-in one has prompts/inbox/kinds/<id>.md).
 	KindDescriptions map[string]string `json:"kind_descriptions,omitempty"`
@@ -573,6 +577,15 @@ var Points = map[string]Point{
 			}
 		}
 		if err := connectorwire.CheckWritePolicies(c.ID, c.WritePolicies, connectorwire.KeptVerb); err != nil {
+			return c.ID, fmt.Errorf("connector %s: %w", c.ID, err)
+		}
+		if err := connectorwire.CheckVisibleWritePolicies(c.ID, c.VisibleWrites); err != nil {
+			return c.ID, fmt.Errorf("connector %s: %w", c.ID, err)
+		}
+		if err := connectorwire.CheckHandlePrefixes(c.HandlePrefixes); err != nil {
+			return c.ID, fmt.Errorf("connector %s: %w", c.ID, err)
+		}
+		if err := connectorwire.CheckAutolinks(c.Autolinks); err != nil {
 			return c.ID, fmt.Errorf("connector %s: %w", c.ID, err)
 		}
 		if len(c.ArchiveSources) > 4 {

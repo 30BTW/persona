@@ -2955,6 +2955,60 @@ public nonisolated struct ExtensionAgentFilterItem: Codable, Hashable, Sendable 
     }
 }
 
+/// Who reads what a write tool produces, declared by the tool or connector (never model-overridable): read_only (no
+/// external write), machine_or_admin (machine/system/API state only), owner_internal (owner-only notes, tasks or
+/// private views), or human_external (content visible to other people, observed by Persona's visible-write boundary).
+public nonisolated enum ExtensionVisibleWriteAudience {
+    public static let readOnly = "read_only"
+    public static let machineOrAdmin = "machine_or_admin"
+    public static let ownerInternal = "owner_internal"
+    public static let humanExternal = "human_external"
+    public static let all = ["read_only", "machine_or_admin", "owner_internal", "human_external"]
+}
+
+/// Content syntax carried in visible_text_fields so Persona's visible-write boundary parses inline formatting, links
+/// and tables cleanly: plain (default), markdown, html, or xml_fragment.
+public nonisolated enum ExtensionVisibleWriteFormat {
+    public static let plain = "plain"
+    public static let markdown = "markdown"
+    public static let html = "html"
+    public static let xmlFragment = "xml_fragment"
+    public static let all = ["plain", "markdown", "html", "xml_fragment"]
+}
+
+/// Visible-write classification for one exact write action of a connector (Manifest.VisibleWrites).
+public nonisolated struct ExtensionConnectorVisibleWrite: Codable, Hashable, Sendable {
+    /// The exact action name, the connector's id and _ first.
+    public var action: String
+    public var audience: String
+    public var format: String?
+    /// Argument JSON field paths carrying human-visible prose (supports top-level, dot-nested and array-wildcard
+    /// paths such as operations[].text).
+    public var visibleTextFields: [String]?
+
+    public init(action: String = "", audience: String = "", format: String? = nil, visibleTextFields: [String]? = nil) {
+        self.action = action
+        self.audience = audience
+        self.format = format
+        self.visibleTextFields = visibleTextFields
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case action
+        case audience
+        case format
+        case visibleTextFields = "visible_text_fields"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.action = (try? c.decodeIfPresent(String.self, forKey: .action)) ?? ""
+        self.audience = (try? c.decodeIfPresent(String.self, forKey: .audience)) ?? ""
+        self.format = try? c.decodeIfPresent(String.self, forKey: .format)
+        self.visibleTextFields = try? c.decodeIfPresent([String].self, forKey: .visibleTextFields)
+    }
+}
+
 /// One write action's policy (docs/extensions/connectors.md "Write policies").
 public nonisolated struct ExtensionConnectorWritePolicy: Codable, Hashable, Sendable {
     /// The exact action name, the connector's id and _ first.
@@ -3006,6 +3060,15 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
     /// conversation among the rulebook's writers. A connector_gate rule, confirm_always and the hub's own checks
     /// still win, and an action whose name sends, pays, deletes or touches credentials is refused.
     public var writePolicies: [ExtensionConnectorWritePolicy]?
+    /// Visible-write audience, format and field metadata for exact write actions of this connector (each exact action
+    /// at most once).
+    public var visibleWrites: [ExtensionConnectorVisibleWrite]?
+    /// Connector-specific opaque internal handle prefixes (for example usr_ or ch_) containing at least one delimiter
+    /// (_, -, or :) observed when leaked into human-visible prose.
+    public var handlePrefixes: [String]?
+    /// Destination-platform autolink prefixes (for example # or !) that render as clickable links and are exempted
+    /// from bare-reference observations.
+    public var autolinks: [String]?
     public var pollSeconds: Int?
     public var kinds: [String]?
     public var kindDescriptions: [String: String]?
@@ -3017,7 +3080,7 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
     /// install preview says so.
     public var sendsAsUser: Bool?
 
-    public init(id: String = "", name: String = "", capabilities: [String] = [], hosts: [String]? = nil, agentTools: [String]? = nil, unlisted: [String]? = nil, confirmAlways: [String]? = nil, writePolicies: [ExtensionConnectorWritePolicy]? = nil, pollSeconds: Int? = nil, kinds: [String]? = nil, kindDescriptions: [String: String]? = nil, archiveSources: [String]? = nil, metaDescription: String? = nil, cli: String? = nil, sendsAsUser: Bool? = nil) {
+    public init(id: String = "", name: String = "", capabilities: [String] = [], hosts: [String]? = nil, agentTools: [String]? = nil, unlisted: [String]? = nil, confirmAlways: [String]? = nil, writePolicies: [ExtensionConnectorWritePolicy]? = nil, visibleWrites: [ExtensionConnectorVisibleWrite]? = nil, handlePrefixes: [String]? = nil, autolinks: [String]? = nil, pollSeconds: Int? = nil, kinds: [String]? = nil, kindDescriptions: [String: String]? = nil, archiveSources: [String]? = nil, metaDescription: String? = nil, cli: String? = nil, sendsAsUser: Bool? = nil) {
         self.id = id
         self.name = name
         self.capabilities = capabilities
@@ -3026,6 +3089,9 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
         self.unlisted = unlisted
         self.confirmAlways = confirmAlways
         self.writePolicies = writePolicies
+        self.visibleWrites = visibleWrites
+        self.handlePrefixes = handlePrefixes
+        self.autolinks = autolinks
         self.pollSeconds = pollSeconds
         self.kinds = kinds
         self.kindDescriptions = kindDescriptions
@@ -3044,6 +3110,9 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
         case unlisted
         case confirmAlways = "confirm_always"
         case writePolicies = "write_policies"
+        case visibleWrites = "visible_writes"
+        case handlePrefixes = "handle_prefixes"
+        case autolinks
         case pollSeconds = "poll_seconds"
         case kinds
         case kindDescriptions = "kind_descriptions"
@@ -3063,6 +3132,9 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
         self.unlisted = try? c.decodeIfPresent([String].self, forKey: .unlisted)
         self.confirmAlways = try? c.decodeIfPresent([String].self, forKey: .confirmAlways)
         self.writePolicies = try? c.decodeIfPresent([ExtensionConnectorWritePolicy].self, forKey: .writePolicies)
+        self.visibleWrites = try? c.decodeIfPresent([ExtensionConnectorVisibleWrite].self, forKey: .visibleWrites)
+        self.handlePrefixes = try? c.decodeIfPresent([String].self, forKey: .handlePrefixes)
+        self.autolinks = try? c.decodeIfPresent([String].self, forKey: .autolinks)
         self.pollSeconds = try? c.decodeIfPresent(Int.self, forKey: .pollSeconds)
         self.kinds = try? c.decodeIfPresent([String].self, forKey: .kinds)
         self.kindDescriptions = try? c.decodeIfPresent([String: String].self, forKey: .kindDescriptions)
@@ -3765,16 +3837,22 @@ public nonisolated struct ExtensionMCPToolItem: Codable, Hashable, Sendable {
     public var inputSchema: ExtensionMCPToolInputSchema
     public var access: String
     public var sensitivity: String?
+    public var audience: String?
+    /// Argument JSON field paths carrying human-visible prose when audience is human_external (supports top-level,
+    /// dot-nested and array-wildcard paths).
+    public var visibleTextFields: [String]?
     /// The coding Agents Persona starts get the tool too; honoured only for a package from the official marketplace
     /// or one under extension dev. Without it only the assistant's conversations get it.
     public var agents: Bool?
 
-    public init(id: ExtensionMCPToolName = ExtensionMCPToolName(""), description: String = "", inputSchema: ExtensionMCPToolInputSchema = .null, access: String = "", sensitivity: String? = nil, agents: Bool? = nil) {
+    public init(id: ExtensionMCPToolName = ExtensionMCPToolName(""), description: String = "", inputSchema: ExtensionMCPToolInputSchema = .null, access: String = "", sensitivity: String? = nil, audience: String? = nil, visibleTextFields: [String]? = nil, agents: Bool? = nil) {
         self.id = id
         self.description = description
         self.inputSchema = inputSchema
         self.access = access
         self.sensitivity = sensitivity
+        self.audience = audience
+        self.visibleTextFields = visibleTextFields
         self.agents = agents
     }
 
@@ -3784,6 +3862,8 @@ public nonisolated struct ExtensionMCPToolItem: Codable, Hashable, Sendable {
         case inputSchema = "input_schema"
         case access
         case sensitivity
+        case audience
+        case visibleTextFields = "visible_text_fields"
         case agents
     }
 
@@ -3794,6 +3874,8 @@ public nonisolated struct ExtensionMCPToolItem: Codable, Hashable, Sendable {
         self.inputSchema = (try? c.decodeIfPresent(ExtensionMCPToolInputSchema.self, forKey: .inputSchema)) ?? .null
         self.access = (try? c.decodeIfPresent(String.self, forKey: .access)) ?? ""
         self.sensitivity = try? c.decodeIfPresent(String.self, forKey: .sensitivity)
+        self.audience = try? c.decodeIfPresent(String.self, forKey: .audience)
+        self.visibleTextFields = try? c.decodeIfPresent([String].self, forKey: .visibleTextFields)
         self.agents = try? c.decodeIfPresent(Bool.self, forKey: .agents)
     }
 }

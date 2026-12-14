@@ -348,11 +348,22 @@ var transitionNewEN = map[string]bool{
 	"replacement": true,
 }
 
+var scanInputNormalizer = strings.NewReplacer(
+	"\r\n", "\n",
+	"\r", "\n",
+	"\u00a0", " ",
+	"\u200b", "",
+	"\u200c", "",
+	"\u200d", "",
+	"\ufeff", "",
+)
+
 // ScanEntityIDs scans outbound prose for raw or redundant entity identifiers using a deterministic
 // token scanner and exempt-span masker. It returns anonymous, code-sorted VoiceLintObservation counts
 // (or nil when clean) without storing any raw matched identifiers.
 func ScanEntityIDs(text string, opts ...EntityOption) []proto.VoiceLintObservation {
-	if strings.TrimSpace(text) == "" {
+	s := scanInputNormalizer.Replace(text)
+	if strings.TrimSpace(s) == "" {
 		return nil
 	}
 	var cfg entityScanConfig
@@ -363,7 +374,6 @@ func ScanEntityIDs(text string, opts ...EntityOption) []proto.VoiceLintObservati
 	}
 	cfg.handlePrefixes = normalizeHandlePrefixes(cfg.handlePrefixes)
 
-	s := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	masked := make([]bool, len(s))
 
 	// 1. Mask fenced code blocks (``` and ~~~, including unclosed fences to EOF).
@@ -376,7 +386,7 @@ func ScanEntityIDs(text string, opts ...EntityOption) []proto.VoiceLintObservati
 	maskAtTags(s, masked)
 
 	// 4. Mask URLs (proper rune boundary scanner) and extract entity-bearing URL IDs.
-	urlEntityTokens := maskURLsAndExtractIDs(s, masked, cfg.handlePrefixes)
+	urlEntityTokens, urlMRTokens := maskURLsAndExtractIDs(s, masked, cfg.handlePrefixes)
 
 	// 5. Mask email addresses.
 	maskEmails(s, masked)
@@ -440,7 +450,9 @@ func ScanEntityIDs(text string, opts ...EntityOption) []proto.VoiceLintObservati
 			continue
 		}
 
-		// 8d. Bare MR ref (!123), respecting connector autolinks and excluding ![ and word-attached !.
+		// 8d. Bare MR/PR refs: "!123" and word-prefixed "MR 123", "PR 123", "MR#123", "PR#123",
+		// "MR #123", "PR #123" (case-insensitive, 1–8 positive non-date digits).
+		// Respects human_refs, connector autolinks, and REDUNDANT_URL_ID precedence (no double count).
 		if s[i] == '!' {
 			if end, ok := scanBareMRRefAt(s, i, masked); ok {
 				tok := s[i:end]
@@ -449,10 +461,27 @@ func ScanEntityIDs(text string, opts ...EntityOption) []proto.VoiceLintObservati
 				if cfg.autolinks["!"] || cfg.isHumanRef(tok) || cfg.isHumanRef(digits) {
 					continue
 				}
-				counts[proto.VoiceLintObservationCodeBAREMRREF]++
+				if urlEntityTokens[digits] || urlMRTokens[digits] {
+					counts[proto.VoiceLintObservationCodeREDUNDANTURLID]++
+				} else {
+					counts[proto.VoiceLintObservationCodeBAREMRREF]++
+				}
 				continue
 			}
 			i++
+			continue
+		}
+		if end, prefix, digits, hasHash, ok := scanWordBareMRRefAt(s, i, masked); ok {
+			tok := s[i:end]
+			i = end
+			if cfg.isWordMRHumanRef(tok, prefix, digits, hasHash) || cfg.isWordMRAutolinked(prefix, hasHash) {
+				continue
+			}
+			if urlEntityTokens[digits] || urlMRTokens[digits] {
+				counts[proto.VoiceLintObservationCodeREDUNDANTURLID]++
+			} else {
+				counts[proto.VoiceLintObservationCodeBAREMRREF]++
+			}
 			continue
 		}
 
@@ -549,6 +578,37 @@ func (cfg *entityScanConfig) isHumanRef(tok string) bool {
 		return false
 	}
 	return cfg.humanRefs[tok] || cfg.humanRefs[strings.ToLower(tok)]
+}
+
+func (cfg *entityScanConfig) isWordMRHumanRef(tok, prefix, digits string, hasHash bool) bool {
+	if len(cfg.humanRefs) == 0 {
+		return false
+	}
+	if cfg.isHumanRef(tok) || cfg.isHumanRef(digits) ||
+		cfg.isHumanRef(prefix+" "+digits) || cfg.isHumanRef(prefix+"#"+digits) || cfg.isHumanRef(prefix+" #"+digits) {
+		return true
+	}
+	return hasHash && cfg.isHumanRef("#"+digits)
+}
+
+// isWordMRAutolinked reports whether a word-prefixed MR/PR reference is autolinked by the destination platform:
+//   - "#" autolink (for example GitHub) exempts forms carrying "#" ("PR#123", "PR #123", "MR#123", "MR #123"),
+//     because the "#123" token renders as a clickable link, while plain "PR 123" / "MR 123" without "#" is NOT
+//     autolinked by "#" alone.
+//   - Explicit word autolinks ("MR" or "PR", matched case-insensitively) exempt all forms with that prefix.
+func (cfg *entityScanConfig) isWordMRAutolinked(prefix string, hasHash bool) bool {
+	if len(cfg.autolinks) == 0 {
+		return false
+	}
+	if hasHash && cfg.autolinks["#"] {
+		return true
+	}
+	for k := range cfg.autolinks {
+		if strings.EqualFold(k, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeHandlePrefixes(in []string) []string {
@@ -741,10 +801,11 @@ func isLaunderedBareToken(inner string, handlePrefixes []string) bool {
 }
 
 func isBareMRRefString(s string) bool {
-	if len(s) < 2 || len(s) > 9 || s[0] != '!' {
-		return false
+	if len(s) >= 2 && len(s) <= 9 && s[0] == '!' && isAllDigits(s[1:]) {
+		return true
 	}
-	return isAllDigits(s[1:])
+	end, _, _, _, ok := scanWordBareMRRefAt(s, 0, nil)
+	return ok && end == len(s)
 }
 
 func isBareDotted4PartString(s string) bool {
@@ -812,9 +873,11 @@ func maskAtTags(s string, masked []bool) {
 }
 
 // maskURLsAndExtractIDs scans http(s):// URLs with clean CJK and delimiter boundaries, masks every URL,
-// and returns entity-bearing IDs found in URL paths or allowlisted entity query parameters.
-func maskURLsAndExtractIDs(s string, masked []bool, handlePrefixes []string) map[string]bool {
+// and returns entity-bearing IDs found in URL paths or allowlisted entity query parameters (plus short
+// change-request numbers following pull/pr/mr/merge_requests/change/review path segments or mr/pr queries).
+func maskURLsAndExtractIDs(s string, masked []bool, handlePrefixes []string) (map[string]bool, map[string]bool) {
 	out := map[string]bool{}
+	outMR := map[string]bool{}
 	n := len(s)
 	for i := 0; i < n; {
 		if masked[i] {
@@ -868,32 +931,63 @@ func maskURLsAndExtractIDs(s string, masked []bool, handlePrefixes []string) map
 		}
 		rawURL := s[start:end]
 		markRange(masked, start, end)
-		extractURLEntityIDs(rawURL, handlePrefixes, out)
+		extractURLEntityIDs(rawURL, handlePrefixes, out, outMR)
 		i = end
 	}
-	return out
+	return out, outMR
 }
 
-func extractURLEntityIDs(rawURL string, handlePrefixes []string, dst map[string]bool) {
+var urlChangeRequestPathSegments = map[string]bool{
+	"pull":           true,
+	"pulls":          true,
+	"pr":             true,
+	"prs":            true,
+	"mr":             true,
+	"mrs":            true,
+	"merge_requests": true,
+	"merge-requests": true,
+	"change":         true,
+	"changes":        true,
+	"review":         true,
+	"reviews":        true,
+	"cr":             true,
+	"crs":            true,
+}
+
+func extractURLEntityIDs(rawURL string, handlePrefixes []string, dst, dstMR map[string]bool) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return
 	}
+	prevSeg := ""
 	for _, seg := range strings.Split(u.Path, "/") {
 		seg = strings.TrimSpace(seg)
 		if seg == "" {
 			continue
 		}
 		recordURLEntityToken(seg, handlePrefixes, dst)
+		if urlChangeRequestPathSegments[prevSeg] && isPositiveShortMRDigits(seg) {
+			dstMR[seg] = true
+		}
+		prevSeg = strings.ToLower(seg)
 	}
 	for k, vals := range u.Query() {
-		if !urlEntityQueryKeys[strings.ToLower(strings.TrimSpace(k))] {
+		lowKey := strings.ToLower(strings.TrimSpace(k))
+		if !urlEntityQueryKeys[lowKey] {
 			continue
 		}
 		for _, v := range vals {
-			recordURLEntityToken(strings.TrimSpace(v), handlePrefixes, dst)
+			trimmed := strings.TrimSpace(v)
+			recordURLEntityToken(trimmed, handlePrefixes, dst)
+			if (lowKey == "mr" || lowKey == "pr") && isPositiveShortMRDigits(trimmed) {
+				dstMR[trimmed] = true
+			}
 		}
 	}
+}
+
+func isPositiveShortMRDigits(tok string) bool {
+	return len(tok) >= 1 && len(tok) <= 8 && tok[0] != '0' && isAllDigits(tok) && !isCalendarDate(tok)
 }
 
 func recordURLEntityToken(tok string, handlePrefixes []string, dst map[string]bool) {
@@ -1415,6 +1509,114 @@ func scanBareMRRefAt(s string, pos int, masked []bool) (int, bool) {
 		return 0, false
 	}
 	return j, true
+}
+
+// scanWordBareMRRefAt matches word-prefixed bare change-request references:
+// "MR 123", "PR 123", "MR#123", "PR#123", "MR #123", "PR #123" (case-insensitive, 1–8 positive non-date digits).
+// masked may be nil when validating an isolated inline code span.
+func scanWordBareMRRefAt(s string, pos int, masked []bool) (end int, prefix, digits string, hasHash, ok bool) {
+	n := len(s)
+	if pos+2 >= n {
+		return 0, "", "", false, false
+	}
+	isMasked := func(idx int) bool {
+		return masked != nil && masked[idx]
+	}
+	if isMasked(pos) || isMasked(pos+1) {
+		return 0, "", "", false, false
+	}
+	b0 := asciiToLower(s[pos])
+	if (b0 != 'm' && b0 != 'p') || asciiToLower(s[pos+1]) != 'r' {
+		return 0, "", "", false, false
+	}
+	if pos > 0 && isASCIIWordByte(s[pos-1]) {
+		return 0, "", "", false, false
+	}
+	if b0 == 'm' {
+		prefix = "MR"
+	} else {
+		prefix = "PR"
+	}
+
+	j := pos + 2
+	if !isMasked(j) && s[j] == '#' {
+		hasHash = true
+		j++
+	} else if !isMasked(j) && isHorizontalSpace(s[j]) {
+		for j < n && !isMasked(j) && isHorizontalSpace(s[j]) {
+			j++
+		}
+		if j < n && !isMasked(j) && s[j] == '#' {
+			hasHash = true
+			j++
+		}
+	} else {
+		return 0, "", "", false, false
+	}
+
+	dStart := j
+	for j < n && !isMasked(j) && isASCIIDigit(s[j]) {
+		j++
+	}
+	digits = s[dStart:j]
+	if !isPositiveShortMRDigits(digits) {
+		return 0, "", "", false, false
+	}
+	if j < n {
+		next := s[j]
+		if isASCIIWordByte(next) || next == '%' || (next == '.' && j+1 < n && isASCIIDigit(s[j+1])) {
+			return 0, "", "", false, false
+		}
+		// Reject ISO date ("PR 2026-12-14", "MR 2026/12/14"), clock time ("PR 12:30"),
+		// and thousands-grouped numbers ("PR 1,200").
+		if len(digits) == 4 && (next == '-' || next == '/') && hasMonthDayAfter(s, j, next) {
+			return 0, "", "", false, false
+		}
+		if next == ':' && j+2 < n && isASCIIDigit(s[j+1]) && isASCIIDigit(s[j+2]) {
+			return 0, "", "", false, false
+		}
+		if next == ',' && len(digits) <= 3 && j+3 < n &&
+			isASCIIDigit(s[j+1]) && isASCIIDigit(s[j+2]) && isASCIIDigit(s[j+3]) &&
+			(j+4 == n || !isASCIIDigit(s[j+4])) {
+			return 0, "", "", false, false
+		}
+		if hasStrictMeasurementUnitAfter(s, j) {
+			return 0, "", "", false, false
+		}
+	}
+	return j, prefix, digits, hasHash, true
+}
+
+func hasMonthDayAfter(s string, sepPos int, sep byte) bool {
+	n := len(s)
+	i := sepPos + 1
+	mStart := i
+	for i < n && isASCIIDigit(s[i]) && i-mStart < 2 {
+		i++
+	}
+	if i == mStart {
+		return false
+	}
+	month, err := strconv.Atoi(s[mStart:i])
+	if err != nil || month < 1 || month > 12 {
+		return false
+	}
+	if i == n || !isASCIIDigit(s[i]) {
+		if i < n && s[i] == sep {
+			i++
+			dStart := i
+			for i < n && isASCIIDigit(s[i]) && i-dStart < 2 {
+				i++
+			}
+			if i == dStart || (i < n && isASCIIDigit(s[i])) {
+				return false
+			}
+			day, err := strconv.Atoi(s[dStart:i])
+			return err == nil && day >= 1 && day <= 31
+		}
+		return true
+	}
+	return false
 }
 
 func scanMixedHexAt(s string, pos int, masked []bool) (int, bool) {

@@ -86,10 +86,20 @@ func StampSentAuthorship(row *connectorwire.SentAsUser, identity, kind, surface,
 		}
 	}
 	row.Authored = AuthoredBy(kind, surface, draft, sent)
-	if row.Authored == proto.SentAuthoredOwner && row.LintHits != nil && len(row.LintHits.Observations) > 0 {
-		cleared := CloneLintReport(row.LintHits)
-		cleared.Observations = nil
-		row.LintHits = CloneLintReport(cleared)
+	if row.Authored == proto.SentAuthoredOwner {
+		if row.LintHits != nil && len(row.LintHits.Observations) > 0 {
+			cleared := CloneLintReport(row.LintHits)
+			cleared.Observations = nil
+			row.LintHits = CloneLintReport(cleared)
+		}
+	} else if row.Authored.ByModel() && !IsBotIdentity(identity, row) && (row.LintHits == nil || len(row.LintHits.Observations) == 0) {
+		scanText := sent
+		if strings.TrimSpace(scanText) == "" {
+			scanText = row.Text
+		}
+		if strings.TrimSpace(scanText) != "" {
+			row.LintHits = AttachObservations(row.LintHits, scanText, entityOptionsForConnector(row.Connector)...)
+		}
 	}
 	row.ToneCard, row.ToneCardVersion = "", 0
 	if kept := card.Kept(); kept.ID != "" && !IsBotIdentity(identity, row) {

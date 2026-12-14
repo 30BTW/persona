@@ -591,6 +591,112 @@
       "expect": [
         { "code": "BUILD_VERSION_4PART", "count": 1 }
       ]
+    },
+    {
+      "name": "word_bare_mr_pr_refs_all_variants_detected",
+      "category": "mr_ref",
+      "audience": "im",
+      "text": "Please check MR 123, PR 45, mr#678, pr#90, MR #12, and pr #34 before release.",
+      "expect": [
+        { "code": "BARE_MR_REF", "count": 6 }
+      ]
+    },
+    {
+      "name": "word_bare_mr_ref_cjk_adjacent_detected",
+      "category": "mr_ref",
+      "audience": "im",
+      "text": "刚才已经合并MR 256了，顺便看下PR#42的状态",
+      "expect": [
+        { "code": "BARE_MR_REF", "count": 2 }
+      ]
+    },
+    {
+      "name": "word_bare_mr_ref_backtick_laundering_caught",
+      "category": "backtick_laundering",
+      "text": "帮忙 review 下 `MR 256` 和 `PR#42` 还有 `PR #88`，命令 `gh pr view 256` 不受影响",
+      "expect": [
+        { "code": "BARE_MR_REF", "count": 3 }
+      ]
+    },
+    {
+      "name": "word_bare_mr_ref_redundant_with_url_not_double_counted",
+      "category": "mr_ref",
+      "text": "详情见 https://git.example.com/org/repo/pull/256 和 https://git.example.com/org/repo/merge_requests/319，已合入 PR 256 和 MR#319，以及 [PR #256](https://git.example.com/org/repo/pull/256)",
+      "expect": [
+        { "code": "REDUNDANT_URL_ID", "count": 3 }
+      ]
+    },
+    {
+      "name": "bang_mr_ref_redundant_with_url_not_double_counted",
+      "category": "mr_ref",
+      "text": "见 https://git.example.com/org/repo/merge_requests/258，!258 已合入",
+      "expect": [
+        { "code": "REDUNDANT_URL_ID", "count": 1 }
+      ]
+    },
+    {
+      "name": "word_bare_mr_ref_human_refs_exempt",
+      "category": "human_ref",
+      "text": "确认 MR 256、PR#42 和 PR #88 均已合入",
+      "human_refs": ["MR 256", "PR#42", "88"]
+    },
+    {
+      "name": "word_bare_mr_ref_hash_autolink_exempts_hash_forms_only",
+      "category": "mr_ref",
+      "audience": "code_review",
+      "autolinks": ["#"],
+      "text": "On GitHub PR#42 and PR #88 autolink, while plain PR 42 and MR 256 do not.",
+      "expect": [
+        { "code": "BARE_MR_REF", "count": 2 }
+      ]
+    },
+    {
+      "name": "word_bare_mr_ref_explicit_word_autolinks_exempt",
+      "category": "mr_ref",
+      "audience": "code_review",
+      "autolinks": ["MR", "PR"],
+      "text": "Custom autolinks exempt MR 256, PR 42, mr#67, and pr #89."
+    },
+    {
+      "name": "word_bare_mr_ref_false_positive_boundaries_clean",
+      "category": "mr_ref",
+      "text": "IMPR 123, PR123, my_pr 42, MR 0, MR 012, PR 20261214, MR 256px, PR 12.34, PR 50%, MR 100 ms, and https://git.example.com/org/repo/pull/256"
+    },
+    {
+      "name": "word_bare_mr_ref_9digit_falls_through_to_labeled_entity_id",
+      "category": "mr_ref",
+      "text": "Check MR 123456789 in the tracker.",
+      "expect": [
+        { "code": "BARE_LABELED_ENTITY_ID", "count": 1 }
+      ]
+    },
+    {
+      "name": "word_bare_mr_ref_date_time_thousands_clean",
+      "category": "mr_ref",
+      "text": "Scheduled PR 2026-12-14, MR 2026/12/14, PR 12:30, and PR 1,200 visitors."
+    },
+    {
+      "name": "word_bare_mr_ref_comma_space_still_detected",
+      "category": "mr_ref",
+      "text": "Merged MR 123, 456 pending.",
+      "expect": [
+        { "code": "BARE_MR_REF", "count": 1 }
+      ]
+    },
+    {
+      "name": "nbsp_and_zero_width_bypass_detected",
+      "category": "boundary_polish",
+      "text": "Merged MR\u00a0256 and ticket\u00a0123456 plus 501\u200b410\u200c382",
+      "expect": [
+        { "code": "BARE_LABELED_ENTITY_ID", "count": 1 },
+        { "code": "BARE_MR_REF", "count": 1 },
+        { "code": "BARE_NUMERIC_ID", "count": 1 }
+      ]
+    },
+    {
+      "name": "nbsp_exemptions_diagnostic_quantity_currency_clean",
+      "category": "boundary_polish",
+      "text": "LogID:\u00a02026121400012345 processed 1200000\u00a0rows at $\u00a01200000."
     }
   ]
 }
