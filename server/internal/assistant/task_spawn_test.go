@@ -30,7 +30,7 @@ func spawnFixtureOn(t *testing.T, launcher, mode string, store Store) (*Service,
 	t.Helper()
 	s, f := newQuietServiceOn(t, store)
 	// Install metadata before any asynchronous dispatch starts using the hub.
-	s.hub = &taskHandoffTestHub{fakeHub: f, info: map[string]proto.NodeInfo{"box": {Executable: "/test/persona-node"}}}
+	s.hub = &taskHandoffTestHub{Hub: f, info: map[string]proto.NodeInfo{"box": {Executable: "/test/persona-node"}}}
 	todo := startTaskLeader(t, s, f)
 	// An ordinary worker, not a task leader, may split sessions within its existing assignment.
 	s.todos.mu.Lock()
@@ -93,7 +93,7 @@ func spawnKBFixture(t *testing.T) (*Service, *fakeHub, Todo) {
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	f.known["conv1"] = true
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	s.hub = &taskHandoffTestHub{fakeHub: f, info: map[string]proto.NodeInfo{"box": {Executable: "/test/persona-node"}}}
+	s.hub = &taskHandoffTestHub{Hub: f, info: map[string]proto.NodeInfo{"box": {Executable: "/test/persona-node"}}}
 	todo := startTaskLeader(t, s, f)
 	s.todos.mu.Lock()
 	s.todos.todos[todo.ID].Agents[0].Source = "manual"

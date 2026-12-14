@@ -281,24 +281,19 @@ func TestDirectionFilingPersistsMovesOnOwnAndUndoAcrossRestart(t *testing.T) {
 	}
 }
 
-type directionFailingStore struct {
-	*memStore
-	failWrites bool
-}
-
-func (st *directionFailingStore) PutSetting(ctx context.Context, key string, value any) error {
-	if st.failWrites && key == directionSessionsSettingKey {
-		return errors.New("synthetic direction book write failure")
-	}
-	return st.memStore.PutSetting(ctx, key, value)
-}
-
 func TestDirectionFilingWriteFailureIsAtomic(t *testing.T) {
-	st := &directionFailingStore{memStore: &memStore{}}
+	failWrites := false
+	st := &memOver{memStore: &memStore{}}
+	st.putSetting = func(ctx context.Context, key string, value any) error {
+		if failWrites && key == directionSessionsSettingKey {
+			return errors.New("synthetic direction book write failure")
+		}
+		return st.memStore.PutSetting(ctx, key, value)
+	}
 	e := directionFilingEnv(t, st)
 	directionFilingMustPut(t, e.s, "server", "chat-a", "conv_lead_a")
 	before := directionBookSnapshot(t, e.s)
-	st.failWrites = true
+	failWrites = true
 	out := directionFilingPut(e.s, roleFull, "en", "server", "chat-a", "conv_lead_b")
 	if out.Status != http.StatusInternalServerError && out.Status != http.StatusServiceUnavailable {
 		t.Fatalf("failed save: got %d, want 500 or 503: %s", out.Status, out.Raw)
@@ -309,7 +304,7 @@ func TestDirectionFilingWriteFailureIsAtomic(t *testing.T) {
 	if got := directionBookSnapshot(t, e.s); got != before {
 		t.Fatalf("failed save changed durable book:\nbefore %s\nafter  %s", before, got)
 	}
-	st.failWrites = false
+	failWrites = false
 	// The failed in-memory change must not survive the next lazy load.
 	if got := directionMustRead(t, e.s, "", "conv_lead_a"); !slices.Contains(directionSessionIDs(got.Sessions), "chat-a") {
 		t.Fatalf("failed save changed current placement: %+v", got.Sessions)

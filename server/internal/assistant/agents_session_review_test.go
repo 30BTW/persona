@@ -457,12 +457,12 @@ func TestSessionReviewResumeStartsWithoutPromptThenSendsOnce(t *testing.T) {
 }
 
 func TestSessionReviewReadFailureKeepsPendingCard(t *testing.T) {
-	store := &settingFailing{fleetMem: newFleetMem()}
+	store, setFail := settingFailing()
 	fx := newSessionReviewFixtureOn(t, store)
 	fx.ft.s.fleet.started.Do(func() {})
 	_, reviewer := fx.start(t)
 	finished := fx.finish(t, reviewer, sessionReviewRawReport, sessionReviewDisplayReport)
-	store.setFail(sessionreview.BookSettingKey)
+	setFail(sessionreview.BookSettingKey)
 	fx.ft.s.sessionReviewComp().ForgetLoadedForTest()
 	fx.ft.s.FleetUp(t.Context())
 	still := sessionReviewOneCard(t, fx.ft.s)

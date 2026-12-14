@@ -418,6 +418,7 @@ type memOver struct {
 	putSettings            func(ctx context.Context, values map[string]any) error
 	insertChannelAdmission func(ctx context.Context, row db.ChannelAdmission, settings map[string]any) (int64, error)
 	feedByRef              func(ctx context.Context, ref string, kinds []string, limit int) ([]db.FeedRow, error)
+	feedConversations      func(ctx context.Context, refs, kinds []string) (map[string][]string, error)
 }
 
 func (o *memOver) Setting(ctx context.Context, key string, out any) (bool, error) {
@@ -449,6 +450,12 @@ func (o *memOver) FeedByRef(ctx context.Context, ref string, kinds []string, lim
 		return o.feedByRef(ctx, ref, kinds, limit)
 	}
 	return o.memStore.FeedByRef(ctx, ref, kinds, limit)
+}
+func (o *memOver) FeedConversations(ctx context.Context, refs, kinds []string) (map[string][]string, error) {
+	if o.feedConversations != nil {
+		return o.feedConversations(ctx, refs, kinds)
+	}
+	return o.memStore.FeedConversations(ctx, refs, kinds)
 }
 func profilesOf(t *testing.T, s *Service) models.ModelProfilesView {
 	t.Helper()

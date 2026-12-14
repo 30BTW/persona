@@ -315,7 +315,7 @@ func TestResolveTaskWorkspaceAndRepoDeduplication(t *testing.T) {
 	t.Run("prefer-new-overlaps-resolve-and-prepare-and-preserves-fallbacks", func(t *testing.T) {
 		base := newFakeHub().withMachine()
 		base.sessions["box"] = nil
-		bh := &blockingHub{fakeHub: base}
+		bh := &blockingHub{Hub: base}
 		resolveEntered := make(chan struct{})
 		prepareEntered := make(chan struct{})
 		bothEntered := make(chan struct{})
@@ -596,7 +596,7 @@ func TestTaskDirectoryAndWorkspaceRPCSingleflightAndCancelSafety(t *testing.T) {
 	t.Run("concurrent-callers-coalesce-into-one-rpc", func(t *testing.T) {
 		base := newFakeHub().withMachine()
 		base.sessions["box"] = nil
-		bh := &blockingHub{fakeHub: base}
+		bh := &blockingHub{Hub: base}
 
 		release := make(chan struct{})
 		var statCalls, wtCalls, wsCalls atomic.Int32
@@ -706,7 +706,7 @@ func TestTaskDirectoryAndWorkspaceRPCSingleflightAndCancelSafety(t *testing.T) {
 	t.Run("canceled-waiter-does-not-poison-live-peer", func(t *testing.T) {
 		base := newFakeHub().withMachine()
 		base.sessions["box"] = nil
-		bh := &blockingHub{fakeHub: base}
+		bh := &blockingHub{Hub: base}
 
 		entered := make(chan struct{})
 		release := make(chan struct{})
@@ -760,7 +760,7 @@ func TestTaskDirectoryAndWorkspaceRPCSingleflightAndCancelSafety(t *testing.T) {
 	t.Run("last-waiter-cancel-aborts-flight-and-fresh-caller-retries", func(t *testing.T) {
 		base := newFakeHub().withMachine()
 		base.sessions["box"] = nil
-		bh := &blockingHub{fakeHub: base}
+		bh := &blockingHub{Hub: base}
 
 		firstEntered := make(chan struct{})
 		firstAborted := make(chan struct{})
@@ -824,12 +824,12 @@ func waitForWaiters[T any](t *testing.T, cache *taskMetaCache[T], key string, wa
 func newBlockingService(t *testing.T, bh *blockingHub) *Service {
 	t.Helper()
 	st := &memStore{}
-	return withSettings(t, bh.fakeHub, New(Options{Hub: bh, Store: func() Store { return st }, Logf: testLogf(t)}))
+	return withSettings(t, bh.Hub.(*fakeHub), New(Options{Hub: bh, Store: func() Store { return st }, Logf: testLogf(t)}))
 }
 
 // blockingHub wraps fakeHub to allow holding specific node RPCs open without holding fakeHub.mu.
 type blockingHub struct {
-	*fakeHub
+	Hub
 	mu     sync.Mutex
 	onCall func(ctx context.Context, p DeviceCall) (json.RawMessage, bool, error)
 }
@@ -843,5 +843,5 @@ func (b *blockingHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMes
 			return out, err
 		}
 	}
-	return b.fakeHub.DeviceCall(ctx, p)
+	return b.Hub.DeviceCall(ctx, p)
 }

@@ -258,7 +258,7 @@ func TestTodoWorkspaceCommitPublicationOrder(t *testing.T) {
 // Pause the old request in the actual session-list RPC, after ownership publication.
 // The newer move/unlink must complete and retire that request's remaining fanout.
 type workspaceSessionHub struct {
-	*fakeHub
+	Hub
 	entered, release chan struct{}
 }
 type workspaceRequestKey struct{}
@@ -268,7 +268,7 @@ func (f *workspaceSessionHub) DeviceCall(ctx context.Context, p DeviceCall) (jso
 		close(f.entered)
 		<-f.release
 	}
-	return f.fakeHub.DeviceCall(ctx, p)
+	return f.Hub.DeviceCall(ctx, p)
 }
 func TestTodoWorkspaceSupersededFanout(t *testing.T) {
 	for _, stored := range []bool{false, true} {
@@ -284,7 +284,7 @@ func TestTodoWorkspaceSupersededFanout(t *testing.T) {
 				if !stored {
 					a, b = e.create("Task A").ID, e.create("Task B").ID
 				}
-				h := &workspaceSessionHub{fakeHub: e.f, entered: make(chan struct{}), release: make(chan struct{})}
+				h := &workspaceSessionHub{Hub: e.f, entered: make(chan struct{}), release: make(chan struct{})}
 				setHub(e.s, h)
 				e.f.setSessions("machine", proto.Session{SessionID: "existing", SpaceName: "work", Status: proto.StatusWorking})
 				var once sync.Once

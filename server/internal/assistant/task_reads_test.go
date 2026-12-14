@@ -667,14 +667,10 @@ func TestCoreTaskReadsRetryIncompleteExtensionLists(t *testing.T) {
 	}
 }
 
-type coreTaskDetailTestStore struct{ *memStore }
-
-func (*coreTaskDetailTestStore) FeedByRef(context.Context, string, []string, int) ([]db.FeedRow, error) {
-	return nil, nil
-}
-
 func TestCoreTaskDetailExposesDecisionReviewDismissal(t *testing.T) {
-	st := &coreTaskDetailTestStore{memStore: &memStore{}}
+	st := &memOver{memStore: &memStore{}, feedByRef: func(context.Context, string, []string, int) ([]db.FeedRow, error) {
+		return nil, nil
+	}}
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 	e := newTodoEnv(t, st)
 	e.s.todos.loaded = true

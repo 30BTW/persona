@@ -16,7 +16,7 @@ import (
 )
 
 type todoTokenTestHub struct {
-	*fakeHub
+	Hub
 	bus BusHub
 }
 
@@ -24,7 +24,7 @@ func (h *todoTokenTestHub) DeviceCall(ctx context.Context, call DeviceCall) (jso
 	if out, local, err := h.bus.localDeviceCall(ctx, call); local {
 		return out, err
 	}
-	return h.fakeHub.DeviceCall(ctx, call)
+	return h.Hub.DeviceCall(ctx, call)
 }
 
 const todoTokenMachine = "worker"
@@ -33,7 +33,7 @@ func todoTokenReconnectService(t *testing.T) (*Service, *fleetDevs, []proto.Sess
 	t.Helper()
 	d := newFleetDevs()
 	d.add(todoTokenMachine, "Worker").connected = time.Now()
-	h := &todoTokenTestHub{fakeHub: newFakeHub(), bus: BusHub{opts: BusOptions{Devices: d}}}
+	h := &todoTokenTestHub{Hub: newFakeHub(), bus: BusHub{opts: BusOptions{Devices: d}}}
 	s := withKnowledge(&Service{devs: d, hub: h, logf: testLogf(t)})
 	s.todos.loaded = true
 	s.todos.todos = map[string]*Todo{"todo": {ID: "todo", Title: "Before reconnect"}}

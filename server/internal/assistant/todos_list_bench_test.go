@@ -44,7 +44,7 @@ func todosListBodyAs(tb testing.TB, s *Service, role string) []byte {
 func benchTodosManager(b testing.TB, n int, o Options, listed bool) *Service {
 	f := newFakeHub().withMachine()
 	if h, ok := o.Hub.(*todoFlushHub); ok {
-		h.fakeHub = f
+		h.Hub = f
 	} else {
 		o.Hub = f
 	}
@@ -138,7 +138,7 @@ func BenchmarkTodosList(b *testing.B) {
 }
 
 // todoFlushHub is a hub that takes the to-do events and drops them: a hub with no extension installed.
-type todoFlushHub struct{ *fakeHub }
+type todoFlushHub struct{ Hub }
 
 func (todoFlushHub) TodoEvent(string, any) error { return nil }
 

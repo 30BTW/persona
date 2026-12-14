@@ -623,7 +623,7 @@ func startEstimateTask(t *testing.T, st Store, over map[string]any) (*Service, *
 }
 
 type taskHandoffTestHub struct {
-	*fakeHub
+	Hub
 	info      map[string]proto.NodeInfo
 	infoErr   error
 	infoWait  bool
@@ -632,9 +632,9 @@ type taskHandoffTestHub struct {
 
 func (h *taskHandoffTestHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Method == "node.info" {
-		h.mu.Lock()
+		h.Hub.(*fakeHub).mu.Lock()
 		h.infoCalls = append(h.infoCalls, p.Device)
-		h.mu.Unlock()
+		h.Hub.(*fakeHub).mu.Unlock()
 		if h.infoWait {
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -644,7 +644,7 @@ func (h *taskHandoffTestHub) DeviceCall(ctx context.Context, p DeviceCall) (json
 		}
 		return json.Marshal(h.info[p.Device])
 	}
-	return h.fakeHub.DeviceCall(ctx, p)
+	return h.Hub.DeviceCall(ctx, p)
 }
 
 func taskHandoffTestExecutable(t *testing.T, prompt string) string {
@@ -663,8 +663,8 @@ func taskHandoffTestExecutable(t *testing.T, prompt string) string {
 
 // nodeInfoAsked is the machines node.info was asked of, in order.
 func (h *taskHandoffTestHub) nodeInfoAsked() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.Hub.(*fakeHub).mu.Lock()
+	defer h.Hub.(*fakeHub).mu.Unlock()
 	return append([]string(nil), h.infoCalls...)
 }
 

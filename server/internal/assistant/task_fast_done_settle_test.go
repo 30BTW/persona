@@ -872,7 +872,7 @@ func TestFastDoneReportDuplicateTurnEndedIdempotent(t *testing.T) {
 }
 
 type blockingSessionsHub struct {
-	*fakeHub
+	Hub
 	armed   atomic.Bool
 	once    sync.Once
 	entered chan struct{}
@@ -889,7 +889,7 @@ func (b *blockingSessionsHub) DeviceCall(ctx context.Context, p DeviceCall) (jso
 		}
 		return nil, ctx.Err()
 	}
-	return b.fakeHub.DeviceCall(ctx, p)
+	return b.Hub.DeviceCall(ctx, p)
 }
 
 // stopTaskSettleTimers must cancel the context passed to an in-flight taskTurnSettled callback
@@ -905,7 +905,7 @@ func TestStopTaskSettleTimersCancelsBlockedCallback(t *testing.T) {
 		f.mu.Unlock()
 
 		bh := &blockingSessionsHub{
-			fakeHub: f,
+			Hub:     f,
 			entered: make(chan struct{}),
 			ctxErr:  make(chan error, 1),
 		}

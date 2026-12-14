@@ -127,7 +127,7 @@ func TestTaskReviewDismissalAnswerUndoesIt(t *testing.T) {
 }
 
 type dismissalSlowSendHub struct {
-	*fakeHub
+	Hub
 	entered chan struct{}
 	release chan struct{}
 }
@@ -142,7 +142,7 @@ func (h *dismissalSlowSendHub) DeviceCall(ctx context.Context, p DeviceCall) (js
 			return nil, ctx.Err()
 		}
 	}
-	return h.fakeHub.DeviceCall(ctx, p)
+	return h.Hub.DeviceCall(ctx, p)
 }
 
 func TestTaskReviewDismissalSlowAcceptDoesNotBlockTodoList(t *testing.T) {
@@ -157,7 +157,7 @@ func TestTaskReviewDismissalSlowAcceptDoesNotBlockTodoList(t *testing.T) {
 				State: reviewNeedsUser, Reviews: []TaskReview{{At: at, Verdict: reviewNeedsUser, Note: "Original explanation"}},
 			}}
 			e.f.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "worker", Status: proto.StatusIdle}}
-			h := &dismissalSlowSendHub{fakeHub: e.f, entered: make(chan struct{}), release: make(chan struct{})}
+			h := &dismissalSlowSendHub{Hub: e.f, entered: make(chan struct{}), release: make(chan struct{})}
 			e.s.hub = h
 			a, _ := e.s.askCopy("task")
 			body, _ := json.Marshal(map[string]string{"asked_at": a.AskedAt.Format(time.RFC3339Nano), "option": option})
