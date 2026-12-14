@@ -861,4 +861,81 @@ class HttpTasksApiTest {
             }
         }
     }
+
+    @Test fun acceptVerificationsPostsPayloadAndMapsOlderHubFallback(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val tasksApi = api(server)
+            val round = "2026-12-03T13:00:00.123Z"
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                    {
+                      "results": [
+                        {"todo_id": "t1", "result": "accepted"},
+                        {"todo_id": "t2", "result": "skipped", "code": "active_work"}
+                      ],
+                      "accepted": 1,
+                      "handled": 0,
+                      "skipped": 1,
+                      "failed": 0,
+                      "unknown_future": true
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val reply = tasksApi.acceptVerifications(
+                conversation = "main",
+                items = listOf(
+                    persona.core.contracts.api.AcceptVerificationItem("t1", round),
+                    persona.core.contracts.api.AcceptVerificationItem("t2", null),
+                ),
+            )
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("/api/v1/todos/accept-verifications", request.path)
+            assertEquals(
+                """{"conversation":"main","items":[{"todo_id":"t1","asked_at":"$round"},{"todo_id":"t2"}]}""",
+                request.body.readUtf8(),
+            )
+            assertEquals(1, reply.accepted)
+            assertEquals(0, reply.handled)
+            assertEquals(1, reply.skipped)
+            assertEquals(0, reply.failed)
+            assertEquals(1, reply.activeWorkSkippedCount)
+            assertEquals(2, reply.results.size)
+
+            // Older hubs without /api/v1/todos/accept-verifications map 404 / 405 / 501 to unsupported exception.
+            for (status in listOf(404, 405, 501)) {
+                server.enqueue(MockResponse().setResponseCode(status).setBody("""{"error":"not found"}"""))
+                try {
+                    tasksApi.acceptVerifications(
+                        "main",
+                        listOf(persona.core.contracts.api.AcceptVerificationItem("t1", round)),
+                    )
+                    fail("HTTP $status should throw AcceptVerificationsUnsupportedException")
+                } catch (_: persona.core.contracts.api.AcceptVerificationsUnsupportedException) {
+                    // expected
+                }
+                server.takeRequest()
+            }
+
+            // Non-main conversation rejection (403) preserves HubFailure code and status.
+            server.enqueue(
+                MockResponse().setResponseCode(403).setBody(
+                    """{"error":"accept all is only for the main conversation","code":"not_main_conversation"}""",
+                ),
+            )
+            try {
+                tasksApi.acceptVerifications(
+                    "side",
+                    listOf(persona.core.contracts.api.AcceptVerificationItem("t1", round)),
+                )
+                fail("HTTP 403 should throw HubFailure")
+            } catch (failure: HubFailure) {
+                assertEquals(403, failure.status)
+                assertEquals("not_main_conversation", failure.code)
+            }
+            server.takeRequest()
+        }
+    }
 }

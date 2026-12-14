@@ -1373,6 +1373,79 @@ class TasksStore(
     }
 
     /**
+     * Accepts the displayed plain verification rounds in the main conversation (`POST /api/v1/todos/accept-verifications`, #21863).
+     * Atomically claims the conversation's batch key in [busy] to prevent double submission, clears accepted asks
+     * locally for immediate convergence, and refreshes to-dos from the hub on completion. Returns null when already
+     * busy or given an empty batch.
+     */
+    suspend fun acceptVerifications(
+        conversation: String,
+        items: List<persona.core.contracts.api.AcceptVerificationItem>,
+        manager: String? = null,
+    ): AcceptVerificationsFeedback? {
+        val trimmedConversation = conversation.trim()
+        val bounded = items.take(ACCEPT_ALL_VERIFICATIONS_MAX)
+        if (trimmedConversation.isEmpty() || bounded.isEmpty()) return null
+        val key = acceptVerificationsKey(trimmedConversation)
+        var acquired = false
+        busy.update { current ->
+            if (key in current) current else {
+                acquired = true
+                current + key
+            }
+        }
+        if (!acquired) return null
+        return try {
+            val reply = withManager(manager) {
+                api.acceptVerifications(trimmedConversation, bounded)
+            }
+            val acceptedIds = reply.results
+                .filter {
+                    it.result == persona.core.contracts.api.AcceptVerificationResult.RESULT_ACCEPTED ||
+                        it.result == persona.core.contracts.api.AcceptVerificationResult.RESULT_HANDLED
+                }
+                .mapTo(HashSet()) { it.todoId }
+            if (acceptedIds.isNotEmpty()) {
+                val sentRoundById = bounded.associate { it.todoId to it.askedAt }
+                val completedAt = clock.instant().toString()
+                synchronized(todosLock) {
+                    for (id in acceptedIds) {
+                        sentRoundById[id]?.takeIf(String::isNotBlank)?.let { askedAt ->
+                            acceptedAsks += id to askedAt
+                        }
+                    }
+                    _todos.update { rows ->
+                        rows.map { todo ->
+                            if (todo.id !in acceptedIds) {
+                                todo
+                            } else {
+                                val sentRound = sentRoundById[todo.id]
+                                val sameRound = sentRound == null || todo.ask?.askedAt == sentRound
+                                if (sameRound) {
+                                    todo.copy(
+                                        ask = null,
+                                        doneAt = todo.doneAt ?: completedAt,
+                                    )
+                                } else {
+                                    todo
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            summarizeAcceptVerifications(reply)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            summarizeAcceptVerificationsFailure(error)
+        } finally {
+            reloadTodos()
+            busy.update { it - key }
+        }
+    }
+
+    /**
      * Answers a decision's round as the owner read it (#3804): one of its options, or a fixed response. [onDone] hears
      * whether the hub took it; a round answered elsewhere meanwhile (409) is not an error: it took nothing, and the
      * to-dos are read again. An option ends the decision, so its ask goes at once; a fixed response leaves it to the hub.
@@ -1706,5 +1779,8 @@ class TasksStore(
 
         /** The [busy] key of a task's parked-watch check/stop actions. */
         fun watchControlKey(todoId: String) = "watch:$todoId"
+
+        /** The [busy] key of a conversation's batch verification acceptance. */
+        fun acceptVerificationsKey(conversation: String) = "accept-verifications:$conversation"
     }
 }

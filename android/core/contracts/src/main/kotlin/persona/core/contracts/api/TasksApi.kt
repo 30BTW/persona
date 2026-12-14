@@ -173,6 +173,11 @@ interface TasksApi {
     suspend fun removeTask(todoId: String)
     /** Accept only the owner's displayed round, never a newer ask under the same todo id. */
     suspend fun acceptTask(todoId: String, askedAt: String): Unit = error("Task acceptance unavailable")
+    /** Accept displayed plain verification rounds in the main conversation (`POST /api/v1/todos/accept-verifications`). */
+    suspend fun acceptVerifications(
+        conversation: String,
+        items: List<AcceptVerificationItem>,
+    ): AcceptVerificationsResponse = throw AcceptVerificationsUnsupportedException()
     /**
      * Answer a decision's round through the same accept route (#3804, docs/assistant/todos.md "Decisions the owner can
      * answer"): one of its options, or a fixed answer that says the owner cannot answer it as asked.

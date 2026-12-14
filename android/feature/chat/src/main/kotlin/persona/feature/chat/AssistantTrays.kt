@@ -56,6 +56,8 @@ import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
 import persona.core.domain.answer.*
 import persona.core.domain.tasks.BackgroundWork
+import persona.core.domain.tasks.AcceptVerificationsBatch
+import persona.core.domain.tasks.acceptAllVerificationsBatch
 import persona.core.domain.tasks.FinishedEntry
 import persona.core.domain.tasks.HoldUnblock
 import persona.core.domain.tasks.hold
@@ -309,6 +311,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     val later by host.tasks.later.collectAsStateWithLifecycle()
     val main by host.tasks.mainConversation.collectAsStateWithLifecycle()
     val taskBusy by host.tasks.busy.collectAsStateWithLifecycle()
+    val awaitingRecheck by host.tasks.awaitingAcceptanceRecheck.collectAsStateWithLifecycle()
     val taskCards by host.tasks.taskCards.collectAsStateWithLifecycle()
     val features by (host.tasks.features ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptySet<String>()) }).collectAsStateWithLifecycle()
     val hierarchy = "sessions_hierarchy" in features
@@ -379,6 +382,12 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     val approvals = remember(shownRequests, bySession) {
         shownRequests.mapNotNull { r -> trayApproval(r, bySession[GroupKeys.rawKey(r.sessionKey)])?.let { r to it } }
     }
+    val acceptVerificationsUi = remember(host.conversation) { AcceptVerificationsUiState() }
+    val acceptingVerifications = TasksStore.acceptVerificationsKey(host.conversation) in taskBusy
+    val verificationBatch = remember(host.conversation, main, needs.rows, awaitingRecheck) {
+        acceptAllVerificationsBatch(host.conversation, main, needs.rows, awaitingRecheck.keys)
+    }
+    val displayAcceptBatch = acceptVerificationsUi.activeBatch?.takeIf { acceptingVerifications } ?: verificationBatch
     val standalone = remember(host.conversation, main, host.sessions, todos, hierarchy) {
         persona.core.domain.tasks.dockAgents(host.conversation, main, host.sessions, todos, hierarchy)
     }
@@ -400,6 +409,7 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     val expandedDecisions = remember { mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(state.expanded) {
         if (state.expanded != AssistantTray.NeedsYou) expandedDecisions.clear()
+        if (state.expanded == null && acceptVerificationsUi.shownExternally) acceptVerificationsUi.clearFeedback()
     }
     val hasExpandedDecision = state.expanded == AssistantTray.NeedsYou && expandedDecisions.isNotEmpty()
     val density = LocalDensity.current
@@ -438,12 +448,28 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                         TrayPanelHeader(
                             title = stringResource(tray.label),
                             countText = pluralStringResource(R.plurals.chat_tray_items, count, count),
-                            action = trayPanelAction(tray, host, approvals, boardCount, onApprove,
-                                enabled, busy, heldLoading),
+                            action = trayPanelAction(
+                                tray = tray,
+                                host = host,
+                                approvals = approvals,
+                                acceptBatch = displayAcceptBatch,
+                                acceptingVerifications = acceptingVerifications,
+                                onAcceptAll = { batch -> acceptVerificationsUi.pendingConfirm = batch },
+                                dockCount = boardCount,
+                                onApprove = onApprove,
+                                enabled = enabled,
+                                busy = busy,
+                                heldLoading = heldLoading,
+                            ),
                         )
                     }
                     when (tray) {
                         AssistantTray.NeedsYou -> {
+                            acceptVerificationsUi.feedback?.let { banner ->
+                                item(key = "needs:accept-all-feedback") {
+                                    AcceptVerificationsFeedbackStrip(banner, onDismiss = acceptVerificationsUi::clearFeedback)
+                                }
+                            }
                             if (needsCount == 0) item { JEmptyState(stringResource(R.string.chat_tray_caught_up), "", icon = PhIcons.CheckCircle) }
                             // #4314: one group, as before; with several supervising conversations, each under its title,
                             // this conversation's first (its own cards, plans and drafts are in it), the rows unchanged.
@@ -613,6 +639,11 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
                 }
             }
         }
+        if (state.expanded != AssistantTray.NeedsYou && !acceptVerificationsUi.shownExternally) {
+            acceptVerificationsUi.feedback?.let { banner ->
+                AcceptVerificationsFeedbackStrip(banner, onDismiss = acceptVerificationsUi::clearFeedback)
+            }
+        }
         AssistantTrayEntries(
             state = state,
             showHeldEntry = showHeldEntry,
@@ -625,6 +656,12 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
         )
         under?.invoke()
     }
+    AcceptVerificationsDialogHost(
+        uiState = acceptVerificationsUi,
+        host = host,
+        busy = acceptingVerifications,
+        scope = scope,
+    )
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.runningTrayItems(
@@ -769,15 +806,30 @@ private fun trayPanelAction(
     tray: AssistantTray,
     host: AssistantTaskHost,
     approvals: List<Pair<Interaction, Resolution>>,
+    acceptBatch: AcceptVerificationsBatch?,
+    acceptingVerifications: Boolean,
+    onAcceptAll: (AcceptVerificationsBatch) -> Unit,
     dockCount: Int,
     onApprove: (List<Pair<Interaction, Resolution>>) -> Unit,
     enabled: Boolean,
     busy: Boolean,
     heldLoading: Boolean,
 ): (@Composable RowScope.() -> Unit)? = when {
-    tray == AssistantTray.NeedsYou && approvals.isNotEmpty() -> ({
-        JTextButton(stringResource(R.string.chat_tray_approve_all), { onApprove(approvals) },
-            enabled = enabled && !busy, modifier = Modifier.testTag("assistant-approve-all"))
+    tray == AssistantTray.NeedsYou && (acceptBatch != null || approvals.isNotEmpty()) -> ({
+        if (approvals.isNotEmpty()) {
+            JTextButton(stringResource(R.string.chat_tray_approve_all), { onApprove(approvals) },
+                enabled = enabled && !busy, modifier = Modifier.testTag("assistant-approve-all"))
+        }
+        if (acceptBatch != null) {
+            AcceptAllVerificationsButton(
+                count = acceptBatch.count,
+                enabled = enabled && !busy && !acceptingVerifications,
+                loading = acceptingVerifications,
+                onClick = { onAcceptAll(acceptBatch) },
+            )
+            JTextButton(stringResource(R.string.chat_tasks_dock_all, dockCount),
+                { host.sheet.value = TaskSheet.Board }, modifier = Modifier.testTag("assistant-task-board"))
+        }
     })
     tray == AssistantTray.Running || tray == AssistantTray.Parked || tray == AssistantTray.Finished -> ({
         JTextButton(stringResource(R.string.chat_tasks_dock_all, dockCount),
@@ -1029,37 +1081,87 @@ private fun HeldPushRow(item: HeldPushItem, host: AssistantTaskHost, todos: List
 }
 
 @Composable
+private fun RowScope.TrayPanelHeaderTitle(title: String, countText: String) {
+    val palette = PersonaTheme.palette
+    Text(
+        title,
+        Modifier.weight(1f, fill = false),
+        style = PersonaTheme.type.callout.copy(fontWeight = FontWeight.SemiBold),
+        color = palette.ink,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Text("·", style = PersonaTheme.type.caption, color = palette.ink3, maxLines = 1)
+    Text(
+        countText,
+        style = PersonaTheme.type.caption,
+        color = palette.ink3,
+        maxLines = 1,
+    )
+}
+
+@Composable
 private fun TrayPanelHeader(
     title: String,
     countText: String,
     action: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    val palette = PersonaTheme.palette
-    Row(
-        Modifier.fillMaxWidth()
-            .padding(start = Tokens.Space.m, end = Tokens.Space.m, top = Tokens.Space.s, bottom = Tokens.Space.xs)
-            .semantics { heading() }
-            .testTag("assistant-tray-header"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.sm),
-    ) {
-        Text(
-            title,
-            Modifier.weight(1f, fill = false),
-            style = PersonaTheme.type.callout.copy(fontWeight = FontWeight.SemiBold),
-            color = palette.ink,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text("·", style = PersonaTheme.type.caption, color = palette.ink3, maxLines = 1)
-        Text(
-            countText,
-            style = PersonaTheme.type.caption,
-            color = palette.ink3,
-            maxLines = 1,
-        )
-        Spacer(Modifier.weight(1f))
-        if (action != null) Row(verticalAlignment = Alignment.CenterVertically, content = action)
+    val horizontalGap = Tokens.Space.sm
+    val verticalGap = Tokens.Space.xxs
+    val headerModifier = Modifier.fillMaxWidth()
+        .padding(start = Tokens.Space.m, end = Tokens.Space.m, top = Tokens.Space.s, bottom = Tokens.Space.xs)
+        .semantics { heading() }
+        .testTag("assistant-tray-header")
+    if (action == null) {
+        Row(
+            headerModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(horizontalGap),
+        ) {
+            TrayPanelHeaderTitle(title, countText)
+        }
+        return
+    }
+    Layout(
+        content = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(horizontalGap),
+            ) {
+                TrayPanelHeaderTitle(title, countText)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                content = action,
+            )
+        },
+        modifier = headerModifier,
+    ) { measurables, constraints ->
+        val hGap = horizontalGap.roundToPx()
+        val vGap = verticalGap.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val headingPlaceable = measurables[0].measure(loose)
+        val actionPlaceable = measurables[1].measure(loose)
+        if (headingPlaceable.width + hGap + actionPlaceable.width <= constraints.maxWidth) {
+            val height = maxOf(headingPlaceable.height, actionPlaceable.height)
+            layout(constraints.maxWidth, height) {
+                headingPlaceable.placeRelative(0, (height - headingPlaceable.height) / 2)
+                actionPlaceable.placeRelative(
+                    (constraints.maxWidth - actionPlaceable.width).coerceAtLeast(0),
+                    (height - actionPlaceable.height) / 2,
+                )
+            }
+        } else {
+            val height = headingPlaceable.height + vGap + actionPlaceable.height
+            layout(constraints.maxWidth, height) {
+                headingPlaceable.placeRelative(0, 0)
+                actionPlaceable.placeRelative(
+                    (constraints.maxWidth - actionPlaceable.width).coerceAtLeast(0),
+                    headingPlaceable.height + vGap,
+                )
+            }
+        }
     }
 }
 
