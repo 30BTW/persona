@@ -250,6 +250,10 @@ describe("新对话页：第一条消息发出、会话还没开起来 (#1697)",
       expect(sentBody()).toMatchObject({ launcher: "relay", model });
     } else {
       expect(starts).toHaveLength(0);
+      // the refusal comes from the start's own chunk (assistant/start-conversation.ts), and its card is a chunk of its
+      // own (Readiness.tsx `FailureCard`): wait for that one to load rather than for a fixed number of ticks
+      await act(async () => vi.dynamicImportSettled());
+      await flush();
       expect(host.textContent).toContain("「relay」无法运行所选模型");
       expect(host.querySelector("textarea")!.value).toBe(WORDS);
     }
