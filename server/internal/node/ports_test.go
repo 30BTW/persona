@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -292,47 +293,42 @@ func TestScanPortsFindsTheAgentsServer(t *testing.T) {
 	}
 }
 
-// A launcher that runs claude under a wrapper makes the wrapper the pane's first foreground process, and herdr 0.9.5
-// names Claude Code's process by its version and reports argv, not argv0. Claude Code's own listener (it answers HTTP)
-// is still no server the Agent runs, so it cannot keep an idle Agent from Close (#14681). The same listener of
-// another of the pane's processes is listed.
-func TestScanPortsLeavesOutClaudeBehindAWrapper(t *testing.T) {
+// The same real HTTP listener must stay hidden on the Agent and visible on a child server (#14681, #32001).
+func TestScanPortsLeavesOutAgentBehindAWrapper(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("ports are scanned on Linux and macOS")
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.NotFound(w, r) // as Claude Code's own listener answers
-	}))
+	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
 	port := portOf(t, srv.URL)
-	for _, tc := range []struct {
-		name   string
-		front  []any
-		listed bool
-	}{
-		// this test process is the pane's Claude Code, behind a wrapper that lives in a folder named after claude
-		{"claude behind a wrapper", []any{
-			map[string]any{"pid": 1 << 30, "name": "wrapper", "argv": []any{"/opt/claude-tools/bin/wrapper", "run", "--"}},
-			map[string]any{"pid": os.Getpid(), "name": "2.1.330", "argv": []any{"/home/me/.local/bin/claude"}},
-		}, false},
-		// this test process is another of the pane's processes, the Agent's Claude Code a process that is gone
-		{"another process", []any{
-			map[string]any{"pid": 1 << 30, "name": "2.1.330", "argv": []any{"/home/me/.local/bin/claude"}},
-			map[string]any{"pid": os.Getpid(), "name": "node", "argv": []any{"node", "server.js"}},
-		}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			n, f, _ := herdrNode(t)
-			f.reply("pane.process_info", map[string]any{"process_info": map[string]any{"pane_id": "w1:p1", "foreground_processes": tc.front}})
-			n.mu.Lock()
-			n.agents = map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}}
-			n.mu.Unlock()
-			n.scanPorts(context.Background(), false)
-			ps := n.portsOf("w1:p1")
-			if listed := slices.ContainsFunc(ps, func(p proto.Port) bool { return p.Port == port }); listed != tc.listed {
-				t.Fatalf("port %d listed: %v, want %v (%+v)", port, listed, tc.listed, ps)
+	const wrapper = 1 << 30
+	for _, child := range []bool{false, true} {
+		agent, server := os.Getpid(), wrapper+1
+		if child {
+			agent, server = server, agent
+		}
+		front := []herdr.Process{
+			{PID: wrapper, Name: "wrapper", Argv: []string{"/opt/claude-tools/bin/wrapper", "run", "--"}},
+			{PID: agent, Name: "2.1.330", Argv: []string{"/home/me/.local/bin/claude"}},
+			{PID: server, Name: "node", Argv: []string{"node", "server.js"}},
+		}
+		n, f, _ := herdrNode(t)
+		f.reply("pane.process_info", map[string]any{"process_info": map[string]any{"pane_id": "w1:p1", "foreground_processes": front}})
+		n.mu.Lock()
+		n.agents = map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}}
+		n.mu.Unlock()
+		n.scanPorts(context.Background(), false)
+		if ps := n.portsOf("w1:p1"); slices.ContainsFunc(ps, func(p proto.Port) bool { return p.Port == port }) != child {
+			t.Errorf("foreground child=%t: ports = %v", child, ps)
+		}
+		// Only the wrapper is reported. Resolve the Agent from the process tree before listing sockets.
+		for _, cmd := range []string{"agy", "codex", "traex", "omp", "claude", "2.1.330"} {
+			procs := map[int]proc{wrapper: {cmd: "bwrap"}, agent: {ppid: wrapper, cmd: cmd}, server: {ppid: agent, cmd: "node"}}
+			found, err := scanListeners(context.Background(), procs, map[string][]int{"pane": {wrapper}}, nil, lsofListeners)
+			if err != nil || slices.ContainsFunc(found["pane"], func(l listener) bool { return l.port == port }) != child {
+				t.Errorf("%s child=%t: listeners = %v, %v", cmd, child, found, err)
 			}
-		})
+		}
 	}
 }
 

@@ -456,7 +456,7 @@ func rawHerdrProcessIsClaude(p herdr.Process) bool {
 			return true
 		}
 	}
-	if claudeVersionName(p.Name) {
+	if host.ClaudeVersionName(p.Name) {
 		return true
 	}
 	started := p.Argv0
@@ -464,19 +464,6 @@ func rawHerdrProcessIsClaude(p herdr.Process) bool {
 		started = p.Argv[0]
 	}
 	return strings.Contains(strings.ToLower(p.Name), "claude") || strings.Contains(strings.ToLower(filepath.Base(started)), "claude")
-}
-
-func claudeVersionName(name string) bool {
-	parts := strings.Split(name, ".")
-	if len(parts) < 3 {
-		return false
-	}
-	for _, part := range parts {
-		if part == "" || strings.Trim(part, "0123456789") != "" {
-			return false
-		}
-	}
-	return true
 }
 
 func (n *Node) paneForegroundProcesses(ctx context.Context, pane string) ([]herdr.Process, pidNSState, string, error) {

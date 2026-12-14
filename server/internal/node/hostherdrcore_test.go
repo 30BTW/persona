@@ -748,23 +748,19 @@ func TestHerdrCoreWrapperForegroundOnUnix(t *testing.T) {
 // herdr-core pane and workspace, PaneProcesses returns claude's pid first, and Prompt succeeds (#18630).
 func TestHerdrCoreHostBindsWrappedClaudeSession(t *testing.T) {
 	n, _, hc, home := hcNode(t)
-	const (
-		shellPID   = 255517
-		wrapperPID = 260927
-		claudePID  = 261033
-	)
-	hch := &herdrCoreHost{
-		c: &herdrcore.Client{Socket: hc.sock},
-		listProcs: func(context.Context) (map[int]proc, error) {
-			return map[int]proc{
-				shellPID:   {cmd: "bash"},
-				wrapperPID: {ppid: shellPID, cmd: "bash"},
-				claudePID:  {ppid: wrapperPID, cmd: "claude"},
-			}, nil
-		},
+	const shellPID, wrapperPID, agentPID = 255517, 260927, 261033
+	wrapped := func(cmd string) *herdrCoreHost {
+		procs := map[int]proc{
+			shellPID: {cmd: "bash"}, wrapperPID: {ppid: shellPID, cmd: "bash"},
+			wrapperPID + 1: {ppid: wrapperPID, cmd: "bwrap"},
+			agentPID:       {ppid: wrapperPID + 1, cmd: cmd},
+		}
+		return &herdrCoreHost{c: &herdrcore.Client{Socket: hc.sock},
+			listProcs: func(context.Context) (map[int]proc, error) { return procs, nil }}
 	}
+	hch := wrapped("claude")
 	n.hosts = host.NewRegistry(hch)
-	writeClaudePID(t, home, claudePID, sidA)
+	writeClaudePID(t, home, agentPID, sidA)
 	writeTranscript(t, home, hcCwd, sidA, time.Now().Add(-time.Minute), `{"type":"custom-title","customTitle":"Wrapped session"}`)
 	term := hcTerminal("t15", "claude-code", "done", wrapperPID, "bash", hcCwd, "S1", "T1", "proj / 1")
 	term["pid"] = shellPID
@@ -786,15 +782,15 @@ func TestHerdrCoreHostBindsWrappedClaudeSession(t *testing.T) {
 	if s.Host != host.HerdrCore || s.PaneID != "herdr-core:t15" || s.SpaceName != "proj" {
 		t.Errorf("wrapped session = host:%q pane:%q space:%q, want herdr-core / herdr-core:t15 / proj", s.Host, s.PaneID, s.SpaceName)
 	}
-	pids, err := hch.PaneProcesses(context.Background(), host.PaneRef{Kind: host.HerdrCore, ID: "t15"})
-	if err != nil {
-		t.Fatalf("PaneProcesses: %v", err)
-	}
-	if len(pids) == 0 || pids[0] != claudePID {
-		t.Errorf("PaneProcesses = %v, want first pid %d", pids, claudePID)
-	}
-	if err := hch.Prompt(context.Background(), host.PaneRef{Kind: host.HerdrCore, ID: "t15"}, "continue"); err != nil {
+	pane := host.PaneRef{Kind: host.HerdrCore, ID: "t15"}
+	if err := hch.Prompt(context.Background(), pane, "continue"); err != nil {
 		t.Errorf("Prompt on wrapped terminal failed: %v", err)
+	}
+	for _, cmd := range []string{"claude", "agy", "codex", "traex", "omp", "2.1.330"} {
+		pids, err := wrapped(cmd).PaneProcesses(context.Background(), pane)
+		if err != nil || len(pids) != 2 || pids[0] != agentPID || pids[1] != shellPID {
+			t.Errorf("%s: PaneProcesses = %v, %v, want [%d %d]", cmd, pids, err, agentPID, shellPID)
+		}
 	}
 }
 

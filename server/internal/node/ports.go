@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -498,10 +499,25 @@ func scanListeners(ctx context.Context, procs map[int]proc, roots map[string][]i
 	var err error
 	owners := map[int]string{} // pid -> pane
 	var all []int
+	var children map[int][]int
 	for pane, pids := range roots {
-		agent := 0
-		if len(pids) > 0 {
-			agent = pids[0] // claude / codex itself: its own sockets (IDE bridges, MCP) are not the agent's servers
+		if len(pids) == 0 {
+			continue
+		}
+		agent := pids[0]
+		// A cached foreground group may contain only the wrapper. Resolve its
+		// nearest Agent each scan, without searching unrelated processes on the tty.
+		if lead, ok := procs[agent]; ok && host.AgentProgram(lead.cmd) == "" && !host.ClaudeVersionName(lead.cmd) {
+			if children == nil {
+				children = procChildren(procs)
+			}
+			if pid := agentBelow(procs, children, agent); pid != 0 {
+				agent = pid
+				// Windows also excludes the first PID during environment attribution.
+				if runtime.GOOS == "windows" {
+					roots[pane] = append([]int{pid}, pids...)
+				}
+			}
 		}
 		for pid := range owned(pids, procs) {
 			if pid == agent {

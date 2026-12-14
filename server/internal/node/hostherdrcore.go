@@ -346,8 +346,7 @@ func (h *herdrCoreHost) Close(ctx context.Context, pane host.PaneRef, _, _ strin
 	return nil
 }
 
-// PaneProcesses: the terminal's foreground process (claude's own pid, which names its sessions/<pid>.json), then its
-// first process.
+// PaneProcesses returns the foreground PID resolved by agentForegrounds, then the terminal's initial PID.
 func (h *herdrCoreHost) PaneProcesses(ctx context.Context, pane host.PaneRef) ([]int, error) {
 	t, err := h.get(ctx, pane.ID)
 	if err != nil {
@@ -450,10 +449,10 @@ func fromTerminal(t herdrcore.Terminal) host.Agent {
 	}
 	fgAgent := ""
 	if len(t.Foreground.Argv) > 0 {
-		fgAgent = hcAgentProgram(t.Foreground.Argv[0])
+		fgAgent = host.AgentProgram(t.Foreground.Argv[0])
 	}
 	if fgAgent == "" && t.Foreground.Name != "" {
-		fgAgent = hcAgentProgram(t.Foreground.Name)
+		fgAgent = host.AgentProgram(t.Foreground.Name)
 	}
 	a.OSC7501 = hcProgramStatus(t.Status)
 	if t.Status != nil && t.Status.App != "" {
@@ -499,21 +498,6 @@ func withAgyPresence(a host.Agent, fg *herdrcore.Foreground) host.Agent {
 		a.AgentSession = agyPresenceSession(fg.Pid)
 	}
 	return a
-}
-
-// hcAgentProgram is the agent a program name or path is ("claude", "codex", "agy", "traex", also with .exe), else "".
-func hcAgentProgram(name string) string {
-	switch strings.ToLower(strings.TrimSuffix(filepath.Base(name), ".exe")) {
-	case "claude":
-		return "claude"
-	case "codex":
-		return "codex"
-	case agyAgent:
-		return agyAgent
-	case "traex", "traecli", "trae-cli", "trae_cli":
-		return traexAgent
-	}
-	return ""
 }
 
 // shells are the programs a terminal returns to when its agent exits.
