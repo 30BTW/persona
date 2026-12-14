@@ -1,16 +1,19 @@
 package persona.core.domain.models
 
 import persona.core.contracts.AgentState
+import persona.core.contracts.ModelNames
 import persona.core.contracts.PaseoAgent
 import persona.core.contracts.Session
 import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.AgentModel
 import persona.core.contracts.api.LauncherModels
+import persona.core.contracts.api.launcherExplicitModel
 import persona.core.contracts.generated.ReasonBackground
 import persona.core.domain.sort.canChangeEffortOnly
 import persona.core.domain.sort.canChangeModes
 import persona.core.domain.sort.canSend
 import persona.core.domain.sort.hasSource
+import java.util.Locale
 
 /** One launcher's model list as read: [read] once an answer came ([list] null from an older hub without lists). */
 data class ModelList(
@@ -169,33 +172,93 @@ object AgentModelPanel {
         ?.takeIf { it.launcher.isNotEmpty() && it.launcher != launcher(s) }
         ?.agent?.takeIf { it.isNotBlank() && engineId(it) != engine(s) }?.let(::engineId)
 
+    /** The synthetic catalog entry that stands for following the launcher's own default (e.g. Claude Code's `default`). */
+    const val LAUNCHER_DEFAULT_MODEL_ID = "default"
+
+    /**
+     * The model an Agent's pill and panel name (#26575 / #26534 / #27373): the one requested/picked, never what a
+     * gateway echoed in [Session.model]. `requestedModel` is authoritative when non-null (`""` means launcher default);
+     * null means an older node or observed session, falling back to [Session.model].
+     */
+    fun sessionDisplayModel(s: Session): String? =
+        if (s.requestedModel != null) s.requestedModel else s.model
+
     /** The model a launcher runs given none ([AgentModel.isDefault]). */
     fun defaultModel(models: List<AgentModel>): AgentModel? = models.firstOrNull { it.isDefault }
 
-    /** The row of [models] the session runs: the one its model names (the default entry only when no other does); none reported: the default entry. */
+    /**
+     * The row of [models] the session runs: exact match (any case) first across id/resolved/aliases,
+     * else [ModelPanel.isCurrentModel]; the default entry only when no other row matches; empty/null selects default.
+     */
     fun currentModelRow(models: List<AgentModel>, model: String?): AgentModel? {
         if (model.isNullOrEmpty()) return defaultModel(models)
-        val hits = models.filter { ModelPanel.isCurrentModel(it.id, it.resolved, model, it.aliases) }
+        val c = model.lowercase(Locale.ROOT)
+        val exact = models.filter { m ->
+            m.id.lowercase(Locale.ROOT) == c ||
+                m.resolved?.lowercase(Locale.ROOT) == c ||
+                m.aliases.any { it.lowercase(Locale.ROOT) == c }
+        }
+        val hits = exact.ifEmpty { models.filter { ModelPanel.isCurrentModel(it.id, it.resolved, model, it.aliases) } }
         return hits.firstOrNull { !it.isDefault } ?: hits.firstOrNull()
     }
 
-    /** A model id said briefly where no list names it: Claude's as "Opus 5.5", GPT's as their list would, a gateway's path without its vendor. */
-    fun modelLabel(id: String): String = persona.core.domain.lines.ModelChanges.replyModelName(id)
+    /** A model id said briefly where no list names it (#26575 / #26534): friendly display name via [ModelNames.display]. */
+    fun modelLabel(id: String): String {
+        val trimmed = id.trim()
+        return ModelNames.display(trimmed).ifEmpty { trimmed }
+    }
+
+    private fun listedName(list: LauncherModels?, id: String): String {
+        val concrete = list?.models.orEmpty().filterNot { it.id == LAUNCHER_DEFAULT_MODEL_ID }
+        return currentModelRow(concrete, id)?.label ?: modelLabel(id)
+    }
+
+    /**
+     * What a launcher runs when no model is given, by friendly name (`""` when unknown), mirroring
+     * `web/src/lib/session-models.ts` `defaultRunsName`.
+     */
+    fun defaultRunsName(list: LauncherModels?, fixed: String? = null, followed: String? = null): String {
+        if (list?.locked != null) return fixed?.takeIf(String::isNotBlank)?.let(::modelLabel).orEmpty()
+        if (!followed.isNullOrBlank()) return listedName(list, followed)
+        val d = list?.let { defaultModel(it.models) } ?: return fixed?.takeIf(String::isNotBlank)?.let(::modelLabel).orEmpty()
+        val resolved = d.resolved
+        if (!resolved.isNullOrBlank()) return listedName(list, resolved)
+        return if (d.id == LAUNCHER_DEFAULT_MODEL_ID) "" else d.label
+    }
 
     /** A model of a list as a panel row ([listed] false: the model that runs, which its list doesn't name). */
-    private fun panelModel(m: AgentModel, engine: String, current: Boolean, s: Session, listed: Boolean = true): PanelModel = PanelModel(
-        id = m.id, name = m.label, description = m.description?.takeIf(String::isNotBlank), resolved = m.resolved?.takeIf(String::isNotBlank),
-        aliases = m.aliases,
-        efforts = when {
-            current && s.efforts.isNotEmpty() -> s.efforts
-            listed && !m.custom -> m.selectableEfforts
-            engine == "claude" -> CLAUDE_EFFORTS
-            else -> emptyList()
-        },
-        sessionEffortOnly = current && s.sourceKind == "claude_desktop",
-        defaultEffort = m.defaultEffort?.takeIf(String::isNotBlank), custom = m.custom, providerDefault = m.isDefault,
-        speeds = if (current && SessionSpeed.canSwitch(s)) SessionSpeed.options(s) else emptyList(),
-    )
+    private fun panelModel(
+        m: AgentModel,
+        engine: String,
+        current: Boolean,
+        s: Session,
+        listed: Boolean = true,
+        list: LauncherModels? = null,
+        fixed: String? = null,
+    ): PanelModel {
+        val defaultEntry = m.id == LAUNCHER_DEFAULT_MODEL_ID && !m.custom
+        val runs = if (defaultEntry) defaultRunsName(list, fixed = fixed).takeIf(String::isNotEmpty) else null
+        return PanelModel(
+            id = m.id,
+            name = m.label,
+            description = m.description?.takeIf(String::isNotBlank),
+            resolved = m.resolved?.takeIf(String::isNotBlank),
+            aliases = m.aliases,
+            efforts = when {
+                current && s.efforts.isNotEmpty() -> s.efforts
+                listed && !m.custom -> m.selectableEfforts
+                engine == "claude" -> CLAUDE_EFFORTS
+                else -> emptyList()
+            },
+            sessionEffortOnly = current && s.sourceKind == "claude_desktop",
+            defaultEffort = m.defaultEffort?.takeIf(String::isNotBlank),
+            custom = m.custom,
+            providerDefault = m.isDefault || defaultEntry,
+            speeds = if (current && SessionSpeed.canSwitch(s)) SessionSpeed.options(s) else emptyList(),
+            contextSize = ModelNames.contextSize(m.id).ifEmpty { ModelNames.withoutContextQualifier(m.name).second },
+            runs = runs,
+        )
+    }
 
     /** A typed id reaches the agent: Claude Code or Codex, and a launcher that doesn't pass its own `--model`. */
     fun typedModelOffered(engine: String, list: LauncherModels?): Boolean = (engine == "claude" || engine == "codex") && list?.locked == null
@@ -212,11 +275,14 @@ object AgentModelPanel {
         val all = launchers.orEmpty()
         val names = if (all.any { it.name == own }) all.map { it.name } else listOf(own) + all.map { it.name }
         val ownList = listFor(own).list
-        val row = currentModelRow(ownList?.models.orEmpty(), s.model)
+        val active = sessionDisplayModel(s)
+        val row = if (active == null) null else currentModelRow(ownList?.models.orEmpty(), active)
+        val fallbackModel = active?.takeIf(String::isNotEmpty) ?: s.model?.takeIf(String::isNotEmpty)
         val providers = names.map { name ->
             val e = listFor(name)
             val mine = name == own
             val launcherEntry = all.firstOrNull { it.name == name }
+            val fixed = launcherEntry?.let(::launcherExplicitModel)
             val kind = if (mine) engine else launcherEngine(name, e.list?.agent?.takeIf(String::isNotEmpty) ?: launcherEntry?.agentType)
             val other = !mine && canPickProvider(s, kind, features)
             var models: List<PanelModel>? = null
@@ -225,14 +291,17 @@ object AgentModelPanel {
             if (!e.read) {
                 if (e.error != null) error = e.error else loading = true
                 // the model it runs stays there while its list is read or couldn't be: its Customize still works
-                if (mine && !s.model.isNullOrEmpty()) models = listOf(panelModel(AgentModel(s.model!!, modelLabel(s.model!!)), kind, true, s, listed = false))
+                if (mine && fallbackModel != null) {
+                    models = listOf(panelModel(AgentModel(fallbackModel, modelLabel(fallbackModel)), kind, true, s, listed = false))
+                }
             } else {
-                var list = e.list?.models.orEmpty().map { panelModel(it, kind, mine && it == row, s) }
+                var list = e.list?.models.orEmpty().map { panelModel(it, kind, mine && it == row, s, list = e.list, fixed = fixed) }
                 // a launcher that fixes its own --model takes no model with a switch: its default entry, only
                 if (other && e.list?.locked != null) list = list.filter { it.id == defaultModel(e.list.models)?.id }
                 // the model it runs, when the list doesn't name it
-                if (mine && row == null && !s.model.isNullOrEmpty())
-                    list = list + panelModel(AgentModel(s.model!!, modelLabel(s.model!!)), kind, true, s, listed = false)
+                if (mine && row == null && fallbackModel != null) {
+                    list = list + panelModel(AgentModel(fallbackModel, modelLabel(fallbackModel)), kind, true, s, listed = false)
+                }
                 models = list
             }
             val unavailable = when {
@@ -245,10 +314,12 @@ object AgentModelPanel {
                 locked = mine && modelSwitch && e.list?.locked != null, unavailable = unavailable,
                 typable = (other || (mine && modelSwitch)) && typedModelOffered(kind, e.list))
         }
-        val model = row?.id ?: s.model
+        val model = row?.id ?: fallbackModel
         val ps = s.pendingSwitch?.takeIf { it.launcher.isNotEmpty() && it.launcher != own }
         val state = PanelState(
-            current = model?.takeIf(String::isNotEmpty)?.let { PanelConfig(own, it, s.effort, speed = SessionSpeed.current(s)).clean() },
+            current = model?.takeIf(String::isNotEmpty)?.let {
+                PanelConfig(own, it, ModelPanel.normalizeEffort(s.effort), speed = SessionSpeed.current(s)).clean()
+            },
             pending = ps?.let { PanelConfig(it.launcher, it.model?.takeIf(String::isNotEmpty) ?: defaultModel(listFor(it.launcher).list?.models.orEmpty())?.id.orEmpty(), it.effort).clean() },
             // the models that switch at once: the session's own launcher's
             recommended = if (modelSwitch) listOf(own) else emptyList(),
@@ -279,13 +350,19 @@ object AgentModelPanel {
         }
         val models = listFor(own)?.models.orEmpty()
         val row = models.firstOrNull { it.id == config.model }
-        val current = currentModelRow(models, s.model)
-        val same = if (row != null) row == current || ModelPanel.isCurrentModel(row.id, row.resolved, s.model, row.aliases) else config.model == s.model
+        val active = sessionDisplayModel(s)
+        val current = if (active == null) null else currentModelRow(models, active)
+        val same = if (row != null) {
+            row == current || (!active.isNullOrEmpty() && ModelPanel.isCurrentModel(row.id, row.resolved, active, row.aliases))
+        } else {
+            config.model == active
+        }
         if (!same && (!canSwitchModel(s) || (row == null && ModelPanel.typedModelId(config.model) == null))) return null
+        val currentEffort = ModelPanel.normalizeEffort(s.effort)
         return buildList {
             if (s.pendingSwitch?.launcher?.let { it.isNotEmpty() && it != own } == true) add(ModeStep.Launcher(own, own))
             if (!same) add(ModeStep.Model(config.model))
-            config.effort?.takeIf { it != s.effort }?.let { add(ModeStep.Effort(it)) }
+            ModelPanel.normalizeEffort(config.effort)?.takeIf { it != currentEffort }?.let { add(ModeStep.Effort(it)) }
             if (same) SessionSpeed.step(s, config.effectiveSpeed)?.let { add(it) }
         }
     }
@@ -307,26 +384,46 @@ object AgentModelPanel {
         return listOf(step)
     }
 
-    /** What the pill says: the engine, the launcher and the model the session runs (its list's name once read), the effort. */
+    /** What the pill says: the engine, the launcher and the requested/running model (never a gateway echo), the effort. */
     fun pill(s: Session, own: ModelList, launchers: List<AgentLauncher>?): PillView {
-        val row = currentModelRow(own.list?.models.orEmpty(), s.model)
-        val model = row?.label ?: s.model?.takeIf(String::isNotEmpty)?.let(::modelLabel)
-        return PillView(PillSetup(engine(s), providerName(launcher(s), launchers.orEmpty()), model, s.effort?.takeIf(String::isNotEmpty), SessionSpeed.badge(s)),
-            loading = !own.read && own.loading && model == null, failed = !own.read && own.error != null && model == null)
+        val active = sessionDisplayModel(s)
+        val row = if (active == null) null else currentModelRow(own.list?.models.orEmpty(), active)
+        val fixed = launchers.orEmpty().firstOrNull { it.name == launcher(s) }?.let(::launcherExplicitModel)
+        val runs = if (active == "" && row?.id == LAUNCHER_DEFAULT_MODEL_ID) {
+            defaultRunsName(own.list, fixed = fixed).takeIf(String::isNotEmpty)
+        } else null
+        val model = runs
+            ?: if (active == "" && row == null && !s.model.isNullOrEmpty()) modelLabel(s.model!!)
+            else row?.label ?: active?.takeIf(String::isNotEmpty)?.let(::modelLabel)
+        return PillView(
+            PillSetup(
+                engine(s),
+                providerName(launcher(s), launchers.orEmpty()),
+                model,
+                ModelPanel.normalizeEffort(s.effort),
+                SessionSpeed.badge(s),
+            ),
+            loading = !own.read && own.loading && model == null,
+            failed = !own.read && own.error != null && model == null,
+        )
     }
 
     /**
      * The switch waiting for the next message, as the pill draws it: that launcher, the model picked (its list's name once
-     * read; none picked: its default), the effort picked or the one it runs with now. null: none waits.
+     * read; none picked: what its default runs), the effort picked or the one it runs with now. null: none waits.
      */
     fun pendingPill(s: Session, listFor: (String) -> ModelList, launchers: List<AgentLauncher>?, defaultModelName: String): PillSetup? {
         val ps = s.pendingSwitch?.takeIf { it.launcher.isNotEmpty() && it.launcher != launcher(s) } ?: return null
-        val models = listFor(ps.launcher).list?.models.orEmpty()
+        val list = listFor(ps.launcher).list
+        val models = list?.models.orEmpty()
         val row = currentModelRow(models, ps.model)
         val engine = ps.agent?.takeIf(String::isNotEmpty)?.let(::engineId) ?: engine(s)
-        val model = row?.label ?: ps.model?.takeIf(String::isNotEmpty)?.let(::modelLabel) ?: defaultModelName
-        val effort = ps.effort?.takeIf(String::isNotEmpty) ?: if (engine != engine(s)) row?.defaultEffort else s.effort
-        return PillSetup(engine, providerName(ps.launcher, launchers.orEmpty()), model, effort?.takeIf(String::isNotEmpty))
+        val fixed = launchers.orEmpty().firstOrNull { it.name == ps.launcher }?.let(::launcherExplicitModel)
+        val defaultRuns = if (ps.model.isNullOrEmpty()) defaultRunsName(list, fixed = fixed).takeIf(String::isNotEmpty) else null
+        val model = defaultRuns ?: row?.label ?: ps.model?.takeIf(String::isNotEmpty)?.let(::modelLabel) ?: defaultModelName
+        val effort = ModelPanel.normalizeEffort(ps.effort)
+            ?: ModelPanel.normalizeEffort(if (engine != engine(s)) row?.defaultEffort else s.effort)
+        return PillSetup(engine, providerName(ps.launcher, launchers.orEmpty()), model, effort)
     }
 
     /** A message refused because the switch it was to carry out first could not be (409 with a `switch_*` code): the switch is dropped. */

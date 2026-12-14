@@ -47,7 +47,8 @@ class AgentModelPanelTest {
         }
         assertEquals("", shown(null))
         assertEquals("high", shown("high"))
-        assertEquals("auto", shown("auto"))
+        // #26575: "auto" means the model decides and is never shown as an effort level of its own.
+        assertEquals("", shown("auto"))
     }
 
     @Test fun anotherLauncherIsOffWithoutTheSwitch() {

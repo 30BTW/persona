@@ -579,6 +579,8 @@ private fun OverviewFactGroupRow(
                 },
                 onClick = { copyText(value, res.getString(R.string.chat_info_copied_item, copy)) },
             )
+        } else if (row.multiline) {
+            JRow(row.label, subtitle = value, subtitleLines = 3)
         } else {
             JRow(row.label, value = value)
         }
@@ -642,8 +644,14 @@ internal fun overviewEnvironmentRows(
         add(SessionInfoRow(res.getString(R.string.chat_overview_computer), machine?.displayName ?: GroupKeys.raw(session.machineId)))
         cwd?.let { add(SessionInfoRow(directoryLabel, it, copy = directoryLabel)) }
         branch?.let { add(SessionInfoRow(branchLabel, it, copy = branchLabel)) }
-        info?.model.orSession(session.model)?.let { add(SessionInfoRow(res.getString(R.string.chat_info_model), it)) }
-        info?.launcher.orSession(session.launcher)?.let { add(SessionInfoRow(res.getString(R.string.chat_info_launcher), it)) }
+        pickedModelText(session)?.let { add(SessionInfoRow(res.getString(R.string.chat_info_picked_model), it, multiline = true)) }
+        launcherWithChannel(info?.launcher.orSession(session.launcher), session.modelPick?.channel)?.let {
+            add(SessionInfoRow(res.getString(R.string.chat_info_launcher), it))
+        }
+        val answeredByLabel = res.getString(R.string.chat_info_answered_by)
+        info?.model.orSession(session.model)?.let {
+            add(SessionInfoRow(answeredByLabel, it, copy = answeredByLabel))
+        }
         runtimeStatus(res, session)?.let { add(SessionInfoRow(res.getString(R.string.chat_info_runtime), it)) }
         info?.version?.takeIf(String::isNotBlank)?.let {
             add(SessionInfoRow(if (session.isClaude) "Claude Code" else session.agentLabel, it))
@@ -667,6 +675,9 @@ internal fun overviewEnvironmentRows(
         SessionModes.effortLabel(info?.effort.orSession(session.effort), res)?.let {
             add(SessionInfoRow(res.getString(R.string.chat_info_effort), it))
         }
+        session.contextWindow?.takeIf { it > 0 }?.let { window ->
+            add(SessionInfoRow(res.getString(R.string.chat_info_context_window), res.getString(R.string.chat_info_tokens, formatTokens(window, res))))
+        }
         if (Ultracode.infoShown(session, features)) {
             add(SessionInfoRow(Ultracode.NAME, Ultracode.infoWord(session, res)))
         }
@@ -688,17 +699,17 @@ internal fun overviewContextRows(
             counted -> info!!.contextTokens
             else -> session.contextTokens
         }
-        if (tokens != null && (counted || tokens > 0)) {
-            add(SessionInfoRow(res.getString(R.string.chat_info_context), res.getString(R.string.chat_info_tokens, formatTokens(tokens, res))))
-        }
-        ContextUsage.of(session)?.let { usage ->
+        val usage = ContextUsage.of(tokens, session.contextWindow) ?: ContextUsage.of(session)
+        if (usage != null) {
             add(
                 SessionInfoRow(
-                    res.getString(R.string.chat_info_context_left),
+                    formatContextMeter(res, usage.tokens, usage.window),
                     res.getString(R.string.chat_info_context_left_value, usage.left),
                     usage = usage,
                 ),
             )
+        } else if (tokens != null && (counted || tokens > 0)) {
+            add(SessionInfoRow(res.getString(R.string.chat_info_context), formatContextMeter(res, tokens, null)))
         }
         if (counted && info != null) {
             if (info.compactions > 0) {

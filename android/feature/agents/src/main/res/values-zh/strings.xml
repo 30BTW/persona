@@ -357,7 +357,7 @@
     <string name="agents_model">模型</string>
     <string name="agents_model_locked">不能选择</string>
     <string name="agents_model_default">默认</string>
-    <string name="agents_model_follow_launcher">跟随启动器默认</string>
+    <string name="agents_model_follow_launcher">默认模型</string>
     <string name="agents_model_follow_agents">跟随 Agents 设置</string>
     <string name="agents_model_loading">正在读取模型…</string>
     <string name="agents_model_loading_detail">「%1$s」的模型列表</string>

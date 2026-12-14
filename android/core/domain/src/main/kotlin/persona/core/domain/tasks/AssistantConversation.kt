@@ -88,7 +88,11 @@ data class AssistantConversation(
                 quietRound?.let { id -> quietRoundOf[item.id] = id; quietRounds.getValue(id) += item }
                 round?.let { id -> roundOf[item.id] = id; rounds.getValue(id).second += item }
                 // An upstream refusal (#2528) is the user's to see in Persona's chats too, as on the web.
-                if ((item.role == "system" || item.kind == "notice" || item.kind == "recap") && item.modelRefusal == null) hints += item.id
+                // A silent model_switch notice (#26575) stays until ModelChanges.markReplyModels folds it onto the next reply.
+                if ((item.role == "system" || item.kind == "notice" || item.kind == "recap") &&
+                    item.modelRefusal == null &&
+                    item.modelSwitch == null
+                ) hints += item.id
             }
             if (quietRounds.isNotEmpty()) {
                 val results = items.filter { it.kind == "tool_result" && it.toolUseId != null }.associateBy { it.toolUseId!! }

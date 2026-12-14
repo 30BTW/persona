@@ -869,18 +869,7 @@ private fun segmentTitle(segment: ContextInspectorSegment, res: Resources): Stri
 
 private fun overviewWindowLine(inspection: ContextInspection, res: Resources): String? {
     val reported = inspection.reportedContextTokens ?: return null
-    val window = inspection.contextWindowTokens
-    val pct = inspection.windowUsedPercent
-    return if (window != null && pct != null) {
-        res.getString(
-            R.string.chat_context_inspector_window_summary,
-            formatTokens(reported, res),
-            formatTokens(window, res),
-            pct,
-        )
-    } else {
-        res.getString(R.string.chat_context_inspector_reported_only, formatTokens(reported, res))
-    }
+    return formatContextMeter(res, reported, inspection.contextWindowTokens)
 }
 
 private fun bucketPortionText(bucket: ContextInspectorBucket, res: Resources): String {

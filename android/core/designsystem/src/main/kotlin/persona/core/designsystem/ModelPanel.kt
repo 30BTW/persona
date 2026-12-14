@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -142,7 +143,8 @@ fun JModelPanel(
         Row(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = Tokens.Size.box150 * 3)) {
             Rail(providers, view, query.isNotBlank(), onView = { view = it; query = "" })
             Box(Modifier.width(Tokens.Size.line).fillMaxHeight().background(PersonaTheme.palette.line))
-            ModelList(sections, view, query, state, prefs, onPrefs, words, picking, onPick,
+            ModelList(sections, view, query, state, prefs, onPrefs, words, picking,
+                onPick = { row -> onPick(row.setup) },
                 onCustomize = { customizing = it.key }, live = onApplyCurrent != null || onApplySpeed != null, onReload = onReload,
                 modifier = Modifier.weight(1f), catalog = if (refreshFailure != null) cached?.copy(failure = null) else catalog,
                 onRetryCatalog = onRetryCatalog)
@@ -190,7 +192,7 @@ private fun Rail(providers: List<PanelProvider>, view: PanelView, searching: Boo
 @Composable
 private fun ModelList(
     sections: List<PanelSection>, view: PanelView, query: String, state: PanelState, prefs: PanelPrefs, onPrefs: (PanelPrefs) -> Unit,
-    words: ModelPanelWords, picking: Boolean, onPick: (PanelConfig) -> Unit, onCustomize: (PanelRow) -> Unit, live: Boolean,
+    words: ModelPanelWords, picking: Boolean, onPick: (PanelRow) -> Unit, onCustomize: (PanelRow) -> Unit, live: Boolean,
     onReload: ((String) -> Unit)?, modifier: Modifier, catalog: JLoadable<*>?, onRetryCatalog: (() -> Unit)?,
 ) {
     val palette = PersonaTheme.palette
@@ -223,8 +225,8 @@ private fun ModelList(
                 val customizable = ModelPanel.rowCustomizable(row, state, live)
                 val starred = row.favorite != null || row.starredUid != null ||
                     prefs.favorites.any { it.setup.same(row.setup) }
-                ModelRow(row, second(row, section, view), block, customizable, starred, picking, words,
-                    onPick = { if (block == null && !picking) onPick(row.setup) },
+                ModelRow(row, second(row, section, view, words), block, customizable, starred, picking, words,
+                    onPick = { if (block == null && !picking) onPick(row) },
                     onStar = {
                         val uid = row.favorite?.uid ?: row.starredUid ?: prefs.favorites.firstOrNull { it.setup.same(row.setup) }?.uid
                         onPrefs(if (uid != null) prefs.removeFavorite(uid) else prefs.addFavorite(row.setup, UUID.randomUUID().toString()))
@@ -272,30 +274,44 @@ private fun GroupHeader(section: PanelSection, words: ModelPanelWords, onReload:
     }
 }
 
-/** A row's second line: where it comes from in All, Recent and Favorites, what the model is in a provider's own view. */
+/** A row's single-line description (#26575 #2): localized list description minus "From gateway", else context window, else effort range. */
 @Composable
-private fun second(row: PanelRow, section: PanelSection, view: PanelView): String? = when {
-    row.kind == PanelRow.Kind.Typed -> listOf(row.provider.name, stringResource(R.string.designsystem_modelpanel_use_typed_note)).joinToString(" · ")
-    view is PanelView.Provider -> row.model.description
-    else -> {
-        val detail = if (section.kind == PanelSection.Kind.Provider)
-            row.model.description?.takeIf { it.isNotBlank() } ?: row.model.resolved?.takeIf { it != row.model.id } else null
-        listOfNotNull(row.provider.name, detail).joinToString(" · ")
+private fun second(row: PanelRow, section: PanelSection, view: PanelView, words: ModelPanelWords): String? {
+    val res = LocalResources.current
+    if (row.kind == PanelRow.Kind.Typed) {
+        return listOf(row.provider.name, stringResource(R.string.designsystem_modelpanel_use_typed_note)).joinToString(" · ")
+    }
+    val desc = ModelCopy.rowDescription(row.model, words.effort, res)
+    return when {
+        view is PanelView.Provider || section.kind == PanelSection.Kind.Provider || section.kind == PanelSection.Kind.Recommended -> desc
+        else -> listOfNotNull(row.provider.name, desc).joinToString(" · ").ifEmpty { null }
     }
 }
 
-/** One two-line row (the web's `Row`): the provider's tile, the name, its star and Customize, then the engine and the effort. */
+/** One row (#26575 #2): friendly name, single-line description, real model ID in small monospace, and explicit checkmark when current. */
 @Composable
 private fun ModelRow(
     row: PanelRow, second: String?, block: PanelReason?, customizable: Boolean, starred: Boolean, picking: Boolean,
     words: ModelPanelWords, onPick: () -> Unit, onStar: () -> Unit, onCustomize: () -> Unit,
 ) {
     val palette = PersonaTheme.palette
+    val res = LocalResources.current
     val off = block != null || picking
-    val name = if (row.kind == PanelRow.Kind.Typed) stringResource(R.string.designsystem_modelpanel_use_typed, row.model.id) else row.model.name
+    val isDefaultEntry = row.model.providerDefault && row.model.id == LauncherDefaultModelId && !row.model.custom
+    val name = when {
+        row.kind == PanelRow.Kind.Typed -> stringResource(R.string.designsystem_modelpanel_use_typed, row.model.id)
+        isDefaultEntry -> stringResource(R.string.designsystem_modelpanel_default_row)
+        else -> ModelCopy.localizeModelName(row.model.name, row.model.id, res)
+    }
+    val rawId = when {
+        row.kind == PanelRow.Kind.Typed -> null
+        isDefaultEntry -> row.model.resolved?.takeIf(String::isNotBlank)
+        else -> row.model.resolved?.takeIf { it.isNotBlank() && it != row.model.id } ?: row.model.id.takeIf(String::isNotBlank)
+    }
+    val normalizedEffort = ModelPanel.normalizeEffort(row.shownEffort)
     val effort = when {
-        row.reportsSessionEffort && row.shownEffort.isEmpty() -> stringResource(R.string.designsystem_status_unknown)
-        row.reportsSessionEffort || row.model.efforts.isNotEmpty() -> row.shownEffort.takeIf(String::isNotEmpty)?.let(words.effort)
+        row.reportsSessionEffort && normalizedEffort == null -> stringResource(R.string.designsystem_status_unknown)
+        row.reportsSessionEffort || row.model.efforts.isNotEmpty() -> normalizedEffort?.let(words.effort)
         else -> null
     }
     val rowSpeed = row.setup.effectiveSpeed?.takeUnless { it == SessionSpeed.STANDARD }
@@ -320,24 +336,42 @@ private fun ModelRow(
             Modifier.weight(1f).padding(end = Tokens.Space.xs),
             verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
         ) {
-            Text(
-                name,
-                style = PersonaTheme.type.callout.copy(fontWeight = FontWeight.Medium),
-                color = palette.ink,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle != null || hasMeta) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+            ) {
+                Text(
+                    name,
+                    Modifier.weight(1f, fill = false),
+                    style = PersonaTheme.type.callout.copy(fontWeight = FontWeight.Medium),
+                    color = palette.ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (row.current) {
+                    JIcon(PhIcons.Check, stringResource(R.string.designsystem_selected), size = Tokens.Size.markS, tint = palette.ink)
+                }
+            }
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    style = PersonaTheme.type.micro,
+                    color = palette.ink2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (rawId != null || hasMeta) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
                 ) {
-                    if (subtitle != null) {
+                    if (rawId != null) {
                         Text(
-                            subtitle,
+                            rawId,
                             Modifier.weight(1f, fill = false),
-                            style = PersonaTheme.type.micro,
-                            color = palette.ink2,
+                            style = PersonaTheme.type.codeSmall,
+                            color = palette.ink3,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -404,21 +438,43 @@ private fun SetupPage(
             return@Column
         }
         if (model.efforts.isNotEmpty()) {
-            val index = model.efforts.indexOf(shown).coerceAtLeast(0)
-            Text(stringResource(R.string.designsystem_modelpanel_effort) + " · " + words.effort(model.efforts[index]) +
-                (if (model.efforts[index] == model.defaultEffort) " · " + stringResource(R.string.designsystem_modelpanel_recommended) else ""),
-                style = PersonaTheme.type.callout, color = palette.ink)
-            if (model.efforts.size > 1) {
-                JSlider(index.toFloat(), { value ->
-                    val effort = model.efforts[value.toInt().coerceIn(0, model.efforts.lastIndex)]
-                    if (effort == shown) return@JSlider
-                    if (edit == PanelRow.EffortEdit.Live) onApplyCurrent?.invoke(effort)
-                    else onPrefs(prefs.setOverride(row.provider.id, model.id, PanelOverride(effort = effort)))
-                }, valueRange = 0f..model.efforts.lastIndex.toFloat(), step = 1f,
-                    contentDescription = stringResource(R.string.designsystem_modelpanel_effort))
-                Row {
-                    Text(stringResource(R.string.designsystem_modelpanel_faster), Modifier.weight(1f), style = PersonaTheme.type.micro, color = palette.ink3)
-                    Text(stringResource(R.string.designsystem_modelpanel_smarter), style = PersonaTheme.type.micro, color = palette.ink3)
+            val nowEffort = ModelPanel.normalizeEffort(shown).orEmpty()
+            val showDefaultOption = model.defaultEffort.isNullOrBlank()
+            val defaultWord = stringResource(R.string.designsystem_modelpanel_effort_default)
+            val currentWord = nowEffort.takeIf(String::isNotEmpty)?.let(words.effort) ?: defaultWord
+            Text(
+                stringResource(R.string.designsystem_modelpanel_effort) + " · " + currentWord,
+                style = PersonaTheme.type.callout,
+                color = palette.ink,
+            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                val options = buildList {
+                    if (showDefaultOption) add("")
+                    addAll(model.efforts)
+                }
+                options.forEachIndexed { idx, level ->
+                    val checked = level == nowEffort
+                    val label = if (level.isEmpty()) defaultWord else words.effort(level)
+                    val rec = level.isNotEmpty() && level == model.defaultEffort
+                    JGroupItem(GroupPosition.of(idx, options.size)) {
+                        JRow(
+                            title = label,
+                            modifier = Modifier.semantics { selected = checked },
+                            chevron = false,
+                            titleAccessory = if (rec) ({
+                                JTag(stringResource(R.string.designsystem_modelpanel_recommended))
+                            }) else null,
+                            trailing = if (checked) ({
+                                JIcon(PhIcons.Check, stringResource(R.string.designsystem_selected), tint = palette.ink)
+                            }) else null,
+                            onClick = {
+                                if (checked) return@JRow
+                                if (edit == PanelRow.EffortEdit.Live) onApplyCurrent?.invoke(level)
+                                else if (level.isEmpty()) onPrefs(prefs.resetOverride(row.provider.id, model.id))
+                                else onPrefs(prefs.setOverride(row.provider.id, model.id, PanelOverride(effort = level)))
+                            },
+                        )
+                    }
                 }
             }
         }

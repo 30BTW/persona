@@ -299,8 +299,9 @@ object SessionModes {
 
     fun modeLabel(id: String?, resources: Resources): String? =
         id?.let { mode -> permissionModes.firstOrNull { it.id == mode }?.title(resources) ?: mode }
-    fun effortLabel(id: String?, resources: Resources): String? = id?.let { effort ->
-        (effortLevels.firstOrNull { it.id == effort } ?: codexEffortLevels.firstOrNull { it.id == effort })?.title(resources) ?: effort
+    fun effortLabel(id: String?, resources: Resources): String? {
+        val effort = persona.core.domain.models.ModelPanel.normalizeEffort(id) ?: return null
+        return (effortLevels.firstOrNull { it.id == effort } ?: codexEffortLevels.firstOrNull { it.id == effort })?.title(resources) ?: effort
     }
 }
 
@@ -401,12 +402,20 @@ internal fun chatModeHint(session: Session?, resources: Resources, includeModes:
     // a restart into Allow Everything waits for the turn: said here, the mode above stays the one it runs in (#6513)
     session?.takeIf { includeModes }?.let { SessionModes.pendingNote(it, resources) },
     // Only GPT ids get a model hint: other models keep the composer's existing presentation.
-    session?.model?.let { id -> modelName(id).takeUnless { it == id } },
+    session?.model?.let(::gptModeHint),
 ).takeIf { it.isNotEmpty() }?.joinToString(resources.getString(R.string.chat_modes_hint_separator))
 
 @Composable
 internal fun chatModeHint(session: Session?, includeModes: Boolean = true): String? =
     chatModeHint(session, LocalResources.current, includeModes)
+
+private val gptHintIdRe = Regex("""^gpt-[a-z0-9.]+(?:-[a-z0-9.]+)*$""", RegexOption.IGNORE_CASE)
+
+private fun gptModeHint(id: String): String? {
+    val trimmed = id.trim()
+    if (!gptHintIdRe.matches(trimmed)) return null
+    return modelName(trimmed).takeUnless { it.isBlank() || it == trimmed }
+}
 
 /**
  * The composer's "Mode" button (iOS SessionModeBar): permission mode and effort change on the running session; for

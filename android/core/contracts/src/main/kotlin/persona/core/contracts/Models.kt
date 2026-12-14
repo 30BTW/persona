@@ -713,6 +713,12 @@ data class Session(
     val attached: Boolean = false,
     @SerialName("launcher") val launcher: String? = null,
     @SerialName("model") val model: String? = null,
+    /**
+     * The model this session was last asked to run (started with or picked since, #26534 / #26575):
+     * `""` means the launcher's own default; `null` means an older node or an observed session.
+     * Distinct from [model], which is what the latest reply reported answering with.
+     */
+    @SerialName("requested_model") val requestedModel: String? = null,
     @SerialName("permission_mode") val permissionMode: String? = null,
     /**
      * The agent's process can take Allow Everything while it runs (its start flags put the mode in its cycle, read off the
@@ -1239,6 +1245,11 @@ data class Item(
      * model); null where it does not say (user items, older hubs). The chat marks where the replies' model changes by it.
      */
     val model: String? = null,
+    /**
+     * On a system notice: a silent model switch recorded here (`""` for the launcher default, #26534 / #26575).
+     * Folded onto the following reply's model label rather than drawn as a standalone row. Absent on older hubs.
+     */
+    @SerialName("model_switch") val modelSwitch: String? = null,
     /** What the model requests this item stands for used (#5426). Older hubs omit it. */
     val usage: List<TokenUsage> = emptyList(),
     /**

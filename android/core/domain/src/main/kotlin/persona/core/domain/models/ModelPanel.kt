@@ -1,6 +1,7 @@
 package persona.core.domain.models
 
 import persona.core.contracts.api.AgentModel
+import java.util.Locale
 
 /**
  * The unified model panel's data (#5055; the web's `lib/model-panel.ts` from #5032, after Cindy's model selector;
@@ -31,6 +32,12 @@ data class PanelModel(
     val sessionEffortOnly: Boolean = false,
     /** Ordered live speed choices offered for this model (#14495); empty on older hubs or when unsupported. */
     val speeds: List<SpeedOption> = emptyList(),
+    /** Context window carried by the model id or list name (e.g. `"1M"`); empty when none. */
+    val contextSize: String = "",
+    /** For a provider's Default row: the friendly name of the model it currently runs; null for concrete rows. */
+    val runs: String? = null,
+    /** True when [runs] comes from Model settings rather than the launcher's own default. */
+    val runsFromSettings: Boolean = false,
 )
 
 /** Why a provider's rows can't be picked here, in the words the UI gives each. */
@@ -86,15 +93,15 @@ data class PanelConfig(
     val effectiveSpeed: String? get() = speed?.takeIf(String::isNotEmpty)?.let(SessionSpeed::speedId)
         ?: if (fast == true) SessionSpeed.FAST else null
 
-    /** Without empty parts: no effort rather than "", no Fast rather than false, no empty speed. */
+    /** Without empty parts: no effort rather than "" or "auto", no Fast rather than false, no empty speed. */
     fun clean(): PanelConfig = PanelConfig(
-        provider, model, effort?.takeIf(String::isNotEmpty), fast?.takeIf { it },
+        provider, model, ModelPanel.normalizeEffort(effort), fast?.takeIf { it },
         speed?.takeIf(String::isNotEmpty)?.let(SessionSpeed::speedId),
     )
 
     /** The same setup: provider, model, effort and speed all alike (legacy unset speed equals `standard`). */
     fun same(other: PanelConfig?): Boolean = other != null && provider == other.provider && model == other.model &&
-        effort.orEmpty() == other.effort.orEmpty() &&
+        ModelPanel.normalizeEffort(effort).orEmpty() == ModelPanel.normalizeEffort(other.effort).orEmpty() &&
         (effectiveSpeed ?: SessionSpeed.STANDARD) == (other.effectiveSpeed ?: SessionSpeed.STANDARD)
 }
 
@@ -226,39 +233,101 @@ data class PanelSection(
 }
 
 object ModelPanel {
+    /**
+     * The effort value a session reports when none is explicitly set (#26575 / #26534):
+     * the model decides, never shown as an effort level of its own.
+     */
+    const val AUTO_EFFORT = "auto"
+
+    /** Returns null for blank or [AUTO_EFFORT] values so "auto" is never treated as an explicit effort level. */
+    fun normalizeEffort(effort: String?): String? =
+        effort?.trim()?.takeIf { it.isNotEmpty() && !it.equals(AUTO_EFFORT, ignoreCase = true) }
+
+    /**
+     * Whether two launcher model ids name the same model: equal after trimming, ignoring case and a trailing `[1m]`,
+     * or one is the other's `/` suffix at a boundary (gateway routing prefix). Mirrors `web/src/lib/model-switch.ts`
+     * `sameLauncherModel`.
+     */
+    fun sameLauncherModel(a: String?, b: String?): Boolean {
+        val x = a.orEmpty().trim().lowercase(Locale.ROOT).removeSuffix("[1m]")
+        val y = b.orEmpty().trim().lowercase(Locale.ROOT).removeSuffix("[1m]")
+        if (x.isEmpty() || y.isEmpty()) return false
+        if (x == y) return true
+        return ('/' in x && x.endsWith("/$y")) || ('/' in y && y.endsWith("/$x"))
+    }
+
     /** Whether [model] of [provider] runs now ([current]): the row named exactly what runs when its list has one, else one an alias stands for. */
     fun runsNow(provider: PanelProvider, model: PanelModel, current: PanelConfig?): Boolean {
         if (current == null || current.provider != provider.id) return false
-        val want = current.model.lowercase()
-        if (provider.models.orEmpty().any { it.id.lowercase() == want }) return model.id.lowercase() == want
+        val want = current.model.lowercase(Locale.ROOT)
+        if (provider.models.orEmpty().any { it.id.lowercase(Locale.ROOT) == want }) return model.id.lowercase(Locale.ROOT) == want
         return isCurrentModel(model.id, model.resolved, current.model, model.aliases)
     }
 
     /** Whether a model ([id], the model it stands for [resolved], or a folded [aliases] spelling) is [current], in any case. */
     fun isCurrentModel(id: String, resolved: String?, current: String?, aliases: List<String> = emptyList()): Boolean {
-        val c = current?.lowercase() ?: return false
-        return id.lowercase() == c || resolved?.lowercase() == c || aliases.any { it.lowercase() == c }
+        if (current.isNullOrBlank()) return false
+        return sameLauncherModel(current, id) ||
+            sameLauncherModel(current, resolved) ||
+            aliases.any { sameLauncherModel(current, it) }
     }
 
-    private fun takes(model: PanelModel, effort: String?) = effort?.takeIf { it.isNotEmpty() && it in model.efforts }
+    private fun takes(model: PanelModel, effort: String?): String? {
+        val normalized = normalizeEffort(effort) ?: return null
+        return normalized.takeIf { it in model.efforts }
+    }
     private fun takesSpeed(model: PanelModel, speed: String?) = speed?.takeIf { s -> s.isNotEmpty() && model.speeds.any { it.id == s } }
 
     /**
      * The setup a model's row stands for, and what picking it sends. The model that runs now shows what runs (its
-     * effort, else its override's unless the chat hasn't started); any other its override's effort, else the effort
-     * running now when it takes it, else none (its own default). Speed only where the model offers it: as it runs
-     * (defaulting to `standard` when unreported), or its override.
+     * effort, else its override's unless the chat hasn't started); any other its override's effort, else in a running
+     * chat the effort running now when it takes it (#26575 / #26534), else none (its own default). Speed only where
+     * the model offers it: as it runs (defaulting to `standard` when unreported), or its override.
      */
     fun rowSetup(provider: PanelProvider, model: PanelModel, state: PanelState, override: PanelOverride?): PanelConfig {
         val current = state.current
         val now = runsNow(provider, model, current)
-        val effort = if (now && model.sessionEffortOnly) current?.effort
-            else if (now) takes(model, current?.effort) ?: (if (state.starting) null else takes(model, override?.effort))
-            else takes(model, override?.effort) ?: takes(model, current?.effort)
+        val currentEffort = normalizeEffort(current?.effort)
+        val kept = if (state.starting) null else currentEffort
+        val effort = if (now && model.sessionEffortOnly) currentEffort
+            else if (now) takes(model, currentEffort) ?: (if (state.starting) null else takes(model, override?.effort))
+            else takes(model, override?.effort) ?: takes(model, kept)
         val fast = if (now) current?.fast else override?.fast
         val speed = if (now) takesSpeed(model, current?.effectiveSpeed ?: SessionSpeed.STANDARD)
             else takesSpeed(model, override?.effectiveSpeed)
         return PanelConfig(provider.id, model.id, effort, fast, speed).clean()
+    }
+
+    /**
+     * True when picking [row] in a running chat switches models and drops the session's current thinking effort
+     * because the target model does not support it (#26575 #5).
+     */
+    fun effortNotKept(row: PanelRow, state: PanelState, running: Boolean = !state.starting): Boolean {
+        if (!running || row.current || state.starting) return false
+        val was = normalizeEffort(state.current?.effort) ?: return false
+        return normalizeEffort(row.setup.effort) == null && was !in row.model.efforts
+    }
+
+    /**
+     * Returns `(modelDisplayName, droppedEffort)` when applying [config] in a running chat switches models and drops
+     * the session's current thinking effort because the target model does not support it (#26575 #5). Returns `null`
+     * for non-running / starting chats, same-model picks, kept/overridden efforts, or when the target supports it.
+     */
+    fun effortNotKept(
+        config: PanelConfig,
+        providers: List<PanelProvider>,
+        state: PanelState,
+        running: Boolean = !state.starting,
+    ): Pair<String, String>? {
+        if (!running || state.starting) return null
+        val was = normalizeEffort(state.current?.effort) ?: return null
+        if (normalizeEffort(config.effort) != null) return null
+        val provider = providers.firstOrNull { it.id == config.provider } ?: return null
+        val target = provider.models.orEmpty().firstOrNull {
+            it.id == config.model || sameLauncherModel(it.id, config.model)
+        } ?: return null
+        if (runsNow(provider, target, state.current) || was in target.efforts) return null
+        return (target.runs ?: target.name) to was
     }
 
     /** A saved copy as it applies to the model now: an effort or speed it no longer takes is left out. A list not read yet keeps the copy. */
@@ -269,8 +338,9 @@ object ModelPanel {
             takesSpeed(model, copy.effectiveSpeed ?: SessionSpeed.STANDARD),
         ).clean()
 
-    /** The effort a setup runs at: its own, else the model's default (the row and the slider show this). */
-    fun shownEffort(setup: PanelConfig, model: PanelModel): String = setup.effort ?: model.defaultEffort.orEmpty()
+    /** The effort a setup runs at: its own, else the model's default (never "auto"). */
+    fun shownEffort(setup: PanelConfig, model: PanelModel): String =
+        normalizeEffort(setup.effort) ?: normalizeEffort(model.defaultEffort) ?: ""
 
     /**
      * Why a row of [provider] can't be picked now (null: it can): the chat is busy, the provider can't take a pick here,

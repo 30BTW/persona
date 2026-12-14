@@ -16,6 +16,8 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -65,7 +67,8 @@ class NewAgentModelSheetTest {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
         }
-        rule.onNodeWithText("Team Relay · claude-fable-5-2").assertExists()
+        rule.onAllNodesWithText("Team Relay", substring = true).onFirst().assertExists()
+        rule.onNodeWithText("claude-fable-5-2").assertExists()
     }
 
     @Test fun followDefaultAndPinnedCurrentDefaultRowStatesAreDistinct() {
@@ -102,7 +105,7 @@ class NewAgentModelSheetTest {
         }
         // Synthetic placeholder "default" is excluded from concrete rows, while concrete isDefault "gpt-5.5" is shown with badge.
         rule.onNodeWithTag("modelSheet.row.default").assertIsDisplayed().assertIsSelected()
-        rule.onNodeWithText("Follow launcher default").assertIsDisplayed()
+        rule.onNodeWithText("Default model").assertIsDisplayed()
         rule.onNodeWithTag("modelSheet.row.gpt-5.5").assertIsDisplayed().assertIsNotSelected()
         rule.onNodeWithText("Current default").assertIsDisplayed()
         rule.onNodeWithTag("modelSheet.row.gpt-5.5-mini").assertIsDisplayed().assertIsNotSelected()

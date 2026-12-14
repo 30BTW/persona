@@ -152,8 +152,8 @@ class PersonaModelPanelTest {
         val picked = chat.copy(modelPick = ModelPick("team"))
         val setup = PersonaModelPanel.setup(of(picked), info)
         val pill = PersonaModelPanel.pill(of(picked), setup, info, read("team"))
-        // no list names it: the model it is set up with, said briefly
-        assertEquals(PillSetup("claude", "Team API", "sonnet", "high"), pill.setup)
+        // no list names it: the model it is set up with, formatted friendly
+        assertEquals(PillSetup("claude", "Team API", "Sonnet", "high"), pill.setup)
         val main = PersonaModelPanel.pill(of(chat, main = true), PersonaModelPanel.setup(of(chat, main = true), info), info, read("claude"))
         assertEquals(PillSetup("claude", "Claude Code", "Opus 5.5", "high"), main.setup)
     }

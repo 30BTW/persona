@@ -1,16 +1,22 @@
 package persona.core.designsystem
 
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import persona.core.contracts.ModelNames
 import persona.core.contracts.api.AgentModel
 import persona.core.contracts.api.modelName
 import persona.core.designsystem.icons.PhIcons
@@ -50,8 +56,9 @@ fun JModelSheet(
     acceptsCustomId: (String) -> Boolean = { true },
     suggestCustomId: ((String) -> String?)? = null,
     /** Context-specific label for the follow-default row (`""` selection). */
-    defaultLabel: String = stringResource(R.string.designsystem_model_default),
+    defaultLabel: String = stringResource(R.string.designsystem_modelpanel_default_row),
 ) {
+    val res = LocalResources.current
     var query by remember { mutableStateOf(initialQuery) }
     val shown = remember(models, query) {
         models.filter { it.id != LauncherDefaultModelId && it.matches(query) }.distinctBy { it.id }
@@ -132,11 +139,24 @@ fun JModelSheet(
             itemsIndexed(shown, key = { _, model -> model.id }) { index, model ->
                 val isSelected = selected.isNotEmpty() && (model.id == selected || selected in model.aliases)
                 val badge = if (model.isDefault && !model.custom) currentDefaultBadge else null
+                val rowDesc = ModelCopy.rowDescription(
+                    id = model.id,
+                    name = model.name,
+                    description = model.description,
+                    contextSize = ModelNames.contextSize(model.id).ifEmpty { ModelNames.withoutContextQualifier(model.name).second },
+                    efforts = model.selectableEfforts,
+                    providerDefault = false,
+                    runs = null,
+                    runsFromSettings = false,
+                    effortLabel = { it.replaceFirstChar(Char::uppercaseChar) },
+                    res = res,
+                )
                 JGroupItem(GroupPosition.of(index, shown.size)) {
                     ModelChoice(
-                        title = model.label,
+                        title = ModelCopy.localizeModelName(model.label, model.id, res),
                         detail = model.detailLine(),
-                        description = model.description,
+                        description = rowDesc,
+                        modelId = model.detailLine() ?: model.id,
                         selected = isSelected,
                         owner = owner,
                         badge = badge,
@@ -169,21 +189,50 @@ private fun ModelChoice(
     selected: Boolean,
     owner: String? = null,
     badge: String? = null,
+    modelId: String? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    JRow(
-        title,
-        modifier = modifier.semantics { this.selected = selected },
-        subtitle = listOfNotNull(launcherModelRowDetail(owner, detail), description?.takeIf { it.isNotBlank() }).joinToString("\n").ifEmpty { null },
-        subtitleLines = 3,
-        chevron = false,
-        titleAccessory = badge?.let { label ->
-            { JTag(label, Modifier.testTag("modelSheet.currentDefault")) }
-        },
-        onClick = onClick,
-        trailing = if (selected) ({ JIcon(PhIcons.Check, stringResource(R.string.designsystem_selected), tint = PersonaTheme.palette.ink) }) else null,
-    )
+    if (modelId == null) {
+        JRow(
+            title,
+            modifier = modifier.semantics { this.selected = selected },
+            subtitle = listOfNotNull(launcherModelRowDetail(owner, detail), description?.takeIf { it.isNotBlank() }).joinToString("\n").ifEmpty { null },
+            subtitleLines = 3,
+            chevron = false,
+            titleAccessory = badge?.let { label ->
+                { JTag(label, Modifier.testTag("modelSheet.currentDefault")) }
+            },
+            onClick = onClick,
+            trailing = if (selected) ({ JIcon(PhIcons.Check, stringResource(R.string.designsystem_selected), tint = PersonaTheme.palette.ink) }) else null,
+        )
+        return
+    }
+    val palette = PersonaTheme.palette
+    val descLine = listOfNotNull(owner?.trim()?.takeIf(String::isNotEmpty), description?.takeIf(String::isNotBlank)).joinToString(" · ")
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = rowPadding, vertical = Tokens.Space.m),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+                Text(title, style = PersonaTheme.type.body, color = palette.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                badge?.let { JTag(it, Modifier.testTag("modelSheet.currentDefault")) }
+            }
+            if (descLine.isNotEmpty()) {
+                Text(descLine, style = PersonaTheme.type.caption, color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(modelId, style = PersonaTheme.type.codeSmall, color = palette.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (selected) {
+            JIcon(PhIcons.Check, stringResource(R.string.designsystem_selected), tint = palette.ink)
+        }
+    }
 }
 
 /** A model row keeps its launcher's name beside the model detail, never instead of it. */

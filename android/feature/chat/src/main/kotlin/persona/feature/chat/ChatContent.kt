@@ -605,6 +605,12 @@ internal fun ChatLineContent(
                     if (!hideCloseout || !onlyCloseout(shownUpdate?.text ?: shownItem.text, cut = shownItem.fullSize != null)) {
                         CompositionLocalProvider(LocalHoldWholeReply provides holdWholeReply) {
                             MessageContent(shownItem, false, shownUpdate, boxed = true, hideCloseout = hideCloseout) { target ->
+                                val isLiveReply = shownUpdate?.streaming == true || LocalLiveAnswerId.current == shownItem.id
+                                if (!isLiveReply && !LocalInPicture.current) {
+                                    LocalReplyModels.current[shownItem.id]?.let { rm ->
+                                        ReplyModelLabel(model = rm, anchorId = shownItem.id)
+                                    }
+                                }
                                 ReplyActionFooter(shownItem, target, streaming = shownUpdate?.streaming == true,
                                     usage = LocalReplyUsage.current[shownItem.id])
                             }
@@ -688,6 +694,11 @@ internal fun ChatLineContent(
                 spokenTrailing = workingLabel,
                 onTerminal = onTerminal?.takeIf { ChatTerminalPlaces.onWorkLine(line.live, PersonaTheme.style) },
                 terminalLabel = stringResource(R.string.chat_screen_open_terminal)) {}
+            if (!line.live && !LocalInPicture.current) {
+                LocalReplyModels.current[line.id]?.let { rm ->
+                    ReplyModelLabel(model = rm, anchorId = line.id)
+                }
+            }
         }
         // Every open step sits on the work line's rail, the plan and its items too (Glass, iOS's timeline, #4339 C5).
         is ChatLine.Step -> Box(Modifier.fillMaxWidth().workRail(lastWorkStep)) {

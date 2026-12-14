@@ -1,6 +1,7 @@
 package persona.core.contracts.api
 
 import persona.core.contracts.CoreText
+import persona.core.contracts.ModelNames
 import persona.core.contracts.PaseoAgent
 import persona.core.contracts.ServiceTier
 import persona.core.contracts.Session
@@ -235,6 +236,7 @@ data class AgentModel(
     val custom: Boolean = false,
     @SerialName("effort_models") val effortModels: Map<String, String>? = null,
     @SerialName("orchestrator") val orchestrator: OrchestratorSpec? = null,
+    @SerialName("context_window") val contextWindow: Int? = null,
 ) {
     val label: String get() = modelName(id, name)
 
@@ -248,17 +250,18 @@ data class AgentModel(
             ?: id
 }
 
-private val gptModelId = Regex("^gpt-([a-z0-9]+(?:\\.[a-z0-9]+)*(?:-[a-z0-9]+(?:\\.[a-z0-9]+)*)*)$", RegexOption.IGNORE_CASE)
-
-/** Display only: explicit names win, and GPT versions and variants preserve the GPT- prefix and every component. */
+/**
+ * Display only (#26575 / #26534): an explicit list name differing from the ID stays as written minus a trailing
+ * context-window qualifier; an ID named only by itself reads through [ModelNames.display] without gateway routing,
+ * context markers, or snapshot dates.
+ */
 fun modelName(id: String?, name: String? = null): String {
     val raw = id.orEmpty()
-    if (!name.isNullOrBlank() && !name.equals(raw, ignoreCase = true)) return name
-    val label = name?.takeIf { it.isNotBlank() } ?: raw
-    val model = gptModelId.matchEntire(label)?.groupValues?.get(1) ?: return label
-    return "GPT-" + model.split('-').mapIndexed { index, part ->
-        if (index == 0) part else part.replaceFirstChar { it.titlecase(java.util.Locale.ROOT) }
-    }.joinToString(" ")
+    val explicit = name?.trim()?.takeIf(String::isNotEmpty)
+    if (explicit != null && !explicit.equals(raw, ignoreCase = true)) {
+        return ModelNames.withoutContextQualifier(explicit).first
+    }
+    return ModelNames.display(raw).ifEmpty { explicit ?: raw }
 }
 
 @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
@@ -383,9 +386,9 @@ data class PickerTierProfile(val id: String, val name: String)
 fun launcherExplicitModel(launcher: AgentLauncher): String? = launcher.model
     ?.takeUnless { it.isBlank() || it == "默认" } // i18n-ignore: legacy wire value, never displayed
 
-/** The model a launcher names, short. */
+/** The model a launcher names, friendly for display. */
 fun launcherModel(launcher: AgentLauncher): String? = launcherExplicitModel(launcher)
-    ?.substringAfterLast('/')
+    ?.let { id -> ModelNames.display(id).ifEmpty { id.substringAfterLast('/') } }
     ?.takeIf(String::isNotBlank)
 
 /** A purpose's effective setup ([provider] is a launcher's name). */
@@ -395,6 +398,7 @@ data class LauncherDefault(
     val model: String? = null,
     val effort: String? = null,
     val orchestrator: OrchestratorConfig? = null,
+    @SerialName("model_source") val modelSource: String? = null,
 )
 
 /**
