@@ -218,8 +218,8 @@ func TestLimitFallbackTakesTheOwnersNewChat(t *testing.T) {
 	r, _ := newLimitFallbackRig(t)
 	ctx := context.Background()
 	limitRow(r, "new-chat", usageLimitTurn(time.Now().Add(2*time.Hour)))
-	limitRow(r, "new-chat", func(row *proto.Session) { row.Archived = false })
 	now := time.Now()
+	r.s.availability().AvailInput("server", "new-chat", availability.RoundOther, now) // known, as its node's list makes it
 	r.s.availability().AvailTurnStarted("server", "new-chat", true, now)
 	r.s.availability().AvailTurnEnded(ctx, "server", "new-chat", now)
 	r.s.limitFallbackTurnSettled(ctx, "server", "new-chat")
