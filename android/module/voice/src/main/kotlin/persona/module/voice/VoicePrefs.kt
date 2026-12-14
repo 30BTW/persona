@@ -24,13 +24,26 @@ internal class VoicePrefs(
     @Synchronized
     fun voice(extension: String, manager: String? = null): String? = read()[key(extension, manager, defaultManager())]
 
+    /** Device-local avatar display mode (`Full` / `Side` / `Voice`); null when not explicitly chosen yet. */
+    @Synchronized
+    fun avatarMode(): VoiceAvatarMode? = VoiceAvatarMode.fromWire(read()[AvatarModeKey])
+
+    /** Persists [mode] in the same pairing-scoped preferences file while its directory exists. */
+    @Synchronized
+    fun setAvatarMode(mode: VoiceAvatarMode) {
+        write(read() + (AvatarModeKey to mode.wireValue))
+    }
+
     /** Writes only while the pairing's directory exists: never recreates a pairing that was just erased. */
     @Synchronized
     fun setVoice(extension: String, voice: String, manager: String? = null) {
+        write(read() + (key(extension, manager, defaultManager()) to voice))
+    }
+
+    private fun write(entries: Map<String, String>) {
         val directory = file.parentFile ?: return
         if (!directory.isDirectory) return
-        val voices = read() + (key(extension, manager, defaultManager()) to voice)
-        val text = JsonObject(voices.mapValues { JsonPrimitive(it.value) }).toString()
+        val text = JsonObject(entries.mapValues { JsonPrimitive(it.value) }).toString()
         val temporary = File(directory, "${file.name}.tmp")
         try {
             temporary.writeText(text)
@@ -47,6 +60,8 @@ internal class VoicePrefs(
     }.getOrDefault(emptyMap())
 
     companion object {
+        private const val AvatarModeKey = "__avatar_mode__"
+
         /** The file of the pairing [identity] (its scope path, `<hub>/<generation>`) under the app's [filesDir]. */
         fun of(
             filesDir: File,

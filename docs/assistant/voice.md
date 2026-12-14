@@ -21,7 +21,7 @@ Phase one is done and this document follows the code; how it was split into issu
 
 **Current state**
 
-- The hub has built-in voice extension `personad voice` (`server/internal/modules/voice`), supporting GPT-Live's `live` and `codex` dialects. Clients: iOS and visionOS (the engine in `apple/Persona/Voice/`, the page's voice in the `voice` module `apple/Modules/Voice/`, docs/apple/ios.md "Modules"; section 6), the web app (6.11) and Android's voice page, which speaks protocol 1 and so always talks to the main chat.
+- The hub has built-in voice extension `personad voice` (`server/internal/modules/voice`), supporting GPT-Live's `live` and `codex` dialects. Clients: iOS and visionOS (the engine in `apple/Persona/Voice/`, the page's voice in the `voice` module `apple/Modules/Voice/`, docs/apple/ios.md "Modules"; section 6), the web app (6.11) and Android's voice page (`android/module/voice/`), which probes `GET /info`, negotiates protocol 2 bound to the main chat with the live talking-head avatar (Opus audio, H.264 video, poster and display modes; #31058), and falls back to protocol 1 on older extensions.
 - Since #3502, the extension speaks protocol 2 (`GET /info` returns `protocol: 2`, `features`): `start` with `protocol: 2` and `target` binds to that chat (main chat, another Persona chat, or any Agent),
   with `run` / `link` frames, 409 mapping and `resend`, `状态：` (status), `停止：` (stop), `回答：` (answer), trimmed `resume`, and an interruption gate. Since #3504, questions are supported (`asks`: `ask` frames, voice answers, only category spoken for approvals),
   and since #3505 the upstream pauses (`suspend`: closed while the target works and the call has been quiet for 60 seconds, back when there is something to say or you speak, `link{paused / waking / live}`, 4.9); `features` is `[target, runs, asks, resume, suspend, speak, speech_gate, meeting, hold, dictation, reply]` (`speak` since #5004: `POST /speak` reads a text aloud outside a call, 4.15; `speech_gate` since #5904: what the user-speech gate held back can be sent anyway, and `start` takes `speech_gate`, 4.4; `meeting` since #3862 phase 4: meeting calls, 4.17; `dictation` since #2083: one unbound, text-only dictation session, 4.18; `reply` since #14932: paired `reply{start / end}` frames on protocol 2 calls when the upstream reports reply boundaries). Protocol 1 frames are unchanged.
@@ -260,7 +260,7 @@ the hub forwards App HTTP / WS unchanged through `/api/v1/bus/relay` to the mana
    - 200 and `protocol >= 2`: show iOS entry;
    - 404 or protocol below 2: **no iOS entry**, because iOS has no protocol 1 client;
    - 503 `assistant_offline` (manager absent): no entry this time; check again on returning to foreground;
-   - Android does not read `/info` and keeps using protocol 1.
+   - Android probes `GET /info` and, when `protocol >= 2` and the main conversation target is available from `GET /api/v1/assistant`, starts protocol 2 bound to the main chat (offering the avatar codecs); extensions without `/info` (404) or below protocol 2 fall back to protocol 1 unchanged (#31058).
 3. The extension sends new frames only when `start` carries `protocol: 2`. Clients without it (Android, #1931) receive no extra frames.
 4. Future features add `features`, not a protocol bump. Phase one: `target`, `runs`, `asks`, `resume`, `suspend`; advertise only implemented ones (#3502 has `target`, `runs`, `resume`; #3504 adds `asks`; #3505 adds `suspend`). #5004 adds `speak`: the extension takes `POST /speak` (4.15), which is not part of a call; an extension without it is older, and the iPhone says meeting answers in its on-device voice then. #5904 adds `speech_gate`: a run the user-speech gate refused (`unprompted`) with a task is kept for a `resend` (the app's "Send Anyway"), and `start` takes `speech_gate` (3.2); an extension without it keeps no such run, so the app offers no button for it, and its settings page shows no switch. #3862 phase 4 adds `meeting`: `start` takes `mode: "meeting"` (4.16); without it the iPhone makes no meeting call and Talk is transcribed on the phone. #9290 adds `hold`: the app's `hold` frame (3.2) pauses the upstream at once and nothing wakes it until the hold is off (4.9); without it the iPhone sends no `hold` and holds a system call on its side only (all-zero frames up, as when muted, and the extension's audio cleared and dropped). #2083 adds `dictation`: a protocol 2 start with `mode: "dictation"` needs no target and returns the same feature list in `ready`, without `target` (4.18). #14932 adds `reply`: protocol 2 calls (not dictation) receive paired `{"type":"reply","state":"start"|"end"}` frames when the upstream reports reply boundaries; older clients ignore unknown frame types, and an older extension without `reply` leaves the client on its silence-window heuristic. #27582 adds `meeting_duplex`: a meeting call's `start` takes `continuous: true` (a server-side meeting bot's always-listening call, with no Talk spans and the `remain_silent` tool); an extension without it ignores `continuous` and runs a push-to-talk meeting call, so the meeting bot ends such a call and says the voice extension needs an update (5.12).
 
@@ -1779,9 +1779,12 @@ calls while the avatar is off.
   the client set to relay-only, or active ICE/TCP with loopback candidates, which the SDK does not expose
   (`docs/lessons/voice.md`, "Avatar"). The avatar runs only where the extension's process is not confined to the
   egress proxy (the built-in never is; a sandboxed package cannot reach the room).
-- **Not in v1**: hosted services' dialects (bitHuman, Beyond Presence, Anam, Simli, Tavus, D-ID), the Android client,
+- **Not in v1**: hosted services' dialects (bitHuman, Beyond Presence, Anam, Simli, Tavus, D-ID),
   `playback_position` sent on to an upstream that truncates, and the official package (5.12) until it is ported from
-  this revision. A crashed extension leaves its room until the room's 4-hour timeout.
+  this revision. A crashed extension leaves its room until the room's 4-hour timeout. Android (#31058) implements the
+  client side of this section in `android/module/voice/` (protocol 2 negotiation to the main chat, `0x01` PCM / `0x02`
+  Opus via `MediaCodec`, `/avatar/ws` H.264 hardware decoding, `clear(gen)`, `avatar_view`, `/avatar/poster` with ETag,
+  portrait aspect-fit layout, and Full screen / Side by side / Voice only modes).
 
 ### 5.14 Pipeline dialect (#32085)
 

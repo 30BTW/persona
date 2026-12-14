@@ -39,10 +39,16 @@ object VoiceModule : PersonaModule {
                 legacy = { "extensions" !in hub.features.value })
         }
         override suspend fun voiceExtension() = api().voiceExtension()
+        override suspend fun info(extensionId: String, manager: String?) = api().info(extensionId, manager)
+        override suspend fun mainTarget(manager: String?) = api().mainTarget(manager)
         override suspend fun voices(extensionId: String, model: String?, manager: String?) = api().voices(extensionId, model, manager)
         override suspend fun models(extensionId: String, manager: String?) = api().models(extensionId, manager)
         override suspend fun modelChoice(extensionId: String, manager: String?) = api().modelChoice(extensionId, manager)
         override fun connect(extensionId: String, listener: VoiceSocketListener, manager: String?) = api().connect(extensionId, listener, manager)
+        override fun connectAvatar(extensionId: String, callToken: String, listener: VoiceSocketListener, manager: String?) =
+            api().connectAvatar(extensionId, callToken, listener, manager)
+        override suspend fun avatarPoster(extensionId: String, version: String?, ifNoneMatch: String?, manager: String?) =
+            api().avatarPoster(extensionId, version, ifNoneMatch, manager)
     })
 
     override fun navEntries(entries: EntryProviderScope<NavKey>, context: ModuleNavContext) {

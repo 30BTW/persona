@@ -56,4 +56,14 @@
     <string name="voice_menu_chat">语音对话</string>
     <string name="voice_demo_unavailable">体验模式没有语音对话</string>
     <string name="voice_speaker_interrupt_hint">轻点「打断」即可停止 Persona 讲话。</string>
+    <string name="voice_avatar_label">数字人</string>
+    <string name="voice_avatar_mode">数字人显示方式</string>
+    <string name="voice_avatar_mode_full">全屏</string>
+    <string name="voice_avatar_mode_side">边看边聊</string>
+    <string name="voice_avatar_mode_voice">只语音</string>
+    <string name="voice_avatar_show">显示数字人</string>
+    <string name="voice_avatar_a11y_live">数字人，实时画面</string>
+    <string name="voice_avatar_a11y_poster">数字人，静态画面</string>
+    <string name="voice_avatar_a11y_starting">数字人，准备中</string>
+    <string name="voice_avatar_a11y_off">数字人已关闭，仅语音</string>
 </resources>

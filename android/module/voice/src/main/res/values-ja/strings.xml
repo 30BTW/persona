@@ -56,4 +56,14 @@
     <string name="voice_menu_chat">音声チャット</string>
     <string name="voice_demo_unavailable">体験モードには音声チャットがありません</string>
     <string name="voice_speaker_interrupt_hint">「中断」をタップすると、Persona の発話を止められます。</string>
+    <string name="voice_avatar_label">アバター</string>
+    <string name="voice_avatar_mode">アバターの表示</string>
+    <string name="voice_avatar_mode_full">全画面</string>
+    <string name="voice_avatar_mode_side">並べて表示</string>
+    <string name="voice_avatar_mode_voice">音声のみ</string>
+    <string name="voice_avatar_show">アバターを表示</string>
+    <string name="voice_avatar_a11y_live">アバター、ライブ映像</string>
+    <string name="voice_avatar_a11y_poster">アバター、静止画</string>
+    <string name="voice_avatar_a11y_starting">アバター、準備中</string>
+    <string name="voice_avatar_a11y_off">アバターオフ、音声のみ</string>
 </resources>

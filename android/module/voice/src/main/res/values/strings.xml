@@ -57,4 +57,14 @@
     <string name="voice_menu_chat">Voice chat</string>
     <string name="voice_demo_unavailable">The demo has no voice chat</string>
     <string name="voice_speaker_interrupt_hint">Tap Interrupt to stop Persona speaking.</string>
+    <string name="voice_avatar_label">Avatar</string>
+    <string name="voice_avatar_mode">Avatar display</string>
+    <string name="voice_avatar_mode_full">Full screen</string>
+    <string name="voice_avatar_mode_side">Side by side</string>
+    <string name="voice_avatar_mode_voice">Voice only</string>
+    <string name="voice_avatar_show">Show avatar</string>
+    <string name="voice_avatar_a11y_live">Avatar, live video</string>
+    <string name="voice_avatar_a11y_poster">Avatar, still portrait</string>
+    <string name="voice_avatar_a11y_starting">Avatar, starting</string>
+    <string name="voice_avatar_a11y_off">Avatar off, voice only</string>
 </resources>
