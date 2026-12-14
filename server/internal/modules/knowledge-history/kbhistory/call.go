@@ -32,12 +32,15 @@ func (d *historyDriver) gate(ctx context.Context) error {
 	if !ok {
 		return halt(false, "not_listed")
 	}
-	// Refresh only the threshold. Keep the active profile, rest, watch window and samples.
+	// Refresh only the thresholds. Keep the active profile, rest, watch window and samples.
 	if pc := d.remotePacer; pc != nil {
-		pc.pace.VerySlow = verySlowThreshold(src.VerySlowMS, historyProfile(pc.pace.Profile).VerySlow)
+		defaults := historyProfile(pc.pace.Profile)
+		pc.pace.SlowFloor = historyThreshold(src.SlowFloorMS, defaults.SlowFloor)
+		pc.pace.VerySlow = historyThreshold(src.VerySlowMS, defaults.VerySlow)
 	}
 	if pc := d.localPacer; pc != nil {
-		pc.pace.VerySlow = localPaceFor(src).VerySlow
+		local := localPaceFor(src)
+		pc.pace.SlowFloor, pc.pace.VerySlow = local.SlowFloor, local.VerySlow
 	}
 	e, err := d.eng(ctx)
 	if err != nil {
@@ -362,7 +365,7 @@ func (d *historyDriver) call(ctx context.Context, pc *historyPacer, method, fili
 		pc.nextCall = time.Time{}
 		out.pacer = pc
 	}
-	v := pc.observe(method, took, d.now())
+	v := pc.observe(method, result, took, d.now())
 	out.rest = v.rest
 	if v.stop.Code != "" {
 		out.stop = HaltWhy(true, v.stop)

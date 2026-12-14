@@ -351,7 +351,7 @@ func (s *Tools) ListChats(ctx context.Context, data, source string) ([]connector
 	limit := VerySlow
 	if d.cfg != nil {
 		if src, ok := d.cfg(ctx).Source(source); ok {
-			limit = verySlowThreshold(src.VerySlowMS, limit)
+			limit = historyThreshold(src.VerySlowMS, limit)
 		}
 	}
 	if took > limit {

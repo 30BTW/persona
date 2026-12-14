@@ -695,7 +695,7 @@ func TestHistoryLocalSlowBackoffDecoupledFromRemote(t *testing.T) {
 	t.Run("local_slow_rest_cap_and_recovery", func(t *testing.T) {
 		pc := newHistoryPacer(historyProfile(historyProfileLocal), mrand.New(mrand.NewPCG(11, 12)), zone, now, time.Time{})
 		for i := 0; i < 20; i++ {
-			if v := pc.observe("history", 150*time.Millisecond, now); v.slow || v.verySlow || v.rest > 0 {
+			if v := pc.observe("history", "ok", 150*time.Millisecond, now); v.slow || v.verySlow || v.rest > 0 {
 				t.Fatalf("normal local call %d: %+v", i, v)
 			}
 		}
@@ -703,20 +703,20 @@ func TestHistoryLocalSlowBackoffDecoupledFromRemote(t *testing.T) {
 			t.Fatalf("local pace = %+v", p)
 		}
 		for _, d := range []time.Duration{3 * time.Second, 4 * time.Second, 4900 * time.Millisecond, 5 * time.Second} {
-			if v := pc.observe("history", d, now); v.slow || v.verySlow || v.rest != 0 || pc.mult != 1 {
+			if v := pc.observe("history", "ok", d, now); v.slow || v.verySlow || v.rest != 0 || pc.mult != 1 {
 				t.Fatalf("local call at %v: %+v mult=%v", d, v, pc.mult)
 			}
 		}
-		v1 := pc.observe("history", 6*time.Second, now)
+		v1 := pc.observe("history", "ok", 6*time.Second, now)
 		if !v1.slow || v1.verySlow || v1.rest != 0 || v1.stop.Code != "" || pc.mult != 2 {
 			t.Fatalf("first 6s local call: %+v mult=%v", v1, pc.mult)
 		}
-		v2 := pc.observe("history", 6*time.Second, now)
+		v2 := pc.observe("history", "ok", 6*time.Second, now)
 		if !v2.slow || v2.verySlow || v2.rest != 0 || v2.stop.Code != "" {
 			t.Fatalf("second >5s local call: %+v", v2)
 		}
 		// Third >5 s slow call among the last 20 triggers a 10-30 s rest and caps intervals at 2 s.
-		v3 := pc.observe("history", 6*time.Second, now)
+		v3 := pc.observe("history", "ok", 6*time.Second, now)
 		if !v3.slow || v3.verySlow || v3.stop.Code != "" {
 			t.Fatalf("third >5s local call: %+v", v3)
 		}
@@ -739,7 +739,7 @@ func TestHistoryLocalSlowBackoffDecoupledFromRemote(t *testing.T) {
 		}
 		want := pc.maxMult()
 		for i := 1; i <= 40; i++ {
-			pc.observe("history", 150*time.Millisecond, now)
+			pc.observe("history", "ok", 150*time.Millisecond, now)
 			if i%10 == 0 {
 				want = max(1, want*0.5)
 			}
@@ -754,7 +754,7 @@ func TestHistoryLocalSlowBackoffDecoupledFromRemote(t *testing.T) {
 
 	t.Run("local_two_16s_calls_rest_30s_and_never_stop", func(t *testing.T) {
 		pc := newHistoryPacer(historyProfile(historyProfileLocal), mrand.New(mrand.NewPCG(13, 14)), zone, now, time.Time{})
-		v1 := pc.observe("history", 16*time.Second, now)
+		v1 := pc.observe("history", "ok", 16*time.Second, now)
 		if !v1.verySlow || v1.rest != 30*time.Second || v1.stop.Code != "" {
 			t.Fatalf("first 16s local call: %+v", v1)
 		}
@@ -765,7 +765,7 @@ func TestHistoryLocalSlowBackoffDecoupledFromRemote(t *testing.T) {
 			t.Fatalf("local watchUntil = %v, want zero", pc.watchUntil)
 		}
 		// Second consecutive >15 s call 35 s later must again rest 30 s and NEVER stop with very_slow_twice.
-		v2 := pc.observe("history", 18*time.Second, now.Add(35*time.Second))
+		v2 := pc.observe("history", "ok", 18*time.Second, now.Add(35*time.Second))
 		if !v2.verySlow || v2.rest != 30*time.Second || v2.stop.Code != "" {
 			t.Fatalf("second 18s local call: %+v", v2)
 		}
@@ -779,17 +779,17 @@ func TestHistoryLocalSlowBackoffDecoupledFromRemote(t *testing.T) {
 			t.Run(prof, func(t *testing.T) {
 				pc := newHistoryPacer(historyProfile(prof), mrand.New(mrand.NewPCG(15, 16)), zone, now, time.Time{})
 				if p := pc.pace; p.SlowFloor != 2*time.Second || p.VerySlow != 5*time.Second || p.IntervalCap != time.Minute ||
-					p.NormalRun != 50 || p.RecoverFactor != 0.8 {
+					p.NormalRun != 25 || p.RecoverFactor != 0.8 {
 					t.Fatalf("remote pace = %+v", p)
 				}
-				v1 := pc.observe("history", 6*time.Second, now)
+				v1 := pc.observe("history", "ok", 6*time.Second, now)
 				if !v1.verySlow || v1.rest != 30*time.Minute || v1.stop.Code != "" {
 					t.Fatalf("%s first 6s call: %+v", prof, v1)
 				}
 				if v1.note.Code != "very_slow" || v1.note.Args["minutes"] != "30" {
 					t.Fatalf("%s very_slow note = %+v, want minutes=30", prof, v1.note)
 				}
-				v2 := pc.observe("history", 6*time.Second, now.Add(40*time.Minute))
+				v2 := pc.observe("history", "ok", 6*time.Second, now.Add(40*time.Minute))
 				if v2.stop.Code != "very_slow_twice" || v2.stop.Args["minutes"] != "30" {
 					t.Fatalf("%s second 6s call = %+v, want very_slow_twice minutes=30", prof, v2)
 				}
@@ -800,7 +800,7 @@ func TestHistoryLocalSlowBackoffDecoupledFromRemote(t *testing.T) {
 	t.Run("recovery_defaults_preserve_disabled_watch", func(t *testing.T) {
 		for _, factor := range []float64{0, -1, 1, 2} {
 			p := normalizeHistoryPace(historyPace{SlowFloor: time.Second, RecoverFactor: factor})
-			if p.NormalRun != 50 || p.RecoverFactor != 0.8 || p.VerySlowWatch != 0 {
+			if p.NormalRun != 25 || p.RecoverFactor != 0.8 || p.VerySlowWatch != 0 {
 				t.Fatalf("normalized pace = %+v", p)
 			}
 		}
@@ -814,11 +814,11 @@ func TestHistoryLocalSlowBackoffDecoupledFromRemote(t *testing.T) {
 			pc.pace.VerySlowWatch != 30*time.Minute {
 			t.Fatalf("normalized zero-value pace = %+v", pc.pace)
 		}
-		v1 := pc.observe("history", 6*time.Second, now)
+		v1 := pc.observe("history", "ok", 6*time.Second, now)
 		if !v1.verySlow || v1.rest != 30*time.Minute {
 			t.Fatalf("zero-value pace first 6s call = %+v", v1)
 		}
-		if v2 := pc.observe("history", 6*time.Second, now.Add(40*time.Minute)); v2.stop.Code != "very_slow_twice" {
+		if v2 := pc.observe("history", "ok", 6*time.Second, now.Add(40*time.Minute)); v2.stop.Code != "very_slow_twice" {
 			t.Fatalf("zero-value pace second 6s call = %+v, want very_slow_twice", v2)
 		}
 	})
@@ -843,7 +843,7 @@ func TestHistoryLocalSlowBackoffDecoupledFromRemote(t *testing.T) {
 		if !pc.watchUntil.IsZero() {
 			t.Fatalf("local restore kept stale watchUntil = %v", pc.watchUntil)
 		}
-		if v := pc.observe("history", 16*time.Second, now.Add(time.Minute)); v.stop.Code != "" || v.rest != 30*time.Second {
+		if v := pc.observe("history", "ok", 16*time.Second, now.Add(time.Minute)); v.stop.Code != "" || v.rest != 30*time.Second {
 			t.Fatalf("local call after restoring stale watchUntil = %+v", v)
 		}
 	})

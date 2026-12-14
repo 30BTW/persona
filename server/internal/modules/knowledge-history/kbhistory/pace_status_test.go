@@ -76,7 +76,7 @@ func TestHistoryPaceStatusIndependentRecovery(t *testing.T) {
 			d.localPacer.restore(*st.LocalPace, d.now())
 			recoverTrack := func(pc *historyPacer) {
 				for range pc.pace.NormalRun {
-					pc.observe("history", time.Millisecond, d.now())
+					pc.observe("history", "ok", time.Millisecond, d.now())
 				}
 				d.persistPaceStates()
 			}

@@ -114,7 +114,7 @@ func TestHistoryPacerStateCarriesOver(t *testing.T) {
 	zone := time.UTC
 	now := time.Date(2026, 11, 8, 10, 0, 0, 0, zone)
 	pc := newHistoryPacer(historyProfile("standard"), mrand.New(mrand.NewPCG(3, 4)), zone, now, time.Time{})
-	if v := pc.observe("history", 6*time.Second, now); !v.verySlow || v.rest == 0 {
+	if v := pc.observe("history", "ok", 6*time.Second, now); !v.verySlow || v.rest == 0 {
 		t.Fatalf("very slow: %+v", v)
 	}
 	pc.quietUntil(now)
@@ -124,7 +124,7 @@ func TestHistoryPacerStateCarriesOver(t *testing.T) {
 	if pc2.mult != pc.mult || pc2.batchLeft != pc.batchLeft || !slices.Equal(pc2.quiet, pc.quiet) {
 		t.Fatalf("restored %+v from %+v", pc2, pc)
 	}
-	if v := pc2.observe("history", 6*time.Second, now.Add(40*time.Minute)); v.stop.Code != "very_slow_twice" {
+	if v := pc2.observe("history", "ok", 6*time.Second, now.Add(40*time.Minute)); v.stop.Code != "very_slow_twice" {
 		t.Fatalf("the watch was lost: %+v", v)
 	}
 }
@@ -135,13 +135,13 @@ func TestHistoryVerySlowIsAbsoluteForPages(t *testing.T) {
 	now := time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)
 	pc := newHistoryPacer(historyProfile("standard"), mrand.New(mrand.NewPCG(3, 4)), time.UTC, now, time.Time{})
 	for i := 0; i < historyBaselineCalls; i++ {
-		pc.observe("history", 2*time.Second, now)
-		pc.observe(historyImageMethod, 2*time.Second, now)
+		pc.observe("history", "ok", 2*time.Second, now)
+		pc.observe(historyImageMethod, "ok", 2*time.Second, now)
 	}
-	if v := pc.observe("history", 5500*time.Millisecond, now); !v.verySlow {
+	if v := pc.observe("history", "ok", 5500*time.Millisecond, now); !v.verySlow {
 		t.Fatalf("a 5.5 s page with a 2 s baseline: %+v", v)
 	}
-	if v := pc.observe(historyImageMethod, 5500*time.Millisecond, now); v.verySlow {
+	if v := pc.observe(historyImageMethod, "ok", 5500*time.Millisecond, now); v.verySlow {
 		t.Fatalf("a 5.5 s image with a 2 s baseline: %+v", v)
 	}
 }

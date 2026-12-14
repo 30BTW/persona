@@ -75,6 +75,8 @@ type KBHistorySource struct {
 	Media KBHistoryMedia `json:"media,omitempty"`
 	// PageLimit is the page size asked for (a hint: a source may return more or fewer).
 	PageLimit int `json:"page_limit,omitempty"`
+	// SlowFloorMS overrides the minimum slow threshold. Zero keeps the profile default.
+	SlowFloorMS int64 `json:"slow_floor_ms,omitempty"`
 	// VerySlowMS overrides the profile threshold in milliseconds. Zero keeps the profile default.
 	VerySlowMS int64 `json:"very_slow_ms,omitempty"`
 	// SlowFactor (≥ 1; 0 or 1: none) multiplies every interval and rest, e.g. 2 after a stop the import caused.
@@ -168,6 +170,12 @@ func (h *KBHistory) UnmarshalJSON(b []byte) error {
 		}
 		if s.VerySlowMS < 0 || s.VerySlowMS > 60_000 {
 			return fmt.Errorf("kb.history.sources.%s: very_slow_ms must be between 0 and 60000", name)
+		}
+		if s.SlowFloorMS < 0 || s.SlowFloorMS > 60_000 {
+			return fmt.Errorf("kb.history.sources.%s: slow_floor_ms must be between 0 and 60000", name)
+		}
+		if s.VerySlowMS > 0 && s.SlowFloorMS > s.VerySlowMS {
+			return fmt.Errorf("kb.history.sources.%s: slow_floor_ms must not exceed very_slow_ms", name)
 		}
 		if s.SlowFactor < 0 {
 			return fmt.Errorf("kb.history.sources.%s: slow_factor %v is negative", name, s.SlowFactor)

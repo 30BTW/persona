@@ -856,7 +856,7 @@ func TestHistorySlowCalls(t *testing.T) {
 	now := time.Date(2026, 11, 8, 10, 0, 0, 0, zone)
 	pc := newHistoryPacer(historyProfile("standard"), mrand.New(mrand.NewPCG(3, 4)), zone, now, time.Time{})
 	for i := 0; i < 20; i++ {
-		if v := pc.observe("history", 300*time.Millisecond, now); v.slow || v.rest > 0 {
+		if v := pc.observe("history", "ok", 300*time.Millisecond, now); v.slow || v.rest > 0 {
 			t.Fatalf("normal call %d: %+v", i, v)
 		}
 	}
@@ -865,17 +865,17 @@ func TestHistorySlowCalls(t *testing.T) {
 	}
 	// An image's first chunk is slower by nature: its own baseline.
 	for i := 0; i < 20; i++ {
-		pc.observe("archive_media", 1200*time.Millisecond, now)
+		pc.observe("archive_media", "ok", 1200*time.Millisecond, now)
 	}
-	if v := pc.observe("archive_media", 1500*time.Millisecond, now); v.slow {
+	if v := pc.observe("archive_media", "ok", 1500*time.Millisecond, now); v.slow {
 		t.Fatalf("an image measured against pages: %+v", v)
 	}
-	v := pc.observe("history", 2500*time.Millisecond, now)
+	v := pc.observe("history", "ok", 2500*time.Millisecond, now)
 	if !v.slow || v.rest != 0 || pc.mult != 2 {
 		t.Fatalf("slow: %+v mult %v", v, pc.mult)
 	}
-	pc.observe("history", 2500*time.Millisecond, now)
-	v = pc.observe("history", 2500*time.Millisecond, now)
+	pc.observe("history", "ok", 2500*time.Millisecond, now)
+	v = pc.observe("history", "ok", 2500*time.Millisecond, now)
 	if v.rest < 10*time.Minute || v.rest > 20*time.Minute || pc.mult != pc.maxMult() {
 		t.Fatalf("three slow: %+v mult %v of %v", v, pc.mult, pc.maxMult())
 	}
@@ -883,22 +883,22 @@ func TestHistorySlowCalls(t *testing.T) {
 		t.Fatalf("slowest interval %v", d)
 	}
 	for i := 0; i < historyNormalRun; i++ {
-		pc.observe("history", 300*time.Millisecond, now)
+		pc.observe("history", "ok", 300*time.Millisecond, now)
 	}
 	if pc.mult >= pc.maxMult() {
-		t.Fatal("did not speed up again after 50 normal calls")
+		t.Fatal("did not speed up again after 25 normal calls")
 	}
-	v = pc.observe("history", 6*time.Second, now)
+	v = pc.observe("history", "ok", 6*time.Second, now)
 	if !v.verySlow || v.rest != 30*time.Minute || v.stop.Code != "" {
 		t.Fatalf("very slow: %+v", v)
 	}
-	if v := pc.observe("history", 6*time.Second, now.Add(40*time.Minute)); v.stop.Code == "" {
+	if v := pc.observe("history", "ok", 6*time.Second, now.Add(40*time.Minute)); v.stop.Code == "" {
 		t.Fatalf("a second very slow call soon after did not stop: %+v", v)
 	}
 	// Resumed slowly: the slowest pace for two hours, whatever comes.
 	pc2 := newHistoryPacer(historyProfile("careful"), mrand.New(mrand.NewPCG(5, 6)), zone, now, now.Add(historySlowStart))
 	for i := 0; i < 200; i++ {
-		pc2.observe("history", 100*time.Millisecond, now)
+		pc2.observe("history", "ok", 100*time.Millisecond, now)
 	}
 	if d := pc2.interval(false, now.Add(time.Hour)); d < 20*time.Second {
 		t.Fatalf("slow start interval %v", d)
@@ -940,7 +940,7 @@ func TestHistoryCarefulPace(t *testing.T) {
 	}
 	rests := 0
 	for i := 0; i < 400; i++ {
-		pc.observe("history", 200*time.Millisecond, now)
+		pc.observe("history", "ok", 200*time.Millisecond, now)
 		if d, _ := pc.rest(now); d > 0 {
 			if d < 3*time.Minute || d > 15*time.Minute {
 				t.Fatalf("rest %v", d)

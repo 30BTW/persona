@@ -44,11 +44,12 @@ const (
 	// source's own main-queue timeout trips at); an image download above max(3 × its baseline, this), since an image's
 	// baseline is higher by nature.
 	VerySlow             = 5 * time.Second
-	historyIntervalCap   = time.Minute      // remote default: slowing down never waits longer than this between calls
-	historyBaselineCalls = 20               // the baseline is the median of a day's first 20 calls of a method
-	historySlowWindow    = 20               // three slow calls among the last 20: a rest, then the slowest pace
-	historySlowRest      = 3                // (that three)
-	historyNormalRun     = 50               // then every 50 normal calls in a row: back towards the default
+	historyIntervalCap   = time.Minute // remote default: slowing down never waits longer than this between calls
+	historyBaselineCalls = 20          // the baseline is the median of a day's first 20 successful calls of a method
+	historySlowWindow    = 20          // three slow calls among the last 20: a rest, then the slowest pace
+	historySlowRest      = 3           // (that three)
+	historyNormalRun     = 25          // consecutive normal calls per remote recovery step
+	historyIdleRecovery  = 2 * time.Hour
 	historyRecoverFactor = 0.8              // remote recovery step
 	historyVerySlowRest  = 30 * time.Minute // remote default: a very slow call rests this long
 	historyVerySlowWatch = 30 * time.Minute // remote default: a second very slow call this soon after the rest stops
@@ -191,7 +192,7 @@ func localPaceFor(src assistantwire.KBHistorySource) historyPace {
 	return p
 }
 
-func verySlowThreshold(ms int64, fallback time.Duration) time.Duration {
+func historyThreshold(ms int64, fallback time.Duration) time.Duration {
 	if ms > 0 {
 		return time.Duration(ms) * time.Millisecond
 	}
@@ -201,7 +202,8 @@ func verySlowThreshold(ms int64, fallback time.Duration) time.Duration {
 // PaceFor is src's profile with its overrides.
 func PaceFor(src assistantwire.KBHistorySource) historyPace {
 	p := historyProfile(src.Profile)
-	p.VerySlow = verySlowThreshold(src.VerySlowMS, p.VerySlow)
+	p.SlowFloor = historyThreshold(src.SlowFloorMS, p.SlowFloor)
+	p.VerySlow = historyThreshold(src.VerySlowMS, p.VerySlow)
 	set := func(dst *assistantwire.KBRange, v *assistantwire.KBRange) {
 		if v != nil {
 			*dst = *v
@@ -234,6 +236,7 @@ type historyPacer struct {
 	rng  *rand.Rand
 	zone *time.Location
 
+	lastCall    time.Time
 	mult        float64   // the interval is multiplied by it (1: the profile's), at most maxMult
 	slowUntil   time.Time // the slowest pace until then (kb_history_resume with slow)
 	slowPending bool      // a slow start asked for, its two hours from the next call
@@ -385,13 +388,14 @@ type historyVerdict struct {
 }
 
 // observe takes a call of method that took d (counted towards the batch) and says what follows.
-func (pc *historyPacer) observe(method string, d time.Duration, now time.Time) historyVerdict {
+func (pc *historyPacer) observe(method, result string, d time.Duration, now time.Time) historyVerdict {
+	pc.lastCall = now
 	pc.batchLeft--
 	day := now.In(pc.zone).Format("2006-01-02")
 	if day != pc.day { // a new day: a new baseline from its first calls (yesterday's until then)
 		pc.day, pc.samples = day, map[string][]time.Duration{}
 	}
-	if s := pc.samples[method]; len(s) < historyBaselineCalls {
+	if s := pc.samples[method]; result == "ok" && len(s) < historyBaselineCalls {
 		s = append(s, d)
 		pc.samples[method] = s
 		if len(s) == historyBaselineCalls {
@@ -460,6 +464,7 @@ type historyPaceState struct {
 	NotBefore    time.Time          `json:"not_before,omitzero"`
 	Waiting      string             `json:"waiting,omitempty"` // resting, paused, quiet: what NotBefore ends
 	PausedSince  time.Time          `json:"paused_since,omitzero"`
+	LastCall     time.Time          `json:"last_call,omitzero"`
 	Mult         float64            `json:"mult"`
 	Recent       []bool             `json:"recent,omitempty"`
 	Normal       int                `json:"normal,omitempty"`
@@ -474,7 +479,7 @@ type historyPaceState struct {
 }
 
 func (pc *historyPacer) snapshot() historyPaceState {
-	ps := historyPaceState{NotBefore: pc.notBefore, Waiting: pc.waiting, Mult: pc.mult, Recent: slices.Clone(pc.recent), Normal: pc.normal,
+	ps := historyPaceState{NotBefore: pc.notBefore, Waiting: pc.waiting, LastCall: pc.lastCall, Mult: pc.mult, Recent: slices.Clone(pc.recent), Normal: pc.normal,
 		WatchUntil: pc.watchUntil, BatchLeft: pc.batchLeft, NextLongRest: pc.nextLongRest, QuietDay: pc.quietDay, Quiet: slices.Clone(pc.quiet),
 		Day: pc.day, Samples: map[string][]int64{}, Baseline: map[string]int64{}}
 	for m, s := range pc.samples {
@@ -488,13 +493,17 @@ func (pc *historyPacer) snapshot() historyPaceState {
 	return ps
 }
 
-// restore takes up a pacer's state saved earlier: never faster than it was (the multiplier, the watch), the batch
-// and long rest where they were, today's quiet periods and baseline as drawn and measured.
+// restore preserves rests and watches. A long idle period earns one recovery step.
 func (pc *historyPacer) restore(ps historyPaceState, now time.Time) {
 	pc.notBefore, pc.waiting, pc.notBeforeLogged = ps.NotBefore, ps.Waiting, false
 	pc.nextCall = time.Time{}
+	pc.lastCall = ps.LastCall
 	if ps.Mult > 0 {
 		pc.mult = min(max(ps.Mult, pc.mult), pc.maxMult())
+		if pc.mult > pc.floor(now) && !pc.lastCall.IsZero() && now.Sub(pc.lastCall) >= historyIdleRecovery {
+			pc.mult = max(1, pc.mult*pc.pace.RecoverFactor)
+			pc.lastCall = time.Time{} // Do not count the same idle period again before another call.
+		}
 	}
 	pc.recent, pc.normal = slices.Clone(ps.Recent), ps.Normal
 	if pc.pace.VerySlowWatch > 0 {

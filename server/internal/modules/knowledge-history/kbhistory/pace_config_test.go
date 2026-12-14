@@ -83,18 +83,18 @@ func TestSourceVerySlowThreshold(t *testing.T) {
 	now := ht.d.now()
 	pc := newHistoryPacer(PaceFor(src), ht.d.rng, time.UTC, now, time.Time{})
 	for _, seconds := range []time.Duration{6, 8, 12} {
-		if v := pc.observe("history", seconds*time.Second, now); v.verySlow {
+		if v := pc.observe("history", "ok", seconds*time.Second, now); v.verySlow {
 			t.Fatalf("%d seconds: %+v", seconds, v)
 		}
 	}
-	if v := pc.observe("history", 12001*time.Millisecond, now); !v.verySlow || v.rest != 30*time.Minute || v.stop.Code != "" || v.note.Args["limit"] != "12000" {
+	if v := pc.observe("history", "ok", 12001*time.Millisecond, now); !v.verySlow || v.rest != 30*time.Minute || v.stop.Code != "" || v.note.Args["limit"] != "12000" {
 		t.Fatalf("first breach: %+v", v)
 	}
-	if v := pc.observe("history", 13*time.Second, now.Add(31*time.Minute)); v.stop.Code != "very_slow_twice" {
+	if v := pc.observe("history", "ok", 13*time.Second, now.Add(31*time.Minute)); v.stop.Code != "very_slow_twice" {
 		t.Fatalf("second breach: %+v", v)
 	}
 	pc.baseline[historyImageMethod] = 5 * time.Second
-	if v := pc.observe(historyImageMethod, 14*time.Second, now.Add(32*time.Minute)); v.verySlow {
+	if v := pc.observe(historyImageMethod, "ok", 14*time.Second, now.Add(32*time.Minute)); v.verySlow {
 		t.Fatal("image baseline floor lost")
 	}
 }
@@ -106,7 +106,7 @@ func TestVerySlowReloadAtGate(t *testing.T) {
 	d.source = testSource
 	pc := newHistoryPacer(PaceFor(ht.cfg.Sources[0]), d.rng, time.UTC, d.now(), time.Time{})
 	d.remotePacer = pc
-	if v := pc.observe("history", 6*time.Second, d.now()); !v.verySlow {
+	if v := pc.observe("history", "ok", 6*time.Second, d.now()); !v.verySlow {
 		t.Fatal("expected default threshold")
 	}
 	watch := pc.watchUntil
@@ -119,7 +119,107 @@ func TestVerySlowReloadAtGate(t *testing.T) {
 			t.Fatalf("reload %d: threshold %v, watch %v", ms, pc.pace.VerySlow, pc.watchUntil)
 		}
 	}
-	if v := pc.observe("history", 8*time.Second, d.now().Add(31*time.Minute)); v.stop.Code != "very_slow_twice" {
+	if v := pc.observe("history", "ok", 8*time.Second, d.now().Add(31*time.Minute)); v.stop.Code != "very_slow_twice" {
 		t.Fatalf("reload cleared watch: %+v", v)
+	}
+}
+
+func TestSlowFloorReloadAtGate(t *testing.T) {
+	ht := newHistoryTest(t, &fakeHistory{})
+	ht.plan(true, nil)
+	d := ht.d
+	d.source = testSource
+	src := &ht.cfg.Sources[0]
+	src.SlowFloorMS = 4000
+	pc := newHistoryPacer(PaceFor(*src), d.rng, time.UTC, d.now(), time.Time{})
+	d.remotePacer = pc
+	if PaceFor(assistantwire.KBHistorySource{}).SlowFloor != 2*time.Second || localPaceFor(*src).SlowFloor != historyLocalSlowFloor {
+		t.Fatal("floor leaked to another source or the implicit local track")
+	}
+	if v := pc.observe("history", "ok", 3*time.Second, d.now()); v.slow {
+		t.Fatal("source floor ignored")
+	}
+	for _, ms := range []int64{1000, 0} {
+		src.SlowFloorMS = ms
+		if err := d.gate(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		v := pc.observe("history", "ok", 1500*time.Millisecond, d.now())
+		if v.slow != (ms != 0) || pc.mult != 2 {
+			t.Fatalf("floor %d: %+v, multiplier %v", ms, v, pc.mult)
+		}
+	}
+}
+
+func TestDeferredPacing(t *testing.T) {
+	ht := newHistoryTest(t, &fakeHistory{})
+	now := ht.d.now()
+	pc := newHistoryPacer(historyProfile(historyProfileCareful), ht.d.rng, time.UTC, now, time.Time{})
+	left := pc.batchLeft
+	for range historyBaselineCalls {
+		pc.observe("history", "deferred", time.Millisecond, now)
+		pc.observe("history", "ok", time.Second, now)
+	}
+	if pc.batchLeft != left-2*historyBaselineCalls || pc.baseline["history"] != time.Second || pc.observe("history", "ok", 2500*time.Millisecond, now).slow {
+		t.Fatalf("batch %d, baseline %v", pc.batchLeft, pc.baseline)
+	}
+	for i := 1; i <= 3; i++ {
+		v := pc.observe("history", "deferred", 4*time.Second, now)
+		if !v.slow || (i == 3 && (v.note.Code != "slow_repeated" || v.rest == 0)) {
+			t.Fatalf("slow %d: %+v", i, v)
+		}
+	}
+	pc.observe("history", "deferred", 6*time.Second, now)
+	if v := pc.observe("history", "deferred", 6*time.Second, now.Add(31*time.Minute)); v.stop.Code != "very_slow_twice" {
+		t.Fatalf("watch: %+v", v)
+	}
+}
+
+func TestRemotePaceRecovery(t *testing.T) {
+	ht := newHistoryTest(t, &fakeHistory{})
+	now := ht.d.now()
+	fresh := func() *historyPacer {
+		return newHistoryPacer(historyProfile(historyProfileCareful), ht.d.rng, time.UTC, now, time.Time{})
+	}
+	pc := fresh()
+	pc.mult = pc.maxMult()
+	for i := 1; i <= 275; i++ {
+		pc.observe("history", "ok", time.Second, now)
+		if (i < 25 && pc.mult != 10) || (i == 25 && pc.mult != 8) || (i < 275 && pc.mult <= 1) || (i == 275 && pc.mult != 1) {
+			t.Fatalf("call %d: multiplier %v", i, pc.mult)
+		}
+	}
+	pc.mult = 10
+	data, err := json.Marshal(pc.snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ps historyPaceState
+	if err := json.Unmarshal(data, &ps); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		idle       time.Duration
+		mult, want float64
+	}{
+		{2*time.Hour - time.Second, 10, 10}, {2 * time.Hour, 10, 8}, {24 * time.Hour, 10, 8}, {2 * time.Hour, 1.1, 1},
+	} {
+		ps.Mult = tc.mult
+		restored := fresh()
+		restored.restore(ps, now.Add(tc.idle))
+		again := fresh()
+		again.restore(restored.snapshot(), now.Add(tc.idle))
+		if restored.mult != tc.want || again.mult != tc.want {
+			t.Fatalf("%+v: got %v then %v", tc, restored.mult, again.mult)
+		}
+	}
+	var legacy historyPaceState
+	if err := json.Unmarshal([]byte(`{"mult":10}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	old := fresh()
+	old.restore(legacy, now)
+	if old.mult != 10 {
+		t.Fatalf("legacy multiplier %v", old.mult)
 	}
 }
