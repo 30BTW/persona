@@ -158,10 +158,6 @@ function driveBackslash(text: string, i: number): boolean {
   return i >= 2 && text[i - 1] === ":" && drivePrefixAt(text, i - 1);
 }
 
-function driveSlash(text: string, i: number): boolean {
-  return i >= 2 && text[i - 1] === ":" && drivePrefixAt(text, i - 1);
-}
-
 function drivePrefixAt(text: string, colon: number): boolean {
   if (colon < 1 || !/[A-Za-z]/.test(text[colon - 1])) return false;
   if (colon === 1) return true;
@@ -171,20 +167,53 @@ function drivePrefixAt(text: string, colon: number): boolean {
   return !/[A-Za-z0-9_]/.test(before);
 }
 
-/** A drive path starting right after the escape, where the escape's own `n` is not a word boundary. */
-function driveAfterEscape(text: string, escape: number, sep: number): boolean {
-  return sep >= 3 && text[sep - 1] === ":" && sep - 3 === escape + 1 && /[A-Za-z]/.test(text[sep - 2]);
-}
-
-/** A drive path or a token that continues with another separator is a path, not an escaped newline. */
+/**
+ * A drive path or a token that continues with another separator is a path, not an escaped newline. A drive prefix
+ * (C:\) is always a path. A relative path (foo\new\bar) counts only when the escape follows an ASCII path-segment
+ * character, the text after its n is a non-empty ASCII path segment, and the next separator is not another newline
+ * escape; a token that already holds a non-escape backslash (foo\bar\new) is a path too. Everything else -- a
+ * double-escaped paragraph break (\n\n), alpha\nbeta\ngamma, 甲\n乙 and Read:\nhttps://... -- is a line break.
+ */
 function looksLikeWindowsPath(text: string, i: number): boolean {
   if (pathBackslash(text, i)) return true;
-  for (let j = i + 2; j < text.length; j++) {
-    const c = text[j];
-    if (c === " " || c === "\t" || c === "\n" || c === "\r" || c === '"' || c === "'" || c === "`") return false;
-    if (c === "\\") return !(driveBackslash(text, j) || driveAfterEscape(text, i, j));
-    if (c === "/" && (driveSlash(text, j) || driveAfterEscape(text, i, j))) return false;
-    // Another slash (a URL's, a mixed path's) does not make the token a Windows path by itself.
+  if (i === 0 || !isPathSegmentChar(text[i - 1])) return false;
+  let j = i + 2;
+  while (j < text.length && isPathSegmentChar(text[j])) j++;
+  if (j === i + 2) return false; // \n\n: nothing path-like follows the escape
+  if (j < text.length && text[j] === "\\") return !isNewlineEscapeAt(text, j);
+  if (j < text.length && isSpaceChar(text[j])) {
+    // A path token that already has a separator keeps a word-like next segment (C:\new\next, foo\bar\new);
+    // a list marker such as "\n- done" is a new line.
+    return isPathWordChar(text[i + 2]) && tokenHasPathSeparator(text, i);
+  }
+  return tokenHasPathSeparator(text, i);
+}
+
+function isPathSegmentChar(c: string | undefined): boolean {
+  return c !== undefined && /[A-Za-z0-9._-]/.test(c);
+}
+
+function isPathWordChar(c: string | undefined): boolean {
+  return c !== undefined && /[A-Za-z0-9]/.test(c);
+}
+
+function isSpaceChar(c: string): boolean {
+  return c === " " || c === "\t" || c === "\n" || c === "\r";
+}
+
+/** Whether s[i] starts another literal \n or \r\n escape. */
+function isNewlineEscapeAt(text: string, i: number): boolean {
+  if (i < 0 || i + 1 >= text.length || text[i] !== "\\") return false;
+  if (text[i + 1] === "n") return true;
+  return text[i + 1] === "r" && i + 3 < text.length && text[i + 2] === "\\" && text[i + 3] === "n";
+}
+
+/** Whether the path token before the escape already holds a backslash that is not another newline escape. */
+function tokenHasPathSeparator(text: string, i: number): boolean {
+  for (let k = i - 1; k >= 0; k--) {
+    const c = text[k];
+    if (isSpaceChar(c) || c === '"' || c === "'" || c === "`") return false;
+    if (c === "\\" && (driveBackslash(text, k) || !isNewlineEscapeAt(text, k))) return true;
   }
   return false;
 }

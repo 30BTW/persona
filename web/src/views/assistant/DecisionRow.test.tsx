@@ -1340,15 +1340,70 @@ describe("a decision in the Needs you tray", () => {
       headline: "Ship the rollout?",
       detail: ["## Verification", "- Alpha", "- Beta", "- Gamma", "- Delta", "- Epsilon", "- Zeta"].join("\n"),
     };
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get() {
+        if (this.classList.contains("question-body-limit")) return 80;
+        return this.closest("[data-decision-detail]") ? 240 : 0;
+      },
+    });
+    try {
+      await mount();
+      const toggle = row().querySelector<HTMLButtonElement>('[data-testid="decision-evidence-expand"]')!;
+      expect(toggle).not.toBeNull();
+      expect(toggle.textContent).toBe(t("ui-disclosure.full_text"));
+      expect(row().querySelector("[data-decision-detail]")!.textContent).toContain("Verification");
+      act(() => toggle.click());
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(toggle.textContent).toBe(t("ui-disclosure.show_less"));
+      expect(row().querySelector("[data-decision-evidence-toggle]")).toBeNull();
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, "offsetHeight", original);
+      else delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+    }
+  });
+
+  it("shows no Show full text when structured evidence already fits", async () => {
+    ask = { ...decision, headline: "Ship?", detail: "## Review\n- Alpha\n- Beta" };
     await mount();
-    const toggle = row().querySelector<HTMLButtonElement>('[data-testid="decision-evidence-expand"]')!;
+    expect(row().querySelector('[data-testid="decision-evidence-expand"]')).toBeNull();
+    expect(row().querySelector("[data-decision-detail]")!.textContent).toContain("Alpha");
+  });
+
+  it("renders a legacy question's lifted context once, never in the question area", async () => {
+    ask = {
+      ...decision,
+      headline: undefined,
+      detail: undefined,
+      question: "Pause the rollout?\n\nEarlier decision: Ship today\n\nWhat changed: Canary is red",
+    };
+    await mount();
+    const question = row().querySelector<HTMLElement>("[data-decision-question]")!;
+    expect(question.textContent?.trim()).toBe("Pause the rollout?");
+    expect(question.textContent).not.toContain("Ship today");
+    const context = row().querySelector<HTMLElement>("[data-decision-context]")!;
+    expect(context.textContent!.match(/Ship today/g)).toHaveLength(1);
+    expect(context.textContent!.match(/Canary is red/g)).toHaveLength(1);
+    expect(row().querySelector("[data-decision-detail]")).toBeNull();
+  });
+
+  it("shows no empty Details in dock mode when the detail is only context", async () => {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    todo = { id: "dock-context", title: "Dock", origin: conversation, created_at: at, updated_at: at };
+    const contextOnly = { ...decision, headline: "Ship?", detail: "Earlier decision: Wait\n\nWhat changed: Green" };
+    act(() => root.render(<DecisionRow todo={todo} ask={contextOnly} dock />));
+    expect(host.querySelector("[data-decision-context]")).not.toBeNull();
+    expect(host.querySelector('[data-testid="decision-expand"]')).toBeNull();
+    expect(host.querySelector("[data-decision-detail]")).toBeNull();
+    const withEvidence = { ...contextOnly, detail: `## Review\n- Alpha\n- Beta\n\n${contextOnly.detail}` };
+    act(() => root.render(<DecisionRow todo={todo} ask={withEvidence} dock />));
+    const toggle = host.querySelector<HTMLButtonElement>('[data-testid="decision-expand"]')!;
     expect(toggle).not.toBeNull();
-    expect(toggle.textContent).toBe(t("ui-disclosure.full_text"));
-    expect(row().querySelector("[data-decision-detail]")!.textContent).toContain("Verification");
     act(() => toggle.click());
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(toggle.textContent).toBe(t("ui-disclosure.show_less"));
-    expect(row().querySelector("[data-decision-evidence-toggle]")).toBeNull();
+    expect(host.querySelector("[data-decision-detail]")!.textContent).toContain("Alpha");
   });
 
   it("restores literal \\n in decision prose before drawing its Markdown", async () => {

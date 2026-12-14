@@ -198,7 +198,7 @@ function EvidencePreview({ body, mid, open, onToggle }: { body: DecisionBody; mi
     <div data-decision-detail className="min-w-0 rounded-control bg-inset px-2.5 py-2 shadow-hairline">
       <div className="mb-1 flex min-w-0 items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-submeta font-medium text-ink-3">{body.title || t("assistant-decisionrow.review_details")}</span>
-        <DisclosureButton kind="full" open={open} onToggle={onToggle} controls={id} testId="decision-evidence-expand" className="-mr-2 shrink-0" />
+        {(cut || open) && <DisclosureButton kind="full" open={open} onToggle={onToggle} controls={id} testId="decision-evidence-expand" className="-mr-2 shrink-0" />}
       </div>
       <div
         id={id}
@@ -353,12 +353,14 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
     setEvidenceOpen(false);
     setWriting(false);
   }, [todo.id, ask.asked_at]);
-  const questionClamp = useClamped<HTMLDivElement>(expanded, "y", question);
-  const backgroundClamp = useClamped<HTMLParagraphElement>(expanded, "y", ask.background);
   // The hub appends "Earlier decision"/"What changed" to the detail (server decisionbrief.WithContext); lift them
-  // out so the owner reads the new fact before the review log. An older record without a headline keeps its whole
-  // question drawn; there is no separate detail body to split then.
+  // out so the owner reads the new fact before the review log.
   const body = useMemo(() => parseDecisionBody(detail || (!headline ? question : "")), [detail, headline, question]);
+  // A legacy record sends no headline or detail: its context was lifted out of question, so the question area draws
+  // only the main text and DecisionContext shows the two blocks once.
+  const questionText = !detail && !headline && (body.newContext || body.priorDecision) ? body.evidence || question : question;
+  const questionClamp = useClamped<HTMLDivElement>(expanded, "y", questionText);
+  const backgroundClamp = useClamped<HTMLParagraphElement>(expanded, "y", ask.background);
   const evidence = detail ? body.evidence : "";
   const machines = [...new Set(todo.agents?.filter((agent) => !agent.dismissed_at).map((agent) => agent.machine_id))];
   const mediaMachine = machines.length === 1 ? machines[0] : undefined;
@@ -369,14 +371,14 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
   const sourceMachine = sourceConversation && sourceConversation === assistant?.main
     ? assistant?.main_machine_id || assistant?.machine_id
     : sourceRow?.machine_id;
-  const longQuestion = question.length > 2000;
+  const longQuestion = questionText.length > 2000;
   const longBackground = (ask.background?.length ?? 0) > 2000;
   // Needs-you keeps the owner's selected direct prose/source layout; the dock over an Agent's
   // composer stays compact and puts the hub's detail and provenance behind Details.
   const direct = !dock;
   const questionCut = direct ? longQuestion && questionClamp.cut : questionClamp.cut;
   const backgroundCut = direct ? longBackground && backgroundClamp.cut : backgroundClamp.cut;
-  const canExpand = expanded || questionCut || backgroundCut || Boolean(followUp) || Boolean(!direct && (detail || source.length));
+  const canExpand = expanded || questionCut || backgroundCut || Boolean(followUp) || Boolean(!direct && (evidence || source.length));
   // what makes it the owner's call, in the decision queue's words (todos.decision_queue_*)
   const mark = ask.why_owner === "irreversible" ? t("assistant-decisionrow.irreversible") : ask.why_owner === "visible_to_others" ? t("assistant-decisionrow.visible_to_others") : "";
 
@@ -384,7 +386,7 @@ export function DecisionRow({ todo, ask, rowKey, admission, onBusyChange, onAnsw
     <div data-needs-row={rowKey} data-decision-row={ask.why_owner || ""} className={cx("@container/decision flex min-w-0 flex-col gap-1.5 px-3 py-2.5 [[data-assistant-tray=needs]_&]:bg-transparent [[data-assistant-tray=needs]_&]:shadow-none", dock ? "rounded-card bg-surface shadow-card" : "rounded-control bg-field")}>
       {!hideTitle && <CardHead word={t("assistant-tasks.review_needs_user")} name={todo.title} onName={open} nameTitle={t("assistant-brief.open_row", { title: todo.title })} wrapName />}
       <div ref={questionClamp.ref} data-decision-question className={`text-card-title leading-snug font-semibold select-text whitespace-pre-wrap [overflow-wrap:anywhere] [[data-assistant-tray=needs]_&]:text-[13.5px] [[data-assistant-tray=needs]_&]:font-medium${expanded || direct && !longQuestion ? "" : direct ? " line-clamp-[30]" : " line-clamp-2"}`}>
-        <DecisionContent text={question} mid={mediaMachine} format="inline" />
+        <DecisionContent text={questionText} mid={mediaMachine} format="inline" />
       </div>
       {/* the owner's way in and the risk, directly under the decision itself: seen in the first second */}
       {(ask.link || ask.links?.length || mark || canExpand) && (

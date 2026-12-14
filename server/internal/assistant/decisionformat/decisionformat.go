@@ -837,24 +837,74 @@ func restoreEscapedNewlines(s string) string {
 }
 
 // looksLikeWindowsPath reports whether the backslash at s[i] belongs to a Windows path instead of escaping a
-// newline. A drive prefix (C:\) and a token that goes on with another separator (foo\new\bar) are paths; a
-// sentence that continues after the escape (done.\nNext) is not.
+// newline. A drive prefix (C:\) is always a path. A relative path (foo\new\bar) counts only when the escape follows
+// an ASCII path-segment character, the bytes after its n are a non-empty ASCII path segment, and the next separator is
+// not another newline escape; a token that already holds a non-escape backslash (foo\bar\new) is a path too.
+// Everything else -- a double-escaped paragraph break (\n\n), alpha\nbeta\ngamma, 甲\n乙 and Read:\nhttps://...
+// -- is an escaped newline, so space-free multi-line prose is never mistaken for a relative path.
 func looksLikeWindowsPath(s string, i int) bool {
 	if pathBackslash(s, i) {
 		return true
 	}
-	for j := i + 2; j < len(s); j++ {
-		switch s[j] {
+	if i == 0 || !isPathSegmentByte(s[i-1]) {
+		return false
+	}
+	j := i + 2
+	for j < len(s) && isPathSegmentByte(s[j]) {
+		j++
+	}
+	if j == i+2 {
+		return false // \n\n: nothing path-like follows the escape
+	}
+	if j < len(s) && s[j] == '\\' {
+		return !isNewlineEscapeAt(s, j)
+	}
+	if j < len(s) && isSpaceByte(s[j]) {
+		// A path token that already has a separator keeps a word-like next segment (C:\new\next, foo\bar\new);
+		// a list marker such as "\n- done" is a new line.
+		if !isPathWordByte(s[i+2]) {
+			return false
+		}
+		return tokenHasPathSeparator(s, i)
+	}
+	return tokenHasPathSeparator(s, i)
+}
+
+// isPathSegmentByte is one byte of an ASCII path segment (a relative Windows path's component).
+func isPathSegmentByte(c byte) bool {
+	return isASCIILetter(c) || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+}
+
+func isSpaceByte(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+func isPathWordByte(c byte) bool {
+	return isASCIILetter(c) || (c >= '0' && c <= '9')
+}
+
+// isNewlineEscapeAt reports whether s[i] starts another literal \n or \r\n escape.
+func isNewlineEscapeAt(s string, i int) bool {
+	if i < 0 || i+1 >= len(s) || s[i] != '\\' {
+		return false
+	}
+	if s[i+1] == 'n' {
+		return true
+	}
+	return s[i+1] == 'r' && i+3 < len(s) && s[i+2] == '\\' && s[i+3] == 'n'
+}
+
+// tokenHasPathSeparator reports whether the path token before the escape already holds a backslash that is not
+// another newline escape (foo\bar\new), or a drive prefix (C:\new\next). It keeps those later \n segments.
+func tokenHasPathSeparator(s string, i int) bool {
+	for k := i - 1; k >= 0; k-- {
+		switch s[k] {
 		case ' ', '\t', '\n', '\r', '"', '\'', '`':
 			return false
 		case '\\':
-			// A drive opening after the escape (done.\nC:\notes) is a new line, not the path the escape sits in.
-			return !(driveBackslash(s, j) || driveAfterEscape(s, i, j))
-		case '/':
-			if driveSlash(s, j) || driveAfterEscape(s, i, j) {
-				return false
+			if driveBackslash(s, k) || !isNewlineEscapeAt(s, k) {
+				return true
 			}
-			// Another slash (a URL's, a mixed path's) does not make the token a Windows path by itself.
 		}
 	}
 	return false
@@ -874,11 +924,6 @@ func driveBackslash(s string, i int) bool {
 	return i >= 2 && s[i-1] == ':' && drivePrefixAt(s, i-1)
 }
 
-// driveSlash is driveBackslash for a forward slash (C:/notes).
-func driveSlash(s string, i int) bool {
-	return i >= 2 && s[i-1] == ':' && drivePrefixAt(s, i-1)
-}
-
 // drivePrefixAt reports whether the colon at s[colon] follows one ASCII letter at a word boundary.
 func drivePrefixAt(s string, colon int) bool {
 	if colon < 1 || !isASCIILetter(s[colon-1]) {
@@ -892,12 +937,6 @@ func drivePrefixAt(s string, colon int) bool {
 		return true // the n closes an escaped newline right before the drive, so it is a boundary
 	}
 	return !isWordByte(before)
-}
-
-// driveAfterEscape reports whether a drive path (C:\ or C:/) starts right after the escape at s[escape], where the
-// n of the escape is not a word boundary of its own.
-func driveAfterEscape(s string, escape, sep int) bool {
-	return sep >= 3 && s[sep-1] == ':' && sep-3 == escape+1 && isASCIILetter(s[sep-2])
 }
 
 func isASCIILetter(c byte) bool {

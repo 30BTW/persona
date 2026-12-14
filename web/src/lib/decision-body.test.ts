@@ -18,8 +18,16 @@ describe("restoreDecisionNewlines", () => {
     expect(restoreDecisionNewlines("Note:\\n- C:\\new\\test\\n- done")).toBe("Note:\n- C:\\new\\test\n- done");
     expect(restoreDecisionNewlines("Done.\\nC:\\notes")).toBe("Done.\nC:\\notes");
     expect(restoreDecisionNewlines("Done.\\nC:/notes")).toBe("Done.\nC:/notes");
-    expect(restoreDecisionNewlines("Read:\\nhttps://example.com/a")).toBe("Read:\nhttps://example.com/a");
+    expect(restoreDecisionNewlines("Open C:\\new\\next now")).toBe("Open C:\\new\\next now");
+    expect(restoreDecisionNewlines("Open foo\\bar\\new now")).toBe("Open foo\\bar\\new now");
     expect(restoreDecisionNewlines("a \\\\n b")).toBe("a \\\\n b");
+  });
+
+  it("restores double-escaped blank lines and space-free multi-line text", () => {
+    expect(restoreDecisionNewlines("Line 1\\n\\nLine 2")).toBe("Line 1\n\nLine 2");
+    expect(restoreDecisionNewlines("alpha\\nbeta\\ngamma")).toBe("alpha\nbeta\ngamma");
+    expect(restoreDecisionNewlines("甲\\n乙\\n丙")).toBe("甲\n乙\n丙");
+    expect(restoreDecisionNewlines("Read:\\nhttps://x/a\\nNext")).toBe("Read:\nhttps://x/a\nNext");
   });
 
   it("does not take a sentence colon for a drive and does not split a real newline", () => {
