@@ -261,6 +261,27 @@ interface AssistantManagement {
         throw UnsupportedOperationException("Standing authorizations unavailable")
 
     /**
+     * Current outward-message settings (`GET /api/v1/assistant/outbound-messages`, #22499), including the
+     * off-by-default `agent_communication` toggle and any pending approval card id.
+     * Throws [persona.core.contracts.OutboundMessagesUnsupportedException] on older hubs (404/405/501).
+     */
+    suspend fun outboundMessages(): persona.core.contracts.OutboundMessagesState =
+        throw persona.core.contracts.OutboundMessagesUnsupportedException()
+
+    /**
+     * Requests an owner-confirmed toggle of `assistant.agent_communication` (`POST /api/v1/assistant/outbound-messages`).
+     * Returns `Pending` with `approvalId` while awaiting the owner's permission card, or `Unchanged`.
+     */
+    suspend fun setAgentCommunication(enabled: Boolean): persona.core.contracts.OutboundApprovalResult =
+        throw persona.core.contracts.OutboundMessagesUnsupportedException()
+
+    /**
+     * Polls the outcome of an outward-message settings approval card (`GET /api/v1/assistant/outbound-messages?approval={id}`).
+     */
+    suspend fun outboundApprovalStatus(approvalId: String): persona.core.contracts.OutboundApprovalStatus =
+        throw persona.core.contracts.OutboundMessagesUnsupportedException()
+
+    /**
      * Plain-language external watches for the selected assistant (`GET /api/v1/assistant/watches`, #21594).
      * Throws [ExternalWatchesUnsupportedException] on older hubs (404/405/501) and
      * [ExternalWatchesForbiddenException] when the device lacks full access (403).

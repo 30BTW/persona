@@ -94,6 +94,9 @@ private class ManagerStandingAuthorizations(
     override fun pinned(): StandingAuthorizationsSource = ManagerStandingAuthorizations(source.pinned(), owner)
     override suspend fun list() = withContext(owner) { source.list() }
     override suspend fun revoke(id: String) = withContext(owner) { source.revoke(id) }
+    override suspend fun outboundMessages() = withContext(owner) { source.outboundMessages() }
+    override suspend fun setAgentCommunication(enabled: Boolean) = withContext(owner) { source.setAgentCommunication(enabled) }
+    override suspend fun outboundApprovalStatus(approvalId: String) = withContext(owner) { source.outboundApprovalStatus(approvalId) }
 }
 
 private class ManagerSent(private val source: HubSent, private val owner: RequestManager) : HubSent {

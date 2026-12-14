@@ -269,6 +269,11 @@ internal fun ChatActions.inGroup(names: GroupNames): ChatActions {
         }
         override suspend fun interactionHistory(session: Session) = source.interactionHistory(names.rawSession(session))
             .map { it.copy(interaction = names.interaction(it.interaction)) }
+        override suspend fun standingAuthorizations(session: Session) = source.standingAuthorizations(names.rawSession(session))?.let { list ->
+            list.translateMachines(names)
+        }
+        override suspend fun revokeStandingAuthorization(session: Session, id: String) =
+            source.revokeStandingAuthorization(names.rawSession(session), id)
         override suspend fun restoreModel(session: Session) = source.restoreModel(names.rawSession(session))
         override suspend fun catalogPrices(ids: List<String>) = source.catalogPrices(ids)
         override suspend fun fork(session: Session, atItemId: String) = source.fork(names.rawSession(session), atItemId)
@@ -519,12 +524,11 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
         override suspend fun skills() = source.skills().let { it.copy(machineId = names.machineId(it.machineId)) }
         override suspend fun alwaysGrants(session: SessionKey) = source.alwaysGrants(names.raw(session))
         override suspend fun revokeAlwaysGrant(session: SessionKey, keyHash: String) = source.revokeAlwaysGrant(names.raw(session), keyHash)
-        override suspend fun standingAuthorizations() = source.standingAuthorizations().let { list ->
-            list.copy(authorizations = list.authorizations.map { grant ->
-                grant.copy(machineId = grant.machineId.takeIf { it.isNotBlank() }?.let(names::machineId).orEmpty())
-            })
-        }
+        override suspend fun standingAuthorizations() = source.standingAuthorizations().translateMachines(names)
         override suspend fun revokeStandingAuthorization(id: String) = source.revokeStandingAuthorization(id)
+        override suspend fun outboundMessages() = source.outboundMessages()
+        override suspend fun setAgentCommunication(enabled: Boolean) = source.setAgentCommunication(enabled)
+        override suspend fun outboundApprovalStatus(approvalId: String) = source.outboundApprovalStatus(approvalId)
         override suspend fun watches() = source.watches()
         override suspend fun pauseWatch(id: String) = source.pauseWatch(id)
         override suspend fun resumeWatch(id: String) = source.resumeWatch(id)
@@ -937,3 +941,17 @@ internal fun mergeFleets(fleets: List<FleetState>, selected: FleetState?): Fleet
     return base.copy(phase = phase, needsYou = needsYou, working = working, unread = unread,
         items = requests + others, workingSince = fleets.mapNotNull { it.workingSince }.minOrNull())
 }
+
+private fun StandingAuthorizationList.translateMachines(names: GroupNames): StandingAuthorizationList =
+    copy(authorizations = authorizations.map { grant ->
+        val translatedMessages = grant.messages?.let { messages ->
+            val translatedDelegation = messages.delegation?.let { scope ->
+                scope.copy(machineId = scope.machineId.takeIf { it.isNotBlank() }?.let(names::machineId).orEmpty())
+            }
+            messages.copy(delegation = translatedDelegation)
+        }
+        grant.copy(
+            machineId = grant.machineId.takeIf { it.isNotBlank() }?.let(names::machineId).orEmpty(),
+            messages = translatedMessages,
+        )
+    })

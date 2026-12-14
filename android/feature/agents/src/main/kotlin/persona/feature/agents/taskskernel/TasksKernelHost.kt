@@ -16,6 +16,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.api.CoreTasksApi
 import persona.core.contracts.api.PersonalTodosApi
 import persona.core.contracts.api.TaskAddress
+import persona.core.contracts.api.forManager
 import persona.core.contracts.generated.TaskID
 import persona.core.contracts.generated.TaskManagerID
 import persona.core.contracts.generated.TodoID
@@ -189,6 +190,11 @@ fun TasksKernelCoreDetailHost(
     val loadLaunchers = remember(machineManagement) {
         machineManagement?.let { mgmt -> suspend { machineId: String -> mgmt.launchers(machineId) } }
     }
+    val standingSource = remember(dependencies, routeState.managerId) {
+        val raw = dependencies.standingAuthorizations() ?: return@remember null
+        val mgr = routeState.managerId.raw.trim()
+        if (mgr.isEmpty()) raw else raw.forManager(mgr)
+    }
     CoreTaskDetailScreen(
         address = address,
         controller = controller,
@@ -202,6 +208,7 @@ fun TasksKernelCoreDetailHost(
         machines = machines,
         sessions = sessions,
         loadLaunchers = loadLaunchers,
+        standingAuthorizations = standingSource,
     )
 }
 
@@ -298,6 +305,11 @@ fun TasksKernelPersonalDetailHost(
         val loadLaunchers = remember(machineManagement) {
             machineManagement?.let { mgmt -> suspend { machineId: String -> mgmt.launchers(machineId) } }
         }
+        val standingSource = remember(dependencies, routeState.managerId) {
+            val raw = dependencies.standingAuthorizations() ?: return@remember null
+            val mgr = routeState.managerId.raw.trim()
+            if (mgr.isEmpty()) raw else raw.forManager(mgr)
+        }
         CoreTaskDetailScreen(
             address = address,
             controller = coreController,
@@ -311,6 +323,7 @@ fun TasksKernelPersonalDetailHost(
             machines = machines,
             sessions = sessions,
             loadLaunchers = loadLaunchers,
+            standingAuthorizations = standingSource,
         )
         return
     }

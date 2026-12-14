@@ -521,6 +521,37 @@ class HttpChatActions internal constructor(
         }
     }
 
+    override suspend fun standingAuthorizations(session: Session): StandingAuthorizationList? {
+        val manager = session.manager?.trim()?.takeIf(String::isNotEmpty)
+        val url = HttpUrl.Builder().scheme("https").host("example.com")
+            .addPathSegments("api/v1/assistant/standing-authorizations")
+            .apply { manager?.let { addQueryParameter(ManagerQuery, it) } }
+            .build()
+        val path = url.encodedQuery?.let { "${url.encodedPath}?$it" } ?: url.encodedPath
+        val headers = manager?.let { mapOf(ManagerHeader to it) } ?: emptyMap()
+        return fastWithHeaders(path, "GET", null, headers).use { response ->
+            if (response.code == 403 || response.code == 404 || response.code == 405 || response.code == 501) return null
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            val text = response.body?.string().orEmpty()
+            if (text.isBlank()) StandingAuthorizationList() else decodeStandingAuthorizations(JsonCodec.parseToJsonElement(text))
+        }
+    }
+
+    override suspend fun revokeStandingAuthorization(session: Session, id: String) {
+        require(id.isNotBlank())
+        val manager = session.manager?.trim()?.takeIf(String::isNotEmpty)
+        val url = HttpUrl.Builder().scheme("https").host("example.com")
+            .addPathSegment("api").addPathSegment("v1").addPathSegment("assistant")
+            .addPathSegment("standing-authorizations").addPathSegment(id)
+            .apply { manager?.let { addQueryParameter(ManagerQuery, it) } }
+            .build()
+        val path = url.encodedQuery?.let { "${url.encodedPath}?$it" } ?: url.encodedPath
+        val headers = manager?.let { mapOf(ManagerHeader to it) } ?: emptyMap()
+        fastWithHeaders(path, "DELETE", null, headers).use { response ->
+            if (!response.isSuccessful) throw HubFailure.from(response)
+        }
+    }
+
     override suspend fun verify(session: Session, action: ChatAction): ChatActionResult = lock.withLock {
         verifyLocked(session, uncertain[session.key to kind(action)] ?: action)
     }

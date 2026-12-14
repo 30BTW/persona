@@ -85,6 +85,8 @@ class ShellSession(
     val capabilitiesCatalogApi: CapabilitiesCatalogApi? = null,
     /** Terminal panes across every hub group (Open Terminal Here, #5832); null in demo mode. */
     val panes: TerminalPanes? = null,
+    /** Selected hub group standing authorizations (for Core Task communication grants); null in demo mode. */
+    val standingAuthorizations: StandingAuthorizationsSource? = null,
 ) {
     val agents = object : AgentsDependencies {
         override fun sessions() = this@ShellSession.sessions
@@ -102,6 +104,7 @@ class ShellSession(
         override fun coreTasksApi() = this@ShellSession.coreTasksApi
         override fun personalTodosApi() = this@ShellSession.personalTodosApi
         override fun assistantModulesApi() = this@ShellSession.assistantModulesApi
+        override fun standingAuthorizations() = this@ShellSession.standingAuthorizations
         override fun hubFeatures() = this@ShellSession.features
     }
 }
@@ -125,6 +128,7 @@ class AppServices @Inject constructor(
     private val hubUpdates: persona.core.contracts.api.HubUpdates,
     private val computers: ComputerPairing,
     private val privilegedShell: PrivilegedShellController,
+    private val standingAuthorizations: StandingAuthorizationsSource,
 ) {
     private val app = application as PersonaApp
     /** Terminal, files, chat actions and machine metrics of every hub group (docs/android/android.md "Multiple hubs"). */
@@ -234,7 +238,8 @@ class AppServices @Inject constructor(
                     countsViews = stack.countsViews, assistantManagement = stack.bindings.assistantManagement,
                     review = stack.bindings.review, coreTasksApi = stack.coreTasksApi,
                     personalTodosApi = stack.personalTodosApi, assistantModulesApi = stack.assistantModulesApi,
-                    capabilitiesCatalogApi = stack.capabilitiesCatalogApi, panes = shell.panes)
+                    capabilitiesCatalogApi = stack.capabilitiesCatalogApi, panes = shell.panes,
+                    standingAuthorizations = standingAuthorizations)
                 try {
                     coroutineScope {
                         launch {

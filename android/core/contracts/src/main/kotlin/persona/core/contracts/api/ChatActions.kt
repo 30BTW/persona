@@ -134,6 +134,20 @@ interface ChatActions {
     suspend fun interactionHistory(session: Session): List<persona.core.contracts.InteractionRecord> = emptyList()
 
     /**
+     * Standing authorizations on the hub/manager owning [session] (`GET /api/v1/assistant/standing-authorizations`),
+     * used by Session Info to inspect scoped Agent communication grants.
+     * Returns null when the route is unavailable (404/405/501) or the device lacks full access (403).
+     */
+    suspend fun standingAuthorizations(session: Session): persona.core.contracts.StandingAuthorizationList? = null
+
+    /**
+     * Revokes one standing authorization (`DELETE /api/v1/assistant/standing-authorizations/{id}`) on the hub/manager
+     * owning [session].
+     */
+    suspend fun revokeStandingAuthorization(session: Session, id: String): Unit =
+        throw UnsupportedOperationException("Standing authorizations unavailable")
+
+    /**
      * "Back to the configured model" after a refusal fallback (#2528, POST …/restore-model, no body): the node closes a
      * Persona conversation's idle headless process so its next start uses the configured model. Sends no message; the
      * session's next push carries `model_restore`. Refusals are 409 with a `code` (restore_busy, restore_unsupported,

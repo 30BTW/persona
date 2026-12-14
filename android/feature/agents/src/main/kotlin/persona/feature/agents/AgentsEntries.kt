@@ -73,6 +73,7 @@ interface AgentsDependencies {
     fun coreTasksApi(): CoreTasksApi? = null
     fun personalTodosApi(): PersonalTodosApi? = null
     fun assistantModulesApi(): AssistantModulesApi? = null
+    fun standingAuthorizations(): StandingAuthorizationsSource? = null
     fun hubFeatures(): kotlinx.coroutines.flow.StateFlow<Set<String>> = kotlinx.coroutines.flow.MutableStateFlow(emptySet())
 }
 

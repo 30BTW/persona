@@ -7,6 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -17,10 +18,13 @@ import persona.core.contracts.DelegatedAnswer
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
 import persona.core.contracts.SessionInfo
+import persona.core.contracts.StandingAuthorization
 import persona.core.contracts.archiveReason
 import persona.core.contracts.localizedArchiveLabel
 import persona.core.contracts.parseTime
 import persona.core.designsystem.*
+import persona.core.designsystem.R as DesignR
+import persona.core.domain.answer.AgentCommunicationGrants
 import persona.core.domain.sort.isBotmux
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
@@ -35,6 +39,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /** Token counts use the same format in every language. */
 internal fun formatTokens(count: Long, resources: Resources): String = tokenCount(count).resolve(resources)
@@ -224,6 +229,8 @@ internal fun ChatSessionInfoSheet(
         if (session.isBotmux) BotmuxModeRow(Modifier.padding(top = Tokens.Space.m))
         // The questions the assistant answered for this agent; its own conversations have none.
         if (!session.assistant) DelegatedHistorySection(session, state)
+        // Scoped communication grants bound strictly to this exact Agent session (machine_id + session_id).
+        if (!session.assistant) AgentCommunicationGrantsSection(session, machine, state)
         val loaded = info
         when {
             loaded != null -> sessionInfoSections(res, session, loaded, onOpenTodo = onOpenTodo,
@@ -318,5 +325,102 @@ internal fun DelegatedHistorySection(session: Session, state: ChatChromeState) {
             // A history row may not name its manager: the session's then, as iOS's history fills it in.
             center.reanswer(answer.id, answers, answer.interaction.manager ?: session.manager)
         }
+    }
+}
+
+/**
+ * Session Info's active Agent communication grants bound strictly to this exact [Session] (`machine_id` + `session_id`).
+ * Renders nothing (zero placeholder) for Assistant conversations, older hubs, or sessions without matching grants.
+ */
+@Composable
+internal fun AgentCommunicationGrantsSection(
+    session: Session,
+    machine: Machine?,
+    state: ChatChromeState,
+) {
+    val scope = rememberCoroutineScope()
+    val feedback = LocalAppFeedback.current
+    var grants by remember(session.key) { mutableStateOf<List<StandingAuthorization>>(emptyList()) }
+    var reloadNonce by remember(session.key) { mutableIntStateOf(0) }
+    var confirming by remember(session.key) { mutableStateOf<StandingAuthorization?>(null) }
+    var revokingId by remember(session.key) { mutableStateOf<String?>(null) }
+    var revokeError by remember(session.key) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(session.key, reloadNonce) {
+        try {
+            val all = state.standingAuthorizations(session)?.authorizations.orEmpty()
+            grants = AgentCommunicationGrants.forSession(
+                grants = all,
+                machineId = session.machineId,
+                sessionId = session.sessionId,
+                includeExpired = true,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Older hubs or restricted devices degrade silently without showing a blank section.
+            if (grants.isEmpty()) grants = emptyList()
+        }
+    }
+
+    if (grants.isEmpty()) return
+
+    val failureText = stringResource(DesignR.string.designsystem_agent_comm_revoke_failed)
+    val revokedToast = stringResource(DesignR.string.designsystem_agent_comm_revoked_toast)
+    JSectionHeader(
+        title = stringResource(DesignR.string.designsystem_agent_comm_section_title),
+        count = grants.size,
+        modifier = Modifier.testTag("session-info-agent-comm-header"),
+    )
+    grants.forEachIndexed { index, grant ->
+        if (index > 0) Spacer(Modifier.height(Tokens.Space.s))
+        AgentCommunicationGrantCard(
+            grant = grant,
+            machineDisplayName = machine?.displayName,
+            busy = revokingId != null,
+            revoking = revokingId == grant.id,
+            onRevokeClick = {
+                if (revokingId == null) {
+                    revokeError = null
+                    confirming = grant
+                }
+            },
+        )
+    }
+
+    confirming?.let { target ->
+        AgentCommunicationRevokeDialog(
+            grant = target,
+            machineDisplayName = machine?.displayName,
+            busy = revokingId == target.id,
+            errorText = revokeError,
+            onDismiss = {
+                if (revokingId == null) {
+                    confirming = null
+                    revokeError = null
+                }
+            },
+            onConfirm = {
+                if (revokingId != null) return@AgentCommunicationRevokeDialog
+                revokingId = target.id
+                revokeError = null
+                scope.launch {
+                    try {
+                        state.revokeStandingAuthorization(session, target.id)
+                        grants = grants.filterNot { it.id == target.id }
+                        confirming = null
+                        revokeError = null
+                        feedback?.notice(revokedToast, FeedbackStyle.Success)
+                        reloadNonce++
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        revokeError = failureText
+                    } finally {
+                        revokingId = null
+                    }
+                }
+            },
+        )
     }
 }

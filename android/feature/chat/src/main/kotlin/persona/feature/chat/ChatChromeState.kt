@@ -122,6 +122,16 @@ internal class ChatChromeState(
     suspend fun delegatedAnswers(session: Session): List<DelegatedAnswer> =
         Delegated.history(actions?.interactionHistory(session).orEmpty())
 
+    /** Session info's standing authorizations for the hub/manager owning [session]; null when unavailable. */
+    suspend fun standingAuthorizations(session: Session): StandingAuthorizationList? =
+        actions?.standingAuthorizations(session)
+
+    /** Revokes one standing authorization on the hub/manager owning [session]. */
+    suspend fun revokeStandingAuthorization(session: Session, id: String) {
+        actions?.revokeStandingAuthorization(session, id)
+            ?: throw UnsupportedOperationException(res.getString(R.string.chat_action_info_unavailable))
+    }
+
     suspend fun loadMute(session: Session) {
         try { muted = actions?.isMuted(session) }
         catch (error: CancellationException) { throw error }

@@ -552,6 +552,8 @@ internal fun routedChatActions(
     override suspend fun childRows(session: Session) = of(session.machineId).childRows(session)
     override suspend fun childPage(session: Session, since: String?) = of(session.machineId).childPage(session, since)
     override suspend fun interactionHistory(session: Session) = of(session.machineId).interactionHistory(session)
+    override suspend fun standingAuthorizations(session: Session) = of(session.machineId).standingAuthorizations(session)
+    override suspend fun revokeStandingAuthorization(session: Session, id: String) = of(session.machineId).revokeStandingAuthorization(session, id)
     override suspend fun restoreModel(session: Session) = of(session.machineId).restoreModel(session)
     override suspend fun catalogPrices(ids: List<String>): Map<String, ModelPrice?> =
         (catalogTarget() ?: throw HubFailure(HubError.NoNetwork)).catalogPrices(ids)

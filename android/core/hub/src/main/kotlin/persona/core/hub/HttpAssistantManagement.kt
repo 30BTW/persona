@@ -1,8 +1,14 @@
 package persona.core.hub
 
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.OutboundApprovalResult
+import persona.core.contracts.OutboundApprovalStatus
+import persona.core.contracts.OutboundMessagesState
+import persona.core.contracts.OutboundMessagesUnsupportedException
 import persona.core.contracts.decodeExternalWatchEnvelope
 import persona.core.contracts.decodeExternalWatchList
+import persona.core.contracts.decodeOutboundApprovalResult
+import persona.core.contracts.decodeOutboundMessagesState
 import persona.core.contracts.decodeStandingAuthorizations
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
@@ -95,6 +101,40 @@ class HttpAssistantManagement private constructor(
         require(id.isNotBlank())
         // One path segment, so a slash or a question mark in an id cannot change the route.
         assistant("DELETE", "standing-authorizations", id)
+    }
+
+    override suspend fun outboundMessages(): OutboundMessagesState = try {
+        decodeOutboundMessagesState(assistant("GET", "outbound-messages"))
+    } catch (failure: HubFailure) {
+        if (failure.status == 404 || failure.status == 405 || failure.status == 501) {
+            throw OutboundMessagesUnsupportedException(failure.message)
+        }
+        throw failure
+    }
+
+    override suspend fun setAgentCommunication(enabled: Boolean): OutboundApprovalResult = try {
+        decodeOutboundApprovalResult(
+            assistant("POST", "outbound-messages", body = buildJsonObject { put("agent_communication", enabled) }),
+        )
+    } catch (failure: HubFailure) {
+        if (failure.status == 404 || failure.status == 405 || failure.status == 501) {
+            throw OutboundMessagesUnsupportedException(failure.message)
+        }
+        throw failure
+    }
+
+    override suspend fun outboundApprovalStatus(approvalId: String): OutboundApprovalStatus {
+        require(approvalId.isNotBlank())
+        return try {
+            decodeOutboundApprovalResult(
+                request("GET", listOf("api", "v1", "assistant", "outbound-messages"), query = mapOf("approval" to approvalId)),
+            ).status
+        } catch (failure: HubFailure) {
+            if (failure.status == 405 || failure.status == 501) {
+                throw OutboundMessagesUnsupportedException(failure.message)
+            }
+            throw failure
+        }
     }
 
     override suspend fun watches(): persona.core.contracts.ExternalWatchList = try {

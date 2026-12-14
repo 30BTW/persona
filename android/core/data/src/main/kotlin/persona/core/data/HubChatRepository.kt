@@ -466,6 +466,8 @@ class HubChatRepository(
         override suspend fun childRows(session: Session) = delegate.childRows(session)
         override suspend fun childPage(session: Session, since: String?) = delegate.childPage(session, since)
         override suspend fun interactionHistory(session: Session) = delegate.interactionHistory(session)
+        override suspend fun standingAuthorizations(session: Session) = delegate.standingAuthorizations(session)
+        override suspend fun revokeStandingAuthorization(session: Session, id: String) = delegate.revokeStandingAuthorization(session, id)
         override suspend fun restoreModel(session: Session) = delegate.restoreModel(session)
         override suspend fun catalogPrices(ids: List<String>) = delegate.catalogPrices(ids)
         override suspend fun fork(session: Session, atItemId: String): String {
