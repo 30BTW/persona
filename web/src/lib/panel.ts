@@ -31,6 +31,8 @@ interface SidePanelHeaderControls {
   expandButton?: ReactNode;
   closeButton?: ReactNode;
   openTerminal?: (mid: string, sid: string) => void;
+  /** In the workspace's tabs (#30419): the tab row holds ⤢ and ×, so a panel's header is a slim bar under it. */
+  compact?: boolean;
 }
 
 export const SidePanelHeaderContext = createContext<SidePanelHeaderControls>({});

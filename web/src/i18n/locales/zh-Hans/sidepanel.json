@@ -56,5 +56,6 @@
   "ext_error_title": "暂时无法加载此讨论",
   "ext_retry": "重试",
   "ext_action_unavailable": "当前视图暂未接入此操作，你的草稿仍会保留。",
-  "ext_action_failed": "暂时无法完成操作，你的草稿已保留，请稍后重试。"
+  "ext_action_failed": "暂时无法完成操作，你的草稿已保留，请稍后重试。",
+  "workspace": "工作台"
 }

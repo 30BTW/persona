@@ -56,5 +56,6 @@
   "ext_error_title": "Couldn’t load this discussion",
   "ext_retry": "Try again",
   "ext_action_unavailable": "This action isn’t connected in this view yet. Your draft remains saved.",
-  "ext_action_failed": "Couldn’t complete that right now. Your draft is still saved—please try again."
+  "ext_action_failed": "Couldn’t complete that right now. Your draft is still saved—please try again.",
+  "workspace": "Workspace"
 }

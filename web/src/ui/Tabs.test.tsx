@@ -168,6 +168,27 @@ describe("Tabs that can be closed", () => {
   });
 });
 
+describe("a row of fixed tabs and one that closes", () => {
+  // the side panel's workspace (#30419): Files, Terminal, Screen stay; the temporary tab has a ×
+  it("puts a close button only on the tabs that can close, and Delete closes only those", () => {
+    const closed = vi.fn();
+    const items: TabItem<string>[] = [
+      { id: "files", label: "Files", closable: false },
+      { id: "terminal", label: "Terminal", closable: false },
+      { id: "temp", label: "notes.md" },
+    ];
+    act(() => root.render(<Tabs items={items} value="files" onChange={() => {}} label="Workspace" onClose={closed} closeLabel="Close tab" />));
+    expect(closeButtons()).toHaveLength(1);
+    expect(closeButtons()[0]!.closest("[data-tab-closable]")!.textContent).toBe("notes.md");
+    expect(selected().hasAttribute("aria-keyshortcuts")).toBe(false);
+    expect(selected().querySelector("span[aria-hidden]")).not.toBeNull();
+    key(selected(), "Delete");
+    expect(closed).not.toHaveBeenCalled();
+    act(() => closeButtons()[0]!.click());
+    expect(closed).toHaveBeenCalledWith("temp");
+  });
+});
+
 describe("nextEnabled", () => {
   it("skips disabled tabs both ways and finds the first and last enabled", () => {
     const off = [true, false, true, false, true];

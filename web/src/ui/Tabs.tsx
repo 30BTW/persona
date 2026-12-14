@@ -28,6 +28,9 @@ export interface TabItem<T extends string> {
   /** Drawn after the words (a spinner while the tab's panel is being read, a small tag). */
   trailing?: ReactNode;
   testId?: string;
+  /** With `onClose`, false draws this one as a plain tab: a row of fixed tabs and one that closes (the side panel's
+   *  workspace, #30419). */
+  closable?: boolean;
 }
 
 /** The id of a tab and of its panel under one `idBase` (React useId in the page). */
@@ -113,7 +116,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
   // one keyboard stop: the chosen tab, or the first that can be chosen when the chosen one is not in the row
   const stop = items.some((it) => it.id === value && !it.disabled) ? value : items.find((it) => !it.disabled)?.id;
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
-    if (e.key === "Delete" && onClose) {
+    if (e.key === "Delete" && onClose && items[i]!.closable !== false) {
       e.preventDefault();
       refocus.current = true;
       onClose(items[i]!.id);
@@ -133,6 +136,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
       <div ref={row} role="tablist" aria-label={label} aria-orientation="horizontal" className={LOOK.list}>
         {items.map((it, i) => {
           const on = it.id === value;
+          const closes = Boolean(onClose) && it.closable !== false;
           const tab = (
             <button
               key={it.id}
@@ -141,8 +145,8 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
               id={elementIds ? elementIds.tab(it.id) : idBase ? tabElementId(idBase, it.id) : undefined}
               aria-controls={elementIds ? elementIds.panel(it.id) : idBase ? tabPanelElementId(idBase, it.id) : undefined}
               aria-selected={on}
-              aria-keyshortcuts={onClose ? "Delete" : undefined}
-              title={onClose ? it.label : undefined}
+              aria-keyshortcuts={closes ? "Delete" : undefined}
+              title={closes ? it.label : undefined}
               tabIndex={it.id === stop ? 0 : -1}
               disabled={it.disabled}
               data-tab={it.id}
@@ -152,13 +156,13 @@ export function Tabs<T extends string>({ items, value, onChange, label, idBase, 
               className={LOOK.tab}
             >
               {it.icon && <Icon name={it.icon} size={14} className="shrink-0" />}
-              <span className={onClose ? LOOK.closableWords : undefined}>{it.label}</span>
+              <span className={closes ? LOOK.closableWords : undefined}>{it.label}</span>
               {it.count !== undefined && <CountBadge count={it.count} tone={it.countTone ?? "neutral"} label={it.countLabel} />}
               {it.trailing}
-              {!onClose && <span aria-hidden className={LOOK.bar} />}
+              {!closes && <span aria-hidden className={LOOK.bar} />}
             </button>
           );
-          if (!onClose) return tab;
+          if (!closes || !onClose) return tab;
           return (
             <div key={it.id} role="presentation" data-tab-closable className={LOOK.closable}>
               {tab}

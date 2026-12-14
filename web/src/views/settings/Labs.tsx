@@ -31,6 +31,7 @@ import { healthStrengthAtlasLabsSource } from "../../lib/labs-health-strength-at
 import { worktreeBuildCacheLabsSource } from "../../lib/labs-worktree-build-cache";
 import { useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
+import { WORKSPACE_LABS_ID, workspaceLabsSource } from "../../lib/labs-workspace";
 import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, terminalLocalOutputLabsSource } from "../../lib/labs-terminal";
 import { Icon } from "../../ui/icons";
 import { Dialog, Loading } from "../../ui/atoms";
@@ -51,6 +52,7 @@ const keepPlace = sidebarKeepPlaceLabsSource();
 const kbTopicTree = kbTopicTreeLabsSource();
 const codeProjects = codeProjectsLabsSource();
 const verifyDrawer = verifyDrawerLabsSource();
+const sideWorkspace = workspaceLabsSource();
 const todoDetail = todoDetailLayoutLabsSource();
 const reviewReport = reviewReportLabsSource();
 const sessionInsights = sessionInsightsLabsSource();
@@ -249,6 +251,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
       <div key={CODE_PROJECTS_LABS_ID} className="mb-6"><ConfigurationForm source={codeProjects} tocTitle={labTocTitle} /></div>
       <div key={`${SIDEBAR_DERIVED_NAV_ID}:${manager}`} className="mb-6"><ConfigurationForm source={sidebarDerivedNavLabsSource(manager)} tocTitle={labTocTitle} /></div>
       <div key={VERIFY_DRAWER_LABS_ID} data-settings-group="verify-drawer-lab" className="mb-6"><ConfigurationForm source={verifyDrawer} tocTitle={labTocTitle} /></div>
+      <div key={WORKSPACE_LABS_ID} data-settings-group="side-workspace-lab" className="mb-6"><ConfigurationForm source={sideWorkspace} tocTitle={labTocTitle} /></div>
       <div key={reviewReport.key} data-settings-group="review-report-lab" className="mb-6"><ConfigurationForm source={reviewReport} tocTitle={labTocTitle} /></div>
       <div key={sessionInsights.key} data-settings-group="session-insights-lab" className="mb-6"><ConfigurationForm source={sessionInsights} tocTitle={labTocTitle} /></div>
       <div key={GRAPH_NARROW_ID} data-settings-group="graph-narrow-lab" className="mb-6"><GraphNarrowLab /></div>

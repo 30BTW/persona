@@ -6,6 +6,7 @@
 // so the Mac has one viewer, not two.
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
+import { useSidePanelHeader } from "../../lib/panel";
 import { screenPath } from "../../lib/screen-offer";
 import { useStore } from "../../lib/store";
 import { IconButton } from "../../ui/atoms";
@@ -14,6 +15,8 @@ import { PanelHeader } from "../../ui/PanelHeader";
 
 export function ScreenPanel({ mid, onClose }: { mid: string; onClose: () => void }) {
   const name = useStore((s) => s.machines.find((m) => m.id === mid)?.name) || mid;
+  // under the workspace's Screen tab (#30419) the bar names the computer alone: the tab already says it is the screen
+  const { compact } = useSidePanelHeader();
   const box = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
   useEffect(() => {
@@ -36,7 +39,7 @@ export function ScreenPanel({ mid, onClose }: { mid: string; onClose: () => void
       <PanelHeader
         icon="monitor"
         title={name}
-        subtitle={t("sidepanel.screen")}
+        subtitle={compact ? undefined : t("sidepanel.screen")}
         onClose={onClose}
         actions={
           <HeaderActions

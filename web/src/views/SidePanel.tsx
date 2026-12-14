@@ -16,6 +16,7 @@ import { useCloseOnBack } from "../lib/back-close";
 import { mediaMatches, NARROW, PHONE, useMedia } from "../lib/viewport";
 import { t } from "../i18n";
 import { PageBoundary } from "./PageBoundary";
+import { panelLabel, useWorkspaceRow } from "./WorkspaceTabs";
 import "./SidePanel.css";
 
 // Files, Git, the file viewer and a link load when one is first opened (#2673): with their viewers (sheets, Office,
@@ -85,6 +86,9 @@ export interface SidePanelViewProps {
   floating?: boolean;
   /** It is closing: drawn as it goes, nothing in it takes the focus or a click. */
   leaving?: boolean;
+  /** The workspace's tab row (#30419, views/WorkspaceTabs.tsx), given ⤢ and × for its end: drawn over the panel, whose
+   *  own header is then a slim bar without them. */
+  workspace?: (end: ReactNode) => ReactNode;
 }
 
 /** A wide screen's panel over the page while it moves: where its place beside the page is (the shell's padding and
@@ -332,6 +336,7 @@ export function SidePanelView({
   fallback,
   floating,
   leaving,
+  workspace,
 }: SidePanelViewProps) {
   if (!panel) return null;
   const back = canGoBack ? onBack : undefined;
@@ -345,6 +350,11 @@ export function SidePanelView({
       onClick={onToggleExpanded}
     />
   );
+  const closeButton = (
+    // ui-placement-ok: host-protected side-panel close control
+    <IconButton icon="x" label={t("sidepanel.close")} onClick={onClose} />
+  );
+  const row = workspace?.(<>{expandButton}{closeButton}</>);
   return (
     <aside
       ref={asideRef}
@@ -380,6 +390,7 @@ export function SidePanelView({
         className="hidden lg:flex"
       />}
       <div className="flex min-h-0 flex-1 flex-col">
+        {row}
         {/* a chunk gone after a hub redeploy reloads once, else shows a retry; never a blank panel */}
         <ComposerSurfaceContext.Provider value="side-panel">
           <SidePanelHeaderContext.Provider value={{
@@ -388,11 +399,9 @@ export function SidePanelView({
               // ui-placement-ok: host-protected side-panel stack back navigation
               <IconButton icon="arrowLeft" label={t("sidepanel.back")} onClick={back} />
             ),
-            expandButton,
-            closeButton: (
-              // ui-placement-ok: host-protected side-panel close control
-              <IconButton icon="x" label={t("sidepanel.close")} onClick={onClose} />
-            ),
+            expandButton: row ? undefined : expandButton,
+            closeButton: row ? undefined : closeButton,
+            compact: row ? true : undefined,
             openTerminal: onOpenTerminal,
           }}>
             <PageBoundary key={contentKey} page={pageKey ?? JSON.stringify(panel)}>
@@ -732,6 +741,8 @@ function SidePanelBody({
     }
   };
 
+  // the workspace's tabs (#30419): only for the store's panel (not a controlled one), while the Labs trial is on
+  const workspace = useWorkspaceRow(deps?.panel !== undefined ? null : drawn);
   const target = drawn?.kind === "extension-conversation" ? drawn.conversation.key : drawn;
   const pageKey = target ? (hasScope ? JSON.stringify([scopeEpoch, target]) : JSON.stringify(target)) : undefined;
   const viewProps: SidePanelViewProps = {
@@ -757,6 +768,7 @@ function SidePanelBody({
     onResetWidth: handleResetWidth,
     renderPanel: deps?.renderPanel,
     fallback: deps?.renderFallback?.(),
+    workspace,
   };
   if (deps?.renderView) return <>{deps.renderView(viewProps)}</>;
   return <SidePanelView {...viewProps} />;
@@ -823,18 +835,6 @@ export function SidePanel({ deps }: SidePanelProps = {}) {
   return renderWithCanGoBack(controlledPanel ?? null);
 }
 
-function panelLabel(p: Panel) {
-  if (p.kind === "conversation-tasks") return t("sidepanel.conversation_tasks");
-  if (p.kind === "subagent") return t("sidepanel.subagent");
-  if (p.kind === "usage") return t("sidepanel.usage");
-  if (p.kind === "inbox-chat") return t("sidepanel.inbox_chat");
-  if (p.kind === "extension-conversation") return t("sidepanel.inbox_chat");
-  if (p.kind === "card-details") return t("ui-disclosure.details");
-  if (p.kind === "message") return t("chat-messagepins.panel_title");
-  if (p.kind === "screen") return t("sidepanel.screen");
-  if (p.kind === "terminal") return t("session-terminalpanel.title");
-  return p.kind === "files" ? t("sidepanel.files") : p.kind === "git" ? "Git" : p.kind === "review" ? t("sidepanel.review") : p.kind === "changes" ? t("sidepanel.changes") : p.kind === "file" ? t("sidepanel.files") : p.kind === "preview" ? t("sidepanel.preview") : p.kind === "team" ? t("sidepanel.team") : p.kind === "sides" ? t("sidepanel.sides") : p.kind === "background" ? t("sidepanel.background") : p.kind === "task" ? t("sidepanel.task") : p.kind === "agent" ? t("sidepanel.agent") : t("sidepanel.link");
-}
 
 function body(p: Panel, onClose: () => void) {
   switch (p.kind) {

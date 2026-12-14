@@ -91,8 +91,18 @@ export function PanelHeader({
   onBack?: () => void;
   onClose: () => void;
 }) {
-  const { back: contextBack, expandButton } = useSidePanelHeader();
+  const { back: contextBack, expandButton, compact } = useSidePanelHeader();
   const back = onBack ?? contextBack;
+  // under the workspace's tabs (#30419): the tab names the panel and holds ⤢ and ×, so a 40px bar keeps Back, one line
+  // (what the panel shows: its subtitle, else its title; a title that opens a menu stays) and the panel's own actions
+  if (compact) return (
+    <header data-panel-header="compact" className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
+      {back && <IconButton icon="arrowLeft" label={t("sidepanel.back")} onClick={back} />}
+      {leading}
+      <PanelHeaderTitle title={subtitle && !titleButton ? subtitle : title} titleButton={titleButton} />
+      {actions}
+    </header>
+  );
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
       {back && <IconButton icon="arrowLeft" label={t("sidepanel.back")} onClick={back} />}

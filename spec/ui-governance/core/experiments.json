@@ -185,6 +185,17 @@
       "exit": "Confirm the original session view works without insights."
     },
     {
+      "id": "lab:side-workspace",
+      "classification": "experiment",
+      "owner": "labs",
+      "hosts": [
+        "web"
+      ],
+      "stage": "trial",
+      "requiresTriState": true,
+      "exit": "Verify that switching back restores one side panel at a time without losing open panels or drafts."
+    },
+    {
       "id": "lab:sidebar-derived-nav",
       "classification": "experiment",
       "owner": "labs",
