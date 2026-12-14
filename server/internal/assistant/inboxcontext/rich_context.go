@@ -918,7 +918,7 @@ func isASCIIDigit(b byte) bool {
 // isTrivialAck filters ultra-short low-information acknowledgments (e.g. "ok", "收到", "+1", "lgtm")
 // so a single acknowledgment never triggers KB summary tightening. No domain-word blacklists are used.
 func isTrivialAck(body string) bool {
-	core := strings.TrimSpace(strings.Trim(body, " \t\r\n.,!?~`'\"()[]{}+。，！？～、…「」【】（）"))
+	core := strings.TrimSpace(strings.Trim(body, " \t\r\n.,!?~`'\"()[]{}+。，！？～、…「」【】（）")) // i18n-ignore: punctuation trimmed off the message, not text
 	if core == "" {
 		return true
 	}
