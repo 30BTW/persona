@@ -195,7 +195,7 @@ func managerWaits(w *proto.WorkState) bool {
 // (Session.AwaitsReply, docs/protocol/agent-states.md "Awaiting your reply", #5096), and puts on it what it asks when the node could not
 // say (an older node, a host whose words come another way: no AsksRead): the list's last words, when they are the whole
 // reply. A node that read the reply and found no question (or found it answered) is taken at its word. asks reads them
-// (fleet_asks.go: again only when they changed since the machine's last list).
+// (fleetstate.Asks, through fleet_asks.go: again only when they changed since the machine's last list).
 func decorateAwaits(sess *proto.Session, asks askReader) {
 	if !sess.AsksRead && sess.Asks == "" && sess.LastText != "" && !strings.HasSuffix(sess.LastText, "…") {
 		sess.Asks = asks.of(sess.SessionID, sess.LastText)

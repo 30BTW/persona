@@ -592,6 +592,12 @@ var movedClusters = []struct {
 	// does not read.
 	{"assistant", "assistant/memoryread", nil, []string{"memoryIndexFile", "memoryFileWire", "cutUTF8",
 		"memoryFrontmatter", "unquoteYAML"}},
+	// The fleet's memo of what sessions ask (#7891): what closeout.AskOf found in each session's last words while they
+	// stay the same, by machine, and the reader of one decorated list with its rounds (fleetstate.Asks, AsksReader).
+	// The root keeps fleet_asks.go for its side (asksMemo, the fleet field's type, and askReader, under their names),
+	// so the row has no prefix. It lists the top-level names that left; the rest were methods, which the check does not
+	// read.
+	{"assistant", "assistant/fleetstate", nil, []string{"askBook", "askRow"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

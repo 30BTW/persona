@@ -1,4 +1,5 @@
-// Package fleetstate derives session states and tracks when they were published.
+// Package fleetstate derives session states and tracks when they were published, and keeps what each session's last
+// words ask while they stay the same (asks.go).
 //
 //persona:layer library
 package fleetstate
