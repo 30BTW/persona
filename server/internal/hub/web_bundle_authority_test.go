@@ -225,13 +225,13 @@ func TestWebBundleOwnerAPIRequiresAuthenticDeviceNotReview(t *testing.T) {
 	}
 	assertOwnerRequired := func(code int, body string) {
 		t.Helper()
-		if code != http.StatusForbidden || !strings.Contains(body, extwire.CodeWebBundleOwner) ||
-			strings.Contains(body, `"package_dir"`) || strings.Contains(body, dir) {
+		if code != http.StatusForbidden || !strings.Contains(body, extwire.CodeWebBundleOwner) || strings.Contains(body, `"package_dir"`) || strings.Contains(body, dir) {
 			t.Fatalf("expected owner rejection without package details: %d %s", code, body)
 		}
 	}
-	noProof := httptest.NewRecorder()
-	manager.ServeHTTP(noProof, httptest.NewRequest(http.MethodGet, root, nil))
+	noProof, fullDevice := httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, root, nil)
+	fullDevice.Header.Set(extwire.HeaderRole, roleFull) // as the hub relays a full device: no role is no authority (#32077)
+	manager.ServeHTTP(noProof, fullDevice)
 	assertOwnerRequired(noProof.Code, noProof.Body.String())
 	for _, token := range []string{h.cfg.Token, fullToken} {
 		assertOwnerRequired(request(http.MethodGet, "", token, assistantwire.AssistantID, nil))

@@ -198,8 +198,8 @@ func TestUIPlacementsLegacyFeedsFilterAtExport(t *testing.T) {
 	ctx, timeout := context.WithTimeout(runCtx, 5*time.Second)
 	defer timeout()
 	for _, path := range []string{"/api/v1/extensions/-/ui", "/api/v1/plugins/-/ui"} {
-		r := httptest.NewRequest(http.MethodGet, path+"?pages_overview=1", nil).WithContext(ctx)
-		w := httptest.NewRecorder()
+		r, w := httptest.NewRequest(http.MethodGet, path+"?pages_overview=1", nil).WithContext(ctx), httptest.NewRecorder()
+		r.Header.Set(assistantwire.RoleHeader, "full") // as the hub relays a full device: no role is no authority (#32077)
 		ext.ServeHTTP(w, r)
 		if w.Code != http.StatusOK {
 			t.Fatalf("legacy feed %s: %d %s", path, w.Code, w.Body)
