@@ -741,7 +741,9 @@ private fun LazyListScope.todoLegacyListSections(
     val omittedIds = if (boardDue != null) drawnDueIds else directionRows.flatMap { (_, rows) -> rows.map { it.first.id } }.toSet()
     val rest = triaged.without(omittedIds)
     val sectionsToDraw = if (boardDue != null) {
-        listOf(TriageSection.Shelved, TriageSection.Done, TriageSection.Cancelled)
+        // Keep closed-unseen Just done rows (not in board.due) visible below the buckets; open rows already drawn in
+        // due buckets were removed via drawnDueIds. Someday, Done, and Cancelled keep their usual order (#23786).
+        listOf(TriageSection.JustDone, TriageSection.Shelved, TriageSection.Done, TriageSection.Cancelled)
     } else TriageSection.entries
     // No "N open · N shelved · N done" line: each section title carries its count (#3712).
     for (section in sectionsToDraw) {

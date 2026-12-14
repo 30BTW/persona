@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -49,6 +50,7 @@ import persona.core.contracts.FeedResponse
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.TaskPlan
 import persona.core.contracts.Todo
+import persona.core.contracts.TodoDelivery
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.HubConnection
 import persona.core.contracts.api.TasksApi
@@ -378,5 +380,162 @@ class TodoDueGroupingTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun todoViewDueGroupingKeepsClosedUnseenJustFinishedWithoutDuplicatingOpenRows() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        TodoListPrefs(context).grouping = TodoListGrouping.DueDate
+
+        val closedUnseen = Todo(
+            id = "t_just_closed",
+            title = "Auto-closed delivery awaiting glance",
+            doneAt = now.minusSeconds(1800).toString(),
+            doneBy = "auto",
+            view = view(TodoListSection.JustFinished, TodoPhase.Done, TodoReason.ClosedUnseen, rank = 0),
+        )
+        val openDelivered = Todo(
+            id = "t_just_open",
+            title = "Open delivery due today",
+            dueDate = "2026-12-14",
+            view = view(TodoListSection.JustFinished, TodoPhase.Todo, TodoReason.FinishedUnseen, rank = 1),
+        )
+        val todos = listOf(closedUnseen, openDelivered) + sampleTodos.filter { it.id in setOf("t_over_b", "t_someday", "t_done") }
+        // Hub places open rows (including open JustFinished) in board.due, and omits closed_unseen rows.
+        val board = TodoBoardProjection(
+            due = TodoBoardDue(
+                groups = listOf(
+                    TodoBoardDueGroup(
+                        key = TodoBoardDueKey.Overdue,
+                        totalCount = 1,
+                        visibleCount = 1,
+                        todoIds = listOf(TodoID("t_over_b")),
+                    ),
+                    TodoBoardDueGroup(
+                        key = TodoBoardDueKey.DueToday,
+                        totalCount = 1,
+                        visibleCount = 1,
+                        todoIds = listOf(TodoID("t_just_open")),
+                    ),
+                ),
+            ),
+        )
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true) {
+                Box(Modifier.width(400.dp).height(2200.dp)) {
+                    TodosScreen(
+                        todos = todos,
+                        sessions = emptyList(),
+                        tasks = null,
+                        onBack = {},
+                        onOpenTodo = {},
+                        now = now,
+                        board = board,
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Closed-unseen Just finished row stays visible below due buckets and above Someday/Done.
+        val todayTop = topOfTag("todos-due-due_today")
+        val justFinishedTop = topOfTag("todos-section-just-finished")
+        val somedayTop = topOfTag("todos-section-someday")
+        val doneTop = topOfTag("todos-section-done")
+        assertTrue("Just finished must sit below Today", todayTop < justFinishedTop)
+        assertTrue("Just finished must sit above Someday", justFinishedTop < somedayTop)
+        assertTrue("Someday must sit above Done", somedayTop < doneTop)
+
+        assertEquals(1, rule.onAllNodesWithTag("todo-view-row-t_just_closed", useUnmergedTree = true).fetchSemanticsNodes().size)
+        // Open JustFinished row already drawn in Today must NOT be duplicated in Just finished.
+        assertEquals(1, rule.onAllNodesWithTag("todo-view-row-t_just_open", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithTag("todo-view-row-t_over_b", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun legacyDueGroupingKeepsClosedUnseenJustDoneWithoutDuplicatingOpenRows() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        TodoListPrefs(context).grouping = TodoListGrouping.DueDate
+
+        // Legacy rows (view == null): a recently closed concern lands in TriageSection.JustDone while absent from board.due.
+        val closedJustDone = Todo(
+            id = "t_legacy_closed_just_done",
+            title = "Resolved production alert",
+            kind = "concern",
+            doneAt = now.minusSeconds(1800).toString(),
+            doneBy = "auto",
+            updatedAt = now.minusSeconds(1800).toString(),
+            createdAt = now.minusSeconds(7200).toString(),
+        )
+        // An open live delivery also triages to TriageSection.JustDone, but IS in board.due and must only draw once.
+        val openLive = Todo(
+            id = "t_legacy_open_live",
+            title = "Live rollout awaiting review",
+            dueDate = "2026-12-14",
+            delivery = TodoDelivery(state = "live"),
+            updatedAt = now.minusSeconds(600).toString(),
+            createdAt = now.minusSeconds(3600).toString(),
+        )
+        val overdueOpen = Todo(
+            id = "t_legacy_overdue",
+            title = "Renew legacy token",
+            dueDate = "2026-12-12",
+            updatedAt = now.minusSeconds(900).toString(),
+            createdAt = now.minusSeconds(3600).toString(),
+        )
+        val olderDone = Todo(
+            id = "t_legacy_done",
+            title = "Archive last sprint",
+            doneAt = now.minusSeconds(86_400L * 3).toString(),
+            doneBy = "user",
+            updatedAt = now.minusSeconds(86_400L * 3).toString(),
+            createdAt = now.minusSeconds(86_400L * 5).toString(),
+        )
+        val board = TodoBoardProjection(
+            due = TodoBoardDue(
+                groups = listOf(
+                    TodoBoardDueGroup(
+                        key = TodoBoardDueKey.Overdue,
+                        totalCount = 1,
+                        visibleCount = 1,
+                        todoIds = listOf(TodoID("t_legacy_overdue")),
+                    ),
+                    TodoBoardDueGroup(
+                        key = TodoBoardDueKey.DueToday,
+                        totalCount = 1,
+                        visibleCount = 1,
+                        todoIds = listOf(TodoID("t_legacy_open_live")),
+                    ),
+                ),
+            ),
+        )
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true) {
+                Box(Modifier.width(400.dp).height(2200.dp)) {
+                    TodosScreen(
+                        todos = listOf(closedJustDone, openLive, overdueOpen, olderDone),
+                        sessions = emptyList(),
+                        tasks = null,
+                        onBack = {},
+                        onOpenTodo = {},
+                        now = now,
+                        board = board,
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        val todayTop = topOfTag("todos-due-due_today")
+        val justDoneTop = topOfTag("todos-legacy-section-JustDone")
+        val doneTop = topOfTag("todos-legacy-section-Done")
+        assertTrue("Legacy JustDone must sit below Today", todayTop < justDoneTop)
+        assertTrue("Legacy JustDone must sit above Done", justDoneTop < doneTop)
+
+        assertEquals(1, rule.onAllNodesWithTag("todo-triage-row-t_legacy_closed_just_done", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithTag("todo-triage-row-t_legacy_open_live", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithTag("todo-triage-row-t_legacy_overdue", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 }

@@ -381,9 +381,14 @@ internal fun LazyListScope.todoViewListSections(
     val omittedIds = if (boardDue != null) drawnDueIds else directionRows.flatMap { (_, rows) -> rows.flatMap { r -> r.members.map { it.id } } }.toSet()
     val rest = projection.without(omittedIds)
     val sectionsToDraw = if (boardDue != null) {
-        // Under By due date, Someday (not open, so in no due bucket) stays folded below the buckets,
-        // and Done / Cancelled stay in the same position as the other groupings (#23786).
-        listOf(TodoListSection.Someday to false, TodoListSection.Done to false)
+        // Under By due date, closed-unseen Just finished rows (classified as closed on the hub, so in no due bucket)
+        // stay visible below the buckets; open rows already drawn in due buckets were removed via drawnDueIds.
+        // Someday stays folded below, and Done / Cancelled keep their usual position (#23786).
+        listOf(
+            TodoListSection.JustFinished to false,
+            TodoListSection.Someday to false,
+            TodoListSection.Done to false,
+        )
     } else todoViewSectionOrder
     for ((section, check) in sectionsToDraw) {
         val sectionRows = rest.rows(section)
