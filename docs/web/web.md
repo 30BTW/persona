@@ -2896,6 +2896,10 @@ entry's page. A group with no points of its own counts everything under it. A po
 said it, and a subtopic section of a topic page shows the same totals. Only sources the topic's detail names are
 counted, as on the topic page today; nothing new is read from the hub. Off, the panels and the page are as before.
 
+**Exporting the topic tree.** With the switch on, the map's root panel has "Download Markdown" and "Copy Markdown"
+(`web/src/lib/kb-map-export.ts`): the topic tree as it is drawn, topics and subtopics as headings, each point as a
+bullet with its kind, reason, sources and day. It is read only and reads nothing more from the hub.
+
 **Collaboration roles** (#26447, `web/src/lib/labs-collaboration-roles.ts`) is an opt-in trial for the selected Assistant.
 It defaults to off. `GET /api/v1/assistant` reports the boolean `collaboration_roles`. Settings saves it for that
 explicit manager with `PUT /api/v1/assistant` and checks `expected_collaboration_roles` to avoid overwriting another

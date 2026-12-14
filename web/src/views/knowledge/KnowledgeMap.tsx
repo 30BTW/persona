@@ -15,10 +15,11 @@ import { buildProjectMap, buildTopicMap, buildTopicTreeMap, layout, links, moved
 import { buildTreeMap, canMove, nodeId, SUGGESTED_DEPTH, type Verdict } from "../../lib/kb-tree";
 import { topicAskContext } from "../../lib/kb-map-ask";
 import { supportOf } from "../../lib/kb-map-sources";
+import { exportName, topicTreeMarkdown } from "../../lib/kb-map-export";
 import { navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
 import { kbTopicTree, subscribeKbTopicTree } from "../../lib/labs-kb-topic-tree-store";
-import { Button, cx, IconButton, Menu, PageLoading } from "../../ui/atoms";
+import { Button, copyText, cx, IconButton, Menu, PageLoading } from "../../ui/atoms";
 import { type MenuAt } from "../../ui/menu-model";
 import { Icon } from "../../ui/icons";
 import { onSegmentKey } from "../../ui/Segmented";
@@ -985,6 +986,29 @@ function KindCounts({ points }: { points: MapNode[] }) {
   );
 }
 
+/** The topic tree as a Markdown file, or on the clipboard (read only: built from the map as drawn). */
+function ExportButtons({ root }: { root: MapNode }) {
+  const md = () => topicTreeMarkdown(root);
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([md()], { type: "text/markdown;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = exportName();
+    a.rel = "noopener";
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+  const cls = "min-h-11 pointer-fine:min-h-8";
+  return (
+    <div className="mb-3 flex flex-wrap gap-2" data-export="">
+      <Button tone="secondary" icon="download" className={cls} title={t("knowledge-topicedit.export_title")} onClick={save}>{t("knowledge-topicedit.export_md")}</Button>
+      <Button tone="secondary" icon="copy" className={cls} title={t("knowledge-topicedit.copy_title")} onClick={() => void copyText(md(), { done: t("knowledge-topicedit.copied") })}>{t("knowledge-topicedit.copy_md")}</Button>
+    </div>
+  );
+}
+
 function TopicsRootPanel({ root, failed, onOpen }: { root: MapNode; failed: number; onOpen: (n: MapNode) => void }) {
   const points = pointsUnder(root);
   const sources = new Set(points.flatMap((p) => (p.point!.sources ?? []).map((s) => `${s.kind}/${s.id}`)));
@@ -998,6 +1022,7 @@ function TopicsRootPanel({ root, failed, onOpen }: { root: MapNode; failed: numb
       <Callout title={t("knowledge-knowledgemap.topics_about_title")}>{t("knowledge-knowledgemap.topics_about")}</Callout>
       {failed > 0 && <p className="mb-3 text-[12px] text-orange">{t("knowledge-knowledgemap.failed", { count: failed })}</p>}
       <KindCounts points={points} />
+      {root.tree && <ExportButtons root={root} />}
       {root.kids.map((k) => (
         <button key={k.id} type="button" onClick={() => onOpen(k)} className="flex w-full items-center gap-2 border-t border-line py-2 text-left text-[12.5px] text-ink hover:text-accent-ink">
           <Icon name="light" size={13} stroke={2} className="shrink-0 text-ink-3" /><span className="truncate">{k.title}</span>
