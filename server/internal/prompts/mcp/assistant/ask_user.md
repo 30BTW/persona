@@ -1,4 +1,4 @@
-{{if .Sota}}Multiple-choice only. Internal for execution choices. Owner needs why_owner or owner_action; owner decisions also need prior_decision, new_context and recommend. Never seek secrets or infer consent. Await receipt. End turn if wait=false. Never default external, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence with todo_id. Refuses task-linked output checks.{{else}}Ask multiple-choice questions. internal scope leaves execution choices to the supervisor; unanswered asks grant no authority. Owner decisions need why_owner or owner_action; personal_unlock is an in-app action. Never ask for credentials. Non-action owner decisions need prior_decision (or none), new_context and recommend per question. wait=true (default) holds; new input withdraws and queued input may release after two minutes; wait=false returns now. Never default outward, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence; output-inspection asks are refused.{{template "shared/mcp_language" .}}{{end}}
+{{if .Sota}}Multiple-choice only. Internal for execution choices. Owner needs why_owner or owner_action; owner decisions also need prior_decision, new_context and recommend. Never seek secrets or infer consent. Await receipt. End turn if wait=false. Never default external, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence with todo_id. Refuses task-linked output checks.{{else}}Ask multiple-choice questions. internal scope leaves execution choices to the supervisor; unanswered asks grant no authority. Owner decisions need why_owner or owner_action; personal_unlock is an in-app action. Never ask for credentials. Non-action owner decisions need prior_decision, new_context and recommend per question. wait=true (default) holds; new input withdraws and queued input may release after two minutes; wait=false returns now. Never default outward, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence; output-inspection asks are refused.{{template "shared/mcp_language" .}}{{end}}
 
 ```json
 {
@@ -25,11 +25,11 @@
     },
     "prior_decision": {
       "type": "string",
-      "description": "Owner decisions: earlier owner position and date, or \"none\"."
+      "description": "earlier owner position and date, or \"none\"."
     },
     "new_context": {
       "type": "string",
-      "description": "Owner decisions: what changed or why that decision does not cover this."
+      "description": "what changed or why that decision does not cover this."
     },
     "wait": {
       "type": "boolean",
@@ -41,7 +41,7 @@
     },
     "reversible": {
       "type": "boolean",
-      "description": "True allows the recommended default; false for irreversible or outward actions."
+      "description": "{{if .Sota}}Defaults need true. False for external sends, deletion, spending, production changes.{{else}}True permits the default; false for deletion, external sends, spending or production changes.{{end}}"
     },
     "context_view": {
       "type": "object",
@@ -79,7 +79,7 @@
           },
           "recommend": {
             "type": "string",
-            "description": "{{if .Sota}}Option label.{{else}}Option label; required for owner decisions.{{end}}"
+            "description": "{{if .Sota}}Option label.{{else}}Option label.{{end}}"
           },
           "options": {
             "type": "array",

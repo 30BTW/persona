@@ -15,7 +15,7 @@
   },
   {
     "name": "ask_user",
-    "description": "Ask multiple-choice questions. internal scope leaves execution choices to the supervisor; unanswered asks grant no authority. Owner decisions need why_owner or owner_action; personal_unlock is an in-app action. Never ask for credentials. Non-action owner decisions need prior_decision (or none), new_context and recommend per question. wait=true (default) holds; new input withdraws and queued input may release after two minutes; wait=false returns now. Never default outward, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence; output-inspection asks are refused.",
+    "description": "Ask multiple-choice questions. internal scope leaves execution choices to the supervisor; unanswered asks grant no authority. Owner decisions need why_owner or owner_action; personal_unlock is an in-app action. Never ask for credentials. Non-action owner decisions need prior_decision, new_context and recommend per question. wait=true (default) holds; new input withdraws and queued input may release after two minutes; wait=false returns now. Never default outward, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence; output-inspection asks are refused.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -57,11 +57,11 @@
         },
         "prior_decision": {
           "type": "string",
-          "description": "Owner decisions: earlier owner position and date, or \"none\"."
+          "description": "earlier owner position and date, or \"none\"."
         },
         "new_context": {
           "type": "string",
-          "description": "Owner decisions: what changed or why that decision does not cover this."
+          "description": "what changed or why that decision does not cover this."
         },
         "wait": {
           "type": "boolean",
@@ -73,7 +73,7 @@
         },
         "reversible": {
           "type": "boolean",
-          "description": "True allows the recommended default; false for irreversible or outward actions."
+          "description": "True permits the default; false for deletion, external sends, spending or production changes."
         },
         "context_view": {
           "type": "object",
@@ -122,7 +122,7 @@
               },
               "recommend": {
                 "type": "string",
-                "description": "Option label; required for owner decisions."
+                "description": "Option label."
               },
               "options": {
                 "type": "array",
@@ -1564,7 +1564,7 @@
   },
   {
     "name": "ask_escalate",
-    "description": "Hand routed cards to the owner only for owner-only decisions (secrets, spending, deletion, outward messages, irreversible or goal changes); otherwise use interaction_answer. Exactly one of todo_id or interaction_id. Ordinary owner decisions need reason, recommend, prior_decision (or none) and new_context; personal action, secret and form cards are exempt. Do not ask twice.",
+    "description": "Hand routed cards to the owner only for owner-only decisions (secrets, spending, deletion, outward messages, irreversible or goal changes); otherwise use interaction_answer. Exactly one of todo_id or interaction_id. Ordinary owner decisions need recommend, prior_decision and new_context; personal action, secret and form cards are exempt. Do not ask twice.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -1601,11 +1601,11 @@
         },
         "reason": {
           "type": "string",
-          "description": "what the owner must decide"
+          "description": "what the user must decide and why, in their language"
         },
         "recommend": {
           "type": "string",
-          "description": "recommended choice; required for ordinary decisions"
+          "description": "recommended choice"
         },
         "prior_decision": {
           "type": "string",
@@ -1623,11 +1623,12 @@
             "priority",
             "acceptance",
             "only_owner_knows"
-          ]
+          ],
+          "description": "with push grading, irreversible, visible_to_others and only_owner_knows push; others wait in Needs you"
         },
         "p0": {
           "type": "boolean",
-          "description": "act now"
+          "description": "true if the user must act now; pushes even with push grading"
         }
       }
     },
