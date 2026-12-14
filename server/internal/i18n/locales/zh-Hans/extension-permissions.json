@@ -52,6 +52,8 @@
   "surfaces_title": "在 App 里显示自己的界面",
   "surfaces_external_title": "在 App 内外显示自己的界面",
   "secrets_title": "使用你填的密钥",
+  "managed_secrets_title": "管理此扩展的专用密钥",
+  "managed_secrets_detail": "此扩展可以读取、保存和删除以下密钥，Persona 会为本次安装单独加密保管：{keys}。",
   "entry_secrets_title": "为你添加的每个条目使用一个密钥",
   "entry_secrets_more_title": "为更多条目列表使用密钥",
   "entry_secrets_detail": "「{list}」里当前和以后添加的每个条目各用一个{secret}；只写不读，密封存储",

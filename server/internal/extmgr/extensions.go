@@ -1297,7 +1297,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 	hp.standIn.Store(standIn)
 	m := p.Manifest
 	id := p.Record.ID
-	s := host.Spec{ID: id, Name: m.Name, Logf: ps.hostLogf()}
+	s := host.Spec{ID: id, Name: m.Name, Logf: ps.hostLogf(), PrivateOutput: p.Record.Granted.Secrets != nil}
 	if st := ps.stats.of(id); st != nil {
 		s.Observe = st
 	}
@@ -1567,6 +1567,8 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			return ps.storageCall(ctx, p, method, params)
 		}
 		switch method {
+		case "secrets.get", "secrets.put", "secrets.delete", "secrets.list":
+			return ps.secretsCall(ctx, p, method, params)
 		case "hub.context":
 			return ps.h.runtimeInfo(), nil
 		case "notify.compat":

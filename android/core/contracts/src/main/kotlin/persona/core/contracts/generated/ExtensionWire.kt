@@ -481,6 +481,7 @@ data class ExtensionPermissions(
      */
     @SerialName("error_reports") val errorReports: Boolean? = null,
     val storage: ExtensionStoragePermission? = null,
+    val secrets: ExtensionSecretsPermission? = null,
     /**
      * It is handed the authorization links the user's Agents stop at (only links its contributes.auth_relay names,
      * printed by the Agent's own command) to complete them with the account it is signed in with. Needed by
@@ -497,6 +498,15 @@ data class ExtensionPermissions(
 @Serializable
 data class ExtensionBrowserPermission(
     val sites: List<String> = emptyList(),
+)
+
+/**
+ * Read, write and delete only these exact installation-owned secret names. No wildcards, user-supplied credentials or
+ * business storage access.
+ */
+@Serializable
+data class ExtensionSecretsPermission(
+    val keys: List<String> = emptyList(),
 )
 
 /**

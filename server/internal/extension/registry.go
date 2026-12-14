@@ -643,6 +643,9 @@ func snapshotExtension(p *Extension) *Extension {
 		storage.Patterns = slices.Clone(storage.Patterns)
 		out.Record.Granted.Storage = &storage
 	}
+	if grant := p.Record.Granted.Secrets; grant != nil {
+		out.Record.Granted.Secrets = &SecretsPermission{Keys: slices.Clone(grant.Keys)}
+	}
 	out.Record.DisabledContributions = slices.Clone(p.Record.DisabledContributions)
 	out.Record.PackOff = slices.Clone(p.Record.PackOff)
 	if p.Record.Remote != nil {

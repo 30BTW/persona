@@ -27,6 +27,7 @@ func TestPlacesThatSealAreKnown(t *testing.T) {
 		"internal/assistant/models/execution_extension_channels.go":  1, // execution.channels: an adopted extension channel's headers
 		"internal/extmgr/manager.go":                                 3, // its box, sealKey
 		"internal/extmgr/extensions.go":                              1, // hubSealer: the registry's plugin_secrets
+		"internal/extmgr/extension_secrets.go":                       1,
 		"internal/extmgr/bots.go":                                    1, // bots.feishu
 		"internal/extmgr/bots_register.go":                           2, // bots.feishu: the registration's device code and app secret
 		"internal/extmgr/larksync_host.go":                           1, // larkSyncHost.SealSecret: bots.feishu.sync, .sync.bots and .sync.bindings (user tokens)
@@ -57,7 +58,7 @@ func TestPlacesThatSealAreKnown(t *testing.T) {
 		"internal/modules/screen-share/screenlink/udp_wire.go": 1, // a live screen's UDP packets: keys from the direct route's TLS exporter, never stored
 	}
 	lineComment := regexp.MustCompile(`(?m)^\s*//.*$`) // comments may name them freely
-	seal := regexp.MustCompile(`\.Seal\(|[sS]ealKey\(|\.encrypt\(|SealWith\(|secretkey\.New`)
+	seal := regexp.MustCompile(`\.Seal\(|[sS]ealKey\(|\.encrypt\(|SealWith(AAD)?\(|secretkey\.New`)
 	got := map[string]int{}
 	root := filepath.Join("..", "..")
 	for _, dir := range []string{"internal", "cmd"} {

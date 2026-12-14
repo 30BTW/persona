@@ -327,6 +327,14 @@ var goTypes = map[string]any{
 	"DeviceRelayCancelParams":  wire.DeviceRelayCancelParams{},
 	"DeviceRelayCancelResult":  wire.DeviceRelayCancelResult{},
 
+	"SecretsKeyParams":    wire.SecretsKeyParams{},
+	"SecretsGetResult":    wire.SecretsGetResult{},
+	"SecretsPutParams":    wire.SecretsPutParams{},
+	"SecretsPutResult":    wire.SecretsPutResult{},
+	"SecretsDeleteResult": wire.SecretsDeleteResult{},
+	"SecretsListParams":   wire.SecretsListParams{},
+	"SecretsListResult":   wire.SecretsListResult{},
+
 	// Storage params are the actual manager-engine decoder types. Dynamic result
 	// objects are validated against these wire DTOs before committing/acknowledging.
 	"StorageEmptyParams":       struct{}{},

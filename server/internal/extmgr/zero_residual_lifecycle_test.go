@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -49,6 +50,49 @@ func lifecyclePackage(t *testing.T) string {
 func TestZeroResidualLifecycle(t *testing.T) {
 	t.Run("uninstall", func(t *testing.T) { checkZeroResidualLifecycle(t, false) })
 	t.Run("purge", func(t *testing.T) { checkZeroResidualLifecycle(t, true) })
+}
+
+func TestZeroResidualManagedSecretsPostgres(t *testing.T) {
+	for _, keep := range []bool{true, false} {
+		t.Run(fmt.Sprintf("keep=%t", keep), func(t *testing.T) {
+			ctx := t.Context()
+			database := isolatedExtensionStore(t)
+			manager, process := managedProcess(t, database)
+			if _, err := manager.secret.Key(); err != nil {
+				t.Fatal(err)
+			}
+			if err := storageProcessCall(t, process, "secrets.put", wire.SecretsPutParams{Key: "vault_key", Value: "lifecycle-fixture"}, nil); err != nil {
+				t.Fatal(err)
+			}
+			const id = "fixture-storage"
+			check := func(active, retained int) {
+				t.Helper()
+				var live, kept int
+				if err := database.QueryRow(ctx, `SELECT (SELECT count(*) FROM extension_secrets WHERE plugin=$1),
+					(SELECT count(*) FROM extension_retained_secrets WHERE plugin=$1)`, id).Scan(&live, &kept); err != nil || live != active || kept != retained {
+					t.Fatalf("managed rows active=%d, retained=%d: %v", live, kept, err)
+				}
+			}
+			registry := manager.extensions.reg
+			if err := registry.SetEnabled(ctx, id, false, "owner"); err != nil {
+				t.Fatal(err)
+			}
+			if process.Ready() {
+				t.Fatal("disabled program still ready")
+			}
+			check(1, 0)
+			if err := registry.Uninstall(ctx, id, keep, "owner"); err != nil {
+				t.Fatal(err)
+			}
+			if keep {
+				check(0, 1)
+				if err := registry.PurgeRetained(ctx, id, "owner"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check(0, 0)
+		})
+	}
 }
 
 func checkZeroResidualLifecycle(t *testing.T, purge bool) {

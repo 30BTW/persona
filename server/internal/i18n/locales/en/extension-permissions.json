@@ -52,6 +52,8 @@
   "surfaces_title": "Display its own UI inside the app",
   "surfaces_external_title": "Display its own UI inside and outside the app",
   "secrets_title": "Use secrets you provide",
+  "managed_secrets_title": "Manage this extension’s private keys",
+  "managed_secrets_detail": "It can read, save and delete these keys, which Persona stores encrypted for this installation: {keys}.",
   "entry_secrets_title": "Use one secret for each entry you add",
   "entry_secrets_more_title": "Use secrets for more entry lists",
   "entry_secrets_detail": "{secret} for every current and future entry in “{list}”; each is write-only and stored sealed",

@@ -376,6 +376,7 @@ export interface Permissions {
    */
   error_reports?: boolean;
   storage?: StoragePermission;
+  secrets?: SecretsPermission;
   /**
    * It is handed the authorization links the user's Agents stop at (only links its contributes.auth_relay names,
    * printed by the Agent's own command) to complete them with the account it is signed in with. Needed by
@@ -391,6 +392,14 @@ export interface Permissions {
  */
 export interface BrowserPermission {
   sites: string[];
+}
+
+/**
+ * Read, write and delete only these exact installation-owned secret names. No wildcards, user-supplied credentials or
+ * business storage access.
+ */
+export interface SecretsPermission {
+  keys: string[];
 }
 
 /**

@@ -505,6 +505,7 @@ Following Chrome: declared explicitly, shown in full at install time, and an upg
 | `hub_api` (legacy form) | `true` | Gets the hub's address and full token (`PERSONA_HUB_URL`, `PERSONA_HUB_TOKEN`) and can do everything the hub's owner can | Without acceptance these two variables are not given; the install page labels it "Full access (legacy form)" and shows a warning. If `hub` is also written, `hub` wins |
 | `browser.sites` | `{"browser":{"sites":["https://claude.ai","https://github.com"]}}`, with `browser.run` in `permissions.hub` | The exact HTTPS origins `browser.run` may open in the extension's isolated browser task space | The node checks every main-frame navigation and top-level document load against the declared origins. It refuses another origin with `browser_site_denied` and the refused origin. Subresource requests remain the page's own business. See "Browser sites" below |
 | `storage` | `{keys: [...], patterns: [...], queues?: true, blobs?: true}` | Keep bounded, installation-owned business data in the manager's Postgres database | Default-deny stdio callbacks check declared logical keys, actual grants, installation epoch and the host-created process attempt; no files, SQL, credentials, hub scopes or extra network authority. See "Installation-owned business storage" below |
+| `secrets` | `{"keys":["vault_key"]}` | Let this installation store and retrieve its own encrypted keys | Exact names only. Adding a name requires consent. Neither `storage` nor hub access grants this permission. |
 | `launcher_keys` | `true` | Uses a launcher's key to reach its gateway (required for `quota` contributions and `ui` with `launcher_section`) | The extension never sees the key: the hub or that computer sends the request for it, and only to the launcher's own gateway; without acceptance, it isn't asked |
 | `gh_login` | `true` | Reads the GitHub token from gh's sign-in on the computer you pick (#2830, used for moving the GitHub connector out of the hub) | The hub gives it only to extensions that asked for it and were approved at install (`connector.credentials.gh_token`); the token lives only in the extension's memory |
 | `usage_gateways` | `true` | Reads the account list of the gateways among the usage sources (no keys) (#4576): which accounts, status and quota the account-pool gateways connected under hub admin › usage sources have | Given only to extensions that asked for it and were approved at install (`usage.gateway_accounts`, "Quota" below); returns what the manager last read, with no admin key and no gateway address |
@@ -566,6 +567,51 @@ declared sites. The next release will deny undeclared navigation for those exten
 **Not in this slice:** path-scoped sensitive-site confirmation (`confirmed_request_id`) and the read-only
 `repositories.read` host call remain follow-ups. Extensions still stop at GitHub's sudo, 2FA, passkey or sign-in
 prompts and hand the direct link to the user; they never type passwords or read cookies through this permission.
+
+### Installation-owned managed secrets
+
+An extension that encrypts a private profile can generate its own key without asking the user to copy 64 hex digits.
+Declare `{"permissions":{"secrets":{"keys":["vault_key"]}}}`. Use 1–32 distinct, case-sensitive logical names
+with the same syntax as storage keys, **never patterns**. Without a grant, every call is denied. This is separate
+from top-level `secrets` (credentials the user supplies) and from providing secrets to other programs.
+
+Only the installed program's authenticated stdio session can call these methods. There is no HTTP endpoint for key
+access. The manager checks the current installation, process and approved names on every call. The host seals each
+value with its own key and authenticates the installation, storage space and logical name. The encrypted rows stay
+out of business storage and its exports. The authorized program receives plaintext: never put it in logs, page
+state, tool results or business storage. A missing host key or failed authentication returns `secrets_unavailable`;
+do not treat that error as a missing entry or generate a replacement.
+
+| Callback | Result |
+| --- | --- |
+| `secrets.get` with `key` | `exists`; only a present entry includes `value` and `updated_at` |
+| `secrets.put` with `key`, `value` (1–16,384 UTF-8 bytes) and optional `if_absent` | `created` and `updated_at`. By default replaces an existing value. With `if_absent: true`, a conflict leaves both value and timestamp unchanged. |
+| `secrets.delete` with `key` | `deleted`, false if already absent |
+| `secrets.list` with `{}` | `keys`, containing only `key` and `updated_at` for currently granted entries |
+
+Use `hub.Secrets()` in Go (`Get`, `Put`, `PutIfAbsent`, `Delete`, `List`) or `new Secrets(hub)` in TypeScript.
+For first use, let the database select one winner even if two requests arrive together:
+
+```ts
+import { Secrets, type Hub } from "@persona/extension";
+
+async function vaultKey(hub: Hub): Promise<string> {
+  const secrets = new Secrets(hub);
+  const current = await secrets.get("vault_key");
+  if (current.exists && current.value) return current.value;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const candidate = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  if ((await secrets.putIfAbsent("vault_key", candidate)).created) return candidate;
+  const winner = await secrets.get("vault_key");
+  if (!winner.value) throw new Error("The profile key is unavailable");
+  return winner.value;
+}
+```
+
+Disabling stops access but keeps the encrypted keys. Uninstalling with `keep_data=true` detaches them with the
+retained storage space. Reinstalling starts empty: the owner must explicitly restore a compatible space **before**
+initializing new keys. Restore refuses to overwrite existing data or keys. Purging (`keep_data=false`) removes
+the installation's active and retained keys. Losing the only copy of a key makes data encrypted with it unreadable.
 
 ### Installation-owned business storage (#1187)
 

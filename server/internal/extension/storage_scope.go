@@ -15,6 +15,7 @@ type StorageScope struct {
 	UpdatedAt   time.Time
 	Run         string
 	Granted     *StoragePermission
+	Secrets     *SecretsPermission
 	// Owner is set only from authenticated manager caller metadata for explicit
 	// restore, never from a source operation or HTTP request body.
 	Owner bool

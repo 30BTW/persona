@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- A managed key can pass a write/read test and still fail after host key rotation (#31301). Preserve the same
+  authenticated installation, name and space when checking backups and resealing both active and retained rows.
+  Test an explicit restore after rotation, not just the live installation.
+
 - A retired Web page grant does not tell you whether the owner disabled the page (#31301). Package replacement
   retires grants too. Keep the decision outside the activation row, test pruning before reopening, and check an
   old confirmation against the new grant even when the same bytes return.

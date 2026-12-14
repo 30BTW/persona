@@ -1,4 +1,5 @@
 {
+  "secrets_unavailable": "This extension’s private keys are unavailable.",
   "denied": "This extension has no permission to access this stored data.",
   "invalid": "The storage request is invalid.",
   "quota": "The extension storage quota is full. No data was changed.",

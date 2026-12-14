@@ -26,10 +26,10 @@ type businessStorage interface {
 }
 
 func (ps *extensions) storageScope(p *extension.Extension, run string) (storage.Scope, error) {
-	if p == nil || !p.Record.UsesPublicRuntime() || p.Record.Granted.Storage == nil || run == "" {
+	if p == nil || !p.Record.UsesPublicRuntime() || p.Record.Granted.Storage == nil && p.Record.Granted.Secrets == nil || run == "" {
 		return storage.Scope{}, storage.ErrDenied
 	}
-	return storage.Scope{Plugin: p.Record.StorageKey(), PublicID: p.Record.ID, InstalledAt: p.Record.InstalledAt, UpdatedAt: p.Record.UpdatedAt, Run: run, Granted: p.Record.Granted.Storage}, nil
+	return storage.Scope{Plugin: p.Record.StorageKey(), PublicID: p.Record.ID, InstalledAt: p.Record.InstalledAt, UpdatedAt: p.Record.UpdatedAt, Run: run, Granted: p.Record.Granted.Storage, Secrets: p.Record.Granted.Secrets}, nil
 }
 
 func loadBusinessStorage(data json.RawMessage) (storage.State, error) {
@@ -91,8 +91,8 @@ func (ps *extensions) storageCall(ctx context.Context, p *extension.Extension, m
 		return nil, storeError(ctx, err)
 	}
 	scope, err := ps.storageScope(p, host.InvocationRun(ctx))
-	if err != nil {
-		return nil, storeError(ctx, err)
+	if err != nil || scope.Granted == nil {
+		return nil, storeError(ctx, storage.ErrDenied)
 	}
 	if wire.ValidateParams(method, params) != nil {
 		return nil, storeError(ctx, storage.ErrInvalid)
@@ -137,7 +137,7 @@ func storageCallUpdate(scope storage.Scope, method string, params json.RawMessag
 // storageStart binds the run in the same initialize attempt before any guest
 // storage access. Replacing a run fences previous queue leases as unknown.
 func (ps *extensions) storageStart(ctx context.Context, p *extension.Extension) error {
-	if p.Record.Granted.Storage == nil {
+	if p.Record.Granted.Storage == nil && p.Record.Granted.Secrets == nil {
 		return nil
 	}
 	backend, err := ps.storageBackend()

@@ -52,6 +52,8 @@
   "surfaces_title": "アプリ内に独自の UI を表示",
   "surfaces_external_title": "アプリ内外に独自の UI を表示",
   "secrets_title": "入力したシークレットを使用",
+  "managed_secrets_title": "この拡張機能専用のキーを管理",
+  "managed_secrets_detail": "この拡張機能は、Persona が今回のインストール用に暗号化して保管する次のキーを読み取り、保存、削除できます：{keys}。",
   "entry_secrets_title": "追加する各エントリにシークレットを使用",
   "entry_secrets_more_title": "追加のエントリリストでシークレットを使用",
   "entry_secrets_detail": "「{list}」の現在および今後追加する各エントリに{secret}を使用。書き込み専用で、密封して保存されます",

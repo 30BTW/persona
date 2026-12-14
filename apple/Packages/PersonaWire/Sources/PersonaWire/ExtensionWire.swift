@@ -873,12 +873,13 @@ public nonisolated struct ExtensionPermissions: Codable, Hashable, Sendable {
     /// user names, machine names or IP addresses). Needed by contributes.error_reports.
     public var errorReports: Bool?
     public var storage: ExtensionStoragePermission?
+    public var secrets: ExtensionSecretsPermission?
     /// It is handed the authorization links the user's Agents stop at (only links its contributes.auth_relay names,
     /// printed by the Agent's own command) to complete them with the account it is signed in with. Needed by
     /// contributes.auth_relay.
     public var authRelay: Bool?
 
-    public init(browser: ExtensionBrowserPermission? = nil, network: [String]? = nil, hubApi: Bool? = nil, hub: [String]? = nil, launcherKeys: Bool? = nil, ghLogin: Bool? = nil, usageGateways: Bool? = nil, agentRuntimes: Bool? = nil, routineFacts: Bool? = nil, meetingAudio: Bool? = nil, errorReports: Bool? = nil, storage: ExtensionStoragePermission? = nil, authRelay: Bool? = nil) {
+    public init(browser: ExtensionBrowserPermission? = nil, network: [String]? = nil, hubApi: Bool? = nil, hub: [String]? = nil, launcherKeys: Bool? = nil, ghLogin: Bool? = nil, usageGateways: Bool? = nil, agentRuntimes: Bool? = nil, routineFacts: Bool? = nil, meetingAudio: Bool? = nil, errorReports: Bool? = nil, storage: ExtensionStoragePermission? = nil, secrets: ExtensionSecretsPermission? = nil, authRelay: Bool? = nil) {
         self.browser = browser
         self.network = network
         self.hubApi = hubApi
@@ -891,6 +892,7 @@ public nonisolated struct ExtensionPermissions: Codable, Hashable, Sendable {
         self.meetingAudio = meetingAudio
         self.errorReports = errorReports
         self.storage = storage
+        self.secrets = secrets
         self.authRelay = authRelay
     }
 
@@ -907,6 +909,7 @@ public nonisolated struct ExtensionPermissions: Codable, Hashable, Sendable {
         case meetingAudio = "meeting_audio"
         case errorReports = "error_reports"
         case storage
+        case secrets
         case authRelay = "auth_relay"
     }
 
@@ -924,6 +927,7 @@ public nonisolated struct ExtensionPermissions: Codable, Hashable, Sendable {
         self.meetingAudio = try? c.decodeIfPresent(Bool.self, forKey: .meetingAudio)
         self.errorReports = try? c.decodeIfPresent(Bool.self, forKey: .errorReports)
         self.storage = try? c.decodeIfPresent(ExtensionStoragePermission.self, forKey: .storage)
+        self.secrets = try? c.decodeIfPresent(ExtensionSecretsPermission.self, forKey: .secrets)
         self.authRelay = try? c.decodeIfPresent(Bool.self, forKey: .authRelay)
     }
 }
@@ -945,6 +949,25 @@ public nonisolated struct ExtensionBrowserPermission: Codable, Hashable, Sendabl
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.sites = (try? c.decodeIfPresent([String].self, forKey: .sites)) ?? []
+    }
+}
+
+/// Read, write and delete only these exact installation-owned secret names. No wildcards, user-supplied credentials
+/// or business storage access.
+public nonisolated struct ExtensionSecretsPermission: Codable, Hashable, Sendable {
+    public var keys: [String]
+
+    public init(keys: [String] = []) {
+        self.keys = keys
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case keys
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.keys = (try? c.decodeIfPresent([String].self, forKey: .keys)) ?? []
     }
 }
 
