@@ -88,6 +88,8 @@ var identityAdded = []string{
 	"VoiceInstructions.Avatar",
 	// The direct prompt profile renders its own templates (assistant_direct_test.go); off, these render as before.
 	"AssistantClaudeMD.Direct", "AssistantContext.Direct",
+	// assistant.auto_memory: false (#31570) swaps the memory line; on, the instructions render as before.
+	"AssistantClaudeMD.AutoMemoryOff",
 	"VoiceMeeting.WakeNames", "VoiceMeeting.Artifacts",
 }
 

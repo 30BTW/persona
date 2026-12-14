@@ -440,7 +440,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	var memDir string
 	if !isGuest {
 		n.assistantRuntimeSkillsForSend(cwd)
-		if origin != originInbox {
+		if origin != originInbox && !(oneMemory(cwd) && n.assistantLark(ctx).AutoMemoryOff) {
 			memDir = n.memoryForUse(cwd)
 		}
 	}

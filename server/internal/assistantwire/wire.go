@@ -201,6 +201,10 @@ type Placement struct {
 	// manager.json ("assistant_rewind_enabled": false). Default is enabled (false); never disables read-only viewing
 	// of already saved historical branches (#18238).
 	AssistantRewindOff bool `json:"assistant_rewind_off,omitempty"`
+	// AutoMemoryOff: manager.json's "assistant.auto_memory" is false. The assistant's instructions say not to write
+	// memory, and the conversations in its own directory start without the shared memory (proto.AssistantLark
+	// carries it to the nodes). Default (false) keeps the memory.
+	AutoMemoryOff bool `json:"auto_memory_off,omitempty"`
 }
 
 // DeviceCall is device.call's params. Device is a machine id, or DeviceAll for DeviceDevicesList and fleet-wide DeviceInteractionsList.

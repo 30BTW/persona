@@ -677,7 +677,7 @@ func (s *Service) assistantLark(ctx context.Context, machine string) (proto.Assi
 		}
 	}
 	st := s.settings(ctx)
-	cfg = cfg.WithApprovalSettings(s.commandGate.Policy(), outboundvoice.WireGateMode(outboundVoiceGateMode(s, ctx)), st.ApprovalInlinePreview, st.ApprovalInlinePreviewMaxChars)
+	cfg = cfg.WithApprovalSettings(s.commandGate.Policy(), outboundvoice.WireGateMode(outboundVoiceGateMode(s, ctx)), st.ApprovalInlinePreview, st.ApprovalInlinePreviewMaxChars).WithAutoMemoryOff(s.hello(ctx).Assistant.AutoMemoryOff)
 	var extraDirs func(context.Context) []string
 	if s.knowledge != nil {
 		extraDirs = s.knowledge.ExtraDirs

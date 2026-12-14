@@ -66,6 +66,7 @@ type Config struct {
 		NodeUpdateHandoffGraceSeconds *int                        `json:"node_update_handoff_grace_seconds"`
 		ClosedWorktreeTTLHours        *int                        `json:"closed_worktree_ttl_hours"`
 		AssistantRewindEnabled        defaultTrueBool             `json:"assistant_rewind_enabled"`
+		AutoMemory                    defaultTrueBool             `json:"auto_memory"`
 		CommandGate                   *proto.CommandGatePolicy    `json:"command_gate,omitempty"`
 		AutoFreshSegment              *segmentrotate.Config       `json:"auto_fresh_segment,omitempty"`
 	} `json:"assistant"`
@@ -152,7 +153,7 @@ func Read(file string, maxSupervisionBatchMinutes int) (Config, error) {
 	if file == "" {
 		return c, nil
 	}
-	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.command_gate", "assistant.auto_fresh_segment",
+	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.auto_memory", "assistant.command_gate", "assistant.auto_fresh_segment",
 		"assistant.closed_worktree_ttl_hours", "assistant.internal_fleet_autonomy", "assistant.sota_tool_surface", "assistant.write_boundary")
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -224,6 +225,9 @@ func (c Config) Over(h assistantwire.Hello) assistantwire.Hello {
 		}
 		if a.AssistantRewindEnabled.set {
 			h.Assistant.AssistantRewindOff = !a.AssistantRewindEnabled.val
+		}
+		if a.AutoMemory.set {
+			h.Assistant.AutoMemoryOff = !a.AutoMemory.val
 		}
 		if a.Owner != nil {
 			h.Owner = strings.TrimSpace(*a.Owner)

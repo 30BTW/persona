@@ -3379,6 +3379,12 @@ link. If the note changed while the form was open, saving keeps the newer copy a
   Code 2.1.325's permission rule; not measured in a live conversation).
 - **Not changed**: a guest conversation and a meeting's room get no directory and keep auto memory off. The Health
   space keeps its own memory where Claude Code puts it (`docs/assistant/health.md`), with no new setting and no merge.
+- **Turned off** (`manager.json` `assistant.auto_memory: false`, #31570): the manager sends the switch to the nodes in
+  `proto.AssistantLark` (`auto_memory_off`), and a conversation in the assistant's own directory starts as an Inbox one
+  does: Claude Code without `autoMemoryDirectory` and with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, Codex without the memory
+  section, the other runtimes without the Memory section, `memory_dir` and the memory tools. The memory line of the
+  instructions (`assistant/claude_md.md`) tells the assistant not to write memory and to propose lasting preferences and
+  corrections for the user's own collaboration rules instead. The directory, its notes and the Memory page stay as they are.
 - **The copies other profiles hold** (`node/memory_merge.go`) are merged before the directory is handed to a
   conversation, the Memory page or dreaming, under the lock the memory API takes. The check runs each time (under a
   millisecond with twenty notes), because a conversation that was already running keeps the settings it started with
