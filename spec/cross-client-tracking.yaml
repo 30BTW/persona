@@ -81,8 +81,13 @@ items:
         status: experiment
         note: History, task editor and overview presentation are tracked separately in issue 30117.
       ios:
-        status: gap
-        note: The profile, settings, history and Inbox need native phase handling and simulator verification.
+        status: experiment
+        note: >-
+          Decodes `run_states` with legacy `runs` fallback, closed-set `ScheduledRunPhase` with explicit unknown-phase
+          handling, and `last_phase` / `last_phase_at`. Overview, settings/proactive views, run history, task editor,
+          and Inbox history separate confirmed completion from receipt, running, unconfirmed/unknown, failed, skipped,
+          and legacy states, and keep execution or explicitly labeled source chats openable in en, zh-Hans and ja;
+          verified with iOS Simulator unit/UI tests and light, dark, and `.xxxLarge` captures (pending live hub rollout).
       android:
         status: experiment
         note: >-
@@ -96,7 +101,7 @@ items:
         note: Verify support for the additive history and summary fields.
     exit_bar: Verify receipt, delayed completion, failure, uncertainty and chat navigation with mixed client versions.
     evidence:
-      issues: [30116, 30117, 31559]
+      issues: [30116, 30117, 31559, 31885]
       paths:
         - server/internal/assistant/schedule/schedule_lifecycle.go
         - server/internal/assistant/schedule/schedule_lifecycle_test.go
@@ -108,6 +113,15 @@ items:
         - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/ProactiveText.kt
         - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/ProactiveComponents.kt
         - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/TaskEditor.kt
+        - apple/Shared/APIClient.swift
+        - apple/Shared/AssistantNotifications.swift
+        - apple/Persona/Views/Assistant/AssistantProfileView.swift
+        - apple/Persona/Views/Settings/AssistantRoutinesModel.swift
+        - apple/Persona/Views/Settings/AssistantProactiveViews.swift
+        - apple/Persona/Features/Overview/OverviewModel.swift
+        - apple/Persona/Features/Overview/OverviewSectionsView.swift
+        - apple/Persona/Views/Inbox/InboxHistoryRows.swift
+        - apple/Persona/Views/Inbox/InboxHistoryList.swift
   - id: scheduled-task-tags
     title: Scheduled task tags and tag filtering
     priority: P2

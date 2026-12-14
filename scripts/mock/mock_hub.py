@@ -2890,9 +2890,78 @@ RUNS = sorted([
     run("run_morning_3", "routine", "morning", "早报", prev_at("09:00", WEEKDAYS, back=3), "ok", machine_id="server", session_id=ASK2),
     run("run_morning_4", "routine", "morning", "早报", prev_at("09:00", WEEKDAYS, back=4), "ok", machine_id="server", session_id=ASK2),
 ], key=lambda r: r["at"], reverse=True)
+RUN_STATES = None  # None: omit run_states (legacy hub shape); list: emit run_states alongside terminal runs
 if os.environ.get("MOCK_SCHEDULE") == "empty":
     SCHEDULE[:], RUNS[:] = [], []
 SCHEDULE_START = copy.deepcopy({"schedule": SCHEDULE, "runs": RUNS})  # a dict, so scripts/android.sh anonymises it too
+
+
+def apply_schedule_outcomes_mode(mode):
+    """Switch the mock schedule between phased `run_states`, delayed completion (`settled`), legacy `runs`, and default."""
+    global RUN_STATES
+    start = copy.deepcopy(SCHEDULE_START)
+    SCHEDULE[:], RUNS[:] = start["schedule"], start["runs"]
+    RUN_STATES = None
+    if mode in ("", "reset"):
+        return {"ok": True, "mode": "reset"}
+    if mode == "legacy":
+        RUNS[:] = [
+            run("run_leg_ok", "routine", "morning", "早报", ago(minutes=12), "ok", ago(minutes=12),
+                machine_id="server", session_id=ASK2),
+            run("run_leg_fail", "routine", "rt_weekly", "周报", ago(hours=2), "failed", ago(hours=2),
+                error="assistant machine is offline"),
+        ]
+        return {"ok": True, "mode": "legacy"}
+    if mode in ("phases", "settled"):
+        settled = mode == "settled"
+        for t in SCHEDULE:
+            if t["id"] == "morning":
+                t["last_phase"] = "succeeded" if settled else "accepted"
+                t["last_phase_at"] = ago(minutes=2)
+                t["last_status"] = "ok"
+            elif t["id"] == "fu_patrol":
+                t["last_phase"] = "running"
+                t["last_phase_at"] = ago(minutes=4)
+                t["last_status"] = "ok"
+            elif t["id"] == "rt_patrol":
+                t["last_phase"] = "unconfirmed"
+                t["last_phase_at"] = ago(minutes=8)
+                t["last_status"] = "failed"
+                t["machine_id"] = "server"
+                t["session_id"] = ASK1
+                t.pop("last_session_id", None)
+                t.pop("run_session_id", None)
+            elif t["id"] == "rt_weekly":
+                t["last_phase"] = "failed"
+                t["last_phase_at"] = ago(minutes=15)
+            elif t["id"] == "evening":
+                t["last_phase"] = "skipped"
+                t["last_phase_at"] = ago(minutes=20)
+        all_states = [
+            run("run_acc", "routine", "morning", "早报", ago(minutes=2), "ok", ago(minutes=2),
+                phase="succeeded" if settled else "accepted", machine_id="server", session_id=ASK2),
+            run("run_running", "routine", "fu_patrol", "Agent 巡检", ago(minutes=4), "ok", ago(minutes=4),
+                phase="running", machine_id="server", session_id=ASK2),
+            run("run_unconfirmed", "routine", "rt_patrol", "项目巡检", ago(minutes=8), "failed", ago(minutes=8),
+                phase="unconfirmed", delivery_unknown=True, origin_machine_id="server", origin_session_id=ASK1),
+            run("run_future", "followup", "fu_ci", "看看 CI 跑完没有", ago(minutes=11), "ok", ago(minutes=11),
+                phase="queued_remote", machine_id="server", session_id=ASK2),
+            run("run_succeeded", "routine", "morning", "早报", ago(minutes=14), "ok", ago(minutes=14),
+                phase="succeeded", machine_id="server", session_id=ASK2),
+            run("run_failed", "routine", "rt_weekly", "周报", ago(minutes=18), "failed", ago(minutes=18),
+                phase="failed", error="assistant machine is offline"),
+            run("run_skipped", "routine", "evening", "晚间回顾", ago(minutes=24), "skipped", ago(minutes=24),
+                phase="skipped", owner_skipped=True),
+        ]
+        terminal = [r for r in all_states if r.get("phase") in ("succeeded", "failed", "skipped") and not r.get("delivery_unknown")]
+        RUNS[:] = terminal
+        RUN_STATES = all_states if len(terminal) != len(all_states) else None
+        return {"ok": True, "mode": mode}
+    return {"ok": False, "mode": mode}
+
+
+if os.environ.get("MOCK_SCHEDULE_OUTCOMES") in ("1", "phases", "settled", "legacy"):
+    apply_schedule_outcomes_mode("phases" if os.environ.get("MOCK_SCHEDULE_OUTCOMES") == "1" else os.environ.get("MOCK_SCHEDULE_OUTCOMES"))
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -28394,7 +28463,12 @@ class H(BaseHTTPRequestHandler):
             return
         if p == "/api/v1/assistant/runs":
             ref = parse_qs(urlparse(self.path).query).get("ref", [""])[0]
-            return self.send_json({"runs": [r for r in RUNS if not ref or r["ref_id"] == ref]})
+            body = {"runs": [r for r in RUNS if not ref or r["ref_id"] == ref]}
+            if RUN_STATES is not None:
+                filtered_states = [r for r in RUN_STATES if not ref or r["ref_id"] == ref]
+                if len(filtered_states) != len(body["runs"]):
+                    body["run_states"] = filtered_states
+            return self.send_json(body)
         if p == "/api/v1/assistant/places":
             return self.send_json({"places": PLACES})
         if p == "/api/v1/assistant/memory":
@@ -28407,10 +28481,12 @@ class H(BaseHTTPRequestHandler):
             return self.send_json({"path": path, "name": path.rsplit("/", 1)[1], "size": len(HEALTH_REPORT_RECORD.encode()), "text": HEALTH_REPORT_RECORD, "truncated": False, "is_dir": False})
         if p == "/mock/schedule": return self.send_json({"ran": SCHEDULE_RAN})
         if p == "/mock/schedule/reset":  # back to the starting schedule (captures that ran or cancelled something)
-            start = copy.deepcopy(SCHEDULE_START)
-            SCHEDULE[:], RUNS[:] = start["schedule"], start["runs"]
+            apply_schedule_outcomes_mode("reset")
             del SCHEDULE_RAN[:]
             return self.send_json({"ok": True})
+        if p == "/mock/schedule/outcomes":
+            mode = (q.get("mode") or ["phases"])[0]
+            return self.send_json(apply_schedule_outcomes_mode(mode))
         if p == "/mock/renamed": return self.send_json({"renamed": RENAMED})
         if p == "/mock/model-fallback/reset" and MODEL_FALLBACK:  # #2528: back to before "Back to configured model"
             for _s in SESSIONS + ASSISTANT:

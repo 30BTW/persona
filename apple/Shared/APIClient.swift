@@ -2703,6 +2703,8 @@ nonisolated struct APIClient: Sendable {
         var lastRun: Date?        // read-only, set by the hub
         var lastSessionID: String?
         var lastStatus: String?   // of the last run: ok / failed / skipped
+        var lastPhase: String?    // read-only execution phase: accepted / running / unconfirmed / succeeded / failed / skipped
+        var lastPhaseAt: Date?    // read-only timestamp of lastPhase while a run is unresolved
         var lastError: String?
         var nextRun: Date?
         /// Read-only (#8045): the kinds of task this task's own runs start without the plan card. Only the owner adds to it,
@@ -2713,7 +2715,7 @@ nonisolated struct APIClient: Sendable {
             case repeats = "repeat", everyMinutes = "every_minutes", machineID = "machine_id", sessionID = "session_id"
             case permissionMode = "permission_mode", createdBy = "created_by"
             case lastRun = "last_run", lastSessionID = "last_session_id", nextRun = "next_run"
-            case lastStatus = "last_status", lastError = "last_error"
+            case lastStatus = "last_status", lastPhase = "last_phase", lastPhaseAt = "last_phase_at", lastError = "last_error"
             case runMachineID = "run_machine_id", runSessionID = "run_session_id"
             case cron, cronText = "cron_text", nextRuns = "next_runs"
         }
@@ -2734,8 +2736,19 @@ nonisolated struct APIClient: Sendable {
         static let inboxWorthy = "worthy", inboxEvery = "every"
         /// Where the next run goes when the task isn't continuing the conversation it came from.
         var ownConversation: SessionKey? {
-            guard let m = runMachineID, let s = runSessionID else { return nil }
+            guard let m = runMachineID, !m.isEmpty, let s = runSessionID, !s.isEmpty else { return nil }
             return SessionKey(machineID: m, sessionID: s)
+        }
+        /// The explicitly identified source conversation this task came from, when both machine and session IDs are present.
+        var originConversation: SessionKey? {
+            guard let m = machineID, !m.isEmpty, let s = sessionID, !s.isEmpty else { return nil }
+            return SessionKey(machineID: m, sessionID: s)
+        }
+        /// Timestamp of the latest run summary; prefers `last_phase_at` while a run is unresolved.
+        var effectiveLastRunAt: Date? { lastPhaseAt ?? lastRun }
+        /// Resolved execution phase of the latest run summary (`last_phase` / `last_status`).
+        var resolvedLastPhase: ScheduledRunPhase {
+            ScheduledRunPhase.resolve(phase: lastPhase, status: lastStatus)
         }
         init(id: String = "", title: String, prompt: String, repeats: Repeat = .daily, at: Date? = nil, time: String = "09:00",
              weekdays: [Int] = [], everyMinutes: Int = 30, enabled: Bool = true, push: String? = nil) {
@@ -2764,7 +2777,8 @@ nonisolated struct APIClient: Sendable {
             createdBy = text(.createdBy)
             push = text(.push)
             inbox = text(.inbox)
-            lastRun = date(.lastRun); lastSessionID = text(.lastSessionID); lastStatus = text(.lastStatus); lastError = text(.lastError)
+            lastRun = date(.lastRun); lastSessionID = text(.lastSessionID); lastStatus = text(.lastStatus)
+            lastPhase = text(.lastPhase); lastPhaseAt = date(.lastPhaseAt); lastError = text(.lastError)
             nextRun = date(.nextRun)
             runMachineID = text(.runMachineID); runSessionID = text(.runSessionID)
             startGrant = (try? c.decodeIfPresent(StartGrant.self, forKey: .startGrant)) ?? nil
@@ -2909,8 +2923,14 @@ nonisolated struct APIClient: Sendable {
         return SessionKey(group: group, machineID: r.machineID, sessionID: r.sessionID)
     }
 
-    /// One entry of the schedule's history: a routine or follow-up that ran, failed to start, or was skipped.
+    /// One entry of the schedule's history: a routine or follow-up that ran, failed to start, was skipped, or is in progress.
     struct ScheduleRun: Decodable, Identifiable, Hashable, Sendable {
+        /// Where tapping a run opens: its execution chat (`isSource == false`) or its explicitly identified source chat.
+        struct ChatTarget: Equatable, Hashable, Sendable {
+            var key: SessionKey
+            var isSource: Bool
+        }
+
         var id: String
         var kind: String          // routine / followup
         var refID: String
@@ -2922,19 +2942,96 @@ nonisolated struct APIClient: Sendable {
         var manual: Bool?
         var machineID: String?
         var sessionID: String?
+        var phase: String?
+        var deliveryUnknown: Bool?
+        var originMachineID: String?
+        var originSessionID: String?
+        var ownerSkipped: Bool?
+        var quiet: Bool?
+        var summary: String?
+
         enum CodingKeys: String, CodingKey {
-            case id, kind, title, due, at, status, error, manual
+            case id, kind, title, due, at, status, error, manual, phase, quiet, summary
             case refID = "ref_id", machineID = "machine_id", sessionID = "session_id"
+            case deliveryUnknown = "delivery_unknown"
+            case originMachineID = "origin_machine_id", originSessionID = "origin_session_id"
+            case ownerSkipped = "owner_skipped"
         }
+
+        init(id: String, kind: String, refID: String, title: String, due: Date, at: Date, status: String,
+             error: String? = nil, manual: Bool? = nil, machineID: String? = nil, sessionID: String? = nil,
+             phase: String? = nil, deliveryUnknown: Bool? = nil, originMachineID: String? = nil,
+             originSessionID: String? = nil, ownerSkipped: Bool? = nil, quiet: Bool? = nil, summary: String? = nil) {
+            self.id = id
+            self.kind = kind
+            self.refID = refID
+            self.title = title
+            self.due = due
+            self.at = at
+            self.status = status
+            self.error = error
+            self.manual = manual
+            self.machineID = machineID
+            self.sessionID = sessionID
+            self.phase = phase
+            self.deliveryUnknown = deliveryUnknown
+            self.originMachineID = originMachineID
+            self.originSessionID = originSessionID
+            self.ownerSkipped = ownerSkipped
+            self.quiet = quiet
+            self.summary = summary
+        }
+
+        /// Resolved execution phase; unknown future wire phases map to `.unknown`, never `.succeeded`.
+        var resolvedPhase: ScheduledRunPhase {
+            ScheduledRunPhase.resolve(phase: phase, status: status, deliveryUnknown: deliveryUnknown == true, quiet: quiet == true)
+        }
+
+        /// The recorded execution chat of this run, when both machine and session IDs are present.
         var key: SessionKey? {
-            guard let machineID, let sessionID, !sessionID.isEmpty else { return nil }
+            guard let machineID, !machineID.isEmpty, let sessionID, !sessionID.isEmpty else { return nil }
             return SessionKey(machineID: machineID, sessionID: sessionID)
         }
+
+        /// Execution chat when recorded, otherwise the explicitly identified source chat (`origin_machine_id` + `origin_session_id`).
+        /// Never guesses a machine ID for a source chat link.
+        func chatTarget(fallbackMachine: String? = nil) -> ChatTarget? {
+            if let sid = sessionID?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty {
+                let mid = machineID?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fallback = fallbackMachine?.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let resolvedMachine = (mid?.isEmpty == false ? mid : nil) ?? (fallback?.isEmpty == false ? fallback : nil) else {
+                    return nil
+                }
+                return ChatTarget(key: SessionKey(machineID: resolvedMachine, sessionID: sid), isSource: false)
+            }
+            guard let origSession = originSessionID?.trimmingCharacters(in: .whitespacesAndNewlines), !origSession.isEmpty,
+                  let origMachine = originMachineID?.trimmingCharacters(in: .whitespacesAndNewlines), !origMachine.isEmpty else {
+                return nil
+            }
+            return ChatTarget(key: SessionKey(machineID: origMachine, sessionID: origSession), isSource: true)
+        }
     }
-    struct RunsBody: Decodable { var runs: [ScheduleRun] }
+    struct RunsBody: Decodable {
+        var runs: [ScheduleRun]
+        var runStates: [ScheduleRun]?
+
+        enum CodingKeys: String, CodingKey {
+            case runs
+            case runStates = "run_states"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            runs = try c.decodeIfPresent([ScheduleRun].self, forKey: .runs) ?? []
+            runStates = try c.decodeIfPresent([ScheduleRun].self, forKey: .runStates)
+        }
+
+        /// Complete run list (newest first): prefers `run_states` when present, falling back to legacy `runs` on older hubs.
+        var effectiveRuns: [ScheduleRun] { runStates ?? runs }
+    }
     /// Newest first; `ref` limits it to one routine or follow-up.
     func scheduleRuns(ref: String? = nil) async throws -> [ScheduleRun] {
-        try await get("/api/v1/assistant/runs", query: ["ref": ref ?? ""], as: RunsBody.self).runs
+        try await get("/api/v1/assistant/runs", query: ["ref": ref ?? ""], as: RunsBody.self).effectiveRuns
     }
 
     /// One file of the assistant's memory (Claude Code auto-memory): frontmatter (name / description / type) + body.
@@ -3747,5 +3844,76 @@ nonisolated extension KeyedDecodingContainer {
 
     func decode(_ type: DefaultFalse.Type, forKey key: Key) throws -> DefaultFalse {
         try decodeIfPresent(type, forKey: key) ?? DefaultFalse()
+    }
+}
+
+/// Closed-set execution phase of a scheduled run (`server/internal/assistantwire/schedule_phase.go`).
+///
+/// Unknown future wire phases decode to `.unknown(wire)` and are always treated as unresolved/unconfirmed,
+/// never misclassified as `.succeeded`.
+nonisolated enum ScheduledRunPhase: Hashable, Sendable {
+    case accepted
+    case running
+    case unconfirmed
+    case succeeded
+    case failed
+    case skipped
+    /// Legacy hub `status: "ok"` record without a phase (receipt and completion were indistinguishable).
+    case legacyRan
+    /// Future phase string not yet understood by this client; always unresolved, never success.
+    case unknown(String)
+
+    /// True only when the server confirmed execution completed.
+    var isConfirmedSuccess: Bool { self == .succeeded }
+
+    /// True only when execution definitely failed (never true for unconfirmed or unknown phases).
+    var isDefiniteFailure: Bool { self == .failed }
+
+    /// True when execution is acknowledged, underway, or its outcome has not been confirmed.
+    var isUnresolved: Bool {
+        switch self {
+        case .accepted, .running, .unconfirmed, .unknown: true
+        case .succeeded, .failed, .skipped, .legacyRan: false
+        }
+    }
+
+    /// True when the outcome is unconfirmed or an unknown future phase (never auto-resent, never shown as success).
+    var isUncertain: Bool {
+        switch self {
+        case .unconfirmed, .unknown: true
+        case .accepted, .running, .succeeded, .failed, .skipped, .legacyRan: false
+        }
+    }
+
+    /// Classifies a scheduled run or task summary from wire fields, matching server & Android & Web:
+    /// - `deliveryUnknown == true` is always `.unconfirmed`, even if legacy `status` is `"failed"` or `"ok"`.
+    /// - Known `phase` wire values map 1:1.
+    /// - Unknown non-blank `phase` strings map to `.unknown(normalized)` (unresolved, never `.succeeded`).
+    /// - Absent/blank `phase` falls back to legacy `status`: `"failed"` -> `.failed`, `"skipped"` -> `.skipped`,
+    ///   `"ok"` -> `.succeeded` when `quiet == true` else `.legacyRan`, anything else -> `.unconfirmed`.
+    static func resolve(
+        phase: String?,
+        status: String?,
+        deliveryUnknown: Bool = false,
+        quiet: Bool = false
+    ) -> ScheduledRunPhase {
+        if deliveryUnknown { return .unconfirmed }
+        if let normalized = phase?.trimmingCharacters(in: .whitespacesAndNewlines), !normalized.isEmpty {
+            switch normalized {
+            case "accepted": return .accepted
+            case "running": return .running
+            case "unconfirmed": return .unconfirmed
+            case "succeeded": return .succeeded
+            case "failed": return .failed
+            case "skipped": return .skipped
+            default: return .unknown(normalized)
+            }
+        }
+        switch status?.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "failed": return .failed
+        case "skipped": return .skipped
+        case "ok": return quiet ? .succeeded : .legacyRan
+        default: return .unconfirmed
+        }
     }
 }
