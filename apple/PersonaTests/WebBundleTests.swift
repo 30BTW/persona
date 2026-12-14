@@ -18,7 +18,8 @@ struct WebBundleTests {
     }
 
     private func fixture(_ hub: FakeHub, html: String = "<p>Local</p>", pending: Bool = false,
-                         tier: String = "privileged", tamper: Bool = false) throws -> WebBundleSession {
+                         tier: String = "privileged", tamper: Bool = false,
+                         verify: @escaping WebBundleBiometricCheck = WebBundleBiometrics.verify) throws -> WebBundleSession {
         let scripts = ["js/main.mjs": "import {value} from './value.js'; window.moduleValue = value",
                        "js/value.js": "export const value = 42", "plain.js": "window.classic = true"]
         let styles = ["theme.css": "body { --test: loaded }"]
@@ -40,7 +41,8 @@ struct WebBundleTests {
              "digest":"digest","page_revision":"rev","activation_id":"activation","backend_artifact_digest":"backend",
              "state":"\(enabled ? "enabled" : "reviewed_pending_owner")","files":\(fileJSON),
              "grant":{"id":"grant","digest":"digest","page_revision":"rev","granted_at":"2026-01-01T00:00:00Z"},
-             "allowed_queries":["read"],"action_contract":{"allowed_actions":["write","erase","quick"],
+             "allowed_queries":["read"],"action_contract":{"allowed_actions":["write","erase","quick","locked","flexible"],
+             "biometric_actions":["locked"],"biometric_or_confirm_actions":["flexible"],
              "confirm_actions":["write"],"destructive_actions":["erase"]}}
             """
         }
@@ -56,14 +58,15 @@ struct WebBundleTests {
         let data = try JSONSerialization.data(withJSONObject: payload)
         hub.on("GET", runtime + "/payload") { _ in data }
         hub.on("POST", runtime + "/queries/read", json: #"{"data":{"count":2}}"#)
-        for name in ["write", "erase", "quick"] {
+        for name in ["write", "erase", "quick", "locked", "flexible"] {
             hub.on("POST", runtime + "/actions/" + name, json: #"{"data":{"ok":true},"state":"saved"}"#)
         }
-        return WebBundleSession(client: client(hub), theme: .current(for: .light))
+        return WebBundleSession(client: client(hub), theme: .current(for: .light), verifyBiometrics: verify)
     }
 
-    private func until(_ predicate: () -> Bool) async throws {
-        for _ in 0..<200 {
+    private func until(timeout: Duration = .seconds(5), _ predicate: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
             if predicate() { return }
             try await Task.sleep(for: .milliseconds(25))
         }
@@ -172,7 +175,7 @@ struct WebBundleTests {
         #expect(query["grant_id"]?.string == "grant" && query["activation_id"]?.string == "activation")
         #expect(query["page_revision"]?.string == "rev" && query["backend_artifact_digest"]?.string == "backend")
         #expect(query["params"]?["a"] == .array([.number(1), .bool(true)]))
-        #expect(query["confirmed"] == nil && query["user_gesture"] == nil)
+        #expect(query["confirmed"] == nil && query["user_gesture"] == nil && query["verification_method"] == nil)
         page.syncTheme(.current(for: .dark))
         page.receive(.extensionInvalidate(extension: "books", id: "list"))
         #expect(try await web.evaluateJavaScript("window.changed && window.invalidated && window.moduleValue===42") as? Bool == true)
@@ -228,7 +231,7 @@ struct WebBundleTests {
         try await until { !hub.sent("POST", runtime + "/actions/write").isEmpty }
         let body = try #require(hub.sent("POST", runtime + "/actions/write").first?.body)
         let action = try JSON.decoder.decode(JSONValue.self, from: body)
-        #expect(action["confirmed"] == .bool(true) && action["user_gesture"] == .bool(true))
+        #expect(action["confirmed"] == .bool(true) && action["user_gesture"] == .bool(true) && action["verification_method"] == nil)
         #expect(action["grant_id"]?.string == "grant" && action["params"]?["n"] == .number(3))
         send("erase")
         try await until { page.confirmation != nil }
@@ -295,5 +298,180 @@ struct WebBundleTests {
                                          manager: "library"))
         try await until { cancelled }
         #expect(page.web == nil)
+    }
+
+    private func action(_ name: String, on page: WebBundleSession) async -> String? {
+        await withCheckedContinuation { done in
+            // An extension cannot choose how the host verifies an action.
+            page.handle(#"{"gesture":true,"request":{"kind":"action","name":"\#(name)","verification_method":"biometric","confirmed":true}}"#) {
+                value, _ in done.resume(returning: value as? String)
+            }
+        }
+    }
+
+    @Test func bothPoliciesPreferSuccessfulBiometrics() async throws {
+        let hub = FakeHub()
+        var challenges = 0
+        let page = try fixture(hub) { _ in challenges += 1; return .verified }
+        defer { page.close() }
+        page.open()
+        try await until { page.phase == .running }
+        for name in ["locked", "flexible"] {
+            #expect(await action(name, on: page) != nil)
+            let body = try #require(hub.sent("POST", runtime + "/actions/" + name).first?.body)
+            let fields = try JSON.decoder.decode(JSONValue.self, from: body)
+            #expect(fields["confirmed"] == .bool(true))
+            #expect(fields["verification_method"] == .string("biometric"))
+        }
+        #expect(challenges == 2 && page.confirmation == nil)
+    }
+
+    @Test(arguments: [WebBundleBiometricError.cancelled, .failed])
+    func failedOrCancelledBiometricsCannotBecomeConfirmation(_ error: WebBundleBiometricError) async throws {
+        let hub = FakeHub()
+        let page = try fixture(hub) { _ in throw error }
+        defer { page.close() }
+        page.open()
+        try await until { page.phase == .running }
+        for name in ["locked", "flexible"] {
+            #expect(await action(name, on: page) == nil)
+            #expect(page.confirmation == nil && page.verificationError == error)
+        }
+        #expect(hub.requests.count == 2)
+    }
+
+    @Test func onlyOptionalPolicyCanConfirmWhenBiometricsAreUnavailable() async throws {
+        let hub = FakeHub()
+        let page = try fixture(hub) { _ in .unavailable }
+        defer { page.close() }
+        page.open()
+        try await until { page.phase == .running }
+        #expect(await action("locked", on: page) == nil)
+        #expect(page.confirmation == nil && page.verificationError == .unavailable)
+        for allow in [false, true] {
+            let call = Task { await action("flexible", on: page) }
+            try await until { page.confirmation != nil }
+            #expect(hub.requests.count == 2)
+            page.answer(try #require(page.confirmation), allow: allow)
+            #expect((await call.value != nil) == allow)
+        }
+        let body = try #require(hub.sent("POST", runtime + "/actions/flexible").first?.body)
+        let fields = try JSON.decoder.decode(JSONValue.self, from: body)
+        #expect(fields["confirmed"] == .bool(true) && fields["verification_method"] == .string("owner_confirm"))
+        #expect(hub.sent("POST", runtime + "/actions/locked").isEmpty)
+    }
+
+    @Test func closingDuringBiometricsCancelsTheChallengeAndAction() async throws {
+        let hub = FakeHub()
+        var started = false
+        let page = try fixture(hub) { _ in
+            started = true
+            try await Task.sleep(for: .seconds(30))
+            return .verified
+        }
+        page.open()
+        try await until { page.phase == .running }
+        let call = Task { await action("locked", on: page) }
+        try await until { started }
+        page.close()
+        #expect(await call.value == nil)
+        #expect(hub.requests.count == 2)
+    }
+
+    private let copyRef = "sampleReference"
+    private var consume: String { runtime + "/copy-refs/" + copyRef + "/consume" }
+
+    private func offerCopy(_ hub: FakeHub) {
+        hub.on("POST", runtime + "/actions/locked", json: """
+        {"protected_copy":{"ref":"\(copyRef)","label":"ignored","toast":"ignored","clear_after_seconds":30,
+        "expires_at":"2030-01-01T00:00:00Z"},"toast":"ignored","state":"ignored","data":"ignored"}
+        """)
+    }
+
+    @Test func protectedCopyBindsTheInstanceAndReturnsOnlyThePublicReceipt() async throws {
+        let hub = FakeHub()
+        let page = try fixture(hub) { _ in .verified }
+        defer { page.close() }
+        offerCopy(hub)
+        hub.on("POST", consume, json: #"{"sensitive":true,"text":"sample text","clear_after_seconds":5,"label":"Code","toast":"Copied"}"#)
+        page.open()
+        try await until { page.phase == .running }
+        let reply = try #require(await action("locked", on: page))
+        #expect(try JSON.decoder.decode(JSONValue.self, from: Data(reply.utf8)) == .object([
+            "copied": .bool(true), "protectedCopyApplied": .bool(true), "label": .string("Code"), "toast": .string("Copied")
+        ]))
+        #expect(UIPasteboard.general.string == "sample text")
+        let request = try #require(hub.sent("POST", consume).first)
+        #expect(request.headers["Cache-Control"] == "no-store" && request.headers[APIClient.managerHeader] == "library")
+        #expect(try JSON.decoder.decode(JSONValue.self, from: #require(request.body)) == .object([
+            "backend_artifact_digest": .string("backend"), "activation_id": .string("activation"),
+            "page_revision": .string("rev"), "grant_id": .string("grant"), "digest": .string("digest")
+        ]))
+        hub.on("POST", consume) { _ in throw APIError(status: 404, message: "Expired", fields: ["code": "web_bundle_copy_ref_gone"]) }
+        #expect(await action("locked", on: page) == nil)
+        #expect(page.phase == .running && page.web != nil)
+        #expect(await action("quick", on: page) != nil)
+        try await until(timeout: .seconds(10)) { !UIPasteboard.general.hasStrings }
+    }
+
+    @Test func boundedHTTPTransportAcceptsTheLimitAndRejectsLargerResponses() async throws {
+        let server = try AssistantHTMLSecurityTests.LocalHTTPServer()
+        defer { server.stop() }
+        let port = try await server.start()
+        let url = try #require(URL(string: "http://127.0.0.1:\(port)"))
+        let api = APIClient(config: ServerConfig(url: url, token: "sample"))
+        let expected = Data("synthetic-resource".utf8)
+        let body = try await api.request("POST", "/copy", followRedirects: false, maxResponseBytes: expected.count)
+        #expect(body == expected)
+        await #expect(throws: URLError(.dataLengthExceedsMaximum)) {
+            try await api.request("POST", "/copy", followRedirects: false, maxResponseBytes: expected.count - 1)
+        }
+    }
+
+    @Test func invalidCopyNeverWritesOrReceipts() async throws {
+        let hub = FakeHub()
+        let page = try fixture(hub) { _ in .verified }
+        offerCopy(hub)
+        defer { page.close() }
+        page.open()
+        try await until { page.phase == .running }
+        let count = UIPasteboard.general.changeCount
+        let base: [String: JSONValue] = ["sensitive": .bool(true), "text": .string("private"), "clear_after_seconds": .number(30)]
+        let invalidFields: [[String: JSONValue]] = [
+            ["sensitive": .bool(false)], ["text": .string("")], ["text": .string(String(repeating: "é", count: 2049))],
+            ["clear_after_seconds": .number(4)], ["clear_after_seconds": .number(301)],
+            ["label": .string("copy private")], ["toast": .string("copy " + copyRef)],
+            ["label": .string(copyRef)], ["toast": .string("private copied")],
+            ["padding": .string(String(repeating: "a", count: 6 * 4096 + WebBundleLimits.actionBytesMost))]
+        ]
+        for fields in invalidFields {
+            let data = try JSON.encoder.encode(base.merging(fields) { _, new in new })
+            hub.on("POST", consume) { _ in data }
+            #expect(await action("locked", on: page) == nil)
+        }
+        #expect(UIPasteboard.general.changeCount == count)
+        let data = try JSON.encoder.encode(base.merging(["text": .string(String(repeating: "é", count: 2048)),
+                                                         "clear_after_seconds": .number(300)]) { _, new in new })
+        #expect(try WebBundleCopyDelivery(data: data, ref: copyRef).clearAfterSeconds == 300)
+    }
+
+    @Test func revocationDuringConsumePreventsClipboardWrite() async throws {
+        let hub = FakeHub()
+        let page = try fixture(hub) { _ in .verified }
+        offerCopy(hub)
+        var cancelled = false
+        hub.onAsync("POST", consume) { _ in
+            try? await Task.sleep(for: .seconds(30))
+            cancelled = Task.isCancelled
+            return Data(#"{"sensitive":true,"text":"late","clear_after_seconds":5}"#.utf8)
+        }
+        page.open()
+        try await until { page.phase == .running }
+        let count = UIPasteboard.general.changeCount
+        let call = Task { await action("locked", on: page) }
+        try await until { !hub.sent("POST", consume).isEmpty }
+        page.receive(.webBundleRevoked(grant: "grant", manager: "library"))
+        #expect(await call.value == nil)
+        #expect(cancelled && page.web == nil && UIPasteboard.general.changeCount == count)
     }
 }

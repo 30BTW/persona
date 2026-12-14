@@ -9,16 +9,20 @@ struct WebBundlePage<Standard: View>: View {
     let socket: LiveConnection?
     let title: String
     @ViewBuilder let standard: (String) -> Standard
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var scheme
     @Environment(AppModel.self) private var app
     @State private var session: WebBundleSession?
     @State private var revoking = false
 
     var body: some View {
-        destination
-            .onTabVisibility(sceneAware: true, appear: start, disappear: stop)
-            .onChange(of: scheme) { _, new in session?.syncTheme(.current(for: new)) }
-            .onChange(of: app.look) { _, _ in session?.syncTheme(.current(for: scheme)) }
+        // The system biometric prompt can temporarily make this scene inactive.
+        if scenePhase != .background {
+            destination
+                .onTabVisibility(appear: start, disappear: stop)
+                .onChange(of: scheme) { _, new in session?.syncTheme(.current(for: new)) }
+                .onChange(of: app.look) { _, _ in session?.syncTheme(.current(for: scheme)) }
+        }
     }
 
     @ViewBuilder private var destination: some View {
@@ -29,6 +33,12 @@ struct WebBundlePage<Standard: View>: View {
                 if let session {
                     header(session)
                     Divider()
+                    if let failure = session.verificationError {
+                        Text(verbatim: failure.message)
+                            .font(Theme.Font.body).foregroundStyle(Theme.danger)
+                            .padding(Theme.Space.s)
+                            .accessibilityIdentifier("web-bundle-verification-error")
+                    }
                     content(session)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
@@ -170,15 +180,26 @@ private struct WebBundleConsent: View {
                     if let actions = status.actionContract, !actions.allowed.isEmpty {
                         Text("Can perform").font(Theme.Font.heading)
                         ForEach(actions.allowed, id: \.self) { name in
-                            HStack {
+                            let verification = actions.verification(for: name)
+                            VStack(alignment: .leading, spacing: Theme.Space.xs) {
                                 Text(verbatim: name)
-                                Spacer()
-                                if actions.destructive.contains(name) {
-                                    Text("Destructive · Asks first").font(Theme.Font.caption).foregroundStyle(Theme.danger)
-                                } else if actions.confirm.contains(name) {
-                                    Text("Asks first").font(Theme.Font.caption).foregroundStyle(.primary)
+                                Group {
+                                    switch verification {
+                                    case .biometric:
+                                        Text("Requires Face ID or Touch ID")
+                                    case .biometricOrConfirm:
+                                        Text("Face ID or Touch ID, otherwise confirm")
+                                    default: EmptyView()
+                                    }
+                                    if actions.destructive.contains(name) {
+                                        Text("Destructive · Asks first").foregroundStyle(Theme.danger)
+                                    } else if actions.confirm.contains(name), verification == nil {
+                                        Text("Asks first")
+                                    }
                                 }
+                                .font(Theme.Font.caption)
                             }
+                            .accessibilityElement(children: .combine)
                         }
                     }
                 }

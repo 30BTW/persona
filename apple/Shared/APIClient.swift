@@ -441,12 +441,13 @@ nonisolated struct APIClient: Sendable {
 
     func request(_ method: String, _ path: String, query: [String: String] = [:], repeated: [URLQueryItem] = [], body: (any Encodable)? = nil,
                  timeout: TimeInterval = 30, opID: UUID? = nil, extraHeaders: [String: String] = [:],
-                 followRedirects: Bool = true) async throws -> Data {
+                 followRedirects: Bool = true, maxResponseBytes: Int? = nil) async throws -> Data {
         // Keep the non-Sendable Encodable body in this request's task instead of sending it to a concurrent local function.
         nonisolated(nonsending) func send() async throws -> Data {
             let routed = try await preparedForRequest()
             return try await routed.sendRequest(method, path, query: query, repeated: repeated, body: body, timeout: timeout,
-                                                opID: opID, extraHeaders: extraHeaders, followRedirects: followRedirects)
+                                                opID: opID, extraHeaders: extraHeaders, followRedirects: followRedirects,
+                                                maxResponseBytes: maxResponseBytes)
         }
         do {
             return try await send()
@@ -459,7 +460,8 @@ nonisolated struct APIClient: Sendable {
     }
 
     private func sendRequest(_ method: String, _ path: String, query: [String: String], repeated: [URLQueryItem], body: (any Encodable)?,
-                             timeout: TimeInterval, opID: UUID?, extraHeaders: [String: String], followRedirects: Bool) async throws -> Data {
+                             timeout: TimeInterval, opID: UUID?, extraHeaders: [String: String], followRedirects: Bool,
+                             maxResponseBytes: Int?) async throws -> Data {
         let query = larkScoped(path, query)
         try Self.refuseReplayed(path, query)
         let headers = clientMetadata.headers.merging(opID.map(HubNaming.operationHeaders) ?? [:]) { _, operation in operation }
@@ -475,6 +477,7 @@ nonisolated struct APIClient: Sendable {
                 notifyIfIncompatible(error)
                 throw error
             }
+            if let maxResponseBytes, data.count > maxResponseBytes { throw URLError(.dataLengthExceedsMaximum) }
             if opID != nil { try Self.checkReceipt(data, status: nil) }
             return data
         }
@@ -493,7 +496,25 @@ nonisolated struct APIClient: Sendable {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         let delegate: URLSessionTaskDelegate = followRedirects ? redirects : HubNoRedirects.instance
-        let (data, resp) = try await config.session(for: req, otherwise: session).data(for: req, delegate: delegate)
+        let connection = config.session(for: req, otherwise: session)
+        let (data, resp): (Data, URLResponse)
+        if let maxResponseBytes {
+            let (stream, response) = try await connection.bytes(for: req, delegate: delegate)
+            let task = stream.task
+            defer { task.cancel() }
+            guard response.expectedContentLength <= maxResponseBytes else { throw URLError(.dataLengthExceedsMaximum) }
+            data = try await withTaskCancellationHandler {
+                var buffer = Data()
+                for try await byte in stream {
+                    guard buffer.count < maxResponseBytes else { throw URLError(.dataLengthExceedsMaximum) }
+                    buffer.append(byte)
+                }
+                return buffer
+            } onCancel: { task.cancel() }
+            resp = response
+        } else {
+            (data, resp) = try await connection.data(for: req, delegate: delegate)
+        }
         let ok = try checked(data, resp, requestID: requestID, path: path)
         if opID != nil { try Self.checkReceipt(ok, status: (resp as? HTTPURLResponse)?.statusCode ?? 0) }
         return ok

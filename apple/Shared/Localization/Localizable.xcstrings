@@ -30576,6 +30576,28 @@
         }
       }
     },
+    "Allow “%@” for %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow “%@” for %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@ に「%1$@」を許可"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许%2$@执行“%1$@”"
+          }
+        }
+      }
+    },
     "Allowance used up": {
       "comment": "A personal Agent's allowance at its service is used up",
       "localizations": {
@@ -97259,6 +97281,50 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Face ID or Touch ID couldn’t verify you. Try the action again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID or Touch ID couldn’t verify you. Try the action again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face IDまたはTouch IDで認証できませんでした。もう一度操作してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "面容 ID 或触控 ID 验证失败。请重试此操作。"
+          }
+        }
+      }
+    },
+    "Face ID or Touch ID, otherwise confirm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID or Touch ID, otherwise confirm"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face IDまたはTouch ID。使えない場合は手動で確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用面容 ID 或触控 ID，不可用时手动确认"
+          }
+        }
+      }
     },
     "FaceTime %@": {
       "extractionState": "manual",
@@ -275655,6 +275721,28 @@
       },
       "extractionState": "manual"
     },
+    "Verification cancelled. The action was stopped.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verification cancelled. The action was stopped."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "認証をキャンセルしたため、操作を中止しました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消验证，操作已停止。"
+          }
+        }
+      }
+    },
     "Verified [Closeout]": {
       "extractionState": "manual",
       "localizations": {
@@ -309203,6 +309291,28 @@
         }
       }
     },
+    "This action requires Face ID or Touch ID. Check your device settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This action requires Face ID or Touch ID. Check your device settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この操作にはFace IDまたはTouch IDが必要です。デバイスの設定を確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此操作需要面容 ID 或触控 ID。请检查设备设置。"
+          }
+        }
+      }
+    },
     "This address is already used for published pages or previews on this hub. Choose another one. [Agent Sharing]": {
       "localizations": {
         "en": {
@@ -311158,6 +311268,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "交接中已省略"
+          }
+        }
+      }
+    },
+    "Requires Face ID or Touch ID": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requires Face ID or Touch ID"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face IDまたはTouch IDが必要"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要面容 ID 或触控 ID"
           }
         }
       }
