@@ -209,68 +209,68 @@ Narrow screen:  [ Open ]  [ Later ]  [ Don't handle ]
 Wide screen:  text on the left, buttons on the right (as now)
 ```
 
-## 4. 双端共用 token 表
+## 4. Shared token table for both ends
 
-同一个角色，两端各用自己平台的值；表的目的是**每个角色只有一个名字**，实现时在 Web 的 `styles.css` 加 `--role-*` / `text-*` 别名，在 iOS 的 `Theme` 里已经有的直接用。
+For the same role, each end uses its own platform's values; the purpose of the table is **one name for each role**. When implementing, add `--role-*` / `text-*` aliases in Web's `styles.css`; on iOS, use directly what already exists in `Theme`.
 
-### 4.1 字号
+### 4.1 Font sizes
 
-| 角色 | iOS `Theme.Font` | iOS 默认 pt | Web 现状 | Web 建议类 |
+| Role | iOS `Theme.Font` | iOS default pt | Web today | Suggested Web class |
 | --- | --- | --- | --- | --- |
-| 卡片标题 | `bodyStrong`（body semibold） | 17 | `text-[14.5px] font-semibold` | `text-card-title`（14.5） |
-| 正文 / 摘要 | `body` / `secondary` | 17 / 15 | `--chat-body` 15 / `--chat-secondary` 14 | 沿用 |
-| 行标题 | `secondaryMedium` | 15 medium | `text-[14.5px] font-semibold` | `text-row-title` |
-| 元信息（时间、地点） | `caption` | 13 | `text-[12px]` / `[12.5px]` / `[13px]` 混用 | `text-meta`（13）；12 / 12.5 并入 |
-| chip / 标签 / 计数 | `label` | 12 | `text-[12px]` | `text-label`（12） |
+| Card title | `bodyStrong` (body semibold) | 17 | `text-[14.5px] font-semibold` | `text-card-title` (14.5) |
+| Body / summary | `body` / `secondary` | 17 / 15 | `--chat-body` 15 / `--chat-secondary` 14 | Keep as-is |
+| Row title | `secondaryMedium` | 15 medium | `text-[14.5px] font-semibold` | `text-row-title` |
+| Meta (time, location) | `caption` | 13 | `text-[12px]` / `[12.5px]` / `[13px]` mixed | `text-meta` (13); merge 12 / 12.5 into it |
+| chip / label / count | `label` | 12 | `text-[12px]` | `text-label` (12) |
 | Secondary meta (the Inbox event page's state lines, times and section labels) | `label` / `caption` | 12 / 13 | `text-[11.5px]` | `text-submeta` (11.5; font size only, no line height) |
-| 强调的小字（按钮式链接） | `captionStrong` | 13 semibold | `font-semibold text-[12.5px]` | `text-meta font-semibold` |
-| 代码 / 路径 | `code` | 13 | `font-mono` | 沿用 |
+| Emphasized small text (button-style links) | `captionStrong` | 13 semibold | `font-semibold text-[12.5px]` | `text-meta font-semibold` |
+| Code / path | `code` | 13 | `font-mono` | Keep as-is |
 
-写死的 px 字号（`text-[13px]` 等，约 3400 处）不立刻改，但只许减不许增：`scripts/ci/web_font_ratchet.py`（基线
-`scripts/ci/web_font_baseline.json`，接在 `scripts/ci/guards.sh`，说明在 `docs/operations/testing.md`）。上表的 `text-card-title` 等别名
-还没加进 `styles.css`，现在落地的只有这条检查；加别名和逐步替换是后续的事。
+Hard-coded px font sizes (`text-[13px]` and the like, about 3400 occurrences) are not changed right away, but their number may only fall, never rise: `scripts/ci/web_font_ratchet.py` (its baseline is
+`scripts/ci/web_font_baseline.json`; it runs from `scripts/ci/guards.sh`, and `docs/operations/testing.md` explains it). The aliases such as `text-card-title` in the table above
+have not yet been added to `styles.css`; only this check has landed so far. Adding the aliases and replacing the sizes step by step is later work.
 
-### 4.2 间距
+### 4.2 Spacing
 
-| 角色 | iOS `Theme.Space` | pt | Web |
+| Role | iOS `Theme.Space` | pt | Web |
 | --- | --- | --- | --- |
-| 紧凑 | `xs` / `sm` | 4 / 6 | `gap-1` / `gap-1.5` |
-| 行内 | `s` | 8 | `gap-2` |
-| 卡内分组 | `m` | 12 | `gap-3` |
-| 卡内边距、页边 | `l` / `Space.page` | 16 | `p-4` / `px-4` |
-| 区块之间 | `xl` | 24 | `gap-6` |
+| Compact | `xs` / `sm` | 4 / 6 | `gap-1` / `gap-1.5` |
+| Inline | `s` | 8 | `gap-2` |
+| Grouping inside a card | `m` | 12 | `gap-3` |
+| Card padding, page margins | `l` / `Space.page` | 16 | `p-4` / `px-4` |
+| Between sections | `xl` | 24 | `gap-6` |
 
-### 4.3 圆角
+### 4.3 Corner radii
 
-| 角色 | iOS `Theme.Radius` | Web |
+| Role | iOS `Theme.Radius` | Web |
 | --- | --- | --- |
-| badge / chip（胶囊） | `badge` 6 / capsule | `rounded-full` |
-| 控件、行内小块 | `control` 10 | `--radius-control` 8 |
-| 卡片 | `card` 14 | `--radius-card` 10 |
-| 气泡 | `bubble` 20 | `rounded-[12px]`（用户气泡）、`[18px]`（Web 的路由气泡） |
+| badge / chip (capsule) | `badge` 6 / capsule | `rounded-full` |
+| Controls, small inline blocks | `control` 10 | `--radius-control` 8 |
+| Card | `card` 14 | `--radius-card` 10 |
+| Bubble | `bubble` 20 | `rounded-[12px]` (user bubbles), `[18px]` (Web's routing bubbles) |
 
-### 4.4 角色色（浅色 / 深色）
+### 4.4 Role colors (light / dark)
 
-| 角色 | iOS | iOS 值 | Web 变量 | Web 值 |
+| Role | iOS | iOS value | Web variable | Web value |
 | --- | --- | --- | --- | --- |
-| 强调（可点） | `Theme.accent` | 系统蓝 | `--accent` | `#0285ff` / `#3d9aff` |
-| 成功 | `Theme.positive` | `#248A3D` / `#30D158` | `--green` | `#107638` / `#6dd697` |
-| 危险 | `Theme.danger` | `#D93A3A` / `#FF5F57` | `--red` | `#bd3038` / `#ff9499` |
-| 注意（点、图标） | `Theme.caution` | `#F08A00` / `#FF9F0A` | `--orange` | `#a64c00` / `#eea66d` |
-| 注意（文字） | `Theme.cautionText` | `#B35400` / `#FF9F0A` | `--attention` | `#8f5c00` / `#f1b969` |
-| AI / 工作中 | `Theme.ai` | `#5B4FD6` / `#9C94FF` | `--ai` | `#5b4fd6` / `#9c94ff`（**两端相同**） |
-| 次要文字 | `.secondary` | 系统 | `--ink-2` | `#62656b` / `#a5a8ad` |
-| 第三级文字 | `.tertiary` | 系统 | `--ink-3` | `#66696f` / `#979aa0` |
-| 凹陷底（行、输入） | `Theme.Fill.well` | 系统 quaternary | `--field` | `#f2f2f3` / `#2b2c2f` |
-| 成功底 | `positive` 12% | — | `--green-tint` | `#e8f5ed` / `#3dbb7224` |
-| 危险底 | `danger` 12% | — | `--danger-wash` = `color-mix(in srgb, var(--red) 12%, transparent)`（#5569）；`--red-tint` 不动，仍是 `#f7f8f9` / `#1f2022` | 见 D10 |
+| Accent (tappable) | `Theme.accent` | system blue | `--accent` | `#0285ff` / `#3d9aff` |
+| Success | `Theme.positive` | `#248A3D` / `#30D158` | `--green` | `#107638` / `#6dd697` |
+| Danger | `Theme.danger` | `#D93A3A` / `#FF5F57` | `--red` | `#bd3038` / `#ff9499` |
+| Caution (dots, icons) | `Theme.caution` | `#F08A00` / `#FF9F0A` | `--orange` | `#a64c00` / `#eea66d` |
+| Caution (text) | `Theme.cautionText` | `#B35400` / `#FF9F0A` | `--attention` | `#8f5c00` / `#f1b969` |
+| AI / working | `Theme.ai` | `#5B4FD6` / `#9C94FF` | `--ai` | `#5b4fd6` / `#9c94ff` (**same on both ends**) |
+| Secondary text | `.secondary` | system | `--ink-2` | `#62656b` / `#a5a8ad` |
+| Tertiary text | `.tertiary` | system | `--ink-3` | `#66696f` / `#979aa0` |
+| Recessed fill (rows, inputs) | `Theme.Fill.well` | quaternary system fill | `--field` | `#f2f2f3` / `#2b2c2f` |
+| Success fill | `positive` 12% | — | `--green-tint` | `#e8f5ed` / `#3dbb7224` |
+| Danger fill | `danger` 12% | — | `--danger-wash` = `color-mix(in srgb, var(--red) 12%, transparent)` (#5569); `--red-tint` stays unchanged, still `#f7f8f9` / `#1f2022` | See D10 |
 
-两端的绿、红、橙数值并不相同（只有 AI 紫相同），这是各自为了对比度调的，不要求逐值一致；一致的是**角色**和**用在哪**。
-Web 的 `--orange` 浅色 `#a64c00` 比 iOS 的 `caution` 暗很多，更接近 `cautionText`；Web 没有对应 `Theme.caution`（图标用的亮橙）的变量，建议补一个 `--caution`。
+The green, red and orange values differ between the two ends (only the AI purple is the same); each end tuned its own values for contrast, so matching every value is not required. What is consistent is the **role** and **where that role is used**.
+Web's light-mode `--orange` `#a64c00` is much darker than iOS's `caution`, closer to `cautionText`; Web has no variable corresponding to `Theme.caution` (the bright orange used for icons), so adding a `--caution` is recommended.
 
-### 4.5 动画
+### 4.5 Motion
 
-沿用：iOS `Theme.Motion.state`（0.25 s）、`layout`（0.3 s）；Web 的 `duration-150/200` 和 `prefers-reduced-motion` 已经有 `motion-reduce`，不改。
+Keep as-is: iOS `Theme.Motion.state` (0.25 s), `layout` (0.3 s); Web keeps `duration-150/200`, and `prefers-reduced-motion` is already handled by `motion-reduce`; no change.
 
 ## 5. 拍板点（已定）
 
