@@ -86,9 +86,9 @@ func IsBotIdentity(identity string, row *connectorwire.SentAsUser) bool {
 	return row != nil && IsBotIdentitySend(*row)
 }
 
-// CloneLintReport returns a deep copy of rep when it contains at least one finding or applied auto-fix, else nil.
+// CloneLintReport returns a deep copy of rep when it contains at least one finding, applied auto-fix, or observation, else nil.
 func CloneLintReport(rep *proto.VoiceLintReport) *proto.VoiceLintReport {
-	if rep == nil || (len(rep.HardBlocks) == 0 && len(rep.SoftHints) == 0 && len(rep.AutoFixes) == 0) {
+	if rep == nil || (len(rep.HardBlocks) == 0 && len(rep.SoftHints) == 0 && len(rep.AutoFixes) == 0 && len(rep.Observations) == 0) {
 		return nil
 	}
 	out := &proto.VoiceLintReport{Lang: rep.Lang}
@@ -101,6 +101,27 @@ func CloneLintReport(rep *proto.VoiceLintReport) *proto.VoiceLintReport {
 	if len(rep.AutoFixes) > 0 {
 		out.AutoFixes = append([]proto.VoiceAutoFixCode(nil), rep.AutoFixes...)
 	}
+	if len(rep.Observations) > 0 {
+		out.Observations = append([]proto.VoiceLintObservation(nil), rep.Observations...)
+	}
+	return out
+}
+
+// AttachObservations scans text for anonymous entity-presentation observations and returns a deep copy of rep
+// with Observations attached. Clean text leaves rep unchanged (preserving nil -> SQL NULL in sent_as_user.lint_hits).
+func AttachObservations(rep *proto.VoiceLintReport, text string, opts ...voicelint.EntityOption) *proto.VoiceLintReport {
+	out := CloneLintReport(rep)
+	obs := voicelint.ScanEntityIDs(text, opts...)
+	if len(obs) == 0 {
+		return out
+	}
+	if out == nil {
+		out = &proto.VoiceLintReport{Lang: voicelint.DetectLanguage(text)}
+	}
+	if !out.Lang.Valid() && strings.TrimSpace(text) != "" {
+		out.Lang = voicelint.DetectLanguage(text)
+	}
+	out.Observations = obs
 	return out
 }
 
@@ -141,9 +162,27 @@ func StampSentVoiceMeta(
 		row.VoiceTier = voiceTier
 	}
 	row.PipelineVersion = connectorwire.SentVoicePipelineVersion
-	row.LintHits = CloneLintReport(lintHits)
+	if row.Authored == proto.SentAuthoredOwner || LedgerAuthored(*row) == proto.SentAuthoredOwner {
+		row.LintHits = CloneLintReport(lintHits)
+	} else {
+		row.LintHits = AttachObservations(lintHits, row.Text, entityOptionsForConnector(row.Connector)...)
+	}
 	if editReason.Valid() {
 		row.EditReason = editReason
+	}
+}
+
+func entityOptionsForConnector(connector string) []voicelint.EntityOption {
+	switch strings.ToLower(strings.TrimSpace(connector)) {
+	case "github":
+		return []voicelint.EntityOption{
+			voicelint.WithEntityAudience("code_review"),
+			voicelint.WithAutolinks([]string{"#"}),
+		}
+	case "mail":
+		return []voicelint.EntityOption{voicelint.WithEntityAudience("email")}
+	default:
+		return []voicelint.EntityOption{voicelint.WithEntityAudience("im")}
 	}
 }
 

@@ -174,6 +174,14 @@ func sentRow(s connector.Sent, trace *sentTrace) db.SentAsUser {
 	}
 	if strings.TrimSpace(row.Text) != "" {
 		row.Lang = voicelint.DetectLanguage(row.Text)
+		var obsOpts []voicelint.EntityOption
+		switch s.Action {
+		case "github_comment", "github_review":
+			obsOpts = append(obsOpts, voicelint.WithEntityAudience("code_review"), voicelint.WithAutolinks([]string{"#"}))
+		case mailwire.ToolSend:
+			obsOpts = append(obsOpts, voicelint.WithEntityAudience("email"))
+		}
+		row.LintHits = outboundvoice.AttachObservations(row.LintHits, row.Text, obsOpts...)
 	}
 	return row
 }
@@ -444,6 +452,9 @@ func (ps *extensions) extensionSentRecord(ctx context.Context, id string, raw js
 	}
 	if strings.TrimSpace(row.Text) != "" {
 		row.Lang = voicelint.DetectLanguage(row.Text)
+		if row.Authored.ByModel() && !outboundvoice.IsBotIdentitySend(row) {
+			row.LintHits = outboundvoice.AttachObservations(row.LintHits, row.Text)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
@@ -586,6 +597,9 @@ func (h *Manager) RecordNodeSent(ctx context.Context, machineID string, raw json
 		rep := voicelint.LintMessage(row.Text)
 		row.LintHits = cloneVoiceLintReport(&rep)
 	}
+	if isNodeMessageTextRoute(method, path) && strings.TrimSpace(row.Text) != "" {
+		row.LintHits = outboundvoice.AttachObservations(row.LintHits, row.Text, voicelint.WithEntityAudience("im"))
+	}
 	if isNodeMessageTextRoute(method, path) || row.LintHits != nil {
 		row.PipelineVersion = connectorwire.SentVoicePipelineVersion
 	}
@@ -711,20 +725,7 @@ func isNodeMessageTextRoute(method, path string) bool {
 }
 
 func cloneVoiceLintReport(rep *proto.VoiceLintReport) *proto.VoiceLintReport {
-	if rep == nil || (len(rep.HardBlocks) == 0 && len(rep.SoftHints) == 0 && len(rep.AutoFixes) == 0) {
-		return nil
-	}
-	out := &proto.VoiceLintReport{Lang: rep.Lang}
-	if len(rep.HardBlocks) > 0 {
-		out.HardBlocks = append([]proto.VoiceLintHardBlock(nil), rep.HardBlocks...)
-	}
-	if len(rep.SoftHints) > 0 {
-		out.SoftHints = append([]proto.VoiceLintSoftHint(nil), rep.SoftHints...)
-	}
-	if len(rep.AutoFixes) > 0 {
-		out.AutoFixes = append([]proto.VoiceAutoFixCode(nil), rep.AutoFixes...)
-	}
-	return out
+	return outboundvoice.CloneLintReport(rep)
 }
 
 func normalizeNewlines(s string) string {

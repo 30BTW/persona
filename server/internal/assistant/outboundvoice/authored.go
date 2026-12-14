@@ -86,6 +86,11 @@ func StampSentAuthorship(row *connectorwire.SentAsUser, identity, kind, surface,
 		}
 	}
 	row.Authored = AuthoredBy(kind, surface, draft, sent)
+	if row.Authored == proto.SentAuthoredOwner && row.LintHits != nil && len(row.LintHits.Observations) > 0 {
+		cleared := CloneLintReport(row.LintHits)
+		cleared.Observations = nil
+		row.LintHits = CloneLintReport(cleared)
+	}
 	row.ToneCard, row.ToneCardVersion = "", 0
 	if kept := card.Kept(); kept.ID != "" && !IsBotIdentity(identity, row) {
 		row.ToneCard, row.ToneCardVersion = kept.ID, kept.Version

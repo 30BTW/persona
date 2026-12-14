@@ -192,7 +192,29 @@ func nullableLintHits(rep *proto.VoiceLintReport) (any, error) {
 			clean.AutoFixes[i] = proto.VoiceAutoFixCode(cleanJSONBString(string(af)))
 		}
 	}
-	if clean.Lang == "" && len(clean.HardBlocks) == 0 && len(clean.SoftHints) == 0 && len(clean.AutoFixes) == 0 {
+	if len(rep.Observations) > 0 {
+		totals := make(map[proto.VoiceLintObservationCode]int, len(rep.Observations))
+		for _, obs := range rep.Observations {
+			code := proto.VoiceLintObservationCode(strings.TrimSpace(cleanJSONBString(string(obs.Code))))
+			if !code.Valid() || obs.Count < 1 {
+				continue
+			}
+			totals[code] += obs.Count
+		}
+		if len(totals) > 0 {
+			clean.Observations = make([]proto.VoiceLintObservation, 0, len(totals))
+			for code, count := range totals {
+				clean.Observations = append(clean.Observations, proto.VoiceLintObservation{
+					Code:  code,
+					Count: count,
+				})
+			}
+			sort.Slice(clean.Observations, func(i, j int) bool {
+				return string(clean.Observations[i].Code) < string(clean.Observations[j].Code)
+			})
+		}
+	}
+	if clean.Lang == "" && len(clean.HardBlocks) == 0 && len(clean.SoftHints) == 0 && len(clean.AutoFixes) == 0 && len(clean.Observations) == 0 {
 		return nil, nil
 	}
 	b, err := json.Marshal(&clean)
@@ -378,7 +400,7 @@ func scanSentAsUser(r pgx.Row) (SentAsUser, error) {
 	if trimmed := bytes.TrimSpace(lintHits); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		var rep proto.VoiceLintReport
 		if json.Unmarshal(trimmed, &rep) == nil &&
-			(rep.Lang != "" || len(rep.HardBlocks) > 0 || len(rep.SoftHints) > 0 || len(rep.AutoFixes) > 0) {
+			(rep.Lang != "" || len(rep.HardBlocks) > 0 || len(rep.SoftHints) > 0 || len(rep.AutoFixes) > 0 || len(rep.Observations) > 0) {
 			s.LintHits = &rep
 		}
 	}

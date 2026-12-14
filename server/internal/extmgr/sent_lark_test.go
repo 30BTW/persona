@@ -513,3 +513,173 @@ func TestRecordNodeSentSkipVoiceLint(t *testing.T) {
 		t.Fatalf("enabled mode cardless send missing raw UNPROMPTED_COMMITMENT lint_hits: %+v", rows[1].LintHits)
 	}
 }
+
+func TestSentLedgerRecordsEntityObservationsIndependentlyOfVoiceGate(t *testing.T) {
+	// 1. Node send with SkipVoiceLint=true (gate "off"): still records anonymous Observations for bare IDs,
+	// while keeping HardBlocks/SoftHints empty and clean sends nil.
+	h, st := larkSentManager(t)
+	ctxOff := connectorwire.WithNodeSentContext(context.Background(), connectorwire.NodeSentContext{
+		OriginKind:    connectorwire.SentOriginMain,
+		SkipVoiceLint: true,
+	})
+	if _, err := h.RecordNodeSent(ctxOff, "box", larkSentParams(t, proto.LarkSent{
+		Command:    "ex",
+		Method:     "POST",
+		Path:       "/conversations/ch_1/messages",
+		Text:       "任务 305132802 已合入 !258", // i18n-ignore: Chinese test fixture
+		SessionID:  "s_main",
+		LetThrough: proto.LarkLetThrough{Kind: proto.LarkThroughAlways},
+	}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.RecordNodeSent(ctxOff, "box", larkSentParams(t, proto.LarkSent{
+		Command:    "ex",
+		Method:     "POST",
+		Path:       "/conversations/ch_1/messages",
+		Text:       "收到，已处理", // i18n-ignore: Chinese test fixture
+		SessionID:  "s_main",
+		LetThrough: proto.LarkLetThrough{Kind: proto.LarkThroughAlways},
+	}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	rows := st.all()
+	if len(rows) != 2 {
+		t.Fatalf("got %d rows, want 2", len(rows))
+	}
+	if rows[0].LintHits == nil || len(rows[0].LintHits.HardBlocks) != 0 || len(rows[0].LintHits.SoftHints) != 0 ||
+		len(rows[0].LintHits.Observations) != 2 ||
+		rows[0].LintHits.Observations[0].Code != proto.VoiceLintObservationCodeBARELABELEDENTITYID ||
+		rows[0].LintHits.Observations[1].Code != proto.VoiceLintObservationCodeBAREMRREF {
+		t.Fatalf("off-mode node send observations = %+v", rows[0].LintHits)
+	}
+	if rows[1].LintHits != nil {
+		t.Fatalf("clean node send must keep LintHits nil, got %+v", rows[1].LintHits)
+	}
+
+	// 2. Connector sentRow: GitHub comments exempt autolinked # and owner/repo# refs,
+	// still observe GitLab !258 refs, and mail_send records bare IDs.
+	ghAuto := sentRow(connector.Sent{
+		Connector: "github",
+		Action:    "github_comment",
+		Text:      "Follow-up to org-name/repo.name#120853343 and issue #120853344 looks good.",
+		Through:   connector.LetThrough{Kind: connector.ThroughRule},
+	}, nil)
+	if ghAuto.LintHits != nil {
+		t.Fatalf("github_comment autolinked # refs should keep LintHits nil, got %+v", ghAuto.LintHits)
+	}
+	ghBang := sentRow(connector.Sent{
+		Connector: "github",
+		Action:    "github_comment",
+		Text:      "Follow-up to !258 looks good.",
+		Through:   connector.LetThrough{Kind: connector.ThroughRule},
+	}, nil)
+	if ghBang.LintHits == nil || len(ghBang.LintHits.Observations) != 1 ||
+		ghBang.LintHits.Observations[0].Code != proto.VoiceLintObservationCodeBAREMRREF {
+		t.Fatalf("github_comment must still observe !258 as BARE_MR_REF, got %+v", ghBang.LintHits)
+	}
+	ghBare := sentRow(connector.Sent{
+		Connector: "github",
+		Action:    "github_comment",
+		Text:      "Tracked in task 305132802.",
+		Through:   connector.LetThrough{Kind: connector.ThroughRule},
+	}, nil)
+	if ghBare.LintHits == nil || len(ghBare.LintHits.Observations) != 1 ||
+		ghBare.LintHits.Observations[0].Code != proto.VoiceLintObservationCodeBARELABELEDENTITYID {
+		t.Fatalf("github_comment bare task ID observations = %+v", ghBare.LintHits)
+	}
+	mailRow := sentRow(connector.Sent{
+		Connector: "mail",
+		Action:    "mail_send",
+		Text:      "Please approve deploy 15528421.",
+		Through:   connector.LetThrough{Kind: connector.ThroughRule},
+	}, nil)
+	if mailRow.LintHits == nil || len(mailRow.LintHits.Observations) != 1 ||
+		mailRow.LintHits.Observations[0].Code != proto.VoiceLintObservationCodeBARELABELEDENTITYID {
+		t.Fatalf("mail_send bare deploy ID observations = %+v", mailRow.LintHits)
+	}
+
+	// 3. writeSentRow (sent_authored.go): model drafts record observations; owner-authored and bot sends stay nil;
+	// github connector autolinks # refs while flagging !258.
+	stAuth := newSentLedgerStore()
+	h.store = stAuth
+	h.writeSentRow(context.Background(), db.SentAsUser{
+		Connector: "examplechat",
+		Action:    sentMessageAction,
+		Text:      "Cluster 501410382 recovered.",
+		Authored:  proto.SentAuthoredModel,
+	}, "inbox draft test")
+	h.writeSentRow(context.Background(), db.SentAsUser{
+		Connector: "examplechat",
+		Action:    sentMessageAction,
+		Text:      "All green now.",
+		Authored:  proto.SentAuthoredModel,
+	}, "inbox clean test")
+	h.writeSentRow(context.Background(), db.SentAsUser{
+		Connector: "examplechat",
+		Action:    sentMessageAction,
+		Text:      "Cluster 501410382 owner typed.",
+		Authored:  proto.SentAuthoredOwner,
+	}, "inbox owner test")
+	h.writeSentRow(context.Background(), db.SentAsUser{
+		Connector: "larkcli",
+		Action:    sentMessageAction,
+		Target:    json.RawMessage(`{"chat":"ch_1","identity":"bot"}`),
+		Text:      "Cluster 501410382 bot message.",
+		Authored:  proto.SentAuthoredModel,
+	}, "inbox bot test")
+	h.writeSentRow(context.Background(), db.SentAsUser{
+		Connector: "github",
+		Action:    sentMessageAction,
+		Text:      "Linked org/repo#120853343.",
+		Authored:  proto.SentAuthoredModel,
+	}, "inbox github autolink test")
+	authRows := stAuth.all()
+	if len(authRows) != 5 {
+		t.Fatalf("got %d authored rows, want 5", len(authRows))
+	}
+	if authRows[0].LintHits == nil || len(authRows[0].LintHits.Observations) != 1 ||
+		authRows[0].LintHits.Observations[0].Code != proto.VoiceLintObservationCodeBARELABELEDENTITYID {
+		t.Fatalf("writeSentRow observations = %+v", authRows[0].LintHits)
+	}
+	if authRows[1].LintHits != nil {
+		t.Fatalf("writeSentRow clean text must keep LintHits nil, got %+v", authRows[1].LintHits)
+	}
+	if authRows[2].LintHits != nil {
+		t.Fatalf("writeSentRow owner-authored send must keep LintHits nil, got %+v", authRows[2].LintHits)
+	}
+	if authRows[3].LintHits != nil {
+		t.Fatalf("writeSentRow bot-identity send must keep LintHits nil, got %+v", authRows[3].LintHits)
+	}
+	if authRows[4].LintHits != nil {
+		t.Fatalf("writeSentRow github cross-repo # autolink must keep LintHits nil, got %+v", authRows[4].LintHits)
+	}
+
+	// 4. extensionSentRecord: owner-authored and bot-identity sends stay nil; model user sends record observations.
+	hExt := newTestManager(t)
+	stExt := newSentLedgerStore()
+	hExt.store = stExt
+	spec := sentExtensionSpec(t, hExt, "example-obs", `[{"id":"obschat","name":"Obs Chat","capabilities":["status"],"sends_as_user":true}]`)
+	for _, params := range []string{
+		`{"contribution":"obschat","target":{"chat":"ch_1","identity":"user"},"text":"Cluster 501410382 recovered.","authored":"model"}`,
+		`{"contribution":"obschat","target":{"chat":"ch_1","identity":"user"},"text":"Cluster 501410382 owner typed.","authored":"owner"}`,
+		`{"contribution":"obschat","target":{"chat":"ch_1","identity":"bot"},"text":"Cluster 501410382 bot sent.","authored":"model"}`,
+	} {
+		if err := sentRecord(spec, params); err != nil {
+			t.Fatal(err)
+		}
+	}
+	extRows := stExt.all()
+	if len(extRows) != 3 {
+		t.Fatalf("got %d ext rows, want 3", len(extRows))
+	}
+	if extRows[0].LintHits == nil || len(extRows[0].LintHits.Observations) != 1 ||
+		extRows[0].LintHits.Observations[0].Code != proto.VoiceLintObservationCodeBARELABELEDENTITYID {
+		t.Fatalf("extensionSentRecord model user send observations = %+v", extRows[0].LintHits)
+	}
+	if extRows[1].LintHits != nil {
+		t.Fatalf("extensionSentRecord owner send must keep LintHits nil, got %+v", extRows[1].LintHits)
+	}
+	if extRows[2].LintHits != nil {
+		t.Fatalf("extensionSentRecord bot send must keep LintHits nil, got %+v", extRows[2].LintHits)
+	}
+}

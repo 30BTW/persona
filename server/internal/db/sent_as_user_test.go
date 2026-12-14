@@ -732,6 +732,58 @@ func TestNullableLintHitsSanitizesNULAndInvalidUTF8(t *testing.T) {
 	}
 }
 
+func TestNullableLintHitsPreservesAndSanitizesObservations(t *testing.T) {
+	in := &proto.VoiceLintReport{
+		Lang: proto.VoiceLintLangZh,
+		Observations: []proto.VoiceLintObservation{
+			{Code: proto.VoiceLintObservationCode("BARE_\x00NUMERIC_ID\xff"), Count: 2},
+			{Code: proto.VoiceLintObservationCodeBAREMRREF, Count: 1},
+			{Code: proto.VoiceLintObservationCodeBARENUMERICID, Count: 3},
+			{Code: proto.VoiceLintObservationCode("BOGUS_UNKNOWN_CODE"), Count: 4},
+			{Code: proto.VoiceLintObservationCodeREDUNDANTURLID, Count: 0},
+			{Code: "", Count: 3},
+		},
+	}
+	raw, err := nullableLintHits(in)
+	if err != nil {
+		t.Fatalf("nullableLintHits: %v", err)
+	}
+	b, ok := raw.([]byte)
+	if !ok || bytes.Contains(b, []byte(`\u0000`)) || bytes.Contains(b, []byte{0}) {
+		t.Fatalf("nullableLintHits output kept NUL: %q", string(b))
+	}
+	var got proto.VoiceLintReport
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Lang != proto.VoiceLintLangZh || len(got.Observations) != 2 ||
+		got.Observations[0].Code != proto.VoiceLintObservationCodeBAREMRREF ||
+		got.Observations[0].Count != 1 ||
+		got.Observations[1].Code != proto.VoiceLintObservationCodeBARENUMERICID ||
+		got.Observations[1].Count != 5 {
+		t.Fatalf("sanitized observations = %+v", got)
+	}
+
+	// Observation-only report without Lang still serializes rather than dropping to NULL.
+	obsOnlyRaw, err := nullableLintHits(&proto.VoiceLintReport{
+		Observations: []proto.VoiceLintObservation{
+			{Code: proto.VoiceLintObservationCodeBAREMRREF, Count: 1},
+		},
+	})
+	if err != nil || obsOnlyRaw == nil {
+		t.Fatalf("observation-only report = (%v, %v), want non-nil JSON", obsOnlyRaw, err)
+	}
+	// Report containing only bogus/invalid observations and empty lang normalizes to NULL.
+	if emptyObs, err := nullableLintHits(&proto.VoiceLintReport{
+		Observations: []proto.VoiceLintObservation{
+			{Code: proto.VoiceLintObservationCodeBAREMRREF, Count: 0},
+			{Code: proto.VoiceLintObservationCode("UNKNOWN_FUTURE"), Count: 2},
+		},
+	}); err != nil || emptyObs != nil {
+		t.Fatalf("invalid-only observations = (%v, %v), want (nil, nil)", emptyObs, err)
+	}
+}
+
 func TestSentAsUserLintHitsNULSanitizationAndMalformedReadFailOpen(t *testing.T) {
 	d := open(t)
 	ctx := context.Background()

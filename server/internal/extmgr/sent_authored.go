@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/larkfamily"
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -143,6 +144,18 @@ func (h *Manager) writeSentRow(ctx context.Context, row db.SentAsUser, what stri
 	}
 	if strings.TrimSpace(row.Text) != "" {
 		row.Lang = voicelint.DetectLanguage(row.Text)
+		if row.Authored != proto.SentAuthoredOwner && !outboundvoice.IsBotIdentitySend(row) {
+			var obsOpts []voicelint.EntityOption
+			switch strings.ToLower(strings.TrimSpace(row.Connector)) {
+			case "github":
+				obsOpts = append(obsOpts, voicelint.WithEntityAudience("code_review"), voicelint.WithAutolinks([]string{"#"}))
+			case "mail":
+				obsOpts = append(obsOpts, voicelint.WithEntityAudience("email"))
+			default:
+				obsOpts = append(obsOpts, voicelint.WithEntityAudience("im"))
+			}
+			row.LintHits = outboundvoice.AttachObservations(row.LintHits, row.Text, obsOpts...)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
