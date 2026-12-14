@@ -4260,6 +4260,14 @@ One click authorizes at most one request. The extension declares named actions i
 an allowed action with `action_metadata`, keyed by name. `confirm: true` opens a Persona confirmation.
 `destructive: true` opens the destructive variant. The host displays confirmation outside the frame.
 
+For sensitive actions set `action_metadata` on the exact action, for example
+`{"unlock":{"verify":"biometric"},"copy":{"verify":"biometric_or_confirm"}}`. The host, not guest JavaScript,
+collects fresh approval. Both policies require `confirmed: true` and a host-supplied `verification_method`.
+The first accepts only `biometric`; Web refuses it without opening a confirmation or invoking the backend.
+The second also permits `owner_confirm` after an explicit host prompt. A method is a trusted client's assertion,
+not hardware attestation. Older hosts which omit the method cannot run these actions. Weakening verification
+requires new consent, even when a destructive confirmation remains.
+
 The host posts to `/api/v1/extensions/{id}/web-bundles/{page}/actions/{action}` with the grant, activation, page
 revision, page digest and backend artifact digest from the running instance, plus `user_gesture`, `confirmed`
 and `payload`. The manager checks the sealed tier and action contract and the Hub checks the live authorization.
@@ -4276,6 +4284,16 @@ also accepts an optional JSON `params` value on an action. If both inputs are pr
 `data` alongside `toast` and `state`. The same 16 KiB limit covers each entire encoded request or reply.
 Go extensions can use `Page.BundleAction` instead of `Page.Action` to return a `wire.UIBundleActionResult`;
 TypeScript pages return `data` from `action`. Neither input format skips the gesture or confirmation checks.
+
+To copy a private value, the program returns `protected_copy` **instead of** page output. Use `ext.ProtectedCopy`
+in Go or `{ protected_copy: { value, clear_after_seconds: 30, label: "Code" } }` in TypeScript. Use only public
+text for `label` and `toast`. The value is 1–4096 UTF-8 bytes; the clear delay is 5–300 seconds (default 30).
+The manager drops sibling output and keeps at most 256 values in memory. Only the host receives a random
+reference. Within 30 seconds it posts the same instance to
+`/api/v1/extensions/{id}/web-bundles/{page}/copy-refs/{ref}/consume`. The manager rechecks the owner and live
+grant, then consumes the reference once. Revocation and replacement erase outstanding values. The host writes
+directly to the clipboard. Only a successful write yields a `protectedCopyApplied` receipt, never the value or
+reference. Web can only attempt to clear an unchanged clipboard while the app is open and has permission to read it.
 
 For reads, `await persona.data.query(name, params?)` returns the JSON value in `data` or rejects on failure.
 Declare exact `allowed_queries` names on a privileged page and implement `Page.Query` (Go) or

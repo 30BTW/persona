@@ -1469,8 +1469,13 @@
       "additionalProperties": false,
       "properties": {
         "confirm": {"type": "boolean", "description": "Persona asks the user for confirmation before invoking the action."},
-        "destructive": {"type": "boolean", "description": "Persona asks for destructive confirmation before invoking the action."}
+        "destructive": {"type": "boolean", "description": "Persona asks for destructive confirmation before invoking the action."},
+        "verify": {"$ref": "#/$defs/WebBundleVerification"}
       }
+    },
+    "WebBundleVerification": {
+      "description": "The host must verify this action. Only biometric_or_confirm permits owner confirmation without biometrics.",
+      "type": "string", "x-enum": "closed", "enum": ["biometric", "biometric_or_confirm"]
     },
     "WebBundlePath": {
       "description": "A relative path made of URL-unreserved characters and slash separators. Each segment ends in a character other than a dot.",

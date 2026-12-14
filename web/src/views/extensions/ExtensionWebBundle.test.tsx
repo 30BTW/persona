@@ -35,6 +35,7 @@ vi.mock("../../lib/store", async (orig) => ({
 }));
 
 import { ApiError } from "../../lib/api";
+import * as atoms from "../../ui/atoms";
 import * as tierRouter from "../../lib/html-runtime/tier-router";
 import { ExtensionWebBundleHost, ExtensionWebBundleView } from "./ExtensionWebBundleHost";
 import { ExtensionWebRiskCard } from "./ExtensionWebRiskCard";
@@ -95,6 +96,7 @@ function clientFor(status: WebBundlePageStatus): ExtensionWebBundleClient {
     loadBundle: vi.fn(async () => makePayload()),
     queryData: vi.fn(async () => ({ data: {} })),
     invokeAction: vi.fn(async () => ({ state: "complete" })),
+    consumeCopyRef: vi.fn(async () => ({ text: "fixture-private", sensitive: true as const, clear_after_seconds: 5, label: "Code", toast: "Copied" })),
   };
 }
 
@@ -170,12 +172,15 @@ describe("ExtensionWebRiskCard", () => {
     const onAuthorize = vi.fn();
     const onSwitchToFallback = vi.fn();
     const status = baseStatus({ provenance: "third_party_signed", publisher: { verified: true, name: "Fixture key" },
-      tier: "privileged", allowed_actions: ["preview", "reset"], confirm_actions: ["preview"], destructive_actions: ["reset"] });
+      tier: "privileged", allowed_actions: ["preview", "reset"], confirm_actions: ["preview"], destructive_actions: ["reset"],
+      biometric_actions: ["reset"], biometric_or_confirm_actions: ["preview"] });
     mount(<ExtensionWebRiskCard status={status} onAuthorize={onAuthorize} onSwitchToFallback={onSwitchToFallback} />);
     expect(container.textContent).toContain("Third-party signature · Fixture key");
     expect(container.textContent).toContain("Tier 2");
     expect(container.querySelector("[data-allowed-actions]")?.textContent).toBe("preview, reset");
     expect(container.textContent).toContain("Requires confirmationpreview");
+    expect(container.textContent).toContain("Requires biometrics on a supported devicereset");
+    expect(container.textContent).toContain("Requires a separate confirmation herepreview");
     expect(container.textContent).toContain("Can change or delete datareset");
     click(byTestId("ext-web-fallback-btn"));
     expect(onSwitchToFallback).toHaveBeenCalledOnce();
@@ -229,6 +234,72 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
     await clickAsync(dialog.querySelector('[data-testid="ext-web-confirm-action"]')!);
     expect(client.invokeAction).toHaveBeenLastCalledWith("steam", "mahjong-table", "reset", expect.objectContaining({ confirmed: true, params: [1, 2] }));
     expect(port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ ok: true, value: { state: "complete" } }));
+  });
+
+  it("refuses biometric-only actions locally even with guest assertions or a destructive flag", async () => {
+    const toast = vi.spyOn(atoms, "toast").mockImplementation(() => {});
+    const status = { ...privileged(), biometric_actions: ["reset"] };
+    const client = clientFor(status);
+    mount(<ExtensionWebBundleHost status={status} payload={makePayload()} client={client} onRevoke={vi.fn()} />);
+    const { send, port } = connectFrame();
+    for (const kind of ["legacy", "action"]) {
+      await send(kind, { name: "reset", gesture: true, confirmed: true, verification_method: "biometric", input: "{}" });
+      expect(port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ ok: false, code: "web_bundle_biometric_required" }));
+    }
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(client.invokeAction).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining("requires biometrics"), "error");
+  });
+
+  it.each(["legacy", "action"])("reauthorizes %s in the host and sends only a clipboard receipt", async (kind) => {
+    vi.useFakeTimers();
+    try {
+      const toast = vi.spyOn(atoms, "toast").mockImplementation(() => {});
+      const clipboard = { writeText: vi.fn(async () => {}), readText: vi.fn(async () => "fixture-private") };
+      vi.stubGlobal("navigator", { userActivation: { isActive: true }, clipboard });
+      const status = { ...privileged(), biometric_or_confirm_actions: ["reset"] };
+      const client = clientFor(status);
+      vi.mocked(client.invokeAction).mockResolvedValue({ protected_copy: { ref: "private-ref", expires_at: "later", clear_after_seconds: 5 } });
+      mount(<ExtensionWebBundleHost status={status} payload={makePayload()} manager="assistant" client={client} onRevoke={vi.fn()} />);
+      const { send, port, frame } = connectFrame();
+      const invoke = () => act(() => { void send(kind, { name: "reset", input: "{}", gesture: true, verification_method: "biometric" }); });
+      invoke();
+      const dialog = document.querySelector('[role="dialog"]')!;
+      expect(dialog.textContent).toContain("Biometrics aren’t available here");
+      expect(dialog.textContent).toContain("This action can change or remove data.");
+      expect(client.invokeAction).not.toHaveBeenCalled();
+      await clickAsync(Array.from(dialog.querySelectorAll("button")).find(button => button.textContent === "Cancel")!);
+      expect(client.invokeAction).not.toHaveBeenCalled();
+      frame.focus();
+      invoke();
+      await clickAsync(document.querySelector('[data-testid="ext-web-confirm-action"]')!);
+      expect(client.invokeAction).toHaveBeenCalledWith("steam", "mahjong-table", "reset", expect.objectContaining({ confirmed: true, verification_method: "owner_confirm" }));
+      expect(client.consumeCopyRef).toHaveBeenCalledWith("steam", "mahjong-table", "private-ref", expect.objectContaining({
+        grant_id: status.grant_id, activation_id: status.activation_id, page_revision: status.revision, digest: status.digest, manager: "assistant",
+      }));
+      expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith("fixture-private");
+      expect(port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ ok: true, value: { copied: true, protectedCopyApplied: true, label: "Code", toast: "Copied" } }));
+      expect(JSON.stringify([vi.mocked(port.postMessage).mock.calls, localStorage, document.body.innerHTML, toast.mock.calls])).not.toMatch(/fixture-private|private-ref/);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(clipboard.writeText).toHaveBeenLastCalledWith("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never falls back to DOM copying or acknowledges a failed protected write", async () => {
+    const toast = vi.spyOn(atoms, "toast").mockImplementation(() => {});
+    vi.stubGlobal("navigator", { userActivation: { isActive: true }, clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
+    const status = privileged();
+    const client = clientFor(status);
+    vi.mocked(client.invokeAction).mockResolvedValue({ protected_copy: { ref: "private-ref", expires_at: "later", clear_after_seconds: 5 } });
+    mount(<ExtensionWebBundleHost status={status} payload={makePayload()} client={client} onRevoke={vi.fn()} />);
+    const { send, port } = connectFrame();
+    const create = vi.spyOn(document, "createElement");
+    await send("action", { name: "solve", gesture: true });
+    expect(create).not.toHaveBeenCalledWith("textarea");
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining("Couldn’t copy"), "error");
+    expect(port.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ ok: false }));
   });
 
   it("never grants backend access to a static page, including an official one", async () => {
@@ -495,6 +566,7 @@ describe("ExtensionWebBundleHost and ExtensionWebBundleView", () => {
       loadBundle: vi.fn(() => new Promise<WebBundlePayload>((resolve) => { resolvePayload = resolve; })),
       queryData: vi.fn(async () => ({ data: {} })),
       invokeAction: vi.fn(async () => ({ state: "complete" })),
+      consumeCopyRef: vi.fn(),
     };
 
     mount(

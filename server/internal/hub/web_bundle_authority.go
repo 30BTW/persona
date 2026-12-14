@@ -101,7 +101,7 @@ func (h *Hub) relayWebBundleOwner(w http.ResponseWriter, r *http.Request, op ext
 
 func admitWebBundleRequest(w http.ResponseWriter, r *http.Request, a *webBundleOwnerAdmission) bool {
 	switch a.op {
-	case extwire.WebBundleQuery, extwire.WebBundleInvoke, extwire.WebBundleDataQuery:
+	case extwire.WebBundleQuery, extwire.WebBundleInvoke, extwire.WebBundleDataQuery, extwire.WebBundleConsumeCopyRef:
 		return true
 	case extwire.WebBundleServe:
 		a.intent.Digest = extwire.PageDigest(r.URL.Query().Get("digest"))

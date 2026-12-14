@@ -26,6 +26,15 @@ func TestWebBundleValuesPreserveExplicitNull(t *testing.T) {
 	}
 }
 
+func TestWebBundleVerificationSchema(t *testing.T) {
+	for _, policy := range []string{"biometric", "biometric_or_confirm", "", "confirm", "unknown"} {
+		raw := fmt.Appendf(nil, `{"verify":%q}`, policy)
+		if err := ValidateJSON("WebBundleActionMetadata", raw); (err == nil) != WebBundleVerification(policy).Valid() {
+			t.Fatalf("verification %q: %v", policy, err)
+		}
+	}
+}
+
 func TestWebBundleFileLimits(t *testing.T) {
 	page := WebBundle{Tier: WebBundleTierStatic, Entry: "index.html"}
 	file := WebBundleFile{Path: page.Entry, Bytes: WebBundleFileBytesMost, Sha256: strings.Repeat("a", 64)}

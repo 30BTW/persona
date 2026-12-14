@@ -18,7 +18,7 @@ import { runWebBundle } from "../../lib/html-runtime/web-bundle-frame";
 import { defaultManager, messageManager } from "../../lib/manager-choice";
 import { isResumed } from "../../lib/reconnect";
 import { onHubEvent } from "../../lib/store";
-import { Button, cx, Dialog, IconButton, Loading, Pill, Spinner } from "../../ui/atoms";
+import { Button, cx, Dialog, dropToastsSaying, IconButton, Loading, Pill, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { nameBesideTitle, navIcon } from "./ExtensionSlots";
 import { ExtensionWebRiskCard } from "./ExtensionWebRiskCard";
@@ -83,11 +83,12 @@ export function ExtensionWebBundleHost({
   });
   const [hasScriptError, setHasScriptError] = useState(false);
   const [runEpoch, setRunEpoch] = useState(0);
-  const [confirmation, setConfirmation] = useState<{ action: string; destructive: boolean; finish: (accepted: boolean) => void }>();
+  const [confirmation, setConfirmation] = useState<{ action: string; destructive: boolean; reauthorize: boolean; finish: (accepted: boolean) => void }>();
   const confirmationDetails = useId();
 
-  const confirm = useCallback((action: string, destructive: boolean, signal: AbortSignal) =>
+  const confirm = useCallback((action: string, destructive: boolean, reauthorize: boolean, signal: AbortSignal) =>
     new Promise<boolean>((resolve) => {
+      dropToastsSaying(t("extensions-webbundle.biometric_required"));
       const cancel = () => finish(false);
       const finish = (accepted: boolean) => {
         signal.removeEventListener("abort", cancel);
@@ -95,7 +96,7 @@ export function ExtensionWebBundleHost({
         resolve(accepted);
       };
       signal.addEventListener("abort", cancel, { once: true });
-      setConfirmation({ action, destructive, finish });
+      setConfirmation({ action, destructive, reauthorize, finish });
     }), []);
 
   const live = authorized && digestMatches && !revoking && phase.kind !== "stopped";
@@ -335,7 +336,7 @@ export function ExtensionWebBundleHost({
       <Dialog
         open={!!confirmation}
         onClose={() => confirmation?.finish(false)}
-        title={t("extensions-webbundle.action_confirm_title")}
+        title={t(confirmation?.reauthorize ? "extensions-webbundle.reauthorize_title" : "extensions-webbundle.action_confirm_title")}
         describedBy={confirmationDetails}
         footer={<>
           <Button tone="secondary" className="min-h-11" onClick={() => confirmation?.finish(false)}>{t("common.cancel")}</Button>
@@ -345,7 +346,8 @@ export function ExtensionWebBundleHost({
         </>}
       >
         <p id={confirmationDetails} className="wrap-anywhere text-meta text-ink">
-          {t("extensions-webbundle.action_confirm_body", { extension: status.extension_name, action: confirmation?.action ?? "" })}
+          {t(confirmation?.reauthorize ? "extensions-webbundle.reauthorize_body" : "extensions-webbundle.action_confirm_body",
+            { extension: status.extension_name, action: confirmation?.action ?? "" })}
         </p>
         {confirmation?.destructive && <p className="mt-2 text-meta text-ink-2">{t("extensions-webbundle.action_destructive")}</p>}
       </Dialog>

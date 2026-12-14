@@ -147,12 +147,16 @@ export function ExtensionWebRiskCard({
               {status.allowed_actions.join(", ") || t("extensions-webbundle.allowed_actions_none")}
             </dd>
           </div>
-          {status.confirm_actions?.length ? (
-            <div className="min-w-0">
-              <dt className="text-ink-2">{t("extensions-webbundle.confirm_actions_label")}</dt>
-              <dd className="mt-0.5 wrap-anywhere font-medium text-ink">{status.confirm_actions.join(", ")}</dd>
+          {([
+            ["extensions-webbundle.confirm_actions_label", status.confirm_actions],
+            ["extensions-webbundle.biometric_actions_label", status.biometric_actions],
+            ["extensions-webbundle.reauthorize_actions_label", status.biometric_or_confirm_actions],
+          ] as const).map(([key, actions]) => actions?.length ? (
+            <div className="min-w-0" key={key}>
+              <dt className="text-ink-2">{t(key)}</dt>
+              <dd className="mt-0.5 wrap-anywhere font-medium text-ink">{actions.join(", ")}</dd>
             </div>
-          ) : null}
+          ) : null)}
           {status.destructive_actions?.length ? (
             <div className="min-w-0">
               <dt className="text-ink-2">{t("extensions-webbundle.destructive_actions_label")}</dt>

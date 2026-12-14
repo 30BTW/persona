@@ -61,7 +61,8 @@ describe("extension Web bundle Hub control endpoints", () => {
     files: [{ path: "index.html", sha256: digest, bytes: 20 }],
     upgrade_diff: [{ path: "index.html", before: "b".repeat(64), after: digest }],
     static_scan_summary: { findings: ["script_element (index.html)"] },
-    action_contract: { allowed_actions: ["preview", "reset"], confirm_actions: ["preview"], destructive_actions: ["reset"] },
+    action_contract: { allowed_actions: ["preview", "reset"], confirm_actions: ["preview"], destructive_actions: ["reset"],
+      biometric_actions: ["reset"], biometric_or_confirm_actions: ["preview"] },
     allowed_queries: ["read", 1],
     backend_artifact_digest: "c".repeat(64),
   };
@@ -110,6 +111,24 @@ describe("extension Web bundle Hub control endpoints", () => {
     expect(isWebBundleUseRejected(new hub.ApiError(403, "", { code: "web_bundle_query_forbidden" }))).toBe(false);
   });
 
+  it("sends the host method and consumes the reference with only the same instance and manager", async () => {
+    const client = createHubWebBundleClient();
+    const signal = new AbortController().signal;
+    const instance = { ...binding, manager: "assistant", signal };
+    const reference = { ref: "opaque", expires_at: "2026-12-01T12:00:30Z", clear_after_seconds: 30 };
+    const delivery = { text: "fixture", sensitive: true, clear_after_seconds: 30 };
+    const request = vi.spyOn(hub, "apiBlob")
+      .mockResolvedValueOnce(new Blob([JSON.stringify({ protected_copy: reference })]))
+      .mockResolvedValueOnce(new Blob([JSON.stringify(delivery)]));
+    const result = await client.invokeAction("fixture-web", "example", "preview", { ...instance, confirmed: true, verification_method: "owner_confirm" });
+    expect(result.protected_copy).toEqual(reference);
+    expect(request.mock.calls[0][1]?.json).toEqual({ ...binding, user_gesture: true, confirmed: true, verification_method: "owner_confirm" });
+    expect(await client.consumeCopyRef("fixture-web", "example", reference.ref, instance)).toEqual(delivery);
+    expect(request).toHaveBeenLastCalledWith("/extensions/fixture-web/web-bundles/example/copy-refs/opaque/consume", expect.objectContaining({
+      method: "POST", signal, json: binding, headers: request.mock.calls[0][1]?.headers,
+    }));
+  });
+
   it("reads a large sealed page through the bounded JSON reader, not the action budget", async () => {
     const client = createHubWebBundleClient();
     const script = "x".repeat(1024 * 1024);
@@ -153,6 +172,8 @@ describe("extension Web bundle Hub control endpoints", () => {
     expect(status.allowed_queries).toEqual(["read"]);
     expect(status.confirm_actions).toEqual(["preview"]);
     expect(status.destructive_actions).toEqual(["reset"]);
+    expect(status.biometric_actions).toEqual(["reset"]);
+    expect(status.biometric_or_confirm_actions).toEqual(["preview"]);
     expect(isWebBundleEnabled(await client.authorize("fixture-web", "example", opts))).toBe(true);
     const revoked = await client.revoke("fixture-web", "example", opts);
     expect(revoked.revision).toBe("revision-after-revoke");

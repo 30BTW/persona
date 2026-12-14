@@ -66,6 +66,10 @@ func TestWebBundlePrivilegedBackendProcess(t *testing.T) {
 				if method != "action" || p.Contribution != "page" || p.OwnerUIToken != "" {
 					return nil, errors.New("unexpected bridge dispatch")
 				}
+				if p.Action == "copy" {
+					return wire.UIBundleActionResult{ProtectedCopy: &wire.ProtectedCopy{Value: "sample-private-value", Label: "Code", Toast: "Copied"},
+						Toast: "sample-private-value", View: &wire.View{State: "sample-private-value"}, Data: json.RawMessage(`"sample-private-value"`)}, nil
+				}
 				if p.Values["question"] == "viewer" {
 					return extension.ActionResult{Toast: p.Platform, View: &extension.View{State: string(p.ViewerDeviceID)}}, nil
 				}
@@ -153,7 +157,7 @@ func testWebBundlePrivilegedActionRoutes(t *testing.T, personal bool) {
 	manifest := fmt.Sprintf(`{"manifest_version":1,"id":"fixture-privileged","name":"Fixture extension","version":"1.0.0",
 		"engines":{"plugin_protocol":1},"runtime":{"command":{%q:"bin/backend"}},"activation_events":["on_startup"],"clients":["web","ios"],
 		"contributes":{"ui":[{"id":"page","title":"Custom page","placement":"extension_page","clients":["web"],"fallback_ui":"standard",
-		"web_bundle":{"tier":"privileged","entry":"index.html","allowed_actions":["solve","reset"],"allowed_queries":["read","profile","limit","overflow","missing"],"action_metadata":{"reset":{"destructive":true}},"files":[
+		"web_bundle":{"tier":"privileged","entry":"index.html","allowed_actions":["solve","reset","unlock","copy"],"allowed_queries":["read","profile","limit","overflow","missing"],"action_metadata":{"reset":{"destructive":true},"unlock":{"verify":"biometric"},"copy":{"verify":"biometric_or_confirm"}},"files":[
 		{"path":"index.html","sha256":"%x","bytes":%d},{"path":"local.css","sha256":"%x","bytes":%d},{"path":"local.js","sha256":"%x","bytes":%d}]}},
 		{"id":"standard","title":"Standard page","placement":"nav_page"}]}}`, runtime.GOOS+"-"+runtime.GOARCH,
 		sha256.Sum256([]byte(entry)), len(entry), sha256.Sum256([]byte(style)), len(style), sha256.Sum256([]byte(script)), len(script))
@@ -193,8 +197,8 @@ func testWebBundlePrivilegedActionRoutes(t *testing.T, personal bool) {
 			t.Fatal(err)
 		}
 		defer resp.Body.Close()
-		if strings.HasPrefix(path, queryPath) && !strings.Contains(resp.Header.Get("Cache-Control"), "no-store") {
-			t.Fatalf("cacheable query response: %v", resp.Header)
+		if strings.Contains(path, "/web-bundles/") && !strings.Contains(resp.Header.Get("Cache-Control"), "no-store") {
+			t.Fatalf("cacheable Web bundle response: %v", resp.Header)
 		}
 		out, err := io.ReadAll(resp.Body)
 		if err != nil {
@@ -379,7 +383,7 @@ func testWebBundlePrivilegedActionRoutes(t *testing.T, personal bool) {
 		}
 		ownerToken = browser
 	}
-	write(extension.ManifestFile, strings.Replace(manifest, `,"action_metadata":{"reset":{"destructive":true}}`, "", 1), 0o600)
+	write(extension.ManifestFile, strings.Replace(manifest, `"reset":{"destructive":true},`, "", 1), 0o600)
 	addDev()
 	policyUpdate := status()
 	if policyUpdate.State != extwire.WebBundlePendingOwner || policyUpdate.Grant != nil ||
@@ -392,6 +396,7 @@ func testWebBundlePrivilegedActionRoutes(t *testing.T, personal bool) {
 		t.Fatalf("an earlier grant survived a confirmation-only upgrade: %d %s", code, body)
 	}
 	valid.WebBundleInstance = enabledPolicy.Instance()
+	testWebBundleProtectedCopy(t, request, base, enabledPolicy)
 	write("bin/backend", launcher+"# changed artifact\n", 0o700)
 	query.WebBundleInstance = enabledPolicy.Instance()
 	if code, body := request(http.MethodPost, queryPath+"read", query); code != http.StatusConflict {
@@ -435,5 +440,59 @@ func testWebBundlePrivilegedActionRoutes(t *testing.T, personal bool) {
 	}
 	if code, body := request(http.MethodPost, queryPath+"read", query); code != http.StatusConflict {
 		t.Fatalf("revoked query: %d %s", code, body)
+	}
+}
+
+func testWebBundleProtectedCopy(t *testing.T, request func(string, string, any) (int, string), base string, status extwire.WebBundleStatus) {
+	t.Helper()
+	contract, _ := json.Marshal(status.ActionContract)
+	if !bytes.Contains(contract, []byte(`"biometric_actions":["unlock"]`)) || !bytes.Contains(contract, []byte(`"biometric_or_confirm_actions":["copy"]`)) {
+		t.Fatalf("verification policy missing from status: %s", contract)
+	}
+	root := base + "/web-bundles/page/"
+	input := extwire.WebBundleActionRequest{WebBundleInstance: status.Instance(), UserGesture: true}
+	for _, test := range []struct {
+		action    string
+		confirmed bool
+		method    extwire.WebBundleVerificationMethod
+		code      string
+	}{
+		{"unlock", false, extwire.WebBundleBiometric, "web_bundle_biometric_required"},
+		{"unlock", true, "", "web_bundle_biometric_required"},
+		{"unlock", true, extwire.WebBundleOwnerConfirm, "web_bundle_biometric_required"},
+		{"copy", false, extwire.WebBundleOwnerConfirm, "web_bundle_confirmation_required"},
+		{"copy", true, "", "web_bundle_confirmation_required"},
+		{"copy", true, "future", "web_bundle_confirmation_required"},
+	} {
+		input.Confirmed, input.VerificationMethod = test.confirmed, test.method
+		if code, body := request(http.MethodPost, root+"actions/"+test.action, input); code != http.StatusForbidden || !strings.Contains(body, test.code) {
+			t.Fatalf("verification failure for %+v: %d", test, code)
+		}
+	}
+	input.Confirmed, input.VerificationMethod = true, extwire.WebBundleBiometric
+	if code, _ := request(http.MethodPost, root+"actions/unlock", input); code != http.StatusOK {
+		t.Fatalf("biometrics refused: %d", code)
+	}
+	for _, method := range []extwire.WebBundleVerificationMethod{extwire.WebBundleBiometric, extwire.WebBundleOwnerConfirm} {
+		input.VerificationMethod = method
+		code, body := request(http.MethodPost, root+"actions/copy", input)
+		var reply extwire.WebBundleActionResponse
+		if code != http.StatusOK || strings.Contains(body, "sample-private-value") || json.Unmarshal([]byte(body), &reply) != nil || reply.ProtectedCopy == nil || len(reply.ProtectedCopy.Ref) != 32 || reply.ProtectedCopy.ExpiresAt.IsZero() {
+			t.Fatalf("expected only a protected reference: %d", code)
+		}
+		path := root + "copy-refs/" + reply.ProtectedCopy.Ref + "/consume"
+		wrong := input.WebBundleInstance
+		wrong.PageRevision = "stale"
+		if code, _ := request(http.MethodPost, path, wrong); code != http.StatusConflict {
+			t.Fatalf("wrong instance: %d", code)
+		}
+		code, body = request(http.MethodPost, path, input.WebBundleInstance)
+		var result extwire.WebBundleCopyRefConsumeResponse
+		if code != http.StatusOK || json.Unmarshal([]byte(body), &result) != nil || !result.Sensitive || result.Text != "sample-private-value" || result.ClearAfterSeconds != 30 || result.Label != "Code" || result.Toast != "Copied" {
+			t.Fatalf("protected clipboard delivery failed: %d", code)
+		}
+		if code, body := request(http.MethodPost, path, input.WebBundleInstance); code != http.StatusNotFound || !strings.Contains(body, "web_bundle_copy_ref_gone") {
+			t.Fatalf("replayed protected reference: %d", code)
+		}
 	}
 }

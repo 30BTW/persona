@@ -139,6 +139,10 @@
 
 ## Custom Web page authorization
 
+- A successful action can outlive its page lease (#31301). Keep pending clipboard values under the same lock
+  as revocation, erase them even when no request is active, and check the complete instance on consumption.
+  Do not fall back to a temporary text area if a protected clipboard write fails. Ordinary page action
+  decoders must reject process-only copy results rather than forward the original bytes.
 - A sandboxed frame can still navigate itself. Its own `connect-src` does not cover that navigation. On Web,
   put the guest `srcdoc` inside a second opaque document with `frame-src 'none'` so the embedding policy blocks
   the request. Verified Electron already blocks the navigation and refuses nested sandbox launches. Bind the

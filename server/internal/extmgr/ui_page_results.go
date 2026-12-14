@@ -17,6 +17,9 @@ func (h *Manager) decodeUIActionResult(origin *extension.Manifest, params extens
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return extension.ActionResult{}, nil, err
 	}
+	if result.ProtectedCopy != nil {
+		return extension.ActionResult{}, nil, pageError("invalid")
+	}
 	if result.Conversation != nil {
 		installed := h.extensions.reg.SnapshotExact(origin.ID)
 		if installed == nil || installed.Manifest != origin {

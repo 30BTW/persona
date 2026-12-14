@@ -137,6 +137,21 @@ func webBundleCapabilities(manifest *Manifest) []webBundleCapability {
 	return pages
 }
 
+func webBundleActionStrength(meta wire.WebBundleActionMetadata) int {
+	switch {
+	case meta.Verify == wire.WebBundleVerificationBiometric:
+		return 4
+	case meta.Verify == wire.WebBundleVerificationBiometricOrConfirm:
+		return 3
+	case meta.Destructive:
+		return 2
+	case meta.Confirm:
+		return 1
+	default:
+		return 0
+	}
+}
+
 func expandedWebBundles(old, next *Manifest) []webBundleCapability {
 	before := make(map[extwire.WebBundlePageID]webBundleCapability)
 	for _, page := range webBundleCapabilities(old) {
@@ -153,11 +168,7 @@ func expandedWebBundles(old, next *Manifest) []webBundleCapability {
 				if _, existed := slices.BinarySearch(prior.AllowedActions, action); !existed {
 					return false
 				}
-				was, now := prior.ActionMetadata[action], page.ActionMetadata[action]
-				if was.Destructive {
-					return now.Destructive
-				}
-				return !was.Confirm || now.Confirm || now.Destructive
+				return webBundleActionStrength(page.ActionMetadata[action]) >= webBundleActionStrength(prior.ActionMetadata[action])
 			})
 			page.AllowedQueries = addedWebBundleNames(prior.AllowedQueries, page.AllowedQueries)
 			if len(page.AllowedActions) == 0 && len(page.AllowedQueries) == 0 {

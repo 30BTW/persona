@@ -232,6 +232,9 @@ func TestWebBundleOwnerAPIRequiresAuthenticDeviceNotReview(t *testing.T) {
 		if code, body := api(http.MethodGet, payloadPath, token, assistantwire.AssistantID, nil); code != http.StatusForbidden {
 			t.Fatalf("non-owner payload read: %d %s", code, body)
 		}
+		if code, body := api(http.MethodPost, runtimePath+"/copy-refs/fixture/consume", token, assistantwire.AssistantID, intent); code != http.StatusForbidden || !strings.Contains(body, extwire.CodeWebBundleOwner) {
+			t.Fatalf("non-owner copy with a caller-supplied proof: %d", code)
+		}
 	}
 	if code, body := request(http.MethodGet, "", ownerToken, otherManager, nil); code != http.StatusNotFound {
 		t.Fatalf("cross-manager routing: %d %s", code, body)

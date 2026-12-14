@@ -567,6 +567,8 @@ func TestWebBundlePermissionChanges(t *testing.T) {
 	plain := page("page", "privileged", "v1", "", "reset")
 	confirm := page("page", "privileged", "v1", `{"confirm":true}`, "reset")
 	destructive := page("page", "privileged", "v1", `{"destructive":true}`, "reset")
+	biometric := page("page", "privileged", "v1", `{"verify":"biometric"}`, "reset")
+	fallback := page("page", "privileged", "v1", `{"verify":"biometric_or_confirm"}`, "reset")
 	more := page("page", "privileged", "v1", "", "save", "reset")
 	reads := func(names string) string {
 		return strings.Replace(plain, `"allowed_actions"`, `"allowed_queries":`+names+`,"allowed_actions"`, 1)
@@ -588,6 +590,11 @@ func TestWebBundlePermissionChanges(t *testing.T) {
 		{"weaken destructive confirmation", destructive, confirm, true, true},
 		{"ask first", plain, confirm, true, false},
 		{"stronger confirmation", confirm, destructive, true, false},
+		{"require verification", destructive, fallback, true, false},
+		{"require biometrics", fallback, biometric, true, false},
+		{"allow confirmation instead", biometric, fallback, true, true},
+		{"drop biometric requirement", biometric, plain, true, true},
+		{"drop verification but keep destructive", fallback, destructive, true, true},
 		{"remove protected action", destructive, privileged, true, false},
 		{"demote", plain, static, true, false},
 		{"new static page", other, other + "," + static, true, false},
@@ -625,7 +632,10 @@ func TestWebBundlePermissionChanges(t *testing.T) {
 	if !AutoUpgradeNeedsConsent(current, after) {
 		t.Error("a tighter policy bypassed the non-page digest check")
 	}
-	for _, test := range []struct{ item, policy string }{{static, "view only"}, {plain, "without asking"}, {confirm, "ask first"}, {destructive, "destructive"}, {reads(`["items"]`), "items (read only)"}} {
+	for _, test := range []struct{ item, policy string }{
+		{static, "view only"}, {plain, "without asking"}, {confirm, "ask first"}, {destructive, "destructive"},
+		{biometric, "biometrics required"}, {fallback, "biometrics or confirmation"}, {reads(`["items"]`), "items (read only)"},
+	} {
 		lines := ExplainIn(i18n.En, manifest(test.item))
 		if !slices.ContainsFunc(lines, func(line PermissionLine) bool {
 			return line.Key == "web_bundles" && strings.Contains(line.Detail, "page") && strings.Contains(line.Detail, test.policy) && (test.item == static || strings.Contains(line.Detail, "reset"))

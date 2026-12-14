@@ -25,6 +25,7 @@ const runtimePath = `${apiPath}/web-bundles/${page}`;
 const html = `<link rel="stylesheet" href="assets/styles.css"><main>
   <h1>Example workbench</h1>
   <button id="solve">Calculate</button> <button id="reset">Reset record</button> <button id="other">Other action</button>
+  <button id="unlock">Unlock</button> <button id="copy">Copy code</button>
   <p id="result">Ready</p><p id="isolated"></p>
   <p id="rows"></p><img src="./assets/icon.png" width="32" alt="">
   </main><script type="module" src="./assets/workbench.js"></script>`;
@@ -46,6 +47,12 @@ const script = `
   refresh();
   persona.data.query("unlisted").catch(() => {});
   persona.actions.invoke("solve", {input: "startup"}).catch(() => {});
+  document.getElementById("unlock").onclick = () => persona.actions.invoke("unlock", { verification_method: "biometric" })
+    .catch(error => { result.textContent = error.code === "web_bundle_biometric_required" ? "Unlock declined" : "Unexpected error"; });
+  document.getElementById("copy").onclick = () => persona.actions.invoke("copy").then(receipt => {
+    result.dataset.receipt = JSON.stringify(receipt);
+    result.textContent = "Copy complete";
+  }).catch(() => { result.textContent = "Copy declined"; });
   for (const [id, action] of [["solve", "solve"], ["reset", "reset"], ["other", "unlisted"]]) {
     const button = document.getElementById(id);
     button.onclick = () => {
@@ -88,6 +95,7 @@ async function verify(browser, width, theme, textSize, provenance) {
   let statusReads = 0;
   const startedAt = "2026-01-01T12:00:00Z";
   const attempts = [];
+  const consumptions = [];
   const queries = [];
   const blocked = [];
   const errors = [];
@@ -101,7 +109,8 @@ async function verify(browser, width, theme, textSize, provenance) {
     publisher: provenance !== "unsigned" ? "fixture-key" : "unsigned",
     files: Object.entries({ "index.html": html, ...resources.scripts, ...resources.styles, ...assets }).map(([path, value]) => ({ path, sha256: digest, bytes: value.length })),
     static_scan_summary: { findings: [] }, allowed_queries: ["read"],
-    action_contract: { allowed_actions: ["solve", "reset"], confirm_actions: ["reset"], destructive_actions: ["reset"] },
+    action_contract: { allowed_actions: ["solve", "reset", "unlock", "copy"], confirm_actions: ["reset"], destructive_actions: ["reset"],
+      biometric_actions: ["unlock"], biometric_or_confirm_actions: ["copy"] },
     revoked: phase !== "enabled" && revision === "after-revocation",
     ...(phase === "enabled" ? { grant: { id: grant, digest, page_revision: revision, granted_at: startedAt } } : {}),
   });
@@ -146,10 +155,16 @@ async function verify(browser, width, theme, textSize, provenance) {
       queries.push(path);
       return send({ data: { version: queries.length, content: "x".repeat(32768) } });
     }
+    if (path === `${runtimePath}/copy-refs/test-reference/consume`) {
+      assert.equal(request.method(), "POST");
+      consumptions.push(request.postDataJSON());
+      return send({ text: "fixture-private-value", sensitive: true, clear_after_seconds: 5, label: "Code", toast: "Code copied" });
+    }
     if (path.startsWith(`${runtimePath}/actions/`)) {
       const action = path.split("/").at(-1);
       const body = request.postDataJSON();
       attempts.push({ action, body });
+      if (action === "copy") return send({ protected_copy: { ref: "test-reference", expires_at: new Date(Date.now() + 30000).toISOString(), clear_after_seconds: 5 } });
       return send(action === "solve" ? { state: "Calculation complete" } : { data: { title: "Record reset" } });
     }
     return send(empty);
@@ -170,6 +185,7 @@ async function verify(browser, width, theme, textSize, provenance) {
   view.setDefaultTimeout(20_000);
   view.on("pageerror", (error) => errors.push(error.message));
   view.on("console", (message) => {
+    if (/fixture-private-value|test-reference/.test(message.text())) errors.push("Protected copy leaked to the console");
     if (electron && message.text().includes("Unsafe attempt to initiate navigation") && message.text().includes("allow-top-navigation")) return;
     if (message.text().includes("https://example.com") && /Content Security Policy|connect-src/i.test(message.text())) {
       blocked.push(message.text());
@@ -264,6 +280,40 @@ async function verify(browser, width, theme, textSize, provenance) {
     assert.equal(attempts[1].body.confirmed, true);
     assert.deepEqual(attempts[1].body.params, { rows: [1, 2] });
 
+    if (engine === "chromium") {
+      await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
+      await frame.getByRole("button", { name: "Unlock" }).click();
+      await frame.getByText("Unlock declined", { exact: true }).waitFor();
+      await view.getByText(/This action requires biometrics/).first().waitFor();
+      assert.equal(await dialog.count(), 0);
+      assert.equal(attempts.length, 2);
+      await shot("biometric");
+      await frame.getByRole("button", { name: "Copy code" }).click();
+      await dialog.getByText(/Biometrics aren’t available here/).waitFor();
+      await view.getByText(/This action requires biometrics/).first().waitFor({ state: "hidden", timeout: 1500 });
+      assert.equal(attempts.length, 2);
+      await shot("reauthorize");
+      await view.getByTestId("ext-web-confirm-action").click();
+      await frame.getByText("Copy complete", { exact: true }).waitFor();
+      const instance = { digest, page_revision: revision, activation_id: activation, grant_id: grant, backend_artifact_digest: backend };
+      assert.deepEqual(attempts[2], { action: "copy", body: { ...instance, user_gesture: true, confirmed: true, verification_method: "owner_confirm" } });
+      assert.deepEqual(consumptions, [instance]);
+      assert.deepEqual(JSON.parse(await frame.locator("#result").getAttribute("data-receipt")), {
+        copied: true, protectedCopyApplied: true, label: "Code", toast: "Code copied",
+      });
+      assert.equal(await view.evaluate(async () => (await navigator.clipboard.readText()) === "fixture-private-value"), true);
+      assert.equal(await view.evaluate(() => /fixture-private-value|test-reference/.test(document.body.innerHTML + JSON.stringify(localStorage))), false);
+      assert.equal(await frame.locator("main").evaluate(element => /fixture-private-value|test-reference/.test(element.outerHTML)), false);
+      await view.getByText(/try to clear the clipboard/).first().waitFor();
+      await shot("copied");
+      if (provenance === "official_signed") await view.waitForFunction(async () => await navigator.clipboard.readText() === "");
+      if (provenance === "unsigned") {
+        await view.evaluate(() => navigator.clipboard.writeText("replacement"));
+        await view.waitForTimeout(5500);
+        assert.equal(await view.evaluate(() => navigator.clipboard.readText()), "replacement");
+      }
+    }
+    const beforeRevoke = attempts.length;
     await reset.click();
     await dialog.waitFor();
     assert.equal(statusReads, initialReads, "no background status polls");
@@ -274,7 +324,7 @@ async function verify(browser, width, theme, textSize, provenance) {
     assert.equal(await view.getByTestId("ext-web-authorize-btn").isEnabled(), true);
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await view.locator("[data-extension-web-sandbox] iframe").count(), 0);
-    assert.equal(attempts.length, 2, "revocation cancels the pending confirmation");
+    assert.equal(attempts.length, beforeRevoke, "revocation cancels the pending confirmation");
     await risk.getByText("Disabled", { exact: true }).waitFor();
     await shot("disabled");
     await risk.getByRole("button", { name: "Enable again" }).click();
@@ -300,7 +350,7 @@ async function verify(browser, width, theme, textSize, provenance) {
     assert.equal(new URL(view.url()).pathname, `${appPath}/standard`);
     assert.deepEqual(errors, []);
     assert.deepEqual(outside, []);
-    console.log(`PASS ${name} sealed modules/JSON/font/image, 32 KiB query, invalidation, live theme, gesture, consent, revocation, fallback, CSP and zero external requests`);
+    console.log(`PASS ${name} sealed modules/JSON/font/image, 32 KiB query, invalidation, live theme, gesture, consent, revocation, fallback, CSP and zero external requests${engine === "chromium" ? ", biometric refusal, owner confirmation and private clipboard delivery" : ""}`);
   } catch (error) {
     console.error({ errors, outside, queries, frames: view.frames().map(frame => frame.url()), body: (await view.locator("body").innerText()).slice(-600) });
     throw error;

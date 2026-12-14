@@ -2264,7 +2264,47 @@ data class ExtensionWebBundleActionMetadata(
      * Persona asks for destructive confirmation before invoking the action.
      */
     val destructive: Boolean? = null,
+    val verify: ExtensionWebBundleVerification? = null,
 )
+
+/**
+ * The host must verify this action. Only biometric_or_confirm permits owner confirmation without biometrics. A value
+ * this app does not know decodes to Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = ExtensionWebBundleVerificationSerializer::class)
+sealed interface ExtensionWebBundleVerification {
+    val raw: String
+
+    data object Biometric : ExtensionWebBundleVerification { override val raw: String = "biometric" }
+    data object BiometricOrConfirm : ExtensionWebBundleVerification { override val raw: String = "biometric_or_confirm" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionWebBundleVerification
+
+    companion object {
+        val ALL: List<ExtensionWebBundleVerification> = listOf(ExtensionWebBundleVerification.Biometric, ExtensionWebBundleVerification.BiometricOrConfirm)
+
+        fun of(raw: String): ExtensionWebBundleVerification = when (raw) {
+            "biometric" -> ExtensionWebBundleVerification.Biometric
+            "biometric_or_confirm" -> ExtensionWebBundleVerification.BiometricOrConfirm
+            else -> ExtensionWebBundleVerification.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionWebBundleVerificationSerializer : KSerializer<ExtensionWebBundleVerification> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionWebBundleVerification", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionWebBundleVerification {
+        val raw = decoder.decodeString()
+        val value = ExtensionWebBundleVerification.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionWebBundleVerification) {
+        encoder.encodeString(value.raw)
+    }
+}
 
 @Serializable
 data class ExtensionWebBundleFile(
@@ -2752,6 +2792,18 @@ data class ExtensionUIParams(
 )
 
 /**
+ * A privileged Web bundle action's host-only clipboard result. Value is limited to 4096 UTF-8 bytes. Label and toast
+ * must be public.
+ */
+@Serializable
+data class ExtensionProtectedCopy(
+    val value: String = "",
+    @SerialName("clear_after_seconds") val clearAfterSeconds: Int? = null,
+    val label: String? = null,
+    val toast: String? = null,
+)
+
+/**
  * A custom page's ui.action reply. Only toast, view.state and optional JSON data reach the page.
  */
 @Serializable
@@ -2759,6 +2811,7 @@ data class ExtensionUIBundleActionResult(
     val toast: String? = null,
     val view: ExtensionView? = null,
     val data: ExtensionWebBundleValue? = null,
+    @SerialName("protected_copy") val protectedCopy: ExtensionProtectedCopy? = null,
 )
 
 /**
@@ -6128,6 +6181,7 @@ data class ExtensionStat(
 data class ExtensionActionResult(
     val view: ExtensionView? = null,
     val toast: String? = null,
+    @SerialName("protected_copy") val protectedCopy: ExtensionProtectedCopy? = null,
     val conversation: ExtensionConversationIntent? = null,
     @SerialName("open_url") val openUrl: String? = null,
     /**

@@ -617,7 +617,7 @@ export function connect(prog: Program, write: Write) {
     }
     const res = await page.action?.(req);
     // UI version 5: lines, or components in place (an empty items: done, nothing to draw again), as the Go SDK.
-    if (res && (res.data !== undefined || res.view || res.toast || res.open_url || res.push || res.pop || res.conversation || res.lines || res.items)) {
+    if (res && (res.protected_copy || res.data !== undefined || res.view || res.toast || res.open_url || res.push || res.pop || res.conversation || res.lines || res.items)) {
       if (res.conversation && (res.open_url !== undefined || res.push !== undefined || res.pop !== undefined)) {
         throw new ExtError("A conversation cannot accompany other navigation", "invalid");
       }

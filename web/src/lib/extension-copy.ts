@@ -2,6 +2,7 @@
 // Runs strictly on the client after a user gesture, never initiates an RPC, never persists or logs copied text, and
 // clears the clipboard after clear_after_seconds only when the clipboard still holds the exact copied value.
 import type { CopyAction } from "./extension-wire";
+import type { WebBundleCopyRefConsumeResponse } from "./extension-web-bundle";
 import { t } from "../i18n";
 import { toast } from "../ui/atoms";
 
@@ -123,6 +124,14 @@ export async function runCopyAction(copy: CopyAction): Promise<boolean> {
   }
   toast(copyToastMessage(copy), "ok");
   return true;
+}
+
+export async function runProtectedCopy(copy: WebBundleCopyRefConsumeResponse): Promise<void> {
+  const seconds = validClearSeconds(copy.clear_after_seconds);
+  if (!seconds || copy.sensitive !== true || !copy.text) throw new Error("Invalid protected copy");
+  await navigator.clipboard.writeText(copy.text);
+  scheduleClipboardClear(copy.text, seconds);
+  toast(t("extensions-webbundle.protected_copied", { seconds }), "ok");
 }
 
 /** Cancels any pending clipboard clear timer and drops its in-memory reference (for tests/reset). */

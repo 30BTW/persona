@@ -73,16 +73,17 @@ type WebBundleStatus struct {
 type WebBundleOperation string
 
 const (
-	WebBundleQuery     WebBundleOperation = "query"
-	WebBundleAuthorize WebBundleOperation = "authorize"
-	WebBundleRevoke    WebBundleOperation = "revoke"
-	WebBundleServe     WebBundleOperation = "serve"
-	WebBundleInvoke    WebBundleOperation = "invoke"
-	WebBundleDataQuery WebBundleOperation = "data_query"
+	WebBundleQuery          WebBundleOperation = "query"
+	WebBundleAuthorize      WebBundleOperation = "authorize"
+	WebBundleRevoke         WebBundleOperation = "revoke"
+	WebBundleServe          WebBundleOperation = "serve"
+	WebBundleInvoke         WebBundleOperation = "invoke"
+	WebBundleDataQuery      WebBundleOperation = "data_query"
+	WebBundleConsumeCopyRef WebBundleOperation = "consume_copy_ref"
 )
 
 func (op WebBundleOperation) Runtime() bool {
-	return op == WebBundleServe || op == WebBundleInvoke || op == WebBundleDataQuery
+	return op == WebBundleServe || op == WebBundleInvoke || op == WebBundleDataQuery || op == WebBundleConsumeCopyRef
 }
 
 const webBundlePath = "/api/v1/extensions/{id}/-/web-bundles/{page}"
@@ -101,6 +102,8 @@ func WebBundleRoute(pattern string) WebBundleOperation {
 		return WebBundleInvoke
 	case "POST " + webBundleRuntimePath + "/queries/{query}":
 		return WebBundleDataQuery
+	case webBundleConsumeCopyRoute:
+		return WebBundleConsumeCopyRef
 	default:
 		return ""
 	}

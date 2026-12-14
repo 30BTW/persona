@@ -223,13 +223,26 @@
       },
       "required": ["contribution", "state", "placement", "size", "ui_version"]
     },
+    "ProtectedCopy": {
+      "description": "A privileged Web bundle action's host-only clipboard result. Value is limited to 4096 UTF-8 bytes. Label and toast must be public.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value"],
+      "properties": {
+        "value": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "clear_after_seconds": {"type": "integer", "minimum": 5, "maximum": 300},
+        "label": {"type": "string"},
+        "toast": {"type": "string"}
+      }
+    },
     "UIBundleActionResult": {
       "description": "A custom page's ui.action reply. Only toast, view.state and optional JSON data reach the page.",
       "type": "object",
       "properties": {
         "toast": {"type": "string"},
         "view": {"$ref": "view.schema.json#/$defs/View"},
-        "data": {"$ref": "#/$defs/WebBundleValue"}
+        "data": {"$ref": "#/$defs/WebBundleValue"},
+        "protected_copy": {"$ref": "#/$defs/ProtectedCopy"}
       }
     },
     "UIQueryParams": {

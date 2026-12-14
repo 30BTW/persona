@@ -7,6 +7,9 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 )
 
+type ActionResult = wire.ActionResult
+type ProtectedCopy = wire.ProtectedCopy
+
 // Page is one ui contribution (docs/extensions/extensions.md "Declarative UI"): what it draws, and what its buttons do.
 type Page struct {
 	// Render draws the page for r (its state, the slot, the app's context).
@@ -14,7 +17,7 @@ type Page struct {
 	// Action answers a tap on something with an action (r.Action is its id, r.Values the page's fields when it
 	// submits). Nil, or an empty result, draws the page again. UI version 5: a result with Lines, or with Items (an
 	// empty but non-nil Items says done, nothing to draw: a viewed mark), is the answer as it is.
-	Action       func(ctx context.Context, r *UIRequest) (*wire.ActionResult, error)
+	Action       func(ctx context.Context, r *UIRequest) (*ActionResult, error)
 	BundleAction func(ctx context.Context, r *UIRequest) (*wire.UIBundleActionResult, error)
 	Query        func(ctx context.Context, r *QueryRequest) (*wire.UIQueryResult, error)
 	// Image serves a picture the page drew by ref (UI version 6: an image's src, a row's thumbnail or avatar, a
@@ -111,7 +114,7 @@ func (s *server) ui(ctx context.Context, method string, raw json.RawMessage) (an
 				return nil, err
 			}
 			// UI version 5: lines, or components in place (an empty but non-nil Items: done, nothing to draw again)
-			if res != nil && (res.View != nil || res.Toast != "" || res.OpenURL != "" || res.Push != nil || res.Pop || res.Conversation != nil || res.Lines != nil || res.Items != nil) {
+			if res != nil && (res.ProtectedCopy != nil || res.View != nil || res.Toast != "" || res.OpenURL != "" || res.Push != nil || res.Pop || res.Conversation != nil || res.Lines != nil || res.Items != nil) {
 				if res.Conversation != nil {
 					if err := wire.Validate("ActionResult", res); err != nil {
 						return nil, &Error{Code: "invalid", Message: err.Error()}

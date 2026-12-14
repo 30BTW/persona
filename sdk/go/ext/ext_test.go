@@ -123,6 +123,9 @@ func TestServe(t *testing.T) {
 func TestWebBundleCalls(t *testing.T) {
 	client := start(t, Program{ID: "example", Version: "1.0.0", UI: map[string]Page{
 		"legacy": {Action: func(_ context.Context, request *UIRequest) (*wire.ActionResult, error) {
+			if request.Action == "copy" {
+				return &ActionResult{ProtectedCopy: &ProtectedCopy{Value: "example"}}, nil
+			}
 			return &wire.ActionResult{Toast: request.Values["name"]}, nil
 		}},
 		"page": {
@@ -133,6 +136,9 @@ func TestWebBundleCalls(t *testing.T) {
 				return &wire.UIQueryResult{Data: request.Params}, nil
 			},
 			BundleAction: func(_ context.Context, request *UIRequest) (*wire.UIBundleActionResult, error) {
+				if request.Action == "copy" {
+					return &wire.UIBundleActionResult{ProtectedCopy: &wire.ProtectedCopy{Value: "example"}}, nil
+				}
 				return &wire.UIBundleActionResult{Toast: request.Values["name"], Data: request.Params}, nil
 			},
 		},
@@ -154,6 +160,12 @@ func TestWebBundleCalls(t *testing.T) {
 	action.Contribution = "legacy"
 	if reply := client.call("ui.action", action); reply.Error != nil || string(reply.Result) != `{"toast":"ok"}` {
 		t.Fatalf("legacy action: %s, %v", reply.Result, reply.Error)
+	}
+	for _, page := range []string{"page", "legacy"} {
+		action.Contribution, action.Action = page, "copy"
+		if reply := client.call("ui.action", action); reply.Error != nil || string(reply.Result) != `{"protected_copy":{"value":"example"}}` {
+			t.Fatalf("%s: copy-only reply fell through to render", page)
+		}
 	}
 }
 

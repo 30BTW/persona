@@ -357,10 +357,18 @@ func webBundlesLine(lang i18n.Lang, title string, pages []webBundleCapability) P
 		for _, action := range page.AllowedActions {
 			policy := page.ActionMetadata[action]
 			key := "web_bundle_action"
-			if policy.Destructive {
+			switch {
+			case policy.Verify == wire.WebBundleVerificationBiometric:
+				key = "web_bundle_biometric"
+			case policy.Verify == wire.WebBundleVerificationBiometricOrConfirm:
+				key = "web_bundle_biometric_or_confirm"
+			case policy.Destructive:
 				key = "web_bundle_destructive"
-			} else if policy.Confirm {
+			case policy.Confirm:
 				key = "web_bundle_confirm"
+			}
+			if policy.Destructive && policy.Verify != "" {
+				action = permissionText(lang, "web_bundle_destructive", i18n.Args{"action": action})
 			}
 			operations = append(operations, permissionText(lang, key, i18n.Args{"action": action}))
 		}

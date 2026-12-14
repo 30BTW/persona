@@ -1,6 +1,11 @@
 {
   "sandbox_badge_privileged": "Sandboxed Web View",
   "action_confirm_title": "Confirm extension action",
+  "biometric_required": "This action requires biometrics. Use Persona on a supported iPhone, Mac or Android device.",
+  "reauthorize_title": "Confirm this sensitive action",
+  "reauthorize_body": "Biometrics aren’t available here. Allow {extension} to run “{action}” this once?",
+  "protected_copied": "Copied. Persona will try to clear the clipboard in {seconds}s if it hasn’t changed.",
+  "protected_copy_failed": "Couldn’t copy. Try again with clipboard access enabled.",
   "action_confirm_body": "Allow {extension} to run “{action}”?",
   "action_confirm_button": "Allow action",
   "action_destructive": "This action can change or remove data.",
@@ -57,5 +62,7 @@
   "state_disabled": "Disabled",
   "reenable_cta": "Enable again",
   "confirm_actions_label": "Requires confirmation",
+  "biometric_actions_label": "Requires biometrics on a supported device",
+  "reauthorize_actions_label": "Requires a separate confirmation here",
   "destructive_actions_label": "Can change or delete data"
 }

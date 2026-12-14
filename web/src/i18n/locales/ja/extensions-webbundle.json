@@ -1,6 +1,11 @@
 {
   "sandbox_badge_privileged": "サンドボックス Web ビュー",
   "action_confirm_title": "拡張機能の操作を確認",
+  "biometric_required": "この操作には生体認証が必要です。対応する iPhone、Mac、Android 端末で Persona をお使いください。",
+  "reauthorize_title": "重要な操作の再確認",
+  "reauthorize_body": "ここでは生体認証を利用できません。今回だけ {extension} に「{action}」の実行を許可しますか？",
+  "protected_copied": "コピーしました。内容が変わっていなければ、Persona が {seconds} 秒後にクリップボードの消去を試みます。",
+  "protected_copy_failed": "コピーできませんでした。クリップボードへのアクセスを許可して、もう一度お試しください。",
   "action_confirm_body": "{extension} に「{action}」の実行を許可しますか？",
   "action_confirm_button": "操作を許可",
   "action_destructive": "この操作によってデータが変更または削除される場合があります。",
@@ -57,5 +62,7 @@
   "state_disabled": "無効",
   "reenable_cta": "再度有効にする",
   "confirm_actions_label": "確認が必要な操作",
+  "biometric_actions_label": "対応端末で生体認証が必要な操作",
+  "reauthorize_actions_label": "ここでは再確認が必要な操作",
   "destructive_actions_label": "データを変更・削除できる操作"
 }

@@ -53,6 +53,10 @@ func (h *Manager) webBundleRuntime(w http.ResponseWriter, r *http.Request, op ex
 			return
 		}
 		instance = query.WebBundleInstance
+	case extwire.WebBundleConsumeCopyRef:
+		if !readWebBundleRequest(w, r, &instance, &instance, 4096, "web_bundle_invalid_request") {
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), uiTimeout)
 	defer cancel()
@@ -81,6 +85,9 @@ func (h *Manager) webBundleRuntime(w http.ResponseWriter, r *http.Request, op ex
 		return
 	case extwire.WebBundleDataQuery:
 		h.webBundleDataQuery(w, r, query, p, bundle, lease)
+		return
+	case extwire.WebBundleConsumeCopyRef:
+		h.consumeWebBundleCopy(w, r, lease)
 		return
 	}
 	encoded, err := bundle.Payload(use.WebBundleInstance).Encode()
@@ -119,8 +126,18 @@ func (h *Manager) webBundleAction(w http.ResponseWriter, r *http.Request, in ext
 		writeExtensionResponseError(w, r, http.StatusForbidden, "web_bundle_action_forbidden", i18n.Err("web-bundle.action_forbidden"))
 		return
 	}
-	if (meta.Confirm || meta.Destructive) && !in.Confirmed {
+	biometric := in.Confirmed && in.VerificationMethod == extwire.WebBundleBiometric
+	ownerConfirmed := in.Confirmed && in.VerificationMethod == extwire.WebBundleOwnerConfirm
+	if meta.Verify == wire.WebBundleVerificationBiometric && !biometric {
+		writeExtensionResponseError(w, r, http.StatusForbidden, "web_bundle_biometric_required", i18n.Err("web-bundle.biometric_required"))
+		return
+	}
+	if (meta.Confirm || meta.Destructive) && !in.Confirmed || meta.Verify == wire.WebBundleVerificationBiometricOrConfirm && !biometric && !ownerConfirmed {
 		writeExtensionResponseError(w, r, http.StatusForbidden, "web_bundle_confirmation_required", i18n.Err("web-bundle.confirmation_required"))
+		return
+	}
+	if !in.VerificationMethod.Valid() || meta.Verify != "" && !meta.Verify.Valid() {
+		writeExtensionResponseError(w, r, http.StatusBadRequest, "web_bundle_invalid_action", i18n.Err("web-bundle.invalid_request"))
 		return
 	}
 	hp, params := h.webBundleBackend(w, r, p, bundle, lease, extwire.WebBundleInvoke)
@@ -129,13 +146,18 @@ func (h *Manager) webBundleAction(w http.ResponseWriter, r *http.Request, in ext
 	}
 	params.Action, params.Values, params.Params = action, in.Payload, in.Params
 	var result struct {
-		Toast string              `json:"toast"`
-		Data  wire.WebBundleValue `json:"data"`
-		View  struct {
+		ProtectedCopy json.RawMessage     `json:"protected_copy"`
+		Toast         string              `json:"toast"`
+		Data          wire.WebBundleValue `json:"data"`
+		View          struct {
 			State extwire.WebBundlePageState `json:"state"`
 		} `json:"view"`
 	}
 	err := hp.proc.Call(lease.Context(), extwire.MethodUIAction, params, &result)
+	if err == nil && result.ProtectedCopy != nil {
+		h.protectWebBundleCopy(w, r, lease, result.ProtectedCopy)
+		return
+	}
 	reply := extwire.WebBundleActionResponse{Toast: result.Toast, State: result.View.State, Data: result.Data}
 	writeWebBundleReply(w, r, lease, extwire.WebBundleInvoke, reply, err != nil)
 }

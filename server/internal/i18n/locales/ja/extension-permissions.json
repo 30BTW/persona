@@ -194,6 +194,8 @@
   "web_bundle_action": "{action}（確認なし）",
   "web_bundle_query": "{query}（読み取り専用）",
   "web_bundle_confirm": "{action}（実行前に確認）",
+  "web_bundle_biometric": "{action}（生体認証が必要）",
+  "web_bundle_biometric_or_confirm": "{action}（生体認証または再確認が必要）",
   "web_bundle_destructive": "{action}（破壊的な操作であることを警告してから確認）",
   "web_shells_title": "カスタム Web・デスクトップ UI を提供",
   "web_shells_more_title": "追加のカスタム Web・デスクトップ UI を提供",

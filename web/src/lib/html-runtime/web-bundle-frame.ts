@@ -1,4 +1,7 @@
 import { extIdOf } from "../extension-api";
+import { t } from "../../i18n";
+import { toast } from "../../ui/atoms";
+import { runProtectedCopy } from "../extension-copy";
 import {
   actionBinding, isWebBundleEnabled, isWebBundleUseRejected, WEB_BUNDLE_GRANT_REVOKED,
   type ExtensionWebBundleClient, type WebBundlePageStatus, type WebBundlePayload,
@@ -18,7 +21,7 @@ export interface WebBundleFrameOptions {
   status: WebBundlePageStatus;
   manager?: string;
   client: ExtensionWebBundleClient;
-  confirm(action: string, destructive: boolean, signal: AbortSignal): Promise<boolean>;
+  confirm(action: string, destructive: boolean, reauthorize: boolean, signal: AbortSignal): Promise<boolean>;
   onReady(): void;
   onStop(reason: "crash" | "revoked"): void;
   onError(): void;
@@ -84,18 +87,33 @@ export function runWebBundle(options: WebBundleFrameOptions) {
     if (gesture !== true || !navigator.userActivation?.isActive || document.activeElement !== frame) throw new Error("No gesture");
     if (kind === "copy") return copy(params);
     if (!binding || (kind !== "action" && kind !== "legacy") || !status.allowed_actions.includes(name)) throw new Error("Action denied");
-    const destructive = status.destructive_actions?.includes(name) === true;
-    const confirmed = destructive || status.confirm_actions?.includes(name) === true;
-    if (confirmed && !await options.confirm(name, destructive, signal)) throw new Error("Cancelled");
-    signal.throwIfAborted();
-    const intent = { ...binding, confirmed, signal, manager };
-    if (kind === "legacy") {
-      if (!params || typeof params !== "object" || Array.isArray(params) || Object.values(params).some(value => typeof value !== "string")) {
-        throw new Error("Invalid action values");
-      }
-      return client.invokeAction(extension, page, name, { ...intent, payload: params as Record<string, string> });
+    if (status.biometric_actions?.includes(name)) {
+      toast(t("extensions-webbundle.biometric_required"), "error");
+      throw new Error("web_bundle_biometric_required");
     }
-    return client.invokeAction(extension, page, name, { ...intent, params });
+    const reauthorize = status.biometric_or_confirm_actions?.includes(name) === true;
+    const destructive = status.destructive_actions?.includes(name) === true;
+    const confirmed = reauthorize || destructive || status.confirm_actions?.includes(name) === true;
+    if (confirmed && !await options.confirm(name, destructive, reauthorize, signal)) throw new Error("Cancelled");
+    signal.throwIfAborted();
+    const instance = { ...binding, signal, manager };
+    const intent = { ...instance, confirmed, ...(reauthorize && { verification_method: "owner_confirm" as const }) };
+    if (kind === "legacy" && (!params || typeof params !== "object" || Array.isArray(params) || Object.values(params).some(value => typeof value !== "string"))) {
+      throw new Error("Invalid action values");
+    }
+    const inputFields = kind === "legacy" ? { payload: params as Record<string, string> } : { params };
+    const result = await client.invokeAction(extension, page, name, { ...intent, ...inputFields });
+    if (!result.protected_copy) return { toast: result.toast, state: result.state, data: result.data };
+    signal.throwIfAborted();
+    try {
+      const delivery = await client.consumeCopyRef(extension, page, result.protected_copy.ref, instance);
+      signal.throwIfAborted();
+      await runProtectedCopy(delivery);
+      return { copied: true, protectedCopyApplied: true, label: delivery.label, toast: delivery.toast };
+    } catch (error) {
+      if (!signal.aborted && !isWebBundleUseRejected(error)) toast(t("extensions-webbundle.protected_copy_failed"), "error");
+      throw error;
+    }
   }
   async function receive({ data }: MessageEvent) {
     if (signal.aborted || data?.nonce !== nonce) return;
@@ -114,7 +132,8 @@ export function runWebBundle(options: WebBundleFrameOptions) {
         stop("revoked");
         options.onUseRejected?.(binding.grant_id);
       } else {
-        port?.postMessage({ nonce, id, ok: false });
+        const biometric = error instanceof Error && error.message === "web_bundle_biometric_required";
+        port?.postMessage({ nonce, id, ok: false, ...(biometric && { code: "web_bundle_biometric_required" }) });
       }
     }
   }

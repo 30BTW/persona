@@ -17,6 +17,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+const webBundleConsumeCopyRoute = "POST " + webBundleRuntimePath + "/copy-refs/{ref}/consume"
+
 // Routes are the routes the manager answers (net/http patterns): the hub relays each request on them to the manager
 // over a relay stream (RelayKind), so a response streams (SSE, a WebSocket) as it did. The manager registers these
 // and no others (extmgr.TestRoutesAreTheWireOnes).
@@ -29,6 +31,7 @@ var Routes = []string{
 	"POST " + webBundlePath + "/revoke",
 	"GET " + webBundleRuntimePath + "/payload",
 	"POST " + webBundleRuntimePath + "/actions/{action}",
+	webBundleConsumeCopyRoute,
 	"POST " + webBundleRuntimePath + "/queries/{query}",
 	"/api/v1/extensions/-/web-shells",
 	RouteThemeTokens,

@@ -120,6 +120,16 @@ test("Web bundle queries and data-only actions never fall through to render", as
   expect((await call("ui.action", { ...request, action: "update", params: false })).result).toEqual({ data: false });
 });
 
+test("a host-only protected copy does not render the page again", async () => {
+  const protected_copy = { value: "example", clear_after_seconds: 10, label: "Code", toast: "Copied" };
+  const { call } = harness({ ...prog(), ui: { page: {
+    render: () => { throw new Error("unexpected render"); },
+    action: () => ({ protected_copy }),
+  } } });
+  await call("initialize", { protocol: 1, extension: { id: "example", version: "1.0.0" } });
+  expect((await call("ui.action", { contribution: "page", action: "copy" })).result).toEqual({ protected_copy });
+});
+
 test("a conversation is an action result, not a request to render or navigate again", async () => {
   const conversation = { scope: conversationScopeID("checklist"), object_ref: workspaceObjectRef("obj_7f2a") };
   const { call } = harness({ ...prog(), ui: { home: {

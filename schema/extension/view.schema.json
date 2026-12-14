@@ -1510,6 +1510,7 @@
       "properties": {
         "view": {"$ref": "#/$defs/View"},
         "toast": {"type": "string"},
+        "protected_copy": {"$ref": "protocol.schema.json#/$defs/ProtectedCopy"},
         "conversation": {"$ref": "workspace.schema.json#/$defs/ConversationIntent"},
         "open_url": {"type": "string"},
         "push": {"$ref": "#/$defs/Push", "x-since": 3, "description": "Then open this page on top (after a submit: list, detail, edit)."},

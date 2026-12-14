@@ -76,6 +76,8 @@ export interface WebBundlePageStatus {
   allowed_queries?: string[];
   confirm_actions?: string[];
   destructive_actions?: string[];
+  biometric_actions?: string[];
+  biometric_or_confirm_actions?: string[];
   /** Declarative fallback UI page id in the same extension, when declared. */
   fallback_ui?: string;
   files: WebBundleFileEntry[];
@@ -160,14 +162,17 @@ export interface WebBundleInstance {
 
 export type WebBundleActionBinding = WebBundleInstance;
 
-type QueryData = WebBundleInstance & {
-  params?: WebBundleValue;
+type RuntimeBinding = WebBundleInstance & {
   signal: AbortSignal;
   manager?: string;
 };
 
-type InvokeAction = QueryData & { payload?: ActionPayload; confirmed: boolean };
-export type WebBundleActionResult = ActionResult & { data?: WebBundleValue };
+type QueryData = RuntimeBinding & { params?: WebBundleValue };
+type InvokeAction = QueryData & { payload?: ActionPayload; confirmed: boolean; verification_method?: "biometric" | "owner_confirm" };
+type CopyMetadata = { clear_after_seconds: number; label?: string; toast?: string };
+export type WebBundleProtectedCopyRef = CopyMetadata & { ref: string; expires_at: string };
+export type WebBundleCopyRefConsumeResponse = CopyMetadata & { text: string; sensitive: true };
+export type WebBundleActionResult = ActionResult & { data?: WebBundleValue; protected_copy?: WebBundleProtectedCopyRef };
 
 export interface ExtensionWebBundleClient {
   getStatus(extensionId: string, pageId: string, manager?: string): Promise<WebBundlePageStatus>;
@@ -176,6 +181,7 @@ export interface ExtensionWebBundleClient {
   loadBundle(extensionId: string, pageId: string, opts: { digest: string; manager?: string; signal?: AbortSignal }): Promise<WebBundlePayload>;
   queryData(extensionId: string, pageId: string, query: string, opts: QueryData): Promise<UIQueryResult>;
   invokeAction(extensionId: string, pageId: string, action: string, opts: InvokeAction): Promise<WebBundleActionResult>;
+  consumeCopyRef(extensionId: string, pageId: string, ref: string, binding: RuntimeBinding): Promise<WebBundleCopyRefConsumeResponse>;
 }
 
 export const webBundleRoot = (extensionId: string, pageId: string) =>
@@ -280,6 +286,8 @@ function projectHubStatus(value: unknown, extensionId: string, pageId: string): 
     allowed_queries: names(raw.allowed_queries),
     confirm_actions: names(contract.confirm_actions),
     destructive_actions: names(contract.destructive_actions),
+    biometric_actions: names(contract.biometric_actions),
+    biometric_or_confirm_actions: names(contract.biometric_or_confirm_actions),
     files,
     upgraded: files.some((file) => file.previous_sha256),
     static_findings: list(fields(raw.static_scan_summary).findings).flatMap((finding, index) =>
@@ -345,6 +353,10 @@ export function createHubWebBundleClient(): ExtensionWebBundleClient {
     invokeAction(extensionId, pageId, action, { manager, signal, ...intent }) {
       return runtimePost<WebBundleActionResult>(`${runtimeRoot(extensionId, pageId)}/actions/${enc(action)}`,
         { ...intent, user_gesture: true }, manager, signal, ACTION_BYTES_MOST, ACTION_BYTES_MOST);
+    },
+    consumeCopyRef(extensionId, pageId, ref, { manager, signal, ...instance }) {
+      return runtimePost<WebBundleCopyRefConsumeResponse>(`${runtimeRoot(extensionId, pageId)}/copy-refs/${enc(ref)}/consume`,
+        instance, manager, signal, 4096, ACTION_BYTES_MOST + 6 * 4096);
     },
   };
 }

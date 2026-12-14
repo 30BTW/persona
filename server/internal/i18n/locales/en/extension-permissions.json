@@ -194,6 +194,8 @@
   "web_bundle_action": "{action} (without asking)",
   "web_bundle_query": "{query} (read only)",
   "web_bundle_confirm": "{action} (ask first)",
+  "web_bundle_biometric": "{action} (biometrics required)",
+  "web_bundle_biometric_or_confirm": "{action} (biometrics or confirmation)",
   "web_bundle_destructive": "{action} (ask first with a destructive action warning)",
   "web_shells_title": "Provide a custom Web and Desktop interface",
   "web_shells_more_title": "Provide additional custom Web and Desktop interfaces",

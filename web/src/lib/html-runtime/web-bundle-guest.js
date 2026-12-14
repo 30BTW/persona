@@ -77,6 +77,7 @@
       if (!call) return;
       pending.delete(data.id);
       if (data.ok) call.resolve(data.value);
+      else if (data.code === "web_bundle_biometric_required") call.reject(Object.assign(new Error("Biometrics required"), { code: data.code }));
       else call.reject(new Error("Request declined"));
     }
   };
