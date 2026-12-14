@@ -71,6 +71,7 @@
 | [published-pages-owner-device-enrollment](#published-pages-owner-device-enrollment) | `P2` | `sync-fix` | `shipped` | `shipped` | `gap` | `n/a` | `gap` |
 | [meeting-bot-attendance-switch](#meeting-bot-attendance-switch) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `experiment` |
 | [cursor-agent-acp-runtime](#cursor-agent-acp-runtime) | `P1` | `feature` | `experiment` | `experiment` | `experiment` | `experiment` | `gap` |
+| [accept-landing-guards](#accept-landing-guards) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [collaboration-role-contract](#collaboration-role-contract) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `experiment` | `experiment` |
 | [assistant-direction-mentions](#assistant-direction-mentions) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `experiment` |
 | [assistant-conversation-pins](#assistant-conversation-pins) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
@@ -1150,6 +1151,26 @@
 6. **Evidence**:
    - Issues: [#199](https://github.com/nwverse/persona/issues/199), [#20082](https://github.com/nwverse/persona/issues/20082)
    - Paths: `server/internal/node/cursoracp_bridge.go`, `server/internal/node/cursoracp_protocol.go`, `server/internal/node/cursoracp_route.go`, `android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt`, `apple/Shared/Models.swift`
+
+### accept-landing-guards
+
+**Title:** Deterministic goal-vs-delivery and structured-handoff acceptance guards · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Expose three independent default-off switches (`assistant.accept_goal_landing_check`, `assistant.accept_unlanded_followup_required`, `assistant.handoff_requires_structure`) through `persona_settings` and the sparse Assistant settings API.
+   - Show the three reversible automation switches on Web (v2 Automation and legacy AssistantSettings) with en/zh-Hans/ja copy; add native Apple/Android/Harmony rows later if owners want parity.
+2. **Impact**: Prevents accepting a task against `done_when` while its merge/release/deploy goal is unmet, and makes cross-conversation closeout a structural to-do/transfer instead of a chat sentence.
+3. **Rollout**: All three are opt-in and off when omitted, so existing hubs keep the exact acceptance behavior; each switch rolls back independently. The shared server rule and `persona_settings` key already work from every client; native settings rows are follow-up work.
+4. **Client status**:
+   - **Server** (`experiment`): Leaf package `internal/assistant/acceptlanding` with deterministic multilingual keyword/mode/delivery-state rules; wired once in the `task_review` accepted block; targeted rule and wiring tests pass. Draft PR pending review/merge; local hub deployment and enablement pending.
+   - **Web** (`experiment`): Three Switch rows in Settings v2 Automation and legacy AssistantSettings, three-locale strings, search index and compat routes; tsc and 90 targeted vitest cases pass. Light/dark visual review remains.
+   - **iOS** (`gap`): No native switch yet; the shared server setting and `persona_settings` remain available, and unknown settings are ignored by existing clients.
+   - **Android** (`gap`): No native switch yet; same shared-server availability as iOS.
+   - **Harmony** (`gap`): No native switch yet; same shared-server availability.
+5. **Exit bar**: Merge the server+Web PR, deploy the hub, enable the switches, then add native Apple/Android/Harmony rows or record a product decision for shared-settings-only delivery.
+6. **Evidence**:
+   - Issues: [#30002](https://github.com/nwverse/persona/issues/30002)
+   - Paths: `server/internal/assistant/acceptlanding/guard.go`, `server/internal/assistant/profile.go`, `server/internal/assistant/settings_tool.go`, `server/internal/assistant/settings/catalog.go`, `server/internal/assistant/supervise_review.go`, `web/src/views/settings-v2/AutomationPage.tsx`, `web/src/views/settings/AssistantSettings.tsx`, `docs/operations/config.md`
 
 ### collaboration-role-contract
 

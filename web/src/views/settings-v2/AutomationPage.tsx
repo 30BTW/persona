@@ -82,6 +82,9 @@ interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile, To
   orchestration_policy_notice?: string;
   task_lessons?: boolean;
   wait_until?: boolean;
+  accept_goal_landing_check?: boolean;
+  accept_unlanded_followup_required?: boolean;
+  handoff_requires_structure?: boolean;
   autopull_idle_directions?: boolean;
   supervision_batch_minutes?: number;
   claude_interactive?: boolean;
@@ -1087,6 +1090,51 @@ function AutomationPageInner({
                   <option key={gate} value={gate}>{t(`settings-assistantsettings.delivery_gate_${gate}`)}</option>
                 ))}
               </select>
+            </Row>
+          )}
+          {typeof info.accept_goal_landing_check === "boolean" && (
+            <Row
+              anchor="accept-goal-landing-check"
+              label={t("settings-assistantsettings.accept_goal_landing_check")}
+              hint={t("settings-assistantsettings.accept_goal_landing_check_hint")}
+              wrapHint
+            >
+              <Switch
+                on={info.accept_goal_landing_check}
+                disabled={readOnly || busyField === "accept_goal_landing_check"}
+                onChange={(on) => void patchOptimistic("accept_goal_landing_check", { accept_goal_landing_check: on }, { confirmKey: "accept_goal_landing_check" })}
+                label={t("settings-assistantsettings.accept_goal_landing_check")}
+              />
+            </Row>
+          )}
+          {typeof info.accept_unlanded_followup_required === "boolean" && (
+            <Row
+              anchor="accept-unlanded-followup"
+              label={t("settings-assistantsettings.accept_unlanded_followup_required")}
+              hint={t("settings-assistantsettings.accept_unlanded_followup_required_hint")}
+              wrapHint
+            >
+              <Switch
+                on={info.accept_unlanded_followup_required}
+                disabled={readOnly || busyField === "accept_unlanded_followup_required"}
+                onChange={(on) => void patchOptimistic("accept_unlanded_followup_required", { accept_unlanded_followup_required: on }, { confirmKey: "accept_unlanded_followup_required" })}
+                label={t("settings-assistantsettings.accept_unlanded_followup_required")}
+              />
+            </Row>
+          )}
+          {typeof info.handoff_requires_structure === "boolean" && (
+            <Row
+              anchor="handoff-requires-structure"
+              label={t("settings-assistantsettings.handoff_requires_structure")}
+              hint={t("settings-assistantsettings.handoff_requires_structure_hint")}
+              wrapHint
+            >
+              <Switch
+                on={info.handoff_requires_structure}
+                disabled={readOnly || busyField === "handoff_requires_structure"}
+                onChange={(on) => void patchOptimistic("handoff_requires_structure", { handoff_requires_structure: on }, { confirmKey: "handoff_requires_structure" })}
+                label={t("settings-assistantsettings.handoff_requires_structure")}
+              />
             </Row>
           )}
           {typeof info.orchestration_policy === "string" && (

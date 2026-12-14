@@ -126,6 +126,9 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile, Todos
   /** "Learn from finished tasks" (#12295, docs/assistant/todos.md "Lessons from accepted tasks"): off by default;
    *  unset from a hub before it. */
   task_lessons?: boolean;
+  accept_goal_landing_check?: boolean;
+  accept_unlanded_followup_required?: boolean;
+  handoff_requires_structure?: boolean;
   wait_until?: boolean;
   close_ended_terminals?: boolean;
   /** "Agents' cards come straight to me" as the older on/off switch (true when scope is "off"); a hub before
@@ -876,6 +879,21 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
     }
   };
 
+  const [landingGuardBusy, setLandingGuardBusy] = useState<string | null>(null);
+  const setLandingGuard = async (field: "accept_goal_landing_check" | "accept_unlanded_followup_required" | "handoff_requires_structure", on: boolean) => {
+    setLandingGuardBusy(field);
+    setInfo((i) => (i ? { ...i, [field]: on } : i));
+    try {
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { [field]: on } });
+      setInfo((i) => (i ? { ...i, [field]: r[field] ?? on } : i));
+    } catch (e) {
+      setInfo((i) => (i ? { ...i, [field]: !on } : i));
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      setLandingGuardBusy(null);
+    }
+  };
+
   const [dreamingBusy, setDreamingBusy] = useState(false);
   const setMemoryDreaming = async (on: boolean) => {
     const before = info?.memory_dreaming;
@@ -1362,6 +1380,21 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
                     {!(DELIVERY_GATES as readonly string[]).includes(info.delivery_gate) && <option value={info.delivery_gate} disabled>{info.delivery_gate}</option>}
                     {DELIVERY_GATES.map((gate) => <option key={gate} value={gate}>{t(`settings-assistantsettings.delivery_gate_${gate}`)}</option>)}
                   </select>
+                </Row>
+              )}
+              {typeof info.accept_goal_landing_check === "boolean" && (
+                <Row anchor="accept-goal-landing-check" label={t("settings-assistantsettings.accept_goal_landing_check")} hint={t("settings-assistantsettings.accept_goal_landing_check_hint")} wrapHint>
+                  <Switch on={info.accept_goal_landing_check} disabled={info.manager !== manager || landingGuardBusy === "accept_goal_landing_check"} onChange={(on) => void setLandingGuard("accept_goal_landing_check", on)} label={t("settings-assistantsettings.accept_goal_landing_check")} />
+                </Row>
+              )}
+              {typeof info.accept_unlanded_followup_required === "boolean" && (
+                <Row anchor="accept-unlanded-followup" label={t("settings-assistantsettings.accept_unlanded_followup_required")} hint={t("settings-assistantsettings.accept_unlanded_followup_required_hint")} wrapHint>
+                  <Switch on={info.accept_unlanded_followup_required} disabled={info.manager !== manager || landingGuardBusy === "accept_unlanded_followup_required"} onChange={(on) => void setLandingGuard("accept_unlanded_followup_required", on)} label={t("settings-assistantsettings.accept_unlanded_followup_required")} />
+                </Row>
+              )}
+              {typeof info.handoff_requires_structure === "boolean" && (
+                <Row anchor="handoff-requires-structure" label={t("settings-assistantsettings.handoff_requires_structure")} hint={t("settings-assistantsettings.handoff_requires_structure_hint")} wrapHint>
+                  <Switch on={info.handoff_requires_structure} disabled={info.manager !== manager || landingGuardBusy === "handoff_requires_structure"} onChange={(on) => void setLandingGuard("handoff_requires_structure", on)} label={t("settings-assistantsettings.handoff_requires_structure")} />
                 </Row>
               )}
               {typeof info.orchestration_policy === "string" && (

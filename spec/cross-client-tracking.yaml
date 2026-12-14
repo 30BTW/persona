@@ -2234,6 +2234,43 @@ items:
         - server/internal/node/cursoracp_route.go
         - android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt
         - apple/Shared/Models.swift
+  - id: accept-landing-guards
+    title: Deterministic goal-vs-delivery and structured-handoff acceptance guards
+    priority: P2
+    kind: feature
+    client_changes:
+      - Expose three independent default-off switches (`assistant.accept_goal_landing_check`, `assistant.accept_unlanded_followup_required`, `assistant.handoff_requires_structure`) through `persona_settings` and the sparse Assistant settings API.
+      - Show the three reversible automation switches on Web (v2 Automation and legacy AssistantSettings) with en/zh-Hans/ja copy; add native Apple/Android/Harmony rows later if owners want parity.
+    impact: Prevents accepting a task against `done_when` while its merge/release/deploy goal is unmet, and makes cross-conversation closeout a structural to-do/transfer instead of a chat sentence.
+    rollout: All three are opt-in and off when omitted, so existing hubs keep the exact acceptance behavior; each switch rolls back independently. The shared server rule and `persona_settings` key already work from every client; native settings rows are follow-up work.
+    clients:
+      server:
+        status: experiment
+        note: Leaf package `internal/assistant/acceptlanding` with deterministic multilingual keyword/mode/delivery-state rules; wired once in the `task_review` accepted block; targeted rule and wiring tests pass. Draft PR pending review/merge; local hub deployment and enablement pending.
+      web:
+        status: experiment
+        note: Three Switch rows in Settings v2 Automation and legacy AssistantSettings, three-locale strings, search index and compat routes; tsc and 90 targeted vitest cases pass. Light/dark visual review remains.
+      ios:
+        status: gap
+        note: No native switch yet; the shared server setting and `persona_settings` remain available, and unknown settings are ignored by existing clients.
+      android:
+        status: gap
+        note: No native switch yet; same shared-server availability as iOS.
+      harmony:
+        status: gap
+        note: No native switch yet; same shared-server availability.
+    exit_bar: Merge the server+Web PR, deploy the hub, enable the switches, then add native Apple/Android/Harmony rows or record a product decision for shared-settings-only delivery.
+    evidence:
+      issues: [30002]
+      paths:
+        - server/internal/assistant/acceptlanding/guard.go
+        - server/internal/assistant/profile.go
+        - server/internal/assistant/settings_tool.go
+        - server/internal/assistant/settings/catalog.go
+        - server/internal/assistant/supervise_review.go
+        - web/src/views/settings-v2/AutomationPage.tsx
+        - web/src/views/settings/AssistantSettings.tsx
+        - docs/operations/config.md
   - id: collaboration-role-contract
     title: Configurable collaboration-role policy and runtime read-only contract
     priority: P2

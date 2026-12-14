@@ -364,7 +364,10 @@ type Settings struct {
 	// (#12295, task_lessons.go). nil is off (the default): no model call, no lesson written, no prompt changed.
 	TaskLessons *bool `json:"task_lessons,omitempty"`
 	// WaitUntil lets an execution Agent yield on a durable external condition instead of polling. nil is off.
-	WaitUntil *bool `json:"wait_until,omitempty"`
+	WaitUntil                      *bool `json:"wait_until,omitempty"`
+	AcceptGoalLandingCheck         *bool `json:"accept_goal_landing_check,omitempty"`
+	AcceptUnlandedFollowupRequired *bool `json:"accept_unlanded_followup_required,omitempty"`
+	HandoffRequiresStructure       *bool `json:"handoff_requires_structure,omitempty"`
 	// SpaceLocalReview is spacereview.SettingKey: an isolated space's tool-free draft review. nil is off.
 	SpaceLocalReview *bool `json:"space_local_review_enabled,omitempty"`
 	// MemoryDreaming consolidates durable preferences and explicit corrections from the idle main chat into
@@ -1431,7 +1434,10 @@ type assistantView struct {
 	// TaskLessons is in effect, like DoneNeedsDelivery.
 	TaskLessons bool `json:"task_lessons"`
 	// WaitUntil is in effect for execution-agent MCP discovery and calls.
-	WaitUntil bool `json:"wait_until"`
+	WaitUntil                      bool `json:"wait_until"`
+	AcceptGoalLandingCheck         bool `json:"accept_goal_landing_check"`
+	AcceptUnlandedFollowupRequired bool `json:"accept_unlanded_followup_required"`
+	HandoffRequiresStructure       bool `json:"handoff_requires_structure"`
 	// MemoryDreaming is in effect (saved setting, else manager.json's assistant.memory_dreaming; default false).
 	MemoryDreaming bool `json:"memory_dreaming"`
 	// OutboundVoiceGate is in effect (saved setting, else manager.json's assistant.outbound_voice_gate; default off).
@@ -1609,6 +1615,9 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		AgentTasks:                     v.AgentTasks != nil && *v.AgentTasks,
 		TaskLessons:                    v.TaskLessons != nil && *v.TaskLessons,
 		WaitUntil:                      v.WaitUntil != nil && *v.WaitUntil,
+		AcceptGoalLandingCheck:         v.AcceptGoalLandingCheck != nil && *v.AcceptGoalLandingCheck,
+		AcceptUnlandedFollowupRequired: v.AcceptUnlandedFollowupRequired != nil && *v.AcceptUnlandedFollowupRequired,
+		HandoffRequiresStructure:       v.HandoffRequiresStructure != nil && *v.HandoffRequiresStructure,
 		MemoryDreaming:                 s.memoryDreamingOn(ctx, v),
 		OutboundVoiceGate:              outboundvoice.ResolveGateMode(v.OutboundVoiceGate, s.hello(ctx).Assistant.OutboundVoiceGate),
 		CloseEndedTerminals:            v.CloseEndedTerminals != nil && *v.CloseEndedTerminals,

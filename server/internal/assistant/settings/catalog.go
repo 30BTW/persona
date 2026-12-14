@@ -580,6 +580,31 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"learned again. Applies from the next acceptance and the next new Agent",
 			Value: "true or false",
 		},
+		"assistant.accept_goal_landing_check": {
+			Title: "Check accepted work against its landing goal",
+			About: "off (the default): task_review accepted closes a task on its criteria and the delivery gate as before. " +
+				"on: when the brief goal or completion mode asks for a merge, pull request, release or deployment and the delivery " +
+				"has no PR, merge or deploy evidence (only a local branch/commit or report), bare accepted is refused with the remedy " +
+				"(linked landing follow-up, rework, or needs_user). Deterministic keyword and delivery-state rules only; no model call. " +
+				"Applies from the next task review",
+			Value: "true or false",
+		},
+		"assistant.accept_unlanded_followup_required": {
+			Title: "Require a follow-up for unlanded deliveries",
+			About: "off (the default): a task whose delivery is only a local commit, draft, proposal or report can be accepted without " +
+				"another to-do. on: such a delivery must carry an open linked follow_up_todo_id with deferred_scope before accepted " +
+				"closes the task, unless landing evidence (PR, merge or deploy) exists. Pure research/report goals are exempt. " +
+				"Applies from the next task review",
+			Value: "true or false",
+		},
+		"assistant.handoff_requires_structure": {
+			Title: "Require structured cross-conversation handoffs",
+			About: "off (the default): a chat sentence saying another conversation handles the remaining PR/CI/release work is enough " +
+				"for acceptance as before. on: when the review or final report delegates closeout to the main or another conversation, " +
+				"accepted is refused unless the handoff is structural: a linked follow-up, a successful agent_transfer or todo_update " +
+				"transfer_supervision, or an agent_send handoff. Applies from the next task review",
+			Value: "true or false",
+		},
 		"assistant.memory_dreaming": {
 			Title: "Consolidate preferences into memory",
 			About: "off (the default, or follows manager.json's assistant.memory_dreaming until changed here): nothing runs in the background. " +
@@ -1072,6 +1097,9 @@ var CardTitleKeys = map[string]string{
 	"assistant.wait_until":                          "title_wait_until",
 	"assistant.space_local_review_enabled":          "title_space_local_review",
 	"assistant.task_lessons":                        "title_task_lessons",
+	"assistant.accept_goal_landing_check":           "title_accept_goal_landing_check",
+	"assistant.accept_unlanded_followup_required":   "title_accept_unlanded_followup_required",
+	"assistant.handoff_requires_structure":          "title_handoff_requires_structure",
 	"assistant.memory_dreaming":                     "title_memory_dreaming",
 	"assistant.outbound_voice_gate":                 "title_outbound_voice_gate",
 	"assistant.memory_entity_non_main":              "title_memory_entity_non_main",

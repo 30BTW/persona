@@ -888,6 +888,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.WaitUntil != nil {
 			v.WaitUntil = in.WaitUntil
 		}
+		v.AcceptGoalLandingCheck = cmp.Or(in.AcceptGoalLandingCheck, v.AcceptGoalLandingCheck)
+		v.AcceptUnlandedFollowupRequired = cmp.Or(in.AcceptUnlandedFollowupRequired, v.AcceptUnlandedFollowupRequired)
+		v.HandoffRequiresStructure = cmp.Or(in.HandoffRequiresStructure, v.HandoffRequiresStructure)
 		if in.MemoryDreaming != nil {
 			v.MemoryDreaming = in.MemoryDreaming
 		}

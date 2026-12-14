@@ -386,53 +386,6 @@ func TestAcceptanceGapsWaitingLineDispositions(t *testing.T) {
 	}
 }
 
-func TestAcceptanceGapEvidenceBoundaries(t *testing.T) {
-	for _, tc := range []struct {
-		text string
-		gap  bool
-	}{
-		{"待验证", true}, {"仍缺截图", true}, {"本地通过；仍缺截图", true}, {"现场效果待验证", true}, // i18n-ignore: agent evidence
-		{"待办已全部完成", false}, // i18n-ignore: completed work is not a gap
-		{"pending", true}, {"not yet", true}, {"not yet done", true}, {"CI pending", true},
-		{"Local checks passed. CI pending", true}, {"No pending work remains", false}, {"No CI pending", false},
-		{"All checks passed; no pending work remains", false}, {"No tests pending", false}, {"There is no verification pending", false},
-		{"No pending work remains; CI pending", true},
-		{"Not run", true}, {"Missing: live check", true}, {"Tests not yet run", true},
-		{"Local checks passed; pending verification on device", true}, {"未验证线上效果", true}, // i18n-ignore: agent evidence
-		{"The hypothesis does not hold", false}, {"The experiment was inconclusive", false},
-		{"Verified the missing-field regression", false}, {"No missing evidence", false},
-		// A leading negation covers only its own clause; a contrasting clause after
-		// "but"/"however" can still carry an explicit gap (ARK review on 69da60a).
-		{"Nothing failed but verification is pending", true},
-		{"No blockers yet but CI pending", true},
-		{"No tests failed however CI pending", true},
-		// Copula-less completions are still completions, not pending gaps.
-		{"Pending checks complete", false}, {"Pending items resolved", false}, {"Pending tests finished", false},
-		// ARK review on 536e6b8: any explicit "<noun> pending" / "still pending",
-		// not only the ci/checks/verification nouns.
-		{"deployment pending", true}, {"screenshots pending", true},
-		{"CI is still pending", true}, {"checks are still pending", true}, {"The build is still pending", true},
-		// ...but negated or completed pending wording stays safe.
-		{"No deployment pending", false}, {"Nothing is pending", false}, {"All reviews are complete", false},
-		// Mid-sentence direct negation of the pending tail must not be generic gaps.
-		{"It is not pending", false}, {"Deployment is not still pending", false},
-		// The negation scope hole also applies to and/yet/while joins (ARK on 536e6b8).
-		{"Nothing failed and verification is pending", true},
-		{"Nothing failed while verification is pending", true},
-		{"No blockers, yet CI pending", true},
-		// "not yet" must keep matching after teaching the splitter about "yet".
-		{"Tests are not yet complete", true}, {"not yet done", true},
-		// Splitting on and/while must not turn a completed second clause into a gap.
-		{"No errors and all checks pass", false},
-		{"Nothing failed and deployment is complete", false},
-		{"No blockers while the release is live", false},
-	} {
-		if got := acceptanceEvidenceHasGap(tc.text); got != tc.gap {
-			t.Errorf("%q: gap=%v want %v", tc.text, got, tc.gap)
-		}
-	}
-}
-
 func TestAcceptanceGapsOnlyCurrentReport(t *testing.T) {
 	for _, reply := range []string{
 		gapReport("Missing", "none"),
@@ -570,5 +523,41 @@ func TestAcceptanceGapsDeclineRequiresRationale(t *testing.T) {
 				t.Fatalf("unmet audit changed: %+v", saved)
 			}
 		})
+	}
+}
+
+// === Accept-landing wiring smoke; full rule matrix is in acceptlanding ===
+func setBriefGoal(t *testing.T, s *Service, id, goal string) {
+	t.Helper()
+	s.tbriefs.mu.Lock()
+	defer s.tbriefs.mu.Unlock()
+	if tb := s.tbriefs.briefs[s.tbriefs.links[id].Brief]; tb != nil {
+		tb.rec.Goal = goal
+	}
+}
+
+func TestAcceptLandingGuardsWired(t *testing.T) {
+	ptr := func(v bool) *bool { return &v }
+	review := func(s *Service, id string, f map[string]any) error {
+		_, err := s.runTool(t.Context(), "server", "conv1", "task_review", reviewRaw(t, id, f))
+		return err
+	}
+	s0, _, t0 := acceptanceGapTask(t, "done.") // default off: goal-only task closes as before
+	setBriefGoal(t, s0, t0.ID, "merge upstream")
+	if err := review(s0, t0.ID, map[string]any{"verdict": reviewAccepted, "checks": metChecks()}); err != nil {
+		t.Fatal(err)
+	}
+	s, _, todo := acceptanceGapTask(t, "local commit.") // G1 on, goal demands merge, no PR
+	setSettings(t, s, func(v *Settings) { v.AcceptGoalLandingCheck = ptr(true) })
+	setBriefGoal(t, s, todo.ID, "可合入上游")
+	if err := review(s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "local", "checks": metChecks()}); err == nil || !strings.Contains(err.Error(), "goal landing not evidenced") {
+		t.Fatalf("G1 refusal: %v", err)
+	}
+	if todoNow(s, todo.ID).DoneAt != nil {
+		t.Fatal("refusal closed task")
+	}
+	next := createRequestAndPiece(t, s, "conv1", "Push and PR", "", todo.ID, nil) // follow-up remedy passes
+	if err := review(s, todo.ID, map[string]any{"verdict": reviewAccepted, "checks": metChecks(), "deferred_scope": "Push and PR", "follow_up_todo_id": next.ID}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -217,6 +217,9 @@ const SHARED_INDEX: SearchGroup[] = [
     ["stale_todo_brief", "stale-todo-brief-after-minutes"],
     ["stale_todo_owner", "stale-todo-owner-after-minutes"],
     ["delivery_gate", "delivery-gate"],
+    ["accept_goal_landing_check", "accept-goal-landing-check"],
+    ["accept_unlanded_followup_required", "accept-unlanded-followup"],
+    ["handoff_requires_structure", "handoff-requires-structure"],
     ["claude_interactive", "claude-interactive"],
   ] as const).map(([key, anchor]): SearchGroup => ({
     tab: "persona", group: path(t("settings-assistantsettings.advanced_automation"), t(`settings-assistantsettings.${key}`)), anchor,
