@@ -1414,7 +1414,11 @@ the `persona` server's `mcpServers` entry; an older, unknown or unreported versi
 Ordinary local sessions get an ACP identity before their first Persona MCP discovery. A managed prompt requires
 the current ACP worker and a nonempty tool list from its Persona proxy. A preload timeout or failed discovery
 triggers up to two resumes on the same worker within a 15-second recovery budget, then a retryable setup error.
-The next independent turn after compaction checks a fresh list. Guest and Inbox workers complete attestation
+agy starts no MCP server while it cannot fetch its account settings from Google, so when the failed preload's native
+log shows `failed to get load code assist response`, the reason is `google_unreachable`: each retry first waits for
+agy's next successful settings fetch (`loadCodeAssist Trace`) or an even share of the remaining budget, and the final
+error says Antigravity can't reach Google (data `reason: "google_unreachable"`, worded by the hub in every language,
+#31745). The next independent turn after compaction checks a fresh list. Guest and Inbox workers complete attestation
 before MCP attachment. A completed model turn can also resume native OAuth recovery from its outage pause
 (#21466). If interactive authentication times out, the companion replaces that worker.
 

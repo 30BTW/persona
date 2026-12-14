@@ -87,6 +87,10 @@ func TestRelayFailureClassification(t *testing.T) {
 	// Antigravity's answer when Persona's tools did not load: no prompt was taken, and it is not refused for good (#31628).
 	cases = append(cases, row{"agy_mcp_unavailable", &rpc.Error{Code: "agy_mcp_unavailable",
 		Message: "Antigravity could not load Persona tools. Try again.", Data: json.RawMessage(`{"delivered":"none","retryable":true}`)}, FailureSetup})
+	// The same refusal when agy could not reach Google to load them (#31745): its reason changes the words, not the retry.
+	cases = append(cases, row{"agy_mcp_unavailable google_unreachable", &rpc.Error{Code: "agy_mcp_unavailable",
+		Message: "Antigravity can’t reach Google right now. Check the network connection, then try again.",
+		Data:    json.RawMessage(`{"delivered":"none","retryable":true,"reason":"google_unreachable"}`)}, FailureSetup})
 	for _, tc := range cases {
 		if got := classifyRelayTestError(tc.err); got != tc.want {
 			t.Errorf("%s (%v): %d, want %d", tc.name, tc.err, got, tc.want)

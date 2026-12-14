@@ -33,6 +33,7 @@
   "agy_start_timeout": "Antigravity opened a terminal tab on this computer and the start command was typed, but its agent did not register in time, so the start failed. Check the Antigravity runtime in that terminal, then try again.",
   "agy_start_timeout_reason": "Antigravity opened a terminal tab on this computer and the start command was typed, but its agent did not register in time, so the start failed. The Antigravity runtime reported: {last_error}",
   "agy_incompatible": "The installed Antigravity CLI version on this computer failed Persona’s compatibility check, so nothing was started. Update Persona or switch to a supported Antigravity version.",
+  "agy_google_unreachable": "Antigravity can’t reach Google right now. Check the network connection, then try again.",
   "workspace_start_in_flight": "Another task session is already starting in this workspace, so nothing was started. Wait for that start to finish.",
   "workspace_session_active": "A live session is already running in this workspace, so Persona won’t start a second one there. Continue or stop the existing session first.",
   "node_outdated": "The computer’s Persona service is too old for this operation. Update it first.",

@@ -933,6 +933,8 @@ var rpcFailureKeys = map[string]string{
 // The data's detail, engine (an id, named by proto.EngineNames), seconds, program and max fill the words (reasonArgs).
 var reasonKeys = map[string]map[string]string{
 	"agent_busy": {"terminal_changed": "rpc-errors.agent_busy_terminal_changed"},
+	// an Antigravity send whose Persona tools did not load because agy could not reach Google (#31745)
+	"agy_mcp_unavailable": {"google_unreachable": "rpc-errors.agy_google_unreachable"},
 	"codex_launch_preferences": {
 		"unreadable": "rpc-errors.codex_launch_preferences_unreadable",
 		"custom":     "rpc-errors.codex_launch_preferences_custom",
