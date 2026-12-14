@@ -597,6 +597,7 @@ fun TodoDetailScreen(
                 onRemoveAfter = { removeId ->
                     removeTodoAfterPrerequisite(
                         todo = todo,
+                        todosById = depsState.todosById,
                         removeId = removeId,
                         tasks = tasks,
                         scope = scope,

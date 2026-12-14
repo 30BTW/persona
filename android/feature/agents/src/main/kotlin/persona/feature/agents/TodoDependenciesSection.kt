@@ -97,8 +97,49 @@ internal fun TodoDependenciesHost(
     )
 }
 
+/**
+ * Builds the `after` prerequisite ID list for `PATCH /api/v1/todos/{id}`, dropping deleted prerequisite IDs
+ * unknown to both [todosById] and `todo.prerequisites` so the hub's `checkPiecesNow` does not reject the write
+ * with HTTP 400.
+ *
+ * Keeps an existing `after` ID when:
+ * - it is present in [todosById], OR
+ * - `todo.prerequisites` carries an entry for it with a non-blank title (preserving valid closed prerequisites
+ *   that fell outside the loaded list's `closed_limit` window).
+ *
+ * Trims, removes self-references and [removeId], deduplicates while preserving order, and appends [addId].
+ */
+internal fun nextTodoAfterIds(
+    todo: Todo,
+    todosById: Map<String, Todo>,
+    addId: String? = null,
+    removeId: String? = null,
+): List<String> {
+    val selfId = todo.id.trim()
+    val dropId = removeId?.trim()?.takeIf(String::isNotEmpty)
+    val titledServerPrereqs = todo.prerequisites
+        .orEmpty()
+        .asSequence()
+        .filter { it.title.isNotBlank() }
+        .map { it.todoId.raw.trim() }
+        .filter(String::isNotEmpty)
+        .toSet()
+
+    val next = LinkedHashSet<String>()
+    for (raw in todo.after) {
+        val id = raw.trim()
+        if (id.isEmpty() || id == selfId || id == dropId) continue
+        if (id in todosById || id in titledServerPrereqs) {
+            next.add(id)
+        }
+    }
+    addId?.trim()?.takeIf { it.isNotEmpty() && it != selfId && it != dropId }?.let(next::add)
+    return next.toList()
+}
+
 internal fun removeTodoAfterPrerequisite(
     todo: Todo,
+    todosById: Map<String, Todo>,
     removeId: String,
     tasks: TasksStore?,
     scope: CoroutineScope,
@@ -111,7 +152,10 @@ internal fun removeTodoAfterPrerequisite(
     setBusy(true)
     scope.launch {
         try {
-            store.setTodoAfter(todo.id, todo.after.filterNot { it.trim() == removeId })
+            store.setTodoAfter(
+                todo.id,
+                nextTodoAfterIds(todo = todo, todosById = todosById, removeId = removeId),
+            )
             onRemoved()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -360,7 +404,14 @@ internal fun TodoAddAfterSheet(
                                     errorText = null
                                     scope.launch {
                                         try {
-                                            tasks.setTodoAfter(todo.id, todo.after + candidate.id)
+                                            tasks.setTodoAfter(
+                                                todo.id,
+                                                nextTodoAfterIds(
+                                                    todo = todo,
+                                                    todosById = todos.associateBy { it.id },
+                                                    addId = candidate.id,
+                                                ),
+                                            )
                                             onAdded()
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
