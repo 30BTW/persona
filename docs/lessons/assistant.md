@@ -265,6 +265,12 @@
   preserve Main as the fallback for older replies. Use the same selector for discovery, usage and inspection. The
   direction-wide usage projection uses reference limits because several direction chats can negotiate different budgets.
 
+- Text outside a `{{if .Sota}}…{{else}}…{{end}}` split lands on the compact surface too (#31524). #30368 rewrote
+  `agents_list`'s `state` description as one shared string: Main's compact startup grew 215 B, past
+  `toolfold.MainSOTABudget`, and `list_followups` dropped off it. The hub goldens, `mcp_legacy.json` and the size ratchet
+  hold only the full render, so they cannot see this. When changing a core tool's schema text, keep a short compact branch
+  and run `foldadapt` `TestSOTASurfaceBudgetAndSchemas` and `mcpserver` `TestSOTAThroughAntigravityProxy` too.
+
 - Include the node build in the assistant prepare cache (#24286). An independent node upgrade can change embedded
   skills while the hub's rendered instructions stay byte-for-byte the same. Reuse the refresh sweep's inventory
   read across directories and exercise the nested files in both managed skill copies.
