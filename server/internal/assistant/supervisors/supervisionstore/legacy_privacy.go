@@ -78,10 +78,6 @@ func RedactLegacyGroups[G any](groups []G, hiddenTasks map[string]bool, hiddenSe
 		if err != nil {
 			return nil, err
 		}
-		row["running"], err = json.Marshal(running)
-		if err != nil {
-			return nil, err
-		}
 		if rawSessions, ok := row["sessions"]; ok {
 			var sessions []json.RawMessage
 			if err = json.Unmarshal(rawSessions, &sessions); err != nil {
@@ -90,13 +86,16 @@ func RedactLegacyGroups[G any](groups []G, hiddenTasks map[string]bool, hiddenSe
 			shown := make([]json.RawMessage, 0, len(sessions))
 			for _, session := range sessions {
 				var view struct {
-					ID string `json:"session_id"`
+					ID    string `json:"session_id"`
+					State string `json:"state"`
 				}
 				if err = json.Unmarshal(session, &view); err != nil {
 					return nil, err
 				}
 				if !hiddenSession(view.ID) {
 					shown = append(shown, session)
+					// A visible direct session at work keeps its home running, as the tree's setSessions marks it.
+					running = running || view.State == "working"
 				}
 			}
 			if len(shown) == 0 {
@@ -107,6 +106,10 @@ func RedactLegacyGroups[G any](groups []G, hiddenTasks map[string]bool, hiddenSe
 					return nil, err
 				}
 			}
+		}
+		row["running"], err = json.Marshal(running)
+		if err != nil {
+			return nil, err
 		}
 		kept = append(kept, row)
 	}
