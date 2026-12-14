@@ -364,6 +364,7 @@ const DOM_GLOBALS = [
   "MutationObserver",
   "getComputedStyle",
   "localStorage",
+  "location",
   "addEventListener",
   "removeEventListener",
   "requestAnimationFrame",
