@@ -11,6 +11,13 @@ internal class SidebarFoldStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /** Whether the "Directions" section starts folded; the default is open, matching the web sidebar. */
+    val directionsFolded: Boolean get() = prefs.getBoolean(KEY_DIRECTIONS_FOLDED, false)
+
+    fun setDirectionsFolded(folded: Boolean) {
+        prefs.edit().putBoolean(KEY_DIRECTIONS_FOLDED, folded).apply()
+    }
+
     /** Whether the "Recent" section starts folded; the default is open, the same as the web's and iOS's. */
     val recentFolded: Boolean get() = prefs.getBoolean(KEY_RECENT_FOLDED, false)
 
@@ -38,6 +45,7 @@ internal class SidebarFoldStore(context: Context) {
 
     companion object {
         const val PREFS_NAME = "assistant-sidebar-folds"
+        const val KEY_DIRECTIONS_FOLDED = "directions.folded"
         const val KEY_RECENT_FOLDED = "recent.folded"
     }
 }

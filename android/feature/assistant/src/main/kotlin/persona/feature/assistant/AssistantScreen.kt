@@ -2243,6 +2243,17 @@ internal fun AssistantDrawer(
     val foldContext = androidx.compose.ui.platform.LocalContext.current
     val foldStore = remember { SidebarFoldStore(foldContext) }
     var recentFolded by remember { mutableStateOf(foldStore.recentFolded) }
+    var directionsFolded by remember { mutableStateOf(foldStore.directionsFolded) }
+    var directionsOverflowExpanded by rememberSaveable { mutableStateOf(false) }
+    val styleStore = LocalAppStyleStore.current
+    val directionsMaxVisible = if (styleStore != null) {
+        styleStore.directionsMaxVisible.collectAsStateWithLifecycle().value
+    } else DIRECTIONS_MAX_VISIBLE_DEFAULT
+    LaunchedEffect(directionsMaxVisible, groups.directions.size) {
+        if (directionsOverflowExpanded && (directionsMaxVisible <= 0 || groups.directions.size <= directionsMaxVisible)) {
+            directionsOverflowExpanded = false
+        }
+    }
     // The drawer's head and main-conversation row read the same name as the page's top bar and the switcher (#6401):
     // the current manager's name, with the persona pack's name only as the no-roster fallback.
     val drawerRoster = LocalManagerRoster.current
@@ -2255,6 +2266,15 @@ internal fun AssistantDrawer(
     val narrowDrawer = merged == null && !fullWindowSearch
     val holdsActiveRecent = shadeConversations && active != null && groups.recent.any { it.key == active }
     val narrowRecentFold = rememberNarrowChatsFoldState(recentFolded, { recentFolded = it; foldStore.setRecentFolded(it) }, holdsActiveRecent, forceOpen = false)
+    val activeDirection = remember(groups, active, shadedPlace, merged, shadeConversations) {
+        activeDirectionId(groups, active, shadedPlace, merged != null, shadeConversations)
+    }
+    val directionsFold = rememberDirectionsFoldState(
+        directionsFolded = directionsFolded,
+        onDirectionsFoldedChange = { directionsFolded = it; foldStore.setDirectionsFolded(it) },
+        heldDirectionId = activeDirection,
+        forceOpen = false,
+    )
     // Wide / Merged keeps holdsCurrent; narrow drawer uses edge-triggered narrowRecentFold (use-folded.ts).
     val holdsCurrent = (merged == null || shadeConversations) && active != null && groups.recent.any { it.key == active }
     val recentOpen = if (narrowDrawer) narrowRecentFold.open else (!recentFolded || holdsCurrent)
@@ -2508,6 +2528,10 @@ internal fun AssistantDrawer(
                 groups = groups, narrowDrawer = narrowDrawer, active = active, shadedPlace = shadedPlace,
                 merged = merged != null, shadeConversations = shadeConversations, resources = resources,
                 keyPrefix = "direction-", headerKey = "directions-header", headingTestTag = "sidebar-directions-heading",
+                sectionOpen = directionsFold.open, onToggleSection = directionsFold.toggle,
+                maxVisible = directionsMaxVisible, overflowExpanded = directionsOverflowExpanded,
+                onToggleOverflow = { directionsOverflowExpanded = !directionsOverflowExpanded },
+                activeDirectionId = activeDirection,
                 onOpen = onOpen, onOpenAgent = onOpenAgent, onOpenTodo = onOpenTodo, onEnd = onEnd, onCopy = onCopy,
                 onArchive = onArchive, onDelete = onDelete, canDelete = canDelete, onRename = onRename,
                 onDiagnostics = onDiagnostics, onLeader = onLeader, onEndDirectionAndPin = onEndDirectionAndPin,
@@ -2632,6 +2656,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.directionSidebarSecti
     keyPrefix: String,
     headerKey: String,
     headingTestTag: String?,
+    sectionOpen: Boolean = true,
+    onToggleSection: (() -> Unit)? = null,
+    maxVisible: Int = DIRECTIONS_MAX_VISIBLE_DEFAULT,
+    overflowExpanded: Boolean = false,
+    onToggleOverflow: (() -> Unit)? = null,
+    activeDirectionId: String? = null,
     onOpen: (SessionKey) -> Unit,
     onOpenAgent: ((SessionKey) -> Unit)?,
     onOpenTodo: ((String) -> Unit)?,
@@ -2647,12 +2677,54 @@ private fun androidx.compose.foundation.lazy.LazyListScope.directionSidebarSecti
 ) {
     if (groups.directions.isEmpty()) return
     val pinnedKeys = groups.pinnedKeys
+    val sectionTally = if (!sectionOpen) {
+        directionFoldedCounts(groups.directions, groups.counts, groups.externalDirections.keys)
+    } else null
     item(key = headerKey) {
         val label = stringResource(R.string.assistant_directions)
-        if (narrowDrawer) NarrowSidebarSubHeading(label, if (headingTestTag != null) Modifier.testTag(headingTestTag) else Modifier)
-        else JSectionHeader(label, count = groups.directions.size)
+        when {
+            narrowDrawer && onToggleSection != null -> NarrowDirectionsSubHeading(
+                open = sectionOpen,
+                tally = sectionTally,
+                onToggle = onToggleSection,
+                headingTestTag = headingTestTag,
+            )
+            narrowDrawer -> NarrowSidebarSubHeading(label, if (headingTestTag != null) Modifier.testTag(headingTestTag) else Modifier)
+            onToggleSection != null -> JSectionHeader(
+                title = label,
+                modifier = if (headingTestTag != null) Modifier.testTag(headingTestTag) else Modifier,
+                count = groups.directions.size,
+                onClick = onToggleSection,
+                open = sectionOpen,
+                action = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                    ) {
+                        if (!sectionOpen && sectionTally != null && sectionTally.hasAny) {
+                            DirectionsStateTally(sectionTally, Modifier.testTag("sidebar-directions-folded-tally"))
+                        }
+                        JIcon(
+                            if (sectionOpen) PersonaIcons.collapse else PersonaIcons.expand,
+                            null,
+                            size = Tokens.Space.l,
+                            tint = PersonaTheme.palette.ink3,
+                            decorative = true,
+                        )
+                    }
+                },
+            )
+            else -> JSectionHeader(label, count = groups.directions.size)
+        }
     }
-    itemsIndexed(groups.directions, key = { _, session -> keyPrefix + session.key.path }) { index, session ->
+    if (!sectionOpen) return
+    val plan = partitionVisibleDirections(groups.directions, maxVisible, overflowExpanded, activeDirectionId)
+    val showOverflowRow = plan.hasOverflow && onToggleOverflow != null
+    val totalRows = plan.visible.size + if (showOverflowRow) 1 else 0
+    val overflowTally = if (showOverflowRow && !overflowExpanded) {
+        directionFoldedCounts(plan.hidden, groups.counts, groups.externalDirections.keys)
+    } else null
+    itemsIndexed(plan.visible, key = { _, session -> keyPrefix + session.key.path }) { index, session ->
         val external = groups.externalDirections[session.sessionId]
         val target = external?.target
         val open: (() -> Unit)? = when {
@@ -2669,7 +2741,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.directionSidebarSecti
         DirectionLeadRows(
             groups.tree?.direction(session.sessionId)?.takeUnless { it.secretary },
             groups.names[session.sessionId] ?: session.conversationTitle(conversationWords()),
-            GroupPosition.of(index, groups.directions.size), onOpenTodo, onOpenAgent, shadedPlace.takeIf { !merged },
+            GroupPosition.of(index, totalRows), onOpenTodo, onOpenAgent, shadedPlace.takeIf { !merged },
             compact = narrowDrawer, hiddenFiledKeys = pinnedKeys,
         ) { position, disclosure ->
             ConversationRow(
@@ -2688,6 +2760,21 @@ private fun androidx.compose.foundation.lazy.LazyListScope.directionSidebarSecti
                 menuEnabled = external == null, showState = external == null,
                 compact = narrowDrawer, reserveLeadingSlot = narrowDrawer,
             )
+        }
+    }
+    if (showOverflowRow) {
+        item(key = "${keyPrefix}overflow-toggle") {
+            val row: @Composable () -> Unit = {
+                DirectionsOverflowToggleRow(
+                    hiddenCount = plan.hidden.size,
+                    expanded = overflowExpanded,
+                    overflowTally = overflowTally,
+                    onToggle = requireNotNull(onToggleOverflow),
+                    narrowDrawer = narrowDrawer,
+                )
+            }
+            if (narrowDrawer) row()
+            else JGroupItem(GroupPosition.of(plan.visible.size, totalRows)) { row() }
         }
     }
 }

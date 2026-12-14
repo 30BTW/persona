@@ -28,6 +28,7 @@ internal fun settingsFormerEntryAliases(resources: Resources, page: SettingsPage
         SettingsPage.Connectors -> listOf(R.string.settings_row_mail, R.string.settings_phone_data_title, R.string.settings_sent_title, R.string.settings_row_lark)
         SettingsPage.General -> listOf(R.string.settings_language_title, R.string.settings_sidebar_pages_title,
             R.string.settings_translation_title, R.string.settings_home_about, R.string.settings_about_persona, R.string.settings_update_check)
+        SettingsPage.Appearance -> listOf(R.string.settings_directions_max_visible)
         SettingsPage.Advanced -> listOf(R.string.settings_managers_title, R.string.settings_devices_title)
         SettingsPage.Labs -> listOf(
             R.string.settings_update_v7_native_title,

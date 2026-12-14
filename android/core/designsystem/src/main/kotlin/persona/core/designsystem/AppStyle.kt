@@ -227,6 +227,28 @@ class AppStyleStore(context: Context) {
         currentSidebarConversationTree.value = enabled
     }
 
+    /**
+     * Settings › Appearance: maximum visible Directions in the sidebar before folding overflow on this device
+     * (`0` = no limit, default; key omitted from storage when at default).
+     */
+    private val currentDirectionsMaxVisible = MutableStateFlow(readDirectionsMaxVisible())
+    val directionsMaxVisible: StateFlow<Int> = currentDirectionsMaxVisible.asStateFlow()
+
+    fun setDirectionsMaxVisible(limit: Int) {
+        val normalized = normalizeDirectionsMaxVisible(limit)
+        preferences.edit().apply {
+            if (normalized == DIRECTIONS_MAX_VISIBLE_DEFAULT) remove(KEY_SIDEBAR_DIRECTIONS_MAX_VISIBLE)
+            else putInt(KEY_SIDEBAR_DIRECTIONS_MAX_VISIBLE, normalized)
+        }.apply()
+        currentDirectionsMaxVisible.value = normalized
+    }
+
+    private fun readDirectionsMaxVisible(): Int = try {
+        normalizeDirectionsMaxVisible(preferences.getInt(KEY_SIDEBAR_DIRECTIONS_MAX_VISIBLE, DIRECTIONS_MAX_VISIBLE_DEFAULT))
+    } catch (_: ClassCastException) {
+        DIRECTIONS_MAX_VISIBLE_DEFAULT
+    }
+
     private val currentTheme = MutableStateFlow(preferences.getString(KEY_THEME, null))
     val themeKey: StateFlow<String?> = currentTheme.asStateFlow()
     fun setTheme(key: String?) {
@@ -378,9 +400,19 @@ class AppStyleStore(context: Context) {
         const val KEY_AGENT_ENGINE_BADGE = "agent_engine_badge"
         const val KEY_SIDEBAR_ICON_MODE = "sidebar_icons"
         const val KEY_SIDEBAR_CONVERSATION_TREE = "sidebar_conversation_tree"
+        const val KEY_SIDEBAR_DIRECTIONS_MAX_VISIBLE = "sidebar_directions_max_visible"
         const val KEY_ASSISTANT_TOKEN_SPEED = "assistant_token_speed"
     }
 }
+
+/** Default maximum visible Directions in the sidebar (`0` = no limit, no automatic overflow folding). */
+const val DIRECTIONS_MAX_VISIBLE_DEFAULT = 0
+
+/** Standard presets for Settings › Appearance › Directions in the sidebar. */
+val DIRECTIONS_MAX_VISIBLE_PRESETS: List<Int> = listOf(0, 3, 5, 8, 10)
+
+/** Normalizes any non-positive limit to [DIRECTIONS_MAX_VISIBLE_DEFAULT] (`0` = no limit). */
+fun normalizeDirectionsMaxVisible(value: Int): Int = if (value > 0) value else DIRECTIONS_MAX_VISIBLE_DEFAULT
 
 val LocalAppStyleStore = staticCompositionLocalOf<AppStyleStore?> { null }
 

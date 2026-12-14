@@ -91,6 +91,7 @@ fun AppearanceSettings(modifier: Modifier = Modifier, agentsDisplay: AgentListDi
         JSectionHeader(stringResource(R.string.settings_icons_and_navigation))
         SidebarOptions(store)
         SidebarIconOptions(store)
+        SidebarDirectionsOption(store)
         Spacer(Modifier.height(Tokens.Space.m))
         SidebarConversationTreeOption(store)
         Spacer(Modifier.height(Tokens.Space.m))
