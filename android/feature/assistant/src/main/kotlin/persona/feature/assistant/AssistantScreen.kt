@@ -2530,10 +2530,13 @@ internal fun AssistantDrawer(
             // Every other chat is under one "All chats" row, which opens the list in place (a search lists what it finds
             // at once instead; the drawer's search finds every conversation either way).
             val searching = query.isNotBlank()
-            if (!searching && allChats.isNotEmpty()) item(key = "all-chats") {
-                val label = pluralStringResource(R.plurals.assistant_show_all_recent, allChats.size, allChats.size)
-                if (narrowDrawer) NarrowSidebarUtilityRow(label, if (showAllChats) PersonaIcons.expand else PersonaIcons.groupChat, { showAllChats = !showAllChats }, Modifier.testTag("sidebar-all-chats"))
-                else JGroupItem(GroupPosition.Single) { DrawerItem(label, if (showAllChats) PhIcons.CaretDown else PhIcons.ChatsCircle, onClick = { showAllChats = !showAllChats }) }
+            if (!searching && (allChats.isNotEmpty() || groups.unarchivedChatCount != null)) item(key = "all-chats") {
+                AllChatsSidebarRow(
+                    narrowDrawer = narrowDrawer,
+                    expanded = showAllChats && allChats.isNotEmpty(),
+                    unarchivedChatCount = groups.unarchivedChatCount,
+                    onClick = { if (allChats.isNotEmpty() || showAllChats) showAllChats = !showAllChats },
+                )
             }
             if (searching || showAllChats) itemsIndexed(allChats, key = { _, session -> session.key.path }) { index, session ->
                 ordinaryRow(session, GroupPosition.of(index, allChats.size), othersHaveDisclosure, false)
@@ -3050,8 +3053,82 @@ private fun MainConversationRow(main: Session?, selected: Boolean, hasMain: Bool
 }
 
 @Composable
+private fun AllChatsSidebarRow(
+    narrowDrawer: Boolean,
+    expanded: Boolean,
+    unarchivedChatCount: Int?,
+    onClick: () -> Unit,
+) {
+    val label = stringResource(R.string.assistant_all_chats)
+    val countDescription = unarchivedChatCount?.let {
+        pluralStringResource(R.plurals.assistant_unarchived_chat_count, it, it)
+    }
+    if (narrowDrawer) {
+        NarrowSidebarUtilityRow(
+            title = label,
+            icon = if (expanded) PersonaIcons.expand else PersonaIcons.groupChat,
+            onClick = onClick,
+            modifier = Modifier.testTag("sidebar-all-chats"),
+            trailingCount = unarchivedChatCount,
+            trailingCountDescription = countDescription,
+            trailingCountTestTag = "sidebar-all-chats-total",
+        )
+    } else {
+        JGroupItem(GroupPosition.Single) {
+            DrawerItem(
+                title = label,
+                icon = if (expanded) PhIcons.CaretDown else PhIcons.ChatsCircle,
+                trailingCount = unarchivedChatCount,
+                trailingCountDescription = countDescription,
+                trailingCountTestTag = "sidebar-all-chats-total",
+                modifier = Modifier.testTag("sidebar-all-chats"),
+                onClick = onClick,
+            )
+        }
+    }
+}
+
+@Composable
 private fun DrawerItem(title: String, icon: PhIcon, onClick: () -> Unit, selected: Boolean = false) {
     JRow(title, leadingIcon = icon, onClick = onClick, selected = selected)
+}
+
+@Composable
+private fun DrawerItem(
+    title: String,
+    icon: PhIcon,
+    trailingCount: Int?,
+    trailingCountDescription: String?,
+    trailingCountTestTag: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+) {
+    val palette = PersonaTheme.palette
+    JRow(
+        title = title,
+        modifier = modifier,
+        leadingIcon = icon,
+        onClick = onClick,
+        selected = selected,
+        chevron = true,
+        trailing = trailingCount?.let { count ->
+            {
+                Text(
+                    text = count.toString(),
+                    modifier = Modifier
+                        .then(if (trailingCountTestTag != null) Modifier.testTag(trailingCountTestTag) else Modifier)
+                        .semantics {
+                            if (trailingCountDescription != null) contentDescription = trailingCountDescription
+                        },
+                    style = PersonaTheme.type.micro,
+                    color = palette.ink2,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        },
+    )
 }
 
 @Composable

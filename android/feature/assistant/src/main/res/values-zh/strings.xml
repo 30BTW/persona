@@ -180,8 +180,9 @@
     <string name="assistant_source_mail">邮件</string>
     <string name="assistant_needs_you_agent">Agent</string>
     <string name="assistant_pair_first">请先配对 hub</string>
-    <plurals name="assistant_show_all_recent">
-        <item quantity="other">全部对话（%1$d）</item>
+    <string name="assistant_all_chats">全部对话</string>
+    <plurals name="assistant_unarchived_chat_count">
+        <item quantity="other">%1$d 个未归档对话</item>
     </plurals>
     <plurals name="assistant_needs_you_more">
         <item quantity="other">还有 %1$d 件在收件箱</item>

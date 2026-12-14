@@ -184,9 +184,10 @@
     <string name="assistant_source_mail">Email</string>
     <string name="assistant_needs_you_agent">Agent</string>
     <string name="assistant_pair_first">Pair a hub first</string>
-    <plurals name="assistant_show_all_recent">
-        <item quantity="one">All chats (%1$d)</item>
-        <item quantity="other">All chats (%1$d)</item>
+    <string name="assistant_all_chats">All chats</string>
+    <plurals name="assistant_unarchived_chat_count">
+        <item quantity="one">%1$d unarchived chat</item>
+        <item quantity="other">%1$d unarchived chats</item>
     </plurals>
     <plurals name="assistant_needs_you_more">
         <item quantity="one">%1$d more in Inbox</item>

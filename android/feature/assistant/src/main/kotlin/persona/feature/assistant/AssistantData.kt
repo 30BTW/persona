@@ -57,6 +57,8 @@ internal data class ConversationGroups(
     val pinnedIds: Set<String> = pinned.mapTo(HashSet()) { it.sessionId },
     /** True only when the live hub + selected manager support ordinary conversation pins (#31269). */
     val conversationPinsSupported: Boolean = false,
+    /** Server-authoritative unarchived Persona chat total (`sidebar.unarchived_chat_count`, #26180); null when omitted. */
+    val unarchivedChatCount: Int? = null,
 ) {
     val conversationHomes get() = tree?.takeIf { conversationTreeEnabled && it.conversationHomes }
 
@@ -230,6 +232,7 @@ internal fun conversationGroups(
         pinned = pinned,
         pinnedIds = pinnedIds,
         conversationPinsSupported = filtered.conversationPinsSupported,
+        unarchivedChatCount = filtered.sidebarUnarchivedChatCount,
     )
 }
 

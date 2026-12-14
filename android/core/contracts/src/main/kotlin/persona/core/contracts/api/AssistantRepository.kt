@@ -74,6 +74,12 @@ data class AssistantSnapshot(
     val conversationPins: List<ConversationPin> = emptyList(),
     /** True only when the live hub and selected manager advertise `conversation_pins_supported: true` (#31269). */
     val conversationPinsSupported: Boolean = false,
+    /**
+     * Server-authoritative count of unarchived Persona chats for this manager (`sidebar.unarchived_chat_count` on
+     * `GET /api/v1/assistant` and `assistant_settings` pushes, #26180). Explicit `0` is preserved; `null` when omitted
+     * by an older hub or before the current manager responds.
+     */
+    val sidebarUnarchivedChatCount: Int? = null,
 ) {
     /**
      * What each current leader's row shows (the tree's `running` and `counts.needs_you`, #4352, #6626), by conversation

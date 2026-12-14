@@ -226,7 +226,7 @@ class AssistantDrawerShotsTest {
         rule.onNodeWithText("方向").assertExists()
         rule.onNodeWithText("周报草稿").assertExists()
         rule.onAllNodesWithText("整理收件箱").assertCountEquals(0)
-        rule.onNodeWithText("全部对话（2）").performScrollTo().performClick()
+        rule.onNodeWithText("全部对话").performScrollTo().performClick()
         rule.onNodeWithText("整理收件箱").assertExists()
         for (s in AppStyle.entries) for (d in listOf(false, true)) {
             style = s; dark = d
@@ -308,7 +308,7 @@ class AssistantDrawerShotsTest {
                     onArchive = { archived = it })
             }
         }
-        rule.onNodeWithText("全部对话（1）").performClick()
+        rule.onNodeWithText("全部对话").performClick()
         // In the narrow drawer, long-pressing the header main button opens the main conversation's action sheet.
         rule.onNodeWithTag("sidebar-header-main").performTouchInput { longClick() }
         rule.onNodeWithText("拷贝会话 ID").assertExists()
@@ -397,7 +397,7 @@ class AssistantDrawerShotsTest {
             capture("drawer-leaders-${s.name.lowercase()}-${if (d) "dark" else "light"}")
         }
         style = AppStyle.Glass; dark = false
-        rule.onNodeWithText("全部对话（2）").performClick()
+        rule.onNodeWithText("全部对话").performClick()
         rule.onNodeWithText("整理收件箱").assertExists()
         capture("drawer-all-chats-glass-light")
     }
@@ -746,7 +746,7 @@ class AssistantDrawerShotsTest {
         }
         val top = { text: String -> rule.onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top }
         rule.onNodeWithText("最近").assertExists()
-        assertTrue("方向 › 最近 › 全部对话", top("方向") < top("最近") && top("最近") < top("整理收件箱") && top("周末去哪儿") < top("全部对话（3）"))
+        assertTrue("方向 › 最近 › 全部对话", top("方向") < top("最近") && top("最近") < top("整理收件箱") && top("周末去哪儿") < top("全部对话"))
         rule.onNodeWithText("收件箱分身").assertExists()
         rule.onNodeWithContentDescription("收件箱", useUnmergedTree = true).assertExists()
         for (s in AppStyle.entries) for (d in listOf(false, true)) {
@@ -807,8 +807,8 @@ class AssistantDrawerShotsTest {
         assertRowMark("Leader chat", "定时任务")
         groups = groups.copy(recent = emptyList(), directions = emptyList())
         rule.waitForIdle()
-        rule.onNodeWithText("全部对话（7）").performScrollTo().performClick()
-        val allChatsBottom = rule.onNodeWithText("全部对话（7）").fetchSemanticsNode().boundsInRoot.bottom
+        rule.onNodeWithText("全部对话").performScrollTo().performClick()
+        val allChatsBottom = rule.onNodeWithText("全部对话").fetchSemanticsNode().boundsInRoot.bottom
         assertMarks(below = allChatsBottom) // Every expanded All chats row.
         query = "chat"
         groups = groups.copy(directions = listOf(lead))
@@ -840,7 +840,7 @@ class AssistantDrawerShotsTest {
         // not among the user's recent chats; under All chats, which lists it with the scheduled task's conversation
         rule.onNodeWithText("后台督办").assertDoesNotExist()
         rule.onNodeWithText("每日早报").assertDoesNotExist() // the scheduled task's chat left Recent too (#6228)
-        rule.onNodeWithText("全部对话（4）").performClick()
+        rule.onNodeWithText("全部对话").performClick()
         rule.onNodeWithText("后台督办").assertExists()
         rule.onAllNodesWithText("每日早报").assertCountEquals(1) // All chats only now, with the same Scheduled mark.
         rule.onAllNodesWithText("Background supervisor").assertCountEquals(0)

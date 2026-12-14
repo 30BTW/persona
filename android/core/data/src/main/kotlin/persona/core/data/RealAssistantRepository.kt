@@ -15,6 +15,7 @@ import persona.core.contracts.HeldAgentMessage
 import persona.core.contracts.Hello
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.mergeUndeliveredMessages
+import persona.core.contracts.parseSidebarUnarchivedChatCount
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
@@ -67,6 +68,7 @@ class RealAssistantRepository(
     private val mutationVersions = mutableMapOf<String, Long>()
     private val appliedVersions = mutableMapOf<String, Long>()
     private val settingsVersions = mutableMapOf<String, Long>()
+    private val sidebarVersions = mutableMapOf<String, Long>()
     private val activeRefreshes = mutableMapOf<Long, ActiveRefresh>()
     private var archiveIntentVersion = 0L
     private val pendingArchives = mutableMapOf<String, MutableMap<SessionKey, PendingArchive>>()
@@ -143,6 +145,7 @@ class RealAssistantRepository(
                 leaders,
             ),
             conversationPinsSupported = data.strictBooleanOrNull("conversation_pins_supported") == true,
+            sidebarUnarchivedChatCount = parseSidebarUnarchivedChatCount(data),
         )
     }
 
@@ -216,6 +219,7 @@ class RealAssistantRepository(
                         decode(data, request).copy(
                             collaborationRoles = null,
                             conversationPinsSupported = false,
+                            sidebarUnarchivedChatCount = null,
                         ),
                     )
                     cached[request.key] = snapshot
@@ -263,20 +267,22 @@ class RealAssistantRepository(
             }
         }
         scope.launch {
-            events.filterIsInstance<AssistantSettingsChangedEvent>().mapNotNull { event ->
-                val transport = connection.current.value ?: return@mapNotNull null
-                val request = Request(transport, AssistantManagerChoice.current.value)
-                val owner = event.manager?.takeIf(String::isNotBlank)
-                request.takeIf { if (owner == null) it.manager == null else it.owner == owner }
-            }.collectLatest { request ->
-                try {
-                    refreshAssistantSettings(request)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Logger.getLogger(RealAssistantRepository::class.java.name).log(Level.WARNING, "Assistant settings refresh failed", e)
+            events.filterIsInstance<AssistantSettingsChangedEvent>()
+                .filterNot { it.isSidebarUpdate }
+                .mapNotNull { event ->
+                    val transport = connection.current.value ?: return@mapNotNull null
+                    val request = Request(transport, AssistantManagerChoice.current.value)
+                    val owner = event.manager?.takeIf(String::isNotBlank)
+                    request.takeIf { if (owner == null) it.manager == null else it.owner == owner }
+                }.collectLatest { request ->
+                    try {
+                        refreshAssistantSettings(request)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Logger.getLogger(RealAssistantRepository::class.java.name).log(Level.WARNING, "Assistant settings refresh failed", e)
+                    }
                 }
-            }
         }
         scope.launch {
             events.collect { event ->
@@ -285,6 +291,7 @@ class RealAssistantRepository(
                         refreshDirections()
                         if (event is Hello) detailRefreshes.trySend(Unit)
                     }
+                    is AssistantSettingsChangedEvent -> if (event.isSidebarUpdate) applySidebarTotal(event)
                     is SessionRowEvent -> applyCompleteRow(event.session)
                     is SessionsListEvent -> {
                         val needsRefresh = lock.withLock {
@@ -319,6 +326,8 @@ class RealAssistantRepository(
                 refreshJob?.cancel()
                 if (request == null) lock.withLock {
                     restoredScope = null
+                    sidebarVersions.clear()
+                    cached.replaceAll { _, snap -> snap.copy(sidebarUnarchivedChatCount = null) }
                     clearAllPendingArchives()
                     publish(AssistantSnapshot())
                     currentPins.value = emptySet()
@@ -646,6 +655,24 @@ class RealAssistantRepository(
         }
     }
 
+    private suspend fun applySidebarTotal(event: AssistantSettingsChangedEvent) {
+        val count = event.sidebarUnarchivedChatCount ?: return
+        lock.withLock {
+            val transport = connection.current.value ?: return
+            val choice = AssistantManagerChoice.current.value
+            val request = Request(transport, choice)
+            if (restoredScope != request.key || base.managerId != request.owner) return
+            val owner = event.manager?.takeIf(String::isNotBlank)
+            val matches = if (owner == null) request.manager == null else request.owner == owner
+            if (!matches) return
+            sidebarVersions[request.key] = ++refreshVersion
+            if (base.sidebarUnarchivedChatCount == count) return
+            val updated = base.copy(sidebarUnarchivedChatCount = count)
+            cached[request.key] = updated
+            publish(updated)
+        }
+    }
+
     private suspend fun refreshAssistantSettings(request: Request) {
         val version = lock.withLock {
             if (!selected(request) || restoredScope != request.key) return
@@ -687,6 +714,11 @@ class RealAssistantRepository(
                 agentsHighlights = if ("agents_highlights" in data) fresh.agentsHighlights else base.agentsHighlights,
                 visualAnswersDensity = if ("visual_answers_density" in data) fresh.visualAnswersDensity else base.visualAnswersDensity,
                 intelligentUiV1 = if ("intelligent_ui_v1" in data) fresh.intelligentUiV1 else base.intelligentUiV1,
+                sidebarUnarchivedChatCount = if ((sidebarVersions[request.key] ?: 0L) > version) {
+                    base.sidebarUnarchivedChatCount
+                } else {
+                    fresh.sidebarUnarchivedChatCount
+                },
             )
             updateAssistantArchiveConvergence(request.key, nextConversations)
             val updated = applyPendingArchives(request.key, rawUpdated)
@@ -924,6 +956,7 @@ class RealAssistantRepository(
                         } else {
                             updateAssistantArchiveConvergence(request.key, fresh.conversations)
                             val newerSettings = (settingsVersions[request.key] ?: 0L) > version
+                            val newerSidebar = newerSettings || (sidebarVersions[request.key] ?: 0L) > version
                             val directionInfo = if (info.read?.canApply() == false) {
                                 LeaderInfo(base.leaders, base.directionNames, base.directionTree, base.externalDirections)
                             } else {
@@ -957,6 +990,7 @@ class RealAssistantRepository(
                                 agentsHighlights = if (newerSettings) base.agentsHighlights else fresh.agentsHighlights,
                                 visualAnswersDensity = if (newerSettings) base.visualAnswersDensity else fresh.visualAnswersDensity,
                                 intelligentUiV1 = if (newerSettings) base.intelligentUiV1 else fresh.intelligentUiV1,
+                                sidebarUnarchivedChatCount = if (newerSidebar) base.sidebarUnarchivedChatCount else fresh.sidebarUnarchivedChatCount,
                             )
                             val snapshot = applyPendingArchives(request.key, rawSnapshot)
                             pruneConvergedArchives(request.key)
@@ -1203,7 +1237,7 @@ private fun withDirectionCache(
     rewriteConversations: Boolean = false,
 ): JsonObject = buildJsonObject {
     data.forEach { (key, value) ->
-        if (key == "pinned_conversations" || key == "conversation_pins_supported") return@forEach
+        if (key == "pinned_conversations" || key == "conversation_pins_supported" || key == "sidebar") return@forEach
         if (!rewriteConversations || key != "conversations") put(key, value)
     }
     if (rewriteConversations) {
