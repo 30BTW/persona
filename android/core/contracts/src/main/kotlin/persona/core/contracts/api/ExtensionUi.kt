@@ -49,6 +49,8 @@ import persona.core.contracts.generated.ExtensionScenePin
 import persona.core.contracts.generated.ExtensionSceneShape
 import persona.core.contracts.generated.ExtensionTableCellStyle
 import persona.core.contracts.generated.ExtensionUIGroup
+import persona.core.contracts.generated.ExtensionUIUpload
+import java.io.InputStream
 
 /**
  * An extension's declarative UI (docs/extensions/extensions.md "Declarative UI"): the extension never runs code in the app; it answers with a
@@ -82,6 +84,32 @@ interface ExtensionUi {
         extension: String, ui: String, action: String, context: ExtensionUiContext? = null, state: String? = null,
         values: Map<String, String>? = null,
     ): ExtensionUiResult
+
+    /**
+     * The same with finished [uploads] ids for an action declaring `upload = true`
+     * (`docs/extensions/extensions.md` "Files from the user").
+     */
+    suspend fun uiAction(
+        extension: String, ui: String, action: String, context: ExtensionUiContext? = null, state: String? = null,
+        values: Map<String, String>? = null, uploads: List<String>?,
+    ): ExtensionUiResult = if (uploads.isNullOrEmpty()) {
+        uiAction(extension, ui, action, context, state, values)
+    } else {
+        throw UnsupportedOperationException("uiAction with uploads")
+    }
+
+    /**
+     * Streams [files] to the manager in chunks bounded by the server's `chunk_bytes`
+     * (`POST /api/v1/extensions/{id}/-/ui/{ui}/uploads`, `PUT /api/v1/extensions/{id}/-/uploads/{upload}?offset=N`)
+     * and returns the finished upload IDs in order. On failure or cancellation, drops started uploads via
+     * `DELETE /api/v1/extensions/{id}/-/uploads/{upload}` before rethrowing.
+     */
+    suspend fun uploadUiFiles(
+        extension: String,
+        ui: String,
+        files: List<ExtensionUploadInput>,
+        onProgress: (ExtensionUploadProgress) -> Unit = {},
+    ): List<String> = throw UnsupportedOperationException("uploadUiFiles")
 
     /**
      * `GET /api/v1/extensions/{id}/-/image/{token}` (UI version 6): a picture an extension serves itself (`ui.image`), at
@@ -125,7 +153,34 @@ data class ExtensionUiPlace(
     @SerialName("icon_color") val iconColor: String? = null,
     @SerialName("web_bundle") val webBundle: persona.core.contracts.generated.ExtensionWebBundle? = null,
     @SerialName("fallback_ui") val fallbackUi: String? = null,
+    /** Files a button of this page (`action.upload`) may take from the user (`docs/extensions/extensions.md`). */
+    val upload: ExtensionUIUpload? = null,
 )
+
+/**
+ * One local file selected by the user for an extension page's `action.upload`.
+ * Bytes are streamed lazily from [openInput] and never buffered whole in memory.
+ */
+data class ExtensionUploadInput(
+    val name: String,
+    val size: Long,
+    val openInput: () -> InputStream,
+)
+
+/** Streaming upload progress across one or more user-picked files. */
+data class ExtensionUploadProgress(
+    val fileName: String,
+    val fileIndex: Int,
+    val fileCount: Int,
+    val sentBytes: Long,
+    val totalBytes: Long,
+) {
+    val fraction: Float
+        get() = if (totalBytes > 0L) (sentBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f) else 1f
+
+    val percent: Int
+        get() = if (totalBytes > 0L) ((sentBytes.toDouble() / totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100) else 100
+}
 
 /**
  * Where a view is drawn and for whom (docs/extensions/extensions.md "UI slots" "Context"): a launcher's page names the launcher and its
@@ -699,6 +754,8 @@ data class ExtensionViewAction(
     val values: Map<String, String>? = null,
     /** UI version 14: zero-roundtrip local DataModel mutation map (`set`). */
     val set: Map<String, JsonElement>? = null,
+    /** Ask the user for files matching the page's `upload` declaration, upload them, and send the action with their IDs. */
+    val upload: Boolean = false,
     val copy: ExtensionCopyAction? = null,
 )
 

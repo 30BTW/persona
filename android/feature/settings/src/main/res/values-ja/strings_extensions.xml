@@ -482,4 +482,16 @@
     <string name="settings_ext_client_only">%1$s のみ</string>
     <string name="settings_ext_client_unavailable">拡張機能のページは対応端末で開いてください。拡張機能の管理はここから行えます。</string>
     <string name="settings_ext_view_unsupported_client">この端末では、この拡張機能の画面を開けません。</string>
+    <string name="settings_ext_upload_unavailable">ここではこのページにファイルをアップロードできません</string>
+    <string name="settings_ext_upload_wrong_type">%1$s はこのページが受け取る種類ではありません（%2$s）</string>
+    <string name="settings_ext_upload_too_large">%1$s は %2$s を超えています</string>
+    <string name="settings_ext_upload_failed">アップロードできませんでした：%1$s</string>
+    <string name="settings_ext_uploading">%1$s をアップロード中… %2$d%%</string>
+    <string name="settings_ext_upload_bytes_single">%1$s / %2$s</string>
+    <string name="settings_ext_upload_bytes_multi">ファイル %1$d / %2$d・%3$s / %4$s</string>
+    <string name="settings_ext_upload_no_picker">この端末で利用できるファイル選択アプリがありません</string>
+    <string name="settings_ext_upload_unreadable">選択したファイルを読み込めませんでした</string>
+    <plurals name="settings_ext_upload_too_many">
+        <item quantity="other">一度に選べるのは %1$d ファイルまでです</item>
+    </plurals>
 </resources>

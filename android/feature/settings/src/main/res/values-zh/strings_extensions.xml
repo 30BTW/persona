@@ -482,4 +482,16 @@
     <string name="settings_ext_client_only">仅支持%1$s</string>
     <string name="settings_ext_client_unavailable">请在支持的设备上打开扩展页面。你仍可在此管理扩展。</string>
     <string name="settings_ext_view_unsupported_client">此设备无法打开这个扩展界面。</string>
+    <string name="settings_ext_upload_unavailable">这里不能给这个页面上传文件</string>
+    <string name="settings_ext_upload_wrong_type">%1$s 不是这个页面接收的类型（%2$s）</string>
+    <string name="settings_ext_upload_too_large">%1$s 超过了 %2$s</string>
+    <string name="settings_ext_upload_failed">上传失败：%1$s</string>
+    <string name="settings_ext_uploading">正在上传 %1$s… %2$d%%</string>
+    <string name="settings_ext_upload_bytes_single">%1$s / %2$s</string>
+    <string name="settings_ext_upload_bytes_multi">第 %1$d / %2$d 个文件 · %3$s / %4$s</string>
+    <string name="settings_ext_upload_no_picker">此设备上没有可用的文件选择器</string>
+    <string name="settings_ext_upload_unreadable">无法读取所选文件</string>
+    <plurals name="settings_ext_upload_too_many">
+        <item quantity="other">一次最多选 %1$d 个文件</item>
+    </plurals>
 </resources>

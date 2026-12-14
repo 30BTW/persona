@@ -499,4 +499,17 @@
     <string name="settings_ext_client_only">%1$s only</string>
     <string name="settings_ext_client_unavailable">Open the extension’s pages on a supported device. You can still manage it here.</string>
     <string name="settings_ext_view_unsupported_client">This extension view isn’t available on this device.</string>
+    <string name="settings_ext_upload_unavailable">This page can\'t take files here</string>
+    <string name="settings_ext_upload_wrong_type">%1$s isn\'t one of the types this page takes (%2$s)</string>
+    <string name="settings_ext_upload_too_large">%1$s is larger than %2$s</string>
+    <string name="settings_ext_upload_failed">Couldn\'t upload: %1$s</string>
+    <string name="settings_ext_uploading">Uploading %1$s… %2$d%%</string>
+    <string name="settings_ext_upload_bytes_single">%1$s / %2$s</string>
+    <string name="settings_ext_upload_bytes_multi">File %1$d of %2$d · %3$s / %4$s</string>
+    <string name="settings_ext_upload_no_picker">No file picker is available on this device</string>
+    <string name="settings_ext_upload_unreadable">Couldn\'t read the selected file</string>
+    <plurals name="settings_ext_upload_too_many">
+        <item quantity="one">Choose at most %1$d file</item>
+        <item quantity="other">Choose at most %1$d files</item>
+    </plurals>
 </resources>

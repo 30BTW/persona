@@ -29,6 +29,8 @@ import persona.core.contracts.api.ExtensionUiNotFound
 import persona.core.contracts.api.ExtensionUiPlace
 import persona.core.contracts.api.ExtensionUiResult
 import persona.core.contracts.api.ExtensionUiUnsupported
+import persona.core.contracts.api.ExtensionUploadInput
+import persona.core.contracts.api.ExtensionUploadProgress
 import persona.core.contracts.api.ExtensionView
 import persona.core.contracts.api.ExtensionQuickPrompt
 import persona.core.contracts.api.ExtensionTheme
@@ -36,9 +38,15 @@ import persona.core.contracts.api.ExtensionTriageTemplate
 import persona.core.contracts.generated.ExtensionAlertCategories
 import kotlinx.serialization.KSerializer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
@@ -47,6 +55,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -56,6 +65,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSink
+import java.io.IOException
+import kotlin.coroutines.coroutineContext
 
 /**
  * Settings › Extensions over the pairing's connection (docs/extensions/extensions.md "Hub API"). The hub's own routes are under the
@@ -66,7 +78,7 @@ import okhttp3.Response
  * (`plugins`, `plugin`, `plugin_name`): [legacy] is that hub (its hello has no `extensions` feature). The types read both.
  */
 class HttpExtensionManagement internal constructor(
-    private val request: suspend (String, String, RequestBody?, Long?) -> Response,
+    private val request: suspend (String, String, RequestBody?, Long?, Long?) -> Response,
     override val available: Flow<Boolean> = flowOf(true),
     /** The app's side of every view's context: time zone, language, platform, UI version (read on each call). */
     private val device: () -> ExtensionUiContext = { deviceContext() },
@@ -78,13 +90,25 @@ class HttpExtensionManagement internal constructor(
     private val discover: (suspend (String, Map<String, String>) -> Response)? = null,
 ) : ExtensionManagement {
     internal constructor(
+        request: suspend (String, String, RequestBody?, Long?) -> Response,
+        available: Flow<Boolean> = flowOf(true),
+        device: () -> ExtensionUiContext = { deviceContext() },
+        legacy: Boolean = false,
+        streamConnection: OkHttpHubConnection? = null,
+        iconBase: () -> String? = { streamConnection?.route?.value?.endpoint?.url },
+        webBundleCapable: Boolean = false,
+        discover: (suspend (String, Map<String, String>) -> Response)? = null,
+    ) : this({ path, method, body, readTimeout, _ -> request(path, method, body, readTimeout) }, available, device, legacy,
+        streamConnection, iconBase, webBundleCapable, discover)
+
+    internal constructor(
         request: suspend (String, String, RequestBody?) -> Response,
         available: Flow<Boolean> = flowOf(true),
         device: () -> ExtensionUiContext = { deviceContext() },
         legacy: Boolean = false,
         streamConnection: OkHttpHubConnection? = null,
         iconBase: () -> String? = { streamConnection?.route?.value?.endpoint?.url },
-    ) : this({ path, method, body, _ -> request(path, method, body) }, available, device, legacy, streamConnection, iconBase)
+    ) : this({ path, method, body, _, _ -> request(path, method, body) }, available, device, legacy, streamConnection, iconBase)
 
     override val nativeStream = streamConnection?.let { connection ->
         extensionStreamBindings(connection) { "paired" to "primary" }
@@ -95,10 +119,23 @@ class HttpExtensionManagement internal constructor(
         }
     } else flowOf(null)
 
-    constructor(connection: OkHttpHubConnection, available: Flow<Boolean>, legacy: Boolean = false, webBundleCapable: Boolean = false) : this({ path, method, body, timeout ->
-        connection.request(path, method, body, buffered = !persona.core.contracts.api.ExtensionIconPath.matches(path), readTimeoutSeconds = timeout)
-    }, available, legacy = legacy, streamConnection = connection, webBundleCapable = webBundleCapable,
-        discover = { path, headers -> connection.request(path, headers = headers) })
+    constructor(connection: OkHttpHubConnection, available: Flow<Boolean>, legacy: Boolean = false, webBundleCapable: Boolean = false) : this(
+        request = { path, method, body, readTimeout, writeTimeout ->
+            connection.request(
+                path = path,
+                method = method,
+                body = body,
+                buffered = !persona.core.contracts.api.ExtensionIconPath.matches(path),
+                readTimeoutSeconds = readTimeout,
+                writeTimeoutSeconds = writeTimeout,
+            )
+        },
+        available = available,
+        legacy = legacy,
+        streamConnection = connection,
+        webBundleCapable = webBundleCapable,
+        discover = { path, headers -> connection.request(path, headers = headers) },
+    )
 
     private val base = if (legacy) "api/v1/plugins" else "api/v1/extensions"
 
@@ -199,7 +236,117 @@ class HttpExtensionManagement internal constructor(
 
     override suspend fun uiAction(
         extension: String, ui: String, action: String, context: ExtensionUiContext?, state: String?, values: Map<String, String>?,
-    ): ExtensionUiResult = read(uiCall(extension, ui, uiBody(extension, ui, context, state, action, values)), ExtensionUiResult.serializer())
+    ): ExtensionUiResult = uiAction(extension, ui, action, context, state, values, uploads = null)
+
+    override suspend fun uiAction(
+        extension: String, ui: String, action: String, context: ExtensionUiContext?, state: String?, values: Map<String, String>?,
+        uploads: List<String>?,
+    ): ExtensionUiResult = read(uiCall(extension, ui, uiBody(extension, ui, context, state, action, values, uploads)), ExtensionUiResult.serializer())
+
+    /**
+     * Streams user-picked [files] to the manager in chunks bounded by the server's `chunk_bytes`
+     * (`docs/extensions/extensions.md` "Files from the user", #29546). A hub that accepts uploads always serves
+     * `/api/v1/extensions/{id}/-`, regardless of legacy feature flags. Bytes are streamed through a fixed 64 KiB
+     * buffer and never loaded whole into memory; on failure or cancellation any started uploads are deleted.
+     */
+    override suspend fun uploadUiFiles(
+        extension: String,
+        ui: String,
+        files: List<ExtensionUploadInput>,
+        onProgress: (ExtensionUploadProgress) -> Unit,
+    ): List<String> {
+        require(extension.matches(ExtensionId)) { "Invalid extension id" }
+        require(ui.matches(ExtensionId)) { "Invalid id" }
+        if (files.isEmpty()) return emptyList()
+        return withContext(Dispatchers.IO) {
+            val totalBytes = files.sumOf { it.size.coerceAtLeast(0L) }
+            val createdIds = mutableListOf<String>()
+            var sentBytes = 0L
+            try {
+                for ((index, file) in files.withIndex()) {
+                    ensureActive()
+                    require(file.size >= 0L) { "Upload file size must be non-negative" }
+                    onProgress(ExtensionUploadProgress(file.name, index, files.size, sentBytes, totalBytes))
+                    val startedBody = parse(
+                        call(
+                            path = uploadPath(extension, "-", "ui", ui, "uploads"),
+                            method = "POST",
+                            body = buildJsonObject {
+                                put("name", file.name)
+                                put("size", file.size)
+                            },
+                            readTimeoutSeconds = UI_READ_TIMEOUT_SECONDS,
+                        ),
+                    ) as? JsonObject ?: throw HubFailure(HubError.Protocol)
+                    val uploadId = startedBody.stringField("id")?.takeIf { UploadId.matches(it) }
+                        ?: throw HubFailure(HubError.Protocol)
+                    createdIds += uploadId
+                    val chunkBytes = maxOf((startedBody["chunk_bytes"] as? JsonPrimitive)?.intOrNull ?: 0, MIN_UPLOAD_CHUNK_BYTES)
+                    if (file.size > 0L) {
+                        file.openInput().use { input ->
+                            var offset = 0L
+                            while (offset < file.size) {
+                                ensureActive()
+                                val chunkLen = minOf(chunkBytes.toLong(), file.size - offset)
+                                val chunkStartSent = sentBytes
+                                val job = coroutineContext[Job]
+                                val body = object : RequestBody() {
+                                    override fun contentType() = octetStream
+                                    override fun contentLength(): Long = chunkLen
+                                    override fun isOneShot(): Boolean = true
+                                    override fun writeTo(sink: BufferedSink) {
+                                        val buffer = ByteArray(UPLOAD_STREAM_BUFFER_BYTES)
+                                        var written = 0L
+                                        while (written < chunkLen) {
+                                            if (job != null && !job.isActive) throw IOException("Upload cancelled")
+                                            val toRead = minOf(chunkLen - written, buffer.size.toLong()).toInt()
+                                            val read = input.read(buffer, 0, toRead)
+                                            if (read < 0) throw IOException("Unexpected end of file before declared size")
+                                            if (read == 0) continue
+                                            sink.write(buffer, 0, read)
+                                            written += read
+                                            onProgress(
+                                                ExtensionUploadProgress(
+                                                    fileName = file.name,
+                                                    fileIndex = index,
+                                                    fileCount = files.size,
+                                                    sentBytes = (chunkStartSent + written).coerceAtMost(totalBytes),
+                                                    totalBytes = totalBytes,
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                                val chunkPath = "${uploadPath(extension, "-", "uploads", uploadId)}?offset=$offset"
+                                request(chunkPath, "PUT", body, UPLOAD_CHUNK_TIMEOUT_SECONDS, UPLOAD_CHUNK_TIMEOUT_SECONDS).use { response ->
+                                    if (!response.isSuccessful) throw HubFailure.from(response)
+                                    val raw = response.body?.string().orEmpty()
+                                    if (raw.isNotBlank()) parse(raw)
+                                }
+                                offset += chunkLen
+                                sentBytes = (chunkStartSent + chunkLen).coerceAtMost(totalBytes)
+                                onProgress(ExtensionUploadProgress(file.name, index, files.size, sentBytes, totalBytes))
+                            }
+                        }
+                    }
+                }
+                createdIds.toList()
+            } catch (failure: Throwable) {
+                if (createdIds.isNotEmpty()) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        withTimeoutOrNull(UPLOAD_CLEANUP_TIMEOUT_MILLIS) {
+                            for (uploadId in createdIds) {
+                                val _ = runCatching {
+                                    request(uploadPath(extension, "-", "uploads", uploadId), "DELETE", null, null, null).close()
+                                }
+                            }
+                        }
+                    }
+                }
+                throw failure
+            }
+        }
+    }
 
     /** Resolve only an exact icon route on the current connection, retaining its raw path for validation. */
     override fun iconPath(value: String): String? {
@@ -222,7 +369,7 @@ class HttpExtensionManagement internal constructor(
     /** Catalog icons have their own allowlist; the signed ui.image route stays unchanged. */
     override suspend fun icon(path: String): ByteArray = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         require(persona.core.contracts.api.ExtensionIconPath.matches(path)) { "Invalid extension icon path" }
-        request(path, "GET", null, null).use { response ->
+        request(path, "GET", null, null, null).use { response ->
             if (!response.isSuccessful) throw HubFailure.from(response)
             val type = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
             if (type != "image/png") throw HubFailure(HubError.Protocol)
@@ -244,7 +391,7 @@ class HttpExtensionManagement internal constructor(
     override suspend fun uiImage(path: String): ByteArray {
         require(isImagePath(path)) { "Invalid image path" }
         return try {
-            request(path, "GET", null, null).use { response ->
+            request(path, "GET", null, null, null).use { response ->
                 if (!response.isSuccessful) throw HubFailure.from(response)
                 val type = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
                 if (type !in ImageTypes) throw HubFailure(HubError.Protocol)
@@ -269,7 +416,10 @@ class HttpExtensionManagement internal constructor(
      * inbox item and size, and this app's time zone, language, platform and UI version ([UI_VERSION]). An older hub
      * ignores what it does not know, and takes the lower of its version and the app's.
      */
-    private fun uiBody(extension: String, ui: String, context: ExtensionUiContext?, state: String?, action: String?, values: Map<String, String>?) = buildJsonObject {
+    private fun uiBody(
+        extension: String, ui: String, context: ExtensionUiContext?, state: String?, action: String?,
+        values: Map<String, String>?, uploads: List<String>? = null,
+    ) = buildJsonObject {
         val app = device()
         putJsonObject("context") {
             context?.launcher?.takeIf { it.isNotEmpty() }?.let { put("launcher", it) }
@@ -292,6 +442,7 @@ class HttpExtensionManagement internal constructor(
         state?.takeIf { it.isNotEmpty() }?.let { put("state", it) }
         action?.let { put("action", it) }
         values?.let { v -> putJsonObject("values") { v.forEach { (key, value) -> put(key, value) } } }
+        uploads?.takeIf { it.isNotEmpty() }?.let { ids -> put("uploads", JsonArray(ids.map { JsonPrimitive(it) })) }
     }
 
     /**
@@ -527,7 +678,7 @@ class HttpExtensionManagement internal constructor(
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
     private suspend fun call(path: String, method: String, body: JsonObject? = null, readTimeoutSeconds: Long? = null): String = try {
-        request(path, method, body?.toString()?.toRequestBody(json), readTimeoutSeconds).use { response ->
+        request(path, method, body?.toString()?.toRequestBody(json), readTimeoutSeconds, null).use { response ->
             if (!response.isSuccessful) throw HubFailure.from(response)
             response.body?.string().orEmpty()
         }
@@ -579,6 +730,15 @@ class HttpExtensionManagement internal constructor(
         }.build().encodedPath
     }
 
+    /** Canonical `/api/v1/extensions/{id}/…` path for upload routes (supported only on hubs with `/extensions`). */
+    private fun uploadPath(id: String, vararg rest: String): String {
+        require(id.matches(ExtensionId)) { "Invalid extension id" }
+        return HttpUrl.Builder().scheme("https").host("example.com").addPathSegments("api/v1/extensions").apply {
+            addPathSegment(id)
+            rest.forEach(::addPathSegment)
+        }.build().encodedPath
+    }
+
     /** `/api/v1/extensions/-/…`: the hub's own routes for all extensions. */
     private fun hubUrl(vararg rest: String) = HttpUrl.Builder().scheme("https").host("example.com")
         .addPathSegments(base).addPathSegment("-").apply { rest.forEach(::addPathSegment) }
@@ -612,6 +772,12 @@ class HttpExtensionManagement internal constructor(
         const val UI_VERSION = ExtensionUi.SupportedVersion
         /** Exceeds the hub's 20 s uiTimeout (server/internal/extmgr/extension_ui.go) and matches iOS APIClient / ExtensionUIStreamController (30 s). */
         internal const val UI_READ_TIMEOUT_SECONDS = 30L
+        /** Per-chunk socket read/write timeout for streaming extension page uploads (up to 8 MiB per chunk). */
+        internal const val UPLOAD_CHUNK_TIMEOUT_SECONDS = 120L
+        /** Minimum chunk size matching Web (`extension-upload.ts`: `1 << 16`). */
+        internal const val MIN_UPLOAD_CHUNK_BYTES = 64 * 1024
+        private const val UPLOAD_STREAM_BUFFER_BYTES = 64 * 1024
+        private const val UPLOAD_CLEANUP_TIMEOUT_MILLIS = 5_000L
 
         /** The hub's own picture route (UI version 6), the one path a view's picture is fetched from with credentials. */
         private val ImagePath = Regex("/api/v1/extensions/[A-Za-z0-9_-]{1,64}/-/image/[A-Za-z0-9_.-]{1,1900}")
@@ -626,10 +792,12 @@ class HttpExtensionManagement internal constructor(
             platform = "android", uiVersion = UI_VERSION)
 
         private val json = "application/json; charset=utf-8".toMediaType()
+        private val octetStream = "application/octet-stream".toMediaType()
         private val ExtensionId = Regex("[A-Za-z0-9_-]{1,64}")
         // A hub point, or another extension's exported one as the hub checks it: <extension id>.<point> (#5193).
         private val ContributionPoint = Regex("[a-z][a-z0-9_-]{0,63}|[a-z0-9][a-z0-9_-]{0,31}\\.[a-z][a-z0-9_]{0,31}")
         private val OperationId = Regex("[A-Za-z0-9_.-]{1,128}")
+        private val UploadId = Regex("[A-Za-z0-9_.-]{1,128}")
         private val SecretName = Regex("[A-Za-z][A-Za-z0-9_]{0,63}")
     }
 }

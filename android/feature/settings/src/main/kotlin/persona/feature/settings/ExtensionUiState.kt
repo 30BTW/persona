@@ -11,12 +11,14 @@ import persona.core.contracts.api.ExtensionUiNotFound
 import persona.core.contracts.api.ExtensionUiPlace
 import persona.core.contracts.api.ExtensionUiResult
 import persona.core.contracts.api.ExtensionUiUnsupported
+import persona.core.contracts.api.ExtensionUploadProgress
 import persona.core.contracts.api.ExtensionView
 import persona.core.contracts.api.ExtensionViewAction
 import persona.core.contracts.api.ExtensionViewItem
 import persona.core.contracts.api.ExtensionViewPush
 import persona.core.contracts.api.ExtensionViewSection
 import persona.core.contracts.api.SUBSCRIPTIONS_UI
+import persona.core.contracts.generated.ExtensionUIUpload
 import persona.core.designsystem.ChartMath
 import persona.core.designsystem.JCandle
 import persona.core.designsystem.JChartData
@@ -1032,6 +1034,10 @@ internal data class ExtensionViewState(
     /** Some hosts keep view bindings separate from the wire page. */
     val visibilityModel: Map<String, JsonElement>? = null,
     val edited: Set<String> = emptySet(),
+    /** Active chunked upload progress for an `action.upload = true` press; null when idle. */
+    val uploadProgress: ExtensionUploadProgress? = null,
+    /** Inline localized error from upload validation or transfer failure; cleared on retry or cancel. */
+    val uploadError: UiText? = null,
 ) {
     val viewModel: Map<String, JsonElement> get() = visibilityModel ?: view?.model.orEmpty()
     fun isVisible(visible: JsonElement?): Boolean = visible == null || ViewExpr.evalBoolean(visible, viewModel)
@@ -1039,7 +1045,7 @@ internal data class ExtensionViewState(
     fun visibleItems(section: ExtensionViewSection): List<ExtensionViewItem> =
         section.items.filter { isVisible(it.visible) }
 
-    val busy: Boolean get() = loading || acting != null
+    val busy: Boolean get() = loading || acting != null || uploadProgress != null
 }
 
 /**
@@ -1088,6 +1094,9 @@ internal class ExtensionViewModel(
 
     constructor(api: ExtensionUi, place: ExtensionUiPlace, context: ExtensionUiContext? = null) : this(api, place.extension, place.id, context)
 
+    private var cachedUploadSpec: ExtensionUIUpload? = null
+    private var uploadSpecResolved = false
+
     private fun currentState(): String? = state.value.view?.state ?: initialState
 
     private suspend fun <T> pageRequest(call: suspend () -> T): T = try {
@@ -1097,14 +1106,45 @@ internal class ExtensionViewModel(
         throw error
     }
 
-    private suspend fun actionResult(id: String, values: Map<String, String>?): ExtensionUiResult {
+    private suspend fun actionResult(
+        id: String,
+        values: Map<String, String>?,
+        uploads: List<String>? = null,
+    ): ExtensionUiResult {
         val request = conversations?.request()
-        val result = pageRequest { api.uiAction(extension, ui, id, context, currentState(), values) }
+        val result = pageRequest {
+            if (uploads.isNullOrEmpty()) api.uiAction(extension, ui, id, context, currentState(), values)
+            else api.uiAction(extension, ui, id, context, currentState(), values, uploads)
+        }
         val intent = result.conversation ?: return result
         if (conversations?.present(request, intent) == true) return result
         // Never let a retired result replace the page or fall through to the empty-result reload.
         return ExtensionUiResult(conversation = intent)
     }
+
+    /** Returns the page's declared [ExtensionUIUpload] from [cached] or `GET /api/v1/extensions/-/ui`. */
+    suspend fun resolveUploadSpec(cached: ExtensionUIUpload?): ExtensionUIUpload? {
+        if (cached != null) {
+            cachedUploadSpec = cached
+            uploadSpecResolved = true
+            return cached
+        }
+        if (uploadSpecResolved) return cachedUploadSpec
+        val found = try {
+            api.uiPlaces("").firstOrNull { it.extension == extension && it.id == ui }?.upload
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        cachedUploadSpec = found
+        uploadSpecResolved = true
+        return found
+    }
+
+    fun showUploadError(message: UiText) = mutable.update { it.copy(uploadError = message) }
+
+    fun clearUploadError() = mutable.update { it.copy(uploadError = null) }
 
     private fun ExtensionViewState.withSnapshot(next: ExtensionView, resetThrough: ExtensionViewState? = null): ExtensionViewState {
         val fresh = ExtensionViewText.fields(next)
@@ -1362,7 +1402,11 @@ internal class ExtensionViewModel(
      * A button or a row was pressed (after its confirm, which the page asks): sends it, with the fields when it
      * submits. A new view replaces the page; nothing back draws it again.
      */
-    suspend fun press(action: ExtensionViewAction, values: Map<String, String>? = null): ExtensionActionOutcome {
+    suspend fun press(
+        action: ExtensionViewAction,
+        values: Map<String, String>? = null,
+        uploads: List<String>? = null,
+    ): ExtensionActionOutcome {
         action.copy?.let { return ExtensionActionOutcome(copy = it) }
         action.set?.let { mutations ->
             mutable.update { state ->
@@ -1380,10 +1424,10 @@ internal class ExtensionViewModel(
         // A push is not sent: the page draws the extension's page on top (UI version 3).
         action.push?.let { return ExtensionActionOutcome(push = it) }
         if (state.value.busy || action.id.isEmpty()) return ExtensionActionOutcome()
-        mutable.update { it.copy(acting = action.id) }
+        mutable.update { it.copy(acting = action.id, uploadError = null) }
         return try {
             val current = state.value
-            val result = actionResult(action.id, ExtensionViewText.sent(action, current.values, values))
+            val result = actionResult(action.id, ExtensionViewText.sent(action, current.values, values), uploads)
             val nextView = result.view
             when {
                 nextView != null -> mutable.update { it.withSnapshot(nextView, current.takeIf { result.conversation == null })
@@ -1404,6 +1448,64 @@ internal class ExtensionViewModel(
         } catch (error: Exception) {
             ExtensionActionOutcome(error = ExtensionFailure(R.string.settings_ext_action_failed, failureReasonText(error)))
         } finally { mutable.update { it.copy(acting = null) } }
+    }
+
+    /**
+     * Validates [files] against [spec], streams them in manager-sized chunks via [ExtensionUi.uploadUiFiles] with live
+     * progress updates, and submits [action] with the resulting `uploads` IDs. Validation failures and transfer errors
+     * surface inline via [ExtensionViewState.uploadError] without mutating the rest of the page; cancellation cleanly
+     * resets progress for safe retry.
+     */
+    suspend fun uploadAndPress(
+        action: ExtensionViewAction,
+        files: List<ExtensionPickedFile>,
+        spec: ExtensionUIUpload,
+        values: Map<String, String>? = null,
+        cacheDir: java.io.File? = null,
+    ): ExtensionActionOutcome {
+        if (state.value.busy || action.id.isEmpty()) return ExtensionActionOutcome()
+        val problem = ExtensionUploadPolicy.validate(spec, files)
+        if (problem != null) {
+            if (problem == ExtensionUploadProblem.Empty) return ExtensionActionOutcome()
+            mutable.update { it.copy(uploadError = ExtensionUploadPolicy.problemUiText(problem)) }
+            return ExtensionActionOutcome()
+        }
+        val totalKnown = files.sumOf { it.size.coerceAtLeast(0L) }
+        mutable.update {
+            it.copy(
+                acting = action.id,
+                uploadError = null,
+                uploadProgress = ExtensionUploadProgress(
+                    fileName = ExtensionUploadPolicy.sanitizeLeafName(files.first().name).ifEmpty { files.first().name },
+                    fileIndex = 0,
+                    fileCount = files.size,
+                    sentBytes = 0L,
+                    totalBytes = totalKnown,
+                ),
+            )
+        }
+        val uploadIds = try {
+            ExtensionUploadPolicy.prepareInputs(files, spec.maxBytes.toLong().coerceAtLeast(0L), cacheDir).use { batch ->
+                api.uploadUiFiles(extension, ui, batch.inputs) { progress ->
+                    mutable.update { it.copy(uploadProgress = progress) }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            mutable.update { it.copy(acting = null, uploadProgress = null) }
+            throw cancelled
+        } catch (tooLarge: ExtensionUploadTooLargeException) {
+            val message = ExtensionUploadPolicy.problemUiText(
+                ExtensionUploadProblem.TooLarge(tooLarge.fileName, tooLarge.maxBytes),
+            )
+            mutable.update { it.copy(acting = null, uploadProgress = null, uploadError = message) }
+            return ExtensionActionOutcome()
+        } catch (error: Exception) {
+            val message = UiText.Res(R.string.settings_ext_upload_failed, listOf(failureReasonText(error)))
+            mutable.update { it.copy(acting = null, uploadProgress = null, uploadError = message) }
+            return ExtensionActionOutcome()
+        }
+        mutable.update { it.copy(acting = null, uploadProgress = null) }
+        return press(action, values, uploads = uploadIds)
     }
 }
 

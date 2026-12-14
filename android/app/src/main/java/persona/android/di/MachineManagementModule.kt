@@ -348,6 +348,14 @@ object MachineManagementModule {
         override suspend fun uiAction(
             extension: String, ui: String, action: String, context: ExtensionUiContext?, state: String?, values: Map<String, String>?,
         ) = api().uiAction(extension, ui, action, context, state, values)
+        override suspend fun uiAction(
+            extension: String, ui: String, action: String, context: ExtensionUiContext?, state: String?, values: Map<String, String>?,
+            uploads: List<String>?,
+        ) = api().uiAction(extension, ui, action, context, state, values, uploads)
+        override suspend fun uploadUiFiles(
+            extension: String, ui: String, files: List<ExtensionUploadInput>,
+            onProgress: (ExtensionUploadProgress) -> Unit,
+        ) = api().uploadUiFiles(extension, ui, files, onProgress)
         override fun iconPath(value: String) = runCatching { api().iconPath(value) }.getOrNull()
         override suspend fun icon(path: String) = api().icon(path)
         override suspend fun markets() = api().markets()

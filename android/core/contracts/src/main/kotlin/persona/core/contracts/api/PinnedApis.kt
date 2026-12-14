@@ -57,6 +57,12 @@ private class PinnedExtensionManagement(val source: ExtensionManagement, private
         withContext(pins) { source.renderUi(extension, ui, context, state) }
     override suspend fun uiAction(extension: String, ui: String, action: String, context: ExtensionUiContext?, state: String?,
         values: Map<String, String>?) = withContext(pins) { source.uiAction(extension, ui, action, context, state, values) }
+    override suspend fun uiAction(extension: String, ui: String, action: String, context: ExtensionUiContext?, state: String?,
+        values: Map<String, String>?, uploads: List<String>?) =
+        withContext(pins) { source.uiAction(extension, ui, action, context, state, values, uploads) }
+    override suspend fun uploadUiFiles(extension: String, ui: String, files: List<ExtensionUploadInput>,
+        onProgress: (ExtensionUploadProgress) -> Unit) =
+        withContext(pins) { source.uploadUiFiles(extension, ui, files, onProgress) }
     override suspend fun uiImage(path: String) = withContext(pins) { source.uiImage(path) }
 
     override fun iconPath(value: String) = source.iconPath(value)
@@ -90,6 +96,12 @@ private class PinnedExtensionUi(private val source: ExtensionUi, private val pin
         withContext(pins) { source.renderUi(extension, ui, context, state) }
     override suspend fun uiAction(extension: String, ui: String, action: String, context: ExtensionUiContext?, state: String?,
         values: Map<String, String>?) = withContext(pins) { source.uiAction(extension, ui, action, context, state, values) }
+    override suspend fun uiAction(extension: String, ui: String, action: String, context: ExtensionUiContext?, state: String?,
+        values: Map<String, String>?, uploads: List<String>?) =
+        withContext(pins) { source.uiAction(extension, ui, action, context, state, values, uploads) }
+    override suspend fun uploadUiFiles(extension: String, ui: String, files: List<ExtensionUploadInput>,
+        onProgress: (ExtensionUploadProgress) -> Unit) =
+        withContext(pins) { source.uploadUiFiles(extension, ui, files, onProgress) }
     override suspend fun uiImage(path: String) = withContext(pins) { source.uiImage(path) }
 }
 

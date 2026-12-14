@@ -33,9 +33,11 @@ import persona.core.contracts.api.ExtensionViewAction
 import persona.core.contracts.api.ExtensionViewItem
 import persona.core.contracts.api.ExtensionViewPush
 import persona.core.contracts.api.ExtensionViewSection
+import persona.core.contracts.generated.ExtensionUIUpload
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PhIcons
 import persona.core.domain.views.AssistantOpenTarget
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 
@@ -81,6 +83,8 @@ internal class ExtensionViewHandle(
     /** UI version 6: a date, time or datetime field was tapped: its picker opens. */
     val pick: (ExtensionViewItem) -> Unit = {},
     val bind: ((String, JsonElement) -> Unit)? = null,
+    /** Cancels an active chunked file upload (`action.upload = true`). */
+    val cancelUpload: () -> Unit = {},
 ) {
     private val folds = mutableMapOf<String, MutableState<Boolean>>()
 
@@ -101,7 +105,9 @@ internal class ExtensionViewHandle(
 @Composable
 internal fun rememberExtensionView(model: ExtensionViewModel, appLink: (String) -> Boolean = { false },
                                    onPush: (ExtensionViewPush) -> Unit = {}, onPop: () -> Unit = {},
-                                   onOpenTarget: ((AssistantOpenTarget) -> Unit)? = null): ExtensionViewHandle {
+                                   onOpenTarget: ((AssistantOpenTarget) -> Unit)? = null,
+                                   uploadSpec: ExtensionUIUpload? = null,
+                                   allowUpload: Boolean = false): ExtensionViewHandle {
     val scope = rememberCoroutineScope()
     val feedback = LocalAppFeedback.current
     val copy by rememberUpdatedState(extensionCopy())
@@ -113,11 +119,15 @@ internal fun rememberExtensionView(model: ExtensionViewModel, appLink: (String) 
     var choosing by remember(model) { mutableStateOf<ExtensionViewItem?>(null) }
     var picking by remember(model) { mutableStateOf<ExtensionViewItem?>(null) }
     var confirmingControl by remember(model) { mutableStateOf<Pair<persona.core.contracts.api.ExtensionRowControl, String>?>(null) }
+    var pendingUpload by remember(model) { mutableStateOf<Triple<ExtensionViewAction, Map<String, String>?, ExtensionUIUpload>?>(null) }
+    var activeUploadJob by remember(model) { mutableStateOf<Job?>(null) }
     val context = LocalContext.current
     val routes by rememberUpdatedState(appLink)
     val push by rememberUpdatedState(onPush)
     val pop by rememberUpdatedState(onPop)
     val openTarget by rememberUpdatedState(onOpenTarget)
+    val currentUploadSpec by rememberUpdatedState(uploadSpec)
+    val currentAllowUpload by rememberUpdatedState(allowUpload)
     val open: (String) -> Unit = { url -> if (!routes(url) && ExtensionViewText.isHttps(url)) { val _ = runCatching { uri.openUri(url) } } }
     fun show(outcome: ExtensionActionOutcome) {
         outcome.copy?.let(copy)
@@ -128,7 +138,48 @@ internal fun rememberExtensionView(model: ExtensionViewModel, appLink: (String) 
         outcome.push?.let(push)
         if (outcome.pop) pop()
     }
-    fun run(action: ExtensionViewAction, values: Map<String, String>? = null) = scope.launch { show(model.press(action, values)) }
+    val launchUploadPicker = rememberExtensionUploadPicker(
+        onPicked = { picked ->
+            val pending = pendingUpload ?: return@rememberExtensionUploadPicker
+            pendingUpload = null
+            val (action, values, spec) = pending
+            activeUploadJob?.cancel()
+            activeUploadJob = scope.launch {
+                val outcome = model.uploadAndPress(action, picked, spec, values, context.cacheDir)
+                show(outcome)
+            }
+        },
+        onError = { message ->
+            pendingUpload = null
+            model.showUploadError(message)
+            feedback?.notice(message.resolve(res), FeedbackStyle.Error)
+        },
+    )
+    fun run(action: ExtensionViewAction, values: Map<String, String>? = null) {
+        if (action.upload) {
+            if (model.state.value.busy) return
+            if (!currentAllowUpload) {
+                val unavailable = UiText.Res(R.string.settings_ext_upload_unavailable)
+                model.showUploadError(unavailable)
+                feedback?.notice(unavailable.resolve(res), FeedbackStyle.Error)
+                return
+            }
+            scope.launch {
+                val spec = model.resolveUploadSpec(currentUploadSpec)
+                if (spec == null) {
+                    val unavailable = UiText.Res(R.string.settings_ext_upload_unavailable)
+                    model.showUploadError(unavailable)
+                    feedback?.notice(unavailable.resolve(res), FeedbackStyle.Error)
+                } else {
+                    model.clearUploadError()
+                    pendingUpload = Triple(action, values, spec)
+                    launchUploadPicker(spec)
+                }
+            }
+            return
+        }
+        scope.launch { show(model.press(action, values)) }
+    }
     val prefs = LocalContext.current.getSharedPreferences(CodeReviewState.Prefs, android.content.Context.MODE_PRIVATE)
     val review = remember(model) {
         CodeReviewState(prefs) { action, values, done ->
@@ -165,6 +216,11 @@ internal fun rememberExtensionView(model: ExtensionViewModel, appLink: (String) 
             picture = model::picture,
             pick = { picking = it },
             bind = model::bind,
+            cancelUpload = {
+                pendingUpload = null
+                activeUploadJob?.cancel()
+                activeUploadJob = null
+            },
         )
     }
     confirmingControl?.let { (control, value) ->

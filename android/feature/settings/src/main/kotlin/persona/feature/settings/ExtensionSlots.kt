@@ -27,6 +27,7 @@ import persona.core.contracts.api.ExtensionUiContext
 import persona.core.contracts.api.ExtensionUiPlace
 import persona.core.contracts.api.ExtensionWebBundleApi
 import persona.core.contracts.api.RequestManager
+import persona.core.contracts.generated.ExtensionUIUpload
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PhIcon
 import persona.core.designsystem.icons.PhIcons
@@ -128,6 +129,8 @@ data class ExtensionSlotsState(
     /** [inboxItems] has been read from this hub; until then an item opened (at launch) may turn out to be an extension's. */
     val inboxItemsKnown: Boolean = false,
     val webPages: List<ExtensionUiPlace> = emptyList(),
+    /** Pages across all placements that declare `upload` (`nav_page`, `extension_page`, `side_panel`). */
+    val uploadPages: List<ExtensionUiPlace> = emptyList(),
 ) {
     val navPages: List<ExtensionUiPlace> get() = places.filter { it.placement == ExtensionSlotText.NavPage }
     val cards: List<ExtensionUiPlace> get() = places.filter { it.placement == ExtensionSlotText.Card && !DashboardPages.httpOnly(it.extension) }
@@ -137,6 +140,10 @@ data class ExtensionSlotsState(
     fun webPage(extension: String, page: String, manager: String?): ExtensionUiPlace? = webPages.firstOrNull {
         it.extension == extension && it.id == page && ExtensionOwners.of(it.manager) == ExtensionOwners.of(manager)
     }
+
+    fun uploadSpec(extension: String, page: String, manager: String?): ExtensionUIUpload? = uploadPages.firstOrNull {
+        it.extension == extension && it.id == page && ExtensionOwners.of(it.manager) == ExtensionOwners.of(manager)
+    }?.upload
 }
 
 /**
@@ -180,7 +187,8 @@ class ExtensionSlots internal constructor(
             val all = api.uiPlaces("")
             val places = all.filter(ExtensionSlotText::known)
             val webPages = all.filter { it.webBundle != null && it.placement in setOf(ExtensionSlotText.NavPage, "extension_page") }
-            mutable.update { it.copy(available = true, places = places, webPages = webPages, error = null) }
+            val uploadPages = all.filter { it.upload != null }
+            mutable.update { it.copy(available = true, places = places, webPages = webPages, uploadPages = uploadPages, error = null) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { mutable.update { it.copy(error = ExtensionFailure(R.string.settings_ext_slots_failed, failureReasonText(error))) } }
         loadInboxItems()

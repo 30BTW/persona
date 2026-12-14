@@ -286,7 +286,12 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
         JListPage(title = title, onBack = barBack) { item { JNotice(stringResource(if (nativeUnsupported) R.string.settings_ext_native_unsupported else R.string.settings_ext_demo_none)) } }
         return
     }
-    val api = rememberPinned(extensions, extensionPrefixes(extensionId), page?.origin?.manager ?: pageManager)
+    val effectiveManager = page?.origin?.manager ?: pageManager
+    val api = rememberPinned(
+        extensions,
+        extensionPrefixes(extensionId) + listOf(listOf("extensions", "-", "ui"), listOf("plugins", "-", "ui")),
+        effectiveManager,
+    )
     // Inbox Sources (#5278, #5661): these pages alone are told the composer's assistant name, even when it is blank.
     val assistantName = LocalPersonaName.current
     val pageContext = if (extensionId == SUBSCRIPTIONS_UI) ExtensionUiContext(assistant = assistantName.ifBlank { "" }) else null
@@ -295,6 +300,8 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
         ExtensionViewModel(api, extensionId, renderedId, context = pageContext, initialState = pageState, conversations = page)
     }
     val state by model.state.collectAsState()
+    val slotsState = slots?.state?.collectAsState()?.value
+    val cachedUploadSpec = slotsState?.uploadSpec(extensionId, renderedId, effectiveManager)
     val scope = rememberCoroutineScope()
     val ask = onAsk
     val handle = rememberExtensionView(model, appLink = { url ->
@@ -328,7 +335,8 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
         }
     }, onPush = extensionPush(extensions, { ExtensionViewText.pushed(extensionId, uiId, title, depth, it, pageManager) },
         { model.covered(); onPush(it) }, onAsk, onCompose, onSettings, onPhoneSettings, onConversation, onOpenTask),
-        onPop = back, onOpenTarget = routeOpenTarget)
+        onPop = back, onOpenTarget = routeOpenTarget,
+        uploadSpec = cachedUploadSpec, allowUpload = extensionId != SUBSCRIPTIONS_UI && !DashboardPages.httpOnly(extensionId))
     var notificationActionStarted by remember(model) { mutableStateOf(false) }
     LaunchedEffect(model, notification) {
         val execution = notification?.execution
@@ -337,6 +345,12 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
             handle.act(persona.core.contracts.api.ExtensionViewAction(execution.action.id), execution.values)
         } else if (!notificationActionStarted) {
             model.load()
+        }
+    }
+    val hasUploadAction = remember(state.view) { ExtensionUploadPolicy.hasUploadAction(state.view) }
+    LaunchedEffect(model, hasUploadAction, cachedUploadSpec) {
+        if (hasUploadAction && cachedUploadSpec == null && extensionId != SUBSCRIPTIONS_UI && !DashboardPages.httpOnly(extensionId)) {
+            model.resolveUploadSpec(null)
         }
     }
     // A view with refresh_after is drawn again while this page is on screen (docs/extensions/extensions.md "UI slots" "Refresh"),
@@ -351,6 +365,25 @@ fun ExtensionUiPage(extensions: ExtensionManagement?, extensionId: String, uiId:
             refreshing = state.loading && view != null, onRefresh = { scope.launch { model.load(keepTyped = true) } }, fullWidth = fullWidth) {
             if (DashboardPages.showsOwner(extensionId, uiId)) item("page-owner") { DashboardOwnerLine() }
             if (nativeNotice) item("native-unsupported") { JNotice(stringResource(R.string.settings_ext_native_unsupported)) }
+            state.uploadProgress?.let { progress ->
+                item("page-upload-progress") {
+                    ExtensionUploadProgressCard(
+                        progress = progress,
+                        onCancel = handle.cancelUpload,
+                        modifier = Modifier.padding(top = Tokens.Space.s),
+                    )
+                }
+            }
+            if (state.uploadProgress == null) {
+                state.uploadError?.let { uploadError ->
+                    item("page-upload-error") {
+                        ExtensionUploadErrorBanner(
+                            message = uploadError.resolve(LocalResources.current),
+                            modifier = Modifier.padding(top = Tokens.Space.s),
+                        )
+                    }
+                }
+            }
             viewStatus("page", state, onRetry = { scope.launch { model.load() } })
             if (view != null && view.sections.none { it.items.any(ExtensionViewText::drawable) }) item("page-empty") {
                 JEmptyState(stringResource(R.string.settings_ext_page_empty_title), stringResource(R.string.settings_ext_page_empty_text), icon = PhIcons.PuzzlePiece)
