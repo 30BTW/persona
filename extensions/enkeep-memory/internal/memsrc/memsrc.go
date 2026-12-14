@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/export"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/graph"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/ledger"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/memguard"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/profile"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/recall"
@@ -994,10 +995,12 @@ type cachedTagResult struct {
 // within one immutable large snapshot *store.State (len(st.Entries) > smallStateFingerprintMax).
 // Cleared by ClearPagePoolCache() and replaced automatically on snapshot switch.
 var backfillTagsCache struct {
-	mu   sync.RWMutex
-	gen  uint64
-	st   *store.State
-	vals map[*entry.Entry]cachedTagResult
+	mu       sync.RWMutex
+	gen      uint64
+	st       *store.State
+	vals     map[*entry.Entry]cachedTagResult
+	catIntern map[string][]string
+	strIntern map[string]string
 }
 
 var (
@@ -1005,6 +1008,10 @@ var (
 	backfillTagsMisses atomic.Int64
 )
 
+// Tags returns e's categories and origin space, falling back to Payload-First
+// classification cached per immutable snapshot. Callers MUST treat the returned
+// cats slice as read-only because cached snapshots may return an interned
+// immutable slice shared across entries.
 func Tags(st *store.State, e *entry.Entry) (cats []string, space string, backfilled bool) {
 	if Tagged(st, e) {
 		return e.Cats(), e.OriginSpace, false
@@ -1031,8 +1038,39 @@ func Tags(st *store.State, e *entry.Entry) (cats []string, space string, backfil
 			if backfillTagsCache.st != st {
 				backfillTagsCache.st = st
 				backfillTagsCache.vals = make(map[*entry.Entry]cachedTagResult, 256)
+				backfillTagsCache.catIntern = make(map[string][]string, 16)
+				backfillTagsCache.strIntern = make(map[string]string, 16)
 			}
 			if len(backfillTagsCache.vals) < maxBackfillTagsCache {
+				if space != "" {
+					if s, ok := backfillTagsCache.strIntern[space]; ok {
+						space = s
+					} else {
+						cp := strings.Clone(space)
+						backfillTagsCache.strIntern[cp] = cp
+						space = cp
+					}
+				}
+				if len(cats) > 0 {
+					key := lengthPrefixedStringsKey(cats)
+					if existing, ok := backfillTagsCache.catIntern[key]; ok {
+						cats = existing
+					} else {
+						cp := make([]string, len(cats))
+						for i, c := range cats {
+							if s, ok := backfillTagsCache.strIntern[c]; ok {
+								cp[i] = s
+							} else {
+								sc := strings.Clone(c)
+								backfillTagsCache.strIntern[sc] = sc
+								cp[i] = sc
+							}
+						}
+						cp = cp[:len(cp):len(cp)]
+						backfillTagsCache.catIntern[key] = cp
+						cats = cp
+					}
+				}
 				backfillTagsCache.vals[e] = cachedTagResult{cats: cats, space: space}
 			}
 		}
@@ -1040,7 +1078,26 @@ func Tags(st *store.State, e *entry.Entry) (cats []string, space string, backfil
 		return cats, space, true
 	}
 	cats, space = backfill(st, e, 0)
+	if len(cats) > 0 {
+		cats = cats[:len(cats):len(cats)]
+	}
 	return cats, space, true
+}
+
+func lengthPrefixedStringsKey(ss []string) string {
+	var b strings.Builder
+	total := 0
+	for _, s := range ss {
+		total += len(s) + 4
+	}
+	b.Grow(total)
+	for _, s := range ss {
+		b.WriteString(strconv.Itoa(len(s)))
+		b.WriteByte(':')
+		b.WriteString(s)
+		b.WriteByte(';')
+	}
+	return b.String()
 }
 
 // backfill classifies untagged legacy entries strictly by Payload-First:
@@ -1723,7 +1780,7 @@ func pageWithCtx(ctx context.Context, st *store.State, sum *profile.Summary, ext
 			if effectiveUnified {
 				var ok bool
 				if view.unifiedMeta != nil {
-					ent, ok = entryOfCompactUnifiedFromMetaWithCtx(st, ci, view.unifiedMeta, &renderCtx)
+					ent, ok = entryOfCompactUnifiedFromMetaAtWithCtx(st, ci, i, view.unifiedMeta, &renderCtx)
 				} else {
 					ent, ok = entryOfCompactUnifiedWithProfileCtx(st, ci, recallUOpts, p.ClaimsSource, profile == StandingProfileApplicability, &renderCtx)
 				}
@@ -1735,7 +1792,7 @@ func pageWithCtx(ctx context.Context, st *store.State, sum *profile.Summary, ext
 			}
 			if wireState != nil {
 				var keep bool
-				ent, keep = applyWirePoolState(ent, wireState, effectiveUnified)
+				ent, keep = applyWirePoolStateAt(ent, wireState, i, effectiveUnified)
 				if !keep {
 					continue
 				}
@@ -1760,7 +1817,7 @@ func pageWithCtx(ctx context.Context, st *store.State, sum *profile.Summary, ext
 			if effectiveUnified {
 				var ok bool
 				if view.unifiedMeta != nil {
-					ent, ok = entryOfCompactUnifiedFromMetaWithCtx(st, ci, view.unifiedMeta, &renderCtx)
+					ent, ok = entryOfCompactUnifiedFromMetaAtWithCtx(st, ci, i, view.unifiedMeta, &renderCtx)
 				} else {
 					ent, ok = entryOfCompactUnifiedWithProfileCtx(st, ci, recallUOpts, p.ClaimsSource, profile == StandingProfileApplicability, &renderCtx)
 				}
@@ -1772,7 +1829,7 @@ func pageWithCtx(ctx context.Context, st *store.State, sum *profile.Summary, ext
 			}
 			if wireState != nil {
 				var keep bool
-				ent, keep = applyWirePoolState(ent, wireState, effectiveUnified)
+				ent, keep = applyWirePoolStateAt(ent, wireState, i, effectiveUnified)
 				if !keep {
 					continue
 				}
@@ -2238,6 +2295,8 @@ func ClearPagePoolCache() {
 	backfillTagsCache.gen++
 	backfillTagsCache.st = nil
 	backfillTagsCache.vals = nil
+	backfillTagsCache.catIntern = nil
+	backfillTagsCache.strIntern = nil
 	backfillTagsCache.mu.Unlock()
 
 	standingCache.Lock()
@@ -2498,6 +2557,9 @@ func pagePoolViewCtx(ctx context.Context, st *store.State, sum *profile.Summary,
 			}
 		}
 		pagePoolCache.mu.Unlock()
+		if recordFast {
+			memguard.SchedulePostBuildScavenge("pool_build")
+		}
 		return poolPair{base: base, view: view}
 	})
 	if err != nil {
@@ -2904,6 +2966,7 @@ func buildPoolRoomView(st *store.State, base *poolBase, sum *profile.Summary, ex
 		effSrc,
 		profile == StandingProfileApplicability,
 	)
+	standingItems = slices.Clip(standingItems)
 	return &poolRoomView{
 		room:            room,
 		profile:         profile,
@@ -3899,7 +3962,11 @@ func formatLedgerRecallWithSituationResolved(st *store.State, id string, r entry
 		opts.ReadCache = effSrc.ReadCache
 	}
 	covIDs := expandLineageIDs(st, r.CoveredIDs)
-	it := ledgerItemToExitItemWithResolvedSource(st, id, "", "", r, covIDs, settle.ClaimsContext{}, effSrc)
+	itemBacking := covIDs
+	if effSrc.Active() {
+		itemBacking = normalizeLineageIDsForClaims(st, r.CoveredIDs)
+	}
+	it := ledgerItemToExitItemWithResolvedSource(st, id, "", "", r, itemBacking, settle.ClaimsContext{}, effSrc)
 	it.Situation = strings.TrimSpace(r.Situation)
 	if effSrc != nil && len(effSrc.Pairs) > 0 {
 		it.SideBySideNote = effSrc.SideBySideNoteFor(id, covIDs, opts.Lang)
@@ -4756,7 +4823,7 @@ func entryOfWithCtx(st *store.State, it item, renderCtx *pageRenderCtx) Entry {
 	if isValidSpace(space) {
 		x.OriginSpace = space
 	}
-	x.Categories = cats[:min(len(cats), MaxCats)]
+	x.Categories = slices.Clone(cats[:min(len(cats), MaxCats)])
 	return x
 }
 

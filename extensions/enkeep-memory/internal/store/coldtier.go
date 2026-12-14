@@ -1058,6 +1058,7 @@ func (s *Store) loadColdLocked() error {
 	s.S.coldTpl = nil
 	s.S.coldPageable = 0
 	s.coldLoaded = true
+	s.coldDirty = nil
 	return nil
 }
 
@@ -1318,6 +1319,7 @@ func (s *Store) dropColdTierLocked() error {
 	s.S.coldStore = nil
 	s.S.coldTpl = nil
 	s.S.coldPageable = 0
+	s.coldDirty = nil
 	s.coldSaving = true
 	err := s.Save()
 	s.coldSaving = false
@@ -1327,6 +1329,7 @@ func (s *Store) dropColdTierLocked() error {
 	old := s.cold
 	s.cold = nil
 	s.coldLoaded = true
+	s.coldDirty = nil
 	if old != nil {
 		if err := os.Remove(filepath.Join(old.dir, ColdManifestName)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -1647,6 +1650,7 @@ func (s *Store) retierLocked(asOf string) error {
 	s.S.coldTpl = tpl
 	s.S.coldPageable = man.Counts.Pageable
 	s.coldLoaded = false
+	s.coldDirty = nil
 	rep.Generation = man.Generation
 	rep.HotEntries = len(s.S.Entries)
 	rep.ColdEntries = man.Counts.Entries
@@ -1932,6 +1936,42 @@ func Load(path string) (*State, error) {
 		st.Digests = map[string]*Digest{}
 	}
 	if err := s.loadColdLocked(); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// LoadHotReadOnly decodes state.json strictly read-only without merging the
+// cold tier into st.Entries or clearing MemberSummary, while attaching the
+// on-disk cold store (when present) for on-demand lookups. It creates no
+// directories and writes nothing to disk.
+func LoadHotReadOnly(path string) (*State, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	st := &State{}
+	decErr := decodeStateStream(bufio.NewReaderSize(f, stateStreamBufSize), st)
+	closeErr := f.Close()
+	if decErr != nil {
+		return nil, decErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if err := checkMinReaderVersion(st.MinReaderVersion); err != nil {
+		return nil, err
+	}
+	st.InternStrings()
+	qPath := filepath.Join(filepath.Dir(path), QuotesSidecarFile)
+	if _, err := os.Stat(qPath); err == nil {
+		st.AttachQuoteSidecar(qPath)
+	}
+	if st.Entries == nil {
+		return st, nil
+	}
+	s := &Store{Dir: filepath.Dir(path), S: st, NoEvents: true}
+	if err := s.openColdTier(); err != nil {
 		return nil, err
 	}
 	return st, nil
