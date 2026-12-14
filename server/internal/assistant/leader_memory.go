@@ -33,7 +33,7 @@ func (s *Service) withLeaderMemory(ctx context.Context, machine, session, snapsh
 }
 
 func (s *Service) withLeaderMemoryWith(ctx context.Context, machine, session, snapshot string, dedup *memrecall.TurnDedup) string {
-	if !s.isLeader(ctx, session) {
+	if !s.supervisionRoleOf(ctx, session).IsLeader() {
 		return snapshot
 	}
 	snapshot = appendSnapshotSection(snapshot, s.leaderRulebooksSectionWith(ctx, machine, session, dedup))
@@ -69,7 +69,7 @@ func (s *Service) leaderProjectMemoryEntries(ctx context.Context, machine, sessi
 }
 
 func (s *Service) leaderProjectMemoryEntriesWith(ctx context.Context, machine, session string, dedup *memrecall.TurnDedup) (projectName string, entries []prompts.RecoveryEntry) {
-	if !s.isLeader(ctx, session) || !s.ownersPersonal(ctx, machine, session) {
+	if !s.supervisionRoleOf(ctx, session).IsLeader() || !s.ownersPersonal(ctx, machine, session) {
 		return "", nil
 	}
 	slug, name := s.leaderBoundProject(ctx, session)
@@ -174,7 +174,7 @@ func renderLeaderProjectSection(lang, projectName string, entries []prompts.Reco
 }
 
 func (s *Service) leaderKBMemoryEntries(ctx context.Context, machine, session string) (string, []prompts.RecoveryEntry) {
-	if !s.isLeader(ctx, session) || !s.ownersPersonal(ctx, machine, session) {
+	if !s.supervisionRoleOf(ctx, session).IsLeader() || !s.ownersPersonal(ctx, machine, session) {
 		return "", nil
 	}
 	if space, known := s.conversationSpace(ctx, session); known && space != "" && workerOutcomeBlocked(s.trackPolicy(ctx, space)) {
@@ -374,7 +374,7 @@ func (s *Service) scopedLedgerUserDecisions(ctx context.Context, machine, sessio
 }
 
 func (s *Service) leaderDecisionsSection(ctx context.Context, machine, session string) string {
-	if !s.isLeader(ctx, session) || !s.ownersPersonal(ctx, machine, session) {
+	if !s.supervisionRoleOf(ctx, session).IsLeader() || !s.ownersPersonal(ctx, machine, session) {
 		return ""
 	}
 	slug, _ := s.leaderBoundProject(ctx, session)

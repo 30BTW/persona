@@ -9,24 +9,8 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
 )
 
-func TestReadSupervisionReadsTheTrackOverride(t *testing.T) {
-	for _, c := range []struct {
-		name, supervision, override, want string
-	}{
-		{"named", "leaders", `{"supervisor":"conv-lead","tag_focus":[]}`, "conv-lead"},
-		{"routine names one too", "routine", `{"supervisor":"conv-lead"}`, "conv-lead"},
-		{"none switches it off", "none", `{"supervisor":"conv-lead"}`, ""},
-		{"no override", "leaders", ``, ""},
-		{"none named", "leaders", `{"tag_focus":[]}`, ""},
-		{"not a string", "leaders", `{"supervisor":3}`, ""},
-		{"spaces", "leaders", `{"supervisor":"a b"}`, ""},
-		{"broken", "leaders", `{`, ""},
-	} {
-		if got := spaceprofileadapt.ReadSupervision(c.supervision, c.override).Supervisor; got != c.want {
-			t.Errorf("%s: ReadSupervision = %q, want %q", c.name, got, c.want)
-		}
-	}
-	if spaceprofileadapt.CheckSupervisorJSON(`""`) != nil ||
+func TestLegacySupervisorValidation(t *testing.T) {
+	if spaceprofileadapt.CheckSupervisorJSON(`null`) == nil || spaceprofileadapt.CheckSupervisorJSON(`""`) != nil ||
 		spaceprofileadapt.CheckSupervisorJSON(`"x"`) != nil ||
 		spaceprofileadapt.CheckSupervisorJSON(`["x"]`) == nil ||
 		spaceprofileadapt.CheckSupervisorJSON(`"a b"`) == nil ||

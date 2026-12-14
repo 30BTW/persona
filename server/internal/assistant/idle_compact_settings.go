@@ -133,7 +133,7 @@ func (s *Service) agyMainCompactSessions(ctx context.Context, cfg Settings) map[
 	refs := s.leadSessions(ctx, cfg)
 	// Outside directions map a synthetic leader ID to an Agent. Only assistant leads qualify here.
 	refs = slices.DeleteFunc(refs, func(ref SessionRef) bool {
-		return ref.SessionID == cfg.BackgroundSupervisor || !slices.Contains(cfg.Leaders, ref.SessionID)
+		return ref.SessionID == cfg.BackgroundSupervisor || !s.supervisionRoleOf(ctx, ref.SessionID).IsLeader()
 	})
 	if cfg.Main != "" {
 		refs = append(refs, SessionRef{MachineID: cfg.mainRouteMachine(), SessionID: cfg.Main})

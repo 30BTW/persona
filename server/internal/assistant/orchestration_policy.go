@@ -142,7 +142,7 @@ func (s *Service) autonomousCaller(ctx context.Context, machine, session string)
 	cc := autonomy.NewCallerContext(policy, canon, session).WithWebBundleReview(extwire.IsWebBundleReviewSession(session))
 	restrictions := s.callerRestrictions(ctx, canon, session)
 	isMain := eff.Main != "" && eff.Main == session && s.sameMachine(canon, eff.mainRouteMachine())
-	isLeader := s.isLeader(ctx, session) && s.validateSupervisorLead(ctx, session) == nil
+	isLeader := s.runtimeLeadEligible(ctx, session)
 	if isLeader {
 		lead := s.directionMachine(ctx, eff, session)
 		isLeader = lead == "" || s.sameMachine(canon, lead)
@@ -210,13 +210,7 @@ func (s *Service) isTrustedSupervisorID(ctx context.Context, eff Settings, sid s
 	if sid == "" || sid == OriginInbox || s.isRoom(sid) {
 		return false
 	}
-	if eff.Main != "" && sid == eff.Main {
-		return true
-	}
-	if eff.BackgroundSupervisor != "" && sid == eff.BackgroundSupervisor {
-		return true
-	}
-	return s.isLeader(ctx, sid) && s.validateSupervisorLead(ctx, sid) == nil
+	return sid == eff.Main || sid == eff.BackgroundSupervisor || s.runtimeLeadEligible(ctx, sid)
 }
 
 func (s *Service) trustedSupervisedTaskChain(ctx context.Context, eff Settings, machine, session string) (bool, bool) {
@@ -601,6 +595,11 @@ func (s *Service) allowWaitBacklogHint(self, todoID, verdict, digest string, act
 	return true
 }
 
+func (s *Service) runtimeLeadEligible(ctx context.Context, id string) bool {
+	seat, _ := s.activeSupervisor(ctx, id)
+	return seat.IsSpace() || seat.IsDirection() && s.validateSupervisorLead(ctx, id) == nil
+}
+
 func (s *Service) collectSupervisorBacklog(ctx context.Context, self, excludeTodoID string) ([]Todo, int, int) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return nil, 0, 0
@@ -610,7 +609,7 @@ func (s *Service) collectSupervisorBacklog(ctx context.Context, self, excludeTod
 	if cur, ok := s.todoNow(excludeTodoID); ok {
 		taskDir, taskProject = strings.TrimSpace(cur.DirectionID), strings.TrimSpace(cur.Project)
 	}
-	if taskProject == "" && s.isLeader(ctx, self) {
+	if seat, _ := s.activeSupervisor(ctx, self); taskProject == "" && seat.IsDirection() {
 		s.directions.mu.Lock()
 		if s.directionsLocked(ctx) && s.directions.m[self] != nil {
 			taskProject = strings.TrimSpace(s.directions.m[self].Project)

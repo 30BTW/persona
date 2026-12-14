@@ -1638,7 +1638,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	if g.Kind == sigEscalated {
 		e.Recommend = g.Ask // the leader's recommendation (escalate)
 		e.Asks = g.Cards
-		e.Background = !s.isLeader(ctx, v.Supervisor) && !s.sideSupervisor(ctx, s.settings(ctx), v.Supervisor) // only the background supervisor escalates a task neither a leader nor a side conversation supervises
+		e.Background = !s.supervisionRoleOf(ctx, v.Supervisor).IsLeader() && !s.sideSupervisor(ctx, v.Supervisor) // only the background supervisor escalates a task neither a leader nor a side conversation supervises
 	}
 	if g.Kind == sigDecide {
 		e.Recommend = g.Ask // the task leader's recommendation
@@ -1876,8 +1876,7 @@ func (s *Service) shouldHoldSupervisionPushes(ctx context.Context, to string, ms
 	if msg.Tool != superviseTool {
 		return false
 	}
-	cfg := s.settings(ctx)
-	if !s.sideSupervisor(ctx, cfg, to) {
+	if !s.sideSupervisor(ctx, to) {
 		return true
 	}
 	signals, ok := decodeDigestSignals(msg.Signals)

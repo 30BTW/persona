@@ -297,7 +297,7 @@ func (s *Service) directionMachine(ctx context.Context, cfg Settings, id string)
 	if cfg.BackgroundSupervisor != "" && id == cfg.BackgroundSupervisor {
 		return cmp.Or(cfg.BackgroundSupervisorMachineID, cfg.MachineID)
 	}
-	if d := s.directionOf(id); d != nil && d.Outside == nil && d.MachineID != "" {
+	if d := s.directionOf(id); d != nil && d.EndedAt == nil && d.Outside == nil && d.MachineID != "" {
 		return d.MachineID
 	}
 	if m := s.conversationMachineWithSettings(ctx, cfg, id); m != "" {
@@ -706,7 +706,7 @@ func (s *Service) conversationMachineWithSettings(ctx context.Context, cfg Setti
 	if best := s.dedupeAssistantConversations(cfg, found); len(best) > 0 {
 		return best[0].MachineID
 	}
-	if d := s.directionOf(sid); d != nil && d.Outside == nil && d.MachineID != "" {
+	if d := s.directionOf(sid); d != nil && d.EndedAt == nil && d.Outside == nil && d.MachineID != "" {
 		return d.MachineID
 	}
 	if m := s.originMachine(ctx, sid); m != "" {

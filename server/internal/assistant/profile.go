@@ -1224,7 +1224,8 @@ func keptSessions(v Settings, tasks []TaskView, links []TodoLink, leads, convs, 
 // its direction record names, else the assistant's (a leader not recorded yet, or the records unreadable). An ended
 // direction is no longer in assistant.leaders, so its conversation leaves the set.
 func (s *Service) leadSessions(ctx context.Context, v Settings) []SessionRef {
-	if len(v.Leaders) == 0 {
+	spaces, _ := s.supervisors(ctx).Spaces(ctx)
+	if len(v.Leaders)+len(spaces) == 0 {
 		return nil
 	}
 	b := &s.directions
@@ -1252,6 +1253,10 @@ func (s *Service) leadSessions(ctx context.Context, v Settings) []SessionRef {
 		out = append(out, SessionRef{MachineID: machine, SessionID: id})
 	}
 	b.mu.Unlock()
+	for _, seat := range spaces {
+		resolveIdx = append(resolveIdx, len(out))
+		out = append(out, SessionRef{SessionID: seat.ID})
+	}
 	for _, idx := range resolveIdx {
 		out[idx].MachineID = cmp.Or(s.conversationMachine(ctx, out[idx].SessionID, ""), v.MachineID)
 	}

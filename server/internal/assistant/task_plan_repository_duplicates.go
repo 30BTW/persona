@@ -59,7 +59,7 @@ func (s *Service) findPlanParents(ctx context.Context, machine, self string, tas
 	current, _ := s.todoOfSession(ctx, machine, self)
 	request := s.briefOrigin(ctx, machine, self).Request
 	isHost := s.hostDirs(ctx)
-	isLeader := s.isLeader(ctx, self)
+	isLeader := s.supervisionRoleOf(ctx, self).IsLeader()
 	// Match within the caller's task scope. Follow only part_of to a root within that same scope.
 	book := map[string]Todo{}
 	s.todos.mu.RLock()

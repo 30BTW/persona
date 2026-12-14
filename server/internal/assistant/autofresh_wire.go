@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/autofresh"
@@ -114,7 +113,7 @@ func (h autofreshHost) QueuedFor(id string) int { return h.s.queuedFor(id) }
 // Roles reads the main conversation, its route's machine and the leaders from the settings.
 func (h autofreshHost) Roles(ctx context.Context) autofresh.Roles {
 	cfg := h.s.settings(ctx)
-	return autofresh.NewRoles(cfg.Main, cfg.mainRouteMachine(), cfg.Leaders)
+	return autofresh.NewRoles(cfg.Main, cfg.mainRouteMachine(), h.s.supervisors(ctx).ActiveIDs(ctx))
 }
 
 // Rotates reads the policy from the settings as they are now, without the tests' override autoFreshSegmentPolicy
@@ -122,7 +121,7 @@ func (h autofreshHost) Roles(ctx context.Context) autofresh.Roles {
 func (h autofreshHost) Rotates(ctx context.Context, machine string, sid string) bool {
 	v := h.s.settings(ctx)
 	policy, err := h.s.autoFreshSegmentPolicyFor(v.AutoFreshSegment)
-	return err == nil && policy.Enabled() && policy.AllowsSession(sid, isMainSession(v, machine, sid), slices.Contains(v.Leaders, sid))
+	return err == nil && policy.Enabled() && policy.AllowsSession(sid, isMainSession(v, machine, sid), h.s.supervisionRoleOf(ctx, sid).IsLeader())
 }
 
 func (h autofreshHost) SegmentsEnabled(ctx context.Context) bool { return h.s.segmentsEnabled(ctx) }

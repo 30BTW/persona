@@ -229,9 +229,10 @@ func TestChainRungDeniesButNeverAllowsTheOwnersOwnCard(t *testing.T) {
 	}
 }
 
-// M4: a space conversation's task-card hand-up without why_owner goes to its space supervisor, not the owner, and may tell main how it ends.
+// USM-01: a space conversation's task-card hand-up without why_owner goes to its space supervisor, not the owner, and may tell main how it ends.
 func TestSpaceConversationHandsItsCardUpItsChain(t *testing.T) {
 	s := custodyWorld(t)
+	setSettings(t, s, func(v *Settings) { v.Leaders = nil })
 	ix := chainPermission("ix_todo", "by-writing")
 	p := pendingCard(s, ix)
 	now := time.Now()
@@ -249,9 +250,7 @@ func TestSpaceConversationHandsItsCardUpItsChain(t *testing.T) {
 	if want := []string{"writing", "lead", "main"}; !slices.Equal(ladder, want) {
 		t.Fatalf("ladder %v, want %v: past the space's supervisor the card still reaches main", ladder, want)
 	}
-	if got := s.spaceLeadAbove(context.Background(), "writing"); got != "lead" {
-		t.Fatalf("the rung above writing is %q, want lead: its conversation_send may reach it and main", got)
-	}
+
 }
 
 // A task_plan agent's card reaches its space supervisor in turn like a chain card: once at the next tool call, out of the supervision entry, its hold starting when shown even while the conversation works.

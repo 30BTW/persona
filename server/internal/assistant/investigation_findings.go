@@ -703,8 +703,11 @@ func (s *Service) investigationSupervisorName(ctx context.Context, v *Supervisio
 	if id == cfg.Main || cfg.Main != "" && isFormerMain(cfg, id) {
 		return i18n.ErrEnglish("assistant-feishu_cards.main_chat")
 	}
-	d, _, _ := s.directionSnapshot(ctx, id)
-	leader := slices.Contains(cfg.Leaders, id)
+	leader := s.supervisionRoleOf(ctx, id).IsLeader()
+	var d direction
+	if seat, _ := s.activeSupervisor(ctx, id); seat.IsDirection() {
+		d, _, _ = s.directionSnapshot(ctx, id)
+	}
 	// Match the main-chat fallback in canReviewLedger for legacy assignments.
 	if leader && d.Outside != nil || !leader && !v.assigned() {
 		if cfg.Main != "" {
@@ -713,11 +716,7 @@ func (s *Service) investigationSupervisorName(ctx context.Context, v *Supervisio
 		return nil
 	}
 	titles, _ := s.conversationTitles()
-	title := titles[id].title
-	if label := s.directionNames(ctx, cfg, titles, true)[id]; label != "" {
-		title = label
-	}
-	name := oneLine(title)
+	name := oneLine(cmp.Or(s.directionNames(ctx, cfg, titles, true)[id], titles[id].title))
 	if name == "" || name == id {
 		if c, ok := s.session(ctx, cmp.Or(d.MachineID, cfg.MachineID), id); ok && c.Assistant && !c.IsDeleted() {
 			name = oneLine(searchTitleOf(c, cfg.Main))
@@ -745,8 +744,11 @@ func (s *Service) findingsTakeoverSupervisor(ctx context.Context, self string, t
 		return "", false
 	}
 	archived, archErr := s.archiveSnapshot(ctx)
-	d, hasDir, dirLoaded := s.directionSnapshot(ctx, sup)
-	if decided, allowed := taskapp.FindingsTakeoverStoreUnavailable(archErr != nil, archErr == nil && archived[sup] != nil, dirLoaded && hasDir && d.Outside != nil, false, false, false); decided {
+	var d direction
+	if seat, _ := s.activeSupervisor(ctx, sup); seat.IsDirection() {
+		d, _, _ = s.directionSnapshot(ctx, sup)
+	}
+	if decided, allowed := taskapp.FindingsTakeoverStoreUnavailable(archErr != nil, archErr == nil && archived[sup] != nil, d.Outside != nil, false, false, false); decided {
 		return origSup, allowed
 	}
 	machine := s.directionMachine(ctx, cfg, sup)
@@ -798,7 +800,7 @@ func (s *Service) findingsTakeoverSupervisor(ctx context.Context, self string, t
 			listed, rowLive, ready = taskapp.FindingsTakeoverInventoryCheck(sup, invID, invRuntime, list)
 		}
 	}
-	return origSup, taskapp.FindingsTakeoverSessionUnavailable(false, false, false, online, readOK, listed, rowLive, s.isLeader(ctx, sup), ready)
+	return origSup, taskapp.FindingsTakeoverSessionUnavailable(false, false, false, online, readOK, listed, rowLive, s.supervisionRoleOf(ctx, sup).IsLeader(), ready)
 }
 
 const reviewFindings = "findings"

@@ -99,7 +99,7 @@ func (s *Service) isFailoverEligibleOffline(ctx context.Context, machine, sid st
 	if sid == cfg.Main && (machine == cfg.mainRouteMachine() || machine == cfg.MachineID) {
 		return true
 	}
-	if slices.Contains(cfg.Leaders, sid) && (s.sameMachine(machine, s.directionMachine(ctx, cfg, sid)) || s.sameMachine(machine, cfg.MachineID)) {
+	if s.supervisionRoleOf(ctx, sid).IsLeader() && (s.sameMachine(machine, s.directionMachine(ctx, cfg, sid)) || s.sameMachine(machine, cfg.MachineID)) {
 		return true
 	}
 	if st, ok := s.store().(logicalConversationStore); ok {
@@ -147,7 +147,7 @@ func (s *Service) machineFallbackConversations(ctx context.Context) [][2]string 
 	if cfg.Main != "" {
 		add(cfg.mainRouteMachine(), cfg.Main)
 	}
-	for _, leader := range cfg.Leaders {
+	for _, leader := range s.supervisors(ctx).ActiveIDs(ctx) {
 		if d := s.directionOf(leader); d != nil && d.Outside != nil {
 			continue
 		}

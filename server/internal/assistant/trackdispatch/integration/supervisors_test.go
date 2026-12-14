@@ -5,12 +5,14 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -32,13 +34,23 @@ func TestSupervisorRoutes(t *testing.T) {
 	store, err := db.Open(ctx, url, db.ManagerSet)
 	check(err)
 	defer store.Close()
-	check(store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "node-a", Main: "main-1", Leaders: []string{"lead-dir-1"}}))
+	book := assistantwire.RulebookConfig{Slug: "lead-common", Title: "Shared rules", Audience: assistantwire.RulebookAudience{Roles: []string{"leader"}, InjectSnapshot: true}}
+	check(store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "node-a", Main: "main-1", Leaders: []string{"lead-dir-1"}, Rulebooks: []assistantwire.RulebookConfig{book}}))
+	const rule = "Check the review date before dispatch."
+	_, err = store.AppendAssistantEntry(ctx, proto.AssistantEntry{ID: "rule-alpha", At: time.Now().UTC(), Type: "rule", Text: rule, By: "agent", Trust: "agent", Status: "active", Scope: proto.AssistantEntryScope{Executor: "assistant"}, Rule: &proto.AssistantEntryRule{Rulebook: book.Slug, Key: "review"}})
+	check(err)
 	check(store.InsertTrack(ctx, db.Track{Slug: "space-alpha", Title: "Alpha", Kind: "orchestration", Template: "space"}))
 	check(store.NoteConversationSpaces(ctx, []db.ConversationSpace{
 		{MachineID: "node-a", SessionID: "lead-space-1", Space: "space-alpha"},
 		{MachineID: "node-a", SessionID: "side-1", Space: "space-alpha"},
 	}))
-	service := assistant.New(assistant.Options{Hub: newDispatchSpyHub(), Store: func() assistant.Store { return store }, Logf: t.Logf})
+	hub := newDispatchSpyHub()
+	hub.sessions = append(hub.sessions, proto.Session{MachineID: "node-a", SessionID: "side-1", Assistant: true, Space: "space-alpha", Status: proto.StatusIdle})
+	service := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Logf: t.Logf})
+	now := time.Now().UTC()
+	const work = "todo_space_review"
+	check(store.CreateTodo(ctx, db.TodoRow{ID: work, Title: "Review the draft", Origin: "member-1", CreatedAt: now, UpdatedAt: now}))
+	check(store.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: work, Supervisor: "side-1", SupervisorSource: "plan", DoneWhen: []string{"Draft checked"}, UpdatedAt: now}))
 	const path = "/api/v1/assistant/spaces/space-alpha/supervisor"
 	const tracks = "/api/v1/assistant/tracks"
 	const assign = `{"conversation_id":"side-1"}`
@@ -71,6 +83,14 @@ func TestSupervisorRoutes(t *testing.T) {
 		}
 	}
 	assertSupervisor(track, "lead-space-1")
+	t.Run("USM02SpaceRules", func(t *testing.T) {
+		for _, id := range []string{"lead-space-1", "side-1"} {
+			text := service.Context(ctx, assistant.ContextParams{MachineID: "node-a", SessionID: id}).Text
+			if !strings.Contains(text, "Alpha") || strings.Contains(text, rule) != (id == "lead-space-1") {
+				t.Fatalf("%s space context: %q", id, text)
+			}
+		}
+	})
 	rows, err := store.Tracks(ctx)
 	check(err)
 	if strings.Contains(string(rows[0].ConfigOverride), "supervisor") {
@@ -98,6 +118,30 @@ func TestSupervisorRoutes(t *testing.T) {
 		}
 	}
 	request("GET", leaders+"?scope=other", "", 400)
+	t.Run("USM10Archive", func(t *testing.T) {
+		ledgers, err := store.ListTodoSupervision(ctx)
+		check(err)
+		if len(ledgers) != 1 || ledgers[0].Supervisor != "side-1" {
+			t.Fatal(ledgers)
+		}
+		request("POST", "/api/v1/assistant/conversations/side-1/archive", "{}", 200)
+		ledgers, err = store.ListTodoSupervision(ctx)
+		check(err)
+		if len(ledgers) != 1 || ledgers[0].Supervisor != "main-1" {
+			t.Fatal(ledgers)
+		}
+		notice, err := store.FeedItem(ctx, "side_handover_"+work+"_side-1_main-1")
+		check(err)
+		if notice == nil || notice.Conversation != "main-1" || notice.Ref != work {
+			t.Fatal(notice)
+		}
+		if got := findTrack(t, service, "space-alpha"); got.Supervisor != nil {
+			t.Fatal(got.Supervisor)
+		}
+		request("PUT", path, assign, 409)
+		request("POST", "/api/v1/assistant/conversations/side-1/unarchive", "{}", 200)
+		request("PUT", path, assign, 200)
+	})
 	request("PUT", tracks+"/space-alpha", `{"revision":2,"archived":true}`, 200)
 	if got := findTrack(t, service, "space-alpha"); !got.Archived || got.Supervisor != nil {
 		t.Fatalf("archived track: %+v", got)
@@ -110,4 +154,12 @@ func TestSupervisorRoutes(t *testing.T) {
 	if body = request("GET", tracks, "", 200); strings.Contains(body, `"supervisor":`) {
 		t.Fatal(body)
 	}
+	t.Run("USM10Delete", func(t *testing.T) {
+		request("PUT", path, assign, 200)
+		request("DELETE", "/api/v1/assistant/conversations/side-1", `{"machine_id":"node-a"}`, 200)
+		if got := findTrack(t, service, "space-alpha"); got.Supervisor != nil {
+			t.Fatal(got.Supervisor)
+		}
+		request("PUT", path, assign, 409)
+	})
 }

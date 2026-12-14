@@ -79,7 +79,9 @@ func (h availabilityHost) IsBackground(ctx context.Context, id string) bool {
 	return h.s.isBackground(ctx, id)
 }
 
-func (h availabilityHost) IsLeader(ctx context.Context, id string) bool { return h.s.isLeader(ctx, id) }
+func (h availabilityHost) IsLeader(ctx context.Context, id string) bool {
+	return h.s.supervisionRoleOf(ctx, id).IsLeader()
+}
 
 func (h availabilityHost) IsMain(ctx context.Context, id string) bool { return h.s.isMain(ctx, id) }
 

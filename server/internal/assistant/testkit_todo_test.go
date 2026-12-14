@@ -4138,7 +4138,8 @@ func spaceSupervised(s *Service, space, lead string) {
 	s.trackReg.mu.Lock()
 	defer s.trackReg.mu.Unlock()
 	s.trackReg.list, s.trackReg.at = append(s.builtinTracks(), trackEntry{Slug: space, Config: assistantwire.TrackKindConfig{
-		Supervision: "leaders"}, Supervisor: lead}), time.Now()
+		Supervision: "none"}, Supervisor: lead}), time.Now()
+	s.directions.seats.Invalidate()
 }
 
 // briefingOn gives s one daily routine with facts on (enabled as given), due within the hour: what a held decision

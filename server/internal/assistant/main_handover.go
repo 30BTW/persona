@@ -24,7 +24,7 @@ import (
 // handOverMainTasks moves the open tasks of conversation from, a main conversation that was replaced, to conversation
 // to, the main one now; it answers how many moved. Nothing moves when from is a leader now (it supervises its tasks).
 func (s *Service) handOverMainTasks(ctx context.Context, from, to string) int {
-	if from == "" || to == "" || from == to || s.isLeaderRef(from) || s.isLeader(ctx, from) {
+	if from == "" || to == "" || from == to || s.isLeaderRef(from) || s.supervisionRoleOf(ctx, from).IsLeader() {
 		return 0
 	}
 	// The last cutover precedes the new chat's first send, even when a later sweep
@@ -74,7 +74,7 @@ func (s *Service) isInboxSession(ctx context.Context, session string) bool {
 // conversation, and is intentionally not called from the periodic handOverFormerMainTasks sweep so revocations
 // made on the new main conversation always stick.
 func (s *Service) handOverMainAlways(ctx context.Context, from, to string) int {
-	if from == "" || to == "" || from == to || s.isLeaderRef(from) || s.isLeader(ctx, from) {
+	if from == "" || to == "" || from == to || s.isLeaderRef(from) || s.supervisionRoleOf(ctx, from).IsLeader() {
 		return 0
 	}
 	if s.isInboxSession(ctx, from) {
@@ -132,7 +132,7 @@ func pendingOneOffRetry(t schedule.Task, runs []schedule.ScheduleRun, now time.T
 // own conversation so they neither fire into the archived old main conversation nor leak into the new one. Completed
 // one-off follow-ups (with no pending automatic retry), workout tasks, and other conversations' tasks stay untouched.
 func (s *Service) handOverMainScheduledTasks(ctx context.Context, from, to string) int {
-	if from == "" || to == "" || from == to || s.isLeaderRef(from) || s.isLeader(ctx, from) {
+	if from == "" || to == "" || from == to || s.isLeaderRef(from) || s.supervisionRoleOf(ctx, from).IsLeader() {
 		return 0
 	}
 	cfg := s.settings(ctx)
@@ -182,7 +182,7 @@ func (s *Service) handOverMainScheduledTasks(ctx context.Context, from, to strin
 // (including the gap after POST /api/v1/assistant/main/new or /clear before the new main starts, or legacy
 // quiet/repeating tasks) the run falls back to its own conversation on the current assistant configuration.
 func (s *Service) retargetFormerMainTask(ctx context.Context, t *schedule.Task, run *schedule.ScheduleRun) {
-	if t.SessionID == "" || t.WorkoutID != "" || s.isLeaderRef(t.SessionID) || s.isLeader(ctx, t.SessionID) {
+	if t.SessionID == "" || t.WorkoutID != "" || s.isLeaderRef(t.SessionID) || s.supervisionRoleOf(ctx, t.SessionID).IsLeader() {
 		return
 	}
 	cfg := s.settings(ctx)

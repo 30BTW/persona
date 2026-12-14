@@ -639,7 +639,7 @@ func (s *Service) planAwaitsOwnerStart(ctx context.Context, p *TaskPlan) bool {
 	if len(active) == 0 {
 		return false
 	}
-	orchestrates := s.isLeader(ctx, p.Conversation) || (s.isMain(ctx, p.Conversation) && !s.mainPlansWait)
+	orchestrates := s.supervisionRoleOf(ctx, p.Conversation).IsLeader() || (s.isMain(ctx, p.Conversation) && !s.mainPlansWait)
 	if !orchestrates {
 		return true
 	}

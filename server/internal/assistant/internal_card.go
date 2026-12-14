@@ -68,7 +68,7 @@ func (s *Service) activeInternalCard(ix proto.Interaction) bool {
 	if src == cardDeviceControl {
 		return !s.interactiveOwnerDeviceControl(context.Background(), ix)
 	}
-	if s.settings(context.Background()).supervisorConversation(ix.SessionID) {
+	if s.supervisorConversation(context.Background(), ix.SessionID) {
 		return !s.ownerStartedSupervisorPermission(context.Background(), ix)
 	}
 	unattended, _ := s.unattendedAssistantPermission(context.Background(), ix)
@@ -138,7 +138,7 @@ func (s *Service) permissionTurnInput(ctx context.Context, ix proto.Interaction)
 func (s *Service) ownerStartedSupervisorPermission(ctx context.Context, ix proto.Interaction) bool {
 	src := s.inputCardSource(ix, false)
 	if ix.Kind != proto.IxPermission || (src != cardAgentPermission && src != cardDeviceControl) ||
-		!s.settings(ctx).supervisorConversation(ix.SessionID) {
+		!s.supervisorConversation(ctx, ix.SessionID) {
 		return false
 	}
 	in := s.permissionTurnInput(ctx, ix)
@@ -152,8 +152,7 @@ func (s *Service) interactiveOwnerDeviceControl(ctx context.Context, ix proto.In
 	if ix.Kind != proto.IxPermission || ix.SessionID == "" {
 		return false
 	}
-	cfg := s.settings(ctx)
-	if cfg.supervisorConversation(ix.SessionID) {
+	if s.supervisorConversation(ctx, ix.SessionID) {
 		return s.ownerStartedSupervisorPermission(ctx, ix)
 	}
 	machine := s.canonical(ix.MachineID)
@@ -229,7 +228,7 @@ func (s *Service) internalReviewer(ctx context.Context, ix proto.Interaction) (s
 		}
 		return s.canonical(s.conversationMachine(ctx, id, ""))
 	}
-	if cfg.supervisorConversation(ix.SessionID) && ix.SessionID != cfg.Main {
+	if s.supervisorConversation(ctx, ix.SessionID) && ix.SessionID != cfg.Main {
 		return cfg.Main, machineOf(cfg.Main) // a source task cannot send a supervisor's own approval downwards
 	}
 	if ix.SessionID == cfg.Main && cfg.Main != "" {

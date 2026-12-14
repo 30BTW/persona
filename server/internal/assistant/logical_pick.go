@@ -64,7 +64,7 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 		picked := next != nil
 		if next == nil {
 			cfg := s.settings(ctx)
-			follows := cfg.Main != "" && session == cfg.Main && cfg.mainRouteMachine() == c.MachineID || s.isLeader(ctx, session) || s.isBackground(ctx, session) || s.isTaskConversation(ctx, c.MachineID, session) || s.startedByTask(session) || s.models().FollowsDefaults(ctx, c.MachineID, session) || models.FollowDefaultsReset(ctx)
+			follows := cfg.Main != "" && session == cfg.Main && cfg.mainRouteMachine() == c.MachineID || s.supervisionRoleOf(ctx, session).IsLeader() || s.isBackground(ctx, session) || s.isTaskConversation(ctx, c.MachineID, session) || s.startedByTask(session) || s.models().FollowsDefaults(ctx, c.MachineID, session) || models.FollowDefaultsReset(ctx)
 			r := s.models().ResetLogicalPick(ctx, s.conversationModelPurpose(ctx, c.MachineID, session), follows, c.MachineID, a.MachineID, a.Launcher, a.Engine, route.Runtime, route.Channel, func(l string) (string, error) {
 				t, err := s.logicalTarget(ctx, a.MachineID, l)
 				return t.Engine, err

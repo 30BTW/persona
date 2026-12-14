@@ -11,17 +11,13 @@ import (
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
 )
 
-const supervisorKey = "supervisor"
-
 var errSupervisor = errors.New(`supervisor: a conversation id ("" for none), without spaces`)
 
 // Record is one space profile's configuration data as plain text fields.
 type Record struct {
 	Slug        string
 	DirName     string
-	Supervision string
 	WorkDirRoot string
-	Supervisor  string
 }
 
 // Catalog accumulates state directory names, an optional custom data directory, and registered space profiles before
@@ -58,16 +54,7 @@ func (c *Catalog) Add(r Record) {
 	if sf != nil || df != nil || rf != nil || slug.IsMain() {
 		return
 	}
-	supOpt, supFail := outcome.Unpack(spaceprofile.ParseSupervisionOption(r.Supervision))
-	if supFail != nil {
-		supOpt = spaceprofile.SupervisionOptionNone()
-	}
-	supID, idFail := outcome.Unpack(spaceprofile.ParseSupervisorID(r.Supervisor))
-	if idFail != nil {
-		supID = spaceprofile.SupervisorIDNone()
-	}
-	sup := spaceprofile.ResolveSupervisor(supOpt, supID)
-	c.profiles = append(c.profiles, spaceprofile.NewProfile(slug, dir, root, sup))
+	c.profiles = append(c.profiles, spaceprofile.NewProfile(slug, dir, root))
 }
 
 // JudgeWorkdir judges whether POSIX-normalized cwd may host an agent under the accumulated host layout.
@@ -87,46 +74,11 @@ func (c *Catalog) JudgeWorkdir(cwd string) spaceprofile.WorkdirVerdict {
 // CheckSupervisorJSON validates the raw JSON value of a track config_override's "supervisor" field: a JSON string that
 // is empty (none) or a conversation id of at most 200 bytes without whitespace.
 func CheckSupervisorJSON(raw string) error {
-	_, err := parseSupervisorJSON(raw)
-	return err
-}
-
-// ReadSupervision resolves the effective supervisor conversation for a space whose kind has supervision option
-// supervision and whose track config_override JSON is overrideJSON. Record.Supervisor is "" when supervision is "none",
-// the override names none, or the override cannot be read.
-func ReadSupervision(supervision, overrideJSON string) Record {
-	supOpt, supFail := outcome.Unpack(spaceprofile.ParseSupervisionOption(supervision))
-	if supFail != nil || supOpt.IsNone() || strings.TrimSpace(overrideJSON) == "" {
-		return Record{Supervision: supervision}
+	var id *string
+	if json.Unmarshal([]byte(raw), &id) != nil || id == nil || !spaceprofile.ParseSupervisorID(*id).IsOk() {
+		return errSupervisor
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(overrideJSON), &fields) != nil {
-		return Record{Supervision: supervision}
-	}
-	raw, ok := fields[supervisorKey]
-	if !ok {
-		return Record{Supervision: supervision}
-	}
-	id, err := parseSupervisorJSON(string(raw))
-	if err != nil {
-		return Record{Supervision: supervision}
-	}
-	return Record{
-		Supervision: supervision,
-		Supervisor:  spaceprofile.ResolveSupervisor(supOpt, id).Wire(),
-	}
-}
-
-func parseSupervisorJSON(raw string) (spaceprofile.SupervisorID, error) {
-	var id string
-	if err := json.NewDecoder(strings.NewReader(raw)).Decode(&id); err != nil {
-		return spaceprofile.SupervisorIDNone(), errSupervisor
-	}
-	parsed, f := outcome.Unpack(spaceprofile.ParseSupervisorID(id))
-	if f != nil {
-		return spaceprofile.SupervisorIDNone(), errSupervisor
-	}
-	return parsed, nil
+	return nil
 }
 
 // CheckWorkdirRoot validates a configured workdir_root value (empty is valid and means the default "work").

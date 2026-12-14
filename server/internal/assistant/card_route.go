@@ -146,7 +146,7 @@ func (s *Service) cardAnswerActor(ctx context.Context, ix proto.Interaction, sel
 // dispatchedAgent says whether a party (a conversation or another agent) started the agent machine/session, so a
 // custody record names it; an agent the owner started by hand has none.
 func (s *Service) dispatchedAgent(ctx context.Context, machine, session string) bool {
-	if session == "" || s.settings(ctx).supervisorConversation(session) {
+	if session == "" || s.supervisorConversation(ctx, session) {
 		return false
 	}
 	return len(s.custodyRows(ctx, s.canonical(machine), session)) > 0
@@ -164,7 +164,7 @@ func (s *Service) cardDispatch(ctx context.Context, ix proto.Interaction) string
 // dispatchForCard reports the recorded dispatch and whether the Node requires an owner answer.
 func (s *Service) dispatchForCard(ctx context.Context, ix proto.Interaction) (dispatch string, ownerOnly bool) {
 	machine, session := s.canonical(ix.MachineID), ix.SessionID
-	if session == "" || s.settings(ctx).supervisorConversation(session) {
+	if session == "" || s.supervisorConversation(ctx, session) {
 		return "", false
 	}
 	parent := s.nativeCodexParent(ctx, ix)
@@ -828,10 +828,11 @@ func (s *Service) escalateChainAskLocked(ctx context.Context, p *pending, self s
 // A chain card is relayed as any rung of its chain is (relayChainCard), a to-do's card signalled (signalAsk).
 func (s *Service) climbTaskAsks(ctx context.Context, todo, self string, ids []string, d proto.Delegate) (string, error) {
 	cfg := s.settings(ctx)
-	up := []string{cmp.Or(s.spaceLeadAbove(ctx, self), cfg.Main)}
-	if up[0] != cfg.Main && cfg.Main != "" {
-		up = append(up, cfg.Main)
+	chain := s.supervisionChainAbove(ctx, self)
+	if len(chain) < 2 {
+		return "", errDirectionUnavailable
 	}
+	up := chain[1:]
 	upMachines, now := s.askLadderMachines(ctx, up, cfg.MachineID), time.Now()
 	type climbed struct {
 		ix      proto.Interaction

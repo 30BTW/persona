@@ -256,7 +256,7 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 			return s.answerParkWatchCard(ctx, self, ix, in, a.Machine, a.SessionID, a.Allow, a.Reason)
 		}
 		todo, routed := s.routedTo(ix.ID, self, s.isMain(ctx, self))
-		cfg := s.settings(ctx)
+
 		// The durable route is the reviewer's authority. activeInternalCard is the routing-time classification and can
 		// be false at answer time for a scheduled routine's own Assistant conversation even though the route still
 		// names this conversation (a later owner turn, or a task-ladder route that did not run the unattended
@@ -270,14 +270,14 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 		// with the owner. A permission the durable route still names is admitted on its own, so a denial is not
 		// reported as an assistant conversation the reviewer cannot answer.
 		routeBackedRoutine := routed && ix.Kind == proto.IxPermission && s.internalCard(ix) &&
-			!cfg.supervisorConversation(ix.SessionID) &&
+			!s.supervisorConversation(ctx, ix.SessionID) &&
 			s.unattendedAssistantConversation(ctx, ix.MachineID, ix.SessionID)
 		// The reviewer was handed this supervisor permission and the route still names
 		// them. activeInternalCard is false once the latest turn re-reads as
 		// owner-started, the same contradiction #19274 fixed for unattended routines.
 		// An Allow of that owner-started card is refused inside the permission branch.
 		routeBackedSupervisor := routed && ix.Kind == proto.IxPermission && s.internalCard(ix) &&
-			cfg.supervisorConversation(ix.SessionID)
+			s.supervisorConversation(ctx, ix.SessionID)
 		if s.activeInternalCard(ix) || routeBackedRoutine || routeBackedSupervisor {
 			if !routed || self == ix.SessionID {
 				return "", errors.New("this internal interaction was not handed to you")
@@ -291,7 +291,7 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 				// source may have accepted owner input or become unreadable since routing.
 				// A designated reviewer's denial still executes nothing. A supervisor
 				// source is not re-proved here: an owner-started Allow is refused just below.
-				if a.Allow != nil && *a.Allow && s.inputCardSource(ix, false) == cardAgentPermission && !cfg.supervisorConversation(ix.SessionID) {
+				if a.Allow != nil && *a.Allow && s.inputCardSource(ix, false) == cardAgentPermission && !s.supervisorConversation(ctx, ix.SessionID) {
 					if unattended, err := s.unattendedAssistantPermission(ctx, ix); err != nil || !unattended {
 						return "", errors.New("cannot approve this interaction without its current unattended input")
 					}
@@ -299,7 +299,7 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 				// The turn was not owner-started when this card was handed over. If it
 				// re-reads as the owner's now, Allow stays theirs (#18719). Denial
 				// executes nothing and still closes the card the route named.
-				if a.Allow != nil && *a.Allow && cfg.supervisorConversation(ix.SessionID) && s.ownerStartedSupervisorPermission(ctx, ix) {
+				if a.Allow != nil && *a.Allow && s.supervisorConversation(ctx, ix.SessionID) && s.ownerStartedSupervisorPermission(ctx, ix) {
 					return "", errors.New("that interaction belongs to an assistant conversation; only the user answers it")
 				}
 				return s.answerApprovalCard(ctx, self, ix, a.Allow, a.Reason)
@@ -339,7 +339,7 @@ func (s *Service) toolInteractionAnswer(ctx context.Context, self string, args j
 		// route, while the exact child ID avoids a lookup by prefix or through a lagging Agent list.
 		if routed && (ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan) &&
 			a.SessionID == ix.SessionID && s.canonical(a.Machine) == s.canonical(ix.MachineID) &&
-			!cfg.supervisorConversation(ix.SessionID) && !s.ixInAssistant(ctx, ix) && !s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
+			!s.supervisorConversation(ctx, ix.SessionID) && !s.ixInAssistant(ctx, ix) && !s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
 			if dispatch := s.cardDispatch(ctx, ix); dispatch != "" && dispatch != ix.SessionID {
 				if !time.Now().Before(ix.ExpiresAt) {
 					return "", fmt.Errorf("interaction %s expired", ix.ID)

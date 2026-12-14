@@ -1253,7 +1253,7 @@ func (s *Service) briefOrigin(ctx context.Context, machine, conversation string)
 			return rec
 		}
 		rec.StartedBy = briefByAssistant
-		if s.isLeader(ctx, conversation) {
+		if s.supervisionRoleOf(ctx, conversation).IsLeader() {
 			rec.StartedBy = briefByLeader
 		}
 		switch {

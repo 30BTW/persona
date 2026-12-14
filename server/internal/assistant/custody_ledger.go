@@ -97,7 +97,7 @@ func (s *Service) noteTodoCustody(ctx context.Context, todoID, machine, session,
 // leaders are conversations; a session the node lists says what it is; a session a launch or an open to-do names is an
 // agent. A party none of them tells is read as a conversation, the usual dispatcher; its machine is kept either way.
 func (s *Service) custodyParentKind(ctx context.Context, machine, session string) string {
-	if machine == "" || s.isMain(ctx, session) || s.isLeader(ctx, session) {
+	if role := s.supervisionRoleOf(ctx, session); machine == "" || role.IsMain() || role.IsLeader() {
 		return db.CustodyParentConversation
 	}
 	if s.listedAssistant(machine, session) {
@@ -250,16 +250,6 @@ func (s *Service) custodyPlaces(ctx context.Context, conversations map[string]bo
 	}, facts.Place)
 }
 
-// spaceLeadAbove is the supervisor of conversation self's space when that is another conversation than self and main:
-// the rung above a space's conversation on its chain; "" otherwise.
-func (s *Service) spaceLeadAbove(ctx context.Context, self string) string {
-	space := s.conversationSpaces(ctx, []string{self})[self].space
-	if lead := s.spaceSupervisor(ctx, space); space != "" && lead != self && lead != s.settings(ctx).Main {
-		return lead
-	}
-	return ""
-}
-
 func (s *Service) supervisors(ctx context.Context) supervisionstore.Directory {
 	cfg := s.settings(ctx)
 	return supervisionstore.Open(s.store(), cfg.Main, cfg.BackgroundSupervisor, func(ctx context.Context, id string) bool {
@@ -277,6 +267,9 @@ func (s *Service) supervisors(ctx context.Context) supervisionstore.Directory {
 	}, func(ctx context.Context, before, after []string) {
 		s.prefs.profile.Expire()
 		s.tracksChanged()
+		for _, id := range before {
+			s.handOverEndedSeat(ctx, id)
+		}
 		// Space-only conversations keep their fingerprint in the role supplement.
 		spaceOnly := func(id string) bool { return s.directionOf(id) == nil }
 		s.directionRolesChanged(ctx, slices.DeleteFunc(before, spaceOnly), slices.DeleteFunc(after, spaceOnly))
@@ -313,11 +306,6 @@ func (s *Service) supervisionChainAbove(ctx context.Context, id string) []string
 
 func (s *Service) canGovern(ctx context.Context, id string, t supervisionstore.Target) bool {
 	return s.supervisors(ctx).CanGovern(ctx, id, t)
-}
-
-func (s *Service) spaceSupervisor(ctx context.Context, space string) string {
-	v, _ := s.spaceSupervisorOf(ctx, space)
-	return v.ID
 }
 
 // custodyLevels is the chain of the agent machine/session as rows, nearest first; nil when no record names it.

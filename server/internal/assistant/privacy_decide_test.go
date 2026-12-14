@@ -121,6 +121,16 @@ func TestSpaceTaskPlanTimeoutAndCapabilityCeilingAutoStart(t *testing.T) {
 		proto.Session{SessionID: "space-lead", MachineID: "server", Assistant: true, Space: "qa-plain", PermissionMode: "acceptEdits", Status: proto.StatusIdle},
 	)
 	spaceSupervised(s, "qa-plain", "space-lead")
+	task := PlanTask{UserRequested: true}
+	s.applyTaskDispatchDefaults(ctx, "space-lead", "space-lead", &task, nil)
+	if task.Audience != db.AudienceAutonomous || task.DirectionID != "" {
+		t.Fatal(task.Audience, task.DirectionID)
+	}
+	msg := relayMsg{Tool: superviseTool, Signals: encodeDigestSignals([]superviseSignal{{Kind: sigNeedsYou}})}
+	if space, _, _ := s.contextSpace(ctx, ContextParams{SessionID: "space-lead"}, false); space != "qa-plain" || !s.supervisionRoleOf(ctx, "space-lead").IsLeader() || s.liveSideSupervisor(ctx, "space-lead") || !s.shouldHoldSupervisionPushes(ctx, "space-lead", msg) || s.shouldHoldSupervisionPushes(ctx, "space-member", msg) {
+		t.Fatal("USM-02: space, role or push policy")
+	}
+
 	// 1. Read-only task_plan from an ordinary space conversation auto-starts even when tagging fails/times out.
 	roArgs := planArgsWithOverrides(t, map[string]any{
 		"title": "Read space notes", "cwd": "/code/space-ro", "readonly": true, "permission": "plan",
@@ -133,13 +143,7 @@ func TestSpaceTaskPlanTimeoutAndCapabilityCeilingAutoStart(t *testing.T) {
 		t.Fatalf("readonly space task_plan reverted to Start card on tagging timeout: %s", res)
 	}
 	// 2. Space lead with acceptEdits (workspace) ceiling auto-starts a workspace writable plan.
-	workspaceArgs, err := json.Marshal(map[string]any{"tasks": []map[string]any{{
-		"title": "Edit space report", "prompt": "Update report draft", "machine": "box", "cwd": "/code/space-ws",
-		"role": "worker", "readonly": false, "why": "repository is on box", "permission": "default",
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	workspaceArgs := planArgsWithOverrides(t, map[string]any{"title": "Edit space report", "cwd": "/code/space-ws", "permission": "default"})
 	res, err = s.taskPlanFrom(ctx, "server", "space-lead", workspaceArgs, nil)
 	if err != nil {
 		t.Fatalf("space lead workspace task_plan: %v", err)

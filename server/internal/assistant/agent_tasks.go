@@ -28,7 +28,7 @@ func (s *Service) agentTasks(ctx context.Context) bool {
 // handling conversation, a side chat, a reporting conversation, a guest, or a runtime without supervision_policy). An unreadable
 // origin book does not establish side-supervision eligibility.
 func (s *Service) liveSideSupervisor(ctx context.Context, id string) bool {
-	if id == "" || s.isMain(ctx, id) || s.isLeader(ctx, id) || s.isBackground(ctx, id) || s.isLeaderRef(id) {
+	if !s.sideSupervisor(ctx, id) {
 		return false
 	}
 	if _, reports := s.reporterOf(ctx, id); reports {
@@ -166,7 +166,7 @@ func (s *Service) assistantsConversation(ctx context.Context, machine string, c 
 	if cfg := s.settings(ctx); c.SessionID != "" &&
 		(c.SessionID == cfg.Main && s.sameMachine(machine, cfg.mainRouteMachine()) ||
 			c.SessionID == cfg.BackgroundSupervisor && s.sameMachine(machine, cfg.BackgroundSupervisorMachineID) ||
-			s.isLeader(ctx, c.SessionID) && s.sameMachine(machine, s.directionMachine(ctx, cfg, c.SessionID))) {
+			s.supervisionRoleOf(ctx, c.SessionID).IsLeader() && s.sameMachine(machine, s.directionMachine(ctx, cfg, c.SessionID))) {
 		return true
 	}
 	return s.originNoted(ctx, machine, c.SessionID)

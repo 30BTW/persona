@@ -140,7 +140,9 @@ func (h rulebooksHost) OwnerReader(ctx context.Context, machine string, session 
 	return err == nil && !guest && !isOutwardReader(ctx)
 }
 
-func (h rulebooksHost) IsLeader(ctx context.Context, id string) bool { return h.s.isLeader(ctx, id) }
+func (h rulebooksHost) IsLeader(ctx context.Context, id string) bool {
+	return h.s.supervisionRoleOf(ctx, id).IsLeader()
+}
 
 func (h rulebooksHost) DirectionProject(ctx context.Context, id string) string {
 	if d, ok, _ := h.s.directionSnapshot(ctx, id); ok {

@@ -124,8 +124,9 @@ func clearRefusal(ctx context.Context, out assistantwire.DirectionClearResponse,
 }
 
 func (s *Service) directionClearEligible(ctx context.Context, id string) bool {
-	if !s.isLeader(ctx, id) {
-		return false
+	seat, ok := s.activeSupervisor(ctx, id)
+	if !ok || seat.IsSpace() {
+		return ok
 	}
 	d, _, loaded := s.directionSnapshot(ctx, id)
 	return loaded && d.Outside == nil && d.EndedAt == nil
@@ -403,7 +404,7 @@ func directionClearContext(ctx context.Context, st logicalConversationStore, c *
 
 func (s *Service) directionClearInProgress(ctx context.Context, machine, id string) bool {
 	st, ok := s.store().(logicalConversationStore)
-	if !ok || !s.isLeader(ctx, id) {
+	if !ok || !s.supervisionRoleOf(ctx, id).IsLeader() {
 		return false
 	}
 	c, err := st.LogicalConversation(ctx, machine, id)

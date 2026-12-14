@@ -170,43 +170,33 @@ func (n StateDirName) known(where string) {
 	}
 }
 
-// Profile is one registered space's profile: its slug, relative directory, agent working-directory root, and optional
-// supervisor conversation. The zero Profile is invalid; NewProfile never makes one, and every method raises a defect
-// on it.
+// Profile holds the directory and work root of a registered space.
+// The zero Profile is invalid.
 type Profile struct {
 	slug        Slug
 	dir         RelDir
 	workdirRoot WorkdirRoot
-	supervisor  SupervisorID
 }
 
-// NewProfile creates a Profile for space slug at relative directory dir with agent working-directory root workdirRoot
-// and optional supervisor conversation. A main slug or a zero dir or workdirRoot is a defect.
-func NewProfile(slug Slug, dir RelDir, workdirRoot WorkdirRoot, supervisor SupervisorID) Profile {
+// NewProfile requires a non-main slug and valid directory and work roots.
+func NewProfile(slug Slug, dir RelDir, workdirRoot WorkdirRoot) Profile {
 	if slug.IsMain() {
 		defect.Raise("spaceprofile.NewProfile", "main slug cannot be a space Profile")
 	}
 	dir.known("spaceprofile.NewProfile")
 	workdirRoot.known("spaceprofile.NewProfile")
-	return Profile{slug: slug, dir: dir, workdirRoot: workdirRoot, supervisor: supervisor}
+	return Profile{slug: slug, dir: dir, workdirRoot: workdirRoot}
 }
 
-// ProfileVisitor is told a Profile's slug, relative directory, working-directory root, and supervisor conversation.
+// ProfileVisitor is told a Profile's slug, relative directory and working-directory root.
 type ProfileVisitor interface {
-	VisitProfile(Slug, RelDir, WorkdirRoot, SupervisorID)
+	VisitProfile(Slug, RelDir, WorkdirRoot)
 }
 
-// Accept tells v the profile's slug, relative directory, working-directory root, and supervisor; the zero Profile is a
-// defect.
+// Accept visits a valid space profile.
 func (p Profile) Accept(v ProfileVisitor) {
 	p.known("spaceprofile.Profile.Accept")
-	v.VisitProfile(p.slug, p.dir, p.workdirRoot, p.supervisor)
-}
-
-// HasSupervisor reports whether p names a space-level supervisor conversation.
-func (p Profile) HasSupervisor() bool {
-	p.known("spaceprofile.Profile.HasSupervisor")
-	return !p.supervisor.IsNone()
+	v.VisitProfile(p.slug, p.dir, p.workdirRoot)
 }
 
 func (p Profile) known(where string) {

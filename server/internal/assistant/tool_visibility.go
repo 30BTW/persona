@@ -146,7 +146,13 @@ func (s *Service) toolVisibilityRole(ctx context.Context, machine, session strin
 	case cfg.BackgroundSupervisor == session && sameMachine(cmp.Or(cfg.BackgroundSupervisorMachineID, cfg.MachineID)),
 		s.isBackgroundCallerOn(ctx, machine, session):
 		return assistantwire.ToolRoleBackground, true
-	case slices.Contains(cfg.Leaders, session):
+	case s.supervisionRoleOf(ctx, session).IsLeader():
+		if seat, _ := s.activeSupervisor(ctx, session); seat.IsSpace() {
+			if sameMachine(s.directionMachine(ctx, cfg, session)) {
+				return assistantwire.ToolRoleLeader, true
+			}
+			return assistantwire.ToolRoleOrdinary, true
+		}
 		direction, _, loaded := s.directionSnapshot(ctx, session)
 		if !loaded {
 			return "", false

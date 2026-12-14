@@ -346,7 +346,7 @@ func (s *Service) dropQueuedNeeds(todoID string) bool {
 func (s *Service) prepareAgentTask(ctx context.Context, conversation string, m Device, cwd, prompt string, tab any, origin briefRecord, distinct []TaskDistinctFrom, binding taskCardBody) (Todo, string, bool) {
 	supervisor := s.settings(ctx).Main
 	source := ""
-	if s.isLeader(ctx, conversation) || s.liveSideSupervisor(ctx, conversation) {
+	if s.supervisionRoleOf(ctx, conversation).IsLeader() || s.liveSideSupervisor(ctx, conversation) {
 		supervisor, source = conversation, "plan"
 	}
 	tabName, _ := tab.(string)

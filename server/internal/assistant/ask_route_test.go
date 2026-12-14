@@ -134,9 +134,7 @@ func TestLeaderEscalatesAnApproval(t *testing.T) {
 	}
 
 	yes := true
-	if err := e.s.resolve("ix1", proto.Resolution{Allow: &yes}); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, e.s.resolve("ix1", proto.Resolution{Allow: &yes}))
 	if r := answerOf(t, got); r.Allow == nil || !*r.Allow {
 		t.Fatalf("the agent got %+v", r)
 	}
@@ -744,9 +742,7 @@ func TestAskWithoutLeadersRoutesSupervisedAsksToMain(t *testing.T) {
 			if ix := e.lastShown(q.ID); ix.Delegating || ix.Delegate == nil || ix.Delegate.Reason != "Need owner choice on branch" {
 				t.Fatalf("escalated question card = %+v %+v", ix, ix.Delegate)
 			}
-			if err := e.s.resolve(q.ID, proto.Resolution{Answers: map[string]string{"用哪个分支？": "feat/x"}}); err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, e.s.resolve(q.ID, proto.Resolution{Answers: map[string]string{"用哪个分支？": "feat/x"}}))
 			answerOf(t, qDone)
 
 			e.settle()
@@ -864,9 +860,7 @@ func TestAskWithoutLeadersRoutesSupervisedAsksToMain(t *testing.T) {
 				if e.lastShown(tc.ix.ID).Delegating {
 					t.Errorf("%s was marked delegating", tc.name)
 				}
-				if err := e.s.resolve(tc.ix.ID, tc.res); err != nil {
-					t.Fatal(err)
-				}
+				mustDo(t, e.s.resolve(tc.ix.ID, tc.res))
 				answerOf(t, done)
 			}
 
@@ -901,22 +895,14 @@ func TestAskWithoutLeadersRoutesSupervisedAsksToMain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := e.s.superviseTodo(ctx, leaderTodo.ID, "conv1", nil, 0); err != nil {
-				t.Fatal(err)
-			}
-			if err := e.s.linkTodoAgentWithSource(ctx, leaderTodo.ID, "mac", "task-leader-1", "Leader", "/code/app", "claude", "", sourceLeader, ""); err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, e.s.superviseTodo(ctx, leaderTodo.ID, "conv1", nil, 0))
+			mustDo(t, e.s.linkTodoAgentWithSource(ctx, leaderTodo.ID, "mac", "task-leader-1", "Leader", "/code/app", "claude", "", sourceLeader, ""))
 			workerTodo, err := e.s.createTodo(ctx, "Worker task", "", leaderRef("mac", "task-leader-1"), "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := e.s.superviseTodo(ctx, workerTodo.ID, leaderRef("mac", "task-leader-1"), nil, 0); err != nil {
-				t.Fatal(err)
-			}
-			if err := e.s.linkTodoAgent(ctx, workerTodo.ID, "mac", "sub-worker-1", "Worker", "/code/app", "claude"); err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, e.s.superviseTodo(ctx, workerTodo.ID, leaderRef("mac", "task-leader-1"), nil, 0))
+			mustDo(t, e.s.linkTodoAgent(ctx, workerTodo.ID, "mac", "sub-worker-1", "Worker", "/code/app", "claude"))
 			if _, _, _, ok := e.s.askLadder(ctx, askPermission("ix_guard_agent_sup_p", "sub-worker-1")); ok {
 				t.Error("askLadder routed permission for agent-supervised worker")
 			}
@@ -965,9 +951,7 @@ func TestNeedsUserTaskKeepsUnroutedAgentPlanInApp(t *testing.T) {
 	if _, pending := e.s.pendingIx(ix.ID); !pending {
 		t.Fatal("the unrouted plan disappeared from the app")
 	}
-	if err := e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}))
 	answerOf(t, done)
 }
 
@@ -980,22 +964,14 @@ func TestAgentSupervisedPlanStaysInAppWithoutOwnerPush(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.s.superviseTodo(ctx, leaderTodo.ID, "conv1", nil, 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.s.linkTodoAgentWithSource(ctx, leaderTodo.ID, "mac", "task-leader-1", "Leader", "/code/app", "claude", "", sourceLeader, ""); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, e.s.superviseTodo(ctx, leaderTodo.ID, "conv1", nil, 0))
+	mustDo(t, e.s.linkTodoAgentWithSource(ctx, leaderTodo.ID, "mac", "task-leader-1", "Leader", "/code/app", "claude", "", sourceLeader, ""))
 	workerTodo, err := e.s.createTodo(ctx, "Worker task", "", leaderRef("mac", "task-leader-1"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.s.superviseTodo(ctx, workerTodo.ID, leaderRef("mac", "task-leader-1"), nil, 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.s.linkTodoAgent(ctx, workerTodo.ID, "mac", "sub-worker-1", "Worker", "/code/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, e.s.superviseTodo(ctx, workerTodo.ID, leaderRef("mac", "task-leader-1"), nil, 0))
+	mustDo(t, e.s.linkTodoAgent(ctx, workerTodo.ID, "mac", "sub-worker-1", "Worker", "/code/app", "claude"))
 	ix := unroutedAgentPlan("ix_agent_supervised_plan", "sub-worker-1")
 	if _, _, _, ok := e.s.askLadder(ctx, ix); ok {
 		t.Fatal("askLadder routed a non-screen card for an Agent-supervised worker")
@@ -1013,9 +989,7 @@ func TestAgentSupervisedPlanStaysInAppWithoutOwnerPush(t *testing.T) {
 	if _, pending := e.s.pendingIx(ix.ID); !pending {
 		t.Fatal("the unrouted plan disappeared from the app")
 	}
-	if err := e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}))
 	answerOf(t, done)
 }
 
@@ -1059,9 +1033,7 @@ func TestQuietTaskAskIsNotPushedOnTimeout(t *testing.T) {
 		t.Fatalf("not a quiet task: %+v %v", quiet, err)
 	}
 	e.s.superviseTodo(ctx, quiet.ID, "conv1", nil, 0)
-	if err := e.s.linkTodoAgent(ctx, quiet.ID, "mac", w.SessionID, w.Title, w.Cwd, "claude"); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, e.s.linkTodoAgent(ctx, quiet.ID, "mac", w.SessionID, w.Title, w.Cwd, "claude"))
 	e.raise(askQuestion("ix1", "worker-3"))
 	n := e.noticeWith("conv1", "interaction_id=ix1")
 	if !strings.Contains(n, "signal=ask") {
@@ -1163,24 +1135,17 @@ func newSideRouteEnv(t *testing.T, leaders bool, source string, sideSession *pro
 	e.f.setSessions("worker-box", worker)
 
 	todo, err := e.s.createTodo(ctx, "Side conversation task", "Dispatched from side1 to worker-box", "side1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.s.superviseTodo(ctx, todo.ID, "side1", []string{"tests pass"}, 30); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
+	mustDo(t, e.s.superviseTodo(ctx, todo.ID, "side1", []string{"tests pass"}, 30))
 	if source != "" {
-		if _, _, err := e.s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
+		_, _, err := e.s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
 			v.Supervisor = "side1"
 			v.SupervisorSource = source
 			return true
-		}); err != nil {
-			t.Fatal(err)
-		}
+		})
+		mustDo(t, err)
 	}
-	if err := e.s.linkTodoAgent(ctx, todo.ID, "worker-box", worker.SessionID, worker.Title, worker.Cwd, "claude"); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, e.s.linkTodoAgent(ctx, todo.ID, "worker-box", worker.SessionID, worker.Title, worker.Cwd, "claude"))
 	return e, todoNow(e.s, todo.ID)
 }
 
@@ -1206,12 +1171,32 @@ func remoteAskPlan(id, session string) proto.Interaction {
 
 func TestAskRoutesNonScreenCardsToLiveSideConversation(t *testing.T) {
 	liveSide := func() *proto.Session {
-		return &proto.Session{
-			SessionID: "side1", MachineID: "server", Cwd: assistantHome,
-			Assistant: true, Status: proto.StatusIdle,
-		}
+		return &proto.Session{SessionID: "side1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle}
 	}
 
+	t.Run("offline_space_supervisor", func(t *testing.T) {
+		e, _ := newSideRouteEnv(t, false, "plan", nil)
+		spaceSupervised(e.s, "trip", "side1")
+		ctx := t.Context()
+		if space, known := e.s.conversationSpace(ctx, "side1"); space != "" || known {
+			t.Fatalf("unexpected registration %q %v", space, known)
+		}
+		if space, _, known := e.s.contextSpace(ctx, ContextParams{SessionID: "side1"}, false); !known || space != "trip" {
+			t.Fatal(space, known)
+		}
+		if got, _, _, ok := e.s.askLadder(ctx, remoteAskPermission("ix_offline", "remote-worker-1")); !ok || !slices.Equal(got, []string{"side1", "conv1"}) {
+			t.Fatal(got)
+		}
+	})
+	t.Run("USM01SpaceLadder", func(t *testing.T) {
+		side := liveSide()
+		side.Space = "trip"
+		e, _ := newSideRouteEnv(t, false, "plan", side)
+		spaceSupervised(e.s, "trip", "lead1")
+		if got, _, _, ok := e.s.askLadder(t.Context(), remoteAskPermission("ix_trip", "remote-worker-1")); !ok || !slices.Equal(got, []string{"side1", "lead1", "conv1"}) {
+			t.Fatal(got)
+		}
+	})
 	t.Run("without_leaders_assigned_cross_machine", func(t *testing.T) {
 		e, todo := newSideRouteEnv(t, false, "plan", liveSide())
 		ctx := context.Background()
@@ -1290,9 +1275,7 @@ func TestAskRoutesNonScreenCardsToLiveSideConversation(t *testing.T) {
 		waitFor(t, "escalated card pushed to owner", func() bool { return e.pushesOf(escPerm.ID) == 1 })
 		e.noticeWith("conv1", "signal=escalated")
 		allow := true
-		if err := e.s.resolve(escPerm.ID, proto.Resolution{Allow: &allow}); err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, e.s.resolve(escPerm.ID, proto.Resolution{Allow: &allow}))
 		answerOf(t, escDone)
 
 		// Without leaders configured, an agent's plan still goes to its supervisor; six-class owner cards stay out.
@@ -1401,7 +1384,7 @@ func TestAskSideConversationFallbacksAndEdgeCases(t *testing.T) {
 			// Custody: a conversation in a space supervises the tasks it dispatched.
 			name:    "space_conversation_supervises",
 			session: &proto.Session{SessionID: "side1", MachineID: "server", Cwd: assistantHome, Assistant: true, Space: "health", Status: proto.StatusIdle},
-			want:    []string{"side1"},
+			want:    []string{"side1", "conv1"},
 		},
 		{
 			name: "runtime_without_supervision_policy",
@@ -1519,9 +1502,7 @@ func TestAskSideConversationFallbacksAndEdgeCases(t *testing.T) {
 		side := &proto.Session{SessionID: "side1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle}
 		e, todo := newSideRouteEnv(t, true, "plan", side)
 		ctx := context.Background()
-		if err := e.s.linkTodoAgent(ctx, todo.ID, "server", "side1", "Side self", assistantHome, "claude"); err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, e.s.linkTodoAgent(ctx, todo.ID, "server", "side1", "Side self", assistantHome, "claude"))
 		for _, ix := range []proto.Interaction{
 			selfPermission("ix_side_self_perm", "side1"),
 			{

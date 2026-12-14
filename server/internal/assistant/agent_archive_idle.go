@@ -1476,7 +1476,7 @@ func (svc *Service) evaluateIdleArchiveTarget(ctx context.Context, mid, sid stri
 		return idleArchiveEvaluation{row: row, refuse: idleArchiveCodeMainConversation, refuseMsg: "the main Persona conversation cannot be archived by idle archive"}
 	}
 	for _, id := range candidates {
-		if slices.Contains(cfg.Leaders, id) || svc.isLeader(ctx, id) {
+		if svc.supervisionRoleOf(ctx, id).IsLeader() {
 			return idleArchiveEvaluation{row: row, refuse: idleArchiveCodeDirectionLead, refuseMsg: "a direction lead conversation cannot be archived by idle archive"}
 		}
 	}

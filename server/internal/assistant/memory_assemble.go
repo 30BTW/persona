@@ -220,7 +220,7 @@ func (s *Service) checkMemoryApplicability(ctx context.Context, f *assembleFor, 
 		switch {
 		case s.isMain(ctx, session):
 			role = "main"
-		case s.isLeader(ctx, session):
+		case s.supervisionRoleOf(ctx, session).IsLeader():
 			role = "leader"
 		case s.isBackgroundSession(ctx, session):
 			role = "background"

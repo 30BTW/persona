@@ -682,8 +682,8 @@ func automaticStartFailureText(lang i18n.Lang, err error) string {
 // applyTaskDispatchDefaults fills in the task direction and audience from its supervisor and origin.
 func (s *Service) applyTaskDispatchDefaults(ctx context.Context, conversation, supervisor string, t *PlanTask, existing *Todo) {
 	effSup := cmp.Or(supervisor, t.Supervisor, conversation)
-	isLeaderSup := effSup != "" && s.isLeader(ctx, effSup)
-	if t.DirectionID == "" && (existing == nil || existing.DirectionID == "") && isLeaderSup {
+	seat, isLeaderSup := s.activeSupervisor(ctx, effSup)
+	if t.DirectionID == "" && (existing == nil || existing.DirectionID == "") && seat.IsDirection() {
 		t.DirectionID = effSup
 	}
 	subtask := t.PartOf != "" || t.Parent != "" || existing != nil && existing.PartOf != ""
@@ -721,7 +721,7 @@ func (s *Service) supervisePlanTask(ctx context.Context, id, supervisor string, 
 	_, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
 		if v.assigned() {
 			supervisor = v.Supervisor // a transfer that won before this write stays authoritative
-		} else if s.isLeader(ctx, supervisor) || s.liveSideSupervisor(ctx, supervisor) {
+		} else if s.supervisionRoleOf(ctx, supervisor).IsLeader() || s.liveSideSupervisor(ctx, supervisor) {
 			v.SupervisorSource = "plan"
 		}
 		if t.MultiIssueReport && v.Investigation == nil {
@@ -755,7 +755,7 @@ func (s *Service) taskTodoForConversation(ctx context.Context, conversation, id 
 		return Todo{}, notReusable(id, "there is no such todo")
 	}
 	if conversation != "" && (t.Origin == conversation || supervisorOf(t) == conversation ||
-		(supervisorOf(t) == "" && t.DirectionID == conversation && s.isLeader(ctx, conversation))) {
+		(supervisorOf(t) == "" && t.DirectionID == conversation && s.supervisionRoleOf(ctx, conversation).IsLeader())) {
 		return t, nil
 	}
 	return Todo{}, tododir.TaskTodoRefusal(id, s.todoHolderPhrase(ctx, t))
@@ -763,12 +763,12 @@ func (s *Service) taskTodoForConversation(ctx context.Context, conversation, id 
 
 func (s *Service) conversationPhrase(ctx context.Context, id string) string {
 	_, _, leaderRef := parseLeaderRef(id)
-	return tododir.ConversationPhrase(id, s.isMain(ctx, id), s.isLeader(ctx, id), leaderRef)
+	return tododir.ConversationPhrase(id, s.isMain(ctx, id), s.supervisionRoleOf(ctx, id).IsLeader(), leaderRef)
 }
 
 func (s *Service) todoHolderPhrase(ctx context.Context, t Todo) string {
 	return tododir.HolderPhrase(supervisorOf(t), t.DirectionID, t.Origin,
-		func(id string) bool { return s.isLeader(ctx, id) },
+		func(id string) bool { return s.supervisionRoleOf(ctx, id).IsLeader() },
 		func(id string) string { return s.conversationPhrase(ctx, id) })
 }
 

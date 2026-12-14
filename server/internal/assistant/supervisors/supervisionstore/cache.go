@@ -216,6 +216,16 @@ func (d Directory) ActiveSupervisors(ctx context.Context) ([]Record, error) {
 	return out, err
 }
 
+// ActiveIDs enumerates both scopes for runtime policies only.
+func (d Directory) ActiveIDs(ctx context.Context) []string {
+	snap, _ := d.read(ctx)
+	ids := make([]string, 0, len(snap.all))
+	for _, seat := range snap.all {
+		ids = append(ids, seat.ID)
+	}
+	return ids
+}
+
 func (d Directory) Spaces(ctx context.Context) ([]Record, error) {
 	all, err := d.ActiveSupervisors(ctx)
 	return slices.DeleteFunc(all, func(v Record) bool { return !v.IsSpace() }), err

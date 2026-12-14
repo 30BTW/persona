@@ -268,7 +268,7 @@ func (s *Service) logicalRoleRequired(ctx context.Context, machine, id string) (
 		return false, err
 	}
 	cfg := s.settings(ctx)
-	return policy != "" || slices.Contains(cfg.Leaders, id) || id == cfg.BackgroundSupervisor || id == cfg.Main && cfg.MainSupervisesOwnTasks != nil && *cfg.MainSupervisesOwnTasks, nil
+	return policy != "" || s.supervisionRoleOf(ctx, id).IsLeader() || id == cfg.BackgroundSupervisor || id == cfg.Main && cfg.MainSupervisesOwnTasks != nil && *cfg.MainSupervisesOwnTasks, nil
 }
 
 func (s *Service) conversationSwitchBusy(machine, id string, row proto.Session) bool {
@@ -913,7 +913,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 		if !claimed {
 			pctx := ctx
 			var carry *notesCarry
-			leader := s.isLeader(ctx, c.SessionID)
+			leader := s.supervisionRoleOf(ctx, c.SessionID).IsLeader()
 			if leader {
 				pctx, carry = withNotesCarry(ctx)
 			}
@@ -953,6 +953,9 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			s.putSegmentProcessPolicies(ctx, c, params, clear != nil)
 			if p.ConfigDir != "" {
 				params["config_dir"] = p.ConfigDir
+			}
+			if seat, _ := s.activeSupervisor(ctx, c.SessionID); seat.IsSpace() {
+				row.Space = seat.Space
 			}
 			cwd, err := s.prepareSpace(ctx, p.MachineID, row.Space)
 			if err != nil {
@@ -1297,7 +1300,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	}
 	notesTaken := false
 	pctx := ctx
-	if h.PreparedSupervision == "" || !s.isLeader(ctx, c.SessionID) {
+	if h.PreparedSupervision == "" || !s.supervisionRoleOf(ctx, c.SessionID).IsLeader() {
 		var carry *notesCarry
 		pctx, carry = withNotesCarry(ctx)
 		defer func() { s.notesSendOutcome(ctx, carry, notesTaken) }()
@@ -1347,7 +1350,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	}
 	preparedApplied := false
 	if hasHandoff {
-		preparedApplied = h.applyPreparedLeadPolicy(queued.Params, s.isLeader(ctx, c.SessionID))
+		preparedApplied = h.applyPreparedLeadPolicy(queued.Params, s.supervisionRoleOf(ctx, c.SessionID).IsLeader())
 		if !h.Clear {
 			text, _ := queued.Params["text"].(string)
 			queued.Params["text"] = renderLogicalHandoff(string(s.lang(ctx)), h.mainHandoff, text)
@@ -1473,7 +1476,7 @@ func logicalStartupRefused(err error) bool {
 func (s *Service) putSegmentProcessPolicies(ctx context.Context, c *db.LogicalConversation, p map[string]any, clear bool) {
 	cfg := s.settings(ctx)
 	main := c.SessionID == cfg.Main && c.MachineID == cfg.mainRouteMachine()
-	leader := s.isLeader(ctx, c.SessionID)
+	leader := s.supervisionRoleOf(ctx, c.SessionID).IsLeader()
 	p["is_main"] = main
 	// A queued source has crossed JSON. Preserve explicit task and routine
 	// attribution in either representation, but reconstruct an empty source.

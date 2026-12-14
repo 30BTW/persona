@@ -195,7 +195,54 @@ func (d Directory) committed(ctx context.Context, old, next string) {
 	}
 }
 
+// ReconcileSpaces retries cleanup after interrupted archive and delete requests.
+// Compare durable registrations, never an incomplete node inventory.
+func (d Directory) ReconcileSpaces(ctx context.Context) error {
+	if d.repo == nil {
+		return nil
+	}
+	var stale []string
+	err := d.repo.Transaction(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT conversation_id FROM assistant_supervisors s WHERE scope='space' AND ended_at IS NULL AND (`+invalidSpaceSeat+`)`, db.ConversationDeletionsKey)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			stale = append(stale, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return err
+	}
+	for _, id := range stale {
+		if err := d.EndSpaceConversation(ctx, id, "detached"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const invalidSpaceSeat = `NOT EXISTS(SELECT FROM assistant_conversation_spaces c WHERE c.session_id=s.conversation_id AND c.space=s.space_slug)
+ OR EXISTS(SELECT FROM settings WHERE key='assistant.archived' AND nullif(value->s.conversation_id,'null'::jsonb) IS NOT NULL)
+ OR EXISTS(SELECT FROM jsonb_each((SELECT value FROM settings WHERE key=$1)) e WHERE e.value->>'session_id'=s.conversation_id)`
+
+// EndSpaceConversation cannot revoke a direction that has since claimed the same ID.
+func (d Directory) EndSpaceConversation(ctx context.Context, id, reason string) error {
+	if d.repo == nil {
+		return nil
+	}
+	return d.endSupervisor(ctx, id, reason, true)
+}
 func (d Directory) EndSupervisor(ctx context.Context, id, reason string) error {
+	return d.endSupervisor(ctx, id, reason, false)
+}
+func (d Directory) endSupervisor(ctx context.Context, id, reason string, spaceOnly bool) error {
 	if d.repo == nil {
 		return i18n.Err("http-status.unavailable")
 	}
@@ -204,7 +251,8 @@ func (d Directory) EndSupervisor(ctx context.Context, id, reason string) error {
 		if err := lockProjection(ctx, tx); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE assistant_supervisors SET ended_at=now(),updated_at=now(),end_reason=$2 WHERE conversation_id=$1 AND ended_at IS NULL`, id, reason)
+		tag, err := tx.Exec(ctx, `UPDATE assistant_supervisors s SET ended_at=now(),updated_at=now(),end_reason=$3
+ WHERE conversation_id=$2 AND ended_at IS NULL AND (NOT $4::boolean OR (scope='space' AND (`+invalidSpaceSeat+`)))`, db.ConversationDeletionsKey, id, reason, spaceOnly)
 		ended = tag.RowsAffected() > 0
 		return err
 	})

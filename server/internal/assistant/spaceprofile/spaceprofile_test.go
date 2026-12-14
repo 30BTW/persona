@@ -64,15 +64,6 @@ func mustSupervisorID(t *testing.T, raw string) spaceprofile.SupervisorID {
 	return v
 }
 
-func mustSupervisionOption(t *testing.T, raw string) spaceprofile.SupervisionOption {
-	t.Helper()
-	v, f := outcome.Unpack(spaceprofile.ParseSupervisionOption(raw))
-	if f != nil {
-		t.Fatalf("ParseSupervisionOption(%q): %v", raw, f)
-	}
-	return v
-}
-
 func TestParseValues(t *testing.T) {
 	if !mustSlug(t, "").IsMain() {
 		t.Fatal("empty slug should be main")
@@ -99,7 +90,7 @@ func TestParseValues(t *testing.T) {
 	}
 }
 
-func TestSupervisionResolution(t *testing.T) {
+func TestLegacySupervisorID(t *testing.T) {
 	if !mustSupervisorID(t, "").IsNone() {
 		t.Fatal("empty supervisor id should be none")
 	}
@@ -111,34 +102,6 @@ func TestSupervisionResolution(t *testing.T) {
 		if _, f := outcome.Unpack(spaceprofile.ParseSupervisorID(bad)); f == nil {
 			t.Errorf("ParseSupervisorID(%q) succeeded, want invalid", bad)
 		}
-	}
-
-	if !mustSupervisionOption(t, "none").IsNone() {
-		t.Fatal("supervision=none should be SupervisionOptionNone")
-	}
-	for _, enabled := range []string{"leaders", "routine", ""} {
-		if mustSupervisionOption(t, enabled).IsNone() {
-			t.Errorf("supervision=%q should allow a supervisor override", enabled)
-		}
-	}
-
-	if got := spaceprofile.ResolveSupervisor(spaceprofile.SupervisionOptionEnabled(), lead); !got.IsSame(lead) {
-		t.Fatalf("enabled supervision should keep override supervisor, got %v", got)
-	}
-	if got := spaceprofile.ResolveSupervisor(spaceprofile.SupervisionOptionNone(), lead); !got.IsNone() {
-		t.Fatalf("none supervision should suppress override supervisor, got %v", got)
-	}
-	if got := spaceprofile.ResolveSupervisor(spaceprofile.SupervisionOptionEnabled(), spaceprofile.SupervisorIDNone()); !got.IsNone() {
-		t.Fatalf("missing override should stay none, got %v", got)
-	}
-
-	prof := spaceprofile.NewProfile(mustSlug(t, "qa-notes"), mustRel(t, "tracks/qa-notes"), spaceprofile.WorkdirRootDefault(), lead)
-	if !prof.HasSupervisor() {
-		t.Fatal("profile with supervisor should report HasSupervisor")
-	}
-	unsupervised := spaceprofile.NewProfile(mustSlug(t, "qa-notes"), mustRel(t, "tracks/qa-notes"), spaceprofile.WorkdirRootDefault(), spaceprofile.SupervisorIDNone())
-	if unsupervised.HasSupervisor() {
-		t.Fatal("profile without supervisor should not report HasSupervisor")
 	}
 }
 
@@ -204,11 +167,10 @@ func TestListScopeDefaultsAndExplicitOverrides(t *testing.T) {
 
 func TestJudgeAgentWorkdir(t *testing.T) {
 	stateDirs := []spaceprofile.StateDirName{mustStateDir(t, ".persona"), mustStateDir(t, ".legacy-state")}
-	noSup := spaceprofile.SupervisorIDNone()
 	profiles := []spaceprofile.Profile{
-		spaceprofile.NewProfile(mustSlug(t, "qa-notes"), mustRel(t, "tracks/qa-notes"), spaceprofile.WorkdirRootDefault(), noSup),
-		spaceprofile.NewProfile(mustSlug(t, "qa-custom"), mustRel(t, "tracks/qa-custom"), mustRoot(t, "agents/sandbox"), noSup),
-		spaceprofile.NewProfile(mustSlug(t, "qa-reloc"), mustRel(t, "custom-spaces/reloc"), spaceprofile.WorkdirRootDefault(), noSup),
+		spaceprofile.NewProfile(mustSlug(t, "qa-notes"), mustRel(t, "tracks/qa-notes"), spaceprofile.WorkdirRootDefault()),
+		spaceprofile.NewProfile(mustSlug(t, "qa-custom"), mustRel(t, "tracks/qa-custom"), mustRoot(t, "agents/sandbox")),
+		spaceprofile.NewProfile(mustSlug(t, "qa-reloc"), mustRel(t, "custom-spaces/reloc"), spaceprofile.WorkdirRootDefault()),
 	}
 	layout := spaceprofile.NewHostLayout(opt.Some(mustPath(t, "/state")), stateDirs, profiles)
 
@@ -284,9 +246,6 @@ func TestZeroDefects(t *testing.T) {
 	var zeroDir spaceprofile.DirPath
 	var zeroLayout spaceprofile.HostLayout
 	wantDefect(t, "zero DirPath", func() { _ = spaceprofile.JudgeAgentWorkdir(zeroDir, zeroLayout) })
-	var zeroOpt spaceprofile.SupervisionOption
-	wantDefect(t, "zero SupervisionOption", func() { _ = zeroOpt.IsNone() })
-	wantDefect(t, "ResolveSupervisor zero option", func() { _ = spaceprofile.ResolveSupervisor(zeroOpt, spaceprofile.SupervisorIDNone()) })
 	var zeroProf spaceprofile.Profile
-	wantDefect(t, "zero Profile", func() { _ = zeroProf.HasSupervisor() })
+	wantDefect(t, "zero Profile", func() { zeroProf.Accept(nil) })
 }

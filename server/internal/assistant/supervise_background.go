@@ -69,18 +69,15 @@ func (s *Service) isBackground(ctx context.Context, id string) bool {
 // configured is never enough: new main-supervised work cannot be accepted here, including after a restart.
 func (s *Service) backgroundSupervises(ctx context.Context, self string, t Todo) bool {
 	self = s.supervisionHoldKey(ctx, self) // an attested round fork uses its base's legacy evidence, never its own grant
-	if t.Origin == "" || t.Supervision == nil || !s.isBackground(ctx, self) {
+	if t.Origin == "" || t.Supervision == nil || !s.isBackground(ctx, self) || s.isLeaderRef(t.Supervision.Supervisor) {
 		return false
 	}
 	sup := t.Supervision.Supervisor
-	if s.isLeaderRef(sup) {
-		return false
-	}
 	if sup == self || s.legacyBackgroundNotice(ctx, self, t.ID) {
 		return true
 	}
 	// A leader conversation on a runtime without supervision_policy cannot be told anything (digestTarget): its tasks are this route's to review.
-	return s.isLeader(ctx, sup) && s.runtimeWithoutSupervisionPolicy(ctx, s.directionMachine(ctx, s.settings(ctx), sup), sup)
+	return s.supervisionRoleOf(ctx, sup).IsLeader() && s.runtimeWithoutSupervisionPolicy(ctx, s.directionMachine(ctx, s.settings(ctx), sup), sup)
 }
 
 // legacyBackgroundKey is safe as a Postgres JSON object key: session and todo IDs cannot contain '|'. The former NUL

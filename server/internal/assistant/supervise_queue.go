@@ -96,7 +96,7 @@ func (s *Service) moveOutsideDirectionDigests(ctx context.Context, from, main st
 func (s *Service) renderQueuedDigest(ctx context.Context, to string, list []prompts.SuperviseEntry, originalFresh ...bool) string {
 	here := s.settings(ctx)
 	background := to != here.Main && to == here.BackgroundSupervisor
-	leader := background || to != here.Main && s.isLeader(ctx, to)
+	leader := background || s.supervisionRoleOf(ctx, to).IsLeader()
 	fresh := background && !backgroundKeepsContext(here)
 	if len(originalFresh) > 0 {
 		fresh = originalFresh[0]

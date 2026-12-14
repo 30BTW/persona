@@ -30,7 +30,7 @@ func (s *Service) loadToolPlan(ctx context.Context, self string, tools []proto.T
 	loadAll := cfg.LoadAllTools != nil && *cfg.LoadAllTools
 	deferring = deferring && !loadAll
 	opts := []toolfold.Option{
-		toolfold.WithDeferring(deferring), toolfold.WithLeader(deferring && s.isLeader(ctx, self)),
+		toolfold.WithDeferring(deferring), toolfold.WithLeader(deferring && s.supervisionRoleOf(ctx, self).IsLeader()),
 		toolfold.WithPageRoutine(deferring && s.isPageRoutineSession(ctx, self)), toolfold.WithGuide(guide),
 		toolfold.WithCleanRound(cleanRound), toolfold.WithTaskKernel(true),
 	}

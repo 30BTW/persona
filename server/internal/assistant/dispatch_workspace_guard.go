@@ -44,7 +44,7 @@ func workdirCatalog(m Device, tracks []trackEntry) spaceprofileadapt.Catalog {
 	}
 	cat.SetDataDir(identity.NodePath(dataDir))
 	for _, e := range tracks {
-		cat.Add(spaceprofileadapt.Record{Slug: e.Slug, DirName: e.DirName, Supervision: e.Config.Supervision, WorkDirRoot: e.Config.WorkDirRoot})
+		cat.Add(spaceprofileadapt.Record{Slug: e.Slug, DirName: e.DirName, WorkDirRoot: e.Config.WorkDirRoot})
 	}
 	return cat
 }

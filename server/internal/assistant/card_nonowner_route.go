@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
@@ -72,7 +71,7 @@ func (s *Service) scheduleFailureTarget(ctx context.Context, t schedule.Task) (s
 				}
 			}
 		}
-		if t.SessionID == cfg.Main || slices.Contains(cfg.Leaders, t.SessionID) {
+		if t.SessionID == cfg.Main || s.supervisionRoleOf(ctx, t.SessionID).IsLeader() {
 			return t.SessionID, true
 		}
 	}
@@ -112,21 +111,21 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 	defer cancel()
 	cfg := s.settings(ctx)
 	unattended, turnErr := s.unattendedAssistantPermission(ctx, ix)
-	if turnErr != nil && !cfg.supervisorConversation(ix.SessionID) {
+	if turnErr != nil && !s.supervisorConversation(ctx, ix.SessionID) {
 		s.workEvent(ix.MachineID, ix.SessionID, "ask_internal_unavailable", map[string]any{"id": ix.ID, "source": src, "reason": "turn_unavailable"})
 		_ = s.resolveRemembered(ix.ID, proto.Resolution{Dismiss: true, Reason: "internal_turn_unavailable"}, false)
 		return true
 	}
 	// Keep the explicit bot write-approval route; supervising read-only approvals
 	// use the same accountable internal route as every other internal source.
-	if src == cardAgentPermission && !cfg.supervisorConversation(ix.SessionID) && !unattended && ix.Kind == proto.IxPermission && s.nonMainAssistantPermission(ctx, ix) && s.larkModule().AskWanted(ctx, ix) {
+	if src == cardAgentPermission && !s.supervisorConversation(ctx, ix.SessionID) && !unattended && ix.Kind == proto.IxPermission && s.nonMainAssistantPermission(ctx, ix) && s.larkModule().AskWanted(ctx, ix) {
 		s.showInteractiveOwnerPermission(ix)
 		return true
 	}
 	// Keep interactive side-chat approvals immediately answerable by the owner (#17771),
 	// without delegating to a reviewer and without pushing the owner's phone as category 0 (#20947).
 	// Unattended Assistant runs instead use the same reviewer authority as activeInternalCard.
-	if src == cardAgentPermission && ix.Kind == proto.IxPermission && !cfg.supervisorConversation(ix.SessionID) && !unattended {
+	if src == cardAgentPermission && ix.Kind == proto.IxPermission && !s.supervisorConversation(ctx, ix.SessionID) && !unattended {
 		if c, err := s.assistantConversation(ctx, ix.SessionID); err == nil && c.Assistant {
 			s.showInteractiveOwnerPermission(ix)
 			return true
@@ -134,7 +133,7 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 	}
 	// The owner started the supervising conversation's turn: its ordinary approval is theirs at once
 	// in the app without a phone push (#18719, #20947).
-	if cfg.supervisorConversation(ix.SessionID) && s.ownerStartedSupervisorPermission(ctx, ix) {
+	if s.supervisorConversation(ctx, ix.SessionID) && s.ownerStartedSupervisorPermission(ctx, ix) {
 		s.showInteractiveOwnerPermission(ix)
 		return true
 	}
@@ -150,7 +149,7 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 	}
 	_, standalone := s.nonOwnerCardTarget(ctx, ix.MachineID, ix.SessionID)
 	todo := ""
-	if !cfg.supervisorConversation(ix.SessionID) {
+	if !s.supervisorConversation(ctx, ix.SessionID) {
 		t, found := s.taskOf(ctx, s.canonical(ix.MachineID), ix.SessionID)
 		if !found {
 			t, found = s.dedicatedTaskWorkspaceCard(ctx, ix)
@@ -172,9 +171,9 @@ func (s *Service) handNonOwnerCard(ix proto.Interaction) bool {
 	// A supervising conversation's own permission has no to-do its reviewer could escalate it to: like a standalone
 	// Agent's, it becomes answerable in the app once its reviewer has let the hold pass, never parked until it
 	// expires (#18719).
-	ownPermission := cfg.supervisorConversation(ix.SessionID) && src == cardAgentPermission && ix.Kind == proto.IxPermission
+	ownPermission := s.supervisorConversation(ctx, ix.SessionID) && src == cardAgentPermission && ix.Kind == proto.IxPermission
 	if ownPermission || src == cardConfirmOutbound ||
-		standalone && src == cardAgentPermission && !cfg.supervisorConversation(ix.SessionID) && !unattended {
+		standalone && src == cardAgentPermission && !s.supervisorConversation(ctx, ix.SessionID) && !unattended {
 		remaining := ix.ExpiresAt.Sub(now)
 		if remaining <= 2*superviseTick {
 			p.ix.Delegating = false

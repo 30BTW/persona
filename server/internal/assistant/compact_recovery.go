@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"html"
@@ -166,10 +165,7 @@ func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) co
 	}
 	cfg := s.settings(ctx)
 	main := cfg.Main == p.SessionID && cfg.mainRouteMachine() == p.MachineID
-	leader := s.isLeader(ctx, p.SessionID)
-	if d := s.directionOf(p.SessionID); leader && (d == nil || cmp.Or(d.MachineID, cfg.MachineID) != p.MachineID || d.EndedAt != nil) {
-		leader = false
-	}
+	leader := s.runtimeLeadEligible(ctx, p.SessionID) && s.sameMachine(p.MachineID, s.directionMachine(ctx, cfg, p.SessionID))
 	_ = s.ensureTodosLoaded(ctx)
 	worker, isWorker := s.openTodoOfAgent(p.MachineID, p.SessionID)
 	// The owner's other conversations read their own scope, as a leader does, once the budget admits them (#24669).
@@ -338,10 +334,8 @@ func (s *Service) compactRecoveryBudget(ctx context.Context, p ContextParams) in
 	if cfg.Main == p.SessionID && cfg.mainRouteMachine() == p.MachineID {
 		return compactRecoveryBytes
 	}
-	if s.isLeader(ctx, p.SessionID) {
-		if d := s.directionOf(p.SessionID); d != nil && cmp.Or(d.MachineID, cfg.MachineID) == p.MachineID && d.EndedAt == nil {
-			return compactRecoveryBytes
-		}
+	if s.runtimeLeadEligible(ctx, p.SessionID) && s.sameMachine(p.MachineID, s.directionMachine(ctx, cfg, p.SessionID)) {
+		return compactRecoveryBytes
 	}
 	if s.ensureTodosLoaded(ctx) == nil {
 		if _, ok := s.openTodoOfAgent(p.MachineID, p.SessionID); ok {

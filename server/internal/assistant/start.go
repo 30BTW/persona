@@ -1907,7 +1907,7 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 		p["idle_compaction"] = s.idleCompactionPolicy(ctx)
 	}
 	s.putCacheKeepalive(ctx, machine, sid, p["is_main"] == true, p)
-	leader := s.isLeader(ctx, sid)
+	leader := s.supervisionRoleOf(ctx, sid).IsLeader()
 	putMainCompactWindow(cfg, p, leader) // a direction's lead is held to it too (#15318)
 	supervisor := leader || s.isBackground(ctx, sid)
 	if err := s.resolveSendModel(ctx, machine, sid, p, lang, supervisor); err != nil {
@@ -2152,8 +2152,9 @@ func (s *Service) Rename(ctx context.Context, p RenameParams) (json.RawMessage, 
 	if c, found := s.session(ctx, p.MachineID, p.SessionID); found && !c.Assistant {
 		return s.agentNaming().Rename(ctx, p, c)
 	}
+	seat, _ := s.activeSupervisor(ctx, p.SessionID)
 	directionTitle := strings.TrimSpace(title) != "" && p.Extension == "" &&
-		p.MachineID == s.settings(ctx).MachineID && s.isLeader(ctx, p.SessionID)
+		p.MachineID == s.settings(ctx).MachineID && seat.IsDirection()
 	if c, _ := s.session(ctx, p.MachineID, p.SessionID); c.Agent == "codex" || directionTitle {
 		delete(params, "title") // only the assistant's title for Codex (its conversation_rename does the same)
 	}

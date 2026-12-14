@@ -131,7 +131,9 @@ func (s *Service) logicalNodeRequest(ctx context.Context, machine, method string
 		if err == nil {
 			authorized := context.WithValue(ctx, logicalAuthenticatedKey{}, verified)
 			if method == "assistant.context" && current.ClearFloorSeq != nil {
-				authorized, err = directionClearContext(authorized, st, current)
+				if seat, _ := s.activeSupervisor(ctx, rootSession); !seat.IsSpace() {
+					authorized, err = directionClearContext(authorized, st, current)
+				}
 			}
 			if err == nil {
 				out, handled, err = next(authorized, rootMachine, method, projected)

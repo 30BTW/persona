@@ -35,6 +35,11 @@ func TestMemorySupervisorPrimitives(t *testing.T) {
 			t.Fatal(all, err)
 		}
 	}
+	t.Run("USM09NoSpaceSeat", func(t *testing.T) {
+		if got := d.SupervisionChainAbove(ctx, "other", "unmanaged"); !slices.Equal(got, []string{"other", "main"}) {
+			t.Fatal(got)
+		}
+	})
 	if loads != 1 {
 		t.Fatal(loads)
 	}

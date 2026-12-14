@@ -322,7 +322,7 @@ func (s *Service) deleteConversation(ctx context.Context, machine, id string) er
 	if cfg.Main == id || s.isBackground(ctx, id) {
 		return &rpc.Error{Code: "conversation_protected", Message: i18n.T(s.lang(ctx), "assistant-conversation_delete.protected")}
 	}
-	if slices.Contains(cfg.Leaders, id) {
+	if seat, _ := s.activeSupervisor(ctx, id); seat.IsDirection() || s.isLeader(ctx, id) {
 		// A current direction's lead conversation (#11392): unpinning it (…/end) ends the direction, after which it
 		// deletes as any other conversation.
 		return &rpc.Error{Code: "conversation_protected", Message: i18n.T(s.lang(ctx), "assistant-conversation_delete.lead_protected")}
@@ -370,6 +370,9 @@ func (s *Service) deleteConversation(ctx context.Context, machine, id string) er
 // finishDeletedConversation is what a deletion takes along once its tombstone is committed: the conversation's chat
 // search index entries, the owner's queued lines, its tags and direction filing. A retry finishes it too.
 func (s *Service) finishDeletedConversation(ctx context.Context, machine, id string) error {
+	if err := s.supervisors(ctx).EndSpaceConversation(ctx, id, "deleted"); err != nil {
+		return err
+	}
 	if pins := slices.Clone(s.settings(ctx).PinnedConversations); convpins.DropPin(&pins, id) { // no pin: profile and cache stay as they are
 		if _, err := s.editPin(ctx, convpins.Cleanup(id)); errors.Is(err, settings.ErrProfileConflict) {
 			return &rpc.Error{Code: "cleanup_conflict", Message: i18n.T(s.lang(ctx), "extension-status.settings_moved")}

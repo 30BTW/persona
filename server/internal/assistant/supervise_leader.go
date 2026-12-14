@@ -50,7 +50,8 @@ func (s *Service) validateSupervisorLead(ctx context.Context, id string) error {
 // supervises: conversation id may hand out tasks rather than being a worker: the main conversation or a leader.
 // Planning direction leads own their tasks from dispatch through review and cancellation.
 func (s *Service) supervises(ctx context.Context, id string) bool {
-	return s.isMain(ctx, id) || s.isLeader(ctx, id)
+	role := s.supervisionRoleOf(ctx, id)
+	return role.IsMain() || role.IsLeader()
 }
 
 // defaultPlanSupervisor assigns a direction lead or live assistant side conversation its own plans, and otherwise uses
@@ -59,7 +60,7 @@ func (s *Service) defaultPlanSupervisor(ctx context.Context, conversation, paren
 	if parent != "" || conversation == "" {
 		return "", false
 	}
-	if s.isLeader(ctx, conversation) {
+	if s.supervisionRoleOf(ctx, conversation).IsLeader() {
 		return conversation, true
 	}
 	if _, reports := s.reporterOf(ctx, conversation); reports {
@@ -88,7 +89,7 @@ func (s *Service) planTaskSupervisor(ctx context.Context, conversation string, t
 			return conversation, nil
 		}
 		supervisor, _ = s.defaultPlanSupervisor(ctx, conversation, "")
-		if task.Supervisor != "" && s.isLeader(ctx, task.Supervisor) {
+		if task.Supervisor != "" && s.supervisionRoleOf(ctx, task.Supervisor).IsLeader() {
 			supervisor = task.Supervisor
 		}
 	}
@@ -99,7 +100,7 @@ func (s *Service) planTaskSupervisor(ctx context.Context, conversation string, t
 	if !s.runtimeWithoutSupervisionPolicy(ctx, machine, supervisor) {
 		return supervisor, nil
 	}
-	if s.isLeader(ctx, supervisor) {
+	if s.supervisionRoleOf(ctx, supervisor).IsLeader() {
 		// A lead that cannot receive supervision must not silently hand its work to main.
 		return "", planInvalid{i18n.Err("assistant-conversations.supervision_reviewer_required")}
 	}
@@ -128,12 +129,12 @@ func (s *Service) effectiveSupervisor(ctx context.Context, cfg Settings, t Todo)
 func (s *Service) plannedLead(ctx context.Context, t Todo) string {
 	if p, err := s.loadPlan(ctx, t.PlanID); err == nil {
 		for _, task := range p.Tasks {
-			if task.TodoID == t.ID && s.isLeader(ctx, task.Supervisor) {
+			if task.TodoID == t.ID && s.supervisionRoleOf(ctx, task.Supervisor).IsLeader() {
 				return task.Supervisor
 			}
 		}
 	}
-	if s.isLeader(ctx, t.Origin) {
+	if s.supervisionRoleOf(ctx, t.Origin).IsLeader() {
 		return t.Origin
 	}
 	return ""
@@ -304,7 +305,7 @@ func (s *Service) digestTo(ctx context.Context, cfg Settings, g superviseSignal)
 	}
 	if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil {
 		sup := s.effectiveSupervisor(ctx, cfg, t)
-		if sup != cfg.Main && slices.Contains(cfg.Leaders, sup) {
+		if s.supervisionRoleOf(ctx, sup).IsLeader() {
 			if t.Supervision.state(t) == reviewNeedsUser {
 				return cfg.Main
 			}
@@ -316,7 +317,7 @@ func (s *Service) digestTo(ctx context.Context, cfg Settings, g superviseSignal)
 			return cfg.Main
 		}
 		// The explicit capable-runtime topology is the one side-chat exception to universal main supervision.
-		if sup != cfg.Main && sup == t.Origin && !s.isLeader(ctx, sup) && s.runtimeWithSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, sup), sup) {
+		if sup != cfg.Main && sup == t.Origin && !s.supervisionRoleOf(ctx, sup).IsLeader() && s.runtimeWithSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, sup), sup) {
 			return sup
 		}
 	}
@@ -355,7 +356,7 @@ func (s *Service) digestConversation(ctx context.Context, cfg Settings, g superv
 	if s.sideDigestWaits(ctx, cfg, to) {
 		return ""
 	}
-	if to != cfg.Main {
+	if seat, _ := s.activeSupervisor(ctx, to); seat.IsDirection() {
 		d, _, loaded := s.directionSnapshot(ctx, to)
 		if !loaded {
 			return ""

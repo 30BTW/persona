@@ -801,7 +801,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			title, body = s.redactedNotice(ctx, l, space)
 		}
 		s.push(withCard(ctx, planCardSource(step)), Notification{CardID: p.ID, Subtitle: machineName, DeviceID: here, SessionID: sessionID, Title: title, Body: body})
-		if lead != "" || s.isLeader(ctx, sessionID) {
+		if lead != "" || s.supervisionRoleOf(ctx, sessionID).IsLeader() {
 			s.lreports.plansDue.Store(true)
 			s.directionsSoon() // a leader's plan waiting for Start is a decision for the owner (leader_reports.go)
 		}
@@ -835,9 +835,10 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	var b strings.Builder
 	supervisor := ""
 	fmt.Fprintf(&b, "Queued %d task(s) for dispatch without asking (plan %s):\n", len(started.Tasks), started.ID)
+	seat, _ := s.activeSupervisor(ctx, sessionID)
 	for i, t := range started.Tasks {
 		reason := "delegated by the direction lead"
-		if orchestrates && !s.isLeader(ctx, sessionID) {
+		if orchestrates && !seat.IsDirection() {
 			reason = "released by you as their supervisor"
 		} else if !orchestrates && i < len(autoStartReasons) {
 			reason = autoStartReasons[i]
@@ -1188,10 +1189,7 @@ func (s *Service) planPushOver(id string) { s.resolveCard(id) }
 
 // planSupervisorOrchestrates requires a supervision role and a ceiling covering every task.
 func (s *Service) planSupervisorOrchestrates(ctx context.Context, machine, sessionID string, tasks []PlanTask) bool {
-	if !s.hasPlanSupervisionRole(ctx, machine, sessionID) {
-		return false
-	}
-	return s.planCapabilityCovers(ctx, machine, sessionID, tasks)
+	return s.hasPlanSupervisionRole(ctx, machine, sessionID) && s.planCapabilityCovers(ctx, machine, sessionID, tasks)
 }
 
 func (s *Service) hasPlanSupervisionRole(ctx context.Context, machine, sessionID string) bool {
@@ -1204,27 +1202,14 @@ func (s *Service) hasPlanSupervisionRole(ctx context.Context, machine, sessionID
 			return false // fail closed when guests cannot be ruled out
 		}
 	}
-	if s.isLeader(ctx, sessionID) {
+	if s.supervisionRoleOf(ctx, sessionID).IsLeader() {
 		return true
 	}
-	if space := s.conversationSpaces(ctx, []string{sessionID})[sessionID].space; space != "" &&
-		s.spaceSupervisor(ctx, space) == sessionID && s.liveSideSupervisor(ctx, sessionID) {
-		return true
+	if machine == "" && s.isMain(ctx, sessionID) || machine != "" && s.isMainOn(ctx, machine, sessionID) {
+		return !s.mainPlansWait
 	}
-	if machine != "" {
-		if s.isMainOn(ctx, machine, sessionID) {
-			return !s.mainPlansWait
-		}
-		if s.isBackgroundCallerOn(ctx, machine, sessionID) {
-			return true
-		}
-	} else {
-		if s.isMain(ctx, sessionID) {
-			return !s.mainPlansWait
-		}
-		if s.isBackground(ctx, sessionID) {
-			return true
-		}
+	if machine == "" && s.isBackground(ctx, sessionID) || machine != "" && s.isBackgroundCallerOn(ctx, machine, sessionID) {
+		return true
 	}
 	if home != "" {
 		if role, ok := s.workingSupervisionRole(ctx, home, sessionID); ok {
@@ -1268,7 +1253,7 @@ func (s *Service) callerCapabilityCeiling(ctx context.Context, machine, sessionI
 			c, ok = s.session(ctx, home, sessionID)
 		}
 	}
-	trusted := (len(assistantEntry) > 0 && assistantEntry[0] && !s.dispatchedAgent(ctx, machine, sessionID)) || s.isMain(ctx, sessionID) || s.isLeader(ctx, sessionID) || ok && c.Assistant
+	trusted := (len(assistantEntry) > 0 && assistantEntry[0] && !s.dispatchedAgent(ctx, machine, sessionID)) || s.isMain(ctx, sessionID) || s.supervisionRoleOf(ctx, sessionID).IsLeader() || ok && c.Assistant
 	return dispatchcap.TrustedSessionCeiling(trusted, c.PermissionMode)
 }
 

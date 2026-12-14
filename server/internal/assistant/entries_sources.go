@@ -70,7 +70,7 @@ func (s *Service) cardDecisionScopeAndMeta(ctx context.Context, ix proto.Interac
 			if todo.Supervision != nil {
 				sup = strings.TrimSpace(todo.Supervision.Supervisor)
 			}
-			if sup != "" && s.isLeader(ctx, sup) {
+			if sup != "" && s.supervisionRoleOf(ctx, sup).IsLeader() {
 				addTag(entryTagDirectionPrefix + sup)
 				if len(projects) == 0 {
 					slug, _ := s.leaderBoundProject(ctx, sup)
@@ -81,7 +81,7 @@ func (s *Service) cardDecisionScopeAndMeta(ctx context.Context, ix proto.Interac
 			}
 		}
 	}
-	if s.isLeader(ctx, ix.SessionID) {
+	if s.supervisionRoleOf(ctx, ix.SessionID).IsLeader() {
 		addTag(entryTagDirectionPrefix + ix.SessionID)
 		if len(projects) == 0 {
 			slug, _ := s.leaderBoundProject(ctx, ix.SessionID)

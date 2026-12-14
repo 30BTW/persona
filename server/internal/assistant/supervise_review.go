@@ -55,13 +55,13 @@ func (s *Service) canReviewLedger(ctx context.Context, self string, t Todo, v *S
 		return true
 	}
 	if v == nil || v.Supervisor == "" {
-		if t.Origin != cfg.Main && s.liveSideSupervisor(ctx, t.Origin) {
+		if t.Origin != cfg.Main && (s.supervisionRoleOf(ctx, t.Origin).IsLeader() || s.liveSideSupervisor(ctx, t.Origin)) {
 			return self == t.Origin
 		}
 		return isMain
 	}
 	sup := v.Supervisor
-	if s.isLeader(ctx, sup) {
+	if s.supervisionRoleOf(ctx, sup).IsLeader() {
 		if d, _, loaded := s.directionSnapshot(ctx, sup); loaded && d.Outside != nil {
 			// Legacy reporting-only assignments have no reviewer conversation; their reminders already go to main.
 			return isMain
@@ -69,7 +69,7 @@ func (s *Service) canReviewLedger(ctx context.Context, self string, t Todo, v *S
 	}
 	// An unassigned non-leader task (such as a main-chat task after main changed) belongs to the current main
 	// conversation alone.
-	if !v.assigned() && !s.isLeader(ctx, sup) && !s.isLeaderRef(sup) {
+	if !v.assigned() && !s.supervisionRoleOf(ctx, sup).IsLeader() && !s.isLeaderRef(sup) {
 		return isMain
 	}
 	if sup == self {
@@ -877,7 +877,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			judgedDone = v.State == reviewPending
 			wasNeedsUser = v.state(t) == reviewNeedsUser
 			if isMain && (v.Supervisor == "" || isFormerMain(s.settings(ctx), v.Supervisor) ||
-				!v.assigned() && !s.isLeader(ctx, v.Supervisor) && !s.isLeaderRef(v.Supervisor)) {
+				!v.assigned() && !s.supervisionRoleOf(ctx, v.Supervisor).IsLeader() && !s.isLeaderRef(v.Supervisor)) {
 				v.Supervisor = self // the main conversation takes over an old main conversation's task, not another conversation's
 			} else if v.Supervisor == "" {
 				v.Supervisor = t.Origin
@@ -1247,7 +1247,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			conclusion.Note = ""
 		}
 		// One that can wait is held for the next briefing: no card and no push now (#4930, decision_wait.go).
-		escalates := !isMain && (background || s.isLeader(ctx, v.Supervisor) || s.sideSupervisor(ctx, s.settings(ctx), v.Supervisor)) // the main conversation hears of it too
+		escalates := !isMain && (background || s.supervisionRoleOf(ctx, v.Supervisor).IsLeader() || s.sideSupervisor(ctx, v.Supervisor)) // the main conversation hears of it too
 		conclusion.ForBriefing = held
 		if held && escalates {
 			conclusion.RaisedBy = self // told when it is pushed, whoever the task's ledger names by then

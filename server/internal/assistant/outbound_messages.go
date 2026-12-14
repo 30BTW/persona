@@ -194,7 +194,7 @@ func classifySentOrigin(s *Service, ctx context.Context, kind, scenario, machine
 	isInbox := session != "" && s.isInboxOrigin(ctx, machine, session, false)
 	cfg := s.settings(ctx)
 	isMain := session != "" && session == cfg.Main && (machine == "" || cfg.mainRouteMachine() == "" || s.sameMachine(machine, cfg.mainRouteMachine()))
-	isLeader := session != "" && session != cfg.Main && slices.Contains(cfg.Leaders, session)
+	isLeader := session != "" && session != cfg.Main && s.supervisionRoleOf(ctx, session).IsLeader()
 	return outboundvoice.ClassifyOriginKind(kind, scenario, isInbox, isMain, isLeader)
 }
 

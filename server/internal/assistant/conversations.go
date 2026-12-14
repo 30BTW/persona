@@ -190,6 +190,11 @@ func (s *Service) setArchived(ctx context.Context, machine, id string, on bool, 
 	if err != nil {
 		return false, err
 	}
+	if on && !ended {
+		if err := s.supervisors(ctx).EndSpaceConversation(ctx, id, "archived"); err != nil {
+			return changed, err
+		}
+	}
 	if ended {
 		s.finishEndedDirection(context.WithoutCancel(ctx), id)
 		s.settingsChanged(ctx)
@@ -794,7 +799,7 @@ func (s *Service) relayRouteFor(ctx context.Context, self string) relayRoute {
 	if cfg.Main == "" || cfg.Main != self {
 		return relayRoute{}
 	}
-	return relayRoute{fromMain: true, leaders: slices.Clone(cfg.Leaders)}
+	return relayRoute{fromMain: true, leaders: s.supervisors(ctx).ActiveIDs(ctx)}
 }
 
 // relayAllowed checks the hop and rate limits for a message from → to and counts it when allowed. It returns the
@@ -1666,7 +1671,7 @@ func (s *Service) toolConversationRename(ctx context.Context, self string, args 
 	if c.SessionID == s.settings(ctx).Main {
 		return "", errors.New("the main conversation is always shown as 主对话: it has no title to change")
 	}
-	if s.isLeader(ctx, c.SessionID) {
+	if seat, _ := s.activeSupervisor(ctx, c.SessionID); seat.IsDirection() {
 		if d := s.directionOf(c.SessionID); d != nil && d.NameBy == directionByUser && !a.UserAsked {
 			return "", errors.New("the user named this direction themselves: rename it only when they ask you to, and then pass user_asked")
 		}
@@ -2141,6 +2146,9 @@ func (s *Service) queuedFor(id string) int {
 func (s *Service) selfSpace(ctx context.Context, self string) (string, bool) {
 	if self == "" {
 		return "", true
+	}
+	if seat, _ := s.activeSupervisor(ctx, self); seat.IsSpace() {
+		return seat.Space, true
 	}
 	machine := s.directionMachine(ctx, s.settings(ctx), self)
 	c, ok := s.callerSpaceSession(ctx, machine, self)

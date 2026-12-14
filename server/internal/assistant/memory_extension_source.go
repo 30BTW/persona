@@ -228,7 +228,12 @@ func (s *Service) withStandingMemory(ctx context.Context, machine, session, snap
 }
 
 func (s *Service) withStandingMemoryWith(ctx context.Context, machine, session, snapshot string, dedup *memrecall.TurnDedup) string {
-	return appendSnapshotSection(snapshot, s.standingMemorySectionWith(ctx, machine, session, dedup))
+	snapshot = appendSnapshotSection(snapshot, s.standingMemorySectionWith(ctx, machine, session, dedup))
+	// Space contexts return before the direction snapshot adds its rulebooks.
+	if seat, _ := s.activeSupervisor(ctx, session); seat.IsSpace() {
+		snapshot = appendSnapshotSection(snapshot, s.leaderRulebooksSectionWith(ctx, machine, session, dedup))
+	}
+	return snapshot
 }
 
 // agentStartMemory is the memory block for an Agent started outside a plan: general query-selected entries on the owner's computer, never sensitive ones.
@@ -282,7 +287,7 @@ type recalledMemory struct {
 
 // resolveRecallProject determines the effective project filter for a recall call: explicitProject always wins; leaders fall back to their bound project; non-leader sessions auto-fill only when bindings or the turn message uniquely hit one known project.
 func (s *Service) resolveRecallProject(ctx context.Context, machine, session, explicitProject, tag string) (string, string) {
-	isLeader := s.isLeader(ctx, session)
+	isLeader := s.supervisionRoleOf(ctx, session).IsLeader()
 	if isLeader || memrecall.NormalizeProject(explicitProject) != "" || memrecall.IsExplicitGlobalProject(explicitProject) {
 		var boundSlug, boundName string
 		if isLeader {
@@ -303,7 +308,7 @@ func (s *Service) nonLeaderProjectContext(ctx context.Context, machine, session,
 		}
 	}
 	canon := s.canonical(machine)
-	if parent, side, _, _ := s.asideParent(ctx, canon, session); side && s.isLeader(ctx, parent) {
+	if parent, side, _, _ := s.asideParent(ctx, canon, session); side && s.supervisionRoleOf(ctx, parent).IsLeader() {
 		if slug, name := s.leaderBoundProject(ctx, parent); slug != "" || name != "" {
 			bound = append(bound, memrecall.NewKnownProject(slug, name))
 		}
