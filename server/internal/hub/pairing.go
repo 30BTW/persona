@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 )
@@ -43,6 +44,9 @@ type pairCode struct {
 	// Via: public HTTPS endpoints of online mesh members that forward pairing and app traffic to the center.
 	// Omitted when empty (single hub, no qualifying members, or computer pairing).
 	Via []string `json:"via,omitempty"`
+	// ViaFP: per-member SPKI SHA-256 pins aligned 1:1 with Via for direct-TLS member endpoints;
+	// empty string slots mark public-CA reverse-proxied member hostnames. Omitted when no Via carries a pin.
+	ViaFP []string `json:"via_fp,omitempty"`
 	// Machine: made for that machine's persona-link (`personad hub pair --machine`); the URL is then persona://link?….
 	Machine string `json:"machine,omitempty"`
 	PairURL string `json:"pair_url"`
@@ -67,6 +71,9 @@ func (p pairCode) pairURL() string {
 	}
 	for _, via := range p.Via {
 		values.Add("via", via)
+	}
+	for _, fp := range p.ViaFP {
+		values.Add("via_fp", fp)
 	}
 	if p.Machine != "" {
 		return "persona://link?" + values.Encode()
@@ -291,7 +298,7 @@ func (h *Hub) newPairCodeAt(ctx context.Context, machine, primary string) (*pair
 	switch {
 	case machine == "":
 		p.Alt = append(p.Alt, h.appPairCandidates(primary)...)
-		p.Via = h.pairViaCandidates()
+		p.Via, p.ViaFP = h.pairViaCandidates()
 	case p.FP != "" && len(h.cfg.Public.LinkAdvertise) > 0:
 		endpoints := h.linkEndpointList()
 		if len(endpoints) == 0 {
@@ -402,22 +409,15 @@ func localPairMDNSHost(ctx context.Context) string {
 	return name + ".local"
 }
 
-type viaCandidate struct {
-	url  string
-	rank int // 0: domain name, 1: public IPv6, 2: public IPv4
-}
-
-// pairViaCandidates collects public HTTPS endpoints from online mesh members that recognize this hub as center.
-// Members are walked in ascending hub_id order; each contributes at most pairViaPerMember URLs (domain names first,
-// then IPv6, then IPv4), capped at pairViaMaxTotal overall to keep QR codes compact.
-func (h *Hub) pairViaCandidates() []string {
+// pairViaCandidates collects public HTTPS endpoints and aligned per-member SPKI pins from online mesh members
+// that recognize this hub as center.
+func (h *Hub) pairViaCandidates() ([]string, []string) {
 	v := h.meshView()
 	if v == nil || !h.isCenter() {
-		return nil
+		return nil, nil
 	}
 	self := h.hubID()
-	var out []string
-	seen := map[string]bool{}
+	var members []httpauth.PairViaMember
 	for _, id := range v.reachableIDs() {
 		if id == self {
 			continue
@@ -426,100 +426,22 @@ func (h *Hub) pairViaCandidates() []string {
 		if vh == nil || !vh.reachable || vh.rec == nil || vh.rec.Center != self {
 			continue
 		}
-		added := 0
-		for _, raw := range memberViaCandidates(vh.rec.Endpoints) {
-			if seen[raw] {
-				continue
-			}
-			seen[raw] = true
-			out = append(out, raw)
-			added++
-			if len(out) >= pairViaMaxTotal {
-				return out
-			}
-			if added >= pairViaPerMember {
-				break
-			}
+		fp := strings.TrimSpace(vh.rec.FP)
+		if fp == "" {
+			fp = h.pairedPeerFP(id)
 		}
+		members = append(members, httpauth.NewPairViaMember(vh.rec.Endpoints, vh.rec.TLSPort, fp))
 	}
-	return out
+	return httpauth.SelectPairVia(members, pairViaPerMember, pairViaMaxTotal)
 }
 
-func memberViaCandidates(endpoints []string) []string {
-	var cands []viaCandidate
-	seen := map[string]bool{}
-	for _, raw := range endpoints {
-		u, rank, ok := publicHTTPSVia(raw)
-		if !ok || seen[u] {
-			continue
-		}
-		seen[u] = true
-		cands = append(cands, viaCandidate{url: u, rank: rank})
+func (h *Hub) pairedPeerFP(hubID string) string {
+	h.mesh.mu.Lock()
+	defer h.mesh.mu.Unlock()
+	if p, ok := h.mesh.peers[hubID]; ok {
+		return strings.TrimSpace(p.FP)
 	}
-	slices.SortStableFunc(cands, func(a, b viaCandidate) int {
-		return a.rank - b.rank
-	})
-	out := make([]string, len(cands))
-	for i, c := range cands {
-		out[i] = c.url
-	}
-	return out
-}
-
-// publicHTTPSVia validates and normalizes a member's mesh-record endpoint for app pairing `via`.
-// Only public HTTPS endpoints are accepted; rank orders domain names (0), public IPv6 (1), then public IPv4 (2).
-func publicHTTPSVia(raw string) (string, int, bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "", 0, false
-	}
-	u, err := url.Parse(raw)
-	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Hostname() == "" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return "", 0, false
-	}
-	if strings.HasSuffix(u.Host, ":") {
-		return "", 0, false
-	}
-	rawPort := u.Port()
-	if rawPort != "" {
-		port, err := strconv.Atoi(rawPort)
-		if err != nil || port < 1 || port > 65535 {
-			return "", 0, false
-		}
-	}
-	host := strings.ToLower(u.Hostname())
-	rank := 0
-	if ip, err := netip.ParseAddr(host); err == nil {
-		ip = ip.Unmap()
-		if !ip.IsGlobalUnicast() || ip.Zone() != "" || ip.IsPrivate() || sharedCarrier.Contains(ip) {
-			return "", 0, false
-		}
-		host = ip.String()
-		if ip.Is6() {
-			rank = 1
-		} else {
-			rank = 2
-		}
-	} else {
-		trimmed := strings.TrimSuffix(host, ".")
-		if trimmed == "" || trimmed == "localhost" || !strings.Contains(trimmed, ".") ||
-			strings.HasPrefix(trimmed, ".") || strings.Contains(trimmed, "..") ||
-			strings.HasSuffix(trimmed, ".localhost") || strings.HasSuffix(trimmed, ".local") ||
-			strings.HasSuffix(trimmed, ".home.arpa") || strings.HasSuffix(trimmed, ".internal") {
-			return "", 0, false
-		}
-	}
-	u.Scheme = "https"
-	if rawPort != "" {
-		u.Host = net.JoinHostPort(host, rawPort)
-	} else if strings.Contains(host, ":") {
-		u.Host = "[" + host + "]"
-	} else {
-		u.Host = host
-	}
-	u.Path = strings.TrimRight(u.Path, "/")
-	return u.String(), rank, true
+	return ""
 }
 
 func pairExpires(p *db.PairToken) time.Time {

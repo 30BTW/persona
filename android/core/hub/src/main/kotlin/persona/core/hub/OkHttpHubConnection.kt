@@ -1327,7 +1327,9 @@ class OkHttpHubConnection(
                 probeSocket(state, state.ws!!, immediate = foreground)
             }
             is EndpointsEvent -> {
-                if (!state.owner.home) {
+                val helloHubId = _currentHello.value?.takeIf { it.generation == state.socketNumber }?.hello?.hubId
+                val forwardedForHome = !state.owner.home && config.hubId != null && helloHubId == config.hubId
+                if (!state.owner.home && !forwardedForHome) {
                     // Another hub's list: it never replaces this hub's own candidates or settings.
                     val hubId = state.owner.hubId!!
                     if (_memberEndpoints.value[hubId] != event.endpoints) {
@@ -1337,7 +1339,7 @@ class OkHttpHubConnection(
                     return
                 }
                 deliverSocketEvent(state, signal, previousSeq, event)
-                if (setAdvertisedEndpoints(event.endpoints)) throw HubFailure(HubError.Transport)
+                if (setAdvertisedEndpoints(event.endpoints) && state.owner.home) throw HubFailure(HubError.Transport)
                 return
             }
             is MessageSendStateEvent -> if (!state.receivedHello ||
@@ -1387,7 +1389,13 @@ class OkHttpHubConnection(
         val helloCompat = HubCompat.of(event, config.appBuild ?: 0L, connected = true)
         val diagnosticRejection = event.hubId == null && event.clientId == null && event.features.isEmpty() &&
             (helloCompat != HubCompat.Ok || (event.minClientProtocol ?: 0) > 0 || (event.minAppBuild ?: 0) > 0)
-        if (!diagnosticRejection && state.owner.hubId != null && event.hubId != state.owner.hubId) {
+        val expectedHelloHubIds = buildSet {
+            state.owner.hubId?.let(::add)
+            if (!state.owner.home) {
+                centerId?.let(::add)
+            }
+        }
+        if (!diagnosticRejection && expectedHelloHubIds.isNotEmpty() && event.hubId !in expectedHelloHubIds) {
             throw HubFailure(HubError.HubMismatch, retryable = false)
         }
         lastHello = event
@@ -1442,7 +1450,7 @@ class OkHttpHubConnection(
         // Resumed: the missed broadcasts follow and raise lastEventSeq themselves; jumping to
         // hello.event_seq now would skip them if this socket dropped during the replay.
         if (event.endpoints.isNotEmpty()) {
-            if (state.owner.home) {
+            if (state.owner.home || (config.hubId != null && event.hubId == config.hubId)) {
                 setAdvertisedEndpoints(event.endpoints)
             } else _memberEndpoints.update { it + (state.owner.hubId!! to event.endpoints) }
         }
@@ -1762,9 +1770,14 @@ class OkHttpHubConnection(
     private fun syncPins() {
         if (members.isEmpty()) return http.expectPins(emptyMap())
         val pins = LinkedHashMap<HttpUrl, String>()
+        val seenOrigins = HashSet<String>()
         fun add(endpoints: List<Endpoint>, pin: String?) = endpoints.forEach { endpoint ->
             val url = runCatching { endpoint.baseUrl() }.getOrNull() ?: return@forEach
-            if (pin != null && url !in pins) pins[url] = pin
+            if (!url.isHttps) return@forEach
+            val key = tlsKey(url.host, url.port)
+            // Reverse-proxied origins use public CA trust rather than a hub's self-signed SPKI pin (#2622, #22445).
+            if (key in http.systemOrigins) return@forEach
+            if (pin != null && seenOrigins.add(key)) pins[url] = pin
         }
         add(candidates(), config.fingerprint)
         members.forEach { add(memberCandidates(it), it.fingerprint) }
@@ -1790,11 +1803,15 @@ class OkHttpHubConnection(
         val isolatedPool = fresh || endpoint.kind == "ssh" || endpoint.kind == "proxy"
         if (members.isEmpty()) return http.health(endpoint, fresh = isolatedPool)
         val owner = ownerFor(endpoint)
-        // HTTPS without a pin is only checked against the system CAs when the group's own pairing had no fingerprint.
-        if (endpoint.baseUrl().isHttps && owner.fingerprint == null && !http.systemTrusted) {
+        val baseUrl = endpoint.baseUrl()
+        val systemOrigin = baseUrl.isHttps && tlsKey(baseUrl.host, baseUrl.port) in http.systemOrigins
+        // HTTPS without a pin is only checked against the system CAs when the group's own pairing had no fingerprint
+        // or the endpoint's origin was explicitly persisted as a reverse-proxied system origin (#2622, #22445).
+        if (baseUrl.isHttps && owner.fingerprint == null && !http.systemTrusts(baseUrl)) {
             throw HubFailure(HubError.CertificateMismatch, retryable = false)
         }
-        return http.health(endpoint, fresh = isolatedPool, expectedHubId = owner.hubId, expectedPin = owner.fingerprint)
+        val expectedPin = if (systemOrigin) null else owner.fingerprint
+        return http.health(endpoint, fresh = isolatedPool, expectedHubId = owner.hubId, expectedPin = expectedPin)
     }
 
     /** The hub behind a route: id, pin, the credential to send and whether it is that hub's own. */
