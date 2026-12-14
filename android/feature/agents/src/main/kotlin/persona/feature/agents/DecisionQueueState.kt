@@ -52,7 +52,13 @@ internal class DecisionQueueState(
         private set
     var armedFocusKey by mutableStateOf<String?>(null)
         private set
+    enum class BlockedRoundAction { Resending, Declining }
+
     var submitting by mutableStateOf(false)
+        private set
+    var activeBlockedRoundKey by mutableStateOf<String?>(null)
+        private set
+    var activeBlockedAction by mutableStateOf<BlockedRoundAction?>(null)
         private set
     var refreshing by mutableStateOf(false)
         private set
@@ -84,6 +90,8 @@ internal class DecisionQueueState(
         skippedRounds = emptyList()
         armedBatchKey = null
         armedFocusKey = null
+        activeBlockedRoundKey = null
+        activeBlockedAction = null
         requestError = null
         resultsByRound = emptyMap()
         lastSummary = null
@@ -478,11 +486,13 @@ internal class DecisionQueueState(
         val chosen = item.effectiveBlockedChoice ?: return false
         if (submitting) return false
         submitting = true
+        activeBlockedRoundKey = item.roundKey
+        activeBlockedAction = BlockedRoundAction.Resending
         requestError = null
         armedBatchKey = null
         armedFocusKey = null
         try {
-            s.resendBlockedDecision(item.todoId, item.askedAt, chosen, item.manager)
+            s.resendBlockedDecision(item.todoId, item.askedAt, chosen, item.manager, item.askId)
             resultsByRound = resultsByRound + (item.roundKey to TodoDecisionBatchResult(todoId = item.todoId, ok = true))
             skippedRounds = skippedRounds.filterNot { it == item.roundKey }
             sessionSubmittedCount += 1
@@ -504,6 +514,8 @@ internal class DecisionQueueState(
             return false
         } finally {
             submitting = false
+            activeBlockedRoundKey = null
+            activeBlockedAction = null
         }
     }
 
@@ -515,6 +527,8 @@ internal class DecisionQueueState(
         val s = source ?: return false
         if (submitting) return false
         submitting = true
+        activeBlockedRoundKey = item.roundKey
+        activeBlockedAction = BlockedRoundAction.Declining
         requestError = null
         armedBatchKey = null
         armedFocusKey = null
@@ -541,6 +555,8 @@ internal class DecisionQueueState(
             return false
         } finally {
             submitting = false
+            activeBlockedRoundKey = null
+            activeBlockedAction = null
         }
     }
 

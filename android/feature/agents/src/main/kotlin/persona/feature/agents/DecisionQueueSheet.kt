@@ -296,10 +296,12 @@ private fun FocusDecisionContent(
             DecisionCardContextBody(item = current)
             if (blockedChoice != null) {
                 val blockedTerminal = current.terminal
+                val isActiveBlocked = state.activeBlockedRoundKey == current.roundKey
                 BlockedRoundSection(
                     chosen = blockedChoice,
                     enabled = !state.submitting,
-                    sendingAgain = state.submitting,
+                    sendingAgain = isActiveBlocked && state.activeBlockedAction == DecisionQueueState.BlockedRoundAction.Resending,
+                    declining = isActiveBlocked && state.activeBlockedAction == DecisionQueueState.BlockedRoundAction.Declining,
                     onSendAgain = { onSendAgainBlocked(current) },
                     onOpenTerminal = if (blockedTerminal != null && onOpenTerminal != null) {
                         {
@@ -715,10 +717,12 @@ private fun BatchDecisionItemCard(
                 if (!settled) {
                     if (blockedChoice != null) {
                         val blockedTerminal = item.terminal
+                        val isActiveBlocked = state.activeBlockedRoundKey == key
                         BlockedRoundSection(
                             chosen = blockedChoice,
                             enabled = !state.submitting,
-                            sendingAgain = state.submitting,
+                            sendingAgain = isActiveBlocked && state.activeBlockedAction == DecisionQueueState.BlockedRoundAction.Resending,
+                            declining = isActiveBlocked && state.activeBlockedAction == DecisionQueueState.BlockedRoundAction.Declining,
                             onSendAgain = { onSendAgainBlocked(item) },
                             onOpenTerminal = if (blockedTerminal != null && onOpenTerminal != null) {
                                 {

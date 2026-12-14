@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.launch
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
+import persona.core.contracts.SessionKey
 import persona.core.contracts.TodoAgent
 import persona.core.contracts.TodoAsk
 import persona.core.contracts.TodoDecision
@@ -39,14 +41,18 @@ import persona.core.contracts.api.CoreTaskLinkInput
 import persona.core.contracts.api.CoreTaskLinkRole
 import persona.core.contracts.api.HandoffDeliveryStatus
 import persona.core.contracts.api.TaskAddress
+import persona.core.contracts.api.hubCodedFailure
 import persona.core.contracts.generated.TaskID
 import persona.core.contracts.generated.TodoAskAnswer
 import persona.core.contracts.generated.TodoAskAnswerOutcome
+import persona.core.contracts.generated.TodoAskAnswered
 import persona.core.designsystem.BlockedRoundSection
 import persona.core.designsystem.FeedbackStyle
 import persona.core.designsystem.GroupPosition
 import persona.core.designsystem.InlineTone
+import persona.core.domain.tasks.ASK_DELIVERY_BLOCKED
 import persona.core.domain.tasks.blockedChoice
+import persona.core.domain.tasks.isRecordedDeliveryRefusal
 import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
@@ -76,6 +82,16 @@ import persona.feature.agents.R
 /** Decision form mode: null [supersedes] records a new decision; non-null revises that decision. */
 internal data class CoreTaskDecisionForm(val supersedes: TodoDecision? = null)
 
+/** Local blocked-round state captured immediately on a `recorded: true` delivery refusal (#25289, #25571). */
+internal data class CoreTaskBlockedRefusal(
+    val askedAt: String,
+    val choice: String,
+    val dialog: String? = null,
+    val terminal: SessionKey? = null,
+)
+
+private enum class CoreTaskBlockedAction { Resending, Declining }
+
 /** Mutable overlay visibility holder to keep [CoreTaskDetailScreen] well below Compose budgets. */
 internal class CoreTaskDetailOverlayState {
     var menuOpen by mutableStateOf(false)
@@ -89,6 +105,104 @@ internal class CoreTaskDetailOverlayState {
     var handoverOpen by mutableStateOf(false)
     var linkAgentOpen by mutableStateOf(false)
     var unlinkAgentTarget by mutableStateOf<TodoAgent?>(null)
+    var blockedRefusal by mutableStateOf<CoreTaskBlockedRefusal?>(null)
+}
+
+/** Hosts [CoreTaskAskCard] with `recorded: true` refusal capture and terminal target resolution. */
+@Composable
+internal fun CoreTaskAskCardHost(
+    address: TaskAddress,
+    controller: CoreTasksController,
+    ask: TodoAsk,
+    agents: List<TodoAgent>,
+    reviewAt: String?,
+    isDecisionAsk: Boolean,
+    canWrite: Boolean,
+    busy: Boolean,
+    overlays: CoreTaskDetailOverlayState,
+    acceptedToast: String,
+    fallbackError: String,
+    onActionError: (String?) -> Unit,
+    onAnsweredFeedback: (TodoAskAnswered, String, String?) -> Unit,
+    onDismissDecision: () -> Unit,
+    onOpenTerminal: ((SessionKey) -> Unit)?,
+) {
+    val scope = rememberCoroutineScope()
+    val feedback = LocalAppFeedback.current
+    val refusal = overlays.blockedRefusal?.takeIf { it.askedAt == ask.askedAt }
+    val effectiveAsk = if (ask.blockedChoice == null && refusal != null) {
+        ask.copy(delivery = ASK_DELIVERY_BLOCKED, chosen = refusal.choice)
+    } else ask
+    val terminalTarget = refusal?.terminal
+        ?: ask.resumeTerminal
+            ?.takeIf { it.machineId.raw.isNotBlank() && it.sessionId.raw.isNotBlank() }
+            ?.let { SessionKey(it.machineId.raw, it.sessionId.raw) }
+        ?: agents.firstOrNull { it.releasedAt.isNullOrBlank() && it.dismissedAt.isNullOrBlank() }?.key
+    fun captureRefusal(err: Throwable, submittedChoice: String?): Boolean {
+        if (!isRecordedDeliveryRefusal(err)) return false
+        val choice = submittedChoice?.takeIf(String::isNotBlank) ?: effectiveAsk.blockedChoice ?: return false
+        val coded = hubCodedFailure(err)
+        val term = if (!coded?.machineId.isNullOrBlank() && !coded?.sessionId.isNullOrBlank()) {
+            SessionKey(coded!!.machineId!!, coded.sessionId!!)
+        } else null
+        overlays.blockedRefusal = CoreTaskBlockedRefusal(
+            askedAt = ask.askedAt,
+            choice = choice,
+            dialog = coded?.dialog?.takeIf(String::isNotBlank),
+            terminal = term,
+        )
+        return true
+    }
+    CoreTaskAskCard(
+        ask = effectiveAsk,
+        canWrite = canWrite,
+        canDismiss = isDecisionAsk && reviewAt != null,
+        busy = busy,
+        onAccept = { input ->
+            onActionError(null)
+            scope.launch {
+                controller.accept(address, input).onSuccess {
+                    overlays.blockedRefusal = null
+                    feedback?.notice(acceptedToast, FeedbackStyle.Success)
+                }.onFailure { err ->
+                    if (!captureRefusal(err, input.option)) {
+                        onActionError(err.message?.takeIf(String::isNotBlank) ?: fallbackError)
+                    }
+                }
+            }
+        },
+        onAnswerAsk = { askId, input ->
+            onActionError(null)
+            scope.launch {
+                controller.answerAsk(address, askId, input).onSuccess { reply ->
+                    overlays.blockedRefusal = null
+                    onAnsweredFeedback(reply, askId, reviewAt)
+                }.onFailure { err ->
+                    if (!captureRefusal(err, input.option ?: input.text)) {
+                        onActionError(err.message?.takeIf(String::isNotBlank) ?: fallbackError)
+                    }
+                }
+            }
+        },
+        onAnswerAskText = { askId, text ->
+            onActionError(null)
+            val result = controller.answerAsk(address, askId, TodoAskAnswer(text = text))
+            result.onSuccess { reply ->
+                overlays.blockedRefusal = null
+                onAnsweredFeedback(reply, askId, reviewAt)
+            }.onFailure { err ->
+                if (!captureRefusal(err, text.trim())) {
+                    onActionError(err.message?.takeIf(String::isNotBlank) ?: fallbackError)
+                }
+            }
+            result.isSuccess
+        },
+        onDismissDecision = onDismissDecision,
+        onOpenTerminal = if (terminalTarget != null && onOpenTerminal != null) {
+            { onOpenTerminal(terminalTarget) }
+        } else null,
+        blockedDialog = refusal?.dialog,
+    )
 }
 
 /**
@@ -120,6 +234,8 @@ internal fun CoreTaskAskCard(
         ?: stringResource(R.string.agents_tasks_kernel_waiting_on_you)
     var replyText by remember(askedAt) { mutableStateOf("") }
     var sendingReply by remember(askedAt) { mutableStateOf(false) }
+    var blockedAction by remember(askedAt) { mutableStateOf<CoreTaskBlockedAction?>(null) }
+    LaunchedEffect(busy) { if (!busy) blockedAction = null }
     val scope = rememberCoroutineScope()
 
     JCard(status = Status.NeedsYou, modifier = Modifier.fillMaxWidth().testTag("core-detail-ask-card")) {
@@ -138,9 +254,11 @@ internal fun CoreTaskAskCard(
                     chosen = blockedChoice,
                     dialog = blockedDialog,
                     enabled = canWrite && !busy,
-                    sendingAgain = busy,
+                    sendingAgain = busy && blockedAction == CoreTaskBlockedAction.Resending,
+                    declining = busy && blockedAction == CoreTaskBlockedAction.Declining,
                     onSendAgain = if (canWrite) {
                         {
+                            blockedAction = CoreTaskBlockedAction.Resending
                             if (isDecisionAsk && decisionAskId != null) {
                                 onAnswerAsk(decisionAskId, TodoAskAnswer(option = blockedChoice))
                             } else {
@@ -150,7 +268,10 @@ internal fun CoreTaskAskCard(
                     } else null,
                     onOpenTerminal = onOpenTerminal,
                     onDontHandle = if (canWrite && decisionAskId != null) {
-                        { onAnswerAsk(decisionAskId, TodoAskAnswer(outcome = TodoAskAnswerOutcome.DECLINE)) }
+                        {
+                            blockedAction = CoreTaskBlockedAction.Declining
+                            onAnswerAsk(decisionAskId, TodoAskAnswer(outcome = TodoAskAnswerOutcome.DECLINE))
+                        }
                     } else null,
                     testTagPrefix = "core-detail-ask-blocked",
                 )

@@ -19,9 +19,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import persona.core.designsystem.LocalIsSidebarRoot
+import persona.core.designsystem.LocalManagerGroup
 import persona.core.navigation.OverviewRoute
 import persona.core.navigation.SidebarScheduleRoute
 import persona.android.navigation.needsYouRoute
+import persona.core.contracts.GroupKeys
 import persona.core.contracts.Interaction
 import persona.core.contracts.Session
 import persona.core.contracts.Todo
@@ -225,11 +227,13 @@ private fun ShellOverviewPage(
     val extensionCards: List<ExtensionUiPlace> = slotsState.cards
     val extensionUi = services.extensions?.takeUnless { services.demo }
     val invalidations = extensionSlots?.invalidations ?: emptyFlow()
+    val managerGroup = LocalManagerGroup.current
 
     val actions = remember(
         context,
         navigator,
         session.tasks,
+        managerGroup,
         onShowAssistantHome,
         onSidebarDestination,
         onOpenWithCard,
@@ -279,7 +283,11 @@ private fun ShellOverviewPage(
                     )
                 }
             },
-            onOpenTerminal = { key -> navigator.navigate(TerminalRoute(key.machineId, key.sessionId)) },
+            onOpenTerminal = { key ->
+                val scoped = if (managerGroup.isNullOrBlank() || GroupKeys.namespaceOf(key.machineId) != null) key
+                    else GroupKeys.key(key, managerGroup)
+                navigator.navigate(TerminalRoute(scoped.machineId, scoped.sessionId))
+            },
         )
     }
 

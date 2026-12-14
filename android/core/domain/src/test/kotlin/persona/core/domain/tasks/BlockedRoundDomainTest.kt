@@ -290,4 +290,159 @@ class BlockedRoundDomainTest {
         assertEquals(hubMessage, errorMsg)
         assertNull(store.briefOutcomes.value[briefAcceptOutcomeKey("t1", "2026-12-10T09:00:00Z")])
     }
+
+    @Test fun pendingAnswerDoesNotHideSubsequentBlockedRoundOnSameAskedAt() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val storeScope = TestScope(dispatcher)
+        val askedAt = "2026-12-10T09:00:00Z"
+        val openTodo = Todo(
+            id = "t1",
+            title = "Kyoto",
+            ask = TodoAsk(
+                outcome = "decide",
+                verdict = "Which ryokan?",
+                askedAt = askedAt,
+                options = listOf(TodoDecisionOption(label = "Ryokan Hanami"), TodoDecisionOption(label = "Kaede")),
+            ),
+        )
+        val blockedTodo = openTodo.copy(
+            ask = openTodo.ask!!.copy(delivery = "blocked", chosen = "Ryokan Hanami"),
+        )
+        var serverTodos = listOf(openTodo)
+        val api = object : StubTasksApi(serverTodos) {
+            override suspend fun todos(): List<Todo> = serverTodos
+        }.apply {
+            acceptResult = { TaskAnswerDelivery.Pending }
+        }
+        val store = TasksStore(api, connection, storeScope)
+        store.reloadTodos()
+        storeScope.advanceUntilIdle()
+
+        var deliveryResult: TaskAnswerDelivery? = null
+        store.answerTaskWithDelivery(
+            todo = openTodo,
+            answer = AskAnswer.Option("Ryokan Hanami"),
+            onError = { throw AssertionError("unexpected error: $it") },
+            onChanged = { throw AssertionError("unexpected onChanged") },
+            onDone = { taken, delivery ->
+                assertTrue(taken)
+                deliveryResult = delivery
+            },
+        )
+        storeScope.advanceUntilIdle()
+        assertEquals(TaskAnswerDelivery.Pending, deliveryResult)
+
+        // Agent machine subsequently refuses delivery on the exact same askedAt: hub pushes delivery="blocked".
+        serverTodos = listOf(blockedTodo)
+        store.reloadTodos()
+        storeScope.advanceUntilIdle()
+
+        val afterReload = store.todos.value.single()
+        assertTrue("Pending must not enter acceptedAsks and hide a subsequent blocked round", afterReload.isBlockedDecision)
+        assertEquals("Ryokan Hanami", afterReload.blockedDecisionChoice())
+    }
+
+    @Test fun resendBlockedDecisionPendingDoesNotHideSubsequentBlockedRound() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val storeScope = TestScope(dispatcher)
+        val askedAt = "2026-12-10T09:00:00Z"
+        val blockedTodo = Todo(
+            id = "t1",
+            title = "Kyoto",
+            ask = TodoAsk(
+                outcome = "decide",
+                verdict = "Which ryokan?",
+                askedAt = askedAt,
+                delivery = "blocked",
+                chosen = "Ryokan Hanami",
+            ),
+        )
+        var serverTodos = listOf(blockedTodo)
+        val api = object : StubTasksApi(serverTodos) {
+            override suspend fun todos(): List<Todo> = serverTodos
+        }.apply {
+            acceptResult = { TaskAnswerDelivery.Pending }
+        }
+        val store = TasksStore(api, connection, storeScope)
+        store.reloadTodos()
+        storeScope.advanceUntilIdle()
+
+        val delivery = store.resendBlockedDecision("t1", askedAt, "Ryokan Hanami")
+        assertEquals(TaskAnswerDelivery.Pending, delivery)
+        storeScope.advanceUntilIdle()
+
+        // Reload still sees the same blocked round after the retry also gets blocked.
+        serverTodos = listOf(blockedTodo)
+        store.reloadTodos()
+        storeScope.advanceUntilIdle()
+
+        val afterReload = store.todos.value.single()
+        assertTrue(afterReload.isBlockedDecision)
+        assertEquals("Ryokan Hanami", afterReload.blockedDecisionChoice())
+    }
+
+    @Test fun stepViewAskBlockedRoundResendsViaAnswerAskInsteadOfAccept() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val storeScope = TestScope(dispatcher)
+        val stepAskId = "step:s1/todo:decision@2026-12-10T10:00:00Z"
+        val stepTodo = Todo(
+            id = "t-parent",
+            title = "Parent task",
+            ask = null,
+            view = TodoSummary(
+                asks = listOf(
+                    OwnerAsk(
+                        id = stepAskId,
+                        kind = "decision",
+                        home = "todo",
+                        round = "2026-12-10T10:00:00Z",
+                        delivery = "blocked",
+                        chosen = "Ryokan Hanami",
+                    ),
+                ),
+            ),
+        )
+        val api = StubTasksApi(listOf(stepTodo)).apply {
+            askResult = {
+                TodoAskAnswered(ask = stepAskId, outcome = TodoAskOutcome.ANSWERED, delivered = "pending")
+            }
+        }
+        val store = TasksStore(api, connection, storeScope)
+        store.reloadTodos()
+        storeScope.advanceUntilIdle()
+
+        var deliveryFromAnswer: TaskAnswerDelivery? = null
+        store.answerTaskWithDelivery(
+            todo = stepTodo,
+            answer = AskAnswer.Option("Ryokan Hanami"),
+            onError = { throw AssertionError("unexpected error: $it") },
+            onChanged = { throw AssertionError("unexpected onChanged") },
+            onDone = { taken, delivery ->
+                assertTrue(taken)
+                deliveryFromAnswer = delivery
+            },
+        )
+        storeScope.advanceUntilIdle()
+
+        assertTrue("step: view ask must NOT route through /accept", api.answered.isEmpty())
+        assertEquals(1, api.askAnswers.size)
+        assertEquals("t-parent", api.askAnswers[0].first)
+        assertEquals(stepAskId, api.askAnswers[0].second)
+        assertEquals(TodoAskAnswer(option = "Ryokan Hanami"), api.askAnswers[0].third)
+        assertEquals(TaskAnswerDelivery.Pending, deliveryFromAnswer)
+
+        // DecisionQueueSource resendBlockedDecision also routes via answerAsk with askId.
+        val deliveryFromQueue = store.resendBlockedDecision(
+            todoId = "t-parent",
+            askedAt = "2026-12-10T10:00:00Z",
+            chosen = "Ryokan Hanami",
+            askId = stepAskId,
+        )
+        storeScope.advanceUntilIdle()
+        assertTrue(api.answered.isEmpty())
+        assertEquals(2, api.askAnswers.size)
+        assertEquals(stepAskId, api.askAnswers[1].second)
+        assertEquals(TodoAskAnswer(option = "Ryokan Hanami"), api.askAnswers[1].third)
+        assertEquals(TaskAnswerDelivery.Pending, deliveryFromQueue)
+    }
 }

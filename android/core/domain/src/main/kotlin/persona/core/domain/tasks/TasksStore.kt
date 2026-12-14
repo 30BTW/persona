@@ -195,6 +195,7 @@ class TasksStore(
     /** The hub's last answer (a list, or an older hub's 404 as none); null until it answers, while the cache shows. */
     private var answered: List<Todo>? = null
     private val acceptedAsks = mutableSetOf<Pair<String, String>>()
+    private val settledBlockedAsks = mutableSetOf<Pair<String, String>>()
     /** Confirmed writes fence only reads already in flight; a later read may legitimately reopen the task. */
     private val finishedTasks = mutableMapOf<String, Pair<TodoAsk, Todo>>()
     private val writing = Mutex()
@@ -492,7 +493,10 @@ class TasksStore(
                         val completion = finishedTasks[todo.id]?.takeIf { it != completionsBeforeRead[todo.id] }
                         when {
                             completion != null && (todo.ask == null || todo.ask == completion.first) -> completion.second
-                            todo.ask?.askedAt?.let { (todo.id to it) in acceptedAsks } == true -> todo.copy(ask = null)
+                            todo.ask?.let { ask ->
+                                val key = todo.id to ask.askedAt
+                                if (ask.isBlockedDelivery) key in settledBlockedAsks else key in acceptedAsks
+                            } == true -> todo.copy(ask = null)
                             else -> todo
                         }
                     }
@@ -908,20 +912,40 @@ class TasksStore(
         askedAt: String,
         chosen: String,
         manager: String?,
+        askId: String?,
     ): persona.core.contracts.api.TaskAnswerDelivery {
-        val resolvedManager = manager ?: _todos.value.firstOrNull { it.id == todoId }?.manager
+        val current = _todos.value.firstOrNull { it.id == todoId }
+        val resolvedManager = manager ?: current?.manager
+        val effectiveAskId = askId?.trim()?.takeIf(String::isNotEmpty) ?: current?.blockedDecisionAskId()
+        val useAskRoute = effectiveAskId != null && (effectiveAskId.startsWith("step:") || current?.ask == null)
         val delivery = withManager(resolvedManager) {
-            api.answerTaskWithDelivery(todoId, askedAt, persona.core.contracts.api.AskAnswer.Option(chosen))
+            if (useAskRoute) {
+                val res = api.answerAsk(
+                    todoId = todoId,
+                    askId = effectiveAskId,
+                    answer = persona.core.contracts.generated.TodoAskAnswer(option = chosen),
+                    operationId = java.util.UUID.randomUUID().toString(),
+                )
+                persona.core.contracts.api.TaskAnswerDelivery.fromWire(res.delivered)
+            } else {
+                api.answerTaskWithDelivery(todoId, askedAt, persona.core.contracts.api.AskAnswer.Option(chosen))
+            }
         }
         synchronized(todosLock) {
-            if (askedAt.isNotBlank()) acceptedAsks += todoId to askedAt
+            if (delivery != persona.core.contracts.api.TaskAnswerDelivery.Pending && askedAt.isNotBlank()) {
+                acceptedAsks += todoId to askedAt
+                settledBlockedAsks += todoId to askedAt
+            }
             _todos.update { rows ->
                 rows.map { row ->
                     if (row.id != todoId) row
                     else {
-                        val remainingViewAsks = row.view?.asks?.filterNot { it.isBlockedDelivery }
+                        val remainingViewAsks = row.view?.asks?.filterNot {
+                            if (effectiveAskId != null) it.id == effectiveAskId else it.isBlockedDelivery
+                        }
+                        val clearTopAsk = !useAskRoute && (row.ask?.askedAt == askedAt || row.ask?.isBlockedDelivery == true)
                         row.copy(
-                            ask = if (row.ask?.askedAt == askedAt || row.ask?.isBlockedDelivery == true) null else row.ask,
+                            ask = if (clearTopAsk) null else row.ask,
                             view = row.view?.copy(asks = remainingViewAsks?.takeIf { it.isNotEmpty() }),
                         )
                     }
@@ -937,7 +961,9 @@ class TasksStore(
         askId: String,
         manager: String?,
     ): persona.core.contracts.generated.TodoAskAnswered {
-        val resolvedManager = manager ?: _todos.value.firstOrNull { it.id == todoId }?.manager
+        val current = _todos.value.firstOrNull { it.id == todoId }
+        val resolvedManager = manager ?: current?.manager
+        val askedAt = current?.blockedDecisionRound().orEmpty()
         val reply = withManager(resolvedManager) {
             api.answerAsk(
                 todoId = todoId,
@@ -949,6 +975,10 @@ class TasksStore(
             )
         }
         synchronized(todosLock) {
+            if (askedAt.isNotBlank()) {
+                acceptedAsks += todoId to askedAt
+                settledBlockedAsks += todoId to askedAt
+            }
             _todos.update { rows ->
                 rows.map { row ->
                     if (row.id != todoId) row
@@ -1560,14 +1590,35 @@ class TasksStore(
         onDone: (taken: Boolean, delivery: persona.core.contracts.api.TaskAnswerDelivery) -> Unit,
     ) {
         val ask = todo.ask
+        val blockedAskId = todo.blockedDecisionAskId()
         val askedAt = todo.blockedDecisionRound() ?: ask?.askedAt?.takeIf(String::isNotBlank) ?: return
+        val useAskRoute = answer is persona.core.contracts.api.AskAnswer.Option &&
+            blockedAskId != null &&
+            (blockedAskId.startsWith("step:") || ask == null)
         act("accept:${todo.id}", onError) {
             val current = _todos.value.firstOrNull { it.id == todo.id }
             if (ask != null && current?.ask != ask && current?.blockedDecisionRound() != askedAt) {
                 onChanged(); return@act
             }
+            if (ask == null && blockedAskId != null && current != null && current.blockedDecisionAskId() != blockedAskId) {
+                onChanged(); return@act
+            }
             val (taken, delivery) = try {
-                val settled = withManager(todo.manager) { api.answerTaskWithDelivery(todo.id, askedAt, answer) }
+                val settled = withManager(todo.manager) {
+                    if (useAskRoute) {
+                        val res = api.answerAsk(
+                            todoId = todo.id,
+                            askId = blockedAskId,
+                            answer = persona.core.contracts.generated.TodoAskAnswer(
+                                option = (answer as persona.core.contracts.api.AskAnswer.Option).label,
+                            ),
+                            operationId = java.util.UUID.randomUUID().toString(),
+                        )
+                        persona.core.contracts.api.TaskAnswerDelivery.fromWire(res.delivered)
+                    } else {
+                        api.answerTaskWithDelivery(todo.id, askedAt, answer)
+                    }
+                }
                 true to settled
             } catch (error: Throwable) {
                 if (error is CancellationException || !isStaleAskConflict(error)) throw error
@@ -1575,13 +1626,19 @@ class TasksStore(
             }
             onDone(taken, delivery)
             if (taken && answer is persona.core.contracts.api.AskAnswer.Option) synchronized(todosLock) {
-                acceptedAsks += todo.id to askedAt
+                if (delivery != persona.core.contracts.api.TaskAnswerDelivery.Pending) {
+                    acceptedAsks += todo.id to askedAt
+                    if (todo.isBlockedDecision) settledBlockedAsks += todo.id to askedAt
+                }
                 _todos.update { rows ->
                     rows.map { row ->
-                        if (row.id == todo.id && (row.ask == ask || row.blockedDecisionRound() == askedAt)) {
-                            val remainingViewAsks = row.view?.asks?.filterNot { it.isBlockedDelivery }
+                        if (row.id == todo.id && (row.ask == ask || row.blockedDecisionRound() == askedAt || (blockedAskId != null && row.blockedDecisionAskId() == blockedAskId))) {
+                            val remainingViewAsks = row.view?.asks?.filterNot {
+                                if (blockedAskId != null) it.id == blockedAskId else it.isBlockedDelivery
+                            }
+                            val clearTopAsk = !useAskRoute
                             row.copy(
-                                ask = null,
+                                ask = if (clearTopAsk) null else row.ask,
                                 view = row.view?.copy(asks = remainingViewAsks?.takeIf { it.isNotEmpty() }),
                             )
                         } else row
@@ -1629,7 +1686,10 @@ class TasksStore(
             }
             onDone(taken, reply)
             if (taken) synchronized(todosLock) {
-                if (askedAt.isNotBlank()) acceptedAsks += todo.id to askedAt
+                if (askedAt.isNotBlank()) {
+                    acceptedAsks += todo.id to askedAt
+                    settledBlockedAsks += todo.id to askedAt
+                }
                 _todos.update { rows ->
                     rows.map { row ->
                         if (row.id != todo.id) row

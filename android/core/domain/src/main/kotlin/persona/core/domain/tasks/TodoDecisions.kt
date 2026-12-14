@@ -30,7 +30,13 @@ interface TodoDecisionsSource {
         error("submitDecisionBatch not implemented")
 
     /** Resends a blocked round's recorded answer (`chosen`) on the exact round (`askedAt`, #25534). */
-    suspend fun resendBlockedDecision(todoId: String, askedAt: String, chosen: String, manager: String? = null): TaskAnswerDelivery =
+    suspend fun resendBlockedDecision(
+        todoId: String,
+        askedAt: String,
+        chosen: String,
+        manager: String? = null,
+        askId: String? = null,
+    ): TaskAnswerDelivery =
         throw UnsupportedOperationException("resendBlockedDecision not implemented")
 
     /** Submits `outcome: "decline"` on a blocked round so the supervisor passes on the recorded answer (`200 answered`, `delivered: "none"`). */

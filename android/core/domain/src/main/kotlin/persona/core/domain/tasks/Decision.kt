@@ -52,17 +52,27 @@ val Todo.isBlockedDecision: Boolean
  * on the asks route (`POST /api/v1/todos/{id}/asks/{ask}/answer`, #25534).
  */
 fun Todo.blockedDecisionAskId(): String? {
-    val viewAsk = blockedViewAsk()
-    viewAsk?.id?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
-    val round = viewAsk?.round?.trim()?.takeIf(String::isNotEmpty)
-        ?: ask?.askedAt?.trim()?.takeIf(String::isNotEmpty)
-        ?: return null
+    val topAsk = ask?.takeIf { it.isBlockedDelivery }
+    if (topAsk != null) {
+        val matchingView = view?.asks?.firstOrNull {
+            it.isBlockedDelivery &&
+                it.round?.trim() == topAsk.askedAt.trim() &&
+                !it.id.orEmpty().trim().startsWith("step:")
+        }
+        matchingView?.id?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
+        val round = topAsk.askedAt.trim().takeIf(String::isNotEmpty) ?: return null
+        return "todo:decision@$round"
+    }
+    val viewAsk = blockedViewAsk() ?: return null
+    viewAsk.id?.trim()?.takeIf(String::isNotEmpty)?.let { return it }
+    val round = viewAsk.round?.trim()?.takeIf(String::isNotEmpty) ?: return null
     return "todo:decision@$round"
 }
 
 /** Resolves the round timestamp (`asked_at`) for a blocked round across both `todo.ask` and `todo.view.asks`. */
 fun Todo.blockedDecisionRound(): String? =
-    blockedViewAsk()?.round?.trim()?.takeIf(String::isNotEmpty)
+    ask?.takeIf { it.isBlockedDelivery }?.askedAt?.trim()?.takeIf(String::isNotEmpty)
+        ?: blockedViewAsk()?.round?.trim()?.takeIf(String::isNotEmpty)
         ?: ask?.askedAt?.trim()?.takeIf(String::isNotEmpty)
 
 /** Resolves the terminal target for a blocked round: explicit `resume_terminal`, else the blocked view ask's run. */

@@ -174,6 +174,8 @@ fun TodosScreen(
     machines: List<Machine> = emptyList(),
     /** Optional server-owned board projection (used by tests/previews without a [TasksStore]); null reads from [tasks]. */
     board: TodoBoardProjection? = null,
+    /** Opens a blocked decision's agent terminal from the Decision Queue sheet (#25571). */
+    onOpenTerminal: ((SessionKey) -> Unit)? = null,
 ) {
     val (pendingCards, cards) = remember(pending) { indexPendingCards(pending) to pending.ownerPendingCards().firstBySession() }
     var query by rememberSaveable { mutableStateOf("") }
@@ -413,11 +415,7 @@ fun TodosScreen(
         )
     }
 
-    DecisionQueueSheet(
-        state = b1.decisionQueue,
-        items = b1.pendingDecisions,
-        onOpenTodo = onOpenTodo,
-    )
+    DecisionQueueSheet(b1.decisionQueue, b1.pendingDecisions, onOpenTodo, onOpenTerminal)
 
     val listState = rememberLazyListState()
     // The view toggles stay put below the bar, inside the reach of its blurred edge: show the edge only while the

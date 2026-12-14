@@ -15,6 +15,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import persona.core.contracts.GroupKeys
 import persona.core.contracts.SessionKey
 import persona.core.contracts.Item
 import persona.core.contracts.Session
@@ -322,6 +323,7 @@ fun ChatDestination(
     val activeReview = resolveChatReviewApi(wiring?.review, LocalReviewApi.current, historyReadOnly)
     val translationSettings = wiring?.translationSettings
     val translationPrefs = translationSettings?.prefs?.collectAsStateWithLifecycle()?.value
+    val managerGroup = persona.core.designsystem.LocalManagerGroup.current
     androidx.compose.runtime.CompositionLocalProvider(
         LocalUsageRead provides wiring?.usage,
         LocalReviewApi provides activeReview,
@@ -395,9 +397,13 @@ fun ChatDestination(
                     onOpenHomeTerminal = if (historyReadOnly) null else ({ mid, tid ->
                         navigator.navigate(HomeTerminalRoute(machineId = mid, terminal = tid))
                     }),
-                    onOpenTerminal = if (historyReadOnly) null else (onTerminal ?: {
-                        navigator.navigate(TerminalRoute(it.machineId, it.sessionId))
-                    })),
+                    onOpenTerminal = if (historyReadOnly) null else { key ->
+                        val hubNamespace = GroupKeys.namespaceOf(session.machineId) ?: managerGroup
+                        val scoped = if (hubNamespace.isNullOrBlank() || GroupKeys.namespaceOf(key.machineId) != null) key
+                            else GroupKeys.key(key, hubNamespace)
+                        if (onTerminal != null) onTerminal(scoped)
+                        else navigator.navigate(TerminalRoute(scoped.machineId, scoped.sessionId))
+                    }),
                 renderStyle = style,
                 embedded = embedded, showTopBar = showTopBar,
                 historyReadOnly = historyReadOnly, historyFooter = historyFooter, historySession = historySession,
