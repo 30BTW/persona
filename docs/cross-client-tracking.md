@@ -1290,7 +1290,7 @@
 4. **Client status**:
    - **Server** (`shipped`): An empty prompt opens an idle conversation; tests pin it as the call-first start (#31271).
    - **Web** (`experiment`): The Starter's starter.trailingAction slot and the voice module's dialing hand-off (#31271).
-   - **iOS** (`shipped`): The composer's phone icon opens the conversation with an empty prompt and calls it: a system call on the iPhone, the voice chat in the app on the iPad. Refused at the tap while another voice chat in the app is on; Opening and Still opening, and a 2-minute limit; the iPad's dial given up when the starter leaves the screen; Siri's Ask Persona does not take the page's one-start hold yet (#31254).
+   - **iOS** (`shipped`): The composer's phone icon opens the conversation with an empty prompt and calls it: a system call on the iPhone, the voice chat in the app on the iPad. Refused at the tap while another voice chat in the app is on; Opening and Still opening, and a 2-minute limit; the iPad's dial given up when the starter leaves the screen; Siri's Ask Persona takes the same one-start hold before it opens the main conversation.
    - **Android** (`gap`): NewChatPage has no call button and voice speaks protocol 1 (#31272, #31058).
    - **Harmony** (`gap`): The Persona tab offers no call before a main conversation exists (#31273).
 5. **Exit bar**: Every client calls from the new-conversation screen and the call connects in a listed conversation, also when its start takes over 20 seconds.

@@ -480,7 +480,9 @@ refuses the tap the same way (`StarterDialer.whatIsOn`). Then:
   `DictationSend`), and a second start is refused ("A conversation is already starting here"). While a call's start
   holds the page and nothing else says so (the call hung up or minimised, the iPad's row gone), "Opening the
   conversation…" shows over the composer (`StarterOpeningLine`). The Inbox's hand-off to a main conversation not opened
-  yet takes the same start; Siri and Shortcuts' Ask Persona (`AskPersonaFlow`) does not yet, having no page model.
+  yet takes the same start, and so does Siri and Shortcuts' Ask Persona (`AskPersonaFlow`): the intent runs in the
+  app's process, holds `AppModel.shared.assistantStarts` for its hub, asks the hub for the main conversation again once
+  it holds it, and while another start holds it answers with that same sentence instead of opening another.
 - **The start**: the page opens the conversation (`StarterCall.persona`: the start a typed first message makes, with
   the page's launcher, model, mode and effort, `main` on the main page before there is a main conversation and the
   durable start, but an empty first message, `APIClient.openConversation`) on the route the call resolved, and lists it
