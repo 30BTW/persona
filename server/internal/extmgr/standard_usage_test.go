@@ -152,7 +152,7 @@ func assertMonitorStopped(test *testing.T, manager *Manager) {
 	if program := manager.extensions.get(monitorID); program != nil && program.proc != nil {
 		test.Fatal("inactive installation retained a producer")
 	}
-	for _, place := range manager.extensions.uiPlaces("", "", "web") {
+	for _, place := range manager.extensions.uiPlaces("", "", "web", "") {
 		if place.Extension == monitorID {
 			test.Fatalf("inactive installation left a UI place: %+v", place)
 		}

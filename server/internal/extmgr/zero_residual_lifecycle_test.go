@@ -99,7 +99,7 @@ func checkZeroResidualLifecycle(t *testing.T, purge bool) {
 		if exists != installed || (exists && row.PausedAt.IsZero()) != active {
 			t.Fatalf("schedule: active=%v installed=%v row=%+v", active, installed, row)
 		}
-		nav := slices.ContainsFunc(plugins.uiPlaces("nav_page", "", ""), func(place UIPlace) bool { return place.Extension == id })
+		nav := slices.ContainsFunc(plugins.uiPlaces("nav_page", "", "", ""), func(place UIPlace) bool { return place.Extension == id })
 		widget := slices.ContainsFunc(plugins.widgetPlaces(""), func(place WidgetPlace) bool { return place.Extension == id })
 		tool := manager.ExtensionAssistantTool("lifecycle_read")
 		prompt := strings.Contains(plugins.extensionInstructions(ctx, ""), "Lifecycle instructions.")
