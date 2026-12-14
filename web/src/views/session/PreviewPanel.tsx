@@ -269,7 +269,7 @@ export function PreviewPanel({ mid, sid, cwd, port, path, onClose }: { mid: stri
                 data-ui-placement={FILE_PREVIEW_PORT}
                 onClick={menu.open}
                 aria-haspopup="menu"
-                className="flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2 text-[12px] font-medium whitespace-nowrap text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+                className="flex h-7 shrink-0 items-center gap-1 rounded-[8px] px-2 text-label font-medium whitespace-nowrap text-ink-2 transition-colors hover:bg-hover hover:text-ink"
               >
                 {t("preview.servers")}
                 <Icon name="chevron" size={12} />
@@ -308,7 +308,7 @@ export function PreviewPanel({ mid, sid, cwd, port, path, onClose }: { mid: stri
           }}
         />
       ) : phase.kind === "loading" ? (
-        <div className="flex flex-1 items-center justify-center gap-2 text-[12.5px] text-ink-3">
+        <div className="flex flex-1 items-center justify-center gap-2 text-tree-row text-ink-3">
           <Spinner />
           {t("preview.loading")}
         </div>
@@ -375,12 +375,12 @@ export function PreviewPanel({ mid, sid, cwd, port, path, onClose }: { mid: stri
         }
       >
         {confirm && (
-          <div className="flex flex-col gap-3 text-[13px] leading-relaxed text-ink-2">
+          <div className="flex flex-col gap-3 text-meta leading-relaxed text-ink-2">
             <p>{t("preview.start_explain", { machine: machineName })}</p>
-            <pre className="overflow-x-auto rounded-[8px] bg-inset px-3 py-2 font-mono text-[12px] whitespace-pre-wrap text-ink shadow-hairline [overflow-wrap:anywhere]" data-preview-command>
+            <pre className="overflow-x-auto rounded-[8px] bg-inset px-3 py-2 font-mono text-label whitespace-pre-wrap text-ink shadow-hairline [overflow-wrap:anywhere]" data-preview-command>
               {commandLine(confirm)}
             </pre>
-            {confirm.cwd && <p className="text-[12px] text-ink-3">{t("preview.start_in", { cwd: confirm.cwd })}</p>}
+            {confirm.cwd && <p className="text-label text-ink-3">{t("preview.start_in", { cwd: confirm.cwd })}</p>}
           </div>
         )}
       </Dialog>
@@ -414,7 +414,7 @@ function Choose({ servers, options, canStart, onShow, onStart, onOther }: {
           action={
             <div className="flex flex-col items-center gap-3">
               {!servers?.error && (
-                <pre className="max-w-80 rounded-[8px] bg-inset px-3 py-2 text-left font-mono text-[11.5px] leading-[1.5] text-ink-2 shadow-hairline">{LAUNCH_EXAMPLE}</pre>
+                <pre className="max-w-80 rounded-[8px] bg-inset px-3 py-2 text-left font-mono text-submeta leading-[1.5] text-ink-2 shadow-hairline">{LAUNCH_EXAMPLE}</pre>
               )}
               <div className="flex items-center gap-2">
                 {!servers?.error && (
@@ -437,16 +437,16 @@ function Choose({ servers, options, canStart, onShow, onStart, onOther }: {
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pt-3 pb-6" style={{ animation: "fade-in 160ms ease-out both" }}>
-      <div className="px-1 pb-2 text-[12px] font-medium text-ink-3">{t("preview.choose")}</div>
+      <div className="px-1 pb-2 text-label font-medium text-ink-3">{t("preview.choose")}</div>
       <div className="flex flex-col overflow-hidden rounded-[12px] bg-surface shadow-hairline">
         {options.map((o, i) => (
           <div key={o.key} className={cx("flex min-w-0 items-center gap-3 px-3 py-2.5", i > 0 && "border-t border-line")} data-preview-server={o.name}>
             <span className={cx("size-2 shrink-0 rounded-full", o.listening ? "bg-green" : "bg-ink-3/40")} aria-hidden />
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-medium text-ink">
+              <div className="truncate text-meta font-medium text-ink">
                 {o.name} <span className="font-normal text-ink-3">:{o.port}</span>
               </div>
-              <div className="truncate font-mono text-[11.5px] text-ink-3">
+              <div className="truncate font-mono text-submeta text-ink-3">
                 {o.listening ? o.title || t("preview.running") : o.command ? commandLine(o) : t("preview.not_running")}
               </div>
             </div>
@@ -463,7 +463,7 @@ function Choose({ servers, options, canStart, onShow, onStart, onOther }: {
         ))}
       </div>
       {/* ui-placement-ok: opens manual port entry from chooser list */}
-      <button type="button" onClick={onOther} className="mt-2 self-start rounded-[8px] px-2 py-1.5 text-[12.5px] font-medium whitespace-nowrap text-accent-ink transition-colors hover:bg-hover">
+      <button type="button" onClick={onOther} className="mt-2 self-start rounded-[8px] px-2 py-1.5 text-tree-row font-medium whitespace-nowrap text-accent-ink transition-colors hover:bg-hover">
         {t("preview.other_port")}
       </button>
       <Problems problems={problems} className="" />
@@ -474,7 +474,7 @@ function Choose({ servers, options, canStart, onShow, onStart, onOther }: {
 function Problems({ problems, className = "mx-4" }: { problems: ReturnType<typeof previewProblems>; className?: string }) {
   if (!problems.length) return null;
   return (
-    <div className={cx(className, "mt-3 flex flex-col gap-1 rounded-[10px] bg-inset px-3 py-2 text-[12px] text-ink-3 shadow-hairline")} data-preview-problems>
+    <div className={cx(className, "mt-3 flex flex-col gap-1 rounded-[10px] bg-inset px-3 py-2 text-label text-ink-3 shadow-hairline")} data-preview-problems>
       <div className="font-medium text-ink-2">{t("preview.problems")}</div>
       {problems.map((p, i) => (
         <div key={i} className="truncate">
@@ -515,7 +515,7 @@ function OtherPort({ open, onClose, onOpen }: { open: boolean; onClose: () => vo
         </>
       }
     >
-      <label className="flex items-center gap-2 text-[13px] text-ink-2">
+      <label className="flex items-center gap-2 text-meta text-ink-2">
         <span className="font-mono text-ink-3">localhost:</span>
         <input
           autoFocus
@@ -525,7 +525,7 @@ function OtherPort({ open, onClose, onOpen }: { open: boolean; onClose: () => vo
           onKeyDown={(e) => e.key === "Enter" && submit()}
           aria-label={t("preview.other_label")}
           placeholder="3000"
-          className="h-9 w-28 rounded-[8px] bg-field px-2.5 font-mono text-[13px] text-ink outline-none placeholder:text-ink-3 focus:shadow-[0_0_0_1.5px_var(--accent)]"
+          className="h-9 w-28 rounded-[8px] bg-field px-2.5 font-mono text-meta text-ink outline-none placeholder:text-ink-3 focus:shadow-[0_0_0_1.5px_var(--accent)]"
         />
       </label>
     </Dialog>
@@ -1319,7 +1319,7 @@ function PreviewView({ mid, sid, cwd, port, path, machineName, hostnames, canDir
             }}
             aria-label={t("preview.address")}
             spellCheck={false}
-            className="h-8 w-full min-w-0 rounded-[8px] bg-field px-2.5 font-mono text-[12px] text-ink outline-none placeholder:text-ink-3 focus:shadow-[0_0_0_1.5px_var(--accent)]"
+            className="h-8 w-full min-w-0 rounded-[8px] bg-field px-2.5 font-mono text-label text-ink outline-none placeholder:text-ink-3 focus:shadow-[0_0_0_1.5px_var(--accent)]"
             data-preview-address
           />
         </form>
@@ -1400,7 +1400,7 @@ function PreviewView({ mid, sid, cwd, port, path, machineName, hostnames, canDir
         />
       )}
       {!direct && picking && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-accent/[0.08] px-3 py-1.5 text-[12px] text-ink-2" data-preview-picking>
+        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-accent/[0.08] px-3 py-1.5 text-label text-ink-2" data-preview-picking>
           <Icon name="target" size={13} className="shrink-0 text-accent-ink" />
           <span className="min-w-0 flex-1 truncate">{t("preview.picking")}</span>
           {/* ui-placement-ok: exits active element picker mode */}
@@ -1528,13 +1528,13 @@ function PreviewView({ mid, sid, cwd, port, path, machineName, hostnames, canDir
               }}
             />
             {!drawn && !stopped && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-[12.5px] text-ink-3">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-tree-row text-ink-3">
                 <Spinner />
                 {t("preview.connecting", { machine: machineName })}
               </div>
             )}
             {lost && (
-              <div className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-surface px-3 py-1.5 text-[12px] text-ink-2 shadow-overlay" data-preview-lost>
+              <div className="absolute top-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-surface px-3 py-1.5 text-label text-ink-2 shadow-overlay" data-preview-lost>
                 <Spinner />
                 {t("preview.reconnecting")}
               </div>
@@ -1562,7 +1562,7 @@ function PreviewView({ mid, sid, cwd, port, path, machineName, hostnames, canDir
         />
       )}
       {picked && !key && (
-        <div className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2 text-[12px] text-ink-3">
+        <div className="flex shrink-0 items-center gap-2 border-t border-line px-3 py-2 text-label text-ink-3">
           <span className="min-w-0 flex-1 truncate">{t("preview.no_box")}</span>
           {/* ui-placement-ok: closes picked-element banner */}
           <Button tone="quiet" onClick={closeComment}>
@@ -1621,7 +1621,7 @@ function Stopped({ conn, port, machineName, onRetry, onGone }: { conn: Conn; por
 /** A line over the page: a link it wanted to open elsewhere, a load that failed, a dialog it is waiting on. */
 function PreviewBar({ bar, onClose, send }: { bar: Bar; onClose: () => void; send: (m: Record<string, unknown>) => void }) {
   const [answer, setAnswer] = useState(bar.kind === "dialog" ? (bar.dialog.default ?? "") : "");
-  const row = "flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2 text-[12.5px] text-ink-2";
+  const row = "flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-2 text-tree-row text-ink-2";
   if (bar.kind === "external") {
     const url = safeExternal(bar.url);
     return (
@@ -1666,7 +1666,7 @@ function PreviewBar({ bar, onClose, send }: { bar: Bar; onClose: () => void; sen
                 answerIt(false);
               }
             }}
-            className="h-7 min-w-0 flex-1 rounded-[6px] bg-field px-2 text-[12.5px] text-ink outline-none"
+            className="h-7 min-w-0 flex-1 rounded-[6px] bg-field px-2 text-tree-row text-ink outline-none"
           />
         )}
         {d.kind !== "alert" && (

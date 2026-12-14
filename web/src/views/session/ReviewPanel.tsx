@@ -573,7 +573,7 @@ export function ReviewPanel({ mid, sid, cwd, scope, base, target: targetHash, li
         />
       )}
       {stale && res && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-accent-tint/50 px-3 py-1.5 text-[12px] text-accent-ink" data-review-stale="">
+        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-accent-tint/50 px-3 py-1.5 text-label text-accent-ink" data-review-stale="">
           <Icon name="info" size={13} className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">{t("review.stale")}</span>
           {/* ui-placement-ok: reloads stale review banner after working tree changes */}
@@ -737,8 +737,8 @@ function ReviewWorkspace({
               )}
             </div>
           )}
-          {readOnly && <p className="rounded-control bg-field px-3 py-2 text-[12px] text-ink-3">{t("review.read_only")}</p>}
-          {truncated && <p className="rounded-control bg-orange-tint px-3 py-2 text-[12px] text-orange">{t("review.truncated", { count: truncatedCount })}</p>}
+          {readOnly && <p className="rounded-control bg-field px-3 py-2 text-label text-ink-3">{t("review.read_only")}</p>}
+          {truncated && <p className="rounded-control bg-orange-tint px-3 py-2 text-label text-orange">{t("review.truncated", { count: truncatedCount })}</p>}
           {shown.map((it) => (
             <PersistentDiffView key={it.key} item={it} act={act} busy={busy} fetch={fetch} note={noteOf(fileOf(it.path ?? ""))} room="calc(100cqw - 1.5rem)" askToLoad />
           ))}
@@ -956,7 +956,7 @@ function ScopeBar({ mid, cwd, target, res, showScope, showCommitPicker, onChange
             }}
             type="button"
             onClick={(e) => void openCommits(e.currentTarget)}
-            className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-control px-2 text-left text-[12px] text-ink-2 transition-colors hover:bg-hover"
+            className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-control px-2 text-left text-label text-ink-2 transition-colors hover:bg-hover"
             data-review-commit=""
             data-ui-placement={WORKSPACE_REVIEW_COMMIT}
           >
@@ -1013,7 +1013,7 @@ function ScopeBar({ mid, cwd, target, res, showScope, showCommitPicker, onChange
           ref={(el) => {
             anchor.current = el;
           }}
-          className="min-w-0 flex-1 truncate text-[11.5px] text-ink-3" title={base?.subject}>
+          className="min-w-0 flex-1 truncate text-submeta text-ink-3" title={base?.subject}>
           {against}
         </span>
       )}

@@ -238,7 +238,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
           data-ui-placement={WORKSPACE_BROWSER}
           title={t("session-gitpanel.files")}
           onClick={openFiles}
-          className="flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[12px] font-medium whitespace-nowrap text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-label font-medium whitespace-nowrap text-ink-2 transition-colors hover:bg-hover hover:text-ink"
         >
           <Icon name="folder" size={14} />
           {t("session-gitpanel.files")}
@@ -321,7 +321,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
                       ))}
                       {!noMore && status.commits.length >= 30 && (
                         // ui-placement-ok: paginates older commits inside git history section
-                        <button type="button" onClick={loadMore} disabled={loadingMore} className="flex h-10 w-full items-center justify-center gap-2 text-[12.5px] font-medium whitespace-nowrap text-accent-ink transition-colors hover:bg-hover disabled:text-ink-3">
+                        <button type="button" onClick={loadMore} disabled={loadingMore} className="flex h-10 w-full items-center justify-center gap-2 text-tree-row font-medium whitespace-nowrap text-accent-ink transition-colors hover:bg-hover disabled:text-ink-3">
                           {loadingMore && <Spinner />}
                           {t("session-gitpanel.load_older_commits")}
                         </button>
@@ -392,7 +392,7 @@ export function GitPanel({ mid, sid, cwd, at, onClose }: { mid: string; sid: str
 function Section({ title, right, children }: { title: React.ReactNode; right?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="mt-5">
-      <div className="mb-1.5 flex items-end gap-2 px-1 text-[12px] font-medium text-ink-3">
+      <div className="mb-1.5 flex items-end gap-2 px-1 text-label font-medium text-ink-3">
         <h3 className="flex-1">{title}</h3>
         {right}
       </div>
@@ -436,7 +436,7 @@ function Summary({ s, writer, puller, onBranches, onStashes }: { s: GitStatus; w
         <PullButton s={s} writer={puller} />
         {writer && <PushButton s={s} writer={writer} />}
       </div>
-      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[12px] text-ink-3">
+      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-label text-ink-3">
         <span className="truncate">{s.upstream ? s.upstream : t("session-gitpanel.no_upstream")}</span>
         {s.upstream && s.gone && <span title={t("session-gitpanel.upstream_gone_hint")}>· {t("session-gitpanel.upstream_gone")}</span>}
         {s.upstream && !s.gone && !ahead && !behind && <span>· {t("session-gitpanel.in_sync")}</span>}
@@ -464,12 +464,12 @@ function Changes({ s, writer, onOpen, onReview }: { s: GitStatus; writer?: GitWr
           <>
             {onReview && (
               // ui-placement-ok: projected core/files.workspace-review entry
-              <button type="button" onClick={onReview} data-git-review="" data-ui-placement={WORKSPACE_REVIEW} className="-my-1 flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-[12px] font-medium whitespace-nowrap text-accent-ink transition-colors hover:bg-hover">
+              <button type="button" onClick={onReview} data-git-review="" data-ui-placement={WORKSPACE_REVIEW} className="-my-1 flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-label font-medium whitespace-nowrap text-accent-ink transition-colors hover:bg-hover">
                 <Icon name="pullRequest" size={12} />
                 {t("session-gitpanel.review")}
               </button>
             )}
-            <span className="font-mono text-[11.5px] tabular-nums">
+            <span className="font-mono text-submeta tabular-nums">
               <span className="text-green">+{totals.added}</span> <span className="text-red">−{totals.deleted}</span>
             </span>
             {writer && <StageAll s={s} writer={writer} />}
@@ -478,7 +478,7 @@ function Changes({ s, writer, onOpen, onReview }: { s: GitStatus; writer?: GitWr
       }
     >
       {s.files.length === 0 ? (
-        <div className="flex h-11 items-center gap-2 px-4 text-[13px] text-ink-3">
+        <div className="flex h-11 items-center gap-2 px-4 text-meta text-ink-3">
           <Icon name="check" size={14} stroke={2.4} className="text-green" />
           {t("session-gitpanel.clean")}
         </div>
@@ -498,17 +498,17 @@ function FileRow({ f, stage, check, onOpen }: { f: GitFile; stage?: boolean; che
     <button type="button" onClick={onOpen} className={cx("flex w-full items-center gap-3 py-2 text-left transition-colors hover:bg-hover", check ? "pr-4 pl-2" : "px-4")} title={f.path}>
       <GitBadge letter={gitLetter(f)} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-medium text-ink">{fileName(f.path)}</span>
-        <span className="flex min-w-0 gap-1.5 text-[11.5px] whitespace-nowrap text-ink-3">
+        <span className="block truncate text-meta font-medium text-ink">{fileName(f.path)}</span>
+        <span className="flex min-w-0 gap-1.5 text-submeta whitespace-nowrap text-ink-3">
           {staged && <span className="shrink-0 text-ink-2">{hasUnstaged(f) ? t("session-gitpanel.partly_staged") : t("session-gitpanel.staged")}</span>}
           {f.orig_path && <span className="shrink-0">← {fileName(f.orig_path)}</span>}
           {folder && <span className="min-w-0 truncate">{folder}</span>}
         </span>
       </span>
       {f.binary ? (
-        <span className="shrink-0 text-[11.5px] text-ink-3">{t("session-gitpanel.binary")}</span>
+        <span className="shrink-0 text-submeta text-ink-3">{t("session-gitpanel.binary")}</span>
       ) : f.added + f.deleted > 0 ? (
-        <span className="shrink-0 font-mono text-[11.5px] tabular-nums">
+        <span className="shrink-0 font-mono text-submeta tabular-nums">
           <span className="text-green">+{f.added}</span> <span className="text-red">−{f.deleted}</span>
         </span>
       ) : null}
@@ -531,8 +531,8 @@ function CommitRow({ c, onOpen }: { c: GitCommit; onOpen: () => void }) {
   return (
     // ui-placement-ok: opens commit detail view from history row
     <button type="button" onClick={onOpen} className="flex w-full flex-col gap-1 px-4 py-2.5 text-left transition-colors hover:bg-hover">
-      <span className="line-clamp-2 text-[13px] font-medium text-ink">{c.subject}</span>
-      <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] whitespace-nowrap text-ink-3">
+      <span className="line-clamp-2 text-meta font-medium text-ink">{c.subject}</span>
+      <span className="flex min-w-0 items-center gap-1.5 text-submeta whitespace-nowrap text-ink-3">
         <span className="font-mono text-accent-ink">{c.short}</span>
         <span className="truncate">{c.author}</span>
         {c.date && <span>· <When at={c.date} /></span>}
@@ -703,8 +703,8 @@ function CommitView({ base, cwd, commit, at, onOpen, onBack, onClose }: { base: 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-6 sm:px-4">
         <div className="rounded-card bg-surface px-4 py-3 shadow-card">
           <h3 className="text-[14px] leading-snug font-semibold text-ink">{info.subject}</h3>
-          {body && <p className="mt-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-ink-2 select-text">{body}</p>}
-          <div className="mt-2 text-[11.5px] text-ink-3">
+          {body && <p className="mt-1.5 text-tree-row leading-relaxed whitespace-pre-wrap text-ink-2 select-text">{body}</p>}
+          <div className="mt-2 text-submeta text-ink-3">
             {info.author}
             {when && !Number.isNaN(when.getTime()) && ` · ${formatDate(when, { dateStyle: "medium", timeStyle: "short" })}`}
           </div>
@@ -722,7 +722,7 @@ function CommitView({ base, cwd, commit, at, onOpen, onBack, onClose }: { base: 
             })}
           </Section>
         ) : error ? (
-          <p className="mt-4 px-1 text-[12.5px] text-red">{error}</p>
+          <p className="mt-4 px-1 text-tree-row text-red">{error}</p>
         ) : (
           <div className="flex h-24 items-center justify-center">
             <Loading label={t("session-gitpanel.reading")} />
