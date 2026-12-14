@@ -17,6 +17,12 @@ import (
 
 func manifestFor(t *testing.T, module string) modapi.Info {
 	t.Helper()
+	if module == "imessage" {
+		// Messages has no module.json since #32124: server/internal/modules/all/imessage_standard.go reports this.
+		return modapi.Info{ID: "imessage", API: modapi.API, Origin: modapi.OriginBuiltin, Feature: "module.imessage",
+			Title: "Messages (iMessage)", Categories: []string{"channels"}, Tier: modapi.TierFeatured,
+			HostTarget: &modapi.HostTarget{Kind: modapi.HostTargetExtension, ID: "imessage"}}
+	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "modules", module, "module.json"))
 	if err != nil {
 		t.Fatal(err)
