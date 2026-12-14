@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
-vi.mock("../../lib/ops", () => ({ apiOp: vi.fn(async () => ({})) }));
+// the rest of lib/ops stays real: pages that loadPages() loads read its constants as they load
+vi.mock("../../lib/ops", async (importOriginal) => ({ ...await importOriginal<typeof import("../../lib/ops")>(), apiOp: vi.fn(async () => ({})) }));
 import { PendingCards } from "./Interactions";
 import { getState, reset } from "../../lib/store";
 import type { AnsweredCard } from "../../lib/store";
