@@ -2459,6 +2459,27 @@ background self-update, which would replace the installed binary when a newer ve
 `AGY_CLI_DISABLE_AUTO_UPDATE=true` (`1` is ignored). Never press Enter on the sign-in: the first choice starts Google
 OAuth and may open a text browser in the terminal.
 
+## What a real agy sends, seen without an account or a network (#31540)
+
+`scripts/test/agy-sandbox/run.sh` runs the real agy against a fake egress with a fake Gemini API key
+(`docs/integrations/runtimes.md`, "Compatibility probe and live smoke (#16311)"). With agy 1.5.30:
+
+- MCP servers attached over ACP load lazily by default. The model request declares only `call_mcp_tool`
+  (`ServerName`, `ToolName`, `Arguments`); the system prompt lists each server's tool names under `Eager:` / `Lazy:`
+  in a `<mcp_servers>` block, and the schemas are files under the agy data directory (`mcp/<server>/<tool>.json`).
+- Three switches make agy declare a server's tools with their schemas: `_meta.antigravity.eagerMcpServers` on
+  `session/new`, `_meta` on the `mcpServers` entry, and `_meta["antigravity/alwaysLoad"]` on a tool in the server's
+  `tools/list`. Such tools are declared as `mcp_<server>_<tool>` with a required `toolSummary` agy adds; a call without
+  it fails agy's argument validation before it reaches the server. `forceAllToolsEager` on `session/new` or on
+  `initialize` changes nothing, although the changelog names it.
+- One turn contacts the model base URL three times (a title on `gemini-3.1-flash-lite`, then the turn on
+  `gemini-3.1-pro-preview`) and `play.googleapis.com/log` for telemetry, nothing else. No host pins its certificate.
+  `agy acp` does not look for updates within a short turn; `agy update` asks the release server for
+  `/manifests/linux_amd64.json`, and when the directory holding the binary is read-only it stops before any request,
+  so a read-only binary is enough to block self-updates.
+- In a container that refuses mounts, bwrap cannot start (`Failed to make / slave`), so the tool falls back to unshare;
+  where both run, their verdicts match and only bwrap hides the host's files.
+
 ## Another agy process can cancel a running turn's queued tool steps (#18233)
 
 With agy 1.5.19 every agy process start "resumes conversations interrupted by server restart", including one another
