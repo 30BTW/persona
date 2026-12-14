@@ -180,7 +180,7 @@ func TestCapabilityCatalogProjectHosts(t *testing.T) {
 			Availability: integrationAvailable(), Provider: assistantwire.IntegrationModuleProvider{Module: module}}
 	}
 	input := NewInput(Read([]assistantwire.IntegrationExtensionRead{
-		ext("imessage", "imessage"), ext("iphone", "phone-extra"), ext("custom-voice", "voice"), ext("volc", "volc"),
+		ext("imessage", "imessage"), ext("iphone", "phone-extra"), ext("custom-voice", "voice"),
 	}, nil), Read([]channel.View{{ID: "voice", Source: channel.SourcePlugin, Plugin: "custom-voice", State: channel.StateConnected}}, nil),
 		Read([]assistantwire.IntegrationConnectorRead{
 			{ID: "imessage", OwnerExtension: "imessage", Availability: integrationAvailable()},
@@ -200,7 +200,7 @@ func TestCapabilityCatalogProjectHosts(t *testing.T) {
 	}{
 		{"lark", "service", "feishu-bot"}, {"imessage", "extension", "imessage"}, {"mail", "service", "mail"},
 		{"github", "connector", "github"}, {"phone-extra", "extension", "iphone"}, {"voice", "extension", "custom-voice"},
-		{"volc", "extension", "volc"}, {"recording", builtinModuleKind, "recording"},
+		{"recording", builtinModuleKind, "recording"},
 	}
 	var modules []ModuleState
 	for _, host := range hosts {
