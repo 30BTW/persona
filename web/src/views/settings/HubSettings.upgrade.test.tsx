@@ -302,6 +302,33 @@ describe("Settings › Hub controlled upgrade status UI", () => {
     expect(button("Update Persona server")?.disabled).toBe(false);
   });
 
+  it.each([
+    ["database_incompatible", "This version cannot be installed until its compatibility checks are resolved."],
+    ["check_required", "The compatibility check could not finish."],
+  ] as const)("keeps candidate check %s separate from missing source guidance", async (code, error) => {
+    await mount(baseStatus({
+      source: "beta",
+      can_update: false,
+      error,
+      upgrade: { epoch: EPOCH, revision: 1, candidate_id: CANDIDATE, risk: "hard_block", checks: [
+        { category: code === "check_required" ? "config" : "db", severity: "blocking", code, next_step: "review_update" },
+      ] },
+    }));
+
+    expect(updateCard().textContent).toContain("v2.0.0");
+    expect(updateCard().querySelector('[role="alert"]')?.textContent).toContain(error);
+    expect(updateCard().textContent).not.toMatch(/update\.url|automatic updates/i);
+    expect(host.textContent).not.toContain("Checking isn't available for this source.");
+    expect(button("Update Persona server")).toBeUndefined();
+
+    const check = button("Check for updates")!;
+    expect(check.disabled).toBe(false);
+    onCheck = () => baseStatus({ source: "beta", upgrade: { epoch: EPOCH, revision: 2, checks: [] } });
+    await act(async () => check.click());
+    expect(updateApi.mock.calls.some(([path]) => path === "/hub/update/check")).toBe(true);
+    expect(button("Update Persona server")?.disabled).toBe(false);
+  });
+
   it("keeps Update hub enabled when only warning and info checks are present", async () => {
     await mount(baseStatus({
       upgrade: {

@@ -441,6 +441,7 @@ function HubUpdates() {
   const upgradeGateReason = hubUpgradeGateReason(status.upgrade);
   const backupGateReason = hubUpgradeGateReason(status.upgrade, { backupRestore: true });
   const recoveryBlocked = isRecoveryBlocked(status.upgrade);
+  const checkUnavailable = !canCheck && !recoveryBlocked ? t("settings-hubsettings.check_unavailable") : undefined;
   const hardBlocked = isHardBlockedUpgrade(status.upgrade);
   const autoPausedForClients = isAutoUpdatePausedForClients(status) && !working;
   const showWebDevCompatHint = source === "web-dev" && !selectedBackup && view.kind === "newer" && !working && !status.upgrade?.risk && !(status.upgrade?.checks?.length);
@@ -488,13 +489,13 @@ function HubUpdates() {
         </>}
         {status.last_check && <Row label={t("settings-hubsettings.last_check")}>{ago(status.last_check)}</Row>}
         <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 px-4 py-2.5">
-          {!canCheck && (
+          {checkUnavailable && (
             <span className="mr-auto min-w-0 text-submeta leading-snug text-ink-3">
-              {t("settings-hubsettings.check_unavailable")}
+              {checkUnavailable}
             </span>
           )}
           <Button icon="retry" busy={checking} disabled={!canCheck || checking || working || savingSource}
-            title={!canCheck ? t("settings-hubsettings.check_unavailable") : undefined}
+            title={checkUnavailable}
             onClick={() => void check()}>
             {checking ? t("settings-hubsettings.checking") : t("settings-hubsettings.check")}
           </Button>

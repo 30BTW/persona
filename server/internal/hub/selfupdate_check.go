@@ -171,8 +171,8 @@ func (u *updater) checkMode(ctx context.Context, preview bool) (*update.Publishe
 	}
 	u.setCheckState("checking", "")
 	cctx, cancel := context.WithTimeout(ctx, updateRequestLimit)
-	defer cancel()
 	r, err := update.CheckChannel(cctx, u.client, source, target.channel, u.h.build.Edition)
+	cancel()
 	if err == nil && target.beta {
 		// A pointer only names the newest prerelease; download its immutable
 		// tag, never the pointer's own placeholder binaries.

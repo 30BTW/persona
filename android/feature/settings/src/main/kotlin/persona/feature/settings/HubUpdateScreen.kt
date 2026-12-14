@@ -437,7 +437,7 @@ private fun LazyListScope.version(
     if (canSwitch && source == "web-dev") {
         item("version-dev-scope") { Note(stringResource(R.string.settings_hub_update_dev_scope)) }
     }
-    if (!canCheck) {
+    if (!canCheck && !s.isHardBlocked) {
         item("version-check-unavailable") { Note(stringResource(R.string.settings_hub_update_check_unavailable)) }
     }
 }

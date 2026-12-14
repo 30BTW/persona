@@ -419,7 +419,9 @@ internal object HubUpdateText {
 
     fun canSwitchSource(s: HubUpdateStatus): Boolean = s.development != null && s.channel != "docker"
 
-    fun canCheck(s: HubUpdateStatus): Boolean = s.canUpdate || s.channel == "docker"
+    fun canCheck(s: HubUpdateStatus): Boolean =
+        s.canUpdate || s.channel == "docker" ||
+            (s.latest?.newer == true && s.upgrade?.attempt == null && s.isHardBlocked)
 
     fun shouldAutoCheckAfterSourceSwitch(s: HubUpdateStatus): Boolean {
         if (!s.canUpdate || s.latest != null || s.state == "checking" || s.working) return false

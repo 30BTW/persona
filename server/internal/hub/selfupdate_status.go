@@ -190,8 +190,15 @@ func publicUpdateView(v updateView, lang i18n.Lang) updateView {
 	if v.Error != "" {
 		out.Error = su(lang, "broadcast_error")
 	}
-	if out.Upgrade != nil && out.Upgrade.Attempt != nil && out.Upgrade.Attempt.Phase == proto.HubUpgradePhaseRecoveryBlocked {
-		out.Error = su(lang, "broadcast_recovery")
+	if out.Upgrade != nil {
+		switch {
+		case out.Upgrade.Attempt == nil && out.Upgrade.Risk == proto.HubUpgradeRiskHardBlock:
+			out.Error = su(lang, "upgrade_checks_blocked")
+			out.Why = out.Error
+		case out.Upgrade.Attempt != nil && out.Upgrade.Attempt.Phase == proto.HubUpgradePhaseRecoveryBlocked:
+			out.Error = su(lang, "broadcast_recovery")
+			out.Why = out.Error
+		}
 	}
 	for i := range out.Busy {
 		// Only the count and a row identity are needed in the shared event. The authorized read can name the work.

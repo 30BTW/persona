@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -24,6 +25,8 @@ import (
 )
 
 var errUpgradePreflight = i18n.Err("hub-selfupdate.upgrade_checks_blocked")
+
+const updatePreflightLimit = 30 * time.Second
 
 // hubMigrationContractCheck inspects embedded SQL migrations for destructive contract DDL (overridable in tests).
 var hubMigrationContractCheck = db.CheckEmbeddedMigrations
@@ -193,7 +196,20 @@ func (u *updater) candidatePreflight(ctx context.Context, r *update.Published, b
 	}
 	candidateCommand := policy.Declared()
 	policy = policy.WithClientFloors(m.MinAppBuild, m.MinClientProtocol)
-	ctx, cancel := context.WithTimeout(ctx, updateRequestLimit)
+	if candidateCommand && bin == "" {
+		dir, err := os.MkdirTemp("", "persona-hub-preflight-")
+		if err != nil {
+			return unavailable(err)
+		}
+		defer os.RemoveAll(dir)
+		bin, err = u.stageHubPreflight(ctx, r, dir)
+		if err != nil {
+			return unavailable(fmt.Errorf("stage candidate Hub program: %w", err))
+		}
+	}
+	// Read the live state after staging so a slow download neither consumes
+	// the preflight deadline nor ages the compatibility snapshot.
+	ctx, cancel := context.WithTimeout(ctx, updatePreflightLimit)
 	defer cancel()
 	snapshot := policy.NewSnapshot(m.Build, m.Protocol)
 	hubFrom, managerFrom := policy.MigrationGenerations()
@@ -258,17 +274,6 @@ func (u *updater) candidatePreflight(ctx context.Context, r *update.Published, b
 		}
 	}
 	if candidateCommand {
-		if bin == "" {
-			dir, err := os.MkdirTemp("", "persona-hub-preflight-")
-			if err != nil {
-				return unavailable(err)
-			}
-			defer os.RemoveAll(dir)
-			bin, err = u.stageHubPreflight(ctx, r, dir)
-			if err != nil {
-				return unavailable(err)
-			}
-		}
 		result.checks, err = installupgrade.RunHubPreflight(ctx, bin, policy, snapshot)
 	} else {
 		// A release may raise a client floor without opting in to the command.
@@ -291,16 +296,21 @@ func (u *updater) stageHubPreflight(ctx context.Context, r *update.Published, di
 	}
 	var bin string
 	var err error
+	downloadCtx, cancel := context.WithTimeout(ctx, updateDownloadLimit)
+	defer cancel()
 	if r.Source != "" {
-		bin, err = update.Download(ctx, u.client, r.Source, file, dir)
+		bin, err = update.Download(downloadCtx, u.client, r.Source, file, dir)
 	} else {
 		var source updateSource
 		source, err = u.installSource(r.Manifest)
 		if err == nil {
-			bin, err = update.DownloadRelease(ctx, u.client, source.url, r.Manifest, file, dir)
+			bin, err = update.DownloadRelease(downloadCtx, u.client, source.url, r.Manifest, file, dir)
 		}
 	}
 	if err != nil {
+		return "", err
+	}
+	if err := downloadCtx.Err(); err != nil {
 		return "", err
 	}
 	return bin, update.CheckBinary(ctx, bin, r.Manifest)

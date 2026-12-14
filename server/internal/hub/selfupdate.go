@@ -33,16 +33,17 @@ import (
 // back is not tried again automatically. Then the nodes follow, through deploy.go.
 
 const (
-	updateCheckEvery   = time.Hour // docs/operations/hub-update.md "Checking for updates" (hourly since 2026-11-07)
-	updateFirstCheck   = time.Minute
-	updateConfirmIn    = 2 * time.Minute
-	updateWatchFor     = 3 * time.Minute
-	updateMaxStarts    = 3
-	updateIdleEvery    = 30 * time.Second
-	updateManualIdle   = 2 * time.Hour
-	updateHistoryKeep  = 50
-	updateSettingsKey  = "hub_update"
-	updateRequestLimit = 30 * time.Second
+	updateCheckEvery    = time.Hour // docs/operations/hub-update.md "Checking for updates" (hourly since 2026-11-07)
+	updateFirstCheck    = time.Minute
+	updateConfirmIn     = 2 * time.Minute
+	updateWatchFor      = 3 * time.Minute
+	updateMaxStarts     = 3
+	updateIdleEvery     = 30 * time.Second
+	updateManualIdle    = 2 * time.Hour
+	updateHistoryKeep   = 50
+	updateSettingsKey   = "hub_update"
+	updateRequestLimit  = 30 * time.Second
+	updateDownloadLimit = 10 * time.Minute
 	// androidSyncLimit bounds reading android.json and downloading the APK it names (about 20 MB) at each check.
 	androidSyncLimit = 10 * time.Minute
 
@@ -203,7 +204,7 @@ func newUpdater(h *Hub) *updater {
 	// Private publishers may atomically deliver verified releases over SSH.
 	// A file source uses the same manifest, checksum and ancestry checks as HTTPS.
 	transport.RegisterProtocol("file", http.NewFileTransport(http.Dir("/")))
-	u := &updater{h: h, dir: update.Dir(), client: &http.Client{Timeout: 10 * time.Minute, Transport: transport},
+	u := &updater{h: h, dir: update.Dir(), client: &http.Client{Timeout: updateDownloadLimit, Transport: transport},
 		devRun: update.DevelopmentRequest,
 		exec: func(path string) error {
 			// The sockets systemd passed go on to the new binary (listen.go): it could not listen otherwise.
@@ -1155,15 +1156,15 @@ func (u *updater) viewIn(l i18n.Lang) updateView {
 	}
 	v.State = controlledUpdateState(v.State, v.Upgrade)
 	if v.Upgrade != nil && v.Upgrade.Attempt == nil && v.Upgrade.Risk == proto.HubUpgradeRiskHardBlock {
-		v.CanUpdate = false
 		v.Error = su(l, "upgrade_checks_blocked")
 		if u.upgradeProblem != "" {
 			v.Error = su(l, u.upgradeProblem)
 		}
+		v.CanUpdate, v.Why = false, v.Error
 	}
 	if v.Upgrade != nil && v.Upgrade.Attempt != nil && v.Upgrade.Attempt.Phase == proto.HubUpgradePhaseRecoveryBlocked {
 		v.Error = su(l, "broadcast_recovery")
-		v.CanUpdate = false
+		v.CanUpdate, v.Why = false, v.Error
 	}
 	return v
 }

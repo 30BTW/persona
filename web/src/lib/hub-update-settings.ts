@@ -1,7 +1,7 @@
 // Hub settings loads its reads and presentation on demand. The first screen needs only the Hub notice.
 import { t } from "../i18n";
 import { api } from "./api";
-import { workingUpdateTitle, type HubBackupEntriesResponse, type HubBackupScopeResponse, type HubUpdateBackup, type HubUpdateRecord, type HubUpdateStatus } from "./hub-update";
+import { isHardBlockedUpgrade, workingUpdateTitle, type HubBackupEntriesResponse, type HubBackupScopeResponse, type HubUpdateBackup, type HubUpdateRecord, type HubUpdateStatus } from "./hub-update";
 
 export const checkHubUpdate = (preview = false) => api<HubUpdateStatus>("/hub/update/check", { method: "POST", json: preview ? { preview: true } : undefined });
 export const startLatestHubUpdate = () => api<HubUpdateStatus>("/hub/update", { method: "POST", json: { target: "latest" } });
@@ -50,8 +50,9 @@ export function runningChannelOf(s: Pick<HubUpdateStatus, "version" | "channel">
 }
 
 /** Whether checking the active update source can run on the hub (Docker checks registry tags even without self-update). */
-export function canCheckHubUpdate(s: Pick<HubUpdateStatus, "can_update" | "channel">): boolean {
-  return s.can_update || s.channel === "docker";
+export function canCheckHubUpdate(s: Pick<HubUpdateStatus, "can_update" | "channel" | "latest" | "upgrade">): boolean {
+  return s.can_update || s.channel === "docker" ||
+    Boolean(s.latest?.newer && !s.upgrade?.attempt && isHardBlockedUpgrade(s.upgrade));
 }
 
 /** Whether switching Update source should immediately run a read-only check to populate the target source's status. */
@@ -80,6 +81,7 @@ export function recordTone(result: string): "green" | "orange" | "red" | "neutra
 /** What the "Update" group shows for the running build and the selected source. */
 export type UpdateView =
   | { kind: "docker" }
+  | { kind: "blocked" }
   | { kind: "cannot"; why: string }
   | { kind: "newer"; working: boolean }
   | { kind: "working" }
@@ -90,6 +92,7 @@ export type UpdateView =
 
 export function updateView(s: HubUpdateStatus): UpdateView {
   if (s.channel === "docker") return { kind: "docker" };
+  if (!s.can_update && isHardBlockedUpgrade(s.upgrade)) return { kind: "blocked" };
   const working = updateWorking(s);
   if (s.can_update && s.latest?.newer) return { kind: "newer", working };
   if (working) return { kind: "working" };

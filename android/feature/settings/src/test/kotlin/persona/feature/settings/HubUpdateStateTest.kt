@@ -399,6 +399,25 @@ class HubUpdateStateTest {
         assertEquals(callsBefore, api.calls.size)
     }
 
+    @Test fun blockedCandidateCanBeCheckedAgain() = runBlocking {
+        val blocked = newer.copy(
+            canUpdate = false,
+            error = "The compatibility check could not finish.",
+            upgrade = HubUpgradeStatus(
+                epoch = HubUpgradeEpoch("11111111111111111111111111111111"),
+                revision = 1,
+                risk = HubUpgradeRisk.HardBlock,
+            ),
+        )
+        assertFalse(HubUpdateText.canCheck(current.copy(canUpdate = false)))
+        val api = FakeUpdates(blocked).apply { nextCheck = newer }
+        val model = HubUpdateModel(api)
+        model.load()
+        model.check()
+        assertEquals(listOf("status", "check"), api.calls)
+        assertEquals(newer, model.state.value.status)
+    }
+
     @Test fun switchesSourceTriggersPreviewCheckAndEnforcesGuards() = runBlocking {
         val withDev = current.copy(
             source = "release",

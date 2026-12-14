@@ -62,8 +62,20 @@ def api(root, path, method='GET', body=None):
                                                       else b'{}' if method == 'POST' else None),
                                  headers={'Authorization': 'Bearer ' + cfg['token'],
                                           'Content-Type': 'application/json'})
-    with urllib.request.urlopen(req, timeout=30) as response:
+    # The check can stage a large candidate before the compatibility command runs.
+    timeout = 12 * 60 if path == 'hub/update/check' else 30
+    with urllib.request.urlopen(req, timeout=timeout) as response:
         return json.load(response)
+
+
+def require_unblocked_update(status):
+    upgrade = status.get('upgrade') or {}
+    attempt = upgrade.get('attempt') or {}
+    if attempt.get('phase') == 'recovery_blocked':
+        raise RuntimeError('The Hub needs local recovery before it can update')
+    if not attempt and upgrade.get('risk') == 'hard_block':
+        reason = status.get('why_not') or status.get('error') or 'Review the compatibility checks in update settings.'
+        raise RuntimeError(f'Hub update blocked: {reason}')
 
 
 def nodes(root, identities=False):
@@ -113,6 +125,7 @@ def promote(payload):
         if not managed_nodes(root):
             raise RuntimeError('Unmanaged node packages must remain isolated')
         state = api(root, 'hub/update')
+        require_unblocked_update(state)
         if not state['auto'] or not state['can_update']:
             raise RuntimeError('Bootstrap self-update source and enable automatic updates first')
         automatic = state.get('auto_update_nodes', cfg.get('auto_update_nodes', False))
@@ -169,6 +182,7 @@ def promote(payload):
         print(json.dumps({'phase': 'published', 'commit': manifest['commit'],
                           'build': manifest['build'], 'binary_sha256': artifact['binary_sha256']}), flush=True)
         checked = api(root, 'hub/update/check', 'POST')
+        require_unblocked_update(checked)
         if (checked.get('latest') or {}).get('bad'):
             raise RuntimeError('This Hub build already rolled back; publish a corrected commit')
         deadline = time.monotonic() + payload.get('timeout', 1200)
@@ -180,6 +194,7 @@ def promote(payload):
                 print('Waiting for slot:', type(error).__name__, flush=True)
                 time.sleep(5)
                 continue
+            require_unblocked_update(status)
             if status['state'] in {'failed', 'rolled_back'}:
                 raise RuntimeError(f'Update {status["state"]}: {status.get("error", "")}')
             if (health.get('ok') and health.get('build') == manifest['build']

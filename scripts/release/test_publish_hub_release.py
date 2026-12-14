@@ -511,6 +511,25 @@ class PromoteHubResilienceTests(unittest.TestCase):
                 promoter.promote({'root': directory, 'staged': str(staged), 'timeout': 30})
             self.assertFalse(staged.exists())
 
+    def test_candidate_block_is_reported_separately_from_missing_update_source(self):
+        ready = {'auto': True, 'can_update': True}
+        blocked = {'auto': True, 'can_update': False, 'upgrade': {'risk': 'hard_block'},
+                   'error': 'The compatibility check could not finish.'}
+        recovery = {'auto': True, 'can_update': False, 'upgrade': {'attempt': {'phase': 'recovery_blocked'}}}
+        for responses, message, published in (
+            ([{'auto': False, 'can_update': False}], 'Bootstrap self-update source', False),
+            ([blocked], 'Hub update blocked: The compatibility check could not finish', False),
+            ([ready, blocked], 'Hub update blocked: The compatibility check could not finish', True),
+            ([recovery], 'The Hub needs local recovery', False),
+        ):
+            with self.subTest(message=message, published=published), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                staged, _, _ = self._stage_hub_release(root)
+                with patch.object(promoter, 'api', side_effect=responses), patch.object(promoter, 'nodes', return_value={}):
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        promoter.promote({'root': directory, 'staged': str(staged)})
+                self.assertEqual((root / 'releases/hub/latest.json').exists(), published)
+
     def test_failed_hub_artifact_staging_cleans_up_next_temp_file(self):
         for failure_mode in ('copy_error', 'checksum_mismatch'):
             with self.subTest(failure_mode=failure_mode), tempfile.TemporaryDirectory() as directory:

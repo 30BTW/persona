@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
@@ -337,14 +338,68 @@ func TestOptInReleaseRejectsInvalidCandidateProcessOutput(t *testing.T) {
 		m.HubPreflight = json.RawMessage(`{"format":1,"client":{"min_app_build":1}}`)
 	})
 	h, _, _, execs := updatingHub(t, p, update.Release)
+	checkStarted := time.Now()
+	publisherTransport := p.srv.Client().Transport
+	h.upd.client.Transport = updateCheckTransport(func(r *http.Request) (*http.Response, error) {
+		budget := updateRequestLimit
+		if strings.HasSuffix(r.URL.Path, ".gz") {
+			budget = updateDownloadLimit
+		}
+		deadline, ok := r.Context().Deadline()
+		if !ok || deadline.Before(checkStarted.Add(budget)) || deadline.After(time.Now().Add(budget)) {
+			t.Errorf("request for %s has deadline %v, want %v from request start", r.URL.Path, deadline, budget)
+		}
+		return publisherTransport.RoundTrip(r)
+	})
 	if _, err := h.upd.check(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	found := h.upd.view().Upgrade
+	view := h.upd.viewIn(i18n.En)
+	found := view.Upgrade
 	// This verified fixture answers version -v, but has no candidate preflight command.
 	if found == nil || found.Risk != proto.HubUpgradeRiskHardBlock || len(found.Checks) != 1 || found.Checks[0].Code != proto.HubUpgradeCodeCheckRequired ||
 		found.Checks[0].Severity != proto.HubUpgradeSeverityBlocking || h.upd.wantsAuto() || len(execs()) != 0 {
 		t.Fatalf("invalid protocol reply allowed switching: %+v", found)
+	}
+	if view.CanUpdate || view.Latest == nil || !view.Latest.Newer || view.UpdateURL == "" ||
+		view.Why != su(i18n.En, "upgrade_check_unavailable") || view.Error != view.Why {
+		t.Fatalf("preflight failure lost its candidate or reason: %+v", view)
+	}
+	public := publicUpdateView(view, i18n.En)
+	if public.CanUpdate || public.Why != su(i18n.En, "upgrade_checks_blocked") || public.Error != public.Why {
+		t.Fatalf("redacted status lost the candidate block: %+v", public)
+	}
+}
+
+func TestCandidateBlockIsDistinctFromMissingUpdateSource(t *testing.T) {
+	p := newPublisher(t, "v2.0.0", 202611021700)
+	h, _, _, _ := updatingHub(t, p, update.Release)
+	h.cfg.Update.URL = p.srv.URL + "/dl"
+	u := h.upd
+	r, err := u.check(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := u.viewIn(i18n.En); !v.CanUpdate || v.Why != "" {
+		t.Fatalf("normal candidate cannot be installed: %+v", v)
+	}
+	u.setPreflightLocked(r, preflightResult{checks: []proto.HubUpgradeCheck{{
+		Category: proto.HubUpgradeCategoryDb, Severity: proto.HubUpgradeSeverityBlocking,
+		Code: proto.HubUpgradeCodeDatabaseIncompatible, NextStep: proto.HubUpgradeNextStepReviewUpdate,
+	}}})
+	for _, lang := range []i18n.Lang{i18n.En, "zh-Hans", "ja"} {
+		v := u.viewIn(lang)
+		if v.CanUpdate || v.Latest == nil || !v.Latest.Newer || v.Why != su(lang, "upgrade_checks_blocked") || v.Error != v.Why {
+			t.Fatalf("%s: missing candidate block reason: %+v", lang, v)
+		}
+	}
+	u.setPreflightLocked(nil, preflightResult{})
+	u.release = nil
+	h.cfg.Update.URL = ""
+	h.build = update.Make(h.version, update.Release, "202611021500", "")
+	h.cfg.Security.PrivateNetworkOnly = true
+	if v := u.viewIn(i18n.En); v.CanUpdate || v.Latest != nil || !strings.Contains(v.Why, "update.url") || v.Error != "" {
+		t.Fatalf("missing update source lost its configuration guidance: %+v", v)
 	}
 }
 
