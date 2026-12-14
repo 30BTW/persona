@@ -93,6 +93,14 @@ class Notifier @Inject constructor(
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
+    /** Opens a hub-validated app path (e.g. `/reviews/2026-W49`) via `persona://open?route=<path>`. */
+    private fun openAppLink(path: String): PendingIntent? {
+        val uri = appLinkUri(path) ?: return null
+        val intent = Intent(Intent.ACTION_VIEW, uri).setPackage(context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return PendingIntent.getActivity(context, uri.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
     internal fun ongoing(status: OngoingStatus): Notification {
         val icon = persona.core.designsystem.R.drawable.ic_stat
         val title = status.titleRes?.let(context::getString) ?: status.title
@@ -297,7 +305,13 @@ class Notifier @Inject constructor(
                     val intents = ExtensionNotificationIntents(context)
                     setContentIntent(intents.contentIntent(extension.body, title))
                     extension.buttons.forEach { addAction(intents.action(it)) }
-                } else if (session != null) setContentIntent(open(session, if (event.kind == "assistant") true else isAssistant(session)))
+                } else {
+                    val linkIntent = event.link?.let(::openAppLink)
+                    when {
+                        linkIntent != null -> setContentIntent(linkIntent)
+                        session != null -> setContentIntent(open(session, if (event.kind == "assistant") true else isAssistant(session)))
+                    }
+                }
             }.build(), retryOnFailure = event.deliveryId != null)
     }
 

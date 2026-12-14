@@ -54,3 +54,4 @@ include(":spacepro")
 // module may depend on one (scripts/app/android_module_guard.py).
 include(":module:voice")
 include(":module:knowledge-ui")
+include(":module:weekly-review")

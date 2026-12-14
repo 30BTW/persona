@@ -259,6 +259,8 @@ data class NotifyEvent(
     /** An extension's page and declared notification buttons; absent on older hubs and ordinary alerts. */
     @SerialName("extension_notification") val extensionNotification: ExtensionNotification? = null,
     @SerialName("delivery_id") val deliveryId: String? = null,
+    /** An optional hub-validated app path this push opens (e.g. `/reviews/2026-W49`, #19485); absent on older hubs. */
+    val link: String? = null,
 ) : ServerEvent
 
 /**

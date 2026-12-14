@@ -227,6 +227,11 @@ object HubLinks {
                 2 -> HubPage.Screen(MachineDetailRoute(p[1], range = query.value("range")))
                 else -> null
             }
+            "reviews" -> when (p.size) {
+                1 -> HubPage.Screen(WeeklyReviewSettingsRoute(manager = query.value("manager")))
+                2 -> HubPage.Screen(WeeklyReviewRoute(p[1], manager = query.value("manager")))
+                else -> null
+            }
             "subscriptions" -> if (p.size == 1) {
                 HubPage.Screen(ExtensionUiRoute(SUBSCRIPTIONS_UI, "pages", "", state = query.value("state"), manager = query.value("manager")))
             } else null
@@ -293,6 +298,7 @@ object HubLinks {
             "devices" -> HubPage.Screen(SettingsPageRoute(SettingsPage.Devices))
             "managers" -> HubPage.Screen(SettingsPageRoute(SettingsPage.Managers))
             "knowledge" -> HubPage.Screen(SettingsPageRoute(SettingsPage.KnowledgeSelection))
+            "weekly-review" -> HubPage.Screen(WeeklyReviewSettingsRoute(manager = manager))
             else -> HubPage.Screen(SettingsRoute)
         }
     }
@@ -362,6 +368,7 @@ object HubLinks {
                     "imessage" -> HubPage.Screen(ConnectorRoute("imessage", builtinOwner ?: queryManager))
                     "github" -> HubPage.Screen(ConnectorRoute("github", builtinOwner ?: queryManager))
                     "phone" -> HubPage.Screen(SettingsPageRoute(SettingsPage.PhoneData))
+                    "weekly-review" -> HubPage.Screen(WeeklyReviewSettingsRoute(manager = builtinOwner ?: queryManager))
                     else -> HubPage.Screen(SettingsPageRoute(SettingsPage.Integrations))
                 }
             }

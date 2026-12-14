@@ -16,6 +16,7 @@ object Modules {
     internal val known: List<Pair<String, () -> PersonaModule>> = listOf(
         module("voice") { persona.module.voice.VoiceModule },
         module("knowledge-ui") { persona.module.knowledge.KnowledgeModule },
+        module("weekly-review") { persona.module.weeklyreview.WeeklyReviewModule },
     )
 
     /** The modules this build carries (BuildConfig.PERSONA_MODULES, from `-Ppersona.modules`). */
