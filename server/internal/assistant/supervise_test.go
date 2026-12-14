@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/task/supervision"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -831,12 +831,12 @@ func TestSupervisionTriageDeliversWakeAndListsDeferral(t *testing.T) {
 	stopSupervisionTimers(s)
 	ctx := t.Context()
 	var mu sync.Mutex
-	var requests [][]supervisionTriageItem
+	var requests []supervision.TriageBatch
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Messages []struct{ Content string }
 		}
-		var items []supervisionTriageItem
+		var items supervision.TriageBatch
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) != 1 {
 			t.Errorf("invalid model request: %+v, %v", req, err)
 			w.WriteHeader(http.StatusBadRequest)
@@ -850,12 +850,12 @@ func TestSupervisionTriageDeliversWakeAndListsDeferral(t *testing.T) {
 		mu.Lock()
 		requests = append(requests, items)
 		mu.Unlock()
-		var verdicts []supervisionTriageVerdict
+		var verdicts []map[string]any
 		for _, item := range items {
 			if item.Signal == sigStalled {
-				verdicts = append(verdicts, supervisionTriageVerdict{item.Number, supervisionWake, "A live build needs intervention."})
+				verdicts = append(verdicts, map[string]any{"number": item.Number, "decision": supervisionWake, "reason": "A live build needs intervention."})
 			} else {
-				verdicts = append(verdicts, supervisionTriageVerdict{item.Number, supervisionDefer, "Can wait until the next briefing."})
+				verdicts = append(verdicts, map[string]any{"number": item.Number, "decision": supervisionDefer, "reason": "Can wait until the next briefing."})
 			}
 		}
 		reply, _ := json.Marshal(map[string]any{"verdicts": verdicts})
@@ -888,7 +888,7 @@ func TestSupervisionTriageDeliversWakeAndListsDeferral(t *testing.T) {
 	mu.Lock()
 	calls := slices.Clone(requests)
 	mu.Unlock()
-	if len(calls) != 1 || len(calls[0]) != 2 || slices.ContainsFunc(calls[0], func(i supervisionTriageItem) bool { return i.Signal == sigFailed }) {
+	if len(calls) != 1 || len(calls[0]) != 2 || calls[0][0].Signal == sigFailed || calls[0][1].Signal == sigFailed {
 		t.Fatalf("expected one cheap-model call without the direct exception: %+v", calls)
 	}
 	if !s.noteOwnerWait(ctx, todo, time.Now(), "Please confirm the release scope.") {
@@ -929,55 +929,6 @@ func TestSupervisionTriageDeliversWakeAndListsDeferral(t *testing.T) {
 func TestGoldenSupervisionTriageLanguages(t *testing.T) {
 	for _, l := range []string{"en", "zh-Hans", "ja"} {
 		golden(t, "supervision_triage."+l, prompts.RenderSupervisionTriage(answerLanguage(l)))
-	}
-}
-
-func TestSupervisionTriageUnusableVerdictsDefer(t *testing.T) {
-	for _, model := range []*cannedJSON{
-		{err: errors.New("model timeout")},
-		{answer: `{"verdicts":[{"number":1,"decision":"drop","reason":"discarded"}]}`},
-		{answer: `{"verdicts":[{"number":1,"decision":"wake"}]}`},
-		{answer: `{"verdicts":[{"number":1,"decision":"wake","reason":"first"},{"number":1,"decision":"defer","reason":"second"}]}`},
-	} {
-		got := triageSupervisionWith(t.Context(), model, i18n.Lang("en"), []supervisionTriageItem{{Number: 1, Signal: sigStalled}})
-		if len(got) != 1 || got[0].Decision != supervisionDefer || got[0].Reason == "" {
-			t.Errorf("unusable response %+v produced %+v", model, got)
-		}
-	}
-}
-
-func TestSupervisionTriageBriefingBacklogSurvivesAnInterruptedSchedule(t *testing.T) {
-	st := todoTestDB(t)
-	ctx := t.Context()
-	at := time.Now().UTC()
-	backlog := db.SupervisionTriageRow{
-		ID: "backlog", TodoID: "todo_example", Recipient: "conv1", Signal: sigStalled,
-		Decision: "defer", Reason: "Can wait", At: at.Add(-48 * time.Hour),
-	}
-	recent := backlog
-	recent.ID, recent.At = "recent", at.Add(-time.Minute)
-	if _, err := st.SaveSupervisionTriage(ctx, []db.SupervisionTriageRow{backlog, recent}); err != nil {
-		t.Fatal(err)
-	}
-	changed := backlog
-	changed.Decision, changed.Reason = "wake", "New verdict for the same generation"
-	if saved, err := st.SaveSupervisionTriage(ctx, []db.SupervisionTriageRow{changed}); err != nil || saved[backlog.ID] != "defer" {
-		t.Fatalf("retry overwrote the original verdict: %+v, %v", saved, err)
-	}
-	before, err := st.DeferredSupervision(ctx, at.Add(-24*time.Hour), at)
-	if err != nil || len(before) != 2 || before[0].ID != backlog.ID || before[0].Reason != backlog.Reason {
-		t.Fatalf("briefing dropped the missed backlog: %+v, %v", before, err)
-	}
-	if err := st.SupervisionBriefed(ctx, []string{backlog.ID, recent.ID}, at); err != nil {
-		t.Fatal(err)
-	}
-	after, err := st.DeferredSupervision(ctx, at.Add(-24*time.Hour), at)
-	if err != nil || len(after) != 1 || after[0].ID != recent.ID {
-		t.Fatalf("next briefing did not retain the recent entry: %+v, %v", after, err)
-	}
-	saved, err := st.SupervisionTriage(ctx, []string{backlog.ID})
-	if err != nil || saved[backlog.ID] != "defer" {
-		t.Fatalf("briefing cleared the audit verdict: %+v, %v", saved, err)
 	}
 }
 

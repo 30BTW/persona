@@ -392,3 +392,38 @@ func TestReviewTodoOwnerPassComparesInstants(t *testing.T) {
 		})
 	}
 }
+
+func TestSupervisionTriageBriefingBacklogSurvivesAnInterruptedSchedule(t *testing.T) {
+	st := open(t)
+	ctx := t.Context()
+	at := time.Now().UTC()
+	backlog := SupervisionTriageRow{
+		ID: "backlog", TodoID: "todo_example", Recipient: "conv1", Signal: "stalled",
+		Decision: "defer", Reason: "Can wait", At: at.Add(-48 * time.Hour),
+	}
+	recent := backlog
+	recent.ID, recent.At = "recent", at.Add(-time.Minute)
+	if _, err := st.SaveSupervisionTriage(ctx, []SupervisionTriageRow{backlog, recent}); err != nil {
+		t.Fatal(err)
+	}
+	changed := backlog
+	changed.Decision, changed.Reason = "wake", "New verdict for the same generation"
+	if saved, err := st.SaveSupervisionTriage(ctx, []SupervisionTriageRow{changed}); err != nil || saved[backlog.ID] != "defer" {
+		t.Fatalf("retry overwrote the original verdict: %+v, %v", saved, err)
+	}
+	before, err := st.DeferredSupervision(ctx, at.Add(-24*time.Hour), at)
+	if err != nil || len(before) != 2 || before[0].ID != backlog.ID || before[0].Reason != backlog.Reason {
+		t.Fatalf("briefing dropped the missed backlog: %+v, %v", before, err)
+	}
+	if err := st.SupervisionBriefed(ctx, []string{backlog.ID, recent.ID}, at); err != nil {
+		t.Fatal(err)
+	}
+	after, err := st.DeferredSupervision(ctx, at.Add(-24*time.Hour), at)
+	if err != nil || len(after) != 1 || after[0].ID != recent.ID {
+		t.Fatalf("next briefing did not retain the recent entry: %+v, %v", after, err)
+	}
+	saved, err := st.SupervisionTriage(ctx, []string{backlog.ID})
+	if err != nil || saved[backlog.ID] != "defer" {
+		t.Fatalf("briefing cleared the audit verdict: %+v, %v", saved, err)
+	}
+}

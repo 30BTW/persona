@@ -629,7 +629,10 @@ and an open task's PR conflicts keep their direct routes under the automatic sup
 
 In **Settings › Assistant profile › Agent follow-up**, **Review routine follow-ups in briefings** is off by default because model-based
 deferral and its background model calls are opt-in. When enabled, Persona asks the configured **Sorting** model
-(`inbox.triage`) about eligible routine reminders and PR side signals in batches. It uses the verdict immediately.
+(`inbox.triage`) about eligible routine reminders, stale to-dos without a next step and PR side signals in batches.
+For a stale to-do the sorting request carries the clipped title, the reason and the elapsed minutes.
+The saved verdict applies to one period of inactivity. A wake checks again for a new next step before delivery.
+Direct owner escalation keeps its own deadline regardless of that verdict.
 An inconclusive, unavailable, or invalid result goes to the briefing. The model can choose only whether to wake the
 supervisor or save the signal for review. The manager records each verdict with the signal, destination, reason, and
 time in Postgres (`supervision_triage`). A delivery can retry without changing a recorded verdict.
