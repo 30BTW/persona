@@ -53,7 +53,7 @@ const GLYPH_INSET = 2;
 
 function BrandTile({ brand, size }: { brand: BrandId; size: number }) {
   return (
-    <span className="flex shrink-0 items-center justify-center bg-surface shadow-hairline" style={{ width: size, height: size, borderRadius: radius(size) }}>
+    <span className="flex shrink-0 items-center justify-center bg-[var(--extension-logo-backing)] shadow-hairline" style={{ width: size, height: size, borderRadius: radius(size) }}>
       <BrandMark brand={brand} size={size} fit="tile" />
     </span>
   );

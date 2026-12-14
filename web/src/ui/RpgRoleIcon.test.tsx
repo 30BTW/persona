@@ -55,8 +55,11 @@ describe("RpgRoleIcon & rpg_role_icons Lab toggle", () => {
       expect(img!.getAttribute("width")).toBe("22");
       expect(img!.getAttribute("height")).toBe("22");
       expect(img!.title).toBe(rpgRoleLabel(role));
-      expect(img!.className).toContain("bg-ink/[0.07]");
-      expect(img!.className).toContain("ring-line/70");
+      const classes = [...img!.classList];
+      expect(classes).toContain("bg-ink/[0.03]");
+      expect(classes.some((c) => c.startsWith("ring-"))).toBe(false);
+      expect(classes).toEqual(expect.arrayContaining(["dark:bg-ink/[0.07]", "dark:ring-1", "dark:ring-inset", "dark:ring-line/70"]));
+      expect(img!.style.filter).toBe("");
       expect(img!.className).toContain("rounded-tile");
       expect(img!.className).toContain("p-[1.5px]");
       expect(img!.className).toContain("object-contain");

@@ -154,6 +154,7 @@
   --stripe: #49494913;
   --stripe-bg: #f5f5f5;
   --accent: #0285ff;
+  --user-bubble: #dceaff;
   --accent-ink: #0160c2;
   /* Semantic status tints stay pale; approvals and Needs you use explicit neutral surfaces.
      Selection and error fills remain neutral, including selected extension themes. */
@@ -236,6 +237,7 @@
   --stripe: #ffffff0e;
   --stripe-bg: #1b1c1e;
   --accent: #3d9aff;
+  --user-bubble: #1d3557;
   --accent-ink: #7ec0ff;
   --accent-tint: #252529;
   --green: #67d894;
@@ -442,12 +444,14 @@ body {
 /* The Unread / Just finished dot is the documented state color (DESIGN_SYSTEM.md "Agent state colors", StatusPalette
    .unread.dot, #27865): light --green is a text green, too dark to tell from the idle dot at mark size. Dark keeps
    --green, which already reads clearly against --ink-3. */
-[data-terminal-scheme="light"], :root { --status-working: var(--orange); --status-waiting: color-mix(in srgb, var(--status-working) 55%, var(--ink-3)); --status-arc: #bf600e; --status-unread: #218653; --status-idle: color-mix(in srgb, var(--ink-3) 78%, var(--canvas)); --user-bubble: #dceaff; --neutral-bubble: #e8e8ed; --term-magenta: #a347ba; --term-cyan: #0f8a9c; --term-bg: #1b1c1f; --term-fg: #e6e7e9; }
-[data-terminal-scheme="dark"], .dark { --status-arc: var(--status-working); --status-unread: var(--green); --status-idle: var(--ink-3); --user-bubble: #1d3557; --neutral-bubble: #222226; --term-magenta: #c678dd; --term-cyan: #4fb6c4; --term-bg: #141517; --term-fg: #e6e7e9; }
+[data-terminal-scheme="light"], :root { --status-working: var(--orange); --status-waiting: color-mix(in srgb, var(--status-working) 55%, var(--ink-3)); --status-arc: #bf600e; --status-unread: #218653; --status-idle: color-mix(in srgb, var(--ink-3) 78%, var(--canvas)); --neutral-bubble: #e8e8ed; --term-magenta: #a347ba; --term-cyan: #0f8a9c; --term-bg: #1b1c1f; --term-fg: #e6e7e9; }
+[data-terminal-scheme="dark"], .dark { --status-arc: var(--status-working); --status-unread: var(--green); --status-idle: var(--ink-3); --neutral-bubble: #222226; --term-magenta: #c678dd; --term-cyan: #4fb6c4; --term-bg: #141517; --term-fg: #e6e7e9; }
 
 /* Tones (#19395, src/ui/tone.ts): each scheme's neutral palette, chosen separately for light and dark. They apply to the
    page; terminals with their own scheme keep the base palettes above. --tone-canvas / --tone-page are what frosted glass
    mixes, and --glass-floor the least opacity glass keeps over a tinted tone so the backdrop never muddies it. */
+
+:root[data-light-theme]:not(.dark) { --extension-logo-backing: var(--inset); }
 
 :root[data-light-theme="graphite"]:not(.dark) {
   --tone-canvas: #e8e8eb;
@@ -495,6 +499,7 @@ body {
 }
 
 :root[data-light-theme="warm"]:not(.dark) {
+  --accent: #356da3;
   --tone-canvas: #f0ede4;
   --tone-page: #f9f8f4;
   --canvas: var(--tone-canvas);
@@ -563,6 +568,7 @@ body {
 }
 
 :root[data-light-theme="forest"]:not(.dark) {
+  --accent: #356da3;
   --tone-canvas: #e7efe9;
   --tone-page: #f3f7f4;
   --canvas: var(--tone-canvas);
@@ -586,6 +592,7 @@ body {
 }
 
 :root[data-light-theme="lavender"]:not(.dark) {
+  --accent: #356da3;
   --tone-canvas: #efeaf7;
   --tone-page: #f7f5fc;
   --canvas: var(--tone-canvas);
@@ -609,6 +616,7 @@ body {
 }
 
 :root[data-light-theme="paper"]:not(.dark) {
+  --accent: #356da3;
   --tone-canvas: #efe8d8;
   --tone-page: #f7f3e8;
   --canvas: var(--tone-canvas);

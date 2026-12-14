@@ -261,6 +261,17 @@ describe("default palette contrast", () => {
 const PENDING_APART = { light: 1.15, dark: 1.9 };
 
 // Tones (#19395, src/ui/tone.ts): five neutral palettes for each scheme, each held to the default palette's floors.
+it("keeps the softer default control blue distinct on tinted surfaces and the dark check readable", () => {
+  const { light, dark, tones } = pageTokens(css);
+  expect(light.accent).toBe("#0285ff");
+  for (const tone of ["paper", "warm", "forest", "lavender"]) {
+    const palette = tones.light[tone];
+    expect(palette.accent).toBe("#356da3");
+    for (const bg of BACKGROUNDS) expect(contrast(palette.accent, palette[bg]), tone + bg).toBeGreaterThanOrEqual(4);
+  }
+  expect(contrast(dark.accent, light.ink)).toBeGreaterThanOrEqual(6.5);
+});
+
 const VARIANTS = (["light", "dark"] as const).flatMap((scheme) => TONES.map((tone) => [scheme, tone] as const));
 describe.each(VARIANTS)("%s %s tone contrast", (scheme, tone) => {
   const all = pageTokens(css);

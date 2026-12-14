@@ -62,11 +62,16 @@ function subscribeScheme(l: () => void) {
 }
 const darkNow = () => document.documentElement.classList.contains("dark");
 
-/** The accent a theme color gives a scheme in one of its tones: the same contrast floor as accentTokens; "Default"'s is styles.css's own. */
-function accentIn(c: AccentChoice, personaAccent: Pair | null, scheme: Scheme, tone: Tone): string {
-  const pair = c === "default" ? null : c === "persona" ? personaAccent : PRESET_COLORS[c].accent;
-  return pair ? accentTokens(pair, undefined, { [scheme]: tone })[scheme]["--accent"] : pageToken("accent", scheme, tone);
+/** Resolve each miniature against its own surface, even when the page uses the opposite scheme. */
+function previewColors(c: AccentChoice, personaAccent: Pair | null, scheme: Scheme, tone: Tone) {
+  const preset = c === "default" || c === "persona" ? undefined : PRESET_COLORS[c];
+  const pair = c === "persona" ? personaAccent : preset?.accent;
+  if (!pair) return { accent: pageToken("accent", scheme, tone), bubble: pageToken("user-bubble", scheme, tone) };
+  const tokens = accentTokens(pair, preset?.bubble, { [scheme]: tone })[scheme];
+  return { accent: tokens["--accent"], bubble: tokens["--user-bubble"].replace("var(--surface)", pageToken("surface", scheme, tone)) };
 }
+
+const checkColor = (scheme: Scheme) => pageToken(scheme === "dark" ? "ink" : "surface", "light");
 
 /**
  * "Theme color": "Default" (the page's own blue), "Match avatar" when the persona brings colors (or it is the choice already, so it stays in
@@ -80,7 +85,7 @@ export function ThemeColorPicker() {
   const extension = useActiveExtensionTheme();
   const scheme = useSyncExternalStore(subscribeScheme, darkNow) ? "dark" : "light";
   const options: AccentChoice[] = ["default", ...(personaAccent || choice === "persona" ? (["persona"] as const) : []), ...ACCENT_PRESETS];
-  const disc = (c: AccentChoice) => accentIn(c, personaAccent, scheme, tones[scheme]);
+  const disc = (c: AccentChoice) => previewColors(c, personaAccent, scheme, tones[scheme]).accent;
   const sub = (c: AccentChoice) => (c === "persona" ? (personaAccent ? persona.name : t("ui-look.persona_none")) : t(`ui-look.${c}_sub`));
   return (
     <div className="px-4 py-3" data-settings-row="theme-color">
@@ -105,7 +110,7 @@ export function ThemeColorPicker() {
                 style={selected ? { boxShadow: `inset 0 0 0 2px ${color}` } : undefined}
               >
                 {/* the disc is data (a color to choose), like the persona picker's swatches */}
-                <span className="flex size-full items-center justify-center rounded-full text-white shadow-hairline" style={{ background: color }}>
+                <span className="flex size-full items-center justify-center rounded-full shadow-hairline" style={{ background: color, color: checkColor(scheme) }}>
                   {selected && <Icon name="check" size={14} stroke={2.6} />}
                 </span>
               </span>
@@ -408,7 +413,7 @@ function TonePicker({ scheme, inUse }: { scheme: Scheme; inUse: boolean }) {
               onClick={() => !selected && setTone(scheme, v)}
               className="group flex min-w-0 flex-col gap-1.5 rounded-[12px] text-left"
             >
-              <TonePreview scheme={scheme} tone={v} accent={accentIn(choice, personaAccent, scheme, v)} selected={selected} />
+              <TonePreview scheme={scheme} tone={v} {...previewColors(choice, personaAccent, scheme, v)} selected={selected} />
               <span className={cx("max-w-full truncate px-0.5 text-label", selected ? "font-medium text-ink" : "text-ink-2 group-hover:text-ink")}>{t(`ui-look.tone_${v}`)}</span>
             </button>
           );
@@ -423,7 +428,7 @@ function TonePicker({ scheme, inUse }: { scheme: Scheme; inUse: boolean }) {
  * with its open row, the main card with a reply, a code block, my bubble and the composer. Its colors are data (the
  * choice itself), like the theme color's discs, so they are inline.
  */
-function TonePreview({ scheme, tone, accent, selected }: { scheme: Scheme; tone: Tone; accent: string; selected: boolean }) {
+function TonePreview({ scheme, tone, accent, bubble, selected }: { scheme: Scheme; tone: Tone; accent: string; bubble: string; selected: boolean }) {
   const c = (role: string) => toneToken(scheme, tone, role);
   const bar = (background: string, width: string, opacity = 1) => <span className="block rounded-full" style={{ height: 3, background, width, opacity }} />;
   return (
@@ -458,13 +463,13 @@ function TonePreview({ scheme, tone, accent, selected }: { scheme: Scheme; tone:
           {bar(accent, "38%", 0.9)}
           {bar(c("ink-3"), "58%")}
         </span>
-        <span className="ml-auto shrink-0" style={{ height: "11%", width: "52%", borderRadius: 4, background: `color-mix(in srgb, ${accent} ${scheme === "light" ? 16 : 28}%, ${c("surface")})` }} />
+        <span className="ml-auto shrink-0" style={{ height: "11%", width: "52%", borderRadius: 4, background: bubble }} />
         <span className="mt-auto flex shrink-0 items-center justify-end" style={{ height: "15%", borderRadius: 5, paddingInline: "4%", background: c("surface"), boxShadow: `0 0 0 1px ${c("line-strong")}` }}>
           <span className="aspect-square rounded-full" style={{ height: "55%", background: accent }} />
         </span>
       </span>
       {selected && (
-        <span className="absolute flex items-center justify-center rounded-full text-white shadow-hairline" style={{ bottom: "6%", left: "6%", width: 18, height: 18, background: accent }}>
+        <span className="absolute flex items-center justify-center rounded-full shadow-hairline" style={{ bottom: "6%", left: "6%", width: 18, height: 18, background: accent, color: checkColor(scheme) }}>
           <Icon name="check" size={11} stroke={3} />
         </span>
       )}
