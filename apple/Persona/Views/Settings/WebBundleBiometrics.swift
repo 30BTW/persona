@@ -43,7 +43,7 @@ actor WebBundleBiometrics {
             }
         }
         return try await withCheckedThrowingContinuation { result in
-            context.evaluatePolicy(policy, localizedReason: reason) { success, error in
+            context.evaluatePolicy(policy, localizedReason: reason) { @Sendable success, error in
                 if success { result.resume(returning: .verified) }
                 else if (error as? LAError)?.code == .userCancel {
                     result.resume(throwing: WebBundleBiometricError.cancelled)
