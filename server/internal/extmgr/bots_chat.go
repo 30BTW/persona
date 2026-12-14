@@ -707,8 +707,8 @@ func (h *Manager) botCardAction(ctx context.Context, source botport.Client, appI
 	var out json.RawMessage
 	// Feishu waits 3 s: share one callbackDeadline across cardChat and the assistant call.
 	press := assistantwire.FeishuAction{Event: raw, Action: action,
-		VerifiedOwnerButton: a.Str("a") == "accept" && appID != "" && appID == api.AppID() &&
-			ctx.Err() == nil && botcard.FromOfficialConnection(ctx)}
+		VerifiedOwnerButton: a.Str("a") == "accept" && a.Str("asked_at") == "" && a.Context.MessageID != "" &&
+			appID != "" && appID == api.AppID() && ctx.Err() == nil && botcard.FromOfficialConnection(ctx)}
 	err := h.callAssistantWaitingCtx(ctx, assistantwire.MethodFeishuAction, press, &out, callbackDeadline, feishuCardCallPer)
 	switch {
 	case errors.Is(err, errAssistantOffline):

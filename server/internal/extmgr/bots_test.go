@@ -618,27 +618,40 @@ func TestBotFindingDropProofRequiresVerifiedOwnerPress(t *testing.T) {
 	w.pair(t)
 	w.a.on(assistantwire.MethodFeishuAction, func(json.RawMessage) (any, error) { return nil, nil })
 	for _, tc := range []struct {
-		name, action, app, operator, chat string
-		official, forwarded, verified     bool
+		name, action, askedAt, option, msgID, app, operator, chat string
+		official, forwarded, verified                             bool
 	}{
-		{"owner button", "accept", "cli_test", "ou_me", "oc_p2p", true, true, true},
-		{"unverified transport", "accept", "cli_test", "ou_me", "oc_p2p", false, true, false},
-		{"batch", "batch_decide", "cli_test", "ou_me", "oc_p2p", true, true, false},
-		{"missing app", "accept", "", "ou_me", "oc_p2p", true, true, false},
-		{"stranger", "accept", "cli_test", "ou_other", "oc_p2p", true, false, false},
-		{"wrong app", "accept", "cli_other", "ou_me", "oc_p2p", true, false, false},
-		{"wrong chat", "accept", "cli_test", "ou_me", "oc_other", true, false, false},
+		{"owner button", "accept", "", "", "om_fixture", "cli_test", "ou_me", "oc_p2p", true, true, true},
+		{"missing message id", "accept", "", "", "", "cli_test", "ou_me", "oc_p2p", true, true, false},
+		{"overflow option", "accept", "", "opt=run", "om_fixture", "cli_test", "ou_me", "oc_p2p", true, true, true},
+		{"overflow asked_at", "accept", "", "asked_at=2026-12-14T00:00:00Z", "om_fixture", "cli_test", "ou_me", "oc_p2p", true, true, false},
+		{"briefing shortcut", "accept", "2026-01-02T08:30:00Z", "", "om_fixture", "cli_test", "ou_me", "oc_p2p", true, true, false},
+		{"unverified transport", "accept", "", "", "om_fixture", "cli_test", "ou_me", "oc_p2p", false, true, false},
+		{"batch", "batch_decide", "", "", "om_fixture", "cli_test", "ou_me", "oc_p2p", true, true, false},
+		{"missing app", "accept", "", "", "om_fixture", "", "ou_me", "oc_p2p", true, true, false},
+		{"stranger", "accept", "", "", "om_fixture", "cli_test", "ou_other", "oc_p2p", true, false, false},
+		{"wrong app", "accept", "", "", "om_fixture", "cli_other", "ou_me", "oc_p2p", true, false, false},
+		{"wrong chat", "accept", "", "", "om_fixture", "cli_test", "ou_me", "oc_other", true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := w.ctx
 			if tc.official {
 				ctx = botcard.WithOfficialConnection(ctx)
 			}
+			val := map[string]any{"a": tc.action, "verified_owner_button": true}
+			if tc.askedAt != "" {
+				val["asked_at"] = tc.askedAt
+			}
+			act := map[string]any{"value": val}
+			if tc.option != "" {
+				val["_menu"] = "1"
+				act["option"] = tc.option
+			}
 			payload, err := json.Marshal(map[string]any{
 				"schema": "2.0", "header": map[string]string{"app_id": tc.app, "event_type": botcard.EventCardAction},
 				"event": map[string]any{"operator": map[string]string{"open_id": tc.operator},
-					"action":  map[string]any{"value": map[string]any{"a": tc.action, "verified_owner_button": true}},
-					"context": map[string]string{"open_chat_id": tc.chat, "open_message_id": "om_fixture"}},
+					"action":  act,
+					"context": map[string]string{"open_chat_id": tc.chat, "open_message_id": tc.msgID}},
 			})
 			if err != nil {
 				t.Fatal(err)

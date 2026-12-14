@@ -50,14 +50,13 @@ func (s *Service) FeishuMenu(ctx context.Context, p FeishuMenu) error {
 	return s.larkModule().Menu(ctx, p)
 }
 
-// FeishuAction is feishu.card_action: the owner pressed one of the bot's cards (the hub checked it is the owner); the
-// answer is the toast and the card to show instead. Feishu waits 3 seconds for it.
+// FeishuAction handles feishu.card_action (owner card press; Feishu waits 3s for toast/card).
 func (s *Service) FeishuAction(ctx context.Context, p FeishuAction) (*botcard.CardResponse, error) {
 	var a botcard.CardAction
 	if err := json.Unmarshal(p.Event, &a); err != nil {
 		return nil, badRequest(err)
 	}
-	if p.VerifiedOwnerButton && a.Str("a") == "accept" && a.Context.MessageID != "" {
+	if p.VerifiedOwnerButton && a.Str("a") == "accept" && a.Context.MessageID != "" && a.Str("asked_at") == "" {
 		ctx = withOwnerFindingDrop(ctx)
 	}
 	resp := s.larkModule().Action(ctx, &a, p.Action)
@@ -412,19 +411,20 @@ func (h larkHost) ClarifyInteractionAt(ctx context.Context, id, question, client
 // text. The trusted bot RPC and companion HTTP route both use this handler.
 func (h larkHost) AcceptAction(ctx context.Context, a *botcard.CardAction) (string, string) {
 	s := h.s
-	l := s.botLang(ctx)
+	l, id, card := s.botLang(ctx), a.Str("id"), a.Context.MessageID
 	var result acceptResult
 	var err error
-	id := a.Str("id")
 	ask, hasAsk := s.askCopy(id)
-	// An individual card identifies the current round by its posted message. Carry the round through the
-	// action lock so a replacement between the message check and settlement does not inherit the press.
+	// Carry the card's round through the action lock so a later replacement cannot inherit this press.
 	cardRound := ""
 	if hasAsk {
 		cardRound = ask.AskedAt.UTC().Format(timeKeyLayout)
 	}
-	card := a.Context.MessageID
 	currentCard := hasAsk && (card == "" || card == ask.MessageID || slices.Contains(ask.Messages, card))
+	answerCtx := withOwnerDecisionAnswer(ctx)
+	if ownerFindingDropRequested(ctx) && card != "" && a.Str("asked_at") == "" {
+		answerCtx = context.WithValue(answerCtx, ownerDecisionCardKey{}, true)
+	}
 	if resp := a.Str("resp"); resp != "" { // "I can't answer this": to its supervisor, nothing taken (decision.go)
 		if currentCard {
 			result.taken, err = s.ownerCannotAnswer(ctx, id, cardRound, resp)
@@ -432,7 +432,7 @@ func (h larkHost) AcceptAction(ctx context.Context, a *botcard.CardAction) (stri
 		ask.Response = resp
 	} else if opt := a.Str("opt"); opt != "" { // an option of the decision other than the recommended one
 		if currentCard {
-			result, err = s.chooseOption(withOwnerDecisionAnswer(ctx), id, cardRound, opt)
+			result, err = s.chooseOption(answerCtx, id, cardRound, opt)
 		}
 		ask.Chosen = opt
 		ask.OptionTaken = result.taken && err == nil && !result.supervisorHandled // this successful click, not an ambiguous legacy choice
@@ -442,7 +442,7 @@ func (h larkHost) AcceptAction(ctx context.Context, a *botcard.CardAction) (stri
 	} else if at := a.Str("asked_at"); at != "" { // a button of a briefing card: it accepts the round it was asked in (briefing.go)
 		result, err = s.acceptReviewRound(withOwnerDecisionAnswer(withoutCompositeOneShot(ctx)), id, at)
 	} else {
-		result, err = s.acceptTry(withOwnerDecisionAnswer(ctx), id, card)
+		result, err = s.acceptTry(answerCtx, id, card)
 	}
 	if errors.Is(err, errAcceptStore) { // the asks could not be read or saved: not accepted, the button works again
 		return "error", i18n.T(l, "http-status.unavailable")
