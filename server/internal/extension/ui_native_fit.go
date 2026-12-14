@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"slices"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -101,6 +102,8 @@ func restorePresence(source, old, next any) any {
 				if !found {
 					index = -1
 				}
+			} else if ok && node["action"] != nil && len(n) < len(b) {
+				index = slices.IndexFunc(b, func(candidate any) bool { return reflect.DeepEqual(candidate, value) })
 			}
 			if index >= 0 && index < len(s) && index < len(b) {
 				n[i] = restorePresence(s[index], b[index], value)

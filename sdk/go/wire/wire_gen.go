@@ -3061,9 +3061,93 @@ type Section struct {
 	Icon      string       `json:"icon,omitempty"`
 	IconColor string       `json:"icon_color,omitempty"`
 	Link      *SectionLink `json:"link,omitempty"`
-	// How many rows sit side by side in the section on a wide screen (UI version 8), in reading order; one on a narrow
-	// screen and when absent. Other components keep the whole width.
+	// How many rows (UI version 8) or fields (UI version 18) sit side by side in reading order on wide screens. One on
+	// narrow screens or when absent. Other components keep the whole width unless they opt in with span.
 	Columns int `json:"columns,omitempty"`
+	// Let the user expand or collapse this section locally.
+	Collapsible SectionFoldFlag `json:"collapsible,omitzero"`
+	// Initially collapsed. Requires collapsible: true; otherwise sections start expanded.
+	Collapsed SectionFoldFlag `json:"collapsed,omitzero"`
+}
+
+// SectionFoldFlag: A section folding option. Native stream updates distinguish an explicit false from an absent
+// property.
+// It has three values: SectionFoldFlagDefault (absent from the JSON), SectionFoldFlagTrue and SectionFoldFlagFalse.
+type SectionFoldFlag uint8
+
+const (
+	// SectionFoldFlagDefault: absent.
+	SectionFoldFlagDefault SectionFoldFlag = iota
+	// SectionFoldFlagTrue: true.
+	SectionFoldFlagTrue
+	// SectionFoldFlagFalse: false.
+	SectionFoldFlagFalse
+)
+
+// IsZero reports SectionFoldFlagDefault, which omitzero leaves out of the JSON.
+func (v SectionFoldFlag) IsZero() bool { return v == SectionFoldFlagDefault }
+
+// Or is the boolean v says, or absent when v is the default.
+func (v SectionFoldFlag) Or(absent bool) bool {
+	switch v {
+	case SectionFoldFlagTrue:
+		return true
+	case SectionFoldFlagFalse:
+		return false
+	}
+	return absent
+}
+
+// MarshalJSON writes true or false; SectionFoldFlagDefault is null (a field tagged omitzero leaves it out instead).
+func (v SectionFoldFlag) MarshalJSON() ([]byte, error) {
+	switch v {
+	case SectionFoldFlagDefault:
+		return []byte("null"), nil
+	case SectionFoldFlagTrue:
+		return []byte("true"), nil
+	case SectionFoldFlagFalse:
+		return []byte("false"), nil
+	}
+	return nil, errors.New("SectionFoldFlag: not one of its three values")
+}
+
+// UnmarshalJSON reads true or false, and null as absent; anything else fails.
+func (v *SectionFoldFlag) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*v = SectionFoldFlagDefault
+		return nil
+	}
+	var b bool
+	if err := json.Unmarshal(data, &b); err != nil {
+		return err
+	}
+	*v = SectionFoldFlagFalse
+	if b {
+		*v = SectionFoldFlagTrue
+	}
+	return nil
+}
+
+// ComponentSpan: space in a section's columns (UI version 18): auto takes one column, full starts a new row and spans
+// it.
+// A value this side does not know keeps its raw string and is not Valid.
+type ComponentSpan string
+
+const (
+	ComponentSpanAuto ComponentSpan = "auto"
+	ComponentSpanFull ComponentSpan = "full"
+)
+
+// ComponentSpans are the values of ComponentSpan, in order.
+var ComponentSpans = []ComponentSpan{ComponentSpanAuto, ComponentSpanFull}
+
+// Valid reports whether v is one of ComponentSpans.
+func (v ComponentSpan) Valid() bool {
+	switch v {
+	case ComponentSpanAuto, ComponentSpanFull:
+		return true
+	}
+	return false
 }
 
 // Component: one component of a view, told apart by type. A type an app does not know is skipped and the rest drawn.
@@ -3072,6 +3156,7 @@ type Component struct {
 	Type string `json:"type"`
 	// Whether to show this item. Defaults to true. A binding can read the local view model.
 	Visible   *BindableBoolean `json:"visible,omitempty"`
+	Span      ComponentSpan    `json:"span,omitempty"`
 	Key       string           `json:"key,omitempty"`
 	Text      string           `json:"text,omitempty"`
 	Style     string           `json:"style,omitempty"`
@@ -3093,13 +3178,15 @@ type Component struct {
 	Control *RowControl `json:"control,omitempty"`
 	// Extra actions in the row's menu and under a swipe: shortcuts only, the same must be possible on the page the row
 	// opens.
-	Actions     []RowAction `json:"actions,omitempty"`
-	Role        string      `json:"role,omitempty"`
-	URL         string      `json:"url,omitempty"`
-	Name        string      `json:"name,omitempty"`
-	Kind        string      `json:"kind,omitempty"`
-	Choices     []Choice    `json:"choices,omitempty"`
-	Placeholder string      `json:"placeholder,omitempty"`
+	Actions []RowAction `json:"actions,omitempty"`
+	Role    string      `json:"role,omitempty"`
+	URL     string      `json:"url,omitempty"`
+	Name    string      `json:"name,omitempty"`
+	Kind    string      `json:"kind,omitempty"`
+	// Mirror edits to this local View.model key without an RPC. Never on a secret field. Submission still uses name.
+	Bind        string   `json:"bind,omitempty"`
+	Choices     []Choice `json:"choices,omitempty"`
+	Placeholder string   `json:"placeholder,omitempty"`
 	// date, time, datetime: the first one allowed, written like value.
 	Earliest string `json:"earliest,omitempty"`
 	// date, time, datetime: the last one allowed.
@@ -3221,7 +3308,6 @@ type Component struct {
 	ViewBox       []float64          `json:"view_box,omitempty"`
 	DiagramNodes  []DiagramNode      `json:"-"`
 	Terms         []FormulaTerm      `json:"terms,omitempty"`
-	Bind          string             `json:"bind,omitempty"`
 	Options       []ControlBarOption `json:"options,omitempty"`
 	Min           *float64           `json:"min,omitempty"`
 	Max           *float64           `json:"max,omitempty"`
@@ -4047,8 +4133,18 @@ type ViewChangedError struct {
 	View *AssistantView `json:"view,omitempty"`
 }
 
-// Action: what a row, a button or a segmented does: ui.action with its id. An object, so later kinds of action (push
-// or pop a page) are fields added here.
+// CopyAction: copy text on the device after a user gesture (UI version 18). A sensitive copy must not be persisted.
+// Only clear the clipboard if it still contains this copy.
+type CopyAction struct {
+	Text              string `json:"text"`
+	Sensitive         bool   `json:"sensitive,omitempty"`
+	ClearAfterSeconds *int   `json:"clear_after_seconds,omitempty"`
+	Label             string `json:"label,omitempty"`
+	Toast             string `json:"toast,omitempty"`
+}
+
+// Action: A row, button or control calls ui.action with its id unless it declares another behavior such as
+// navigation, set or copy.
 type Action struct {
 	ID string `json:"id"`
 	// Ask the user first, in these words.
@@ -4069,6 +4165,9 @@ type Action struct {
 	// Local DataModel mutation map (UI version 14). Mutually exclusive with reply/open/push/pop; cannot combine with
 	// confirm or submit; never consumes persistent reply.
 	Set *SetActionTarget `json:"set,omitempty"`
+	// Local clipboard action only. The id identifies the action, never an RPC. Do not combine with other actions,
+	// confirm, submit or values.
+	Copy *CopyAction `json:"copy,omitempty"`
 	// Values the action carries (UI version 4; BindableString entries in UI version 14): sent with the page's and the
 	// component's values, these winning on a name they share. An older app sends none.
 	Values map[string]string `json:"values,omitempty"`
@@ -4154,10 +4253,32 @@ func (v Action) MarshalJSON() ([]byte, error) {
 	return json.Marshal(fields)
 }
 
+// PushPresentation: how to present the destination (UI version 18): a page by default, or a sheet.
+// A value this side does not know keeps its raw string and is not Valid.
+type PushPresentation string
+
+const (
+	PushPresentationPage  PushPresentation = "page"
+	PushPresentationSheet PushPresentation = "sheet"
+)
+
+// PushPresentations are the values of PushPresentation, in order.
+var PushPresentations = []PushPresentation{PushPresentationPage, PushPresentationSheet}
+
+// Valid reports whether v is one of PushPresentations.
+func (v PushPresentation) Valid() bool {
+	switch v {
+	case PushPresentationPage, PushPresentationSheet:
+		return true
+	}
+	return false
+}
+
 // Push: A page pushed on the navigation stack: ui.render of the extension's ui (this one when empty; a full page:
 // extension_page, plugin_page or nav_page) with state. title is shown until the view comes.
 type Push struct {
-	UI string `json:"ui,omitempty"`
+	UI           string           `json:"ui,omitempty"`
+	Presentation PushPresentation `json:"presentation,omitempty"`
 	// Assistant only: a page in the root View.pages. Never combined with ui or state.
 	Page  string `json:"page,omitempty"`
 	State string `json:"state,omitempty"`
@@ -10940,9 +11061,10 @@ type UIStreamActionResult struct {
 // UIStreamPush: extension-owned native Push only: no assistant page or arbitrary target. State is additionally
 // bounded to 16 KiB UTF-8. Not authority to invoke an action.
 type UIStreamPush struct {
-	UI    string `json:"ui,omitempty"`
-	State string `json:"state,omitempty"`
-	Title string `json:"title,omitempty"`
+	UI           string           `json:"ui,omitempty"`
+	Presentation PushPresentation `json:"presentation,omitempty"`
+	State        string           `json:"state,omitempty"`
+	Title        string           `json:"title,omitempty"`
 }
 
 // UIStreamFileLines: native FileLines presentation response correlated to the saved event, not filesystem access or
@@ -14104,11 +14226,12 @@ func (v requiredJSONComponent) MarshalJSON() ([]byte, error) {
 		return json.Marshal(struct {
 			plain
 			Kind   string                   `json:"kind"`
-			Shapes []requiredJSONSceneShape `json:"shapes,omitempty"`
 			Bind   string                   `json:"bind"`
+			Shapes []requiredJSONSceneShape `json:"shapes,omitempty"`
 		}{
 			plain: plain(v),
 			Kind:  v.Kind,
+			Bind:  v.Bind,
 			Shapes: func() []requiredJSONSceneShape {
 				if v.Shapes == nil {
 					return nil
@@ -14119,7 +14242,6 @@ func (v requiredJSONComponent) MarshalJSON() ([]byte, error) {
 				}
 				return out
 			}(),
-			Bind: v.Bind,
 		})
 	default:
 		return json.Marshal(plain(v))
@@ -14449,6 +14571,7 @@ var newDef = map[string]func() any{
 	"AssistantHTMLActionInput":        func() any { return new(AssistantHTMLActionInput) },
 	"AssistantHTMLOpenResult":         func() any { return new(AssistantHTMLOpenResult) },
 	"ViewChangedError":                func() any { return new(ViewChangedError) },
+	"CopyAction":                      func() any { return new(CopyAction) },
 	"Action":                          func() any { return new(Action) },
 	"Push":                            func() any { return new(Push) },
 	"Search":                          func() any { return new(Search) },

@@ -3913,11 +3913,58 @@ data class ExtensionSection(
     @SerialName("icon_color") val iconColor: String? = null,
     val link: ExtensionSectionLink? = null,
     /**
-     * How many rows sit side by side in the section on a wide screen (UI version 8), in reading order; one on a
-     * narrow screen and when absent. Other components keep the whole width.
+     * How many rows (UI version 8) or fields (UI version 18) sit side by side in reading order on wide screens. One
+     * on narrow screens or when absent. Other components keep the whole width unless they opt in with span.
      */
     val columns: Int? = null,
+    /**
+     * Let the user expand or collapse this section locally.
+     */
+    val collapsible: Boolean? = null,
+    /**
+     * Initially collapsed. Requires collapsible: true; otherwise sections start expanded.
+     */
+    val collapsed: Boolean? = null,
 )
+
+/**
+ * Space in a section's columns (UI version 18): auto takes one column, full starts a new row and spans it. A value
+ * this app does not know decodes to Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = ExtensionComponentSpanSerializer::class)
+sealed interface ExtensionComponentSpan {
+    val raw: String
+
+    data object Auto : ExtensionComponentSpan { override val raw: String = "auto" }
+    data object Full : ExtensionComponentSpan { override val raw: String = "full" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionComponentSpan
+
+    companion object {
+        val ALL: List<ExtensionComponentSpan> = listOf(ExtensionComponentSpan.Auto, ExtensionComponentSpan.Full)
+
+        fun of(raw: String): ExtensionComponentSpan = when (raw) {
+            "auto" -> ExtensionComponentSpan.Auto
+            "full" -> ExtensionComponentSpan.Full
+            else -> ExtensionComponentSpan.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionComponentSpanSerializer : KSerializer<ExtensionComponentSpan> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionComponentSpan", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionComponentSpan {
+        val raw = decoder.decodeString()
+        val value = ExtensionComponentSpan.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionComponentSpan) {
+        encoder.encodeString(value.raw)
+    }
+}
 
 /**
  * One component of a view, told apart by type. A type an app does not know is skipped and the rest drawn.
@@ -4041,6 +4088,7 @@ data class ExtensionTextComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val text: String = "",
     val style: String? = null,
@@ -4056,6 +4104,7 @@ data class ExtensionMetricComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val label: String = "",
     val value: String = "",
@@ -4076,6 +4125,7 @@ data class ExtensionProgressComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val label: String = "",
     val ratio: Double = 0.0,
@@ -4099,6 +4149,7 @@ data class ExtensionRowComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val title: String = "",
     val subtitle: String? = null,
@@ -4134,6 +4185,7 @@ data class ExtensionButtonComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val title: String = "",
     val action: ExtensionAction = ExtensionAction(),
@@ -4150,6 +4202,7 @@ data class ExtensionLinkComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val title: String = "",
     val url: String = "",
@@ -4165,10 +4218,15 @@ data class ExtensionFieldComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val name: String = "",
     val label: String = "",
     val kind: String = "",
+    /**
+     * Mirror edits to this local View.model key without an RPC. Never on a secret field. Submission still uses name.
+     */
+    val bind: String? = null,
     val value: String? = null,
     val choices: List<ExtensionChoice>? = null,
     val placeholder: String? = null,
@@ -4196,6 +4254,7 @@ data class ExtensionDividerComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
 ) : ExtensionComponent
 
@@ -4211,6 +4270,7 @@ data class ExtensionChartComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val kind: String = "",
     val series: List<ExtensionChartSeries> = emptyList(),
@@ -4250,6 +4310,7 @@ data class ExtensionStatGridComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val stats: List<ExtensionStat> = emptyList(),
 ) : ExtensionComponent
@@ -4264,6 +4325,7 @@ data class ExtensionSegmentedComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val name: String = "",
     val choices: List<ExtensionChoice> = emptyList(),
@@ -4283,6 +4345,7 @@ data class ExtensionMarkdownComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val text: String = "",
 ) : ExtensionComponent
@@ -4298,6 +4361,7 @@ data class ExtensionTableComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val columns: List<ExtensionTableColumn> = emptyList(),
     val rows: List<List<String>> = emptyList(),
@@ -4330,6 +4394,7 @@ data class ExtensionEmptyComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val title: String = "",
     val detail: String? = null,
@@ -4349,6 +4414,7 @@ data class ExtensionLoadingComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val title: String? = null,
 ) : ExtensionComponent
@@ -4364,6 +4430,7 @@ data class ExtensionHtmlComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val html: String = "",
     val height: Int? = null,
@@ -4381,6 +4448,7 @@ data class ExtensionHeaderComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val title: String = "",
     val subtitle: String? = null,
@@ -4403,6 +4471,7 @@ data class ExtensionBreadcrumbComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val crumbs: List<ExtensionCrumb> = emptyList(),
 ) : ExtensionComponent
@@ -4419,6 +4488,7 @@ data class ExtensionFileTreeComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val entries: List<ExtensionTreeEntry> = emptyList(),
     val selected: String? = null,
@@ -4437,6 +4507,7 @@ data class ExtensionCodeComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val path: String? = null,
     val language: String? = null,
@@ -4472,6 +4543,7 @@ data class ExtensionDiffComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val path: String = "",
     @SerialName("old_path") val oldPath: String? = null,
@@ -4533,6 +4605,7 @@ data class ExtensionCommentThreadComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val title: String? = null,
     val comments: List<ExtensionComment> = emptyList(),
@@ -4551,6 +4624,7 @@ data class ExtensionComposerComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val name: String = "",
     val placeholder: String? = null,
@@ -4570,6 +4644,7 @@ data class ExtensionImageComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val src: ExtensionImageSource = ExtensionImageSource(),
     /**
@@ -4596,6 +4671,7 @@ data class ExtensionGridComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val tiles: List<ExtensionTile> = emptyList(),
     @SerialName("max_columns") val maxColumns: Int? = null,
@@ -4612,6 +4688,7 @@ data class ExtensionCarouselComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val title: String? = null,
     val tiles: List<ExtensionTile> = emptyList(),
@@ -4634,6 +4711,7 @@ data class ExtensionGraphComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     /**
      * Keeps the person's pan, zoom and folding across redraws of the page.
      */
@@ -4772,6 +4850,7 @@ data class ExtensionSceneComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     /**
      * Keeps the person's camera across redraws of the page.
      */
@@ -4996,6 +5075,7 @@ data class ExtensionMapComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     /**
      * Keeps camera state across redraws of the page.
      */
@@ -5672,8 +5752,21 @@ data class ExtensionViewChangedError(
 )
 
 /**
- * What a row, a button or a segmented does: ui.action with its id. An object, so later kinds of action (push or pop a
- * page) are fields added here.
+ * Copy text on the device after a user gesture (UI version 18). A sensitive copy must not be persisted. Only clear
+ * the clipboard if it still contains this copy.
+ */
+@Serializable
+data class ExtensionCopyAction(
+    val text: String = "",
+    val sensitive: Boolean? = null,
+    @SerialName("clear_after_seconds") val clearAfterSeconds: Int? = null,
+    val label: String? = null,
+    val toast: String? = null,
+)
+
+/**
+ * A row, button or control calls ui.action with its id unless it declares another behavior such as navigation, set or
+ * copy.
  */
 @Serializable
 data class ExtensionAction(
@@ -5712,11 +5805,55 @@ data class ExtensionAction(
      */
     val set: ExtensionSetActionTarget? = null,
     /**
+     * Local clipboard action only. The id identifies the action, never an RPC. Do not combine with other actions,
+     * confirm, submit or values.
+     */
+    val copy: ExtensionCopyAction? = null,
+    /**
      * Values the action carries (UI version 4; BindableString entries in UI version 14): sent with the page's and the
      * component's values, these winning on a name they share. An older app sends none.
      */
     val values: Map<String, String>? = null,
 )
+
+/**
+ * How to present the destination (UI version 18): a page by default, or a sheet. A value this app does not know
+ * decodes to Unknown with the raw value, and encodes back as it came.
+ */
+@Serializable(with = ExtensionPushPresentationSerializer::class)
+sealed interface ExtensionPushPresentation {
+    val raw: String
+
+    data object Page : ExtensionPushPresentation { override val raw: String = "page" }
+    data object Sheet : ExtensionPushPresentation { override val raw: String = "sheet" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : ExtensionPushPresentation
+
+    companion object {
+        val ALL: List<ExtensionPushPresentation> = listOf(ExtensionPushPresentation.Page, ExtensionPushPresentation.Sheet)
+
+        fun of(raw: String): ExtensionPushPresentation = when (raw) {
+            "page" -> ExtensionPushPresentation.Page
+            "sheet" -> ExtensionPushPresentation.Sheet
+            else -> ExtensionPushPresentation.Unknown(raw)
+        }
+    }
+}
+
+object ExtensionPushPresentationSerializer : KSerializer<ExtensionPushPresentation> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.ExtensionPushPresentation", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): ExtensionPushPresentation {
+        val raw = decoder.decodeString()
+        val value = ExtensionPushPresentation.of(raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: ExtensionPushPresentation) {
+        encoder.encodeString(value.raw)
+    }
+}
 
 /**
  * A page pushed on the navigation stack: ui.render of the extension's ui (this one when empty; a full page:
@@ -5725,6 +5862,7 @@ data class ExtensionAction(
 @Serializable
 data class ExtensionPush(
     val ui: String? = null,
+    val presentation: ExtensionPushPresentation? = null,
     /**
      * Assistant only: a page in the root View.pages. Never combined with ui or state.
      */
@@ -6235,6 +6373,7 @@ data class ExtensionCellStripComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val title: String? = null,
     val caption: String? = null,
@@ -6252,6 +6391,7 @@ data class ExtensionMatrixGridComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val title: String? = null,
     val columns: Int = 0,
@@ -6354,6 +6494,7 @@ data class ExtensionDiagramComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val alt: String = "",
     @SerialName("view_box") val viewBox: List<Double> = emptyList(),
@@ -6432,6 +6573,7 @@ data class ExtensionFormulaComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val title: String? = null,
     val terms: List<ExtensionFormulaTerm> = emptyList(),
@@ -6472,6 +6614,7 @@ data class ExtensionControlBarComponent(
      * Whether to show this item. Defaults to true. A binding can read the local view model.
      */
     val visible: ExtensionBindableBoolean? = null,
+    val span: ExtensionComponentSpan? = null,
     val key: String? = null,
     val kind: String = "",
     val label: String? = null,
@@ -8607,6 +8750,7 @@ object ExtensionUIStreamActionResultSerializer : KSerializer<ExtensionUIStreamAc
 @Serializable(with = ExtensionUIStreamPushSerializer::class)
 data class ExtensionUIStreamPush(
     val ui: String? = null,
+    val presentation: ExtensionPushPresentation? = null,
     val state: String? = null,
     val title: String? = null,
 )
@@ -8614,13 +8758,14 @@ data class ExtensionUIStreamPush(
 @Serializable
 private data class ExtensionUIStreamPushKnown(
     val ui: String? = null,
+    val presentation: ExtensionPushPresentation? = null,
     val state: String? = null,
     val title: String? = null,
 )
 
 object ExtensionUIStreamPushSerializer : KSerializer<ExtensionUIStreamPush> {
     private val known = ExtensionUIStreamPushKnown.serializer()
-    private val keys = setOf<String>("ui", "state", "title")
+    private val keys = setOf<String>("ui", "presentation", "state", "title")
     override val descriptor: SerialDescriptor = known.descriptor
 
     override fun deserialize(decoder: Decoder): ExtensionUIStreamPush {
@@ -8630,6 +8775,7 @@ object ExtensionUIStreamPushSerializer : KSerializer<ExtensionUIStreamPush> {
         val fields = input.json.decodeFromJsonElement(known, obj)
         return ExtensionUIStreamPush(
             ui = fields.ui,
+            presentation = fields.presentation,
             state = fields.state,
             title = fields.title,
         )
@@ -8639,6 +8785,7 @@ object ExtensionUIStreamPushSerializer : KSerializer<ExtensionUIStreamPush> {
         val output = encoder as? JsonEncoder ?: throw SerializationException("ExtensionUIStreamPush needs JSON")
         val fields = ExtensionUIStreamPushKnown(
             ui = value.ui,
+            presentation = value.presentation,
             state = value.state,
             title = value.title,
         )

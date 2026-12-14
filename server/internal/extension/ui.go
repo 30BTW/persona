@@ -16,7 +16,7 @@ import (
 
 // Declarative UI (docs/extensions/extensions.md "Declarative UI"): a plugin never runs code in the apps. It answers ui.render with a View
 // — a few fixed kinds of items — and the apps draw it with their own components (each style's, in light and dark);
-// a button's action goes back to the plugin (ui.action). The same View is drawn by iOS, Android and the web.
+// actions call the plugin (ui.action) unless handled locally. The same View is drawn by iOS, Android and the web.
 
 // UIItem is a contribution to ui: a place in the apps a plugin draws.
 type UIItem struct {
@@ -147,9 +147,10 @@ var UIIcons = wire.NavIcons
 // DataModel, $expr bindings, Action.set, display_mode, and cell_strip / matrix_grid / diagram / formula / control_bar
 // primitives; 15 conditional visibility, graph edge labels and tones, graph steps, and sortable tables with sparse
 // cell styles; 16 a header's thumbnail; 17 a chart's reference lines and bands, a series' own kind and axis, the right
-// axis's unit and missing points (#30085). An app says which it draws (context.ui_version, 1 when it says nothing);
+// axis's unit and missing points (#30085); 18 local field bindings, copy actions, column spans, collapsible sections
+// and sheet navigation (#31301). An app says which it draws (context.ui_version, 1 when it says nothing);
 // the hub leaves out of a View what the app does not know, or draws it with what it knows (Fit).
-const UIVersion = 17
+const UIVersion = 18
 
 // PageSlot says whether placement is the extension's own page: extension_page, or plugin_page as it was called.
 func PageSlot(placement string) bool {
