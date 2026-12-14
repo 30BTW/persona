@@ -154,6 +154,7 @@
   "decision_visual_link_kind_dashboard": "Dashboard",
   "decision_visual_link_kind_diff": "Diff",
   "decision_detail_options_heading": "**Options**",
+  "decision_pick_option": "Option {n}",
   "decision_detail_context_heading": "**Source & context**",
   "decision_detail_follow_up_heading": "**Pre-approved one-shot bot message**",
   "decision_follow_up_item": "{n}. {label} → {channel} ({identity}) · {target}",

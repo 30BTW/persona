@@ -154,6 +154,7 @@
   "decision_visual_link_kind_dashboard": "ダッシュボード",
   "decision_visual_link_kind_diff": "差分",
   "decision_detail_options_heading": "**選択肢の詳細**",
+  "decision_pick_option": "選択肢 {n}",
   "decision_detail_context_heading": "**経緯・背景**",
   "decision_detail_follow_up_heading": "**選択後に一回承認で送信される Bot メッセージ**",
   "decision_follow_up_item": "{n}. {label} → {channel}（{identity}）· {target}",

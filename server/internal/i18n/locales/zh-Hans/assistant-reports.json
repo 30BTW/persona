@@ -154,6 +154,7 @@
   "decision_visual_link_kind_dashboard": "看板",
   "decision_visual_link_kind_diff": "对比",
   "decision_detail_options_heading": "**选项明细**",
+  "decision_pick_option": "选项 {n}",
   "decision_detail_context_heading": "**来源与上下文**",
   "decision_detail_follow_up_heading": "**拍板后一次授权发送的机器人消息**",
   "decision_follow_up_item": "{n}. {label} → {channel}（{identity}）· {target}",
