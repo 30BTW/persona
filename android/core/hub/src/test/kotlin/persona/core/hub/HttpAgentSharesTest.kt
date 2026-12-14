@@ -391,6 +391,57 @@ class HttpAgentSharesTest {
         } }
     }
 
+    @Test fun assistantSharesCarryFrozenAgentLabelAndRequireTargetVersionOnUpdatePreview() = runBlocking {
+        Server().use { server -> server.connection().use { connection ->
+            server.ready(connection)
+            val assistantApi = HttpAgentShares(connection) { true }.forSession(session, "assistant", ShareTargetKind.Assistant)
+
+            server.result = catalog.replace("\"next_cursor\":\"older\"", "\"next_cursor\":\"older\",\"target_kind\":\"assistant\",\"agent_label\":\"Today\"")
+            val loadedCatalog = assistantApi.catalog()
+            assertEquals("assistant", loadedCatalog.targetKind)
+            assertEquals("Today", loadedCatalog.agentLabel)
+
+            // Update preview carries share_id, expected_revision, and expected_content_version and receives the frozen name.
+            server.result = preview.replace("\"next_cursor\":null", "\"next_cursor\":\"older-pv\",\"target_kind\":\"assistant\",\"agent_label\":\"Nova\"")
+            val updatePreview = assistantApi.preview(
+                SharePreviewRequest(
+                    operation = "update",
+                    includeFuture = false,
+                    showTools = false,
+                    shareId = "sealed",
+                    expectedRevision = 2L,
+                    expectedContentVersion = 3L,
+                ),
+            )
+            val body = Json.parseToJsonElement(server.last().body.readUtf8()).jsonObject
+            assertEquals("update", body["operation"]!!.jsonPrimitive.content)
+            assertEquals("sealed", body["share_id"]!!.jsonPrimitive.content)
+            assertEquals(2L, body["expected_revision"]!!.jsonPrimitive.long)
+            assertEquals(3L, body["expected_content_version"]!!.jsonPrimitive.long)
+            assertFalse(body.containsKey("snapshot_id"))
+            assertEquals("assistant", updatePreview.targetKind)
+            assertEquals("Nova", updatePreview.agentLabel)
+
+            server.result = preview.replace("\"next_cursor\":null", "\"next_cursor\":null,\"agent_label\":\"Nova\"")
+            assertEquals("Nova", assistantApi.previewPage(updatePreview.previewId, "older-pv").agentLabel)
+
+            server.result = """{"revision":2,"content_version":3,"target_kind":"assistant","agent_label":"Nova","messages":[{"message_id":"m-1","role":"assistant","text":"Hi"}]}"""
+            val sealedPage = assistantApi.messages("sealed")
+            assertEquals("assistant", sealedPage.targetKind)
+            assertEquals("Nova", sealedPage.agentLabel)
+
+            // Missing target share version on an update preview fails fast before sending a network request.
+            val beforeCount = server.requests.size
+            assertFailure("invalid_request") {
+                assistantApi.preview(SharePreviewRequest(operation = "update", includeFuture = false, showTools = false, shareId = "sealed", expectedRevision = 2L))
+            }
+            assertFailure("invalid_request") {
+                assistantApi.preview(SharePreviewRequest(operation = "update", includeFuture = false, showTools = false))
+            }
+            assertEquals(beforeCount, server.requests.size)
+        } }
+    }
+
     private suspend fun assertFailure(code: String, block: suspend () -> Unit) {
         val failure = runCatching { block() }.exceptionOrNull() as? AgentShareFailure
         assertNotNull("Expected structural failure", failure)

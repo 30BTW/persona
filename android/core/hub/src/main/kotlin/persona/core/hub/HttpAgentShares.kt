@@ -185,8 +185,19 @@ private class BoundShares(
     }
     override suspend fun catalog(snapshotId: String?, cursor: String?) = request(
         page(sessionPath("share-catalog"), cursor, snapshotId), ShareCatalog.serializer())
-    override suspend fun preview(request: SharePreviewRequest) = request(sessionPath("share-preview"), SharePreview.serializer(),
-        "POST", sharingJson.encodeToString(SharePreviewRequest.serializer(), request))
+    override suspend fun preview(request: SharePreviewRequest): SharePreview {
+        if (request.operation == "update" &&
+            (request.shareId.isNullOrBlank() || request.expectedRevision == null || request.expectedContentVersion == null)
+        ) {
+            throw AgentShareFailure("invalid_request", 400)
+        }
+        return request(
+            sessionPath("share-preview"),
+            SharePreview.serializer(),
+            "POST",
+            sharingJson.encodeToString(SharePreviewRequest.serializer(), request),
+        )
+    }
     override suspend fun previewPage(previewId: String, cursor: String) = request(
         page(sessionPath("share-preview", previewId), cursor), SharePreview.serializer())
     override suspend fun create(request: ShareCreateRequest): ShareCreated {

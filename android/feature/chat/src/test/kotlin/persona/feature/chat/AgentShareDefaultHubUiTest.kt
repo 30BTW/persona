@@ -434,4 +434,302 @@ class AgentShareDefaultHubUiTest {
         rule.onNodeWithText("このアドレスを使う").assertExists()
         rule.onNodeWithText("別のアドレスを使う").assertExists()
     }
+
+    @Test fun assistantShareUsesFrozenLabelAcrossRecentPickerPreviewAndRenamedEditShare() {
+        val saved = syntheticShare().copy(shareId = "saved-nova", revision = 3L, contentVersion = 4L)
+        val api = ShareModelApi().apply {
+            targetKind = ShareTargetKind.Assistant
+            share = saved
+            liveShares = listOf(saved)
+            siteResponse = SharingSite(origin = "https://persona.example.com", source = SharingSite.SOURCE_DEFAULT, ready = true)
+            catalogResponse = ShareCatalog(
+                canShare = true,
+                canIncludeFuture = true,
+                snapshotId = "snap-1",
+                snapshotVersion = "v1",
+                expiresAt = "2099-01-01T00:00:00Z",
+                complete = true,
+                totalMessages = 2,
+                agentLabel = "Atlas",
+                recentMessages = listOf(
+                    ShareMessage("m1", "user", "Plan a weekend trip"),
+                    ShareMessage("m2", "assistant", "Here is a two-day itinerary."),
+                ),
+                messages = listOf(
+                    ShareCatalogMessage("m1", "user", "Plan a weekend trip", true),
+                    ShareCatalogMessage("m2", "assistant", "Here is a two-day itinerary.", true),
+                ),
+            )
+            messagesHandler = { _, _ ->
+                ShareMessages(
+                    revision = 3L,
+                    contentVersion = 4L,
+                    agentLabel = "Nova",
+                    messages = listOf(
+                        ShareMessage("s1", "user", "Earlier prompt"),
+                        ShareMessage("s2", "assistant", "Frozen historical answer"),
+                    ),
+                )
+            }
+            previewHandler = { req ->
+                val label = if (req.operation == "update" && req.snapshotId == null) "Nova" else "Atlas"
+                SharePreview(
+                    previewId = "pv-${previewRequests.size}",
+                    expiresAt = "2099-01-01T00:00:00Z",
+                    policyVersion = 1,
+                    canCreate = true,
+                    selectedCount = 2,
+                    omittedCount = 0,
+                    agentLabel = label,
+                    messages = listOf(
+                        ShareMessage("p1", "user", "Earlier prompt"),
+                        ShareMessage("p2", "assistant", "Preview body"),
+                    ),
+                )
+            }
+        }
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
+                    AgentShareSheet(
+                        SessionKey("synthetic-machine", "asst-session"),
+                        remember { api },
+                        onDismiss = {},
+                        title = "Weekend trip",
+                    )
+                }
+            }
+        }
+        // 1. Existing share edit list preserves frozen historical assistant name "Nova" (not current catalog "Atlas").
+        rule.onNodeWithTag("agent-share-edit-saved-nova").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("agent-share-edit-panel").assertExists()
+        rule.onAllNodesWithText("You").assertCountEquals(1)
+        rule.onAllNodesWithText("Nova").assertCountEquals(1)
+        rule.onAllNodesWithText("Atlas").assertCountEquals(0)
+        rule.onAllNodesWithText("Agent").assertCountEquals(0)
+
+        // 2. Previewing the existing share sends share_id + revision + content_version and renders frozen "Nova".
+        rule.onNodeWithTag("agent-share-preview").assertIsEnabled().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("agent-share-full-preview").assertExists()
+        rule.onAllNodesWithText("Nova").assertCountEquals(2) // edit panel underneath + full preview
+        assertEquals("saved-nova", api.previewRequests.last().shareId)
+        assertEquals(3L, api.previewRequests.last().expectedRevision)
+        assertEquals(4L, api.previewRequests.last().expectedContentVersion)
+        rule.onNodeWithText("Close").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("agent-share-cancel").performClick()
+        rule.waitForIdle()
+
+        // 3. New link form: recent messages + Choose picker + create preview all use current catalog's "Atlas".
+        rule.onNodeWithTag("agent-share-new-link").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText("You").assertCountEquals(1)
+        rule.onAllNodesWithText("Atlas").assertCountEquals(1)
+        rule.onAllNodesWithText("Agent").assertCountEquals(0)
+
+        rule.onNodeWithText("Choose").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("agent-share-picker").assertExists()
+        rule.onAllNodesWithText("You").assertCountEquals(1)
+        rule.onAllNodesWithText("Atlas").assertCountEquals(1)
+        rule.onAllNodesWithText("Agent").assertCountEquals(0)
+
+        rule.onNodeWithText("All").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("agent-share-preview").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("agent-share-full-preview").assertExists()
+        rule.onAllNodesWithText("Atlas").assertCountEquals(2)
+    }
+
+    @Test fun unnamedAssistantFallsBackToPersonaWhileAgentSessionKeepsGenericAgent() {
+        val assistantApi = ShareModelApi().apply {
+            targetKind = ShareTargetKind.Assistant
+            liveShares = emptyList()
+            siteResponse = SharingSite(origin = "https://persona.example.com", ready = true)
+            catalogResponse = ShareCatalog(
+                canShare = true,
+                canIncludeFuture = true,
+                snapshotId = "snap-legacy",
+                snapshotVersion = "v1",
+                expiresAt = "2099-01-01T00:00:00Z",
+                complete = true,
+                totalMessages = 2,
+                agentLabel = null,
+                recentMessages = listOf(
+                    ShareMessage("u1", "user", "What is your name?"),
+                    ShareMessage("a1", "assistant", "I can help with your schedule."),
+                ),
+                messages = listOf(
+                    ShareCatalogMessage("u1", "user", "What is your name?", true),
+                    ShareCatalogMessage("a1", "assistant", "I can help with your schedule.", true),
+                ),
+            )
+            previewHandler = {
+                SharePreview(
+                    previewId = "pv-legacy",
+                    expiresAt = "2099-01-01T00:00:00Z",
+                    policyVersion = 1,
+                    canCreate = true,
+                    selectedCount = 2,
+                    omittedCount = 0,
+                    agentLabel = "   ",
+                    messages = listOf(
+                        ShareMessage("u1", "user", "What is your name?"),
+                        ShareMessage("a1", "assistant", "I can help with your schedule."),
+                    ),
+                )
+            }
+        }
+        val agentApi = ShareModelApi().apply {
+            targetKind = ShareTargetKind.Agent
+            liveShares = emptyList()
+            siteResponse = SharingSite(origin = "https://persona.example.com", ready = true)
+            catalogResponse = ShareCatalog(
+                canShare = true,
+                canIncludeFuture = true,
+                snapshotId = "snap-agent",
+                snapshotVersion = "v1",
+                expiresAt = "2099-01-01T00:00:00Z",
+                complete = true,
+                totalMessages = 2,
+                agentLabel = "Claude Code",
+                recentMessages = listOf(
+                    ShareMessage("u1", "user", "Run the test suite"),
+                    ShareMessage("a1", "assistant", "All tests passed."),
+                ),
+                messages = listOf(
+                    ShareCatalogMessage("u1", "user", "Run the test suite", true),
+                    ShareCatalogMessage("a1", "assistant", "All tests passed.", true),
+                ),
+            )
+        }
+        val useAssistant = mutableStateOf(true)
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
+                    AgentShareSheet(
+                        SessionKey("synthetic-machine", if (useAssistant.value) "asst" else "agent"),
+                        if (useAssistant.value) assistantApi else agentApi,
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        // Unnamed assistant falls back to untranslated Persona across recent messages and full preview.
+        rule.onAllNodesWithText("You").assertCountEquals(1)
+        rule.onAllNodesWithText("Persona").assertCountEquals(1)
+        rule.onAllNodesWithText("Agent").assertCountEquals(0)
+        rule.onNodeWithTag("agent-share-preview").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText("Persona").assertCountEquals(2)
+        rule.onNodeWithText("Close").performClick()
+        rule.waitForIdle()
+
+        // Agent session keeps generic Agent even when agent_label is "Claude Code".
+        useAssistant.value = false
+        rule.waitForIdle()
+        rule.onAllNodesWithText("You").assertCountEquals(1)
+        rule.onAllNodesWithText("Agent").assertCountEquals(1)
+        rule.onAllNodesWithText("Claude Code").assertCountEquals(0)
+        rule.onAllNodesWithText("Persona").assertCountEquals(0)
+    }
+
+    @Config(qualifiers = "zh-w360dp-h780dp-xhdpi")
+    @Test fun localizedChineseAssistantShareKeepsPersonaUntranslatedAndUserLocalized() {
+        val api = ShareModelApi().apply {
+            targetKind = ShareTargetKind.Assistant
+            liveShares = emptyList()
+            siteResponse = SharingSite(origin = "https://persona.example.com", ready = true)
+            catalogResponse = ShareCatalog(
+                canShare = true,
+                canIncludeFuture = true,
+                snapshotId = "snap-zh",
+                snapshotVersion = "v1",
+                expiresAt = "2099-01-01T00:00:00Z",
+                complete = true,
+                totalMessages = 2,
+                agentLabel = null,
+                recentMessages = listOf(
+                    ShareMessage("u1", "user", "帮我整理行程"),
+                    ShareMessage("a1", "assistant", "好的，这是行程安排。"),
+                ),
+            )
+        }
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
+                    AgentShareSheet(SessionKey("synthetic-machine", "asst-zh"), remember { api }, {})
+                }
+            }
+        }
+        rule.onAllNodesWithText("你").assertCountEquals(1)
+        rule.onAllNodesWithText("Persona").assertCountEquals(1)
+        rule.onAllNodesWithText("Agent").assertCountEquals(0)
+    }
+
+    @Config(qualifiers = "ja-w360dp-h780dp-xhdpi")
+    @Test fun localizedJapaneseAssistantKeepsPersonaUntranslatedWhileAgentUsesJapaneseRoleWord() {
+        val assistantApi = ShareModelApi().apply {
+            targetKind = ShareTargetKind.Assistant
+            liveShares = emptyList()
+            siteResponse = SharingSite(origin = "https://persona.example.com", ready = true)
+            catalogResponse = ShareCatalog(
+                canShare = true,
+                canIncludeFuture = true,
+                snapshotId = "snap-ja-asst",
+                snapshotVersion = "v1",
+                expiresAt = "2099-01-01T00:00:00Z",
+                complete = true,
+                totalMessages = 2,
+                agentLabel = null,
+                recentMessages = listOf(
+                    ShareMessage("u1", "user", "予定をまとめて"),
+                    ShareMessage("a1", "assistant", "予定をまとめました。"),
+                ),
+            )
+        }
+        val agentApi = ShareModelApi().apply {
+            targetKind = ShareTargetKind.Agent
+            liveShares = emptyList()
+            siteResponse = SharingSite(origin = "https://persona.example.com", ready = true)
+            catalogResponse = ShareCatalog(
+                canShare = true,
+                canIncludeFuture = true,
+                snapshotId = "snap-ja-agent",
+                snapshotVersion = "v1",
+                expiresAt = "2099-01-01T00:00:00Z",
+                complete = true,
+                totalMessages = 2,
+                agentLabel = "Claude Code",
+                recentMessages = listOf(
+                    ShareMessage("u1", "user", "テストを実行して"),
+                    ShareMessage("a1", "assistant", "すべて成功しました。"),
+                ),
+            )
+        }
+        val useAssistant = mutableStateOf(true)
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background)) {
+                    AgentShareSheet(
+                        SessionKey("synthetic-machine", if (useAssistant.value) "asst-ja" else "agent-ja"),
+                        if (useAssistant.value) assistantApi else agentApi,
+                        {},
+                    )
+                }
+            }
+        }
+        rule.onAllNodesWithText("あなた").assertCountEquals(1)
+        rule.onAllNodesWithText("Persona").assertCountEquals(1)
+        rule.onAllNodesWithText("エージェント").assertCountEquals(0)
+
+        useAssistant.value = false
+        rule.waitForIdle()
+        rule.onAllNodesWithText("あなた").assertCountEquals(1)
+        rule.onAllNodesWithText("エージェント").assertCountEquals(1)
+        rule.onAllNodesWithText("Persona").assertCountEquals(0)
+    }
 }

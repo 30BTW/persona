@@ -10,7 +10,16 @@ val AgentShareJson: kotlinx.serialization.json.Json = kotlinx.serialization.json
 }
 
 /** Which conversation kind a share targets: an Agent session or a Persona assistant conversation. */
-enum class ShareTargetKind { Agent, Assistant }
+enum class ShareTargetKind(val wire: String) {
+    Agent("agent"),
+    Assistant("assistant");
+
+    companion object {
+        /** Authoritative wire parser: only `"assistant"` selects [Assistant]; empty, `"agent"`, or unknown fail safe to [Agent]. */
+        fun fromWire(value: String?): ShareTargetKind =
+            if (value?.trim() == Assistant.wire) Assistant else Agent
+    }
+}
 
 /** Captures the pairing, route and explicit session manager before any sharing request suspends. */
 fun interface AgentSharesProvider {
@@ -124,6 +133,8 @@ sealed interface ShareExecution {
     @SerialName("first_message_at") val firstMessageAt: String? = null,
     @SerialName("last_message_at") val lastMessageAt: String? = null,
     @SerialName("recent_messages") val recentMessages: List<ShareMessage> = emptyList(),
+    /** Authoritative share kind when sent by the hub (`"assistant"` or `"agent"`); empty/absent normalizes to `"agent"`. */
+    @SerialName("target_kind") val targetKind: String? = null,
     /** Frozen assistant display name for an assistant-conversation share (e.g. "Persona"); absent for Agent shares. */
     @SerialName("agent_label") val agentLabel: String? = null,
     @SerialName("automated_summary_warning") val automatedSummaryWarning: Boolean = false,
@@ -154,6 +165,8 @@ sealed interface ShareExecution {
     @SerialName("publication_status") val publicationStatus: String,
     @SerialName("pause_reason") val pauseReason: String? = null,
     @SerialName("public_url") val publicUrl: String? = null,
+    @SerialName("target_kind") val targetKind: String? = null,
+    @SerialName("agent_label") val agentLabel: String? = null,
 ) {
     /** Never include [publicUrl] in string representations or logs. */
     override fun toString(): String =
@@ -199,6 +212,8 @@ sealed interface ShareExecution {
     val omissions: List<String> = emptyList(),
     @SerialName("omission_counts") val omissionCounts: Map<String, Int> = emptyMap(),
     @SerialName("automated_summary_warning") val automatedSummaryWarning: Boolean = false,
+    @SerialName("target_kind") val targetKind: String? = null,
+    /** Frozen assistant display name for an assistant-conversation preview; absent for Agent shares and older hubs. */
     @SerialName("agent_label") val agentLabel: String? = null,
     val messages: List<ShareMessage> = emptyList(),
     @SerialName("next_cursor") val nextCursor: String? = null,
@@ -231,10 +246,14 @@ sealed interface ShareExecution {
     val reason: String? = null,
     @SerialName("requires_insecure_transport_ack") val requiresInsecureTransportAck: Boolean = false,
     @SerialName("transport_warning") val transportWarning: String? = null,
+    @SerialName("target_kind") val targetKind: String? = null,
+    @SerialName("agent_label") val agentLabel: String? = null,
 )
 @Serializable data class ShareMessages(
     val revision: Long, @SerialName("content_version") val contentVersion: Long,
     val messages: List<ShareMessage> = emptyList(), @SerialName("next_cursor") val nextCursor: String? = null,
+    @SerialName("target_kind") val targetKind: String? = null,
+    /** Frozen assistant display name on a sealed assistant-conversation share; absent for Agent shares and older hubs. */
     @SerialName("agent_label") val agentLabel: String? = null,
 )
 @Serializable data class ShareUpdateRequest(

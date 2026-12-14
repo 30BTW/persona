@@ -50,6 +50,11 @@ internal open class ShareModelApi : AgentShares {
     var share = syntheticShare()
     var liveShares: List<ShareMetadata> = listOf(share)
     var catalogResponse: ShareCatalog? = null
+    var catalogPageResponse: ShareCatalog? = null
+    var previewHandler: ((SharePreviewRequest) -> SharePreview)? = null
+    var previewPageHandler: ((String, String) -> SharePreview)? = null
+    var messagesHandler: (suspend (String, String?) -> ShareMessages)? = null
+    var detailHandler: ((String) -> ShareDetail)? = null
     var hubUrl: String? = null
     var siteResponse: SharingSite? = null
     var savedOrigins = mutableListOf<String>()
@@ -65,6 +70,7 @@ internal open class ShareModelApi : AgentShares {
     override suspend fun catalog(snapshotId: String?, cursor: String?): ShareCatalog {
         catalogCalls++
         catalogError?.let { throw it }
+        if (cursor != null) catalogPageResponse?.let { return it }
         catalogResponse?.let { return it }
         return ShareCatalog(
             canShare = true,
@@ -96,6 +102,7 @@ internal open class ShareModelApi : AgentShares {
     override suspend fun preview(request: SharePreviewRequest): SharePreview {
         previewRequests += request
         previewGate?.await()
+        previewHandler?.let { return it(request) }
         return SharePreview(
             previewId = "preview-${previewRequests.size}",
             expiresAt = "2099-01-01T00:00:00Z",
@@ -103,6 +110,7 @@ internal open class ShareModelApi : AgentShares {
             canCreate = true,
             selectedCount = 4,
             omittedCount = 1,
+            agentLabel = if (targetKind == ShareTargetKind.Assistant) "Persona" else null,
             messages = listOf(ShareMessage("public-local", "assistant", "Updated **render_markdown** in `~/dir`.")),
             nextCursor = "next-preview",
             requiresInsecureTransportAck = insecureTransport,
@@ -110,17 +118,20 @@ internal open class ShareModelApi : AgentShares {
         )
     }
 
-    override suspend fun previewPage(previewId: String, cursor: String) = SharePreview(
-        previewId = previewId,
-        expiresAt = "2099-01-01T00:00:00Z",
-        policyVersion = 1,
-        canCreate = true,
-        selectedCount = 4,
-        omittedCount = 1,
-        messages = listOf(ShareMessage("public-old", "user", "Check render_markdown in ~/dir")),
-        requiresInsecureTransportAck = insecureTransport,
-        transportWarning = if (insecureTransport) "HTTP sends the link without encryption." else null,
-    )
+    override suspend fun previewPage(previewId: String, cursor: String): SharePreview {
+        previewPageHandler?.let { return it(previewId, cursor) }
+        return SharePreview(
+            previewId = previewId,
+            expiresAt = "2099-01-01T00:00:00Z",
+            policyVersion = 1,
+            canCreate = true,
+            selectedCount = 4,
+            omittedCount = 1,
+            messages = listOf(ShareMessage("public-old", "user", "Check render_markdown in ~/dir")),
+            requiresInsecureTransportAck = insecureTransport,
+            transportWarning = if (insecureTransport) "HTTP sends the link without encryption." else null,
+        )
+    }
 
     override suspend fun create(request: ShareCreateRequest): ShareCreated {
         createCount++
@@ -192,19 +203,27 @@ internal open class ShareModelApi : AgentShares {
         return ShareCreated(updated, url)
     }
 
-    override suspend fun get(shareId: String) = ShareDetail(
-        share = liveShares.firstOrNull { it.shareId == shareId } ?: share,
-        canWiden = canWiden,
-        reason = widenReason,
-        requiresInsecureTransportAck = insecureTransport,
-    )
+    override suspend fun get(shareId: String): ShareDetail {
+        detailHandler?.let { return it(shareId) }
+        return ShareDetail(
+            share = liveShares.firstOrNull { it.shareId == shareId } ?: share,
+            canWiden = canWiden,
+            reason = widenReason,
+            requiresInsecureTransportAck = insecureTransport,
+        )
+    }
 
-    override suspend fun messages(shareId: String, cursor: String?) = ShareMessages(
-        revision = share.revision,
-        contentVersion = share.contentVersion,
-        messages = listOf(ShareMessage(if (cursor == null) "editor-recent" else "editor-old", "user", "Synthetic sealed input")),
-        nextCursor = if (cursor == null) "older-sealed" else null,
-    )
+    override suspend fun messages(shareId: String, cursor: String?): ShareMessages {
+        messagesHandler?.let { return it(shareId, cursor) }
+        val current = liveShares.firstOrNull { it.shareId == shareId } ?: share
+        return ShareMessages(
+            revision = current.revision,
+            contentVersion = current.contentVersion,
+            messages = listOf(ShareMessage(if (cursor == null) "editor-recent" else "editor-old", "user", "Synthetic sealed input")),
+            nextCursor = if (cursor == null) "older-sealed" else null,
+            agentLabel = if (targetKind == ShareTargetKind.Assistant) "Persona" else null,
+        )
+    }
 
     override suspend fun update(shareId: String, request: ShareUpdateRequest): ShareResult {
         updateRequest = request
@@ -486,5 +505,194 @@ class AgentShareModelTest {
         assertFalse(isValidSharePublicUrl("https://persona.example.com/share/short", allowHttp = true))
         assertFalse(isValidSharePublicUrl("https://user:pass@persona.example.com/share/$token", allowHttp = true))
         assertFalse(isValidSharePublicUrl("https://persona.example.com/share/$token?x=1", allowHttp = true))
+    }
+
+    @Test fun speakerLabelNamesAssistantWithFrozenLabelOrPersonaFallbackAndKeepsAgentGeneric() {
+        // Named assistant (including trimmed whitespace)
+        assertEquals("Nova", resolveShareSpeakerLabel(ShareTargetKind.Assistant, "assistant", "Nova", "You", "Agent", "Persona"))
+        assertEquals("Nova", resolveShareSpeakerLabel(ShareTargetKind.Assistant, "assistant", "  Nova\n", "You", "Agent", "Persona"))
+        // Unnamed / blank assistant falls back to untranslated Persona
+        assertEquals("Persona", resolveShareSpeakerLabel(ShareTargetKind.Assistant, "assistant", null, "You", "Agent", "Persona"))
+        assertEquals("Persona", resolveShareSpeakerLabel(ShareTargetKind.Assistant, "assistant", "   ", "You", "Agent", "Persona"))
+        // Agent session always keeps generic Agent label, even when agent_label is populated
+        assertEquals("Agent", resolveShareSpeakerLabel(ShareTargetKind.Agent, "assistant", "Claude Code", "You", "Agent", "Persona"))
+        assertEquals("Agent", resolveShareSpeakerLabel(ShareTargetKind.Agent, "assistant", null, "You", "Agent", "Persona"))
+        // Localized agent word stays localized while Persona brand stays untranslated
+        assertEquals("Persona", resolveShareSpeakerLabel(ShareTargetKind.Assistant, "assistant", null, "あなた", "エージェント", "Persona"))
+        assertEquals("エージェント", resolveShareSpeakerLabel(ShareTargetKind.Agent, "assistant", "Claude Code", "あなた", "エージェント", "Persona"))
+        // Owner is always You
+        assertEquals("You", resolveShareSpeakerLabel(ShareTargetKind.Assistant, "user", "Nova", "You", "Agent", "Persona"))
+        assertEquals("You", resolveShareSpeakerLabel(ShareTargetKind.Agent, "user", "Claude Code", "You", "Agent", "Persona"))
+
+        // Response target_kind overrides handle kind when explicit; empty/unknown fail safe to Agent; null falls back to handle.
+        assertEquals(ShareTargetKind.Assistant, resolveShareTargetKind(null, ShareTargetKind.Assistant))
+        assertEquals(ShareTargetKind.Agent, resolveShareTargetKind(null, ShareTargetKind.Agent))
+        assertEquals(ShareTargetKind.Assistant, resolveShareTargetKind("assistant", ShareTargetKind.Agent))
+        assertEquals(ShareTargetKind.Agent, resolveShareTargetKind("agent", ShareTargetKind.Assistant))
+        assertEquals(ShareTargetKind.Agent, resolveShareTargetKind("", ShareTargetKind.Assistant))
+        assertEquals(ShareTargetKind.Agent, resolveShareTargetKind("unknown", ShareTargetKind.Assistant))
+    }
+
+    @Test fun existingShareEditPreviewSendsTargetVersionAndPreservesFrozenAssistantNameAcrossPagination() = runTest {
+        val savedShare = syntheticShare().copy(shareId = "saved-1", revision = 3L, contentVersion = 4L)
+        val otherShare = syntheticShare().copy(shareId = "saved-2", revision = 1L, contentVersion = 1L)
+        val latePageGate = CompletableDeferred<ShareMessages>()
+        val api = ShareModelApi().apply {
+            targetKind = ShareTargetKind.Assistant
+            share = savedShare
+            liveShares = listOf(savedShare, otherShare)
+            siteResponse = SharingSite(origin = "https://persona.example.com", ready = true)
+            catalogResponse = ShareCatalog(
+                canShare = true,
+                canIncludeFuture = true,
+                snapshotId = "snap-current",
+                snapshotVersion = "ver-current",
+                expiresAt = "2099-01-01T00:00:00Z",
+                complete = true,
+                totalMessages = 2,
+                agentLabel = "Today",
+                messages = listOf(ShareCatalogMessage("c-1", "assistant", "Current reply", true)),
+                nextCursor = "cat-page-2",
+            )
+            // Continuation page omits agent_label: pagination must preserve "Today".
+            catalogPageResponse = ShareCatalog(
+                canShare = true,
+                canIncludeFuture = true,
+                snapshotId = "snap-current",
+                snapshotVersion = "ver-current",
+                expiresAt = "2099-01-01T00:00:00Z",
+                complete = true,
+                totalMessages = 2,
+                agentLabel = null,
+                messages = listOf(ShareCatalogMessage("c-2", "user", "Earlier prompt", true)),
+                nextCursor = null,
+            )
+            messagesHandler = { id, cursor ->
+                when {
+                    id == "saved-1" && cursor == null -> ShareMessages(
+                        revision = 3L,
+                        contentVersion = 4L,
+                        messages = listOf(ShareMessage("s-1", "assistant", "Historical reply")),
+                        nextCursor = "sealed-2",
+                        agentLabel = "Nova",
+                    )
+                    id == "saved-1" && cursor == "sealed-2" -> latePageGate.await()
+                    else -> ShareMessages(
+                        revision = 1L,
+                        contentVersion = 1L,
+                        messages = listOf(ShareMessage("o-1", "assistant", "Legacy unnamed reply")),
+                        nextCursor = null,
+                        agentLabel = null,
+                    )
+                }
+            }
+            previewHandler = { req ->
+                val label = if (req.snapshotId != null) "Today" else "Nova"
+                SharePreview(
+                    previewId = "pv-${previewRequests.size}",
+                    expiresAt = "2099-01-01T00:00:00Z",
+                    policyVersion = 1,
+                    canCreate = true,
+                    selectedCount = 1,
+                    omittedCount = 0,
+                    agentLabel = label,
+                    messages = listOf(ShareMessage("p-1", "assistant", "Preview reply")),
+                    nextCursor = "pv-older",
+                )
+            }
+            // Continuation preview page omits agent_label: must preserve "Nova".
+            previewPageHandler = { pid, _ ->
+                SharePreview(
+                    previewId = pid,
+                    expiresAt = "2099-01-01T00:00:00Z",
+                    policyVersion = 1,
+                    canCreate = true,
+                    selectedCount = 1,
+                    omittedCount = 0,
+                    agentLabel = null,
+                    messages = listOf(ShareMessage("p-0", "user", "Preview prompt")),
+                    nextCursor = null,
+                )
+            }
+        }
+        val model = AgentShareModel(api, SessionKey("machine", "asst-session"), this)
+        model.open()
+        runCurrent()
+        assertEquals("Today", model.catalog?.agentLabel)
+        model.moreCatalog()
+        runCurrent()
+        assertEquals("Today", model.catalog?.agentLabel)
+        assertEquals(listOf("c-1", "c-2"), model.catalogMessages.map { it.messageId })
+
+        // Open edit on a renamed frozen share ("Nova"): canPreview is immediately true and sends share_id + revision + content_version.
+        model.edit("saved-1")
+        runCurrent()
+        assertEquals("Nova", model.sealedAgentLabel)
+        assertTrue(model.canPreview)
+        assertFalse(model.canSave)
+
+        model.preparePreview()
+        runCurrent()
+        val editPreviewReq = api.previewRequests.last()
+        assertEquals("update", editPreviewReq.operation)
+        assertEquals("saved-1", editPreviewReq.shareId)
+        assertEquals(3L, editPreviewReq.expectedRevision)
+        assertEquals(4L, editPreviewReq.expectedContentVersion)
+        assertNull(editPreviewReq.snapshotId)
+        assertEquals("Nova", model.preview?.agentLabel)
+
+        // Loading older preview page without agent_label preserves "Nova".
+        model.morePreview()
+        runCurrent()
+        assertEquals("Nova", model.preview?.agentLabel)
+        assertEquals(listOf("p-0", "p-1"), model.previewMessages.map { it.messageId })
+
+        // Non-widening edit (openAt) still sends expectedContentVersion = 4L on preview.
+        model.selectOpenAt(ShareOpenAt.Latest)
+        assertTrue(model.canPreview)
+        model.preparePreview()
+        runCurrent()
+        val nonWideningReq = api.previewRequests.last()
+        assertEquals(3L, nonWideningReq.expectedRevision)
+        assertEquals(4L, nonWideningReq.expectedContentVersion)
+        assertEquals("Nova", model.preview?.agentLabel)
+
+        // Replacing selection previews with the current catalog snapshot ("Today") while preserving sealedAgentLabel ("Nova").
+        model.replaceSelection()
+        runCurrent()
+        model.preparePreview()
+        runCurrent()
+        val replaceReq = api.previewRequests.last()
+        assertEquals("snap-current", replaceReq.snapshotId)
+        assertEquals(3L, replaceReq.expectedRevision)
+        assertEquals(4L, replaceReq.expectedContentVersion)
+        assertEquals("Today", model.preview?.agentLabel)
+        assertEquals("Nova", model.sealedAgentLabel)
+
+        // Switching to a legacy unnamed share drops any late continuation page and resets sealedAgentLabel to null.
+        model.edit("saved-1")
+        runCurrent()
+        model.moreSealed()
+        runCurrent()
+        model.edit("saved-2")
+        runCurrent()
+        latePageGate.complete(
+            ShareMessages(
+                revision = 3L,
+                contentVersion = 4L,
+                messages = listOf(ShareMessage("stale-1", "assistant", "Stale reply")),
+                nextCursor = null,
+                agentLabel = "Nova",
+            ),
+        )
+        runCurrent()
+        assertEquals(listOf("o-1"), model.sealedMessages.map { it.messageId })
+        assertNull(model.sealedAgentLabel)
+
+        // Closing edit clears sealed state cleanly.
+        model.closeEdit()
+        assertNull(model.sealedAgentLabel)
+        assertTrue(model.sealedMessages.isEmpty())
+        model.close()
     }
 }

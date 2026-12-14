@@ -318,4 +318,63 @@ class AgentShareShotsTest {
 
     @Test fun verbatimTitleAndTableBoardDark() =
         runVerbatimStyleShot(AppStyle.Board, dark = true, fileName = "05-verbatim-share-board-360dp-dark")
+
+    private fun assistantSpeakerApi() = ShareModelApi().apply {
+        targetKind = ShareTargetKind.Assistant
+        liveShares = emptyList()
+        siteResponse = SharingSite(origin = "https://persona.example.com", source = SharingSite.SOURCE_DEFAULT, ready = true)
+        catalogResponse = ShareCatalog(
+            canShare = true,
+            canIncludeFuture = true,
+            snapshotId = "synthetic-snapshot",
+            snapshotVersion = "v1",
+            expiresAt = "2099-01-01T00:00:00Z",
+            complete = true,
+            totalMessages = 2,
+            firstMessageAt = "2026-12-10T09:00:00Z",
+            lastMessageAt = "2026-12-10T09:05:00Z",
+            agentLabel = "Persona",
+            recentMessages = listOf(
+                ShareMessage("m1", "user", "Summarize today's agenda and keep ~/notes/plan.md verbatim."),
+                ShareMessage("m2", "assistant", "Here is **today's agenda** with two priorities and `~/notes/plan.md` intact."),
+            ),
+            messages = listOf(
+                ShareCatalogMessage("m1", "user", "Summarize today's agenda and keep ~/notes/plan.md verbatim.", true),
+                ShareCatalogMessage("m2", "assistant", "Here is **today's agenda** with two priorities and `~/notes/plan.md` intact.", true),
+            ),
+        )
+    }
+
+    private fun runAssistantSpeakerStyleShot(style: AppStyle, dark: Boolean, fileName: String) {
+        renderSheet(
+            assistantSpeakerApi(),
+            dark = dark,
+            wide = false,
+            title = "Daily agenda",
+            style = style,
+        )
+        rule.onNodeWithTag("agent-share-summary-title").assertTextEquals("Daily agenda")
+        rule.onAllNodesWithText("You").assertCountEquals(1)
+        rule.onAllNodesWithText("Persona").assertCountEquals(1)
+        rule.onAllNodesWithText("Agent").assertCountEquals(0)
+        capture(fileName)
+    }
+
+    @Test fun assistantSpeakerGlassLight() =
+        runAssistantSpeakerStyleShot(AppStyle.Glass, dark = false, fileName = "06-assistant-speaker-glass-360dp-light")
+
+    @Test fun assistantSpeakerGlassDark() =
+        runAssistantSpeakerStyleShot(AppStyle.Glass, dark = true, fileName = "06-assistant-speaker-glass-360dp-dark")
+
+    @Test fun assistantSpeakerBriefLight() =
+        runAssistantSpeakerStyleShot(AppStyle.Brief, dark = false, fileName = "06-assistant-speaker-brief-360dp-light")
+
+    @Test fun assistantSpeakerBriefDark() =
+        runAssistantSpeakerStyleShot(AppStyle.Brief, dark = true, fileName = "06-assistant-speaker-brief-360dp-dark")
+
+    @Test fun assistantSpeakerBoardLight() =
+        runAssistantSpeakerStyleShot(AppStyle.Board, dark = false, fileName = "06-assistant-speaker-board-360dp-light")
+
+    @Test fun assistantSpeakerBoardDark() =
+        runAssistantSpeakerStyleShot(AppStyle.Board, dark = true, fileName = "06-assistant-speaker-board-360dp-dark")
 }

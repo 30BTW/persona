@@ -157,6 +157,7 @@ class AgentShareModel(
     var sealedMessages by mutableStateOf<List<ShareMessage>>(emptyList()); private set
     var sealedCursor by mutableStateOf<String?>(null); private set
     var sealedAgentLabel by mutableStateOf<String?>(null); private set
+    private var sealedTargetKindWire by mutableStateOf<String?>(null)
     var loadingMoreSealed by mutableStateOf(false); private set
     var removed by mutableStateOf<Set<String>>(emptySet()); private set
     var replacing by mutableStateOf(false); private set
@@ -177,9 +178,15 @@ class AgentShareModel(
 
     private var listVerified = false
     private var epoch = 0L
+    private var sealedGeneration = 0L
     private val seenCatalogCursors = mutableSetOf<String>()
     private val seenSealedCursors = mutableSetOf<String>()
     private val seenPreviewCursors = mutableSetOf<String>()
+
+    /** Authoritative share kind for each surface: honors response `target_kind` when present, else this handle's kind. */
+    val catalogTargetKind: ShareTargetKind get() = resolveShareTargetKind(catalog?.targetKind, targetKind)
+    val previewTargetKind: ShareTargetKind get() = resolveShareTargetKind(preview?.targetKind, targetKind)
+    val sealedTargetKind: ShareTargetKind get() = resolveShareTargetKind(sealedTargetKindWire ?: target?.targetKind, targetKind)
 
     val suggestedPublicOrigin: String? get() = SharingSiteOrigin.publicOrigin(api.connectedHubUrl)
     val canSaveSite: Boolean get() = !siteBusy && site?.canEdit == true && siteDraft.trim().isNotEmpty()
@@ -330,6 +337,56 @@ class AgentShareModel(
         )
     }
 
+    /**
+     * Builds the `operation = "update"` preview request for an active existing share.
+     * Always binds `share_id`, `expected_revision`, and `expected_content_version` so the hub resolves
+     * the sealed share's frozen `agent_label` and messages even for unchanged or non-widening previews.
+     */
+    internal fun buildUpdatePreviewRequest(): SharePreviewRequest? {
+        val current = target ?: return null
+        if (current.status != "active") return null
+        if (removed.isNotEmpty()) return null
+        val created = parseInstantOrNull(current.createdAt) ?: return null
+        val proposedExpiry = computedEditExpiry() ?: return null
+        val now = nowProvider()
+        if (!proposedExpiry.isAfter(now) || proposedExpiry.isAfter(created.plus(SHARE_MAX_LIFETIME_DAYS, ChronoUnit.DAYS))) {
+            return null
+        }
+
+        val currentCatalog = catalog
+        if (replacing) {
+            if (!isCatalogUsable(currentCatalog, now) || !validSelection || (includeFuture && currentCatalog?.canIncludeFuture != true)) {
+                return null
+            }
+        }
+
+        val nextIncludeFuture = if (includeFuture != current.includeFuture || (includeFuture && current.publicationStatus == "paused")) {
+            includeFuture
+        } else {
+            null
+        }
+        val nextShowTools = if (showTools != current.showTools) showTools else null
+        val oldExpiry = parseInstantOrNull(current.expiresAt)
+        val nextExpiresAt = if (expiry != ShareExpiryChoice.Keep && proposedExpiry != oldExpiry) proposedExpiry else null
+        val hasNewSelection = replacing && currentCatalog?.snapshotId != null && currentCatalog.snapshotVersion != null
+
+        val widening = isUpdateWidening(hasNewSelection, nextShowTools, nextIncludeFuture, nextExpiresAt)
+        if (widening && !canWiden) return null
+
+        return SharePreviewRequest(
+            operation = "update",
+            snapshotId = if (hasNewSelection) currentCatalog.snapshotId else null,
+            snapshotVersion = if (hasNewSelection) currentCatalog.snapshotVersion else null,
+            selection = if (hasNewSelection) selection else null,
+            includeFuture = includeFuture,
+            showTools = showTools,
+            shareId = current.shareId,
+            expectedRevision = current.revision,
+            expectedContentVersion = current.contentVersion,
+            expiresAt = nextExpiresAt?.toString(),
+        )
+    }
+
     private fun isCatalogUsable(currentCatalog: ShareCatalog?, now: Instant): Boolean {
         if (currentCatalog == null || !currentCatalog.canShare || !currentCatalog.complete) return false
         if (currentCatalog.snapshotId.isNullOrBlank() || currentCatalog.snapshotVersion.isNullOrBlank()) return false
@@ -409,12 +466,7 @@ class AgentShareModel(
     val canPreview: Boolean
         get() {
             if (busy) return false
-            return if (stage == ShareStage.Home) {
-                canCreatePolicy
-            } else {
-                val update = buildUpdateRequest() ?: return false
-                update.removeMessageIds.isNullOrEmpty()
-            }
+            return if (stage == ShareStage.Home) canCreatePolicy else buildUpdatePreviewRequest() != null
         }
 
     val canSave: Boolean
@@ -465,9 +517,7 @@ class AgentShareModel(
         catalog = null
         catalogMessages = emptyList()
         target = null
-        sealedMessages = emptyList()
-        sealedCursor = null
-        sealedAgentLabel = null
+        clearSealedState()
         site = null
         siteError = null
         siteBusy = false
@@ -477,6 +527,16 @@ class AgentShareModel(
         issuedLinks = emptySet()
         requiresInsecureTransportAck = false
         transportWarning = null
+    }
+
+    private fun clearSealedState() {
+        sealedGeneration++
+        sealedMessages = emptyList()
+        sealedCursor = null
+        sealedAgentLabel = null
+        sealedTargetKindWire = null
+        loadingMoreSealed = false
+        seenSealedCursors.clear()
     }
 
     private fun invalidatePreview() {
@@ -506,9 +566,7 @@ class AgentShareModel(
         creating = false
         stage = ShareStage.Home
         target = null
-        sealedMessages = emptyList()
-        sealedCursor = null
-        sealedAgentLabel = null
+        clearSealedState()
         removed = emptySet()
         replacing = false
         selection = ShareSelection.All
@@ -686,8 +744,7 @@ class AgentShareModel(
         creating = true
         stage = ShareStage.Home
         target = null
-        sealedMessages = emptyList()
-        sealedCursor = null
+        clearSealedState()
         removed = emptySet()
         replacing = false
         selection = ShareSelection.All
@@ -795,9 +852,7 @@ class AgentShareModel(
         expiry = ShareExpiryChoice.Keep
         replacing = false
         removed = emptySet()
-        sealedMessages = emptyList()
-        sealedCursor = null
-        sealedAgentLabel = null
+        clearSealedState()
         applyTransportMeta(result.requiresInsecureTransportAck, result.transportWarning)
         invalidatePreview()
 
@@ -808,7 +863,10 @@ class AgentShareModel(
         }
         sealedMessages = page.messages
         sealedCursor = page.nextCursor
-        sealedAgentLabel = page.agentLabel
+        sealedAgentLabel = page.agentLabel?.takeIf { it.isNotBlank() }
+            ?: result.agentLabel?.takeIf { it.isNotBlank() }
+            ?: share.agentLabel?.takeIf { it.isNotBlank() }
+        sealedTargetKindWire = page.targetKind ?: result.targetKind ?: share.targetKind
         seenSealedCursors.clear()
     }
 
@@ -816,9 +874,7 @@ class AgentShareModel(
         if (busy) return
         stage = ShareStage.Home
         target = null
-        sealedMessages = emptyList()
-        sealedCursor = null
-        sealedAgentLabel = null
+        clearSealedState()
         removed = emptySet()
         replacing = false
         selection = ShareSelection.All
@@ -868,6 +924,8 @@ class AgentShareModel(
                     firstMessageAt = page.firstMessageAt ?: base.firstMessageAt,
                     lastMessageAt = page.lastMessageAt ?: base.lastMessageAt,
                     recentMessages = base.recentMessages.ifEmpty { page.recentMessages },
+                    agentLabel = base.agentLabel?.takeIf { it.isNotBlank() } ?: page.agentLabel?.takeIf { it.isNotBlank() },
+                    targetKind = base.targetKind ?: page.targetKind,
                     messages = merged,
                 )
                 catalogMessages = merged
@@ -892,25 +950,37 @@ class AgentShareModel(
         loadingMoreSealed = true
         errorCode = null
         val captured = epoch
+        val capturedSealedGen = sealedGeneration
         scope.launch {
             try {
                 checkCurrent()
                 val page = api.messages(current.shareId, cursor)
                 checkCurrent()
-                if (captured != epoch || target?.shareId != current.shareId) return@launch
+                if (captured != epoch ||
+                    capturedSealedGen != sealedGeneration ||
+                    target?.shareId != current.shareId ||
+                    target?.revision != current.revision ||
+                    target?.contentVersion != current.contentVersion
+                ) {
+                    return@launch
+                }
                 if (page.revision != current.revision || page.contentVersion != current.contentVersion) {
-                    sealedMessages = emptyList()
+                    clearSealedState()
                     removed = emptySet()
                     throw AgentShareFailure("revision_conflict")
                 }
                 sealedMessages = (sealedMessages + page.messages).distinctBy { it.messageId }
                 sealedCursor = page.nextCursor
+                sealedAgentLabel = sealedAgentLabel?.takeIf { it.isNotBlank() } ?: page.agentLabel?.takeIf { it.isNotBlank() }
+                sealedTargetKindWire = sealedTargetKindWire ?: page.targetKind
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (captured == epoch) errorCode = (error as? HubCodedFailure)?.code ?: "failure"
+                if (captured == epoch && capturedSealedGen == sealedGeneration) {
+                    errorCode = (error as? HubCodedFailure)?.code ?: "failure"
+                }
             } finally {
-                if (captured == epoch) loadingMoreSealed = false
+                if (captured == epoch && capturedSealedGen == sealedGeneration) loadingMoreSealed = false
             }
         }
     }
@@ -931,20 +1001,7 @@ class AgentShareModel(
                     expiresInDays = days,
                 )
             } else {
-                val current = target ?: return@run
-                val update = buildUpdateRequest() ?: return@run
-                SharePreviewRequest(
-                    operation = "update",
-                    snapshotId = update.snapshotId,
-                    snapshotVersion = update.snapshotVersion,
-                    selection = update.selection,
-                    includeFuture = update.includeFuture ?: current.includeFuture,
-                    showTools = update.showTools ?: current.showTools,
-                    shareId = current.shareId,
-                    expectedRevision = update.expectedRevision,
-                    expectedContentVersion = update.expectedContentVersion,
-                    expiresAt = update.expiresAt,
-                )
+                buildUpdatePreviewRequest() ?: return@run
             }
             val first = api.preview(request)
             checkCurrent()
@@ -979,7 +1036,11 @@ class AgentShareModel(
                     invalidatePreview()
                     throw AgentShareFailure("revision_conflict")
                 }
-                preview = base.copy(nextCursor = page.nextCursor)
+                preview = base.copy(
+                    nextCursor = page.nextCursor,
+                    agentLabel = base.agentLabel?.takeIf { it.isNotBlank() } ?: page.agentLabel?.takeIf { it.isNotBlank() },
+                    targetKind = base.targetKind ?: page.targetKind,
+                )
                 // Preview pages arrive newest-batch-first when descending, or older batches next; dedupe preserves order.
                 previewMessages = (page.messages + previewMessages).distinctBy { it.messageId }
             } catch (cancelled: CancellationException) {
@@ -1049,8 +1110,7 @@ class AgentShareModel(
                 shares = shares.map { if (it.shareId == sanitized.shareId) sanitized else it }
                 stage = ShareStage.Home
                 target = null
-                sealedMessages = emptyList()
-                sealedCursor = null
+                clearSealedState()
                 removed = emptySet()
                 replacing = false
                 expiry = ShareExpiryChoice.Keep
@@ -1092,8 +1152,7 @@ class AgentShareModel(
             if (target?.shareId == share.shareId) {
                 stage = ShareStage.Home
                 target = null
-                sealedMessages = emptyList()
-                sealedCursor = null
+                clearSealedState()
                 removed = emptySet()
                 replacing = false
             }
@@ -1118,6 +1177,10 @@ class AgentShareModel(
         false
     }
 }
+
+/** Resolves a response's optional `target_kind` wire field against the handle's kind. */
+internal fun resolveShareTargetKind(wire: String?, fallback: ShareTargetKind): ShareTargetKind =
+    if (wire == null) fallback else ShareTargetKind.fromWire(wire)
 
 private val PRE_COMMIT_KNOWN_CODES = setOf(
     "revision_conflict",
