@@ -60,6 +60,20 @@ val Session.canTakeover: Boolean get() = canContinueCodex && capabilities?.takeo
 /** A declared modes capability wins; an older hub that omits it keeps the agent-based rule. */
 val Session.canChangeModes: Boolean get() = isLive && canSend && (capabilities?.modes ?: isClaude)
 /**
+ * Whether this session is a stopped or offline Claude Code terminal session whose permission mode, model,
+ * and effort can be saved now to take effect on its next start (web `stoppedClaudeModes`, #28557 / #28559).
+ */
+val Session.stoppedClaudeModes: Boolean
+    get() {
+        if (assistant || isArchivedAgent || starting || hasSource || agentSurface == "desktop") return false
+        if (!isClaude) return false
+        if (capabilities?.modes == false && capabilities?.model == false) return false
+        return isStoppedAgent || agentState == AgentState.Offline || !isLive
+    }
+/** Whether a stopped or offline Claude Code terminal session can save permission mode / effort for its next start. */
+val Session.canConfigureStoppedClaudeModes: Boolean
+    get() = stoppedClaudeModes && capabilities?.modes != false
+/**
  * The permission modes the chat switches it between when they are not Claude Code's (#8261, the node's
  * `capabilities.permission_modes`: Paseo's Grok, OpenCode or Codex): its own approval (`default`) and Allow everything.
  * Null with fewer than two, for a Persona conversation, and where Claude Code's modes stand ([canChangeModes]' rule),

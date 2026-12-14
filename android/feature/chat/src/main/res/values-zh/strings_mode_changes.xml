@@ -3,6 +3,7 @@
     <string name="chat_mode_change_changed_from">%1$s 把权限模式从「%2$s」改成了「%3$s」</string>
     <string name="chat_mode_change_changed_to">%1$s 把权限模式改成了「%2$s」</string>
     <string name="chat_mode_change_restart_queued">%1$s 选了「%2$s」，这一轮结束后会重启会话再切过去</string>
+    <string name="chat_mode_change_resume_saved">%1$s 已将权限模式保存为「%2$s」，下次启动时生效</string>
     <string name="chat_mode_change_restart_done">已重启，切到了「%1$s」</string>
     <string name="chat_mode_change_restart_already">已经是「%1$s」了，不用重启</string>
     <string name="chat_mode_change_restart_failed">没能重启到「%1$s」</string>

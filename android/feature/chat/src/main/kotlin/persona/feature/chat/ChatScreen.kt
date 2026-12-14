@@ -64,12 +64,14 @@ import persona.core.domain.sort.canApprove
 import persona.core.domain.sort.canAnswerInteraction
 import persona.core.domain.sort.canChangeEffortOnly
 import persona.core.domain.sort.canChangeModes
+import persona.core.domain.sort.canConfigureStoppedClaudeModes
 import persona.core.domain.sort.canContinueCodex
 import persona.core.domain.sort.canSwitchListedModes
 import persona.core.domain.sort.canInterrupt
 import persona.core.domain.sort.isForegroundWorking
 import persona.core.domain.sort.canSend
 import persona.core.domain.sort.isStoppedAgent
+import persona.core.domain.sort.stoppedClaudeModes
 import persona.core.domain.sort.TerminalResume
 import persona.core.domain.sort.terminalResume
 import persona.core.domain.sort.canTerminal
@@ -707,11 +709,18 @@ private fun ChatPage(inputs: ChatPageInputs) {
     val writtenAt by pageSources.writtenAt
     val sendReceipts = pageSources.sendReceipts
     val keptReceipts = remember(sendReceipts) { sendReceipts.filter { it.state == "kept" } }
+    var reconciledModes by remember(key) { mutableStateOf<ReconciledModes?>(null) }
     val pageSession = rememberChatPageSession(
         key, chrome, renderStyle, historyReadOnly, inputs.historyFooter, inputs.historySession, res,
         sessionList, listedSessions, adoptedSessions, keptReceipts, sessions,
         pageSources.optimisticUndelivered.value[key].orEmpty(),
+        reconciledModes = reconciledModes,
     )
+    LaunchedEffect(pageSession.rawSession) {
+        val active = reconciledModes ?: return@LaunchedEffect
+        val raw = pageSession.rawSession
+        if (raw == null || !active.matchesBase(raw)) reconciledModes = null
+    }
     val child = pageSession.child
     val workflowAgent = pageSession.workflowAgent
     val historyOnly = pageSession.historyOnly
@@ -744,8 +753,24 @@ private fun ChatPage(inputs: ChatPageInputs) {
     val canApprove = session?.canApprove ?: true
     val canTerminal = session?.canTerminal ?: true
     val connection = chrome.connection?.state?.collectAsStateWithLifecycle()?.value
+    val latestRawSession by rememberUpdatedState(pageSession.rawSession)
+    val latestRefreshDetail by rememberUpdatedState(pageSession.refreshDetail)
     val controls = remember(key, chrome.actions, pageSources.renamer, interactions) {
-        ChatChromeState(res, chrome.actions, scope, sessions::refresh, inputs.onBack, pageSources.renamer, interactions)
+        ChatChromeState(
+            res, chrome.actions, scope,
+            refresh = {
+                sessions.refresh()
+                latestRefreshDetail()
+            },
+            onClosed = inputs.onBack,
+            renamer = pageSources.renamer,
+            interactions = interactions,
+            onModesReconciled = { _, action ->
+                val base = latestRawSession ?: return@ChatChromeState
+                reconciledModes = reconciledModes?.takeIf { it.matchesBase(base) }?.merge(action)
+                    ?: ReconciledModes(key, base, action)
+            },
+        )
     }
     val flags = remember(key) { ChatPageFlags() }
     val actions = remember(key) { ChatPageActions() }
@@ -1659,9 +1684,45 @@ private fun ChatPageBottomBar(
                     takeoverEnabled = (ctx.connection == null || ctx.connection == ConnectionState.Online) && machine?.online != false,
                 )
             }
+            val stoppedSession = ctx.pageCloseout.switchSession ?: session
+            val stoppedOnline = (ctx.connection == null || ctx.connection == ConnectionState.Online) && !ctx.pageSession.managerOffline
+            val canConfigureStopped = !ctx.readOnly && stoppedSession.stoppedClaudeModes
             ChatStoppedNote(
                 ctx.pageFolds.agentTerminal,
                 ctx.pageFolds.resumeInTerminal?.takeIf { terminalResume(session, machine) == TerminalResume.Available },
+                modes = if (canConfigureStopped) ({
+                    if (stoppedSession.canConfigureStoppedClaudeModes) {
+                        HeaderModeButton(
+                            stoppedSession,
+                            ctx.controls,
+                            stoppedOnline,
+                            onOverlay = actions.onModeOverlay,
+                        )
+                    }
+                    val (canModel, canEffort) = AgentModelPanel.switches(stoppedSession)
+                    if (canModel || canEffort) {
+                        AgentModelPill(
+                            stoppedSession,
+                            ctx.controls,
+                            chrome.worktrees?.invoke(),
+                            stoppedOnline,
+                            ModelPillWidth.AgentComposer,
+                            onSwitch = { switch ->
+                                ctx.pageCloseout.drawnSwitch.value = switch
+                                ctx.scope.launch {
+                                    try { ctx.pageSession.refreshDetail() }
+                                    catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (_: Exception) { }
+                                }
+                            },
+                            onOverlay = actions.onPillOverlay,
+                            switchObservation = ctx.pageSession.switchObservation,
+                            onConfigure = chrome.onFixModel?.let { fix ->
+                                { fix(persona.core.designsystem.ReadinessActionId.EditProvider, null, stoppedSession.manager) }
+                            },
+                        )
+                    }
+                }) else null,
             )
         } else if (!ctx.canSend && session != null && session.canContinueCodex && pageTakeover != null) {
             ChatSourceNote(

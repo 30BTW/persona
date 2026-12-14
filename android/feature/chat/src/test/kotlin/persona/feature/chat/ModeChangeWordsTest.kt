@@ -29,6 +29,7 @@ class ModeChangeWordsTest {
         val changed: String,
         val changedTo: String,
         val queued: String,
+        val resumeSaved: String,
         val hub: String,
         val unknownDevice: String,
         val restarted: String,
@@ -46,6 +47,8 @@ class ModeChangeWordsTest {
         }
         assertEquals("queued restart", expected.queued,
             ModeChangeWords.label(set(to = "bypassPermissions", applied = "restart"), res))
+        assertEquals("saved for next start", expected.resumeSaved,
+            ModeChangeWords.label(set(to = "bypassPermissions", applied = "resume"), res))
         assertEquals("hub actor", expected.hub,
             ModeChangeWords.label(ordinary.copy(actorKind = "hub", deviceName = null), res))
         assertEquals("unnamed device", expected.unknownDevice,
@@ -70,6 +73,7 @@ class ModeChangeWordsTest {
         changed = "Phone changed the permission mode from “Default permissions” to “Auto accept edits”",
         changedTo = "Phone changed the permission mode to “Auto accept edits”",
         queued = "Phone picked “Full access”: the session restarts in it once this turn ends",
+        resumeSaved = "Phone saved “Full access” for next start",
         hub = "The hub changed the permission mode from “Default permissions” to “Auto accept edits”",
         unknownDevice = "A device changed the permission mode from “Default permissions” to “Auto accept edits”",
         restarted = "Restarted in “Full access”",
@@ -94,6 +98,7 @@ class ModeChangeWordsTest {
         changed = "Phone 把权限模式从「默认权限」改成了「允许编辑」",
         changedTo = "Phone 把权限模式改成了「允许编辑」",
         queued = "Phone 选了「完全访问」，这一轮结束后会重启会话再切过去",
+        resumeSaved = "Phone 已将权限模式保存为「完全访问」，下次启动时生效",
         hub = "hub 把权限模式从「默认权限」改成了「允许编辑」",
         unknownDevice = "某台设备 把权限模式从「默认权限」改成了「允许编辑」",
         restarted = "已重启，切到了「完全访问」",
@@ -118,6 +123,7 @@ class ModeChangeWordsTest {
         changed = "Phoneが権限モードを「デフォルト権限」から「編集を自動承認」に変更しました",
         changedTo = "Phoneが権限モードを「編集を自動承認」に変更しました",
         queued = "Phoneが「フルアクセス」を選びました。このターンが終わるとセッションを再起動して切り替えます",
+        resumeSaved = "Phoneが「フルアクセス」を保存しました（次回起動時に反映）",
         hub = "ハブが権限モードを「デフォルト権限」から「編集を自動承認」に変更しました",
         unknownDevice = "デバイスが権限モードを「デフォルト権限」から「編集を自動承認」に変更しました",
         restarted = "「フルアクセス」で再起動しました",

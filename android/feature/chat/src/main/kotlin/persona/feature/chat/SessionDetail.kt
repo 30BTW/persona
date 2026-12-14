@@ -48,6 +48,7 @@ internal fun sessionWithDetail(row: Session, previous: Session?, info: SessionIn
         },
         effort = row.effort ?: read?.effort ?: info?.effort ?: held?.effort,
         model = row.model ?: read?.model ?: info?.model ?: held?.model,
+        requestedModel = row.requestedModel ?: read?.requestedModel ?: held?.requestedModel,
         efforts = row.efforts.ifEmpty { if (read != null) read.efforts else held?.efforts.orEmpty() },
         serviceTier = row.serviceTier ?: if (read != null) read.serviceTier else held?.serviceTier,
         serviceTiers = row.serviceTiers.ifEmpty { if (read != null) read.serviceTiers else held?.serviceTiers.orEmpty() },

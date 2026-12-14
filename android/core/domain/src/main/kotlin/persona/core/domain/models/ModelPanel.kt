@@ -127,6 +127,8 @@ sealed interface PanelNote {
     data class Pending(val provider: String) : PanelNote
     /** "Switching engines rebuilds context and may lose content". */
     data object Engine : PanelNote
+    /** "Takes effect on next start" (stopped Claude Code terminal session, #28559). */
+    data object NextStart : PanelNote
 }
 
 /** Where favorites, recent setups and customizations are kept apart: an Agent's providers are not a Persona chat's. */

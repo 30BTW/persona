@@ -115,7 +115,11 @@ fun JModelPanel(
     JSheet(onDismiss = onDismiss, showDragHandle = true, contentPadding = Tokens.Space.flush) {
         val open = customizing?.let { key -> rows.firstOrNull { it.key == key } }
         if (open != null) {
+            val effortNote = if (state.note == PanelNote.NextStart && onApplyCurrent != null && open.current) {
+                words.note(PanelNote.NextStart)
+            } else null
             SetupPage(open, prefs, onPrefs, words, live = onApplyCurrent != null && open.current, starting = state.starting,
+                effortNote = effortNote,
                 onApplyCurrent = onApplyCurrent,
                 onApplySpeed = if (open.current) onApplySpeed else null, speedApplying = speedApplying,
                 extra = if (open.current) currentExtra else null, onBack = { customizing = null })
@@ -128,9 +132,18 @@ fun JModelPanel(
         Column(Modifier.padding(horizontal = pagePadding), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             JSearchField(query, { query = it }, stringResource(R.string.designsystem_modelpanel_search))
             state.note?.let { note ->
-                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.sm)) {
-                    JIcon(PhIcons.Warning, null, size = Tokens.Size.markS, tint = PersonaTheme.palette.cautionText)
-                    Text(words.note(note), style = PersonaTheme.type.micro, color = PersonaTheme.palette.cautionText)
+                if (note is PanelNote.NextStart) {
+                    Text(
+                        words.note(note),
+                        Modifier.testTag("model-panel-next-start"),
+                        style = PersonaTheme.type.micro,
+                        color = PersonaTheme.palette.ink2,
+                    )
+                } else {
+                    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.sm)) {
+                        JIcon(PhIcons.Warning, null, size = Tokens.Size.markS, tint = PersonaTheme.palette.cautionText)
+                        Text(words.note(note), style = PersonaTheme.type.micro, color = PersonaTheme.palette.cautionText)
+                    }
                 }
             }
             state.busy?.let { Text(words.reason(it), style = PersonaTheme.type.micro, color = PersonaTheme.palette.ink2) }
@@ -409,6 +422,7 @@ private const val DIMMED = 0.5f
 @Composable
 private fun SetupPage(
     row: PanelRow, prefs: PanelPrefs, onPrefs: (PanelPrefs) -> Unit, words: ModelPanelWords, live: Boolean, starting: Boolean,
+    effortNote: String? = null,
     onApplyCurrent: ((String) -> Unit)?, onApplySpeed: ((String) -> Unit)?, speedApplying: Boolean,
     extra: (@Composable () -> Unit)?, onBack: () -> Unit,
 ) {
@@ -476,6 +490,9 @@ private fun SetupPage(
                         )
                     }
                 }
+            }
+            effortNote?.takeIf(String::isNotBlank)?.let {
+                Text(it, style = PersonaTheme.type.micro, color = palette.ink3)
             }
         }
         val speedAction: ((String) -> Unit)? = when {

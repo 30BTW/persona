@@ -612,7 +612,7 @@ data class ModeChange(
     val kind: String = "",
     val from: String? = null,
     val to: String? = null,
-    /** For set: now, restart when it takes effect after this turn, or empty from an older node. */
+    /** For set: now, restart when it takes effect after this turn, resume when saved for next start, or empty from an older node. */
     val applied: String? = null,
     /** Who asked: device, hub or extension. */
     @SerialName("actor_kind") val actorKind: String? = null,

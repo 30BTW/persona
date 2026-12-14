@@ -15,6 +15,7 @@
     <string name="chat_action_muted">Notifications muted</string>
     <string name="chat_action_unmuted">Notifications on</string>
     <string name="chat_action_modes_updated">Settings updated</string>
+    <string name="chat_action_modes_saved_next_start">Saved. Takes effect on next start.</string>
     <string name="chat_action_closed">Agent closed</string>
     <string name="chat_action_attached">Attached live</string>
     <string name="chat_action_deleted">Chat deleted</string>

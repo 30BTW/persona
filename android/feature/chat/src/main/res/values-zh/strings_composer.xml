@@ -51,6 +51,7 @@
     <string name="chat_modes_bypass_restart">这一轮结束后将重启会话以生效，对话接着进行</string>
     <string name="chat_modes_bypass_pending">这一轮结束后会重启会话，切到完全访问</string>
     <string name="chat_modes_bypass_next_message">从下一条消息起生效</string>
+    <string name="chat_modes_next_start">下次启动时生效</string>
     <string name="chat_layout_attach_local">从此设备添加附件</string>
     <string name="chat_layout_reference_file">引用文件</string>
     <string name="chat_layout_reference_session">引用会话</string>

@@ -423,4 +423,49 @@ class AgentModelPanelTest {
             AgentModelPanel.busy(waitingWithoutFlag.copy(status = "blocked", state = "needs_you")),
         )
     }
+
+    @Test fun stoppedClaudeTerminalSessionAllowsModelAndEffortForNextStartWithoutLauncherSwitch() {
+        val stopped = agent.copy(
+            status = "offline",
+            state = "offline",
+            capabilities = SessionCapabilities(read = true, terminal = true),
+        )
+        assertTrue(AgentModelPanel.canSwitchModel(stopped))
+        assertEquals(true to true, AgentModelPanel.switches(stopped))
+        assertFalse(AgentModelPanel.switchesLauncher(stopped, switching))
+        assertFalse(AgentModelPanel.switchesEngine(stopped, setOf(AgentModelPanel.ENGINE_SWITCH)))
+
+        val panel = AgentModelPanel.panel(stopped, launchers, ::read, switching)
+        assertEquals(PanelNote.NextStart, panel.state.note)
+        assertNull(panel.providers.first { it.id == "example" }.unavailable)
+        assertEquals(PanelReason.OtherProvider, panel.providers.first { it.id == "work" }.unavailable)
+        assertEquals(
+            listOf(ModeStep.Model("sonnet"), ModeStep.Effort("low")),
+            AgentModelPanel.pickPlan(stopped, PanelConfig("example", "sonnet", "low"), { lists[it] }, switching),
+        )
+        assertNull(AgentModelPanel.pickPlan(stopped, PanelConfig("work", "glm-5.3"), { lists[it] }, switching))
+
+        // Partial and full capability refusals are honored.
+        val noModel = stopped.copy(capabilities = SessionCapabilities(read = true, terminal = true, model = false))
+        assertFalse(AgentModelPanel.canSwitchModel(noModel))
+        assertEquals(false to true, AgentModelPanel.switches(noModel))
+        val noModes = stopped.copy(capabilities = SessionCapabilities(read = true, terminal = true, modes = false))
+        assertEquals(true to false, AgentModelPanel.switches(noModes))
+        val neither = stopped.copy(capabilities = SessionCapabilities(read = true, terminal = true, modes = false, model = false))
+        assertEquals(false to false, AgentModelPanel.switches(neither))
+
+        // Non-Claude, desktop, sourced, assistant, and archived stopped sessions remain non-editable.
+        val blocked = listOf(
+            stopped.copy(agent = "codex", sourceKind = "codex_history"),
+            stopped.copy(agent = "codex"),
+            stopped.copy(agentSurface = "desktop"),
+            stopped.copy(sourceKind = "runtime"),
+            stopped.copy(assistant = true),
+            stopped.copy(archived = true),
+        )
+        for (other in blocked) {
+            assertFalse("expected canSwitchModel=false for $other", AgentModelPanel.canSwitchModel(other))
+            assertEquals(false to false, AgentModelPanel.switches(other))
+        }
+    }
 }

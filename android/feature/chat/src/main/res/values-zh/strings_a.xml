@@ -15,6 +15,7 @@
     <string name="chat_action_muted">已屏蔽通知</string>
     <string name="chat_action_unmuted">已开启通知</string>
     <string name="chat_action_modes_updated">已更新设置</string>
+    <string name="chat_action_modes_saved_next_start">已保存，下次启动时生效</string>
     <string name="chat_action_closed">已关闭 Agent</string>
     <string name="chat_action_attached">已实时接入</string>
     <string name="chat_action_deleted">已删除对话</string>

@@ -15,6 +15,7 @@
     <string name="chat_action_muted">通知をミュートしました</string>
     <string name="chat_action_unmuted">通知をオンにしました</string>
     <string name="chat_action_modes_updated">設定を更新しました</string>
+    <string name="chat_action_modes_saved_next_start">保存しました。次回起動時に反映されます</string>
     <string name="chat_action_closed">エージェントを閉じました</string>
     <string name="chat_action_attached">リアルタイム接続しました</string>
     <string name="chat_action_deleted">チャットを削除しました</string>

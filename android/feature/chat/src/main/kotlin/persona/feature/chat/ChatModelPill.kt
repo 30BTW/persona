@@ -61,6 +61,7 @@ import persona.core.domain.models.PillSetup
 import persona.core.domain.models.PillView
 import persona.core.domain.models.SessionSpeed
 import persona.core.domain.models.SpeedOption
+import persona.core.domain.sort.isStoppedAgent
 import java.io.IOException
 import java.util.UUID
 
@@ -268,6 +269,7 @@ internal fun panelWords(res: Resources, names: Map<String, String> = emptyMap())
             when (note) {
                 is PanelNote.Pending -> res.getString(R.string.chat_modelpanel_pending_note, note.provider)
                 PanelNote.Engine -> res.getString(R.string.chat_modelpanel_engine_note)
+                PanelNote.NextStart -> res.getString(R.string.chat_modes_next_start)
             }
         },
         mark = { mark(it) },
@@ -408,13 +410,13 @@ internal fun AgentModelPill(
         is ModeStep.Speed -> ChatAction.Modes(serviceTier = s.serviceTier)
         is ModeStep.Launcher -> ChatAction.Modes(launcher = s.launcher, from = s.from, model = s.model, effort = s.effort)
     }
+    val latest by rememberUpdatedState(session)
     fun run(steps: List<ModeStep>, done: (Boolean) -> Unit) {
         if (steps.isEmpty()) return done(true)
         if (!state.available) return done(false)
-        state.run(session, step(steps.first())) { ok -> if (ok) run(steps.drop(1), done) else done(false) }
+        state.run(latest, step(steps.first())) { ok -> if (ok) run(steps.drop(1), done) else done(false) }
     }
     var ultracodeAsk by remember(session.key) { mutableStateOf<Ultracode.Ask?>(null) }
-    val latest by rememberUpdatedState(session)
     LaunchedEffect(session, ultracodeAsk) { ultracodeAsk?.let { ask -> if (Ultracode.spent(session, ask)) ultracodeAsk = null } }
     var ask by remember(session.key) { mutableStateOf<Pair<PanelConfig, ModeStep.Launcher>?>(null) }
     val running = isRunningSession(session)
@@ -536,7 +538,7 @@ internal fun EngineSwitchConfirmation(onDismiss: () -> Unit, confirmEnabled: Boo
 
 /** Whether [session] is an active running chat whose effort carry-over notice applies (#26575 #5). */
 internal fun isRunningSession(session: Session?): Boolean =
-    session != null && session.isLive && !session.isArchivedAgent && (!session.assistant || !session.agent.isNullOrBlank())
+    session != null && session.isLive && !session.isStoppedAgent && !session.isArchivedAgent && (!session.assistant || !session.agent.isNullOrBlank())
 
 /** Localized effort-not-kept notice for an actually applied switch on a running chat; null otherwise. */
 private fun effortNotKeptMessage(

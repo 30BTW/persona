@@ -35,9 +35,23 @@ sealed interface ChatAction {
 
 sealed interface ChatActionResult {
     data object Done : ChatActionResult
+    /** A `POST …/modes` response that reported how the change was applied (`"now"`, `"restart"`, `"resume"`). */
+    data class ModesDone(val applied: String) : ChatActionResult
     data object Unknown : ChatActionResult
     data class Failed(val reason: CoreText, val cause: Throwable? = null) : ChatActionResult
+
+    companion object {
+        const val APPLIED_NOW = "now"
+        const val APPLIED_RESTART = "restart"
+        const val APPLIED_RESUME = "resume"
+    }
 }
+
+val ChatActionResult.isDone: Boolean
+    get() = this is ChatActionResult.Done || this is ChatActionResult.ModesDone
+
+val ChatActionResult.modesApplied: String?
+    get() = (this as? ChatActionResult.ModesDone)?.applied
 
 /** Scope one instance to the paired hub. Unknown operations must be verified before another of the same kind. */
 interface ChatActions {

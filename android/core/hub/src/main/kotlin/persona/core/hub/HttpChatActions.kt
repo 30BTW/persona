@@ -62,7 +62,7 @@ class HttpChatActions internal constructor(
     override suspend fun execute(session: Session, action: ChatAction): ChatActionResult = lock.withLock {
         val key = session.key to kind(action)
         uncertain[key]?.let { previous ->
-            if (verifyLocked(session, previous) != ChatActionResult.Done) return@withLock ChatActionResult.Unknown
+            if (!verifyLocked(session, previous).isDone) return@withLock ChatActionResult.Unknown
             if (previous == action) return@withLock ChatActionResult.Done
         }
         var sent = false
@@ -108,11 +108,12 @@ class HttpChatActions internal constructor(
             val method = when (action) { is ChatAction.Mute -> "PUT"; ChatAction.Delete -> "DELETE"; else -> "POST" }
             val send = if (action is ChatAction.Modes && action.serviceTier != null) slow else request
             sent = true
-            send(path, method,
-                if (action == ChatAction.Delete) null else payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).use {
-                if (!it.isSuccessful) throw HubFailure.from(it)
+            val applied = send(path, method,
+                if (action == ChatAction.Delete) null else payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).use { response ->
+                if (!response.isSuccessful) throw HubFailure.from(response)
+                if (action is ChatAction.Modes) parseModesApplied(response.body?.string()) else null
             }
-            ChatActionResult.Done
+            if (applied != null) ChatActionResult.ModesDone(applied) else ChatActionResult.Done
         } catch (error: CancellationException) {
             if (sent) uncertain[key] = action
             throw error
@@ -620,7 +621,7 @@ internal fun modesApplied(current: Session, action: ChatAction.Modes): Boolean {
             pending.effort.orEmpty() == action.effort.orEmpty()
     }
     return (action.launcher == null || current.pendingSwitch == null) &&
-        (action.model == null || current.model.equals(action.model, ignoreCase = true)) &&
+        (action.model?.let { modelMatches(current, it) } != false) &&
         // a queued bypass restart keeps the running mode with bypassPending; cancelling it clears bypassPending
         (action.permissionMode == null ||
             (action.permissionMode == "bypassPermissions" && current.bypassPending) ||
@@ -630,6 +631,20 @@ internal fun modesApplied(current: Session, action: ChatAction.Modes): Boolean {
         (action.ultracode == null || current.ultracode == action.ultracode || current.ultracodePending) &&
         (action.dismissUltracodeLost == null || current.ultracodeLostAt == null) &&
         (action.serviceTier?.let { sameSpeedTier(current.serviceTier, it) } != false)
+}
+
+private fun parseModesApplied(body: String?): String? {
+    val text = body?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    val obj = runCatching { JsonCodec.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
+    return (obj["applied"] as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+}
+
+private fun modelMatches(current: Session, requested: String): Boolean {
+    if (requested.equals("default", ignoreCase = true)) {
+        return current.requestedModel == "" || current.model.equals(requested, ignoreCase = true)
+    }
+    return current.requestedModel.equals(requested, ignoreCase = true) ||
+        current.model.equals(requested, ignoreCase = true)
 }
 
 private fun canonicalSpeedTier(tier: String?): String = when (tier?.trim()?.lowercase()) {

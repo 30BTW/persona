@@ -515,7 +515,7 @@ class HubChatRepository(
     private suspend fun recordAction(session: Session, action: ChatAction, result: ChatActionResult, verified: Boolean = false) {
         update(session.key) { entry ->
             if (entry.previousSession == null) entry.previousSession = session
-            if (result == ChatActionResult.Done) when (action) {
+            if (result.isDone) when (action) {
                 ChatAction.Interrupt -> entry.stopRequested = !verified
                 ChatAction.Close -> entry.closeConfirmed = true
                 else -> Unit

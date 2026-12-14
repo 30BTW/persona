@@ -39,7 +39,7 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
         object : ChatActions by delegate {
             private fun confirmed(session: persona.core.contracts.Session, action: ChatAction, result: ChatActionResult): ChatActionResult {
                 // Closed or deleted: the chat and its routes go (AppNavigator.sessionClosed).
-                if ((action == ChatAction.Close || action == ChatAction.Delete) && result == ChatActionResult.Done) {
+                if ((action == ChatAction.Close || action == ChatAction.Delete) && result.isDone) {
                     closed = true
                     onClosed(session.key)
                 }

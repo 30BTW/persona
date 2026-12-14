@@ -709,4 +709,60 @@ class HttpChatActionsTest {
         assertTrue((blank as ChatActionResult.Failed).cause is IllegalArgumentException)
         assertEquals(1, slowCalls)
     }
+
+    @Test fun modesResponseParsesAppliedResumeAndRemainsCompatibleWithOlderHubs() = runBlocking {
+        MockWebServer().use { server ->
+            val actions = actions(server)
+            val stopped = Session(
+                machineId = "m",
+                sessionId = "s-stopped",
+                agent = "claude",
+                status = "offline",
+                permissionMode = "default",
+                capabilities = SessionCapabilities(read = true, terminal = true),
+            )
+
+            server.enqueue(MockResponse().setBody("""{"ok":true,"applied":"resume","changed":true}"""))
+            val resumed = actions.execute(stopped, ChatAction.Modes(permissionMode = "bypassPermissions", model = "claude-opus-4-6", effort = "high"))
+            assertEquals(ChatActionResult.ModesDone(ChatActionResult.APPLIED_RESUME), resumed)
+            assertTrue(resumed.isDone)
+            assertEquals("resume", resumed.modesApplied)
+            val body = JsonCodec.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+            assertEquals("bypassPermissions", body["permission_mode"]?.jsonPrimitive?.content)
+            assertEquals("claude-opus-4-6", body["model"]?.jsonPrimitive?.content)
+            assertEquals("high", body["effort"]?.jsonPrimitive?.content)
+
+            // Other explicit applied values are preserved as ModesDone.
+            server.enqueue(MockResponse().setBody("""{"ok":true,"applied":"restart"}"""))
+            assertEquals(ChatActionResult.ModesDone(ChatActionResult.APPLIED_RESTART), actions.execute(stopped, ChatAction.Modes(permissionMode = "bypassPermissions")))
+            server.takeRequest()
+
+            // Older hubs omitting `applied` or returning empty JSON stay ChatActionResult.Done.
+            for (raw in listOf("{}", """{"ok":true}""", """{"ok":true,"applied":""}""", "")) {
+                server.enqueue(MockResponse().setBody(raw))
+                val compat = actions.execute(stopped, ChatAction.Modes(effort = "medium"))
+                assertEquals(ChatActionResult.Done, compat)
+                assertTrue(compat.isDone)
+                assertNull(compat.modesApplied)
+                server.takeRequest()
+            }
+        }
+
+        // Verification (`modesApplied`) reconciles stopped sessions using `requestedModel`, `default` -> `""`, and cleared `bypassPending`.
+        val savedStopped = Session(
+            machineId = "m",
+            sessionId = "s-stopped",
+            agent = "claude",
+            status = "offline",
+            permissionMode = "bypassPermissions",
+            bypassPending = false,
+            model = "claude-sonnet-4-5",
+            requestedModel = "claude-opus-4-6",
+            effort = "high",
+        )
+        assertTrue(modesApplied(savedStopped, ChatAction.Modes(permissionMode = "bypassPermissions", model = "claude-opus-4-6", effort = "high")))
+        assertFalse(modesApplied(savedStopped.copy(bypassPending = true), ChatAction.Modes(permissionMode = "plan")))
+        assertTrue(modesApplied(savedStopped.copy(requestedModel = ""), ChatAction.Modes(model = "default")))
+        assertFalse(modesApplied(savedStopped, ChatAction.Modes(model = "default")))
+    }
 }

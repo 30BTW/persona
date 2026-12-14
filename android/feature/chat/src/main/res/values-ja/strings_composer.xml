@@ -51,6 +51,7 @@
     <string name="chat_modes_bypass_restart">このターンが終わるとセッションを再起動して適用します。会話はそのまま続きます</string>
     <string name="chat_modes_bypass_pending">このターンが終わるとセッションを再起動してフルアクセスに切り替えます</string>
     <string name="chat_modes_bypass_next_message">次のメッセージから適用されます</string>
+    <string name="chat_modes_next_start">次回起動時に反映されます</string>
     <string name="chat_layout_attach_local">このデバイスから添付</string>
     <string name="chat_layout_reference_file">ファイルを参照</string>
     <string name="chat_layout_reference_session">会話を参照</string>

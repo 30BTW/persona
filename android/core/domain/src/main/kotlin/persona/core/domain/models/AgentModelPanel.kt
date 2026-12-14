@@ -11,8 +11,11 @@ import persona.core.contracts.api.launcherExplicitModel
 import persona.core.contracts.generated.ReasonBackground
 import persona.core.domain.sort.canChangeEffortOnly
 import persona.core.domain.sort.canChangeModes
+import persona.core.domain.sort.canConfigureStoppedClaudeModes
 import persona.core.domain.sort.canSend
 import persona.core.domain.sort.hasSource
+import persona.core.domain.sort.isStoppedAgent
+import persona.core.domain.sort.stoppedClaudeModes
 import java.util.Locale
 
 /** One launcher's model list as read: [read] once an answer came ([list] null from an older hub without lists). */
@@ -114,12 +117,17 @@ object AgentModelPanel {
      * the user's own (the node types `/model`).
      */
     fun canSwitchModel(s: Session): Boolean {
-        if (s.assistant || !s.canSend || s.agentState == AgentState.Offline || !s.isLive) return false
+        if (s.assistant) return false
+        if (s.stoppedClaudeModes) return s.capabilities?.model != false
+        if (!s.canSend || s.agentState == AgentState.Offline || !s.isLive) return false
         return s.capabilities?.model ?: (!s.hasSource && s.isClaude)
     }
 
     /** What the pill and the panel can change now: its model, its effort. Neither: the pill is a label. */
-    fun switches(s: Session): Pair<Boolean, Boolean> = canSwitchModel(s) to (s.isLive && (s.canChangeModes || s.canChangeEffortOnly))
+    fun switches(s: Session): Pair<Boolean, Boolean> {
+        if (s.stoppedClaudeModes) return canSwitchModel(s) to s.canConfigureStoppedClaudeModes
+        return canSwitchModel(s) to (s.isLive && (s.canChangeModes || s.canChangeEffortOnly))
+    }
 
     /**
      * Working only because background commands wait (aligned with Web `backgroundWaiting` in `web/src/lib/format.ts`):
@@ -148,12 +156,13 @@ object AgentModelPanel {
      * of its own.
      */
     fun switchesLauncher(s: Session, features: Set<String>): Boolean =
-        LAUNCHER_SWITCH in features && !s.hasSource && engine(s) == "claude" && canSwitchModel(s)
+        LAUNCHER_SWITCH in features && !s.hasSource && engine(s) == "claude" && s.isLive &&
+            s.agentState != AgentState.Offline && !s.isStoppedAgent && canSwitchModel(s)
 
     /** The handoff needs a live terminal the node drives, excluding assistant, runtime and app-server sessions. */
     fun switchesEngine(s: Session, features: Set<String>): Boolean =
         ENGINE_SWITCH in features && !s.assistant && !s.archived && !s.awaitingFirstMessage && !s.hasSource && s.isLive &&
-            s.spaceKind != "codex_app" && s.agentState != AgentState.Offline && !s.paneId.isNullOrBlank() && s.canSend &&
+            !s.isStoppedAgent && s.spaceKind != "codex_app" && s.agentState != AgentState.Offline && !s.paneId.isNullOrBlank() && s.canSend &&
             s.capabilities?.send != false && when (engine(s)) {
                 "claude" -> canSwitchModel(s)
                 "codex" -> true
@@ -324,7 +333,8 @@ object AgentModelPanel {
             // the models that switch at once: the session's own launcher's
             recommended = if (modelSwitch) listOf(own) else emptyList(),
             busy = if (modelSwitch || switching) busy(s) else null,
-            note = ps?.let { if (!it.agent.isNullOrEmpty() && engineId(it.agent) != engine) PanelNote.Engine else PanelNote.Pending(providerName(it.launcher, all)) },
+            note = ps?.let { if (!it.agent.isNullOrEmpty() && engineId(it.agent) != engine) PanelNote.Engine else PanelNote.Pending(providerName(it.launcher, all)) }
+                ?: PanelNote.NextStart.takeIf { s.stoppedClaudeModes },
         )
         return PanelData(providers, state)
     }
