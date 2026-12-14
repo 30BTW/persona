@@ -182,16 +182,15 @@ func TestTracksAPI(t *testing.T) {
 	}
 
 	// Only the user writes.
-	for _, role := range []string{"scoped"} {
-		for _, req := range [][3]string{
-			{http.MethodPost, "/api/v1/assistant/tracks", `{"slug":"qa-plain","kind":"space","title":"QA plain"}`},
-			{http.MethodPut, "/api/v1/assistant/tracks/qa-plain", `{"revision":1,"title":"x"}`},
-			{http.MethodPost, "/api/v1/assistant/track-kinds", `{"slug":"qa-kind","title":"QA","config":{}}`},
-			{http.MethodPut, "/api/v1/assistant/track-kinds/qa-kind", `{"revision":1}`},
-		} {
-			if w := serveAs(s, role, req[0], req[1], req[2]); w.Code != http.StatusForbidden {
-				t.Errorf("%s %s %s: %d, want 403", role, req[0], req[1], w.Code)
-			}
+	for _, req := range [][3]string{
+		{http.MethodPost, "/api/v1/assistant/tracks", `{"slug":"qa-plain","kind":"space","title":"QA plain"}`},
+		{http.MethodPut, "/api/v1/assistant/spaces/qa-plain/supervisor", `{"conversation_id":"lead"}`},
+		{http.MethodPut, "/api/v1/assistant/tracks/qa-plain", `{"revision":1,"title":"x"}`},
+		{http.MethodPost, "/api/v1/assistant/track-kinds", `{"slug":"qa-kind","title":"QA","config":{}}`},
+		{http.MethodPut, "/api/v1/assistant/track-kinds/qa-kind", `{"revision":1}`},
+	} {
+		if w := serveAs(s, "scoped", req[0], req[1], req[2]); w.Code != http.StatusForbidden {
+			t.Errorf("%s %s: %d, want 403", req[0], req[1], w.Code)
 		}
 	}
 
@@ -205,12 +204,8 @@ func TestTracksAPI(t *testing.T) {
 	if e, _ := s.trackEntryOf(ctx, "qa-plain"); e.DirName != "tracks/qa-plain" {
 		t.Errorf("qa-plain's directory = %q", e.DirName)
 	}
-	for _, body := range []string{
-		`{"slug":"qa-plain","kind":"space","title":"Again"}`,
-	} {
-		if w := serve(s, http.MethodPost, "/api/v1/assistant/tracks", body); w.Code != http.StatusConflict {
-			t.Errorf("%s: %d, want 409", body, w.Code)
-		}
+	if w := serve(s, http.MethodPost, "/api/v1/assistant/tracks", `{"slug":"qa-plain","kind":"space","title":"Again"}`); w.Code != http.StatusConflict {
+		t.Errorf("duplicate space: %d, want 409", w.Code)
 	}
 	for _, body := range []string{
 		`{"slug":"health","kind":"space","title":"Health again"}`,

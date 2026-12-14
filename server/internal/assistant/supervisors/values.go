@@ -2,6 +2,7 @@ package supervisors
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/nwverse/persona/server/internal/domainkit/fail"
 	"github.com/nwverse/persona/server/internal/domainkit/outcome"
@@ -21,7 +22,7 @@ func ParseConversationID(raw string) (out outcome.Of[ConversationID, Fail]) {
 
 // conversationIDRule adds what is wrong with raw as a conversation id to parts.
 func conversationIDRule(parts []fail.Invalid, raw string) []fail.Invalid {
-	return wrong(parts, strings.TrimSpace(raw) != "", "supervisors.conversation.empty", "conversation")
+	return wrong(parts, raw != "" && strings.IndexFunc(raw, unicode.IsSpace) < 0, "supervisors.conversation.empty", "conversation")
 }
 
 // Wire is the conversation id as the wire carries it. Adapters only.

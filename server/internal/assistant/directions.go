@@ -173,6 +173,7 @@ func nameOf(d *direction, title string, pn map[string]string, ok bool) string {
 }
 
 type directionBook struct {
+	seats      supervisionstore.Cache
 	mu         sync.Mutex
 	loaded     bool
 	m          map[string]*direction // by leader conversation id
@@ -250,6 +251,7 @@ func (s *Service) saveDirectionsCheckedLocked(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	defer s.directions.seats.Invalidate()
 	return st.PutSetting(ctx, directionsKey, s.directions.m)
 }
 
@@ -618,31 +620,17 @@ func (s *Service) directionList(ctx context.Context) ([]leaderView, error) {
 		}
 	} else {
 		for id, term := range terms {
-			d := direction{Name: term.Name, Notes: term.Notes, MachineID: term.MachineID, At: *term.CreatedAt}
+			var d direction
 			if detail := b.m[id]; detail != nil {
 				d = *detail
 			}
-			d.EndedAt = term.EndedAt
+			d.Name, d.Notes, d.MachineID, d.At, d.EndedAt = term.Name, term.Notes, term.MachineID, term.CreatedAt, term.EndedAt
+			d.Outside = (*directionOutside)(term.Binding)
 			list = append(list, directionLeaderView(id, &d, titles[id].title, pnames, pok))
 		}
 	}
 	b.mu.Unlock()
-	slices.SortFunc(list, func(a, b leaderView) int {
-		if a.Ended != b.Ended {
-			return cond(a.Ended, 1, -1)
-		}
-		if !a.Ended {
-			ra, oka := rank[a.ID]
-			rb, okb := rank[b.ID]
-			if oka != okb {
-				return cond(oka, -1, 1)
-			}
-			if oka && ra != rb {
-				return cmp.Compare(ra, rb)
-			}
-		}
-		return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID))
-	})
+	supervisionstore.SortLeaders(list, rank, func(v leaderView) (string, bool, time.Time) { return v.ID, v.Ended, v.At })
 	return list, nil
 }
 

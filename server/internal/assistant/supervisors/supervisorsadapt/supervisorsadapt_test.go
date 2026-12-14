@@ -12,7 +12,7 @@ import (
 // records a real store holds, written as json.Marshal writes them.
 var fixtures = []string{
 	`{"id":"lead-space-1","scope":"space","space_slug":"space-alpha"}`,
-	`{"id":"conversation 1","scope":"direction"}`,
+	`{"id":"conversation-1","scope":"direction"}`,
 }
 
 func TestFixturesReplayUnchanged(t *testing.T) {
@@ -33,7 +33,7 @@ func TestFixturesReplayUnchanged(t *testing.T) {
 }
 
 func TestRestoreRefusesWhatTheStoreCannotHold(t *testing.T) {
-	r := supervisorsadapt.Record{ID: "conversation 1", Scope: "from a newer peer"}
+	r := supervisorsadapt.Record{ID: "conversation-1", Scope: "from a newer peer"}
 	got := domaintest.Fails(t, supervisorsadapt.Restore(r))
 	if want := "invalid supervisors.seat.no_scope scope"; got != want {
 		t.Errorf("got %q, want %q", got, want)

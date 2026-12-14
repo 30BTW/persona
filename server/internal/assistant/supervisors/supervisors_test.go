@@ -12,7 +12,7 @@ import (
 // someConversationID is a valid conversation id.
 func someConversationID(t *testing.T) supervisors.ConversationID {
 	t.Helper()
-	return domaintest.Ok(t, supervisors.ParseConversationID("conversation 1"))
+	return domaintest.Ok(t, supervisors.ParseConversationID("conversation-1"))
 }
 
 // raises fails the test unless do raises the defect want ("<op>: <cause>").

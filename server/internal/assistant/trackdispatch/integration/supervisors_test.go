@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
@@ -61,19 +62,26 @@ func TestSupervisorRoutes(t *testing.T) {
 	body := request("PUT", tracks+"/space-alpha", `{"revision":1,"config_override":{"supervisor":"lead-space-1"}}`, 200)
 	var track assistantwire.Track
 	check(json.Unmarshal([]byte(body), &track))
-	if track.Supervisor != "lead-space-1" {
-		t.Fatal(body)
+	assertSupervisor := func(track assistantwire.Track, id string) {
+		t.Helper()
+		want := assistantwire.TrackSupervisor{ConversationID: id, Name: "Alpha", State: "active"}
+		if track.Supervisor == nil || *track.Supervisor != want {
+			t.Fatalf("supervisor: got %+v, want %+v", track.Supervisor, want)
+		}
 	}
+	assertSupervisor(track, "lead-space-1")
 	rows, err := store.Tracks(ctx)
 	check(err)
 	if strings.Contains(string(rows[0].ConfigOverride), "supervisor") {
 		t.Fatal("legacy key persisted")
 	}
 	request("PUT", path, assign, 200)
-	body = request("GET", tracks, "", 200)
-	if !strings.Contains(body, `"supervisor":"side-1"`) {
-		t.Fatal(body)
-	}
+	assertSupervisor(findTrack(t, service, "space-alpha"), "side-1")
+	// A second writer records the external origin after the service cached its origin book.
+	var origins webpublishadapt.ExternalAgentOriginStore
+	check(origins.Record(ctx, store, t.Logf, "node-a", assistantwire.AgentExternalOriginParams{MachineID: "node-a", SessionID: "lead-space-1", Role: assistantwire.AgentExternalRoleScoped}))
+	request("PUT", path, `{"conversation_id":"lead-space-1"}`, 409)
+	assertSupervisor(findTrack(t, service, "space-alpha"), "side-1")
 	const leaders = "/api/v1/assistant/leaders"
 	for query, want := range map[string]int{"": 1, "?scope=direction": 1, "?scope=space": 1, "?scope=all": 2} {
 		body = request("GET", leaders+query, "", 200)
@@ -89,6 +97,14 @@ func TestSupervisorRoutes(t *testing.T) {
 		}
 	}
 	request("GET", leaders+"?scope=other", "", 400)
+	request("PUT", tracks+"/space-alpha", `{"revision":2,"archived":true}`, 200)
+	if got := findTrack(t, service, "space-alpha"); !got.Archived || got.Supervisor != nil {
+		t.Fatalf("archived track: %+v", got)
+	}
+	request("PUT", path, assign, 409)
+	request("PUT", path, `{"conversation_id":""}`, 200)
+	request("PUT", tracks+"/space-alpha", `{"revision":3,"archived":false,"config_override":{"supervisor":"side-1"}}`, 200)
+	assertSupervisor(findTrack(t, service, "space-alpha"), "side-1")
 	request("PUT", path, `{"conversation_id":""}`, 200)
 	if body = request("GET", tracks, "", 200); strings.Contains(body, `"supervisor":`) {
 		t.Fatal(body)

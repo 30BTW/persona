@@ -84,10 +84,10 @@ func (role Role) CanGovern(self ConversationID, jurisdiction Space, t Target) bo
 		return true
 	case RoleLeader():
 		if jurisdiction != (Space{}) {
-			return jurisdiction == t.space
+			return owned || jurisdiction == t.space
 		}
 		return owned || (t.space == Space{} && t.supervisor == ConversationID{})
-	case RoleSide():
+	case RoleSide(), RoleBackground():
 		return owned
 	}
 	return false

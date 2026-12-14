@@ -1,11 +1,14 @@
 package supervisionstore
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/db"
@@ -43,6 +46,10 @@ func (d Directory) Migrate(ctx context.Context, warn func(string, error)) {
 		return
 	}
 	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			warn(row.Slug, err)
+			return
+		}
 		_, id, err := SplitOverride(row.ConfigOverride)
 		if err != nil {
 			id = new(string)
@@ -97,20 +104,24 @@ func Leaders[T any](d Directory, w http.ResponseWriter, r *http.Request, directi
 			WriteError(w, err)
 			return
 		}
-		if scope != "all" {
+		if scope == "" {
 			apierr.WriteJSON(w, map[string]any{"leaders": list})
 			return
 		}
 		for _, item := range list {
 			raw, err := json.Marshal(item)
 			var record map[string]json.RawMessage
-			if err != nil || json.Unmarshal(raw, &record) != nil {
-				WriteError(w, ErrAssignment)
+			if err != nil || json.Unmarshal(raw, &record) != nil || record == nil {
+				WriteError(w, i18n.Err("http-status.unavailable"))
 				return
 			}
 			record["scope"] = json.RawMessage(`"direction"`)
 			out = append(out, record)
 		}
+	}
+	if scope == "direction" {
+		apierr.WriteJSON(w, map[string]any{"leaders": out})
+		return
 	}
 	spaces, err := d.Spaces(r.Context())
 	if err != nil {
@@ -118,7 +129,34 @@ func Leaders[T any](d Directory, w http.ResponseWriter, r *http.Request, directi
 		return
 	}
 	for _, item := range spaces {
-		out = append(out, item)
+		out = append(out, map[string]any{"id": item.ID, "scope": item.Scope, "space_slug": item.Space, "name": item.Name, "title": item.Name, "by": "", "at": item.CreatedAt, "notes_at": nil})
 	}
 	apierr.WriteJSON(w, map[string]any{"leaders": out})
+}
+
+func SortLeaders[T any](list []T, rank map[string]int, key func(T) (string, bool, time.Time)) {
+	slices.SortFunc(list, func(a, b T) int {
+		ai, ae, at := key(a)
+		bi, be, bt := key(b)
+		if ae != be {
+			if ae {
+				return 1
+			}
+			return -1
+		}
+		if !ae {
+			ra, oka := rank[ai]
+			rb, okb := rank[bi]
+			if !oka {
+				ra = len(rank)
+			}
+			if !okb {
+				rb = len(rank)
+			}
+			if ra != rb {
+				return cmp.Compare(ra, rb)
+			}
+		}
+		return cmp.Or(at.Compare(bt), cmp.Compare(ai, bi))
+	})
 }

@@ -66,7 +66,7 @@ func (s *Service) supervisionInstructionsWithRole(ctx context.Context, machine, 
 		return "", assistantwire.SupervisionRoleNone, nil
 	}
 	background := (id == cfg.BackgroundSupervisor && cfg.BackgroundSupervisorMachineID == machine) || s.isBackgroundCallerOn(ctx, machine, id)
-	leader := s.isLeader(ctx, id)
+	leader := s.supervisionRoleOf(ctx, id).IsLeader()
 	if !main && !background && !leader {
 		// Side chats genuinely supervise their own open tasks (#4669). Sharing the
 		// directory, a scheduled purpose, or the ability to plan is not a role.

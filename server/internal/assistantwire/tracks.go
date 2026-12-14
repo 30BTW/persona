@@ -167,22 +167,36 @@ type TrackSidebar struct {
 	Icon  string `json:"icon,omitempty"`
 }
 
+// TrackSupervisor is the current read-only assignment.
+type TrackSupervisor struct {
+	ConversationID string `json:"conversation_id"`
+	Name           string `json:"name"`
+	State          string `json:"state"`
+}
+
+func ActiveTrackSupervisor(id, name string) *TrackSupervisor {
+	if id == "" {
+		return nil
+	}
+	return &TrackSupervisor{ConversationID: id, Name: name, State: "active"}
+}
+
 // Track is one track as the user's apps see it: its kind and its effective config (the kind's, with what the track
 // sets).
 type Track struct {
-	Supervisor        string          `json:"supervisor,omitempty"`
-	Slug              string          `json:"slug"`
-	Kind              string          `json:"kind"`
-	Title             string          `json:"title"`
-	Icon              string          `json:"icon"`
-	Description       string          `json:"description"`
-	DefaultCategories []string        `json:"default_categories"`
-	Template          string          `json:"template"`
-	Config            TrackKindConfig `json:"config"`
-	Builtin           bool            `json:"builtin"`
-	Archived          bool            `json:"archived"`
-	Revision          int64           `json:"revision"`
-	DispatchEditable  bool            `json:"dispatch_editable,omitempty"`
+	Supervisor        *TrackSupervisor `json:"supervisor,omitempty"`
+	Slug              string           `json:"slug"`
+	Kind              string           `json:"kind"`
+	Title             string           `json:"title"`
+	Icon              string           `json:"icon"`
+	Description       string           `json:"description"`
+	DefaultCategories []string         `json:"default_categories"`
+	Template          string           `json:"template"`
+	Config            TrackKindConfig  `json:"config"`
+	Builtin           bool             `json:"builtin"`
+	Archived          bool             `json:"archived"`
+	Revision          int64            `json:"revision"`
+	DispatchEditable  bool             `json:"dispatch_editable,omitempty"`
 }
 
 // Tracks is GET /api/v1/assistant/tracks: every track, the built-in ones and archived ones included.

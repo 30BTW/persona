@@ -39,8 +39,16 @@ func TestSupervisorPolicy(t *testing.T) {
 			t.Fatal("reserved or occupied role")
 		}
 	}
-	if s.ValidateAssign(seat, s.RoleSide(), beta).IsOk() || s.RoleLeader().CanGovern(lead, alpha, s.NewTarget(beta, lead, lead)) {
+	if s.ValidateAssign(seat, s.RoleSide(), beta).IsOk() || s.RoleLeader().CanGovern(lead, alpha, s.NewTarget(beta, main, main)) {
 		t.Fatal("cross-space authority")
+	}
+	if !s.RoleLeader().CanGovern(lead, alpha, s.NewTarget(beta, side, lead)) || !s.RoleBackground().CanGovern(bg, alpha, s.NewTarget(beta, bg, side)) {
+		t.Fatal("owned work denied")
+	}
+	for _, raw := range []string{" a", "a ", "a b", "a\tb", "a\u2003b"} {
+		if s.ParseConversationID(raw).IsOk() {
+			t.Fatal(raw)
+		}
 	}
 	var home s.Space
 	var work s.Target

@@ -1302,6 +1302,7 @@ tasks.schedule       PUT /api/v1/assistant/placement/machine-verdicts
 -                    PUT /api/v1/assistant/saved-prompts/{id}
 -                    PUT /api/v1/assistant/segments
 leaders.write        PUT /api/v1/assistant/sessions/{mid}/{sid}/direction
+spaces               PUT /api/v1/assistant/spaces/{slug}/supervisor
 assistant.start_defaults PUT /api/v1/assistant/start-defaults
 -                    PUT /api/v1/assistant/tasks/{id}
 -                    PUT /api/v1/assistant/tool-visibility

@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,12 +43,11 @@ func (s *Service) trackRoutes() {
 	s.handle("PUT /api/v1/assistant/spaces/{slug}/supervisor", func(w http.ResponseWriter, r *http.Request) {
 		if spacesWriter(w, r) {
 			e, ok := s.trackEntryOf(r.Context(), r.PathValue("slug"))
-			if !ok || e.Archived || e.Builtin {
+			if !ok || e.Builtin {
 				apierr.Write(w, http.StatusNotFound, db.ErrTrackNotFound)
 				return
 			}
 			s.supervisors(r.Context()).Put(w, r)
-			s.tracksChanged()
 		}
 	})
 	s.handle("GET /api/v1/assistant/tracks", s.trackList)
@@ -67,7 +67,7 @@ func wireTrack(e trackEntry) assistantwire.Track {
 	if cats == nil {
 		cats = []string{}
 	}
-	return assistantwire.Track{Supervisor: e.Supervisor, Slug: e.Slug, Kind: e.Kind, Title: e.Title, Icon: e.Icon, Description: e.Description,
+	return assistantwire.Track{Supervisor: assistantwire.ActiveTrackSupervisor(e.Supervisor, cmp.Or(e.Title, e.Slug)), Slug: e.Slug, Kind: e.Kind, Title: e.Title, Icon: e.Icon, Description: e.Description,
 		DefaultCategories: cats, Template: e.Template, Config: e.Config, Builtin: e.Builtin, Archived: e.Archived, Revision: e.Revision,
 		DispatchEditable: trackdispatch.Editable(e.Slug, e.Builtin, e.Archived)}
 }
@@ -255,6 +255,9 @@ func (s *Service) trackChange(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.trackWriter(w)
 	if !ok {
 		return
+	}
+	if row.ArchivedAt != nil && lead == nil && supervisionstore.Persistent(st) {
+		lead = new(string)
 	}
 	if lead != nil {
 		row.Revision = in.Revision

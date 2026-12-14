@@ -39,7 +39,7 @@ type Track struct {
 func (d *DB) Tracks(ctx context.Context) ([]Track, error) {
 	rows, err := d.pool.Query(ctx, `SELECT slug, kind, title, icon, description, default_categories, template, config_override, dir_name, machine_id,
 		default_launcher, default_model, builtin, created_at, archived_at, revision,
- coalesce((SELECT conversation_id FROM assistant_supervisors WHERE scope='space' AND space_slug=assistant_tracks.slug AND ended_at IS NULL),'')
+ coalesce((SELECT conversation_id FROM assistant_supervisors WHERE assistant_tracks.archived_at IS NULL AND scope='space' AND space_slug=assistant_tracks.slug AND ended_at IS NULL),'')
 		FROM assistant_tracks ORDER BY slug`)
 	if err != nil {
 		return nil, err

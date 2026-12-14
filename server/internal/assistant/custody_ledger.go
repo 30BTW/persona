@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -10,7 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
-	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisorsadapt"
 	"github.com/nwverse/persona/server/internal/db"
 	kitoutcome "github.com/nwverse/persona/server/internal/domainkit/outcome" // the package's tests declare an outcome
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -236,10 +236,7 @@ func (s *Service) custodyFacts(ctx context.Context, machine, session string) (st
 	return main, facts
 }
 
-// custodyPlaces adds to facts the spaces of conversations and each space's active supervisor,
-// who answers for every conversation's agents there. A space that names
-// none has no such level: its chain goes from the conversation to main. Leads go first (custody.NewLedger keeps the
-// first lead).
+// custodyPlaces resolves every lead from one snapshot.
 func (s *Service) custodyPlaces(ctx context.Context, conversations map[string]bool, facts *custodyadapt.Facts) {
 	main := s.settings(ctx).Main
 	ids := slices.DeleteFunc(slices.Sorted(maps.Keys(conversations)), func(id string) bool { return id == "" || id == main })
@@ -247,19 +244,10 @@ func (s *Service) custodyPlaces(ctx context.Context, conversations map[string]bo
 		return
 	}
 	told := s.conversationSpaces(ctx, ids)
-	for _, id := range ids {
-		if t := told[id]; !t.known || t.space == "" {
-			continue
-		}
-		space := told[id].space
-		lead := s.spaceSupervisor(ctx, space)
-		if lead != "" && lead != main {
-			facts.Place(lead, space, true)
-		}
-		if lead != id {
-			facts.Place(id, space, false)
-		}
-	}
+	s.supervisors(ctx).Place(ctx, ids, func(id string) (string, bool) {
+		t := told[id]
+		return t.space, t.known
+	}, facts.Place)
 }
 
 // spaceLeadAbove is the supervisor of conversation self's space when that is another conversation than self and main:
@@ -276,14 +264,30 @@ func (s *Service) supervisors(ctx context.Context) supervisionstore.Directory {
 	cfg := s.settings(ctx)
 	return supervisionstore.Open(s.store(), cfg.Main, cfg.BackgroundSupervisor, func(ctx context.Context, id string) bool {
 		origin, guest := s.conversationAgyRestriction(ctx, id)
-		return guest || origin == OriginInbox
+		_, _, external, err := s.externalAgentOriginOf(ctx, "", id)
+		source, _, _, _, _, sourceErr := s.conversationOriginOf(ctx, "", id)
+		return guest || origin == OriginInbox || external || err != nil || sourceErr != nil ||
+			supervisionstore.RestrictedOrigin(source) || s.activeTodoOf(cfg.MachineID, id) != ""
+	}).Shared(&s.directions.seats, cfg.Leaders, func(ctx context.Context, add func(string, string, string)) {
+		for _, e := range s.tracks(ctx) {
+			if !e.Archived {
+				add(e.Slug, e.Supervisor, e.Title)
+			}
+		}
+	}, func(ctx context.Context, before, after []string) {
+		s.prefs.profile.Expire()
+		s.tracksChanged()
+		// Space-only conversations keep their fingerprint in the role supplement.
+		spaceOnly := func(id string) bool { return s.directionOf(id) == nil }
+		s.directionRolesChanged(ctx, slices.DeleteFunc(before, spaceOnly), slices.DeleteFunc(after, spaceOnly))
+		s.mcpChanges.Notify()
 	})
 }
 
 func (s *Service) migrateSupervisors(ctx context.Context) {
 	s.supervisors(ctx).Migrate(ctx, func(slug string, err error) {
 		s.logf("space supervisor migration %q: %v", slug, err)
-		if main := s.settings(ctx).Main; main != "" && err == supervisionstore.ErrAssignment {
+		if main := s.settings(ctx).Main; main != "" && errors.Is(err, supervisionstore.ErrAssignment) {
 			s.relayOrQueue(ctx, main, relayMsg{From: "supervisors", FromTitle: "Persona", Tool: taskEndTool, Text: i18n.T(s.lang(ctx), "assistant-supervisors.warning", i18n.Args{"space": slug}), At: time.Now().UTC()})
 		}
 	})
@@ -294,11 +298,11 @@ func (s *Service) supervisionRoleOf(ctx context.Context, id string) supervisionr
 	return s.supervisors(ctx).SupervisionRoleOf(ctx, id)
 }
 
-func (s *Service) activeSupervisor(ctx context.Context, id string) (supervisorsadapt.Record, bool) {
+func (s *Service) activeSupervisor(ctx context.Context, id string) (supervisionstore.Record, bool) {
 	return s.supervisors(ctx).ActiveSupervisor(ctx, id)
 }
 
-func (s *Service) spaceSupervisorOf(ctx context.Context, slug string) (supervisorsadapt.Record, bool) {
+func (s *Service) spaceSupervisorOf(ctx context.Context, slug string) (supervisionstore.Record, bool) {
 	return s.supervisors(ctx).SpaceSupervisorOf(ctx, slug)
 }
 
@@ -312,14 +316,6 @@ func (s *Service) canGovern(ctx context.Context, id string, t supervisionstore.T
 }
 
 func (s *Service) spaceSupervisor(ctx context.Context, space string) string {
-	if space == "" {
-		return ""
-	}
-	// In-memory registries expose the same projection without a database.
-	if !supervisionstore.Persistent(s.store()) {
-		e, _ := s.trackEntryOf(ctx, space)
-		return e.Supervisor
-	}
 	v, _ := s.spaceSupervisorOf(ctx, space)
 	return v.ID
 }

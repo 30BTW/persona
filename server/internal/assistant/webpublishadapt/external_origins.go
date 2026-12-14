@@ -3,6 +3,7 @@ package webpublishadapt
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 const externalAgentOriginsSettingKey = "assistant.external_agent_origins"
 
 type externalAgentOriginEntry struct {
+	SessionID string                                `json:"session_id"`
 	MachineID string                                `json:"machine_id"`
 	Role      assistantwire.AgentExternalOriginRole `json:"role"`
 	Ext       string                                `json:"ext,omitempty"`
@@ -34,7 +36,8 @@ type ExternalAgentOriginStore struct {
 }
 
 func externalAgentOriginKey(machine, session string) string {
-	return machine + "\x00" + session
+	// PostgreSQL jsonb cannot store a NUL separator in object keys.
+	return strconv.Itoa(len(machine)) + ":" + machine + session
 }
 
 func (s *ExternalAgentOriginStore) loadLocked(ctx context.Context, st ExternalOriginSettingStore, logf func(string, ...any)) error {
@@ -80,6 +83,7 @@ func (s *ExternalAgentOriginStore) Record(
 	key := externalAgentOriginKey(machine, session)
 	s.entries[key] = &externalAgentOriginEntry{
 		MachineID: machine,
+		SessionID: session,
 		Role:      p.Role,
 		Ext:       strings.TrimSpace(string(p.Extension)),
 		At:        now,
@@ -130,7 +134,7 @@ func (s *ExternalAgentOriginStore) Lookup(
 	}
 	suffix := "\x00" + session
 	for k, o := range s.entries {
-		if o == nil || !strings.HasSuffix(k, suffix) {
+		if o == nil || (o.SessionID != session && !(o.SessionID == "" && strings.HasSuffix(k, suffix))) {
 			continue
 		}
 		if canon == "" || o.MachineID == "" || (sameMachine != nil && sameMachine(canon, o.MachineID)) || canon == o.MachineID {
