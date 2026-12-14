@@ -197,7 +197,7 @@ func TestListMessagesBodyStructureTransportRetry(t *testing.T) {
 				var unreachable *UnreachableError
 				var step *stepError
 				if res != nil || !errors.As(err, &unreachable) || !errors.As(err, &step) ||
-					!strings.Contains(step.err.Error(), "in body-type-1part: unexpected EOF") {
+					!strings.Contains(step.Unwrap().Error(), "in body-type-1part: unexpected EOF") {
 					t.Fatalf("list = %+v, error %v, cause %v, want truncated BODYSTRUCTURE transport failure", res, err, step)
 				}
 			}

@@ -117,6 +117,13 @@ func (o MoveOutcome) MarshalJSON() ([]byte, error) {
 // PreparedMove executes the single or batch move described by its approval summary.
 type PreparedMove func(context.Context) (MoveOutcome, error)
 
+// Archive is scoped to a single poll. Only the caller publishes its checkpoint.
+type Archive interface {
+	ReadFolder(ctx context.Context, account MailAccountID, mailbox string) (ArchivePage, error)
+	GetMessage(ctx context.Context, accountID string, uid uint32, mailbox string) (*MailMessage, error)
+	Cursor(complete bool) string
+}
+
 // Service is the mail module as the extension manager uses it.
 type Service interface {
 	Handler() http.Handler
@@ -127,6 +134,7 @@ type Service interface {
 	// CallJSON is a read tool's answer as JSON for subscriptions (connector.ReadJSON); ok is false for a tool without one.
 	CallJSON(ctx context.Context, name string, args json.RawMessage) (out json.RawMessage, ok bool, err error)
 	ListAccounts() ([]MailAccount, error)
+	OpenArchive(cursor string) Archive
 	IntakeMailboxes(ctx context.Context, accountID string) ([]string, error)
 	ListMessages(ctx context.Context, opts ListOptions) (*ListResult, error)
 	GetMessage(ctx context.Context, accountID string, uid uint32, mailbox string) (*MailMessage, error)

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	portable "github.com/nwverse/persona/server/extensions/mail"
 	"github.com/nwverse/persona/server/internal/mailwire"
 )
 
@@ -233,4 +234,32 @@ type failingMail struct{ *pagedMail }
 
 func (failingMail) ListMessages(context.Context, mailwire.ListOptions) (*mailwire.ListResult, error) {
 	return nil, errors.New("login failed")
+}
+
+type testArchive struct {
+	*portable.Archive
+	Mail
+}
+
+const mailArchivePage = portable.ArchivePageSize
+const mailArchivePages = portable.ArchivePageLimit
+
+func (m *pagedMail) OpenArchive(cursor string) mailwire.Archive {
+	return testArchive{portable.NewArchive(cursor, m.ListMessages, time.Now()), m}
+}
+
+func (m *folderMail) OpenArchive(cursor string) mailwire.Archive {
+	return testArchive{portable.NewArchive(cursor, m.ListMessages, time.Now()), m}
+}
+
+func (m *multiReceiptMail) OpenArchive(cursor string) mailwire.Archive {
+	return testArchive{portable.NewArchive(cursor, m.ListMessages, time.Now()), m}
+}
+
+func (m failingMail) OpenArchive(cursor string) mailwire.Archive {
+	return testArchive{portable.NewArchive(cursor, m.ListMessages, time.Now()), m}
+}
+
+func (m *healthTestMail) OpenArchive(cursor string) mailwire.Archive {
+	return testArchive{portable.NewArchive(cursor, m.ListMessages, time.Now()), m}
 }

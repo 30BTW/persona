@@ -154,12 +154,13 @@ type InboxItem struct {
 	assistantwire.InboxItemProjection
 
 	// Bookkeeping: persisted, not listed (GET /api/v1/inbox/{id} returns Context).
-	Last      string `json:"last,omitempty"`       // newest message position / mail uid in the item
-	Context   string `json:"context,omitempty"`    // the conversation as text, for triage and "Hand to AI"
-	TriagedAt string `json:"triaged_at,omitempty"` // Last when it was triaged
-	BodyOf    string `json:"body_of,omitempty"`    // mail: Last when the full text was read into Preview / Context
-	JudgedAt  string `json:"judged_at,omitempty"`  // Last when model 2 looked at it
-	FolderOf  string `json:"folder_of,omitempty"`  // Last when the model was asked for its folder
+	MailReceipts []string `json:"mail_receipts,omitempty"` // folder-local replay checks after UIDVALIDITY changes
+	Last         string   `json:"last,omitempty"`          // newest message position / mail uid in the item
+	Context      string   `json:"context,omitempty"`       // the conversation as text, for triage and "Hand to AI"
+	TriagedAt    string   `json:"triaged_at,omitempty"`    // Last when it was triaged
+	BodyOf       string   `json:"body_of,omitempty"`       // mail: Last when the full text was read into Preview / Context
+	JudgedAt     string   `json:"judged_at,omitempty"`     // Last when model 2 looked at it
+	FolderOf     string   `json:"folder_of,omitempty"`     // Last when the model was asked for its folder
 	// Rules are the item's own triage rules, from its connector (InboxThing.Rules): they replace inbox.rules for it.
 	Rules string `json:"rules,omitempty"`
 	// TriageRev is the tier criteria's revision (inboxTriageRev) the model last sorted the item under: an open "Needs
@@ -339,7 +340,7 @@ func (it *InboxItem) listed() InboxItem {
 	c.ReplyInstruction, c.RejectedReplyDraft = nil, ""
 	c.RejectedReplyDrafts = nil
 	c.ArrivedAt = time.Time{}
-	c.Meta, c.Group = nil, nil
+	c.Meta, c.Group, c.MailReceipts = nil, nil, nil
 	if c.Connector != nil && c.Connector.OwnerPromise != nil {
 		connector := *c.Connector
 		connector.OwnerPromise = nil // scoped source receipt for server actions, not a client target

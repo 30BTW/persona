@@ -4,41 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"mime"
 	"strings"
 
 	"github.com/emersion/go-imap/v2"
-	"github.com/emersion/go-imap/v2/imapclient"
-	"github.com/emersion/go-message/charset"
 	"github.com/emersion/go-smtp"
 
 	portable "github.com/nwverse/persona/server/extensions/mail"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
-
-// mailWordDecoder decodes RFC 2047 encoded words in IMAP envelope fields with
-// the full charset set registered by go-message/charset.
-func mailWordDecoder() *mime.WordDecoder {
-	return &mime.WordDecoder{CharsetReader: charset.Reader}
-}
-
-// loginIMAP authenticates an IMAP client with the account's credentials (token for OAuth accounts).
-func loginIMAP(c *imapclient.Client, a *MailAccount, token string) error {
-	switch a.Auth {
-	case AuthOAuth2:
-		if err := c.Authenticate(portable.NewXOAUTH2Client(a.Username, token)); err != nil {
-			return fmt.Errorf("imap: XOAUTH2: %w", portable.LoginError(a, token, err))
-		}
-		return nil
-	case "", AuthPassword:
-		if err := c.Login(a.Username, a.Password).Wait(); err != nil {
-			return loginRejected(a, portable.LoginError(a, token, err))
-		}
-		return nil
-	default:
-		return fmt.Errorf("mail: unsupported auth %q", a.Auth)
-	}
-}
 
 // loginRejected is a failed IMAP LOGIN of a password account. A NO about the credentials (no code,
 // AUTHENTICATIONFAILED, AUTHORIZATIONFAILED) says what to fix; another NO (blocked, contact the admin) quotes the

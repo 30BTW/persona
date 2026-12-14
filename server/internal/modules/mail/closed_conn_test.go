@@ -301,7 +301,7 @@ func TestConnectionThatKeepsEndingIsReportedInWords(t *testing.T) {
 		t.Fatalf("err = %v, want UnreachableError", err)
 	}
 	var searchFailure *stepError
-	if !errors.As(unreachable, &searchFailure) || !isHangupCause(searchFailure.err) {
+	if !errors.As(unreachable, &searchFailure) || !isHangupCause(searchFailure.Unwrap()) {
 		t.Fatalf("error chain contains %v, want the raw disconnect cause", errors.Unwrap(unreachable))
 	}
 	if n := logins.Load(); n != connTries {
@@ -309,7 +309,7 @@ func TestConnectionThatKeepsEndingIsReportedInWords(t *testing.T) {
 	}
 	lines := logs()
 	if !hasLine(lines, "mail: acc_test: search INBOX failed at search (try 1 of 2, reconnecting): ", "") ||
-		!hasLine(lines, "mail: acc_test: search INBOX failed at search (try 2 of 2, giving up): ", searchFailure.err.Error()) {
+		!hasLine(lines, "mail: acc_test: search INBOX failed at search (try 2 of 2, giving up): ", searchFailure.Unwrap().Error()) {
 		t.Fatalf("log %q, want both tries", lines)
 	}
 

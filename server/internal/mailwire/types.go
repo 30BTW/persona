@@ -5,6 +5,7 @@ package mailwire
 import contract "github.com/nwverse/persona/sdk/go/mailwire"
 
 type (
+	ArchivePage       = contract.ArchivePage
 	Address           = contract.Address
 	MailAccountID     = contract.MailAccountID
 	MailMessageID     = contract.MailMessageID
