@@ -334,9 +334,10 @@ describe.each(VARIANTS)("%s %s tone contrast", (scheme, tone) => {
     const quoted = (pseudo: string) => `.prose-j :is(blockquote, blockquote *)${pseudo}`;
     const contexts = [
       // Outside the chat the page-wide selection applies over every text color (links and status colors included).
-      { name: "page", words: TEXT, own: (pseudo: string) => pseudo },
-      { name: "reply", words: ["ink"], own: transcript },
-      { name: "quote", words: ["ink-2"], own: (pseudo: string) => (css.includes(`${quoted(pseudo)} {`) ? quoted(pseudo) : pseudo) },
+      { name: "page", fill: "page", words: TEXT, own: (pseudo: string) => pseudo },
+      { name: "reply", fill: "page", words: ["ink"], own: transcript },
+      ...(["hover", "hover-2"] as const).map((fill) => ({ name: `linked code on --${fill}`, words: ["ink"], fill, own: transcript })),
+      { name: "quote", fill: "page", words: ["ink-2"], own: (pseudo: string) => (css.includes(`${quoted(pseudo)} {`) ? quoted(pseudo) : pseudo) },
     ];
     const states = [
       { name: "pending", pseudo: "::highlight(persona-comment-draft)", underSelection: true },
@@ -370,7 +371,7 @@ describe.each(VARIANTS)("%s %s tone contrast", (scheme, tone) => {
     };
     for (const colors of accents) {
       for (const context of contexts) for (const role of context.words) {
-        const words = { fill: t.page, ink: colors[role] };
+        const words = { fill: t[context.fill], ink: colors[role] };
         const selection = rule(context.own("::selection"));
         const painted = [{ state: "selected", ...paint(colors, words, selection) }];
         for (const state of states) {

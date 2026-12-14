@@ -337,6 +337,19 @@ describe("Markdown tables (#5275)", () => {
   });
 });
 
+it("leaves room between linked code fragments in prose and in table cells", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const css = readFileSync(join(__dirname, "markdown-links.css"), "utf8");
+  // Streamed links may put the code inside a word-fade span.
+  const capsule = css.match(/\.prose-j :is\(a > code, a > \[data-wf-key\] > code\) \{([^}]+)\}/)?.[1];
+  expect(capsule).toContain("line-height: max(1lh, 1.9em);");
+  expect(capsule).toContain("padding: .08em .25em;");
+  expect(capsule).toContain("border-radius: var(--radius-chip);");
+  expect(capsule).toContain("box-decoration-break: clone;");
+  expect(css).toMatch(/\.prose-j td:has\(code\[data-wrap-code\]\) \{ min-width: 24ch; \}/);
+});
+
 // A table on a wide column (#9146): cells wrap at a reading length, not at a phone's 18em, and a short code chip in a
 // cell stays whole.
 describe("Markdown table cells on a wide column (#9146)", () => {

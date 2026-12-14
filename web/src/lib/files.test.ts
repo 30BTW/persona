@@ -79,6 +79,7 @@ describe("paths", () => {
     ["file:///C:/", "C:\\"],
     ["/workspace/src/example.cs:28:5", "/workspace/src/example.cs"],
     ["./src/example.cs:28", "/workspace/src/example.cs"],
+    ["./src/example.cs:28-35,42-45", "/workspace/src/example.cs"],
     ["./images/example%3A28.png", "/workspace/images/example:28.png"],
   ])("resolves source reference %s without joining an absolute path to cwd", (ref, path) => {
     expect(isMachineRef(ref)).toBe(true);
@@ -90,6 +91,7 @@ describe("paths", () => {
     ["C:/workspace/src/example.cs:28:5", 28],
     ["file:///C:/workspace/src/example.cs:28:5", 28],
     ["/workspace/src/example.cs:28?raw=1", 28],
+    ["/workspace/src/example.cs:28-35,42-45", 28],
     ["/workspace/src/example.cs:28#L42-L45", 42],
     ["/workspace/src/example.cs#L28", 28],
     ["C:/workspace/src/example.cs", undefined],
