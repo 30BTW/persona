@@ -316,6 +316,10 @@ func (h *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	p := principalFrom(r)
+	if p.Role == "" || p.Role == "guest" || p.Role != roleExtension && p.Extension != "" {
+		writeErr(w, http.StatusForbidden, extension.ErrIdentity)
+		return
+	}
 	ctx := withPrincipal(r.Context(), p)
 	if i18n.Valid(p.Lang) {
 		ctx = i18n.With(ctx, p.Lang)
