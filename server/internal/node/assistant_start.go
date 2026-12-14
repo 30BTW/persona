@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -459,7 +460,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--include-partial-messages"}
 	// One system-layer text: the supervision policy, then the tone card (a second flag would not add to the first).
-	if system := execution.systemLayer(); system != "" && !guest {
+	if system := n.localSystemLayer(cwd, execution); system != "" && !guest {
 		args = append(args, "--append-system-prompt", system)
 	}
 	// Persona's hooks: a plugin, or in --settings for a claude that loads none (hooksplugin.go).
@@ -477,7 +478,7 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 	if procOrigin == "" && !execution.OriginKnown && id != "" {
 		procOrigin = n.assistantOrigin(id)
 	}
-	compaction.direct = directRole(execution.IsMain, execution.SupervisionRole, execution.DirectLeader, procOrigin == originInbox) && !guest && round.toolSet == "" && n.directPrompt(cwd)
+	compaction.direct = nodekit.DirectRole(execution.IsMain, execution.SupervisionRole, execution.DirectLeader, procOrigin == originInbox) && !guest && round.toolSet == "" && n.preparedPrompt(cwd).direct
 	if hooks == "" && n.launcherOwnSettings(context.Background(), launcher) != "" {
 		compaction.ownSettings = ""
 	}

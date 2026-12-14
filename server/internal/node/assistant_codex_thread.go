@@ -137,8 +137,11 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	if c.p.origin != originInbox && n.assistantOrigin(id) != originInbox && !(oneMemory(cwd) && n.assistantLark(ctx).AutoMemoryOff) {
 		memoryPrompt = codexMemoryPrompt(c.memDir)
 	}
-	if dev := prompts.RenderCodexInstructions(memoryPrompt,
-		joinInstructionRemainderAndPolicy(remainder, c.p.model.systemLayer())); dev != "" {
+	system := c.p.model.systemLayer()
+	if c.p.agent == "codex" && c.p.origin != originInbox {
+		system = n.localSystemLayer(cwd, c.p.model)
+	}
+	if dev := prompts.RenderCodexInstructions(memoryPrompt, joinInstructionRemainderAndPolicy(remainder, system)); dev != "" {
 		params["developerInstructions"] = dev
 	}
 	var res struct {

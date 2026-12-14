@@ -30,6 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -433,6 +434,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		main = st.IsMain
 	}
 	main = main && !isGuest && origin != originInbox
+	if main && localAgy && supportsPolicy {
+		system = joinInstructionRemainderAndPolicy(nodekit.GuidedMainPolicy(cwd, n.preparedPrompt(cwd).guidedReference, role, policy), style)
+	}
 	writeProfile, boundaryErr := n.runtimeWriteBoundary(ctx, h, cwd, main)
 	if boundaryErr != nil {
 		return "", boundaryErr

@@ -10,12 +10,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -153,37 +153,40 @@ func TestAssistantSupervisionStartupResumeIsolation(t *testing.T) {
 }
 
 func TestCodexSupervisionDeveloperInstructionsStartResume(t *testing.T) {
-	for _, resume := range []bool{false, true} {
-		for _, supervisor := range []bool{false, true} {
-			t.Run("resume="+strconv.FormatBool(resume)+"/supervisor="+strconv.FormatBool(supervisor), func(t *testing.T) {
+	full := prompts.RenderSupervisionInstructions()
+	short := prompts.RenderGuidedSupervisionPointer()
+	for _, method := range []string{"thread/start", "thread/resume"} {
+		for _, tc := range []struct{ name, policy, want string }{
+			{"ordinary", "", ""}, {"supervisor", full, full}, {"guided", full, short},
+		} {
+			t.Run(method+"/"+tc.name, func(t *testing.T) {
 				n := codexTestNode(t)
 				cwd := t.TempDir()
 				p, c, f := newFakeCodex(t, n, cwd)
-				method := "thread/start"
-				if resume {
-					method = "thread/resume"
-				}
 				f.results[method] = map[string]any{"thread": map[string]any{"id": testThread}}
-				policy := ""
-				if supervisor {
-					policy = prompts.RenderSupervisionInstructions()
+				p.model.SupervisionInstructions = tc.policy
+				if tc.name == "guided" {
+					n.assistantPrepared = map[string]assistantPrepareState{assistantPrepareDir(cwd): {guidedReference: full}}
+					if err := writeIfChanged(filepath.Join(cwd, prompts.SupervisionReferenceFile), []byte(full)); err != nil {
+						t.Fatal(err)
+					}
+					p.model.IsMain, p.model.SupervisionRole = true, assistantwire.SupervisionRoleMain
 				}
-				p.model.SupervisionInstructions = policy
-				if err := c.start(context.Background(), testThread, cwd, resume); err != nil {
+				if err := c.start(t.Context(), testThread, cwd, method == "thread/resume"); err != nil {
 					t.Fatal(err)
 				}
-				var params map[string]any
-				if err := json.Unmarshal(f.sent(method)[0].Params, &params); err != nil {
+				var req struct{ DeveloperInstructions string }
+				if err := json.Unmarshal(f.sent(method)[0].Params, &req); err != nil {
 					t.Fatal(err)
 				}
-				want := prompts.RenderCodexInstructions(codexMemoryPrompt(c.memDir), policy)
-				if params["developerInstructions"] != want {
-					t.Fatal("Codex thread received different instruction bytes")
+				want := prompts.RenderCodexInstructions(codexMemoryPrompt(c.memDir), tc.want)
+				if req.DeveloperInstructions != want || p.model.SupervisionInstructions != tc.policy {
+					t.Fatal("wrong developer instructions or changed manager policy")
 				}
-				if !supervisor && strings.Contains(want, "## Task supervision") {
+				if tc.want == "" && strings.Contains(want, "## Task supervision") {
 					t.Fatal("ordinary Codex thread received supervisor policy")
 				}
-				if supervisor && (!strings.HasSuffix(want, policy) || strings.Count(want, policy) != 1) {
+				if tc.want != "" && (!strings.HasSuffix(want, tc.want) || strings.Count(want, tc.want) != 1) {
 					t.Fatal("Codex policy was changed or duplicated")
 				}
 			})

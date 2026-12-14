@@ -1,8 +1,6 @@
 package node
 
 import (
-	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,12 +14,9 @@ import (
 )
 
 // assistant.prepare with the direct profile marks the directory and writes the main conversation's complete
-// supervision policy beside its instructions; a standard prepare takes both back.
+// supervision policy beside its instructions; a prepare without a reference takes both back.
 func TestDirectPromptPrepareTracksTheProfile(t *testing.T) {
-	t.Setenv("PERSONA_SKILLS_DIR", t.TempDir())
-	t.Setenv("PERSONA_PLUGIN_SKILLS_DIR", t.TempDir())
-	n, _ := testNode(t)
-	n.dir, n.bin, n.logger = t.TempDir(), "/opt/example/personad", log.New(io.Discard, "", 0)
+	n := newInstructionNode(t)
 	prepare := func(params map[string]any) string {
 		t.Helper()
 		out, err := n.handle(t.Context(), "assistant.prepare", mustJSON(params))
@@ -33,18 +28,38 @@ func TestDirectPromptPrepareTracksTheProfile(t *testing.T) {
 	params := map[string]any{"dir": ".persona/assistant", "claude_md": "# Persona\n", "prompt_profile": "direct", "supervision_reference": "the complete policy"}
 	cwd := prepare(params)
 	ref := filepath.Join(cwd, prompts.SupervisionReferenceFile)
-	if got, err := os.ReadFile(ref); err != nil || string(got) != "the complete policy" || !n.directPrompt(cwd) {
-		t.Fatalf("direct prepare: reference %q %v, direct %v", got, err, n.directPrompt(cwd))
+	if got, err := os.ReadFile(ref); err != nil || string(got) != "the complete policy" || !n.preparedPrompt(cwd).direct {
+		t.Fatalf("direct prepare: reference %q %v, direct %v", got, err, n.preparedPrompt(cwd).direct)
 	}
 	n.assistantPrepared = nil // a node restart: only the manager's next prepare says the profile again
-	if n.directPrompt(cwd) {
+	if n.preparedPrompt(cwd).direct {
 		t.Fatal("a directory not prepared since the node started counted as direct")
 	}
 	delete(params, "prompt_profile")
+	prepare(params)
+	main := modelExecution{IsMain: true, SupervisionRole: assistantwire.SupervisionRoleMain, SupervisionInstructions: "the complete policy", StyleInstructions: testToneCard}
+	if n.preparedPrompt(cwd).direct || n.localSystemLayer(cwd, main) != joinInstructionRemainderAndPolicy(prompts.RenderGuidedSupervisionPointer(), testToneCard) {
+		t.Fatal("guided prepare must shorten the main policy without enabling direct tools")
+	}
+	inbox, side, leader := main, main, main
+	inbox.Origin = originInbox
+	side.IsMain = false
+	leader.SupervisionRole = assistantwire.SupervisionRoleLeader
+	for _, other := range []modelExecution{inbox, side, leader} {
+		if n.localSystemLayer(cwd, other) != other.systemLayer() {
+			t.Fatal("a different role or origin received the main pointer")
+		}
+	}
+	if err := os.WriteFile(ref, []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n.localSystemLayer(cwd, main) != main.systemLayer() {
+		t.Fatal("a changed guide replaced the manager policy")
+	}
 	delete(params, "supervision_reference")
 	cwd = prepare(params)
-	if _, err := os.Stat(ref); !os.IsNotExist(err) || n.directPrompt(cwd) {
-		t.Fatalf("standard prepare kept the direct profile: %v %v", err, n.directPrompt(cwd))
+	if _, err := os.Stat(ref); !os.IsNotExist(err) || n.preparedPrompt(cwd).direct || n.localSystemLayer(cwd, main) != main.systemLayer() {
+		t.Fatalf("standard prepare kept the direct profile: %v %v", err, n.preparedPrompt(cwd).direct)
 	}
 }
 
@@ -104,31 +119,6 @@ func TestDirectPromptKeepsBundledSkills(t *testing.T) {
 func (n *Node) claudeAssistantMCPAndToolsWith(id, cwd string, legacyMCP bool, toolSet string, direct bool) []string {
 	flags, _ := n.claudeAssistantMCPFlags(id, cwd, legacyMCP, toolSet, n.assistantOrigin(id) == originInbox, n.preparedMCPMounts(cwd), direct)
 	return flags
-}
-
-// The main conversation and a leader the manager names (direct_leader) take the direct launch. A leader the manager
-// leaves out (a scheduled task's own conversation, an older manager) and an Inbox-origin leader keep the standard
-// launch, as do a side chat and the background supervisor.
-func TestDirectPromptRole(t *testing.T) {
-	for _, tc := range []struct {
-		main         bool
-		role         assistantwire.SupervisionRole
-		directLeader bool
-		inbox        bool
-		want         bool
-	}{
-		{true, assistantwire.SupervisionRoleMain, false, false, true},
-		{false, assistantwire.SupervisionRoleLeader, true, false, true},
-		{false, assistantwire.SupervisionRoleLeader, false, false, false},
-		{false, assistantwire.SupervisionRoleLeader, true, true, false},
-		{false, assistantwire.SupervisionRoleSide, true, false, false},
-		{false, assistantwire.SupervisionRoleBackground, true, false, false},
-		{false, assistantwire.SupervisionRoleNone, true, false, false},
-	} {
-		if got := directRole(tc.main, tc.role, tc.directLeader, tc.inbox); got != tc.want {
-			t.Errorf("directRole(%v, %q, %v, %v) = %v", tc.main, tc.role, tc.directLeader, tc.inbox, got)
-		}
-	}
 }
 
 // direct_leader reaches the execution with the role, and its absence (an older manager) is no direct leader.

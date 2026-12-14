@@ -172,7 +172,7 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 		nonClaude = instprep.RenderInstructionVariants(d, workGuide)
 		sum := sha256.Sum256([]byte(own))
 		pluginParams["base_digest"] = hex.EncodeToString(sum[:16])
-		if d.Direct { // the node writes it beside the instructions (prompts.SupervisionReferenceFile)
+		if d.Direct || d.PromptRuntimeSlim && !settings.autonomousOn() {
 			supervisionRef = prompts.RenderSupervisionReference(settings.supervisionParts(supervisionrole.RoleMain()))
 		}
 	}
@@ -224,11 +224,10 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 		mounts = s.fleet.telemetry.MCPMounts(ctx, s.models().OpenKey)
 		skillPins = s.fleet.telemetry.PinnedSkills(ctx, tmpl == trackTemplateSpace, s.lang(ctx).Name())
 	}
-	given := preparedState{md: md, skills: digests, nodeVersion: node.Version, workGuide: assembled.WorkGuideMD() != "", workGuideFeatures: workGuideFeatures,
+	given := preparedState{md: md, supervisionRef: supervisionRef, skills: digests, nodeVersion: node.Version, workGuide: assembled.WorkGuideMD() != "", workGuideFeatures: workGuideFeatures,
 		viewsGuide: assembled.ViewsGuideMD() != "", deny: string(denyKey), extGuidesDigest: prepExt.GuidesDigest(),
 		trackKind: kind, categories: strings.Join(prepCats, ","), categoriesKnown: floorKnown, mcpRevision: mounts.Revision, pinnedSkills: len(skillPins.Names) > 0,
-		settingsSkillDefault: ok && nodes.NodeAnnounced(machine, nodeproto.AssistantSettingsSkillDefault),
-		supervisionRef:       supervisionRef}
+		settingsSkillDefault: ok && nodes.NodeAnnounced(machine, nodeproto.AssistantSettingsSkillDefault)}
 	// A track's instructions end with its SPACE.md, which the node reads (and the user edits there): the node is asked
 	// every time, and what it read is compared after (space_md_digest).
 	if onlyChanged && !files && len(skillPins.Names) == 0 && tmpl != trackTemplateSpace {
@@ -240,8 +239,7 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 		}
 	}
 	params := map[string]any{"dir": dir, "claude_md": md,
-		"connectors": conns.Connectors, "clis": conns.CLIs, "plugin_skills": plugins.Skills, "deny_dirs": deny,
-	}
+		"connectors": conns.Connectors, "clis": conns.CLIs, "plugin_skills": plugins.Skills, "deny_dirs": deny}
 	if !given.settingsSkillDefault {
 		params["settings_v2"] = true
 	}
@@ -251,8 +249,11 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 	if len(skillPins.Names) > 0 {
 		params["pinned_skills"] = skillPins
 	}
-	if supervisionRef != "" { // the direct prompt profile (docs/assistant/assistant.md "Prompt profiles")
-		params["prompt_profile"], params["supervision_reference"] = assistantsettings.PromptProfileDirect, supervisionRef
+	if supervisionRef != "" {
+		params["supervision_reference"] = supervisionRef
+		if settings.directPromptOn() {
+			params["prompt_profile"] = assistantsettings.PromptProfileDirect
+		}
 	}
 	// Older nodes read only claude_md, so they retain every complete instruction. New nodes select each compact
 	// guide only after its managed skill is ready; views_guide_md is the final form when all requested guides are ready.
@@ -316,6 +317,7 @@ func (s *Service) prepareSpaceIf(ctx context.Context, machine, space string, onl
 // The node build and settings skill default can change even when the instructions stay the same.
 type preparedState struct {
 	md, skills, deny, nodeVersion string
+	supervisionRef                string // Full main policy for direct or slim guided instructions.
 	settingsSkillDefault          bool
 	mcpRevision                   string
 	pinnedSkills                  bool
@@ -328,8 +330,6 @@ type preparedState struct {
 	categoriesKnown               bool
 	// spaceMD is the digest of the SPACE.md a track's instructions ended with, as the node read it.
 	spaceMD string
-	// supervisionRef: the direct prompt profile's supervision_reference, "" under the standard profile.
-	supervisionRef string
 }
 
 func skillDigests(raw json.RawMessage) (string, bool) { return instprep.SkillDigests(raw) }

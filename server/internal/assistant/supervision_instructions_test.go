@@ -433,42 +433,18 @@ func TestSupervisionPolicySizeBudget(t *testing.T) {
 }
 
 func TestSupervisionPolicyFiltersSignalsByRole(t *testing.T) {
-	mainPolicy := supervisionPolicy(supervisionrole.RoleMain())
-	leaderPolicy := supervisionPolicy(supervisionrole.RoleLeader())
-	bgPolicy := supervisionPolicy(supervisionrole.RoleBackground())
-	sidePolicy := supervisionPolicy(supervisionrole.RoleSide())
-
-	if !strings.Contains(mainPolicy, "- `escalated`:") {
-		t.Error("main policy missing - `escalated`:")
-	}
-	for name, policy := range map[string]string{"leader": leaderPolicy, "background": bgPolicy, "side": sidePolicy} {
-		if strings.Contains(policy, "- `escalated`:") {
-			t.Errorf("%s policy leaked main-only signal - `escalated`:", name)
-		}
-	}
-	for name, policy := range map[string]string{"main": mainPolicy, "leader": leaderPolicy} {
-		if !strings.Contains(policy, "- `leader_stuck`:") {
-			t.Errorf("%s policy missing - `leader_stuck`:", name)
-		}
-	}
-	for name, policy := range map[string]string{"background": bgPolicy, "side": sidePolicy} {
-		if strings.Contains(policy, "- `leader_stuck`:") {
-			t.Errorf("%s policy leaked main/leader signal - `leader_stuck`:", name)
-		}
-	}
-	for _, sig := range []string{"- `failed`:", "- `started`:"} {
-		if strings.Contains(bgPolicy, sig) {
-			t.Errorf("background policy leaked start-remedy signal %s", sig)
-		}
-		for name, policy := range map[string]string{"main": mainPolicy, "leader": leaderPolicy, "side": sidePolicy} {
-			if !strings.Contains(policy, sig) {
-				t.Errorf("%s policy missing start-remedy signal %s", name, sig)
+	for name, role := range map[string]supervisionrole.Role{
+		"main": supervisionrole.RoleMain(), "leader": supervisionrole.RoleLeader(),
+		"background": supervisionrole.RoleBackground(), "side": supervisionrole.RoleSide(),
+	} {
+		policy := supervisionPolicy(role)
+		for signal, want := range map[string]bool{
+			"escalated": name == "main", "leader_stuck": name == "main" || name == "leader",
+			"failed": name != "background", "started": name != "background", "decide": true,
+		} {
+			if strings.Contains(policy, "- `"+signal+"`:") != want {
+				t.Errorf("%s policy: want %s present = %t", name, signal, want)
 			}
-		}
-	}
-	for name, policy := range map[string]string{"main": mainPolicy, "leader": leaderPolicy, "background": bgPolicy, "side": sidePolicy} {
-		if !strings.Contains(policy, "- `decide`:") {
-			t.Errorf("%s policy missing shared signal decide", name)
 		}
 	}
 }
@@ -692,5 +668,27 @@ func TestStyleInstructionsNeverInBriefsRelaysOrA2A(t *testing.T) {
 	}
 	if p.Style == nil || !strings.Contains(*p.Style, ownerSentinel) || strings.Contains(*p.Style, outwardSentinel) {
 		t.Errorf("the woken main chat's system layer lacks its owner card (the control) or took the outward one: %v", p.Style)
+	}
+}
+
+func TestGuidedSlimPreparesMainPolicyWithoutChangingAuthority(t *testing.T) {
+	s, f := newQuietService(t)
+	full := mustSupervisionRole(t, supervisionrole.RoleMain())
+	for _, slim := range []bool{false, true, false} {
+		setSettings(t, s, func(v *Settings) { v.OrchestrationPolicy, v.PromptRuntimeSlim = orchestrationGuided, &slim })
+		if _, err := s.prepare(t.Context(), "server"); err != nil {
+			t.Fatal(err)
+		}
+		params := f.prepared[len(f.prepared)-1]
+		ref, ok := params["supervision_reference"].(string)
+		if ok != slim || slim && ref != full || params["prompt_profile"] != nil {
+			t.Fatalf("guided slim %v: reference %d bytes, profile %v", slim, len(ref), params["prompt_profile"])
+		}
+		if err := s.call(t.Context(), "server", DeviceAssistantSend, map[string]any{"session_id": "conv1", "text": "status check"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := f.lastSend(t)["supervision_instructions"].(string); got != full || strings.Contains(got, prompts.SupervisionReferenceFile) {
+			t.Fatalf("guided policy got %d bytes, want full %d", len(got), len(full))
+		}
 	}
 }
