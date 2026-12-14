@@ -32,6 +32,7 @@ import { worktreeBuildCacheLabsSource } from "../../lib/labs-worktree-build-cach
 import { useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { WORKSPACE_LABS_ID, workspaceLabsSource } from "../../lib/labs-workspace";
+import { SELECTION_MENU_LABS_ID, selectionMenuLabsSource } from "../../lib/labs-selection-menu";
 import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, terminalLocalOutputLabsSource } from "../../lib/labs-terminal";
 import { Icon } from "../../ui/icons";
 import { Dialog, Loading } from "../../ui/atoms";
@@ -57,6 +58,7 @@ const todoDetail = todoDetailLayoutLabsSource();
 const reviewReport = reviewReportLabsSource();
 const sessionInsights = sessionInsightsLabsSource();
 const graphNarrow = graphNarrowLabsSource();
+const selectionMenu = selectionMenuLabsSource();
 const assistantSources = {
   timeline_highlights: timelineHighlightsLabsSource,
   collaboration_roles: collaborationRolesLabsSource,
@@ -255,6 +257,7 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
       <div key={reviewReport.key} data-settings-group="review-report-lab" className="mb-6"><ConfigurationForm source={reviewReport} tocTitle={labTocTitle} /></div>
       <div key={sessionInsights.key} data-settings-group="session-insights-lab" className="mb-6"><ConfigurationForm source={sessionInsights} tocTitle={labTocTitle} /></div>
       <div key={GRAPH_NARROW_ID} data-settings-group="graph-narrow-lab" className="mb-6"><GraphNarrowLab /></div>
+      <div key={SELECTION_MENU_LABS_ID} data-settings-group="selection-menu-lab" className="mb-6"><ConfigurationForm source={selectionMenu} tocTitle={labTocTitle} /></div>
     </>
   );
 }

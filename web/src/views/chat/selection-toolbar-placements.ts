@@ -111,3 +111,34 @@ export function resolveSelectionToolbarPlacements(
     visible,
   };
 }
+
+/** The selection's own comment field, a registered required entry of the same region (spec/ui-governance/core/message.json),
+ *  drawn by the bar itself rather than projected. */
+export const SELECTION_SAVE_ENTRY = "protected/selection.save";
+
+/** A row of the menu over selected words (#31799): a projected toolbar entry or the comment field. */
+export type SelectionMenuEntryID = SelectionToolbarEntryID | typeof SELECTION_SAVE_ENTRY;
+
+// What a row does to the words: take them away (copy, share), ask about them (translate, side question), or comment on
+// them (the note, its images). A divider goes where the kind changes, so a reordered layout still reads in groups.
+const MENU_KIND: Readonly<Record<SelectionMenuEntryID, number>> = {
+  "core/message.selection-copy": 0,
+  "core/message.selection-share": 0,
+  "core/message.selection-translate": 1,
+  "core/message.selection-ask-on-side": 1,
+  [SELECTION_SAVE_ENTRY]: 2,
+  "core/message.selection-add-image": 2,
+};
+
+/** The rows of the menu over selected words (#31799), the only source of them: the projected entries the toolbar
+ *  offers, in the projected order (`visible` from resolveSelectionToolbarPlacements), with the comment field before Add
+ *  images (last when images are not offered), and a divider before a row whose kind differs from the one above it. */
+export function selectionMenuEntries(
+  visible: readonly SelectionToolbarEntryID[],
+  offered: (id: SelectionToolbarEntryID) => boolean,
+): { id: SelectionMenuEntryID; divider: boolean }[] {
+  const ids: SelectionMenuEntryID[] = visible.filter(offered);
+  const image = ids.indexOf("core/message.selection-add-image");
+  ids.splice(image < 0 ? ids.length : image, 0, SELECTION_SAVE_ENTRY);
+  return ids.map((id, i) => ({ id, divider: i > 0 && MENU_KIND[id] !== MENU_KIND[ids[i - 1]!] }));
+}
