@@ -115,7 +115,7 @@ internal fun TaskDecisionAnswers(
         ) {
             if (onOpen != null) Text(todo.title, style = type.caption, color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                ask.asked,
+                cardLinkAnnotatedString(ask.asked, inlineCodeStyle = true),
                 Modifier.testTag("decision-question"),
                 style = type.bodyStrong,
                 color = palette.ink,
@@ -125,7 +125,7 @@ internal fun TaskDecisionAnswers(
             )
             ask.background?.takeIf(String::isNotBlank)?.let {
                 Text(
-                    it,
+                    cardLinkAnnotatedString(it),
                     Modifier.testTag("decision-background"),
                     style = type.caption,
                     color = palette.ink2,
@@ -157,26 +157,30 @@ internal fun TaskDecisionAnswers(
                         verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs, Alignment.CenterVertically),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
-                            Text(
-                                option.label,
-                                Modifier.weight(1f, fill = false),
-                                style = type.callout,
-                                color = palette.ink,
-                                maxLines = if (expanded) Int.MAX_VALUE else 2,
-                                overflow = TextOverflow.Ellipsis,
-                                onTextLayout = { result -> if (!expanded) optionOverflow[index * 2] = result.hasVisualOverflow },
-                            )
+                            ExactLinkTouchBounds {
+                                Text(
+                                    cardLinkAnnotatedString(option.label),
+                                    Modifier.weight(1f, fill = false),
+                                    style = type.callout,
+                                    color = palette.ink,
+                                    maxLines = if (expanded) Int.MAX_VALUE else 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    onTextLayout = { result -> if (!expanded) optionOverflow[index * 2] = result.hasVisualOverflow },
+                                )
+                            }
                             if (index == 0) JTag(stringResource(R.string.chat_decision_recommended))
                         }
                         option.leadsTo?.takeIf(String::isNotBlank)?.let {
-                            Text(
-                                it,
-                                style = type.caption,
-                                color = palette.ink2,
-                                maxLines = if (expanded) Int.MAX_VALUE else 2,
-                                overflow = TextOverflow.Ellipsis,
-                                onTextLayout = { result -> if (!expanded) optionOverflow[index * 2 + 1] = result.hasVisualOverflow },
-                            )
+                            ExactLinkTouchBounds {
+                                Text(
+                                    cardLinkAnnotatedString(it),
+                                    style = type.caption,
+                                    color = palette.ink2,
+                                    maxLines = if (expanded) Int.MAX_VALUE else 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    onTextLayout = { result -> if (!expanded) optionOverflow[index * 2 + 1] = result.hasVisualOverflow },
+                                )
+                            }
                         }
                         if (isArmed) {
                             Text(tapToConfirm, Modifier.testTag("decision-leads-confirm-$index"), style = type.labelSmall,

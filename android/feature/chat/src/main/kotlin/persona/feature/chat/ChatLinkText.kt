@@ -13,6 +13,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import persona.core.designsystem.*
 import androidx.compose.ui.text.style.TextDecoration
+import persona.core.contracts.Interaction
+import persona.core.domain.answer.hasEditableText
+import persona.core.domain.answer.hasSenderOptions
 
 @Composable
 internal fun chatLinkAnnotations(text: String): AnnotatedString {
@@ -32,6 +35,47 @@ fun ChatLinkText(text: String, modifier: Modifier = Modifier, style: TextStyle =
     val annotated = chatLinkAnnotations(text)
     val layout = remember { mutableStateOf<TextLayoutResult?>(null) }
     Text(annotated, modifier.chatLinkLongPress(annotated) { layout.value }, style = style, onTextLayout = { layout.value = it })
+}
+
+/**
+ * True when an interaction confirms or sends outward content or secrets so bare web addresses must be shown verbatim
+ * rather than shortened (aligned with Web `outward` -> `cardLinkWords(..., { whole: true })`).
+ */
+internal val Interaction.showsWholeCardLinks: Boolean
+    get() = hasEditableText || hasSenderOptions || lintReport != null || ownerProposal == true || isSecretRun || isSecretHandoff
+
+/**
+ * Waiting-card prose text with clickable bare `http://` / `https://` web addresses, inline backtick code protection,
+ * optional whole-URL display, and long-press link menu support when [LocalChatLinkMenu] is active.
+ */
+@Composable
+internal fun CardLinkText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = PersonaTheme.type.body.copy(color = PersonaTheme.palette.ink),
+    whole: Boolean = false,
+    inverse: Boolean = false,
+    inlineCodeStyle: Boolean = false,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+    softWrap: Boolean = true,
+) {
+    val annotated = cardLinkAnnotatedString(
+        text = text,
+        whole = whole,
+        inverse = inverse,
+        inlineCodeStyle = inlineCodeStyle,
+    )
+    val layout = remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text = annotated,
+        modifier = modifier.chatLinkLongPress(annotated) { layout.value },
+        style = style,
+        maxLines = maxLines,
+        overflow = overflow,
+        softWrap = softWrap,
+        onTextLayout = { layout.value = it },
+    )
 }
 
 /**

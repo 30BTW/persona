@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -110,8 +111,8 @@ internal fun ReadOnlyQuestionOptions(
 ) {
     question.options.forEachIndexed { optionIndex, option ->
         val display = AnswerBuilder.display(option.label)
-        Text(display.text, style = PersonaTheme.type.callout)
-        option.description?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2) }
+        CardLinkText(display.text, style = PersonaTheme.type.callout.copy(color = PersonaTheme.palette.ink))
+        option.description?.let { CardLinkText(it, style = PersonaTheme.type.caption.copy(color = PersonaTheme.palette.ink2)) }
         option.normalizedPreview?.let { preview ->
             QuestionOptionPreview(
                 preview = preview,
@@ -217,12 +218,13 @@ internal fun QuestionOptionPreview(
                 .testTag("question-option-preview-content"),
         ) {
             ReadingContent {
-                Text(
-                    text = visibleText,
-                    style = PersonaTheme.type.codeSmall,
-                    color = ink,
-                    softWrap = false,
-                )
+                CompositionLocalProvider(LocalChatLinkMenu provides null) {
+                    CardLinkText(
+                        text = visibleText,
+                        style = PersonaTheme.type.codeSmall.copy(color = ink),
+                        softWrap = false,
+                    )
+                }
             }
         }
     }

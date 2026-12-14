@@ -71,21 +71,22 @@ internal fun RequestCard(
                     "permission" -> if (request.isSecretRun) SecretRunSummary(request)
                     else if (request.isSecretHandoff) SecretHandoffSummary(request) else {
                         val summary = request.permissionSummary()
+                        val wholeLinks = request.hasEditableText || request.hasSenderOptions || request.lintReport != null || request.ownerProposal == true
                         val input = request.toolInput as? JsonObject
                         val command = (input?.get("command") as? JsonPrimitive)?.takeIf { it.isString }?.content
                         if (request.toolName == "Bash" && !command.isNullOrBlank()) {
                             JCodeBlock(command, maxLines = 6)
                             val purpose = (input?.get("description") as? JsonPrimitive)?.takeIf { it.isString }?.content
-                            purpose?.takeIf { it.isNotBlank() }?.let { Text(it, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2) }
+                            purpose?.takeIf { it.isNotBlank() }?.let { Text(cardLinkAnnotatedString(it, whole = wholeLinks), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2) }
                             val text = summary.text.text()
-                            if (text != command && text != purpose) Text(text, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
+                            if (text != command && text != purpose) Text(cardLinkAnnotatedString(text, whole = wholeLinks), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
                         } else {
-                            Text(summary.text.text(), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                            summary.description?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2) }
+                            Text(cardLinkAnnotatedString(summary.text.text(), whole = wholeLinks), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                            summary.description?.let { Text(cardLinkAnnotatedString(it, whole = wholeLinks), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2) }
                         }
                     }
                     "question" -> {
-                        Text(markdownPreview(cardSummary), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                        Text(cardLinkAnnotatedString(markdownPreview(cardSummary), inlineCodeStyle = true), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         question?.options?.forEachIndexed { index, option ->
                             val label = AnswerBuilder.display(option.label)
                             DecisionOption(label.text, { onAnswer(request, AnswerAction.PickOption, AnswerDraft(optionIndex = index), false) },
@@ -93,7 +94,7 @@ internal fun RequestCard(
                                 position = index + 1 to question.options.size)
                         }
                     }
-                    else -> Text(markdownPreview(cardSummary), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink,
+                    else -> Text(cardLinkAnnotatedString(markdownPreview(cardSummary), inlineCodeStyle = true), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink,
                         maxLines = 4, overflow = TextOverflow.Ellipsis)
                 }
                 request.sourceLabel(res, metadata)?.let { Text(it.replaceFirst("来自子 Agent · ", "来自子 Agent，"), // i18n-ignore: rewrites core:domain's source line

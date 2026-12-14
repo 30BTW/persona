@@ -70,7 +70,7 @@ internal fun DelegatedBody(answer: DelegatedAnswer, changed: Map<String, String>
             val said = now[question.question].orEmpty().trim()
             val first = answer.answers[question.question].orEmpty().trim()
             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-                Text(question.question, style = type.caption, color = palette.ink2)
+                CardLinkText(question.question, style = type.caption.copy(color = palette.ink2), inlineCodeStyle = true)
                 Text(said.ifEmpty { stringResource(R.string.chat_info_delegated_no_answer) },
                     style = type.callout.copy(fontWeight = FontWeight.SemiBold), color = palette.ink)
                 if (changed != null && first.isNotEmpty() && !Delegated.sameAnswer(question, said, first)) {
@@ -78,8 +78,8 @@ internal fun DelegatedBody(answer: DelegatedAnswer, changed: Map<String, String>
                 }
             }
         }
-        if (answer.reason.isNotBlank()) Text(stringResource(R.string.chat_info_delegated_why, answer.reason.trim()),
-            style = type.caption, color = palette.ink2)
+        if (answer.reason.isNotBlank()) CardLinkText(stringResource(R.string.chat_info_delegated_why, answer.reason.trim()),
+            style = type.caption.copy(color = palette.ink2))
         if (changed != null || onChange != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
             if (changed != null) {
                 JIcon(PersonaIcons.done, null, size = Tokens.Size.markS, tint = palette.positive, decorative = true)
@@ -121,9 +121,11 @@ internal fun ReanswerSheet(answer: DelegatedAnswer, before: Map<String, String>,
                             role = if (question.multiSelect) Role.Checkbox else Role.RadioButton, chevron = false,
                             trailing = if (on) ({ JIcon(PersonaIcons.done, null, tint = palette.accent, decorative = true) }) else null) {
                             Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-                                Text(display.text, style = PersonaTheme.type.body, color = palette.ink)
-                                option.description?.takeIf(String::isNotBlank)?.let {
-                                    Text(it, style = PersonaTheme.type.caption, color = palette.ink2)
+                                ExactLinkTouchBounds {
+                                    Text(cardLinkAnnotatedString(display.text), style = PersonaTheme.type.body, color = palette.ink)
+                                    option.description?.takeIf(String::isNotBlank)?.let {
+                                        Text(cardLinkAnnotatedString(it), style = PersonaTheme.type.caption, color = palette.ink2)
+                                    }
                                 }
                             }
                         }

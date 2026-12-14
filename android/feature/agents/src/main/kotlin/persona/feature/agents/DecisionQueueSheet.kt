@@ -53,6 +53,7 @@ import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Status
 import persona.core.designsystem.Tokens
 import persona.core.designsystem.Tone
+import persona.core.designsystem.cardLinkAnnotatedString
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.domain.tasks.ClusteredDecisionGroup
 import persona.core.domain.tasks.PendingDecisionItem
@@ -771,16 +772,16 @@ private fun DecisionCardContextBody(item: PendingDecisionItem) {
     val uriHandler = LocalUriHandler.current
     if (item.questionText.isNotBlank()) {
         Text(
-            item.questionText,
+            cardLinkAnnotatedString(item.questionText, inlineCodeStyle = true),
             style = PersonaTheme.type.callout,
             color = palette.ink,
         )
     }
     item.ask.background?.trim()?.takeIf(String::isNotEmpty)?.let { bg ->
-        Text(bg, style = PersonaTheme.type.caption, color = palette.ink2)
+        Text(cardLinkAnnotatedString(bg), style = PersonaTheme.type.caption, color = palette.ink2)
     }
     item.ask.costOfWaiting?.trim()?.takeIf(String::isNotEmpty)?.let { cost ->
-        Text(cost, style = PersonaTheme.type.caption, color = palette.cautionText)
+        Text(cardLinkAnnotatedString(cost), style = PersonaTheme.type.caption, color = palette.cautionText)
     }
     if (!item.ask.links.isNullOrEmpty()) TodoCardLinks(item.ask.links)
     else item.safeLink?.let { url ->
@@ -844,7 +845,7 @@ private fun DecisionOptionsSection(
             consequences.forEach { option ->
                 val suffix = stringResource(R.string.agents_decision_queue_leads_to, option.leadsTo)
                 Text(
-                    "${option.label}$suffix",
+                    cardLinkAnnotatedString("${option.label}$suffix"),
                     style = PersonaTheme.type.caption,
                     color = palette.ink2,
                 )

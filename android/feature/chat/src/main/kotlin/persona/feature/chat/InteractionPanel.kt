@@ -186,6 +186,7 @@ internal fun InteractionPanel(
                         else -> null
                     },
                     grabber = if (!folded && resize != null && resize.id == request.id) ({ CardGrabber(resize) }) else null,
+                    wholeLinks = request.showsWholeCardLinks,
                 ) {
                     if (full != request.id) body(request, false)
                 }
@@ -507,7 +508,11 @@ internal fun InteractionForm(
             else if (interaction.isSecretHandoff) SecretHandoffSummary(interaction) else {
                 // Another agent's card says why it asks, in its own words.
                 interaction.reason?.takeIf { interaction.fromOtherAgent && it.isNotBlank() }?.let {
-                    ChatLinkText(it, style = PersonaTheme.type.callout.copy(color = PersonaTheme.palette.ink2))
+                    CardLinkText(
+                        it,
+                        style = PersonaTheme.type.callout.copy(color = PersonaTheme.palette.ink2),
+                        whole = interaction.showsWholeCardLinks,
+                    )
                 }
                 PermissionVoiceLintBanner(interaction, draft, update, editable && !supervisorHeld)
                 PermissionRequestSummary(interaction)
@@ -529,10 +534,16 @@ internal fun InteractionForm(
                 if (!supervisorHeld && !interaction.hasFieldsForm) PermissionEditReasonChips(interaction, draft, update, editable)
             }
             "plan" -> {
-                if (full) ReadingContent { ChatMarkdown(interaction.plan.orEmpty()) }
-                else {
+                val planBody = interaction.plan.orEmpty()
+                if (planBody.isBlank()) {
+                    interaction.summary?.takeIf(String::isNotBlank)?.let { summary ->
+                        CardLinkText(summary, style = PersonaTheme.type.body.copy(color = PersonaTheme.palette.ink))
+                    }
+                } else if (full) {
+                    ReadingContent { ChatMarkdown(planBody) }
+                } else {
                     Column(Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState(), enabled = false)) {
-                        ReadingContent { ChatMarkdown(interaction.plan.orEmpty()) }
+                        ReadingContent { ChatMarkdown(planBody) }
                     }
                     JTextButton(stringResource(R.string.chat_plan_show_full), onExpand)
                 }
@@ -562,7 +573,7 @@ internal fun InteractionForm(
                     }, label = stringResource(R.string.chat_question_other), modifier = Modifier.fillMaxWidth(), enabled = editable && !stoppedWork)
                 } else JTextButton(stringResource(R.string.chat_question_other_open), { otherOpen = true }, enabled = editable && !stoppedWork)
             }
-            "elicitation" -> if (supervisorHeld) interaction.elicitation?.message?.takeIf(String::isNotBlank)?.let { ChatLinkText(it) }
+            "elicitation" -> if (supervisorHeld) interaction.elicitation?.message?.takeIf(String::isNotBlank)?.let { CardLinkText(it) }
             else ElicitationFields(interaction, draft, update, editable)
             "screen" -> if (secret) {
                 Text(stringResource(R.string.chat_screen_password_needed))
@@ -578,15 +589,18 @@ internal fun InteractionForm(
                 if (ask != null) CommandAskContent(ask, now)
                 else {
                     interaction.dialog?.header?.takeIf(String::isNotBlank)?.let { JTag(it) }
-                    ChatLinkText(interaction.dialog?.question ?: fallback?.question ?: interaction.headline.text())
+                    CardLinkText(
+                        interaction.dialog?.question ?: fallback?.question ?: interaction.headline.text(),
+                        inlineCodeStyle = true,
+                    )
                     val command = interaction.requestCommand(items)
                     if (command != null) {
                         Text(stringResource(R.string.chat_screen_full_command), style = PersonaTheme.type.headline)
                         JCodeBlock(command.command)
                         Text(stringResource(R.string.chat_screen_command_ids, command.requestId, command.toolUseId), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
-                    } else (interaction.dialog?.detail ?: fallback?.detail)?.let { ChatLinkText(it) }
+                    } else (interaction.dialog?.detail ?: fallback?.detail)?.let { CardLinkText(it) }
                 }
-                options.mapNotNull { it.detail }.forEach { ChatLinkText(it, style = PersonaTheme.type.caption.copy(color = PersonaTheme.palette.ink2)) }
+                options.mapNotNull { it.detail }.forEach { CardLinkText(it, style = PersonaTheme.type.caption.copy(color = PersonaTheme.palette.ink2)) }
                 if (!supervisorHeld && options.any { it.kind == ScreenOptionKind.TypeSomething }) JTextField(draft.text,
                     { update(draft.copy(text = it)) }, label = stringResource(R.string.chat_screen_type_answer), modifier = Modifier.fillMaxWidth(), enabled = editable)
                 if (!supervisorHeld && options.isEmpty()) Text(stringResource(R.string.chat_screen_unreadable))
@@ -664,7 +678,7 @@ internal fun InteractionForm(
 @Composable
 private fun QuestionText(question: Question, format: String?) {
     if (format == "markdown") QuestionMarkdown(question.question)
-    else ChatLinkText(question.question, style = PersonaTheme.type.body)
+    else CardLinkText(question.question, style = PersonaTheme.type.body.copy(color = PersonaTheme.palette.ink), inlineCodeStyle = true)
     val body = question.body?.takeIf(String::isNotBlank) ?: return
     val markdown = question.bodyFormat?.trim() == "markdown"
     var expanded by rememberSaveable(question.question, body, markdown) { mutableStateOf(false) }
@@ -704,7 +718,7 @@ private fun QuestionText(question: Question, format: String?) {
             }) {
             ReadingContent {
                 if (markdown) QuestionMarkdown(body)
-                else CompositionLocalProvider(LocalChatLinkMenu provides null) { ChatLinkText(body) }
+                else CompositionLocalProvider(LocalChatLinkMenu provides null) { CardLinkText(body) }
             }
         }
     }
@@ -903,7 +917,7 @@ internal fun ScreenDialog.commandAllowDeny(): Pair<DialogOption, DialogOption>? 
 private fun CommandAskContent(ask: CommandAsk, now: Instant) {
     var showAll by rememberSaveable(ask.command) { mutableStateOf(false) }
     var showOriginal by rememberSaveable(ask.command) { mutableStateOf(false) }
-    ask.description?.let { Text(it, style = PersonaTheme.type.body, color = PersonaTheme.palette.ink) }
+    ask.description?.let { CardLinkText(it, style = PersonaTheme.type.body.copy(color = PersonaTheme.palette.ink)) }
     JCodeBlock(ask.command, modifier = Modifier.testTag("screen-command"), maxLines = if (showAll) Int.MAX_VALUE else 3)
     if (ask.folds) JTextButton(stringResource(
         if (showAll) R.string.chat_command_ask_collapse else R.string.chat_command_ask_show_all),

@@ -169,7 +169,8 @@ internal fun ToDecidePanel(
         key(request.id) {
             DecisionDock(kind, dockHeadline, Modifier.weight(1f, fill = false), onExpand = { full = true },
                 expires = RequestExpiry.label(request.expiresAt, now)?.text(),
-                kicker = dockKicker) {
+                kicker = dockKicker,
+                wholeLinks = request.showsWholeCardLinks) {
                 if (!compactDock) actions { state.collapse(ids) }
                 if (!full) editor(false)
             }
