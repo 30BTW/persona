@@ -245,8 +245,11 @@ internal fun rememberChatPageLinks(key: SessionKey, chrome: ChatChromeBindings, 
             }
         }
     }
+    val mentionDirections = if (renderStyle == ChatRenderStyle.Assistant && session?.space.isNullOrBlank()) {
+        chrome.directionMentions
+    } else emptyList()
     val mentions = if (readOnly || !canSend) null
-        else ComposerMentions(mentionFiles, skillCwd, sessionList, key, taskMentions, mentionFolders, mentionRoles, mentionSkills)
+        else ComposerMentions(mentionFiles, skillCwd, sessionList, key, taskMentions, mentionFolders, mentionRoles, mentionSkills, mentionDirections)
     // An assistant conversation's cards answer through its hub's store (docs/assistant/assistant-views.md); elsewhere they only draw.
     val cardsHost = remember(tasks, key.sessionId, readOnly, canSend, chrome.onOpenMachineFile) {
         tasks?.let {

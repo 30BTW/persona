@@ -77,12 +77,13 @@ internal data class MessageModel(
 internal fun messageModel(raw: String, from: String? = null, user: Boolean = false): MessageModel {
     // The hub's interject note is model instructions, never a quote chip in the owner's bubble (#6595); parseContexts
     // already strips the block from the written text, so only drop it from the rendered contexts.
-    val (parsedContexts, written) = parseContexts(raw)
+    val (parsedContexts, rawWritten) = parseContexts(raw)
     val contexts = parsedContexts.filterNot {
         it.isInterjectContext() ||
             it.kind == SkillContextRef.KIND_SKILL_INSTRUCTIONS ||
             (user && EngineChanges.fromContext(it, collaborationRoles = true) != null)
     }
+    val written = stripInlineDirectionAnchors(rawWritten, contexts.any { it.isDirectionContext() })
     // Only the exact tag the hub ends a card's answer with, only on the user's own message.
     val card = if (user) persona.core.domain.views.PersonaActionTag.split(written) else null
     val (attached, text) = parseAttachedFiles(card?.first ?: written)

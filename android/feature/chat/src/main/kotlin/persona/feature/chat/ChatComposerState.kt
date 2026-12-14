@@ -354,7 +354,8 @@ private fun maskComposerContexts(text: String): MaskedContexts {
 private fun parseComposerContexts(text: String): Pair<List<MessageContext>, String> {
     if (!hasContextTag(text)) return emptyList<MessageContext>() to text
     val (contexts, rest) = parseContexts(text)
-    return contexts.filterNot { it.isInterjectContext() || it.kind == "skill-instructions" } to rest
+    val visible = contexts.filterNot { it.isInterjectContext() || it.kind == "skill-instructions" }
+    return visible to stripInlineDirectionAnchors(rest, visible.any { it.isDirectionContext() })
 }
 
 private val composerImageTags = Regex("<attached_images>([\\s\\S]*?)</attached_images>")

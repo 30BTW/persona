@@ -111,6 +111,8 @@ data class ChatChromeBindings(
     val onArchivedRestored: ((SessionKey) -> Unit)? = null,
     /** Skill catalog queries scoped to this conversation's hub group; null when unavailable. */
     val skillCatalog: persona.core.contracts.api.SkillCatalogApi? = null,
+    /** Mentionable Assistant directions projected from the loaded snapshot for this manager; empty outside Assistant chats. */
+    val directionMentions: List<DirectionMention> = emptyList(),
 )
 
 /** Where a branch made by "Branch to new chat" opens: an assistant's branch is an assistant conversation, an agent's an agent chat. */

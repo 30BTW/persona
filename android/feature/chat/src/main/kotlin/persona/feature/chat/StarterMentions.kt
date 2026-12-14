@@ -21,15 +21,9 @@ class StarterMentions internal constructor(private val state: MutableState<List<
     /** The sessions picked, in the order they were picked. */
     val quotes: List<ChatLinkContext> get() = state.value
 
-    /** A session picked in the @ list; one already quoted is not quoted twice (iOS compares their links). */
+    /** A session or direction picked in the @ list; directions and ordinary sessions keep independent identities. */
     fun add(quote: ChatLinkContext) {
-        if (quote.isSkill) {
-            if (quote.skillRef.isNotEmpty() && quotes.none { it.isSkill && it.skillRef == quote.skillRef }) {
-                state.value = quotes + quote
-            }
-        } else if (quotes.none { it.url == quote.url }) {
-            state.value = quotes + quote
-        }
+        state.value = withMention(quotes, quote)
     }
 
     fun remove(quote: ChatLinkContext) {
@@ -61,8 +55,18 @@ fun starterMentionSource(
     folders: MentionFolders?,
     roles: MentionRoles? = null,
     skills: MentionSkills? = null,
+    directions: List<DirectionMention> = emptyList(),
 ): ComposerMentions =
-    ComposerMentions(files = emptyList(), cwd = "", sessions = sessions, except = null, folders = folders, roles = roles, skills = skills)
+    ComposerMentions(
+        files = emptyList(),
+        cwd = "",
+        sessions = sessions,
+        except = null,
+        folders = folders,
+        roles = roles,
+        skills = skills,
+        directions = directions,
+    )
 
 /** The sessions picked in New chat's @ list, over its composer as a chat's quote cards; Remove takes one out. */
 @Composable

@@ -461,6 +461,12 @@ fun ChatComposer(
                 state.addSkill(skillContext(row.skill))
                 state.value = replaceMention(state.value, token, "")
             }
+            // A direction goes with the message as context and keeps the current Assistant conversation as recipient.
+            is MentionRow.Direction -> {
+                val liveLast = mentions?.sessions?.firstOrNull { it.key == row.direction.target }?.lastText
+                onMention(directionQuote(row.direction, resources, liveLast))
+                state.value = replaceMention(state.value, token, "")
+            }
             is MentionRow.File -> state.value = replaceMention(state.value, token, row.insert)
             // A folder stays typed with its slash, and the list browses it.
             is MentionRow.Entry -> state.value = replaceMention(state.value, token, row.insert)
@@ -681,8 +687,10 @@ internal fun composerMentionItems(mentionRows: List<MentionRow>): List<ComposerS
     val roleSection = stringResource(R.string.chat_mention_roles)
     val taskSection = stringResource(R.string.chat_tasks_mention_title)
     val skillSection = stringResource(R.string.chat_mention_skills)
+    val directionSection = stringResource(R.string.chat_mention_directions)
+    val directionAsContext = stringResource(R.string.chat_mention_direction_as_context)
     val otherSection = stringResource(R.string.chat_mention).takeIf {
-        mentionRows.any { it is MentionRow.Role || it is MentionRow.Task || it is MentionRow.Skill }
+        mentionRows.any { it is MentionRow.Role || it is MentionRow.Task || it is MentionRow.Skill || it is MentionRow.Direction }
     }
     return mentionRows.map { row ->
         when (row) {
@@ -691,6 +699,15 @@ internal fun composerMentionItems(mentionRows: List<MentionRow>): List<ComposerS
                 section = taskSection, status = row.task.status)
             is MentionRow.Skill -> ComposerSuggestion(row.skill.name, skillSuggestionDetail(row.skill), key = row.key,
                 flexible = true, section = skillSection)
+            is MentionRow.Direction -> ComposerSuggestion(
+                word = row.direction.name,
+                detail = if (row.direction.detail.isNotEmpty()) {
+                    stringResource(R.string.chat_mention_session_detail, row.direction.detail)
+                } else directionAsContext,
+                key = row.key,
+                flexible = true,
+                section = directionSection,
+            )
             is MentionRow.File -> {
                 val relative = row.insert.removePrefix("@").trimEnd()
                 ComposerSuggestion(relative.substringAfterLast('/'), relative.substringBeforeLast('/', "").ifEmpty { usedFile }, key = row.key,

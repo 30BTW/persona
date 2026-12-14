@@ -90,7 +90,8 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
     // The hub's leader conversations drive the chat's background-round fold (#6595), scoped to this manager.
     val assistantSnapshot by session.assistant.assistant.collectAsStateWithLifecycle()
     val machines by session.sessions.machines.collectAsStateWithLifecycle()
-    val collaborationRoles = wiring?.scope?.let { it.path == session.identity && it.hubId == managerChoice.hubId } == true &&
+    val sameAssistantHub = wiring?.scope?.let { it.path == session.identity && it.hubId == managerChoice.hubId } == true
+    val collaborationRoles = sameAssistantHub &&
         assistantSnapshot.collaborationRolesForChat(
             key, metadata?.manager, machines.firstOrNull { it.id == key.machineId }?.manager, managerId,
         )
@@ -101,6 +102,24 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
         metadata?.assistant == true ||
         key == assistantSnapshot.mainSession ||
         assistantSnapshot.conversations.any { it.key == key }
+    val untitledDirection = androidx.compose.ui.res.stringResource(persona.feature.chat.R.string.chat_mention_direction_untitled)
+    val directionMentions = remember(
+        assistant, sameAssistantHub, assistantSnapshot, key, metadata?.manager, metadata?.space,
+        machines, managerId, sessions, home.rows, untitledDirection,
+    ) {
+        if (!assistant || !sameAssistantHub || !metadata?.space.isNullOrBlank()) {
+            emptyList()
+        } else {
+            assistantSnapshot.directionMentionsForChat(
+                chat = key,
+                sessionManager = metadata?.manager,
+                machineManager = machines.firstOrNull { it.id == key.machineId }?.manager,
+                requestManager = managerId,
+                liveSessions = sessions + home.rows,
+                untitled = untitledDirection,
+            )
+        }
+    }
     val preferHerdrTabName = !assistant && persona.core.contracts.GroupKeys.namespaceOf(route.machineId) in agentPreferences.herdrTabNameHubs
     val editor = rememberChatDraftEditor(wiring, key)
     val storedComposer by (editor?.composer ?: remember { MutableStateFlow<ChatComposerState?>(null) }).collectAsStateWithLifecycle()
@@ -223,6 +242,7 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                     preferHerdrTabName = preferHerdrTabName,
                     translation = wiring?.translation,
                     skillCatalog = wiring?.skillCatalog,
+                    directionMentions = directionMentions,
                     replyTranslationMode = translationPrefs?.replyMode ?: ReplyTranslationMode.Bilingual,
                     onReplyTranslationModeChange = translationSettings?.let { settings ->
                         { mode -> settings.update { it.copy(replyMode = mode) } }

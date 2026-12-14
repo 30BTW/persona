@@ -48,6 +48,8 @@ data class ComposerMentions(
     val roles: MentionRoles? = null,
     /** Execution-environment skills for `/` keyword search and `@` mention picking; null when unavailable. */
     val skills: MentionSkills? = null,
+    /** Mentionable Assistant directions projected from the loaded snapshot; empty outside Assistant chats. */
+    val directions: List<DirectionMention> = emptyList(),
 )
 
 fun interface MentionRoles {
@@ -134,6 +136,7 @@ internal sealed interface MentionRow {
     }
     data class Task(val task: MentionTask, override val key: String = "task:${task.id}") : MentionRow
     data class Skill(val skill: SkillCatalogEntry, override val key: String = "skill:${skill.id}") : MentionRow
+    data class Direction(val direction: DirectionMention, override val key: String = "direction:${direction.id}") : MentionRow
     data class File(val path: String, val insert: String, override val key: String = "file:$path") : MentionRow
     data class Quote(val session: Session, override val key: String = "session:${session.key.path}") : MentionRow
     /**
@@ -217,7 +220,8 @@ internal fun mentionRows(
     val top = (byPrefix(own.filter { it.dir }, q) + byPrefix(own.filterNot { it.dir }, q)).take(TOP_LIMIT)
         .map { MentionRow.Entry(it.name, it.dir, "", top = true) }
     val roleRows = if (mentions.roles != null) roleMentionRows(roles, q) else emptyList()
-    return roleRows + tasks + skillRows + files + top + otherSessions(mentions.sessions, mentions.except, query).map { MentionRow.Quote(it) }
+    val directionRows = directionMentionRows(mentions.directions, query)
+    return roleRows + tasks + skillRows + directionRows + files + top + otherSessions(mentions.sessions, mentions.except, query).map { MentionRow.Quote(it) }
 }
 
 /** Match by identity first, then by purpose. The model only supplies a caption when the purpose is blank. */

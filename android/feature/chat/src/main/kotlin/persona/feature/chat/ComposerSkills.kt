@@ -231,7 +231,7 @@ internal fun rememberComposerAutocompleteState(
             reference == ComposerReference.File -> R.string.chat_layout_no_file
             reference == ComposerReference.Session -> R.string.chat_layout_no_session
             reference == ComposerReference.Other -> R.string.chat_layout_no_other_reference
-            mentionSources?.roles != null || mentionSources?.skills != null -> R.string.chat_mention_no_match_any
+            mentionSources?.roles != null || mentionSources?.skills != null || mentionSources?.directions?.isNotEmpty() == true -> R.string.chat_mention_no_match_any
             else -> R.string.chat_mention_no_match
         }
     }

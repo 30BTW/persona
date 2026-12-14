@@ -42,8 +42,8 @@ internal enum class ComposerReference(@StringRes val label: Int) {
 
 internal fun ComposerMentions.forReference(reference: ComposerReference): ComposerMentions = when (reference) {
     ComposerReference.All -> this
-    ComposerReference.File -> copy(sessions = emptyList(), roles = null, tasks = null, skills = null)
-    ComposerReference.Session -> copy(files = emptyList(), folders = null, roles = null, tasks = null, skills = null)
+    ComposerReference.File -> copy(sessions = emptyList(), directions = emptyList(), roles = null, tasks = null, skills = null)
+    ComposerReference.Session -> copy(files = emptyList(), folders = null, directions = emptyList(), roles = null, tasks = null, skills = null)
     ComposerReference.Other -> copy(files = emptyList(), folders = null, sessions = emptyList())
 }
 
@@ -109,7 +109,7 @@ internal fun composerToolLayout(
 ): ComposerToolLayout {
     val placement = rememberChatActionPlacement(ComposerTool.region)
     val modelChoice = placement.choice(ComposerTool.Model)
-    val otherReferences = mentions?.let { it.roles != null || it.tasks != null || it.skills != null } == true
+    val otherReferences = mentions?.let { it.roles != null || it.tasks != null || it.skills != null || it.directions.isNotEmpty() } == true
     val nativeTools = ComposerTool.entries.filter { tool ->
         placement.choice(tool) == UIPlacementVisibility.Pinned && when (tool) {
             ComposerTool.Attachments -> !compactShell || enabled
