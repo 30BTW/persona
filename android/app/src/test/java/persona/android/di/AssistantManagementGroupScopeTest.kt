@@ -71,6 +71,10 @@ class AssistantManagementGroupScopeTest {
             EndAndPinReceipt(session.sessionId, pinned = true, changed = true, ended = true).also {
                 calls += "$manager endAndPin ${session.machineId}/${session.sessionId}"
             }
+        override suspend fun deliverQuietRelays(session: SessionKey): QuietRelayDeliveryResult {
+            calls += "$manager deliverRelays ${session.machineId}/${session.sessionId}"
+            return QuietRelayDeliveryResult.Admitted(2)
+        }
         override suspend fun submitConversationSwitch(session: SessionKey, request: ConversationSwitchRequest) {
             calls += "$manager switch ${session.machineId}/${session.sessionId} ${request.sourceMachineId}->${request.machineId} ${request.launcher}"
         }
@@ -258,5 +262,16 @@ class AssistantManagementGroupScopeTest {
         val routed = Class.forName("persona.android.di.RoutedAssistantManagement")
         assertTrue(routed.declaredMethods.any { it.name == "tasks" && it.parameterCount == 2 })
         assertTrue(routed.declaredMethods.any { it.name == "patchTask" })
+    }
+
+    @Test fun deliverQuietRelaysTranslatesGroupMachineAndForwardsThroughRoutedManagement() = runBlocking {
+        val calls = mutableListOf<String>()
+        val work = Management(calls).inGroup(GroupNames("g0a1b2c3d")).forManager("work")
+        val target = SessionKey("pro~g0a1b2c3d", "conv-quiet-1")
+        assertEquals(QuietRelayDeliveryResult.Admitted(2), work.deliverQuietRelays(target))
+        assertEquals(listOf("work deliverRelays pro/conv-quiet-1"), calls)
+
+        val routed = Class.forName("persona.android.di.RoutedAssistantManagement")
+        assertTrue(routed.declaredMethods.any { it.name == "deliverQuietRelays" })
     }
 }

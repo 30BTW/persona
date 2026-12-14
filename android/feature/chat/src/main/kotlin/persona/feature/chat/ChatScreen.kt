@@ -1757,6 +1757,9 @@ private fun ChatPageActiveFooter(
             session, chrome.actions, composer, actions.onNotice, { refreshQueueState(inputs.sessions, ctx.pageSession.refreshDetail) },
             imageLimits = ctx.imageLimits,
             onRestoreContexts = { restored -> linkContexts = restored.fold(linkContexts, ::withQuote) },
+            assistantManagement = chrome.assistantManagement,
+            readOnly = ctx.readOnly || ctx.rewindEdit.branchView.viewingHistory,
+            online = (ctx.connection == null || ctx.connection == ConnectionState.Online) && !ctx.pageSession.managerOffline,
         )
     }
     if (!ctx.canSend && session != null) ChatSourceNote(session)
@@ -1869,6 +1872,9 @@ private fun ChatPageActiveFooter(
             session, chrome.actions, composer, actions.onNotice, { refreshQueueState(inputs.sessions, ctx.pageSession.refreshDetail) },
             imageLimits = ctx.imageLimits,
             onRestoreContexts = { restored -> linkContexts = restored.fold(linkContexts, ::withQuote) },
+            assistantManagement = chrome.assistantManagement,
+            readOnly = ctx.readOnly || ctx.rewindEdit.branchView.viewingHistory,
+            online = (ctx.connection == null || ctx.connection == ConnectionState.Online) && !ctx.pageSession.managerOffline,
         )
     }
     if (renderStyle == ChatRenderStyle.Assistant || session?.assistant == true) ChatDeliveryBanner(

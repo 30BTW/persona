@@ -96,6 +96,16 @@ interface AssistantManagement {
      */
     suspend fun compactConversation(session: SessionKey): Unit = throw UnsupportedOperationException("Compact context unavailable")
     /**
+     * Promotes kept quiet and deferred relayed messages onto the conversation's durable delivery queue
+     * (`POST /api/v1/assistant/conversations/{id}/relays/deliver`, `docs/assistant/quiet-relay-delivery.md`).
+     *
+     * Older hubs without the route (404 without a target-not-found code, 405, or 501) map to
+     * [QuietRelayDeliveryResult.Unsupported]; 403 maps to [QuietRelayDeliveryResult.Forbidden];
+     * 409 maps to [QuietRelayDeliveryResult.AlreadyDelivering]. Other transport or server errors throw.
+     */
+    suspend fun deliverQuietRelays(session: SessionKey): QuietRelayDeliveryResult =
+        QuietRelayDeliveryResult.Unsupported
+    /**
      * Archives an assistant conversation (POST /api/v1/assistant/conversations/{id}/archive): off the list, its data
      * kept; a new message to it brings it back. The hub refuses the main conversation.
      */
