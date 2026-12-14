@@ -12,8 +12,7 @@ var manifest []byte
 
 // Module is the iMessage connector module (docs/architecture/core-and-modules.md "Provider seams"). The extension
 // manager registers its connector through its port (internal/extmgr/imessageport), where the composition root provides
-// Provider, and a Mac's node answers the hub's connector.* RPCs with ServeLocal through internal/node/imessageport. It
-// registers nothing with the kernel yet; its module.json declares only its feature.
+// Provider. The node links the standard Messages reader separately. This module declares only its feature.
 type Module struct{}
 
 // Info is the embedded manifest (module.json, checked against schema/module.schema.json).

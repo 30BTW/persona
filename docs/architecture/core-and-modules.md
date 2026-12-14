@@ -424,7 +424,12 @@ The built-in module reads Messages through `server/extensions/imessage/reader`. 
 contact matching, typedstream decoding and cursors. It has no server-internal dependencies. The manager still
 decodes the page and status shapes in `imessagewire`. `TestReaderPagesMatchHostContract` checks the reader's
 output against those shapes on synthetic data.
-The node reaches the module's handler of the hub's `connector.*` RPCs (`imessage.ServeLocal`) through the port
+For owners reading Messages on one selected Mac, the Darwin program in `server/extensions/imessage/cmd/imessage-node`
+and the built-in fallback share one dispatcher. The program uses the extension SDK over stdio. Its `node.json`
+fragment declares only the single-Mac picker and the leased reader. The manager still verifies the official
+source and selection before starting a package. A computer without the handoff capability keeps its built-in
+reader and reports the upgrade requirement. There is no separate local command that bypasses the host.
+The node reaches the fallback for the hub's `connector.*` RPCs (`imessage.ServeLocal`) through the port
 `server/internal/node/imessageport`, which the node's composition root `server/internal/modules/all/node` fills;
 `server/internal/nodecmd` links that root (it is listed in `testdata/module_roots.txt`, and a root may import either
 list), so `personad node`, persona-node and the manager's local node all have it, and persona-node still links no part

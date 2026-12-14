@@ -11,17 +11,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/ext"
+	standard "github.com/nwverse/persona/server/extensions/imessage"
 	"github.com/nwverse/persona/server/extensions/imessage/reader"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/imessagewire"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // TestWriteParityGoldens is the opt-in writer that gives the official imessage package (nwverse/persona-extensions,
 // extensions/imessage) one reproducible source of parity goldens for issue #16271 (slice T16271-2). It records, as
 // JSON, what the built-in answers on the synthetic Messages home:
 //
-//   - reader/*.json: every reader case through the same serveLocalConnector the node dispatches, as
+//   - reader/*.json: every reader case through the same standard.ServeReader the node dispatches, as
 //     {method, params, mac, result} or {method, params, mac, error:{code, message}};
 //   - hub/status.json: the built-in Remote's Status and Detail for the list and Caller-failure cases;
 //   - hub/inbox.json: the canned node answers, the Inbox things after look, and Collect with Hand to Persona off;
@@ -74,7 +75,11 @@ func TestWriteParityGoldens(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: marshal params: %v", name, err)
 		}
-		res, callErr := serveLocalConnector(ctx, r, mac, method, rawParams)
+		local := r
+		if !mac {
+			local = nil
+		}
+		res, callErr := standard.ServeReader(ctx, local, method, rawParams)
 		entry := parityReaderGolden{Method: method, Params: rawParams, Mac: mac}
 		if callErr != nil {
 			entry.Error = parityErrorOf(callErr)
@@ -172,7 +177,7 @@ type parityReaderGolden struct {
 	Error  *parityRPCError `json:"error,omitempty"`
 }
 
-// parityRPCError is the error envelope the parity consumer compares: the *rpc.Error code (empty for errors the
+// parityRPCError is the error envelope the parity consumer compares: the *ext.Error code (empty for errors the
 // in-process handler returns without a wire code) and its message.
 type parityRPCError struct {
 	Code    string `json:"code"`
@@ -180,7 +185,7 @@ type parityRPCError struct {
 }
 
 func parityErrorOf(err error) *parityRPCError {
-	var re *rpc.Error
+	var re *ext.Error
 	if errors.As(err, &re) {
 		return &parityRPCError{Code: re.Code, Message: re.Message}
 	}
@@ -262,8 +267,8 @@ func writeHubStatus(t *testing.T, ctx context.Context, hubDir string, readerResu
 	if err != nil {
 		t.Fatal(err)
 	}
-	deniedList, err := serveLocalConnector(ctx, reader.New(home, deniedSQLite, "ssh", ""),
-		true, imessagewire.MethodList, nil)
+	deniedList, err := standard.ServeReader(ctx, reader.New(home, deniedSQLite, "ssh", ""),
+		imessagewire.MethodList, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,10 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/ext"
+	standard "github.com/nwverse/persona/server/extensions/imessage"
 	"github.com/nwverse/persona/server/extensions/imessage/reader"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 const messagesHome = "../../../extensions/imessage/reader/testdata/home"
@@ -45,17 +46,17 @@ func fixture(t *testing.T) *reader.Reader {
 
 func TestLocalConnectorsOnlyOnAMac(t *testing.T) {
 	ctx := context.Background()
-	res, err := serveLocalConnector(ctx, nil, false, "connector.list", nil)
+	res, err := standard.ServeReader(ctx, nil, "connector.list", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if raw, _ := json.Marshal(res); string(raw) != `{"connectors":[]}` {
 		t.Errorf("list = %s", raw)
 	}
-	if _, err := serveLocalConnector(ctx, nil, false, "connector.chats", json.RawMessage(`{"id":"imessage"}`)); err == nil {
+	if _, err := standard.ServeReader(ctx, nil, "connector.chats", json.RawMessage(`{"id":"imessage"}`)); err == nil {
 		t.Error("chats off a Mac")
 	}
-	if _, err := serveLocalConnector(ctx, nil, true, "connector.chats", json.RawMessage(`{"id":"github"}`)); err == nil {
+	if _, err := standard.ServeReader(ctx, reader.New(t.TempDir(), "", "launchd", ""), "connector.chats", json.RawMessage(`{"id":"github"}`)); err == nil {
 		t.Error("a connector this node does not have")
 	}
 }
@@ -66,7 +67,7 @@ func TestLocalConnectorWithoutPermission(t *testing.T) {
 	denied := filepath.Join(t.TempDir(), "sqlite3")
 	_ = os.WriteFile(denied, []byte("#!/bin/sh\necho 'Error: in prepare, authorization denied (23)' >&2\nexit 1\n"), 0o755)
 	r := reader.New(messagesHome, denied, "ssh", "")
-	res, err := serveLocalConnector(ctx, r, true, "connector.list", nil)
+	res, err := standard.ServeReader(ctx, r, "connector.list", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +89,8 @@ func TestLocalConnectorWithoutPermission(t *testing.T) {
 		{"connector.older", `{"id":"imessage","chat":"imessage-000000000000"}`},
 		{"connector.changes", `{"id":"imessage","cursor":"17","keep":"contacts"}`},
 	} {
-		result, err := serveLocalConnector(ctx, r, true, tc.method, json.RawMessage(tc.params))
-		var re *rpc.Error
+		result, err := standard.ServeReader(ctx, r, tc.method, json.RawMessage(tc.params))
+		var re *ext.Error
 		if result != nil || !errors.As(err, &re) || re.Code != proto.CodeNoPermission {
 			t.Errorf("%s returned data or a cursor without permission: %v %v", tc.method, result, err)
 		}
@@ -99,7 +100,7 @@ func TestLocalConnectorWithoutPermission(t *testing.T) {
 func TestLocalConnectorReadsMessages(t *testing.T) {
 	ctx := context.Background()
 	r := fixture(t)
-	res, err := serveLocalConnector(ctx, r, true, "connector.chats", json.RawMessage(`{"id":"imessage","limit":2}`))
+	res, err := standard.ServeReader(ctx, r, "connector.chats", json.RawMessage(`{"id":"imessage","limit":2}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,28 +108,28 @@ func TestLocalConnectorReadsMessages(t *testing.T) {
 	if len(chats.Chats) != 2 || !chats.More || chats.Before == "" {
 		t.Fatalf("chats = %+v", chats)
 	}
-	res, err = serveLocalConnector(ctx, r, true, "connector.older", json.RawMessage(`{"id":"imessage","chat":"`+chats.Chats[0].ID+`","limit":3}`))
+	res, err = standard.ServeReader(ctx, r, "connector.older", json.RawMessage(`{"id":"imessage","chat":"`+chats.Chats[0].ID+`","limit":3}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if page := res.(reader.MessagesPage); len(page.Messages) != 3 || !page.More || page.Chat.ID != chats.Chats[0].ID {
 		t.Errorf("older = %+v", page)
 	}
-	_, err = serveLocalConnector(ctx, r, true, "connector.older", json.RawMessage(`{"id":"imessage","chat":"imessage-000000000000"}`))
-	var re *rpc.Error
+	_, err = standard.ServeReader(ctx, r, "connector.older", json.RawMessage(`{"id":"imessage","chat":"imessage-000000000000"}`))
+	var re *ext.Error
 	if !errors.As(err, &re) || re.Code != proto.CodeNoChat {
 		t.Errorf("unknown chat = %v", err)
 	}
 
 	// What goes to Persona: changes after a cursor (the first from days back), and a search.
-	res, err = serveLocalConnector(ctx, r, true, "connector.changes", json.RawMessage(`{"id":"imessage","days":4000,"limit":100}`))
+	res, err = standard.ServeReader(ctx, r, "connector.changes", json.RawMessage(`{"id":"imessage","days":4000,"limit":100}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if changes := res.(reader.ChangesPage); len(changes.Batches) != 4 || changes.Next != "22" {
 		t.Errorf("changes = %d batches, next %q", len(changes.Batches), changes.Next)
 	}
-	res, err = serveLocalConnector(ctx, r, true, "connector.search", json.RawMessage(`{"id":"imessage","query":"周五","days":4000}`))
+	res, err = standard.ServeReader(ctx, r, "connector.search", json.RawMessage(`{"id":"imessage","query":"周五","days":4000}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,20 +139,20 @@ func TestLocalConnectorReadsMessages(t *testing.T) {
 }
 
 func TestLocalConnectorValidation(t *testing.T) {
-	// Unknown method and malformed JSON params must return *rpc.Error; huge days must not overflow.
+	// Unknown method and malformed JSON params must return *ext.Error; huge days must not overflow.
 	ctx := context.Background()
 	r := fixture(t)
 	for _, tc := range []struct{ method, params string }{
 		{"connector.unknown", `{"id":"imessage"}`},
 		{"connector.chats", `{"id":"imessage"`},
 	} {
-		_, err := serveLocalConnector(ctx, r, true, tc.method, json.RawMessage(tc.params))
-		var re *rpc.Error
+		_, err := standard.ServeReader(ctx, r, tc.method, json.RawMessage(tc.params))
+		var re *ext.Error
 		if !errors.As(err, &re) {
-			t.Fatalf("%s(%s): err=%T (%v), want *rpc.Error", tc.method, tc.params, err, err)
+			t.Fatalf("%s(%s): err=%T (%v), want *ext.Error", tc.method, tc.params, err, err)
 		}
 	}
-	res, err := serveLocalConnector(ctx, r, true, "connector.changes", json.RawMessage(`{"id":"imessage","days":200000000,"limit":100}`))
+	res, err := standard.ServeReader(ctx, r, "connector.changes", json.RawMessage(`{"id":"imessage","days":200000000,"limit":100}`))
 	if err != nil || len(res.(reader.ChangesPage).Batches) != 4 {
 		t.Fatalf("huge days changes = %+v, err=%v", res, err)
 	}

@@ -9,27 +9,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/ext"
+	standard "github.com/nwverse/persona/server/extensions/imessage"
+	"github.com/nwverse/persona/server/extensions/imessage/reader"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/imessagewire"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func TestReaderRuntimeScope(t *testing.T) {
+	r := reader.New(t.TempDir(), "", "launchd", "")
 	for _, method := range []string{imessagewire.MethodChats, imessagewire.MethodOlder, imessagewire.MethodChanges, imessagewire.MethodSearch} {
 		t.Run(method, func(t *testing.T) {
 			check := func(result any, err error) {
 				t.Helper()
-				var failure *rpc.Error
+				var failure *ext.Error
 				if result != nil || !errors.As(err, &failure) {
 					t.Fatalf("read outside reader scope: %v %v", result, err)
 				}
 			}
 			params := json.RawMessage(`{"id":"imessage"}`)
-			check(serveLocalConnector(t.Context(), nil, false, method, params))
-			check(serveLocalConnector(t.Context(), nil, true, method, json.RawMessage(`{"id":"other"}`)))
-			check(serveLocalConnector(t.Context(), nil, true, method, json.RawMessage(`{"id":"imessage","keep":"unknown"}`)))
+			check(standard.ServeReader(t.Context(), nil, method, params))
+			check(standard.ServeReader(t.Context(), r, method, json.RawMessage(`{"id":"other"}`)))
+			check(standard.ServeReader(t.Context(), r, method, json.RawMessage(`{"id":"imessage","keep":"unknown"}`)))
 			if runtime.GOOS != "darwin" {
-				check(ServeLocal(t.Context(), method, params))
+				check(standard.ServeLocal(t.Context(), method, params))
 			}
 		})
 	}
@@ -43,7 +46,7 @@ func TestReaderResumesArchiveAndSubscriptionHistory(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			result, err := serveLocalConnector(ctx, reader, true, method, raw)
+			result, err := standard.ServeReader(ctx, reader, method, raw)
 			if err != nil {
 				return err
 			}

@@ -55,7 +55,7 @@ their time-relative canned chat pages (the package replays its injectable clock 
 ### `reader/*.json`
 
 One file per reader case, each `{method, params, mac, result}` on success or
-`{method, params, mac, error: {code, message}}` on failure. The cases call the same `serveLocalConnector` the node
+`{method, params, mac, error: {code, message}}` on failure. The cases call the same `imessage.ServeReader` the node
 dispatches, with `reader.New(<absolute fixture home>, <sqlite3>, "launchd", "/Applications/Persona.app/Contents/MacOS/personad")`
 and `mac` as recorded:
 

@@ -184,9 +184,8 @@ func TestIMessagePackageAnswersLikeTheBuiltin(t *testing.T) {
 		t.Fatalf("install the package through plugin.node.put: %v", err)
 	}
 
-	// startParams is the shared test helper's start shape; adapt it to the real package: the hand-off id, the
-	// manifest version, the platform command and the manifest's node args (["node"]). The test-plugin env and the
-	// notes initialize payload are replaced by the package's own.
+	// Mirror the manager's start request for the selected Mac, including the
+	// configuration the reader receives at initialization.
 	start := startParams(manifest.Version, "")
 	start.ID = imessagewire.ID
 	start.Name = manifest.Name
@@ -202,6 +201,7 @@ func TestIMessagePackageAnswersLikeTheBuiltin(t *testing.T) {
 	}
 	initPayload, err := json.Marshal(extension.InitializeParams{
 		Extension: extension.ExtensionInfo{ID: imessagewire.ID, Version: manifest.Version},
+		Config:    json.RawMessage(`{"machines":["mac"]}`),
 	})
 	if err != nil {
 		t.Fatal(err)

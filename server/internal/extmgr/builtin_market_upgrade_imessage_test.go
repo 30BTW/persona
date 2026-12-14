@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 
@@ -13,6 +14,36 @@ import (
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+// The node fragment is not an installable Manager. Combine it with the
+// existing connector fixture to check the host's real admission policy.
+func TestIMessageDarwinNodeManifest(t *testing.T) {
+	raw, err := os.ReadFile("../../extensions/imessage/node.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := imessageLike(imessageTestVersion)
+	m.Node, m.Configuration = nil, nil
+	if err := json.Unmarshal(raw, m); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !archivedReaderHandoff(m, json.RawMessage(`{"machines":["mac"]}`)) ||
+		archivedReaderHandoff(m, json.RawMessage(`{"machines":["mac","other"]}`)) {
+		t.Fatal("reader does not meet the single-Mac handoff policy")
+	}
+	n := m.NodeProgram()
+	if n.KeepRunning != extension.KeepLease || len(n.Env) != 0 || len(n.Args) != 0 {
+		t.Fatalf("unexpected reader launch settings: %+v", n)
+	}
+	for _, platform := range []string{"darwin-arm64", "darwin-amd64"} {
+		if cmd, ok := n.Command.For(platform); !ok || cmd != "node/imessage-node-"+platform {
+			t.Fatalf("%s command = %q", platform, cmd)
+		}
+	}
+}
 
 func TestBuiltinMarketUpgradeIMessageReaderContract(t *testing.T) {
 	needsIMessageModule(t)

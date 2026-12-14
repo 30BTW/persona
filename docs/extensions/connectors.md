@@ -370,7 +370,7 @@ Size: **small**.
 Current state: three execution models, three conventions.
 
 - Subprocess: no version, relies on "same build". Most fields lack JSON tags, so wire keys are Go field names (`Cursor`, `Batches`), hard for third parties to reproduce.
-- node relay: five iMessage-specific methods, then hardcoded in `node/node.go` (now `ServeLocal` in `modules/imessage/node.go`, reached through `node/imessageport`).
+- node relay: five iMessage-specific methods, then hardcoded in `node/node.go` (now `ServeLocal` in `server/extensions/imessage/program.go`, reached through `node/imessageport`).
 - Third party: HTTP + MCP was designed in `../plans/plan-connectors.md` ("External process") but not implemented.
 
 Proposal:
