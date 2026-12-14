@@ -108,6 +108,18 @@ func (d *DB) SettleClientOps(ctx context.Context, kinds []string, manager, ref, 
 	})
 }
 
+// ReopenClientOp takes back a finished operation still in state, for one whose recorded answer says it did nothing (a
+// message that reached no session): its retry runs it again. False when its state changed
+// meanwhile (another retry took it first).
+func (d *DB) ReopenClientOp(ctx context.Context, id, state string) (bool, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE client_ops SET state = 'pending', result = NULL, recovered_at = NULL, updated_at = now()
+		WHERE id = $1 AND state = $2 AND state <> 'pending'`, id, state)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // ReclaimClientOp takes back an operation a restart left unknown, for a kind whose call may run again (a meeting's
 // follow-up: its creation record makes nothing twice); false when it is not unknown (finished, or taken already).
 func (d *DB) ReclaimClientOp(ctx context.Context, id string) (bool, error) {

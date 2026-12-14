@@ -98,7 +98,9 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 			return
 		}
 		if !claimed {
-			if h.rerunClientOp(op) { // a meeting follow-up's call a restart cut off (meeting_receipts.go)
+			// A meeting follow-up's call a restart cut off (meeting_receipts.go), or a message whose recorded failure
+			// reached no session (reopenMessageOp): the same request asked again runs again.
+			if h.rerunClientOp(op) || h.reopenMessageOp(op) {
 				h.executeClientOp(w, r, kind, id, next)
 				return
 			}
@@ -159,7 +161,9 @@ type clientOpForgetter interface {
 // clientOpRetry: an operation of kind answered body keeps no receipt (ForgetClientOp), so the same request asked
 // again runs again instead of the stored refusal coming back for good. Each kind below lets go an answer the manager
 // never got (assistant_offline) — including "message", which fails in assistantSend / todoHandoff or when the devices
-// manager is offline before anything reaches a node. A conversation's start, an approval question and an inbox hand-off also let go the
+// manager is offline before anything reaches a node. A message's other failures that reached no session stay recorded
+// (GET /api/v1/ops/{id} reads them, `personad agent send` recovers a lost refusal from it) and are reopened by the
+// same request asked again (reopenMessageOp). A conversation's start, an approval question and an inbox hand-off also let go the
 // manager's answer that their node got nothing (#13360: delivered "none" and retryable, apierr.Body's for ErrOffline,
 // a start's 503 node_unreachable): nothing was started or sent, and what the manager did before the node's call makes
 // nothing twice. A conversation's start (when the manager advertises CapabilityAssistantStartOpID, #23538), an inbox
@@ -191,6 +195,50 @@ func clientOpRetry(kind string, body []byte) bool {
 		return offline || inDoubt
 	}
 	return false
+}
+
+// messageTypedNothing: a message's answer says nothing reached the session: a refusal, the session's computer, Agent
+// or runtime failing before anything was typed (the Agent's sign-in expired, say). It is sendMessage's own failed
+// state (messageSendState): the node (sentLog.once), the hub's flight (sends.forget) and sent_messages (SettleSend "")
+// all let the same client_msg_id go again then, so its receipt must not answer the user's retry of the failed message
+// with that failure for 30 days. A send whose outcome is unknown, that says it was delivered, or that was kept for
+// later (2xx) is answered from its receipt.
+func messageTypedNothing(status int, body []byte) bool {
+	if status >= 200 && status < 300 {
+		return false
+	}
+	var reply struct {
+		Delivered string `json:"delivered"`
+	}
+	_ = json.Unmarshal(body, &reply)
+	return reply.Delivered != sendUnknown && reply.Delivered != "yes"
+}
+
+// clientOpReopener takes back a finished operation whose recorded answer says it did nothing (db.DB).
+type clientOpReopener interface {
+	ReopenClientOp(ctx context.Context, id, state string) (bool, error)
+}
+
+// reopenMessageOp takes back a message's receipt that recorded a failure in which nothing reached the session, when the
+// same request comes again (the iPhone's retry of a red message reuses its id): the retry is sent instead of answered
+// with that failure. The receipt stays until then, so a client that lost the answer still reads the refusal from GET
+// /api/v1/ops/{id}. False for any other receipt, or when another retry took it first.
+func (h *Hub) reopenMessageOp(op *db.ClientOp) bool {
+	if op.Kind != "message" || (op.State != "failed" && op.State != "unknown") || len(op.Result) == 0 {
+		return false
+	}
+	var res clientOpResult
+	if json.Unmarshal(op.Result, &res) != nil || res.Status == 0 || !messageTypedNothing(res.Status, res.Body) {
+		return false // no recorded answer (a restart cut it off): its outcome stays unknown
+	}
+	re, ok := h.store.(clientOpReopener)
+	if !ok {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	taken, err := re.ReopenClientOp(ctx, op.ID, op.State)
+	return err == nil && taken
 }
 
 type assistantStartOpIDKey struct{}
