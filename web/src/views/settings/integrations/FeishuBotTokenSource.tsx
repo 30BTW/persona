@@ -3,16 +3,19 @@
 // Switching to an extension is one hub call, "Test and switch": the hub gets one token through the provider and asks for the bot's
 // info, and only when both work does it save the choice and delete the stored App Secret. Switching back is saving an App Secret
 // through the usual "Verify and save". The status shows the mode, the provider and the last result with its time, never a token.
+// While an extension supplies the tokens the App ID is locked; "Use another app" clears the app (after saying the pairing ends) so
+// another one can be entered. The hints say what the hub found: lark-cli's managed profile still holding the App Secret, and a
+// token_source in the server's configuration file that is not valid.
 import { useEffect, useState } from "react";
 import { t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
 import {
-  switchTokenSource, testTokenSource, tokenSourceSwitch,
-  type BotCredentials, type FeishuBotStatus, type TokenSource, type TokenSourceView,
+  clearAppUpdate, switchTokenSource, testTokenSource, tokenSourceSwitch, updateBot,
+  type BotCredentials, type FeishuBotStatus, type LarkCLIStatus, type TokenSource, type TokenSourceView,
 } from "../../../lib/feishu-bot";
 import { ago } from "../../../lib/format";
 import type { ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
-import { Button, cx } from "../../../ui/atoms";
+import { Button, cx, Dialog } from "../../../ui/atoms";
 import { Row, settingsInputClass, SettingsHint } from "../SettingsParts";
 
 /** The App Secret / extension choice; the extension option is off while no provider is installed. */
@@ -140,6 +143,66 @@ export function TokenProviderRows({ view, form, client, disabled, run, reloadAll
       {!active && <p className="px-4 py-2 text-submeta leading-relaxed text-ink-3">{t("settings-feishubot.token_extension_note")}</p>}
       {larkcli && <p className="px-4 py-2 text-submeta leading-relaxed text-ink-3">{t("settings-feishubot.token_larkcli_note")}</p>}
       {view.configSecretIgnored && <SettingsHint caution>{t("settings-feishubot.token_config_secret_ignored")}</SettingsHint>}
+      {view.configTokenSourceInvalid && <SettingsHint caution>{t("settings-feishubot.token_config_source_invalid")}</SettingsHint>}
     </>
+  );
+}
+
+/** "Use another app…" while an extension supplies the tokens and the App ID is locked: a confirmation that says the bot stops and the
+ * pairing ends, then the hub clears the app (PUT app_id ""), after which the App ID can be entered and a token source chosen. */
+export function UseAnotherApp({ appID, owner, client, disabled, run }: {
+  appID: string;
+  /** The paired owner's name, when the bot is paired: that pairing ends. */
+  owner?: string;
+  client: ScopedAssistantClient;
+  disabled?: boolean;
+  run: (what: string, call: () => Promise<FeishuBotStatus>, done?: string, replace?: boolean) => Promise<boolean>;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const clear = async () => {
+    setBusy(true);
+    const ok = await run(t("settings-feishubot.token_clear_failed"), () => updateBot(clearAppUpdate(), client), t("settings-feishubot.token_cleared"), true);
+    setBusy(false);
+    if (ok) setConfirming(false);
+  };
+  return (
+    <>
+      <div className="flex justify-end px-4 py-2.5">
+        <Button tone="secondary" disabled={disabled || busy} onClick={() => setConfirming(true)}>
+          {t("settings-feishubot.token_use_another_app")}
+        </Button>
+      </div>
+      {confirming && (
+        <Dialog
+          open
+          title={t("settings-feishubot.token_clear_title")}
+          onClose={() => !busy && setConfirming(false)}
+          footer={
+            <>
+              <Button tone="quiet" disabled={busy} onClick={() => setConfirming(false)}>{t("common.cancel")}</Button>
+              <Button tone="danger" busy={busy} onClick={() => void clear()}>{t("settings-feishubot.token_clear_confirm")}</Button>
+            </>
+          }
+        >
+          <p className="text-ink-2">
+            {owner !== undefined
+              ? t("settings-feishubot.token_clear_body_paired", { app: appID, name: owner })
+              : t("settings-feishubot.token_clear_body", { app: appID })}
+          </p>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+/** With tokens from an extension, lark-cli's managed profile should be gone: when the hub finds it still there (lark-cli refuses to
+ * remove its only profile), say that it still holds the App Secret and how to remove it. */
+export function LarkCLIKeptHint({ larkcli }: { larkcli?: LarkCLIStatus }) {
+  if (!larkcli?.managed_profile_kept) return null;
+  return (
+    <SettingsHint caution>
+      {t(larkcli.managed_profile_active ? "settings-feishubot.larkcli_managed_kept_active" : "settings-feishubot.larkcli_managed_kept")}
+    </SettingsHint>
   );
 }

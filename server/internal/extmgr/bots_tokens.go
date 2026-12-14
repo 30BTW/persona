@@ -25,7 +25,7 @@ import (
 // extension's lark_token_providers contribution: then every token the hub would get with the secret (the tenant
 // token, the long connection's address, a user token from an authorization code or a refresh token) is asked of that
 // extension (token_providers.go), no secret is kept, read or sent, and a failure of the extension fails the call:
-// nothing falls back to a secret, not even one left in hub.json. What exchanging takes is the extension's business.
+// nothing falls back to a secret, not even one left in manager.json. What exchanging takes is the extension's business.
 //
 // Switching to an extension is tried first: one tenant token through it and the bot's info with that token; only
 // when both work is the choice saved and the kept secret deleted. Switching back means entering an app secret again
@@ -48,10 +48,11 @@ const (
 // botTokenTestTimeout bounds a switch's try: one provider call for a tenant token and one bot info call.
 var botTokenTestTimeout = 40 * time.Second
 
-// checkTokenSource holds hub.json's token_source to its two values, any case. Another value is said once and read as
-// an extension with none chosen: its calls fail until it is fixed, rather than using a secret the owner may have meant
-// to give up.
+// checkTokenSource holds manager.json's token_source to its two values, any case. Another value is said once and read
+// as an extension with none chosen: its calls fail until it is fixed, rather than using a secret the owner may have
+// meant to give up. The bot view says so too (config_token_source_invalid), not only the manager's log.
 func (c *FeishuBotConfig) checkTokenSource(warnings *[]string) {
+	c.tokenSourceInvalid = false
 	switch ts := strings.ToLower(strings.TrimSpace(c.TokenSource)); ts {
 	case "", botTokenSourceSecret, botTokenSourceExtension:
 		c.TokenSource = ts
@@ -59,7 +60,7 @@ func (c *FeishuBotConfig) checkTokenSource(warnings *[]string) {
 		*warnings = append(*warnings, fmt.Sprintf("bots.feishu.token_source %q is neither %q nor %q: the bot's app gets no tokens "+
 			"and its app_secret is not used until it is fixed (docs/extensions/bots.md \"Token source\")", c.TokenSource,
 			botTokenSourceSecret, botTokenSourceExtension))
-		c.TokenSource, c.TokenProvider = botTokenSourceExtension, ""
+		c.TokenSource, c.TokenProvider, c.tokenSourceInvalid = botTokenSourceExtension, "", true
 	}
 }
 
@@ -69,8 +70,8 @@ func botConfigured(appID string, secretStored, fromExtension bool) bool {
 }
 
 // botTokenProviderLocked is the provider of the bot app's tokens and true when an extension supplies them, read from
-// where botCredentialsLocked reads the app (the app's settings, else hub.json). The provider may be "" (a hub.json that
-// names none): the calls then fail, they never fall back to a secret. h.bots.mu is held.
+// where botCredentialsLocked reads the app (the app's settings, else manager.json). The provider may be "" (a
+// manager.json that names none): the calls then fail, they never fall back to a secret. h.bots.mu is held.
 func (h *Manager) botTokenProviderLocked() (string, bool) {
 	s := h.bots.set
 	if s.AppID != "" && s.TokenSource == botTokenSourceExtension {
@@ -103,6 +104,43 @@ func (h *Manager) botAppTokens(ctx context.Context) larksyncwire.TokenSource {
 	}
 	appID, _, domain, _, _ := h.botCredentialsLocked()
 	return h.botTokenSource(provider, appID, domain)
+}
+
+// botTokenTurnOffWarnings are the warnings an extension's detail carries when the bot app's tokens come from a
+// contribution of one of ids (the extension, and for a pack the members switching it off switches off): turning it off
+// or uninstalling it leaves the bot, its daily sync and its meeting audio without tokens, as nothing falls back to a
+// secret. Read from the saved choice, so it holds while the extension is already off. In l; nil when none is used.
+func (h *Manager) botTokenTurnOffWarnings(ctx context.Context, ids []string, l i18n.Lang) []string {
+	if h == nil || h.cfg == nil {
+		return nil
+	}
+	b := &h.bots
+	b.mu.Lock()
+	if err := h.loadBotsLocked(ctx); err != nil {
+		b.mu.Unlock()
+		return nil
+	}
+	provider, fromExtension := h.botTokenProviderLocked()
+	b.mu.Unlock()
+	ext, contribution, ok := strings.Cut(provider, "/")
+	if !fromExtension || !ok || ext == "" {
+		return nil
+	}
+	canonical := func(id string) string { return id }
+	if h.extensions != nil {
+		canonical = h.extensions.reg.CanonicalID // an extension renamed since the choice still counts
+	}
+	ext = canonical(ext)
+	if !slices.ContainsFunc(ids, func(id string) bool { return canonical(id) == ext }) {
+		return nil
+	}
+	name := contribution
+	if h.extensions != nil {
+		if p, ok := h.extensions.reg.LarkTokenProviderFor(provider); ok {
+			name = p.Name()
+		}
+	}
+	return []string{i18n.T(l, "hub-extension_lark_tokens.turn_off_bot", i18n.Args{"provider": name})}
 }
 
 // botTokens asks provider for appID's tokens (botcard.TokenSource for the bot's client, larksyncwire.TokenSource for
@@ -229,8 +267,11 @@ type botTokenFields struct {
 	TokenProviderName string                 `json:"token_provider_name,omitempty"`
 	TokenProviders    []botTokenProviderView `json:"token_providers"`
 	TokenStatus       *botTokenStatusView    `json:"token_status,omitempty"`
-	// ConfigSecretIgnored: hub.json still holds an app secret its token source makes the hub ignore.
+	// ConfigSecretIgnored: manager.json still holds an app secret its token source makes the hub ignore.
 	ConfigSecretIgnored bool `json:"config_secret_ignored,omitempty"`
+	// ConfigTokenSourceInvalid: the app is manager.json's and its token_source there is neither "secret" nor "extension"
+	// (checkTokenSource), so no extension is chosen and every token call fails until the file is fixed.
+	ConfigTokenSourceInvalid bool `json:"config_token_source_invalid,omitempty"`
 }
 
 // botTokenProviderView is an installed provider the owner may choose for the app's cloud.
@@ -256,8 +297,9 @@ func botTokenKind(domain string) string {
 	return "feishu"
 }
 
-// botTokenView fills v's token source fields; h.bots.mu is not held.
-func (h *Manager) botTokenView(ctx context.Context, v *feishuBotView, provider string, fromExtension bool, domain string, configSecret bool) {
+// botTokenView fills v's token source fields; h.bots.mu is not held. configSecret and configInvalid are about
+// manager.json: it still holds an app secret the extension mode ignores, and its token_source is not valid.
+func (h *Manager) botTokenView(ctx context.Context, v *feishuBotView, provider string, fromExtension bool, domain string, configSecret, configInvalid bool) {
 	v.TokenSource = botTokenSourceSecret
 	v.TokenProviders = []botTokenProviderView{}
 	for _, p := range h.larkTokenProviders(botTokenKind(domain)) {
@@ -270,6 +312,7 @@ func (h *Manager) botTokenView(ctx context.Context, v *feishuBotView, provider s
 		return
 	}
 	v.TokenSource, v.TokenProvider, v.ConfigSecretIgnored = botTokenSourceExtension, provider, configSecret
+	v.ConfigTokenSourceInvalid = configInvalid
 	if v.TokenProviderName == "" {
 		v.TokenProviderName = provider
 	}
@@ -336,7 +379,9 @@ func (h *Manager) botTokenRoutes(api *http.ServeMux) {
 // its tokens from an extension (or of the app it had before): the secret must not stay behind in lark-cli's own store.
 // lark-cli then uses its own default profile. Only the managed profile is touched, and only when lark-cli follows the
 // bot's app (no profile fixed in manager.json or chosen in the app); a failure (lark-cli refuses to remove its only
-// profile) is logged, without any value.
+// profile) is logged, without any value. Whenever the profile is still there with tokens from an extension, removed
+// or not tried, the bot view says so (larkCLIBotView.ManagedKept), read from lark-cli's own list rather than from this
+// attempt, so it holds after a restart and clears once the owner removes the profile.
 func (h *Manager) removeManagedLarkCLIProfile(ctx context.Context, appIDs ...string) {
 	if h == nil || h.cfg == nil || h.cfg.Lark.CLI == nil || h.configuredLarkCLIProfile() != "" || h.larkCLIProfileChoice(ctx) != "" {
 		return

@@ -318,6 +318,9 @@ export interface HubExtensionDetail extends HubExtension {
   pack_off?: string[];
   /** The installed members that are on: the ones switching the pack off switches off, named in its confirmation. */
   pack_on?: { id: string; name: string }[];
+  /** What turning it off or uninstalling it takes away besides its own entries, in the hub's words (e.g. the Lark bot's tokens); the
+   * confirmations show them. A hub from before leaves it out. */
+  turn_off_warnings?: string[];
   /** A secret provider's: the settings that hold its references, and its Always rules for hand-offs. */
   secret_users?: SecretUser[];
   handoff_rules?: HandoffRule[];

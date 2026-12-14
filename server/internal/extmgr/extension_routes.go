@@ -72,6 +72,10 @@ type ExtensionDetail struct {
 	// keeps it): for the master token over loopback and the admin UI only, never a device; none for one installed from
 	// remote:, one from hub.json or manager.json, or one with no program on the manager.
 	DataDir string `json:"data_dir,omitempty"`
+	// TurnOffWarnings are what switching it off or uninstalling it takes away besides its own entries, in the request's
+	// language, for the clients' confirmations: the Lark bot's tokens when one of its contributions supplies them
+	// (bots_tokens.go botTokenTurnOffWarnings). A pack counts the members switching it off switches off.
+	TurnOffWarnings []string `json:"turn_off_warnings,omitempty"`
 	// Schedules are the owner-facing Automatic runs rows for every job of the extension's FULL manifest (#13402,
 	// design section 8), in manifest order including jobs switched off: each carries the translated title, the typed
 	// rule with the server-worded rule_text, the server-computed state (on/off/held), next_run while on and the
@@ -176,6 +180,11 @@ func (ps *extensions) detail(ctx context.Context, p *extension.Extension) Extens
 		}
 		d.PackOn = ps.packMembersOn(p)
 	}
+	gone := []string{p.Record.ID}
+	for _, member := range d.PackOn {
+		gone = append(gone, member.ID)
+	}
+	d.TurnOffWarnings = ps.h.botTokenTurnOffWarnings(ctx, gone, l)
 	if implied := ps.impliedEvents(p); len(implied) > 0 { // revocable: DELETE …/-/implied-events (event_scope_grants.go)
 		d.Permissions = append(d.Permissions, extension.ImpliedEventsLine(l, implied))
 	}

@@ -190,7 +190,18 @@
   "token_summary": "令牌来自 {provider}",
   "token_back_to_secret": "填写 App Secret 即可切换回来，之后不再向扩展要令牌。",
   "token_extension_secret_note": "令牌由扩展提供，Persona 服务器上不保存 App Secret。",
-  "token_app_locked": "令牌由扩展提供期间，App ID 和平台保持不变。要换成别的应用，请先切回它的 App Secret。",
+  "token_app_locked": "令牌由扩展提供期间，App ID 和平台保持不变。要换成别的应用，请点下面的「改用另一个应用」，或先切回 App Secret。",
   "token_switch_unpairs": "这和机器人现在用的不是同一个应用。切换后机器人会改用它，当前的配对也会解除。",
-  "token_larkcli_note": "如果 lark-cli 配置跟随这个机器人的应用，Persona 会删除为它建的那个配置，因为里面存着 App Secret。之后 lark-cli 使用它自己的默认配置。"
+  "token_larkcli_note": "如果 lark-cli 配置跟随这个机器人的应用，切换时会删除 Persona 为它建的那个配置，因为里面存着 App Secret。删除也会退出 lark-cli 在这个配置上的登录；之后 lark-cli 使用它自己的默认配置，可能需要在那里重新登录。lark-cli 不能删除它唯一的配置，那时本页会提示。",
+  "token_summary_none": "没有选定提供令牌的扩展",
+  "token_config_source_invalid": "Persona 服务器的配置文件（manager.json）里，这个应用的 token_source 既不是“secret”也不是“extension”，所以没有选定扩展，机器人拿不到令牌。请在那里改好后重启 Persona 服务器。",
+  "token_use_another_app": "改用另一个应用…",
+  "token_clear_title": "改用另一个应用？",
+  "token_clear_body": "Persona 会忘掉这个应用（{app}），在设置好另一个应用之前机器人会停止工作。接着填写另一个应用的 App ID，并选择它的令牌来源。",
+  "token_clear_body_paired": "Persona 会忘掉这个应用（{app}），在设置好另一个应用之前机器人会停止工作。你和 {name} 的配对会解除，话题群、群聊权限和代答设置也一并清除。接着填写另一个应用的 App ID，选择它的令牌来源，再重新配对。",
+  "token_clear_confirm": "清除应用",
+  "token_cleared": "应用已清除，请填写另一个应用的 App ID。",
+  "token_clear_failed": "没能清除应用",
+  "larkcli_managed_kept_active": "Persona 为这个应用建的 lark-cli 配置“persona”里还存着它的 App Secret，而且 lark-cli 仍把它当默认配置使用。要删除它：先添加另一个配置并设为默认（lark-cli profile add --name <名称> --app-id <App ID> --app-secret-stdin --use），再运行 lark-cli profile remove persona。如果不再用 lark-cli 做别的事，可以用 lark-cli config remove 全部清除。删除配置也会退出 lark-cli 在这个配置上的登录。",
+  "larkcli_managed_kept": "Persona 为这个应用建的 lark-cli 配置“persona”里还存着它的 App Secret，不过它已不是 lark-cli 的默认配置。用 lark-cli profile remove persona 删除它，这也会退出 lark-cli 在这个配置上的登录。"
 }

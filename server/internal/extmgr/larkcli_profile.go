@@ -83,6 +83,13 @@ type larkCLIBotView struct {
 	Mode     string               `json:"mode"`
 	Choice   string               `json:"choice"`
 	Profiles []larkCLIProfileView `json:"profiles"`
+	// ManagedKept: an extension supplies the bot app's tokens, yet lark-cli still has the managed profile, which holds
+	// the App Secret Persona once gave it. Switching removes it only when lark-cli follows the bot's app and the profile
+	// is that app's, and lark-cli refuses to remove its only profile: the owner removes it then (bots_tokens.go).
+	ManagedKept bool `json:"managed_profile_kept,omitempty"`
+	// ManagedActive: the kept managed profile is lark-cli's default, so a lark-cli that follows the bot's app (and any
+	// lark-cli command run without --profile) still uses it and its App Secret.
+	ManagedActive bool `json:"managed_profile_active,omitempty"`
 }
 
 type larkCLIProfileView struct {
@@ -434,8 +441,10 @@ func (h *Manager) refreshLarkCLIConnectorAtPublication(ctx context.Context, befo
 
 // larkCLIView is the small binding summary consumed by the bot settings page.
 // The app id is read from the selected profile's non-secret auth status, then
-// compared with the bot app id held by the manager.
-func (h *Manager) larkCLIView(ctx context.Context, botAppID string) *larkCLIBotView {
+// compared with the bot app id held by the manager. fromExtension says an
+// extension supplies the bot app's tokens: a managed profile still there then
+// holds a secret that should be gone (ManagedKept).
+func (h *Manager) larkCLIView(ctx context.Context, botAppID string, fromExtension bool) *larkCLIBotView {
 	if h == nil || h.cfg == nil || h.cfg.Lark.CLI == nil {
 		return nil
 	}
@@ -455,20 +464,24 @@ func (h *Manager) larkCLIView(ctx context.Context, botAppID string) *larkCLIBotV
 		profiles = nil
 	}
 	viewProfiles := make([]larkCLIProfileView, 0, len(profiles))
+	managedKept, managedActive := false, false
 	for _, p := range profiles {
 		// The managed profile is what "follow the bot's app" (choice "") uses: listing it again would offer the
 		// same thing twice under an internal name.
 		if p.Name == managedLarkCLIProfile {
+			managedKept, managedActive = fromExtension, fromExtension && p.Active
 			continue
 		}
 		viewProfiles = append(viewProfiles, larkCLIProfileView{Name: p.Name, AppID: p.AppID, User: p.User, TokenStatus: p.TokenStatus})
 	}
 	return &larkCLIBotView{
-		Profile:  profile,
-		AppID:    appID,
-		SameApp:  botAppID != "" && appID != "" && botAppID == appID,
-		Mode:     h.larkCLIMode(ctx),
-		Choice:   choice,
-		Profiles: viewProfiles,
+		Profile:       profile,
+		AppID:         appID,
+		SameApp:       botAppID != "" && appID != "" && botAppID == appID,
+		Mode:          h.larkCLIMode(ctx),
+		Choice:        choice,
+		Profiles:      viewProfiles,
+		ManagedKept:   managedKept,
+		ManagedActive: managedActive,
 	}
 }

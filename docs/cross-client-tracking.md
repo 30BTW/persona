@@ -1305,15 +1305,16 @@
 1. **Client changes** (`feature`):
    - Offer a token source choice (App Secret, or an installed extension declaring the app's cloud) in the Lark bot's folded credentials, disabled with a hint when none is installed.
    - Test and switch through the hub; show the provider and its last result and time, never a value; switching back means entering an App Secret.
+   - In extension mode offer Use another app (confirm that the pairing ends, then clear the app), show the hub's hints (lark-cli's managed profile still holding the App Secret, an invalid token_source in the server's configuration file), and show the provider extension's turn_off_warnings in its turn-off and uninstall confirmations.
 2. **Impact**: An organization that does not hand out app secrets can still run the Lark bot, the daily sync and meeting audio through an extension that supplies the tokens.
 3. **Rollout**: Additive bot view fields and one route; App Secret stays the default and existing configurations are unchanged. An older hub omits the fields and clients show the secret form as before. Not deployed.
 4. **Client status**:
-   - **Server** (`experiment`): The lark_token_providers extension point, the token source of the bot's app with no fallback to a secret, configured / secret_stored in the bot view, and POST /api/v1/bots/feishu/token-source and …/test (#31910).
-   - **Web** (`experiment`): Token source choice, provider picker, test-and-switch and status in the bot's credentials; en, zh-Hans and ja strings (#31910).
+   - **Server** (`experiment`): The lark_token_providers extension point, the token source of the bot's app with no fallback to a secret, configured / secret_stored in the bot view, and POST /api/v1/bots/feishu/token-source and …/test (#31910); larkcli.managed_profile_kept / managed_profile_active, config_token_source_invalid and the extension detail's turn_off_warnings (#32121).
+   - **Web** (`experiment`): Token source choice, provider picker, test-and-switch and status in the bot's credentials; en, zh-Hans and ja strings (#31910). Use another app, the kept lark-cli profile and invalid configuration hints, and the turn-off and uninstall warnings (#32121).
    - **iOS** (`gap`): No token source choice; has_secret stays true in extension mode, so the bot still shows as set up.
    - **Android** (`gap`): No token source choice; has_secret stays true in extension mode, so the bot still shows as set up (#31924).
    - **Harmony** (`gap`): No Lark bot credentials page and no token source choice (#31925).
 5. **Exit bar**: Every client shows and switches the token source, and a bot on an extension counts as set up everywhere.
 6. **Evidence**:
-   - Issues: [#31910](https://github.com/nwverse/persona/issues/31910), [#31924](https://github.com/nwverse/persona/issues/31924), [#31925](https://github.com/nwverse/persona/issues/31925)
+   - Issues: [#31910](https://github.com/nwverse/persona/issues/31910), [#31924](https://github.com/nwverse/persona/issues/31924), [#31925](https://github.com/nwverse/persona/issues/31925), [#32121](https://github.com/nwverse/persona/issues/32121)
    - Paths: `server/internal/extmgr/bots_tokens.go`, `server/internal/extmgr/token_providers.go`, `web/src/views/settings/integrations/FeishuBotTokenSource.tsx`, `docs/extensions/lark-token-providers.md`

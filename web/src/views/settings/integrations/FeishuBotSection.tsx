@@ -47,7 +47,7 @@ import {
 } from "./DetailShell";
 import { FEATURES, STEPS, TopicGroups } from "./FeishuBotControls";
 import { FeishuGroupAccess } from "./FeishuGroupAccess";
-import { TokenProviderRows, TokenSourceChoiceRow } from "./FeishuBotTokenSource";
+import { LarkCLIKeptHint, TokenProviderRows, TokenSourceChoiceRow, UseAnotherApp } from "./FeishuBotTokenSource";
 import { type IntegrationTarget } from "./model";
 import { DangerZone, DisclosureRow, SectionHeading } from "./primitives";
 import { withChannelAccess, type IntegrationDetailModel } from "./detailModel";
@@ -1100,7 +1100,9 @@ export function FeishuBotDetail({
 
   const credSummary = [
     status?.app_id ? shortAppID(status.app_id) : "",
-    tokenView.source === "extension" ? t("settings-feishubot.token_summary", { provider: tokenView.providerName }) : "",
+    tokenView.source === "extension"
+      ? tokenView.providerName ? t("settings-feishubot.token_summary", { provider: tokenView.providerName }) : t("settings-feishubot.token_summary_none")
+      : "",
     profileInUse ? t("settings-feishubot.larkcli_profile_using", { name: profileInUse }) : "",
   ].filter(Boolean).join(" · ");
 
@@ -1160,6 +1162,15 @@ export function FeishuBotDetail({
           </select>
         </Row>
         {appLocked && <SettingsHint>{t("settings-feishubot.token_app_locked")}</SettingsHint>}
+        {appLocked && !credentialsReadOnly && status?.app_id && (
+          <UseAnotherApp
+            appID={status.app_id}
+            owner={status.owner ? status.owner.name || t("settings-feishubot.lark_user") : undefined}
+            client={client}
+            disabled={saving}
+            run={feishuCtl.run}
+          />
+        )}
         {sourceChoice === "extension" && (
           <TokenProviderRows
             view={tokenView}
@@ -1236,6 +1247,7 @@ export function FeishuBotDetail({
             )}
           </Row>
         )}
+        <LarkCLIKeptHint larkcli={profile} />
 
         <div className="px-4 py-2.5">
           <div className="mb-1.5 text-label font-medium text-ink-3">{t("settings-feishubot.howto")}</div>

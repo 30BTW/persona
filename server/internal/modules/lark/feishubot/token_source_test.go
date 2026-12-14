@@ -45,9 +45,15 @@ func (f *fakeTokens) Endpoint(context.Context) (string, time.Duration, error) {
 }
 
 // platformWithoutSecrets serves bot info for the sentinel token and fails the test on the secret token exchange, the
-// secret long-connection endpoint, or anything carrying a secret or Basic authentication.
+// secret long-connection endpoint, or anything carrying a secret or Basic authentication. A Persona node on the machine
+// running the tests probes every local port (GET / with User-Agent persona-ports, node/ports.go): that probe is answered
+// 404, as configureSrv answers it, and is not a client call.
 func platformWithoutSecrets(t *testing.T) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/" { // a local node's port probe (node/ports.go), not a client call
+			http.NotFound(w, r)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		for _, bad := range []string{"app_secret", "client_secret", "AppSecret"} {
 			if strings.Contains(string(body), bad) {
@@ -73,6 +79,27 @@ func platformWithoutSecrets(t *testing.T) *httptest.Server {
 	}))
 	t.Cleanup(srv.Close)
 	return srv
+}
+
+// The local node's port probe (GET /, node/ports.go) reaches the fake platform whenever a node runs on the machine: it
+// is answered 404 and fails nothing. It made TestTenantTokenFromTokenSourceFailureIsFinal fail now and then (its
+// backoff keeps the fake open long enough for a probe to land).
+func TestPlatformWithoutSecretsIgnoresPortProbes(t *testing.T) {
+	srv := platformWithoutSecrets(t)
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("User-Agent", "persona-ports") // node.portProbeAgent
+	req.Header.Set("Accept", "text/html")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("a port probe: HTTP %d, want 404", res.StatusCode)
+	}
 }
 
 // The tenant token comes from the extension, once, and is kept for its lifetime like one exchanged with the secret;
@@ -129,24 +156,42 @@ func TestTenantTokenFromTokenSourceFailureIsFinal(t *testing.T) {
 	}
 }
 
+// The cloud of each open platform is read from its constant (the platform's host without "open."), never spelled
+// again in pieces; any other domain, a private deployment's, has none.
+func TestPlatformCloud(t *testing.T) {
+	for domain, want := range map[string]string{
+		DomainFeishu: "feishu.cn", DomainLark: "larksuite.com",
+		"https://open.example.invalid": "", "": "", "feishu": "", "lark": "",
+	} {
+		if got := platformCloud(domain); got != want {
+			t.Fatalf("platformCloud(%q) = %q, want %q", domain, got, want)
+		}
+	}
+}
+
 // The long connection's address comes from the extension on every connect, with its ping interval; callbacks count
 // as official only on the two clouds, and only from a host of the app's own cloud.
 func TestEndpointFromTokenSource(t *testing.T) {
 	src := &fakeTokens{ping: 90 * time.Second}
-	larkHost := "wss://msg-frontier.larksuite" + ".com/ws?service_id=7"
-	for _, tc := range []struct {
+	larkHost := "wss://msg-frontier.larksuite.com/ws?service_id=7"
+	cases := []struct {
 		domain, url string
 		official    bool
 	}{
 		{DomainFeishu, "wss://msg-frontier.feishu.cn/ws?service_id=7", true},
 		{DomainFeishu, "wss://FEISHU.CN/ws", true},
 		{DomainLark, larkHost, true},
+		{DomainLark, "wss://LARKSUITE.COM/ws", true},
 		{DomainFeishu, larkHost, false},                                          // another cloud's host
+		{DomainLark, "wss://msg-frontier.feishu.cn/ws", false},                   // another cloud's host
 		{DomainFeishu, "wss://events.example.invalid/ws", false},                 // not the cloud's
 		{DomainFeishu, "wss://feishu.cn.example.invalid/ws", false},              // a look-alike
 		{DomainFeishu, "wss://notfeishu.cn/ws", false},                           // a look-alike
+		{DomainLark, "wss://larksuite.com.example.invalid/ws", false},            // a look-alike
+		{DomainLark, "wss://notlarksuite.com/ws", false},                         // a look-alike
 		{"https://open.example.invalid", "wss://open.example.invalid/ws", false}, // a private deployment
-	} {
+	}
+	for _, tc := range cases {
 		src.url = tc.url
 		conn := NewConn(NewWithTokens("cli_test", src, tc.domain), nil, nil)
 		raw, cfg, official, err := conn.endpoint(t.Context())
@@ -157,7 +202,7 @@ func TestEndpointFromTokenSource(t *testing.T) {
 			t.Fatalf("%s %s: endpoint = %q %+v official %v", tc.domain, tc.url, raw, cfg, official)
 		}
 	}
-	if n := src.endpoints.Load(); n != 8 {
+	if n := src.endpoints.Load(); n != int32(len(cases)) {
 		t.Fatalf("asked %d times, want once per connect", n)
 	}
 	failing := NewConn(NewWithTokens("cli_test", &fakeTokens{err: errors.New("down")}, DomainFeishu), nil, nil)

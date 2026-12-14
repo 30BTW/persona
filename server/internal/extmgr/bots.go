@@ -52,6 +52,9 @@ type FeishuBotConfig struct {
 	// lark_token_providers contribution ("<extension>/<contribution>"), and AppSecret is ignored (bots_tokens.go).
 	TokenSource   string `json:"token_source,omitempty"`
 	TokenProvider string `json:"token_provider,omitempty"`
+	// tokenSourceInvalid: the file's token_source was neither value; checkTokenSource then made it an extension with
+	// none chosen, and the bot view says the file is wrong.
+	tokenSourceInvalid bool
 }
 
 // FeishuBotSettings is what the app set, in settings (botSettingsKey).
@@ -597,9 +600,11 @@ func (h *Manager) botView(ctx context.Context) feishuBotView {
 	botAppID := appID
 	// manager.json still holds an app secret the extension mode ignores, whichever of the two chose the extension.
 	configSecret := fromExtension && h.cfg.Bots.Feishu.AppSecret != ""
+	// The app is manager.json's and its token_source there is not valid: no extension is chosen (checkTokenSource).
+	configInvalid := fromExtension && fromConfig && h.cfg.Bots.Feishu.tokenSourceInvalid
 	b.mu.Unlock()
-	h.botTokenView(ctx, &v, provider, fromExtension, domain, configSecret)
-	v.LarkCLI = h.larkCLIView(ctx, botAppID)
+	h.botTokenView(ctx, &v, provider, fromExtension, domain, configSecret, configInvalid)
+	v.LarkCLI = h.larkCLIView(ctx, botAppID, fromExtension)
 	if chat, err := h.feishuChatView(ctx); err == nil {
 		v.Target, v.Agents = chat.Target, chat.Agents
 	}

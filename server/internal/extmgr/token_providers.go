@@ -110,11 +110,29 @@ func (h *Manager) larkTokenProviders(kind string) []extension.LarkTokenProvider 
 	return h.extensions.reg.LarkTokenProviders(kind)
 }
 
+// larkTokenUnready is why no provider can be asked now: none is named, or the manager is not running extensions.
+func (h *Manager) larkTokenUnready(provider string) *larkTokenError {
+	if provider == "" {
+		return larkTokenNoneNamed()
+	}
+	if !h.startedNow() || h.extensions == nil {
+		return larkTokenErr("provider_off", i18n.Args{"provider": provider})
+	}
+	return nil
+}
+
+// larkTokenNoneNamed is no_provider for a setting that names no provider. Only manager.json can: its token_source is
+// not valid (checkTokenSource) or it lacks token_provider. The words say where to fix it rather than naming an empty
+// extension.
+func larkTokenNoneNamed() *larkTokenError {
+	return &larkTokenError{Code: "no_provider", err: i18n.Err("hub-extension_lark_tokens.no_provider_named")}
+}
+
 // larkTenantToken is a tenant access token of the app appID on domain from provider ("<extension>/<contribution>").
 // Errors are *larkTokenError.
 func (h *Manager) larkTenantToken(ctx context.Context, provider, appID, domain string) (wire.LarkTenantTokenResult, error) {
-	if !h.startedNow() || h.extensions == nil {
-		return wire.LarkTenantTokenResult{}, larkTokenErr("provider_off", i18n.Args{"provider": provider})
+	if err := h.larkTokenUnready(provider); err != nil {
+		return wire.LarkTenantTokenResult{}, err
 	}
 	ps := h.extensions
 	return larkTokenCall(ctx, ps, extwire.LarkTokensTenantMethod, provider, appID, domain, larkCallTenant, nil,
@@ -130,8 +148,8 @@ func (h *Manager) larkTenantToken(ctx context.Context, provider, appID, domain s
 // filled in here, p.Domain resolved. It is never retried: the platform rotates refresh tokens. Errors are
 // *larkTokenError.
 func (h *Manager) larkUserToken(ctx context.Context, provider string, p wire.LarkUserTokenParams) (wire.LarkUserTokenResult, error) {
-	if !h.startedNow() || h.extensions == nil {
-		return wire.LarkUserTokenResult{}, larkTokenErr("provider_off", i18n.Args{"provider": provider})
+	if err := h.larkTokenUnready(provider); err != nil {
+		return wire.LarkUserTokenResult{}, err
 	}
 	call := larkCallUserCode
 	switch p.GrantType {
@@ -175,8 +193,8 @@ func (h *Manager) larkUserToken(ctx context.Context, provider string, p wire.Lar
 // larkEndpoint is the address of the app's event long connection, and the client settings that came with it, from
 // provider. Errors are *larkTokenError.
 func (h *Manager) larkEndpoint(ctx context.Context, provider, appID, domain string) (wire.LarkEndpointResult, error) {
-	if !h.startedNow() || h.extensions == nil {
-		return wire.LarkEndpointResult{}, larkTokenErr("provider_off", i18n.Args{"provider": provider})
+	if err := h.larkTokenUnready(provider); err != nil {
+		return wire.LarkEndpointResult{}, err
 	}
 	base := botcard.ResolveDomain(domain)
 	return larkTokenCall(ctx, h.extensions, extwire.LarkTokensEndpointMethod, provider, appID, domain, larkCallEndpoint, nil,
@@ -220,6 +238,9 @@ func tokenText(s string) bool {
 
 // larkTokenProvider is the provider a setting names when it supplies domain's apps, and its running program.
 func (ps *extensions) larkTokenProvider(id, domain string) (extension.LarkTokenProvider, *hubExtension, *larkTokenError) {
+	if id == "" {
+		return extension.LarkTokenProvider{}, nil, larkTokenNoneNamed()
+	}
 	prov, ok := ps.reg.LarkTokenProviderFor(id)
 	if !ok {
 		return extension.LarkTokenProvider{}, nil, larkTokenErr("no_provider", i18n.Args{"provider": id})

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lark"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
@@ -555,5 +556,186 @@ func TestBotTokenSourceThroughAnInstalledProvider(t *testing.T) {
 	}
 	if n := api.count("tenant_access_token"); n != 1 {
 		t.Fatalf("the secret was exchanged %d times, want only for the secret's own check", n)
+	}
+	// The provider's extension now says, for its turn-off and uninstall confirmations, that the bot depends on it; it
+	// still does once it is off, for the uninstall.
+	for _, step := range []string{"on", "off"} {
+		if step == "off" {
+			if c, body := call(t, mux, "PUT", "/api/v1/extensions/example-tokens/-/enabled", master, `{"enabled":false}`); c != 200 {
+				t.Fatalf("turn off: %d %v", c, body)
+			}
+		}
+		c, detail := call(t, mux, "GET", "/api/v1/extensions/example-tokens/-/", master, "")
+		warnings, _ := detail["turn_off_warnings"].([]any)
+		if c != 200 || len(warnings) != 1 || fmt.Sprint(warnings[0]) == "" {
+			t.Fatalf("detail with the extension %s: %d %v", step, c, detail["turn_off_warnings"])
+		}
+		if step == "on" && !strings.Contains(fmt.Sprint(warnings[0]), "Example Tokens") {
+			t.Fatalf("the warning does not name the provider: %v", warnings[0])
+		}
+	}
+}
+
+// Switching cannot remove lark-cli's managed profile when it is lark-cli's only one (lark-cli refuses), and the
+// profile still holds the App Secret: the bot view says so, read from lark-cli's own list, until the owner removes it.
+// With the App Secret in use the managed profile is the bot's own and nothing is said.
+func TestBotTokensSayTheManagedLarkCLIProfileIsKept(t *testing.T) {
+	w, _, logs := newTokenBotWorld(t)
+	dir := t.TempDir()
+	list := filepath.Join(dir, "profiles.json")
+	setList := func(json string) {
+		t.Helper()
+		if err := os.WriteFile(list, []byte(json+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// lark-cli 1.0.101's answers: profile list marks the default active; remove refuses the only profile.
+	bin, _ := fakeLarkCLI(t, "case \"$*\" in\n"+
+		"*'profile list'*) cat '"+list+"' ;;\n"+
+		"*'profile remove'*) printf '{\"ok\":false,\"error\":{\"type\":\"validation\",\"message\":\"cannot remove the only profile\"}}\\n'; exit 2 ;;\n"+
+		"*) printf '{}\\n' ;; esac")
+	w.h.cfg.Lark.CLI = &lark.CLIConfig{Bin: bin}
+	t.Cleanup(func() { w.h.cfg.Lark.CLI = nil })
+	larkcli := func() map[string]any {
+		t.Helper()
+		_, view := w.do(t, "GET", "/api/v1/bots/feishu", "")
+		v, _ := view["larkcli"].(map[string]any)
+		if v == nil {
+			t.Fatalf("no larkcli view: %v", view)
+		}
+		return v
+	}
+
+	setList(`[{"name":"persona","appId":"cli_test","active":true}]`)
+	if v := larkcli(); v["managed_profile_kept"] != nil || v["managed_profile_active"] != nil {
+		t.Fatalf("the App Secret's own managed profile is reported: %v", v)
+	}
+	if code, out := w.do(t, "POST", "/api/v1/bots/feishu/token-source", `{"provider":"`+testTokenProvider+`"}`); code != 200 {
+		t.Fatalf("switch: %d %v", code, out)
+	}
+	if !strings.Contains(logs.all(), "remove the managed profile") {
+		t.Fatalf("the refused removal is not logged:\n%s", logs.all())
+	}
+	if v := larkcli(); v["managed_profile_kept"] != true || v["managed_profile_active"] != true {
+		t.Fatalf("a kept, active managed profile: %v", v)
+	}
+	// The owner added another profile and made it lark-cli's default: the secret is still in the managed one.
+	setList(`[{"name":"persona","appId":"cli_test","active":false},{"name":"mine","appId":"cli_mine","active":true}]`)
+	if v := larkcli(); v["managed_profile_kept"] != true || v["managed_profile_active"] != nil {
+		t.Fatalf("a kept managed profile that is not the default: %v", v)
+	}
+	// Removed: nothing more to say.
+	setList(`[{"name":"mine","appId":"cli_mine","active":true}]`)
+	if v := larkcli(); v["managed_profile_kept"] != nil || v["managed_profile_active"] != nil {
+		t.Fatalf("after the owner removed it: %v", v)
+	}
+}
+
+// In extension mode the app is locked, and clearing it (app_id "", what the settings' "Use another app" sends) is the
+// way to another one: the app, its token source and the pairing go, the audit says so, and another app can then get
+// its tokens from the extension.
+func TestBotTokensClearTheAppToUseAnother(t *testing.T) {
+	w, _, _ := newTokenBotWorld(t)
+	if code, out := w.do(t, "POST", "/api/v1/bots/feishu/token-source", `{"provider":"`+testTokenProvider+`"}`); code != 200 {
+		t.Fatalf("switch: %d %v", code, out)
+	}
+	w.h.bots.mu.Lock()
+	w.h.bots.set.Owner = &BotOwner{OpenID: "ou_owner", ChatID: "oc_owner", Name: "owner"}
+	w.h.bots.mu.Unlock()
+	next := fmt.Sprintf(`{"provider":"%s","app_id":"cli_next","domain":%q}`, testTokenProvider, w.api.srv.URL)
+	if code, _ := w.do(t, "POST", "/api/v1/bots/feishu/token-source", next); code != http.StatusConflict {
+		t.Fatalf("another app while locked: %d", code)
+	}
+
+	code, view := w.do(t, "PUT", "/api/v1/bots/feishu", `{"app_id":""}`)
+	if code != 200 || view["app_id"] != "" || view["token_source"] != "secret" || view["configured"] != false || view["owner"] != nil {
+		t.Fatalf("clear: %d %v", code, view)
+	}
+	if set := w.settings(); set.AppID != "" || set.TokenSource != "" || set.TokenProvider != "" || set.SecretEnc != "" || set.Owner != nil {
+		t.Fatalf("settings after clearing: %+v", set)
+	}
+	audits := auditRows(w)
+	if !strings.Contains(audits, `"cleared":true`) || !strings.Contains(audits, `"owner_reset":true`) {
+		t.Fatalf("the clearing is not recorded: %s", audits)
+	}
+	if code, view := w.do(t, "POST", "/api/v1/bots/feishu/token-source", next); code != 200 || view["app_id"] != "cli_next" || view["token_source"] != "extension" {
+		t.Fatalf("another app after clearing: %d %v", code, view)
+	}
+}
+
+// manager.json's token_source written wrong: the view says the file is at fault (not "an extension () is not
+// installed"), and every token call fails with words that say where to fix it, never with a secret.
+func TestBotTokenSourceInvalidConfigIsShown(t *testing.T) {
+	needsLarkModule(t)
+	for _, tc := range []struct {
+		name, source, provider string
+		invalid                bool
+	}{
+		{"misspelled", "extensions", testTokenProvider, true},
+		{"no provider named", "extension", "", false},
+		{"valid", "extension", testTokenProvider, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestManager(t)
+			h.store = newBotStore()
+			c := FeishuBotConfig{AppID: "cli_cfg", AppSecret: "cfg-s3cret", TokenSource: tc.source, TokenProvider: tc.provider}
+			var warnings []string
+			c.checkTokenSource(&warnings)
+			h.cfg.Bots.Feishu = c
+			v := h.botView(t.Context())
+			if v.ConfigTokenSourceInvalid != tc.invalid || v.TokenSource != botTokenSourceExtension || !v.FromConfig {
+				t.Fatalf("view: invalid %v source %q from_config %v", v.ConfigTokenSourceInvalid, v.TokenSource, v.FromConfig)
+			}
+			if tc.provider != "" && !tc.invalid {
+				return
+			}
+			src := h.botAppTokens(t.Context())
+			if src == nil {
+				t.Fatal("the app fell back to its secret")
+			}
+			_, _, err := src.(*botTokens).TenantToken(t.Context())
+			var te *larkTokenError
+			if !errors.As(err, &te) || te.Code != "no_provider" || !te.FinalToken() {
+				t.Fatalf("token call: %v", err)
+			}
+			for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+				text := te.Text(l)
+				if !strings.Contains(text, "manager.json") || strings.Contains(text, "()") || strings.Contains(text, "（）") {
+					t.Fatalf("%s: %q", l, text)
+				}
+			}
+			if strings.Contains(asJSON(h.botView(t.Context())), "cfg-s3cret") {
+				t.Fatal("the view carries manager.json's secret")
+			}
+		})
+	}
+}
+
+// The extension whose contribution supplies the bot app's tokens says so in its detail, for the clients' turn-off
+// and uninstall confirmations; a pack says it for a member it would switch off. No other extension, and nothing in
+// secret mode.
+func TestBotTokensWarnBeforeTheirExtensionGoes(t *testing.T) {
+	w, _, _ := newTokenBotWorld(t)
+	extID, _, _ := strings.Cut(testTokenProvider, "/")
+	if got := w.h.botTokenTurnOffWarnings(t.Context(), []string{extID}, i18n.En); got != nil {
+		t.Fatalf("secret mode: %q", got)
+	}
+	if code, out := w.do(t, "POST", "/api/v1/bots/feishu/token-source", `{"provider":"`+testTokenProvider+`"}`); code != 200 {
+		t.Fatalf("switch: %d %v", code, out)
+	}
+	for _, tc := range []struct {
+		ids  []string
+		want bool
+	}{{[]string{extID}, true}, {[]string{"a-pack", extID}, true}, {[]string{"another-extension"}, false}, {nil, false}} {
+		got := w.h.botTokenTurnOffWarnings(t.Context(), tc.ids, i18n.En)
+		if (len(got) == 1) != tc.want || len(got) > 1 {
+			t.Fatalf("%v: %q", tc.ids, got)
+		}
+	}
+	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		got := w.h.botTokenTurnOffWarnings(t.Context(), []string{extID}, l)
+		if len(got) != 1 || strings.Contains(got[0], "{provider}") {
+			t.Fatalf("%s: %q", l, got)
+		}
 	}
 }

@@ -368,6 +368,7 @@ func (r *Runner) Profiles(ctx context.Context) ([]Profile, error) {
 			Brand:       strings.TrimSpace(p.Brand),
 			User:        strings.TrimSpace(firstNonEmpty(p.User, p.UserSnake)),
 			TokenStatus: strings.TrimSpace(firstNonEmpty(p.TokenStatus, p.TokenStatusSnake)),
+			Active:      p.Active,
 		})
 	}
 	return profiles, nil
@@ -383,6 +384,7 @@ type profileWire struct {
 	UserSnake        string `json:"user_name"`
 	TokenStatus      string `json:"tokenStatus"`
 	TokenStatusSnake string `json:"token_status"`
+	Active           bool   `json:"active"`
 }
 
 func (r *Runner) resolveProfile(ctx context.Context) (string, error) {

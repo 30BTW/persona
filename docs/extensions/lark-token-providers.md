@@ -66,7 +66,9 @@ Code: `server/internal/extmgr/token_providers.go` (`Manager.larkTenantToken`, `M
 
 - **No fallback.** An app whose token source is an extension never has its secret read or sent, by the hub or by the
   manager, whatever `hub.json` or the settings still hold. A provider that is missing, off, slow or refusing fails the
-  call; nothing is retried another way.
+  call; nothing is retried another way. A setting that names no provider (only `manager.json` can) fails as
+  `no_provider` with words that say to fix `manager.json`. Because nothing falls back, the provider extension's detail
+  carries `turn_off_warnings` while the bot's app uses it, and the turn-off and uninstall confirmations show them.
 - **Bounds**: 15 seconds per call (`larkTokenCallTimeout`); at most 120 calls per extension a minute (all its contributions together), the rest refused as
   `rate_limited` before they reach it. An answer is held to the schema: an access token of 1 to 16384 characters
   without spaces or control characters, `expires_in` at least 1, a refresh token of at most 16384 characters, `scope`

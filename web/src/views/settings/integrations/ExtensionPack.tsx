@@ -5,7 +5,7 @@ import { uninstallExtension } from "../../../lib/extension-market";
 import { dependentError, partialUninstall, type Dependent, type PackMember, type PartialUninstall } from "../../../lib/extension-model";
 import { extensionDetail, listExtensionsInfo } from "../../../lib/extensions";
 import type { ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
-import { Button, Dialog, toast } from "../../../ui/atoms";
+import { Button, cx, Dialog, toast } from "../../../ui/atoms";
 import { Row } from "../SettingsParts";
 
 const BODY = "text-tree-row leading-relaxed text-ink-2";
@@ -30,13 +30,37 @@ export function PackMemberRow({ member, name, mono }: { member: PackMember; name
   return <Row label={name || member.id} hint={[name ? member.id : "", member.market ?? ""].filter(Boolean).join(" · ") || undefined} mono={mono}>{member.version || ""}</Row>;
 }
 
+/** What turning an extension off or uninstalling it takes away besides its own entries, in the hub's words (turn_off_warnings: the
+ * Lark bot's tokens), as caution lines in its confirmation. Nothing when the hub says nothing. */
+export function TurnOffWarnings({ warnings, first }: { warnings?: string[]; first?: boolean }) {
+  if (!warnings?.length) return null;
+  return (
+    <ul data-turn-off-warnings className={cx(first ? "" : "mt-3", "space-y-2")}>
+      {warnings.map((w, i) => <li key={i} className="rounded-control bg-orange-tint px-3 py-2 text-label leading-relaxed break-words text-orange">{w}</li>)}
+    </ul>
+  );
+}
+
 /** Uninstalling an extension a market installed; its data can stay for a later install. */
-export function UninstallDialog({ id, name, version, pack, client, onClose, onDone }: {
-  id: string; name: string; version?: string; pack?: PackMember[]; client: ScopedAssistantClient; onClose: () => void; onDone: () => void;
+export function UninstallDialog({ id, name, version, pack, turnOffWarnings, client, onClose, onDone }: {
+  id: string; name: string; version?: string; pack?: PackMember[];
+  /** The detail's turn_off_warnings when the caller has it; read from the detail otherwise. */
+  turnOffWarnings?: string[];
+  client: ScopedAssistantClient; onClose: () => void; onDone: () => void;
 }) {
   const [members, setMembers] = useState(false);
   const [packMembers, setPackMembers] = useState(pack);
-  useEffect(() => { if (!pack) void extensionDetail(id, undefined, client).then((d) => setPackMembers(d.extension_pack), () => {}); }, [id, pack, client]);
+  const [offWarnings, setOffWarnings] = useState(turnOffWarnings);
+  useEffect(() => {
+    if (pack && turnOffWarnings) return;
+    let current = true;
+    void extensionDetail(id, undefined, client).then((d) => {
+      if (!current) return;
+      if (!pack) setPackMembers(d.extension_pack);
+      if (!turnOffWarnings) setOffWarnings(d.turn_off_warnings);
+    }, () => {});
+    return () => { current = false; };
+  }, [id, pack, turnOffWarnings, client]);
   // A pack's members by the names they're installed under (#4072); one not installed keeps its id.
   const names = useInstalledNames(!!packMembers?.length, client);
   const named = (ids: string[]) => ids.map((id) => names.get(id) || id).join(t("settings-extensionmarket.list_separator"));
@@ -95,6 +119,7 @@ export function UninstallDialog({ id, name, version, pack, client, onClose, onDo
       </div> : <>
       {version && <Row label={t("settings-extensions.version")} mono wrapValue>{version}</Row>}
       <p className={BODY}>{t("settings-extensionmarket.uninstall_body")}</p>
+      <TurnOffWarnings warnings={offWarnings} />
       {/* The choices, one row each in one box (#4072): keep the data, and for a pack its members too. */}
       <div className="mt-3 divide-y divide-line overflow-hidden rounded-control bg-inset shadow-hairline">
         <UninstallChoice checked={keep} onChange={setKeep} title={t("settings-extensionmarket.keep_data")} hint={t("settings-extensionmarket.keep_data_hint")} />

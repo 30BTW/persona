@@ -178,13 +178,8 @@ func (c *Conn) tokenSourceEndpoint(ctx context.Context) (string, *clientConfig, 
 // cloudHost says whether raw's host is the cloud of domain's: feishu.cn for Feishu's open platform, larksuite.com for
 // Lark's, or a name under it. Any other domain (a private deployment) has none.
 func cloudHost(domain, raw string) bool {
-	var cloud string
-	switch domain {
-	case DomainFeishu:
-		cloud = "feishu.cn"
-	case DomainLark:
-		cloud = "larksuite" + ".com" // two parts: the joined host trips the source name scan
-	default:
+	cloud := platformCloud(domain)
+	if cloud == "" {
 		return false
 	}
 	u, err := url.Parse(raw)
@@ -193,6 +188,19 @@ func cloudHost(domain, raw string) bool {
 	}
 	host := strings.ToLower(u.Hostname())
 	return host == cloud || strings.HasSuffix(host, "."+cloud)
+}
+
+// platformCloud is the cloud's own domain of one of the two open platforms, read from its constant (DomainFeishu,
+// DomainLark): the platform's host without its "open." label. "" for any other domain.
+func platformCloud(domain string) string {
+	if domain != DomainFeishu && domain != DomainLark {
+		return ""
+	}
+	u, err := url.Parse(domain)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(strings.ToLower(u.Hostname()), "open.")
 }
 
 func verifiedTLS(resp *http.Response) bool {

@@ -190,7 +190,18 @@
   "token_summary": "トークンの取得元: {provider}",
   "token_back_to_secret": "App Secret を入力すると元に戻せます。以後、拡張機能にトークンは要求しません。",
   "token_extension_secret_note": "トークンは拡張機能から取得するため、Persona サーバーに App Secret は保存されません。",
-  "token_app_locked": "拡張機能からトークンを取得している間は、App ID とプラットフォームは変更できません。別のアプリを使うには、先にその App Secret に戻してください。",
+  "token_app_locked": "拡張機能からトークンを取得している間は、App ID とプラットフォームは変更できません。別のアプリを使うには、下の「別のアプリを使う」を選ぶか、先に App Secret に戻してください。",
   "token_switch_unpairs": "ボットが今使っているアプリとは別のアプリです。切り替えるとボットはそのアプリに移り、現在のペアリングは解除されます。",
-  "token_larkcli_note": "lark-cli のプロファイルがこのボットのアプリに従っている場合、Persona はそのために作ったプロファイルを削除します。App Secret が保存されているためです。その後 lark-cli は自身の既定のプロファイルを使います。"
+  "token_larkcli_note": "lark-cli のプロファイルがこのボットのアプリに従っている場合、切り替えると Persona が作ったプロファイルを削除します。App Secret が保存されているためです。削除するとそのプロファイルの lark-cli のサインインも解除され、その後 lark-cli は自身の既定のプロファイルを使います（そこで再度サインインが必要な場合があります）。lark-cli は唯一のプロファイルを削除できないため、その場合はこのページでお知らせします。",
+  "token_summary_none": "トークンを提供する拡張機能が選ばれていません",
+  "token_config_source_invalid": "Persona サーバーの設定ファイル（manager.json）で、このアプリの token_source が「secret」でも「extension」でもないため、拡張機能が選ばれず、ボットはトークンを取得できません。修正してから Persona サーバーを再起動してください。",
+  "token_use_another_app": "別のアプリを使う…",
+  "token_clear_title": "別のアプリを使いますか？",
+  "token_clear_body": "Persona はこのアプリ（{app}）を消去し、別のアプリを設定するまでボットは停止します。次に、別のアプリの App ID を入力し、トークンの取得元を選んでください。",
+  "token_clear_body_paired": "Persona はこのアプリ（{app}）を消去し、別のアプリを設定するまでボットは停止します。{name} とのペアリングは解除され、トピックグループ、グループのアクセス設定、代理返信の設定も消去されます。次に、別のアプリの App ID を入力し、トークンの取得元を選んで、もう一度ペアリングしてください。",
+  "token_clear_confirm": "アプリを消去",
+  "token_cleared": "アプリを消去しました。別のアプリの App ID を入力してください。",
+  "token_clear_failed": "アプリを消去できませんでした",
+  "larkcli_managed_kept_active": "Persona がこのアプリ用に作った lark-cli のプロファイル「persona」に App Secret がまだ保存されており、lark-cli は今もそれを既定のプロファイルとして使っています。削除するには、別のプロファイルを追加して既定にし（lark-cli profile add --name <名前> --app-id <App ID> --app-secret-stdin --use）、lark-cli profile remove persona を実行してください。lark-cli をほかに使っていなければ、lark-cli config remove ですべて消去できます。プロファイルを削除すると、そのプロファイルの lark-cli のサインインも解除されます。",
+  "larkcli_managed_kept": "Persona がこのアプリ用に作った lark-cli のプロファイル「persona」に App Secret がまだ保存されていますが、lark-cli の既定のプロファイルではなくなっています。lark-cli profile remove persona で削除してください。そのプロファイルの lark-cli のサインインも解除されます。"
 }

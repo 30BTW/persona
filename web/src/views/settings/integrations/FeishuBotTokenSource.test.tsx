@@ -226,6 +226,79 @@ describe("Lark bot token source", () => {
     expect(host.textContent).not.toContain(t("settings-feishubot.token_switch_unpairs"));
   });
 
+  it("in extension mode offers Use another app: it says the pairing ends, clears the app, and another app can then switch", async () => {
+    await open(extensionMode());
+    expect(input("App ID")!.disabled).toBe(true);
+    await act(async () => button(t("settings-feishubot.token_use_another_app"))!.click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain(t("settings-feishubot.token_clear_body_paired", { app: "cli_saved", name: "owner" }));
+    expect(calls.update).toHaveLength(0); // nothing until confirmed
+
+    await act(async () => [...dialog.querySelectorAll("button")].find((b) => b.textContent === t("settings-feishubot.token_clear_confirm"))!.click());
+    expect(calls.update).toHaveLength(1);
+    expect(calls.update[0].body).toEqual({ app_id: "" });
+    expect(calls.switch).toHaveLength(0);
+    await act(async () => calls.update[0].resolve(saved({
+      app_id: "", has_secret: false, configured: false, secret_stored: false, connected: false, owner: null,
+      token_source: "secret", token_providers: [PROVIDER],
+    })));
+    expect(toastSpy).toHaveBeenCalledWith(t("settings-feishubot.token_cleared"), "ok");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(button(t("settings-feishubot.token_use_another_app"))).toBeUndefined();
+
+    // The App ID is free again: the other app gets its tokens from the extension through the usual switch.
+    expect(input("App ID")!.disabled).toBe(false);
+    await type("App ID", "cli_next");
+    await choose(t("settings-feishubot.token_source"), "extension");
+    await act(async () => button(t("settings-feishubot.token_test_switch"))!.click());
+    expect(calls.switch[0].body).toEqual({ provider: PROVIDER.id, app_id: "cli_next", domain: "feishu" });
+  });
+
+  it("asks before clearing an unpaired app without mentioning a pairing, and keeps the app when cancelled", async () => {
+    await open(extensionMode({ owner: null }));
+    await act(async () => button(t("settings-feishubot.token_use_another_app"))!.click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain(t("settings-feishubot.token_clear_body", { app: "cli_saved" }));
+    await act(async () => [...dialog.querySelectorAll("button")].find((b) => b.textContent === t("common.cancel"))!.click());
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(calls.update).toHaveLength(0);
+  });
+
+  it("offers Use another app only while the extension's app is locked and editable here", async () => {
+    await open(saved({ token_source: "secret", token_providers: [PROVIDER] }));
+    expect(button(t("settings-feishubot.token_use_another_app"))).toBeUndefined();
+    act(() => root.unmount());
+    root = createRoot(host);
+    calls.status.length = 0;
+    await open(extensionMode({ from_config: true }));
+    expect(button(t("settings-feishubot.token_use_another_app"))).toBeUndefined();
+  });
+
+  it("says when lark-cli's managed profile still holds the App Secret, and whether lark-cli still uses it", async () => {
+    const larkcli = { profile: "", same_app: true, mode: "bot" as const, choice: "", profiles: [] };
+    await open(extensionMode({ larkcli: { ...larkcli, managed_profile_kept: true, managed_profile_active: true } }));
+    expect(host.textContent).toContain(t("settings-feishubot.larkcli_managed_kept_active"));
+    act(() => root.unmount());
+    root = createRoot(host);
+    calls.status.length = 0;
+    await open(extensionMode({ larkcli: { ...larkcli, managed_profile_kept: true } }));
+    expect(host.textContent).toContain(t("settings-feishubot.larkcli_managed_kept"));
+    expect(host.textContent).not.toContain(t("settings-feishubot.larkcli_managed_kept_active"));
+    act(() => root.unmount());
+    root = createRoot(host);
+    calls.status.length = 0;
+    await open(extensionMode({ larkcli }));
+    expect(host.textContent).not.toContain(t("settings-feishubot.larkcli_managed_kept"));
+    expect(host.textContent).not.toContain(t("settings-feishubot.larkcli_managed_kept_active"));
+  });
+
+  it("says the server's configuration file has an invalid token_source instead of an empty extension name", async () => {
+    await open(extensionMode({ from_config: true, token_provider: "", token_provider_name: "", config_token_source_invalid: true }));
+    expect(host.textContent).toContain(t("settings-feishubot.token_config_source_invalid"));
+    expect(host.textContent).toContain(t("settings-feishubot.token_summary_none"));
+    expect(host.textContent).not.toContain(t("settings-feishubot.token_summary", { provider: "" }));
+  });
+
   it("keeps extension mode selectable when its provider was uninstalled, so the status still shows", async () => {
     await open(extensionMode({ token_providers: [] }));
     expect(select(t("settings-feishubot.token_source"))!.value).toBe("extension");

@@ -54,7 +54,7 @@ func (h *Manager) extensionSettings() []selfSetting {
 				"get reports its current enabled state and any active dependents or pack members; "+
 				"set turns it on or off after phone approval", name, id, name),
 			value: `true or false, or {"enabled": false, "cascade": true} (set cascade true when disabling an extension that other enabled extensions depend on)`,
-			get:   func(context.Context) (string, error) { return h.extensionEnabledText(id) },
+			get:   func(ctx context.Context) (string, error) { return h.extensionEnabledText(ctx, id) },
 			set: func(ctx context.Context, v json.RawMessage) (*selfChange, error) {
 				return h.setExtensionEnabled(ctx, id, enabledTitle, v)
 			},
@@ -120,7 +120,7 @@ func (h *Manager) packOffRestorable(ids []string) []DependentView {
 }
 
 // extensionEnabledText is get's answer for extension.<id>.enabled.
-func (h *Manager) extensionEnabledText(id string) (string, error) {
+func (h *Manager) extensionEnabledText(ctx context.Context, id string) (string, error) {
 	p := h.extensions.reg.Snapshot(id)
 	if p == nil {
 		return "", fmt.Errorf("no extension %s", id)
@@ -148,6 +148,10 @@ func (h *Manager) extensionEnabledText(id string) (string, error) {
 		}
 		if deps := h.extensions.dependentsOf(targetIDs); len(deps) > 0 {
 			fmt.Fprintf(&b, "\nEnabled extensions depending on it: %s (disabling requires {\"enabled\": false, \"cascade\": true}).", formatDependentViews(deps))
+		}
+		// What else stops with it, as the settings' confirmations say it (bots_tokens.go botTokenTurnOffWarnings).
+		for _, w := range h.botTokenTurnOffWarnings(ctx, targetIDs, i18n.En) {
+			fmt.Fprintf(&b, "\nDisabling it: %s", w)
 		}
 	}
 	return b.String(), nil
@@ -218,6 +222,7 @@ func (h *Manager) setExtensionEnabled(ctx context.Context, id, title string, v j
 	lines := []string{changeSummary(l, title, extensionEnabledStateText(l, p.Record.Enabled), extensionEnabledStateText(l, enabled))}
 	var packMembers []DependentView
 	var deps []DependentView
+	var offWarnings []string
 	if !enabled {
 		targetIDs := []string{id}
 		if isPack {
@@ -245,6 +250,10 @@ func (h *Manager) setExtensionEnabled(ctx context.Context, id, title string, v j
 			}
 			lines = append(lines, i18n.T(l, "hub-self_settings_extensions.enabled_cascade_off", i18n.Args{"names": joinDependentNames(deps, sep)}))
 		}
+		// The card says what else stops with it, in the owner's words, as the settings' turn-off confirmation does (the
+		// Lark bot's tokens, bots_tokens.go botTokenTurnOffWarnings); the tool's answer says it to the assistant.
+		lines = append(lines, h.botTokenTurnOffWarnings(ctx, targetIDs, l)...)
+		offWarnings = h.botTokenTurnOffWarnings(ctx, targetIDs, i18n.En)
 	} else if isPack {
 		expected.packOff = slices.Clone(p.Record.PackOff)
 		if restorable := h.packOffRestorable(p.Record.PackOff); len(restorable) > 0 {
@@ -276,6 +285,9 @@ func (h *Manager) setExtensionEnabled(ctx context.Context, id, title string, v j
 			also = append(also, deps...)
 			if len(also) > 0 {
 				out += " Also disabled: " + formatDependentViews(also) + "."
+			}
+			for _, w := range offWarnings {
+				out += " Warning: " + w
 			}
 			return out, nil
 		},

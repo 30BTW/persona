@@ -190,7 +190,18 @@
   "token_summary": "Tokens from {provider}",
   "token_back_to_secret": "Enter the App Secret to switch back. The extension will no longer be asked for tokens.",
   "token_extension_secret_note": "Tokens come from the extension, so no App Secret is stored on the Persona server.",
-  "token_app_locked": "While tokens come from an extension, the App ID and platform stay as they are. To use another app, switch back to its App Secret first.",
+  "token_app_locked": "While tokens come from an extension, the App ID and platform stay as they are. To use another app, choose Use another app below, or switch back to an App Secret first.",
   "token_switch_unpairs": "This is a different app from the one the bot uses now. Switching moves the bot to it and ends the current pairing.",
-  "token_larkcli_note": "If the lark-cli profile follows this bot's app, Persona removes the profile it made for it, because that profile holds the App Secret. lark-cli then uses its own default profile."
+  "token_larkcli_note": "If the lark-cli profile follows this bot's app, switching removes the profile Persona made for it, because that profile holds the App Secret. Removing it also signs lark-cli out of that profile; lark-cli then uses its own default profile, where you may need to sign in again. lark-cli can't remove its only profile: this page then says so.",
+  "token_summary_none": "No extension chosen for tokens",
+  "token_config_source_invalid": "The Persona server's configuration file (manager.json) gives this app a token_source that is neither “secret” nor “extension”, so no extension is chosen and the bot gets no tokens. Fix it there and restart the Persona server.",
+  "token_use_another_app": "Use another app…",
+  "token_clear_title": "Use another app?",
+  "token_clear_body": "Persona forgets this app ({app}) and the bot stops until you set up the other one. Then enter the other app's App ID and choose where its tokens come from.",
+  "token_clear_body_paired": "Persona forgets this app ({app}) and the bot stops until you set up the other one. Your pairing with {name} ends, along with the topic groups, group access and handoff settings. Then enter the other app's App ID, choose where its tokens come from, and pair again.",
+  "token_clear_confirm": "Clear app",
+  "token_cleared": "App cleared. Enter the other app's App ID.",
+  "token_clear_failed": "Couldn't clear the app",
+  "larkcli_managed_kept_active": "lark-cli's “persona” profile, which Persona made for this app, still holds its App Secret, and lark-cli still uses it as its default profile. To remove it, add another profile and make it the default (lark-cli profile add --name <name> --app-id <App ID> --app-secret-stdin --use), then run lark-cli profile remove persona. If you don't use lark-cli for anything else, lark-cli config remove clears it all. Removing the profile also signs lark-cli out of it.",
+  "larkcli_managed_kept": "lark-cli's “persona” profile, which Persona made for this app, still holds its App Secret, though it is no longer lark-cli's default. Remove it with lark-cli profile remove persona; that also signs lark-cli out of that profile."
 }

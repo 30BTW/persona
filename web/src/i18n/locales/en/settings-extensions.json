@@ -47,6 +47,8 @@
   "enable_footer_pack_alone": "Turning the pack off turns off only the pack itself. Turn each member on or off on its own page.",
   "disable_pack_title": "Turn off “{name}” and its members?",
   "disable_pack_body": "Its members are turned off too: {names}. They're only turned off, not removed; settings and data are kept. Turning the pack back on turns them on again.",
+  "disable_title": "Turn off “{name}”?",
+  "disable": "Turn off",
   "enable": "Enabled",
   "pages_title": "Pages",
   "pages_footer": "The extension draws these pages and handles their buttons.",

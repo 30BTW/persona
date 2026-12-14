@@ -89,6 +89,9 @@ export interface FeishuBotStatus {
   token_status?: TokenStatus;
   /** The Persona server's configuration still holds an App Secret that extension mode ignores. */
   config_secret_ignored?: boolean;
+  /** The app is the Persona server configuration's, and its token_source there is neither "secret" nor "extension": no extension is
+   * chosen and every token call fails until the file is fixed. */
+  config_token_source_invalid?: boolean;
 }
 
 export type TokenSource = "secret" | "extension";
@@ -116,6 +119,7 @@ export interface TokenSourceView {
   providers: TokenProviderOption[];
   status: TokenStatus | null;
   configSecretIgnored: boolean;
+  configTokenSourceInvalid: boolean;
 }
 
 export function tokenSourceOf(st: FeishuBotStatus | null | undefined): TokenSourceView {
@@ -143,7 +147,11 @@ export function tokenSourceOf(st: FeishuBotStatus | null | undefined): TokenSour
       status = { at: o.at, ok: o.ok, call: typeof o.call === "string" ? o.call : "", ...(typeof o.error === "string" && o.error ? { error: o.error } : {}) };
     }
   }
-  return { source, provider, providerName, providers, status, configSecretIgnored: raw.config_secret_ignored === true };
+  return {
+    source, provider, providerName, providers, status,
+    configSecretIgnored: raw.config_secret_ignored === true,
+    configTokenSourceInvalid: source === "extension" && raw.config_token_source_invalid === true,
+  };
 }
 
 /** The app can get tokens, as the hub judges it (configured; has_secret from a hub before). What gates pairing, tests and the chat
@@ -173,6 +181,11 @@ export interface LarkCLIStatus {
   mode: "config" | "chosen" | "bot" | "default";
   choice: string;
   profiles: LarkCLIProfile[];
+  /** An extension supplies the bot app's tokens, yet lark-cli still has the profile Persona made for the app, holding its App Secret
+   * (lark-cli refuses to remove its only profile). A hub from before leaves it out. */
+  managed_profile_kept?: boolean;
+  /** That kept profile is lark-cli's default, so lark-cli still uses it and its App Secret. */
+  managed_profile_active?: boolean;
 }
 
 /** The edit sent to PUT: only what is set changes. */
@@ -272,6 +285,12 @@ export function credentialsOf(st: FeishuBotStatus): BotCredentials {
 export function credentialsChanged(st: FeishuBotStatus | null, c: BotCredentials): boolean {
   if (!st) return c.appID.trim() !== "";
   return c.appID.trim() !== st.app_id || c.appSecret.trim() !== "" || c.domain !== domainChoice(st.domain);
+}
+
+/** The PUT for "Use another app" while an extension supplies the tokens (the App ID is locked then): it clears the app, its token
+ * source and the pairing, as any change of app does; the owner then enters the other app and chooses its token source. */
+export function clearAppUpdate(): FeishuBotUpdate {
+  return { app_id: "" };
 }
 
 /** The PUT for "Verify and save": an empty secret keeps the saved one. */

@@ -14,7 +14,7 @@ import (
 // Domains of the two clouds; a hub.json domain may also be a full URL (a private deployment).
 const (
 	DomainFeishu = "https://open.feishu.cn"
-	DomainLark   = "https://open" + ".larksuite.com" // two parts: the joined host trips the source name scan
+	DomainLark   = "https://open.larksuite.com"
 )
 
 // ResolveDomain turns the configured domain ("", "feishu", "lark" or a URL) into a base URL.
@@ -124,7 +124,7 @@ func AppConsoleURL(domain, appID string) string {
 // The accounts sites of the two clouds (device-code registration).
 const (
 	AccountsFeishu = "https://accounts.feishu.cn"
-	AccountsLark   = "https://accounts" + ".larksuite.com" // two parts: the joined host trips the source name scan
+	AccountsLark   = "https://accounts.larksuite.com"
 )
 
 // Registration polling's answers (RegisterTicket.Status).

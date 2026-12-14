@@ -322,6 +322,10 @@ func TestProfilesAreNonSecretSummaries(t *testing.T) {
 	if profiles[1].Name != "other" || profiles[1].User != "" {
 		t.Fatalf("signed-out profile = %+v", profiles[1])
 	}
+	// lark-cli marks its default profile active: the one a command without --profile uses.
+	if !profiles[0].Active || profiles[1].Active || profiles[2].Active {
+		t.Fatalf("active = %v %v %v, want only the first", profiles[0].Active, profiles[1].Active, profiles[2].Active)
+	}
 }
 
 func TestBlockingLoginCancellation(t *testing.T) {

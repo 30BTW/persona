@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
 import {
-  botConfigured, botStateText, secretStored, switchTokenSource, testTokenSource, tokenSourceOf, tokenSourceSwitch, type FeishuBotStatus,
+  botConfigured, botStateText, clearAppUpdate, secretStored, switchTokenSource, testTokenSource, tokenSourceOf, tokenSourceSwitch, type FeishuBotStatus,
 } from "./feishu-bot";
 
 const base = (over: Partial<FeishuBotStatus> = {}): FeishuBotStatus => ({
@@ -35,6 +35,7 @@ describe("tokenSourceOf", () => {
   it("reads a hub from before as the App Secret with no providers", () => {
     expect(tokenSourceOf(base())).toEqual({
       source: "secret", provider: "", providerName: "", providers: [], status: null, configSecretIgnored: false,
+      configTokenSourceInvalid: false,
     });
     expect(tokenSourceOf(null).source).toBe("secret");
   });
@@ -48,7 +49,21 @@ describe("tokenSourceOf", () => {
       providers: [{ id: "example-tokens/lark", name: "Example tokens", extension: "example-tokens" }],
       status: { at: 1_765_000_000, ok: false, call: "endpoint", error: "refused" },
       configSecretIgnored: true,
+      configTokenSourceInvalid: false,
     });
+  });
+
+  it("reads an invalid token_source in the server's configuration file, only in extension mode", () => {
+    const invalid = { token_provider: "", token_provider_name: "", config_token_source_invalid: true };
+    const v = tokenSourceOf(extension(invalid));
+    expect(v.configTokenSourceInvalid).toBe(true);
+    expect(v.providerName).toBe("");
+    expect(tokenSourceOf(base({ ...invalid, token_source: "secret" })).configTokenSourceInvalid).toBe(false);
+    expect(tokenSourceOf({ ...extension(), config_token_source_invalid: "yes" } as unknown as FeishuBotStatus).configTokenSourceInvalid).toBe(false);
+  });
+
+  it("clears the app with an empty App ID and nothing else", () => {
+    expect(clearAppUpdate()).toEqual({ app_id: "" });
   });
 
   it("lists the providers in secret mode, and names a provider without a name by its id", () => {
