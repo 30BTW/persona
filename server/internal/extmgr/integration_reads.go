@@ -183,7 +183,7 @@ func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Ex
 		for _, module := range modapi.ExtensionModules() {
 			if approvedModuleProvider(module, row, spec) {
 				// A held record has no loaded manifest and cannot serve yet.
-				loaded := p.Full != nil && p.Problem == "" && h.moduleProviderOn(module, row)
+				loaded := p.Full != nil && p.Problem == "" && h.moduleProviderOn(module, p)
 				return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(module.ID), Official: true, Loaded: loaded}
 			}
 		}

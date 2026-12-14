@@ -275,7 +275,7 @@ What switched off means, by seam (each port follows `Set.On`; a build without th
 | `server/internal/node/imessageport` | `imessage` | The node's built-in Messages reader follows `module.imessage` (the approved package decides the flag once it takes the id): with the module off the node answers as a computer without Messages, the manager sends it no `connector.*` call and drops `imessage` from the node's built-in programs. On a node announcing `builtin_handoffs: ["imessage"]` a running official package reader answers `plugin.node.call {id: imessage}` instead of the built-in |
 | `server/internal/node/iphoneport` | `phone-extra` | The node lists no `iphone` program and has none of its methods; the manager drops `iphone` from the node's built-in programs, so it offers and calls no phone control |
 | `server/internal/node/screenport` | `screen-share` | The node offers no screen session: a live screen is the plain relayed stream; the clients hide screen sharing (flag gone) |
-| `server/internal/nodecmd/commandport` (`AddCommand`) | `office`, `phone-extra` | **Binary-only**: `personad office` / `personad iphone` run as their own process with no hub, so they stay until a build without the module. The `persona-office` skill still ships to agents, as it does in a build without `office` |
+| `server/internal/nodecmd/commandport` (`AddCommand`) | `office`, `phone-extra` | **Binary-only**. The local commands stay until a build omits the module. The built-in `persona-office` script requires the Office command. The official skill supplies its own program on either build. |
 
 A node learns the switch at its next `node.configure` (on every connection): its first `node.info` is answered before
 that, which is why the manager filters the node's built-in programs itself. Client-only modules (`modapi.ClientModules`)
@@ -521,7 +521,8 @@ from the node's info; a device command stays in the binary ("The switch").
 The modules of this kind:
 
 - `office` (`server/internal/modules/office`, #14258): `personad office …`, the Office files generator
-  (`docs/assistant/office.md`), in `internal/modules/office/office`.
+  (`docs/assistant/office.md`), shares its implementation in `server/extensions/office` with the official skill.
+  The module keeps the legacy flag and catalog metadata.
 - `screen-share` (`server/internal/modules/screen-share`, #14258): the node's screen sessions
   (`internal/modules/screen-share/screenlink`, the relays and direct routes of `docs/extensions/computer-use.md`) and
   the measuring tool `vncbench`. Its manifest's flag `module.screen-share` replaces the id's place in
@@ -625,10 +626,13 @@ then the built-in module's flag stands as before.
 An installed extension may supply a module's flag (#16254), so a module can move out of the binary into an
 extension package without its clients noticing. Only the host decides which: `modapi.ExtensionModules`
 (`server/internal/modapi/modapi.go`) lists the module ids an extension may supply and the contributions
-(`<point>/<id>`) each needs; today it is `volc` (`transcription/volc`, `speech/volc`), `voice` (`voice/voice`
-only, #16264: switching its meeting transcription off keeps the calls) and `imessage` (`connectors/imessage`,
-#16271: the official Messages package takes the built-in Messages connector over and the node's built-in reader
-follows the flag). A package never names the module it claims.
+(`<point>/<id>`) each needs. A package never names the module it claims.
+
+- `volc` needs both `transcription/volc` and `speech/volc`.
+- `voice` needs only `voice/voice`, so switching meeting transcription off keeps calls available (#16264).
+- `imessage` needs `connectors/imessage` when the official package takes over the built-in Messages connector.
+  The node's built-in reader follows the flag (#16271).
+- `office` needs `skills/persona-office` with the program the host grants to Assistant and Agents (#31852).
 
 - **Who is a provider** (`server/internal/extmgr/module_providers.go`): the registry's record of the listed id, a
   package installed on the hub's machine (`source: installed`, not a remote plugin installed from `remote:` without a

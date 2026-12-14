@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"context"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -36,23 +37,31 @@ func (h *Manager) reportModules() []extwire.ModuleProvider {
 		if !approvedModuleProvider(m, p.Record, h.marketSpec) {
 			continue
 		}
-		out = append(out, extwire.ModuleProvider{ID: extwire.ModuleID(m.ID), On: h.moduleProviderOn(m, p.Record)})
+		out = append(out, extwire.ModuleProvider{ID: extwire.ModuleID(m.ID), On: h.moduleProviderOn(m, p)})
 	}
 	return out
 }
 
-// moduleProviderOn is moduleProviderOn plus the switch of a connector-point contribution: a module whose only
-// contribution is a connector (imessage -> connectors/imessage) has that contribution's switch at the connector's
-// own toggle (extension/contributions.go redirects it there), so turning the Messages connector off reports
-// module.imessage off too. Non-connector contributions keep the stored DisabledContributions rule.
-func (h *Manager) moduleProviderOn(m modapi.ExtensionModule, rec extension.Record) bool {
-	if !moduleProviderOn(m, rec, h.modules()) {
+// An approved provider must also pass the connector's own switch or match the host's skill grant.
+// A signed package may lack the program that a skill needs.
+func (h *Manager) moduleProviderOn(m modapi.ExtensionModule, p *extension.Extension) bool {
+	if !moduleProviderOn(m, p.Record, h.modules()) {
 		return false
 	}
 	for _, c := range m.Contributions {
-		point, id, ok := strings.Cut(c, "/")
-		if ok && point == "connectors" && !h.connectorSwitchShown(id) {
-			return false
+		point, id, _ := strings.Cut(c, "/")
+		switch point {
+		case "connectors":
+			if !h.connectorSwitchShown(id) {
+				return false
+			}
+		case "skills":
+			if p.Manifest == nil || !slices.ContainsFunc(p.Manifest.AgentSkills(), func(s extension.SkillItem) bool {
+				_, matches := matchesSkillGrant(p, s, path.Base(s.Dir))
+				return s.ID == id && matches
+			}) {
+				return false
+			}
 		}
 	}
 	return true

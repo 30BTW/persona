@@ -265,5 +265,6 @@ func ExtensionModules() []ExtensionModule {
 		// #16271: the Messages connector of the official imessage package (connectors/imessage); the node's built-in
 		// Messages reader follows this flag once the package takes the id over.
 		{ID: "imessage", Contributions: []string{"connectors/imessage"}},
+		{ID: "office", Contributions: []string{"skills/persona-office"}},
 	}
 }

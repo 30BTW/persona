@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- A reserved skill name can outlive its built-in command (#31852). Keep the name reserved for verified
+  packages even on trimmed nodes. Include the available built-ins in the Agent plugin version so a different
+  build never reuses a directory that still contains a script it cannot run.
+
 - An official package can leave a disabled built-in in its slot after uninstall (#31852). A retained space can
   also keep its ID through restore and a second retirement. Match the retirement generation in the deletion
   transaction and check the retained settings row before moving files. A compatible reinstall consumes that
