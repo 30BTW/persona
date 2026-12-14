@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { closePanel, getPanel, getPanelHistory, openPanel, type Panel } from "./panel";
 import { getState } from "./store";
 import type { Session } from "./types";
-import { chooseTab, closeTempTab, homeTab, pageOfRoute, resetWorkspace, watchWorkspace, WORKSPACE_LAB_KEY, workspaceOf } from "./workspace";
+import { conversationTasks } from "../views/chat/ConversationTasksPanel";
+import { chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, pageOfRoute, resetWorkspace, watchWorkspace, WORKSPACE_LAB_KEY, workspaceOf } from "./workspace";
 
 const page = { mid: "m1", sid: "s1" };
 const files: Panel = { kind: "files", mid: "m1", sid: "s1", cwd: "/code" };
@@ -36,7 +37,7 @@ describe("workspace", () => {
     expect(pageOfRoute({ name: "session", mid: "m1", sid: "s1@worker" })).toEqual(page);
     expect(pageOfRoute({ name: "tab", mid: "m1", space: "w1", slot: "w1:t1", sid: "s1" })).toEqual(page);
     expect(pageOfRoute({ name: "tab", mid: "m1", space: "w1", slot: "w1:t1" })).toBeNull();
-    expect(pageOfRoute({ name: "persona" })).toBeNull();
+    expect(pageOfRoute({ name: "agents" } as never)).toBeNull();
   });
 
   it("files a panel opened from outside under its kind's tab", () => {
@@ -55,9 +56,9 @@ describe("workspace", () => {
 
   it("keeps one temporary tab, which the next one replaces", () => {
     openPanel(link);
-    expect(workspaceOf(page)).toEqual({ active: "temp", temp: link });
+    expect(workspaceOf(page)).toMatchObject({ active: "temp", temp: link });
     openPanel(file, { push: false });
-    expect(workspaceOf(page)).toEqual({ active: "temp", temp: file });
+    expect(workspaceOf(page)).toMatchObject({ active: "temp", temp: file });
   });
 
   it("keeps a panel drilled into in the tab it was opened from", () => {
@@ -65,7 +66,7 @@ describe("workspace", () => {
     openPanel(git, { push: true });
     expect(workspaceOf(page).active).toBe("files");
     openPanel(file, { push: true });
-    expect(workspaceOf(page)).toEqual({ active: "files", temp: undefined });
+    expect(workspaceOf(page)).toMatchObject({ active: "files", temp: undefined });
   });
 
   it("puts each tab's panels and back stack back when it is chosen again", () => {
@@ -96,10 +97,10 @@ describe("workspace", () => {
     openPanel(link, { push: false });
     closeTempTab(page, own);
     expect(getPanel()).toEqual(files);
-    expect(workspaceOf(page)).toEqual({ active: "files", temp: undefined });
+    expect(workspaceOf(page)).toMatchObject({ active: "files", temp: undefined });
     openPanel(link, { push: false });
     closePanel();
-    expect(workspaceOf(page)).toEqual({ active: "files", temp: undefined });
+    expect(workspaceOf(page)).toMatchObject({ active: "files", temp: undefined });
   });
 
   it("closes the panel when the temporary tab was all there was", () => {
@@ -111,6 +112,64 @@ describe("workspace", () => {
   it("files nothing while the trial is off", () => {
     localStorage.removeItem(WORKSPACE_LAB_KEY);
     openPanel(link);
-    expect(workspaceOf(page)).toEqual({ active: undefined, temp: undefined });
+    expect(workspaceOf(page)).toMatchObject({ active: undefined, temp: undefined, held: [] });
+  });
+
+  // a Persona chat's workspace follows one of its Agents (D12)
+  describe("beside a Persona chat", () => {
+    const chat = { mid: "", sid: "", persona: true } as const;
+    const task: Panel = { kind: "task", todo: "t1", manager: "home", agent: { mid: "m2", sid: "a1" } };
+    const tasks: Panel = { kind: "conversation-tasks", mid: "hub", sid: "main", manager: "home" };
+    beforeEach(() => {
+      history.replaceState(null, "", "/persona");
+      closePanel();
+      resetWorkspace();
+    });
+
+    it("is the chat's page, and files its tasks, Agents, terminals and screens", () => {
+      expect(pageOfRoute({ name: "persona" })).toEqual(chat);
+      expect(pageOfRoute({ name: "persona", sid: "c7" })).toEqual({ mid: "", sid: "c7", persona: true });
+      expect(homeTab(chat, tasks)).toBe("tasks");
+      expect(homeTab(chat, task)).toBe("chat");
+      expect(homeTab(chat, { kind: "agent", mid: "m2", sid: "a1" })).toBe("chat");
+      expect(homeTab(chat, { kind: "terminal", mid: "m2", sid: "a1" })).toBe("terminal");
+      expect(homeTab(chat, link)).toBe("temp");
+    });
+
+    it("follows the Agent of the task opened, and of its terminal", () => {
+      openPanel(task);
+      expect(workspaceOf(chat)).toMatchObject({ active: "chat", subject: { todo: "t1", manager: "home", mid: "m2", sid: "a1" } });
+      openPanel({ kind: "terminal", mid: "m2", sid: "a1" }, { push: false });
+      expect(workspaceOf(chat)).toMatchObject({ active: "terminal", subject: { todo: "t1", mid: "m2", sid: "a1" } });
+      openPanel(tasks, { push: false });
+      expect(workspaceOf(chat)).toMatchObject({ active: "tasks", subject: { todo: "t1" } });
+    });
+
+    it("stays on the tab shown when another Agent is chosen, and forgets the last Agent's panels", () => {
+      openPanel(task);
+      chooseTab(chat, "terminal", { kind: "terminal", mid: "m2", sid: "a1" });
+      const next = { todo: "t2", manager: "home", mid: "m3", sid: "b1" };
+      const own = (tab: string): Panel | undefined => tab === "terminal" ? { kind: "terminal", mid: "m3", sid: "b1" } : tab === "chat" ? { kind: "task", todo: "t2", manager: "home", agent: { mid: "m3", sid: "b1" } } : undefined;
+      chooseSubject(chat, next, own);
+      expect(getPanel()).toEqual({ kind: "terminal", mid: "m3", sid: "b1" });
+      expect(workspaceOf(chat)).toMatchObject({ active: "terminal", subject: next });
+      expect(workspaceOf(chat).held).not.toContain("chat");
+      chooseTab(chat, "chat", own("chat"));
+      expect(getPanel()).toEqual(own("chat"));
+    });
+  });
+
+  it("lists a Persona chat's to-dos by the Tasks panel's rule", () => {
+    const todos = [
+      { id: "a", origin: "main", manager: "home" },
+      { id: "b", origin: "other", supervision: { supervisor: "main" }, manager: "home" },
+      { id: "c", origin: "main" },
+      { id: "d", origin: "main", manager: "work" },
+      { id: "e", origin: "other" },
+    ] as unknown as Parameters<typeof conversationTasks>[0];
+    for (const [sid, manager, fallback] of [["main", "home", "home"], ["main", "home", "work"], ["main", "work", "home"], ["other", "home", "home"]] as const) {
+      expect(chatTasks(todos, sid, manager, fallback).map((x) => x.id)).toEqual(conversationTasks(todos, sid, manager, fallback).map((x) => x.id));
+    }
   });
 });
+

@@ -585,8 +585,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   embedded?: boolean;
   /** A task's or an Agent's side panel (TaskPanel, AgentPanel): the header is the panel's (PanelChrome). */
   panel?: PanelChrome;
-  /** The SidePanel that owns an embedded chat with its own header. */
-  embeddedPanel?: "team" | "sides" | "subagent";
+  /** The SidePanel that owns an embedded chat with its own header (a task's or an Agent's under the workspace's tabs,
+   *  #30419: Clear Context hands that panel its replacement as it does a chat with the panel's chrome). */
+  embeddedPanel?: "team" | "sides" | "subagent" | "task" | "agent";
   /** The work browser has verified that this session has an interactive pane. Standalone chats use their existing policy. */
   terminalAvailable?: boolean;
   /** Under the header: the assistant page's manager switcher (docs/assistant/managers.md "Clients"). */

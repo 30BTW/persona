@@ -8,8 +8,14 @@
 // of the computer it runs on, else the one temporary tab, which the next such panel replaces. A terminal or screen
 // pushed from inside another tab (an Agent's panel's terminal button) moves to its own tab. Closing the panel closes the
 // temporary tab; the other tabs keep where they were for the rest of the page's life.
+//
+// A Persona chat's workspace (the owner's D12) follows one of the Agents the chat handed work to, its subject: Tasks (the
+// chat's to-dos), then Chat, Terminal and Screen, all three that Agent's (its conversation, its pane, the computer it runs
+// on). A task or an Agent opened from the chat makes it the subject and shows its Chat tab; a terminal makes its Agent
+// the subject; the picker (views/WorkspaceTabs.tsx) changes the subject and stays on the tab shown.
 import { useSyncExternalStore } from "react";
 import { executionMachineId } from "./mesh";
+import { taskRoute } from "./handoff";
 import { canGoBack, closePanel, getPanel, openPanel, popPanel, subscribePanel, type Panel } from "./panel";
 import { routeAt, type Route } from "./router";
 import { getSession } from "./store";
@@ -41,17 +47,37 @@ export function useWorkspaceLab(): boolean {
   return useSyncExternalStore(subscribeWorkspaceLab, workspaceLab, () => false);
 }
 
-export type WorkspaceTab = "files" | "terminal" | "screen" | "temp";
+export type WorkspaceTab = "tasks" | "chat" | "files" | "terminal" | "screen" | "temp";
 
-/** The Agent chat a page shows, the conversation the workspace belongs to. */
+/** The conversation a page shows, the one the workspace belongs to: an Agent's chat, or a Persona chat (`persona`, `sid`
+ *  its id, "" for the main chat; `mid` ""). */
 export interface WorkspacePage {
   mid: string;
   sid: string;
+  persona?: true;
 }
 
-/** The Agent chat `route` shows: a session's page, or a tab's page at its pane (`/t/…/<sid>`, where an Agent's page
- *  settles); a subagent's link shows its parent's chat. Null on any other page. */
+/** The Agent a Persona chat's workspace follows (D12): its session once known, and the to-do it works on, if any. */
+export interface WorkspaceSubject {
+  mid?: string;
+  sid?: string;
+  todo?: string;
+  manager?: string;
+}
+
+/** A Persona chat's to-dos: the ones it opened or supervises, of its manager (`fallbackManager` stands for a to-do that
+ *  names none). The same rule as the chat's Tasks panel (views/chat/ConversationTasksPanel.tsx conversationTasks; a test
+ *  holds them equal), written here so the side panel does not load that panel's chunk to list the chat's Agents. */
+export function chatTasks<T extends { manager?: string; origin?: string; supervision?: { supervisor?: string } | null }>(
+  todos: readonly T[], sid: string, manager: string, fallbackManager: string,
+): T[] {
+  return todos.filter((todo) => (todo.manager ?? fallbackManager) === manager && (todo.origin === sid || todo.supervision?.supervisor === sid));
+}
+
+/** The conversation `route` shows: an Agent's (a session's page, or a tab's page at its pane, `/t/…/<sid>`, where an
+ *  Agent's page settles; a subagent's link shows its parent's chat) or a Persona chat's. Null on any other page. */
 export function pageOfRoute(route: Route | null): WorkspacePage | null {
+  if (route?.name === "persona") return { mid: "", sid: route.sid ?? "", persona: true };
   if ((route?.name !== "session" && route?.name !== "tab") || !route.sid) return null;
   const sub = splitSubagentLink(route.sid);
   return { mid: route.mid, sid: sub ? sub.parent : route.sid };
@@ -61,14 +87,22 @@ function pageNow(): WorkspacePage | null {
   return typeof location === "undefined" ? null : pageOfRoute(routeAt(location.href));
 }
 
-/** The computer whose screen the page's Screen tab shows: the one the Agent runs on. */
+/** The computer whose screen the page's Screen tab shows: the one the Agent runs on (a Persona chat's: its subject's). */
 export function screenMachine(page: WorkspacePage): string {
-  const s = getSession(page.mid, page.sid);
-  return s ? executionMachineId(s) : page.mid;
+  const agent = page.persona ? memoryOf(page).subject : page;
+  const s = agent?.mid && agent.sid ? getSession(agent.mid, agent.sid) : undefined;
+  return s ? executionMachineId(s) : (agent?.mid ?? "");
 }
 
 /** The tab a panel opened from outside goes to on `page`. */
 export function homeTab(page: WorkspacePage, p: Panel): WorkspaceTab {
+  if (page.persona) {
+    if (p.kind === "conversation-tasks") return "tasks";
+    if (p.kind === "task" || p.kind === "agent") return "chat";
+    if (p.kind === "terminal") return "terminal";
+    if (p.kind === "screen") return "screen";
+    return "temp";
+  }
   const own = "sid" in p && p.mid === page.mid && p.sid === page.sid;
   if ((p.kind === "files" || p.kind === "git") && own) return "files";
   if (p.kind === "terminal" && own) return "terminal";
@@ -82,6 +116,21 @@ interface Memory {
   lastFixed?: Exclude<WorkspaceTab, "temp">;
   /** Each tab's stack, its shown panel last. */
   stacks: Partial<Record<WorkspaceTab, readonly Panel[]>>;
+  /** A Persona chat's: the Agent its Chat, Terminal and Screen tabs show. */
+  subject?: WorkspaceSubject;
+}
+
+/** The Agent a Persona chat's panel stands for, as a subject (`was`: the subject now, whose to-do a terminal of the same
+ *  Agent keeps); undefined for any other panel. A task shows its lead Agent unless it names one. */
+function subjectOf(p: Panel, was?: WorkspaceSubject): WorkspaceSubject | undefined {
+  if (p.kind === "agent") return { mid: p.mid, sid: p.sid };
+  if (p.kind === "terminal") return was?.mid === p.mid && was.sid === p.sid ? was : { mid: p.mid, sid: p.sid };
+  if (p.kind !== "task") return undefined;
+  const lead = p.agent ?? (() => {
+    const r = taskRoute(p.todo, p.manager);
+    return r.name === "session" ? { mid: r.mid, sid: r.sid } : undefined;
+  })();
+  return { todo: p.todo, manager: p.manager, mid: lead?.mid, sid: lead?.sid };
 }
 
 /** How many conversations' tabs are kept (this page's life only). */
@@ -107,12 +156,16 @@ export function workspaceOf(page: WorkspacePage): {
   temp?: Panel;
   terminal?: Extract<Panel, { kind: "terminal" }>;
   screen?: Extract<Panel, { kind: "screen" }>;
+  subject?: WorkspaceSubject;
+  /** The tabs that show something now (a tab not offered any more still shows what it held). */
+  held: readonly WorkspaceTab[];
 } {
   const m = memoryOf(page);
   const temp = m.stacks.temp;
   const terminal = m.stacks.terminal?.find((p): p is Extract<Panel, { kind: "terminal" }> => p.kind === "terminal");
   const screen = m.stacks.screen?.find((p): p is Extract<Panel, { kind: "screen" }> => p.kind === "screen");
-  return { active: m.active, temp: temp?.[temp.length - 1], terminal, screen };
+  const held = (Object.keys(m.stacks) as WorkspaceTab[]).filter((tab) => m.stacks[tab]?.length);
+  return { active: m.active, temp: temp?.[temp.length - 1], terminal, screen, subject: m.subject, held };
 }
 
 const listeners = new Set<() => void>();
@@ -216,6 +269,8 @@ function observe() {
       remember(m, m.active!, at >= 0 ? shown!.slice(0, at + 1) : [...(shown ?? []), current]);
     }
   }
+  // a Persona chat follows the Agent its Chat or Terminal tab now shows
+  if (page.persona && (m.active === "chat" || m.active === "terminal")) m.subject = subjectOf(current, m.subject) ?? m.subject;
   changed();
 }
 
@@ -237,6 +292,24 @@ export function chooseTab(page: WorkspacePage, tab: WorkspaceTab, fallback?: Pan
   if (!stack) return;
   remember(m, tab, stack);
   apply(stack);
+  changed();
+}
+
+/** Makes `subject` the Agent a Persona chat's workspace follows (the picker): its Chat, Terminal and Screen tabs forget
+ *  the last Agent's panels, and the tab shown stays, now showing this Agent's (`own`: a tab's own panel for it; a tab it
+ *  has none of shows its Chat). */
+export function chooseSubject(page: WorkspacePage, subject: WorkspaceSubject, own: (tab: WorkspaceTab) => Panel | undefined) {
+  const m = memoryOf(page);
+  m.subject = subject;
+  for (const tab of ["chat", "terminal", "screen"] as const) delete m.stacks[tab];
+  if (m.active === "chat" || m.active === "terminal" || m.active === "screen") {
+    const tab = own(m.active) ? m.active : "chat";
+    const panel = own(tab);
+    if (panel) {
+      remember(m, tab, [panel]);
+      apply([panel]);
+    }
+  }
   changed();
 }
 

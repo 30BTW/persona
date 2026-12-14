@@ -33,6 +33,9 @@ interface SidePanelHeaderControls {
   openTerminal?: (mid: string, sid: string) => void;
   /** In the workspace's tabs (#30419): the tab row holds ⤢ and ×, so a panel's header is a slim bar under it. */
   compact?: boolean;
+  /** Beside a Persona chat (#30419, D12): the picker of the Agent the tabs show, drawn as the slim bar's title of the
+   *  panels that are that Agent's. */
+  picker?: ReactNode;
 }
 
 export const SidePanelHeaderContext = createContext<SidePanelHeaderControls>({});

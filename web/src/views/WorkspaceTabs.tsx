@@ -1,29 +1,38 @@
-// The right-hand workspace's tab row (#30419; Settings › Labs "Right-hand workspace"): beside an Agent chat, the side
-// panel's top is a row of ui/Tabs — Files, Terminal, Screen, each while the Agent has it, and one temporary tab with × for
-// what was opened from a message — with ⤢ and × at its end. lib/workspace.ts files each panel under its tab and keeps
-// every tab's back stack; ⌥⌘1–9 (Ctrl+Alt elsewhere) choose the row's tabs while it is shown.
-import { lazy, Suspense, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+// The right-hand workspace's tab row (#30419; Settings › Labs "Right-hand workspace"): the side panel's top is a row of
+// ui/Tabs with ⤢ and × at its end. Beside an Agent chat: Files, Terminal, Screen, each while the Agent has it. Beside a
+// Persona chat (D12): Tasks, then Chat, Terminal and Screen of the Agent the workspace follows, whose name and computer
+// are a picker in the slim bar of each of those panels (lib/workspace.ts chooseSubject). Both have one temporary tab with
+// × for what was opened from a message. lib/workspace.ts files each panel under its tab and keeps every tab's back stack;
+// ⌥⌘1–9 (Ctrl+Alt elsewhere) choose the row's tabs while it is shown.
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { standaloneOn } from "../core/module-host";
 import { t } from "../i18n";
+import { stateOf } from "../lib/format";
+import { taskChatAgents } from "../lib/handoff";
 import { executionMachineId } from "../lib/mesh";
+import { outboxKey } from "../lib/outbox";
 import type { Panel } from "../lib/panel";
 import { useRoute } from "../lib/router";
 import { SCREEN_PAGE, showsScreen } from "../lib/screen-offer";
-import { outboxKey } from "../lib/outbox";
 import { canShowTerminal, terminalWaits } from "../lib/session-view";
 import { chordOfEvent } from "../lib/shortcuts";
-import { useStore } from "../lib/store";
-import { chooseTab, closeTempTab, homeTab, pageOfRoute, subscribeWorkspace, useWorkspaceLab, watchWorkspace, workspaceOf, workspaceVersion, type WorkspaceTab } from "../lib/workspace";
+import { getSession, getState, useStore, type State } from "../lib/store";
+import type { Todo } from "../lib/todos";
+import type { Session } from "../lib/types";
+import { chatTasks, chooseSubject, chooseTab, closeTempTab, homeTab, pageOfRoute, subscribeWorkspace, useWorkspaceLab, watchWorkspace, workspaceOf, workspaceVersion, type WorkspaceSubject, type WorkspaceTab } from "../lib/workspace";
 import type { IconName } from "../ui/icons";
 import type { TabItem } from "../ui/Tabs";
 
-// the row itself (ui/Tabs) loads apart from the side panel: see views/WorkspaceRow.tsx
+// What is drawn (ui/Tabs, the Agent picker's menu and marks) loads apart from the side panel: see views/WorkspaceRow.tsx
 const loadRow = () => import("./WorkspaceRow");
 const WorkspaceTabRow = lazy(() => loadRow().then((m) => ({ default: m.WorkspaceTabRow })));
+const SubjectPicker = lazy(() => loadRow().then((m) => ({ default: m.SubjectPicker })));
 
 type Fixed = Exclude<WorkspaceTab, "temp">;
+type AgentPhase = ReturnType<typeof stateOf>;
 
-const FIXED: readonly Fixed[] = ["files", "terminal", "screen"];
+const AGENT_TABS: readonly Fixed[] = ["files", "terminal", "screen"];
+const PERSONA_TABS: readonly Fixed[] = ["tasks", "chat", "terminal", "screen"];
 
 /** What a panel is called (the side panel's label, the temporary tab's fallback words). */
 export function panelLabel(p: Panel) {
@@ -59,62 +68,158 @@ const TEMP_ICON: Partial<Record<Panel["kind"], IconName>> = {
   "conversation-tasks": "todo", "inbox-chat": "inbox", "extension-conversation": "chat", usage: "gauge", terminal: "terminal", screen: "monitor", "card-details": "info",
 };
 
-/** The workspace for the panel shown: its tab row, given the controls for its end (⤢, ×), and the Terminal tab's terminal
- *  the panel keeps mounted while another tab is shown; undefined while the trial is off or the page is not an Agent chat
- *  with a tab to show. */
+/** The workspace for the panel shown: its tab row, given the controls for its end (⤢, ×); the Terminal and Screen tabs'
+ *  own panels, which the panel keeps mounted while another tab is shown; and, beside a Persona chat, the picker of the
+ *  Agent it follows for the panels that are that Agent's. Undefined while the trial is off or the page has no tab. */
 export interface WorkspaceView {
   row: (end: ReactNode) => ReactNode;
   terminal?: Extract<Panel, { kind: "terminal" }>;
   screen?: Extract<Panel, { kind: "screen" }>;
+  pickerFor?: (p: Panel) => ReactNode | undefined;
+}
+
+/** One of a Persona chat's Agents: an Agent working on one of its to-dos. */
+export interface ChatAgent {
+  key: string;
+  todo: Todo;
+  mid: string;
+  sid: string;
+  label: string;
+  state?: AgentPhase;
+}
+
+const RANK: Partial<Record<AgentPhase, number>> = { needs_you: 0, working: 1 };
+
+/** A Persona chat's Agents, the most pressing first: waiting for you, then working, then the rest, newest first. */
+function chatAgents(todos: readonly Todo[], sessions: State["sessions"]): ChatAgent[] {
+  const list = todos.flatMap((todo) => {
+    const agents = taskChatAgents(todo);
+    return agents.map((a): ChatAgent => {
+      const session = (sessions[a.machine_id] ?? []).find((x) => x.session_id === a.session_id);
+      const own = session?.title || a.title || a.agent || "";
+      return {
+        key: `${a.machine_id}/${a.session_id}`, todo, mid: a.machine_id, sid: a.session_id,
+        label: agents.length > 1 && own ? `${todo.title} · ${own}` : todo.title, state: session ? stateOf(session) : undefined,
+      };
+    });
+  });
+  return list.sort((a, b) => (RANK[a.state!] ?? 2) - (RANK[b.state!] ?? 2) || Date.parse(b.todo.updated_at) - Date.parse(a.todo.updated_at));
+}
+
+const sameAgent = (a: { mid?: string; sid?: string }, b?: { mid?: string; sid?: string }) => Boolean(b && a.mid && a.mid === b.mid && a.sid === b.sid);
+
+/** Whether a computer offers its live screen here (as the chat header asks before its screen button). */
+function offersScreen(s: Pick<State, "machines" | "features" | "loaded">, mid: string): boolean {
+  const m = mid ? s.machines.find((x) => x.id === mid) : undefined;
+  return Boolean(m && showsScreen(m) && standaloneOn(SCREEN_PAGE, s));
+}
+
+/** A Persona chat's subject's own panels: its chat (its task's, else its own), its terminal, its computer's screen. */
+function subjectPanels(subject: WorkspaceSubject | undefined, session: Session | undefined, screen: boolean): Partial<Record<Fixed, Panel>> {
+  if (!subject) return {};
+  const agent = subject.mid && subject.sid ? { mid: subject.mid, sid: subject.sid } : undefined;
+  const out: Partial<Record<Fixed, Panel>> = {};
+  if (subject.todo) out.chat = { kind: "task", todo: subject.todo, ...(subject.manager ? { manager: subject.manager } : {}), ...(agent ? { agent } : {}) };
+  else if (agent) out.chat = { kind: "agent", ...agent };
+  if (agent && session && canShowTerminal(session)) out.terminal = { kind: "terminal", ...agent };
+  if (session && screen) out.screen = { kind: "screen", mid: executionMachineId(session) };
+  return out;
+}
+
+function NeedsDot({ label, testId }: { label: string; testId?: string }) {
+  return (
+    <span data-needs-dot={testId} className="flex shrink-0">
+      <span aria-hidden className="size-1.5 rounded-full bg-status-needs" />
+      <span className="sr-only">{label}</span>
+    </span>
+  );
 }
 
 export function useWorkspaceRow(panel: Panel | null): WorkspaceView | undefined {
   const on = useWorkspaceLab();
-  const page = pageOfRoute(useRoute());
+  const route = useRoute();
+  const page = on ? pageOfRoute(route) : null;
+  const persona = Boolean(page?.persona);
   useEffect(() => {
     if (!on) return;
     watchWorkspace();
     void loadRow();
   }, [on]);
   useSyncExternalStore(subscribeWorkspace, workspaceVersion, workspaceVersion);
-  const session = useStore((s) => (on && page ? (s.sessions[page.mid] ?? []).find((x) => x.session_id === page.sid) : undefined));
+  const ws = page ? workspaceOf(page) : undefined;
+
+  // a Persona chat: its Agents, and the one its workspace follows (the most pressing until one is chosen)
+  const assistant = useStore((s) => (persona ? s.assistant : null));
+  const chatSid = persona ? page!.sid || assistant?.main || "" : "";
+  const routedManager = route.name === "persona" ? route.manager : undefined;
+  // the roster's default manager, whose a to-do naming none is: read from lib/manager-choice on use and kept current.
+  // Not a static import: that module is one of main.tsx's own, and naming it would make the side panel's chunk list
+  // main.tsx's chunks among the files it needs, a list the first screen carries (#30419)
+  const [fallbackManager, setFallbackManager] = useState("");
+  useEffect(() => {
+    if (!persona) return;
+    let live = true;
+    let off: (() => void) | undefined;
+    void import("../lib/manager-choice").then((m) => {
+      if (!live) return;
+      const read = () => setFallbackManager(m.defaultManager());
+      read();
+      off = m.onDefaultManager(read);
+    });
+    return () => {
+      live = false;
+      off?.();
+    };
+  }, [persona]);
+  const chatManager = routedManager || assistant?.manager || fallbackManager;
+  const todos = useStore((s) => s.todos);
+  const sessions = useStore((s) => s.sessions);
+  const agents = useMemo(() => (persona && chatSid ? chatAgents(chatTasks(todos, chatSid, chatManager, fallbackManager), sessions) : []), [persona, chatSid, chatManager, fallbackManager, todos, sessions]);
+  const first = agents[0];
+  const subject: WorkspaceSubject | undefined = persona
+    ? ws?.subject ?? (first && { todo: first.todo.id, manager: first.todo.manager, mid: first.mid, sid: first.sid })
+    : page ?? undefined;
+
+  // the Agent the tabs are about: an Agent chat's own, a Persona chat's subject
+  const session = useStore((s) => (subject?.mid && subject.sid ? (s.sessions[subject.mid] ?? []).find((x) => x.session_id === subject.sid) : undefined));
   const screenMid = session ? executionMachineId(session) : "";
-  const screenOffered = useStore((s) => {
-    const m = screenMid ? s.machines.find((x) => x.id === screenMid) : undefined;
-    return Boolean(m && showsScreen(m) && standaloneOn(SCREEN_PAGE, s));
-  });
+  const screenOffered = useStore((s) => offersScreen(s, screenMid));
   // the terminal waits on a dialog (#7343): the dot the chat header's terminal button has, on the tab
   const waits = useStore((s) => Boolean(session && terminalWaits(
     session,
     s.interactions.filter((ix) => ix.machine_id === session.machine_id && ix.session_id === session.session_id),
     s.outbox[outboxKey(session.machine_id, session.session_id)] ?? [],
   )));
-  const shown = Boolean(on && page && session && !session.assistant && panel);
-  const own: Partial<Record<Fixed, Panel>> = {};
-  if (shown && session) {
+  const shown = Boolean(page && panel && (persona ? chatSid : session && !session.assistant));
+  let own: Partial<Record<Fixed, Panel>> = {};
+  if (shown && persona) {
+    own = { tasks: { kind: "conversation-tasks", mid: assistant?.machine_id ?? "", sid: chatSid, manager: chatManager }, ...subjectPanels(subject, session, screenOffered) };
+  } else if (shown && session) {
     if (session.cwd) own.files = { kind: "files", mid: session.machine_id, sid: session.session_id, cwd: session.cwd };
     if (canShowTerminal(session)) own.terminal = { kind: "terminal", mid: session.machine_id, sid: session.session_id };
     if (screenOffered) own.screen = { kind: "screen", mid: screenMid };
   }
-  const ws = shown && page ? workspaceOf(page) : {};
-  const ids = FIXED.filter((id) => own[id] || ws.active === id);
+  const ids = (persona ? PERSONA_TABS : AGENT_TABS).filter((id) => own[id] || ws?.active === id || ws?.held.includes(id));
   const words: Record<Fixed, [string, IconName]> = {
+    tasks: [t("sidepanel.tab_tasks"), "todo"],
+    chat: [t("chat-chatview.chat"), "chat"],
     files: [t("sidepanel.files"), "folder"],
     terminal: [t("session-terminalpanel.title"), "terminal"],
     screen: [t("chat-chatview.screen"), "monitor"],
   };
-  const dot = (
-    <span data-terminal-waits className="flex shrink-0">
-      <span aria-hidden className="size-1.5 rounded-full bg-status-needs" />
-      <span className="sr-only">{t("chat-chatview.terminal_waits_you")}</span>
-    </span>
-  );
+  // what waits for you, on the tab where it is: another of the chat's Agents (Tasks), the one followed (Chat), its terminal
+  const otherNeeds = persona && agents.some((a) => a.state === "needs_you" && !sameAgent(a, subject));
+  const subjectNeeds = persona && session ? stateOf(session) === "needs_you" : false;
+  const dots: Partial<Record<Fixed, ReactNode>> = {
+    tasks: otherNeeds && ws?.active !== "tasks" && <NeedsDot label={t("sidepanel.agent_needs_you")} testId="tasks" />,
+    chat: subjectNeeds && ws?.active !== "chat" && <NeedsDot label={t("sidepanel.agent_needs_you")} testId="chat" />,
+    terminal: waits && ws?.active !== "terminal" && <NeedsDot label={t("chat-chatview.terminal_waits_you")} testId="terminal" />,
+  };
   const items: TabItem<WorkspaceTab>[] = ids.map((id) => ({
-    id, label: words[id][0], icon: words[id][1], closable: false, testId: `workspace-tab-${id}`,
-    trailing: id === "terminal" && waits && ws.active !== "terminal" ? dot : undefined,
+    id, label: words[id][0], icon: words[id][1], closable: false, testId: `workspace-tab-${id}`, trailing: dots[id] || undefined,
   }));
-  if (ws.temp) items.push({ id: "temp", label: tempLabel(ws.temp), icon: TEMP_ICON[ws.temp.kind] ?? "file", testId: "workspace-tab-temp" });
-  const value: WorkspaceTab = ws.active ?? (page && panel ? homeTab(page, panel) : "temp");
+  if (ws?.temp) items.push({ id: "temp", label: tempLabel(ws.temp), icon: TEMP_ICON[ws.temp.kind] ?? "file", testId: "workspace-tab-temp" });
+  const value: WorkspaceTab = ws?.active ?? (page && panel ? homeTab(page, panel) : "temp");
   const choose = (id: WorkspaceTab) => {
     if (page) chooseTab(page, id, id === "temp" ? undefined : own[id]);
   };
@@ -144,5 +249,19 @@ export function useWorkspaceRow(panel: Panel | null): WorkspaceView | undefined 
       <WorkspaceTabRow items={items} value={value} onChange={choose} onClose={() => closeTempTab(page, (id) => own[id])} end={end} />
     </Suspense>
   );
-  return { row, terminal: ws.terminal, screen: ws.screen };
+  const pick = (a: ChatAgent) => {
+    const next: WorkspaceSubject = { todo: a.todo.id, manager: a.todo.manager, mid: a.mid, sid: a.sid };
+    const st = getState();
+    const sess = getSession(a.mid, a.sid);
+    chooseSubject(page, next, (tab) => subjectPanels(next, sess, Boolean(sess && offersScreen(st, executionMachineId(sess))))[tab as Fixed]);
+  };
+  const belongs = (p: Panel) => Boolean(subject && (
+    (p.kind === "task" && p.todo === subject.todo) || ((p.kind === "agent" || p.kind === "terminal") && sameAgent(p, subject)) ||
+    (p.kind === "screen" && p.mid === screenMid)
+  ));
+  const followed = subject && (agents.find((a) => sameAgent(a, subject)) ?? agents.find((a) => a.todo.id === subject.todo));
+  const pickerFor = persona && subject && agents.length
+    ? (p: Panel) => (belongs(p) ? <Suspense fallback={null}><SubjectPicker agents={agents} shown={followed} onPick={pick} /></Suspense> : undefined)
+    : undefined;
+  return { row, terminal: ws?.terminal, screen: ws?.screen, pickerFor };
 }

@@ -641,3 +641,23 @@ describe("task panel dispatch feedback (#7552)", () => {
     expect(getPanel()).toEqual({ kind: "task", todo: "cover-task" });
   });
 });
+
+describe("under the right-hand workspace's tabs (#30419)", () => {
+  it("beside a Persona chat, draws a slim bar with the Agent picker over its chat, which has no header of its own", async () => {
+    const before = location.href;
+    localStorage.setItem("persona.labs.side_workspace", "1");
+    history.replaceState(null, "", "/persona/example-conversation");
+    try {
+      await open({ kind: "task", todo: "example-task" });
+      const aside = host.querySelector("aside")!;
+      await vi.waitFor(() => expect(aside.querySelector("[data-workspace-tabs]")).not.toBeNull());
+      expect(aside.querySelector('[data-panel-header="compact"]')).not.toBeNull();
+      expect(aside.querySelector("[data-workspace-subject]")?.getAttribute("data-workspace-subject")).toBe(`${first.machine_id}/${first.session_id}`);
+      expect(aside.querySelector("[data-chat-header]")).toBeNull();
+      expect(aside.querySelector(`header button[aria-label="${t("sidepanel.open_agent_page")}"]`)).not.toBeNull();
+    } finally {
+      localStorage.removeItem("persona.labs.side_workspace");
+      history.replaceState({}, "", before);
+    }
+  });
+});

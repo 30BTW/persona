@@ -359,6 +359,20 @@ export function SidePanelView({
   const kept = row ? [workspace?.terminal, workspace?.screen].filter((p): p is NonNullable<typeof p> => Boolean(p)) : [];
   const keptShown = kept.some((p) => keptKey(p) === keptKey(panel));
   const loading = fallback ?? <div data-panel-loading className="flex flex-1 items-center justify-center"><Loading /></div>;
+  const header = {
+    back,
+    backButton: back && (
+      // ui-placement-ok: host-protected side-panel stack back navigation
+      <IconButton icon="arrowLeft" label={t("sidepanel.back")} onClick={back} />
+    ),
+    expandButton: row ? undefined : expandButton,
+    closeButton: row ? undefined : closeButton,
+    compact: row ? true : undefined,
+    openTerminal: onOpenTerminal,
+  };
+  // beside a Persona chat, each of the followed Agent's panels has its picker as its bar's title (#30419, D12): one
+  // provider per panel drawn, always there under the tabs so a picker coming or going never mounts a panel again
+  const own = (p: Panel, node: ReactNode) => <SidePanelHeaderContext.Provider value={{ ...header, picker: workspace?.pickerFor?.(p) }}>{node}</SidePanelHeaderContext.Provider>;
   const content = (
     <PageBoundary key={contentKey} page={pageKey ?? JSON.stringify(panel)}>
       <Suspense fallback={loading}>
@@ -404,27 +418,19 @@ export function SidePanelView({
         {row}
         {/* a chunk gone after a hub redeploy reloads once, else shows a retry; never a blank panel */}
         <ComposerSurfaceContext.Provider value="side-panel">
-          <SidePanelHeaderContext.Provider value={{
-            back,
-            backButton: back && (
-              // ui-placement-ok: host-protected side-panel stack back navigation
-              <IconButton icon="arrowLeft" label={t("sidepanel.back")} onClick={back} />
-            ),
-            expandButton: row ? undefined : expandButton,
-            closeButton: row ? undefined : closeButton,
-            compact: row ? true : undefined,
-            openTerminal: onOpenTerminal,
-          }}>
+          <SidePanelHeaderContext.Provider value={header}>
             {row ? (
               <div className="relative flex min-h-0 flex-1 flex-col">
-                {content}
+                {own(panel, content)}
                 {kept.map((p) => (
                   <KeptPanel key={keptKey(p)} kind={p.kind} shown={keptKey(p) === keptKey(panel)} releaseAfter={p.kind === "screen" ? SCREEN_KEPT_MS : undefined}>
-                    <PageBoundary page={keptKey(p)}>
-                      <Suspense fallback={loading}>
-                        {renderPanel ? renderPanel(p, { onClose, onBack: back }) : body(p, onClose)}
-                      </Suspense>
-                    </PageBoundary>
+                    {own(p, (
+                      <PageBoundary page={keptKey(p)}>
+                        <Suspense fallback={loading}>
+                          {renderPanel ? renderPanel(p, { onClose, onBack: back }) : body(p, onClose)}
+                        </Suspense>
+                      </PageBoundary>
+                    ))}
                   </KeptPanel>
                 ))}
               </div>
