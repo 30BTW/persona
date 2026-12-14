@@ -13,6 +13,36 @@ import (
 // ModulesSettingKey is the settings row with the saved module choices for the next manager start.
 const ModulesSettingKey = "modules"
 
+// BuiltinPriorManagerKey records whether manager settings predate the first
+// built-in migration. The live switch also contains old-producer fences.
+const BuiltinPriorManagerKey = "migrations.builtin_prior_manager"
+
+const defaultOnMarker = "migrations.default_on_builtin."
+
+// Freeze shared evidence before any built-in can retire a module or the host
+// can seed its sandbox. The first committed claim wins across retries and
+// concurrent loads. Only the outer INSERT counts towards RowsAffected.
+// A build predating this snapshot may have committed some retirements already.
+// Its default-on receipts identify disabled IDs that cannot prove prior use.
+const claimBuiltinSQL = `WITH switches AS (
+	SELECT value->'enabled' AS enabled,
+		CASE WHEN jsonb_typeof(value->'disabled')='array' THEN value->'disabled' END AS disabled
+	FROM settings WHERE key='modules'
+), origin AS (
+	INSERT INTO settings(key,value)
+	SELECT $2, to_jsonb(
+		EXISTS (SELECT FROM settings WHERE key='extension_sandbox' AND value->'seeded'='true')
+		OR EXISTS (SELECT FROM switches WHERE enabled->0 IS NOT NULL)
+		OR EXISTS (
+			SELECT FROM switches, jsonb_array_elements_text(disabled) AS choice(id)
+			WHERE NOT EXISTS (SELECT FROM settings WHERE key=$3 || choice.id)
+		)
+	)
+	WHERE NOT EXISTS (SELECT FROM settings WHERE key=$2)
+	ON CONFLICT DO NOTHING
+)
+INSERT INTO settings(key,value) VALUES($1,'true') ON CONFLICT DO NOTHING`
+
 // ModuleSwitch is the persisted JSON shape of the module choices.
 type ModuleSwitch struct {
 	Disabled []string `json:"disabled"`
@@ -71,7 +101,7 @@ func bootstrapModule(ctx context.Context, store extension.Store, row extension.R
 	}
 	marker := "migrations.opt_in_builtin."
 	if defaultOn {
-		marker = "migrations.default_on_builtin."
+		marker = defaultOnMarker
 	}
 	return database.bootstrapBuiltin(ctx, row, marker+row.ID, build, retire, adopt)
 }

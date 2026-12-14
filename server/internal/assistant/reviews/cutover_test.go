@@ -42,7 +42,7 @@ func TestWeeklyCutoverCompetingWriters(test *testing.T) {
 		test.Fatalf("new lease: %v, %v", next, err)
 	}
 	second.SetWriterLease(next)
-	stale, current := weeklyRegistry(test, first, true), weeklyRegistry(test, second, true)
+	stale, current := weeklyRegistry(test, first), weeklyRegistry(test, second)
 	finished := make(chan error, 1)
 	go func() { finished <- stale.Load(ctx) }()
 	if err := current.Load(ctx); err != nil {
@@ -75,7 +75,7 @@ func TestWeeklyReviewArchiveWorksWithoutAnyModules(test *testing.T) {
 	putLegacy(test, database, "weekly_review.review.2026-W40", review)
 	for _, migrated := range []bool{false, true} {
 		if migrated {
-			installedWeekly(test, database, true, true)
+			installedWeekly(test, database, true)
 			putLegacy(test, database, "weekly_review.review.2026-W40", json.RawMessage(`null`))
 		}
 		client.rejectForeignRead(test)

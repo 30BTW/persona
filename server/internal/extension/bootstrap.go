@@ -2,13 +2,16 @@ package extension
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"time"
 )
 
 type BuiltinBootstrap func(context.Context, Store, Record, func() error) error
 
 func (registry *Registry) bootstrapBuiltins(ctx context.Context) {
-	for id, bootstrap := range registry.Bootstraps {
+	for _, id := range slices.Sorted(maps.Keys(registry.Bootstraps)) {
+		bootstrap := registry.Bootstraps[id]
 		provider := registry.SnapshotExact(id)
 		if provider == nil || !provider.Record.standardBuiltin {
 			continue

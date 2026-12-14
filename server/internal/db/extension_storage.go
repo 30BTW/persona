@@ -68,7 +68,7 @@ func (database *DB) bootstrapBuiltin(ctx context.Context, row extension.Record, 
 		if err := database.checkWriterLeaseTx(ctx, tx, lease); err != nil {
 			return err
 		}
-		first, err := tx.Exec(ctx, `INSERT INTO settings(key,value) VALUES($1,'true') ON CONFLICT DO NOTHING`, marker)
+		first, err := tx.Exec(ctx, claimBuiltinSQL, marker, BuiltinPriorManagerKey, defaultOnMarker)
 		if err != nil {
 			return err
 		}

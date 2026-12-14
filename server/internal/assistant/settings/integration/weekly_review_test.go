@@ -64,7 +64,7 @@ func startBuiltinSettings(test *testing.T, initial db.ModuleSwitch, aliases []st
 	market := extension.Official
 	extension.Official = extension.OfficialMarket{}
 	test.Cleanup(func() { extension.Official = market })
-	bootstraps := settings.BuiltinBootstraps(reviews.WeeklyBootstrap(true, time.UTC))
+	bootstraps := settings.BuiltinBootstraps(reviews.WeeklyBootstrap(time.UTC))
 	for id := range bootstraps {
 		if !slices.Contains(aliases, id) {
 			delete(bootstraps, id)

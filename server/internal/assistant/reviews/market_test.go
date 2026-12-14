@@ -118,7 +118,7 @@ func weeklyMarket(test *testing.T, database *db.DB, bundle string, negatives boo
 	checkWeekly(test, err)
 	payload, archive := stage("official", manifest)
 	if negatives {
-		registry := loadWeekly(test, database, true)
+		registry := loadWeekly(test, database)
 		if _, err := registry.AddDevContext(test.Context(), bundle, nil, nil); !errors.Is(err, extension.ErrIdentity) {
 			test.Errorf("same-ID development package: %v", err)
 		}

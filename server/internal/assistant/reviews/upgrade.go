@@ -43,7 +43,7 @@ type meetingClock struct {
 	State    assistantwire.WeeklyReviewMeetingCall `json:"state,omitempty"`
 }
 
-func WeeklyBootstrap(_ bool, zone *time.Location) extension.BuiltinBootstrap {
+func WeeklyBootstrap(zone *time.Location) extension.BuiltinBootstrap {
 	if zone == nil {
 		zone = time.UTC
 	}
@@ -83,19 +83,19 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 	firstDay := today.AddDate(0, 0, 1-digestKeptDays)
 	rows, err := tx.Query(ctx, `SELECT key, CASE WHEN key='assistant' THEN value->'weekly_review' ELSE value END
 		FROM settings WHERE value <> 'null' AND (key IN ('assistant','modules','weekly_review.index','weekly_review.schedule',
-		'weekly_review.pushed','weekly_review.meeting') OR (key='extension_sandbox' AND value->'seeded'='true')
+		'weekly_review.pushed','weekly_review.meeting') OR (key=$3 AND value='true')
 		OR key ~ '^weekly_review\.review\.[0-9]{4}-W[0-9]{2}$' OR key BETWEEN $1 AND $2)
 		ORDER BY CASE WHEN starts_with(key,'weekly_review.digest.') THEN 4
 			WHEN NOT starts_with(key,'weekly_review.review.') THEN 0
 			WHEN key='weekly_review.review.' || (SELECT value->>'review' FROM settings WHERE key='weekly_review.meeting') THEN 1
 			WHEN value->>'state'='preparing' OR value#>>'{meeting,state}'='booked' THEN 2 ELSE 3 END,
-			key COLLATE "C" DESC FOR SHARE`, weeklyReviewKeys+"digest."+firstDay.Format(time.DateOnly), weeklyReviewKeys+"digest."+today.Format(time.DateOnly))
+			key COLLATE "C" DESC FOR SHARE`, weeklyReviewKeys+"digest."+firstDay.Format(time.DateOnly), weeklyReviewKeys+"digest."+today.Format(time.DateOnly), db.BuiltinPriorManagerKey)
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
 	var clock meetingClock
-	var priorManager, disabled, invalidHistory bool
+	var priorManager, enabled, disabled, invalidHistory bool
 	const indexAndClock = 2 * storage.ValueMost
 	const keysRevisionsAndBlobRefs = storage.ValueMost
 	remaining := storage.DataMost - indexAndClock - keysRevisionsAndBlobRefs
@@ -107,14 +107,19 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 		if err := rows.Scan(&key, &raw); err != nil {
 			return false, err
 		}
+		if key == db.BuiltinPriorManagerKey {
+			priorManager = true
+			continue
+		}
 		if key == db.ModulesSettingKey {
+			// Only a direct choice can override the pre-bootstrap snapshot.
 			var switches db.ModuleSwitch
 			if err := json.Unmarshal(raw, &switches); err != nil {
 				disabled = true
 				continue
 			}
 			disabled = disabled || slices.Contains(switches.Disabled, WeeklyID)
-			priorManager = priorManager || len(switches.Enabled)+len(switches.Disabled) > 0
+			enabled = slices.Contains(switches.Enabled, WeeklyID)
 			continue
 		}
 		if len(raw) == 0 || key == "assistant" && string(raw) == "null" {
@@ -217,7 +222,7 @@ func importWeekly(ctx context.Context, tx pgx.Tx, row extension.Record, seed *st
 		return strings.Compare(right.ID.String(), left.ID.String())
 	})
 	raw, _ := json.Marshal(index)
-	return priorManager && !disabled, seed.Put("index", raw)
+	return (enabled || priorManager) && !disabled, seed.Put("index", raw)
 }
 
 func adoptBooking(ctx context.Context, tx pgx.Tx, row extension.Record, review assistantwire.WeeklyReview, clock *meetingClock, legacyCall assistantwire.UrgentCallID, zone *time.Location) error {

@@ -76,7 +76,7 @@ func putLegacy(test *testing.T, database *db.DB, key string, value any) {
 	}
 }
 
-func weeklyRegistry(test *testing.T, database *db.DB, prior bool) *extension.Registry {
+func weeklyRegistry(test *testing.T, database *db.DB) *extension.Registry {
 	test.Helper()
 	registry := extension.NewRegistry(test.TempDir(), database, nil, 0)
 	manifest, err := extension.Parse(weeklyreview.Manifest)
@@ -87,13 +87,13 @@ func weeklyRegistry(test *testing.T, database *db.DB, prior bool) *extension.Reg
 		test.Fatal(err)
 	}
 	registry.AllowBuiltinHandoff(WeeklyID)
-	registry.Bootstraps = map[string]extension.BuiltinBootstrap{WeeklyID: WeeklyBootstrap(prior, time.UTC)}
+	registry.Bootstraps = map[string]extension.BuiltinBootstrap{WeeklyID: WeeklyBootstrap(time.UTC)}
 	return registry
 }
 
-func loadWeekly(test *testing.T, database *db.DB, prior bool) *extension.Registry {
+func loadWeekly(test *testing.T, database *db.DB) *extension.Registry {
 	test.Helper()
-	registry := weeklyRegistry(test, database, prior)
+	registry := weeklyRegistry(test, database)
 	if err := registry.Load(test.Context()); err != nil {
 		test.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func loadWeekly(test *testing.T, database *db.DB, prior bool) *extension.Registr
 func TestWeeklyUpgradeConcurrentLoad(test *testing.T) {
 	database := reviewDatabase(test)
 	putLegacy(test, database, "weekly_review.review.2026-W40", json.RawMessage(`{"id":"2026-W40","state":"ready"}`))
-	first, second := weeklyRegistry(test, database, false), weeklyRegistry(test, database, false)
+	first, second := weeklyRegistry(test, database), weeklyRegistry(test, database)
 	results := make(chan error, 2)
 	for _, registry := range []*extension.Registry{first, second} {
 		go func() { results <- registry.Load(test.Context()) }()
@@ -119,9 +119,9 @@ func TestWeeklyUpgradeConcurrentLoad(test *testing.T) {
 	}
 }
 
-func installedWeekly(test *testing.T, database *db.DB, prior, enabled bool) extension.Record {
+func installedWeekly(test *testing.T, database *db.DB, enabled bool) extension.Record {
 	test.Helper()
-	provider := loadWeekly(test, database, prior).SnapshotExact(WeeklyID)
+	provider := loadWeekly(test, database).SnapshotExact(WeeklyID)
 	if provider.Problem != "" || provider.Record.Enabled != enabled || !provider.Record.TrustedBuiltin() {
 		test.Fatalf("bootstrap problem %q, enabled=%v, installed=%v", provider.Problem, provider.Record.Enabled, provider.Record.InstalledAt)
 	}
@@ -160,14 +160,14 @@ func TestWeeklyUpgradeChoices(test *testing.T) {
 			putLegacy(test, database, "assistant", json.RawMessage(`{"other":true}`))
 			putLegacy(test, database, "modules", choice.switches)
 			putLegacy(test, database, "weekly_review.review.2026-W34", json.RawMessage(`null`))
-			first := installedWeekly(test, database, false, choice.enabled)
+			first := installedWeekly(test, database, choice.enabled)
 			var saved db.ModuleSwitch
 			_, err := database.Setting(test.Context(), db.ModulesSettingKey, &saved)
 			checkWeekly(test, err)
 			if !slices.Contains(saved.Disabled, WeeklyID) || slices.Contains(saved.Enabled, WeeklyID) {
 				test.Fatalf("legacy scheduler still enabled: %+v", saved)
 			}
-			second := installedWeekly(test, database, true, choice.enabled)
+			second := installedWeekly(test, database, choice.enabled)
 			if !first.InstalledAt.Equal(second.InstalledAt) || !first.UpdatedAt.Equal(second.UpdatedAt) {
 				test.Fatal("repeat import changed the installation")
 			}
@@ -193,7 +193,7 @@ func TestWeeklyUpgradeInterruptedFirstStart(test *testing.T) {
 		test.Fatalf("restart lease: %v, %v", lease, err)
 	}
 	restarted.SetWriterLease(lease)
-	installedWeekly(test, restarted, lease.Epoch > 1, false)
+	installedWeekly(test, restarted, false)
 }
 
 func TestWeeklyUpgradeNameCollision(test *testing.T) {
@@ -217,7 +217,7 @@ func TestWeeklyUpgradeNameCollision(test *testing.T) {
 			if err := database.PutExtension(ctx, row); err != nil {
 				test.Fatal(err)
 			}
-			registry := loadWeekly(test, database, true)
+			registry := loadWeekly(test, database)
 			var marker bool
 			if found, err := database.Setting(ctx, weeklyMarker, &marker); err != nil || found {
 				test.Fatalf("collision consumed migration: %v %v", found, err)
@@ -225,7 +225,7 @@ func TestWeeklyUpgradeNameCollision(test *testing.T) {
 			if err := registry.Uninstall(ctx, row.ID, false, "test"); err != nil {
 				test.Fatal(err)
 			}
-			installedWeekly(test, database, true, true)
+			installedWeekly(test, database, true)
 			if found, err := database.Setting(ctx, weeklyMarker, &marker); err != nil || !found || !marker || savedState(test, database).Entries["review.2026-W40"].Revision == "" {
 				test.Fatalf("missing import after removal: %v %v", marker, err)
 			}
@@ -245,7 +245,7 @@ func TestWeeklyUpgradeVerifiedPredecessor(test *testing.T) {
 		test.Fatal(err)
 	}
 	putLegacy(test, database, "weekly_review.review.2026-W40", json.RawMessage(`{"id":"2026-W40","state":"ready"}`))
-	loadWeekly(test, database, true)
+	loadWeekly(test, database)
 	var marker bool
 	if found, err := database.Setting(ctx, weeklyMarker, &marker); err != nil || !found || !marker {
 		test.Fatalf("trusted owner did not seal migration: %v %v", marker, err)
@@ -253,25 +253,25 @@ func TestWeeklyUpgradeVerifiedPredecessor(test *testing.T) {
 	if err := database.DeleteExtension(ctx, row.StorageKey()); err != nil {
 		test.Fatal(err)
 	}
-	installedWeekly(test, database, true, false)
+	installedWeekly(test, database, false)
 }
 
 func TestWeeklyUpgradePreservesAuthorityAndPurge(test *testing.T) {
 	database := reviewDatabase(test)
 	ctx := test.Context()
-	row := installedWeekly(test, database, true, true)
+	row := installedWeekly(test, database, true)
 	var removed string
 	if err := database.QueryRow(ctx, `DELETE FROM settings WHERE key=$1 RETURNING key`, weeklyMarker).Scan(&removed); err != nil {
 		test.Fatal(err)
 	}
 	putLegacy(test, database, "weekly_review.review.2026-W40", json.RawMessage(`{"id":"2026-W40","state":"ready"}`))
 	putLegacy(test, database, "modules", db.ModuleSwitch{Disabled: []string{WeeklyID}})
-	next := installedWeekly(test, database, false, true)
+	next := installedWeekly(test, database, true)
 	if !next.UpdatedAt.Equal(row.UpdatedAt) || len(savedState(test, database).Entries) != 1 {
 		test.Fatal("authoritative installation overwritten")
 	}
 	putLegacy(test, database, "weekly_review.schedule", json.RawMessage(`{"week":"2026-W40"}`))
-	installedWeekly(test, database, false, true)
+	installedWeekly(test, database, true)
 	var retired int
 	checkWeekly(test, database.QueryRow(ctx, `SELECT count(*) FROM extension_import_sources WHERE extension_key=$1`, WeeklyID).Scan(&retired))
 	if retired != 2 || len(savedState(test, database).Entries) != 1 {
@@ -280,7 +280,7 @@ func TestWeeklyUpgradePreservesAuthorityAndPurge(test *testing.T) {
 	if err := database.DeleteExtensionRecordRetainingData(ctx, next, false); err != nil {
 		test.Fatal(err)
 	}
-	reinstalled := installedWeekly(test, database, true, false)
+	reinstalled := installedWeekly(test, database, false)
 	data, err := database.DormantBuiltinStorage(ctx, reinstalled)
 	if err != nil || data != nil || reinstalled.InstalledAt.Equal(row.InstalledAt) {
 		test.Fatalf("purge restored old data: %s %v", data, err)
@@ -318,8 +318,8 @@ func TestWeeklyUpgradeBookingAndRing(test *testing.T) {
 		if !interrupted {
 			putLegacy(test, database, "weekly_review.meeting", meetingClock{Review: "2026-W40", At: due.Format(time.RFC3339), Call: wire.AppointmentCallReceipt(call.ID)})
 		}
-		row := installedWeekly(test, database, false, true)
-		installedWeekly(test, database, true, true)
+		row := installedWeekly(test, database, true)
+		installedWeekly(test, database, true)
 		owner := assistantwire.AppointmentInstallation{Extension: WeeklyID, StorageID: WeeklyID, InstalledAt: row.InstalledAt}
 		ctx = assistantwire.WithAppointmentCaller(ctx, owner, func() bool { return true })
 		booking, err := database.Appointment(ctx, owner, "2026-W40")
@@ -366,7 +366,7 @@ func TestWeeklyUpgradeBoundsHistory(test *testing.T) {
 		putLegacy(test, database, "weekly_review.review."+id, review)
 	}
 	putLegacy(test, database, "weekly_review.meeting", meetingClock{Review: "2026-W03", At: today.Format(time.RFC3339)})
-	row := installedWeekly(test, database, true, true)
+	row := installedWeekly(test, database, true)
 	state := savedState(test, database)
 	if len(state.Blobs) != 26 || len(state.Entries) != 26+35+2 {
 		test.Fatalf("entries=%d blobs=%d", len(state.Entries), len(state.Blobs))
@@ -407,7 +407,7 @@ func TestWeeklyUpgradeStorageBudget(test *testing.T) {
 	day := digestNow().UTC().Format(time.DateOnly)
 	putLegacy(test, database, "weekly_review.review.2026-W44", assistantwire.WeeklyReview{ID: "2026-W44", State: "ready", Title: strings.Repeat("x", storage.ValueMost)})
 	putLegacy(test, database, "weekly_review.digest."+day, json.RawMessage(`{"date":"`+day+`","text":"`+strings.Repeat("a", storage.ValueMost)+`"}`))
-	row := installedWeekly(test, database, true, true)
+	row := installedWeekly(test, database, true)
 	state := savedState(test, database)
 	raw, err := state.ReadArchive(row.Granted.Storage, "index", nil)
 	var list assistantwire.WeeklyReviewList
@@ -425,8 +425,8 @@ func TestWeeklyUpgradeLocalDigestDays(test *testing.T) {
 	for _, day := range []string{"2026-09-20", "2026-09-21", "2026-10-25", "2026-10-26"} {
 		putLegacy(test, database, "weekly_review.digest."+day, json.RawMessage(`{"date":"`+day+`"}`))
 	}
-	registry := weeklyRegistry(test, database, false)
-	registry.Bootstraps[WeeklyID] = WeeklyBootstrap(false, time.FixedZone("east", 8*60*60))
+	registry := weeklyRegistry(test, database)
+	registry.Bootstraps[WeeklyID] = WeeklyBootstrap(time.FixedZone("east", 8*60*60))
 	if err := registry.Load(test.Context()); err != nil {
 		test.Fatal(err)
 	}
@@ -445,7 +445,7 @@ func TestWeeklyUpgradeFailedBooking(test *testing.T) {
 	}
 	putLegacy(test, database, "weekly_review.review.2026-W42", json.RawMessage(`{"id":"2026-W42","state":"failed","meeting":{"state":"booked","todo_id":"`+todo.ID+`"}}`))
 	putLegacy(test, database, "weekly_review.review.2026-W39", json.RawMessage(`{"id":"2026-W39","state":"failed","meeting":{"state":"booked","todo_id":"`+todo.ID+`"}}`))
-	row := installedWeekly(test, database, false, true)
+	row := installedWeekly(test, database, true)
 	state := savedState(test, database)
 	raw, err := state.ReadArchive(row.Granted.Storage, "review.2026-W42", readBlobReference)
 	var review assistantwire.WeeklyReview
@@ -485,7 +485,7 @@ func TestWeeklyUpgradeAtomicRetry(test *testing.T) {
 		test.Fatal(err)
 	}
 	putLegacy(test, database, key, json.RawMessage(`{"id":"2026-W43","state":"ready","meeting":{"state":"booked","todo_id":"`+todo.ID+`"}}`))
-	registry := weeklyRegistry(test, database, true)
+	registry := weeklyRegistry(test, database)
 	bootstrap := registry.Bootstraps[WeeklyID]
 	registry.Bootstraps[WeeklyID] = func(ctx context.Context, store extension.Store, row extension.Record, _ func() error) error {
 		return bootstrap(ctx, store, row, func() error { return errors.New("activation refused") })
@@ -519,7 +519,7 @@ func TestWeeklyUpgradeAtomicRetry(test *testing.T) {
 	if _, err := database.TakeoverManagerWriterLease(ctx, "successor", time.Minute); err != nil {
 		test.Fatal(err)
 	}
-	stale := loadWeekly(test, database, true).SnapshotExact(WeeklyID)
+	stale := loadWeekly(test, database).SnapshotExact(WeeklyID)
 	if stale.Record.Enabled || !strings.Contains(stale.Problem, db.ErrWriterLeaseLost.Error()) {
 		test.Fatalf("retired writer activated: %v", stale.Problem)
 	}
@@ -532,7 +532,7 @@ func TestWeeklyUpgradeRejectsWrongOwner(test *testing.T) {
 		test.Fatal(err)
 	}
 	putLegacy(test, database, "weekly_review.review.2026-W42", json.RawMessage(`{"id":"2026-W42","state":"ready","meeting":{"state":"booked","todo_id":"task"}}`))
-	installedWeekly(test, database, true, true)
+	installedWeekly(test, database, true)
 	var count int
 	if err := database.QueryRow(test.Context(), `SELECT count(*) FROM todo_appointments`).Scan(&count); err != nil || count != 0 {
 		test.Fatalf("wrong booking owner: %d %v", count, err)
@@ -554,7 +554,7 @@ func TestWeeklyUpgradeFencesCallByReviewAndDueTime(test *testing.T) {
 	putLegacy(test, database, "weekly_review.review.2026-W42", json.RawMessage(`{"id":"2026-W42","state":"ready","meeting":{"state":"booked","todo_id":"`+todo.ID+`"}}`))
 	clock := meetingClock{Review: "2026-W42", At: due.Format(time.RFC3339), Call: wire.AppointmentCallReceipt(call.ID), State: "ringing"}
 	putLegacy(test, database, "weekly_review.meeting", clock)
-	installedWeekly(test, database, true, true)
+	installedWeekly(test, database, true)
 	var count int
 	if err := database.QueryRow(ctx, `SELECT count(*) FROM todo_appointments`).Scan(&count); err != nil || count != 0 {
 		test.Fatalf("unrelated call adopted: %d %v", count, err)
@@ -576,7 +576,7 @@ func TestWeeklyUpgradeRescheduledBooking(test *testing.T) {
 	}
 	clock := meetingClock{Review: "2026-W42", At: due.Add(-time.Hour).Format(time.RFC3339), Call: wire.AppointmentCallReceipt(previous.ID), State: "ringing"}
 	putLegacy(test, database, "weekly_review.meeting", clock)
-	row := installedWeekly(test, database, true, true)
+	row := installedWeekly(test, database, true)
 	state := savedState(test, database)
 	raw, err := state.ReadArchive(row.Granted.Storage, "meeting", nil)
 	var saved meetingClock

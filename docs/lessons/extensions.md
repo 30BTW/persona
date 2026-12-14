@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- During built-in migration, a disabled module ID can be a fence for an old producer (#31852). Capture prior
+  manager settings with the first migration receipt, before another program writes a fence or removes an opt-in.
+  Test each order and restart between commits. Sorting alone can make the wrong default reproducible.
+
 - A managed key can pass a write/read test and still fail after host key rotation (#31301). Preserve the same
   authenticated installation, name and space when checking backups and resealing both active and retained rows.
   Test an explicit restore after rotation, not just the live installation.
