@@ -162,7 +162,7 @@ func TestLedgerInFlightAsyncCheckpointSerializesWithSyncOffline(t *testing.T) {
 		l1.NoteOffline(ctx, "nas", offlineAt, gatedSave, nil)
 	}()
 	// Give NoteOffline a brief moment to block on saveMu before releasing the first save.
-	time.Sleep(15 * time.Millisecond)
+	time.Sleep(15 * time.Millisecond) // sleep-ok: waiting on saveMu cannot be observed by polling or a channel and synctest does not count a mutex wait as blocked; the sleep only makes the contended order likely, and the OfflineSince assertion holds in either order
 	close(release)
 	calls.Wait()
 
