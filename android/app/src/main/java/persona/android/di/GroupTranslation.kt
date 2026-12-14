@@ -796,6 +796,17 @@ internal fun SessionFiles.inGroup(names: GroupNames): SessionFiles {
         override suspend fun fileOperation(machineId: String, operationId: String) =
             source.fileOperation(names.rawMachine(machineId), operationId)
         override fun createsFolders(machineId: String) = source.createsFolders(names.rawMachine(machineId))
+        override fun uploadsFiles(machineId: String) = source.uploadsFiles(names.rawMachine(machineId))
+        override suspend fun upload(
+            machineId: String,
+            cwd: String,
+            directory: String,
+            name: String,
+            contentLength: Long,
+            openInput: () -> java.io.InputStream,
+            conflict: SessionMoveConflictPolicy?,
+            onProgress: (uploaded: Long, total: Long) -> Unit,
+        ) = source.upload(names.rawMachine(machineId), cwd, directory, name, contentLength, openInput, conflict, onProgress)
         override suspend fun makeFolder(machineId: String, cwd: String, directory: String, name: String) =
             source.makeFolder(names.rawMachine(machineId), cwd, directory, name)
         override fun writesTextFiles(machineId: String) = source.writesTextFiles(names.rawMachine(machineId))

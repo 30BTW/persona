@@ -560,4 +560,31 @@
     <string name="files_perm_words_short">Owner: %1$s · Everyone else: %2$s</string>
     <string name="files_perm_words_long">Owner: %1$s · Group: %2$s · Everyone else: %3$s</string>
     <string name="files_perm_change_part">%1$s: %2$s → %3$s</string>
+    <string name="files_upload_files">Upload files</string>
+    <string name="files_uploading">Uploading…</string>
+    <string name="files_upload_progress_bytes">%1$d%% · %2$s / %3$s</string>
+    <string name="files_upload_progress_batch_bytes">%1$d/%2$d · %3$d%% · %4$s / %5$s</string>
+    <string name="files_upload_progress_batch_indeterminate">%1$d/%2$d · Uploading…</string>
+    <string name="files_upload_waiting_choice">Already exists, waiting for your choice</string>
+    <string name="files_upload_waiting_choice_batch">%1$d/%2$d · Already exists, waiting for your choice</string>
+    <string name="files_upload_conflict_message">Keep Both adds a numbered name. Replace overwrites the existing file. Skip leaves it untouched.</string>
+    <plurals name="files_upload_apply_remaining">
+        <item quantity="one">Apply to %1$d remaining item</item>
+        <item quantity="other">Apply to %1$d remaining items</item>
+    </plurals>
+    <string name="files_uploaded">Uploaded “%1$s”</string>
+    <plurals name="files_uploaded_many">
+        <item quantity="one">Uploaded %1$d file</item>
+        <item quantity="other">Uploaded %1$d files</item>
+    </plurals>
+    <plurals name="files_uploaded_skipped">
+        <item quantity="one">Uploaded %1$d, skipped %2$d</item>
+        <item quantity="other">Uploaded %1$d, skipped %2$d</item>
+    </plurals>
+    <string name="files_upload_skipped_all">Skipped existing files</string>
+    <string name="files_upload_cancelled">Upload cancelled</string>
+    <string name="files_upload_partial_failed">Uploaded %1$d of %2$d files: %3$s</string>
+    <string name="files_upload_too_large">“%1$s” is over 2 GB and can’t be uploaded.</string>
+    <string name="files_upload_unreadable">Couldn’t read the selected file.</string>
+    <string name="files_upload_no_picker">No file picker is available on this device.</string>
 </resources>

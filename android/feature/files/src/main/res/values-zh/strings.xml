@@ -530,4 +530,28 @@
     <string name="files_perm_words_short">所有者：%1$s · 其他人：%2$s</string>
     <string name="files_perm_words_long">所有者：%1$s · 同组用户：%2$s · 其他人：%3$s</string>
     <string name="files_perm_change_part">%1$s：%2$s → %3$s</string>
+    <string name="files_upload_files">上传文件</string>
+    <string name="files_uploading">正在上传…</string>
+    <string name="files_upload_progress_bytes">%1$d%% · %2$s / %3$s</string>
+    <string name="files_upload_progress_batch_bytes">%1$d/%2$d · %3$d%% · %4$s / %5$s</string>
+    <string name="files_upload_progress_batch_indeterminate">%1$d/%2$d · 正在上传…</string>
+    <string name="files_upload_waiting_choice">同名文件已存在，等待确认</string>
+    <string name="files_upload_waiting_choice_batch">%1$d/%2$d · 同名文件已存在，等待确认</string>
+    <string name="files_upload_conflict_message">「保留两者」会自动编号保存；「替换」会覆盖已有文件；「跳过」将保留原文件不变。</string>
+    <plurals name="files_upload_apply_remaining">
+        <item quantity="other">应用到其余 %1$d 个冲突项</item>
+    </plurals>
+    <string name="files_uploaded">已上传「%1$s」</string>
+    <plurals name="files_uploaded_many">
+        <item quantity="other">已上传 %1$d 个文件</item>
+    </plurals>
+    <plurals name="files_uploaded_skipped">
+        <item quantity="other">已上传 %1$d 个，跳过 %2$d 个</item>
+    </plurals>
+    <string name="files_upload_skipped_all">已跳过同名文件</string>
+    <string name="files_upload_cancelled">已取消上传</string>
+    <string name="files_upload_partial_failed">已上传 %1$d / %2$d 个文件：%3$s</string>
+    <string name="files_upload_too_large">「%1$s」超过 2 GB，无法上传。</string>
+    <string name="files_upload_unreadable">无法读取所选文件。</string>
+    <string name="files_upload_no_picker">此设备上没有可用的文件选择器。</string>
 </resources>

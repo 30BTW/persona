@@ -530,4 +530,28 @@
     <string name="files_perm_words_short">所有者：%1$s · その他：%2$s</string>
     <string name="files_perm_words_long">所有者：%1$s · グループ：%2$s · その他：%3$s</string>
     <string name="files_perm_change_part">%1$s：%2$s → %3$s</string>
+    <string name="files_upload_files">ファイルをアップロード</string>
+    <string name="files_uploading">アップロード中…</string>
+    <string name="files_upload_progress_bytes">%1$d%% · %2$s / %3$s</string>
+    <string name="files_upload_progress_batch_bytes">%1$d/%2$d · %3$d%% · %4$s / %5$s</string>
+    <string name="files_upload_progress_batch_indeterminate">%1$d/%2$d · アップロード中…</string>
+    <string name="files_upload_waiting_choice">同名のファイルが存在します（確認待ち）</string>
+    <string name="files_upload_waiting_choice_batch">%1$d/%2$d · 同名のファイルが存在します</string>
+    <string name="files_upload_conflict_message">「両方残す」は連番を付けて保存します。「置き換える」は既存のファイルを上書きします。「スキップ」はそのまま残します。</string>
+    <plurals name="files_upload_apply_remaining">
+        <item quantity="other">残りの %1$d 件にも適用</item>
+    </plurals>
+    <string name="files_uploaded">「%1$s」をアップロードしました</string>
+    <plurals name="files_uploaded_many">
+        <item quantity="other">%1$d 件のファイルをアップロードしました</item>
+    </plurals>
+    <plurals name="files_uploaded_skipped">
+        <item quantity="other">%1$d 件をアップロード、%2$d 件をスキップしました</item>
+    </plurals>
+    <string name="files_upload_skipped_all">重複したファイルをスキップしました</string>
+    <string name="files_upload_cancelled">アップロードをキャンセルしました</string>
+    <string name="files_upload_partial_failed">%2$d 件中 %1$d 件をアップロードしました：%3$s</string>
+    <string name="files_upload_too_large">「%1$s」は 2 GB を超えているためアップロードできません。</string>
+    <string name="files_upload_unreadable">選択したファイルを読み込めませんでした。</string>
+    <string name="files_upload_no_picker">この端末で利用できるファイル選択アプリがありません。</string>
 </resources>

@@ -2,12 +2,14 @@ package persona.feature.files
 
 import persona.core.contracts.api.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,7 +18,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import persona.core.hub.HubFailure
+import java.io.File
+import java.io.InputStream
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.coroutineContext
 
 enum class FilesPane { Files, Git }
 
@@ -143,6 +149,8 @@ class FilesController(
     private val connection: StateFlow<ConnectionState>? = null,
     /** Background dispatcher for building and filtering large archive trees off the main thread. */
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** IO dispatcher for spooling unknown-length upload streams off the main thread. */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** Polling interval for `GET …/files/operations/{oid}` during long remote copy/zip calls. */
     private val operationPollIntervalMs: Long = 250L,
     /** Debounce before scoring a Find-by-name query. */
@@ -698,6 +706,9 @@ class FilesController(
     /** Whether this machine's hub offers folder creation (`file_mkdir`). */
     val createsFolders: Boolean get() = api.createsFolders(machineId)
 
+    /** Whether this machine's hub offers directory file uploads (`upload_dir`). */
+    val uploadsFiles: Boolean get() = api.uploadsFiles(machineId)
+
     /** Whether this machine's hub offers text file creation and inline writes (`file_write`). */
     val writesTextFiles: Boolean get() = api.writesTextFiles(machineId)
 
@@ -876,8 +887,17 @@ class FilesController(
     private val mutableCopyConflict = MutableStateFlow<CopyConflictState?>(null)
     internal val copyConflict = mutableCopyConflict.asStateFlow()
 
+    private val mutableUploadProgress = MutableStateFlow<FileUploadProgress?>(null)
+    internal val uploadProgress = mutableUploadProgress.asStateFlow()
+
+    private val mutableUploadConflict = MutableStateFlow<UploadConflictState?>(null)
+    internal val uploadConflict = mutableUploadConflict.asStateFlow()
+
     private var remoteOperationJob: Job? = null
     private var remotePollJob: Job? = null
+    private var uploadJob: Job? = null
+    private var uploadConflictAnswer: CompletableDeferred<UploadConflictAnswer>? = null
+    private val uploadSeq = AtomicLong(0L)
 
     /** The picker browses on the same machine without changing the folder behind it. */
     internal fun destinationBrowser(scope: CoroutineScope) = FilesController(api, machineId, cwd, scope, describe)
@@ -1151,6 +1171,285 @@ class FilesController(
         mutableCopyConflict.value = null
         if (hadActive) {
             report?.invoke(FileEdit.OperationCancelled)
+        }
+    }
+
+    /**
+     * Streams [sources] sequentially into [directory] (`POST …/files?dest=dir`), updating [uploadProgress]
+     * and prompting via [uploadConflict] on `409 exists` with optional apply-to-remaining batch memory.
+     */
+    internal fun uploadFiles(
+        directory: String,
+        sources: List<LocalUploadSource>,
+        cacheDir: File? = null,
+        report: (FileEdit) -> Unit,
+    ) {
+        if (!uploadsFiles || sources.isEmpty() || mutableUploadProgress.value != null ||
+            mutableRemoteOperation.value != null || mutableMove.value != null
+        ) return
+        val mine = uploadSeq.incrementAndGet()
+        uploadJob?.cancel()
+        uploadConflictAnswer?.cancel()
+        uploadConflictAnswer = null
+        mutableUploadConflict.value = null
+        val totalFiles = sources.size
+        val first = sources.first()
+        mutableUploadProgress.value = FileUploadProgress(
+            directory = directory,
+            fileName = first.name,
+            uploadedBytes = 0L,
+            totalBytes = first.size.coerceAtLeast(0L),
+            currentIndex = 1,
+            totalFiles = totalFiles,
+        )
+        val job = scope.launch {
+            var uploadedCount = 0
+            var lastUploadedName = ""
+            var skippedCount = 0
+            var failedCount = 0
+            var firstFailure: EditRefusal? = null
+            var rememberedChoice: UploadConflictChoice? = null
+            var batchCancelled = false
+            try {
+                for ((index, source) in sources.withIndex()) {
+                    coroutineContext.ensureActive()
+                    if (uploadSeq.get() != mine) throw CancellationException("Upload superseded")
+                    val itemIndex = index + 1
+                    val remainingAfter = totalFiles - itemIndex
+                    if (uploadSeq.get() == mine) {
+                        mutableUploadProgress.value = FileUploadProgress(
+                            directory = directory,
+                            fileName = source.name,
+                            uploadedBytes = 0L,
+                            totalBytes = source.size.coerceAtLeast(0L),
+                            currentIndex = itemIndex,
+                            totalFiles = totalFiles,
+                        )
+                    }
+                    var spooledTemp: File? = null
+                    try {
+                        val effectiveSize: Long
+                        val effectiveOpen: () -> InputStream
+                        if (source.size >= 0L) {
+                            if (source.size > MAX_DIR_UPLOAD_BYTES) {
+                                failedCount++
+                                if (firstFailure == null) firstFailure = EditRefusal.UploadTooLarge(source.name)
+                                continue
+                            }
+                            effectiveSize = source.size
+                            effectiveOpen = source.openInput
+                        } else {
+                            val temp = withContext(ioDispatcher) { spoolUploadSource(source, cacheDir) }
+                            spooledTemp = temp
+                            effectiveSize = temp.length()
+                            effectiveOpen = { temp.inputStream() }
+                            if (uploadSeq.get() == mine) {
+                                mutableUploadProgress.update { current ->
+                                    if (current != null && current.currentIndex == itemIndex) {
+                                        current.copy(totalBytes = effectiveSize)
+                                    } else current
+                                }
+                            }
+                        }
+
+                        var policy: SessionMoveConflictPolicy? = when (rememberedChoice) {
+                            UploadConflictChoice.Replace -> SessionMoveConflictPolicy.Replace
+                            UploadConflictChoice.KeepBoth -> SessionMoveConflictPolicy.KeepBoth
+                            else -> null
+                        }
+                        var finishedItem = false
+                        while (!finishedItem) {
+                            coroutineContext.ensureActive()
+                            if (uploadSeq.get() != mine) throw CancellationException("Upload superseded")
+                            try {
+                                val uploaded = api.upload(
+                                    machineId = machineId,
+                                    cwd = cwd,
+                                    directory = directory,
+                                    name = source.name,
+                                    contentLength = effectiveSize,
+                                    openInput = effectiveOpen,
+                                    conflict = policy,
+                                    onProgress = { sent, total ->
+                                        if (uploadSeq.get() == mine) {
+                                            mutableUploadProgress.update { current ->
+                                                if (uploadSeq.get() == mine && current != null && current.currentIndex == itemIndex) {
+                                                    current.copy(
+                                                        uploadedBytes = sent.coerceAtLeast(0L),
+                                                        totalBytes = if (total > 0L) total else current.totalBytes,
+                                                        waitingConflict = false,
+                                                    )
+                                                } else current
+                                            }
+                                        }
+                                    },
+                                )
+                                uploadedCount++
+                                lastUploadedName = uploaded.name.ifBlank { FilesPaths.name(uploaded.path).ifBlank { source.name } }
+                                finishedItem = true
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                val refusal = editRefusal(error, source.name)
+                                val isExists = error is SessionFileExistsException ||
+                                    (HubFailure.from(error).status == 409 && refusal is EditRefusal.Exists)
+                                if (policy == null && isExists && refusal is EditRefusal.Exists) {
+                                    if (rememberedChoice == UploadConflictChoice.Skip) {
+                                        skippedCount++
+                                        finishedItem = true
+                                    } else {
+                                        val conflictName = refusal.name.ifBlank { source.name }
+                                        if (uploadSeq.get() == mine) {
+                                            mutableUploadProgress.update { current -> current?.copy(waitingConflict = true) }
+                                        }
+                                        val answer = awaitUploadConflict(
+                                            mine = mine,
+                                            conflict = UploadConflictState(
+                                                fileName = conflictName,
+                                                directory = directory,
+                                                remainingCount = remainingAfter,
+                                            ),
+                                        )
+                                        when (answer.choice) {
+                                            UploadConflictChoice.Replace -> {
+                                                if (answer.applyToRemaining) rememberedChoice = UploadConflictChoice.Replace
+                                                policy = SessionMoveConflictPolicy.Replace
+                                                if (uploadSeq.get() == mine) {
+                                                    mutableUploadProgress.update { current ->
+                                                        current?.copy(uploadedBytes = 0L, waitingConflict = false)
+                                                    }
+                                                }
+                                            }
+                                            UploadConflictChoice.KeepBoth -> {
+                                                if (answer.applyToRemaining) rememberedChoice = UploadConflictChoice.KeepBoth
+                                                policy = SessionMoveConflictPolicy.KeepBoth
+                                                if (uploadSeq.get() == mine) {
+                                                    mutableUploadProgress.update { current ->
+                                                        current?.copy(uploadedBytes = 0L, waitingConflict = false)
+                                                    }
+                                                }
+                                            }
+                                            UploadConflictChoice.Skip -> {
+                                                if (answer.applyToRemaining) rememberedChoice = UploadConflictChoice.Skip
+                                                skippedCount++
+                                                finishedItem = true
+                                            }
+                                            UploadConflictChoice.Cancel -> {
+                                                batchCancelled = true
+                                                finishedItem = true
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    failedCount++
+                                    if (firstFailure == null) {
+                                        firstFailure = if (refusal == EditRefusal.TooLarge) EditRefusal.UploadTooLarge(source.name) else refusal
+                                    }
+                                    finishedItem = true
+                                }
+                            }
+                        }
+                        if (batchCancelled) break
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: UploadSourceTooLargeException) {
+                        failedCount++
+                        if (firstFailure == null) firstFailure = EditRefusal.UploadTooLarge(source.name)
+                    } catch (error: Exception) {
+                        failedCount++
+                        if (firstFailure == null) firstFailure = editRefusal(error, source.name)
+                    } finally {
+                        val _ = spooledTemp?.delete()
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                if (uploadedCount > 0) {
+                    listings.remove(directory)
+                    listings.remove(state.value.here)
+                    directory()
+                    refreshGit()
+                }
+                throw cancelled
+            } finally {
+                if (uploadSeq.get() == mine) {
+                    uploadConflictAnswer?.cancel()
+                    uploadConflictAnswer = null
+                    mutableUploadConflict.value = null
+                    mutableUploadProgress.value = null
+                    uploadJob = null
+                }
+            }
+            if (uploadedCount > 0) {
+                listings.remove(directory)
+                listings.remove(state.value.here)
+                directory()
+                refreshGit()
+            }
+            if (uploadSeq.get() != mine) return@launch
+            when {
+                batchCancelled -> report(FileEdit.UploadCancelled)
+                failedCount == 0 && uploadedCount > 0 -> report(
+                    FileEdit.Uploaded(
+                        name = lastUploadedName,
+                        count = uploadedCount,
+                        skipped = skippedCount,
+                    ),
+                )
+                failedCount == 0 && skippedCount > 0 -> report(FileEdit.UploadSkippedAll)
+                uploadedCount > 0 && firstFailure != null -> report(
+                    FileEdit.UploadPartialFailure(
+                        uploaded = uploadedCount,
+                        total = totalFiles,
+                        refusal = firstFailure,
+                    ),
+                )
+                firstFailure != null -> report(FileEdit.Failed(firstFailure))
+            }
+        }
+        if (uploadSeq.get() == mine && job.isActive) {
+            uploadJob = job
+        }
+    }
+
+    private suspend fun awaitUploadConflict(mine: Long, conflict: UploadConflictState): UploadConflictAnswer {
+        if (uploadSeq.get() != mine) throw CancellationException("Upload superseded")
+        val deferred = CompletableDeferred<UploadConflictAnswer>()
+        uploadConflictAnswer = deferred
+        mutableUploadConflict.value = conflict
+        return try {
+            deferred.await()
+        } finally {
+            if (uploadSeq.get() == mine) {
+                if (uploadConflictAnswer === deferred) uploadConflictAnswer = null
+                if (mutableUploadConflict.value === conflict) mutableUploadConflict.value = null
+            }
+        }
+    }
+
+    /** Resolves an active upload `409 exists` collision prompt. */
+    internal fun answerUploadConflict(
+        conflict: UploadConflictState,
+        choice: UploadConflictChoice,
+        applyToRemaining: Boolean,
+    ) {
+        if (mutableUploadConflict.value !== conflict) return
+        mutableUploadConflict.value = null
+        uploadConflictAnswer?.complete(UploadConflictAnswer(choice, applyToRemaining))
+        uploadConflictAnswer = null
+    }
+
+    /** Cancels the active upload, aborts its in-flight HTTP stream, and clears all remaining queued items. */
+    internal fun cancelUpload(report: ((FileEdit) -> Unit)? = null) {
+        val hadActive = uploadJob != null || mutableUploadProgress.value != null || mutableUploadConflict.value != null
+        val _ = uploadSeq.incrementAndGet()
+        uploadConflictAnswer?.cancel()
+        uploadConflictAnswer = null
+        mutableUploadConflict.value = null
+        mutableUploadProgress.value = null
+        uploadJob?.cancel()
+        uploadJob = null
+        if (hadActive) {
+            report?.invoke(FileEdit.UploadCancelled)
         }
     }
 

@@ -27,13 +27,18 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.decodeFromStream
 import okhttp3.HttpUrl
+import okhttp3.RequestBody
 import okhttp3.Response
 import okio.Buffer
+import okio.BufferedSink
 import okio.ForwardingSource
 import okio.buffer
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Uses the active pairing's authenticated route, including its certificate policy. */
 class HubSessionFiles internal constructor(
@@ -62,6 +67,8 @@ class HubSessionFiles internal constructor(
     },
     /** A POST for long-running remote copy/zip operations: the hub waits up to 10 minutes (`hub/fileedit.go`). */
     private val longEditPost: suspend (String, String) -> Response = editPost,
+    /** Streaming raw-body POST for `POST /api/v1/machines/{mid}/files?dest=dir` (`hub/upload.go`). */
+    private val uploadPost: suspend (String, RequestBody) -> Response = { _, _ -> throw UnsupportedOperationException("upload") },
 ) : SessionFiles {
     constructor(connection: OkHttpHubConnection, decoding: CoroutineDispatcher = Dispatchers.Default) :
         this(
@@ -76,11 +83,22 @@ class HubSessionFiles internal constructor(
             { path, seconds -> connection.request(path, "GET", null, buffered = false, readTimeoutSeconds = seconds) },
             { path, budget -> connection.consumeStream(path, emptyMap()) { readInlineFile(it, budget) } },
             { path, body -> connection.request(path, "POST", body.toRequestBody(JSON), readTimeoutSeconds = LONG_EDIT_TIMEOUT_SECONDS) },
+            { path, body ->
+                connection.request(
+                    path = path,
+                    method = "POST",
+                    body = body,
+                    readTimeoutSeconds = UPLOAD_TIMEOUT_SECONDS,
+                    writeTimeoutSeconds = UPLOAD_TIMEOUT_SECONDS,
+                )
+            },
         )
 
     companion object {
         /** Aligns with iOS FileViewer's 120 s timeout for streaming file/download over slow links or large files. */
         const val DOWNLOAD_TIMEOUT_SECONDS = 120L
+        /** Per-socket read/write idle timeout for streaming directory uploads (`POST …/files?dest=dir`, up to 2 GiB). */
+        const val UPLOAD_TIMEOUT_SECONDS = 120L
         /** Past the hub's 2 minutes for file/convert (the node gives LibreOffice 90 s), as agent creation waits 130 s. */
         const val CONVERT_TIMEOUT_SECONDS = 130L
         /** Past the hub's 30 s for file/thumb (25 s at the node). */
@@ -342,6 +360,99 @@ class HubSessionFiles internal constructor(
     }
 
     override fun createsFolders(machineId: String) = FILE_MKDIR_FEATURE in features()
+
+    override fun uploadsFiles(machineId: String) = UPLOAD_DIR_FEATURE in features()
+
+    @OptIn(InternalCoroutinesApi::class)
+    override suspend fun upload(
+        machineId: String,
+        cwd: String,
+        directory: String,
+        name: String,
+        contentLength: Long,
+        openInput: () -> InputStream,
+        conflict: SessionMoveConflictPolicy?,
+        onProgress: (uploaded: Long, total: Long) -> Unit,
+    ): SessionUploadedFile {
+        require(machineId.isNotBlank() && directory.isNotBlank() && name.isNotBlank() && contentLength >= 0L)
+        val urlBuilder = HttpUrl.Builder().scheme("https").host("example.com")
+            .addPathSegments("api/v1/machines").addPathSegment(machineId).addPathSegments("files")
+            .addQueryParameter("name", name)
+            .addQueryParameter("dest", "dir")
+            .addQueryParameter("dir", directory)
+        if (cwd.isNotBlank()) urlBuilder.addQueryParameter("cwd", cwd)
+        when (conflict) {
+            SessionMoveConflictPolicy.KeepBoth -> urlBuilder.addQueryParameter("conflict", "keep")
+            SessionMoveConflictPolicy.Replace -> urlBuilder.addQueryParameter("conflict", "replace")
+            null -> Unit
+        }
+        val built = urlBuilder.build()
+        val path = built.encodedPath + "?" + built.encodedQuery
+        val cancelled = AtomicBoolean(false)
+        val activeInput = AtomicReference<InputStream?>(null)
+        val cancelRegistration = coroutineContext[Job]?.invokeOnCompletion(onCancelling = true) { cause ->
+            if (cause != null) {
+                cancelled.set(true)
+                val _ = runCatching { activeInput.get()?.close() }
+            }
+        }
+        val body = object : RequestBody() {
+            override fun contentType() = OCTET_STREAM
+            override fun contentLength() = contentLength
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) {
+                if (cancelled.get()) throw IOException("Upload cancelled")
+                val input = openInput()
+                activeInput.set(input)
+                try {
+                    input.use { stream ->
+                        val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                        var sent = 0L
+                        onProgress(0L, contentLength)
+                        while (sent < contentLength) {
+                            if (cancelled.get()) throw IOException("Upload cancelled")
+                            val maxRead = minOf(buffer.size.toLong(), contentLength - sent).toInt()
+                            val read = stream.read(buffer, 0, maxRead)
+                            if (read < 0) break
+                            if (read == 0) continue
+                            if (cancelled.get()) throw IOException("Upload cancelled")
+                            sink.write(buffer, 0, read)
+                            sink.flush()
+                            sent += read
+                            onProgress(sent, contentLength)
+                        }
+                        if (cancelled.get()) throw IOException("Upload cancelled")
+                        if (sent != contentLength) {
+                            throw IOException("Upload stream ended after $sent of $contentLength bytes")
+                        }
+                        sink.flush()
+                    }
+                } finally {
+                    activeInput.compareAndSet(input, null)
+                }
+            }
+        }
+        return try {
+            uploadPost(path, body).use { response ->
+                if (!response.isSuccessful) throw HubFailure.from(response)
+                withContext(decoding) {
+                    try { JsonCodec.decodeFromString<SessionUploadedFile>(requireNotNull(response.body).string()) }
+                    catch (error: SerializationException) { throw HubFailure(HubError.Protocol, retryable = false, cause = error) }
+                }
+            }
+        } catch (failure: HubFailure) {
+            coroutineContext.ensureActive()
+            throw mapFileWriteConflict(failure, name) ?: failure
+        } catch (error: IOException) {
+            coroutineContext.ensureActive()
+            throw error
+        } catch (error: RuntimeException) {
+            coroutineContext.ensureActive()
+            throw error
+        } finally {
+            cancelRegistration?.dispose()
+        }
+    }
 
     override suspend fun makeFolder(machineId: String, cwd: String, directory: String, name: String): String {
         require(machineId.isNotBlank() && directory.isNotBlank() && name.isNotBlank())
@@ -624,6 +735,7 @@ class HubSessionFiles internal constructor(
 }
 
 private val JSON = "application/json".toMediaType()
+private val OCTET_STREAM = "application/octet-stream".toMediaType()
 
 private fun mapFileWriteConflict(failure: HubFailure, fallbackName: String): Exception? {
     if (failure.status != 409) return null

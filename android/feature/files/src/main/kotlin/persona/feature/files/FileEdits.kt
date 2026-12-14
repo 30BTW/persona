@@ -55,6 +55,8 @@ internal sealed interface EditRefusal {
     data class Exists(val name: String) : EditRefusal
     /** The file exceeds the server's write ceiling (`too_large`). */
     data object TooLarge : EditRefusal
+    /** A directory upload exceeds the 2 GB limit (`413 too_large` or pre-flight size check). */
+    data class UploadTooLarge(val name: String) : EditRefusal
     /** The file, or the trashed copy Undo looks for, is gone (404 `not_found`). */
     data object Gone : EditRefusal
     /** The computer does not support this operation (e.g. `409 unsupported` for `chmod` on Windows). */
@@ -83,11 +85,13 @@ internal fun editRefusal(error: Throwable, name: String?): EditRefusal {
     return when {
         failure.code == "read_only" -> EditRefusal.ReadOnly
         failure.code == "exists" -> EditRefusal.Exists(bodyName(failure.body) ?: name.orEmpty())
-        failure.code == "too_large" -> EditRefusal.TooLarge
+        failure.code == "too_large" || status == 413 -> EditRefusal.TooLarge
         failure.code == "not_found" -> EditRefusal.Gone
         failure.code == "unsupported" -> EditRefusal.Unsupported
         failure.code == "node_outdated" -> EditRefusal.NodeOutdated(failure.message)
-        failure.code == null && status == 404 -> EditRefusal.HubTooOld
+        (failure.code == null && status == 404) ||
+            (status == 400 && listOfNotNull(failure.message, failure.detail, failure.body).any { it.contains("unknown dest", ignoreCase = true) }) ->
+            EditRefusal.HubTooOld
         failure.code == "internal" && status >= 500 -> EditRefusal.Unavailable(status, failure.requestId, failure.userMessage)
         else -> EditRefusal.Other(error)
     }
@@ -103,6 +107,10 @@ internal sealed interface FileEdit {
     data class Compressed(val archiveName: String) : FileEdit
     data object SkippedAll : FileEdit
     data object OperationCancelled : FileEdit
+    data class Uploaded(val name: String, val count: Int = 1, val skipped: Int = 0) : FileEdit
+    data object UploadSkippedAll : FileEdit
+    data object UploadCancelled : FileEdit
+    data class UploadPartialFailure(val uploaded: Int, val total: Int, val refusal: EditRefusal) : FileEdit
     /** [trashIds] put them back ([FilesController.restore]); empty when the machine gave none (no Undo then). */
     data class Trashed(val paths: List<String>, val trashIds: List<String>) : FileEdit
     data object Restored : FileEdit
@@ -120,6 +128,7 @@ internal fun editRefusalText(resources: Resources, refusal: EditRefusal): String
     EditRefusal.ReadOnly -> resources.getString(R.string.files_edit_read_only)
     is EditRefusal.Exists -> resources.getString(R.string.files_edit_exists, refusal.name)
     EditRefusal.TooLarge -> resources.getString(R.string.files_edit_too_large)
+    is EditRefusal.UploadTooLarge -> resources.getString(R.string.files_upload_too_large, refusal.name)
     EditRefusal.Gone -> resources.getString(R.string.files_edit_gone)
     EditRefusal.Unsupported -> resources.getString(R.string.files_perm_unsupported)
     is EditRefusal.NodeOutdated -> refusal.message
@@ -196,6 +205,29 @@ internal fun rememberFileEditReport(controller: FilesController): (FileEdit) -> 
                 }
                 FileEdit.SkippedAll -> feedback?.notice(resources.getString(R.string.files_copy_skipped_all), FeedbackStyle.Info)
                 FileEdit.OperationCancelled -> feedback?.notice(resources.getString(R.string.files_op_cancelled), FeedbackStyle.Info)
+                is FileEdit.Uploaded -> {
+                    val text = when {
+                        edit.skipped > 0 -> resources.getQuantityString(
+                            R.plurals.files_uploaded_skipped,
+                            edit.count,
+                            edit.count,
+                            edit.skipped,
+                        )
+                        edit.count == 1 -> resources.getString(R.string.files_uploaded, edit.name)
+                        else -> resources.getQuantityString(R.plurals.files_uploaded_many, edit.count, edit.count)
+                    }
+                    haptics(Haptic.Success)
+                    feedback?.notice(text, FeedbackStyle.Success)
+                }
+                FileEdit.UploadSkippedAll -> feedback?.notice(resources.getString(R.string.files_upload_skipped_all), FeedbackStyle.Info)
+                FileEdit.UploadCancelled -> feedback?.notice(resources.getString(R.string.files_upload_cancelled), FeedbackStyle.Info)
+                is FileEdit.UploadPartialFailure -> {
+                    val reason = editRefusalText(resources, edit.refusal)
+                    feedback?.notice(
+                        resources.getString(R.string.files_upload_partial_failed, edit.uploaded, edit.total, reason),
+                        FeedbackStyle.Error,
+                    )
+                }
                 FileEdit.Restored -> Unit
                 is FileEdit.Failed -> {
                     val text = editRefusalText(resources, edit.refusal)

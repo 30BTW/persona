@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 import persona.core.contracts.GitReview
 import persona.core.contracts.GitReviewTargetSpec
 import java.io.File
+import java.io.InputStream
 import java.io.OutputStream
 
 class InlineFileTooLarge : Exception()
@@ -46,8 +47,14 @@ const val FILE_ZIP_FEATURE = "file_zip"
 /** Hub hello capability announcing detailed `GET /api/v1/machines/{mid}/stat?detail=1` and symlink listing fields. */
 const val FILE_INFO_FEATURE = "file_info"
 
+/** Hub hello capability announcing directory file uploads (`POST /api/v1/machines/{mid}/files?dest=dir`). */
+const val UPLOAD_DIR_FEATURE = "upload_dir"
+
 /** Hub hello capability announcing remote Unix permission updates (`POST /api/v1/machines/{mid}/files/chmod`). */
 const val FILE_CHMOD_FEATURE = "file_chmod"
+
+/** Maximum directory upload size enforced by hub and node (`proto.MaxDirUploadBytes`, 2 GiB). */
+const val MAX_DIR_UPLOAD_BYTES = 2L shl 30
 
 /** Maximum Unix permission bitmask accepted by `files/chmod` (`0..0777`; setuid/setgid/sticky are rejected). */
 const val MAX_CHMOD_MODE = 0x1FF
@@ -258,6 +265,27 @@ interface SessionFiles {
         throw UnsupportedOperationException("fileOperation")
     /** Whether [makeFolder] works for [machineId] (its hub's `file_mkdir` capability). */
     fun createsFolders(machineId: String): Boolean = false
+    /** Whether [upload] into a browsed folder works for [machineId] (its hub's `upload_dir` capability). */
+    fun uploadsFiles(machineId: String): Boolean = false
+    /**
+     * `POST /api/v1/machines/{mid}/files?name=<name>&dest=dir&dir=<directory>[&cwd=<cwd>][&conflict=replace|keep]`
+     * (docs/protocol/protocol.md "Changing files"): streams [contentLength] bytes from [openInput] into [directory]
+     * without buffering the file in memory, reporting `(uploaded, total)` as chunks are written.
+     *
+     * Without [conflict], a taken destination name refuses with `409 exists` ([SessionFileExistsException]) before
+     * bytes are written; retry with [SessionMoveConflictPolicy.Replace] or [SessionMoveConflictPolicy.KeepBoth].
+     * Cancelling the calling coroutine cancels the HTTP call and aborts the partial file on the node.
+     */
+    suspend fun upload(
+        machineId: String,
+        cwd: String,
+        directory: String,
+        name: String,
+        contentLength: Long,
+        openInput: () -> InputStream,
+        conflict: SessionMoveConflictPolicy? = null,
+        onProgress: (uploaded: Long, total: Long) -> Unit = { _, _ -> },
+    ): SessionUploadedFile = throw UnsupportedOperationException("upload")
     /**
      * `POST …/files/mkdir` (docs/protocol/protocol.md "Changing files"): creates folder [name] inside [directory]
      * and returns its path. Throws [SessionFileExistsException] on `409 exists`.
@@ -402,6 +430,13 @@ data class SessionFileWriteOptions(
     val revision: String? = null,
     val sha256: String? = null,
     val force: Boolean = false,
+)
+
+/** Answer of `POST /api/v1/machines/{mid}/files?dest=dir` (`proto.UploadedFile`). */
+@Serializable data class SessionUploadedFile(
+    val path: String,
+    val name: String = "",
+    val size: Long = 0,
 )
 
 /** Answer of `POST /api/v1/machines/{mid}/files/write`: the file's new metadata for subsequent revision checks. */

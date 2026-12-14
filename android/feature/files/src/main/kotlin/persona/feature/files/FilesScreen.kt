@@ -204,21 +204,28 @@ private fun FilesBrowser(
     val moveStatus by controller.moveStatus.collectAsStateWithLifecycle()
     val remoteOperation by controller.remoteOperation.collectAsStateWithLifecycle()
     val copyConflict by controller.copyConflict.collectAsStateWithLifecycle()
+    val uploadProgress by controller.uploadProgress.collectAsStateWithLifecycle()
+    val uploadConflict by controller.uploadConflict.collectAsStateWithLifecycle()
     val downloadProgress by downloads.coordinator.progress.collectAsStateWithLifecycle()
     val activeDownload = downloadProgress
     val report = rememberFileEditReport(controller)
+    val context = LocalContext.current
+    val launchUploadPicker = rememberFileUploadPicker { targetDir, sources ->
+        controller.uploadFiles(targetDir, sources, context.cacheDir, report)
+    }
     val feedback = LocalAppFeedback.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val shown = state.directory?.path?.ifBlank { here } ?: here
     val writable = FilesPaths.isWritable(shown, home)
-    val opBusy = moveStatus != null || remoteOperation != null
+    val opBusy = moveStatus != null || remoteOperation != null || uploadProgress != null
     val canEdit = controller.editsFiles && writable && !opBusy
     val canCopy = controller.copiesFiles && writable && !opBusy
     val canZipWrite = controller.zipsFiles && writable && !opBusy
     val canZipDownload = controller.zipsFiles
     val canCreateFolder = controller.createsFolders && writable && !opBusy
     val canCreateText = controller.writesTextFiles && writable && !opBusy
+    val canUpload = controller.uploadsFiles && writable && !opBusy
     val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.FileBrowser)
     val workspace = rememberSecondaryPlacement(SecondaryPlacementRegion.FileWorkspace)
     val canShowGit = state.git?.isRepo != false
@@ -327,8 +334,9 @@ private fun FilesBrowser(
         })
         if (canCreateFolder) add(null to JAction(stringResource(R.string.files_new_folder), PersonaIcons.folder, separatorBefore = true) { creating = NewItemKind.Folder })
         if (canCreateText) add(null to JAction(stringResource(R.string.files_new_text), PersonaIcons.fileText, separatorBefore = !canCreateFolder) { creating = NewItemKind.TextFile })
+        if (canUpload) add(null to JAction(stringResource(R.string.files_upload_files), PersonaIcons.send, separatorBefore = !canCreateFolder && !canCreateText) { launchUploadPicker(shown) })
         if (visibleEntries.isNotEmpty() && findQuery.isBlank()) {
-            add(null to JAction(stringResource(R.string.files_select), PersonaIcons.todo, separatorBefore = !canCreateFolder && !canCreateText) {
+            add(null to JAction(stringResource(R.string.files_select), PersonaIcons.todo, separatorBefore = !canCreateFolder && !canCreateText && !canUpload) {
                 selecting = true
                 selectedPaths = emptyList()
             })
@@ -356,6 +364,7 @@ private fun FilesBrowser(
     val createActions = buildList {
         if (canCreateFolder) add(JAction(stringResource(R.string.files_new_folder), PersonaIcons.folder) { creating = NewItemKind.Folder })
         if (canCreateText) add(JAction(stringResource(R.string.files_new_text), PersonaIcons.fileText) { creating = NewItemKind.TextFile })
+        if (canUpload) add(JAction(stringResource(R.string.files_upload_files), PersonaIcons.send, separatorBefore = canCreateFolder || canCreateText) { launchUploadPicker(shown) })
     }
     val selectionDownloadAsZip = selectedEntries.size > 1 || selectedEntries.singleOrNull()?.second?.dir == true
     val selectionCanDownload = activeDownload == null && when {
@@ -363,7 +372,7 @@ private fun FilesBrowser(
         selectionDownloadAsZip -> canZipDownload
         else -> selectedEntries.singleOrNull()?.second?.linkBroken != true
     }
-    val hasBottomBar = openingTerminal || activeDownload != null || remoteOperation != null || moveStatus == FileMove.Pending || (selecting && !showingGit)
+    val hasBottomBar = openingTerminal || activeDownload != null || uploadProgress != null || remoteOperation != null || moveStatus == FileMove.Pending || (selecting && !showingGit)
     JListPage(
         title = FilesPaths.name(shown), subtitle = FilesNavPaths.tilde(shown, home), onBack = { if (selecting) exitSelection() else onBackToChat() }, largeTitle = true,
         actions = {
@@ -379,6 +388,7 @@ private fun FilesBrowser(
                     Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Notice(stringResource(R.string.files_terminal_opening)) }
                 }
                 activeDownload?.let { FileDownloadBar(it, downloads.coordinator::cancel) }
+                uploadProgress?.let { FileUploadBar(it, onCancel = { controller.cancelUpload(report) }) }
                 remoteOperation?.let { FileOperationBar(it, onCancel = { controller.cancelRemoteOperation(report) }) }
                 if (moveStatus == FileMove.Pending) {
                     Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { Notice(stringResource(R.string.files_moving)) }
@@ -478,7 +488,7 @@ private fun FilesBrowser(
                         createMenuOpen = createMenu,
                         onCreateMenuChange = { createMenu = it },
                         onSingleCreate = {
-                            creating = if (canCreateFolder) NewItemKind.Folder else NewItemKind.TextFile
+                            createActions.singleOrNull()?.onClick?.invoke()
                         },
                         hasFolderActions = folderActions.isNotEmpty(),
                         onOpenFolderActions = { menu = true },
@@ -555,6 +565,7 @@ private fun FilesBrowser(
         onDismissMoveOrCopy = { moveOrCopy = null },
         moveStatus = moveStatus,
         copyConflict = copyConflict,
+        uploadConflict = uploadConflict,
         infoTarget = infoTarget,
         onDismissInfo = { infoTarget = null },
         permissionsTarget = permissionsTarget,
@@ -587,6 +598,7 @@ private fun FilesBrowserOverlays(
     onDismissMoveOrCopy: () -> Unit,
     moveStatus: FileMove?,
     copyConflict: CopyConflictState?,
+    uploadConflict: UploadConflictState?,
     infoTarget: FileInfoTarget?,
     onDismissInfo: () -> Unit,
     permissionsTarget: PermissionsTarget?,
@@ -651,6 +663,11 @@ private fun FilesBrowserOverlays(
     copyConflict?.let { conflict ->
         CopyConflictDialog(conflict) { choice ->
             controller.answerCopyConflict(conflict, choice, copyLabelFor(conflict.sources), report)
+        }
+    }
+    uploadConflict?.let { conflict ->
+        UploadConflictDialog(conflict) { choice, applyToRemaining ->
+            controller.answerUploadConflict(conflict, choice, applyToRemaining)
         }
     }
     infoTarget?.let { target ->

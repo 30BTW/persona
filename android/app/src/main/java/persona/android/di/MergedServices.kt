@@ -632,6 +632,17 @@ internal fun routedFiles(lookup: (machineId: String) -> SessionFiles?): SessionF
     override suspend fun fileOperation(machineId: String, operationId: String) =
         of(machineId).fileOperation(machineId, operationId)
     override fun createsFolders(machineId: String) = lookup(machineId)?.createsFolders(machineId) == true
+    override fun uploadsFiles(machineId: String) = lookup(machineId)?.uploadsFiles(machineId) == true
+    override suspend fun upload(
+        machineId: String,
+        cwd: String,
+        directory: String,
+        name: String,
+        contentLength: Long,
+        openInput: () -> java.io.InputStream,
+        conflict: SessionMoveConflictPolicy?,
+        onProgress: (uploaded: Long, total: Long) -> Unit,
+    ) = of(machineId).upload(machineId, cwd, directory, name, contentLength, openInput, conflict, onProgress)
     override suspend fun makeFolder(machineId: String, cwd: String, directory: String, name: String) =
         of(machineId).makeFolder(machineId, cwd, directory, name)
     override fun writesTextFiles(machineId: String) = lookup(machineId)?.writesTextFiles(machineId) == true
