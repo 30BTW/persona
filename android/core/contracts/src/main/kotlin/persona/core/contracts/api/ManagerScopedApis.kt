@@ -65,6 +65,9 @@ private class ManagerChannels(private val source: ChannelManagement, private val
 private class ManagerFeishuBot(private val source: FeishuBotSettings, private val owner: RequestManager) : FeishuBotSettings {
     override suspend fun status() = withContext(owner) { source.status() }
     override suspend fun update(update: FeishuBotUpdate) = withContext(owner) { source.update(update) }
+    override suspend fun setTokenSource(provider: String, appId: String?, domain: String?) =
+        withContext(owner) { source.setTokenSource(provider, appId, domain) }
+    override suspend fun testTokenSource() = withContext(owner) { source.testTokenSource() }
     // Asked of the source only when a page reads it: a scoped API is made without calling the one it scopes.
     override val sync: LarkSyncSettings? get() = source.sync?.let { ManagerLarkSync(it, owner) }
 }

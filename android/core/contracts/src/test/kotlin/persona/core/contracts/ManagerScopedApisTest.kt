@@ -56,9 +56,13 @@ class ManagerScopedApisTest {
             runCatching { api.setGitHubInboxOptions(GitHubInboxOptions()) }
         }
         recorder(ChannelManagement::class.java, seen).forManager("m-2").let { api -> val _ = runCatching { api.channels() }; runCatching { api.unbind("c") } }
-        recorder(FeishuBotSettings::class.java, seen).forManager("m-2").let { runCatching { it.status() } }
+        recorder(FeishuBotSettings::class.java, seen).forManager("m-2").let { api ->
+            val _ = runCatching { api.status() }
+            val _ = runCatching { api.setTokenSource("ext/p", "cli_a1", "feishu") }
+            runCatching { api.testTokenSource() }
+        }
         recorder(HubSent::class.java, seen).forManager("m-2").let { runCatching { it.page() } }
-        assertEquals(listOf("switches", "connectors", "mailAccounts", "larkStatus", "deleteMailAccount", "gitHubAuth", "setGitHubAuth", "setGitHubInboxOptions", "channels", "unbind", "status", "page"),
+        assertEquals(listOf("switches", "connectors", "mailAccounts", "larkStatus", "deleteMailAccount", "gitHubAuth", "setGitHubAuth", "setGitHubInboxOptions", "channels", "unbind", "status", "setTokenSource", "testTokenSource", "page"),
             seen.map { it.first })
         assertEquals(List(seen.size) { "m-2" }, seen.map { it.second })
     }
