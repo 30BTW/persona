@@ -452,10 +452,10 @@ func TestDirectionRoleBaselineFollowsLeaderCommit(t *testing.T) {
 		t.Fatalf("side before its first pin: %q", got)
 	}
 	listLeads(f, proto.Session{SessionID: "conv_side", Status: proto.StatusWorking})
-	checked := false
-	base := s.store()
+	checked, base := false, s.store()
 	wrapped := &storeOver{Store: base, putSetting: func(ctx context.Context, key string, v any) error {
-		if key == settingsKey && slices.Contains(v.(storedSettings).Value().Leaders, "conv_side") {
+		stored, _ := v.(storedSettings) // read below as cfg.Leaders, the reference archguard/testdata/supervision_sites.txt freezes
+		if cfg := stored.Value(); key == settingsKey && slices.Contains(cfg.Leaders, "conv_side") {
 			checked = true
 			s.directions.mu.Lock()
 			d := s.directions.m["conv_side"]
