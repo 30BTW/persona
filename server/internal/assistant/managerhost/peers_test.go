@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -230,20 +231,31 @@ func TestNodeEventPanicFallsThrough(t *testing.T) {
 }
 
 func TestDevicePortsOnResumedNotifiesPeer(t *testing.T) {
-	peer := &nodePeer{started: make(chan struct{})}
-	close(peer.started)
-	peers := Peers{report: func(err error) { t.Errorf("unexpected failure: %v", err) }}
-	peers.host.Store(&generation{devicePorts: peer})
-	var resumed string
-	opts := peers.devices(devices.Options{OnResumed: func(machine string) { resumed = machine }})
-	opts.OnResumed("nas")
-	if resumed != "nas" {
-		t.Fatalf("OnResumed assistant callback got %q, want %q", resumed, "nas")
-	}
-	peer.mu.Lock()
-	got := append([]string(nil), peer.connected...)
-	peer.mu.Unlock()
-	if len(got) != 1 || got[0] != "nas" {
-		t.Fatalf("OnResumed peer NodeConnected calls = %v, want [nas]", got)
+	for _, event := range []string{"connect", "resume"} {
+		t.Run(event, func(t *testing.T) {
+			var peers Peers
+			old, current := &nodePeer{}, &nodePeer{}
+			peers.host.Store(&generation{devicePorts: old})
+			var seen []string
+			next := func(machine string) {
+				seen = append(seen, machine)
+				if machine == "replaced" {
+					peers.host.Store(&generation{devicePorts: current})
+				}
+			}
+			opts := peers.devices(devices.Options{OnConnected: next, OnResumed: next})
+			forward := opts.OnConnected
+			if event == "resume" {
+				forward = opts.OnResumed
+			}
+			// A host replaced during the assistant callback must not receive stale work.
+			forward("replaced")
+			forward("box")
+			forward("box")
+			if !slices.Equal(seen, []string{"replaced", "box", "box"}) || len(old.connected) != 0 ||
+				!slices.Equal(current.connected, []string{"box", "box"}) {
+				t.Fatalf("assistant=%v old=%v current=%v", seen, old.connected, current.connected)
+			}
+		})
 	}
 }

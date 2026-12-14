@@ -6330,7 +6330,9 @@ and the node follows (`node/plugins.go`). Reconciliation runs on computer connec
 - **Reconcile**: `plugin.node.sync` carries all desired `{id, version, digest}` and ids of hub-installed extensions: stop unwanted programs and delete their packages; keep current and previous versions for wanted programs (rollback);
   delete data too when uninstalled on the hub, preserve data when merely disabled on this computer.
 - **Lease**: the hub renews every 10 minutes (`plugin.node.renew`, 30 minutes); after 30 minutes without renewal, the node stops `keep_running: "lease"` programs (`lease_expired`),
-  restarting when the hub returns; `always` programs remain. All programs exit with the node process (`always` too; after restart, wait for hub connection because secrets live on the hub).
+  restarting when the hub returns. The hub checks `plugin.node.status` after a gap in its lease records, including a manager restart.
+  If the expiry notification was lost, the next successful check triggers the same reconciliation as a reconnect, using the current installation, settings and selected computers.
+  Programs with `always` remain. All programs exit with the node process (including `always`) and wait for the hub to reconnect because secrets live on the hub.
 - **HTTP**: `node.http` programs serve HTTP on `PERSONA_EXTENSION_SOCKET`; the app accesses `/api/v1/extensions/{id}/-/machines/{machine id}/{path…}` through the hub (WebSocket too):
   each request opens a stream (`plugin.node.dial`, same `internal/streams` as port forwarding) to the program's socket on that computer, forwarding `/{path…}` without `Authorization` or `token`,
   with caller identity ("The hub's API", "The caller on forwarded requests");

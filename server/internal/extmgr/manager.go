@@ -285,9 +285,7 @@ type Manager struct {
 		extensions extensionGate
 		now        func() time.Time // the admin UI's clock (tests move it)
 	}
-	// leaseGrants: until when each machine's programs' last lease on known readiness runs; extensionLeaseNow is
-	// the lease round's clock (nil: time.Now; tests move it). extension_nodes.go.
-	leaseGrants       leaseGrants
+	// The lease round's clock (nil: time.Now; tests move it).
 	extensionLeaseNow func() time.Time
 
 	// memorySourcesChangedCb notifies downstream memory caches of live memory.changed events (memory_sources.go).

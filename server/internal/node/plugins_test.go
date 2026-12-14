@@ -294,9 +294,7 @@ func pluginTestNode(t *testing.T) (*Node, func() string) {
 	}
 	ph.mu.Unlock()
 	t.Cleanup(func() {
-		for _, id := range []string{"notes"} {
-			ph.stop(id)
-		}
+		ph.stop("notes")
 		pluginHosts.Lock()
 		delete(pluginHosts.byDir, n.dir)
 		pluginHosts.Unlock()
@@ -327,27 +325,18 @@ func testPackage(t *testing.T, version string) (proto.PluginNodeProgram, []byte)
 
 func put(t *testing.T, n *Node, prog proto.PluginNodeProgram, pkg []byte) error {
 	t.Helper()
-	ctx := context.Background()
-	call := func(method string, params any) (map[string]any, error) {
-		b, _ := json.Marshal(params)
-		res, err := n.handle(ctx, method, b)
-		out := map[string]any{}
-		rb, _ := json.Marshal(res)
-		_ = json.Unmarshal(rb, &out)
-		return out, err
-	}
-	begun, err := call("plugin.node.put.begin", proto.PluginNodePutBegin{PluginNodeProgram: prog, Size: int64(len(pkg))})
+	begun, err := pluginCall(t, n, "plugin.node.put.begin", proto.PluginNodePutBegin{PluginNodeProgram: prog, Size: int64(len(pkg))})
 	if err != nil {
 		return err
 	}
-	id, _ := begun["upload_id"].(string)
+	id := begun.(map[string]string)["upload_id"]
 	for off := 0; off < len(pkg); off += 1000 {
 		end := min(off+1000, len(pkg))
-		if _, err := call("plugin.node.put.chunk", proto.PluginNodePutChunk{UploadID: proto.PluginNodeUploadID(id), Offset: int64(off), Data: pkg[off:end]}); err != nil {
+		if _, err := pluginCall(t, n, "plugin.node.put.chunk", proto.PluginNodePutChunk{UploadID: proto.PluginNodeUploadID(id), Offset: int64(off), Data: pkg[off:end]}); err != nil {
 			return err
 		}
 	}
-	_, err = call("plugin.node.put.commit", map[string]string{"upload_id": id})
+	_, err = pluginCall(t, n, "plugin.node.put.commit", map[string]string{"upload_id": id})
 	return err
 }
 
@@ -367,9 +356,17 @@ func pluginCall(t *testing.T, n *Node, method string, params any) (any, error) {
 // tells the hub its events; the same start again changes nothing; it stops when the hub's lease runs out.
 func TestPluginProgramOnThisComputer(t *testing.T) {
 	n, events := pluginTestNode(t)
+	call := func(method string, params any) any {
+		t.Helper()
+		out, err := pluginCall(t, n, method, params)
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		return out
+	}
 	prog, pkg := testPackage(t, "1.0.0")
 
-	if res, _ := pluginCall(t, n, "plugin.node.have", prog); res.(proto.PluginNodeHave).Have {
+	if call("plugin.node.have", prog).(proto.PluginNodeHave).Have {
 		t.Fatal("has it before it came")
 	}
 	bad := prog
@@ -380,25 +377,22 @@ func TestPluginProgramOnThisComputer(t *testing.T) {
 	if err := put(t, n, prog, pkg); err != nil {
 		t.Fatal(err)
 	}
-	if res, _ := pluginCall(t, n, "plugin.node.have", prog); !res.(proto.PluginNodeHave).Have {
+	if !call("plugin.node.have", prog).(proto.PluginNodeHave).Have {
 		t.Fatal("no package after it came")
 	}
 	if _, err := os.Stat(filepath.Join(n.dir, nodePluginsDir, "notes", "1.0.0", "README")); err != nil {
 		t.Fatal(err)
 	}
 
-	res, err := pluginCall(t, n, "plugin.node.start", startParams("1.0.0", "rpc"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st := res.(proto.PluginNodeState); st.State != "running" {
+	again := startParams("1.0.0", "rpc")
+	if st := call("plugin.node.start", again).(proto.PluginNodeState); st.State != "running" {
 		t.Fatalf("%+v", st)
 	}
-	out, err := pluginCall(t, n, "plugin.node.call", proto.PluginNodeCall{ID: "notes", Method: "demo.secrets"})
-	if err != nil || !strings.Contains(string(out.(json.RawMessage)), `"api_key":"k-1"`) {
-		t.Fatalf("%s %v", out, err)
+	out := call("plugin.node.call", proto.PluginNodeCall{ID: "notes", Method: "demo.secrets"})
+	if !strings.Contains(string(out.(json.RawMessage)), `"api_key":"k-1"`) {
+		t.Fatalf("secrets: %s", out)
 	}
-	out, _ = pluginCall(t, n, "plugin.node.call", proto.PluginNodeCall{ID: "notes", Method: "demo.env"})
+	out = call("plugin.node.call", proto.PluginNodeCall{ID: "notes", Method: "demo.env"})
 	var env map[string]string
 	_ = json.Unmarshal(out.(json.RawMessage), &env)
 	if env["hub"] != "" || env["data"] != filepath.Join(n.dir, nodePluginsDir, "notes", "data") || env["mode"] != "rpc" {
@@ -413,31 +407,35 @@ func TestPluginProgramOnThisComputer(t *testing.T) {
 	ph.mu.Lock()
 	first := ph.running["notes"].proc
 	ph.mu.Unlock()
-	again := startParams("1.0.0", "rpc")
 	again.LeaseSeconds = 60
-	if _, err := pluginCall(t, n, "plugin.node.start", again); err != nil {
-		t.Fatal(err)
-	}
+	call("plugin.node.start", again)
 	ph.mu.Lock()
 	same := ph.running["notes"].proc == first
+	ph.notify = nil // lose the expiry notification
+	ph.running["notes"].leaseUntil = time.Time{}
 	ph.mu.Unlock()
 	if !same {
 		t.Fatal("restarted for a renewal")
 	}
 
-	// The hub is gone longer than the lease: stopped, told.
-	ph.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	// A successful renew cannot restart an expired process.
 	ph.expireLeases()
-	ph.now = time.Now
-	if st := ph.status().Programs; len(st) != 1 || st[0].State != pluginLeaseExpired {
-		t.Fatalf("%+v", st)
+	renew := proto.PluginNodeRenew{IDs: []proto.PluginNodeExtensionID{"notes"}, LeaseSeconds: 1800}
+	call("plugin.node.renew", renew)
+	if st := call("plugin.node.status", nil).(proto.PluginNodeStates).Programs; len(st) != 1 || st[0].State != pluginLeaseExpired {
+		t.Fatalf("status after renew: %+v", st)
 	}
 	if _, err := pluginCall(t, n, "plugin.node.call", proto.PluginNodeCall{ID: "notes", Method: "demo.echo"}); err == nil {
 		t.Fatal("a call to a stopped program")
 	}
-	// The hub is back: it starts it again.
-	if res, _ := pluginCall(t, n, "plugin.node.start", startParams("1.0.0", "rpc")); res.(proto.PluginNodeState).State != "running" {
-		t.Fatalf("%+v", res)
+	// Only a fresh start recovers it. A delayed renew after withdrawal cannot.
+	if st := call("plugin.node.start", again).(proto.PluginNodeState); st.State != "running" {
+		t.Fatalf("%+v", st)
+	}
+	call("plugin.node.sync", proto.PluginNodeSync{Installed: []string{"notes"}})
+	call("plugin.node.renew", renew)
+	if st := ph.status().Programs; len(st) != 0 {
+		t.Fatalf("late renew after withdrawal: %+v", st)
 	}
 }
 

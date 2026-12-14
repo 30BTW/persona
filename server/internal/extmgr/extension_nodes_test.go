@@ -243,8 +243,8 @@ func extensionNodeMachine(t *testing.T, h *Manager, id, goos, goarch string, old
 				return nil, err
 			}
 			return proto.PluginNodeState{ID: start.ID, Version: start.Version, Revision: start.Revision, State: "running"}, nil
-		case "plugin.node.sync":
-			return proto.PluginNodeStates{}, nil
+		case "plugin.node.status", "plugin.node.sync":
+			return proto.PluginNodeStates{Programs: []proto.PluginNodeState{}}, nil
 		case "plugin.node.call":
 			return json.RawMessage(`{"echo":` + string(must(json.Marshal(p["params"]))) + `}`), nil
 		}
