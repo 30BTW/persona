@@ -161,13 +161,18 @@ nonisolated struct LauncherModelChoice: Equatable {
 }
 
 extension AgentModel {
-    /// A separate name is a custom alias and takes precedence over GPT id formatting. Stored/wire fields stay raw.
+    /// A separate name is a custom alias and takes precedence over id formatting (without a trailing context-window
+    /// qualifier, #26534). When the catalog names a row only by its raw or bare id, format it through `ModelNames`.
+    /// Stored and wire fields stay raw.
     nonisolated var displayName: String {
         let raw = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let bareID = Fmt.model(id) ?? id
         guard raw.isEmpty || raw.caseInsensitiveCompare(id) == .orderedSame
-                || raw.caseInsensitiveCompare(bareID) == .orderedSame else { return name }
-        return SessionModes.gptModelName(id) ?? (raw.isEmpty ? id : name)
+                || raw.caseInsensitiveCompare(bareID) == .orderedSame else {
+            return ModelNames.withoutContextQualifier(name).name
+        }
+        let formatted = ModelNames.displayName(id)
+        return formatted.isEmpty ? (raw.isEmpty ? id : name) : formatted
     }
 
     /// Its second line: the id when the displayed name is another word for it, and the model an alias stands for.

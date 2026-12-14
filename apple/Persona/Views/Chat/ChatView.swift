@@ -1145,6 +1145,10 @@ struct ChatView: View {
         let engineHistoryKey = ""
         let engineHistoryVersion = 0
         #endif
+        let liveModelState = branchView?.viewingHistory != true && frozen == nil && viewing == nil
+        let askedModel = liveModelState ? ModelNames.effectiveRequestedModel(session: session) : nil
+        let replyModelAgent = liveModelState ? session?.agent : nil
+        let activeModelFallback = liveModelState ? session?.modelFallback : nil
         let key = ChatScratch.LinesKey(store: "\(shownKey.machineID)/\(shownKey.sessionID)", version: frozen == nil ? store.version : cut,
                                        first: items.first?.id, live: branchView?.viewingHistory == true ? nil : (frozen == nil ? liveTurnID : frozen?.live), open: openWork,
                                        runs: openRuns, frozen: branchView != nil ? nil : frozen, feed: ChatLines.feedKey(allFeed), feedEarliest: feedEarliest,
@@ -1161,7 +1165,9 @@ struct ChatView: View {
                                        processLayout: messageProcessLayout,
                                        botmuxMode: botmuxMode, botmuxSession: isBotmuxSession, branchStamp: branchStamp,
                                        collaborationRoles: model.collaborationRolesEnabled(for: shownKey),
-                                       engineHistoryKey: engineHistoryKey, engineHistoryVersion: engineHistoryVersion)
+                                       engineHistoryKey: engineHistoryKey, engineHistoryVersion: engineHistoryVersion,
+                                       askedModel: askedModel, replyModelAgent: replyModelAgent,
+                                       activeModelFallback: activeModelFallback)
         if scratch.linesKey == key { return scratch.lines }
         var blocks = store.blocks
         if branchView != nil {
@@ -1196,6 +1202,8 @@ struct ChatView: View {
             }
         }
         lines = ModelChanges.mark(lines)
+        lines = ModelChanges.markReplyModels(lines, asked: askedModel, replyModelAgent: replyModelAgent,
+                                             activeModelFallback: activeModelFallback, stale: !liveModelState)
         #if os(iOS)
         // An Agent's long finished answers as several rows: one row many screens tall stuttered whenever it was on
         // screen (#4970). Persona's own conversation keeps its boxed answers whole.
@@ -1907,18 +1915,21 @@ struct ChatView: View {
             } else if r.errorCandidate != nil, let card = turnErrorCard(line, raw: r.errorCandidate?.text) {
                 card
             } else if minimalReplies, case .assistant = r {
-                rowView(r, isLatest: false, live: true)
+                rowView(r, isLatest: false, live: true, replyModel: line.replyModel)
                     .unfolding(Unfolding(revealing: scratch.revealingReply?.id == line.id
                                          && (scratch.revealingReply?.until ?? .distantPast) > .now))
             } else {
                 rowView(r, isLatest: false, live: true, showsSource: line.showsSource, hidesPrompt: line.hidesPrompt,
-                        compactSourceLabel: line.compactSourceLabel)
+                        compactSourceLabel: line.compactSourceLabel, replyModel: line.replyModel)
             }
         case .answerPart(let item, let part, let index, let count):
             VStack(alignment: .leading, spacing: 0) {
                 AssistantTextPart(item: item, part: part, index: index, count: count).equatable()
                     .chatMark(index == 0 ? "chat.answer." + item.id : "chat.answer.\(item.id).\(index)")
-                if index == count - 1 { ReplyUsageFooter(item: item) }
+                if index == count - 1 {
+                    if let replyModel = line.replyModel { ReplyModelLabel(model: replyModel, itemID: item.id).equatable() }
+                    ReplyUsageFooter(item: item)
+                }
             }
         case .feed(let item): FeedLine(item: item, group: shownKey.group)
         case .quick(let result): QuickResultCard(result: result)
@@ -1964,15 +1975,20 @@ struct ChatView: View {
             // Close to the bubble below it, like the photos on a message being sent (the list's spacing is 14).
             SentPhotos(images: items.compactMap(\.image)).padding(.bottom, -8)
         case .work(let id, let items, let live, let start, let end):
-            WorkLine(items: items, live: live, start: start, end: end, open: isOpen(id, live: live), agents: live ? agentsWorking : nil,
-                     compaction: live ? model.liveCompaction(key) : nil,
-                     retryLabel: live ? assistantRetryLabel : nil,
-                     accepting: live && items.isEmpty && sendPhase == .processing && !status.isActive,
-                     minimal: minimalReplies,
-                     openTerminal: live && style == .dev && session?.canTerminal == true ? { openTerminal() } : nil) {
-                toggleWork(id, fromHeader: true)
+            VStack(alignment: .leading, spacing: 0) {
+                WorkLine(items: items, live: live, start: start, end: end, open: isOpen(id, live: live), agents: live ? agentsWorking : nil,
+                         compaction: live ? model.liveCompaction(key) : nil,
+                         retryLabel: live ? assistantRetryLabel : nil,
+                         accepting: live && items.isEmpty && sendPhase == .processing && !status.isActive,
+                         minimal: minimalReplies,
+                         openTerminal: live && style == .dev && session?.canTerminal == true ? { openTerminal() } : nil) {
+                    toggleWork(id, fromHeader: true)
+                }
+                .equatable()
+                if !live, let replyModel = line.replyModel {
+                    ReplyModelLabel(model: replyModel, itemID: nil).equatable()
+                }
             }
-            .equatable()
             .modifier(WorkHeadReport(id: id, moved: workHeadMoved))
         case .workStep(let group, let item, let first):
             Group {
@@ -7222,7 +7238,8 @@ struct ChatView: View {
     }
 
     @ViewBuilder private func rowView(_ row: ChatRow, isLatest: Bool, live: Bool, showsSource: Bool = true,
-                                     hidesPrompt: Bool = false, compactSourceLabel: String? = nil) -> some View {
+                                     hidesPrompt: Bool = false, compactSourceLabel: String? = nil,
+                                     replyModel: ReplyModel? = nil) -> some View {
         switch row {
         case .user(let i):
             userRow(i, showsSource: showsSource, hidesPrompt: hidesPrompt, compactSourceLabel: compactSourceLabel)
@@ -7234,6 +7251,7 @@ struct ChatView: View {
                 } else {
                     AssistantText(item: i).equatable().chatMark("chat.answer." + i.id)
                 }
+                if let replyModel { ReplyModelLabel(model: replyModel, itemID: i.id).equatable() }
                 ReplyUsageFooter(item: i)
             }
         case .thinking(let i):
@@ -8065,7 +8083,7 @@ struct Composer: View, Equatable {
     private var modesTitle: SessionModes.ComposerTitle? {
         let effort = setsModes || setsEffortOnly
         if let name = assistantEffectiveName {
-            return SessionModes.composerTitle(model: name, effort: effort ? SessionModes.effortLabel(model.session(key)?.effort) : nil)
+            return SessionModes.composerTitle(model: name, effort: effort ? SessionModes.effortLabel(SessionModes.explicitEffort(model.session(key)?.effort)) : nil)
         }
         return SessionModesMenu.title(model.session(key), setsModes: effort)
             ?? (effort || canPickModel || canSwitchEngine ? .init(model: model.session(key)?.agentLabel ?? String(localized: "Model [Assistant View c98e11]")) : nil)
@@ -8421,16 +8439,24 @@ struct Composer: View, Equatable {
                                offersRoles: offersRoleMentions,
                                mentions: mentions,
                                commands: promptCommands,
-                               models: canPickModel ? PromptItems.composerModels(running: model.session(key)?.model, list: runningModels) : [],
-                               modelID: PromptItems.runningModelID(model.session(key)?.model, list: runningModels),
+                               models: canPickModel ? PromptItems.composerModels(running: model.session(key)?.shownModel, list: runningModels) : [],
+                               modelID: PromptItems.runningModelID(model.session(key)?.shownModel, list: runningModels),
                                assistantModelName: assistantModelPickAvailable ? (assistantEffectiveName ?? String(localized: "Change Model…")) : nil,
                                assistantPick: openAssistantModel,
                                pickModel: { id in
-                                   switch PromptItems.modelPick(id, running: model.session(key)?.model, list: runningModels) {
+                                   let currentSession = model.session(key)
+                                   switch PromptItems.modelPick(id, running: currentSession?.shownModel, list: runningModels) {
                                    case .typeID: typingModel = true // #1644: through …/modes
                                    case .keep: break
                                    // a session whose node takes the model (#6294): through …/modes, never as a message
-                                   case .send where model.session(key)?.picksModelByModes == true: Task { await model.setModes(key, model: id) }
+                                   case .send where currentSession?.picksModelByModes == true:
+                                       let keptEffort = SessionModes.keptEffort(current: currentSession?.effort, targetID: id, list: runningModels)
+                                       Task {
+                                           let applied = await model.setModes(key, model: id)
+                                           if applied, let keptEffort {
+                                               await model.setModes(key, effort: keptEffort)
+                                           }
+                                       }
                                    case .send(let text): model.sendNow(key, text: text, images: []) // photos and quotes stay for the message
                                    }
                                },
@@ -9404,6 +9430,10 @@ struct ChatLine: Identifiable {
     var modelNames: (from: String, to: String)?
     /// An upstream refusal's reason on a model-change divider whose switch the refusal's fallback names (#24333).
     var refusalReason: String?
+    /// The folded upstream refusal record attached to a model-change divider so `markReplyModels` preserves fallback state.
+    var refusalFallback: ModelRefusal?
+    /// The answering model metadata rendered under a finished reply or finished work-only exchange (#26534).
+    var replyModel: ReplyModel?
     var plan: ChatPlan?
     /// A dispatch attempt inside an open work line, drawn as a quiet role row instead of an ordinary tool row.
     var collaborationTrace: CollaborationCall?
@@ -9516,6 +9546,7 @@ struct ChatLine: Identifiable {
     /// `line` drawn as `row` under its own id: the list keeps its place (`ChatLines.hidingCloseout`).
     static func replacing(_ line: ChatLine, with row: ChatRow) -> Self {
         var replaced = Self(id: line.id, content: .row(row))
+        replaced.replyModel = line.replyModel
         #if os(iOS)
         replaced.questionRead = line.questionRead
         #endif
@@ -9551,10 +9582,12 @@ struct ChatLine: Identifiable {
     static func placeMap(_ result: PlaceMapResult) -> Self { Self(.placeMap(result)) }
     static func day(_ date: Date) -> Self { Self(.day(date)) }
     static func modeChange(id: String, _ change: APIClient.ModeChange) -> Self { Self(.modeChange(id: id, change: change)) }
-    static func modelChange(id: String, from: String, to: String, reason: String? = nil) -> Self {
+    static func modelChange(id: String, from: String, to: String, reason: String? = nil,
+                            refusalFallback: ModelRefusal? = nil) -> Self {
         var line = Self(.modelChange(id: id, from: from, to: to))
         line.modelNames = (replyModelName(from), replyModelName(to))
         line.refusalReason = reason
+        line.refusalFallback = refusalFallback
         return line
     }
     #if canImport(PersonaAgentSwitch)
@@ -10678,6 +10711,9 @@ final class ChatScratch {
         var collaborationRoles = false
         var engineHistoryKey = ""
         var engineHistoryVersion = 0
+        var askedModel: String? = nil
+        var replyModelAgent: String? = nil
+        var activeModelFallback: ModelRefusal? = nil
     }
     #if canImport(PersonaAgentSwitch)
     /// Next oldest `engine_history` window to load on scroll-up (`EngineTimeline.next`), kept unobserved in scratch.

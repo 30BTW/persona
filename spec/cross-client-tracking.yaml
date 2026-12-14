@@ -1896,8 +1896,8 @@ items:
         status: shipped
         note: "Composer button, picker rows, reply model label and detail, mismatch note, switch marker, kept effort, one context format and Session info's model chain."
       ios:
-        status: gap
-        note: "`SessionModes.modelName` keeps its own formatter and the composer names the echoed model; no reply model label or `model_switch` handling yet."
+        status: shipped
+        note: "Shared `ModelNames` formatter pinned to `spec/fixtures/model-names/names.json`, picked-model composer pill and picker rows, reply answering-model label with detail copy sheet and mismatch warning, `model_switch` marker on the next reply, preserved compatible effort, and Session info model chain (#31884)."
       android:
         status: gap
         note: "Tracked in #26575."
@@ -1906,8 +1906,17 @@ items:
         note: "Shared model names, picked and answering models, switch and fallback attribution, effort, context usage and session details (#26576)."
     exit_bar: Every client passes the shared model-names fixture, names the picked model on its composer, labels each reply with the model that answered (loud when it differs from the pick), and draws a switch as a marker on the next reply.
     evidence:
-      issues: [26534, 26575, 26576]
+      issues: [26534, 26575, 26576, 31884]
       paths:
+        - apple/Shared/ModelNames.swift
+        - apple/Persona/Views/Chat/SessionModes.swift
+        - apple/Persona/Views/Chat/ModelChange.swift
+        - apple/Persona/Views/Chat/ReplyModelViews.swift
+        - apple/Persona/Views/Chat/ChatView.swift
+        - apple/Persona/Views/Chat/ReplyUsage.swift
+        - apple/PersonaTests/ModelNamesFixtureTests.swift
+        - apple/PersonaTests/ReplyModelTests.swift
+        - apple/PersonaUITests/ReplyModelUITests.swift
         - harmony/entry/src/main/ets/core/ModelDisplay.ts
         - harmony/entry/src/main/ets/core/ReplyModels.ts
         - harmony/entry/src/main/ets/components/ReplyModelLabel.ets

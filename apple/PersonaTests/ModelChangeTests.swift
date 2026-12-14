@@ -281,11 +281,10 @@ struct ModelChangeTests {
         #expect(changeIDs(changed) == ["mc-20#0"])
     }
 
-    @Test func contextWindowSuffixRemainsADifferentModel() {
+    @Test func contextWindowSuffixKeepsBareIdentityAndFriendlyNameDropsMarker() {
         let larger = "claude-opus-5-5-20260101[1m]"
-        let lines = marked([user(1), answer(2, Self.opus), user(3), answer(4, larger)])
-        #expect(changes(lines) == ["\(Self.opus) → \(larger)"])
-        #expect(replyModelName(larger) == "Opus 5.5 1M")
+        #expect(bareModel(larger) == "claude-opus-5-5[1m]")
+        #expect(replyModelName(larger) == "Opus 5.5")
         #expect(bareModel("deepseek-v3") == "deepseek-v3", "a version in the name is not Bedrock's suffix")
     }
 
@@ -295,7 +294,8 @@ struct ModelChangeTests {
         #expect(replyModelName("us.anthropic.claude-sonnet-4-5-20250929-v1:0") == "Sonnet 4.5")
         #expect(replyModelName("claude-sonnet-4-5@20250929") == "Sonnet 4.5")
         #expect(replyModelName("gpt-6.1-sol") == "GPT-6.1 Sol")
-        #expect(replyModelName("vendor/glm-5.1") == "glm-5.1")
+        #expect(replyModelName("vendor/glm-5.1") == "GLM 5.1")
+        #expect(replyModelName("model_api/seed-serving-dev-test-20261128") == "Seed Serving Dev Test")
     }
 
     /// A latest page has no invisible predecessor to compare. Once its older page arrives, the first exchange of that

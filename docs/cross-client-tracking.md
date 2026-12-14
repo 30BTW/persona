@@ -61,7 +61,7 @@
 | [machine-remove](#machine-remove) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [assistant-conversation-delete](#assistant-conversation-delete) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [extension-hosted-connectors](#extension-hosted-connectors) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
-| [model-names-and-reply-model](#model-names-and-reply-model) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `experiment` |
+| [model-names-and-reply-model](#model-names-and-reply-model) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `gap` | `experiment` |
 | [model-inheritance-catalog](#model-inheritance-catalog) | `P2` | `api-migration` | `shipped` | `shipped` | `shipped` | `shipped` | `n/a` |
 | [model-override-reset-restore](#model-override-reset-restore) | `P2` | `api-migration` | `shipped` | `gap` | `shipped` | `shipped` | `n/a` |
 | [model-switch-all](#model-switch-all) | `P2` | `feature` | `shipped` | `shipped` | `gap` | `shipped` | `n/a` |
@@ -951,13 +951,13 @@
 4. **Client status**:
    - **Server** (`shipped`): `server/internal/modelname` names models for share pages; the transcript parser turns a newer Claude Code's `/model` system line into one `model_switch` notice.
    - **Web** (`shipped`): Composer button, picker rows, reply model label and detail, mismatch note, switch marker, kept effort, one context format and Session info's model chain.
-   - **iOS** (`gap`): `SessionModes.modelName` keeps its own formatter and the composer names the echoed model; no reply model label or `model_switch` handling yet.
+   - **iOS** (`shipped`): Shared `ModelNames` formatter pinned to `spec/fixtures/model-names/names.json`, picked-model composer pill and picker rows, reply answering-model label with detail copy sheet and mismatch warning, `model_switch` marker on the next reply, preserved compatible effort, and Session info model chain (#31884).
    - **Android** (`gap`): Tracked in #26575.
    - **Harmony** (`experiment`): Shared model names, picked and answering models, switch and fallback attribution, effort, context usage and session details (#26576).
 5. **Exit bar**: Every client passes the shared model-names fixture, names the picked model on its composer, labels each reply with the model that answered (loud when it differs from the pick), and draws a switch as a marker on the next reply.
 6. **Evidence**:
-   - Issues: [#26534](https://github.com/nwverse/persona/issues/26534), [#26575](https://github.com/nwverse/persona/issues/26575), [#26576](https://github.com/nwverse/persona/issues/26576)
-   - Paths: `harmony/entry/src/main/ets/core/ModelDisplay.ts`, `harmony/entry/src/main/ets/core/ReplyModels.ts`, `harmony/entry/src/main/ets/components/ReplyModelLabel.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/tests/reply-model.test.mjs`, `spec/fixtures/model-names/names.json`, `server/internal/modelname/modelname.go`, `server/internal/transcript/user_text.go`, `server/internal/devices/sharing.go`, `web/src/lib/model-display.ts`, `web/src/views/chat/ReplyModel.tsx`, `docs/assistant/model-config.md`
+   - Issues: [#26534](https://github.com/nwverse/persona/issues/26534), [#26575](https://github.com/nwverse/persona/issues/26575), [#26576](https://github.com/nwverse/persona/issues/26576), [#31884](https://github.com/nwverse/persona/issues/31884)
+   - Paths: `apple/Shared/ModelNames.swift`, `apple/Persona/Views/Chat/SessionModes.swift`, `apple/Persona/Views/Chat/ModelChange.swift`, `apple/Persona/Views/Chat/ReplyModelViews.swift`, `apple/Persona/Views/Chat/ChatView.swift`, `apple/Persona/Views/Chat/ReplyUsage.swift`, `apple/PersonaTests/ModelNamesFixtureTests.swift`, `apple/PersonaTests/ReplyModelTests.swift`, `apple/PersonaUITests/ReplyModelUITests.swift`, `harmony/entry/src/main/ets/core/ModelDisplay.ts`, `harmony/entry/src/main/ets/core/ReplyModels.ts`, `harmony/entry/src/main/ets/components/ReplyModelLabel.ets`, `harmony/entry/src/main/ets/components/AssistantModelSheet.ets`, `harmony/tests/reply-model.test.mjs`, `spec/fixtures/model-names/names.json`, `server/internal/modelname/modelname.go`, `server/internal/transcript/user_text.go`, `server/internal/devices/sharing.go`, `web/src/lib/model-display.ts`, `web/src/views/chat/ReplyModel.tsx`, `docs/assistant/model-config.md`
 
 ### model-inheritance-catalog
 

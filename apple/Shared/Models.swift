@@ -3949,6 +3949,9 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
     var planSnapshot: PlanSnapshot? = nil
     /// kind == .notice: an upstream refusal, drawn as a line of its own after the exchange (#4489, `RefusalNotice`).
     var modelRefusal: ModelRefusal? = nil
+    /// kind == .notice: a model switch recorded in the transcript (#26534), drawn as "Switched to …" on the next reply
+    /// instead of a user `/model` message bubble. Older hubs omit this field.
+    var modelSwitch: String? = nil
     /// Text belonging to the work summary, including when the node sends it unfolded.
     var narration: Bool? = nil
     /// A generated heartbeat acknowledgement from a DONT_NOTIFY envelope.
@@ -3979,7 +3982,7 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, seq, ts, role, kind, text, image, queued, from, wake, fold, task, compact, injected, source, outcome, usage, model, botmux
         case withdrawn
-        case modelRefusal = "model_refusal", narration, codexHeartbeatQuiet = "codex_heartbeat_quiet"
+        case modelRefusal = "model_refusal", modelSwitch = "model_switch", narration, codexHeartbeatQuiet = "codex_heartbeat_quiet"
         case sourceFingerprint = "source_fingerprint", textLang = "text_lang"
         case toolUseID = "tool_use_id", toolName = "tool_name", toolInput = "tool_input", isError = "is_error", fullSize = "full_size",
              clientMsgID = "client_msg_id", supervisionUser = "supervision_user"
@@ -3990,6 +3993,9 @@ nonisolated struct Item: Codable, Identifiable, Hashable, Sendable {
 
     /// Claude Code took the message back unanswered (`withdrawn`); absent reads as false.
     var isWithdrawn: Bool { withdrawn == true }
+
+    /// A non-message `model_switch` transcript notice (#26534): rendered on the next reply instead of as a message.
+    var isModelSwitch: Bool { role == "system" && kind == .notice && modelSwitch != nil }
 
     /// The text without the line the hub adds where it cut it (the app offers the whole text itself).
     var cutText: String {

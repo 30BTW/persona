@@ -248,7 +248,17 @@ struct SessionOverviewSheet: View {
 
         if let info {
             Section(String(localized: "Environment [Session Overview]")) {
-                row(Theme.Icon.model, String(localized: "Model [Assistant View c98e11]"), Fmt.model(info.model) ?? info.model)
+                let answeredModel = info.model.flatMap { $0.isEmpty ? nil : $0 }
+                let pickedModel = liveSession?.shownModel
+                if let pickedModel, let answeredModel, !ModelNames.same(pickedModel, answeredModel) {
+                    row(Theme.Icon.model, String(localized: "You picked [Reply Model]"),
+                        SessionModes.modelName(pickedModel) ?? pickedModel)
+                    row(Theme.Icon.persona, String(localized: "Answered by [Reply Model]"),
+                        replyModelName(answeredModel))
+                } else {
+                    row(Theme.Icon.model, String(localized: "Model [Assistant View c98e11]"),
+                        answeredModel.map(replyModelName) ?? pickedModel.flatMap(SessionModes.modelName) ?? info.model)
+                }
                 if let l = info.launcher ?? liveSession?.launcher, !l.isEmpty {
                     row(Theme.Icon.tryOut, String(localized: "Launcher"), l)
                 }

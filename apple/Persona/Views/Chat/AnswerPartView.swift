@@ -59,6 +59,7 @@ extension ChatLines {
                 #if os(iOS)
                 row.questionRead = line.questionRead
                 #endif
+                if index == parts.count - 1 { row.replyModel = line.replyModel }
                 out?.append(row)
             }
         }

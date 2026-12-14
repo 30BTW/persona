@@ -1455,7 +1455,8 @@ struct NoticeRow: View {
     @Environment(\.chatPin) private var pin
 
     var body: some View {
-        if let r = item.modelRefusal { RefusalNotice(refusal: r) } // an upstream refusal (#4489)
+        if item.isModelSwitch { EmptyView() } // drawn on the next reply (#26534)
+        else if let r = item.modelRefusal { RefusalNotice(refusal: r) } // an upstream refusal (#4489)
         else if item.compact != nil { CompactDivider(item: item) }
         else if item.wake == true { wake } else if item.task != nil { TaskNoteRow(item: item) } else if Self.isShort(item.text ?? "") { plain } else { long }
     }

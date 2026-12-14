@@ -324,9 +324,12 @@ nonisolated enum ChatBlock: Identifiable, Hashable, Sendable {
                 close()
                 blocks.append(.row(row))
             case .notice(let item):
-                // Inside a turn: "interrupted" closes it visibly; compaction / API errors are part of the process
-                // (auto-compaction happens mid-turn and must not split it).
-                if item.modelRefusal != nil {
+                // A model switch (#26534) closes the prior exchange so it never folds into the previous turn's work;
+                // it draws nothing of its own and marks the next reply (`ModelChanges.markReplyModels`).
+                if item.isModelSwitch {
+                    close()
+                    blocks.append(.row(row))
+                } else if item.modelRefusal != nil {
                     // An upstream refusal (#4489): a line of its own after the exchange, never folded into the work row.
                     if current == nil { current = Turn(id: row.id) }
                     current!.trailing.append(row)

@@ -72,13 +72,13 @@ nonisolated enum AssistantModelChoice {
                defaultConflictsWithRunningSession(session: session, defaultLauncher: defLauncher, response: response) {
                 return Effective(
                     launcher: sessionActualLauncher(session) ?? "claude",
-                    model: session.model?.emptyAsNil,
+                    model: session.shownModel,
                     effort: session.effort?.emptyAsNil,
                     source: .own
                 )
             }
         }
-        return effective(launcher: session?.launcher, model: session?.model, effort: session?.effort,
+        return effective(launcher: session?.launcher, model: session?.shownModel, effort: session?.effort,
                          pick: session?.modelPick, response: response, rule: rule, superviseResponse: superviseResponse)
     }
 
@@ -450,8 +450,12 @@ nonisolated enum AssistantModelChoice {
         } else {
             sameEngine = false
         }
-        if let modelEfforts = targetModel?.efforts {
+        if let modelEfforts = targetModel?.selectableEfforts {
             return modelEfforts.contains(effort) ? effort : nil
+        }
+        // A non-custom catalog row with no advertised efforts does not take thinking effort.
+        if let targetModel, !targetModel.custom {
+            return nil
         }
         // An Antigravity effort-suffixed variant carries its effort in the model ID itself.
         if targetKind == "agy", targetModel?.defaultEffort?.emptyAsNil != nil {
