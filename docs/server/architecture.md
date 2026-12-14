@@ -2675,6 +2675,22 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   tools, the heartbeat, the watch-event hook and the user's language. The root's discovery tests run it through a
   whole `Service`; the answer and its revision, the visibility it names, failing closed, a failed or empty list and the
   watch's change, heartbeat and cancellation are the component's own tests, on a fake `Host`.
+- **The space close** is `assistant/spaceclose` (#7891, #19120, `docs/protocol/protocol.md` "Close a space"):
+  `POST /api/v1/machines/{mid}/spaces/close` previews what would happen to each of a space's Agents and to its herdr
+  workspace with a token, confirms it by archiving and closing each Agent as "Archive and close" does and then closing
+  the workspace, and undoes what the close archived. `space_close.go`'s body moved with the codemod
+  (`server/scripts/assistant_extract/spaceclose.map` has the replay command and the hand edits). Its state is the
+  `Service`'s `spaceCloses` field, whose type `spaceCloseBook` is an alias of the component's `Book`, so the `Service`
+  gains no field: the forwarder `spaceCloseRoutes` makes the component once, on that field, and binds its route, whose
+  handler keeps it. The root keeps `space_close.go` for its side: the alias, the outcomes its tests compare under their
+  old names, the forwarder `spaceCloseRoutes` (which keeps `service.go` unchanged) and the `Host` adapter. Its `Host`
+  embeds nothing: it names the `platform.Base` methods it uses (`Call`, `Logf`), the route, the machine's id and its
+  list as the archive sees it, and the archive's rules and operations, which stay in `agent_archives.go` and
+  `agent_archive_close.go`: whether an Agent is busy, the archive-and-close answered as its outcome, reason key and
+  detail, a refusal's status and code, a restore, the archive's error answer, the list's publish and the archive's
+  source. The list timeout and the three archive-and-close outcomes it reads are `New`'s arguments, not copies. The
+  root's space close tests run the route through a whole `Service`; the tokens' expiry, the outcomes of the preview, the
+  confirmation and the undo, the workspace's close and the refusals are the component's own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against
