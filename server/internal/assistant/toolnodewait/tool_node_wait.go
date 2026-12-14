@@ -37,7 +37,7 @@ var toolNodeWait = map[string]time.Duration{
 	assistantwire.DeviceSessionSend:   60 * time.Second, // agent_send to a running agent: the node types it in or queues it
 	"session.interrupt":               20 * time.Second, // agent_interrupt
 	"session.close":                   30 * time.Second, // agent_archive with close, task_close
-	"session.archive":                 20 * time.Second, // the engine's own archive (agent_archive_native.go)
+	"session.archive":                 20 * time.Second, // the engine's own archive (internal/assistant/nativearchive)
 	assistantwire.DeviceSessionRename: 20 * time.Second,
 }
 

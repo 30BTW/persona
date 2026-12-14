@@ -25,7 +25,8 @@ import (
 //
 // A closed Codex thread (codex_history, the Codex App's too, #25286) or runtime session is archived like the rest. Every
 // automatic archive is Persona's alone (personaOnly): the tool that owns it is not asked to archive it (#25036,
-// agent_archive_native.go), nor to restore it when the archive is lifted. Only the user's archive changes another tool.
+// internal/assistant/nativearchive), nor to restore it when the archive is lifted. Only the user's archive changes
+// another tool.
 
 const (
 	// defaultArchiveClosedDays is archive_closed_days when unset; 0 turns the pass off.

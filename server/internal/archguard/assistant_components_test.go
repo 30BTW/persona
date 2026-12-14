@@ -105,6 +105,9 @@ var componentHooks = []struct {
 	{"internal/assistant/attentionmode/hooks.go", 4},
 	// the root's machine handoff tests: a request queued, a pass of the loop and a step saved (#7891)
 	{"internal/assistant/machinehandoff/hooks.go", 3},
+	// the root's native archive tests: the records' setting key, the records' read after a restart, a book read with
+	// one pending archive, and one call of the worker (#7891)
+	{"internal/assistant/nativearchive/hooks.go", 4},
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +
