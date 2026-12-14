@@ -72,11 +72,11 @@ class TimedOut(Exception):
     pass
 
 
-def root_files(root):
+def root_files(root, server=SERVER):
     """The composition root's non-test files, each with the module id of its build constraint (!persona_without_<tag>,
     the tag's _ an id's -), "" for a file of no module."""
     out = []
-    for path in sorted((SERVER / root).glob("*.go")):
+    for path in sorted((Path(server) / root).glob("*.go")):
         if path.name.endswith("_test.go"):
             continue
         text = path.read_text()
@@ -123,8 +123,14 @@ def node_commands():
 
 # Standard programs that expose a connector and its account route on first start.
 ALWAYS_CONNECTORS = {"github": "github"}
-# The connector modules that add a built-in extension of the extension manager's (its settings form), by port.
-MODULE_EXTENSIONS = {"imessageport": "imessage"}
+# Built-in modules registered as standard extensions that add a built-in extension row in /api/v1/extensions.
+MODULE_EXTENSIONS = {"imessage": "imessage", "volc": "volc"}
+
+_REGISTER_STANDARD_RE = re.compile(
+    r"builtinext\.RegisterStandard\(\s*builtinext\.StandardExtension\{([^}]*)\}\s*\)",
+    re.S,
+)
+_STANDARD_MODULE_LITERAL_RE = re.compile(r'\bModule:\s*"([a-z0-9-]+)"')
 
 
 # A route a module serves through its provider seam (not the kernel's hub_routes), by module id: answered (not 404)
@@ -270,20 +276,60 @@ def check_kept(base, token, module_on, home=None):
     return detail
 
 
-def module_connectors():
+def standard_modules(server=SERVER):
+    """{module id: [registered module id]} for every builtinext.RegisterStandard call in modules/all."""
+    files = root_files("internal/modules/all", server)
+    calls = sum(text.count("builtinext.RegisterStandard(") for _, text in files)
+    parsed = 0
+    found = {}
+    for build_module, text in files:
+        for match in _REGISTER_STANDARD_RE.finditer(text):
+            parsed += 1
+            literal = _STANDARD_MODULE_LITERAL_RE.search(match.group(1))
+            module_id = literal.group(1) if literal else build_module
+            check(bool(module_id), "RegisterStandard without a resolvable module id in server/internal/modules/all")
+            owner = build_module or module_id
+            if module_id not in found.setdefault(owner, []):
+                found[owner].append(module_id)
+    check(calls == parsed,
+          f"internal/modules/all: {calls} calls of builtinext.RegisterStandard, {parsed} read: update the smoke's pattern")
+    return found
+
+
+def mapped_standard(mapping, server=SERVER):
+    found = {}
+    for module, names in standard_modules(server).items():
+        for hit in names:
+            name = mapping.get(hit)
+            if name and name not in found.setdefault(module, []):
+                found[module].append(name)
+    return found
+
+
+def module_connectors(server=SERVER):
     """Standard connectors registered by the tagged composition root."""
-    return by_module("internal/modules/all", r'builtinext\.RegisterStandard\([^}]*?Module:\s*"([^"]+)"', ALWAYS_CONNECTORS)
+    return mapped_standard(ALWAYS_CONNECTORS, server)
 
 
-def module_extensions():
-    """The built-in extensions the connector modules add: <port>.Provide(…) in modules/all, MODULE_EXTENSIONS."""
-    return by_module("internal/modules/all", r"\b(\w+port)\.Provide\(", MODULE_EXTENSIONS)
+def module_extensions(server=SERVER):
+    """Built-in extensions registered as standard extensions in the tagged composition root."""
+    return mapped_standard(MODULE_EXTENSIONS, server)
 
 
-def module_ids():
-    """Include connector modules whose metadata lives in the composition root."""
-    manifests = {p.parent.name for p in (SERVER / "internal/modules").glob("*/module.json")}
-    return sorted(manifests | module_connectors().keys())
+def builtin_module_ids(server=SERVER):
+    """Built-in kernel modules registered in server/internal/modules/all via modules = append(...)."""
+    found = set()
+    for module, text in root_files("internal/modules/all", server):
+        if "modules = append(" in text:
+            check(bool(module), "modules = append(...) without a !persona_without_<tag> constraint in internal/modules/all")
+            found.add(module)
+    return found
+
+
+def module_ids(server=SERVER):
+    """Every built-in module the manager loads: module.json manifests plus metadata registered in modules/all."""
+    manifests = {p.parent.name for p in (Path(server) / "internal/modules").glob("*/module.json")}
+    return sorted(manifests | builtin_module_ids(server))
 
 
 def opt_in_ids():

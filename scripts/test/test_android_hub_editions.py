@@ -52,12 +52,13 @@ class AndroidHubEditionOracleTests(unittest.TestCase):
         self.assertNotIn("personal-todos", expected)
         self.assertNotIn("task-workspace", expected)
         self.assertNotIn("execution-pools", expected)
-        # The manager log lists only kernel modules. Standard extensions
-        # publish their availability separately through the registry.
+        # The manager log lists every default-on built-in kernel module in
+        # server/internal/modules/all (including standard-extension wrappers that
+        # register module metadata in modules = append(...)).
         observed = {
-            "engines-extra", "github", "health",
+            "engines-extra", "github", "health", "imessage",
             "lark", "mail", "office", "phone-extra", "recording", "screen-share",
-            "voice",
+            "voice", "volc",
         }
         self.assertEqual(expected, observed)
 

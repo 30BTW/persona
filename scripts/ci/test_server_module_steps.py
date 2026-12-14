@@ -90,11 +90,51 @@ ci_run_step() {
                         self.assertRegex(command, rf"\b{tag}\b")
                     for label, lane in (("Builds without the recording module", "node"),
                                         ("Builds without the Lark module", "core-node"),
+                                        ("Messages stays out of trimmed commands", "core-node"),
                                         ("Builds without the connector modules", "core-node")):
                         self.assertEqual(where.get(label), lane if expanded else None)
                     for rows in (remote, local):
                         self.assertEqual(sum(label == "Postgres readiness" for _, label, *_ in rows), 6)
                         self.assertEqual(sum(label == "Browser runner resources" for _, label, *_ in rows), 2)
+
+    def test_imessage_standard_extension_schedules_connector_steps_on_its_own(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for name in ("scripts/ci/server.sh", "scripts/test/go_trimpath.sh"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / name, root / name)
+            (root / "scripts/ci/common.sh").write_text('''CI_IMPLEMENTATION_ROOT=$PWD
+ci_run() { ci_run_step "$@"; }
+ci_run_step() {
+    printf '%s\\t%s\\n' "$1" "${*:3}" >> "$TEST_STEPS"
+}
+''')
+            bindir = root / "bin"
+            bindir.mkdir()
+            docker = bindir / "docker"
+            docker.write_text('#!/bin/sh\ntest "$1" = rm\n')
+            docker.chmod(0o700)
+            steps = root / "scheduled"
+            env = {**os.environ, "PATH": str(bindir) + os.pathsep + os.environ["PATH"],
+                   "TEST_STEPS": str(steps), "CI_SERVER_TESTS": "0"}
+
+            def labels():
+                steps.write_text("")
+                subprocess.run(["bash", str(root / "scripts/ci/server.sh"), "core-node"], cwd=root, env=env,
+                               check=True, capture_output=True, text=True, timeout=30)
+                return [line.split("\t", 1)[0] for line in steps.read_text().splitlines()]
+
+            # A legacy server/internal/modules/imessage directory without server/extensions/{github,imessage}
+            # must not schedule the connector steps.
+            (root / "server/internal/modules/imessage").mkdir(parents=True)
+            self.assertNotIn("Messages stays out of trimmed commands", labels())
+            self.assertNotIn("Builds without the connector modules", labels())
+
+            # server/extensions/imessage on its own (without github) schedules both connector steps.
+            (root / "server/extensions/imessage").mkdir(parents=True)
+            got = labels()
+            self.assertIn("Messages stays out of trimmed commands", got)
+            self.assertIn("Builds without the connector modules", got)
 
 
 if __name__ == "__main__":
