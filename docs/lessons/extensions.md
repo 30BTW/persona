@@ -14,6 +14,11 @@
   manager settings with the first migration receipt, before another program writes a fence or removes an opt-in.
   Test each order and restart between commits. Sorting alone can make the wrong default reproducible.
 
+- A module approval covers the settings row and every projected installation (#31852). A manager mutex cannot
+  join separate commits. Check even unchanged installation revisions in the same transaction and notify runtimes
+  only after the whole batch is visible. Fail the second database write in a test as well as the second enable
+  check. Only the former proves that a successful first write rolls back.
+
 - A managed key can pass a write/read test and still fail after host key rotation (#31301). Preserve the same
   authenticated installation, name and space when checking backups and resealing both active and retained rows.
   Test an explicit restore after rotation, not just the live installation.

@@ -169,24 +169,55 @@ func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff [
 		return err
 	}
 	defer unlock()
-	p, err := r.editable(id)
+	change, err := r.prepareSwitch(ctx, id, on, packOff, expected)
 	if err != nil {
 		return err
 	}
+	mutation := r.settingsWrite(change.row.ID)
+	defer mutation.finish()
+	revision, err := r.write(ctx, change.row)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	change.applyLocked(revision)
+	r.mu.Unlock()
+	unlock()
+	event := change.event()
+	r.audit(ctx, event.ID, event.Kind, actor, nil)
+	mutation.changed(event)
+	return nil
+}
+
+// Both individual switches and approved batches use the same admission checks,
+// manifest adoption and sealed web bundles. Preparation has no visible effects.
+type enabledChange struct {
+	provider *Extension
+	row      Record
+	sealed   webBundleSnapshots
+	held     *keptOff
+	adopt    bool
+}
+
+func (r *Registry) prepareSwitch(ctx context.Context, id string, on bool, packOff []string, expected *Record) (enabledChange, error) {
+	p, err := r.editable(id)
+	if err != nil {
+		return enabledChange{}, err
+	}
 	if expected != nil && (!p.Record.TrustedBuiltin() || p.Record.ID != expected.ID || !p.Record.InstalledAt.Equal(expected.InstalledAt) || !p.Record.UpdatedAt.Equal(expected.UpdatedAt)) {
-		return ErrSettingsMoved
+		return enabledChange{}, ErrSettingsMoved
 	}
 	id = p.Record.ID
 	r.mu.Lock()
 	held := r.keptOff[id]
 	r.mu.Unlock()
 	if on && held != nil {
-		return held.why
+		return enabledChange{}, held.why
 	}
 	sealed := p.webBundles
 	if on && !p.Record.Enabled {
 		if sealed, err = r.prepareEnable(ctx, p); err != nil {
-			return err
+			return enabledChange{}, err
 		}
 	}
 	r.mu.Lock()
@@ -209,31 +240,28 @@ func (r *Registry) setEnabled(ctx context.Context, id string, on bool, packOff [
 		}
 	}
 	r.mu.Unlock()
-	mutation := r.settingsWrite(id)
-	defer mutation.finish()
-	revision, err := r.write(ctx, row) // the owner's choice, held off or not
-	if err != nil {
-		return err
-	}
-	r.mu.Lock()
-	p.Record.Enabled = on
-	if adopt {
+	return enabledChange{p, row, sealed, held, adopt}, nil
+}
+
+func (change enabledChange) applyLocked(revision time.Time) {
+	p, row := change.provider, change.row
+	p.Record.Enabled = row.Enabled
+	if change.adopt {
 		p.Record.Version, p.Record.Manifest = row.Version, row.Manifest
 		p.Record.Granted, p.Record.GrantedDigest = row.Granted, row.GrantedDigest
 	}
 	p.Record.WebBundleLineage = row.WebBundleLineage
-	p.webBundles = sealed
+	p.webBundles = change.sealed
 	p.Record.PackOff = row.PackOff
 	p.Record.UpdatedAt = revision
-	if held != nil {
-		held.row = on
+	if held := change.held; held != nil {
+		held.row = row.Enabled
 	}
-	r.mu.Unlock()
-	kind := map[bool]string{true: "enabled", false: "disabled"}[on]
-	unlock()
-	r.audit(ctx, id, kind, actor, nil)
-	mutation.changed(Change{ID: id, Kind: kind})
-	return nil
+}
+
+func (change enabledChange) event() Change {
+	kind := map[bool]string{true: "enabled", false: "disabled"}[change.row.Enabled]
+	return Change{ID: change.row.ID, Kind: kind}
 }
 
 // ForgetPackOff drops member from the PackOff of every pack that switched it off: the user switched it on or off

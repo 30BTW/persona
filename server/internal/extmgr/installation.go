@@ -48,15 +48,39 @@ func (manager *Manager) SwitchModuleAlias(ctx context.Context, change assistantw
 	return slot.SetEnabled(ctx, change.State == assistantwire.ModuleSwitchStateEnabled, actor)
 }
 
+func (manager *Manager) ReplaceModuleAliases(ctx context.Context, approved extension.BuiltinSwitches, changes map[string]bool, actor string, commit extension.BuiltinSwitchCommit) error {
+	if !manager.Available() || manager.extensions == nil || manager.extensions.loadFailed.Load() {
+		return errAssistantOffline
+	}
+	for id := range changes {
+		if !slices.Contains(manager.opts.BuiltinModuleAliases, id) {
+			return extension.ErrIdentity
+		}
+	}
+	if err := manager.extensions.reg.ReplaceBuiltinSwitches(ctx, approved, changes, actor, commit); err != nil {
+		return err
+	}
+	for _, id := range manager.opts.BuiltinModuleAliases {
+		if changes[id] {
+			manager.aliasEnabled(ctx, id)
+		}
+	}
+	return nil
+}
+
 func (slot Installation) SetEnabled(ctx context.Context, enabled bool, actor string) error {
 	programs := slot.host.extensions
 	if err := programs.reg.SetBuiltinEnabled(ctx, slot.provider.Record, enabled, actor); err != nil || !enabled {
 		return err
 	}
-	if slot.host.waitForAlias(ctx, slot.provider.Record.ID) && slot.host.opts.ModuleAliasesChanged != nil {
-		slot.host.opts.ModuleAliasesChanged()
-	}
+	slot.host.aliasEnabled(ctx, slot.provider.Record.ID)
 	return nil
+}
+
+func (manager *Manager) aliasEnabled(ctx context.Context, id string) {
+	if manager.waitForAlias(ctx, id) && manager.opts.ModuleAliasesChanged != nil {
+		manager.opts.ModuleAliasesChanged()
+	}
 }
 
 func (manager *Manager) waitForAlias(ctx context.Context, id string) bool {

@@ -49,6 +49,35 @@ type ModuleSwitch struct {
 	Enabled  []string `json:"enabled,omitempty"`
 }
 
+var ErrModuleSwitchUnavailable = errors.New("cannot save module settings without an atomic settings store")
+
+// ModuleSwitchCommit checks every installation on the approval, including unchanged
+// aliases. Lock in the same order as an extension plan, then edit the settings row
+// as in built-in bootstrap. A wrapper embedding this DB shares its transaction.
+func (d *DB) ModuleSwitchCommit(ctx context.Context, edit func(json.RawMessage) (json.RawMessage, error)) extension.BuiltinSwitchCommit {
+	return func(store extension.Store, expected, writes []extension.Record) error {
+		if store != d || d.sets == HubSet {
+			return ErrModuleSwitchUnavailable
+		}
+		return d.putExtensionPlan(ctx, writes, func(tx pgx.Tx) error {
+			for _, row := range extensionLockOrder(expected) {
+				var one int
+				err := tx.QueryRow(ctx, `SELECT 1 FROM plugins WHERE `+extensionRecordMatch+`
+				AND updated_at=$7 AND enabled=$8 FOR UPDATE`, row.StorageKey(), row.ID, row.Version, row.InstalledAt,
+					row.Source, row.BuiltinPredecessor, row.UpdatedAt, row.Enabled).Scan(&one)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return extension.ErrSettingsMoved
+				}
+				if err != nil {
+					return err
+				}
+			}
+			_, err := d.updateSettingTx(ctx, tx, ModulesSettingKey, edit)
+			return err
+		})
+	}
+}
+
 func BootstrapOptInBuiltin(ctx context.Context, store extension.Store, row extension.Record, checkEnable func() error) error {
 	return bootstrapModule(ctx, store, row, checkEnable, false)
 }

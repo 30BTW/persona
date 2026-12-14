@@ -115,6 +115,11 @@ func (h *Manager) aliasRuntime(row extension.Record) *hubExtension {
 }
 
 func (h *Manager) ProjectModuleAliases(ctx context.Context, view *assistantwire.ModuleSwitchView) error {
+	return h.SnapshotModuleAliases(ctx, view, nil)
+}
+
+// SnapshotModuleAliases captures exactly the installations used for the approval card.
+func (h *Manager) SnapshotModuleAliases(ctx context.Context, view *assistantwire.ModuleSwitchView, approved *extension.BuiltinSwitches) error {
 	if h == nil || len(h.opts.BuiltinModuleAliases) == 0 {
 		return nil
 	}
@@ -128,6 +133,9 @@ func (h *Manager) ProjectModuleAliases(ctx context.Context, view *assistantwire.
 		slot, err := h.BuiltinInstallation(ctx, id)
 		if err != nil {
 			return err
+		}
+		if approved != nil {
+			approved.Capture(slot.provider.Record, slot.epoch)
 		}
 		set := func(values []string, present bool) []string {
 			values = slices.DeleteFunc(slices.Clone(values), func(value string) bool { return value == id })
