@@ -140,7 +140,7 @@ func canonicalCodexHome(home, base string) string {
 }
 
 func canonicalCodexHomeIn(home, base string, pass *codexListPass) string {
-	p := proto.ExpandHome(home, base)
+	p := stripWinExtendedPath(proto.ExpandHome(home, base))
 	if !filepath.IsAbs(p) {
 		return ""
 	}
@@ -296,6 +296,8 @@ func (n *Node) registerCodex(home, thread, path string) string {
 }
 
 func (n *Node) registerCodexAssistant(home, thread, path string) string {
+	home = stripWinExtendedPath(home)
+	path = stripWinExtendedPath(path)
 	if !rolloutUUID(thread) || path != "" && !codexAssistantRolloutIn(home, path) {
 		return ""
 	}
@@ -323,6 +325,8 @@ func (n *Node) registerCanonicalCodex(home, thread, path string) string {
 	if r == nil || !validID(thread) {
 		return ""
 	}
+	home = stripWinExtendedPath(home)
+	path = stripWinExtendedPath(path)
 	if n.sessionScope != nil && !sameScopePath(home, n.sessionScope.codex) {
 		return ""
 	}
@@ -336,18 +340,21 @@ func (n *Node) registerCanonicalCodex(home, thread, path string) string {
 	}
 	id := codexSourceID(home, thread, r.config.LegacyHome)
 	old := r.threads[id]
+	oldPath := stripWinExtendedPath(old.path)
 	if path == "" {
-		path = old.path
-	} else if old.path != "" && old.path != path {
+		path = oldPath
+	} else if oldPath != "" && oldPath != path {
 		// A process may still hold an older segment, or SQLite/remote metadata may still name a stale .jsonl
 		// path after Codex compressed it to .jsonl.zst. Never replace a live existing path with a missing or older one.
-		if previous, err := os.Stat(old.path); err == nil {
+		if runtime.GOOS == "windows" && strings.EqualFold(filepath.Clean(oldPath), filepath.Clean(path)) {
+			path = oldPath
+		} else if previous, err := os.Stat(oldPath); err == nil {
 			if next, err := os.Stat(path); err == nil {
-				if previous.ModTime().After(next.ModTime()) || previous.ModTime().Equal(next.ModTime()) && old.path > path {
-					path = old.path
+				if previous.ModTime().After(next.ModTime()) || previous.ModTime().Equal(next.ModTime()) && oldPath > path {
+					path = oldPath
 				}
 			} else if errors.Is(err, os.ErrNotExist) {
-				path = old.path
+				path = oldPath
 			}
 		}
 	}
@@ -359,6 +366,7 @@ func (n *Node) registerCanonicalCodex(home, thread, path string) string {
 // .jsonl.zst paths (or moved/deleted rollouts) are reused directly on subsequent 1s list passes without
 // clobbering concurrent updates from discoverCodex or registerCodex.
 func (n *Node) cacheCodexSourcePath(id, oldPath, newPath string) {
+	newPath = stripWinExtendedPath(newPath)
 	r := n.codices
 	if r == nil || oldPath == newPath {
 		return

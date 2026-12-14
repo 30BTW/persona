@@ -765,8 +765,8 @@ dispatch:
 		}
 		public := c.n.registerCodex(c.spec.Home, raw, path)
 		c.mu.Unlock()
-		t.id, t.publicID, t.title, t.cwd = raw, public, firstNonEmpty(d.Name, d.Preview), d.Cwd
-		t.path = d.Path
+		t.id, t.publicID, t.title, t.cwd = raw, public, firstNonEmpty(d.Name, d.Preview), stripWinExtendedPath(d.Cwd)
+		t.path = stripWinExtendedPath(d.Path)
 		if d.Model != "" { // an app-server that reports a thread's settings (older ones do not: keep what join said)
 			t.model, t.effort = d.Model, d.Effort
 		}
@@ -1129,12 +1129,12 @@ func (c *codexRemote) coldResume(ctx context.Context, id string, src codexSource
 	if title := firstNonEmpty(d.Name, d.Preview); title != "" {
 		t.title = title
 	}
-	if d.Cwd != "" {
-		t.cwd = d.Cwd
+	if threadCwd := stripWinExtendedPath(d.Cwd); threadCwd != "" {
+		t.cwd = threadCwd
 	} else if t.cwd == "" {
-		t.cwd = cwd
+		t.cwd = stripWinExtendedPath(cwd)
 	}
-	t.path = firstNonEmpty(d.Path, t.path, src.path)
+	t.path = firstNonEmpty(stripWinExtendedPath(d.Path), t.path, src.path)
 	if m := firstNonEmpty(reply.Model, d.Model); m != "" && (!eventsArrived || t.model == "") {
 		t.model, t.effort = m, firstNonEmpty(reply.Effort, d.Effort)
 	}
@@ -1245,8 +1245,8 @@ func (c *codexRemote) join(ctx context.Context, id string, remember bool) error 
 			current.serviceTierRevision++
 		}
 		current.revision++
-		if reply.Thread.Path != "" {
-			current.path = reply.Thread.Path
+		if threadPath := stripWinExtendedPath(reply.Thread.Path); threadPath != "" {
+			current.path = threadPath
 		}
 		if m := firstNonEmpty(reply.Model, reply.Thread.Model); m != "" {
 			current.model, current.effort = m, firstNonEmpty(reply.Effort, reply.Thread.Effort)
@@ -1426,7 +1426,7 @@ func (n *Node) sendCodexInput(ctx context.Context, id, text string, images []pro
 			model := firstNonEmpty(pModel, current.Model, t.model)
 			effort := firstNonEmpty(pEffort, current.Effort, t.effort)
 			if model == "" {
-				path := firstNonEmpty(current.Path, t.path)
+				path := firstNonEmpty(stripWinExtendedPath(current.Path), t.path)
 				if st, err := os.Stat(path); err == nil {
 					meta := n.metaNow(path, st)
 					model, effort = meta.model, firstNonEmpty(effort, meta.effort)

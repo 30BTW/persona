@@ -213,11 +213,12 @@ func (n *Node) handleCodexHook(req sockRequest) bool {
 	if report.At.IsZero() || report.At.After(now) {
 		report.At = now
 	}
-	path, thread := report.TranscriptPath, report.SessionID
+	path, thread := stripWinExtendedPath(report.TranscriptPath), report.SessionID
 	if child := report.AgentID; rolloutUUID(child) && child != thread {
 		thread = child
-		path = firstNonEmpty(report.AgentTranscriptPath, path)
+		path = stripWinExtendedPath(firstNonEmpty(report.AgentTranscriptPath, path))
 	}
+	report.Cwd = stripWinExtendedPath(report.Cwd)
 	home := canonicalCodexHome(firstNonEmpty(report.Home, codexHomeOf(path), n.codexHome()), n.home)
 	if home == "" || !filepath.IsAbs(path) || !strings.HasPrefix(filepath.Base(path), "rollout-") || !strings.EqualFold(rolloutID(path), thread) ||
 		!pathWithin(realPath(path), filepath.Join(home, "sessions")) {

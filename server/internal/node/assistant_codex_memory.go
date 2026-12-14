@@ -84,10 +84,11 @@ func realPath(p string) string {
 }
 
 func realPathIn(p string, pass *codexListPass) string {
+	p = stripWinExtendedPath(p)
 	rest := ""
 	for q := p; ; {
 		if real, err := pass.evalSymlinks(q); err == nil {
-			return filepath.Join(real, rest)
+			return stripWinExtendedPath(filepath.Join(real, rest))
 		}
 		parent := filepath.Dir(q)
 		if parent == q {

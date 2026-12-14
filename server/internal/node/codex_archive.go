@@ -10,6 +10,7 @@ import (
 // resolveCodexRolloutPath checks path and, when a .jsonl path is missing on disk, its compressed .jsonl.zst
 // counterpart before falling back to a rollout directory lookup.
 func resolveCodexRolloutPath(path string, pass *codexListPass) (string, error) {
+	path = stripWinExtendedPath(path)
 	if path == "" {
 		return "", os.ErrNotExist
 	}

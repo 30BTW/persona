@@ -583,6 +583,45 @@ func normalizeWinLinkTarget(target string) (string, bool) {
 	return target, true
 }
 
+// stripWinExtendedPath removes Windows extended-length verbatim prefixes
+// (\\?\C:\... -> C:\... and \\?\UNC\host\share\... -> \\host\share\..., plus forward-slash equivalents)
+// while leaving non-DOS verbatim paths (such as \\?\Volume{GUID}\..., \\?\C:, \\?\C:rel, or \\?\UNC\?\...)
+// and Unix paths untouched.
+func stripWinExtendedPath(p string) string {
+	if len(p) < 6 {
+		return p
+	}
+	forward := false
+	var rest string
+	switch {
+	case strings.HasPrefix(p, `\\?\`):
+		rest = p[4:]
+	case strings.HasPrefix(p, `//?/`):
+		forward = true
+		rest = p[4:]
+	default:
+		return p
+	}
+	if len(rest) >= 4 && (strings.EqualFold(rest[:4], `unc\`) || strings.EqualFold(rest[:4], `unc/`)) {
+		unc := rest[4:]
+		slashed := strings.ReplaceAll(unc, `\`, `/`)
+		host, after, ok := strings.Cut(slashed, "/")
+		share, _, _ := strings.Cut(after, "/")
+		if !ok || host == "" || share == "" || share == "." || share == ".." ||
+			strings.HasPrefix(host, "?") || strings.HasPrefix(host, ".") {
+			return p
+		}
+		if forward {
+			return `//` + unc
+		}
+		return `\\` + strings.ReplaceAll(unc, "/", `\`)
+	}
+	if len(rest) >= 3 && isWinDriveLetter(rest[0]) && rest[1] == ':' && (rest[2] == '\\' || rest[2] == '/') {
+		return rest
+	}
+	return p
+}
+
 func splitPath(p string) []string {
 	return strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == filepath.Separator })
 }

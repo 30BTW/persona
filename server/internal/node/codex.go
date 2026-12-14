@@ -533,7 +533,7 @@ func readRolloutMeta(path string) (m rolloutMeta, whole bool) {
 		whole = true // complete JSON session_meta at EOF without trailing newline (consistent with readCodexOriginIn)
 	}
 	p := l.Payload
-	m = rolloutMeta{cwd: p.Cwd, valid: whole}
+	m = rolloutMeta{cwd: stripWinExtendedPath(p.Cwd), valid: whole}
 	if rolloutUUID(p.ID) {
 		m.threadID = p.ID
 	}

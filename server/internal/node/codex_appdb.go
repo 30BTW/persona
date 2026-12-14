@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -361,6 +362,8 @@ func readCodexThreads(ctx context.Context, db, where string) (map[string]codexAp
 		return nil, err
 	}
 	for _, r := range rows {
+		r.RolloutPath = stripWinExtendedPath(r.RolloutPath)
+		r.Cwd = stripWinExtendedPath(r.Cwd)
 		r.includeRunning = r.Originator == "codex-tui" || strings.TrimSpace(r.Source) == "cli"
 		byID[r.ID] = r
 	}
@@ -425,8 +428,8 @@ func readCodexAppProjects(home string) map[string]codexAppProject {
 	for _, r := range rows {
 		p := out[r.ID]
 		p.Name = r.Name
-		if r.Root != "" {
-			p.RootPaths = append(p.RootPaths, r.Root)
+		if root := stripWinExtendedPath(r.Root); root != "" {
+			p.RootPaths = append(p.RootPaths, root)
 		}
 		out[r.ID] = p
 	}
@@ -476,17 +479,27 @@ func codexAppThreadOfIn(src codexSource, pass *codexListPass) (codexAppThread, b
 }
 
 func sameOrCompressedRolloutPath(existingPath, rawPath, home, canonical string) bool {
+	existingPath = stripWinExtendedPath(existingPath)
+	rawPath = stripWinExtendedPath(rawPath)
+	home = stripWinExtendedPath(home)
+	canonical = stripWinExtendedPath(canonical)
 	if existingPath == "" || rawPath == "" {
 		return false
 	}
-	if existingPath == rawPath || (strings.HasSuffix(rawPath, ".jsonl") && existingPath == rawPath+".zst") {
+	samePath := func(a, b string) bool {
+		if runtime.GOOS == "windows" {
+			return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+		}
+		return a == b
+	}
+	if samePath(existingPath, rawPath) || (strings.HasSuffix(rawPath, ".jsonl") && samePath(existingPath, rawPath+".zst")) {
 		return true
 	}
 	cleanHome := filepath.Clean(home)
 	cleanRaw := filepath.Clean(rawPath)
-	if home != "" && canonical != "" && cleanHome != canonical && pathWithin(cleanRaw, cleanHome) && len(cleanRaw) >= len(cleanHome) {
+	if home != "" && canonical != "" && !samePath(cleanHome, canonical) && pathWithin(cleanRaw, cleanHome) && len(cleanRaw) >= len(cleanHome) {
 		canon := canonical + cleanRaw[len(cleanHome):]
-		if existingPath == canon || (strings.HasSuffix(canon, ".jsonl") && existingPath == canon+".zst") {
+		if samePath(existingPath, canon) || (strings.HasSuffix(canon, ".jsonl") && samePath(existingPath, canon+".zst")) {
 			return true
 		}
 	}
@@ -528,7 +541,8 @@ func (n *Node) registerCodexAppThreads(home string, pass *codexListPass) {
 			continue
 		}
 		if cur, known := existing[t.ID]; known {
-			if t.RolloutPath == "" || sameOrCompressedRolloutPath(cur.path, t.RolloutPath, home, canonical) {
+			if cur.path == stripWinExtendedPath(cur.path) &&
+				(t.RolloutPath == "" || sameOrCompressedRolloutPath(cur.path, t.RolloutPath, home, canonical)) {
 				continue
 			}
 		}

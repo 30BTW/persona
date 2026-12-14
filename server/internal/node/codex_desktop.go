@@ -330,7 +330,7 @@ func (a *codexAppState) project(thread, cwd string) (id, name string) {
 	best := ""
 	for pid, p := range a.projects {
 		for _, root := range p.RootPaths {
-			root = filepath.Clean(root)
+			root = filepath.Clean(stripWinExtendedPath(root))
 			if pathWithin(cwd, root) && len(root) > len(best) {
 				best, id, name = root, pid, p.Name
 			}
@@ -342,8 +342,10 @@ func (a *codexAppState) project(thread, cwd string) (id, name string) {
 // pathWithin: dir is root or under it (both clean). Windows paths do not tell case apart (the App and a rollout may
 // spell a drive or a folder differently), and a drive's root ends in its separator already.
 func pathWithin(dir, root string) bool {
+	dir = stripWinExtendedPath(dir)
+	root = stripWinExtendedPath(root)
 	if runtime.GOOS == "windows" {
-		dir, root = strings.ToLower(filepath.Clean(dir)), strings.TrimSuffix(strings.ToLower(root), `\`)
+		dir, root = strings.ToLower(filepath.Clean(dir)), strings.TrimSuffix(strings.ToLower(filepath.Clean(root)), `\`)
 	}
 	return dir == root || strings.HasPrefix(dir, root+string(filepath.Separator))
 }
@@ -385,6 +387,7 @@ func (a *codexAppState) folders() {
 		for id, p := range a.projects {
 			name := strings.TrimSpace(p.Name)
 			for _, r := range p.RootPaths {
+				r = stripWinExtendedPath(r)
 				if !filepath.IsAbs(r) {
 					continue
 				}
@@ -402,6 +405,7 @@ func (a *codexAppState) folders() {
 
 // folderKey: Windows paths do not tell case apart (see pathWithin).
 func folderKey(p string) string {
+	p = stripWinExtendedPath(p)
 	if runtime.GOOS == "windows" {
 		return strings.ToLower(p)
 	}

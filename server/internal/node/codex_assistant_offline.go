@@ -82,6 +82,7 @@ func (n *Node) resolvedCodexAssistantDir(id string, st sessionState, pass *codex
 }
 
 func (n *Node) checkAssistantDir(cwd string, manager *string) error {
+	cwd = stripWinExtendedPath(cwd)
 	if !filepath.IsAbs(cwd) || manager != nil && *manager == "" {
 		return errAssistantDirectoryUnverified
 	}
@@ -206,6 +207,7 @@ func (n *Node) verifiedCodexAssistantDir(id string, src codexSource, manager *st
 }
 
 func (n *Node) ownedCodexAssistantDir(cwd string, manager *string, pass *codexListPass) string {
+	cwd = stripWinExtendedPath(cwd)
 	if !filepath.IsAbs(cwd) || manager != nil && *manager == "" {
 		return ""
 	}

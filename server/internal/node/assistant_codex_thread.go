@@ -204,9 +204,10 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	if res.Thread.ID == "" {
 		return errors.New("no thread id")
 	}
+	threadPath := stripWinExtendedPath(res.Thread.Path)
 	sessionID := res.Thread.ID
 	if c.p.agent == "codex" && !resume && n.codices != nil {
-		sessionID = n.registerCodexAssistant(home, res.Thread.ID, res.Thread.Path)
+		sessionID = n.registerCodexAssistant(home, res.Thread.ID, threadPath)
 		if sessionID == "" {
 			return errCodexAssistantThreadUnresolved
 		}
@@ -246,8 +247,8 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 	c.p.mu.Lock()
 	c.p.id = sessionID
 	c.p.mu.Unlock()
-	if res.Thread.Path != "" {
-		n.paths[sessionID] = res.Thread.Path // Codex said so (CODEX_HOME may not be ~/.codex)
+	if threadPath != "" {
+		n.paths[sessionID] = threadPath // Codex said so (CODEX_HOME may not be ~/.codex)
 		if n.pathsAt == nil {
 			n.pathsAt = map[string]time.Time{}
 		}

@@ -478,13 +478,14 @@ func (n *Node) prepareCodexEffort(ctx context.Context, launch host.Launcher, arg
 			return nil, nil
 		}
 	}
-	t.public = n.registerCodex(c.spec.Home, t.raw, reply.Thread.Path)
+	threadPath := stripWinExtendedPath(reply.Thread.Path)
+	t.public = n.registerCodex(c.spec.Home, t.raw, threadPath)
 	if t.public == "" || n.codexBlocked(t.public) {
 		return nil, nil
 	}
 	c.mu.Lock()
 	thread := c.threads[t.raw]
-	thread.id, thread.publicID, thread.cwd, thread.path = t.raw, t.public, cwd, reply.Thread.Path
+	thread.id, thread.publicID, thread.cwd, thread.path = t.raw, t.public, cwd, threadPath
 	thread.model, thread.effort, thread.joined, thread.status = reply.Model, effort, true, proto.StatusDone
 	thread.serviceTier = tier
 	thread.created = time.Now()

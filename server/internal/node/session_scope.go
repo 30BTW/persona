@@ -51,9 +51,9 @@ func sessionScopePath(p string) string {
 }
 
 func sessionScopePathIn(p string, pass *codexListPass) string {
-	p = filepath.Clean(p)
+	p = filepath.Clean(stripWinExtendedPath(p))
 	if real, err := pass.evalSymlinks(p); err == nil {
-		return real
+		return stripWinExtendedPath(real)
 	}
 	parent := filepath.Dir(p)
 	if parent == p {
@@ -121,10 +121,10 @@ func scopeTranscriptCwd(reader io.Reader) string {
 		}
 		if json.Unmarshal(line, &header) == nil {
 			if header.Cwd != "" {
-				return header.Cwd
+				return stripWinExtendedPath(header.Cwd)
 			}
 			if (header.Type == "session_meta" || header.Type == "turn_context") && header.Payload.Cwd != "" {
-				return header.Payload.Cwd
+				return stripWinExtendedPath(header.Payload.Cwd)
 			}
 		}
 		if err != nil {
