@@ -107,6 +107,14 @@ internal fun ChatDeliveryBanner(
                     color = PersonaTheme.palette.cautionText,
                 )
             }
+            summary.backgroundBlocked?.let { blocked ->
+                DeliveryBannerBackgroundBlockedSection(
+                    message = blocked,
+                    busy = blocked.id in busyIds,
+                    canSend = canSend,
+                    onAction = onAction,
+                )
+            }
             if (summary.expired.isNotEmpty()) {
                 Column(
                     Modifier.fillMaxWidth().testTag("chat-delivery-banner-expired"),
@@ -183,7 +191,37 @@ private fun DeliveryBannerExpiredRow(
     }
 }
 
-/** Runs Retry/Resend or Delete/Ignore for one undelivered message with optimistic edit and authoritative reload. */
+@Composable
+private fun DeliveryBannerBackgroundBlockedSection(
+    message: UndeliveredMessage,
+    busy: Boolean,
+    canSend: Boolean,
+    onAction: ((UndeliveredMessage, DeliveryAction) -> Unit)?,
+) {
+    Column(
+        Modifier.fillMaxWidth().testTag("chat-delivery-banner-background-blocked"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+    ) {
+        Text(
+            backgroundBlockerStatusText(message),
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = PersonaTheme.type.caption,
+            color = PersonaTheme.palette.cautionText,
+        )
+        if (onAction != null && DeliveryAction.StopBackgroundAndSend.available(canSend)) {
+            JButton(
+                kind = JButtonKind.Secondary,
+                size = JButtonSize.Small,
+                text = stringResource(R.string.chat_undelivered_stop_background_and_send),
+                onClick = { onAction(message, DeliveryAction.StopBackgroundAndSend) },
+                enabled = !busy,
+                modifier = Modifier.testTag("chat-delivery-stop-background-${message.id}"),
+            )
+        }
+    }
+}
+
+/** Runs Retry/Resend, Delete/Ignore, or StopBackgroundAndSend for one undelivered message with optimistic edit and authoritative reload. */
 internal fun runUndeliveredAction(
     session: Session?,
     service: ChatActions?,
@@ -200,6 +238,7 @@ internal fun runUndeliveredAction(
 ) {
     val target = session ?: return
     service ?: return
+    if (action !in setOf(DeliveryAction.Retry, DeliveryAction.Delete, DeliveryAction.StopBackgroundAndSend)) return
     if (message.id in busyState.value) return
     val before = editsState.value[message.id]?.before ?: message
     busyState.value = busyState.value + message.id
@@ -221,6 +260,35 @@ internal fun runUndeliveredAction(
                     service.deleteUndelivered(target, message.id)
                     editsState.value = editsState.value + (message.id to UndeliveredEdit(before, null))
                 }
+                DeliveryAction.StopBackgroundAndSend -> {
+                    service.stopBackgroundAndSendUndelivered(target, message.id)
+                    val cleared = buildMap {
+                        putAll(editsState.value)
+                        val affected = buildList {
+                            add(message)
+                            target.undelivered.orEmpty().forEach { row ->
+                                if (row.id != message.id && row.isBackgroundBlocked) add(row)
+                            }
+                        }
+                        for (row in affected) {
+                            val original = editsState.value[row.id]?.before ?: row
+                            put(
+                                row.id,
+                                UndeliveredEdit(
+                                    before = original,
+                                    shown = row.copy(
+                                        state = "waiting",
+                                        blocker = null,
+                                        backgroundTasks = emptyList(),
+                                        backgroundTasksCount = 0,
+                                        error = null,
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                    editsState.value = cleared
+                }
                 else -> return@launch
             }
         } catch (e: CancellationException) {
@@ -230,10 +298,13 @@ internal fun runUndeliveredAction(
                 onNotice(res.getString(R.string.chat_undelivered_action_failed, operationFeedback(e).text.resolve(res)))
             }
         } finally {
-            // Summary rows omit undelivered. Reload the complete row even when rev and receipts are unchanged.
-            try { refreshDetail() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
-            try { refreshSessions() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
-            busyState.value = busyState.value - message.id
+            try {
+                // Summary rows omit undelivered. Reload the complete row even when rev and receipts are unchanged.
+                try { refreshDetail() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+                try { refreshSessions() } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+            } finally {
+                busyState.value = busyState.value - message.id
+            }
         }
     }
 }

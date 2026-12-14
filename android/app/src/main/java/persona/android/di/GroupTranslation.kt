@@ -254,6 +254,8 @@ internal fun ChatActions.inGroup(names: GroupNames): ChatActions {
             source.retryUndelivered(names.rawSession(session), messageId)
         override suspend fun deleteUndelivered(session: Session, messageId: String) =
             source.deleteUndelivered(names.rawSession(session), messageId)
+        override suspend fun stopBackgroundAndSendUndelivered(session: Session, messageId: String) =
+            source.stopBackgroundAndSendUndelivered(names.rawSession(session), messageId)
         override suspend fun info(session: Session) = source.info(names.rawSession(session))
         override suspend fun completeRow(session: Session) = source.completeRow(names.rawSession(session))?.let(names::session)
         override suspend fun completeRow(session: Session, includeArchived: Boolean) =

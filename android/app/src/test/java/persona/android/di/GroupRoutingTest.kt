@@ -474,12 +474,26 @@ class GroupRoutingTest {
             override suspend fun deleteUndelivered(session: Session, messageId: String) {
                 calls += "delete ${session.key.path} $messageId"
             }
+            override suspend fun stopBackgroundAndSendUndelivered(session: Session, messageId: String) {
+                calls += "stop-bg ${session.key.path} $messageId"
+            }
         }
         val wrapped = source.inGroup(other)
         val merged = Session("macbook~g0a1b2c3d", "conversation")
         wrapped.retryUndelivered(merged, "message")
         wrapped.deleteUndelivered(merged, "message")
-        assertEquals(listOf("retry macbook/conversation message", "delete macbook/conversation message"), calls)
+        wrapped.stopBackgroundAndSendUndelivered(merged, "message")
+        val routed = routedChatActions(lookup = { if (it == merged.machineId) wrapped else null })
+        routed.stopBackgroundAndSendUndelivered(merged, "message-2")
+        assertEquals(
+            listOf(
+                "retry macbook/conversation message",
+                "delete macbook/conversation message",
+                "stop-bg macbook/conversation message",
+                "stop-bg macbook/conversation message-2",
+            ),
+            calls,
+        )
     }
 
     @Test fun continuingAGroupedStartUsesRawIdsAndNamespacesTheReturnedRow() = runBlocking<Unit> {

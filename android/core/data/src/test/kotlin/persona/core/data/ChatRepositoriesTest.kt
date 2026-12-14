@@ -831,11 +831,17 @@ class ChatRepositoriesTest {
         backgroundScope.launch { repository.observe(key).collect { snapshot = it } }
         runCurrent()
         suspend fun event(event: ServerEvent) { connection.events.emit(event); runCurrent() }
+        val stopped = mutableListOf<Pair<String, String>>()
         val actions = repository.trackActions(object : ChatActions {
             override suspend fun isMuted(session: Session) = false
             override suspend fun execute(session: Session, action: ChatAction) = ChatActionResult.Done
             override suspend fun verify(session: Session, action: ChatAction) = ChatActionResult.Done
+            override suspend fun stopBackgroundAndSendUndelivered(session: Session, messageId: String) {
+                stopped += session.key.path to messageId
+            }
         })
+        actions.stopBackgroundAndSendUndelivered(working, "msg-bg")
+        assertEquals(listOf("${key.path}" to "msg-bg"), stopped)
         event(SessionsEvent(key.machineId, emptyList()))
         assertTrue(snapshot.ended)
         // Resume (#4986) lists the same id again.

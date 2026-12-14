@@ -90,6 +90,13 @@ interface ChatActions {
         throw UnsupportedOperationException("Kept message deletion unavailable")
 
     /**
+     * Stop running background tasks or monitors holding back a kept assistant message and send it immediately
+     * (POST …/assistant/conversations/{id}/undelivered/{msg}/stop-background-and-send).
+     */
+    suspend fun stopBackgroundAndSendUndelivered(session: Session, messageId: String): Unit =
+        throw UnsupportedOperationException("Stop background tasks and send unavailable")
+
+    /**
      * "Branch to new chat" (#2137, POST …/fork): the node copies the conversation up to the end of [atItemId]'s turn (a reply's
      * transcript item, `<uuid>#<n>`) into a new session on the same machine; returns its session id. Only for
      * `Session.canFork`. Not idempotent: a failure is reported, never retried.

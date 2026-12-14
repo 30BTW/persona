@@ -363,6 +363,77 @@ class HttpChatActionsTest {
         }
     }
 
+    @Test fun stopBackgroundAndSendUndeliveredEncodesPathForwardsManagerHeaderAndPropagatesErrors() = runBlocking {
+        MockWebServer().use { server ->
+            val http = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
+            val actions = HttpChatActions(
+                slowRequest = { path, method, body ->
+                    http.newCall(Request.Builder().url(server.url(path)).method(method, body).build()).execute()
+                },
+                request = { path, method, body ->
+                    http.newCall(Request.Builder().url(server.url(path)).method(method, body).build()).execute()
+                },
+                slowRequestWithHeaders = { path, method, body, headers ->
+                    val builder = Request.Builder().url(server.url(path)).method(method, body)
+                    headers.forEach { (k, v) -> builder.header(k, v) }
+                    http.newCall(builder.build()).execute()
+                },
+            )
+            val session = Session(machineId = "machine", sessionId = "conversation/with#separator", assistant = true, manager = "work")
+            val messageId = "message/with#separator"
+
+            // 200 OK with explicit manager header and URL-encoded path segments.
+            server.enqueue(MockResponse().setBody("""{"ok":true,"stopped_tasks":2}"""))
+            actions.stopBackgroundAndSendUndelivered(session, messageId)
+            val okReq = server.takeRequest()
+            assertEquals("POST", okReq.method)
+            assertEquals(
+                "/api/v1/assistant/conversations/conversation%2Fwith%23separator/undelivered/message%2Fwith%23separator/stop-background-and-send",
+                okReq.path,
+            )
+            assertEquals("{}", okReq.body.readUtf8())
+            assertEquals("work", okReq.getHeader(ManagerHeader))
+
+            // Default manager (null) omits explicit X-Persona-Manager header.
+            server.enqueue(MockResponse().setBody("""{"ok":true,"stopped_tasks":1}"""))
+            actions.stopBackgroundAndSendUndelivered(session.copy(manager = null), "msg-1")
+            val defaultReq = server.takeRequest()
+            assertEquals("/api/v1/assistant/conversations/conversation%2Fwith%23separator/undelivered/msg-1/stop-background-and-send", defaultReq.path)
+            assertNull(defaultReq.getHeader(ManagerHeader))
+
+            // Older hub 404 / 405 and 409 conflict propagate HubFailure with status and hub error text.
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"not found"}"""))
+            val notFound = runCatching { actions.stopBackgroundAndSendUndelivered(session, "msg-1") }.exceptionOrNull() as HubFailure
+            assertEquals(404, notFound.status)
+            server.takeRequest()
+
+            server.enqueue(MockResponse().setResponseCode(405).setBody("""{"error":"method not allowed"}"""))
+            val notAllowed = runCatching { actions.stopBackgroundAndSendUndelivered(session, "msg-1") }.exceptionOrNull() as HubFailure
+            assertEquals(405, notAllowed.status)
+            server.takeRequest()
+
+            server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"No background tasks are blocking this message"}"""))
+            val conflict = runCatching { actions.stopBackgroundAndSendUndelivered(session, "msg-1") }.exceptionOrNull() as HubFailure
+            assertEquals(409, conflict.status)
+            assertEquals("No background tasks are blocking this message", conflict.message)
+            server.takeRequest()
+            assertEquals(5, server.requestCount)
+        }
+
+        // CancellationException is never swallowed.
+        val cancelling = HttpChatActions(
+            slowRequest = { _, _, _ -> throw kotlinx.coroutines.CancellationException("cancelled") },
+            request = { _, _, _ -> error("unexpected") },
+        )
+        val cancelled = try {
+            cancelling.stopBackgroundAndSendUndelivered(Session("m", "s", assistant = true), "msg-1")
+            false
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            true
+        }
+        assertTrue(cancelled)
+    }
+
     @Test fun attachPostsToTheSessionAndVerifiesTheAttachedFlag() = runBlocking {
         MockWebServer().use { server ->
             val actions = actions(server)

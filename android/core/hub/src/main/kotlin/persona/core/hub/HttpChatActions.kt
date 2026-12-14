@@ -178,6 +178,18 @@ class HttpChatActions internal constructor(
         }
     }
 
+    override suspend fun stopBackgroundAndSendUndelivered(session: Session, messageId: String) {
+        require(session.sessionId.isNotBlank() && messageId.isNotBlank())
+        val body = buildJsonObject { }.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        val path = api("assistant", "conversations", session.sessionId, "undelivered", messageId, "stop-background-and-send")
+        val headers = session.manager?.trim()?.takeIf(String::isNotEmpty)?.let { mapOf(ManagerHeader to it) } ?: emptyMap()
+        // Stopping background tasks on the node can take up to 30 s (`HandleStopAndSend`): use the slow read timeout.
+        val response = if (headers.isNotEmpty()) slowWithHeaders(path, "POST", body, headers) else slow(path, "POST", body)
+        response.use {
+            if (!it.isSuccessful) throw HubFailure.from(it)
+        }
+    }
+
     override suspend fun fork(session: Session, atItemId: String): String {
         val body = buildJsonObject { put("at_item_id", atItemId) }
         return request(api("sessions", session.machineId, session.sessionId, "fork"), "POST",
