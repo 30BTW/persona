@@ -48,7 +48,7 @@ func (r *readsConn) CallJSON(_ context.Context, name string, _ json.RawMessage) 
 // and the same answer again brings nothing new. A tool without a JSON answer is still text, a snapshot only.
 func TestBuiltinReadToolsFollowItemByItem(t *testing.T) {
 	gh := func(f string) string {
-		return filepath.Join("..", "modules", "github", "testdata", "readjson", f+".json")
+		return filepath.Join("..", "..", "extensions", "github", "program", "testdata", "readjson", f+".json")
 	}
 	im := func(f string) string {
 		return filepath.Join("..", "connector", "conformance", "imessagetest", "testdata", "readjson", f+".json")

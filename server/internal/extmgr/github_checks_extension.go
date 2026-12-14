@@ -34,7 +34,7 @@ func (h *Manager) publicGitHub(ctx context.Context) connector.Connector {
 		return nil
 	}
 	c := h.connectors.Get("github")
-	if c == nil || !githubChecksPublicHost(c) {
+	if c == nil || !h.githubExtensionPublicHost(c) {
 		return nil
 	}
 	return c
@@ -66,8 +66,7 @@ type githubSnapshotV1 struct {
 	} `json:"statuses"`
 }
 
-// PRChecks accepts only the versioned snapshot, with the same validation and
-// fingerprint for an in-process reader and an installed connector.
+// PRChecks accepts only the versioned snapshot from the active connector.
 func (h *Manager) PRChecks(ctx context.Context, repo string, number int) (githubwire.PRCheckSnapshot, time.Time, bool, error) {
 	c := h.publicGitHub(ctx)
 	if c == nil || number <= 0 || !githubwire.ValidRepo(repo) {
@@ -122,14 +121,8 @@ func (h *Manager) PRChecks(ctx context.Context, repo string, number int) (github
 	return result, reset, true, nil
 }
 
-// ReadJSON opts in by handling the exact versioned name. A remote read
-// tool must advertise that name explicitly. Never parse github_checks prose.
+// Only use the advertised, versioned read tool. Never parse github_checks prose.
 func callSnapshot(ctx context.Context, tools connector.ReadTools, args json.RawMessage) (string, bool, error) {
-	if reader, ok := tools.(connector.ReadJSON); ok {
-		if raw, handled, err := reader.CallJSON(ctx, githubSnapshotTool, args); handled || err != nil {
-			return string(raw), true, err
-		}
-	}
 	for _, tool := range tools.Tools() {
 		if tool.Name == githubSnapshotTool {
 			text, err := tools.Call(ctx, githubSnapshotTool, args)
@@ -179,12 +172,6 @@ func (h *Manager) GitHubConnected(ctx context.Context) bool {
 	if registered == nil {
 		return false
 	}
-	if c, builtin := registered.(githubwire.Connector); builtin {
-		return c.Status(ctx).State == connector.StateOK
-	}
-	if !h.githubExtensionPublicHost(registered) {
-		return false
-	}
 	if _, ok := connector.As[connector.Accounts](registered); !ok {
 		return false
 	}
@@ -199,13 +186,6 @@ func (h *Manager) GitHubGet(ctx context.Context, path string, out any) (bool, er
 	registered := h.publicGitHub(ctx)
 	if registered == nil {
 		return false, nil
-	}
-	if c, builtin := registered.(githubwire.Connector); builtin {
-		if c.Status(ctx).State != connector.StateOK {
-			return false, nil
-		}
-		_, err := c.Get(ctx, path, out)
-		return true, err
 	}
 	return h.githubExtensionGet(ctx, registered, path, out)
 }
@@ -410,9 +390,6 @@ func (h *Manager) githubExtAPIRoot() string {
 }
 
 func (h *Manager) githubExtensionGet(ctx context.Context, registered connector.Connector, path string, out any) (bool, error) {
-	if !h.githubExtensionPublicHost(registered) {
-		return false, nil
-	}
 	if _, ok := connector.As[connector.Accounts](registered); !ok {
 		return false, nil
 	}

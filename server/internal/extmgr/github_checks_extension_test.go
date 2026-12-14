@@ -95,7 +95,7 @@ func TestGitHubSnapshotExtensionRateLimit(t *testing.T) {
 }
 
 // standaloneGitHubConnector models an installed standalone GitHub extension (like github 0.5.3 / *proc.Conn):
-// it does NOT implement githubwire.Connector, exposes only prose read tools, and reports status + auth source.
+// it exposes only prose read tools, and reports status + auth source.
 type standaloneGitHubConnector struct {
 	mu      sync.Mutex
 	host    string
@@ -208,9 +208,6 @@ func TestGitHubExtensionGetAndConnectedDeviceFlow(t *testing.T) {
 	h.githubExt.apiRoot = srv.URL
 
 	ext := &standaloneGitHubConnector{auth: serve.AuthView{Source: githubwire.SourceDevice}}
-	if _, builtin := any(ext).(githubwire.Connector); builtin {
-		t.Fatal("fixture must not implement built-in githubwire.Connector")
-	}
 	if err := h.connectors.Add(ext); err != nil {
 		t.Fatal(err)
 	}

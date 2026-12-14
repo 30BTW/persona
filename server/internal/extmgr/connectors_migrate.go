@@ -4,12 +4,11 @@ import (
 	"context"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
-	"github.com/nwverse/persona/server/internal/extmgr/githubport"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/imessagewire"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 // A plugin may take over one of the hub's own connectors while it moves out of the hub (connector.MigratableConnectors:
@@ -31,41 +30,19 @@ func (h *Manager) yieldOwnConnector(id string) {
 		return
 	}
 	h.migrated.Store(id, own)
-	if _, builtin := own.(githubwire.Connector); builtin {
-		h.connectors.RemoveAndWait(id)
-	} else {
-		h.connectors.Remove(id)
-	}
+	h.connectors.Remove(id)
 	h.logf("connector %s: a plugin takes it over", id)
 }
 
 // restoreOwnConnector puts the hub's own connector id back (the plugin's is gone, or could not be added).
 // The caller holds connectorChange(id).mu.
 func (h *Manager) restoreOwnConnector(id string) {
-	// A standard installation has its own rollback target. Never fill a
-	// disabled slot or the gap between processes with the legacy worker.
-	if id == githubwire.ID && h.standardGitHub() {
-		return
-	}
 	v, ok := h.migrated.LoadAndDelete(id)
-	if h.connectors.Get(id) != nil {
+	if !ok || h.connectors.Get(id) != nil {
 		return
 	}
 	ctx := context.Background()
-	if !ok {
-		if id == githubwire.ID {
-			// An extension could already own the slot when the GitHub module was enabled.
-			h.addGitHubConnectorLocked(ctx, githubport.Factory(h.modules()), h.connectorChange(id))
-		}
-		return
-	}
 	own := v.(connector.Connector)
-	if _, builtin := own.(githubwire.Connector); builtin && githubport.Factory(h.modules()) == nil {
-		return
-	}
-	if r, ok := own.(interface{ Reload() }); ok {
-		r.Reload() // the plugin's may have signed in or out under the same id
-	}
 	cs, readErr := h.readConnectorSettings(ctx)
 	if readErr != nil {
 		h.logf("connectors: settings: %v", readErr)
@@ -74,10 +51,6 @@ func (h *Manager) restoreOwnConnector(id string) {
 	if err := h.addConnector(own); err != nil {
 		h.logf("connector %s: back to the hub's own: %v", id, err)
 		return
-	}
-	// The user's switches and settings as they are now (changed while the plugin's held the id), and GitHub's source.
-	if id == githubwire.ID {
-		h.restoreGitHubSource(ctx)
 	}
 	h.restoreConnectorPreferences(own, cs, readErr, h.connectorChange(id))
 	h.logf("connector %s: back to the hub's own", id)
@@ -111,8 +84,9 @@ func (h *Manager) removeExtensionConnector(id string) {
 func (h *Manager) hasOwnConnector(id string) bool {
 	// A compiled GitHub module keeps the shared sign-in and preferences across an extension uninstall
 	// even when the module is switched off and the registry slot is empty.
-	if id == githubwire.ID && githubport.Factory(moduleswitch.Set{}) != nil {
-		return true
+	if id == githubwire.ID {
+		_, compiled := builtinext.LookupProgram(id)
+		return compiled
 	}
 	if _, ok := h.migrated.Load(id); ok {
 		return true

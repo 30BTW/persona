@@ -16,7 +16,7 @@ PERSONA_HOME) is read. The hub starts the persona-manager beside it, as an insta
   that extension's route (/api/v1/extensions/<id>/-/assistant-data) answers 404;
 - every device command a module's node half provides (commandport.AddCommand in server/internal/modules/all/node) is
   an unknown subcommand of personad and persona-node, and their usage does not list it;
-- every connector a module registers on every hub (its port provided in server/internal/modules/all, ALWAYS_CONNECTORS)
+- every connector a module registers on every hub (registered in server/internal/modules/all, ALWAYS_CONNECTORS)
   is not in /api/v1/connectors?all=1, and its route (/api/v1/connectors/<id>/auth) answers 404;
 - every built-in extension a connector module adds (MODULE_EXTENSIONS) is not in /api/v1/extensions, and the routes
   a module serves through its seam (MODULE_ROUTES: mail, recording) answer 404;
@@ -121,9 +121,8 @@ def node_commands():
                        by_module("internal/modules/all/node", r'commandport\.AddCommand\([^"]*"([^"]+)"'))
 
 
-# The connector modules whose connector the manager registers on every hub, unconfigured too: the port the composition
-# root provides (server/internal/modules/all) and the connector's id.
-ALWAYS_CONNECTORS = {"githubport": "github"}
+# Standard programs that expose a connector and its account route on first start.
+ALWAYS_CONNECTORS = {"github": "github"}
 # The connector modules that add a built-in extension of the extension manager's (its settings form), by port.
 MODULE_EXTENSIONS = {"imessageport": "imessage"}
 
@@ -272,8 +271,8 @@ def check_kept(base, token, module_on, home=None):
 
 
 def module_connectors():
-    """The always-registered connectors the built-in modules provide: <port>.Provide(…) in modules/all."""
-    return by_module("internal/modules/all", r"\b(\w+port)\.Provide\(", ALWAYS_CONNECTORS)
+    """Standard connectors registered by the tagged composition root."""
+    return by_module("internal/modules/all", r'builtinext\.RegisterStandard\([^}]*?Module:\s*"([^"]+)"', ALWAYS_CONNECTORS)
 
 
 def module_extensions():
@@ -282,8 +281,9 @@ def module_extensions():
 
 
 def module_ids():
-    """Every built-in module's id: the directories of server/internal/modules with a module.json."""
-    return sorted(p.parent.name for p in (SERVER / "internal/modules").glob("*/module.json"))
+    """Include connector modules whose metadata lives in the composition root."""
+    manifests = {p.parent.name for p in (SERVER / "internal/modules").glob("*/module.json")}
+    return sorted(manifests | module_connectors().keys())
 
 
 def opt_in_ids():

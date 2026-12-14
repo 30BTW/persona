@@ -19,7 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/cliport"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/extmgr/githubport"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/imessagewire"
@@ -808,13 +807,6 @@ func (h *Manager) registerConnectors() {
 	if h.mail != nil {
 		if err := h.addConnector(mailConnector{h}); err != nil {
 			h.logf("mail connector: %v", err)
-		}
-	}
-	// GitHub on every hub that has its module (githubport): hub.json's github.auth.from_machine reads that computer's
-	// gh login; without it (or before it) the user signs in from the app with the device flow.
-	if factory := githubport.Factory(h.modules()); factory != nil && !h.standardGitHub() {
-		if err := h.addConnector(h.newGitHubConnector(context.Background(), factory)); err != nil {
-			h.logf("github connector: %v", err)
 		}
 	}
 	// lark-cli is a separate source from the optional Lark gateway extension. It

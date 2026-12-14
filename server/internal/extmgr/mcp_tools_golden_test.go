@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/subscriptions"
 )
@@ -70,13 +70,13 @@ func TestGoldenConnectorTools(t *testing.T) {
 	register()
 	golden(t, "connector_tools.assistant", show(true))
 	golden(t, "connector_tools.agent", show(false))
-	// With GitHub signed in: its read tools, for the assistant only.
-	withoutGitHub(h) // every manager registers a GitHub, signed out until the user signs in
-	if err := h.addConnector(signedInGitHub{newTestGitHub(t, githubwire.Config{}, "Mac", nil).(fullGitHub)}); err != nil {
-		t.Fatal(err)
+	if _, ok := builtinext.LookupProgram("github"); ok {
+		if err := h.addConnector(signedInGitHub(t)); err != nil {
+			t.Fatal(err)
+		}
+		golden(t, "connector_tools.assistant_with_github", show(true))
+		golden(t, "connector_tools.agent", show(false))
 	}
-	golden(t, "connector_tools.assistant_with_github", show(true))
-	golden(t, "connector_tools.agent", show(false))
 	// With iMessage handed to Persona (the switch is on by default): its read tools too.
 	register()
 	if err := h.addConnector(newTestIMessage(t)); err != nil {
@@ -84,39 +84,6 @@ func TestGoldenConnectorTools(t *testing.T) {
 	}
 	golden(t, "connector_tools.assistant_with_imessage", show(true))
 	golden(t, "connector_tools.agent", show(false))
-}
-
-// withoutGitHub leaves the registered connectors but GitHub (the test adds one of its own).
-func withoutGitHub(h *Manager) {
-	r := connector.NewRegistry(nil)
-	for _, c := range h.connectors.All() {
-		if c.ID() != "github" {
-			_ = r.Add(c)
-		}
-	}
-	h.connectors = r
-}
-
-type fullGitHub interface {
-	githubwire.Connector
-	connector.ReadTools
-	connector.ReadJSON
-	connector.RefActions
-	connector.Recaller
-	connector.Events
-	connector.Inbox
-	connector.InboxSettler
-	connector.Archive
-	connector.Login
-	connector.Threads
-	connector.Machines
-}
-
-// signedInGitHub is the module's GitHub connector, always signed in.
-type signedInGitHub struct{ fullGitHub }
-
-func (signedInGitHub) Status(context.Context) connector.Status {
-	return connector.Status{State: connector.StateOK}
 }
 
 func assertNoEmptyToolEnums(t *testing.T, tools []proto.Tool) {

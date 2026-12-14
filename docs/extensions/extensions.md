@@ -6557,21 +6557,24 @@ Once the built-in is removed, hubs without the extension have no Telegram connec
 
 ## GitHub: from hub to extension (#2830)
 
-The GitHub connector is moving to extension `github` in official repo `nwverse/persona-extensions`, like Lark (`docs/plans/plan-extensions.md` ("Step 3")): `github` is in `connector.MigratableConnectors`,
-so an installed, enabled extension replaces the hub's own connector; disabling, uninstalling or failure to start restores the hub's. Hubs without the extension behave as before. The id stays, preserving login (device-code token in `connector_secrets`),
-Inbox, knowledge base `github-*` sessions, switches, options and mutes; uninstalling the extension **does not delete** these (the hub's connector still needs them, `hasOwnConnector`).
+The built-in GitHub connector and the signed official package now run the same standard program
+(`server/extensions/github`, #31852). An upgrade or rollback stops and drains the current program
+before starting the next one. Disabling the module or the installation leaves the connector stopped.
+See [Core and modules](../architecture/core-and-modules.md) for the build tags and registration.
 
-- **Login source**: the user's choice remains in hub setting `github_auth` (manager.json `github.auth.from_machine` if unset), passed to the extension after every start via `connector.auth.set`;
-  for a computer's gh login, the extension calls `connector.credentials.gh_token` (`gh_login` permission). `GET/PUT /api/v1/connectors/github/auth` stays unchanged: the hub's own connector queries computers and gh sign-ins (even while sidelined),
-  the extension answers source choice and token scopes (`connector.auth.get`), no app changes needed.
-- **Settings**: app-edited Inbox settings (`options.*`) remain on the hub by id, passed back after every extension start; unedited settings initially use the hub's own copy (including manager.json `github.inbox`).
-  manager.json `github.proxy` and `github.auth.host` migrate on first takeover into extension `proxy` and `host` (once only, never overwriting user input, `github.migrated_to_extension`).
-- Hub code reading the GitHub account (avatar tiers) should use connector status, not concrete types. Today it reads only the hub's own connector (#6077).
-- Still undone: remove the hub's own GitHub connector (separate issue after a period of real-hub validation).
+The Manager owns the selected source (`github_auth`) and the existing
+`GET/PUT /api/v1/connectors/github/auth` route. It checks computer logins for the owner and gives the
+program access only to the selected computer and host, subject to the `gh_login` grant. Login, Inbox,
+archive, subscriptions and sent records keep their `github` identity. The Manager replays the selected source
+and connector preferences before polling. It imports legacy `github.proxy` and `github.auth.host` once
+per install and respects subsequent edits. The program answers `connector.auth.get` and reports its
+account through connector status.
 
 ### Validating the takeover on a real hub (#6062)
 
-Before the hub's own GitHub connector is removed, run this on a real hub, against the latest personad and the latest `github` extension. Record both versions. Every case passing means the separate removal issue can start. The known bugs referenced below (#6077, #6107) must be fixed first and their checks run again. Where a case says "record", write down what happened; if it differs from what is expected, file an issue.
+The following checklist documents the historical migration from the in-process connector.
+Its fallback steps apply only to those older builds. For current upgrades, use the signed package
+and rollback tests in `server/internal/extmgr/github_handoff_test.go`.
 
 The cases run in order, and each starts from the state the one before leaves. Where a case changes something the next ones rely on, it ends with a step putting it back.
 

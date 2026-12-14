@@ -1,3 +1,5 @@
+//go:build !persona_without_github && !persona_core_only
+
 package extmgr
 
 import (
@@ -10,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connector/conformance/githubtest"
+	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/githubwire"
 )
 
@@ -20,7 +24,7 @@ func TestGitHubChecksUsesOnlyTheWatchedHost(t *testing.T) {
 	}{
 		{"", true}, {"GITHUB.COM", true}, {"github.example.com", false},
 	} {
-		c := newTestGitHub(t, githubwire.Config{Auth: githubwire.AuthConfig{Host: tc.host}}, "", nil)
+		c := proc.New(proc.Config{ID: "github", Manifest: connector.Manifest{Capabilities: []connector.Capability{connector.CapStatus}, Hosts: []string{githubAuthHost(tc.host)}}})
 		if got := githubChecksPublicHost(c); got != tc.allowed {
 			t.Errorf("host %q allowed %v, want %v", tc.host, got, tc.allowed)
 		}
@@ -30,6 +34,11 @@ func TestGitHubChecksUsesOnlyTheWatchedHost(t *testing.T) {
 func TestGitHubChecksDoesNotQueryOtherHost(t *testing.T) {
 	var otherCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Local service discovery probes the server root without credentials.
+		if r.Method == http.MethodGet && r.URL.Path == "/" && r.Header.Get("Authorization") == "" {
+			http.NotFound(w, r)
+			return
+		}
 		if r.URL.Path == "/user" {
 			_, _ = w.Write([]byte(`{"login":"tester"}`))
 			return
@@ -40,10 +49,9 @@ func TestGitHubChecksDoesNotQueryOtherHost(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := newTestGitHub(t, githubwire.Config{Auth: githubwire.AuthConfig{Host: "github.example.com", FromMachine: "box"}, APIRoot: server.URL}, "box", func(context.Context, string) (string, error) { return "fake-token", nil })
-	go c.Run(ctx)
-	waitLong(t, "GitHub connector sign-in", func() bool { return c.Status(ctx).State == connector.StateOK })
+	c := githubtest.Open(t, server.URL)
 	h := newTestManager(t)
+	h.cfg.GitHub = &githubwire.Config{Auth: githubwire.AuthConfig{Host: "github.example.com"}}
 	h.connectors = connector.NewRegistry(nil)
 	if err := h.connectors.Add(c); err != nil {
 		t.Fatal(err)
@@ -54,13 +62,18 @@ func TestGitHubChecksDoesNotQueryOtherHost(t *testing.T) {
 	}
 }
 
-// Both the in-process and installed connector must go through snapshot v1,
+// The standard program must go through snapshot v1,
 // including the host's validation and stable check identity.
 func TestPRChecksVersionedReaderParity(t *testing.T) {
 	const head = "0123456789abcdef0123456789abcdef01234567"
 	var limited atomic.Bool
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Local service discovery probes the server root without credentials.
+		if r.Method == http.MethodGet && r.URL.Path == "/" && r.Header.Get("Authorization") == "" {
+			http.NotFound(w, r)
+			return
+		}
 		if r.URL.Path == "/user" {
 			_, _ = w.Write([]byte(`{"login":"tester"}`))
 			return
@@ -87,10 +100,7 @@ func TestPRChecksVersionedReaderParity(t *testing.T) {
 	defer upstream.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c := newTestGitHub(t, githubwire.Config{Auth: githubwire.AuthConfig{FromMachine: "box"}, APIRoot: upstream.URL}, "box",
-		func(context.Context, string) (string, error) { return "example-token", nil })
-	go c.Run(ctx)
-	waitLong(t, "GitHub sign-in", func() bool { return c.Status(ctx).State == connector.StateOK })
+	c := githubtest.Open(t, upstream.URL)
 	h := newTestManager(t)
 	h.connectors = connector.NewRegistry(nil)
 	if err := h.connectors.Add(c); err != nil {

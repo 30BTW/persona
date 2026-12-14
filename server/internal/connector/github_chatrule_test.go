@@ -12,10 +12,8 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/extmgr/githubport"
+	"github.com/nwverse/persona/server/internal/connector/conformance/githubtest"
 	_ "github.com/nwverse/persona/server/internal/modules/all"
-	"github.com/nwverse/persona/server/internal/modules/github/githubtest"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 // The rule a ledger row gives (connector.ChatRuleFor) is matched against the arguments this connector's gate really
@@ -43,7 +41,7 @@ func TestGitHubChatRuleAllowsOnlyThatIssue(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	c := githubtest.Open(t, githubport.Factory(moduleswitch.Set{}), srv.URL)
+	c := githubtest.Open(t, srv.URL)
 	posts := func() []string {
 		mu.Lock()
 		defer mu.Unlock()

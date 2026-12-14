@@ -262,7 +262,6 @@ What switched off means, by seam (each port follows `Set.On`; a build without th
 | Seam | Module | While switched off |
 | --- | --- | --- |
 | Kernel slots (`settings`, `feature`, `hub_routes`, `mcp_tools`, `background_jobs`, schedule facts) | every module | Not loaded: no setting, route, tool or job, and its `module.<id>` flag is gone from the hello |
-| `server/internal/extmgr/githubport` | `github` | No built-in GitHub connector: not registered, listed or polled; `/api/v1/connectors/github/auth` answers 404 |
 | `server/internal/extmgr/mailport` | `mail` | Mail is not opened: the mail routes answer 404, no `mail_*` tool or mail connector, no `mail.accounts` setting |
 | `server/internal/builtinext` (`RegisterStandard`, `ProvideVoice`) | `volc`, `voice` | The built-in extension is not registered or started; no meeting transcribes with it |
 | `server/internal/builtinext` (`AddProgram`) | `volc`, `voice` | The extension host starts no `personad volc` / `personad voice`, a `hub.json` entry's included (`ProgramOff`: it fails as the unknown subcommand would). The subcommand stays in the binary |
@@ -403,7 +402,8 @@ People who already use GitHub keep the same account, subscriptions, Inbox thread
 when they update the connector (#31852). The build-tagged composition root in `server/internal/modules/all/github.go`
 registers the standard program from `server/extensions/github`. The built-in runs as `personad github`.
 The standalone executable in `server/extensions/github/cmd/github` serves the same program over stdio.
-The compatibility provider in `server/internal/modules/github` still supports account probes and older hosts.
+The Manager checks computer logins for the owner page without forwarding unselected credentials to the
+program. The existing auth route forwards the selected source and the Inbox adapter accepts older mute options.
 
 The manager admits a replacement only from the signed official market. It checks the connector contract and
 existing grants before handing over the installation. Both versions use the same connector ID, sealed login,
@@ -413,10 +413,10 @@ The module switch, upgrade and rollback all drain the previous worker before ano
 restores the selected source and saved preferences before the first poll. A disabled or retained installation
 stays stopped until the owner enables it.
 
-A build with `persona_without_github` or `persona_core_only` has neither GitHub implementation in its command
+A build with `persona_without_github` or `persona_core_only` omits the GitHub program from its command
 dependency graph. Without a provider it exposes no GitHub connector or tools, and the existing auth route
-returns 404 (`TestManagerWithoutGitHub`). The host keeps the shared types in `server/internal/githubwire` and
-the compatibility port in `server/internal/extmgr/githubport`.
+returns 404 (`TestManagerWithoutGitHub`). The host keeps the shared types in `server/internal/githubwire` for
+settings, computer login diagnostics and PR check snapshots.
 
 The extension has its own Go module. Run `GOWORK=off GOPROXY=off go test -race -count=1 ./...` from its directory.
 `TestStandardExtensionsArePortable` checks standalone modules that the server's `./...` pattern skips.

@@ -1,7 +1,6 @@
 # Legacy business-prefixed production files in the extmgr root. Remove retired files.
 github_auth.go
 github_checks_extension.go
-github_connector.go
 imessage.go
 imessage_archive_fence.go
 imessage_extension.go

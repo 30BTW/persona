@@ -296,6 +296,14 @@ func (h *Manager) integrationConnectors(ctx context.Context, catalog bool) ([]as
 }
 
 func identifyIntegrationConnector(c connector.Connector, row *assistantwire.IntegrationConnectorRead) {
+	// Preserve the historical connector address for the compiled module
+	// only when the host admitted its own GitHub program into this slot.
+	if c.ID() == githubwire.ID && row.OwnerExtension == githubwire.ID {
+		if _, compiled := builtinext.LookupProgram(githubwire.ID); compiled {
+			row.Module, row.OwnerExtension, row.Builtin = githubwire.ID, "", true
+			return
+		}
+	}
 	if row.OwnerExtension == "" {
 		if registered, ok := c.(connector.IdentifiedConnector); ok {
 			if owner, found := registered.ExtensionIdentity(); found && owner.Extension != "" {
@@ -307,8 +315,6 @@ func identifyIntegrationConnector(c connector.Connector, row *assistantwire.Inte
 		return
 	}
 	switch c.(type) {
-	case githubwire.Connector:
-		row.Module = "github"
 	case mailConnector:
 		row.Module = "mail"
 	case cliport.Connector:

@@ -38,12 +38,13 @@ func Run(ctx context.Context, _ string) error {
 	return ext.Serve(ctx, os.Stdin, os.Stdout, New())
 }
 
-func New() ext.Program {
+func New() ext.Program { return (&connector{}).program() }
+
+func (c *connector) program() ext.Program {
 	var manifest wire.Manifest
 	if err := json.Unmarshal(gh.Manifest, &manifest); err != nil {
 		panic(err)
 	}
-	c := &connector{}
 	handle := c.methods(manifest).For(id)
 	return ext.Program{
 		ID: id, Version: manifest.Version, Manifest: gh.Manifest,
@@ -148,6 +149,15 @@ func (c *connector) methods(manifest wire.Manifest) ext.Methods {
 			request := gh.Request(c.read)
 			if p.Name == gh.SnapshotTool {
 				raw, err := request.Snapshot(ctx, c.host, p.Args, validRepo, c.ratesLow)
+				if err != nil {
+					c.mu.Lock()
+					delay := time.Until(c.limitedUntil(time.Now()))
+					c.mu.Unlock()
+					if delay > 0 {
+						data, _ := json.Marshal(map[string]float64{"retry_after": delay.Seconds()})
+						return wire.ConnectorCallResult{}, &ext.Error{Code: wire.ConnectorErrorCodeRateLimited, Message: c.messages["rate_limited"], Data: data}
+					}
+				}
 				return wire.ConnectorCallResult{Text: string(raw)}, err
 			}
 			text, err := request.Call(ctx, p.Name, p.Args, validRepo)

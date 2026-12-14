@@ -84,7 +84,19 @@ func (c *connector) roundTrip(ctx context.Context, method, path string, hdr http
 	case code == http.StatusNotModified:
 		return code, resp.Header, nil
 	case code >= 300:
-		err := fmt.Errorf("GitHub %s: %d %s", method, code, http.StatusText(code))
+		detail := http.StatusText(code)
+		// Some secondary limits only name the limit in the body. Classify
+		// them without exposing the upstream message or any echoed credential.
+		if code == http.StatusForbidden {
+			var reply struct{ Message string }
+			if json.Unmarshal(raw, &reply) == nil {
+				message := strings.ToLower(reply.Message)
+				if strings.Contains(message, "rate limit") || strings.Contains(message, "abuse detection") {
+					detail = "rate limit"
+				}
+			}
+		}
+		err := fmt.Errorf("GitHub %s: %d %s", method, code, detail)
 		if code == http.StatusTooManyRequests || code == http.StatusForbidden {
 			// A secondary limit or the core quota holds for the whole token: whichever read runs into it pauses them all.
 			c.notePause(resp.Header, err)

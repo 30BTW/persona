@@ -18,9 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/extension"
-	"github.com/nwverse/persona/server/internal/extmgr/githubport"
 	"github.com/nwverse/persona/server/internal/extmgr/mailport"
-	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/toolfold"
@@ -161,8 +159,8 @@ func TestVisibleWriteContractBuiltinExtensionManifests(t *testing.T) {
 func TestVisibleWriteContractBuiltinConnectors(t *testing.T) {
 	var connectors []connector.Connector
 
-	if f := githubport.Factory(moduleswitch.Set{}); f != nil {
-		gh := f(githubwire.Config{}, "test-mac", nil)
+	if _, ok := builtinext.LookupProgram("github"); ok {
+		gh := signedInGitHub(t)
 		connectors = append(connectors, gh)
 		if !slices.Contains(gh.Manifest().Autolinks, "#") {
 			t.Errorf("github connector manifest must declare \"#\" in Autolinks, got %v", gh.Manifest().Autolinks)

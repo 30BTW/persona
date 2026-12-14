@@ -9,15 +9,15 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/connector/conformance/githubtest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
-	"github.com/nwverse/persona/server/internal/extmgr/githubport"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	_ "github.com/nwverse/persona/server/internal/modules/all"
-	"github.com/nwverse/persona/server/internal/modules/github/githubtest"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/subscriptions"
 )
+
+func init() { githubtest.RunChild() }
 
 func githubInboxRecipe() subscriptions.Recipe {
 	return subscriptions.Recipe{Mode: wire.ConnectorSubscriptionModeThings, Tool: subscriptions.InboxThingsTool, ItemsPath: "$.things",
@@ -30,7 +30,7 @@ func githubInboxRecipe() subscriptions.Recipe {
 // subscription read it, it has the same rows.
 func TestTheSwitchedGitHubFeedHandsCollectsRows(t *testing.T) {
 	ctx := t.Context()
-	c := githubtest.OpenInbox(t, githubport.Factory(moduleswitch.Set{}))
+	c := githubtest.OpenInbox(t)
 	want, err := c.Collect(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func TestTheSwitchedGitHubFeedHandsCollectsRows(t *testing.T) {
 // is each thread's newest stored, what the feed handed before, after the first run and after another.
 func TestTheKeptAnswerHandsWhatGitHubsFeedHandedBefore(t *testing.T) {
 	ctx := t.Context()
-	c := githubtest.OpenInbox(t, githubport.Factory(moduleswitch.Set{}))
+	c := githubtest.OpenInbox(t)
 	store, clock := subscriptions.NewMemStore(), &stepClock{t: time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)}
 	svc := subscriptions.New(subscriptions.Options{Store: store, Connectors: oneConnector{c}, Clock: clock,
 		Location: func() *time.Location { return time.UTC }})
@@ -118,7 +118,7 @@ func TestGitHubSubscriptionCheckpointPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	c := githubtest.OpenInbox(t, githubport.Factory(moduleswitch.Set{}))
+	c := githubtest.OpenInbox(t)
 	want, err := c.Collect(ctx)
 	if err != nil || len(want) != 2 {
 		t.Fatalf("collect: %v, %v", want, err)
@@ -177,7 +177,7 @@ func TestGitHubSubscriptionCheckpointPostgres(t *testing.T) {
 	}
 	sameRows(t, "retry", switchedRows(t, restarted, githubwire.ID), want)
 	clock.step(time.Hour)
-	c = githubtest.OpenInbox(t, githubport.Factory(moduleswitch.Set{}))
+	c = githubtest.OpenInbox(t)
 	replay := service(d)
 	replay.RunDue(ctx)
 	after := load()

@@ -13,10 +13,8 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/extmgr/githubport"
+	"github.com/nwverse/persona/server/internal/connector/conformance/githubtest"
 	_ "github.com/nwverse/persona/server/internal/modules/all"
-	"github.com/nwverse/persona/server/internal/modules/github/githubtest"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 // This connector reads its arguments with encoding/json, which takes one of two names that differ only in capitals, or
@@ -86,7 +84,7 @@ func TestAGitHubCommentThatGivesAFieldMoreThanOnceIsNotLetThrough(t *testing.T) 
 		mu.Lock()
 		seen = nil
 		mu.Unlock()
-		gh := githubtest.Open(t, githubport.Factory(moduleswitch.Set{}), srv.URL)
+		gh := githubtest.Open(t, srv.URL)
 		reg := connector.NewRegistry(tc.rules)
 		if err := reg.Add(gh); err != nil {
 			t.Fatal(err)

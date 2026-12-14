@@ -321,3 +321,12 @@ as extension and manager so switching computers starts a new render, including a
 The FreeRDP library in Guacamole 1.6.0 compares the SHA-256 fingerprint against colon-separated hex bytes.
 Normalize the pin when reading the operator configuration. A successful WebSocket handshake precedes RDP
 certificate validation. Verify that a wrong pin fails and that the correct pin delivers a desktop frame.
+
+## GitHub program handoff
+
+- Keep the Inbox cursor batch in the encrypted connector checkpoint. Publish only after a successful save.
+  On restart, merge and prune obsolete cursors before comparing the result to the stored batch.
+  A replay of the same messages should require no write.
+- A GitHub secondary limit can arrive as HTTP 403 with only a message in the response body.
+  Classify the response locally, keep the thread eligible for retry and pass the retry delay through
+  the snapshot error. Never forward the upstream message, which may echo credentials.

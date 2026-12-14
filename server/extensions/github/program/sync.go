@@ -69,6 +69,11 @@ func (c *connector) checkpoint(ctx context.Context, updates map[string]gh.Messag
 	}
 	next := c.saved
 	next.InboxMessages = gh.MergeCursors(maps.Clone(next.InboxMessages), updates, epoch, now)
+	// A restart rebuilds the Inbox from GitHub. Replayed cursors should
+	// not require a second write of the credential and checkpoint.
+	if maps.Equal(next.InboxMessages, c.saved.InboxMessages) {
+		return nil
+	}
 	return c.saveLocked(ctx, next)
 }
 
@@ -85,6 +90,13 @@ func (c *connector) settle(ctx context.Context, p wire.ConnectorSettleParams) (w
 		return c.saveLocked(ctx, next) == nil
 	})
 	return wire.ConnectorSettled{Settled: settled}, nil
+}
+
+func (c *connector) newPoller(maxDetails int, ciRecheck time.Duration) *gh.Poller {
+	return c.inbox.Poller(c.read, c.options().rules(), gh.InboxIO{
+		Account: func(context.Context) string { return c.current().Login() }, RatesLow: c.ratesLow, PauseLeft: c.pauseLeft,
+		AvatarRef: c.avatarRef, PreviousLast: c.previous, SaveCursors: c.checkpoint, MaxDetails: maxDetails, CIRecheck: ciRecheck,
+	})
 }
 
 // One loop per process, started only after the host replays auth and
@@ -114,10 +126,7 @@ func (c *connector) watch(ctx context.Context) {
 			_ = c.hub.ConnectorChanged(id, wire.ConnectorScopeInbox)
 		}
 		if c.current().Known() {
-			poll := c.inbox.Poller(c.read, c.options().rules(), gh.InboxIO{
-				Account: func(context.Context) string { return c.current().Login() }, RatesLow: c.ratesLow, PauseLeft: c.pauseLeft,
-				AvatarRef: c.avatarRef, PreviousLast: c.previous, SaveCursors: c.checkpoint, MaxDetails: gh.DefaultMaxDetails, CIRecheck: gh.DefaultCIRecheck,
-			})
+			poll := c.newPoller(gh.DefaultMaxDetails, gh.DefaultCIRecheck)
 			delay, moved, _ := poll.Poll(ctx)
 			wait = max(wait, delay)
 			if c.inbox.TakeLeft() || moved {

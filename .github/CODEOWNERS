@@ -65,7 +65,6 @@
 /server/internal/knowledgeuihost/historyadapt/
 /server/internal/modules/engines-extra/
 /server/internal/modules/execution-pools/
-/server/internal/modules/github/
 /server/internal/modules/health/
 /server/internal/modules/lark/
 /server/internal/modules/mail/

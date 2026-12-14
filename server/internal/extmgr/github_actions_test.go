@@ -1,3 +1,5 @@
+//go:build !persona_without_github && !persona_core_only
+
 package extmgr
 
 import (
@@ -13,7 +15,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/githubwire"
+	"github.com/nwverse/persona/server/internal/connector/conformance/githubtest"
+	"github.com/nwverse/persona/server/internal/connector/serve"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -50,12 +53,7 @@ func TestGitHubNamedActionsPostgres(t *testing.T) {
 		}
 	}))
 	defer upstream.Close()
-	c := newTestGitHub(t, githubwire.Config{Auth: githubwire.AuthConfig{FromMachine: "box"}, APIRoot: upstream.URL}, "box",
-		func(context.Context, string) (string, error) { return "example-token", nil })
-	run, stop := context.WithCancel(ctx)
-	defer stop()
-	go c.Run(run)
-	waitLong(t, "GitHub sign-in", func() bool { return c.Status(ctx).State == connector.StateOK })
+	c := githubtest.Open(t, upstream.URL)
 	if err := h.addConnector(c); err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +119,10 @@ func TestGitHubNamedActionsPostgres(t *testing.T) {
 	}
 
 	_, revoked := prepare("github_comment", comment)
-	c.UseMachine(ctx, "box", "box", func(context.Context, string) (string, error) { return "read-only", nil })
-	waitLong(t, "read-only sign-in", func() bool { return c.Status(ctx).State == connector.StateOK })
+	if _, err := c.SetAuth(ctx, serve.AuthSource{Source: "machine", Machine: "read-only"}); err != nil {
+		t.Fatal(err)
+	}
+	waitLong(t, "read-only sign-in", func() bool { a, err := c.Auth(ctx); return err == nil && a.ScopesKnown && len(c.Actions()) == 0 })
 	if _, err := revoked.Apply(ctx, answer); !errors.Is(err, approval.ErrNotApplied) || posts.Load() != 2 {
 		t.Fatalf("write grant removed: %v posts=%d", err, posts.Load())
 	}

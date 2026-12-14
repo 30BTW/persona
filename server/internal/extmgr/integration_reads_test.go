@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/mailwire"
@@ -325,7 +326,7 @@ func (identifiedCatalogConnector) ExtensionIdentity() (connector.ExtensionIdenti
 }
 
 func TestCapabilityCatalogGitHubProvenance(t *testing.T) {
-	h := newTestManager(t)
+	h := newTestManagerWithModules(t, moduleswitch.Set{})
 	startTestExtensions(t, h)
 	readGitHub := func() assistantwire.IntegrationConnectorRead {
 		t.Helper()
@@ -341,7 +342,7 @@ func TestCapabilityCatalogGitHubProvenance(t *testing.T) {
 		t.Fatal("GitHub connector is absent")
 		return assistantwire.IntegrationConnectorRead{}
 	}
-	if h.githubConnector() != nil {
+	if _, compiled := builtinext.LookupProgram("github"); compiled {
 		if row := readGitHub(); !row.Builtin || row.OwnerExtension != "" || row.Module != "github" {
 			t.Fatalf("built-in GitHub was not recognized: %+v", row)
 		}

@@ -662,9 +662,8 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	for _, m := range modapi.ExtensionModules() {
 		reg.HoldModule(string(m.ID), !h.modules().On(string(m.ID)))
 	}
-	// Remember the compiled slot on trimmed builds as well, so the
-	// previous built-in row stays dormant until an official installation.
-	if !h.standardGitHub() {
+	// Also hold a retained GitHub installation when this build has no embedded copy.
+	if _, compiled := builtinext.LookupProgram(githubwire.ID); !compiled {
 		reg.HoldModule(githubwire.ID, !h.modules().On(githubwire.ID))
 	}
 	h.addStandardBuiltins(reg)
@@ -2099,4 +2098,28 @@ func (ps *extensions) connectorSwitched(ctx context.Context, id string, on bool)
 // that module switched off (builtinext.ProgramOff), so it does not start, as in a build without the module.
 func errModuleProgramOff(name string) error {
 	return i18n.Err("hub-extensions.module_program_off", i18n.Args{"name": name})
+}
+
+// syncGitHubConnector reconciles the live registry with this manager's published module switch.
+// Called under moduleUpdates at startup and on live changes.
+func (h *Manager) syncGitHubConnector() bool {
+	if h.ctx == nil || h.ctx.Err() != nil || h.extensions == nil {
+		return false
+	}
+
+	reg := h.extensions.reg
+	off := !h.modules().On(githubwire.ID)
+	if reg == nil || reg.ModuleHeld(githubwire.ID) == off {
+		return false
+	}
+	reg.HoldModule(githubwire.ID, off)
+	if !off {
+		// A config write invokes the registry's runtime callback synchronously.
+		p := reg.SnapshotExact(githubwire.ID)
+		if p != nil && h.trustedGitHub(p.Record, p.Full) && h.migrateGitHubConfig(h.ctx, githubwire.ID) {
+			return true
+		}
+	}
+	h.extensions.apply(h.ctx, githubwire.ID)
+	return true
 }

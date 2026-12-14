@@ -111,7 +111,7 @@ if [ "$lane" = all ] || [ "$lane" = core-node ]; then
   fi
 fi
 if [ "$lane" = all ] || [ "$lane" = core-node ]; then
-  if [ -d server/internal/modules/github ] || [ -d server/extensions/imessage ]; then
+  if [ -d server/extensions/github ] || [ -d server/extensions/imessage ]; then
     # A trimmed Manager registers no built-in Messages program. The node still
     # accepts an official handoff, but neither command graph links the reader. One line, like every step here:
     # scripts/ci/test_ci.py and test_server_module_steps.py read the scheduled steps one line each.

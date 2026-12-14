@@ -147,7 +147,7 @@ func TestStandardExtensionImports(t *testing.T) {
 
 // A successful build can still pull an omitted module in through an indirect host import.
 func TestTrimmedCommandsExcludeOptionalPackages(t *testing.T) {
-	github := []string{"extensions/github", "internal/modules/github"}
+	github := []string{"extensions/github", "internal/modules/github", "internal/extmgr/githubport"}
 	engines := []string{"extensions/engines-extra", "internal/modules/engines-extra"}
 	mail := []string{"extensions/mail", "internal/modules/mail"}
 	for tag, excluded := range map[string][]string{

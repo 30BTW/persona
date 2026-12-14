@@ -299,9 +299,9 @@ type GroupNew struct {
 	Title    string   `json:"title,omitempty"`
 }
 
-// MigratableConnectors are the hub's own connectors a plugin may take over while they move out of the hub (Feishu
-// through the Lark extension, docs/plans/plan-extensions.md "Step 3"; GitHub, #2830): a plugin's connector with the same id replaces
-// the hub's while the plugin is on, and its inbox things may carry the items' own blocks (ThingExtra).
+// MigratableConnectors identifies the historical sources whose Inbox
+// blocks (ThingExtra) follow the same id across connector handoffs. Lark
+// can still have a hub connector. GitHub is served only by a program.
 var MigratableConnectors = []string{"lark", "github"}
 
 // ThingExtra is an inbox item's own fields that the generic thing has no place for: the item keeps the shape the

@@ -74,7 +74,6 @@ internal/extension/serve
 internal/extension/sourcevalidate
 internal/extension/uistream
 internal/extmgr
-internal/extmgr/githubport
 internal/extmgr/mailport
 internal/extmgr/storage
 internal/extwire
@@ -115,7 +114,6 @@ internal/modelhttp
 internal/modelretry
 internal/modules/all
 internal/modules/all/node
-internal/modules/github
 internal/modules/health
 internal/modules/lark
 internal/modules/lark/connector/larkcli

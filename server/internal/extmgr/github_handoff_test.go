@@ -192,7 +192,7 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 			return c.Status(ctx).Account == "tester" && h.connectors.Offers("github_search") && h.connectors.Offers("github_comment") != readOnly.Load()
 		})
 		who, ok := c.ExtensionIdentity()
-		if !ok || who.Source != source || who.Version != version || h.githubConnector() != nil {
+		if !ok || who.Source != source || who.Version != version {
 			t.Fatalf("unexpected worker %+v", who)
 		}
 		code, out := call(t, h.routes(), "GET", "/api/v1/connectors/github/auth", h.cfg.Token, "")

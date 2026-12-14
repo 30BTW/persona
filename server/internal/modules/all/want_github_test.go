@@ -13,6 +13,13 @@ import (
 func init() { wantModules = append(wantModules, "github") }
 
 func TestGitHubStandardRegistration(t *testing.T) {
+	info := githubMetadata{}.Info()
+	if info.ID != "github" || info.Origin != "builtin" || info.API != 1 || info.Feature != "module.github" || !info.HotReload || info.HostTarget == nil || info.HostTarget.Kind != "connector" || info.HostTarget.ID != "github" {
+		t.Fatalf("GitHub settings target: %+v", info)
+	}
+	if len(info.HubRoutes)+len(info.MCPTools)+len(info.Settings)+len(info.I18nNamespaces) != 0 {
+		t.Fatalf("unexpected GitHub kernel slots: %+v", info)
+	}
 	count := 0
 	for _, p := range builtinext.StandardExtensions(moduleswitch.Set{}) {
 		if p.Module != "github" {
