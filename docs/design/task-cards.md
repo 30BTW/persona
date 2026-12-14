@@ -2,6 +2,8 @@
 
 Status: P1–P7 are decided (2026-11-12, all as recommended; see §5) and implementation follows this draft (#5569). The Web side is implemented; the per-item status is in §7. For iOS, see the iOS line at the end of §7.
 
+**Historical record:** §0–§7 preserve the #5569 comparison, decisions and implementation status; a few paragraphs are later updates marked by a newer issue or date. They are not maintained as a current description of the clients: older statements about UI copy, i18n keys, action placement, persistence and token values describe the state at #5569. Check current code and `docs/design/DECISIONS.md` for current behavior and later decisions; the P1–P7 entries remain the record of what was decided then.
+
 **P3 replaced on 2026-11-15** (#8237): a task has one card in the chat, its hand-off card from when it was handed out; how it ended (done, stopped, failed, interrupted) is no longer a card but its row in In Progress, Needs You or, once finished, Finished (#10922; In Progress's Just Finished group until then). See `docs/design/DESIGN_SYSTEM.md` 4.8.0 and `docs/design/DECISIONS.md`. §3.3's conclusion cards and P3 below are kept as history.
 Comparison baseline: `origin/main` @ `d6b446fcea` (2026-11-12). Screenshots live in [`task-cards/`](task-cards/); the data comes from `scripts/mock/mock_hub.py`
 (`MOCK_TASKS=1 MOCK_TASKS_CUT=1 MOCK_USAGE_LIMIT=1 MOCK_TODO_ASKS=1 MOCK_TASK_DECISION=1`); iOS is the iPhone 17 Pro simulator (iOS 26.0, English),
@@ -314,7 +316,7 @@ On 2026-11-12 the owner decided: P1–P7 all follow the recommendations below. E
 - The iOS screenshots of the hand-off card and the four conclusion cards in chat were captured on the mock hub after answering the pending approval / option questions one by one and scrolling the chat stream. done / stopped come from the same receipt: the corresponding todo was marked complete on the mock hub (`PATCH /api/v1/todos/{id}` with `{"done":true}`) before capturing; interrupted / failed use the `MOCK_TASKS_CUT=1` data.
 - The iOS "Dispatched" rows all show tasks from the existing mock data; no hand-off rows were created separately for the Working / Needs You states; progress for those two states appears in the tray screenshots.
 - Before #5569, production did not draw Web's conclusion card (`OutcomeReceipt`), so the comparison screenshots do not include it; the §3.3 appearance is a design synthesized from the source and iOS's actual appearance.
-  Post-implementation screenshots are in `task-cards/web-*-after-*` (see §7).
+  Post-implementation screenshots are in `task-cards/web-after-*` and `task-cards/impl/web-*-after-*` (see §7 and the screenshot index).
 - Only English was reviewed; the lengths of the Chinese and Japanese copy were not compared.
 - D10's suggested colors were initially estimated; during implementation they were computed against WCAG (see the numbers in D10), and `theme-contrast.test.ts` pins the contrast of `--danger-wash`.
 
