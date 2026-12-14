@@ -17,6 +17,9 @@ struct AssistantModelPanelModelTests {
         var modelLists: [String: LauncherModels] = [:]
         var modelErrors: [String: APIError] = [:]
         var catalog: ExecutionCatalog?
+        var canPin = false
+        var pinCalls: [Bool] = []
+        var pinSucceeded = true
         var canSwitch = false
         var switchState = APIClient.ConversationSwitchState(enabled: true, epoch: 8, supervisionRequired: nil)
         var switchStateHandler: (() async throws -> APIClient.ConversationSwitchState)?
@@ -72,6 +75,11 @@ struct AssistantModelPanelModelTests {
             drop: { _ in
                 recorder.dropped = true
                 return recorder.dropSucceeded
+            },
+            canPin: { _ in recorder.canPin },
+            pin: { _, pinned in
+                recorder.pinCalls.append(pinned)
+                return recorder.pinSucceeded
             },
             canSwitch: { _ in recorder.canSwitch },
             segments: { _ in
@@ -955,6 +963,23 @@ struct AssistantModelPanelModelTests {
         resumeFirst?.resume(returning: APIClient.ConversationSwitchState(enabled: true, epoch: 8, supervisionRequired: true))
         await firstLoad.value
         #expect(!panel.supervisionRequired)
+    }
+
+    @Test func pinToggleRequiresCapabilityAndCallsPinDepWithoutModelWrite() async {
+        let recorder = Recorder()
+        let panelOff = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        #expect(!panelOff.canPin)
+        #expect(await panelOff.setPinned(true) == false)
+        #expect(recorder.pinCalls.isEmpty)
+
+        recorder.canPin = true
+        let panelOn = AssistantModelPanelModel(key: key, machine: machine, deps: deps(recorder))
+        #expect(panelOn.canPin)
+        #expect(await panelOn.setPinned(true) == true)
+        #expect(await panelOn.setPinned(false) == true)
+        #expect(recorder.pinCalls == [true, false])
+        #expect(recorder.kept == nil)
+        #expect(recorder.dropped == false)
     }
 
     private func session(launcher: String = "claude", agent: String = "claude", effort: String = "high") throws -> Session {

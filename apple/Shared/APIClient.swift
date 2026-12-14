@@ -919,6 +919,21 @@ nonisolated struct APIClient: Sendable {
         }
     }
 
+    /// Pin-only write for PUT /api/v1/assistant/conversations/{id}/model (`assistant_model_pick_pin`):
+    /// sends `{"pinned": Bool}` (plus `machine_id` when known) without re-sending launcher/model fields.
+    struct ConversationModelPinBody: Encodable, Sendable {
+        var pinned: Bool
+        var machineID: String?
+        init(pinned: Bool, machineID: String? = nil) {
+            self.pinned = pinned
+            self.machineID = machineID.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        enum CodingKeys: String, CodingKey {
+            case pinned
+            case machineID = "machine_id"
+        }
+    }
+
     /// The optimistic-concurrency token for an explicit logical-conversation switch.
     struct ConversationSwitchState: Decodable, Sendable {
         var enabled: Bool
@@ -1248,6 +1263,12 @@ nonisolated struct APIClient: Sendable {
         _ = try await request("PUT",
                               "/api/v1/assistant/conversations/\(conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversation)/model",
                               body: body)
+    }
+    /// Pins or unpins a conversation's own model pick (`assistant_model_pick_pin`) without re-sending the model.
+    func putConversationModelPin(machine: String, conversation: String, pinned: Bool) async throws {
+        _ = try await request("PUT",
+                              "/api/v1/assistant/conversations/\(conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversation)/model",
+                              body: ConversationModelPinBody(pinned: pinned, machineID: machine))
     }
     /// The conversation follows Model configuration › Main chat again (DELETE …/conversations/{id}/model, #5033).
     func deleteConversationModel(machine: String, conversation: String) async throws {
@@ -2284,6 +2305,9 @@ nonisolated struct APIClient: Sendable {
         var visualAnswersDensity: String?
         /// Phase 1 borderless HTML container + semantic theme token injection Lab switch.
         var intelligentUIV1: Bool?
+        /// Hand off conversations following the defaults when defaults move to another kind of agent (`model-switch-all`).
+        /// nil from an older hub that does not expose the setting.
+        var followDefaultsAcrossAgents: Bool?
         /// Ordinary pinned conversations for this manager (#31269), newest-pinned-first.
         /// Read-only projection; missing or null decodes as `[]` for older hubs and cached snapshots.
         @DefaultEmptyPins var pinnedConversations: [ConversationPin] = []
@@ -2327,6 +2351,7 @@ nonisolated struct APIClient: Sendable {
             case interjectBackground = "interject_background"
             case visualAnswersDensity = "visual_answers_density"
             case intelligentUIV1 = "intelligent_ui_v1"
+            case followDefaultsAcrossAgents = "follow_defaults_across_agents"
             case pinnedConversations = "pinned_conversations"
             case conversationPinsSupported = "conversation_pins_supported"
         }
@@ -2573,6 +2598,8 @@ nonisolated struct APIClient: Sendable {
         var visualAnswersDensity: String?
         /// Phase 1 borderless HTML container + semantic theme token injection Lab switch.
         var intelligentUIV1: Bool?
+        /// Hand off conversations following the defaults when defaults move to another kind of agent (`model-switch-all`).
+        var followDefaultsAcrossAgents: Bool?
         enum CodingKeys: String, CodingKey {
             case launcher, timezone, notes, dashboards
             case machineID = "machine_id", mainTasksQuiet = "main_tasks_quiet", meetingAttendanceDefault = "meeting_attendance_default"
@@ -2609,6 +2636,7 @@ nonisolated struct APIClient: Sendable {
             case interjectBackground = "interject_background"
             case visualAnswersDensity = "visual_answers_density"
             case intelligentUIV1 = "intelligent_ui_v1"
+            case followDefaultsAcrossAgents = "follow_defaults_across_agents"
         }
     }
     /// Server-ranked Agents Highlights projection (`GET /api/v1/agents/highlights`, #18803, #18885).

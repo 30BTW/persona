@@ -6951,17 +6951,39 @@ final class AppModel {
 
     /// Keeps a launcher / model / effort pick for the assistant conversation `key` (#5033, PUT
     /// …/assistant/conversations/{id}/model): drawn at once, put back with the hub's words if it says no. The pick
-    /// holds from the next message, on every device.
+    /// holds from the next message, on every device. A pinned pick stays pinned when another model is picked.
     @discardableResult
     func keepConversationModel(_ key: SessionKey, pick: ModelPick) async -> Bool {
         guard let api = api(key.group) else { return false }
         let before = session(key)?.modelPick
-        patchSession(key) { $0.modelPick = pick }
+        var next = pick
+        if before?.isPinned == true { next.pinned = true }
+        patchSession(key) { $0.modelPick = next }
         do {
             try await api.putConversationModel(machine: key.machineID, conversation: key.sessionID,
                                                 body: APIClient.ConversationModelBody(launcher: pick.launcher, model: pick.model,
                                                                                       effort: pick.effort, machineID: key.machineID,
                                                                                       runtime: pick.runtime, channel: pick.channel))
+            Haptics.success()
+            return true
+        } catch {
+            patchSession(key) { $0.modelPick = before }
+            show(error)
+            Haptics.error()
+            return false
+        }
+    }
+
+    /// Pins or unpins a conversation's own model pick (`assistant_model_pick_pin`), sending `{"pinned"}` without
+    /// re-sending the model. Drawn optimistically and reverted if the hub refuses.
+    @discardableResult
+    func keepConversationModelPin(_ key: SessionKey, pinned: Bool) async -> Bool {
+        guard let api = api(key.group), let before = session(key)?.modelPick else { return false }
+        var next = before
+        next.pinned = pinned ? true : nil
+        patchSession(key) { $0.modelPick = next }
+        do {
+            try await api.putConversationModelPin(machine: key.machineID, conversation: key.sessionID, pinned: pinned)
             Haptics.success()
             return true
         } catch {
@@ -6994,6 +7016,11 @@ final class AppModel {
     /// keeps nothing and the app leaves the model row read-only.
     func keepsConversationModelPick(_ group: String) -> Bool {
         features(group).contains("assistant_model_pick")
+    }
+
+    /// Whether the connected hub lets a conversation's own model pick be pinned (`assistant_model_pick_pin`, #31884).
+    func pinsConversationModelPick(_ group: String) -> Bool {
+        features(group).contains("assistant_model_pick_pin")
     }
 
     /// Whether this hub remembers typed model IDs (`typed_models`), independently of conversation picks.

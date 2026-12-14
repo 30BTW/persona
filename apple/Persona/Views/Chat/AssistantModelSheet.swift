@@ -632,6 +632,8 @@ final class AssistantModelPanelModel {
         var executionCatalog: (_ machine: MachineRef) async throws -> ExecutionCatalog? = { _ in nil }
         var keep: (_ key: SessionKey, _ pick: ModelPick) async -> Bool
         var drop: (_ key: SessionKey) async -> Bool
+        var canPin: (_ key: SessionKey) -> Bool = { _ in false }
+        var pin: (_ key: SessionKey, _ pinned: Bool) async -> Bool = { _, _ in false }
         var canSwitch: (_ key: SessionKey) -> Bool = { _ in false }
         var segments: (_ key: SessionKey) async throws -> APIClient.ConversationSwitchState = { _ in
             throw APIError(status: 409, message: String(localized: "Switching connections is unavailable. Refresh the conversation and try again."))
@@ -665,6 +667,8 @@ final class AssistantModelPanelModel {
                 executionCatalog: { try await AppModel.shared.api($0.group)?.executionCatalog(machine: $0.id, purpose: "assistant") },
                 keep: { await AppModel.shared.keepConversationModel($0, pick: $1) },
                 drop: { await AppModel.shared.dropConversationModel($0) },
+                canPin: { AppModel.shared.pinsConversationModelPick($0.group) },
+                pin: { await AppModel.shared.keepConversationModelPin($0, pinned: $1) },
                 canSwitch: { AppModel.shared.features($0.group).contains("assistant_segments") },
                 segments: { key in
                     guard let client = switchClient(key) else {
@@ -715,6 +719,8 @@ final class AssistantModelPanelModel {
     private(set) var loadError: String?
     /// The launcher a pick is in flight for, so its rows can dim; nil when idle.
     private(set) var busyLauncher: String?
+    private(set) var canPin = false
+    private(set) var pinBusy = false
     private(set) var canSwitch = false
     /// Preloaded from `segments` when opening the panel so ineligible connections grey out upfront.
     private(set) var supervisionRequired = false
@@ -741,6 +747,7 @@ final class AssistantModelPanelModel {
         scopeIsCurrent = isCurrent
         let resolvedDeps = deps ?? .live(for: defaultRule, isCurrent: isCurrent)
         self.deps = resolvedDeps
+        canPin = resolvedDeps.canPin(key)
         canSwitch = resolvedDeps.canSwitch(key)
     }
 
@@ -766,6 +773,7 @@ final class AssistantModelPanelModel {
         guard refresh || !loading else { return }
         loadGeneration &+= 1
         let generation = loadGeneration
+        canPin = deps.canPin(key)
         canSwitch = deps.canSwitch(key)
         loading = true
         loadError = nil
@@ -884,7 +892,7 @@ final class AssistantModelPanelModel {
 
     /// Keeps `model` (nil: its default) for `launcher`; returns whether the hub took it.
     func choose(launcher: String, model: String?, session: Session?) async -> Bool {
-        guard isCurrent, busyLauncher == nil, !switchUncertain else { return false }
+        guard isCurrent, busyLauncher == nil, !pinBusy, !switchUncertain else { return false }
         cancelSwitch()
         canSwitch = deps.canSwitch(key)
         let current = AssistantModelChoice.effective(session: session, response: response, rule: defaultRule,
@@ -933,7 +941,7 @@ final class AssistantModelPanelModel {
 
     /// Keeps or switches to a 4D passthrough execution route (`execution:<channel>:<runtime>`).
     func chooseRoute(_ route: AssistantModelChoice.ExecutionRoute, model: String?, session: Session?) async -> Bool {
-        guard isCurrent, busyLauncher == nil, !switchUncertain else { return false }
+        guard isCurrent, busyLauncher == nil, !pinBusy, !switchUncertain else { return false }
         cancelSwitch()
         canSwitch = deps.canSwitch(key)
         let current = AssistantModelChoice.effective(session: session, response: response, rule: defaultRule,
@@ -1166,9 +1174,17 @@ final class AssistantModelPanelModel {
         return saved
     }
 
+    /// Pins or unpins the conversation's own model pick (`assistant_model_pick_pin`).
+    func setPinned(_ pinned: Bool) async -> Bool {
+        guard isCurrent, canPin, !pinBusy, busyLauncher == nil, !switchUncertain else { return false }
+        pinBusy = true
+        defer { pinBusy = false }
+        return await deps.pin(key, pinned)
+    }
+
     /// The conversation follows its default model rule again.
     func followDefault() async -> Bool {
-        guard isCurrent, busyLauncher == nil, !switchUncertain else { return false }
+        guard isCurrent, busyLauncher == nil, !pinBusy, !switchUncertain else { return false }
         cancelSwitch()
         busyLauncher = ""
         defer { busyLauncher = nil }
@@ -1277,6 +1293,22 @@ struct AssistantModelSheet: View {
                 }
                 if effective.picked {
                     Section {
+                        if panel.canPin {
+                            Toggle(isOn: Binding(
+                                get: { session?.modelPick?.isPinned == true },
+                                set: { next in Task { _ = await panel.setPinned(next) } }
+                            )) {
+                                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                                    Text("Keep this model when switching all models")
+                                        .font(Theme.Font.body)
+                                    Text("Switch all models leaves this conversation on this model, even when it makes the others follow the defaults.")
+                                        .font(Theme.Font.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .disabled(panel.pinBusy || panel.busyLauncher != nil || panel.switchUncertain)
+                            .accessibilityIdentifier("assistantModel.pin")
+                        }
                         Button(role: .destructive) {
                             Task {
                                 if await panel.followDefault() { dismiss() }
@@ -1285,7 +1317,7 @@ struct AssistantModelSheet: View {
                             Label(backTitle, systemImage: Theme.Icon.clearContext)
                                 .lineLimit(1)
                         }
-                        .disabled(panel.busyLauncher != nil || panel.switchUncertain)
+                        .disabled(panel.busyLauncher != nil || panel.pinBusy || panel.switchUncertain)
                     } footer: {
                         Text(backFooter)
                     }
