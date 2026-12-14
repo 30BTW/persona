@@ -19,7 +19,7 @@ import persona.core.domain.tasks.todoAgentState
  */
 object CoreTasksPaneMetrics {
     const val LIST_PANE_WIDTH_DP = 320f
-    const val DETAIL_MIN_DP = 360f
+    const val DETAIL_MIN_DP = 420f
     const val SESSION_MIN_DP = 360f
     const val SESSION_DEFAULT_DP = 480f
 }
@@ -62,7 +62,7 @@ data class CoreTasksPaneLayout(
  * - When [hasListPane] is true (Tasks page): widths below `LIST_PANE_WIDTH_DP + SESSION_MIN_DP` (680 dp)
  *   stay single-column (phone flow). Wider windows show list + detail + session when `room >= DETAIL_MIN_DP + SESSION_MIN_DP`,
  *   otherwise auto-fold detail first to keep list + session visible without overwriting [prefs].
- * - When [hasListPane] is false (direct task detail entry): widths below `DETAIL_MIN_DP + SESSION_MIN_DP` (720 dp)
+ * - When [hasListPane] is false (direct task detail entry): widths below `DETAIL_MIN_DP + SESSION_MIN_DP` (780 dp)
  *   keep detail alone; wider windows show detail beside session.
  */
 fun resolveCoreTasksPaneLayout(

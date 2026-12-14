@@ -185,7 +185,6 @@ internal fun TasksSessionEyebrowBar(
             .fillMaxWidth()
             .background(palette.background)
             .statusBarsPadding()
-            .consumeWindowInsets(WindowInsets.statusBars)
             .clickable(role = Role.Button, onClickLabel = openDetailLabel, onClick = onOpenDetail)
             .heightIn(min = Tokens.Size.slimBar)
             .padding(horizontal = Tokens.Space.m, vertical = Tokens.Space.xs)
@@ -246,11 +245,17 @@ internal fun CoreTaskSessionPane(
             onToggleDetail = onToggleDetail,
             onOpenFullSession = onOpenFullSession,
         )
+        val showEyebrow = detailFolded && !taskTitle.isNullOrBlank()
         Column(modifier.fillMaxSize().testTag("tasks-session-chat-pane")) {
-            if (detailFolded && !taskTitle.isNullOrBlank()) {
-                TasksSessionEyebrowBar(taskTitle = taskTitle, onOpenDetail = onToggleDetail)
+            if (showEyebrow) {
+                TasksSessionEyebrowBar(taskTitle = taskTitle!!, onOpenDetail = onToggleDetail)
             }
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .then(if (showEyebrow) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier),
+            ) {
                 if (sessionRenderer != null) {
                     key(scopedKey) {
                         sessionRenderer(slot)

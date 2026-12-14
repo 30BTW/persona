@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -32,6 +34,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
@@ -682,6 +687,74 @@ class CoreTasksPanesUiTest {
             "ja should be localized, not identical to English",
             valuesByLocale.getValue(Locale.JAPANESE)[R.string.agents_tasks_panes_show_session] ==
                 valuesByLocale.getValue(Locale.ENGLISH)[R.string.agents_tasks_panes_show_session],
+        )
+    }
+
+    @Test
+    fun eyebrowConsumesStatusBarInsetForSiblingSessionWithoutDoublePadding() {
+        val controller = CoreTasksController(managerId, buildApi(), canWrite = true)
+        val renderer = buildEmbeddedChatRenderer(mutableListOf())
+        var widthDp by mutableStateOf(900.dp)
+        var rootView: android.view.View? = null
+
+        rule.setContent {
+            rootView = LocalView.current.rootView
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Box(Modifier.width(widthDp).height(800.dp).background(PersonaTheme.palette.background)) {
+                        CoreTasksWorkspace(
+                            controller = controller,
+                            access = CoreTasksAccess.ReadWrite,
+                            canSearchRemote = false,
+                            onOpenTaskSinglePane = {},
+                            onOpenSession = {},
+                            onBack = null,
+                            initialSelectedTask = task1,
+                            machines = machines,
+                            sessions = sessions,
+                            pendingInteractions = pendingInteractions,
+                            todos = todos,
+                            sessionRenderer = renderer,
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        val statusBarPx = 48
+        rule.runOnUiThread {
+            val view = requireNotNull(rootView)
+            ViewCompat.dispatchApplyWindowInsets(
+                view,
+                WindowInsetsCompat.Builder()
+                    .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusBarPx, 0, 0))
+                    .build(),
+            )
+        }
+        rule.waitForIdle()
+
+        // 900dp with eyebrow: eyebrow absorbs statusBarsPadding once, sibling chat header does NOT add a second 48dp top gap.
+        val eyebrowBounds = rule.onNodeWithTag("tasks-session-eyebrow").getUnclippedBoundsInRoot()
+        val toggleWithEyebrow = rule.onNodeWithTag("tasks-toggle-detail").getUnclippedBoundsInRoot()
+        val gapBelowEyebrow = (toggleWithEyebrow.top - eyebrowBounds.bottom).value
+        assertTrue(
+            "Eyebrow should include status bar height (>= 80dp), was ${eyebrowBounds.bottom.value}dp",
+            eyebrowBounds.bottom.value >= 80f,
+        )
+        assertTrue(
+            "Sibling chat header should not double-apply 48dp status bar padding (gap was ${gapBelowEyebrow}dp)",
+            gapBelowEyebrow < 24f,
+        )
+
+        // Widening to 1280dp hides eyebrow; embedded chat header then clears the 48dp status bar itself.
+        rule.runOnIdle { widthDp = 1280.dp }
+        rule.waitForIdle()
+        rule.onNodeWithTag("tasks-session-eyebrow").assertDoesNotExist()
+        val toggleWithoutEyebrow = rule.onNodeWithTag("tasks-toggle-detail").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Chat header without eyebrow should clear the 48dp status bar (top was ${toggleWithoutEyebrow.top.value}dp)",
+            toggleWithoutEyebrow.top.value >= 48f,
         )
     }
 

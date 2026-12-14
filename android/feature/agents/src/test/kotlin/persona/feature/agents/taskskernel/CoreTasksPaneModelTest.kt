@@ -120,11 +120,54 @@ class CoreTasksPaneModelTest {
         assertTrue(narrow.showDetail)
         assertFalse(narrow.showSession)
 
+        val belowThreshold = resolveCoreTasksPaneLayout(779f, hasListPane = false, prefs = CoreTasksPanePrefs())
+        assertFalse(belowThreshold.wide)
+        assertTrue(belowThreshold.showDetail)
+        assertFalse(belowThreshold.showSession)
+
+        val atThreshold = resolveCoreTasksPaneLayout(780f, hasListPane = false, prefs = CoreTasksPanePrefs())
+        assertTrue(atThreshold.wide)
+        assertFalse(atThreshold.showList)
+        assertTrue(atThreshold.showDetail)
+        assertTrue(atThreshold.showSession)
+        assertEquals(420f, atThreshold.detailWidthDp, 0.01f)
+        assertEquals(360f, atThreshold.sessionWidthDp, 0.01f)
+
         val wide = resolveCoreTasksPaneLayout(960f, hasListPane = false, prefs = CoreTasksPanePrefs())
         assertTrue(wide.wide)
         assertFalse(wide.showList)
         assertTrue(wide.showDetail)
         assertTrue(wide.showSession)
+        assertEquals(480f, wide.detailWidthDp, 0.01f)
+        assertEquals(480f, wide.sessionWidthDp, 0.01f)
+    }
+
+    @Test
+    fun `three-pane threshold matches web 420dp detail min and caps session width at room minus 420dp`() {
+        // room = 1099 - 320 = 779 < 420 + 360 (780): auto-folds detail first.
+        val justBelow = resolveCoreTasksPaneLayout(1099f, hasListPane = true, prefs = CoreTasksPanePrefs())
+        assertTrue(justBelow.wide)
+        assertTrue(justBelow.showList)
+        assertFalse(justBelow.showDetail)
+        assertTrue(justBelow.showSession)
+        assertTrue(justBelow.detailAutoFolded)
+
+        // room = 1100 - 320 = 780 == 420 + 360: opens all three panes with 420dp detail and 360dp session.
+        val atThreshold = resolveCoreTasksPaneLayout(1100f, hasListPane = true, prefs = CoreTasksPanePrefs())
+        assertTrue(atThreshold.wide)
+        assertTrue(atThreshold.showList)
+        assertTrue(atThreshold.showDetail)
+        assertTrue(atThreshold.showSession)
+        assertFalse(atThreshold.detailAutoFolded)
+        assertEquals(420f, atThreshold.detailWidthDp, 0.01f)
+        assertEquals(360f, atThreshold.sessionWidthDp, 0.01f)
+
+        // Within 3-column range before session reaches default 480dp: room = 1140 - 320 = 820 -> session caps at 820 - 420 = 400.
+        val midThreePane = resolveCoreTasksPaneLayout(1140f, hasListPane = true, prefs = CoreTasksPanePrefs())
+        assertTrue(midThreePane.showDetail)
+        assertTrue(midThreePane.showSession)
+        assertEquals(420f, midThreePane.detailWidthDp, 0.01f)
+        assertEquals(400f, midThreePane.sessionWidthDp, 0.01f)
     }
 
     @Test
