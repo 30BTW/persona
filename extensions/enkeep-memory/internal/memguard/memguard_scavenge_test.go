@@ -209,3 +209,166 @@ func TestPostBuildScavengeZeroDelayYieldingConcurrency(t *testing.T) {
 		t.Fatal("expected at least one scavenge callback execution under zero-delay stress")
 	}
 }
+
+func TestPostBuildScavengeQuietDebounceAndActivitySuppression(t *testing.T) {
+	if PostBuildScavengeDelay < 1500*time.Millisecond {
+		t.Fatalf("PostBuildScavengeDelay = %s, want >= 1.5s to stay clear of pagination bursts", PostBuildScavengeDelay)
+	}
+
+	var runs atomic.Int32
+	doneCh := make(chan string, 4)
+	restore := SetPostBuildScavengeForTest(70*time.Millisecond, 0, func(phase string) {
+		runs.Add(1)
+		doneCh <- phase
+	})
+	defer restore()
+
+	// Simulate page 1: BeginPostBuildActivity wraps the request and schedules scavenge on return.
+	endP1 := BeginPostBuildActivity()
+	if !SchedulePostBuildScavenge("pool_build") {
+		t.Fatal("expected SchedulePostBuildScavenge to queue pending scavenge during p1")
+	}
+	// While p1 is still in flight, scavenge must NEVER fire even past the configured delay.
+	select {
+	case phase := <-doneCh:
+		t.Fatalf("scavenge fired while p1 activity was still active: %q", phase)
+	case <-time.After(110 * time.Millisecond):
+	}
+	endP1()
+
+	// Simulate back-to-back p2 and p3 arriving every 35ms (< 70ms delay);
+	// scavenge must stay deferred throughout continuous pagination.
+	for i := 0; i < 4; i++ {
+		time.Sleep(35 * time.Millisecond)
+		endPage := BeginPostBuildActivity()
+		time.Sleep(15 * time.Millisecond)
+		endPage()
+		if got := runs.Load(); got != 0 {
+			t.Fatalf("scavenge fired during active pagination burst at step %d", i)
+		}
+	}
+
+	// Once traffic settles for >= 70ms, scavenge must fire reliably once.
+	select {
+	case phase := <-doneCh:
+		if phase != "pool_build" {
+			t.Fatalf("got phase=%q, want pool_build", phase)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("timed out waiting for quiet-window post-build scavenge after last page")
+	}
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("quiet-window scavenge runs = %d, want 1", got)
+	}
+}
+
+func TestPostBuildScavengeMaxDeferPreventsStarvation(t *testing.T) {
+	if PostBuildScavengeMaxDefer <= PostBuildScavengeDelay {
+		t.Fatalf("PostBuildScavengeMaxDefer (%s) must exceed PostBuildScavengeDelay (%s)", PostBuildScavengeMaxDefer, PostBuildScavengeDelay)
+	}
+
+	t.Run("continuous_sequential_activity", func(t *testing.T) {
+		var runs atomic.Int32
+		doneCh := make(chan string, 4)
+		restore := SetPostBuildScavengeForTest(80*time.Millisecond, 0, func(phase string) {
+			runs.Add(1)
+			doneCh <- phase
+		})
+		defer restore()
+		restoreMax := SetPostBuildScavengeMaxDeferForTest(160 * time.Millisecond)
+		defer restoreMax()
+
+		if !SchedulePostBuildScavenge("seq_starve") {
+			t.Fatal("expected SchedulePostBuildScavenge to queue")
+		}
+
+		// Repeated short sequential requests arriving every 30ms (< 80ms delay)
+		// must NOT starve scavenge past the 160ms max-defer cap.
+		deadline := time.Now().Add(900 * time.Millisecond)
+		fired := false
+		for time.Now().Before(deadline) {
+			end := BeginPostBuildActivity()
+			time.Sleep(15 * time.Millisecond)
+			end()
+			select {
+			case phase := <-doneCh:
+				if phase != "seq_starve" {
+					t.Fatalf("got phase=%q, want seq_starve", phase)
+				}
+				fired = true
+			default:
+			}
+			if fired {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if !fired {
+			t.Fatal("continuous sequential requests starved post-build scavenge past max-defer cap")
+		}
+		if got := runs.Load(); got != 1 {
+			t.Fatalf("scavenge runs = %d, want 1", got)
+		}
+	})
+
+	t.Run("continuous_overlapping_activity", func(t *testing.T) {
+		var runs atomic.Int32
+		doneCh := make(chan string, 4)
+		restore := SetPostBuildScavengeForTest(80*time.Millisecond, 0, func(phase string) {
+			runs.Add(1)
+			doneCh <- phase
+		})
+		defer restore()
+		restoreMax := SetPostBuildScavengeMaxDeferForTest(150 * time.Millisecond)
+		defer restoreMax()
+
+		// Overlapping activity keeps postBuildBusy >= 1 continuously without ever hitting 0.
+		endOuter := BeginPostBuildActivity()
+		defer endOuter()
+
+		if !SchedulePostBuildScavenge("overlap_starve") {
+			t.Fatal("expected SchedulePostBuildScavenge to queue during active request")
+		}
+
+		// Must not fire immediately during the initial quiet window.
+		select {
+		case phase := <-doneCh:
+			t.Fatalf("scavenge fired too early while overlapping activity was active: %q", phase)
+		case <-time.After(60 * time.Millisecond):
+		}
+
+		// Churn nested overlapping requests while outer stays held; max-defer cap must still fire.
+		stopChurn := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stopChurn:
+					return
+				default:
+					endInner := BeginPostBuildActivity()
+					time.Sleep(10 * time.Millisecond)
+					endInner()
+				}
+			}
+		}()
+
+		select {
+		case phase := <-doneCh:
+			if phase != "overlap_starve" {
+				t.Fatalf("got phase=%q, want overlap_starve", phase)
+			}
+		case <-time.After(1 * time.Second):
+			close(stopChurn)
+			wg.Wait()
+			t.Fatal("continuous overlapping requests starved post-build scavenge past max-defer cap")
+		}
+		close(stopChurn)
+		wg.Wait()
+		if got := runs.Load(); got != 1 {
+			t.Fatalf("overlapping scavenge runs = %d, want 1", got)
+		}
+	})
+}
