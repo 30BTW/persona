@@ -74,24 +74,21 @@ func TestDeviceControlUnifiedEscalationChainOverBus(t *testing.T) {
 			{SessionID: "bg-1", MachineID: "server", Assistant: true, Cwd: convDir, Title: "Background", Status: proto.StatusIdle, UpdatedAt: now},
 			{SessionID: "lead-ops", MachineID: "server", Assistant: true, Cwd: spaceDir, Space: "ops", Title: "Ops Lead", Status: proto.StatusIdle, UpdatedAt: now},
 			{SessionID: "chat-ops", MachineID: "server", Assistant: true, Cwd: spaceDir, Space: "ops", Title: "Ops Research", Status: proto.StatusIdle, UpdatedAt: now},
+			{SessionID: "lead-infra", MachineID: "server", Assistant: true, Cwd: convDir, Title: "Infra Lead", Status: proto.StatusIdle, UpdatedAt: now},
 		}
 	})
-	for _, id := range []string{"main-1", "bg-1", "lead-ops", "chat-ops"} {
+	for _, id := range []string{"main-1", "bg-1", "lead-ops", "chat-ops", "lead-infra"} {
 		n.known[id] = true
 	}
 
-	st := &trackSettingsStore{
-		settingsStore: &settingsStore{vals: map[string][]byte{}},
-		tracks: []db.Track{{
-			Slug: "ops", Kind: "orchestration", Title: "Ops", Template: "assistant",
-			ConfigOverride: []byte(`{"supervisor":"lead-ops"}`),
-		}},
-	}
+	// A conversation holds one seat: lead-ops the ops space's (the Supervisor projection), lead-infra a direction.
+	st := &trackSettingsStore{settingsStore: &settingsStore{vals: map[string][]byte{}},
+		tracks: []db.Track{{Slug: "ops", Kind: "orchestration", Title: "Ops", Template: "assistant", Supervisor: "lead-ops"}}}
 	if err := st.PutSetting(context.Background(), "assistant", assistant.Settings{
 		MachineID:            "server",
 		Main:                 "main-1",
 		BackgroundSupervisor: "bg-1",
-		Leaders:              []string{"lead-ops"},
+		Leaders:              []string{"lead-infra"},
 		Timezone:             "UTC",
 	}); err != nil {
 		t.Fatal(err)
@@ -169,11 +166,11 @@ func TestDeviceControlUnifiedEscalationChainOverBus(t *testing.T) {
 		t.Fatalf("space card resolution = %+v, want assistant allow", gotSpace)
 	}
 
-	// 2. Direction lead (lead-ops) reading UserNotificationCenter -> routes to main-1 (even after SessionTitle
-	// resolves from "Persona" to "Ops Lead") and honors supervisor denial with reason.
+	// 2. Direction lead (lead-infra) reading UserNotificationCenter -> routes to main-1 (even after SessionTitle
+	// resolves from "Persona" to "Infra Lead") and honors supervisor denial with reason.
 	leadCard := proto.Interaction{
-		ID: "ix_dc_lead_unc", MachineID: "server", SessionID: "lead-ops", Kind: proto.IxPermission,
-		ToolName: "computer_state", SessionTitle: "Persona", Cwd: spaceDir,
+		ID: "ix_dc_lead_unc", MachineID: "server", SessionID: "lead-infra", Kind: proto.IxPermission,
+		ToolName: "computer_state", SessionTitle: "Persona", Cwd: convDir,
 		Summary:   `Allow reading "UserNotificationCenter" on "Mac"?`,
 		ToolInput: json.RawMessage(`{"machine":"mac","app":"UserNotificationCenter"}`),
 		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
@@ -186,7 +183,7 @@ func TestDeviceControlUnifiedEscalationChainOverBus(t *testing.T) {
 	eventually(t, 5*time.Second, "lead computer_state relayed to main-1", func() bool {
 		return hasRelayTo("main-1", leadCard.ID)
 	})
-	if res := answerAs("main-1", "lead-ops", leadCard.ID, false, "notification read not needed"); res.IsError {
+	if res := answerAs("main-1", "lead-infra", leadCard.ID, false, "notification read not needed"); res.IsError {
 		t.Fatalf("main-1 could not deny lead device_control card: %+v", res)
 	}
 	gotLead := <-leadDone
