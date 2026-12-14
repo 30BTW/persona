@@ -75,10 +75,7 @@ func (d *DB) PutConversationDeletionPages(ctx context.Context, machine, session 
 				if _, err = tx.Exec(ctx, `UPDATE settings SET value=value || jsonb_build_object($2::text,$3::jsonb || jsonb_build_object('machine_id',$4::text,'session_id',$5::text,'hidden_segment',$6::boolean)) WHERE key=$1`, ConversationDeletionsKey, conversationDeletionKey(seg.MachineID, seg.SessionID), row, seg.MachineID, seg.SessionID, seg.Ordinal > 1); err != nil {
 					return err
 				}
-				if err = dropSearchConversationTx(ctx, tx, seg.MachineID, seg.SessionID); err != nil {
-					return err
-				}
-				if err = dropConversationHistoryTx(ctx, tx, seg.MachineID, seg.SessionID); err != nil {
+				if err = dropConversationContentTx(ctx, tx, seg.MachineID, seg.SessionID); err != nil {
 					return err
 				}
 				if _, err = revokeConversationSharesTx(ctx, tx, seg.MachineID, seg.SessionID); err != nil {
@@ -98,12 +95,20 @@ func (d *DB) PutConversationDeletionPages(ctx context.Context, machine, session 
 		if _, err := tx.Exec(ctx, `DELETE FROM assistant_share_receipts WHERE machine_id=$1 AND session_id=$2`, machine, session); err != nil {
 			return err
 		}
-		if err := dropSearchConversationTx(ctx, tx, machine, session); err != nil {
-			return err
-		}
-		return dropConversationHistoryTx(ctx, tx, machine, session)
+		return dropConversationContentTx(ctx, tx, machine, session)
 	})
 	return removed, err
+}
+
+// Remove each segment's derived data in the same commit as its deletion marker.
+func dropConversationContentTx(ctx context.Context, tx pgx.Tx, machine, session string) error {
+	if err := dropSearchConversationTx(ctx, tx, machine, session); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, dropOwnerUtterancesSQL, machine, session); err != nil {
+		return err
+	}
+	return dropConversationHistoryTx(ctx, tx, machine, session)
 }
 
 // ConversationDeletion is an authoritative read, including when this process

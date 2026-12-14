@@ -97,8 +97,8 @@ type progressDoneArgs struct {
 // which answer only the run's conversation, and a sort's, which answer only the conversation the owner handed it to.
 func progressTools(p modapi.OwnerWordsProgressPort, prompts modapi.PromptPort) []modapi.MCPTool {
 	return []modapi.MCPTool{
-		workspaceTool(prompts, "workspace_progress", func(ctx context.Context, _ modapi.ToolCall, _ string, _ struct{}) (modapi.ToolResult, error) {
-			out, err := p.Start(ctx)
+		workspaceTool(prompts, "workspace_progress", func(ctx context.Context, call modapi.ToolCall, _ string, _ struct{}) (modapi.ToolResult, error) {
+			out, err := p.Start(ctx, &call)
 			if err != nil {
 				return modapi.ToolResult{}, err
 			}
@@ -157,7 +157,7 @@ func progressRoute(p modapi.OwnerWordsProgressPort, target workspaceHTTPPort, lo
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return
 		}
-		out, err := p.Start(r.Context())
+		out, err := p.Start(r.Context(), nil)
 		if err != nil {
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return

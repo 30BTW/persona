@@ -244,7 +244,7 @@ func everySection(t *testing.T, lang i18n.Lang) (*world, wire.View) {
 		proto.Item{ID: "a1", Seq: 11, Role: "assistant", Kind: proto.KindText, Text: "Fixed the redirect. Merge it now, or wait for review?"})
 	w.readingModel(`{"lines":[],"task":{"digest":"fixed, asks to merge","suggested_state":"waiting_on_you"}}`)
 	w.run(2 * time.Hour)
-	if _, err := w.p.Start(t.Context()); err != nil {
+	if _, err := w.p.Start(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	s := w.started()

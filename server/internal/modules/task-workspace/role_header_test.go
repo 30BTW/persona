@@ -83,7 +83,7 @@ type spyProgressPort struct {
 	calls *atomic.Int64
 }
 
-func (p *spyProgressPort) Start(context.Context) (modapi.OwnerWordsProgressStart, error) {
+func (p *spyProgressPort) Start(context.Context, *modapi.ToolCall) (modapi.OwnerWordsProgressStart, error) {
 	p.calls.Add(1)
 	return modapi.OwnerWordsProgressStart{Started: true}, nil
 }

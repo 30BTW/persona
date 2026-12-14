@@ -219,7 +219,7 @@ func TestTheBriefIsNeverTheOwnersWords(t *testing.T) {
 	w.task("todo_login", "Fix the login page", []string{"agent-1"}, "please fix the redirect")
 	w.sessions("agent-1")
 	w.run(2 * time.Hour)
-	if _, err := w.p.Start(t.Context()); err != nil {
+	if _, err := w.p.Start(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	s := w.started()

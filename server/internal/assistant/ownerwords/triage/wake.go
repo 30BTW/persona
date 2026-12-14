@@ -127,23 +127,34 @@ func (t *Triage) flush(ctx context.Context) {
 	}
 	t.waking.mu.Lock()
 	defer t.waking.mu.Unlock()
-	for d, lines := range t.waking.leadHeld {
-		if t.now().Sub(t.waking.led[d]) >= wakeEvery {
-			delete(t.waking.leadHeld, d)
-			t.tellLeader(ctx, d, lines)
-		}
-	}
-	if len(t.waking.held) == 0 {
+	if len(t.waking.leadHeld)+len(t.waking.held) == 0 {
 		return
 	}
 	st := t.store()
+	if st == nil {
+		return
+	}
+	for d, lines := range t.waking.leadHeld {
+		if t.now().Sub(t.waking.led[d]) >= wakeEvery {
+			delete(t.waking.leadHeld, d)
+			live, err := retained(ctx, st, "", lines, func(l standingLine) int64 { return l.row.ID })
+			if err != nil {
+				t.host.Logf("assistant: owner words triage: check held instructions: %v", err)
+			} else if len(live) != 0 {
+				t.tellLeader(ctx, d, live)
+			}
+		}
+	}
 	for task, lines := range t.waking.held {
 		if t.now().Sub(t.waking.told[task]) < wakeEvery {
 			continue
 		}
 		delete(t.waking.held, task)
-		if st != nil {
-			t.tell(ctx, st, task, lines)
+		live, err := retained(ctx, st, task, lines, func(l db.OwnerUtteranceRow) int64 { return l.ID })
+		if err != nil {
+			t.host.Logf("assistant: owner words triage: check held lines: %v", err)
+		} else if len(live) != 0 {
+			t.tell(ctx, st, task, live)
 		}
 	}
 }

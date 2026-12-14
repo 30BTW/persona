@@ -85,6 +85,21 @@ const utteranceRuleChatSearch = "chat_search_index"
 // runtime can show a message first as a live projection and then as its exported line under a new item id, and the
 // owner wrote it once. The moved line keeps its time, words and sorting.
 func (d *DB) PutOwnerUtterance(ctx context.Context, r OwnerUtteranceRow) (bool, error) {
+	// A page or backfill can outlive its source. Take the same deletion
+	// fence as the search index, through both moves and new inserts.
+	var stored bool
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := conversationAvailableTx(ctx, tx, r.MachineID, r.SessionID); err != nil {
+			return err
+		}
+		var err error
+		stored, err = putOwnerUtteranceTx(ctx, tx, r)
+		return err
+	})
+	return stored && err == nil, err
+}
+
+func putOwnerUtteranceTx(ctx context.Context, tx pgx.Tx, r OwnerUtteranceRow) (bool, error) {
 	evidence := r.Evidence
 	if len(evidence) == 0 {
 		evidence = json.RawMessage(`{}`)
@@ -99,7 +114,7 @@ func (d *DB) PutOwnerUtterance(ctx context.Context, r OwnerUtteranceRow) (bool, 
 		sent = ev.ClientMsgID
 	}
 	var id int64
-	err := d.pool.QueryRow(ctx, `WITH moved AS (
+	err := tx.QueryRow(ctx, `WITH moved AS (
 			UPDATE owner_utterances SET item_id = $5
 			WHERE id = (SELECT id FROM owner_utterances
 				WHERE $12 <> '' AND machine_id = $3 AND session_id = $4 AND item_id <> $5
@@ -192,10 +207,12 @@ func (d *DB) SortOwnerUtterance(ctx context.Context, t OwnerUtteranceTriage) err
 	return nil
 }
 
+const dropOwnerUtterancesSQL = `DELETE FROM owner_utterances WHERE machine_id = $1 AND session_id = $2`
+
 // DropOwnerUtterances deletes the lines of the session machine/session: a conversation the owner deleted takes their
 // words with it.
 func (d *DB) DropOwnerUtterances(ctx context.Context, machine, session string) error {
-	_, err := d.pool.Exec(ctx, `DELETE FROM owner_utterances WHERE machine_id = $1 AND session_id = $2`, machine, session)
+	_, err := d.pool.Exec(ctx, dropOwnerUtterancesSQL, machine, session)
 	return err
 }
 
@@ -226,4 +243,24 @@ func (d *DB) OwnerInputEventsBetween(ctx context.Context, kind string, from, to 
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// RetainedOwnerUtterances checks a snapshot's line IDs without reading their
+// text. For task progress the lines must still be attached to that task too.
+func (d *DB) RetainedOwnerUtterances(ctx context.Context, ids []int64, task string) (map[int64]bool, error) {
+	rows, err := d.pool.Query(ctx, `SELECT u.id FROM owner_utterances u WHERE u.id = ANY($1)
+		AND ($2 = '' OR EXISTS (SELECT 1 FROM task_workspace_utterances WHERE utterance_id = u.id AND task_id = $2))`, ids, task)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	kept := make(map[int64]bool, len(ids))
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		kept[id] = true
+	}
+	return kept, rows.Err()
 }

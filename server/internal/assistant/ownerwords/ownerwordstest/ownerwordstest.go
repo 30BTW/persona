@@ -240,3 +240,15 @@ func (h Host) Logf(format string, args ...any) {
 		h.Log(format, args...)
 	}
 }
+
+func (s *Store) RetainedOwnerUtterances(_ context.Context, ids []int64, task string) (map[int64]bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := map[int64]bool{}
+	for _, r := range s.rows {
+		if slices.Contains(ids, r.ID) && (task == "" || s.words().links[r.ID].TaskID == task) {
+			kept[r.ID] = true
+		}
+	}
+	return kept, nil
+}

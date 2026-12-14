@@ -113,6 +113,10 @@ func TestAWakeHoldsWhatComesWithinFifteenMinutes(t *testing.T) {
 	if woken := w.host.Woken(); len(woken) != 1 {
 		t.Fatalf("woken = %+v, want one wake", woken)
 	}
+	next(t, 3*time.Minute, "Ship the release: deleted instruction")
+	if err := w.st.DropOwnerUtterances(t.Context(), "mac-1", "chat-3"); err != nil {
+		t.Fatal(err)
+	}
 	b := next(t, 5*time.Minute, "Ship the release: but not on Friday")
 	flush(10 * time.Minute)
 	c := next(t, 12*time.Minute, "Ship the release: Monday is fine")
@@ -122,7 +126,7 @@ func TestAWakeHoldsWhatComesWithinFifteenMinutes(t *testing.T) {
 	}
 	flush(16 * time.Minute)
 	woken := w.host.Woken()
-	if len(woken) != 2 || woken[1].Key != "line:"+strconv.FormatInt(c, 10) || !strings.Contains(woken[1].Detail, "not on Friday") ||
+	if len(woken) != 2 || strings.Contains(woken[1].Detail, "deleted instruction") || woken[1].Key != "line:"+strconv.FormatInt(c, 10) || !strings.Contains(woken[1].Detail, "not on Friday") ||
 		!strings.Contains(woken[1].Detail, "Monday is fine") || strings.Index(woken[1].Detail, "Friday") > strings.Index(woken[1].Detail, "Monday") {
 		t.Fatalf("woken = %+v, want a second wake with lines %d and %d, oldest first", woken, b, c)
 	}
