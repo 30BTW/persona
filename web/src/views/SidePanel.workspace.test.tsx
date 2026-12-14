@@ -5,9 +5,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+const waits = vi.hoisted(() => ({ on: false }));
 vi.mock("../lib/session-view", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/session-view")>()),
   canShowTerminal: () => true,
+  terminalWaits: () => waits.on,
 }));
 
 import { t } from "../i18n";
@@ -28,8 +30,8 @@ let root: Root;
 
 const render = () => act(async () => {
   root.render(
-  <SidePanel deps={{ renderPanel: (p, { onClose }) => <PanelHeader icon="folder" title={p.kind} onClose={onClose} /> }} />,
-);
+    <SidePanel deps={{ renderPanel: (p, { onClose }) => <div data-kind={p.kind}><PanelHeader icon="folder" title={p.kind} onClose={onClose} /></div> }} />,
+  );
   // the tab row loads apart from the panel (views/WorkspaceRow.tsx)
   await import("./WorkspaceRow");
 });
@@ -44,6 +46,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  waits.on = false;
   act(() => root.unmount());
   host.remove();
   act(() => closePanel());
@@ -85,4 +88,39 @@ it("shows no tabs beside a page that is not an Agent chat", async () => {
   act(() => openPanel(files));
   await render();
   expect(host.querySelector('[role="tablist"]')).toBeNull();
+});
+
+it("keeps the Terminal tab's terminal mounted, out of sight and reach, while another tab is shown", async () => {
+  localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+  act(() => openPanel(files));
+  await render();
+  act(() => tabs()[1]!.click());
+  const term = host.querySelector('[data-kind="terminal"]');
+  expect(term).not.toBeNull();
+  expect(host.querySelector("[data-workspace-terminal]")!.getAttribute("data-workspace-terminal")).toBe("shown");
+  act(() => tabs()[0]!.click());
+  const layer = host.querySelector("[data-workspace-terminal]")!;
+  expect(layer.getAttribute("data-workspace-terminal")).toBe("kept");
+  expect(layer.hasAttribute("inert")).toBe(true);
+  expect(layer.getAttribute("aria-hidden")).toBe("true");
+  expect(host.querySelector('[data-kind="files"]')).not.toBeNull();
+  // the same terminal, never mounted again
+  expect(host.querySelector('[data-kind="terminal"]')).toBe(term);
+  act(() => tabs()[1]!.click());
+  expect(host.querySelector('[data-kind="terminal"]')).toBe(term);
+  expect(host.querySelectorAll('[data-kind="terminal"]')).toHaveLength(1);
+  // closing the panel lets it go
+  act(() => closePanel());
+  expect(host.querySelector('[data-kind="terminal"]')).toBeNull();
+});
+
+it("marks the Terminal tab while the terminal waits on a dialog, until it is chosen", async () => {
+  localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+  waits.on = true;
+  act(() => openPanel(files));
+  await render();
+  expect(tabs()[1]!.querySelector("[data-terminal-waits]")).not.toBeNull();
+  expect(tabs()[0]!.querySelector("[data-terminal-waits]")).toBeNull();
+  act(() => tabs()[1]!.click());
+  expect(tabs()[1]!.querySelector("[data-terminal-waits]")).toBeNull();
 });

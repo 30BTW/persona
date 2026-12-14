@@ -16,7 +16,7 @@ import { useCloseOnBack } from "../lib/back-close";
 import { mediaMatches, NARROW, PHONE, useMedia } from "../lib/viewport";
 import { t } from "../i18n";
 import { PageBoundary } from "./PageBoundary";
-import { panelLabel, useWorkspaceRow } from "./WorkspaceTabs";
+import { panelLabel, useWorkspaceRow, type WorkspaceView } from "./WorkspaceTabs";
 import "./SidePanel.css";
 
 // Files, Git, the file viewer and a link load when one is first opened (#2673): with their viewers (sheets, Office,
@@ -86,9 +86,9 @@ export interface SidePanelViewProps {
   floating?: boolean;
   /** It is closing: drawn as it goes, nothing in it takes the focus or a click. */
   leaving?: boolean;
-  /** The workspace's tab row (#30419, views/WorkspaceTabs.tsx), given ⤢ and × for its end: drawn over the panel, whose
-   *  own header is then a slim bar without them. */
-  workspace?: (end: ReactNode) => ReactNode;
+  /** The workspace (#30419, views/WorkspaceTabs.tsx): its tab row, given ⤢ and × for its end, drawn over the panel (whose
+   *  own header is then a slim bar without them), and the Terminal tab's terminal, kept mounted under another tab. */
+  workspace?: WorkspaceView;
 }
 
 /** A wide screen's panel over the page while it moves: where its place beside the page is (the shell's padding and
@@ -354,7 +354,20 @@ export function SidePanelView({
     // ui-placement-ok: host-protected side-panel close control
     <IconButton icon="x" label={t("sidepanel.close")} onClick={onClose} />
   );
-  const row = workspace?.(<>{expandButton}{closeButton}</>);
+  const row = workspace?.row(<>{expandButton}{closeButton}</>);
+  // the Terminal tab's terminal stays mounted while another tab is shown (#30419), so its stream and screen are there
+  // the moment it is chosen again: in one place whether shown or not (moving it would mount it again), and kept the
+  // size it is shown at, invisible and out of reach (display:none would measure xterm at 100px and resize the pane)
+  const kept = row ? workspace?.terminal : undefined;
+  const keptShown = Boolean(kept && panel.kind === "terminal" && panel.mid === kept.mid && panel.sid === kept.sid);
+  const loading = fallback ?? <div data-panel-loading className="flex flex-1 items-center justify-center"><Loading /></div>;
+  const content = (
+    <PageBoundary key={contentKey} page={pageKey ?? JSON.stringify(panel)}>
+      <Suspense fallback={loading}>
+        {keptShown ? null : renderPanel ? renderPanel(panel, { onClose, onBack: back }) : body(panel, onClose)}
+      </Suspense>
+    </PageBoundary>
+  );
   return (
     <aside
       ref={asideRef}
@@ -404,11 +417,25 @@ export function SidePanelView({
             compact: row ? true : undefined,
             openTerminal: onOpenTerminal,
           }}>
-            <PageBoundary key={contentKey} page={pageKey ?? JSON.stringify(panel)}>
-              <Suspense fallback={fallback ?? <div data-panel-loading className="flex flex-1 items-center justify-center"><Loading /></div>}>
-                {renderPanel ? renderPanel(panel, { onClose, onBack: back }) : body(panel, onClose)}
-              </Suspense>
-            </PageBoundary>
+            {row ? (
+              <div className="relative flex min-h-0 flex-1 flex-col">
+                {content}
+                {kept && (
+                  <div
+                    data-workspace-terminal={keptShown ? "shown" : "kept"}
+                    inert={!keptShown || undefined}
+                    aria-hidden={!keptShown || undefined}
+                    className={keptShown ? "flex min-h-0 flex-1 flex-col" : "pointer-events-none invisible absolute inset-0 flex flex-col"}
+                  >
+                    <PageBoundary key={`terminal:${kept.mid}/${kept.sid}`} page={`terminal:${kept.mid}/${kept.sid}`}>
+                      <Suspense fallback={loading}>
+                        {renderPanel ? renderPanel(kept, { onClose, onBack: back }) : body(kept, onClose)}
+                      </Suspense>
+                    </PageBoundary>
+                  </div>
+                )}
+              </div>
+            ) : content}
           </SidePanelHeaderContext.Provider>
         </ComposerSurfaceContext.Provider>
       </div>

@@ -54,6 +54,7 @@ import { Surface } from "./terminal/Surface";
 import { TerminalLabsDialog, TerminalOptions } from "./terminal/TerminalOptions";
 import { UploadStatus } from "./terminal/UploadStatus";
 import { t } from "../../i18n";
+import { useSidePanelHeader } from "../../lib/panel";
 import { SegmentedTrack } from "../../ui/Segmented";
 import {
   projectTerminalActions,
@@ -84,6 +85,7 @@ export function PaneTerminal({
   resumable,
   onOffline,
   compact,
+  watchFirst,
   fullSupported,
   onSplit,
   aboveKeyBar,
@@ -106,6 +108,8 @@ export function PaneTerminal({
   onOffline?: (offline: boolean) => void;
   /** Compact standalone header: fold secondary actions into a single overflow menu. */
   compact?: boolean;
+  /** Start watching (the workspace's Terminal tab, #30419; TerminalFeed `watch`). */
+  watchFirst?: boolean;
   fullSupported?: boolean;
   onSplit?: () => void;
   /** Drawn under the terminal, over the key bar (the Terminal page's bar of shells on a phone). */
@@ -151,8 +155,10 @@ export function PaneTerminal({
   // the terminal's own light / dark (Terminal settings › Appearance): its screen takes that scheme's tokens
   const scheme = schemeScope(useTerminalAppearance());
 
+  // read when the terminal opens: a tab switch that would change it later does not reconnect the feed
+  const watchStart = useRef(watchFirst);
   useEffect(() => {
-    const f = new TerminalFeed(mid, sid);
+    const f = new TerminalFeed(mid, sid, { watch: watchStart.current });
     setFeed(f);
     void f.mount(host.current!, viewport.current!);
     return () => f.dispose();
@@ -722,16 +728,21 @@ export function TerminalPanel({
   const machine = useStore((s) => machineWithHub(mid, s.machines));
   const supported = useStore((s) => s.features.includes("herdr_client")) && inHerdrClient(sid, session?.pane_id);
   const key = `${mid}\n${sid}`;
+  // the workspace's Terminal tab beside a chat (#30419, the panel's header is the tab row's slim bar): a single pane,
+  // watched, until the switch or Take control says otherwise; a herdr client per view is scarce, and a narrow panel
+  // must not resize the Agent's pane unasked
+  const side = Boolean(useSidePanelHeader().compact);
+  const startMode = (): TerminalMode => (side && !chosen.has(key) ? "pane" : modeFor(key, mid, supported));
   const root = useRef<HTMLDivElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  const [surfaces, dispatch] = useReducer(surfacesReducer, undefined, () => ({ shown: modeFor(key, mid, supported), leaving: null, from: null }));
+  const [surfaces, dispatch] = useReducer(surfacesReducer, undefined, () => ({ shown: startMode(), leaving: null, from: null }));
   const unseen = useUnseen(root);
 
   // The hub's features can arrive after the panel does: a terminal nobody chose a mode for takes the one Settings says then.
   useEffect(() => {
-    const want = modeFor(key, mid, supported);
+    const want = side && !chosen.has(key) ? "pane" : modeFor(key, mid, supported);
     if (surfaces.leaving === null && want !== surfaces.shown && (!supported || !chosen.has(key))) dispatch({ type: "adopt", mode: want });
-  }, [key, mid, supported, surfaces.shown, surfaces.leaving]);
+  }, [key, mid, supported, side, surfaces.shown, surfaces.leaving]);
 
   const choose = useCallback(
     (mode: TerminalMode) => {
@@ -837,6 +848,7 @@ export function TerminalPanel({
                   resumable={resumable}
                   onOffline={setPaneOffline}
                   compact={standalone}
+                  watchFirst={side}
                   fullSupported={supported}
                   onSplit={() => choose("full")}
                 />

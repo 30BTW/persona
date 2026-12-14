@@ -9,7 +9,8 @@ import { executionMachineId } from "../lib/mesh";
 import type { Panel } from "../lib/panel";
 import { useRoute } from "../lib/router";
 import { SCREEN_PAGE, showsScreen } from "../lib/screen-offer";
-import { canShowTerminal } from "../lib/session-view";
+import { outboxKey } from "../lib/outbox";
+import { canShowTerminal, terminalWaits } from "../lib/session-view";
 import { chordOfEvent } from "../lib/shortcuts";
 import { useStore } from "../lib/store";
 import { chooseTab, closeTempTab, homeTab, pageOfRoute, subscribeWorkspace, useWorkspaceLab, watchWorkspace, workspaceOf, workspaceVersion, type WorkspaceTab } from "../lib/workspace";
@@ -58,9 +59,15 @@ const TEMP_ICON: Partial<Record<Panel["kind"], IconName>> = {
   "conversation-tasks": "todo", "inbox-chat": "inbox", "extension-conversation": "chat", usage: "gauge", terminal: "terminal", screen: "monitor", "card-details": "info",
 };
 
-/** The workspace's tab row for the panel shown, given the controls for its end (⤢, ×); undefined while the trial is off
- *  or the page is not an Agent chat with a tab to show. */
-export function useWorkspaceRow(panel: Panel | null): ((end: ReactNode) => ReactNode) | undefined {
+/** The workspace for the panel shown: its tab row, given the controls for its end (⤢, ×), and the Terminal tab's terminal
+ *  the panel keeps mounted while another tab is shown; undefined while the trial is off or the page is not an Agent chat
+ *  with a tab to show. */
+export interface WorkspaceView {
+  row: (end: ReactNode) => ReactNode;
+  terminal?: Extract<Panel, { kind: "terminal" }>;
+}
+
+export function useWorkspaceRow(panel: Panel | null): WorkspaceView | undefined {
   const on = useWorkspaceLab();
   const page = pageOfRoute(useRoute());
   useEffect(() => {
@@ -75,6 +82,12 @@ export function useWorkspaceRow(panel: Panel | null): ((end: ReactNode) => React
     const m = screenMid ? s.machines.find((x) => x.id === screenMid) : undefined;
     return Boolean(m && showsScreen(m) && standaloneOn(SCREEN_PAGE, s));
   });
+  // the terminal waits on a dialog (#7343): the dot the chat header's terminal button has, on the tab
+  const waits = useStore((s) => Boolean(session && terminalWaits(
+    session,
+    s.interactions.filter((ix) => ix.machine_id === session.machine_id && ix.session_id === session.session_id),
+    s.outbox[outboxKey(session.machine_id, session.session_id)] ?? [],
+  )));
   const shown = Boolean(on && page && session && !session.assistant && panel);
   const own: Partial<Record<Fixed, Panel>> = {};
   if (shown && session) {
@@ -89,7 +102,16 @@ export function useWorkspaceRow(panel: Panel | null): ((end: ReactNode) => React
     terminal: [t("session-terminalpanel.title"), "terminal"],
     screen: [t("chat-chatview.screen"), "monitor"],
   };
-  const items: TabItem<WorkspaceTab>[] = ids.map((id) => ({ id, label: words[id][0], icon: words[id][1], closable: false, testId: `workspace-tab-${id}` }));
+  const dot = (
+    <span data-terminal-waits className="flex shrink-0">
+      <span aria-hidden className="size-1.5 rounded-full bg-status-needs" />
+      <span className="sr-only">{t("chat-chatview.terminal_waits_you")}</span>
+    </span>
+  );
+  const items: TabItem<WorkspaceTab>[] = ids.map((id) => ({
+    id, label: words[id][0], icon: words[id][1], closable: false, testId: `workspace-tab-${id}`,
+    trailing: id === "terminal" && waits && ws.active !== "terminal" ? dot : undefined,
+  }));
   if (ws.temp) items.push({ id: "temp", label: tempLabel(ws.temp), icon: TEMP_ICON[ws.temp.kind] ?? "file", testId: "workspace-tab-temp" });
   const value: WorkspaceTab = ws.active ?? (page && panel ? homeTab(page, panel) : "temp");
   const choose = (id: WorkspaceTab) => {
@@ -116,9 +138,10 @@ export function useWorkspaceRow(panel: Panel | null): ((end: ReactNode) => React
   }, [live]);
 
   if (!live || !page) return undefined;
-  return (end) => (
+  const row = (end: ReactNode) => (
     <Suspense fallback={null}>
       <WorkspaceTabRow items={items} value={value} onChange={choose} onClose={() => closeTempTab(page, (id) => own[id])} end={end} />
     </Suspense>
   );
+  return { row, terminal: ws.terminal };
 }

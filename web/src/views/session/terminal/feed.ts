@@ -315,10 +315,15 @@ export class TerminalFeed {
   private readonly coarse = typeof matchMedia === "function" ? matchMedia("(pointer: coarse)") : null;
   /** The pane's working directory when the page knows it: a dropped Files entry is named relative to it. */
   cwd = "";
+  /** "Take control" / "View only" is remembered for the next terminal; not for one that starts watching on purpose. */
+  private readonly remember: boolean;
 
+  /** `watch`: start watching, whatever was remembered, and keep the choice to this terminal (the right-hand workspace's
+   *  Terminal tab beside a chat, #30419: a narrow panel must not resize the Agent's pane unless asked to). */
   constructor(
     readonly mid: string,
     readonly sid: string,
+    opts?: { watch?: boolean },
   ) {
     this.transfer = new FileTransfer(
       {
@@ -343,7 +348,8 @@ export class TerminalFeed {
     );
     const feed = this;
     this.paneAddress = isPaneAddress(sid);
-    const wants = localStorage.getItem(WATCH_KEY) !== "1";
+    this.remember = !opts?.watch;
+    const wants = !opts?.watch && localStorage.getItem(WATCH_KEY) !== "1";
     this.view = {
       ready: false,
       mode: "poll",
@@ -1465,8 +1471,10 @@ export class TerminalFeed {
   /** "Take control" / "View only" (remembered): subscribe again the other way. */
   setWants(on: boolean) {
     if (on === this.view.wants) return;
-    if (on) localStorage.removeItem(WATCH_KEY);
-    else localStorage.setItem(WATCH_KEY, "1");
+    if (this.remember) {
+      if (on) localStorage.removeItem(WATCH_KEY);
+      else localStorage.setItem(WATCH_KEY, "1");
+    }
     const was = this.view.control;
     const control: Control = !on || was === "declined" ? "off" : was;
     if (on) this.leaveHistory();

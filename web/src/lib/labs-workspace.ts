@@ -1,13 +1,11 @@
 // Settings › Labs › "Right-hand workspace" (#30419, docs/web/web.md "Labs"): a browser-local trial, off by default. On, the
 // right-hand panel beside an Agent chat is the conversation's workspace, a row of tabs (views/WorkspaceTabs.tsx,
-// lib/workspace.ts); off, it is one panel at a time as before. The side panel reads the switch in lib/workspace.ts; this
-// module, the Labs page's, writes it. They spell the key and the event each (a test holds them equal) rather than share
-// a module: two lazy parts sharing one would make it a chunk of its own, whose name costs the first screen.
+// lib/workspace.ts); off, it is one panel at a time as before. The side panel reads the switch in lib/workspace.ts,
+// this module (the Labs page's) writes it: each spells the key, a test holds them equal.
 import { t } from "../i18n";
 import { checkUpdate, CONFIGURATION_VERSION, ConfigurationError, type ConfigurationDocument, type ConfigurationSource } from "./configuration/contract";
 
 export const WORKSPACE_LAB_KEY = "persona.labs.side_workspace";
-export const WORKSPACE_LAB_EVENT = "persona:labs-side-workspace";
 export const WORKSPACE_LABS_ID = "side-workspace";
 const FIELD = "enabled";
 
@@ -29,7 +27,8 @@ export function writeWorkspaceLab(on: boolean): boolean {
   } catch {
     return false;
   }
-  window.dispatchEvent(new Event(WORKSPACE_LAB_EVENT));
+  // told as the storage event other tabs get, so one listener hears both
+  window.dispatchEvent(new StorageEvent("storage", { key: WORKSPACE_LAB_KEY }));
   return true;
 }
 
@@ -38,11 +37,7 @@ function subscribe(l: () => void): () => void {
     if (e.key === null || e.key === WORKSPACE_LAB_KEY) l();
   };
   window.addEventListener("storage", storage);
-  window.addEventListener(WORKSPACE_LAB_EVENT, l);
-  return () => {
-    window.removeEventListener("storage", storage);
-    window.removeEventListener(WORKSPACE_LAB_EVENT, l);
-  };
+  return () => window.removeEventListener("storage", storage);
 }
 
 function document_(): ConfigurationDocument {
