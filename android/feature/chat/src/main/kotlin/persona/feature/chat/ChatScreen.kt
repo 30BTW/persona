@@ -1028,6 +1028,7 @@ private fun ChatPage(inputs: ChatPageInputs) {
         key, chrome, renderStyle, scope, snapshot, sessionList, machines, readOnly, session, canSend,
         pageRequests.machine, pageRequests.tasks, pageRequests.taskTodos.value, pageRequests.taskAgentSessions.value,
         glass, taskState.host,
+        conversationLauncher = saveables.conversationLauncher.value.takeUnless { persistModelPick },
     )
     val liveAnswerId = if (pageAwait.live && !waitingOnYou) pageProjection.projection.liveTurnId?.let { id ->
         pageProjection.projection.turns.firstOrNull { it.id == id }?.answer?.item?.id

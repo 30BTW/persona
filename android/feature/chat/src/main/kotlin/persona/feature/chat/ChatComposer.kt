@@ -32,9 +32,11 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.api.ChatComposerService
 import persona.core.contracts.api.ComposerOperationException
 import persona.core.contracts.api.DraftUploadState
+import persona.core.contracts.api.SkillCatalogEntry
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
+import persona.core.domain.skillContext
 import persona.core.moduleapi.UIPlacementFormFactor
 import persona.feature.chat.media.MediaShare
 import java.io.File
@@ -132,7 +134,13 @@ fun ChatComposer(
     val photosOnly = stringResource(R.string.chat_composer_photos_only)
     val videosOnly = stringResource(R.string.chat_composer_videos_only)
     val filesOnly = stringResource(R.string.chat_composer_files_only)
-    SideEffect { state.photosOnlyText = photosOnly; state.videosOnlyText = videosOnly; state.filesOnlyText = filesOnly }
+    val contextOnly = stringResource(R.string.chat_links_context_default)
+    SideEffect {
+        state.photosOnlyText = photosOnly
+        state.videosOnlyText = videosOnly
+        state.filesOnlyText = filesOnly
+        state.contextOnlyText = contextOnly
+    }
     val hasContent = state.hasContent || extraContent
     val scope = rememberCoroutineScope()
     // Picker callbacks can overlap while a provider is read; serialize them so each sees the places already taken.
@@ -423,38 +431,17 @@ fun ChatComposer(
             workflows = onWorkflows != null && canOpenWorkflows(state, extraContent))
     }
     val hint = if (loop) loopHint(slashDraft, resources) else null
-    // @: the word being typed just before the caret, while nothing is selected and no "/" list is open.
-    val selection = state.value.selection
-    val mention = if (enabled && mentions != null && suggestions.isEmpty() && selection.collapsed) mentionAt(state.value.text, selection.start) else null
-    val mentionOpen = mention != null
-    LaunchedEffect(mentionOpen) {
-        if (!mentionOpen) reference = ComposerReference.All
-        onMentionOpen(mentionOpen)
-    }
-    DisposableEffect(Unit) { onDispose { onMentionOpen(false) } }
-    // A typed folder (New chat's page): read from the computer while the list is open.
-    val mentionSources = remember(mentions, reference) { mentions?.forReference(reference) }
-    val browsing = rememberMentionListing(mentionSources, mention?.query)
-    val roles = rememberMentionRoles(mentionSources?.roles, mention?.query)
-    val mentionRows = remember(mentionSources, mention?.query, browsing.listing, roles) {
-        if (mentionSources != null && mention != null) {
-            mentionRows(mentionSources, mention.query, browsing.listing, roles.orEmpty())
-        } else emptyList()
-    }
+    val autocomplete = rememberComposerAutocompleteState(
+        enabled = enabled,
+        state = state,
+        slashDraft = slashDraft,
+        hasBuiltInSuggestions = suggestions.isNotEmpty(),
+        mentions = mentions,
+        reference = reference,
+        onResetReference = { reference = ComposerReference.All },
+        onMentionOpen = onMentionOpen,
+    )
     val mentionLabel = mentions?.let { stringResource(if (it.roles == null) R.string.chat_mention else R.string.chat_mention_all) }
-    val emptyMention = mention?.let {
-        when {
-            roles == null -> R.string.chat_mention_reading_roles
-            browsing.reading -> R.string.chat_mention_reading_folder
-            browsing.browse != null -> R.string.chat_mention_no_match_folder
-            reference == ComposerReference.File -> R.string.chat_layout_no_file
-            reference == ComposerReference.Session -> R.string.chat_layout_no_session
-            reference == ComposerReference.Other -> R.string.chat_layout_no_other_reference
-            mentionSources?.roles != null -> R.string.chat_mention_no_match_any
-            else -> R.string.chat_mention_no_match
-        }
-    }
-    val mentionItems = composerMentionItems(mentionRows)
     // `@` at the caret, whose list opens: the @ button's, and the + menu's Mention a file or session (iOS `typeMention`).
     fun startMention(kind: ComposerReference = ComposerReference.All) {
         reference = kind
@@ -463,13 +450,17 @@ fun ChatComposer(
         state.focusRequest++
     }
     fun pickMention(picked: ComposerSuggestion) {
-        val token = mention ?: return
-        val row = mentionRows.firstOrNull { it.key == picked.key } ?: return
+        val token = autocomplete.mention ?: return
+        val row = autocomplete.mentionRows.firstOrNull { it.key == picked.key } ?: return
         state.beginEdit()
         when (row) {
             is MentionRow.Role -> state.value = replaceMention(state.value, token, row.insert)
             // The @word goes; the next message goes to the task (iOS `TaskMentionList`), as its Message sets it.
             is MentionRow.Task -> { onMentionTask(row.task.id); state.value = replaceMention(state.value, token, "") }
+            is MentionRow.Skill -> {
+                state.addSkill(skillContext(row.skill))
+                state.value = replaceMention(state.value, token, "")
+            }
             is MentionRow.File -> state.value = replaceMention(state.value, token, row.insert)
             // A folder stays typed with its slash, and the list browses it.
             is MentionRow.Entry -> state.value = replaceMention(state.value, token, row.insert)
@@ -484,7 +475,8 @@ fun ChatComposer(
     val slashItems = suggestions.map { ComposerSuggestion(it.word, it.detail, destructive = it.clear && mainClear == null) } +
         saved.map { ComposerSuggestion("/${it.name}", it.text.lineSequence().first(), key = "saved:${it.id}",
             flexible = true, section = savedSection) } +
-        quick.map { ComposerSuggestion(it.title, it.extensionName, key = "extension:${it.extension}/${it.id}", flexible = true) }
+        quick.map { ComposerSuggestion(it.title, it.extensionName, key = "extension:${it.extension}/${it.id}", flexible = true) } +
+        autocomplete.slashSkillItems
     // The main conversation's /clear: any risky state asks first, then the box empties and the hub clears it; /clear goes
     // back into the box if it did not.
     fun clearMain(clear: MainChatClear) {
@@ -624,13 +616,16 @@ fun ChatComposer(
                 working = working,
                 hasContent = hasContent,
                 slashItems = slashItems,
+                slashSkills = autocomplete.slashSkills,
+                slashSkillStatus = autocomplete.slashSkillStatus,
                 saved = saved,
                 quick = quick,
                 suggestions = suggestions,
                 onPick = ::pick,
-                mentionItems = mentionItems,
+                mentionItems = autocomplete.mentionItems,
+                mentionSkillStatus = autocomplete.mentionSkillStatus,
                 onPickMention = ::pickMention,
-                emptyMention = emptyMention,
+                emptyMention = autocomplete.emptyMention,
                 hint = hint,
             )
         },
@@ -678,21 +673,24 @@ fun ChatComposer(
 }
 
 @Composable
-private fun composerMentionItems(mentionRows: List<MentionRow>): List<ComposerSuggestion> {
+internal fun composerMentionItems(mentionRows: List<MentionRow>): List<ComposerSuggestion> {
     val usedFile = stringResource(R.string.chat_mention_used_file)
     val folderWord = stringResource(R.string.chat_mention_folder)
     val sessionFolderWord = stringResource(R.string.chat_mention_session_folder)
     // Headings say what a pick does when the menu offers more than files and sessions.
     val roleSection = stringResource(R.string.chat_mention_roles)
     val taskSection = stringResource(R.string.chat_tasks_mention_title)
+    val skillSection = stringResource(R.string.chat_mention_skills)
     val otherSection = stringResource(R.string.chat_mention).takeIf {
-        mentionRows.any { it is MentionRow.Role || it is MentionRow.Task }
+        mentionRows.any { it is MentionRow.Role || it is MentionRow.Task || it is MentionRow.Skill }
     }
     return mentionRows.map { row ->
         when (row) {
             is MentionRow.Role -> ComposerSuggestion("@${row.handle}", row.detail, key = row.key, section = roleSection)
             is MentionRow.Task -> ComposerSuggestion(row.task.title, row.task.place, key = row.key, flexible = true,
                 section = taskSection, status = row.task.status)
+            is MentionRow.Skill -> ComposerSuggestion(row.skill.name, skillSuggestionDetail(row.skill), key = row.key,
+                flexible = true, section = skillSection)
             is MentionRow.File -> {
                 val relative = row.insert.removePrefix("@").trimEnd()
                 ComposerSuggestion(relative.substringAfterLast('/'), relative.substringBeforeLast('/', "").ifEmpty { usedFile }, key = row.key,
@@ -728,11 +726,14 @@ private fun ChatComposerAccessory(
     working: Boolean,
     hasContent: Boolean,
     slashItems: List<ComposerSuggestion>,
+    slashSkills: List<SkillCatalogEntry>,
+    slashSkillStatus: SkillCatalogStatus?,
     saved: List<persona.core.contracts.api.SavedPrompt>,
     quick: List<persona.core.contracts.api.ExtensionQuickPrompt>,
     suggestions: List<SlashCommand>,
     onPick: (SlashCommand) -> Unit,
     mentionItems: List<ComposerSuggestion>,
+    mentionSkillStatus: SkillCatalogStatus?,
     onPickMention: (ComposerSuggestion) -> Unit,
     emptyMention: Int?,
     hint: LoopHint?,
@@ -743,6 +744,7 @@ private fun ChatComposerAccessory(
             color = PersonaTheme.palette.cautionText)
         if (enabled && !sending && service != null && state.focused && clipboardImages.offered)
             PasteImageChip(onPaste = onPasteImages, onDismiss = clipboardImages::dismiss)
+        ComposerSkillChips(state.skills, onRemove = { state.removeSkill(it.id) })
         ComposerAttachmentPreviews(state, service, sending, enabled, onEdit = onEditPhoto)
         if (fullToolbar && (hintChips != null || modeHint != null)) {
             ComposerMetaStrip {
@@ -766,16 +768,23 @@ private fun ChatComposerAccessory(
                 when {
                     row.key.startsWith("saved:") -> saved.firstOrNull { "saved:${it.id}" == row.key }?.let { state.fillSavedPrompt(it.text) }
                     row.key.startsWith("extension:") -> quick.firstOrNull { "extension:${it.extension}/${it.id}" == row.key }?.let { state.fillQuickPrompt(it) }
+                    row.key.startsWith("skill:") -> slashSkills.firstOrNull { "skill:${it.id}" == row.key }?.let { skill ->
+                        state.addSkill(skillContext(skill))
+                        state.value = TextFieldValue()
+                        state.focusRequest++
+                    }
                     else -> suggestions.firstOrNull { it.word == row.key }?.let(onPick)
                 }
             },
             modifier = Modifier.padding(vertical = Tokens.Space.xs))
-        // The @ menu: collaboration roles when enabled, open tasks, files, the session folder's entries and other sessions.
+        SkillCatalogStatusLine(slashSkillStatus)
+        // The @ menu: collaboration roles when enabled, open tasks, skills, files, the session folder's entries and other sessions.
         // On Glass it grows in and out in iOS's state motion, rising from the field, as the
         // lines over New chat's composer step aside for it (`NeedsStepAside`).
         Column(Modifier.fillMaxWidth().then(if (PersonaTheme.style == AppStyle.Glass && !PersonaTheme.reduceMotion)
             Modifier.animateContentSize(PersonaTheme.motion.enter(), Alignment.BottomStart) else Modifier)) {
             ComposerSuggestions(mentionItems, onPick = onPickMention, modifier = Modifier.padding(vertical = Tokens.Space.xs))
+            SkillCatalogStatusLine(mentionSkillStatus)
             if (emptyMention != null && mentionItems.isEmpty()) Text(stringResource(emptyMention),
                 Modifier.padding(vertical = Tokens.Space.xs), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink2)
         }
@@ -828,10 +837,10 @@ private fun CompactAccessoryStack(
 /** True when [dispatchComposerSend] opens the permission picker instead of sending the draft. */
 internal fun isPermissionsCommand(state: ChatComposerState, extraContent: Boolean, onPermissions: (() -> Unit)?): Boolean =
     onPermissions != null && !state.hasPickedSavedPrompt && SlashCommand.isPermissions(state.value.text) &&
-        state.attachments.isEmpty() && !extraContent
+        state.attachments.isEmpty() && state.skills.isEmpty() && !extraContent
 
 private fun canOpenWorkflows(state: ChatComposerState, extraContent: Boolean): Boolean =
-    !state.hasPickedSavedPrompt && state.attachments.isEmpty() && !extraContent
+    !state.hasPickedSavedPrompt && state.attachments.isEmpty() && state.skills.isEmpty() && !extraContent
 
 /**
  * Shared send dispatcher for both touch/IME send (`ChatComposer`) and hardware keyboard send (`LargeWindowComposer`):

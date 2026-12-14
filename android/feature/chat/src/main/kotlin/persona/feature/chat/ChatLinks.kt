@@ -208,6 +208,8 @@ data class ChatLinkContext(
     val route: String? = null,
 ) {
     val isForward: Boolean get() = kind == FORWARD
+    val isSkill: Boolean get() = kind == SKILL
+    val skillRef: String get() = extra["ref"].orEmpty()
 
     fun xml(): String = "<persona-context kind=\"${if (kind in WRITTEN_KINDS) kind else "context"}\" title=\"${escape(title)}\" url=\"${escape(url)}\"" +
         (if (msg.isEmpty()) "" else " msg=\"${escape(msg)}\"") + (if (part.isEmpty()) "" else " part=\"${escape(part)}\"") +
@@ -241,8 +243,10 @@ data class ChatLinkContext(
         fun quote(text: String, from: String, msg: String, part: String = "") = ChatLinkContext(QUOTE, from, "", text.trim(), msg = msg, part = part)
         /** A message forwarded from another chat (#3901, iOS `ForwardMessage.kind`): a card at the top of the bubble. */
         const val FORWARD = "forward"
+        /** An explicit skill picked from `/` or `@` (Web `skill-mentions.ts`, server `assistantskills.References`). */
+        const val SKILL = "skill"
         /** The kinds written as they are; any other is written as `context`. */
-        private val WRITTEN_KINDS = setOf("edit", QUOTE, FORWARD)
+        private val WRITTEN_KINDS = setOf("edit", QUOTE, FORWARD, SKILL)
         /** The attributes with fields of their own; the rest go to [extra]. */
         private val OWN_ATTRIBUTES = setOf("kind", "title", "url", "msg", "part")
         /** The order [extra] is written in (iOS `ContextRef.extraOrder`): a forward's metadata, then any other attribute by name. */
@@ -349,6 +353,11 @@ private const val CONTEXTS_V4 = "contexts-v4"
  * and once as a forward (a quote of it is another thing over the box).
  */
 internal fun withQuote(contexts: List<ChatLinkContext>, quote: ChatLinkContext): List<ChatLinkContext> {
+    if (quote.isSkill) {
+        val ref = quote.skillRef
+        if (ref.isEmpty()) return contexts
+        return if (contexts.any { it.isSkill && it.skillRef == ref }) contexts else contexts + quote
+    }
     if (quote.msg.isEmpty()) return contexts + quote
     val already = contexts.any {
         it.kind == quote.kind && it.msg == quote.msg && when (quote.kind) {

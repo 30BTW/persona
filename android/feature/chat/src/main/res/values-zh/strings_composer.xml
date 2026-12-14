@@ -21,6 +21,11 @@
     <string name="chat_mention">引用文件或会话</string>
     <string name="chat_mention_all">提及角色、文件或会话</string>
     <string name="chat_mention_roles">协作角色</string>
+    <string name="chat_mention_skills">技能</string>
+    <string name="chat_skills_loading">正在加载当前执行环境的技能…</string>
+    <string name="chat_skills_partial">仅显示已核实的本地技能，当前运行时可能还包含其他技能。</string>
+    <string name="chat_skills_error">当前环境的技能暂不可用，你仍可正常对话并引用其他内容。</string>
+    <string name="chat_skill_remove">移除技能 %1$s</string>
     <string name="chat_mention_reading_roles">正在加载角色…</string>
     <string name="chat_mention_no_match_any">没有匹配项</string>
     <string name="chat_mention_used_file">本会话用过的文件</string>

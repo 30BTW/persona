@@ -20,7 +20,9 @@ import persona.core.domain.lines.WorkItem
 import persona.core.domain.messageText
 import persona.core.domain.parseContexts
 import persona.core.domain.AttachedFile
+import persona.core.domain.SkillContextRef
 import persona.core.domain.parseAttachedFiles
+import persona.core.domain.skillEditText
 import java.time.Instant
 import kotlinx.serialization.json.*
 
@@ -77,7 +79,9 @@ internal fun messageModel(raw: String, from: String? = null, user: Boolean = fal
     // already strips the block from the written text, so only drop it from the rendered contexts.
     val (parsedContexts, written) = parseContexts(raw)
     val contexts = parsedContexts.filterNot {
-        it.isInterjectContext() || (user && EngineChanges.fromContext(it, collaborationRoles = true) != null)
+        it.isInterjectContext() ||
+            it.kind == SkillContextRef.KIND_SKILL_INSTRUCTIONS ||
+            (user && EngineChanges.fromContext(it, collaborationRoles = true) != null)
     }
     // Only the exact tag the hub ends a card's answer with, only on the user's own message.
     val card = if (user) persona.core.domain.views.PersonaActionTag.split(written) else null
@@ -242,10 +246,12 @@ internal class MarkdownPrewarm(private val limit: Int = 80) {
  * What "Edit" puts back in the composer for a message: its words, and its photos as `<attached_images>` again, which the
  * composer turns back into (already uploaded) attachments.
  */
-internal fun MessageModel.editText(): String =
-    (if (images.isEmpty()) plain else plain + "\n\n<attached_images>\n" + images.joinToString("\n") + "\n</attached_images>") +
+internal fun MessageModel.editText(): String {
+    val body = (if (images.isEmpty()) plain else plain + "\n\n<attached_images>\n" + images.joinToString("\n") + "\n</attached_images>") +
         // Its files go along again: the tags were taken out of the text for the cards.
         if (attached.isEmpty()) "" else attached.joinToString("\n", prefix = "\n\n") { it.toXml() }
+    return skillEditText(contexts, body)
+}
 
 /** One line of a tool's diff; [changed] are the words that changed in a line paired with the one it was changed from or to. */
 internal data class DiffLine(val text: String, val sign: Char, val old: Int?, val new: Int?, val changed: List<WordSpan> = emptyList())

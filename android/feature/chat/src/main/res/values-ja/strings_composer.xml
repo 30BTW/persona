@@ -21,6 +21,11 @@
     <string name="chat_mention">ファイルまたはセッションを参照</string>
     <string name="chat_mention_all">ロール、ファイル、セッションをメンション</string>
     <string name="chat_mention_roles">コラボレーションロール</string>
+    <string name="chat_mention_skills">スキル</string>
+    <string name="chat_skills_loading">この環境のスキルを読み込み中…</string>
+    <string name="chat_skills_partial">確認済みのローカルスキルのみ表示しています。他のスキルがある場合があります。</string>
+    <string name="chat_skills_error">この環境のスキルは利用できません。通常のチャットや他の参照は使えます。</string>
+    <string name="chat_skill_remove">スキル %1$s を削除</string>
     <string name="chat_mention_reading_roles">ロールを読み込み中…</string>
     <string name="chat_mention_no_match_any">一致する項目がありません</string>
     <string name="chat_mention_used_file">このセッションで使ったファイル</string>

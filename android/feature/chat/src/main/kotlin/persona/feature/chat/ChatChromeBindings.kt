@@ -105,6 +105,8 @@ data class ChatChromeBindings(
     val replyTranslationMode: persona.core.contracts.api.ReplyTranslationMode =
         persona.core.contracts.api.ReplyTranslationMode.Bilingual,
     val onReplyTranslationModeChange: ((persona.core.contracts.api.ReplyTranslationMode) -> Unit)? = null,
+    /** Skill catalog queries scoped to this conversation's hub group; null when unavailable. */
+    val skillCatalog: persona.core.contracts.api.SkillCatalogApi? = null,
 )
 
 /** Where a branch made by "Branch to new chat" opens: an assistant's branch is an assistant conversation, an agent's an agent chat. */

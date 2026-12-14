@@ -219,6 +219,7 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                     },
                     preferHerdrTabName = preferHerdrTabName,
                     translation = wiring?.translation,
+                    skillCatalog = wiring?.skillCatalog,
                     replyTranslationMode = translationPrefs?.replyMode ?: ReplyTranslationMode.Bilingual,
                     onReplyTranslationModeChange = translationSettings?.let { settings ->
                         { mode -> settings.update { it.copy(replyMode = mode) } }

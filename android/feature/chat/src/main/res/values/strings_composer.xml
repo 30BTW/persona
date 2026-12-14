@@ -25,6 +25,11 @@
     <string name="chat_mention">Mention a file or session</string>
     <string name="chat_mention_all">Mention a role, file, or session</string>
     <string name="chat_mention_roles">Collaboration roles</string>
+    <string name="chat_mention_skills">Skills</string>
+    <string name="chat_skills_loading">Loading skills for this environment…</string>
+    <string name="chat_skills_partial">Verified local skills only. This runtime may have additional skills.</string>
+    <string name="chat_skills_error">Skills unavailable here. Ordinary chat and other references still work.</string>
+    <string name="chat_skill_remove">Remove skill %1$s</string>
     <string name="chat_mention_reading_roles">Loading roles…</string>
     <string name="chat_mention_no_match_any">No matches</string>
     <string name="chat_mention_used_file">File this session used</string>

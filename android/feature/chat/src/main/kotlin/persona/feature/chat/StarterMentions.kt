@@ -23,7 +23,13 @@ class StarterMentions internal constructor(private val state: MutableState<List<
 
     /** A session picked in the @ list; one already quoted is not quoted twice (iOS compares their links). */
     fun add(quote: ChatLinkContext) {
-        if (quotes.none { it.url == quote.url }) state.value = quotes + quote
+        if (quote.isSkill) {
+            if (quote.skillRef.isNotEmpty() && quotes.none { it.isSkill && it.skillRef == quote.skillRef }) {
+                state.value = quotes + quote
+            }
+        } else if (quotes.none { it.url == quote.url }) {
+            state.value = quotes + quote
+        }
     }
 
     fun remove(quote: ChatLinkContext) {
@@ -50,8 +56,13 @@ fun rememberStarterMentions(vararg inputs: Any?): StarterMentions {
  * What New chat's @ list offers: [sessions] (it leaves out Persona's conversations) and, with [folders], the folder a
  * typed absolute or `~` path names. [roles] comes from the Assistant's Labs setting.
  */
-fun starterMentionSource(sessions: List<Session>, folders: MentionFolders?, roles: MentionRoles? = null): ComposerMentions =
-    ComposerMentions(files = emptyList(), cwd = "", sessions = sessions, except = null, folders = folders, roles = roles)
+fun starterMentionSource(
+    sessions: List<Session>,
+    folders: MentionFolders?,
+    roles: MentionRoles? = null,
+    skills: MentionSkills? = null,
+): ComposerMentions =
+    ComposerMentions(files = emptyList(), cwd = "", sessions = sessions, except = null, folders = folders, roles = roles, skills = skills)
 
 /** The sessions picked in New chat's @ list, over its composer as a chat's quote cards; Remove takes one out. */
 @Composable

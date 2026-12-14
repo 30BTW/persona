@@ -391,6 +391,7 @@ internal class MergedShellServices(private val stacks: GroupStacks) {
     )
 
     val files: SessionFiles = routedFiles { stacks.of(it)?.files }
+    val skillCatalog: SkillCatalogApi = routedSkillCatalog { stacks.of(it)?.skillCatalog }
 
     val actions: ChatActions = object : ChatActions {
         private fun of(session: Session) = stacks.of(session.machineId)?.actions ?: throw HubFailure(HubError.NoNetwork)
@@ -502,6 +503,24 @@ internal fun routedTerminalPanes(
  * no open group fails as offline. Every method is forwarded, the ones with a default implementation too, or the app
  * would get the default ("not supported") for them.
  */
+/**
+ * [MergedShellServices.skillCatalog]: routes every [SkillCatalogApi] call to the hub group owning [machineId]
+ * with its un-namespaced machine id (`GroupKeys.raw`). No open group fails as offline so calls never cross hubs.
+ */
+internal fun routedSkillCatalog(lookup: (machineId: String) -> SkillCatalogApi?): SkillCatalogApi = object : SkillCatalogApi {
+    private fun of(machineId: String) = lookup(machineId) ?: throw HubFailure(HubError.NoNetwork)
+    override suspend fun sessionSkills(machineId: String, sessionId: String): SkillCatalogResponse? =
+        of(machineId).sessionSkills(GroupKeys.raw(machineId), sessionId)
+
+    override suspend fun assistantSkills(
+        machineId: String,
+        sessionId: String?,
+        launcher: String?,
+        manager: String?,
+    ): SkillCatalogResponse? =
+        of(machineId).assistantSkills(GroupKeys.raw(machineId), sessionId, launcher, manager)
+}
+
 internal fun routedFiles(lookup: (machineId: String) -> SessionFiles?): SessionFiles = object : SessionFiles {
     private fun of(machineId: String) = lookup(machineId) ?: throw HubFailure(HubError.NoNetwork)
     override suspend fun directory(machineId: String, cwd: String, path: String) = of(machineId).directory(machineId, cwd, path)

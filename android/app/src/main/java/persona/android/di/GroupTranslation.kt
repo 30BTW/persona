@@ -150,7 +150,25 @@ internal fun ChatAppBindings.inGroup(names: GroupNames): ChatAppBindings {
             }
         } },
         review = review?.inGroup(names),
+        skillCatalog = skillCatalog?.inGroup(names),
     )
+}
+
+internal fun SkillCatalogApi.inGroup(names: GroupNames): SkillCatalogApi {
+    if (names.plain) return this
+    val source = this
+    return object : SkillCatalogApi {
+        override suspend fun sessionSkills(machineId: String, sessionId: String): SkillCatalogResponse? =
+            source.sessionSkills(names.rawMachine(machineId), sessionId)
+
+        override suspend fun assistantSkills(
+            machineId: String,
+            sessionId: String?,
+            launcher: String?,
+            manager: String?,
+        ): SkillCatalogResponse? =
+            source.assistantSkills(names.rawMachine(machineId), sessionId, launcher, manager)
+    }
 }
 
 internal fun DraftRepository.inGroup(names: GroupNames): DraftRepository {

@@ -16,11 +16,16 @@ import persona.core.designsystem.resolve
 import persona.core.domain.AttachedFile
 import persona.core.domain.ComposerMessage
 import persona.core.domain.MessageContext
+import persona.core.domain.SkillContextRef
+import persona.core.domain.addSkillContext
 import persona.core.domain.contextSummary
 import persona.core.domain.hasContextTag
 import persona.core.domain.isInterjectContext
 import persona.core.domain.parseAttachedFiles
 import persona.core.domain.parseContexts
+import persona.core.domain.removeSkillContext
+import persona.core.domain.skillDraft
+import persona.core.domain.splitSkillDraft
 import kotlinx.serialization.encodeToString
 
 data class ComposerAttachment(
@@ -50,6 +55,7 @@ data class ChatComposerDraft(
     val text: String = "", val attachments: List<ComposerAttachment> = emptyList(),
     val sessionVersion: DraftSessionVersion? = null,
     val hasPickedSavedPrompt: Boolean = false,
+    val skills: List<SkillContextRef> = emptyList(),
 )
 
 private fun DraftAttachment.composerAttachment() = ComposerAttachment(
@@ -82,6 +88,8 @@ class ChatComposerState(initial: ChatComposerDraft = ChatComposerDraft()) {
     var videosOnlyText: String = ""
     /** What [message] says for ordinary files sent without words or photos; kept like [photosOnlyText]. */
     var filesOnlyText: String = ""
+    /** What [message] says for skill-only selections sent without words or attachments; kept like [photosOnlyText]. */
+    var contextOnlyText: String = ""
     private var fieldValue by mutableStateOf(TextFieldValue(initial.text, TextRange(initial.text.length)))
     internal var hasPickedSavedPrompt by mutableStateOf(initial.hasPickedSavedPrompt)
         private set
@@ -111,14 +119,25 @@ class ChatComposerState(initial: ChatComposerDraft = ChatComposerDraft()) {
     internal fun updateAttachment(id: String, update: (ComposerAttachment) -> ComposerAttachment) {
         attachmentStates[id]?.let { attachmentStates[id] = update(it) }
     }
+    /** Explicitly selected skills shown as removable chips above the input and serialized ahead of the message. */
+    var skills by mutableStateOf(initial.skills)
     var sessionVersion by mutableStateOf(initial.sessionVersion)
     var currentSessionVersion by mutableStateOf<DraftSessionVersion?>(null)
     val oldVersion get() = hasContent && (currentSessionVersion?.replaced == true || sessionVersion?.let { origin ->
         currentSessionVersion?.let(origin::differsFrom)
     } == true)
-    val draft get() = ChatComposerDraft(value.text, attachments, sessionVersion, hasPickedSavedPrompt)
+    val draft get() = ChatComposerDraft(value.text, attachments, sessionVersion, hasPickedSavedPrompt, skills)
     val ready get() = attachments.all { it.path != null && it.uploadState != DraftUploadState.Invalid }
-    val hasContent get() = value.text.isNotBlank() || attachments.isNotEmpty()
+    val hasContent get() = value.text.isNotBlank() || attachments.isNotEmpty() || skills.isNotEmpty()
+
+    internal fun addSkill(selection: SkillContextRef) {
+        beginEdit()
+        skills = addSkillContext(skills, selection)
+    }
+
+    internal fun removeSkill(id: String) {
+        skills = removeSkillContext(skills, id)
+    }
 
     internal fun beginEdit() {
         if (!hasContent) sessionVersion = currentSessionVersion
@@ -147,28 +166,33 @@ class ChatComposerState(initial: ChatComposerDraft = ChatComposerDraft()) {
         val images = attachments.filter { it.image }.mapNotNull { it.path }
         val files = attachments.filterNot { it.media }.mapNotNull { it.attachedFile() }
         val videos = attachments.filter { it.video }.mapNotNull { it.attachedFile() }
-        return ComposerMessage.text(value.text, images, files, videos,
+        val body = ComposerMessage.text(value.text, images, files, videos,
             photosOnly = photosOnlyText, videosOnly = videosOnlyText, filesOnly = filesOnlyText)
+        if (skills.isEmpty()) return body
+        return skillDraft(skills, body.ifBlank { contextOnlyText })
     }
 
     fun clearIfUnchanged(sent: ChatComposerDraft) {
-        if (draft == sent) { value = TextFieldValue(); attachments = emptyList(); sessionVersion = currentSessionVersion }
+        if (draft == sent) { value = TextFieldValue(); attachments = emptyList(); skills = emptyList(); sessionVersion = currentSessionVersion }
     }
 
     /** Fills an empty composer with a stored draft: the composer is drawn before the draft is read (#4045). */
     internal fun load(draft: ChatComposerDraft) {
-        val tagged = !draft.hasPickedSavedPrompt && parseAttachedFiles(draft.text).first.any { it.kind == "file" || it.kind == "video" }
+        val skillSplit = splitSkillDraft(draft.text)
+        val bodyText = if (skillSplit.skills.isNotEmpty()) skillSplit.text else draft.text
+        val tagged = !draft.hasPickedSavedPrompt && parseAttachedFiles(bodyText).first.any { it.kind == "file" || it.kind == "video" }
         if (tagged) {
             // Drafts written by an older build can still carry tags as words; bring their files back as ready rows.
-            editMessage(draft.text)
+            editMessage(bodyText)
             val restored = attachments
             attachments = restored + draft.attachments.filter { item ->
                 restored.none { it.path == item.path && it.image == item.image && it.video == item.video }
             }
         } else {
-            value = TextFieldValue(draft.text, TextRange(draft.text.length))
+            value = TextFieldValue(bodyText, TextRange(bodyText.length))
             attachments = draft.attachments
         }
+        skills = (skillSplit.skills + draft.skills).fold(emptyList(), ::addSkillContext)
         hasPickedSavedPrompt = draft.hasPickedSavedPrompt
         sessionVersion = draft.sessionVersion
         draftLoaded = true
@@ -176,7 +200,9 @@ class ChatComposerState(initial: ChatComposerDraft = ChatComposerDraft()) {
 
     fun editMessage(text: String) {
         beginEdit()
-        val masked = maskComposerContexts(text)
+        val split = splitSkillDraft(text)
+        skills = split.skills
+        val masked = maskComposerContexts(split.text)
         val paths = composerImagePaths(masked.text)
         // Videos and ordinary files come back already on the machine; kinds this composer does not own keep their tags.
         val (files, rest) = parseAttachedFiles(masked.text)
@@ -207,6 +233,7 @@ class ChatComposerState(initial: ChatComposerDraft = ChatComposerDraft()) {
         val combined = listOf(value.text, restored.value.text).filter(String::isNotBlank).joinToString("\n\n")
         value = TextFieldValue(combined, TextRange(combined.length))
         attachments = attachments + restored.attachments.filter { item -> attachments.none { it.id == item.id } }
+        skills = restored.skills.fold(skills, ::addSkillContext)
     }
 
     /**
@@ -217,14 +244,28 @@ class ChatComposerState(initial: ChatComposerDraft = ChatComposerDraft()) {
     internal fun restoreQueued(text: String, photosBeside: Int = 0): List<ChatLinkContext> {
         beginEdit()
         val (parsedContexts, withoutContexts) = parseComposerContexts(text)
-        val contexts = parsedContexts.map { it.toChatLinkContext() }
+        val restoredSkills = parsedContexts.mapNotNull { ctx ->
+            val ref = ctx.attributes["ref"]?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
+            if (ctx.kind != SkillContextRef.KIND_SKILL) return@mapNotNull null
+            SkillContextRef(
+                id = "skill:$ref",
+                kind = SkillContextRef.KIND_SKILL,
+                title = ctx.title,
+                url = ctx.url.orEmpty(),
+                text = ctx.body,
+                attrs = ctx.attributes,
+            )
+        }
+        val contexts = parsedContexts
+            .filterNot { it.kind == SkillContextRef.KIND_SKILL && !it.attributes["ref"].isNullOrEmpty() }
+            .map { it.toChatLinkContext() }
         val restored = ChatComposerState().apply { editMessage(withoutContexts) }
         val trimmed = restored.value.text.trim()
         val hasMediaOrFiles = restored.attachments.isNotEmpty() || photosBeside > 0
-        val hasContexts = contexts.isNotEmpty()
+        val hasContexts = contexts.isNotEmpty() || restoredSkills.isNotEmpty()
         val isStandIn = (hasMediaOrFiles && (trimmed in composerPhotoStandIns ||
             trimmed == photosOnlyText || trimmed == videosOnlyText || trimmed == filesOnlyText)) ||
-            (hasContexts && trimmed in composerContextStandIns)
+            (hasContexts && (trimmed in composerContextStandIns || trimmed == contextOnlyText))
         val words = if (isStandIn) "" else restored.value.text
         val combined = when {
             value.text.isEmpty() -> words
@@ -233,6 +274,7 @@ class ChatComposerState(initial: ChatComposerDraft = ChatComposerDraft()) {
         }
         value = TextFieldValue(combined, TextRange(combined.length))
         attachments = attachments + restored.attachments.filter { item -> attachments.none { it.id == item.id } }
+        skills = (restoredSkills + restored.skills).fold(skills, ::addSkillContext)
         return contexts
     }
 
@@ -250,12 +292,16 @@ class ChatComposerState(initial: ChatComposerDraft = ChatComposerDraft()) {
     companion object {
         val Saver = listSaver<ChatComposerState, String>(
             save = { state -> listOf(state.value.text, JsonCodec.encodeToString(state.draft.storedAttachments()),
-                state.sessionVersion?.let { JsonCodec.encodeToString(it) }.orEmpty(), state.hasPickedSavedPrompt.toString()) },
+                state.sessionVersion?.let { JsonCodec.encodeToString(it) }.orEmpty(), state.hasPickedSavedPrompt.toString(),
+                JsonCodec.encodeToString(state.skills)) },
             restore = { values ->
-                if (values.size == 3 || values.size == 4) ChatComposerState(ChatComposerDraft(values[0],
+                if (values.size in 3..5) ChatComposerState(ChatComposerDraft(values[0],
                     JsonCodec.decodeFromString<List<DraftAttachment>>(values[1]).map { it.composerAttachment() },
                     values[2].takeIf(String::isNotEmpty)?.let { JsonCodec.decodeFromString<DraftSessionVersion>(it) },
-                    values.getOrNull(3).toBoolean()))
+                    values.getOrNull(3).toBoolean(),
+                    values.getOrNull(4)?.takeIf(String::isNotEmpty)?.let {
+                        runCatching { JsonCodec.decodeFromString<List<SkillContextRef>>(it) }.getOrDefault(emptyList())
+                    }.orEmpty()))
                 else ChatComposerState(ChatComposerDraft(values.first(), values.drop(1).chunked(6).map {
                     ComposerAttachment(it[0], it[1], it[2], it[3].toBoolean(), it[4].ifEmpty { null }, it[5].ifEmpty { null })
                 }))

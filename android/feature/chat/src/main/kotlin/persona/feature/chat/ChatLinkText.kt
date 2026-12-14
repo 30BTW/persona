@@ -52,6 +52,7 @@ internal fun ChatContextCard(context: ChatLinkContext, compact: Boolean = false,
         quote && context.title == ChatLinkContext.QUOTE_ME -> stringResource(R.string.chat_quote_yours)
         quote -> stringResource(R.string.chat_quote_from, context.title)
         session -> stringResource(R.string.chat_quote_session, context.title)
+        context.isSkill -> stringResource(R.string.chat_mention_skills)
         context.kind == "edit" -> stringResource(R.string.chat_context_ai_edit)
         else -> stringResource(R.string.chat_context_linked)
     }

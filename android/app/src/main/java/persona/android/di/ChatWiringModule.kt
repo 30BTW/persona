@@ -138,7 +138,8 @@ internal suspend fun createChatWiring(
         review = persona.core.hub.HttpReviewApi(connection, ::current),
         uiPlacements = persona.core.hub.UIPlacementsReader(data.coroutineScope, connection),
         translation = HttpTranslationTransport(connection),
-        translationSettings = translationSettings)
+        translationSettings = translationSettings,
+        skillCatalog = HttpSkillCatalogApi(connection, ::current))
 }
 
 /** Resolve each operation against the current route and reject late replies from a previous route. */
