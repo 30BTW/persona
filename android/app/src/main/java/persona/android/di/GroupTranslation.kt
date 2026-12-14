@@ -463,9 +463,11 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
                 execution = execution?.local(),
                 runExecution = runExecution?.local())
         override suspend fun tasks() = source.tasks().map { it.local() }
+        override suspend fun tasks(tag: String?) = source.tasks(tag).map { it.local() }
         override suspend fun saveTask(task: ScheduledTask) = source.saveTask(
             task.copy(executionMachineId = task.executionMachineId?.let { id -> if (id.isEmpty()) "" else names.rawMachine(id) }),
         ).local()
+        override suspend fun patchTask(id: String, patch: ScheduledTaskPatch) = source.patchTask(id, patch).local()
         override suspend fun deleteTask(id: String) = source.deleteTask(id)
         override suspend fun runTask(id: String) = names.key(source.runTask(id))
         override suspend fun freshTask(id: String) = source.freshTask(id).local()

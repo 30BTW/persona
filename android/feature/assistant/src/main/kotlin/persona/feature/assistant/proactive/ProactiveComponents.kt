@@ -148,11 +148,20 @@ internal fun TaskRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (skippedPending) {
-                    JTag(
-                        text = stringResource(R.string.assistant_proactive_skipped_tag),
-                        modifier = Modifier.testTag("task-skip-tag-${task.id}"),
-                        status = Status.Waiting,
+                val tags = task.normalizedTags
+                if (skippedPending || tags.isNotEmpty()) {
+                    ScheduleTaskTagBadges(
+                        tags = tags,
+                        taskId = task.id,
+                        leading = if (skippedPending) {
+                            {
+                                JTag(
+                                    text = stringResource(R.string.assistant_proactive_skipped_tag),
+                                    modifier = Modifier.testTag("task-skip-tag-${task.id}"),
+                                    status = Status.Waiting,
+                                )
+                            }
+                        } else null,
                     )
                 }
                 Text(
@@ -181,8 +190,10 @@ internal fun OneOffRow(
     task: ScheduledTask, machines: List<Machine>, say: ProactiveText, now: Instant, zone: ZoneId, position: GroupPosition, busy: Boolean,
     onOpen: () -> Unit, onMore: () -> Unit,
 ) {
+    val palette = PersonaTheme.palette
     val title = task.displayTitle(say)
     val at = parseTime(task.at)
+    val tags = task.normalizedTags
     val lines = listOfNotNull(
         at?.let { stringResource(R.string.assistant_proactive_moment_until, say.moment(it, now, zone), say.until(it, now, zone)) },
         task.whereLine(say, machines),
@@ -193,18 +204,36 @@ internal fun OneOffRow(
     )
     JGroupItem(position) {
         JRow(
-            title, subtitle = lines.joinToString("\n"), subtitleLines = lines.size + 1,
-            leading = {
-                Box(Modifier.stableAlpha(if (task.enabled) 1f else 0.55f)) {
-                    JAvatar(title, icon = if (task.origin != null) PhIcons.ArrowBendUpLeft else PhIcons.BellRinging)
-                }
-            },
             trailing = {
                 if (busy) JSpinner(Modifier.size(Tokens.Space.Standard.xl))
                 else JIconButton(PhIcons.DotsThree, stringResource(R.string.assistant_proactive_actions_for, title), onMore)
             },
             onClick = onOpen, onLongClick = onMore, chevron = false,
-        )
+        ) {
+            Box(Modifier.stableAlpha(if (task.enabled) 1f else 0.55f)) {
+                JAvatar(title, icon = if (task.origin != null) PhIcons.ArrowBendUpLeft else PhIcons.BellRinging)
+            }
+            Spacer(Modifier.width(Tokens.Space.m))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+                Text(
+                    text = title,
+                    style = PersonaTheme.type.body,
+                    color = palette.ink,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (tags.isNotEmpty()) {
+                    ScheduleTaskTagBadges(tags = tags, taskId = task.id)
+                }
+                Text(
+                    text = lines.joinToString("\n"),
+                    style = PersonaTheme.type.caption,
+                    color = palette.ink2,
+                    maxLines = lines.size + 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

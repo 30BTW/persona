@@ -68,7 +68,7 @@ fun AssistantProactiveScreen(
     // The shell's notice outlives the page: a write that fails after the page is left is still said.
     val feedback = LocalAppFeedback.current
     val resolvedOwner = owner?.takeIf(String::isNotBlank) ?: currentAssistant().id
-    val store = remember(management, hostScope, say, feedback) {
+    val store = remember(management, resolvedOwner, hostScope, say, feedback) {
         ProactiveStore(management.proactive(), hostScope ?: pageScope, say, unheard = { feedback?.notice(it) })
     }
     ProactiveScreen(
@@ -175,6 +175,7 @@ internal fun ProactiveScreen(
         allFollowups = { push(ProactivePage.FollowupList) },
         allRuns = { push(ProactivePage.RunList(it)) },
         openWatches = watchesContent?.let { { push(ProactivePage.Watches) } },
+        selectTag = store::selectTag,
     )
 
     val pageTransitions = rememberPageTransitions()

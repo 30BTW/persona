@@ -152,4 +152,19 @@
     <string name="assistant_proactive_state_note_clear">状態メモをクリア</string>
     <string name="assistant_proactive_view_last_chat">前回のチャットを見る</string>
     <string name="assistant_proactive_conversation_fresh_each_run_note">実行のたびに新しいチャットを開始します。これまでのチャットは履歴に残ります。</string>
+    <string name="assistant_proactive_tags">タグ</string>
+    <string name="assistant_proactive_tags_filter">タグで絞り込む</string>
+    <string name="assistant_proactive_tags_all">すべて</string>
+    <string name="assistant_proactive_tags_empty_title">一致するタスクはありません</string>
+    <string name="assistant_proactive_tags_empty_body">「%1$s」タグが付いたタスクはありません。</string>
+    <string name="assistant_proactive_tags_clear_filter">絞り込みを解除</string>
+    <string name="assistant_proactive_tags_placeholder">タグを追加</string>
+    <string name="assistant_proactive_tags_add">タグを追加</string>
+    <string name="assistant_proactive_tags_remove">%1$s を削除</string>
+    <string name="assistant_proactive_tags_clear_all">すべてクリア</string>
+    <string name="assistant_proactive_tags_suggestions">既存のタグ</string>
+    <string name="assistant_proactive_tags_hint">タグは最大%1$d個、各%2$d文字まで。</string>
+    <string name="assistant_proactive_tags_too_many">タスクに追加できるタグは%1$d個までです。</string>
+    <string name="assistant_proactive_tags_too_long">タグは%1$d文字以内にしてください。</string>
+    <string name="assistant_proactive_tags_overflow">+%1$d</string>
 </resources>

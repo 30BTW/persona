@@ -24,8 +24,21 @@ class AssistantManagementGroupScopeTest {
             }
         override suspend fun endConversation(session: SessionKey) { calls += "$manager close ${session.machineId}/${session.sessionId}" }
         override suspend fun runTask(id: String) = SessionKey("pro", id).also { calls += "$manager run $id" }
-        override suspend fun tasks() = emptyList<ScheduledTask>()
-        override suspend fun saveTask(task: ScheduledTask) = task
+        override suspend fun tasks() = listOf(
+            ScheduledTask(id = "t1", title = "Daily", machineId = "pro", tags = listOf("work", "daily")),
+        ).also { calls += "$manager tasks" }
+        override suspend fun tasks(tag: String?) = listOf(
+            ScheduledTask(id = "t1", title = "Daily", machineId = "pro", tags = listOf("work", "daily")),
+        ).also { calls += "$manager tasks tag=$tag" }
+        override suspend fun saveTask(task: ScheduledTask) = task.also {
+            calls += "$manager saveTask ${task.id} exec=${task.executionMachineId} tags=${task.tags} patch=${task.tagsPatch}"
+        }
+        override suspend fun patchTask(id: String, patch: ScheduledTaskPatch) = ScheduledTask(
+            id = id,
+            title = patch.title ?: "Daily",
+            machineId = "pro",
+            tags = patch.tags ?: listOf("work"),
+        ).also { calls += "$manager patchTask $id tags=${patch.tags}" }
         override suspend fun deleteTask(id: String) = error("unused")
         override suspend fun freshTask(id: String) = error("unused")
         override suspend fun runs() = emptyList<Run>()
@@ -212,5 +225,38 @@ class AssistantManagementGroupScopeTest {
         } finally {
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
+    }
+
+    @Test fun scheduledTaskTagsAndPatchesPassThroughGroupTranslationAndRoutedManagement() = runBlocking {
+        val calls = mutableListOf<String>()
+        val work = Management(calls).inGroup(GroupNames("g0a1b2c3d")).forManager("work")
+
+        val loaded = work.tasks("work").single()
+        assertEquals("pro~g0a1b2c3d", loaded.machineId)
+        assertEquals(listOf("work", "daily"), loaded.tags)
+
+        val saved = work.saveTask(
+            loaded.copy(executionMachineId = "pro~g0a1b2c3d", tags = emptyList(), tagsPatch = emptyList()),
+        )
+        assertEquals("pro~g0a1b2c3d", saved.executionMachineId)
+        assertEquals(emptyList<String>(), saved.tags)
+        assertEquals(emptyList<String>(), saved.tagsPatch)
+
+        val patched = work.patchTask("t1", ScheduledTaskPatch(tags = emptyList()))
+        assertEquals("pro~g0a1b2c3d", patched.machineId)
+        assertEquals(emptyList<String>(), patched.tags)
+
+        assertEquals(
+            listOf(
+                "work tasks tag=work",
+                "work saveTask t1 exec=pro tags=[] patch=[]",
+                "work patchTask t1 tags=[]",
+            ),
+            calls,
+        )
+
+        val routed = Class.forName("persona.android.di.RoutedAssistantManagement")
+        assertTrue(routed.declaredMethods.any { it.name == "tasks" && it.parameterCount == 2 })
+        assertTrue(routed.declaredMethods.any { it.name == "patchTask" })
     }
 }
