@@ -57,7 +57,11 @@ func TestPersonalTodoLinkKeepsEvidenceOnPartialRefresh(test *testing.T) {
 		{URL: first + "?from=chat", CanonicalRef: first, ReadRevision: "r2", DigestID: "stale"},
 		{URL: third, CanonicalRef: third, ReadRevision: "r1", DigestID: "new"},
 	}}
-	changed, receipts, err := snapshot.linkMaterials(&link)
+	revision, err := snapshot.revision()
+	if err != nil {
+		test.Fatal(err)
+	}
+	changed, receipts, err := snapshot.linkMaterials(&link, revision)
 	if err != nil || !changed || len(receipts) != 3 || receipts[0].DigestID != "current" || receipts[1].DigestID != "saved" || receipts[2].DigestID != "new" {
 		test.Fatalf("merged receipts = %+v, changed=%t, err=%v", receipts, changed, err)
 	}
@@ -65,7 +69,7 @@ func TestPersonalTodoLinkKeepsEvidenceOnPartialRefresh(test *testing.T) {
 	if err := json.Unmarshal(link.MetaJSON, &meta); err != nil || !meta.Other.Keep {
 		test.Fatalf("lost unrelated metadata: %s, %v", link.MetaJSON, err)
 	}
-	if changed, replay, err := snapshot.linkMaterials(&link); err != nil || changed || !slices.Equal(replay, receipts) {
+	if changed, replay, err := snapshot.linkMaterials(&link, revision); err != nil || changed || !slices.Equal(replay, receipts) {
 		test.Fatalf("replaying a partial refresh changed the link: %+v, %v", replay, err)
 	}
 }

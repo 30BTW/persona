@@ -2,11 +2,49 @@ package todohandoff
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
+	"unicode"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/entityref"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
+
+// DelegationScope records the one reference the caller may delegate. The host
+// supplies it after checking access, independently of the source snapshot.
+// An empty revision selects the current version under the source lock.
+type DelegationScope struct {
+	kind        assistantwire.TaskLinkKind
+	externalRef modapi.PersonalTodoID
+	revision    string
+}
+
+// NewDelegationScope binds the caller's permission to a source, optionally at a selected revision.
+func NewDelegationScope(kind assistantwire.TaskLinkKind, ref modapi.PersonalTodoID, revision string) DelegationScope {
+	return DelegationScope{kind: kind, externalRef: ref, revision: revision}
+}
+
+var ErrDelegationDenied = errors.New("delegation not authorized for this source")
+
+// PersonalTodoRef binds a snapshot to the permitted source and version.
+// Legacy IDs are opaque and case-sensitive. Reject noncanonical input instead
+// of trimming it into a different item's authority or link key.
+func (scope DelegationScope) PersonalTodoRef(id modapi.PersonalTodoID, revision string) (string, error) {
+	ref := string(id)
+	if ref == "" || ref != strings.TrimSpace(ref) || strings.ContainsFunc(ref, unicode.IsControl) {
+		return "", modapi.ErrPersonalTodoInvalid
+	}
+	if scope.kind != db.PersonalTodoLinkKind || scope.externalRef != id {
+		return "", ErrDelegationDenied
+	}
+	if scope.revision != "" && scope.revision != revision {
+		return "", modapi.ErrPersonalTodoConflict
+	}
+	return ref, nil
+}
 
 var handoffHumanProjectionPolicy = visiblewrite.NewToolPolicy(
 	"handoff_human_projection",

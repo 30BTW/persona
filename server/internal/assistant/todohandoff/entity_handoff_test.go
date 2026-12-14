@@ -2,10 +2,13 @@ package todohandoff
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/entityref"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 func TestTwoLayerStageHandoff(t *testing.T) {
@@ -204,4 +207,17 @@ func TestTwoLayerStageHandoff(t *testing.T) {
 			t.Fatalf("ProjectBriefLineForHuman(wrapped) = (%q, %d)", lineWrapped, lineWrapLeaks)
 		}
 	})
+}
+
+func TestPersonalTodoRefPreservesExactIdentity(t *testing.T) {
+	const id = "Imported:List/Item-A"
+	scope := NewDelegationScope(db.PersonalTodoLinkKind, id, "v1:current")
+	if ref, err := scope.PersonalTodoRef(id, "v1:current"); err != nil || ref != id {
+		t.Fatalf("reference = %q, %v", ref, err)
+	}
+	for _, invalid := range []modapi.PersonalTodoID{"", " " + id, id + " ", "list\nitem"} {
+		if ref, err := scope.PersonalTodoRef(invalid, "v1:current"); !errors.Is(err, modapi.ErrPersonalTodoInvalid) || ref != "" {
+			t.Errorf("accepted noncanonical ID %q: %q, %v", invalid, ref, err)
+		}
+	}
 }
