@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/serve"
 	"github.com/nwverse/persona/server/internal/githubwire"
@@ -147,8 +148,8 @@ func parseGitHubSnapshot(text, repo string, number int) (githubwire.PRCheckSnaps
 // REST call and invalidates immediately on 401, auth-source changes, secret writes, or connector handoffs.
 type githubExtREST struct {
 	mu         sync.Mutex
-	source     string
-	machine    string
+	auth       githubAuth
+	revision   uint64
 	token      string
 	proxy      string
 	targetHost string
@@ -163,14 +164,16 @@ type githubAuthReader interface {
 
 func (h *Manager) clearGitHubExtToken() {
 	h.githubExt.mu.Lock()
-	h.githubExt.source, h.githubExt.machine, h.githubExt.token = "", "", ""
+	h.githubExt.auth, h.githubExt.token = githubAuth{}, ""
+	h.githubExt.revision++
 	h.githubExt.mu.Unlock()
 }
 
 func (h *Manager) invalidateGitHubExtToken(tok string) {
 	h.githubExt.mu.Lock()
 	if h.githubExt.token == tok {
-		h.githubExt.source, h.githubExt.machine, h.githubExt.token = "", "", ""
+		h.githubExt.auth, h.githubExt.token = githubAuth{}, ""
+		h.githubExt.revision++
 	}
 	h.githubExt.mu.Unlock()
 }
@@ -226,50 +229,72 @@ func (h *Manager) githubExtensionAuth(ctx context.Context, c connector.Connector
 }
 
 func (h *Manager) githubExtToken(ctx context.Context, auth githubAuth, forceRefresh bool) (tok string, cached, hasCred bool, err error) {
-	if !forceRefresh {
+	for {
 		h.githubExt.mu.Lock()
-		if h.githubExt.token != "" && h.githubExt.source == auth.Source && h.githubExt.machine == auth.Machine {
+		revision := h.githubExt.revision
+		if !forceRefresh && h.githubExt.token != "" && h.githubExt.auth == auth {
 			tok = h.githubExt.token
 			h.githubExt.mu.Unlock()
 			return tok, true, true, nil
 		}
 		h.githubExt.mu.Unlock()
-	}
-	switch {
-	case auth.Source == githubwire.SourceMachine && auth.Machine != "":
-		tok, err = h.ghToken(auth.Machine)(ctx, "github.com")
-		if err != nil {
-			return "", false, true, err
+
+		tok, err = h.readGitHubExtToken(ctx, auth)
+		if err != nil || tok == "" {
+			return "", false, err != nil, err
 		}
 		h.githubExt.mu.Lock()
-		h.githubExt.source, h.githubExt.machine, h.githubExt.token = auth.Source, auth.Machine, tok
+		if revision == h.githubExt.revision {
+			h.githubExt.auth, h.githubExt.token = auth, tok
+			h.githubExt.mu.Unlock()
+			return tok, false, true, nil
+		}
 		h.githubExt.mu.Unlock()
-		return tok, false, true, nil
-	default:
+		// A concurrent secret write invalidated this read. Reopen the sealed
+		// row, but never request another credential from a deselected machine.
+		if auth.Source != githubwire.SourceDevice {
+			return "", false, false, nil
+		}
+	}
+}
+
+func (h *Manager) readGitHubExtToken(ctx context.Context, auth githubAuth) (string, error) {
+	switch {
+	case auth.Source == githubwire.SourceMachine && auth.Machine != "":
+		tok, err := h.ghTokenFor(ctx, auth.Machine, "github.com")
+		var denied *rpc.Error
+		if errors.As(err, &denied) && denied.Code == serve.CodeNotPermitted {
+			return "", nil
+		}
+		return tok, err
+	case auth.Source == githubwire.SourceDevice:
+		// A live extension can lag the owner's saved choice while SetAuth is in flight.
+		if selected, _ := h.githubChoice(ctx); selected.Source != githubwire.SourceDevice {
+			return "", nil
+		}
 		raw, err := h.secretsFor("github").Load(ctx)
 		if err != nil {
 			if errors.Is(err, errNoDatabase) {
-				return "", false, false, nil
+				return "", nil
 			}
-			return "", false, true, err
+			return "", err
 		}
 		if len(raw) == 0 {
-			return "", false, false, nil
+			return "", nil
 		}
 		var sec struct {
+			Host  string `json:"host"`
 			Token string `json:"token"`
 		}
 		if err := json.Unmarshal(raw, &sec); err != nil {
-			return "", false, true, fmt.Errorf("invalid stored GitHub credential: %w", err)
+			return "", fmt.Errorf("invalid stored GitHub credential: %w", err)
 		}
-		tok = strings.TrimSpace(sec.Token)
-		if tok == "" {
-			return "", false, false, nil
+		if !gh.MatchesHost(sec.Host, "github.com") {
+			return "", nil
 		}
-		h.githubExt.mu.Lock()
-		h.githubExt.source, h.githubExt.machine, h.githubExt.token = auth.Source, "", tok
-		h.githubExt.mu.Unlock()
-		return tok, false, true, nil
+		return strings.TrimSpace(sec.Token), nil
+	default:
+		return "", nil
 	}
 }
 
@@ -293,7 +318,7 @@ func (h *Manager) githubExtClient(proxy, apiRoot string) (*http.Client, error) {
 		return nil, err
 	}
 	cl.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if len(via) >= 10 || !strings.EqualFold(req.URL.Host, targetHost) {
+		if len(via) >= 10 || req.URL.Scheme != parsed.Scheme || !strings.EqualFold(req.URL.Host, targetHost) {
 			return http.ErrUseLastResponse
 		}
 		return nil

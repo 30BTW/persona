@@ -4,6 +4,10 @@
   Verify its declared contributions and market before projecting or writing the switch. Keep archive access
   tied to the original installation, and check for a local rollback target even after a verified handoff.
 
+- After a GitHub connector handback, the same slot can hold a different login at the same epoch (#31852).
+  Compare the saved sign-in on reload, retire conflicting epochs, and check the selected computer and
+  host again after a token request returns. Test a revoked login separately from restoring business data.
+
 - A reserved skill name can outlive its built-in command (#31852). Keep the name reserved for verified
   packages even on trimmed nodes. Include the available built-ins in the Agent plugin version so a different
   build never reuses a directory that still contains a script it cannot run.

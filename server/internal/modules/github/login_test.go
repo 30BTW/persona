@@ -6,12 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -251,11 +253,11 @@ func TestDeviceLoginLanguage(t *testing.T) {
 			c := New(Config{}, "", nil)
 			c.web, c.api = srv.URL, srv.URL
 			c.UseSecrets(&memSecrets{})
-			c.source = SourceMachine
+			c.acct.Choose(gh.DefaultSource("box"))
 			if p, err := c.LoginStep(ctx, "device", nil); err != nil || p.Error != want("connector-github.choose_device") {
 				t.Fatalf("device step under a computer's gh: %+v %v", p, err)
 			}
-			c.source = SourceDevice
+			c.UseDevice()
 			p, err := c.LoginStep(ctx, "", nil)
 			if err != nil || p.Hint != want("connector-github.device_hint") {
 				t.Fatalf("first step %+v %v", p, err)
@@ -317,6 +319,18 @@ func TestDeviceSaveUsesReloadedBaseline(t *testing.T) {
 	}
 }
 
+func pendingDeviceCode(t *testing.T) *devicePending {
+	t.Helper()
+	post := gh.DeviceFlow(func(_ context.Context, _ string, _ url.Values, out any) error {
+		return json.Unmarshal([]byte(`{"device_code":"example-code","expires_in":60}`), out)
+	})
+	p, err := post.Start(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 // Both device-code requests use the web host; transport failures must identify the hub's egress and keep secrets private.
 func TestDeviceLoginNetworkFailure(t *testing.T) {
 	for _, step := range []string{"", "device"} {
@@ -324,8 +338,7 @@ func TestDeviceLoginNetworkFailure(t *testing.T) {
 			errors.New("proxyconnect tcp: http://proxy-user:proxy-password@proxy.example.com:3128 " + oldToken)} {
 			t.Run(step+"/"+cause.Error(), func(t *testing.T) {
 				c := New(Config{}, "", nil)
-				c.source = SourceDevice
-				c.pending = &devicePending{code: "example-code", expires: time.Now().Add(time.Minute)}
+				c.pending = pendingDeviceCode(t)
 				c.client = &http.Client{Transport: responseTransport(func(r *http.Request) (*http.Response, error) {
 					if r.URL.Host != "github.com" {
 						t.Errorf("host = %s", r.URL.Host)
@@ -1081,8 +1094,32 @@ func TestPollDeviceIgnoresSupersededFlow(t *testing.T) {
 		c.mu.Lock()
 		pending := c.pending
 		c.mu.Unlock()
-		if pending == nil || pending.code != "dc2" {
-			t.Fatalf("active pending flow clobbered: %+v", pending)
+		if pending == nil || devicePrompt(pending, "", "").UserCode != "SECOND-2222" {
+			t.Fatal("active pending flow clobbered")
 		}
 	})
+}
+
+func TestGitHubRedirectKeepsCredentialsOnOrigin(t *testing.T) {
+	download := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Method != http.MethodGet {
+			t.Error("another origin received credentials or an OAuth form")
+		}
+		_, _ = w.Write([]byte("log"))
+	}))
+	t.Cleanup(download.Close)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, download.URL, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(api.Close)
+	c := New(Config{APIRoot: api.URL}, "", nil)
+	c.web = api.URL
+	c.UseSecrets(&memSecrets{data: []byte(`{"token":"synthetic-device"}`)})
+	if got, err := c.raw(t.Context(), "/logs"); err != nil || got != "log" {
+		t.Fatal("signed download redirect failed", err)
+	}
+	c.pending = pendingDeviceCode(t)
+	if _, err := c.LoginStep(t.Context(), "device", nil); err == nil {
+		t.Fatal("allowed an OAuth redirect")
+	}
 }

@@ -694,7 +694,7 @@ func (c *Connector) accountKnownEpoch(ctx context.Context) (uint64, bool) {
 	c.restore(ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.acct.epoch, c.acct.known
+	return c.acct.Epoch(), c.acct.Known()
 }
 
 // Media is an avatar ("avatar:<login>:<version>"), small; GitHub's avatar host gets no token.

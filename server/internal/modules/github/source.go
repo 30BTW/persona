@@ -22,25 +22,22 @@ var errNoDeviceLogin = errors.New("not signed in with the device flow")
 func (c *Connector) Source() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.source
+	return c.acct.Source()
 }
 
 // MachineID is the computer whose gh login is read ("" with the device flow).
 func (c *Connector) MachineID() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.source != SourceMachine {
-		return ""
-	}
-	return c.machineID
+	return c.acct.Machine()
 }
 
 // UseMachine reads the token of machine id (its display name for messages) through fetch from now on; the device
 // flow's token is forgotten.
 func (c *Connector) UseMachine(ctx context.Context, id, name string, fetch TokenSource) {
 	c.mu.Lock()
-	c.source, c.machineID, c.machine, c.fetch = SourceMachine, id, name, fetch
-	c.newCredential("")
+	c.acct.Choose(gh.AuthSource{Source: SourceMachine, Machine: id})
+	c.machine, c.fetch = name, fetch
 	c.pending = nil
 	c.scopes, c.scopesKnown = nil, false
 	c.status = statusWaiting("正在读取 " + name + " 上的 gh 登录…")
@@ -52,11 +49,11 @@ func (c *Connector) UseMachine(ctx context.Context, id, name string, fetch Token
 // UseDevice signs in with the device flow from now on (no computer's login is read).
 func (c *Connector) UseDevice() {
 	c.mu.Lock()
-	changed := c.source != SourceDevice
-	c.source = SourceDevice
-	c.newCredential("")
+	changed := c.acct.Source() != SourceDevice
+	c.acct.Choose(gh.AuthSource{Source: SourceDevice})
+	c.machine, c.fetch = "", nil
+	c.scopes, c.scopesKnown = nil, false
 	if changed {
-		c.scopes, c.scopesKnown = nil, false
 		c.status = statusWaiting(notSignedIn)
 		c.status.Reason = connectorwire.ReasonNeverConfigured
 	}

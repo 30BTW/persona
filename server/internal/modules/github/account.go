@@ -27,32 +27,9 @@ import (
 // the move it answers, whether or not the connector still holds the thing, and the items of the account before
 // are closed through Settle (inboxState.unsettled).
 
-// errAccountChanged: the connector reads as another account than the one a read or a reply began under.
-var errAccountChanged = errors.New("the GitHub account changed: read it again")
+var errAccountChanged = gh.ErrAccountChanged
 
-// account is whose the token in memory is. c.mu guards it.
-type account struct {
-	// login is the account GitHub last named for a token ("" until it has, here or before a restart); known says
-	// it is the token in memory's.
-	login string
-	known bool
-	// epoch counts the changes of login, across restarts: what account-scoped state is read under.
-	epoch uint64
-	// cred counts the credentials: every token put in memory or dropped, every source chosen. Answers come back in
-	// any order: one to a credential since replaced says nothing of the account now.
-	cred uint64
-	// restored: what was kept before this process started has been read (restore); kept is what the store holds.
-	restored bool
-	kept     accountRecord
-}
-
-// accountRecord is what is kept of the account across restarts, with the sign-in (deviceLogin).
-type accountRecord struct {
-	Login string `json:"login"`
-	Epoch uint64 `json:"epoch,omitempty"`
-	// Unsettled: the hub may still hold open items of the account before (inboxState.unsettled).
-	Unsettled bool `json:"unsettled,omitempty"`
-}
+type accountRecord = gh.AccountRecord
 
 // restore reads the account kept before this process started, before anything is read or answered as an account:
 // the first login GitHub names is compared with it, so a login that changed while the manager was down is a change
@@ -62,7 +39,7 @@ type accountRecord struct {
 // by whoever held the id meanwhile) replaces it, and GitHub is asked again whose the token is.
 func (c *Connector) restore(ctx context.Context) {
 	c.mu.Lock()
-	done := c.acct.restored
+	done := c.accountRestored
 	c.mu.Unlock()
 	if done {
 		return
@@ -70,27 +47,16 @@ func (c *Connector) restore(ctx context.Context) {
 	c.deviceState(ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.acct.restored || c.secrets != nil && !c.devLoaded {
+	if c.accountRestored || c.secrets != nil && !c.devLoaded {
 		return
 	}
-	c.acct.restored = true
-	r := c.dev.Account
-	if r == nil || r.Login == "" {
-		return // nothing kept: keepAccount writes what is in use
+	c.accountRestored = true
+	if c.dev.Account != nil {
+		c.keptAccount = *c.dev.Account
 	}
-	c.acct.kept = *r
-	switch {
-	case c.acct.login == "": // nothing named in this process yet
-		c.acct.login, c.acct.epoch = r.Login, r.Epoch
-		c.inbox.reset(r.Epoch, r.Unsettled)
-		c.etags.reset(r.Epoch)
-	case r.Epoch > c.acct.epoch:
-		c.acct.login, c.acct.epoch, c.acct.known = r.Login, r.Epoch, false
-		c.inbox.reset(r.Epoch, r.Unsettled)
-		c.etags.reset(r.Epoch)
-	case r.Epoch == c.acct.epoch && !gh.SameAccount(r.Login, c.acct.login):
-		// This process named an account without knowing the one kept: asked again, GitHub's answer is a change.
-		c.acct.login, c.acct.known = r.Login, false
+	if c.acct.Restore(c.dev.Account) {
+		c.inbox.reset(c.acct.Epoch(), c.keptAccount.Unsettled || c.acct.Epoch() != c.keptAccount.Epoch)
+		c.etags.reset(c.acct.Epoch())
 	}
 }
 
@@ -98,10 +64,10 @@ func (c *Connector) restore(ctx context.Context) {
 // tried again the next time (every check).
 func (c *Connector) keepAccount(ctx context.Context) {
 	now := func() accountRecord { // c.mu is held
-		return accountRecord{Login: c.acct.login, Epoch: c.acct.epoch, Unsettled: c.inbox.isUnsettled()}
+		return c.acct.Record(c.inbox.isUnsettled())
 	}
 	c.mu.Lock()
-	same := c.secrets == nil || !c.acct.restored || c.acct.login == "" || c.acct.kept == now()
+	same := c.secrets == nil || !c.accountRestored || c.acct.Login() == "" || c.keptAccount == now()
 	c.mu.Unlock()
 	if same {
 		return
@@ -114,7 +80,7 @@ func (c *Connector) keepAccount(ctx context.Context) {
 		return
 	}
 	c.mu.Lock()
-	c.acct.kept = saved
+	c.keptAccount = saved
 	c.mu.Unlock()
 }
 
@@ -124,7 +90,7 @@ func (c *Connector) keepAccount(ctx context.Context) {
 // nothing a restart could find. A store that cannot be written keeps the old items open (and unanswerable).
 func (c *Connector) keepSettled(ctx context.Context, epoch uint64) bool {
 	c.mu.Lock()
-	none, restored := c.secrets == nil, c.acct.restored
+	none, restored := c.secrets == nil, c.accountRestored
 	c.mu.Unlock()
 	if none {
 		return true
@@ -134,136 +100,149 @@ func (c *Connector) keepSettled(ctx context.Context, epoch uint64) bool {
 	}
 	var saved accountRecord
 	err := c.saveDevice(ctx, func(d *deviceLogin) {
-		if c.acct.epoch != epoch {
+		if !c.accountRestored || c.acct.Epoch() != epoch {
 			return // the account changed again meanwhile: that change's own save says what holds
 		}
-		saved = accountRecord{Login: c.acct.login, Epoch: epoch}
+		saved = c.acct.Record(false)
 		d.Account = &saved
 	})
 	if err != nil || saved.Login == "" {
 		return false
 	}
 	c.mu.Lock()
-	c.acct.kept = saved
+	c.keptAccount = saved
 	c.mu.Unlock()
 	return true
 }
 
-// newCredential puts tok in memory ("" drops the one there): nobody knows whose it is until GitHub says. c.mu is
-// held.
+// newCredential invalidates both the identity and the grants of the previous token under c.mu.
 func (c *Connector) newCredential(tok string) uint64 {
-	c.token = tok
-	c.acct.cred++
-	c.acct.known = false
-	return c.acct.cred
+	c.scopes, c.scopesKnown = nil, false
+	return c.acct.Replace(tok)
 }
 
-// How often credential looks again when the credential is replaced under it (a source chosen while a computer or
-// GitHub was answering).
-const credentialTries = 4
-
-// tokenNow is the token in memory and its credential, fetching one only when there is none or GitHub refused the
-// one there (refused): a machine that went offline leaves the one in memory in use. What was fetched for a
-// credential since replaced is dropped: the source it came from may no longer be the one chosen.
-func (c *Connector) tokenNow(ctx context.Context, refused string) (string, uint64, error) {
-	for range credentialTries {
-		c.mu.Lock()
-		tok, cred, source, fetch := c.token, c.acct.cred, c.source, c.fetch
-		c.mu.Unlock()
-		if tok != "" && tok != refused {
-			return tok, cred, nil
-		}
-		var fresh string
-		switch {
-		case source == SourceDevice:
-			if fresh = c.deviceState(ctx).Token; fresh == "" {
-				return "", cred, errNoDeviceLogin
-			}
-		case fetch == nil:
-			return "", cred, ErrNoMachine
-		default:
-			var err error
-			if fresh, err = fetch(ctx, gh.Host(c.cfg.Auth.Host)); err != nil {
-				if tok != "" && tok == refused && errors.Is(err, ErrOffline) {
-					// The host cannot refresh an explicitly rejected credential.
-					// Keep both facts for callers that need to distinguish them.
-					err = errors.Join(err, errUnauthorized)
-				}
-				return "", cred, err
-			}
-		}
-		c.mu.Lock()
-		if c.acct.cred != cred {
-			c.mu.Unlock()
-			continue
-		}
-		replaced := tok != "" && fresh != tok
-		if fresh != tok {
-			cred = c.newCredential(fresh)
-		}
-		c.mu.Unlock()
-		if replaced {
-			// Another token than the one GitHub refused may be another account's: Run asks now, without waiting
-			// for the next read that belongs to an account to.
-			c.kickCheck()
-		}
-		return fresh, cred, nil
+// tokenNow reads the chosen source outside the lock. A result from a replaced
+// credential, even a failed fetch, is irrelevant to the current source.
+func (c *Connector) tokenNow(ctx context.Context) (gh.Account, error) {
+	c.mu.Lock()
+	before, fetch := c.acct, c.fetch
+	c.mu.Unlock()
+	if before.Token() != "" {
+		return before, nil
 	}
-	return "", 0, errAccountChanged
+
+	var fresh string
+	var err error
+	host := gh.Host(c.cfg.Auth.Host)
+	switch {
+	case before.Source() == SourceDevice:
+		d := c.deviceState(ctx)
+		fresh = d.Token
+		switch {
+		case fresh == "" || !gh.MatchesHost(d.Host, host):
+			err = errNoDeviceLogin
+		case d.Host == "":
+			// Bind legacy logins in the same sealed row on first use, including
+			// a tool call that arrives before the background /user check.
+			err = c.updateDevice(ctx, func(stored *deviceLogin) error {
+				if before.Generation() != c.acct.Generation() || stored.Token != fresh {
+					return errAccountChanged
+				}
+				stored.Host = host
+				return nil
+			})
+		}
+	case fetch == nil:
+		err = ErrNoMachine
+	default:
+		fresh, err = fetch(ctx, host)
+		if err == nil && fresh == "" {
+			err = ErrNotSignedIn
+		}
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if before.Generation() != c.acct.Generation() {
+		return gh.Account{}, errAccountChanged
+	}
+	if err != nil {
+		if before.Source() == SourceMachine && c.status.LoginRefused {
+			c.status.State, c.status.Reason, c.status.Error = c.explain(err)
+		}
+		return before, err
+	}
+	c.newCredential(fresh)
+	return c.acct, nil
 }
 
-// How much credential must know of whose the token is.
-const (
-	tokenAsIs  = iota // the token in use, whoever's: what belongs to no account
-	tokenKnown        // GitHub has named its account: what is read or answered as an account (asEpoch)
-	tokenAsked        // GitHub is asked now, even for a known one (check)
-)
-
-// credential is the token to send and the account epoch it reads as. For tokenKnown a token GitHub has not named
-// the account of is asked about first, and nothing is sent with it before. refused is a token GitHub just answered
-// 401 to: the machine may have signed in again since, so it is asked once more. The last result is the credential
-// the answer or the error belongs to.
-func (c *Connector) credential(ctx context.Context, refused string, need int) (tok string, epoch, cred uint64, err error) {
-	if need != tokenAsIs {
+func (c *Connector) credential(ctx context.Context, retry bool, need int) (gh.Account, error) {
+	if need != gh.AsIs {
 		c.restore(ctx)
 	}
-	again := refused != ""
-	for range credentialTries {
-		if tok, cred, err = c.tokenNow(ctx, refused); err != nil {
-			return "", 0, cred, err
-		}
-		c.mu.Lock()
-		known := c.acct.known && c.acct.cred == cred
-		epoch = c.acct.epoch
+	return gh.Resolve(ctx, retry, need, c.tokenNow, c.identify)
+}
+
+// reject drops a refused credential before any refresh, even if the machine
+// has gone offline. A late 401 cannot sign out a newer login.
+func (c *Connector) reject(ctx context.Context, current gh.Account) (gh.Account, error) {
+	c.mu.Lock()
+	if current.Generation() != c.acct.Generation() {
 		c.mu.Unlock()
-		if need == tokenAsIs || need == tokenKnown && known {
-			return tok, epoch, cred, nil
-		}
-		var u struct {
-			Login string `json:"login"`
-		}
-		code, h, askErr := c.roundTrip(ctx, http.MethodGet, "/user", nil, nil, &u, tok)
-		if code == http.StatusUnauthorized && !again {
-			refused, again = tok, true
-			continue
-		}
-		if askErr == nil && u.Login == "" {
-			askErr = errors.New("GitHub GET /user: no login in the answer")
-		}
-		if askErr != nil {
-			return "", 0, cred, askErr
-		}
-		c.mu.Lock()
-		taken := c.adopt(cred, u.Login, h)
-		epoch = c.acct.epoch
-		c.mu.Unlock()
-		if taken {
-			c.keepAccount(ctx)
-			return tok, epoch, cred, nil
-		}
-		refused = "" // the credential was replaced while GitHub answered: look at the one there now
+		return gh.Account{}, errAccountChanged
 	}
-	return "", 0, cred, errAccountChanged
+	c.newCredential("")
+	rejected := c.acct
+	device := c.acct.Source() == SourceDevice
+	c.status.LoginRefused = true
+	if device {
+		c.status.State, c.status.Reason, c.status.Error = c.explain(errUnauthorized)
+		c.dev.Token, c.dev.Host = "", ""
+		c.devGen++
+	}
+	c.mu.Unlock()
+	if device {
+		err := c.updateDevice(ctx, func(d *deviceLogin) error {
+			if rejected.Generation() != c.acct.Generation() {
+				return errAccountChanged
+			}
+			d.Token, d.Host = "", ""
+			return nil
+		})
+		return rejected, errors.Join(errUnauthorized, err)
+	}
+	return rejected, errUnauthorized
+}
+
+func (c *Connector) identify(ctx context.Context, current gh.Account) (gh.Account, error) {
+	var u struct {
+		Login string `json:"login"`
+	}
+	_, h, err := c.roundTrip(ctx, http.MethodGet, "/user", nil, nil, &u, current.Token())
+	if errors.Is(err, errUnauthorized) {
+		return c.reject(ctx, current)
+	}
+	if err != nil {
+		return current, err
+	}
+	if u.Login == "" {
+		return current, errors.New("GitHub GET /user: no login in the answer")
+	}
+	c.mu.Lock()
+	taken := c.adopt(current.Generation(), u.Login, h)
+	verified := c.acct
+	c.mu.Unlock()
+	if !taken {
+		return gh.Account{}, errAccountChanged
+	}
+	c.keepAccount(ctx)
+	// An account save may have waited behind a sign-out or source change.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if verified.Generation() != c.acct.Generation() {
+		return gh.Account{}, errAccountChanged
+	}
+	return verified, nil
 }
 
 // adopt records GitHub's answer to whose the credential cred is: login, and h, the answer's headers (the token's
@@ -273,32 +252,31 @@ func (c *Connector) credential(ctx context.Context, refused string, need int) (t
 // the other. The same login again (a token refreshed, the same account from another source) keeps everything.
 // c.mu is held; the inbox's and the cache's own locks are taken under it, never the other way round.
 func (c *Connector) adopt(cred uint64, login string, h http.Header) bool {
-	if cred != c.acct.cred {
+	epoch := c.acct.Epoch()
+	if !c.acct.Adopt(cred, login, c.cfg.Auth.Host) {
 		return false
 	}
 	now := time.Now()
-	if c.acct.login != "" && !gh.SameAccount(c.acct.login, login) {
-		c.acct.epoch++
-		c.inbox.retire(c.acct.epoch)
-		c.etags.reset(c.acct.epoch)
+	if epoch != c.acct.Epoch() {
+		c.inbox.retire(c.acct.Epoch())
+		c.etags.reset(c.acct.Epoch())
 		select {
 		case c.repoll <- struct{}{}: // Watch tells the hub now, and reads the new account's inbox
 		default:
 		}
 	}
-	c.acct.login, c.acct.known = login, true
 	c.scopes, c.scopesKnown = gh.ScopesOf(h)
 	c.status = connectorwire.Status{State: connectorwire.StateOK, Account: login, LastSync: now.UTC(), LastEvent: c.status.LastEvent}
 	return true
 }
 
 // accountKnown says whether GitHub has named the account of the token in memory. Until it has, nothing kept for
-// the account before is served: the read is sent, which asks first (tokenKnown).
+// the account before is served: the read is sent, which asks first (gh.Known).
 func (c *Connector) accountKnown(ctx context.Context) bool {
 	c.restore(ctx) // a read that binds itself to an epoch does so to the one kept
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.acct.known
+	return c.acct.Known()
 }
 
 // epochNow is the epoch of the account the connector reads as.
@@ -306,22 +284,8 @@ func (c *Connector) epochNow(ctx context.Context) uint64 {
 	c.restore(ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.acct.epoch
+	return c.acct.Epoch()
 }
 
-type epochKey struct{}
-
-// asEpoch binds everything asked under the returned context to the account epoch: a request is refused
-// (errAccountChanged) before it is sent once the connector reads as another account, so one poll, one thread page
-// or one reply is all one account's or fails. A context bound already keeps its epoch.
-func asEpoch(ctx context.Context, epoch uint64) context.Context {
-	if _, bound := boundEpoch(ctx); bound {
-		return ctx
-	}
-	return context.WithValue(ctx, epochKey{}, epoch)
-}
-
-func boundEpoch(ctx context.Context) (uint64, bool) {
-	epoch, ok := ctx.Value(epochKey{}).(uint64)
-	return epoch, ok
-}
+func asEpoch(ctx context.Context, epoch uint64) context.Context { return gh.AsEpoch(ctx, epoch) }
+func boundEpoch(ctx context.Context) (uint64, bool)             { return gh.BoundEpoch(ctx) }

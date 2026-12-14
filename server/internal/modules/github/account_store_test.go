@@ -400,7 +400,7 @@ func r2StoreUnderLoad(t *testing.T, reload bool) {
 	}
 	c.check(ctx)
 	c.mu.Lock()
-	login, epoch, tok := c.acct.login, c.acct.epoch, c.token
+	login, epoch, tok := c.acct.Login(), c.acct.Epoch(), c.acct.Token()
 	c.mu.Unlock()
 	kept := s.kept()
 	if kept.Token != tokenB || tok != tokenB {
@@ -415,7 +415,7 @@ func r2StoreUnderLoad(t *testing.T, reload bool) {
 	c2.UseSecrets(s)
 	c2.check(ctx)
 	c2.mu.Lock()
-	login2, epoch2 := c2.acct.login, c2.acct.epoch
+	login2, epoch2 := c2.acct.Login(), c2.acct.Epoch()
 	c2.mu.Unlock()
 	if login2 != login || epoch2 != epoch {
 		t.Errorf("after a restart: %s at epoch %d; before it %s at epoch %d", login2, epoch2, login, epoch)

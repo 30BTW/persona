@@ -312,6 +312,11 @@ func TestGitHubExtensionGetMachineAuthErrorsAndGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// An extension reporting a machine does not grant access to it.
+	if ok, err := h.GitHubGet(ctx, "/repos/o/r/pulls/9", nil); ok || err != nil || devs.requests != 0 {
+		t.Fatalf("unselected machine: ok=%v err=%v node_requests=%d", ok, err, devs.requests)
+	}
+	h.cfg.GitHub = &githubwire.Config{Auth: githubwire.AuthConfig{FromMachine: "box"}}
 	var pr map[string]any
 	ok, err := h.GitHubGet(ctx, "/repos/o/r/pulls/9", &pr)
 	if !ok || err != nil || pr["merged"] != true {

@@ -158,7 +158,7 @@ func TestPollDiscardsStagedItemsAfterAccountChange(t *testing.T) {
 		onSave: func(_ int, _ []byte) error {
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			c.adopt(c.acct.cred, "other", nil)
+			c.adopt(c.acct.Generation(), "other", nil)
 			return nil
 		},
 	}

@@ -39,7 +39,7 @@ func TestResponseReadFailures(t *testing.T) {
 			}
 			calls := 0
 			c := New(Config{}, "", nil)
-			c.token = oldToken
+			c.newCredential(oldToken)
 			c.client = &http.Client{Transport: responseTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, Request: r}, nil

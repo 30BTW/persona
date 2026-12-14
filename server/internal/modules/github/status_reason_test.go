@@ -4,13 +4,14 @@ import (
 	"errors"
 	"testing"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
 // TestExplainReasonDistinguishesNeverConfigured checks that the status diagnosis carries a stable reason so the
 // projection can tell a fresh, never-connected GitHub from a configured one that is offline, revoked or removed.
 func TestExplainReasonDistinguishesNeverConfigured(t *testing.T) {
-	c := &Connector{machine: "mac", source: SourceMachine}
+	c := &Connector{machine: "mac"}
 	c.cfg = Config{}
 
 	cases := []struct {
@@ -31,7 +32,7 @@ func TestExplainReasonDistinguishesNeverConfigured(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c.source = tc.source
+			c.acct.Choose(gh.AuthSource{Source: tc.source})
 			state, reason, message := c.explain(tc.err)
 			if state != tc.wantState {
 				t.Errorf("state = %q, want %q", state, tc.wantState)

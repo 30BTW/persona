@@ -1,5 +1,5 @@
-// Package github holds the stateless parts of the GitHub connector shared by
-// its built-in client and a standalone build. It has no credential or HTTP client.
+// Package github shares GitHub account, sign-in and query logic between the
+// built-in connector and standalone builds. The host owns secret storage.
 //
 //persona:layer library
 package github
@@ -86,4 +86,26 @@ func ScopesOf(h http.Header) ([]string, bool) {
 func ScopeCoverage(granted []string) (repo, public, notifications bool) {
 	repo = slices.Contains(granted, "repo")
 	return repo, repo || slices.Contains(granted, "public_repo"), repo || slices.Contains(granted, "notifications")
+}
+
+// MatchesHost accepts the legacy connector secret, which predates host binding.
+// Once bound, a sign-in cannot follow a configuration change to another host.
+func MatchesHost(saved, configured string) bool {
+	return saved == "" || strings.EqualFold(saved, Host(configured))
+}
+
+// CheckRedirect preserves GitHub's signed download redirects without letting a
+// credential or device-code form follow a redirect across origins.
+func CheckRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return http.ErrUseLastResponse
+	}
+	first := via[0]
+	if first.URL.Scheme != req.URL.Scheme || !strings.EqualFold(first.URL.Host, req.URL.Host) {
+		if first.Method != http.MethodGet {
+			return http.ErrUseLastResponse
+		}
+		req.Header.Del("Authorization")
+	}
+	return nil
 }

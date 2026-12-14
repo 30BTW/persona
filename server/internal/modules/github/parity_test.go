@@ -75,11 +75,11 @@ func TestHistoricalAccountSpelling(t *testing.T) {
 	c := New(Config{}, "", nil)
 	c.adopt(0, "Owner", nil)
 	c.adopt(0, "OWNER", nil)
-	if c.acct.epoch != 0 || c.acct.login != "OWNER" {
+	if c.acct.Epoch() != 0 || c.acct.Login() != "OWNER" {
 		t.Error("case-only login change retired the account or lost its spelling")
 	}
 	c.adopt(0, "other", nil)
-	if c.acct.epoch != 1 {
+	if c.acct.Epoch() != 1 {
 		t.Fatal("account change did not advance the epoch")
 	}
 }

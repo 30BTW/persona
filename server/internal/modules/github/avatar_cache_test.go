@@ -280,7 +280,7 @@ func TestMediaDoesNotUseOldAccountAvatarCacheAcrossSwitch(t *testing.T) {
 		ctx := context.Background()
 		c.avatarRef(asEpoch(ctx, c.epochNow(ctx)), "shared", img.URL+"/a/shared?v=4")
 
-		// Refresh token to B outside inbox/thread so c.acct.known becomes false while epoch 0 still holds A's cache.
+		// Refresh token to B outside inbox/thread so c.acct.Known() becomes false while epoch 0 still holds A's cache.
 		f.revoke(tokenA)
 		var it struct {
 			Title string `json:"title"`
@@ -465,7 +465,7 @@ func TestAvatarCacheConcurrentAccountSwitchRace(t *testing.T) {
 			_, _ = c.Thread(ctx, thread12, "", 20)
 			// Also stress epoch-bound avatarRef & eviction under concurrent switches.
 			c.mu.Lock()
-			acct, ep := c.acct.login, c.acct.epoch
+			acct, ep := c.acct.Login(), c.acct.Epoch()
 			c.mu.Unlock()
 			if tag := wantTag[acct]; tag != "" {
 				login := fmt.Sprintf("stress-%d", i%(avatarKeep+32))
@@ -501,7 +501,7 @@ func TestAvatarCacheConcurrentAccountSwitchRace(t *testing.T) {
 				default:
 				}
 				c.mu.Lock()
-				beforeEpoch, beforeAcct, beforeKnown := c.acct.epoch, c.acct.login, c.acct.known
+				beforeEpoch, beforeAcct, beforeKnown := c.acct.Epoch(), c.acct.Login(), c.acct.Known()
 				c.mu.Unlock()
 				m, err := c.Media(ctx, "avatar:shared:4")
 				afterEpoch := c.epochNow(ctx)

@@ -94,7 +94,7 @@ func (c *Connector) saveMessageCursors(ctx context.Context, updates map[string]i
 	}
 	cutoff := now.Add(-forgetAfter)
 	return c.updateDevice(ctx, func(d *deviceLogin) error {
-		if c.acct.epoch != epoch {
+		if c.acct.Epoch() != epoch {
 			return errAccountChanged
 		}
 		if !c.devLoaded {
