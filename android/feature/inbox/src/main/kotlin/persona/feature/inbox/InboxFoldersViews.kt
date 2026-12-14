@@ -42,7 +42,9 @@ import kotlinx.coroutines.launch
 import persona.core.contracts.InboxFolderMove
 import persona.core.contracts.InboxFolders
 import persona.core.domain.inbox.InboxItem
+import persona.core.inbox.InboxRecord
 import persona.core.inbox.InboxRepository
+import persona.core.inbox.LarkContentSource
 import persona.core.designsystem.FeedbackStyle
 import persona.core.designsystem.Haptic
 import persona.core.designsystem.JButton
@@ -65,7 +67,6 @@ import persona.core.designsystem.currentLocale
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcon
 import persona.core.designsystem.rememberHaptics
-import persona.core.inbox.InboxRecord
 
 /**
  * State holder keeping InboxScreen's folder state, loading effect, and derived snapshots out of InboxScreen's
@@ -90,10 +91,19 @@ internal fun inboxFoldersUiState(
     repository: InboxRepository,
     assistantId: String,
     manager: String?,
+    contentSource: LarkContentSource? = null,
+    online: Boolean = true,
 ): InboxFoldersUiState {
     val state = remember(repository) { InboxFoldersUiState(InboxFoldersController(repository)) }
-    LaunchedEffect(repository, manager) { state.controller.load(manager) }
-    LaunchedEffect(assistantId) {
+    LaunchedEffect(repository, manager, contentSource) {
+        state.controller.load(manager, contentSource = contentSource)
+    }
+    LaunchedEffect(repository, manager, contentSource, online) {
+        if (online && state.controller.loadFailed && !state.controller.loaded) {
+            state.controller.load(manager, contentSource = contentSource)
+        }
+    }
+    LaunchedEffect(assistantId, contentSource) {
         state.showSettings = false
         state.movingRecord = null
     }
@@ -130,6 +140,7 @@ internal fun InboxFoldersSheets(
     state: InboxFoldersUiState,
     knownFolders: List<String>,
     manager: String?,
+    contentSource: LarkContentSource? = null,
 ) {
     state.movingRecord?.let { target ->
         InboxMoveFolderSheet(
@@ -143,6 +154,7 @@ internal fun InboxFoldersSheets(
         InboxFolderSettingsSheet(
             controller = state.controller,
             manager = manager,
+            contentSource = contentSource,
             onDismiss = { state.showSettings = false },
         )
     }
@@ -348,9 +360,7 @@ internal fun InboxMoveFolderSheet(
     onMoved: (InboxRecord) -> Unit = {},
 ) {
     val locale = currentLocale
-    val state = remember(record.item.id, knownFolders, controller.folders, locale) {
-        InboxMoveFolderState(record, knownFolders, controller.folders, locale)
-    }
+    val state = remember(record.item.id) { InboxMoveFolderState(record) }
     val scope = rememberCoroutineScope()
     val res = LocalResources.current
     val feedback = LocalAppFeedback.current
@@ -395,7 +405,7 @@ internal fun InboxMoveFolderSheet(
             stringResource(R.string.inbox_folders_path_preview, normalized)
         else -> stringResource(R.string.inbox_folders_path_hint)
     }
-    val suggestions = state.filteredSuggestions()
+    val suggestions = state.filteredSuggestions(knownFolders, controller.folders, locale)
 
     JSheet(
         onDismiss = onDismiss,
@@ -543,35 +553,41 @@ internal fun InboxFolderSettingsSheet(
     controller: InboxFoldersController,
     manager: String?,
     onDismiss: () -> Unit,
+    contentSource: LarkContentSource? = controller.activeContentSource,
 ) {
     val scope = rememberCoroutineScope()
     val res = LocalResources.current
     val feedback = LocalAppFeedback.current
     val haptics = rememberHaptics()
-    var enabled by remember(controller, manager) { mutableStateOf(controller.enabled) }
-    var rules by remember(controller, manager) { mutableStateOf(controller.rules) }
-    var initializedFromState by remember(controller, manager) { mutableStateOf(controller.loaded && controller.state != null) }
-    var saveError by remember(controller, manager) { mutableStateOf<String?>(null) }
+    var enabled by remember(controller, manager, contentSource) { mutableStateOf(controller.enabled) }
+    var rules by remember(controller, manager, contentSource) { mutableStateOf(controller.rules) }
+    var initializedFromState by remember(controller, manager, contentSource) {
+        mutableStateOf(controller.loaded && controller.state != null)
+    }
+    var saveError by remember(controller, manager, contentSource) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(controller, manager) {
-        controller.load(manager)
-        controller.state?.let { current ->
-            if (!initializedFromState) {
-                enabled = current.enabled
-                rules = current.rules
-                initializedFromState = true
-            }
+    LaunchedEffect(controller, manager, contentSource) {
+        controller.load(manager, contentSource = contentSource)
+    }
+    LaunchedEffect(controller.state, controller.loaded, manager, contentSource) {
+        val current = controller.state
+        if (!initializedFromState && controller.loaded && current != null) {
+            enabled = current.enabled
+            rules = current.rules
+            initializedFromState = true
         }
     }
 
     val busy = controller.savingSettings
-    val canSave = controller.loaded && controller.supported && !busy
+    val canSave = initializedFromState && controller.loaded && controller.supported && !busy
 
     fun retryLoad() {
         scope.launch {
             saveError = null
-            controller.load(manager, force = true)
-            controller.state?.let { current ->
+            initializedFromState = false
+            controller.load(manager, force = true, contentSource = contentSource)
+            val current = controller.state
+            if (controller.loaded && current != null) {
                 enabled = current.enabled
                 rules = current.rules
                 initializedFromState = true
@@ -583,7 +599,7 @@ internal fun InboxFolderSettingsSheet(
         if (!canSave) return
         saveError = null
         scope.launch {
-            val result = controller.updateSettings(manager, enabled = enabled, rules = rules)
+            val result = controller.updateSettings(manager, enabled = enabled, rules = rules, contentSource = contentSource)
             result.fold(
                 onSuccess = {
                     haptics(Haptic.Success)
@@ -622,6 +638,7 @@ internal fun InboxFolderSettingsSheet(
                     actionLabel = stringResource(R.string.inbox_retry),
                     onAction = ::retryLoad,
                 )
+                !initializedFromState -> JLoading()
                 else -> {
                     JGroup(
                         rows = listOf {

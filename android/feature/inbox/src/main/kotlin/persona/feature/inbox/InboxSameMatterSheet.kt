@@ -207,7 +207,10 @@ internal fun InboxSameMatterMenu(
     val locale = currentLocale
     val foldersController = remember(repository) { InboxFoldersController(repository) }
     val folderOwner = currentAssistant().listOwner()
-    LaunchedEffect(repository, folderOwner.id) { foldersController.load(folderOwner.id) }
+    LaunchedEffect(repository, folderOwner.id, snapshot.contentSource) {
+        foldersController.load(folderOwner.id, contentSource = snapshot.contentSource)
+    }
+    LaunchedEffect(folderOwner.id, snapshot.contentSource) { showMoveFolder = false }
     val knownFolders = remember(snapshot.records, foldersController.folders, locale) {
         InboxFolders.knownFolders(snapshot.records.map { it.item.folderFields }, foldersController.folders, locale)
     }

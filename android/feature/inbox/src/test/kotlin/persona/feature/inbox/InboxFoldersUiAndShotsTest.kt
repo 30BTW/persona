@@ -35,8 +35,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.io.File
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -51,6 +54,7 @@ import persona.core.contracts.InboxFolderSettingsPatch
 import persona.core.contracts.InboxFolderState
 import persona.core.contracts.InboxFolders
 import persona.core.contracts.api.ConnectionState
+import persona.core.contracts.api.InboxAssistantTransport
 import persona.core.contracts.api.InboxEntry
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
@@ -59,6 +63,7 @@ import persona.core.inbox.InboxConnectorRef
 import persona.core.inbox.InboxPreferences
 import persona.core.inbox.InboxRecord
 import persona.core.inbox.InboxSnapshot
+import persona.core.inbox.LarkContentSource
 import persona.core.inbox.LarkConversation
 import persona.core.inbox.LarkPart
 import persona.core.inbox.ReplyDraft
@@ -229,10 +234,12 @@ class InboxFoldersUiAndShotsTest {
         override suspend fun downloadFile(file: LarkPart.File): String = ""
 
         var folderState: InboxFolderState? = initialFolderState
+        var foldersHandler: (suspend (String?) -> InboxFolderState?)? = null
         val movedCalls = mutableListOf<Pair<String, InboxFolderMove>>()
         val savedPatches = mutableListOf<InboxFolderSettingsPatch>()
 
-        override suspend fun inboxFolders(manager: String?): InboxFolderState? = folderState
+        override suspend fun inboxFolders(manager: String?): InboxFolderState? =
+            foldersHandler?.invoke(manager) ?: folderState
 
         override suspend fun updateInboxFolders(patch: InboxFolderSettingsPatch, manager: String?): InboxFolderState {
             savedPatches += patch
@@ -474,6 +481,156 @@ class InboxFoldersUiAndShotsTest {
         rule.onNodeWithText("自动归档").assertIsDisplayed()
         rule.onNodeWithText("归档规则").assertIsDisplayed()
         captureSheet("inbox-folders-settings-zh-dark")
+    }
+
+    private fun fakeContentSource(scopeName: String): LarkContentSource {
+        val empty = JsonObject(emptyMap())
+        val transport = object : InboxAssistantTransport {
+            override val scope: String = scopeName
+            override suspend fun inbox(): JsonObject = empty
+            override suspend fun setDone(itemId: String, done: Boolean): JsonObject = empty
+            override suspend fun reply(itemId: String?, feedId: String?, text: String, clientId: String): JsonObject = empty
+            override suspend fun messages(feedId: String, around: Long?, before: String?, after: String?): JsonObject = empty
+            override suspend fun assistant(): JsonObject = empty
+            override suspend fun createConversation(main: Boolean): JsonObject = empty
+            override suspend fun pins(): JsonObject = empty
+            override suspend fun mutes(): JsonObject = empty
+            override suspend fun readDocument(url: String) = throw UnsupportedOperationException()
+            override suspend fun media(ref: String) = ByteArray(0)
+            override suspend fun documentMedia(ref: String) = ByteArray(0)
+            override suspend fun avatar(ref: String) = ByteArray(0)
+        }
+        return LarkContentSource(transport)
+    }
+
+    @Test fun settingsSheetPopulatesRulesWhenOpenedDuringInFlightLoad() {
+        val deferred = CompletableDeferred<InboxFolderState>()
+        val repo = FakeUiInboxRepo(sampleRecords(english = true), initialFolderState = null).apply {
+            foldersHandler = { deferred.await() }
+        }
+        val controller = InboxFoldersController(repo)
+        var showSheet by mutableStateOf(false)
+        var dismissed = false
+
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                LaunchedEffect(Unit) { controller.load(null) }
+                Box(Modifier.width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
+                    if (showSheet) {
+                        InboxFolderSettingsSheet(
+                            controller = controller,
+                            manager = null,
+                            onDismiss = { dismissed = true },
+                        )
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertTrue(controller.loading)
+
+        // Open sheet while InboxScreen's initial load is still in flight
+        Snapshot.withMutableSnapshot { showSheet = true }
+        rule.waitForIdle()
+        rule.onNodeWithTag("inbox-folder-settings-sheet").assertIsDisplayed()
+
+        // In-flight load completes -> sheet must populate enabled + rules rather than defaults
+        deferred.complete(
+            InboxFolderState(
+                enabled = true,
+                rules = "Keep existing production rules",
+                folders = emptyList(),
+            ),
+        )
+        rule.waitForIdle()
+
+        rule.onNodeWithText("Keep existing production rules").assertIsDisplayed()
+        rule.onNodeWithTag("inbox-folder-settings-save").assertIsEnabled().performClick()
+        rule.waitForIdle()
+
+        assertTrue(dismissed)
+        assertEquals(1, repo.savedPatches.size)
+        assertEquals(true, repo.savedPatches.single().enabled)
+        assertEquals("Keep existing production rules", repo.savedPatches.single().rules)
+    }
+
+    @Test fun moveFolderSheetPreservesTypedInputWhenSuggestionsRefreshInBackground() {
+        val records = sampleRecords(english = true)
+        val repo = FakeUiInboxRepo(
+            records,
+            initialFolderState = InboxFolderState(
+                enabled = true,
+                rules = "",
+                folders = listOf(InboxFolder("team/oncall", 1, 1)),
+            ),
+        )
+        val controller = InboxFoldersController(repo)
+        var known by mutableStateOf(listOf("work/alerts", "work/reviews"))
+        var loadHubFolders by mutableStateOf(false)
+
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                LaunchedEffect(loadHubFolders) { if (loadHubFolders) controller.load(null) }
+                Box(Modifier.width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
+                    InboxMoveFolderSheet(
+                        record = records.first(),
+                        knownFolders = known,
+                        controller = controller,
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        rule.onNode(hasSetTextAction()).performTextClearance()
+        rule.onNode(hasSetTextAction()).performTextInput("team/")
+        rule.waitForIdle()
+
+        // Background SSE/inbox refresh updates both knownFolders and controller.folders -> typed input survives
+        Snapshot.withMutableSnapshot {
+            known = listOf("work/alerts", "work/reviews", "team/release")
+            loadHubFolders = true
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithText("team/").assertIsDisplayed()
+        rule.onNodeWithTag("inbox-move-folder-suggestion-team/release").assertIsDisplayed()
+        rule.onNodeWithTag("inbox-move-folder-suggestion-team/oncall").assertIsDisplayed()
+        rule.onNodeWithTag("inbox-move-folder-confirm").assertIsEnabled().performClick()
+        rule.waitForIdle()
+
+        assertEquals(listOf("r1" to InboxFolderMove.Set("team")), repo.movedCalls)
+    }
+
+    @Test fun inboxScreenReloadsFoldersWhenContentSourceSwitchesFromOldHubToNewHub() {
+        val oldHub = fakeContentSource("hub-old")
+        val newHub = fakeContentSource("hub-new")
+        val records = sampleRecords(english = true)
+        val repo = FakeUiInboxRepo(initialRecords = records, initialFolderState = null).apply {
+            snapshot.value = snapshot.value.copy(contentSource = oldHub)
+        }
+
+        rule.setContent {
+            PersonaTheme(style = AppStyle.Glass, darkTheme = false, reduceMotion = true) {
+                Box(Modifier.width(360.dp).height(780.dp).background(PersonaTheme.palette.background)) {
+                    InboxScreen(repo, navigator)
+                }
+            }
+        }
+        rule.waitForIdle()
+        assertTrue(rule.onAllNodesWithTag("inbox-folder-bar").fetchSemanticsNodes().isEmpty())
+
+        // Switch pairing on the same singleton repository proxy -> folders reload and appear
+        repo.folderState = InboxFolderState(
+            enabled = true,
+            rules = "Build alerts go to work/alerts",
+            folders = listOf(InboxFolder("work/alerts/engine", 1, 1)),
+        )
+        repo.snapshot.value = repo.snapshot.value.copy(contentSource = newHub)
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("inbox-folder-bar").assertIsDisplayed()
     }
 
     @Test fun oldHubDegradesGracefullyWithoutFolderBar() {

@@ -157,7 +157,7 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
     // longer shows is acted on.
     var selectionOf by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(assistant.id) }
     val folderOwner = assistant.listOwner()
-    val foldersUi = inboxFoldersUiState(repository, assistant.id, folderOwner.id)
+    val foldersUi = inboxFoldersUiState(repository, assistant.id, folderOwner.id, snapshot.contentSource, connection == ConnectionState.Online)
     LaunchedEffect(assistant.id) { if (selectionOf != assistant.id) { selectionOf = assistant.id; endSelection() } }
     // Named on the history's requests and in the keys of what it read; "" (one manager, or a hub without a roster)
     // names none, as before.
@@ -804,7 +804,7 @@ fun InboxScreen(repository: InboxRepository, navigator: Navigator, onOpenCard: (
           listIndex.counted = keyed.counted
         }
     }
-    InboxFoldersSheets(foldersUi, foldersDerived.knownFolders, folderOwner.id)
+    InboxFoldersSheets(foldersUi, foldersDerived.knownFolders, folderOwner.id, snapshot.contentSource)
     handingOff?.let { id -> records[id] }?.let { record ->
         InboxHandOffSheet(repository, record, navigator, onDismiss = { handingOff = null })
     }

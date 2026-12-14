@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,6 +20,7 @@ import persona.core.contracts.InboxFolderMove
 import persona.core.contracts.InboxFolderSettingsPatch
 import persona.core.contracts.InboxFolderState
 import persona.core.contracts.InboxFolders
+import persona.core.contracts.api.InboxAssistantTransport
 import persona.core.contracts.api.InboxEntry
 import persona.core.contracts.api.ManagerPins
 import persona.core.domain.inbox.InboxItem
@@ -26,6 +28,7 @@ import persona.core.hub.HubError
 import persona.core.hub.HubFailure
 import persona.core.inbox.InboxRecord
 import persona.core.inbox.InboxSnapshot
+import persona.core.inbox.LarkContentSource
 import persona.core.inbox.LarkConversation
 import persona.core.inbox.LarkPart
 import persona.core.inbox.ReplyDraft
@@ -143,7 +146,27 @@ class InboxFoldersModelTest {
         assertEquals("Recovered", controller.rules)
     }
 
-    @Test fun staleLoadResponseCannotOverwriteNewerSettingsSave() = runTest(StandardTestDispatcher()) {
+    private fun fakeContentSource(scopeName: String): LarkContentSource {
+        val empty = JsonObject(emptyMap())
+        val transport = object : InboxAssistantTransport {
+            override val scope: String = scopeName
+            override suspend fun inbox(): JsonObject = empty
+            override suspend fun setDone(itemId: String, done: Boolean): JsonObject = empty
+            override suspend fun reply(itemId: String?, feedId: String?, text: String, clientId: String): JsonObject = empty
+            override suspend fun messages(feedId: String, around: Long?, before: String?, after: String?): JsonObject = empty
+            override suspend fun assistant(): JsonObject = empty
+            override suspend fun createConversation(main: Boolean): JsonObject = empty
+            override suspend fun pins(): JsonObject = empty
+            override suspend fun mutes(): JsonObject = empty
+            override suspend fun readDocument(url: String) = throw UnsupportedOperationException()
+            override suspend fun media(ref: String) = ByteArray(0)
+            override suspend fun documentMedia(ref: String) = ByteArray(0)
+            override suspend fun avatar(ref: String) = ByteArray(0)
+        }
+        return LarkContentSource(transport)
+    }
+
+    @Test fun staleLoadResponseCannotOverwriteNewerSettingsSaveAndClearsLoading() = runTest(StandardTestDispatcher()) {
         val repo = FakeFoldersRepo()
         val slowLoad = CompletableDeferred<InboxFolderState>()
         repo.foldersHandler = { slowLoad.await() }
@@ -151,6 +174,7 @@ class InboxFoldersModelTest {
 
         val loadJob = async { controller.load(null) }
         testScheduler.runCurrent()
+        assertTrue(controller.loading)
 
         val saveResult = controller.updateSettings(null, enabled = true, rules = "Fresh rule")
         assertTrue(saveResult.isSuccess)
@@ -162,16 +186,99 @@ class InboxFoldersModelTest {
 
         assertTrue(controller.enabled)
         assertEquals("Fresh rule", controller.rules)
+        assertFalse(controller.loading)
+        assertFalse(controller.savingSettings)
+    }
+
+    @Test fun overlappingForcedLoadsOnlyClearLoadingWhenLatestFinishes() = runTest(StandardTestDispatcher()) {
+        val repo = FakeFoldersRepo()
+        val first = CompletableDeferred<InboxFolderState>()
+        val second = CompletableDeferred<InboxFolderState>()
+        var calls = 0
+        repo.foldersHandler = {
+            calls++
+            if (calls == 1) first.await() else second.await()
+        }
+        val controller = InboxFoldersController(repo)
+
+        val job1 = async { controller.load(null) }
+        testScheduler.runCurrent()
+        assertTrue(controller.loading)
+
+        val job2 = async { controller.load(null, force = true) }
+        testScheduler.runCurrent()
+        assertTrue(controller.loading)
+
+        first.complete(InboxFolderState(enabled = false, rules = "Older", folders = emptyList()))
+        job1.await()
+        assertTrue(controller.loading)
+
+        second.complete(InboxFolderState(enabled = true, rules = "Newer", folders = emptyList()))
+        job2.await()
+        assertFalse(controller.loading)
+        assertTrue(controller.enabled)
+        assertEquals("Newer", controller.rules)
+    }
+
+    @Test fun move404DoesNotDisableFoldersGloballyWhile405Does() = runTest(StandardTestDispatcher()) {
+        val repo = FakeFoldersRepo()
+        val controller = InboxFoldersController(repo)
+        controller.load(null)
+        assertTrue(controller.supported)
+        assertEquals("Existing rule", controller.rules)
+
+        repo.moveHandler = { _, _ -> throw HubFailure(HubError.Protocol, status = 404, message = "Item not found") }
+        val missingResult = controller.move(record("gone"), InboxFolderMove.Set("work/ci"))
+        assertTrue(missingResult.isFailure)
+        assertTrue(controller.supported)
+        assertTrue(controller.loaded)
+        assertEquals("Existing rule", controller.rules)
+        assertNull(controller.movingItemId)
+
+        repo.moveHandler = { _, _ -> throw HubFailure(HubError.Protocol, status = 405, message = "Method not allowed") }
+        val unsupportedResult = controller.move(record("r1"), InboxFolderMove.Set("work/ci"))
+        assertTrue(unsupportedResult.isFailure)
+        assertFalse(controller.supported)
+        assertNull(controller.movingItemId)
+    }
+
+    @Test fun switchingContentSourceResetsUnsupportedStateAndReloads() = runTest(StandardTestDispatcher()) {
+        val repo = FakeFoldersRepo()
+        val controller = InboxFoldersController(repo)
+        val oldHub = fakeContentSource("hub-old")
+        val newHub = fakeContentSource("hub-new")
+
+        // Initial disconnected error on null contentSource recovers once connected to oldHub
+        repo.foldersHandler = { throw IllegalStateException("Not connected") }
+        controller.load(null, contentSource = null)
+        assertTrue(controller.loadFailed)
+        assertFalse(controller.loaded)
+
+        // Connected to oldHub (404/null -> unsupported)
+        repo.foldersHandler = { null }
+        controller.load(null, contentSource = oldHub)
+        assertFalse(controller.supported)
+        assertTrue(controller.loaded)
+
+        // Switched to newHub on the same singleton repository -> resets supported=true and loads fresh state
+        repo.foldersHandler = { InboxFolderState(enabled = true, rules = "New hub rules", folders = emptyList()) }
+        controller.load(null, contentSource = newHub)
+        assertTrue(controller.supported)
+        assertTrue(controller.loaded)
+        assertTrue(controller.enabled)
+        assertEquals("New hub rules", controller.rules)
+
+        // Calling updateSettings without specifying contentSource keeps the active hub scope
+        val saved = controller.updateSettings(null, enabled = true, rules = "Updated rules")
+        assertTrue(saved.isSuccess)
+        assertEquals("Updated rules", controller.rules)
     }
 
     @Test fun moveFolderStateValidatesNormalizesSuggestsAndGuardsActions() {
         val item = record("i1", folder = "old/path", folderBy = InboxFolderBy.MODEL)
-        val state = InboxMoveFolderState(
-            record = item,
-            knownSuggestions = listOf("old/path", "work/alerts"),
-            hubFolders = listOf(InboxFolder("projects/alpha/ci", 3, 1)),
-            locale = Locale.US,
-        )
+        val state = InboxMoveFolderState(record = item)
+        val known = listOf("old/path", "work/alerts")
+        val hubFolders = listOf(InboxFolder("projects/alpha/ci", 3, 1))
 
         state.pathInput = " /// ../ "
         assertTrue(state.hasRawInput)
@@ -182,19 +289,19 @@ class InboxFoldersModelTest {
         assertEquals("work/alerts", state.normalizedPath)
         assertFalse(state.isInvalidInput)
         assertTrue(state.canMoveToPath)
-        assertFalse("work/alerts" in state.filteredSuggestions())
+        assertFalse("work/alerts" in state.filteredSuggestions(known, hubFolders, Locale.US))
 
         state.pathInput = ""
         assertEquals(
             listOf("old", "old/path", "projects", "projects/alpha", "projects/alpha/ci", "work", "work/alerts"),
-            state.filteredSuggestions(),
+            state.filteredSuggestions(known, hubFolders, Locale.US),
         )
 
-        val manualUnfiled = InboxMoveFolderState(record("u1", folder = "", folderBy = InboxFolderBy.USER), emptyList(), emptyList())
+        val manualUnfiled = InboxMoveFolderState(record("u1", folder = "", folderBy = InboxFolderBy.USER))
         assertFalse(manualUnfiled.canMarkUnfiled)
         assertTrue(manualUnfiled.canLetAiDecide)
 
-        val untouched = InboxMoveFolderState(record("u2", folder = null, folderBy = null), emptyList(), emptyList())
+        val untouched = InboxMoveFolderState(record("u2", folder = null, folderBy = null))
         assertTrue(untouched.canMarkUnfiled)
         assertFalse(untouched.canLetAiDecide)
     }

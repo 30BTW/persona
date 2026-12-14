@@ -21,6 +21,7 @@ import persona.core.contracts.UnfiledSummary
 import persona.core.contracts.api.hubCodedFailure
 import persona.core.inbox.InboxRecord
 import persona.core.inbox.InboxRepository
+import persona.core.inbox.LarkContentSource
 
 /** Precomputed folder bar state derived from the items matching the active non-folder filters. */
 data class InboxFolderBarSnapshot(
@@ -108,10 +109,14 @@ class InboxFoldersController(private val repository: InboxRepository) {
     val folders: List<InboxFolder> get() = state?.folders.orEmpty()
 
     private var activeManager: String? = null
+    var activeContentSource: LarkContentSource? = null
+        private set
     private var scopeInitialized = false
     private val scopeEpoch = AtomicLong(0L)
     private val settingsSeq = AtomicLong(0L)
     private val appliedSettingsSeq = AtomicLong(0L)
+    private val loadSeq = AtomicLong(0L)
+    private val saveSeq = AtomicLong(0L)
     private val moveSeq = AtomicLong(0L)
 
     /** Folder bar and row badges appear only when supported and either automatic filing is on or an item is filed. */
@@ -121,20 +126,23 @@ class InboxFoldersController(private val repository: InboxRepository) {
     fun effectiveFolder(stored: String, hasFiledItems: Boolean): String =
         if (isVisible(hasFiledItems)) stored else ""
 
-    fun syncScope(manager: String?) {
+    fun syncScope(manager: String?, contentSource: LarkContentSource? = activeContentSource) {
         if (!scopeInitialized) {
             scopeInitialized = true
             activeManager = manager
+            activeContentSource = contentSource
             return
         }
-        if (activeManager == manager) return
+        if (activeManager == manager && activeContentSource === contentSource) return
         activeManager = manager
+        activeContentSource = contentSource
         resetState()
     }
 
     fun reset() {
         scopeInitialized = false
         activeManager = null
+        activeContentSource = null
         resetState()
     }
 
@@ -151,11 +159,16 @@ class InboxFoldersController(private val repository: InboxRepository) {
     }
 
     /** Loads folder settings for [manager]. 404/405 disables folder controls without error; transient errors allow retry. */
-    suspend fun load(manager: String? = null, force: Boolean = false) {
-        syncScope(manager)
+    suspend fun load(
+        manager: String? = null,
+        force: Boolean = false,
+        contentSource: LarkContentSource? = activeContentSource,
+    ) {
+        syncScope(manager, contentSource)
         if (!force && (loaded || loading)) return
         val epoch = scopeEpoch.get()
         val seq = settingsSeq.incrementAndGet()
+        val myLoadSeq = loadSeq.incrementAndGet()
         loading = true
         loadFailed = false
         try {
@@ -182,7 +195,7 @@ class InboxFoldersController(private val repository: InboxRepository) {
                 loadFailed = true
             }
         } finally {
-            if (epoch == scopeEpoch.get() && seq >= appliedSettingsSeq.get()) {
+            if (epoch == scopeEpoch.get() && loadSeq.get() == myLoadSeq) {
                 loading = false
             }
         }
@@ -193,10 +206,12 @@ class InboxFoldersController(private val repository: InboxRepository) {
         manager: String?,
         enabled: Boolean,
         rules: String,
+        contentSource: LarkContentSource? = activeContentSource,
     ): Result<InboxFolderState> {
-        syncScope(manager)
+        syncScope(manager, contentSource)
         val epoch = scopeEpoch.get()
         val seq = settingsSeq.incrementAndGet()
+        val mySaveSeq = saveSeq.incrementAndGet()
         savingSettings = true
         return try {
             val fresh = repository.updateInboxFolders(
@@ -214,13 +229,13 @@ class InboxFoldersController(private val repository: InboxRepository) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (epoch == scopeEpoch.get() && isUnsupportedHubError(e)) {
+            if (epoch == scopeEpoch.get() && seq > appliedSettingsSeq.get() && isUnsupportedHubError(e)) {
                 appliedSettingsSeq.set(seq)
                 markUnsupported()
             }
             Result.failure(e)
         } finally {
-            if (epoch == scopeEpoch.get()) {
+            if (epoch == scopeEpoch.get() && saveSeq.get() == mySaveSeq) {
                 savingSettings = false
             }
         }
@@ -237,7 +252,8 @@ class InboxFoldersController(private val repository: InboxRepository) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (epoch == scopeEpoch.get() && isUnsupportedHubError(e)) {
+            // A 404 on PUT /api/v1/inbox/{id}/folder can mean the item no longer exists, not that the hub lacks folders.
+            if (epoch == scopeEpoch.get() && isUnsupportedMoveError(e)) {
                 markUnsupported()
             }
             Result.failure(e)
@@ -258,6 +274,9 @@ class InboxFoldersController(private val repository: InboxRepository) {
     companion object {
         internal fun isUnsupportedHubError(error: Throwable): Boolean =
             error is UnsupportedOperationException || hubCodedFailure(error)?.status in setOf(404, 405)
+
+        internal fun isUnsupportedMoveError(error: Throwable): Boolean =
+            error is UnsupportedOperationException || hubCodedFailure(error)?.status == 405
     }
 }
 
@@ -265,9 +284,6 @@ class InboxFoldersController(private val repository: InboxRepository) {
 @Stable
 class InboxMoveFolderState(
     val record: InboxRecord,
-    private val knownSuggestions: List<String>,
-    private val hubFolders: List<InboxFolder>,
-    private val locale: Locale = Locale.getDefault(),
 ) {
     var pathInput by mutableStateOf(record.item.folder.orEmpty())
     var busy by mutableStateOf(false)
@@ -288,7 +304,12 @@ class InboxMoveFolderState(
 
     private val initialNormalized = InboxFolders.normalizeFolder(record.item.folder.orEmpty())
 
-    fun filteredSuggestions(limit: Int = 8): List<String> {
+    fun filteredSuggestions(
+        knownSuggestions: List<String>,
+        hubFolders: List<InboxFolder>,
+        locale: Locale = Locale.getDefault(),
+        limit: Int = 8,
+    ): List<String> {
         val normalized = normalizedPath
         val merged = mergedSuggestions(knownSuggestions, hubFolders, locale)
         val showAllOnInitial = normalized.isEmpty() || normalized == initialNormalized
