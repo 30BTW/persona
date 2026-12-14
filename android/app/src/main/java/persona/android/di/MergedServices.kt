@@ -308,6 +308,13 @@ internal fun mergedMachineManagement(
     override suspend fun browser(machineId: String) = routes.on(machineId) { it.browser(machineId) }
     override suspend fun setBrowser(machineId: String, enabled: Boolean) = routes.on(machineId) { it.setBrowser(machineId, enabled) }
     override suspend fun browserJob(machineId: String, action: String) = routes.on(machineId) { it.browserJob(machineId, action) }
+    override suspend fun computer(machineId: String) = routes.on(machineId) { it.computer(machineId) }
+    override suspend fun setComputer(machineId: String, enabled: Boolean) = routes.on(machineId) { it.setComputer(machineId, enabled) }
+    override suspend fun computerJob(machineId: String, action: String) = routes.on(machineId) { it.computerJob(machineId, action) }
+    override suspend fun computerApps(machineId: String, expectedManager: String?) =
+        routes.on(machineId) { it.computerApps(machineId, expectedManager) }
+    override suspend fun revokeComputerApp(machineId: String, bundleId: String, expectedManager: String?) =
+        routes.on(machineId) { it.revokeComputerApp(machineId, bundleId, expectedManager) }
     override suspend fun usageWindows() = groups.read(usage?.invoke().orEmpty())
     override suspend fun usageWindows(machineId: String) = routes.on(machineId) { it.usageWindows() }
     override suspend fun moveToManager(machineId: String, manager: String) = routes.on(machineId) { it.moveToManager(machineId, manager) }

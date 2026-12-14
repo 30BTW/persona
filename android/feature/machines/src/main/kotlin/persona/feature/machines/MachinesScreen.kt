@@ -105,6 +105,9 @@ internal fun MachinesScreen(
     var allChecks by rememberSaveable(machineId) { mutableStateOf(false) }
     var allAgents by rememberSaveable(machineId) { mutableStateOf(false) }
     var confirmFix by remember { mutableStateOf(false) }
+    var confirmComputerInstall by remember(machineId) { mutableStateOf(false) }
+    val computerAppsOwnerId = machine?.let { computerAppsOwner(it, roster, managerGroup) }
+    var pendingRevokeApp by remember(machineId, computerAppsOwnerId) { mutableStateOf<ComputerApp?>(null) }
     // A Too many processes / Too many open files row's sheet (#20496): it reads the computer's latest sample while open.
     var limitSheet by remember(machineId) { mutableStateOf<LimitSheetRequest?>(null) }
     limitSheet?.let { request ->
@@ -131,8 +134,58 @@ internal fun MachinesScreen(
                 health.watchBrowser(machineId, readFirst) { health.watchesBrowser(machine?.online == true) }
             }
         }
+        LaunchedEffect(health, machineId, machine?.computer) { health.computerFromList(machineId, machine?.computer) }
+        val activeComputer = healthState.computer?.takeIf { healthState.computerMachineId == machineId } ?: machine?.computer
+        val computerEnabled = activeComputer?.enabled == true
+        // Cua Driver / LCU status is asked again when the page opens, and every 2 s while a job runs or grant dialogs wait.
+        LaunchedEffect(health, machineId, machine?.online, computerEnabled) {
+            if (machine?.online == true && computerEnabled) health.refreshComputer(machineId)
+        }
+        val watchingComputer = health.watchesComputer(machine?.online == true)
+        LaunchedEffect(health, machineId, watchingComputer, lifecycle) {
+            if (!watchingComputer) return@LaunchedEffect
+            var stale = !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val readFirst = stale
+                stale = true
+                health.watchComputer(machineId, readFirst) { health.watchesComputer(machine?.online == true) }
+            }
+        }
+        val hasComputer = machine?.computer != null
+        LaunchedEffect(health, machineId, hasComputer, computerAppsOwnerId) {
+            if (hasComputer) health.loadComputerApps(machineId, computerAppsOwnerId, reset = true)
+        }
     }
     if (confirmFix && health != null && machineId != null) FixDialog(healthState, { confirmFix = false }) { health.fix(machineId) }
+    if (confirmComputerInstall && health != null && machineId != null && machine?.computer != null) {
+        val currentComputer = healthState.computer?.takeIf { healthState.computerMachineId == machineId } ?: machine.computer!!
+        ComputerInstallDialog(
+            computer = currentComputer,
+            onDismiss = { confirmComputerInstall = false },
+            onConfirm = { health.computerJob(machineId, "install") },
+        )
+    }
+    pendingRevokeApp?.let { app ->
+        if (health != null && machineId != null && machine?.computer != null) {
+            RevokeComputerAppDialog(
+                app = app,
+                busy = healthState.computerAppsRevoking,
+                verified = healthState.computerAppsVerified,
+                error = healthState.computerAppsRevokeError,
+                onDismiss = {
+                    if (!healthState.computerAppsRevoking) {
+                        health.clearComputerAppsRevokeError()
+                        pendingRevokeApp = null
+                    }
+                },
+                onConfirm = {
+                    health.revokeComputerApp(machineId, app, computerAppsOwnerId) {
+                        pendingRevokeApp = null
+                    }
+                },
+            )
+        }
+    }
     var addComputerHelp by rememberSaveable { mutableStateOf(false) }
     if (addComputerHelp) ReadinessHelpDialog(ReadinessHelp.AddComputer, null, onDismiss = { addComputerHelp = false }, onAction = {})
     val addComputer = { if (adds && canAdd) navigator.navigate(AddComputerRoute()) else addComputerHelp = true }
@@ -262,10 +315,25 @@ internal fun MachinesScreen(
                 else stringResource(R.string.machines_agents_show_all, agents.size)
                 JTextButton(toggleText, { allAgents = !allAgents }, Modifier.fillMaxWidth())
             }
-            // As iOS: what the computer can do and its browser come before the monitoring.
+            // As iOS and Web: what the computer can do, computer control and its browser come before the monitoring.
             if (machine != null && health != null) {
                 machineHealth(machine, healthState, allChecks, { allChecks = !allChecks }, { health.check(machine.id) }, { confirmFix = true },
                     onDeploy = actions?.let { { it.deploy(machine.id) } })
+                machineComputer(
+                    machine = machine,
+                    state = healthState,
+                    onSwitch = { health.setComputer(machine.id, it) },
+                    onRequestInstall = { confirmComputerInstall = true },
+                    onJob = { health.computerJob(machine.id, it) },
+                    onRecheck = { health.recheckComputer(machine.id) },
+                    onRefreshApps = { health.loadComputerApps(machine.id, computerAppsOwnerId) },
+                    onRequestRevokeApp = { app ->
+                        if (!healthState.computerAppsRevoking && healthState.computerAppsVerified) {
+                            health.clearComputerAppsRevokeError()
+                            pendingRevokeApp = app
+                        }
+                    },
+                )
                 machineBrowser(machine, healthState, { health.setBrowser(machine.id, it) }, { health.browserJob(machine.id, it) },
                     { health.recheckBrowser(machine.id) })
             }

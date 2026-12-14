@@ -12,7 +12,10 @@ import persona.core.contracts.api.MachineManagement
 import persona.core.contracts.api.MachineMove
 import persona.core.contracts.api.MachineRemoveResult
 import persona.core.contracts.api.NO_TERMINAL_ENGINE
+import persona.core.contracts.ComputerApp
+import persona.core.contracts.ComputerAppsAnswer
 import persona.core.contracts.MachineBrowser
+import persona.core.contracts.MachineComputer
 import persona.core.contracts.api.DoctorReport
 import persona.core.contracts.api.UsageAccount
 import persona.core.contracts.api.UsageWindows
@@ -28,10 +31,14 @@ import okhttp3.Response
  * route, adds the token and turns refusals into [HubFailure] (the hub's own words in its message).
  */
 class HttpMachineManagement internal constructor(
-    private val request: suspend (String, String, RequestBody?, Long?) -> Response,
+    private val requestWithHeaders: suspend (String, String, RequestBody?, Map<String, String>, Long?) -> Response,
 ) : MachineManagement {
-    constructor(connection: OkHttpHubConnection) : this({ path, method, body, timeout ->
-        connection.request(path, method, body, readTimeoutSeconds = timeout)
+    internal constructor(
+        request: suspend (String, String, RequestBody?, Long?) -> Response,
+    ) : this({ path, method, body, _, timeout -> request(path, method, body, timeout) })
+
+    constructor(connection: OkHttpHubConnection) : this({ path, method, body, headers, timeout ->
+        connection.request(path, method, body, headers = headers, readTimeoutSeconds = timeout)
     })
 
     override suspend fun launchers(machineId: String): List<AgentLauncher> =
@@ -185,6 +192,122 @@ class HttpMachineManagement internal constructor(
         return JsonCodec.decodeFromJsonElement(call(api("machines", machineId, "browser", action), "POST", buildJsonObject { }))
     }
 
+    // The hub gives the node 30 s to probe or run a computer-control job (server/internal/extmgr/computer.go).
+    override suspend fun computer(machineId: String): MachineComputer =
+        decodeComputer(call(api("machines", machineId, "computer"), "GET", timeout = 35))
+
+    override suspend fun setComputer(machineId: String, enabled: Boolean): MachineComputer =
+        decodeComputer(call(api("machines", machineId, "computer"), "PUT", buildJsonObject { put("enabled", enabled) }, timeout = 35))
+
+    override suspend fun computerJob(machineId: String, action: String): MachineComputer {
+        require(action in setOf("install", "grant", "cancel"))
+        return decodeComputer(call(api("machines", machineId, "computer", action), "POST", buildJsonObject { }, timeout = 35))
+    }
+
+    override suspend fun computerApps(machineId: String, expectedManager: String?): ComputerAppsAnswer {
+        val owner = expectedManager?.takeIf { it.isNotBlank() }
+        val path = computerAppsPath(machineId, expectedManager = owner)
+        val headers = owner?.let { mapOf(ManagerHeader to it) }.orEmpty()
+        return callComputerApps(path, "GET", headers, owner)
+    }
+
+    override suspend fun revokeComputerApp(machineId: String, bundleId: String, expectedManager: String?): ComputerAppsAnswer {
+        require(bundleId.isNotBlank())
+        val owner = expectedManager?.takeIf { it.isNotBlank() }
+        val path = computerAppsPath(machineId, revokeBundleId = bundleId, expectedManager = owner)
+        val headers = owner?.let { mapOf(ManagerHeader to it) }.orEmpty()
+        return callComputerApps(path, "DELETE", headers, owner)
+    }
+
+    private fun decodeComputer(body: JsonObject): MachineComputer = try {
+        JsonCodec.decodeFromJsonElement(body)
+    } catch (error: kotlinx.serialization.SerializationException) {
+        throw HubFailure(HubError.Protocol, cause = error)
+    }
+
+    private fun computerAppsPath(machineId: String, revokeBundleId: String? = null, expectedManager: String? = null): String {
+        val url = HttpUrl.Builder().scheme("https").host("example.com")
+            .addPathSegment("api").addPathSegment("v1")
+            .addPathSegment("machines").addPathSegment(machineId)
+            .addPathSegment("computer").addPathSegment("apps")
+            .apply {
+                if (revokeBundleId != null) {
+                    if (expectedManager != null) addPathSegment("revoke")
+                    addPathSegment(revokeBundleId)
+                }
+                if (expectedManager != null) addQueryParameter("expected_manager", expectedManager)
+            }.build()
+        return if (url.encodedQuery != null) "${url.encodedPath}?${url.encodedQuery}" else url.encodedPath
+    }
+
+    private suspend fun callComputerApps(
+        path: String,
+        method: String,
+        headers: Map<String, String>,
+        expectedManager: String?,
+    ): ComputerAppsAnswer = requestWithHeaders(path, method, null, headers, null).use { response ->
+        if (!response.isSuccessful) throw HubFailure.from(response)
+        val ownerProof = response.header(COMPUTER_APPS_OWNER_HEADER)
+        val text = response.body?.string().orEmpty()
+        val body = try {
+            if (text.isBlank()) throw HubFailure(
+                HubError.Protocol,
+                "hub answered computer apps with an empty body",
+                code = "invalid_computer_apps_response",
+                retryable = false,
+            )
+            JsonCodec.parseToJsonElement(text).jsonObject
+        } catch (failure: HubFailure) {
+            throw failure
+        } catch (error: Exception) {
+            throw HubFailure(
+                HubError.Protocol,
+                "hub answered computer apps with invalid JSON",
+                code = "invalid_computer_apps_response",
+                retryable = false,
+                cause = error,
+            )
+        }
+        val bodyManager = (body["manager"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+        if (expectedManager != null && bodyManager != null && bodyManager != expectedManager) {
+            throw HubFailure(HubError.Server, "machine owner changed", status = 409, code = "machine_owner_changed", retryable = false)
+        }
+        val appsArray = body["apps"] as? JsonArray
+            ?: throw HubFailure(
+                HubError.Protocol,
+                "hub answered computer apps without an apps array",
+                code = "invalid_computer_apps_response",
+                retryable = false,
+            )
+        val apps = appsArray.map { element ->
+            val obj = element as? JsonObject
+                ?: throw HubFailure(
+                    HubError.Protocol,
+                    "hub answered computer apps with a non-object item",
+                    code = "invalid_computer_apps_response",
+                    retryable = false,
+                )
+            val bundleId = (obj["bundle_id"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                ?: throw HubFailure(
+                    HubError.Protocol,
+                    "hub answered computer apps without bundle_id",
+                    code = "invalid_computer_apps_response",
+                    retryable = false,
+                )
+            val name = (obj["name"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+                ?: throw HubFailure(
+                    HubError.Protocol,
+                    "hub answered computer apps without name",
+                    code = "invalid_computer_apps_response",
+                    retryable = false,
+                )
+            val at = (obj["at"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+            ComputerApp(bundleId = bundleId, name = name, at = at)
+        }
+        val ownerVerified = expectedManager == null || ownerProof == expectedManager
+        ComputerAppsAnswer(apps = apps, manager = bodyManager, ownerVerified = ownerVerified)
+    }
+
     override suspend fun usageWindows(): List<UsageAccount> =
         JsonCodec.decodeFromJsonElement<UsageWindows>(call(api("usage", "windows"), "GET")).accounts
 
@@ -198,8 +321,14 @@ class HttpMachineManagement internal constructor(
         catch (error: kotlinx.serialization.SerializationException) { throw HubFailure(HubError.Protocol, cause = error) }
     }
 
-    private suspend fun call(path: String, method: String, body: JsonObject? = null, timeout: Long? = null): JsonObject =
-        request(path, method, body?.toString()?.toRequestBody("application/json; charset=utf-8".toMediaType()), timeout).use {
+    private suspend fun call(
+        path: String,
+        method: String,
+        body: JsonObject? = null,
+        headers: Map<String, String> = emptyMap(),
+        timeout: Long? = null,
+    ): JsonObject =
+        requestWithHeaders(path, method, body?.toString()?.toRequestBody("application/json; charset=utf-8".toMediaType()), headers, timeout).use {
             if (!it.isSuccessful) throw HubFailure.from(it)
             val text = it.body?.string().orEmpty()
             if (text.isBlank()) buildJsonObject { } else JsonCodec.parseToJsonElement(text).jsonObject
@@ -207,4 +336,8 @@ class HttpMachineManagement internal constructor(
 
     private fun api(vararg segments: String) = HttpUrl.Builder().scheme("https").host("example.com")
         .addPathSegment("api").addPathSegment("v1").apply { segments.forEach(::addPathSegment) }.build().encodedPath
+
+    companion object {
+        const val COMPUTER_APPS_OWNER_HEADER = "X-Persona-Computer-Apps-Owner"
+    }
 }

@@ -353,6 +353,13 @@ internal fun MachineManagement.inGroup(names: GroupNames): MachineManagement {
         override suspend fun browser(machineId: String) = source.browser(names.rawMachine(machineId))
         override suspend fun setBrowser(machineId: String, enabled: Boolean) = source.setBrowser(names.rawMachine(machineId), enabled)
         override suspend fun browserJob(machineId: String, action: String) = source.browserJob(names.rawMachine(machineId), action)
+        override suspend fun computer(machineId: String) = source.computer(names.rawMachine(machineId))
+        override suspend fun setComputer(machineId: String, enabled: Boolean) = source.setComputer(names.rawMachine(machineId), enabled)
+        override suspend fun computerJob(machineId: String, action: String) = source.computerJob(names.rawMachine(machineId), action)
+        override suspend fun computerApps(machineId: String, expectedManager: String?) =
+            source.computerApps(names.rawMachine(machineId), expectedManager)
+        override suspend fun revokeComputerApp(machineId: String, bundleId: String, expectedManager: String?) =
+            source.revokeComputerApp(names.rawMachine(machineId), bundleId, expectedManager)
         override suspend fun usageWindows() = source.usageWindows()
         override suspend fun moveToManager(machineId: String, manager: String) =
             source.moveToManager(names.rawMachine(machineId), manager).let { it.copy(machineId = names.machineId(it.machineId)) }

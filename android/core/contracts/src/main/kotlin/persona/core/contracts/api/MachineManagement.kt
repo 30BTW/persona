@@ -151,6 +151,31 @@ interface MachineManagement {
     suspend fun browserJob(machineId: String, action: String): persona.core.contracts.MachineBrowser =
         throw UnsupportedOperationException("browser")
 
+    /** `GET /api/v1/machines/{id}/computer`: Cua Driver / LCU status on that Mac, asked of the node now. */
+    suspend fun computer(machineId: String): persona.core.contracts.MachineComputer =
+        throw UnsupportedOperationException("computer")
+
+    /** `PUT /api/v1/machines/{id}/computer`: whether the assistant may control that Mac. */
+    suspend fun setComputer(machineId: String, enabled: Boolean): persona.core.contracts.MachineComputer =
+        throw UnsupportedOperationException("computer")
+
+    /** `POST /api/v1/machines/{id}/computer/{action}`: install | grant | cancel. */
+    suspend fun computerJob(machineId: String, action: String): persona.core.contracts.MachineComputer =
+        throw UnsupportedOperationException("computer")
+
+    /** `GET /api/v1/machines/{id}/computer/apps`: persisted per-app computer-control approvals for this Mac. */
+    suspend fun computerApps(
+        machineId: String,
+        expectedManager: String? = null,
+    ): persona.core.contracts.ComputerAppsAnswer = throw UnsupportedOperationException("computer apps")
+
+    /** `DELETE /api/v1/machines/{id}/computer/apps/revoke/{bundle}` (or `.../apps/{bundle}` without an expected manager). */
+    suspend fun revokeComputerApp(
+        machineId: String,
+        bundleId: String,
+        expectedManager: String? = null,
+    ): persona.core.contracts.ComputerAppsAnswer = throw UnsupportedOperationException("computer apps")
+
     /** `GET /api/v1/usage/windows` of the selected hub: the subscription accounts and their windows (#2432). */
     suspend fun usageWindows(): List<UsageAccount> = emptyList()
 

@@ -277,7 +277,7 @@ data class MachineJob(
 /**
  * The hub's `proto.Computer`: whether the user turned operating this Mac on, and what its node found when last asked
  * (only for an enabled one). [accessibility] and [screenRecording] are granted | missing | unknown; [desktop] is
- * active | locked | away; [note] says in words what is missing.
+ * active | locked | away; [backend] is `cua` or `lcu` (null/empty from older hubs); [note] says in words what is missing.
  */
 @Serializable
 data class MachineComputer(
@@ -291,6 +291,31 @@ data class MachineComputer(
     @SerialName("screen_sharing") val screenSharing: Boolean = false,
     val ready: Boolean = false,
     val note: String? = null,
+    val backend: String? = null,
+    val chatgpt: Boolean = false,
+    @SerialName("no_auto_lock") val noAutoLock: Boolean = false,
+    @SerialName("screen_x264") val screenX264: Boolean = false,
+    val checked: String? = null,
+    val job: MachineJob? = null,
+)
+
+/** One app always allowed for the assistant on a Mac (`GET /api/v1/machines/{id}/computer/apps`). */
+@Serializable
+data class ComputerApp(
+    @SerialName("bundle_id") val bundleId: String,
+    val name: String,
+    val at: String? = null,
+)
+
+/**
+ * `GET /api/v1/machines/{id}/computer/apps` and `DELETE .../computer/apps/revoke/{bundle}`: the saved approvals,
+ * the manager that owns them, and whether the hub confirmed the expected manager (`X-Persona-Computer-Apps-Owner`)
+ * so revoking is safe against delayed handovers.
+ */
+data class ComputerAppsAnswer(
+    val apps: List<ComputerApp> = emptyList(),
+    val manager: String? = null,
+    val ownerVerified: Boolean = true,
 )
 
 /**
