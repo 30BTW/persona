@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -104,17 +105,14 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 			}
 			b.roundWrite(it)
 			it.Read = true
-			switch {
-			case own || groupStateHasSelfReply(it, t.Last):
-				// Persona's own send, or a reply already recorded at this position, is not a new read by the owner.
-			case hasConversation && it.Handling != nil && (it.Handling.State == HandlingWaiting || it.Handling.State == HandlingAgent):
-				// Waiting for the other side or an Agent needs no new look merely because the owner read the source.
-			case hasConversation:
-				if twinEnabled {
-					b.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfRead}, reuseSlot, now)
-					fresh[it] = it.Agent.DeferredAt != nil
-				}
-			case it.Tier == TierFYI || it.Tier == TierNoise:
+			hasPendingWake := it.Agent != nil && (it.Agent.Wake || it.Agent.DeferredAt != nil || it.Agent.State == AgentQueued)
+			legacyRunning := it.Handling == nil && it.Agent != nil && it.Agent.State == AgentRunning
+			switch inboxreconcile.DecideGroupReadAction(own || groupStateHasSelfReply(it, t.Last), currentSuggestion(it) != nil,
+				it.handlingActive() || reuseSlot || legacyRunning, hasConversation, twinEnabled, it.Follow != nil, hasPendingWake, it.Tier) {
+			case inboxreconcile.GroupReadWake():
+				b.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfRead}, reuseSlot, now)
+				fresh[it] = it.Agent.DeferredAt != nil
+			case inboxreconcile.GroupReadFile():
 				b.file(it, now, connector.DoneRead)
 				b.closeHandling(it, "read", now)
 			}
