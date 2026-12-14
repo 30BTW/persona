@@ -64,14 +64,14 @@ func relayRefusalEnv(t *testing.T, refusal error) (*Service, *fakeHub, *[]string
 	return s, f, relayTries(f, "side1")
 }
 
-// Not-now refusals stay queued and retry after relayRetryGap; setup refusals notify the owner once.
+// Not-now refusals stay queued and retry after relayRetryGap; setup refusals notify the owner once, tools not loaded later (#31628).
 func TestQueuedNotNowRefusalWaitsForTheGap(t *testing.T) {
 	testkit.Slow(t, "drains every relay failure code through the database (about 10 s)")
 	const gap = 100 * time.Millisecond
 	oldGap := relayRetryGap
 	relayRetryGap = gap
 	t.Cleanup(func() { relayRetryGap = oldGap })
-	for _, code := range append(slices.Clone(relayBusyCodes), relaySetupCodes...) {
+	for _, code := range slices.Concat(relayBusyCodes, relaySetupCodes, []string{"agy_mcp_unavailable"}) {
 		t.Run(code, func(t *testing.T) {
 			s, f := newQuietService(t)
 			idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
@@ -500,7 +500,7 @@ func TestConversationSendNotNowRefusals(t *testing.T) {
 		out, err := s.toolConversationSend(context.Background(), "conv2", []byte(`{"id":"conv1","text":"status?"}`))
 		return out, err, s.queuedFor("conv1")
 	}
-	for _, code := range append(slices.Clone(relayBusyCodes), relaySetupCodes...) {
+	for _, code := range slices.Concat(relayBusyCodes, relaySetupCodes, []string{"agy_mcp_unavailable"}) {
 		if out, err, queued := try(t, &rpc.Error{Code: code, Message: "not now"}); err == nil || queued != 0 {
 			t.Errorf("%s: reported %q, %d queued", code, out, queued)
 		}

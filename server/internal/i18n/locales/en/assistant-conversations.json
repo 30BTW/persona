@@ -25,6 +25,8 @@
   "relay_setup_held_title": "Messages paused: launcher unavailable",
   "relay_setup_held_launcher": "Messages to “{conversation}” are held because launcher “{launcher}” is missing or unavailable. Fix the launcher or choose another one for this conversation to resume delivery.",
   "relay_setup_held_generic": "Messages to “{conversation}” are held until its computer or launcher setup is fixed.",
+  "relay_tools_held_title": "Messages paused: tools not loading",
+  "relay_tools_held": "Messages to “{conversation}” are held because it could not load Persona's tools. Persona keeps trying and delivers them once the tools load.",
   "queue_wait_sec_one": "1 second",
   "queue_wait_sec_other": "{count} seconds",
   "queue_wait_min_one": "1 minute",

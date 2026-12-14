@@ -201,3 +201,56 @@ func TestSetupHeldNoticeLocalesAndDedup(t *testing.T) {
 		t.Fatalf("ClearSetupNotice: cleared=%v notified=%v", cleared, notified)
 	}
 }
+
+// Tools that did not load (#31628) are retried the way the relay drain does (recordSetupFailureLocked): a backoff capped
+// at ToolSetupBackoffMax, quiet at first, the owner told once at the ToolSetupNoticeAfter-th failure in a row, and a
+// delivery clearing both the backoff and the notice. A missing launcher keeps its hour cap and is told at once.
+func TestToolSetupFailureRetriesQuietlyThenTellsOnce(t *testing.T) {
+	const code, conv, base = "agy_mcp_unavailable", "side1", 30 * time.Second
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	maxCap := supervisequeue.SetupBackoffMaxFor(code, supervisequeue.SetupBackoffMax)
+	if maxCap != supervisequeue.ToolSetupBackoffMax {
+		t.Fatalf("tool-setup backoff cap %v, want %v", maxCap, supervisequeue.ToolSetupBackoffMax)
+	}
+	if got := supervisequeue.SetupBackoffMaxFor(proto.CodeLauncherMissing, supervisequeue.SetupBackoffMax); got != supervisequeue.SetupBackoffMax {
+		t.Fatalf("launcher_missing backoff cap %v, want %v", got, supervisequeue.SetupBackoffMax)
+	}
+	if !supervisequeue.SetupNoticeDue(proto.CodeLauncherMissing, 1) {
+		t.Fatal("a missing launcher is told at its first failure")
+	}
+	var tr supervisequeue.SetupTracker
+	var notified map[string][]string
+	toldAt := 0
+	for i, want := range []time.Duration{base, time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 10 * time.Minute, 10 * time.Minute} {
+		if got := tr.Record(conv, "box", code, base, maxCap, now); got != want {
+			t.Fatalf("failure %d: backoff %v, want %v", i+1, got, want)
+		}
+		if tr.Remaining(conv, now.Add(want)) != 0 {
+			t.Fatalf("failure %d: still held after its backoff", i+1)
+		}
+		now = now.Add(want)
+		if !supervisequeue.SetupNoticeDue(code, tr.Fails(conv)) {
+			continue
+		}
+		var newly bool
+		if notified, newly = supervisequeue.MarkSetupNotice(notified, conv, code); newly {
+			if toldAt != 0 {
+				t.Fatalf("told again at failure %d", i+1)
+			}
+			toldAt = i + 1
+		}
+	}
+	if toldAt != supervisequeue.ToolSetupNoticeAfter {
+		t.Fatalf("told at failure %d, want %d", toldAt, supervisequeue.ToolSetupNoticeAfter)
+	}
+	// The message goes in: the drain clears the backoff and the notice, so a later failure starts quiet again.
+	tr.Clear(conv)
+	notified, cleared := supervisequeue.ClearSetupNotice(notified, conv)
+	if !cleared || tr.Fails(conv) != 0 || supervisequeue.SetupNoticeRecorded(notified, conv, code) {
+		t.Fatalf("after delivery: cleared %v, %d failures, notice recorded %v", cleared, tr.Fails(conv),
+			supervisequeue.SetupNoticeRecorded(notified, conv, code))
+	}
+	if tr.Record(conv, "box", code, base, maxCap, now); supervisequeue.SetupNoticeDue(code, tr.Fails(conv)) {
+		t.Fatal("the first failure after a delivery told the owner")
+	}
+}

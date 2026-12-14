@@ -25,6 +25,8 @@
   "relay_setup_held_title": "メッセージを一時停止中：ランチャーを利用できません",
   "relay_setup_held_launcher": "「{conversation}」宛てのメッセージは、ランチャー「{launcher}」が見つからないか利用できないため保留中です。ランチャーを修復するか、この会話に別のランチャーを選ぶと配信を再開します。",
   "relay_setup_held_generic": "「{conversation}」宛てのメッセージは、コンピューターまたはランチャーの設定が修復されるまで保留中です。",
+  "relay_tools_held_title": "メッセージを一時停止中：ツールを読み込めません",
+  "relay_tools_held": "「{conversation}」が Persona のツールを読み込めなかったため、宛てのメッセージを保留中です。Persona は再試行を続け、ツールが読み込まれると配信します。",
   "queue_wait_sec_one": "1 秒",
   "queue_wait_sec_other": "{count} 秒",
   "queue_wait_min_one": "1 分",

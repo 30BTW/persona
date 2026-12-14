@@ -81,6 +81,12 @@ func TestRelayFailureClassification(t *testing.T) {
 	for _, code := range RelaySetupCodes {
 		cases = append(cases, row{code, coded(code), FailureSetup})
 	}
+	for _, code := range RelayToolSetupCodes {
+		cases = append(cases, row{code, coded(code), FailureSetup})
+	}
+	// Antigravity's answer when Persona's tools did not load: no prompt was taken, and it is not refused for good (#31628).
+	cases = append(cases, row{"agy_mcp_unavailable", &rpc.Error{Code: "agy_mcp_unavailable",
+		Message: "Antigravity could not load Persona tools. Try again.", Data: json.RawMessage(`{"delivered":"none","retryable":true}`)}, FailureSetup})
 	for _, tc := range cases {
 		if got := classifyRelayTestError(tc.err); got != tc.want {
 			t.Errorf("%s (%v): %d, want %d", tc.name, tc.err, got, tc.want)
@@ -116,6 +122,36 @@ func TestStartupRefusalKeepsRelayForRetry(t *testing.T) {
 				t.Fatalf("conflicting delivery evidence allowed replay: %s %s", code, data)
 			}
 		}
+	}
+}
+
+// A runtime whose Persona tools did not load took no prompt (#31628): the relay may try the same message again without
+// replaying it, the retry is not counted as a permanent RPC failure, and the owner's notice says the tools did not load
+// rather than that the launcher is missing.
+func TestToolSetupRefusalRetriesWithoutReplay(t *testing.T) {
+	for _, code := range RelayToolSetupCodes {
+		err := &rpc.Error{Code: code, Message: "Antigravity could not load Persona tools. Try again.",
+			Data: json.RawMessage(`{"delivered":"none","retryable":true}`)}
+		failure := classifyRelayTestError(err)
+		if failure != FailureSetup || !SendNotTaken(err, failure, code, assistantwire.CodeMachineOffline) {
+			t.Fatalf("%s: class %d, not taken %v: want a setup failure that provably took nothing", code, failure,
+				SendNotTaken(err, failure, code, assistantwire.CodeMachineOffline))
+		}
+		if _, permanent := PermanentRPCError(err); permanent {
+			t.Fatalf("%s counted as a permanent RPC error", code)
+		}
+		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+			n := SetupHeldNotice(lang, "box", "conv1", "Research", code, "Antigravity")
+			if want := i18n.T(lang, "assistant-conversations.relay_tools_held_title"); n.Title != want {
+				t.Errorf("%s %s: title %q, want %q", code, lang, n.Title, want)
+			}
+			if want := i18n.T(lang, "assistant-conversations.relay_tools_held", i18n.Args{"conversation": "Research"}); n.Body != want {
+				t.Errorf("%s %s: body %q, want %q", code, lang, n.Body, want)
+			}
+		}
+	}
+	if ToolSetupCode(proto.CodeLauncherMissing) {
+		t.Fatal("a missing launcher is not a tool-setup failure: its owner has something to fix")
 	}
 }
 

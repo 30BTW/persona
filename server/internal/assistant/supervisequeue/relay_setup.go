@@ -20,6 +20,14 @@ import (
 // SetupBackoffMax caps exponential retry backoff for setup-class relay failures (e.g. launcher_missing, claude_missing).
 const SetupBackoffMax = time.Hour
 
+// ToolSetupBackoffMax caps the retry backoff of a tool-setup failure (RelayToolSetupCodes). These usually clear without
+// the owner, so a message waits at most this long after the tools load again.
+const ToolSetupBackoffMax = 10 * time.Minute
+
+// ToolSetupNoticeAfter is how many consecutive tool-setup failures of one conversation are retried quietly before the
+// owner is told that its messages are held.
+const ToolSetupNoticeAfter = 3
+
 // Startup refusals can affect the very first direct send. FailureNotNow queues
 // that send as well as retrying a queued relay, even when it is not an interjection.
 func retryableStartup(code string) bool {
@@ -48,6 +56,30 @@ var RelaySetupCodes = append([]string{
 	proto.CodeNodeOutdated, proto.CodeLauncherOutOfScope, proto.CodeLauncherOwnService,
 	assistantwire.CodeLauncherOtherKind, "assistant_launcher_profile_switch", "assistant_model_unresolved",
 }, RelayAdapterSetupCodes...)
+
+// RelayToolSetupCodes are refusals from a runtime that could not load Persona's tools for the conversation and so took
+// no prompt (delivered "none"): Antigravity's MCP preload timing out on session/resume (#31628). A prompt without the
+// tools is never sent instead. They are retried as setup failures, with ToolSetupBackoffMax and ToolSetupNoticeAfter.
+var RelayToolSetupCodes = []string{"agy_mcp_unavailable"}
+
+// ToolSetupCode reports whether code is a tool-setup refusal (RelayToolSetupCodes).
+func ToolSetupCode(code string) bool { return slices.Contains(RelayToolSetupCodes, code) }
+
+// SetupBackoffMaxFor is the retry backoff cap for a setup failure with code: maxCap, or ToolSetupBackoffMax when the
+// code is a tool-setup refusal and that is lower.
+func SetupBackoffMaxFor(code string, maxCap time.Duration) time.Duration {
+	if ToolSetupCode(code) {
+		return min(maxCap, ToolSetupBackoffMax)
+	}
+	return maxCap
+}
+
+// SetupNoticeDue reports whether the owner is told of a setup failure with code at its fails-th consecutive failure:
+// at once for a launcher or computer the owner fixes, and from the ToolSetupNoticeAfter-th on for tools that did not
+// load, which usually load on a later try (#31628). Telling stays once per conversation and code (MarkSetupNotice).
+func SetupNoticeDue(code string, fails int) bool {
+	return !ToolSetupCode(code) || fails >= ToolSetupNoticeAfter
+}
 
 // PermanentRPCError reports whether err is a permanent downstream RPC failure (archived thread, missing rollout,
 // or JSON-RPC -32600 Invalid Request) that should back off exponentially and stop after the retry cap.
@@ -287,7 +319,11 @@ func ExtractMissingLauncher(err error, code string) string {
 func SetupHeldNotice(lang i18n.Lang, machine, conv, convName, code, launcher string) assistantwire.Notification {
 	title := i18n.T(lang, "assistant-conversations.relay_setup_held_title")
 	body := i18n.T(lang, "assistant-conversations.relay_setup_held_generic", i18n.Args{"conversation": convName})
-	if strings.TrimSpace(launcher) != "" {
+	if ToolSetupCode(code) {
+		// The launcher is there; its tools did not load. Nothing for the owner to fix first: delivery resumes by itself.
+		title = i18n.T(lang, "assistant-conversations.relay_tools_held_title")
+		body = i18n.T(lang, "assistant-conversations.relay_tools_held", i18n.Args{"conversation": convName})
+	} else if strings.TrimSpace(launcher) != "" {
 		body = i18n.T(lang, "assistant-conversations.relay_setup_held_launcher", i18n.Args{
 			"conversation": convName,
 			"launcher":     strings.TrimSpace(launcher),

@@ -94,7 +94,7 @@ func ClassifyRelayFailure(err error, code string, coded bool, switchingReason, m
 		return FailureNotNow
 	case slices.Contains(RelayBusyCodes, code):
 		return FailureBusy
-	case slices.Contains(RelaySetupCodes, code):
+	case slices.Contains(RelaySetupCodes, code) || ToolSetupCode(code):
 		return FailureSetup
 	}
 	return FailureRefused
