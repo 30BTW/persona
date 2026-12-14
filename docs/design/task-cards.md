@@ -37,55 +37,55 @@ What follows compares item by item the surfaces that are **actually visible in p
 | Web green / red / orange values | See the §4 token table. Note that Web light mode's `--red-tint` is `#f7f8f9`, almost neutral gray, so the failure conclusion card shows no visible red in light mode |
 | Whether iOS has Later / Don't handle (the Web action referred to as "Dismiss"; its actual wording is Don't handle) | The task decision row does not: there is no corresponding write-API call in `apple/Persona/Views/Assistant/Tasks` or `TasksStore`; Web's `TaskDecision` has Later (defers only for this browser session) and Dismiss (persisted, undoable). I did not expand and inspect every item in the "Actions" menu one by one |
 
-## 2. 差异、取舍和理由
+## 2. Differences, trade-offs and reasons
 
-判断标准（顺序不代表优先级）：**单手**（拇指够得到、点击区够大、不用先展开再点）、**信息密度**、**两端一致**、**可发现性**（看得出能点、看得出下一步）。
-不默认哪一端为准。
+Criteria (listed in no order of priority): **one-handed use** (reachable by the thumb, large enough targets, no need to expand first and then tap), **information density**, **consistency across the two ends**, **discoverability** (it is obvious that something is tappable and what the next step is).
+Neither end is taken as the default reference.
 
-### D1 进度行：状态字的位置
+### D1 Progress rows: where the status word sits
 
-- iOS：标题左，状态字**右对齐成一列**，灰色；第二行是在做什么。
-- Web（#5569 之前）：状态字紧跟标题（同一行、小灰字），第二行是在做什么；行尾的图标不是统一的 `›`：已完成是绿勾，
-  needs_you / 打断 / 用量限制 / 失败（`blocked`）是橙色 ⓘ，其余才是 `›`。
-- **选 iOS 的右对齐状态列，加上 Web 的行尾 `›`。** 行尾槽位固定宽：能点开的行一律 `›`，已完成是勾，只有用量限制是橙色 ⓘ
-  （needs_you / 打断 / 失败改成 `›`，不再是 ⓘ）。状态字颜色见 §3.2。
-- 理由：状态是扫一眼要比较的东西，右对齐成一列比跟在不等长的标题后面好扫（密度、单手扫读）；iOS 的行没有任何「可点」提示，Web 的 `›` 让整行可点这件事一眼可见（可发现性）。Web 状态字跟标题走的写法在长标题被截断时会把状态挤没，右列不会。
+- iOS: title on the left, status word **right-aligned into a column**, in gray; the second line says what is being done.
+- Web (before #5569): the status word follows the title directly (same line, small gray text), and the second line says what is being done; the icon at the row end is not uniformly `›`: completed is a green check,
+  needs_you / interrupted / usage limit / failed (`blocked`) get the orange ⓘ, and only the rest get `›`.
+- **Choose iOS's right-aligned status column together with Web's trailing `›`.** The trailing slot has a fixed width: every openable row gets `›`, completed gets a check, and only usage limit gets the orange ⓘ
+  (needs_you / interrupted / failed change to `›`, no longer ⓘ). For status-word colors see §3.2.
+- Reason: the status is what you compare at a glance, and a right-aligned column is easier to scan than one following titles of unequal length (density, one-handed scanning); iOS rows give no "tappable" affordance at all, while Web's `›` makes it obvious at a glance that the whole row is tappable (discoverability). When a long title is truncated, Web's title-following status word gets squeezed out; the right column does not.
 
-### D2 状态词
+### D2 Status words
 
-- iOS：Starting / Working / Usage Limit / Unread / Needs You / Interrupted · N agents（首字母大写）。
-- Web：Not started / Working / Usage limit / Unread（句首大写）。
-- **选 iOS 的 `Starting`；大小写各用平台惯例（iOS Title Case，Web 句首大写），不强求一致。**
-- 理由：这个状态是「马上要开始」，说 `Not started` 会让人以为卡住了；任务真的没起来是另一个状态（`Didn't start: <原因>`）。大小写是平台习惯（HIG 对按钮 / 标签用 Title Case），统一反而别扭。
+- iOS: Starting / Working / Usage Limit / Unread / Needs You / Interrupted · N agents (Title Case).
+- Web: Not started / Working / Usage limit / Unread (sentence case).
+- **Choose iOS's `Starting`; each platform keeps its own capitalization convention (iOS Title Case, Web sentence case); consistency is not forced.**
+- Reason: this state means "about to start right away"; calling it `Not started` makes people think it is stuck. A task that genuinely failed to start is a different state (`Didn't start: <reason>`). Capitalization is a platform convention (the HIG calls for Title Case on buttons / labels); forcing the two to match would look awkward.
 
-### D3 用量限制的颜色和信息
+### D3 Usage-limit color and information
 
-- iOS：灰点 + 「Usage Limit」，没有第二行原因，没有重置时间。
-- Web（#5569 之前）：橙色时钟 + 「Usage limit」；托盘行的第二行就是 agent 最后一句话（碰巧是「You've hit your usage limit.」），
-  **没有**重置时间（重置时间只在 To-dos 页、任务板、`TaskDock` 的提示里有），行尾橙色 ⓘ。
-- **选 Web。** 用 `caution` 角色色（iOS `Theme.caution`，Web `--orange`）画时钟，第二行写原因和重置时间。
-- 理由：用量限制是用户可以做点什么（等、换账号、继续）的状态，灰点读起来像「已结束」；原因和重置时间是用户决定要不要等的唯一依据。
+- iOS: a gray dot plus "Usage Limit"; no second line with the reason and no reset time.
+- Web (before #5569): an orange clock plus "Usage limit"; the tray row's second line is the agent's last sentence (coincidentally "You've hit your usage limit."),
+  with **no** reset time (reset times appear only on the To-dos page, the task board and the `TaskDock` tooltip), and the row end has the orange ⓘ.
+- **Choose Web.** Draw the clock in the `caution` role color (iOS `Theme.caution`, Web `--orange`), and put the reason and reset time on the second line.
+- Reason: a usage limit is a state the user can act on (wait, switch account, continue), and a gray dot reads like "ended"; the reason and reset time are the only basis for deciding whether to wait.
 
-### D4 Needs you 托盘：紧凑行 vs 内联展开
+### D4 Needs you tray: compact rows vs inline expansion
 
-- iOS：进度行是**紧凑行**（标题 + 状态 + 一两行摘要）；计划卡、消息卡、简报行在托盘里是**展开的**，拍板行放不下按钮时收进「Actions」菜单；
-  托盘窗口很矮（约 280 pt），一屏看 2–3 行。
-- Web：有些行直接展开成可答的卡（计划批准、选项题、Bash 批准都在原地，按钮在卡底），一张卡就超过一屏；另一些（没有问题的 Agent、
-  只是在等的任务、失败行）是紧凑的一行。两端都不是统一的紧凑或展开。
-- **不选其一，做成「折叠行 + 一键展开原地答」**：默认紧凑行（iOS 的密度），点行或行里的主按钮就在原地展开成 Web 那样的可答卡，答完收回。
-- 理由：单手场景下，要答的东西一多，Web 的全展开会把后面的卡挤出屏、要一直滚；iOS 的紧凑行答一道题要多一次点击和一次页面跳转。折叠 + 原地展开两头都保住。这条有产品含义，见 P2。
+- iOS: progress rows are **compact rows** (title + status + one or two summary lines); plan cards, message cards and briefing rows are **expanded** in the tray, and when a decision row cannot fit its buttons they fold into the "Actions" menu;
+  the tray window is short (about 280 pt), showing 2–3 rows per screen.
+- Web: some rows are drawn already expanded as answerable cards (plan approval, option questions and Bash approval all happen in place, with buttons at the card bottom), and a single card is taller than a screen; others (Agents with no questions,
+  tasks that are merely waiting, failed rows) are a single compact line. Neither end is uniformly compact or expanded.
+- **Choose neither alone; make it "folded rows plus one-tap expansion to answer in place"**: compact rows by default (iOS density); tapping the row or its primary button expands it in place into a Web-style answerable card, which folds back after the answer.
+- Reason: in one-handed use, once there are many things to answer, Web's full expansion pushes the later cards off screen and forces constant scrolling; iOS's compact rows cost one extra tap and one page transition per question. Folding plus in-place expansion keeps both advantages. This has product implications; see P2.
 
-### D5 计划卡（待开始）
+### D5 Plan card (waiting to start)
 
-两端结构几乎一样：小标题（图标 + 「Start like this」）→ 任务标题（多个任务带编号）→ chip 行（机器 / 目录 / 模型 / 权限）→ why → 「Start these directly」→ 按钮行。差异：
+Both ends have almost the same structure: a small heading (icon + "Start like this") → task title (multiple tasks are numbered) → chip row (machine / directory / model / permission) → why → "Start these directly" → button row. The differences:
 
-| 点 | iOS | Web | 选 |
+| Aspect | iOS | Web | Choice |
 | --- | --- | --- | --- |
-| 按钮行位置 | 跟在内容后面，长了会滚出屏（iOS 补） | `sticky bottom-0`，卡比托盘高时按钮仍贴托盘底（#3822） | **Web**：单手最怕按钮被滚走 |
-| 按钮宽度 | 已经是 Start 撑满（`maxWidth: .infinity`），另两个按内容 | Start 撑满，另两个按内容 | 一致，不用改。真正的差距是下面的吸底和 brief |
-| 「直接开始」 | 圆形勾选 +「Start These Directly」 | 方形 checkbox +「Start these right away from now on」 | **控件用各平台原生的；文案用 Web 的**：「from now on」说清了这是一条持续生效的偏好，不是只对这次 |
-| 标题字号 | `bodyStrong`（17 semibold） | 14.5 px semibold | 各用自己的，见 §4（Web 整体字号比 iOS 小一档，是平台差异不是错误） |
-| brief / 工作区 | 没有 | 卡里有 `task.brief` 折叠和工作区编辑 | **Web**：开始前能看到任务被什么标准验收，iOS 补 |
+| Button-row position | Follows the content; when the card is long, the row scrolls off screen (iOS to add) | `sticky bottom-0`; when the card is taller than the tray the buttons stay pinned to the tray bottom (#3822) | **Web**: in one-handed use the buttons scrolling away is the worst outcome |
+| Button width | Start already fills the width (`maxWidth: .infinity`); the other two fit their content | Start fills the width; the other two fit their content | The same; no change needed. The real gaps are the bottom pinning and the brief below |
+| Start-directly option | Round checkmark + "Start These Directly" | Square checkbox + "Start these right away from now on" | **Use each platform's native control; use Web's copy**: "from now on" makes clear this is a persistent preference, not just for this time |
+| Title font size | `bodyStrong` (17 semibold) | 14.5 px semibold | Each keeps its own; see §4 (Web's overall type size is one step smaller than iOS's; this is a platform difference, not an error) |
+| Brief / workspace | None | The card has a folded `task.brief` and workspace editing | **Web**: before starting, the criteria the task is accepted against are visible; iOS to add |
 
 ### D6 聊天里的已开始任务（交接卡）
 
