@@ -673,8 +673,8 @@ func TestChatReplyAutoStopOnOwnerTakeover(t *testing.T) {
 			}}, nil
 		})
 		h.round(migratedConnectorID, replyBatch(replyChat, KindDM, peerAt, "m2"))
-		if q := h.queued("conv-a"); len(q) != 0 {
-			t.Fatalf("expected queued chat_reply dropped on owner takeover, got %+v", q)
+		if q := h.queued("conv-a"); len(q) != 1 || q[0].Chat != nil || !strings.Contains(q[0].Text, "todo_complete") {
+			t.Fatalf("expected only the owner-takeover notice queued (the chat_reply dropped), got %+v", q)
 		}
 		if told := h.told("conv-a"); len(told) != 0 {
 			t.Fatalf("expected no relayed message after takeover: %q", told)
