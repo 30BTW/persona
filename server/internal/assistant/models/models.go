@@ -430,11 +430,14 @@ type modelsState struct {
 	ZshrcMu           sync.Mutex                           `json:"-"`
 	zshrcWrite        sync.Mutex                           // serialize source-scoped snapshot persistence without holding the reader lock
 	ExternalRefresh   map[string]*externalDirectoryRefresh `json:"-"`
-	Zshrc             map[string][]proto.Launcher          `json:"-"` // machine → its rc-file launchers (nil: not asked since the start)
+	Zshrc             map[string][]proto.Launcher          `json:"-"` // machine → its last-seen launchers (nil: no snapshot)
 	ZshrcRefreshing   bool                                 `json:"-"` // one background refresh fills the last-seen snapshot at a time
-	ZshrcRefreshAgain bool                                 `json:"-"` // a node changed its directory during that refresh
+	ZshrcRefreshAgain bool                                 `json:"-"` // a directory change or reconnect came during the refresh
 	// ZshrcSync: how each machine's list came in the last time they were asked (设置 › 模型供应商's 各台电脑).
 	ZshrcSync map[string]LauncherSync `json:"-"`
+
+	launcherRecoveryAt  map[[2]string]time.Time // machine and launcher, guarded by ZshrcMu
+	launcherRecoveryNow func() time.Time
 
 	OwnMu sync.Mutex         `json:"-"`
 	Own   map[string]OwnSeen `json:"-"` // machine + "/" + agent → its own service as the node said (models_launchers_scope.go)

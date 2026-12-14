@@ -95,9 +95,22 @@ func modelRunSourceSupported(source, agent string, builtinCompanion bool) bool {
 	return true
 }
 
-// modelRunViewSupported reports whether launcher name is known to the manager and backed by a CLI or verified built-in
-// Antigravity companion that model.run can execute (on machine when one is set, or on any machine otherwise).
-func (c *Component) modelRunViewSupported(ctx context.Context, name, machine string) bool {
+func modelRunLauncherSupported(l proto.Launcher) bool {
+	agent := viewAgent(LauncherView{Name: l.Name, Agent: l.Agent})
+	return modelRunSourceSupported(l.Source, agent, l.BuiltinCompanion || l.ModelRun) && !l.RemoteAgent
+}
+
+type modelRunViewStatus uint8
+
+const (
+	modelRunViewRefused modelRunViewStatus = iota
+	modelRunViewSupported
+	modelRunViewUnavailable
+	modelRunViewUnlisted
+)
+
+// modelRunView reports whether the target can run the launcher or needs a fresh launcher list.
+func (c *Component) modelRunView(ctx context.Context, name, machine string) modelRunViewStatus {
 	// Catalog reconciliation resolves model bindings and can reach this check again.
 	views := c.LauncherViewsFrom(ctx, c.ZshrcLaunchers(ctx, false), c.StoredLaunchers(ctx))
 	for _, v := range views {
@@ -105,17 +118,42 @@ func (c *Component) modelRunViewSupported(ctx context.Context, name, machine str
 			continue
 		}
 		if v.Source == "persona" {
-			return modelRunAgentSupported(viewAgent(v))
-		}
-		if v.ModelRunMachines != nil {
-			if machine == "" {
-				return len(v.ModelRunMachines) > 0
+			if modelRunAgentSupported(viewAgent(v)) {
+				return modelRunViewSupported
 			}
-			return slices.Contains(v.ModelRunMachines, machine)
+			return modelRunViewRefused
 		}
-		return modelRunSourceSupported(v.Source, viewAgent(v), v.builtinCompanion)
+		if v.ModelRunMachines == nil {
+			if modelRunSourceSupported(v.Source, viewAgent(v), v.builtinCompanion) {
+				return modelRunViewSupported
+			}
+			return modelRunViewRefused
+		}
+		if machine == "" {
+			if len(v.ModelRunMachines) > 0 {
+				return modelRunViewSupported
+			}
+			return modelRunViewRefused
+		}
+		if slices.Contains(v.ModelRunMachines, machine) {
+			return modelRunViewSupported
+		}
+		if slices.Contains(v.Machines, machine) {
+			return modelRunViewRefused // the target listed it without model.run support
+		}
+		break
 	}
-	return false
+	// The projected view only includes computers in the hub's current inventory (#31796).
+	for _, l := range c.discoveredSeenSnapshot(ctx)[machine] {
+		if l.Name != name {
+			continue
+		}
+		if listedRCLauncher(l) && modelRunLauncherSupported(l) && c.IsDiscoveredAllowed(ctx, machine, l) {
+			return modelRunViewUnavailable
+		}
+		return modelRunViewRefused
+	}
+	return modelRunViewUnlisted
 }
 
 // NoAPIStatus is the catalog key for an unconfigured API use, on the settings row and on a done judge's task alike.
@@ -272,8 +310,17 @@ func (s *Component) apiConfig(ctx context.Context, b assistantwire.ModelBinding,
 			// backed by a CLI or the verified built-in Antigravity companion: a deleted or unsupported launcher/runtime
 			// is an error (#12027).
 			viaMachine := s.host.Settings(ctx).machineID
-			if connect && name != "claude" && !s.modelRunViewSupported(ctx, name, viaMachine) {
-				return c, i18n.Err("assistant-models.err_not_callable")
+			if connect && name != "claude" {
+				status := s.modelRunView(ctx, name, viaMachine)
+				if status != modelRunViewSupported {
+					if viaMachine != "" && (status == modelRunViewUnavailable || status == modelRunViewUnlisted) {
+						s.refreshModelRunLauncher(ctx, viaMachine, name, false)
+						if status == modelRunViewUnavailable {
+							return c, modelRunUnavailable(name)
+						}
+					}
+					return c, i18n.Err("assistant-models.err_not_callable")
+				}
 			}
 			c = ai.Config{RunLauncher: name, ViaMachine: viaMachine}
 			if connect && c.ViaMachine == "" {
