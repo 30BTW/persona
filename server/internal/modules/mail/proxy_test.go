@@ -308,6 +308,7 @@ func TestDialTCPCancelClosesHungHTTPConnectProxy(t *testing.T) {
 			IMAPPort:     993,
 			IMAPSecurity: "tls",
 		}
+		registerTestAccount(s, acct)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 

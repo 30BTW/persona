@@ -11,6 +11,7 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 
+	portable "github.com/nwverse/persona/server/extensions/mail"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -278,3 +279,5 @@ func TestStoreKeyInANewDirectory(t *testing.T) {
 		t.Fatalf("key %v %v", fi, err)
 	}
 }
+
+func buildAccount(r AddAccountRequest) (*MailAccount, error) { return portable.BuildAccount(r) }

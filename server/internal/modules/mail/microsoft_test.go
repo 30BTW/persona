@@ -15,8 +15,11 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/emersion/go-smtp"
+
+	portable "github.com/nwverse/persona/server/extensions/mail"
 )
 
 const testMSClient = "11111111-2222-3333-4444-555555555555"
@@ -42,13 +45,16 @@ func (f *fakeMicrosoft) serve(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
 		w.Header().Set("Content-Type", "application/json")
-		if r.Form.Get("client_id") != testMSClient || r.Form.Has("client_secret") || !strings.Contains(r.Form.Get("scope"), "IMAP.AccessAsUser.All") {
+		if r.Form.Get("client_id") != testMSClient || r.Form.Has("client_secret") {
 			w.WriteHeader(400)
 			w.Write([]byte(`{"error":"invalid_request","error_description":"AADSTS900144: bad request"}`))
 			return
 		}
 		switch r.Form.Get("grant_type") {
 		case "authorization_code":
+			if !strings.Contains(r.Form.Get("scope"), "IMAP.AccessAsUser.All") {
+				t.Error("missing IMAP consent")
+			}
 			sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
 			if f.failCode != "" {
 				w.WriteHeader(400)
@@ -64,6 +70,9 @@ func (f *fakeMicrosoft) serve(t *testing.T) {
 			json.NewEncoder(w).Encode(map[string]any{"access_token": "at-1", "refresh_token": "rt-1", "expires_in": 3599,
 				"scope": f.scope, "id_token": fakeMSIDToken(f.idClaims)})
 		case "refresh_token":
+			if r.Form.Has("scope") {
+				t.Error("refresh requested permissions")
+			}
 			f.refreshes++
 			want := "rt-" + strconv.Itoa(f.refreshes)
 			if r.Form.Get("refresh_token") != want {
@@ -83,7 +92,7 @@ func (f *fakeMicrosoft) serve(t *testing.T) {
 
 const outlookScope = "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send openid email"
 
-func startMicrosoft(t *testing.T, s *Service) (state, challenge string) {
+func startMicrosoft(t *testing.T, s *Service) (state OAuthNonce, challenge string) {
 	t.Helper()
 	st, err := s.StartMicrosoftOAuth(context.Background(), "Me@Example.com")
 	if err != nil {
@@ -93,10 +102,10 @@ func startMicrosoft(t *testing.T, s *Service) (state, challenge string) {
 	q := u.Query()
 	if u.Host != "login.microsoftonline.com" || !strings.HasPrefix(u.Path, "/common/") || st.CallbackScheme != "persona-mail-oauth" ||
 		q.Get("redirect_uri") != DefaultMicrosoftRedirect || q.Get("client_id") != testMSClient || q.Get("code_challenge_method") != "S256" ||
-		!strings.Contains(q.Get("scope"), "offline_access") || q.Get("state") != st.State || q.Get("login_hint") != "me@example.com" {
+		!strings.Contains(q.Get("scope"), "offline_access") || q.Get("state") != string(st.Nonce) || q.Get("login_hint") != "me@example.com" {
 		t.Fatalf("auth url = %s, scheme = %s", st.AuthURL, st.CallbackScheme)
 	}
-	return st.State, q.Get("code_challenge")
+	return st.Nonce, q.Get("code_challenge")
 }
 
 // The client ID is the user's own: none at first (start says what to do), one entered in the app is kept
@@ -150,7 +159,7 @@ func TestMicrosoftSignInAndRotation(t *testing.T) {
 		f.serve(t)
 		state, ch := startMicrosoft(t, s)
 		f.challenge = ch
-		a, err := s.FinishMicrosoftOAuth(ctx, OAuthFinishRequest{State: state, Code: "the-code"})
+		a, err := s.FinishMicrosoftOAuth(ctx, OAuthFinishRequest{Nonce: state, Code: "the-code"})
 		if err != nil {
 			t.Fatalf("finish %v: %v", claims, err)
 		}
@@ -162,11 +171,11 @@ func TestMicrosoftSignInAndRotation(t *testing.T) {
 			t.Fatal("refresh token stored in plain text")
 		}
 		got, _ := s.account(a.ID.String())
-		if got.OAuth.Provider != oauthMicrosoft || got.OAuth.ClientID != testMSClient {
+		if got.OAuth.Provider != "microsoft" || got.OAuth.ClientID != testMSClient {
 			t.Fatalf("creds %+v", got.OAuth)
 		}
 		// Expire the cached access token: the refresh returns rt-2, which is saved.
-		s.accessEntry(got.OAuth).expires = s.now()
+		s.now = func() time.Time { return time.Now().Add(time.Hour) }
 		if tok, err := s.oauthToken(ctx, got); err != nil || tok != "at-2" {
 			t.Fatalf("refresh: %q %v", tok, err)
 		}
@@ -188,13 +197,13 @@ func TestMicrosoftSignInAndRotation(t *testing.T) {
 // What the user is told when Microsoft or Exchange says no.
 func TestMicrosoftSignInOnDomainsWithIMAPPresets(t *testing.T) {
 	for _, domain := range []string{"outlook.com", "hotmail.com", "live.com", "company.example"} {
-		req := outlookServers
+		req := portable.OutlookServers()
 		req.Email, req.Provider, req.Auth = "me@"+domain, ProviderOutlook, AuthOAuth2
 		a, err := buildAccount(req)
 		if err != nil {
 			t.Fatalf("%s: %v", domain, err)
 		}
-		if a.Provider != ProviderOutlook || a.Auth != AuthOAuth2 || a.SMTPHost != outlookServers.SMTPHost {
+		if a.Provider != ProviderOutlook || a.Auth != AuthOAuth2 || a.SMTPHost != portable.OutlookServers().SMTPHost {
 			t.Errorf("%s: provider %q, auth %q, smtp %q", domain, a.Provider, a.Auth, a.SMTPHost)
 		}
 	}
@@ -216,7 +225,7 @@ func TestMicrosoftErrorsSayWhatToDo(t *testing.T) {
 		{"invalid_grant", "AADSTS50173: The provided grant has expired due to it being revoked", true, "使用 Microsoft 账号登录"},
 		{"temporarily_unavailable", "AADSTS90002: Tenant not found", false, "Microsoft 登录失败：temporarily_unavailable：AADSTS90002"},
 	} {
-		if err := microsoftError(tc.code, tc.desc, DefaultMicrosoftRedirect, tc.refreshing); !strings.Contains(err.Error(), tc.want) {
+		if err := portable.MicrosoftError(tc.code, tc.desc, DefaultMicrosoftRedirect, tc.refreshing); !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s %q → %v, want %q", tc.code, tc.desc, err, tc.want)
 		}
 	}
@@ -237,13 +246,13 @@ func TestMicrosoftErrorsSayWhatToDo(t *testing.T) {
 	f := &fakeMicrosoft{idClaims: map[string]any{"email": "me@example.com"}, scope: outlookScope}
 	f.serve(t)
 	state, _ := startMicrosoft(t, s)
-	if _, err := s.FinishMicrosoftOAuth(ctx, OAuthFinishRequest{State: state, Error: "access_denied",
+	if _, err := s.FinishMicrosoftOAuth(ctx, OAuthFinishRequest{Nonce: state, Failure: "access_denied",
 		ErrorDescription: "AADSTS90094: Admin consent is required for the permissions requested."}); err == nil || !strings.Contains(err.Error(), "管理员同意") {
 		t.Fatalf("admin consent: %v", err)
 	}
 	f.scope = "openid email"
 	state, f.challenge = startMicrosoft(t, s)
-	if _, err := s.FinishMicrosoftOAuth(ctx, OAuthFinishRequest{State: state, Code: "the-code"}); err == nil || !strings.Contains(err.Error(), "API 权限") {
+	if _, err := s.FinishMicrosoftOAuth(ctx, OAuthFinishRequest{Nonce: state, Code: "the-code"}); err == nil || !strings.Contains(err.Error(), "API 权限") {
 		t.Fatalf("no mail scope: %v", err)
 	}
 	if accts, _ := s.ListAccounts(); len(accts) != 0 {
@@ -283,11 +292,11 @@ func TestOutlookSendsOverSMTPWithXOAUTH2(t *testing.T) {
 	fs := newFakeSMTPServer(t)
 	fs.token = "at-ok"
 	s := newServiceWithAccount(t, srv)
-	s.refreshAccess = func(*OAuthCreds) (string, error) { return "at-ok", nil }
+	serveAccessToken(t, s, "at-ok")
 	host, port, _ := net.SplitHostPort(fs.addr)
 	a := srv.testAccount()
 	a.Provider, a.Auth, a.Password = ProviderOutlook, AuthOAuth2, ""
-	a.OAuth = &OAuthCreds{Provider: oauthMicrosoft, ClientID: testMSClient, RefreshToken: "rt"}
+	a.OAuth = &OAuthCreds{Provider: "microsoft", ClientID: testMSClient, RefreshToken: "rt"}
 	a.SMTPHost, a.SMTPSecurity = host, "none"
 	a.SMTPPort, _ = strconv.Atoi(port)
 	s.mu.Lock()

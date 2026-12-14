@@ -15,18 +15,14 @@ func (s *Service) dialIMAP(ctx context.Context, a *MailAccount) (*imapclient.Cli
 	if s.imapDial != nil {
 		return s.imapDial(a)
 	}
-	token, err := s.oauthToken(ctx, a)
-	if err != nil {
-		return nil, err
-	}
-	return dialAndLoginContext(ctx, a, token, s.proxyFor(a))
+	return dialAndLoginContext(ctx, a, func() (string, error) { return s.oauthToken(ctx, a) }, s.proxyFor(a))
 }
 
 func dialAndLogin(a *MailAccount, token string, proxy *url.URL) (*imapclient.Client, error) {
-	return dialAndLoginContext(context.Background(), a, token, proxy)
+	return dialAndLoginContext(context.Background(), a, func() (string, error) { return token, nil }, proxy)
 }
 
-func dialAndLoginContext(ctx context.Context, a *MailAccount, token string, proxy *url.URL) (*imapclient.Client, error) {
+func dialAndLoginContext(ctx context.Context, a *MailAccount, authorize func() (string, error), proxy *url.URL) (*imapclient.Client, error) {
 	addr := serverAddr(a.IMAPHost, a.IMAPPort)
 	opts := &imapclient.Options{
 		TLSConfig:   &tls.Config{ServerName: a.IMAPHost},
@@ -72,7 +68,12 @@ func dialAndLoginContext(ctx context.Context, a *MailAccount, token string, prox
 	if c.Caps().Has(imap.CapID) {
 		sendClientID(c)
 	}
-	if err := loginIMAP(c, a, token); err != nil {
+	// Resolve credentials after the greeting, immediately before LOGIN.
+	token, err := authorize()
+	if err == nil {
+		err = loginIMAP(c, a, token)
+	}
+	if err != nil {
 		stopped := stop()
 		c.Close()
 		if !stopped {

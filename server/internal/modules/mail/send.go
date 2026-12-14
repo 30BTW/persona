@@ -283,7 +283,7 @@ func (s *Service) smtpSend(ctx context.Context, a *MailAccount, from string, rcp
 			if !stop() {
 				return ctx.Err()
 			}
-			return fmt.Errorf("smtp: auth: %w", err)
+			return fmt.Errorf("smtp: auth: %w", auth.LoginError(err))
 		}
 	}
 
@@ -396,7 +396,7 @@ func (s *Service) checkSMTP(ctx context.Context, a *MailAccount) error {
 		if !stop() {
 			return ctx.Err()
 		}
-		return smtpLoginErr(a, err)
+		return smtpLoginErr(a, auth.LoginError(err))
 	}
 	// The login was accepted, which is what the check is for. QUIT is only a goodbye: a server that hangs up
 	// or times out on it still has a working account (#4616, as for sending in #4560).

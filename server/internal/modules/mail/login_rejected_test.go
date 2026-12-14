@@ -80,7 +80,7 @@ func TestAddAccountSMTPLoginRejectedSaysWhatToFix(t *testing.T) {
 	t.Cleanup(func() { s.Close() })
 	a := srv.testAccount()
 	a.SMTPHost, a.SMTPPort = host, port
-	err = s.testAccount(context.Background(), a)
+	err = s.verifyCandidate(context.Background(), a)
 	if err == nil {
 		t.Fatal("testAccount passed with SMTP refusing the login")
 	}

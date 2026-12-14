@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
-	"time"
 )
 
 var errAccountWrite = errors.New("injected account write failure")
@@ -122,7 +121,8 @@ func TestAccountCommitsSerializeSnapshots(t *testing.T) {
 								err = s.DeleteAccount("base")
 							case "refresh":
 								a, _ := s.account("base")
-								s.rotateRefresh(a.ID.String(), a.OAuth, "example-rotated-refresh", s.accessEntry(a.OAuth))
+								g, _ := s.grant(a)
+								err = s.rotateRefresh(a.ID.String(), g, "example-rotated-refresh")
 							}
 							return err
 						}
@@ -141,7 +141,7 @@ func TestAccountCommitsSerializeSnapshots(t *testing.T) {
 						if !reflect.DeepEqual(pending, before) {
 							t.Error("uncommitted account changes were visible while storage was blocked")
 						}
-						if kind != "refresh" && ((!failFirst && firstErr != nil) || (failFirst && !errors.Is(firstErr, errAccountWrite))) {
+						if (!failFirst && firstErr != nil) || (failFirst && !errors.Is(firstErr, errAccountWrite)) {
 							t.Fatalf("first write: %v", firstErr)
 						}
 						if (!failSecond && secondErr != nil) || (failSecond && !errors.Is(secondErr, errAccountWrite)) {
@@ -355,7 +355,9 @@ func TestRefreshRotationOwnsCommittedCredentials(t *testing.T) {
 	// identical to an existing account's; a later rejection must leave that row alone.
 	pending := commitTestAccount("pending")
 	*pending.OAuth = *input.OAuth
-	s.rotateRefresh(pending.ID.String(), pending.OAuth, "example-pending-refresh", s.accessEntry(pending.OAuth))
+	if _, err := s.grant(pending); err == nil {
+		t.Fatal("uncommitted login acquired an active grant")
+	}
 	if got := committedAccounts(s)["base"]; got.OAuth.RefreshToken != input.OAuth.RefreshToken {
 		t.Fatal("uncommitted verification rotated another account's credentials")
 	}
@@ -372,28 +374,28 @@ func TestRefreshRotationOwnsCommittedCredentials(t *testing.T) {
 		t.Fatal("caller changed committed credentials")
 	}
 	s.noteLogin("base", errGoogleRevoked)
-	c := s.accessEntry(a.OAuth)
+	c, _ := s.grant(a)
 	queued, _ := s.account(a.ID.String())
 	s.store.recs = &accountWriteRecords{memRecords: recs, replace: func(context.Context, []AccountRow) error { return errAccountWrite }}
-	s.rotateRefresh(a.ID.String(), a.OAuth, "example-next-refresh", c)
+	s.rotateRefresh(a.ID.String(), c, "example-next-refresh")
 	assertAccountRestart(t, s, recs)
-	if s.accessEntry(a.OAuth) != c {
+	if s.access[a.ID.String()] != c {
 		t.Fatal("failed rotation moved access cache")
 	}
 	s.store.recs = recs
-	s.rotateRefresh(a.ID.String(), a.OAuth, "example-next-refresh", c)
+	s.rotateRefresh(a.ID.String(), c, "example-next-refresh")
 	assertAccountRestart(t, s, recs)
-	if a.OAuth.RefreshToken != "example-next-refresh" || s.accessEntry(a.OAuth) != c {
+	if committedAccounts(s)["base"].OAuth.RefreshToken != "example-next-refresh" || s.access[a.ID.String()] != c {
 		t.Fatal("successful rotation lost access cache")
 	}
 	if accounts, _ := s.ListAccounts(); len(accounts) != 1 || accounts[0].Status != "error" || accounts[0].Error != errGoogleRevoked.Error() {
 		t.Fatal("refresh rotation cleared account health")
 	}
-	c.mu.Lock()
-	c.token, c.expires = "example-cached-access", s.now().Add(time.Hour)
-	c.mu.Unlock()
-	s.googleHTTP = &http.Client{Transport: accountTokenTransport(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New("unexpected token endpoint request")
+	s.googleHTTP = &http.Client{Transport: accountTokenTransport(func(r *http.Request) (*http.Response, error) {
+		if r.FormValue("refresh_token") != "example-next-refresh" {
+			t.Error("queued caller used old credentials")
+		}
+		return tokenReply(`{"access_token":"example-cached-access"}`), nil
 	})}
 	if token, err := s.oauthToken(context.Background(), queued); err != nil || token != "example-cached-access" {
 		t.Fatalf("queued account lost rotated access cache: %v", err)
@@ -408,7 +410,7 @@ func TestRefreshRotationOwnsCommittedCredentials(t *testing.T) {
 	before := committedAccounts(s)
 	var writes atomic.Int32
 	s.store.recs = &accountWriteRecords{memRecords: recs, replace: func(context.Context, []AccountRow) error { writes.Add(1); return errAccountWrite }}
-	s.rotateRefresh(stale.ID.String(), stale.OAuth, "example-stale-refresh", c)
+	s.rotateRefresh(stale.ID.String(), c, "example-stale-refresh")
 	if !reflect.DeepEqual(committedAccounts(s), before) || writes.Load() != 0 {
 		t.Fatal("stale refresh overwrote reauthorization")
 	}
@@ -416,7 +418,7 @@ func TestRefreshRotationOwnsCommittedCredentials(t *testing.T) {
 	if err := s.DeleteAccount("base"); err != nil {
 		t.Fatal(err)
 	}
-	s.rotateRefresh("base", replacement.OAuth, "example-deleted-refresh", c)
+	s.rotateRefresh("base", c, "example-deleted-refresh")
 	assertAccountRestart(t, s, recs)
 	if len(committedAccounts(s)) != 0 {
 		t.Fatal("stale refresh revived deleted account")
@@ -424,7 +426,9 @@ func TestRefreshRotationOwnsCommittedCredentials(t *testing.T) {
 
 	// A token rotated during verification belongs to the uncommitted candidate.
 	unsaved := commitTestAccount("unsaved")
-	s.rotateRefresh(unsaved.ID.String(), unsaved.OAuth, "example-verification-refresh", c)
+	if err := s.rotateRefresh(unsaved.ID.String(), c, "example-verification-refresh"); err == nil {
+		t.Fatal("rotated an uncommitted account")
+	}
 	if rows, _ := recs.MailAccounts(context.Background()); len(rows) != 0 {
 		t.Fatal("verification persisted an account")
 	}
@@ -490,4 +494,8 @@ func TestConcurrentAccountRepairsKeepCommittedCredentials(t *testing.T) {
 			})
 		})
 	}
+}
+
+func (s *Service) upsertAccount(a *MailAccount) (*MailAccount, error) {
+	return s.commitSignIn(a, nil, nil)
 }

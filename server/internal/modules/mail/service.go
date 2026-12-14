@@ -6,12 +6,13 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/emersion/go-imap/v2/imapclient"
 	_ "github.com/emersion/go-message/charset" // register GBK etc. charset decoders
+
+	portable "github.com/nwverse/persona/server/extensions/mail"
 )
 
 const (
@@ -37,8 +38,8 @@ type Service struct {
 	// verification happens before taking it; readers see only committed accounts.
 	accountMu accountCommitMutex
 	mu        sync.Mutex
-	accts     map[string]*MailAccount // by ID, as loaded from disk
-	conns     map[string]*conn        // by account ID
+	accts     portable.Accounts // by ID, as loaded from disk
+	conns     map[string]*conn  // by account ID
 	// loginErr is why an account's last login was refused, by ID (account_health.go); in memory only.
 	loginErr map[string]string
 	opMu     map[string]accountLock // per-account IMAP serialization (imap.go)
@@ -50,20 +51,11 @@ type Service struct {
 	// now is swappable in tests.
 	now func() time.Time
 	// imapDial and sendMail are swappable in tests; nil means the real network.
-	imapDial func(a *MailAccount) (*imapclient.Client, error)
-	// googleClientID is the iOS OAuth client used for "Sign in with Google" (hub.json google.client_id).
-	googleClientID string
-	// Outlook sign-in (microsoft.go): hub.json's default client ID and redirect, and the one the user entered
-	// (loaded from the settings once). msClientMu serializes setting writes and cache updates.
-	msClientMu                    accountCommitMutex
-	msDefaultClientID, msRedirect string
-	msClientID                    string
-	msClientLoaded                bool
-	msClientGen                   uint64
-	usedStates                    map[string]time.Time    // OAuth states already finished, against replays
-	googleProxy                   *url.URL                // hub.json google.proxy for Gmail traffic (proxy.go), nil = direct
-	googleHTTP                    *http.Client            // talks to Google's OAuth and Gmail API endpoints
-	access                        map[string]*accessCache // access tokens, by refresh token
+	imapDial    func(a *MailAccount) (*imapclient.Client, error)
+	oauth       *portable.OAuth
+	googleProxy *url.URL                   // hub.json google.proxy for Gmail traffic (proxy.go), nil = direct
+	googleHTTP  *http.Client               // talks to Google's OAuth and Gmail API endpoints
+	access      map[string]*portable.Grant // access tokens, by account ID
 	// verify replaces the IMAP + SMTP login check of new accounts in tests.
 	verify func(ctx context.Context, a *MailAccount) error
 	// scan bounds one page of a local header search, fetch a page's summary fetch; tests shrink them.
@@ -73,8 +65,6 @@ type Service struct {
 	probe connProbe
 	// maxConnAge is the maximum age of a cached IMAP connection before proactive rotation; zero uses defaultMaxConnAge.
 	maxConnAge time.Duration
-	// refreshAccess replaces the Google token endpoint in tests.
-	refreshAccess func(*OAuthCreds) (string, error)
 	// sendMail delivers a rendered message over SMTP; nil uses the real network.
 	sendMail func(ctx context.Context, a *MailAccount, from string, to []string, raw []byte) error
 	// beforeBatchChunk runs before each write chunk in moveMessagesChecked; tests use it to synchronize disconnects.
@@ -112,15 +102,20 @@ func NewWithKey(dataDir, keyPath string, recs Records) (*Service, error) {
 		accts:      make(map[string]*MailAccount),
 		conns:      make(map[string]*conn),
 		loginErr:   make(map[string]string),
-		usedStates: make(map[string]time.Time),
 		googleHTTP: httpClient,
-		access:     make(map[string]*accessCache),
+		access:     make(map[string]*portable.Grant),
 		stop:       make(chan struct{}),
 		now:        time.Now,
 		scan:       defaultLocalScan,
 		fetch:      defaultPageFetch,
 		probe:      defaultConnProbe,
 	}
+	s.oauth = portable.NewOAuth(st.box, func() time.Time { return s.now() }, func(ms bool) (*http.Client, string) {
+		if ms {
+			return httpClient, microsoftTokenURL
+		}
+		return s.googleHTTP, googleTokenURL
+	})
 	accounts, err := st.load()
 	if err != nil {
 		return nil, err
@@ -134,13 +129,22 @@ func NewWithKey(dataDir, keyPath string, recs Records) (*Service, error) {
 }
 
 // SetGoogleClientID enables "Sign in with Google" for Gmail with an iOS OAuth client ID.
-func (s *Service) SetGoogleClientID(id string) { s.googleClientID = strings.TrimSpace(id) }
+func (s *Service) SetGoogleClientID(id string) { s.oauth.SetGoogleClientID(id) }
 
 // Close closes every cached connection and stops the idle sweeper.
 func (s *Service) Close() error {
-	s.stopOnce.Do(func() { close(s.stop) })
+	s.stopOnce.Do(func() {
+		s.accountMu.Lock()
+		defer s.accountMu.Unlock()
+		close(s.stop)
+	})
 	s.wg.Wait()
 	s.mu.Lock()
+	for _, g := range s.access {
+		g.Retire()
+	}
+	clear(s.access)
+	clear(s.accts)
 	conns := s.conns
 	s.conns = make(map[string]*conn)
 	s.mu.Unlock()

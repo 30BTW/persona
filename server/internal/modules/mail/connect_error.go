@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	portable "github.com/nwverse/persona/server/extensions/mail"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -29,8 +30,8 @@ func connectFailure(host string, port int, viaProxy bool, err error) error {
 		ci  x509.CertificateInvalidError
 	)
 	msg := func(key string) error {
-		return userError{cause: err, msg: i18n.T(i18n.Default, "mail-connect."+key,
-			i18n.Args{"proxy": proxyHost(pe), "reason": proxyReason(pe), "target": target, "host": host})}
+		return portable.NewUserError(i18n.T(i18n.Default, "mail-connect."+key,
+			i18n.Args{"proxy": proxyHost(pe), "reason": proxyReason(pe), "target": target, "host": host}), err)
 	}
 	switch {
 	case errors.As(err, &pe):

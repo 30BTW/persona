@@ -65,9 +65,17 @@ func alive(ctx context.Context, c *imapclient.Client, wait time.Duration) bool {
 // getConn returns a logged-in IMAP client for the account, dialing if needed. The caller holds the account's lock
 // (withConnAt), so nothing else uses the connection while it is probed.
 func (s *Service) getConn(ctx context.Context, a *MailAccount) (*imapclient.Client, error) {
+	g, err := s.grant(a)
+	if err != nil {
+		return nil, err
+	}
 	now := s.now()
 	maxAge := s.connMaxAge()
 	s.mu.Lock()
+	if err := g.Check(); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
 	cached := s.conns[a.ID.String()]
 	// A connection that ended while it sat in the cache (the server hung up, or a reply after the last command could
 	// not be read) needs no NOOP, and no try of the operation is spent on it.
@@ -142,6 +150,12 @@ func (s *Service) getConn(ctx context.Context, a *MailAccount) (*imapclient.Clie
 	}
 
 	s.mu.Lock()
+	// An account can be retired while a fresh login is in flight.
+	if err := g.Check(); err != nil {
+		s.mu.Unlock()
+		c.Close()
+		return nil, err
+	}
 	// A concurrent caller may have installed a connection meanwhile; prefer it
 	// and drop ours so we never leak.
 	if existing, ok := s.conns[a.ID.String()]; ok {
@@ -269,7 +283,7 @@ func (s *Service) withConnTimeoutRetry(ctx context.Context, a *MailAccount, op s
 		if opCtx.Err() != nil {
 			return timeoutError()
 		}
-		changed := s.noteLogin(a.ID.String(), err)
+		changed := s.recordLogin(a, err)
 		// lost: the server could not be reached, or the connection ended under fn; retryable: a new login might do
 		// better (as before, any connect failure that is not the server's answer).
 		step, why := "connect", ""

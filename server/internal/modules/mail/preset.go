@@ -1,8 +1,6 @@
 package mail
 
 import (
-	"crypto/rand"
-
 	portable "github.com/nwverse/persona/server/extensions/mail"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -10,11 +8,6 @@ import (
 type preset = portable.Preset
 
 const gmailAppPasswordSite = portable.GmailAppPasswordSite
-
-var feishuServers = portable.FeishuServers()
-
-// Company domains select their provider explicitly.
-var providerPresets = map[string]*preset{ProviderFeishu: feishuServers[0]}
 
 func presetFor(email string) *preset { return portable.PresetFor(email) }
 
@@ -36,13 +29,4 @@ func PasswordGuide(l i18n.Lang, email string) string {
 		return i18n.T(l, "mail-preset.guide_icloud", i18n.Args{"site": p.Site})
 	}
 	return ""
-}
-
-// newAccountID returns a fresh account identifier, "acc_" + 12 hex chars.
-func newAccountID() MailAccountID {
-	var b [6]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		panic(err) // crypto/rand never fails on supported platforms
-	}
-	return portable.FormatAccountID(b)
 }

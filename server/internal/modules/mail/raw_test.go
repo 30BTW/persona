@@ -254,6 +254,7 @@ func TestGmailSearchEncodesUTF7MailboxAndUTF8LiteralQuery(t *testing.T) {
 		IMAPPort:     port,
 		IMAPSecurity: "none",
 	}
+	registerTestAccount(s, acct)
 
 	cases := []struct {
 		name       string
@@ -325,6 +326,7 @@ func TestGmailSearchEncodesUTF7MailboxAndUTF8LiteralQuery(t *testing.T) {
 	rejectPort, _, _ := startStrictServer(t, true, nil)
 	rejectAcct := *acct
 	rejectAcct.IMAPPort = rejectPort
+	registerTestAccount(s, &rejectAcct)
 	if _, err := s.gmailSearch(ctx, &rejectAcct, "INBOX", "发票", 0); err == nil || !strings.Contains(err.Error(), "BADCHARSET") {
 		t.Fatalf("early rejection err = %v, want BADCHARSET error", err)
 	}

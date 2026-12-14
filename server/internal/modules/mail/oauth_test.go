@@ -69,7 +69,7 @@ func fakeGoogle(t *testing.T, challenge *string, refresh string) {
 	t.Cleanup(func() { googleTokenURL = old })
 }
 
-func startFlow(t *testing.T, s *Service) (state, challenge string) {
+func startFlow(t *testing.T, s *Service) (state OAuthNonce, challenge string) {
 	t.Helper()
 	st, err := s.StartGoogleOAuth("me@gmail.com")
 	if err != nil {
@@ -84,10 +84,10 @@ func startFlow(t *testing.T, s *Service) (state, challenge string) {
 		q.Get("redirect_uri") != st.CallbackScheme+":/oauth2redirect" ||
 		q.Get("client_id") != testClientID || q.Get("code_challenge_method") != "S256" ||
 		q.Get("access_type") != "offline" || !strings.Contains(q.Get("scope"), "https://mail.google.com/") ||
-		q.Get("state") != st.State || q.Get("login_hint") != "me@gmail.com" {
+		q.Get("state") != string(st.Nonce) || q.Get("login_hint") != "me@gmail.com" {
 		t.Fatalf("auth url = %s, scheme = %s", st.AuthURL, st.CallbackScheme)
 	}
-	return st.State, q.Get("code_challenge")
+	return st.Nonce, q.Get("code_challenge")
 }
 
 func TestGoogleOAuthNotConfigured(t *testing.T) {
@@ -151,7 +151,7 @@ func TestGoogleOAuthSignIn(t *testing.T) {
 	state, ch := startFlow(t, s)
 	challenge = ch
 
-	a, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{State: state, Code: "the-code"})
+	a, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{Nonce: state, Code: "the-code"})
 	if err != nil {
 		t.Fatalf("finish: %v", err)
 	}
@@ -159,7 +159,7 @@ func TestGoogleOAuthSignIn(t *testing.T) {
 		t.Fatalf("account = %+v", a)
 	}
 	// The state is single use.
-	if _, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{State: state, Code: "the-code"}); err == nil {
+	if _, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{Nonce: state, Code: "the-code"}); err == nil {
 		t.Fatal("state reused")
 	}
 	if strings.Contains(recs.dump(), "rt-secret") {
@@ -190,12 +190,12 @@ func TestGoogleOAuthSignInAgainKeepsAccount(t *testing.T) {
 	fakeGoogle(t, &challenge, "rt-1")
 	state, ch := startFlow(t, s)
 	challenge = ch
-	first, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{State: state, Code: "the-code"})
+	first, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{Nonce: state, Code: "the-code"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	state, challenge = startFlow(t, s)
-	second, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{State: state, Code: "the-code"})
+	second, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{Nonce: state, Code: "the-code"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,15 +211,20 @@ func TestGoogleOAuthErrors(t *testing.T) {
 	s, _ := newOAuthService(t)
 	var challenge string
 	fakeGoogle(t, &challenge, "rt")
-	if _, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{State: "nope", Code: "x"}); err == nil || statusFor(err) != http.StatusBadRequest {
+	if _, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{Nonce: "nope", Code: "x"}); err == nil || statusFor(err) != http.StatusBadRequest {
 		t.Fatalf("unknown state: %v", err)
 	}
 	state, _ := startFlow(t, s)
-	if _, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{State: state, Error: "access_denied"}); err == nil || !strings.Contains(err.Error(), "access_denied") {
+	if _, err := s.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{Nonce: state, Failure: "access_denied"}); err == nil || !strings.Contains(err.Error(), "access_denied") {
 		t.Fatalf("denied: %v", err)
 	}
 	// A revoked refresh token asks for a new sign-in.
-	_, err := s.accessToken(context.Background(), "", &OAuthCreds{ClientID: testClientID, RefreshToken: "revoked"})
+	a := commitTestAccount("revoked")
+	a.OAuth = &OAuthCreds{ClientID: testClientID, RefreshToken: "revoked"}
+	if _, err := s.upsertAccount(a); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.oauthToken(t.Context(), a)
 	if err == nil || !strings.Contains(err.Error(), "sign in with Google again") {
 		t.Fatalf("revoked: %v", err)
 	}
@@ -234,8 +239,13 @@ func TestXOAUTH2(t *testing.T) {
 		t.Fatalf("payload = %q", got)
 	}
 	s, _ := newOAuthService(t)
-	s.refreshAccess = func(*OAuthCreds) (string, error) { return "tok", nil }
-	c, err := s.smtpAuth(context.Background(), &MailAccount{Auth: AuthOAuth2, Username: "me@gmail.com", OAuth: &OAuthCreds{RefreshToken: "r"}})
+	serveAccessToken(t, s, "tok")
+	a := commitTestAccount("smtp")
+	a.Username = "me@gmail.com"
+	if _, err := s.upsertAccount(a); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.smtpAuth(t.Context(), a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,18 +286,18 @@ func TestGoogleOAuthSurvivesRestart(t *testing.T) {
 	defer s2.Close()
 	s2.SetGoogleClientID(testClientID)
 	s2.verify = s.verify
-	if _, err := s2.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{State: state, Code: "the-code"}); err != nil {
+	if _, err := s2.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{Nonce: state, Code: "the-code"}); err != nil {
 		t.Fatalf("finish after restart: %v", err)
 	}
 	// A forged or tampered state is rejected.
-	if _, err := s2.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{State: state[:len(state)-2] + "AA", Code: "the-code"}); err == nil {
+	if _, err := s2.FinishGoogleOAuth(context.Background(), OAuthFinishRequest{Nonce: state[:len(state)-2] + "AA", Code: "the-code"}); err == nil {
 		t.Fatal("tampered state accepted")
 	}
 }
 
 func TestGmailAPISendAndCheck(t *testing.T) {
 	s, _ := newOAuthService(t)
-	s.refreshAccess = func(*OAuthCreds) (string, error) { return "tok", nil }
+	serveAccessToken(t, s, "tok")
 	var sent string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer tok" {
@@ -313,12 +323,12 @@ func TestGmailAPISendAndCheck(t *testing.T) {
 
 	a := &MailAccount{ID: "acc_g", Email: "me@gmail.com", Username: "me@gmail.com", Provider: ProviderGmail, Auth: AuthOAuth2,
 		OAuth: &OAuthCreds{ClientID: testClientID, RefreshToken: "r"}}
-	if err := s.gmailAPICheck(context.Background(), a); err != nil {
-		t.Fatalf("check: %v", err)
-	}
 	s.mu.Lock()
 	s.accts[a.ID.String()] = a
 	s.mu.Unlock()
+	if err := s.gmailAPICheck(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
 	err := s.Send(context.Background(), SendRequest{AccountID: a.ID, To: []Address{{Email: "you@example.com"}},
 		Bcc: []Address{{Name: "Hidden", Email: "bcc@example.com"}}, Subject: "hi", Text: "hello"})
 	if err != nil {
@@ -336,7 +346,7 @@ func TestGmailAPISendAndCheck(t *testing.T) {
 
 func TestGmailAPISendRejectsBccHeaderInjection(t *testing.T) {
 	s, _ := newOAuthService(t)
-	s.refreshAccess = func(*OAuthCreds) (string, error) { return "tok", nil }
+	serveAccessToken(t, s, "tok")
 	var calls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++

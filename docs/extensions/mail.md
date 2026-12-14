@@ -134,7 +134,7 @@ the system browser opens Microsoft sign-in and authorization → back to the App
   "Sent" itself, so the hub doesn't append another copy.
 - **Refresh tokens rotate**: Microsoft issues a new one on every refresh (and the old one becomes invalid), so the hub encrypts and stores it back into `oauth_enc` right away (Google doesn't rotate).
 - Credentials: `{provider: "microsoft", client_id, refresh_token}` encrypted in `mail_accounts.oauth_enc`, same as Gmail.
-- Code: `server/internal/modules/mail/microsoft.go`; App: `apple/Persona/Views/Mail/MailOutlookViews.swift`.
+- The sign-in flow lives in `server/extensions/mail/microsoft.go`. The app uses `apple/Persona/Views/Mail/MailOutlookViews.swift`.
 - API: `GET` / `PUT /api/v1/mail/oauth/microsoft/config` (`{configured, client_id, source: app|config, redirect_uri}`; PUT `{client_id}`, an empty string clears it),
   `POST …/microsoft/start` (`{login_hint?}` → `{auth_url, callback_scheme, state}`), `POST …/microsoft/finish` (the callback's `{state, code}` or
   `{state, error, error_description}` → `{account}`). A callback carrying an error is still passed to the hub: it turns Microsoft's error code into what to do (see below).
@@ -222,7 +222,7 @@ asking you to delete the existing account first; to change servers or the author
 | File | Permissions | Contents |
 | --- | --- | --- |
 | the manager's `secret.key` (the built-in manager's `~/.persona/managers/assistant/secret.key`) | 0600 | 32-byte random master key, created on first start (or copied once from `~/.persona/secret.key`, [managers.md](../assistant/managers.md) ("The built-in manager's own files")), never stored in the database or returned to clients |
-| Postgres `mail_accounts` table | — | Non-sensitive fields such as host, port, display name (jsonb); `password_enc` (password) and `oauth_enc` (Gmail's client_id + refresh token) are ciphertext |
+| Postgres `mail_accounts` table | — | Non-sensitive fields such as host, port, display name (jsonb); `password_enc` (password) and `oauth_enc` (OAuth provider, client ID and refresh token) are ciphertext |
 
 - Algorithm AES-256-GCM, with a random 12-byte nonce prepended to the ciphertext, the whole thing base64.
 - Every save re-encrypts with a new nonce (the same plaintext never produces the same ciphertext).
@@ -230,7 +230,13 @@ asking you to delete the existing account first; to change servers or the author
 - When moving machines / reinstalling the hub, if `secret.key` is lost, every password has to be re-entered.
 - `chmod 700` is recommended for the hub's `~/.persona` directory.
 
-API responses only carry `status` / `error`; the password or refresh token can never be retrieved.
+The Mail extension handles the record format and sign-in flows. The manager supplies the database and the encryption
+box. During key rotation the box can read older rows with the fallback keys. Opening the account list leaves those
+rows untouched. The next normal save uses the current key.
+
+Each signed-in account has its own access token and refresh queue. Refresh requests omit `scope` to preserve the
+original consent. Deleting an account or replacing its login retires that queue and its connection, so a late
+refresh cannot write credentials back. The account list reports `status` and `error` without exposing credentials.
 
 ### Moving an account
 

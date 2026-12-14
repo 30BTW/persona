@@ -37,9 +37,10 @@ func TestPlacesThatSealAreKnown(t *testing.T) {
 		"internal/extmgr/extension_market_edit.go":                   1, // plugin_markets.token_sealed
 		"internal/extmgr/extension_market_routes.go":                 1, // plugin_markets.token_sealed
 		"internal/extension/registry_settings.go":                    1, // plugin_secrets
-		"internal/modules/mail/store.go":                             4, // its box, encrypt and its calls: mail_accounts
-		"internal/modules/mail/oauth.go":                             1, // the OAuth state, in the sign-in URL only
-		"internal/modules/mail/microsoft.go":                         1, // mail.microsoft_client
+		"internal/modules/mail/store.go":                             1, // the manager key with rotation fallback
+		"extensions/mail/store.go":                                   2, // mail_accounts.password_enc and oauth_enc
+		"extensions/mail/oauth.go":                                   1, // the OAuth state, in the sign-in URL only
+		"extensions/mail/microsoft.go":                               1, // mail.microsoft_client
 		"internal/devices/sharing.go":                                2, // its box and sealShareToken: agent_shares.token_sealed
 		// other keys
 		"internal/assistant/knowledge/kb_owner.go":             1, // handles.key's cipher for the owner record
@@ -61,7 +62,7 @@ func TestPlacesThatSealAreKnown(t *testing.T) {
 	seal := regexp.MustCompile(`\.Seal\(|[sS]ealKey\(|\.encrypt\(|SealWith(AAD)?\(|secretkey\.New`)
 	got := map[string]int{}
 	root := filepath.Join("..", "..")
-	for _, dir := range []string{"internal", "cmd"} {
+	for _, dir := range []string{"internal", "cmd", "extensions"} {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err

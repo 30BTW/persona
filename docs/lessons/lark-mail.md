@@ -374,3 +374,9 @@ grant makes a sync binding with the daily sync off.
 the window's end after the last page skips messages without an error. Treat an answer that reaches the limit as cut off,
 split the window, and save progress per window (`server/internal/modules/lark/larksync/search_messages.go`). A test fake
 that pages through everything it holds hides this: give it the platform's limit.
+
+## Mail refresh during account deletion (#31852)
+
+Two logins can have the same opaque refresh token. Key the cache by account and retire the login on deletion or
+replacement. A token exchange can finish after that change. Check ownership again before saving a rotated token
+or returning an access token. In tests, block the exchange until deletion completes to exercise both checks.

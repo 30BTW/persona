@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"mime"
+	"strings"
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/emersion/go-message/charset"
-	"github.com/emersion/go-sasl"
 	"github.com/emersion/go-smtp"
 
+	portable "github.com/nwverse/persona/server/extensions/mail"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -21,25 +22,17 @@ func mailWordDecoder() *mime.WordDecoder {
 	return &mime.WordDecoder{CharsetReader: charset.Reader}
 }
 
-// oauthToken returns the access token of an OAuth account, "" for password accounts.
-func (s *Service) oauthToken(ctx context.Context, a *MailAccount) (string, error) {
-	if a.Auth != AuthOAuth2 {
-		return "", nil
-	}
-	return s.accessToken(ctx, a.ID.String(), a.OAuth)
-}
-
 // loginIMAP authenticates an IMAP client with the account's credentials (token for OAuth accounts).
 func loginIMAP(c *imapclient.Client, a *MailAccount, token string) error {
 	switch a.Auth {
 	case AuthOAuth2:
-		if err := c.Authenticate(newXOAUTH2Client(a.Username, token)); err != nil {
-			return fmt.Errorf("imap: XOAUTH2: %w", err)
+		if err := c.Authenticate(portable.NewXOAUTH2Client(a.Username, token)); err != nil {
+			return fmt.Errorf("imap: XOAUTH2: %w", portable.LoginError(a, token, err))
 		}
 		return nil
 	case "", AuthPassword:
 		if err := c.Login(a.Username, a.Password).Wait(); err != nil {
-			return loginRejected(a, err)
+			return loginRejected(a, portable.LoginError(a, token, err))
 		}
 		return nil
 	default:
@@ -54,15 +47,18 @@ func loginIMAP(c *imapclient.Client, a *MailAccount, token string) error {
 // steps (PasswordGuide) gets them first: an account's stored reason is cut at maxLoginErrLen, and a long server
 // answer (QQ's is) must not push the steps out.
 func loginRejected(a *MailAccount, err error) error {
+	if portable.IsUserError(err) {
+		return err
+	}
 	var ie *imap.Error
 	if errors.As(err, &ie) && ie.Type == imap.StatusResponseTypeNo {
 		switch ie.Code {
 		case "", imap.ResponseCodeAuthenticationFailed, imap.ResponseCodeAuthorizationFailed:
-			return userError{msg: guideFor(a) + "邮箱服务器拒绝了登录：用户名或密码不对。QQ、163、126、飞书等邮箱要填网页版邮箱设置里生成的授权码，" +
-				"不是登录密码（服务器原话：" + serverText(ie.Text) + "）", cause: err}
+			return portable.NewUserError(guideFor(a)+"邮箱服务器拒绝了登录：用户名或密码不对。QQ、163、126、飞书等邮箱要填网页版邮箱设置里生成的授权码，"+
+				"不是登录密码（服务器原话："+serverText(ie.Text, a.Password)+"）", err)
 		case imap.ResponseCodeUnavailable: // the server is busy: not the user's to fix
 		default:
-			return userError{msg: "邮箱服务器拒绝了登录（服务器原话：" + serverText(ie.Text) + "）", cause: err}
+			return portable.NewUserError("邮箱服务器拒绝了登录（服务器原话："+serverText(ie.Text, a.Password)+"）", err)
 		}
 	}
 	return fmt.Errorf("imap: login: %w", err)
@@ -73,8 +69,8 @@ func loginRejected(a *MailAccount, err error) error {
 func smtpLoginErr(a *MailAccount, err error) error {
 	var se *smtp.SMTPError
 	if (a.Auth == "" || a.Auth == AuthPassword) && errors.As(err, &se) && (se.Code == 535 || se.Code == 534) {
-		return userError{msg: guideFor(a) + "收信登录通过了，发信（SMTP）登录被拒：多半是邮箱设置里没打开 SMTP 服务，或授权码不对" +
-			"（服务器原话：" + serverText(se.Message) + "）", cause: err}
+		return portable.NewUserError(guideFor(a)+"收信登录通过了，发信（SMTP）登录被拒：多半是邮箱设置里没打开 SMTP 服务，或授权码不对"+
+			"（服务器原话："+serverText(se.Message, a.Password)+"）", err)
 	}
 	return fmt.Errorf("auth: %w", err)
 }
@@ -93,25 +89,29 @@ func guideFor(a *MailAccount) string {
 }
 
 // serverText is a server's reason as shown to the user, "" said as such.
-func serverText(s string) string {
+func serverText(s, secret string) string {
+	if secret != "" {
+		s = strings.ReplaceAll(s, secret, "[redacted]")
+	}
 	if s == "" {
 		return "没有说明"
 	}
 	return s
 }
 
-// smtpAuth returns the SASL client used to authenticate to SMTP.
-func (s *Service) smtpAuth(ctx context.Context, a *MailAccount) (sasl.Client, error) {
-	switch a.Auth {
-	case AuthOAuth2:
-		token, err := s.oauthToken(ctx, a)
-		if err != nil {
-			return nil, err
-		}
-		return newXOAUTH2Client(a.Username, token), nil
-	case "", AuthPassword:
-		return sasl.NewPlainClient("", a.Username, a.Password), nil
-	default:
-		return nil, fmt.Errorf("mail: unsupported auth %q", a.Auth)
+func xoauth2Payload(user, token string) []byte { return portable.XOAUTH2Payload(user, token) }
+
+func (s *Service) smtpAuth(ctx context.Context, a *MailAccount) (*portable.SMTPClient, error) {
+	token, err := s.oauthToken(ctx, a)
+	if err != nil {
+		return nil, err
 	}
+	if _, ok := portable.VerificationToken(ctx, a); ok || ctx.Value(candidateKey{}) == a {
+		return portable.SMTPAuth(a, token, ctx.Err)
+	}
+	g, err := s.grant(a)
+	if err != nil {
+		return nil, err
+	}
+	return portable.SMTPAuth(a, token, g.Check)
 }

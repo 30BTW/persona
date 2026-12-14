@@ -29,6 +29,7 @@ func TestCheckSMTPSucceedsWhenQuitFailsAfterLogin(t *testing.T) {
 	s := newServiceWithAccount(t, srv)
 	addr, _ := hangUpSMTP(t)
 	a := smtpAccount(t, srv, addr, "none")
+	registerTestAccount(s, a)
 	if err := s.checkSMTP(context.Background(), a); err != nil {
 		t.Fatalf("checkSMTP = %v, want success: the login was accepted", err)
 	}
@@ -54,6 +55,7 @@ func TestCheckSMTPGivesUpWhenTheGreetingNeverComes(t *testing.T) {
 	srv := newTestIMAP(t)
 	s := newServiceWithAccount(t, srv)
 	a := smtpAccount(t, srv, ln.Addr().String(), "starttls")
+	registerTestAccount(s, a)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
@@ -97,6 +99,7 @@ func TestCheckSMTPCancelsOnHungGreetingAndAuth(t *testing.T) {
 		srv := newTestIMAP(t)
 		s := newServiceWithAccount(t, srv)
 		a := smtpAccount(t, srv, addr, "none")
+		registerTestAccount(s, a)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		defer cancel()
@@ -140,6 +143,7 @@ func TestCheckSMTPCancelsOnHungGreetingAndAuth(t *testing.T) {
 		srv := newTestIMAP(t)
 		s := newServiceWithAccount(t, srv)
 		a := smtpAccount(t, srv, addr, "none")
+		registerTestAccount(s, a)
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -194,6 +198,7 @@ func TestSMTPSendCancelsOnHungCommandAndDataFinish(t *testing.T) {
 		srv := newTestIMAP(t)
 		s := newServiceWithAccount(t, srv)
 		a := smtpAccount(t, srv, addr, "none")
+		registerTestAccount(s, a)
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -262,6 +267,7 @@ func TestSMTPSendCancelsOnHungCommandAndDataFinish(t *testing.T) {
 		srv := newTestIMAP(t)
 		s := newServiceWithAccount(t, srv)
 		a := smtpAccount(t, srv, addr, "none")
+		registerTestAccount(s, a)
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

@@ -67,6 +67,7 @@ func TestGetConnCancelClosesHungIMAPDial(t *testing.T) {
 				IMAPPort:     port,
 				IMAPSecurity: tc.security,
 			}
+			registerTestAccount(s, acct)
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

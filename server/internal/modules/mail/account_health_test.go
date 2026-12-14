@@ -12,7 +12,13 @@ import (
 
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+
+	portable "github.com/nwverse/persona/server/extensions/mail"
 )
+
+var errGoogleRevoked = portable.ErrGoogleRevoked
+
+const maxLoginErrLen = portable.MaxLoginErrLen
 
 // accountStatus is the status and error the settings get for acc_test from GET /api/v1/mail/accounts.
 func accountStatus(t *testing.T, s *Service) (status, reason string) {
@@ -126,7 +132,7 @@ func TestRevokedOAuthMarksAccountError(t *testing.T) {
 	for name, refused := range map[string]error{
 		"google invalid_grant": errGoogleRevoked,
 		"xoauth2 NO":           fmt.Errorf("imap: XOAUTH2: %w", &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeAuthenticationFailed, Text: "Invalid credentials"}),
-		"outlook refresh":      microsoftError("invalid_grant", "AADSTS70008: expired", "", true),
+		"outlook refresh":      portable.MicrosoftError("invalid_grant", "AADSTS70008: expired", "", true),
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newHealthService(t)
@@ -156,7 +162,7 @@ func TestUpsertClearsLoginError(t *testing.T) {
 
 func TestLoginErrorReasonIsBounded(t *testing.T) {
 	s := newHealthService(t)
-	s.noteLogin("acc_test", userErr(strings.Repeat("长", 1000)))
+	s.noteLogin("acc_test", portable.NewUserError(strings.Repeat("长", 1000), nil))
 	if _, reason := accountStatus(t, s); len([]rune(reason)) != maxLoginErrLen {
 		t.Fatalf("reason is %d runes, want %d", len([]rune(reason)), maxLoginErrLen)
 	}

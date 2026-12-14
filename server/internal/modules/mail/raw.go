@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/emersion/go-imap/v2"
+
+	portable "github.com/nwverse/persona/server/extensions/mail"
 )
 
 // gmailSearch runs "UID SEARCH X-GM-RAW <query>" on a short-lived raw IMAP
@@ -247,10 +249,10 @@ func needsIMAPUTF8Literal(s string) bool {
 func (rc *rawConn) login(ctx context.Context, a *MailAccount, token string) error {
 	if a.Auth == AuthOAuth2 {
 		_, err := rc.command(ctx, "AUTHENTICATE XOAUTH2 "+base64.StdEncoding.EncodeToString(xoauth2Payload(a.Username, token)))
-		return err
+		return portable.LoginError(a, token, err)
 	}
 	_, err := rc.command(ctx, "LOGIN "+quoteIMAP(a.Username)+" "+quoteIMAP(a.Password))
-	return err
+	return portable.LoginError(a, token, err)
 }
 
 // quoteIMAP renders s as an IMAP quoted string.
