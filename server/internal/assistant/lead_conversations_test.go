@@ -263,11 +263,6 @@ func TestDirectionNotesWaitForAnIdleLead(t *testing.T) {
 	}
 }
 
-// leadID is one of the synthetic conversation IDs used by the approval test.
-func leadID(i int) string {
-	return fmt.Sprintf("%08d-0000-4000-8000-%012d", i+1, i+1)
-}
-
 // An assistant.leaders card raised against one list is refused as stale when the owner changed the list before
 // approving. The list stays as the owner left it.
 func TestLeadersApprovalComparesTheWholeList(t *testing.T) {

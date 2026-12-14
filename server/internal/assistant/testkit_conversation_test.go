@@ -2760,3 +2760,8 @@ type styleNodes struct {
 func (d *styleNodes) NodeAnnounced(_, capability string) bool {
 	return !d.old.Load() && capability == nodeproto.AssistantStyleInstructions
 }
+
+// leadID is one of the synthetic conversation IDs used by the approval test.
+func leadID(i int) string {
+	return fmt.Sprintf("%08d-0000-4000-8000-%012d", i+1, i+1)
+}
