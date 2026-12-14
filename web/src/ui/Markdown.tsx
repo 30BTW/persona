@@ -15,6 +15,7 @@ import { useReviewSourceContext } from "./review-source-context";
 import remarkMath from "remark-math";
 import { copyText, toast } from "./atoms";
 import { tableHtml, tableToTsv } from "./tableCopy";
+import { pinTableScrollbar } from "./table-scrollbar";
 import { writeRichClipboard } from "./richClipboard";
 import { t } from "../i18n";
 import { Icon, type IconName } from "./icons";
@@ -1018,6 +1019,8 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
 // The first placement is the ResizeObserver's first report (after layout, before paint), not a read in the effect: that
 // read laid out every table's exchange when a long chat opened, the ones skipped off screen too (#2905). A table in a
 // skipped exchange is placed when the exchange is drawn; the button only shows on hover, so it is there before it is seen.
+// The same report says whether the table overflows its column; a wide one in a chat gets a horizontal scrollbar pinned to
+// the chat's bottom edge while its own is below it (table-scrollbar.ts).
 function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"table">) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
@@ -1029,9 +1032,11 @@ function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"tabl
     const table = tableRef.current;
     const cap = capRef.current;
     if (!table || !cap) return;
+    const pin = pinTableScrollbar(table);
     const place = () => {
       const host = cap.parentElement;
       if (!host) return;
+      pin?.update(table.scrollWidth - table.clientWidth > 1);
       const gap = Math.max(0, host.clientWidth - table.offsetWidth);
       cap.style.top = `${table.offsetTop}px`;
       cap.style.right = `${gap}px`;
@@ -1041,12 +1046,15 @@ function TableBlock({ children, ref: _ref, ...rest }: React.ComponentProps<"tabl
     };
     if (typeof ResizeObserver === "undefined") {
       place();
-      return;
+      return pin?.stop;
     }
     const obs = new ResizeObserver(place);
     obs.observe(table);
     if (cap.parentElement) obs.observe(cap.parentElement);
-    return () => obs.disconnect();
+    return () => {
+      obs.disconnect();
+      pin?.stop();
+    };
   }, []);
   const tableTool = "flex size-6 shrink-0 items-center justify-center rounded-chip bg-surface text-ink-3 shadow-btn pointer-events-none group-hover/table:pointer-events-auto hover:text-ink focus-visible:pointer-events-auto [@media(hover:none)]:pointer-events-auto";
   return (
