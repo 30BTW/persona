@@ -880,7 +880,8 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       {/* The entries are the dock's old "All" / task capsules (DOCK_CAPSULE), content-wide at the leading edge; the
           open tray is the selected capsule. The scroller pads by a capsule's touch area beyond it (6 px, #24551) and
           takes it back, as the dock's did for the focus ring, so a large font scrolls sideways instead of clipping
-          either. */}
+          either. Those 6 px stand out of this bar: the box over the composer (ChatView's data-chat-dock-above) keeps
+          as much at its bottom, or it scrolls by the difference (#31584); change the two together. */}
       {showCapsuleRow && (
         <div className="flex shrink-0 items-center gap-2">
           <div ref={entriesRow} className="scrollbar-none -my-1.5 flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-1.5">

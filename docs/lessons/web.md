@@ -78,6 +78,17 @@ day opened at 0:00, and its head and All day row scrolled away with the page. A 
 axis, a board) needs `min-h-0` on every flex ancestor and no scrolling ancestor; check it in a browser by comparing the
 inner box's `scrollHeight` with its `clientHeight` after the page loads.
 
+## A child that reaches out of a scrolling box needs that much padding in it (#31584)
+
+The box over the chat's composer scrolls (`overflow-y: auto`) and pads 4 px for its children's shadows, taking the
+padding back with a negative margin. The tray entries' row in it scrolls sideways, so it clips too, and #24591 made it
+pad 6 px for the capsules' touch area, also taken back with negative margins. Its border box then reached 6 px past
+its row, 2 px past the outer box's padding. That is scrollable overflow, so whenever the row was the box's last child
+the box scrolled by 2 px and drew a scrollbar beside it (always shown with classic scrollbars). Nothing in jsdom sees
+it. When a child pads and pulls back inside a box that scrolls, the box needs at least that much padding on that
+edge. Write the pairing next to both numbers and check in a browser that the box's `scrollHeight` equals its
+`clientHeight` (`web/e2e/ui/dock-scroll-box.spec.ts`).
+
 ## Apply Markdown rendering limits to blocks (#26219)
 
 An oversized card can make a reply exceed the parser's budget even when its prose is short. Split card fences with the Hub's
