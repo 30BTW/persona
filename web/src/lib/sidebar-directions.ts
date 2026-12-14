@@ -206,6 +206,7 @@ export function useOrderedSidebarDirections(
   const orderMode = useDirectionsOrder();
   const timeSort = useSidebarTimeSort();
   const recentMode = orderMode === "recent";
+  const timeSortActive = timeSort !== "off";
 
   const liveActivity = useMemo(() => {
     if (!recentMode) return new Map<string, number>();
@@ -222,16 +223,14 @@ export function useOrderedSidebarDirections(
     (entry) => entry.id,
     (entry) => liveActivity.get(entry.id) ?? 0,
     {
-      enabled: recentMode && timeSort.enabled,
-      bucket: timeSort.bucket,
-      refresh: timeSort.refresh,
+      mode: recentMode ? timeSort : "off",
       frozen,
     },
   );
 
   // When Directions are sorted by recent activity with stabilized bucketing OFF, still honor hover/focus hold.
   const heldExactRef = useRef<Map<string, number>>(new Map());
-  if (!recentMode || timeSort.enabled) {
+  if (!recentMode || timeSortActive) {
     if (heldExactRef.current.size > 0) heldExactRef.current = new Map();
   } else if (!frozen || heldExactRef.current.size === 0) {
     heldExactRef.current = liveActivity;
@@ -240,12 +239,12 @@ export function useOrderedSidebarDirections(
 
   return useMemo(() => {
     if (!recentMode) return directions;
-    if (timeSort.enabled) return stabilized;
+    if (timeSortActive) return stabilized;
     return directions
       .map((entry, idx) => ({ entry, ms: exactActivity.get(entry.id) ?? liveActivity.get(entry.id) ?? 0, idx }))
       .sort((a, b) => (b.ms - a.ms) || (a.idx - b.idx))
       .map(({ entry }) => entry);
-  }, [recentMode, timeSort.enabled, directions, stabilized, exactActivity, liveActivity]);
+  }, [recentMode, timeSortActive, directions, stabilized, exactActivity, liveActivity]);
 }
 
 // Sync across browser tabs (including storage.clear(), where e.key === null).

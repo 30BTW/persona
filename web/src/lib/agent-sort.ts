@@ -16,6 +16,7 @@ import {
   compareStabilizedItems,
   useSidebarTimeSort,
   useStabilizedTimeSnapshot,
+  type SidebarTimeSortMode,
   type TimeSortBucket,
 } from "./sidebar-time-sort";
 import type { TodoTree, TreeAgent } from "./todo-tree";
@@ -264,17 +265,16 @@ const EMPTY_RANK_MAP: ReadonlyMap<string, number> = new Map();
 /**
  * Activity-order helper hook for Agents lists:
  * - When stabilized time sorting is off (default) or `active` is false, behaves identically to `activityOrder(useActivityDates(...))`.
- * - When enabled and `active` (recent-activity sort mode), applies the shared time-bucket, intra-bucket stability,
- *   refresh cadence, hover/focus hold, and manual-refresh primitive across sessions and container groups.
+ * - When active (recent-activity sort mode) with a stabilized mode (`minute` / `hour` / `day`), applies the shared
+ *   time-bucket, intra-bucket stability, bucket-matched debounce, and hover/focus hold across sessions and container groups.
  */
 export function useStabilizedActivityOrder(sessions: readonly Session[], frozen: boolean, active: boolean) {
   const timeSort = useSidebarTimeSort();
-  const stabilize = active && timeSort.enabled;
+  const mode: SidebarTimeSortMode = active ? timeSort : "off";
+  const stabilize = mode !== "off";
   const fallbackDates = useActivityDates(sessions, frozen);
   const snapshot = useStabilizedTimeSnapshot(sessions, keyOf, sortDate, {
-    enabled: stabilize,
-    bucket: timeSort.bucket,
-    refresh: timeSort.refresh,
+    mode,
     frozen,
   });
 
@@ -304,7 +304,7 @@ export function useStabilizedActivityOrder(sessions: readonly Session[], frozen:
   }
 
   const order = useMemo(() => {
-    if (!stabilize) return activityOrder(fallbackDates);
+    if (!stabilize || !snapshot.bucket) return activityOrder(fallbackDates);
     const groupState = groupStateRef.current;
     const dateOf: ActivityDate = (s) => {
       const ms = snapshot.timeMsOf(s);

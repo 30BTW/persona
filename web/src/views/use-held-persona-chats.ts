@@ -47,9 +47,7 @@ export function useHeldPersonaChats(
     (c) => c.session_id,
     (c) => c.updated_at,
     {
-      enabled: timeSort.enabled,
-      bucket: timeSort.bucket,
-      refresh: timeSort.refresh,
+      mode: timeSort,
       frozen,
     },
   );

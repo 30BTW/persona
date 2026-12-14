@@ -25,13 +25,11 @@ import {
   DIRECTIONS_ORDER_OPTIONS,
   setDirectionsOrder,
   setSidebarTimeSort,
-  TIME_SORT_BUCKETS,
-  TIME_SORT_REFRESHES,
+  TIME_SORT_MODES,
   useDirectionsOrder,
   useSidebarTimeSort,
   type DirectionsOrder,
-  type TimeSortBucket,
-  type TimeSortRefresh,
+  type SidebarTimeSortMode,
 } from "../../lib/sidebar-time-sort";
 import { USAGE_ALERT_MAX, USAGE_ALERT_MIN, useSidebarUsageMode, useUsageAlertAt, type SidebarUsageMode } from "../../lib/sidebar-usage";
 import { setSidebarUsageMode, setUsageAlertAt, SIDEBAR_USAGE_MODES, USAGE_ALERT_STEP } from "../../lib/sidebar-usage-settings";
@@ -213,53 +211,19 @@ export function DirectionsOrderRow() {
   );
 }
 
-/** "Steady time sorting": opt-in time-bucketed sorting with configurable refresh cadence (lib/sidebar-time-sort.ts). */
-export function SidebarTimeSortRows() {
-  const prefs = useSidebarTimeSort();
+/** "Steady time sorting": single-tier 4-way opt-in time-bucketed sorting (lib/sidebar-time-sort.ts). */
+export function SidebarTimeSortRow() {
+  const mode = useSidebarTimeSort();
   const label = t("ui-look.sidebar_time_sort");
-  const hintId = useId();
-  const bucketLabel = t("ui-look.sidebar_time_sort_bucket");
-  const refreshLabel = t("ui-look.sidebar_time_sort_refresh");
   return (
-    <>
-      <Row label={label} hint={t("ui-look.sidebar_time_sort_hint")} hintId={hintId} wrapHint wrapLabel anchor="sidebar-time-sort">
-        <Switch on={prefs.enabled} onChange={(enabled) => setSidebarTimeSort({ enabled })} label={label} describedBy={hintId} />
-      </Row>
-      {prefs.enabled && (
-        <>
-          <Row
-            label={bucketLabel}
-            hint={t("ui-look.sidebar_time_sort_bucket_hint")}
-            indented
-            wrapHint
-            stackOnNarrow
-            anchor="sidebar-time-sort-bucket"
-          >
-            <Segmented<TimeSortBucket>
-              label={bucketLabel}
-              value={prefs.bucket}
-              options={TIME_SORT_BUCKETS.map((v) => ({ v, label: t(`ui-look.time_bucket_${v}`) }))}
-              onChange={(bucket) => setSidebarTimeSort({ bucket })}
-            />
-          </Row>
-          <Row
-            label={refreshLabel}
-            hint={t("ui-look.sidebar_time_sort_refresh_hint")}
-            indented
-            wrapHint
-            stackOnNarrow
-            anchor="sidebar-time-sort-refresh"
-          >
-            <Segmented<TimeSortRefresh>
-              label={refreshLabel}
-              value={prefs.refresh}
-              options={TIME_SORT_REFRESHES.map((v) => ({ v, label: t(`ui-look.time_refresh_${v}`) }))}
-              onChange={(refresh) => setSidebarTimeSort({ refresh })}
-            />
-          </Row>
-        </>
-      )}
-    </>
+    <Row label={label} hint={t("ui-look.sidebar_time_sort_hint")} wrapHint stackOnNarrow anchor="sidebar-time-sort">
+      <Segmented<SidebarTimeSortMode>
+        label={label}
+        value={mode}
+        options={TIME_SORT_MODES.map((v) => ({ v, label: t(`ui-look.sidebar_time_sort_${v}`) }))}
+        onChange={setSidebarTimeSort}
+      />
+    </Row>
   );
 }
 

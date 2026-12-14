@@ -1,6 +1,6 @@
-// Opt-in Directions activity sorting and stabilized time-bucketed sidebar sorting (#31791).
+// Opt-in Directions activity sorting and stabilized time-bucketed sidebar sorting (#31791, #31929).
 // Stored in localStorage in this browser only, synchronized across tabs via the `storage` event, and removed when at
-// defaults (Directions order = "manual", time-bucket stabilization = off).
+// defaults (Directions order = "manual", stabilized time sorting = "off").
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { timeMs } from "./times";
 
@@ -66,88 +66,75 @@ export function useDirectionsOrder(): DirectionsOrder {
   return useSyncExternalStore(subscribeDirectionsOrder, getDirectionsOrder, () => DIRECTIONS_ORDER_DEFAULT);
 }
 
-// ── Stabilized time-bucketed sorting preferences ────────────────────────────
+// ── Stabilized time-bucketed sorting preference ─────────────────────────────
 
 export const TIME_SORT_KEY = "persona.sidebar-time-sort";
 
-export const TIME_SORT_BUCKETS = ["day", "hour", "minute", "exact"] as const;
-export type TimeSortBucket = (typeof TIME_SORT_BUCKETS)[number];
-export const TIME_SORT_BUCKET_DEFAULT: TimeSortBucket = "hour";
+export const TIME_SORT_MODES = ["off", "minute", "hour", "day"] as const;
+export type SidebarTimeSortMode = (typeof TIME_SORT_MODES)[number];
+export type TimeSortBucket = Exclude<SidebarTimeSortMode, "off">;
+export const TIME_SORT_DEFAULT: SidebarTimeSortMode = "off";
 
-export const TIME_SORT_REFRESHES = ["30s", "1m", "5m", "manual"] as const;
-export type TimeSortRefresh = (typeof TIME_SORT_REFRESHES)[number];
-export const TIME_SORT_REFRESH_DEFAULT: TimeSortRefresh = "1m";
-
-export const TIME_SORT_REFRESH_MS: Readonly<Record<TimeSortRefresh, number | null>> = Object.freeze({
-  "30s": 30_000,
-  "1m": 60_000,
-  "5m": 300_000,
-  manual: null,
+/**
+ * Bucket-matched internal coalescing windows for cross-bucket reorders:
+ * - `minute`: coalesce on a 60s cadence (at most one reorder per minute).
+ * - `hour`: settle cross-hour / woken-chat updates after a short 15s burst-coalescing window.
+ * - `day`: settle cross-day / woken-chat updates after a short 5s burst-coalescing window.
+ */
+export const TIME_SORT_DEBOUNCE_MS: Readonly<Record<TimeSortBucket, number>> = Object.freeze({
+  minute: 60_000,
+  hour: 15_000,
+  day: 5_000,
 });
 
-export type SidebarTimeSortPrefs = {
-  enabled: boolean;
-  bucket: TimeSortBucket;
-  refresh: TimeSortRefresh;
-};
-
-export const DEFAULT_TIME_SORT: SidebarTimeSortPrefs = Object.freeze({
-  enabled: false,
-  bucket: TIME_SORT_BUCKET_DEFAULT,
-  refresh: TIME_SORT_REFRESH_DEFAULT,
-});
-
-export function isDefaultTimeSort(prefs: SidebarTimeSortPrefs): boolean {
-  return (
-    !prefs.enabled
-    && prefs.bucket === TIME_SORT_BUCKET_DEFAULT
-    && prefs.refresh === TIME_SORT_REFRESH_DEFAULT
-  );
+export function isDefaultTimeSort(mode: SidebarTimeSortMode): boolean {
+  return mode === TIME_SORT_DEFAULT;
 }
 
-function normalizeBucket(value: unknown): TimeSortBucket {
-  return typeof value === "string" && (TIME_SORT_BUCKETS as readonly string[]).includes(value)
-    ? (value as TimeSortBucket)
-    : TIME_SORT_BUCKET_DEFAULT;
+function isTimeSortBucket(value: unknown): value is TimeSortBucket {
+  return value === "minute" || value === "hour" || value === "day";
 }
 
-function normalizeRefresh(value: unknown): TimeSortRefresh {
-  return typeof value === "string" && (TIME_SORT_REFRESHES as readonly string[]).includes(value)
-    ? (value as TimeSortRefresh)
-    : TIME_SORT_REFRESH_DEFAULT;
+function normalizeTimeSortMode(value: unknown): SidebarTimeSortMode {
+  return isTimeSortBucket(value) ? value : TIME_SORT_DEFAULT;
 }
 
-export function parseTimeSortPrefs(raw: string | null): SidebarTimeSortPrefs {
-  if (!raw) return DEFAULT_TIME_SORT;
+/**
+ * Parses current (`"minute" | "hour" | "day"`) and legacy JSON (`{ enabled, bucket, refresh }`) localStorage values:
+ * - Legacy `{ enabled: false, ... }` -> `"off"`
+ * - Legacy `{ enabled: true, bucket: "day" | "hour" | "minute", ... }` -> matching mode
+ * - Legacy `{ enabled: true, bucket: "exact", ... }` -> `"minute"`
+ * - Legacy `{ enabled: true }` (omitted default bucket) -> `"hour"`
+ */
+export function parseTimeSortMode(raw: string | null): SidebarTimeSortMode {
+  if (!raw) return TIME_SORT_DEFAULT;
+  const trimmed = raw.trim();
+  if (isTimeSortBucket(trimmed)) return trimmed;
+  if (trimmed === TIME_SORT_DEFAULT) return TIME_SORT_DEFAULT;
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== "object") return DEFAULT_TIME_SORT;
-    const next: SidebarTimeSortPrefs = {
-      enabled: parsed.enabled === true,
-      bucket: normalizeBucket(parsed.bucket),
-      refresh: normalizeRefresh(parsed.refresh),
-    };
-    return isDefaultTimeSort(next) ? DEFAULT_TIME_SORT : next;
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (typeof parsed === "string") return normalizeTimeSortMode(parsed);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return TIME_SORT_DEFAULT;
+    const record = parsed as Record<string, unknown>;
+    if (record.enabled !== true) return TIME_SORT_DEFAULT;
+    if (isTimeSortBucket(record.bucket)) return record.bucket;
+    if (record.bucket === "exact") return "minute";
+    return "hour";
   } catch {
-    return DEFAULT_TIME_SORT;
+    return TIME_SORT_DEFAULT;
   }
 }
 
-export function serializeTimeSortPrefs(prefs: SidebarTimeSortPrefs): string | null {
-  if (isDefaultTimeSort(prefs)) return null;
-  const out: Partial<SidebarTimeSortPrefs> = {};
-  if (prefs.enabled) out.enabled = true;
-  if (prefs.bucket !== TIME_SORT_BUCKET_DEFAULT) out.bucket = prefs.bucket;
-  if (prefs.refresh !== TIME_SORT_REFRESH_DEFAULT) out.refresh = prefs.refresh;
-  return JSON.stringify(out);
+export function serializeTimeSortMode(mode: SidebarTimeSortMode): string | null {
+  return isTimeSortBucket(mode) ? mode : null;
 }
 
 const timeSortListeners = new Set<() => void>();
-let timeSortCached: { raw: string | null; value: SidebarTimeSortPrefs } = {
+let timeSortCached: { raw: string | null; value: SidebarTimeSortMode } = {
   raw: null,
-  value: DEFAULT_TIME_SORT,
+  value: TIME_SORT_DEFAULT,
 };
-let timeSortVolatile: SidebarTimeSortPrefs | null = null;
+let timeSortVolatile: SidebarTimeSortMode | null = null;
 
 const notifyTimeSort = () => timeSortListeners.forEach((l) => l());
 const subscribeTimeSort = (l: () => void) => {
@@ -155,7 +142,7 @@ const subscribeTimeSort = (l: () => void) => {
   return () => void timeSortListeners.delete(l);
 };
 
-export function getSidebarTimeSort(): SidebarTimeSortPrefs {
+export function getSidebarTimeSort(): SidebarTimeSortMode {
   if (timeSortVolatile !== null) return timeSortVolatile;
   let raw: string | null = null;
   try {
@@ -164,72 +151,34 @@ export function getSidebarTimeSort(): SidebarTimeSortPrefs {
     // storage blocked: default
   }
   if (raw !== timeSortCached.raw) {
-    timeSortCached = { raw, value: parseTimeSortPrefs(raw) };
+    timeSortCached = { raw, value: parseTimeSortMode(raw) };
   }
   return timeSortCached.value;
 }
 
-function saveTimeSort(next: SidebarTimeSortPrefs): void {
-  const normalized: SidebarTimeSortPrefs = {
-    enabled: Boolean(next.enabled),
-    bucket: normalizeBucket(next.bucket),
-    refresh: normalizeRefresh(next.refresh),
-  };
-  const finalValue = isDefaultTimeSort(normalized) ? DEFAULT_TIME_SORT : normalized;
-  const raw = serializeTimeSortPrefs(finalValue);
+export function setSidebarTimeSort(mode: SidebarTimeSortMode): void {
+  const normalized = normalizeTimeSortMode(mode);
+  const raw = serializeTimeSortMode(normalized);
   try {
     if (raw !== null) localStorage.setItem(TIME_SORT_KEY, raw);
     else localStorage.removeItem(TIME_SORT_KEY);
     timeSortVolatile = null;
   } catch {
-    timeSortVolatile = finalValue;
+    timeSortVolatile = normalized;
   }
-  timeSortCached = { raw, value: finalValue };
-  notifyTimeSort();
+  const changed = timeSortCached.value !== normalized || timeSortCached.raw !== raw;
+  timeSortCached = { raw, value: normalized };
+  if (changed) notifyTimeSort();
 }
 
-export function setSidebarTimeSort(patch: Partial<SidebarTimeSortPrefs>): void {
-  const cur = getSidebarTimeSort();
-  const next: SidebarTimeSortPrefs = {
-    enabled: patch.enabled ?? cur.enabled,
-    bucket: patch.bucket ?? cur.bucket,
-    refresh: patch.refresh ?? cur.refresh,
-  };
-  if (cur.enabled === next.enabled && cur.bucket === next.bucket && cur.refresh === next.refresh) return;
-  saveTimeSort(next);
-}
-
-export function restoreSidebarTimeSort(prefs: SidebarTimeSortPrefs): void {
-  saveTimeSort(prefs);
-}
-
-export function resetSidebarTimeSort(): SidebarTimeSortPrefs {
+export function resetSidebarTimeSort(): SidebarTimeSortMode {
   const before = getSidebarTimeSort();
-  saveTimeSort(DEFAULT_TIME_SORT);
+  setSidebarTimeSort(TIME_SORT_DEFAULT);
   return before;
 }
 
-export function useSidebarTimeSort(): SidebarTimeSortPrefs {
-  return useSyncExternalStore(subscribeTimeSort, getSidebarTimeSort, () => DEFAULT_TIME_SORT);
-}
-
-// ── Manual immediate refresh signal ─────────────────────────────────────────
-
-let manualRefreshRevision = 0;
-const refreshListeners = new Set<() => void>();
-const subscribeRefresh = (l: () => void) => {
-  refreshListeners.add(l);
-  return () => void refreshListeners.delete(l);
-};
-
-/** Immediately refreshes the ordering snapshot across all stabilized sidebar lists. */
-export function refreshSidebarTimeOrder(): void {
-  manualRefreshRevision += 1;
-  refreshListeners.forEach((l) => l());
-}
-
-export function useSidebarTimeRefreshRevision(): number {
-  return useSyncExternalStore(subscribeRefresh, () => manualRefreshRevision, () => 0);
+export function useSidebarTimeSort(): SidebarTimeSortMode {
+  return useSyncExternalStore(subscribeTimeSort, getSidebarTimeSort, () => TIME_SORT_DEFAULT);
 }
 
 // Sync preferences across browser tabs (including storage.clear(), where e.key === null).
@@ -242,7 +191,7 @@ if (typeof window !== "undefined") {
     }
     if (e.key === null || e.key === TIME_SORT_KEY) {
       timeSortVolatile = null;
-      timeSortCached = { raw: null, value: DEFAULT_TIME_SORT };
+      timeSortCached = { raw: null, value: TIME_SORT_DEFAULT };
       notifyTimeSort();
     }
   });
@@ -259,7 +208,6 @@ export function toTimeMs(at: string | number | null | undefined): number {
 export function timeBucketMs(at: string | number | null | undefined, bucket: TimeSortBucket): number {
   const ms = toTimeMs(at);
   if (ms <= 0) return 0;
-  if (bucket === "exact") return ms;
   if (bucket === "minute") return Math.floor(ms / 60_000) * 60_000;
   if (bucket === "hour") return Math.floor(ms / 3_600_000) * 3_600_000;
   const local = new Date(ms);
@@ -319,68 +267,18 @@ export function sortStabilizedByTime<T>(
     .map(({ item }) => item);
 }
 
-// ── Shared refresh-cadence & snapshot hooks ─────────────────────────────────
+// ── Shared bucket-matched debounce & snapshot hooks ─────────────────────────
 
 const EMPTY_ORDER: ReadonlyMap<string, number> = new Map();
 
-/**
- * Produces a monotonic snapshot key that advances only when an ordering refresh is permitted:
- * - On interval ticks (`30s` / `1m` / `5m`), deferred while `frozen` (hover/focus hold) and flushed on release.
- * - Immediately when `refreshSidebarTimeOrder()` is triggered (even while hovering/focused).
- * - Immediately when `enabled`, `bucket`, or `refresh` changes.
- */
-export function useTimeSortSnapshotKey(
-  enabled: boolean,
-  bucket: TimeSortBucket,
-  refresh: TimeSortRefresh,
-  frozen: boolean,
-): string {
-  const manualRev = useSidebarTimeRefreshRevision();
-  const [intervalTick, setIntervalTick] = useState(0);
-  const pendingTickRef = useRef(false);
-  const frozenRef = useRef(frozen);
-  frozenRef.current = frozen;
-
-  useEffect(() => {
-    if (!enabled) {
-      pendingTickRef.current = false;
-      return;
-    }
-    const ms = TIME_SORT_REFRESH_MS[refresh];
-    if (ms === null) {
-      pendingTickRef.current = false;
-      return;
-    }
-    const timer = window.setInterval(() => {
-      if (frozenRef.current) {
-        pendingTickRef.current = true;
-        return;
-      }
-      pendingTickRef.current = false;
-      setIntervalTick((n) => n + 1);
-    }, ms);
-    return () => window.clearInterval(timer);
-  }, [enabled, refresh]);
-
-  useEffect(() => {
-    if (!enabled || frozen || !pendingTickRef.current) return;
-    pendingTickRef.current = false;
-    setIntervalTick((n) => n + 1);
-  }, [enabled, frozen]);
-
-  return enabled ? `on:${bucket}:${refresh}:${intervalTick}:${manualRev}` : "off";
-}
-
 export type StabilizedTimeOrderOptions = {
-  enabled: boolean;
-  bucket: TimeSortBucket;
-  refresh: TimeSortRefresh;
+  mode: SidebarTimeSortMode;
   frozen: boolean;
 };
 
 export type StabilizedTimeSnapshot<T> = {
   active: boolean;
-  bucket: TimeSortBucket;
+  bucket: TimeSortBucket | null;
   snapshotKey: string;
   prevOrder: ReadonlyMap<string, number>;
   timeMsOf: (item: T) => number;
@@ -390,7 +288,10 @@ export type StabilizedTimeSnapshot<T> = {
 
 /**
  * Shared snapshot controller for stabilized time-ordered sidebar lists.
- * Holds frozen per-item timestamps between refresh ticks while allowing callers to render live row status/timestamps.
+ * - Items within the same bucket never swap relative order and never arm timers.
+ * - Cross-bucket updates coalesce over `TIME_SORT_DEBOUNCE_MS[bucket]` (60s minute, 15s hour, 5s day).
+ * - Hover/focus hold (`frozen`) pauses committing any reorder until released.
+ * - Newly arriving items appear immediately without moving existing siblings.
  */
 export function useStabilizedTimeSnapshot<T>(
   items: readonly T[],
@@ -398,8 +299,12 @@ export function useStabilizedTimeSnapshot<T>(
   timeOf: (item: T) => string | number | null | undefined,
   opts: StabilizedTimeOrderOptions,
 ): StabilizedTimeSnapshot<T> {
-  const { enabled, bucket, refresh, frozen } = opts;
-  const snapshotKey = useTimeSortSnapshotKey(enabled, bucket, refresh, frozen);
+  const { mode, frozen } = opts;
+  const active = mode !== "off";
+  const bucket: TimeSortBucket | null = active ? mode : null;
+  const [commitTick, setCommitTick] = useState(0);
+  const snapshotKey = active ? `${mode}:${commitTick}` : "off";
+
   const lastOrderRef = useRef<readonly string[]>([]);
   const stateRef = useRef<{
     key: string;
@@ -411,7 +316,20 @@ export function useStabilizedTimeSnapshot<T>(
     prevOrder: EMPTY_ORDER,
   });
 
-  if (!enabled) {
+  const timerRef = useRef<number | null>(null);
+  const pendingFlushRef = useRef(false);
+  const frozenRef = useRef(frozen);
+  frozenRef.current = frozen;
+
+  const clearTimer = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  let hasCrossBucketChange = false;
+  if (!active || !bucket) {
     if (stateRef.current.key !== "off") {
       stateRef.current = { key: "off", times: new Map(), prevOrder: EMPTY_ORDER };
       lastOrderRef.current = [];
@@ -426,16 +344,52 @@ export function useStabilizedTimeSnapshot<T>(
       const times = new Map<string, number>();
       for (const item of items) times.set(idOf(item), toTimeMs(timeOf(item)));
       stateRef.current = { key: snapshotKey, times, prevOrder };
-    } else if (!frozen) {
-      // Newly arriving items between refresh ticks record their initial timestamp once without moving existing siblings.
+    } else {
       for (const item of items) {
         const id = idOf(item);
-        if (!stateRef.current.times.has(id)) {
-          stateRef.current.times.set(id, toTimeMs(timeOf(item)));
+        const liveMs = toTimeMs(timeOf(item));
+        const cachedMs = stateRef.current.times.get(id);
+        if (cachedMs === undefined) {
+          // Newly arriving items appear immediately in their bucket without disturbing existing siblings.
+          if (!frozen) stateRef.current.times.set(id, liveMs);
+        } else if (timeBucketMs(liveMs, bucket) !== timeBucketMs(cachedMs, bucket)) {
+          hasCrossBucketChange = true;
         }
       }
     }
   }
+
+  useEffect(() => {
+    clearTimer();
+    pendingFlushRef.current = false;
+    return () => {
+      clearTimer();
+      pendingFlushRef.current = false;
+    };
+  }, [mode]);
+
+  useEffect(() => {
+    if (!active || !bucket || !hasCrossBucketChange) {
+      clearTimer();
+      pendingFlushRef.current = false;
+      return;
+    }
+    if (timerRef.current !== null || pendingFlushRef.current) return;
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      if (frozenRef.current) {
+        pendingFlushRef.current = true;
+        return;
+      }
+      setCommitTick((n) => n + 1);
+    }, TIME_SORT_DEBOUNCE_MS[bucket]);
+  }, [active, bucket, hasCrossBucketChange, snapshotKey]);
+
+  useEffect(() => {
+    if (!active || frozen || !pendingFlushRef.current) return;
+    pendingFlushRef.current = false;
+    setCommitTick((n) => n + 1);
+  }, [active, frozen]);
 
   const noteOrder = useMemo(
     () => (ids: readonly string[]) => {
@@ -452,19 +406,22 @@ export function useStabilizedTimeSnapshot<T>(
 
   return useMemo(() => {
     const timeMsOf = (item: T): number => {
-      if (!enabled) return toTimeMs(timeRef.current(item));
+      if (!active) return toTimeMs(timeRef.current(item));
       const id = idRef.current(item);
       const cached = times.get(id);
       return cached !== undefined ? cached : toTimeMs(timeRef.current(item));
     };
-    const compare = (a: T, b: T): number => compareStabilizedItems(
-      { id: idRef.current(a), timeMs: timeMsOf(a) },
-      { id: idRef.current(b), timeMs: timeMsOf(b) },
-      bucket,
-      prevOrder,
-    );
+    const compare = (a: T, b: T): number => {
+      if (!bucket) return toTimeMs(timeRef.current(b)) - toTimeMs(timeRef.current(a));
+      return compareStabilizedItems(
+        { id: idRef.current(a), timeMs: timeMsOf(a) },
+        { id: idRef.current(b), timeMs: timeMsOf(b) },
+        bucket,
+        prevOrder,
+      );
+    };
     return {
-      active: enabled,
+      active,
       bucket,
       snapshotKey,
       prevOrder,
@@ -472,12 +429,12 @@ export function useStabilizedTimeSnapshot<T>(
       compare,
       noteOrder,
     };
-  }, [enabled, bucket, snapshotKey, times, prevOrder, noteOrder]);
+  }, [active, bucket, snapshotKey, times, prevOrder, noteOrder]);
 }
 
 /**
- * Convenience hook that returns `items` sorted by stabilized time buckets when `opts.enabled` is true,
- * and records the committed relative order for stable intra-bucket tie-breaking on subsequent refresh ticks.
+ * Convenience hook that returns `items` sorted by stabilized time buckets when `opts.mode !== "off"`,
+ * and records the committed relative order for stable intra-bucket tie-breaking on subsequent commits.
  */
 export function useStabilizedTimeOrder<T>(
   items: readonly T[],
@@ -490,10 +447,11 @@ export function useStabilizedTimeOrder<T>(
   idRef.current = idOf;
 
   const sorted = useMemo(() => {
-    if (!snapshot.active) return items;
+    if (!snapshot.active || !snapshot.bucket) return items;
+    const activeBucket = snapshot.bucket;
     return items
       .map((item) => ({ item, id: idRef.current(item), timeMs: snapshot.timeMsOf(item) }))
-      .sort((a, b) => compareStabilizedItems(a, b, snapshot.bucket, snapshot.prevOrder))
+      .sort((a, b) => compareStabilizedItems(a, b, activeBucket, snapshot.prevOrder))
       .map(({ item }) => item);
   }, [items, snapshot]);
 

@@ -320,8 +320,10 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   // sessions on no space stay last. Its to-dos, projects and states keep their own orders there too.
   const timeSort = useSidebarTimeSort();
   const byUpdate = Boolean(grouping?.byUpdate) && (dimension === "machine" || dimension === "group");
-  const stabilizeRows = Boolean(grouping?.byUpdate) && timeSort.enabled && Boolean(activeAt);
-  const stabilizeGroups = byUpdate && timeSort.enabled && Boolean(activeAt) && Boolean(placeOf);
+  const rowTimeSort = grouping?.byUpdate && activeAt ? timeSort : "off";
+  const groupTimeSort = byUpdate && activeAt && placeOf ? timeSort : "off";
+  const stabilizeRows = rowTimeSort !== "off";
+  const stabilizeGroups = groupTimeSort !== "off";
   const groupLatestAt = useMemo(() => {
     const map = new Map<string, number>();
     if (!stabilizeGroups || !countedGroups || !placeOf || !activeAt) return map;
@@ -344,9 +346,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
     (g) => g.key,
     (g) => (g.rest ? 0 : (groupLatestAt.get(g.key) ?? 0)),
     {
-      enabled: stabilizeGroups,
-      bucket: timeSort.bucket,
-      refresh: timeSort.refresh,
+      mode: groupTimeSort,
       frozen: Boolean(grouping?.hold),
     },
   );
@@ -430,9 +430,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
     identity,
     (row) => activeAt?.(row) ?? 0,
     {
-      enabled: stabilizeRows,
-      bucket: timeSort.bucket,
-      refresh: timeSort.refresh,
+      mode: rowTimeSort,
       frozen: Boolean(grouping?.hold),
     },
   );

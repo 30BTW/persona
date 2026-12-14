@@ -25,7 +25,7 @@ import {
   RecentChatsRow,
   SidebarConversationTreeRow,
   SidebarIconsRow,
-  SidebarTimeSortRows,
+  SidebarTimeSortRow,
   SidebarUsageRow,
   SurfaceStyleRow,
   TextSizeRow,
@@ -105,7 +105,7 @@ export function AppearancePage({ onOpenInterfaceLayout }: { onOpenInterfaceLayou
         <DirectionsCountRow />
         <DirectionsOrderRow />
         <RecentChatsRow />
-        <SidebarTimeSortRows />
+        <SidebarTimeSortRow />
         <SidebarConversationTreeRow />
         <SidebarUsageRow />
         <UsageSettingsRow />

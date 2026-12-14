@@ -37,8 +37,6 @@ import { boundedCounts, retryFullAgentSessions, useAgentSessions, useFullAgentSe
 import { AGENTS_FOLD, onGrouping, pagedAgentList, PREVIOUS_GROUPING_KEY } from "../../lib/sidebar-api";
 import { isSidebarAgent } from "../../lib/sidebar-agent";
 import { useSidebarEngaged } from "../../lib/sidebar-engaged";
-import { useSidebarTimeSort } from "../../lib/sidebar-time-sort";
-import { timeSortRefreshMenuItems } from "../sidebar-time-sort-menu";
 import { selectSidebarMachines } from "../../lib/sidebar-machines";
 import { useSidebarTerminals } from "../../lib/sidebar-terminals";
 import { SESSIONS_SIDE_FOLD_FEATURE } from "../../lib/side-fold";
@@ -167,7 +165,6 @@ const SORTS: { k: AgentSort; label: () => string; hint: () => string; icon: Icon
 /** One-click sort switcher on the Agents heading row with concise mode hints so each ordering strategy is unmistakable. */
 function QuickSortButton({ sort, hover }: { sort: AgentSort; hover: (k: string | null) => void }) {
   const menu = useMenu();
-  const timeSort = useSidebarTimeSort();
   const active = SORTS.find((o) => o.k === sort) ?? SORTS[1]!;
   const label = t("sidebar.sort_quick_label", { sort: active.label() });
   const items: MenuItem[] = [
@@ -185,7 +182,6 @@ function QuickSortButton({ sort, hover }: { sort: AgentSort; hover: (k: string |
         hover(null);
       },
     })),
-    ...timeSortRefreshMenuItems(timeSort.enabled && sort === "updated", () => hover(null)),
   ];
   return (
     <>
@@ -229,7 +225,6 @@ function agentListItems({
   grouping,
   showSort = true,
   showStyle = true,
-  timeSortEnabled = false,
 }: {
   archives: boolean;
   hover: (k: string | null) => void;
@@ -240,7 +235,6 @@ function agentListItems({
   grouping?: GroupingMenuOption;
   showSort?: boolean;
   showStyle?: boolean;
-  timeSortEnabled?: boolean;
 }): MenuItem[] {
   const hasDisplay = showSort || showStyle || Boolean(grouping && grouping.groupings.length > 1) || Boolean(includeDispatched) || Boolean(emptyWorkspaces);
   return [
@@ -253,7 +247,6 @@ function agentListItems({
       // ui-placement-ok: projected core/agents.directory-sort heading in overflow menu
       { key: "sort-heading", label: t("sidebar.sort_title"), heading: true, divider: true, onSelect: () => {} },
       ...SORTS.map((o): MenuItem => ({ key: `sort-${o.k}`, label: o.label(), icon: o.icon, radio: true, checked: display.sort === o.k, keepOpen: true, onSelect: () => { chooseAgentSort(o.k); hover(null); } })),
-      ...timeSortRefreshMenuItems(Boolean(timeSortEnabled && display.sort === "updated"), () => hover(null)),
     ] : []),
     ...(showStyle ? [
       // ui-placement-ok: projected core/agents.directory-style heading in overflow menu
@@ -417,7 +410,6 @@ function HighlightsAgentsBlock({
   const formFactor = useMedia(PHONE) ? "compact" : "regular";
   const dirPlacements = useMemo(() => projectAgentsDirectory(publicPlacements, formFactor), [publicPlacements, formFactor]);
   const foldItem = useGroupFoldItem({ groups: groupsRef, onAction: () => hover(null) });
-  const timeSortEnabled = useSidebarTimeSort().enabled;
   const listItems = [
     ...(foldItem ? [foldItem] : []),
     ...agentListItems({
@@ -428,7 +420,6 @@ function HighlightsAgentsBlock({
       grouping: dirPlacements.groupingVisibility === "more" ? { groupings, selection: "highlights", onChoose: chooseGrouping } : undefined,
       showSort: dirPlacements.sortVisibility !== "hidden",
       showStyle: dirPlacements.styleVisibility !== "hidden",
-      timeSortEnabled,
     }),
   ];
   const { mod, error, retry } = useHighlightsModule(true);
@@ -596,7 +587,6 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
     [machines, sort, grouping, pins, mutes],
   );
   const rowNeedsYou = useCallback((s: Session) => s.view ? s.view.counted === true : runtimeNeedsYou(s) && !rowCards(getState().interactions, s.machine_id, s.session_id).heldOnly, []);
-  const timeSortEnabled = useSidebarTimeSort().enabled;
   const listItems = [
     ...(dirPlacements.showFilters || dirPlacements.styleVisibility !== "hidden"
       ? [agentFilterItem(dimFilters, () => filterMenu.openAt(listButton.current))]
@@ -610,7 +600,6 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
       grouping: dirPlacements.groupingVisibility === "more" ? { groupings, selection: grouping, onChoose: chooseGrouping } : undefined,
       showSort: dirPlacements.sortVisibility !== "hidden",
       showStyle: dirPlacements.styleVisibility !== "hidden",
-      timeSortEnabled,
     }),
   ];
   const pagedHeldRows = useMemo(() => {
@@ -932,7 +921,6 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   if (!engaged) heldFocusRevRef.current = rawFocusRev;
   const focusRev = heldFocusRevRef.current;
   const byUpdate = sort === "updated" && shownGrouping !== "state";
-  const timeSortEnabled = useSidebarTimeSort().enabled;
   const activityDates = useActivityDates(agents, engaged);
   const activityRanks = useActivityRanks(agents, engaged);
   const activity = useStabilizedActivityOrder(agents, engaged, byUpdate);
@@ -1182,7 +1170,6 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       grouping: dirPlacements.groupingVisibility === "more" ? { groupings: availableGroupings, selection: shownGrouping, onChoose: chooseGroupingOutOfChatList } : undefined,
       showSort: dirPlacements.sortVisibility !== "hidden",
       showStyle: dirPlacements.styleVisibility !== "hidden",
-      timeSortEnabled,
       emptyWorkspaces: shownGrouping === "repo" && !chatList ? { show: showEmptyWorkspaces, onToggle: toggleShowEmptyWorkspacesPref } : undefined,
       includeDispatched: { show: localOnly.includeDispatched, onToggle: localOnly.onToggleIncludeDispatched },
     }),

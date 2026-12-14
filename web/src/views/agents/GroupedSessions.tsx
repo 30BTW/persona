@@ -465,15 +465,14 @@ function GroupRows<T>({ group, dimension, scope, source, renderRow, onExcluded, 
     return [...base, ...extras].sort(rowOrder?.compare ?? compare);
   }, [unheldRows, hideIds, heldRows, excludeIdentities, identity, rowOrder, compare]);
   const timeSort = useSidebarTimeSort();
-  const stabilizeRows = Boolean(source.byUpdate && timeSort.enabled && source.activeAt);
+  const rowTimeSort = source.byUpdate && source.activeAt ? timeSort : "off";
+  const stabilizeRows = rowTimeSort !== "off";
   const stabilizedRows = useStabilizedTimeOrder(
     shownBase,
     identity,
     (row) => source.activeAt?.(row) ?? 0,
     {
-      enabled: stabilizeRows,
-      bucket: timeSort.bucket,
-      refresh: timeSort.refresh,
+      mode: rowTimeSort,
       frozen: hold,
     },
   );

@@ -52,8 +52,7 @@ import { groupProfileCurrent } from "../lib/conversation-groups-scope";
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
 import { type AlwaysKind, useRecentCount } from "../lib/sidebar-recent";
 import { activeDirectionId, useOrderedSidebarDirections } from "../lib/sidebar-directions";
-import { useDirectionsOrder, useSidebarTimeSort } from "../lib/sidebar-time-sort";
-import { timeSortRefreshMenuItems } from "./sidebar-time-sort-menu";
+import { useDirectionsOrder } from "../lib/sidebar-time-sort";
 import { useTagGroupFolds } from "../lib/use-tag-group-folds";
 import { countsLabel, conversationDirectionCounts, directionHint, directionLabel, useDirectionNames, useLeaderCounts, userCheckLabel, visibleSectionCounts } from "../lib/direction-names";
 import { conversationDirections, hasConversationHomes, hasDirectionChildren, secretaryDirection, useDirectionTree } from "../lib/direction-tree";
@@ -1273,9 +1272,8 @@ function HighlightsAgentsBlock({
   const archives = useStore((s) => s.features.includes(AGENT_ARCHIVES_FEATURE));
   const sort = useAgentSort();
   const rowStyle = useAgentRowStyle();
-  const timeSortEnabled = useSidebarTimeSort().enabled;
   const foldItem = useGroupFoldItem({ groups: groupsRef, onAction: () => hover(null), block: foldable ? { folded, toggle: toggleBlock } : undefined });
-  const listItems = [...(foldItem ? [foldItem] : []), ...agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, rowStyle }, grouping: { groupings, selection: "highlights", onChoose: chooseGrouping }, timeSortEnabled })];
+  const listItems = [...(foldItem ? [foldItem] : []), ...agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, rowStyle }, grouping: { groupings, selection: "highlights", onChoose: chooseGrouping } })];
   const { mod, error, retry } = useHighlightsModule(!folded);
   const onViewAll = useCallback(() => chooseGrouping(fallbackGrouping), [chooseGrouping, fallbackGrouping]);
   const onUnsupported = useCallback(() => {
@@ -1398,7 +1396,6 @@ const SORTS: { k: AgentSort; label: () => string; hint: () => string; icon: Icon
 /** One-click sort switcher on the Agents heading row with concise mode hints so each ordering strategy is unmistakable. */
 function QuickSortButton({ sort, hover }: { sort: AgentSort; hover: (k: string | null) => void }) {
   const menu = useMenu();
-  const timeSort = useSidebarTimeSort();
   const active = SORTS.find((o) => o.k === sort) ?? SORTS[1]!;
   const label = t("sidebar.sort_quick_label", { sort: active.label() });
   const items: MenuItem[] = [
@@ -1416,7 +1413,6 @@ function QuickSortButton({ sort, hover }: { sort: AgentSort; hover: (k: string |
         hover(null);
       },
     })),
-    ...timeSortRefreshMenuItems(timeSort.enabled && sort === "updated", () => hover(null)),
   ];
   return (
     <>
@@ -1450,7 +1446,7 @@ type EmptyWorkspacesOption = { show: boolean; onToggle: () => void };
 
 /** The ⋯'s items, the paged list's as the complete list's (#6662), after the Filter and Collapse all / Expand all rows
  *  each list puts first (#6447, 2026-12-02). The order and the row style are the hub's where it keeps them (#18750, #18851); the compact Filter is always available. */
-function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces, grouping, timeSortEnabled }: { archives: boolean; hover: (k: string | null) => void; onNavigate?: () => void; display: ListDisplay; emptyWorkspaces?: EmptyWorkspacesOption; grouping?: GroupingChoice; timeSortEnabled?: boolean }): MenuItem[] {
+function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces, grouping }: { archives: boolean; hover: (k: string | null) => void; onNavigate?: () => void; display: ListDisplay; emptyWorkspaces?: EmptyWorkspacesOption; grouping?: GroupingChoice }): MenuItem[] {
   // the order (#18750): on the hub where it keeps one, so every device follows; this browser's own on an older hub
   const sortable = true;
   const hasDisplay = sortable || Boolean(emptyWorkspaces);
@@ -1464,7 +1460,6 @@ function agentListItems({ archives, hover, onNavigate, display, emptyWorkspaces,
     // ui-placement-ok: heading for the Agents sort choices
     { key: "sort-heading", label: t("sidebar.sort_title"), heading: true, divider: true, onSelect: () => {} },
     ...SORTS.map((o): MenuItem => ({ key: `sort-${o.k}`, label: o.label(), icon: o.icon, radio: true, checked: display.sort === o.k, keepOpen: true, onSelect: () => { chooseAgentSort(o.k); hover(null); } })),
-    ...timeSortRefreshMenuItems(Boolean(timeSortEnabled && display.sort === "updated"), () => hover(null)),
     // ui-placement-ok: heading for the Agents row style choices
     { key: "style-heading", label: t("sidebar.style_title"), heading: true, divider: true, onSelect: () => {} },
     ...ROW_STYLE_CHOICES.map((o): MenuItem => ({ key: `style-${o.k}`, label: o.label(), icon: o.icon, radio: true, checked: display.rowStyle === o.k, keepOpen: true, onSelect: () => { chooseAgentRowStyle(o.k); hover(null); } })),
@@ -1664,7 +1659,6 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   // hub pages newest first for its cursors but the sidebar presents the same stable herdr order as the complete list.
   const sort = useAgentSort();
   const rowStyle = useAgentRowStyle();
-  const timeSortEnabled = useSidebarTimeSort().enabled;
   const engaged = useSidebarEngaged(groupsRef);
   const byUpdate = sort === "updated" && grouping !== "state";
   // every order that follows activity holds still (the user, 2026-12-11), priority and smart as well as the latest update
@@ -1690,7 +1684,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   const listItems = [
     agentFilterItem(dimFilters, () => filterMenu.openAt(listButton.current)),
     ...(foldItem ? [foldItem] : []),
-    ...agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, rowStyle }, grouping: { groupings, selection: grouping, onChoose: chooseGrouping }, timeSortEnabled }),
+    ...agentListItems({ archives, hover, onNavigate, display: { value: displayValue, sort, rowStyle }, grouping: { groupings, selection: grouping, onChoose: chooseGrouping } }),
   ];
   const pagedHeldRows = useMemo(() => {
     if (listQuery.trim()) return [];
@@ -2079,7 +2073,6 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   if (!engaged) heldFocusRevRef.current = rawFocusRev;
   const focusRev = heldFocusRevRef.current;
   const byUpdate = sort === "updated" && shownGrouping !== "state";
-  const timeSortEnabled = useSidebarTimeSort().enabled;
   const activityDates = useActivityDates(agents, engaged);
   const activityRanks = useActivityRanks(agents, engaged);
   const activityPhases = useActivityPhases(agents, engaged);
@@ -2408,7 +2401,6 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       display: { value: displayValue, sort, rowStyle },
       emptyWorkspaces: shownGrouping === "repo" && !chatList ? { show: showEmptyWorkspaces, onToggle: toggleShowEmptyWorkspacesPref } : undefined,
       grouping: { groupings: availableGroupings ?? ordinaryGroupings, selection: codeProjectsActive ? CODE_PROJECTS_GROUPING : shownGrouping, onChoose: chooseGroupingOutOfChatList },
-      timeSortEnabled,
     }),
   ];
 

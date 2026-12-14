@@ -28,7 +28,6 @@ import {
   DIRECTIONS_ORDER_KEY,
   getDirectionsOrder,
   getSidebarTimeSort,
-  refreshSidebarTimeOrder,
   resetDirectionsOrder,
   resetSidebarTimeSort,
   setDirectionsOrder,
@@ -40,7 +39,7 @@ import type { Session } from "../lib/types";
 import { Toasts } from "../ui/atoms";
 import { Sidebar } from "./Sidebar";
 import { SidebarRowDisplayMenu } from "./SidebarDisplayMenus";
-import { DirectionsOrderRow, SidebarTimeSortRows } from "./settings/LookSettings";
+import { DirectionsOrderRow, SidebarTimeSortRow } from "./settings/LookSettings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -104,12 +103,12 @@ afterEach(() => {
 });
 
 describe("Settings › Appearance controls for Directions order and Steady time sorting", () => {
-  it("renders manual default and hides bucket/refresh sub-controls until Steady time sorting is turned on", () => {
+  it("renders manual default and single-tier 4-option Steady time sorting without extra sub-rows", () => {
     act(() => {
       root.render(
         <>
           <DirectionsOrderRow />
-          <SidebarTimeSortRows />
+          <SidebarTimeSortRow />
         </>,
       );
     });
@@ -130,33 +129,33 @@ describe("Settings › Appearance controls for Directions order and Steady time 
     expect(getDirectionsOrder()).toBe("manual");
     expect(localStorage.getItem(DIRECTIONS_ORDER_KEY)).toBeNull();
 
-    // Steady time sorting switch defaults to OFF and keeps sub-rows hidden.
-    const sw = host.querySelector<HTMLButtonElement>('[data-settings-row="sidebar-time-sort"] [role="switch"]')!;
-    expect(sw.getAttribute("aria-checked")).toBe("false");
+    // Steady time sorting is a single 4-way segmented control defaulting to Off.
+    const timeSortRadios = [...host.querySelectorAll<HTMLButtonElement>('[data-settings-row="sidebar-time-sort"] [role="radio"]')];
+    expect(timeSortRadios.map((b) => b.textContent)).toEqual([
+      t("ui-look.sidebar_time_sort_off"),
+      t("ui-look.sidebar_time_sort_minute"),
+      t("ui-look.sidebar_time_sort_hour"),
+      t("ui-look.sidebar_time_sort_day"),
+    ]);
+    expect(timeSortRadios[0]!.getAttribute("aria-checked")).toBe("true");
     expect(host.querySelector('[data-settings-row="sidebar-time-sort-bucket"]')).toBeNull();
     expect(host.querySelector('[data-settings-row="sidebar-time-sort-refresh"]')).toBeNull();
 
-    // Turning ON reveals bucket (Hour default) and refresh (1m default) sub-rows.
-    act(() => { sw.click(); });
-    expect(getSidebarTimeSort()).toEqual({ enabled: true, bucket: "hour", refresh: "1m" });
-    expect(localStorage.getItem(TIME_SORT_KEY)).toBe('{"enabled":true}');
+    // Selecting Hour / Day / Off persists cleanly and removes storage when back at Off.
+    act(() => { timeSortRadios[2]!.click(); });
+    expect(getSidebarTimeSort()).toBe("hour");
+    expect(localStorage.getItem(TIME_SORT_KEY)).toBe("hour");
 
-    const dayRadio = [...host.querySelectorAll<HTMLButtonElement>('[data-settings-row="sidebar-time-sort-bucket"] [role="radio"]')]
-      .find((b) => b.textContent === t("ui-look.time_bucket_day"))!;
-    const manualRefreshRadio = [...host.querySelectorAll<HTMLButtonElement>('[data-settings-row="sidebar-time-sort-refresh"] [role="radio"]')]
-      .find((b) => b.textContent === t("ui-look.time_refresh_manual"))!;
-    act(() => { dayRadio.click(); });
-    act(() => { manualRefreshRadio.click(); });
-    expect(getSidebarTimeSort()).toEqual({ enabled: true, bucket: "day", refresh: "manual" });
+    act(() => { timeSortRadios[3]!.click(); });
+    expect(getSidebarTimeSort()).toBe("day");
+    expect(localStorage.getItem(TIME_SORT_KEY)).toBe("day");
 
-    // Turning OFF hides sub-rows cleanly.
-    act(() => { sw.click(); });
-    expect(getSidebarTimeSort().enabled).toBe(false);
-    expect(host.querySelector('[data-settings-row="sidebar-time-sort-bucket"]')).toBeNull();
-    expect(host.querySelector('[data-settings-row="sidebar-time-sort-refresh"]')).toBeNull();
+    act(() => { timeSortRadios[0]!.click(); });
+    expect(getSidebarTimeSort()).toBe("off");
+    expect(localStorage.getItem(TIME_SORT_KEY)).toBeNull();
   });
 
-  it("integrates Directions order, Steady time sorting, Refresh order now, and Reset+Undo into SidebarRowDisplayMenu", async () => {
+  it("integrates single-tier Steady time sorting and Reset+Undo into SidebarRowDisplayMenu without manual refresh", async () => {
     const anchor = document.createElement("button");
     document.body.append(anchor);
     const renderMenu = () => act(() => {
@@ -169,27 +168,26 @@ describe("Settings › Appearance controls for Directions order and Steady time 
     });
     renderMenu();
 
-    // At defaults: no "Refresh order now" item and Reset is disabled.
     const findItem = (text: string) =>
       [...document.body.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]')].find((b) => b.textContent?.includes(text));
-    expect(findItem(t("sidebar-display.refresh_order_now"))).toBeUndefined();
+    const timeSortItem = findItem(t("sidebar-display.time_sort"))!;
+    expect(timeSortItem.textContent).toContain(t("ui-look.sidebar_time_sort_off"));
     expect(findItem(t("sidebar-display.reset"))?.disabled).toBe(true);
 
     // Enable steady time sorting & recent directions order, then reopen menu.
     act(() => {
       setDirectionsOrder("recent");
-      setSidebarTimeSort({ enabled: true, bucket: "minute", refresh: "manual" });
+      setSidebarTimeSort("minute");
     });
     renderMenu();
 
-    const refreshBtn = findItem(t("sidebar-display.refresh_order_now"))!;
-    expect(refreshBtn).toBeDefined();
+    expect(findItem(t("sidebar-display.time_sort"))?.textContent).toContain(t("ui-look.sidebar_time_sort_minute"));
     expect(findItem(t("sidebar-display.reset"))?.disabled).toBe(false);
 
     // Reset restores defaults and offers Undo.
     await act(async () => { findItem(t("sidebar-display.reset"))!.click(); });
     expect(getDirectionsOrder()).toBe("manual");
-    expect(getSidebarTimeSort()).toEqual({ enabled: false, bucket: "hour", refresh: "1m" });
+    expect(getSidebarTimeSort()).toBe("off");
     expect(localStorage.getItem(DIRECTIONS_ORDER_KEY)).toBeNull();
     expect(localStorage.getItem(TIME_SORT_KEY)).toBeNull();
 
@@ -197,7 +195,7 @@ describe("Settings › Appearance controls for Directions order and Steady time 
     expect(undoBtn).toBeDefined();
     act(() => { undoBtn.click(); });
     expect(getDirectionsOrder()).toBe("recent");
-    expect(getSidebarTimeSort()).toEqual({ enabled: true, bucket: "minute", refresh: "manual" });
+    expect(getSidebarTimeSort()).toBe("minute");
 
     anchor.remove();
   });
@@ -277,7 +275,8 @@ describe("Sidebar integration: Directions recent order + folding + stabilized Re
     expect(dirIds()).toEqual(["dir-3", "dir-4", "dir-1"]);
   });
 
-  it("stabilizes Recent chats intra-bucket order and waits for refresh cadence while updating live row status", async () => {
+  it("stabilizes Recent chats intra-bucket order and settles cross-hour updates after 15s while updating live row status", async () => {
+    vi.useFakeTimers();
     let convs = [
       conversation("main", "Persona"),
       conversation("chat-a", "Chat A", { updated_at: "2026-12-10T10:10:00Z", state: "idle", status: "idle" }),
@@ -295,7 +294,7 @@ describe("Sidebar integration: Directions recent order + folding + stabilized Re
     }));
 
     act(() => {
-      setSidebarTimeSort({ enabled: true, bucket: "hour", refresh: "manual" });
+      setSidebarTimeSort("hour");
     });
     await act(async () => { await refresh(); });
     act(() => {
@@ -310,7 +309,7 @@ describe("Sidebar integration: Directions recent order + folding + stabilized Re
     expect(recentIds()).toEqual(["chat-b", "chat-a"]);
 
     // Update chat-a within the SAME hour (10:45) and mark it working:
-    // Status updates LIVE; even after manual refresh, intra-bucket stability keeps [chat-b, chat-a]!
+    // Status updates LIVE; intra-bucket stability keeps [chat-b, chat-a] even after 30s.
     convs = [
       conversation("main", "Persona"),
       conversation("chat-a", "Chat A", { updated_at: "2026-12-10T10:45:00Z", state: "working", status: "working" }),
@@ -319,15 +318,14 @@ describe("Sidebar integration: Directions recent order + folding + stabilized Re
     await act(async () => { await refresh(); });
     await flush();
     expect(recentIds()).toEqual(["chat-b", "chat-a"]);
-    // Live working indicator updates immediately on chat-a's row.
     const chatARow = host.querySelector<HTMLElement>('a[href="/persona/chat-a"]')!;
     expect(chatARow.querySelector('[data-state="working"]')).not.toBeNull();
 
-    act(() => { refreshSidebarTimeOrder(); });
+    act(() => { vi.advanceTimersByTime(30_000); });
     await flush();
     expect(recentIds()).toEqual(["chat-b", "chat-a"]);
 
-    // Now chat-a crosses into a newer hour (11:05Z): stays [chat-b, chat-a] in manual mode until explicit refresh!
+    // Now chat-a crosses into a newer hour (11:05Z): settles automatically after the 15s debounce window.
     convs = [
       conversation("main", "Persona"),
       conversation("chat-a", "Chat A", { updated_at: "2026-12-10T11:05:00Z", state: "working", status: "working" }),
@@ -337,12 +335,16 @@ describe("Sidebar integration: Directions recent order + folding + stabilized Re
     await flush();
     expect(recentIds()).toEqual(["chat-b", "chat-a"]);
 
-    act(() => { refreshSidebarTimeOrder(); });
+    act(() => { vi.advanceTimersByTime(14_000); });
+    expect(recentIds()).toEqual(["chat-b", "chat-a"]);
+
+    act(() => { vi.advanceTimersByTime(1_000); });
     await flush();
     expect(recentIds()).toEqual(["chat-a", "chat-b"]);
   });
 
-  it("stabilizes Agents recent-activity sorting with time buckets, intra-bucket stability, and manual refresh", () => {
+  it("stabilizes Agents recent-activity sorting with automatic debounce and hover-hold release", () => {
+    vi.useFakeTimers();
     const out: { current: string[] } = { current: [] };
     function AgentOrderProbe({ sessions, frozen, active }: { sessions: Session[]; frozen: boolean; active: boolean }) {
       const order = useStabilizedActivityOrder(sessions, frozen, active);
@@ -366,24 +368,25 @@ describe("Sidebar integration: Directions recent order + folding + stabilized Re
     act(() => { root.render(createElement(AgentOrderProbe, { sessions: s2, frozen: false, active: true })); });
     expect(out.current).toEqual(["ag-a", "ag-b"]);
 
-    // Turn ON stabilized hour-bucket + manual refresh starting from s1 (ag-a: 10:05, ag-b: 10:20).
+    // Turn ON stabilized hour mode starting from s1 (ag-a: 10:05, ag-b: 10:20).
     act(() => { root.render(createElement(AgentOrderProbe, { sessions: s1, frozen: false, active: true })); });
-    act(() => { setSidebarTimeSort({ enabled: true, bucket: "hour", refresh: "manual" }); });
+    act(() => { setSidebarTimeSort("hour"); });
     expect(out.current).toEqual(["ag-b", "ag-a"]);
 
-    // Concurrent same-hour update: ag-a updates to 10:45 -> stays [ag-b, ag-a] even after manual refresh.
+    // Concurrent same-hour update: ag-a updates to 10:45 -> stays [ag-b, ag-a] indefinitely.
     act(() => { root.render(createElement(AgentOrderProbe, { sessions: s2, frozen: false, active: true })); });
-    act(() => { refreshSidebarTimeOrder(); });
+    act(() => { vi.advanceTimersByTime(60_000); });
     expect(out.current).toEqual(["ag-b", "ag-a"]);
 
-    // Newer-hour update: ag-a crosses into 11:05 -> waits in manual mode until explicit refresh.
+    // Newer-hour update while hovered (frozen = true): stays frozen past 15s and flushes on unhover.
     const s3 = [
       agentSession("ag-a", "2026-12-10T11:05:00Z"),
       agentSession("ag-b", "2026-12-10T10:20:00Z"),
     ];
-    act(() => { root.render(createElement(AgentOrderProbe, { sessions: s3, frozen: false, active: true })); });
+    act(() => { root.render(createElement(AgentOrderProbe, { sessions: s3, frozen: true, active: true })); });
+    act(() => { vi.advanceTimersByTime(20_000); });
     expect(out.current).toEqual(["ag-b", "ag-a"]);
-    act(() => { refreshSidebarTimeOrder(); });
+    act(() => { root.render(createElement(AgentOrderProbe, { sessions: s3, frozen: false, active: true })); });
     expect(out.current).toEqual(["ag-a", "ag-b"]);
   });
 });
