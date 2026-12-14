@@ -123,6 +123,8 @@ data class ExtensionUiPlace(
     val group: ExtensionUIGroup? = null,
     /** A `nav_page`'s named icon color (#10822), drawn only while Colored sidebar icons is enabled. */
     @SerialName("icon_color") val iconColor: String? = null,
+    @SerialName("web_bundle") val webBundle: persona.core.contracts.generated.ExtensionWebBundle? = null,
+    @SerialName("fallback_ui") val fallbackUi: String? = null,
 )
 
 /**

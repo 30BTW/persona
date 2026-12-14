@@ -26,6 +26,8 @@ fun supportsExtensionSecretReferences(features: Set<String>): Boolean =
  * happens on the hub's machine, `personad extension`). Bound to the active pairing.
  */
 interface ExtensionManagement : ExtensionUi, ExtensionMarkets {
+    val webBundles: Flow<ExtensionWebBundleApi?> get() = kotlinx.coroutines.flow.flowOf(null)
+
     /** Whether the paired hub manages extensions (`extension_manager` in its features); the settings row shows only then. */
     val available: Flow<Boolean>
 

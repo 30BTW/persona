@@ -1,6 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Settings › Extensions and the extensions' pages (English is the fallback, docs/protocol/i18n.md); values-zh and values-ja hold the same keys. -->
 <resources>
+    <string name="settings_bundle_official">Signed by Persona</string>
+    <string name="settings_bundle_signed">Signed by %1$s</string>
+    <string name="settings_bundle_unsigned">Unverified publisher</string>
+    <string name="settings_bundle_standard">Standard view</string>
+    <string name="settings_bundle_stop">Stop and revoke access</string>
+    <string name="settings_bundle_review">Allow this interactive page?</string>
+    <string name="settings_bundle_stopped">Access revoked</string>
+    <string name="settings_bundle_static">This page runs offline. It can’t read extension data or run actions. Only open it if you trust its source.</string>
+    <string name="settings_bundle_risk">This page can read data from the extension and request actions when you tap. Only allow it if you trust its source.</string>
+    <string name="settings_bundle_queries">Can read</string>
+    <string name="settings_bundle_actions">Can request</string>
+    <string name="settings_bundle_files">Page files</string>
+    <string name="settings_bundle_allow">Allow and open</string>
+    <string name="settings_bundle_confirm">Allow this action?</string>
+    <string name="settings_bundle_action">%1$s wants to run “%2$s”.</string>
+    <string name="settings_bundle_continue">Allow once</string>
+    <string name="settings_bundle_failed">The interactive page couldn’t open safely.</string>
+    <string name="settings_bundle_revoke_failed">The page stopped on this device, but the hub couldn’t revoke access. Try again.</string>
     <string name="settings_ext_copy_failed">Couldn’t copy to the clipboard</string>
     <string name="settings_ext_section">Section</string>
     <string name="settings_ext_dep_ok">Met</string>

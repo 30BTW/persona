@@ -73,6 +73,8 @@ class HttpExtensionManagement internal constructor(
     private val legacy: Boolean = false,
     private val streamConnection: OkHttpHubConnection? = null,
     private val iconBase: () -> String? = { streamConnection?.route?.value?.endpoint?.url },
+    private val webBundleCapable: Boolean = false,
+    private val discover: (suspend (String, Map<String, String>) -> Response)? = null,
 ) : ExtensionManagement {
     internal constructor(
         request: suspend (String, String, RequestBody?) -> Response,
@@ -86,9 +88,16 @@ class HttpExtensionManagement internal constructor(
     override val nativeStream = streamConnection?.let { connection ->
         extensionStreamBindings(connection) { "paired" to "primary" }
     } ?: flowOf(null)
-    constructor(connection: OkHttpHubConnection, available: Flow<Boolean>, legacy: Boolean = false) : this({ path, method, body, timeout ->
+    override val webBundles: Flow<persona.core.contracts.api.ExtensionWebBundleApi?> = if (webBundleCapable && !legacy && streamConnection != null) {
+        streamConnection.state.map { state ->
+            if (state == persona.core.contracts.api.ConnectionState.Online) HttpExtensionWebBundleApi(streamConnection) else null
+        }
+    } else flowOf(null)
+
+    constructor(connection: OkHttpHubConnection, available: Flow<Boolean>, legacy: Boolean = false, webBundleCapable: Boolean = false) : this({ path, method, body, timeout ->
         connection.request(path, method, body, buffered = !persona.core.contracts.api.ExtensionIconPath.matches(path), readTimeoutSeconds = timeout)
-    }, available, legacy = legacy, streamConnection = connection)
+    }, available, legacy = legacy, streamConnection = connection, webBundleCapable = webBundleCapable,
+        discover = { path, headers -> connection.request(path, headers = headers) })
 
     private val base = if (legacy) "api/v1/plugins" else "api/v1/extensions"
 
@@ -157,7 +166,16 @@ class HttpExtensionManagement internal constructor(
             launcher?.takeIf { it.isNotEmpty() }?.let { addQueryParameter("launcher", it) }
             machine?.takeIf { it.isNotEmpty() }?.let { addQueryParameter("machine", it) }
         }.build()
-        val list = (parse(call(url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: ""), "GET")) as? JsonObject)?.get("ui") as? JsonArray
+        val path = url.encodedPath + (url.encodedQuery?.let { "?$it" } ?: "")
+        val headers = buildMap {
+            put("X-Persona-UI-Platform", "android")
+            if (webBundleCapable && !legacy) put("X-Persona-UI-Capabilities", "web_bundle")
+        }
+        val raw = discover?.invoke(path, headers)?.use { response ->
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            response.body?.string() ?: throw HubFailure(HubError.Protocol)
+        } ?: call(path, "GET")
+        val list = (parse(raw) as? JsonObject)?.get("ui") as? JsonArray
             ?: throw HubFailure(HubError.Protocol)
         return decode { JsonCodec.decodeFromJsonElement(ListSerializer(ExtensionUiPlace.serializer()), list) }
     }
