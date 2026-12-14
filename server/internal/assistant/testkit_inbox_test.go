@@ -657,7 +657,7 @@ type inboxMemStore struct {
 	done map[string]*time.Time
 	ids  map[string]int
 	fail error // InboxItems fails
-	down error // PutInboxItem fails (writeFails)
+	down error // PutInboxItem fails (inboxWriteFails)
 	feed []db.FeedRow
 }
 
@@ -841,8 +841,8 @@ func (s *inboxMemStore) DoneInboxDays(_ context.Context, zone string, connectors
 	return b.doneDays(loc, connectors), nil
 }
 
-// writeFails makes every row write fail (on) or succeed again.
-func (s *inboxMemStore) writeFails(on bool) {
+// inboxWriteFails makes every row write fail (on) or succeed again.
+func inboxWriteFails(s *inboxMemStore, on bool) {
 	s.imu.Lock()
 	defer s.imu.Unlock()
 	s.down = nil

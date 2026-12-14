@@ -1405,7 +1405,7 @@ func TestOwnerResponseNegativeGuardsWithReplyDraft(t *testing.T) {
 		lark.things = []connector.InboxThing{replied(at, "明天发你", "2")}
 		collectAndAdmit(h)
 
-		h.st.writeFails(true)
+		inboxWriteFails(h.st, true)
 		h.settleAndWait()
 
 		h.Service.inbox.mu.Lock()
@@ -1415,7 +1415,7 @@ func TestOwnerResponseNegativeGuardsWithReplyDraft(t *testing.T) {
 			t.Fatalf("failed save did not roll back draft: open=%v sug=%+v", open, sug)
 		}
 
-		h.st.writeFails(false)
+		inboxWriteFails(h.st, false)
 		h.settleAndWait()
 
 		h.Service.inbox.mu.Lock()

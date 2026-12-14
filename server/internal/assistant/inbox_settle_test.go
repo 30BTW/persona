@@ -1285,7 +1285,7 @@ func TestInboxSettleConcurrentDraftRaceAndTellSoon(t *testing.T) {
 		attachReplyDraft(it, "twin")
 		h.Service.inbox.mu.Unlock()
 
-		h.st.writeFails(true)
+		inboxWriteFails(h.st, true)
 		h.settleAndWait()
 		h.Service.deliverNotes(context.Background(), it)
 		h.Service.inbox.mu.Lock()
@@ -1295,7 +1295,7 @@ func TestInboxSettleConcurrentDraftRaceAndTellSoon(t *testing.T) {
 			t.Fatalf("failed save leaked closure or tellSoon: open=%v sug=%+v sent=%q", open1, sug1, h.f.sentToAgents())
 		}
 
-		h.st.writeFails(false)
+		inboxWriteFails(h.st, false)
 		h.settleAndWait()
 		h.Service.deliverNotes(context.Background(), it)
 		wantPrompt := "s1: " + inboxProcessingPrompt("", renderNote(inboxNote{Name: prompts.NoteClosed, Text: "self_replied"}, h.Service.owner(context.Background())))
