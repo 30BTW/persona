@@ -1233,7 +1233,7 @@ func TestRolePipelineCrossRuntimeReworkReusesTheExistingWorktree(t *testing.T) {
 	s.dispatchRoleStage(t.Context(), cur, mustRolePipeline(t, s, todo.ID))
 	waitFor(t, "the rework's fresh writable Stage 1 Agent", func() bool {
 		active, linked := rolePipelineAgent(todoNow(s, todo.ID))
-		return linked && active.SessionID != "s2" && active.Agent == "claude"
+		return linked && active.SessionID != "s2" && active.Agent == "claude" && !slices.ContainsFunc(todoNow(s, todo.ID).Agents, func(a TodoAgent) bool { return a.SessionID == "s2" && a.ReleasedAt == nil })
 	})
 	if len(f.worktrees) != 0 {
 		t.Fatalf("rework created a nested worktree: %+v", f.worktrees)

@@ -113,7 +113,7 @@ describe("rewindActions", () => {
       run: async (...a) => void got.push(a),
     });
     const [, choice] = rewind.children as { key: string; label: string; detail?: string; confirm?: string; danger?: boolean; onSelect: () => Promise<unknown> }[];
-    expect(choice.key).toBe("rewind-checkpoint");
+    expect(choice.key).toBe("rewind-code");
     expect(choice.label).toBe("回退代码和对话（检查点）");
     expect(choice.detail).toBe("第 1 回合 · 2 个文件有改动");
     expect(choice.confirm).toBe("回退对话并从这一回合的检查点恢复文件？会先写入安全快照。");
