@@ -51,7 +51,7 @@ export function InboxExternalSourceDialog({ item, source, onClose }: {
 }
 
 // A dialog's error under its controls.
-const ERROR = "mt-2 text-[12px] text-red";
+const ERROR = "mt-2 text-label text-red";
 
 export function draftTitle(it: InboxItem): string {
   if (it.moment) return t("inbox-inboxdialogs.title_moment");
@@ -469,7 +469,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
         <div id="draft-panel-quick">
           {agentText && agent && (agent.note || agent.session_id) && (
             <div className={cx(NOTE, "mb-3 px-3 py-2.5")}>
-              {agent.note && <p className="text-[12px] leading-relaxed text-ink-2"><Spark />{agent.note}</p>}
+              {agent.note && <p className="text-label leading-relaxed text-ink-2"><Spark />{agent.note}</p>}
               {mid && sid && (
                 <button
                   type="button"
@@ -477,7 +477,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
                     onClose();
                     openInboxConversation(mid, sid, item.manager);
                   }}
-                  className="mt-1.5 flex items-center gap-1 text-[12px] font-medium whitespace-nowrap text-accent-ink hover:underline"
+                  className="mt-1.5 flex items-center gap-1 text-label font-medium whitespace-nowrap text-accent-ink hover:underline"
                 >
                   <Icon name="list" size={12} stroke={2.2} />
                   {t("inbox-inboxdialogs.view_process")}
@@ -487,11 +487,11 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
           )}
           {proposed.length > 0 && (
             <div className="mb-3">
-              <p className="mb-1 text-[11.5px] font-medium text-ink-3">{t("inbox-inboxdialogs.changes_on_send")}</p>
+              <p className="mb-1 text-submeta font-medium text-ink-3">{t("inbox-inboxdialogs.changes_on_send")}</p>
               {proposed.map((c) => {
                 const on = !dropped.includes(docChangeKey(c));
                 return (
-                  <label key={docChangeKey(c)} className="flex cursor-pointer items-center gap-2 py-1 text-[12.5px] text-ink">
+                  <label key={docChangeKey(c)} className="flex cursor-pointer items-center gap-2 py-1 text-tree-row text-ink">
                     <input
                       type="checkbox"
                       checked={on}
@@ -505,7 +505,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
             </div>
           )}
           {eligibleSenders && <OutboundSenderPicker selection={sender} tone={tone} className="mb-3" />}
-          {replyNote && <p className="mb-2 text-[11.5px] leading-relaxed text-ink-3">{replyNote}</p>}
+          {replyNote && <p className="mb-2 text-submeta leading-relaxed text-ink-3">{replyNote}</p>}
           <div className="relative">
             <textarea
               ref={box}
@@ -536,7 +536,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
               onChange={(e) => setInstruction(e.target.value)}
               placeholder={t("inbox-inboxdialogs.instruction_placeholder")}
               aria-label={t("inbox-inboxdialogs.instruction_label")}
-              className="h-8 min-w-0 flex-1 rounded-control bg-field px-3 text-[12.5px] text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]"
+              className="h-8 min-w-0 flex-1 rounded-control bg-field px-3 text-tree-row text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]"
             />
             <Button type="submit" tone="secondary" icon="retry" busy={loading}>{t("inbox-inboxdialogs.rewrite")}</Button>
           </form>
@@ -679,7 +679,7 @@ export function HandOffDialog({ item, page, onClose, presets = HANDOFF_PRESETS }
       width={520}
       footer={
         <>
-          <label className="mr-auto flex cursor-pointer items-center gap-2 text-[12.5px] whitespace-nowrap text-ink-2">
+          <label className="mr-auto flex cursor-pointer items-center gap-2 text-tree-row whitespace-nowrap text-ink-2">
             <input
               type="checkbox"
               checked={markDone}
@@ -693,7 +693,7 @@ export function HandOffDialog({ item, page, onClose, presets = HANDOFF_PRESETS }
         </>
       }
     >
-      <p className="mb-1.5 text-[12px] font-medium text-ink-2">{t("inbox-inboxdialogs.ask_label")}</p>
+      <p className="mb-1.5 text-label font-medium text-ink-2">{t("inbox-inboxdialogs.ask_label")}</p>
       <textarea
         value={ask}
         onChange={(e) => setAsk(e.target.value)}
@@ -707,17 +707,17 @@ export function HandOffDialog({ item, page, onClose, presets = HANDOFF_PRESETS }
         rows={3}
         placeholder={presets[0] || HANDOFF_PRESETS[0]}
         aria-label={t("inbox-inboxdialogs.ask_label")}
-        className="block w-full resize-none rounded-control bg-field px-3 py-2 text-[13px] leading-relaxed text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]"
+        className="block w-full resize-none rounded-control bg-field px-3 py-2 text-meta leading-relaxed text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]"
       />
       <div className="mt-2 flex flex-wrap gap-1.5">
         {presets.map((p) => (
-          <button key={p} type="button" onClick={() => setAsk(p)} className={cx("h-6.5 max-w-full truncate rounded-full px-2.5 text-[11.5px] whitespace-nowrap transition-colors", ask === p ? "bg-ink text-surface" : "bg-field text-ink-2 hover:bg-hover-2 hover:text-ink")}>
+          <button key={p} type="button" onClick={() => setAsk(p)} className={cx("h-6.5 max-w-full truncate rounded-full px-2.5 text-submeta whitespace-nowrap transition-colors", ask === p ? "bg-ink text-surface" : "bg-field text-ink-2 hover:bg-hover-2 hover:text-ink")}>
             {p}
           </button>
         ))}
       </div>
 
-      <p className="mt-4 mb-1.5 text-[12px] font-medium text-ink-2">{t("inbox-inboxdialogs.target_label")}</p>
+      <p className="mt-4 mb-1.5 text-label font-medium text-ink-2">{t("inbox-inboxdialogs.target_label")}</p>
       <div role="radiogroup" aria-label={t("inbox-inboxdialogs.target_label")} className="max-h-[300px] divide-y divide-line overflow-y-auto rounded-card bg-surface shadow-card">
         <Target on={selected(main)} badge={isLast(main) && <LastTime />} onPick={() => setTarget(main)} title={t("inbox-inboxdialogs.target_main")} sub={t("inbox-inboxdialogs.target_main_sub")} icon={<span className="flex size-6 items-center justify-center rounded-[7px] bg-accent-tint text-accent-ink"><Icon name="spark" size={12} /></span>} />
         <Target on={selected(fresh)} badge={isLast(fresh) && <LastTime />} onPick={() => setTarget(fresh)} title={t("inbox-inboxdialogs.target_persona")} sub={t("inbox-inboxdialogs.target_persona_sub")} icon={<span className="flex size-6 items-center justify-center rounded-[7px] bg-field text-ink-2"><Icon name="compose" size={12} /></span>} />
@@ -736,7 +736,7 @@ export function HandOffDialog({ item, page, onClose, presets = HANDOFF_PRESETS }
         <button type="button" onClick={() => void startNewAgent()} disabled={busy || opening} data-testid="handoff-new-agent" className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-hover disabled:opacity-60">
           <span className="flex size-6 items-center justify-center rounded-[7px] bg-field text-ink-2"><Icon name="plus" size={12} /></span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] text-ink">{t("inbox-inboxdialogs.target_new_agent")}</span>
+            <span className="block truncate text-meta text-ink">{t("inbox-inboxdialogs.target_new_agent")}</span>
             <span className={TARGET_SUB}>{t("inbox-inboxdialogs.target_new_agent_sub")}</span>
           </span>
           {opening ? <Spinner size={13} /> : <Icon name="chevronRight" size={13} className="shrink-0 text-ink-3" />}

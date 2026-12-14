@@ -99,16 +99,16 @@ export function PolicyDialog({ target, onClose }: { target: PolicyTarget; onClos
         <div className="py-2"><Loading /></div>
       ) : (
         <div className="flex flex-col gap-4">
-          <p className="text-[12.5px] leading-relaxed text-ink-3">{t("inbox-policydialog.intro", { what: muteLine({ ...target.option, id: "", source: target.source, source_name: target.item?.account_name || policy?.source_name }) })}</p>
+          <p className="text-tree-row leading-relaxed text-ink-3">{t("inbox-policydialog.intro", { what: muteLine({ ...target.option, id: "", source: target.source, source_name: target.item?.account_name || policy?.source_name }) })}</p>
           {Notice && <Notice manager={ownerOf(target) ?? defaultManager} onNavigate={onClose} />}
           <div className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-medium text-ink-2">{t("inbox-policydialog.tier")}</span>
+            <span className="text-label font-medium text-ink-2">{t("inbox-policydialog.tier")}</span>
             <Segmented label={t("inbox-policydialog.tier")} value={tier} onChange={setTier} options={TIERS.map((v) => ({ v, label: policyTierName(v) }))} compact wrap />
           </div>
           <div className="flex flex-col gap-1.5">
-            <span className="text-[12px] font-medium text-ink-2">{t("inbox-policydialog.twin")}</span>
+            <span className="text-label font-medium text-ink-2">{t("inbox-policydialog.twin")}</span>
             <Segmented label={t("inbox-policydialog.twin")} value={twin} onChange={setTwin} options={TWINS.map((v) => ({ v, label: policyTwinName(v) }))} compact wrap />
-            <p className="text-[11.5px] leading-relaxed text-ink-3">{t("inbox-policydialog.twin_note")}</p>
+            <p className="text-submeta leading-relaxed text-ink-3">{t("inbox-policydialog.twin_note")}</p>
           </div>
           <div className="flex flex-col gap-1.5">
             <span className="text-label font-medium text-ink-2">{t("inbox-policydialog.auto_agent")}</span>
@@ -171,8 +171,8 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
       <li key={key} data-policy={p.id} className="flex items-center gap-3 rounded-control px-1 py-2 hover:bg-hover">
         <Icon name="target" size={14} className="shrink-0 text-ink-3" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] text-ink" title={p.name}>{p.name}</span>
-          <span className="mt-0.5 block truncate text-[11.5px] text-ink-3">{[muteLine(p), policySummary(p)].filter(Boolean).join(" · ")}</span>
+          <span className="block truncate text-meta text-ink" title={p.name}>{p.name}</span>
+          <span className="mt-0.5 block truncate text-submeta text-ink-3">{[muteLine(p), policySummary(p)].filter(Boolean).join(" · ")}</span>
         </span>
         <Button tone="quiet" disabled={busy !== null} onClick={() => openPolicyDialog({ option: p, source: p.source, policy: p })}>{t("inbox-policydialog.edit")}</Button>
         <Button tone="quiet" busy={busy === key} disabled={busy !== null && busy !== key} onClick={() => void remove(p)}>{t("inbox-policydialog.remove")}</Button>
@@ -185,7 +185,7 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
     <Dialog open onClose={onClose} title={t("inbox-policydialog.rules")} width={440} footer={<Button tone="primary" onClick={onClose}>{t("inbox-policydialog.close")}</Button>}>
       {failed ? (
         <div className="flex flex-col items-start gap-2">
-          <p className="text-[12.5px] break-words text-red">{t("inbox-policydialog.load_failed", { error: failed })}</p>
+          <p className="text-tree-row break-words text-red">{t("inbox-policydialog.load_failed", { error: failed })}</p>
           <Button tone="secondary" icon="retry" onClick={load}>{t("inbox-policydialog.retry")}</Button>
         </div>
       ) : (managers ? !groups : !list) ? (
@@ -196,13 +196,13 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
             <Icon name="target" size={17} />
           </span>
           <p className="text-[13.5px] font-medium text-ink">{t("inbox-policydialog.empty_title")}</p>
-          <p className="max-w-[300px] text-[12.5px] leading-relaxed text-ink-3">{t("inbox-policydialog.empty_hint")}</p>
+          <p className="max-w-[300px] text-tree-row leading-relaxed text-ink-3">{t("inbox-policydialog.empty_hint")}</p>
         </div>
       ) : shownGroups ? (
         shownGroups.map((g) => (
           <section key={g.manager.id} data-rules-manager={g.manager.id} className="mb-2">
             {g.error ? (
-              <p className="px-1 py-1.5 text-[12px] break-words text-ink-3">{g.manager.online ? t("inbox-policydialog.load_failed", { error: g.error }) : t("inbox-policydialog.rules_offline")}</p>
+              <p className="px-1 py-1.5 text-label break-words text-ink-3">{g.manager.online ? t("inbox-policydialog.load_failed", { error: g.error }) : t("inbox-policydialog.rules_offline")}</p>
             ) : (
               <ul className="-mx-1 flex flex-col">{g.rules!.map(row)}</ul>
             )}

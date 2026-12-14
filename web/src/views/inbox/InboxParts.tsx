@@ -253,7 +253,7 @@ export function Chip({ on, onClick, children, title }: { on: boolean; onClick: (
       title={title}
       aria-pressed={on}
       onClick={onClick}
-      className={cx("h-7 min-w-0 max-w-full overflow-hidden text-ellipsis rounded-control px-2.5 text-[12px] whitespace-nowrap transition-colors duration-150", on ? "bg-ink font-medium text-surface" : "bg-surface text-ink-2 shadow-btn hover:bg-hover hover:text-ink")}
+      className={cx("h-7 min-w-0 max-w-full overflow-hidden text-ellipsis rounded-control px-2.5 text-label whitespace-nowrap transition-colors duration-150", on ? "bg-ink font-medium text-surface" : "bg-surface text-ink-2 shadow-btn hover:bg-hover hover:text-ink")}
     >
       {children}
     </button>
@@ -290,12 +290,12 @@ export function DraftCard({ it, onEdit, onSend }: { it: InboxItem; onEdit: () =>
   const edited = (kept !== undefined && kept.trim() !== draft.trim()) || dropped.length > 0;
   return (
     <div className="rounded-[10px] bg-inset p-3 shadow-hairline">
-      <p className="flex items-center text-[11.5px] font-medium text-accent-ink">
+      <p className="flex items-center text-submeta font-medium text-accent-ink">
         <Spark />
         {t("inbox-inboxparts.draft_title")}
         {edited && <span data-draft-edited className="ml-1.5 font-normal whitespace-nowrap text-ink-3">{t("inbox-inboxparts.draft_edited")}</span>}
       </p>
-      <p ref={textRef} className={cx("mt-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-ink", !open && "line-clamp-4")} data-draft-text>{text}</p>
+      <p ref={textRef} className={cx("mt-1.5 text-tree-row leading-relaxed whitespace-pre-wrap text-ink", !open && "line-clamp-4")} data-draft-text>{text}</p>
       {long && (
         // ui-placement-ok: expands or collapses the draft reply preview
         <button
@@ -306,13 +306,13 @@ export function DraftCard({ it, onEdit, onSend }: { it: InboxItem; onEdit: () =>
             setOpen((o) => !o);
           }}
           aria-expanded={open}
-          className="-ml-1 mt-0.5 rounded-[6px] px-1 text-[12px] font-medium whitespace-nowrap text-ink-3 transition-colors hover:bg-hover-2 hover:text-ink-2"
+          className="-ml-1 mt-0.5 rounded-[6px] px-1 text-label font-medium whitespace-nowrap text-ink-3 transition-colors hover:bg-hover-2 hover:text-ink-2"
         >
           {open ? t("inbox-inboxparts.draft_collapse") : t("inbox-inboxparts.draft_expand")}
         </button>
       )}
       {changes.map((c) => (
-        <p key={docChangeKey(c)} className="mt-1 flex items-center gap-1.5 truncate text-[11.5px] text-ink-2">
+        <p key={docChangeKey(c)} className="mt-1 flex items-center gap-1.5 truncate text-submeta text-ink-2">
           <Icon name="chevronRight" size={11} stroke={2.4} className="shrink-0 text-ink-3" />
           <span className="truncate">{docChangeLine(c, it.doc)}</span>
         </p>
@@ -331,7 +331,7 @@ export function DraftCard({ it, onEdit, onSend }: { it: InboxItem; onEdit: () =>
 export function AgentWorking({ it }: { it: InboxItem }) {
   const queued = it.agent?.state === "queued";
   return (
-    <p className="flex min-w-0 items-center gap-2 text-[11.5px] text-ink-2">
+    <p className="flex min-w-0 items-center gap-2 text-submeta text-ink-2">
       <Spinner size={11} />
       <span className="truncate">{queued ? t("inbox-inboxparts.agent_queued") : it.agent?.task ? t("inbox-inboxparts.agent_working_task", { task: it.agent.task }) : t("inbox-inboxparts.agent_working")}</span>
     </p>
@@ -370,7 +370,7 @@ export function StatusMenu({ it, row, status, showName }: { it: InboxItem; row: 
         }}
         disabled={moving || isDone(it)}
         aria-label={t("inbox-inboxparts.status_change", { name: status.name, value })}
-        className="inline-flex h-6 max-w-full shrink-0 items-center gap-1.5 rounded-full px-2 text-[11.5px] font-medium whitespace-nowrap text-ink transition-[filter] enabled:hover:brightness-95 disabled:opacity-60 dark:enabled:hover:brightness-110"
+        className="inline-flex h-6 max-w-full shrink-0 items-center gap-1.5 rounded-full px-2 text-submeta font-medium whitespace-nowrap text-ink transition-[filter] enabled:hover:brightness-95 disabled:opacity-60 dark:enabled:hover:brightness-110"
         style={{ background: color ? tint(color, 30) : "var(--field)" }}
       >
         {moving ? <Spinner size={9} /> : <span className="size-1.5 shrink-0 rounded-full" style={{ background: color ? `color-mix(in srgb, ${color} 75%, var(--ink))` : "var(--ink-3)" }} />}

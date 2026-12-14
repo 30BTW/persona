@@ -232,7 +232,7 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
   if (!item) {
     return (
       <div className="flex h-full items-center justify-center p-6">
-        {loaded ? <p className="text-[13px] text-ink-3">{t("inbox-inboxdetail.gone")}</p> : <Loading />}
+        {loaded ? <p className="text-meta text-ink-3">{t("inbox-inboxdetail.gone")}</p> : <Loading />}
       </div>
     );
   }
@@ -395,7 +395,7 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
                     time right after where it came from, "Lark · DM · 3 hours ago": the words take only their width, so the
                     time no longer sits at the far end as a stray " · 3 hours ago" (audit item 60), and on a narrow screen the
                     words are cut before it, which stays whole */}
-                <p className="mt-0.5 flex min-w-0 items-center text-[12px] text-ink-3" data-detail-meta>
+                <p className="mt-0.5 flex min-w-0 items-center text-label text-ink-3" data-detail-meta>
                   <span className="min-w-0 truncate">{detailMeta}</span>
                   {!item.where && when(item.updated_at) && <span className="shrink-0 whitespace-pre">{detailMeta && " · "}<When at={item.updated_at} /></span>}
                   {sourceToggle}
@@ -481,7 +481,7 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
             </div>
             <InboxTaskLinks item={item} scope={workScope} onRouteClick={openTaskLinkFromInbox} />
             {item.summary && !showEvent && (
-              <p className="mt-3 text-[13px] leading-relaxed text-ink">
+              <p className="mt-3 text-meta leading-relaxed text-ink">
                 <Spark />
                 {lineSummary(item)}
               </p>
@@ -523,7 +523,7 @@ export function DetailPlaceholder() {
         <Icon name="inbox" size={18} />
       </span>
       <p className="text-[13.5px] font-medium text-ink">{t("inbox-inboxdetail.placeholder_title")}</p>
-      <p className="text-[12.5px] text-ink-3">{t("inbox-inboxdetail.placeholder_hint")}</p>
+      <p className="text-tree-row text-ink-3">{t("inbox-inboxdetail.placeholder_hint")}</p>
     </div>
   );
 }

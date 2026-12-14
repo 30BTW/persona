@@ -28,7 +28,7 @@ export function FolderBar({ items, folder, onPick, className = "mt-2.5" }: { ite
   const subfolders = useSidewaysRow();
   return (
     <nav aria-label={t("inbox-folders.bar")} className={className} data-folder-bar data-ui-placement="core/inbox.folders">
-      <ol className="flex min-w-0 flex-wrap items-center gap-0.5 text-[12px]">
+      <ol className="flex min-w-0 flex-wrap items-center gap-0.5 text-label">
         <li className="flex items-center">
           {/* ui-placement-ok: clears the filter inside the projected folder bar */}
           <button type="button" onClick={() => onPick("")} aria-current={!folder ? "page" : undefined}
@@ -139,20 +139,20 @@ export function MoveFolderDialog({ item, onClose }: { item: InboxItem; onClose: 
           <Button tone="primary" icon="folder" busy={busy} disabled={!path} onClick={() => void move(path)}>{t("inbox-folders.move")}</Button>
         </>
       }>
-      <p className="mb-3 line-clamp-2 text-[12.5px] text-ink-2">{item.title}</p>
-      <label className="mb-1.5 block text-[12px] font-medium text-ink-2" htmlFor={`${listId}-path`}>{t("inbox-folders.path")}</label>
+      <p className="mb-3 line-clamp-2 text-tree-row text-ink-2">{item.title}</p>
+      <label className="mb-1.5 block text-label font-medium text-ink-2" htmlFor={`${listId}-path`}>{t("inbox-folders.path")}</label>
       <input id={`${listId}-path`} value={text} autoFocus spellCheck={false}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && !composing(e.nativeEvent) && path && void move(path)}
         placeholder={t("inbox-folders.path_placeholder")}
-        className="h-9 w-full rounded-control bg-surface px-3 text-[13px] text-ink shadow-btn outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]" />
-      <p className="mt-1.5 text-[11.5px] text-ink-3">{t("inbox-folders.path_hint")}</p>
+        className="h-9 w-full rounded-control bg-surface px-3 text-meta text-ink shadow-btn outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]" />
+      <p className="mt-1.5 text-submeta text-ink-3">{t("inbox-folders.path_hint")}</p>
       {suggestions.length > 0 && (
         <ul className="-mx-1 mt-2 flex flex-col" aria-label={t("inbox-folders.suggestions")}>
           {suggestions.map((f) => (
             <li key={f}>
               {/* ui-placement-ok: fills the destination in the move-to-folder dialog */}
-              <button type="button" onClick={() => setText(f)} className="flex w-full items-center gap-2 rounded-control px-1.5 py-1.5 text-left text-[12.5px] text-ink hover:bg-hover">
+              <button type="button" onClick={() => setText(f)} className="flex w-full items-center gap-2 rounded-control px-1.5 py-1.5 text-left text-tree-row text-ink hover:bg-hover">
                 <Icon name="folder" size={13} className="shrink-0 text-ink-3" />
                 <span className="min-w-0 truncate">{f}</span>
               </button>
@@ -208,16 +208,16 @@ export function FolderSettingsDialog({ onClose }: { onClose: () => void }) {
       }>
       <div className="flex items-start gap-3">
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] font-medium text-ink">{t("inbox-folders.auto_title")}</span>
-          <span id={`${id}-about`} className="mt-0.5 block text-[12px] leading-relaxed text-ink-3">{t("inbox-folders.auto_about")}</span>
+          <span className="block text-meta font-medium text-ink">{t("inbox-folders.auto_title")}</span>
+          <span id={`${id}-about`} className="mt-0.5 block text-label leading-relaxed text-ink-3">{t("inbox-folders.auto_about")}</span>
         </span>
         <Switch on={enabled} onChange={setEnabled} disabled={!settings} label={t("inbox-folders.auto_title")} describedBy={`${id}-about`} />
       </div>
-      <label className="mt-4 mb-1.5 block text-[12px] font-medium text-ink-2" htmlFor={`${id}-rules`}>{t("inbox-folders.rules")}</label>
+      <label className="mt-4 mb-1.5 block text-label font-medium text-ink-2" htmlFor={`${id}-rules`}>{t("inbox-folders.rules")}</label>
       <textarea id={`${id}-rules`} value={rules} onChange={(e) => setRules(e.target.value)} rows={4} disabled={!settings}
         placeholder={t("inbox-folders.rules_placeholder")}
-        className="w-full resize-y rounded-control bg-surface px-3 py-2 text-[13px] leading-relaxed text-ink shadow-btn outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]" />
-      <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-3">{t("inbox-folders.rules_hint")}</p>
+        className="w-full resize-y rounded-control bg-surface px-3 py-2 text-meta leading-relaxed text-ink shadow-btn outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]" />
+      <p className="mt-1.5 text-submeta leading-relaxed text-ink-3">{t("inbox-folders.rules_hint")}</p>
     </Dialog>
   );
 }
