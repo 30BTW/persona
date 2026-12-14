@@ -49,6 +49,7 @@ import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoState
+import persona.core.contracts.generated.TodoBoardDue
 import persona.core.contracts.generated.TodoLineKey
 import persona.core.contracts.generated.TodoListSection
 import persona.core.contracts.generated.TodoReason
@@ -264,10 +265,12 @@ private val TodoProjectedRow.awaitsClose: Boolean
         else legacyTriage[todo.id]?.section == TriageSection.Check
     )
 
-/** Emits server-authoritative `todo_view` sections (and optional Direction grouping) into [LazyColumn]. */
+/** Emits server-authoritative `todo_view` sections (and optional Due date or Direction grouping) into [LazyColumn]. */
 internal fun LazyListScope.todoViewListSections(
     projection: TodoViewProjection,
     tree: DirectionTree?,
+    boardDue: TodoBoardDue? = null,
+    narrowed: Boolean = false,
     listSort: TodoListSort,
     zone: ZoneId,
     forceOpenSections: Boolean,
@@ -291,12 +294,38 @@ internal fun LazyListScope.todoViewListSections(
     history: TodoHistoryControls? = null,
     unfilteredDoneCount: Int? = null,
 ) {
-    val directionRows = if (tree == null) emptyList() else {
+    val drawnDueIds = if (boardDue != null) {
+        val needsYouRows = sortedProjectedRows(projection.rows(TodoListSection.NeedsYou), listSort, zone)
+        todoDueNeedsYouSection(projectedNeedsYouEntries(needsYouRows), onOpenTodo = onOpenTodo)
+        todoViewDueSections(
+            due = boardDue,
+            projection = projection,
+            narrowed = narrowed,
+            forceOpenSections = forceOpenSections,
+            toggled = toggled,
+            onToggleSection = onToggleSection,
+            sessionLookup = sessionLookup,
+            machines = machines,
+            cards = cards,
+            pendingCards = pendingCards,
+            activeParentIds = activeParentIds,
+            now = now,
+            seenOn = seenOn,
+            onOpenTodo = onOpenTodo,
+            onDone = onDone,
+            onSwipeDone = onSwipeDone,
+            onRestore = onRestore,
+            onSeen = onSeen,
+            bulk = bulk,
+        )
+    } else emptySet()
+
+    val directionRows = if (boardDue != null || tree == null) emptyList() else {
         val placed = projection.sections.values.flatten()
             .flatMap { row -> row.members.map { member -> member.id to row } }.toMap()
         tree.todoRows(placed) { row -> row.section == TodoListSection.Done }
     }
-    if (tree != null) {
+    if (boardDue == null && tree != null) {
         for ((direction, rows) in directionRows) {
             val foldKey = directionFoldKey(direction.id)
             val folded = !forceOpenSections && (foldKey in toggled)
@@ -349,8 +378,14 @@ internal fun LazyListScope.todoViewListSections(
         }
     }
 
-    val rest = projection.without(directionRows.flatMap { (_, rows) -> rows.flatMap { r -> r.members.map { it.id } } }.toSet())
-    for ((section, check) in todoViewSectionOrder) {
+    val omittedIds = if (boardDue != null) drawnDueIds else directionRows.flatMap { (_, rows) -> rows.flatMap { r -> r.members.map { it.id } } }.toSet()
+    val rest = projection.without(omittedIds)
+    val sectionsToDraw = if (boardDue != null) {
+        // Under By due date, Someday (not open, so in no due bucket) stays folded below the buckets,
+        // and Done / Cancelled stay in the same position as the other groupings (#23786).
+        listOf(TodoListSection.Someday to false, TodoListSection.Done to false)
+    } else todoViewSectionOrder
+    for ((section, check) in sectionsToDraw) {
         val sectionRows = rest.rows(section)
         val rows = sortedProjectedRows(
             if (section == TodoListSection.Todo) sectionRows.filter { it.awaitsClose == check } else sectionRows,

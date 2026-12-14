@@ -52,6 +52,7 @@ internal class TodoListPrefs(context: Context) {
 
 internal val TodoListGrouping.title: String @Composable get() = stringResource(when (this) {
     TodoListGrouping.Status -> R.string.agents_todos_group_status
+    TodoListGrouping.DueDate -> R.string.agents_todos_group_due
     TodoListGrouping.Direction -> R.string.agents_todos_group_direction
 })
 
@@ -79,8 +80,9 @@ internal val TodoListFilter.emptyTitle: String @Composable get() = stringResourc
 
 /**
  * The list's controls at the end of the List | Calendar row: "This week ×" while a filter is on (a tap clears it), then
- * the filter button, filled while the filter or the sort is not the default. Its menu: Show (each choice with how many
- * it would show, [counts]) and Sort by; with [onGrouping] (a hub with the direction tree, #4352) Group by first: Status | Pinned.
+ * the filter button, filled while the filter, sort, or grouping is not the default. Its menu: Group by (when more than
+ * one grouping is offered by the hub, e.g. Status | Due date | Pinned), Show (each choice with how many it would show,
+ * [counts]), and Sort by.
  */
 @Composable
 internal fun TodoListControls(
@@ -92,6 +94,7 @@ internal fun TodoListControls(
     modifier: Modifier = Modifier,
     grouping: TodoListGrouping = TodoListGrouping.Status,
     onGrouping: ((TodoListGrouping) -> Unit)? = null,
+    availableGroupings: List<TodoListGrouping> = TodoListGrouping.entries,
 ) {
     var open by remember { mutableStateOf(false) }
     val active = filter != TodoListFilter.All || sort != TodoListSort.Recent || grouping != TodoListGrouping.Status
@@ -105,7 +108,7 @@ internal fun TodoListControls(
             JIconButton(PhIcons.FunnelSimple, stringResource(R.string.agents_todos_filter_button), { open = true }, selected = active,
                 tint = if (active) PersonaTheme.palette.accent else null, modifier = Modifier.testTag("todos-filter"))
             val groupBy = stringResource(R.string.agents_todos_group_by)
-            val groupings = if (onGrouping == null) emptyList() else TodoListGrouping.entries.mapIndexed { i, g ->
+            val groupings = if (onGrouping == null || availableGroupings.size <= 1) emptyList() else availableGroupings.mapIndexed { i, g ->
                 JAction(g.title, checked = g == grouping, section = if (i == 0) groupBy else null) { onGrouping(g) }
             }
             val show = stringResource(R.string.agents_todos_filter_show)

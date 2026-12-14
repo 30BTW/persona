@@ -70,19 +70,27 @@ internal fun formatBoardHours(hours: Double): String {
 }
 
 /**
- * Resolves the shown assistant's [TodoBoardProjection] from a [TodoBoardRead] envelope.
- * Mirrors Web `useTodoRead` (`web/src/lib/todo-owner-needs.ts`): when `boards_by_manager` is present,
- * selects `boardsByManager[shownManagerId]` without falling back to the multi-manager merged `board`.
+ * Resolves the shown assistant's [TodoBoardProjection] from a board response's top-level [board] and
+ * [boardsByManager] map. Mirrors Web `useTodoRead` (`web/src/lib/todo-owner-needs.ts`): when `boards_by_manager`
+ * is present, selects `boardsByManager[shownManagerId]` without falling back to the multi-manager merged `board`.
  */
-internal fun resolveTodoBoardProjection(read: TodoBoardRead?, shownManagerId: String?): TodoBoardProjection? {
-    if (read == null) return null
-    val byManager = read.boardsByManager
-    if (!byManager.isNullOrEmpty()) {
+internal fun resolveTodoBoardProjection(
+    board: TodoBoardProjection?,
+    boardsByManager: Map<String, TodoBoardProjection>?,
+    shownManagerId: String?,
+): TodoBoardProjection? {
+    if (!boardsByManager.isNullOrEmpty()) {
         val key = shownManagerId?.trim().orEmpty()
-        return if (key.isNotEmpty()) byManager[key] else null
+        return if (key.isNotEmpty()) boardsByManager[key] else null
     }
-    return read.board
+    return board
 }
+
+/**
+ * Resolves the shown assistant's [TodoBoardProjection] from a [TodoBoardRead] envelope.
+ */
+internal fun resolveTodoBoardProjection(read: TodoBoardRead?, shownManagerId: String?): TodoBoardProjection? =
+    read?.let { resolveTodoBoardProjection(it.board, it.boardsByManager, shownManagerId) }
 
 internal data class TodoBoardProgress(
     val at: Instant,

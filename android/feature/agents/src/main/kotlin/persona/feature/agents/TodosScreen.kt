@@ -60,6 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
+import persona.core.contracts.generated.TodoBoardDue
+import persona.core.contracts.generated.TodoBoardProjection
+import persona.core.domain.tasks.hasKnownDueBuckets
 import persona.core.domain.tasks.moveTo
 import persona.core.domain.tasks.TodoListFilter
 import persona.core.domain.tasks.TodoListSort
@@ -169,6 +172,8 @@ fun TodosScreen(
     directions: DirectionTree? = null,
     /** Computer display names for the task's lead-Agent metadata (#10904). */
     machines: List<Machine> = emptyList(),
+    /** Optional server-owned board projection (used by tests/previews without a [TasksStore]); null reads from [tasks]. */
+    board: TodoBoardProjection? = null,
 ) {
     val (pendingCards, cards) = remember(pending) { indexPendingCards(pending) to pending.ownerPendingCards().firstBySession() }
     var query by rememberSaveable { mutableStateOf("") }
@@ -196,10 +201,27 @@ fun TodosScreen(
     var listSort by remember(listPrefs) { mutableStateOf(listPrefs.sort) }
     val setFilter = { f: TodoListFilter -> listFilter = f; listPrefs.filter = f }
     val setSort = { o: TodoListSort -> listSort = o; listPrefs.sort = o }
-    // Status | Direction (#4352), kept on this device; by direction only while the hub has the tree.
+    // Status | Due date | Direction (#4352, #23786), kept on this device without overwriting when a hub lacks a capability.
+    val todoMetadata = tasks?.todoListMetadata?.collectAsState()?.value
+    val activeBoard = board ?: resolveTodoBoardProjection(
+        board = todoMetadata?.board,
+        boardsByManager = todoMetadata?.boardsByManager,
+        shownManagerId = assistant?.id,
+    )
+    val boardDue = activeBoard?.due?.takeIf(::hasKnownDueBuckets)
+    val hasDirections = directions != null
+    val hasDue = boardDue != null
+    val offeredGroupings = remember(hasDirections, hasDue) {
+        TodoListGrouping.offered(hasDirections = hasDirections, hasDue = hasDue)
+    }
     var listGrouping by remember(listPrefs) { mutableStateOf(listPrefs.grouping) }
     val setGrouping = { g: TodoListGrouping -> listGrouping = g; listPrefs.grouping = g }
-    val grouping = if (directions == null) TodoListGrouping.Status else listGrouping
+    val grouping = TodoListGrouping.resolve(listGrouping, hasDirections = hasDirections, hasDue = hasDue)
+    TodoDueBoundaryRefreshEffect(
+        active = view == TodosView.List && grouping == TodoListGrouping.DueDate && boardDue != null,
+        boundary = boardDue?.nextBoundary,
+        tasks = tasks,
+    )
     val history = todoHistoryControls(tasks, assistant)
     val boardController = rememberTodoBoardController(
         context = context,
@@ -239,8 +261,18 @@ fun TodosScreen(
             modifier = modifier,
             mode = calendarMode,
             onMode = setCalendarMode,
-            listControls = { TodoListControls(listFilter, listSort, counts, setFilter, setSort,
-                grouping = grouping, onGrouping = setGrouping.takeIf { directions != null }) },
+            listControls = {
+                TodoListControls(
+                    filter = listFilter,
+                    sort = listSort,
+                    counts = counts,
+                    onFilter = setFilter,
+                    onSort = setSort,
+                    grouping = grouping,
+                    onGrouping = setGrouping.takeIf { offeredGroupings.size > 1 },
+                    availableGroupings = offeredGroupings,
+                )
+            },
         )
     }
 
@@ -528,9 +560,13 @@ fun TodosScreen(
                     )
                 }
             } else if (projection.useView) {
+                val activeDue = boardDue.takeIf { grouping == TodoListGrouping.DueDate }
+                val narrowed = query.isNotBlank() || listFilter != TodoListFilter.All
                 todoViewListSections(
                     projection = projection,
                     tree = directions?.takeIf { grouping == TodoListGrouping.Direction },
+                    boardDue = activeDue,
+                    narrowed = narrowed,
                     listSort = listSort,
                     zone = zone,
                     forceOpenSections = query.isNotBlank(),
@@ -555,9 +591,14 @@ fun TodosScreen(
                     unfilteredDoneCount = unfilteredDoneCount,
                 )
             } else {
+                val activeDue = boardDue.takeIf { grouping == TodoListGrouping.DueDate }
+                val narrowed = query.isNotBlank() || listFilter != TodoListFilter.All
                 todoLegacyListSections(
                     triaged = triaged,
                     tree = directions?.takeIf { grouping == TodoListGrouping.Direction },
+                    boardDue = activeDue,
+                    narrowed = narrowed,
+                    forceOpenSections = query.isNotBlank(),
                     listSort = listSort,
                     zone = zone,
                     toggled = toggled,
@@ -588,6 +629,9 @@ fun TodosScreen(
 private fun LazyListScope.todoLegacyListSections(
     triaged: TriageResult,
     tree: DirectionTree?,
+    boardDue: TodoBoardDue? = null,
+    narrowed: Boolean = false,
+    forceOpenSections: Boolean = false,
     listSort: TodoListSort,
     zone: ZoneId,
     toggled: List<String>,
@@ -609,12 +653,42 @@ private fun LazyListScope.todoLegacyListSections(
     bulk: TodoBulkState? = null,
     history: TodoHistoryControls? = null,
 ) {
-    val directionRows = if (tree == null) emptyList() else {
+    val drawnDueIds = if (boardDue != null) {
+        val needsYouEntries = sortedRows(triaged.rows(TriageSection.Waiting), listSort, zone)
+            .flatMap { it.members }
+            .map { todo ->
+                val (subtitle, danger) = dueNeedsYouSubtitle(todo)
+                TodoDueNeedsYouEntry(todo = todo, subtitle = subtitle, isDanger = danger)
+            }
+        todoDueNeedsYouSection(needsYouEntries, onOpenTodo = onOpenTodo)
+        todoLegacyDueSections(
+            due = boardDue,
+            triaged = triaged,
+            narrowed = narrowed,
+            forceOpenSections = forceOpenSections,
+            toggled = toggled,
+            onToggleSection = onToggleSection,
+            sessionLookup = sessionLookup,
+            machines = machines,
+            cards = cards,
+            pendingCards = pendingCards,
+            activeParentIds = activeParentIds,
+            now = now,
+            seenOn = seenOn,
+            onOpenTodo = onOpenTodo,
+            onDone = onDone,
+            onSwipeDone = onSwipeDone,
+            onRestore = onRestore,
+            onSeen = onSeen,
+            bulk = bulk,
+        )
+    } else emptySet()
+    val directionRows = if (boardDue != null || tree == null) emptyList() else {
         val placed = triaged.sections.values.flatten()
             .flatMap { group -> group.members.map { member -> member.id to (member to group.triage.getValue(member.id)) } }.toMap()
         tree.todoRows(placed) { (_, triage) -> triage.section == TriageSection.Done || triage.section == TriageSection.Cancelled }
     }
-    if (tree != null) {
+    if (boardDue == null && tree != null) {
         for ((direction, rows) in directionRows) {
             val foldKey = directionFoldKey(direction.id)
             val folded = foldKey in toggled
@@ -664,13 +738,17 @@ private fun LazyListScope.todoLegacyListSections(
     }
     // The to-dos the tree does not list (shelved ones, Completed, any other the hub leaves out) keep their
     // status sections after the directions, so grouping by direction hides none of them.
-    val rest = triaged.without(directionRows.flatMap { (_, rows) -> rows.map { it.first.id } }.toSet())
+    val omittedIds = if (boardDue != null) drawnDueIds else directionRows.flatMap { (_, rows) -> rows.map { it.first.id } }.toSet()
+    val rest = triaged.without(omittedIds)
+    val sectionsToDraw = if (boardDue != null) {
+        listOf(TriageSection.Shelved, TriageSection.Done, TriageSection.Cancelled)
+    } else TriageSection.entries
     // No "N open · N shelved · N done" line: each section title carries its count (#3712).
-    for (section in TriageSection.entries) {
+    for (section in sectionsToDraw) {
         val rows = sortedRows(rest.rows(section), listSort, zone)
         val closedHistory = history.takeIf { section == TriageSection.Done || section == TriageSection.Cancelled }
         if (rows.isEmpty() && closedHistory == null) continue
-        val folded = section.folded != (section.name in toggled)
+        val folded = !forceOpenSections && (section.folded != (section.name in toggled))
         val awaitingOnly = section == TriageSection.JustDone && rows.all { row ->
             row.members.all { row.triage.getValue(it.id).rule == TriageRule.FinishedUnseen }
         }
@@ -805,7 +883,7 @@ internal fun TodoRelatedLine(todo: Todo, triage: Triage, modifier: Modifier = Mo
  * plan), or a finished one's; PR to merge rows carry the PR and how long since it moved, Shelved rows a Restore.
  */
 @Composable
-private fun TodoTriageRow(
+internal fun TodoTriageRow(
     todo: Todo,
     triage: Triage,
     related: Int,

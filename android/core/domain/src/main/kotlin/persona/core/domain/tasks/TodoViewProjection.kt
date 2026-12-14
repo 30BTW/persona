@@ -298,6 +298,37 @@ data class TodoViewProjection(
             legacy = legacy.without(ids),
         )
     }
+
+    /**
+     * Indexes every projected to-do individually by its id, unmerging any legacy fallback group so callers that
+     * preserve hub-owned order (such as By due date) never nest or reorder members.
+     */
+    fun unmergedRowsById(): Map<String, TodoProjectedRow> {
+        val result = LinkedHashMap<String, TodoProjectedRow>()
+        for (row in sections.values.flatten()) {
+            for (member in row.members) {
+                if (member.id in result) continue
+                result[member.id] = if (member.id == row.todo.id) {
+                    if (row.members.size == 1) row else row.copy(key = member.id, members = listOf(member))
+                } else {
+                    val triage = row.legacyTriage[member.id]
+                    val (mappedSection, mappedInactive) = triage?.section?.toTodoListSection()
+                        ?: (row.section to row.inactive)
+                    row.copy(
+                        key = member.id,
+                        todo = member,
+                        section = mappedSection,
+                        closed = !member.checksAsOpen(triage),
+                        inactive = mappedInactive,
+                        last = triage?.last ?: row.last,
+                        members = listOf(member),
+                        legacyTriage = triage?.let { mapOf(member.id to it) } ?: emptyMap(),
+                    )
+                }
+            }
+        }
+        return result
+    }
 }
 
 /**

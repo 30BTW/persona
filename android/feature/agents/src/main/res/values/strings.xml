@@ -638,7 +638,11 @@
     <string name="agents_todos_sort_by">Sort by</string>
     <string name="agents_todos_group_by">Group by</string>
     <string name="agents_todos_group_status">Status</string>
+    <string name="agents_todos_group_due">Due date</string>
     <string name="agents_todos_group_direction">Pinned</string>
+    <string name="agents_todos_due_overdue">Overdue</string>
+    <string name="agents_todos_due_today">Today</string>
+    <string name="agents_todos_due_later">Later</string>
     <string name="agents_todos_filter_all">All</string>
     <string name="agents_todos_filter_no_due">No due date</string>
     <string name="agents_todos_filter_today">Today</string>

@@ -303,7 +303,15 @@ class HttpTasksApi internal constructor(
             closedNextCursor?.takeIf { closedHasMore != false && it.isNotBlank() }
                 ?.let { TodoHistoryCursor(null, it) },
         )
-        return TodoListSnapshot(todos, counts, sharedBlockers.orEmpty(), cursors, todoWriteSeq)
+        return TodoListSnapshot(
+            todos = todos,
+            counts = counts,
+            sharedBlockers = sharedBlockers.orEmpty(),
+            closedCursors = cursors,
+            todoWriteSeq = todoWriteSeq,
+            board = board,
+            boardsByManager = boardsByManager,
+        )
     }
 
     /** Preserve snapshot identity on an unchanged 304 for callers and [todoList]'s cache check. */

@@ -614,7 +614,11 @@
     <string name="agents_todos_sort_by">並べ替え</string>
     <string name="agents_todos_group_by">グループ化</string>
     <string name="agents_todos_group_status">状態</string>
+    <string name="agents_todos_group_due">期限</string>
     <string name="agents_todos_group_direction">常駐</string>
+    <string name="agents_todos_due_overdue">期限切れ</string>
+    <string name="agents_todos_due_today">今日</string>
+    <string name="agents_todos_due_later">今後</string>
     <string name="agents_todos_filter_all">すべて</string>
     <string name="agents_todos_filter_no_due">期限なし</string>
     <string name="agents_todos_filter_today">今日</string>

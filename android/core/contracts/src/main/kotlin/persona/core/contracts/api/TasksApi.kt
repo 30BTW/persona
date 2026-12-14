@@ -6,6 +6,7 @@ import persona.core.contracts.PushInterceptsResponse
 import persona.core.contracts.FeedResponse
 import persona.core.contracts.TaskPlan
 import persona.core.contracts.Todo
+import persona.core.contracts.generated.TodoBoardProjection
 import persona.core.contracts.generated.TodoCounts
 import persona.core.contracts.generated.TodoSharedBlocker
 
@@ -28,6 +29,10 @@ data class TodoListSnapshot(
     val closedCursors: List<TodoHistoryCursor> = emptyList(),
     /** Monotonic to-do write high-water mark; null from an older or mixed-manager hub. */
     val todoWriteSeq: Long? = null,
+    /** Server-owned v2 board projection carried on `GET /api/v1/todos`; null on older hubs. */
+    val board: TodoBoardProjection? = null,
+    /** Per-manager v2 board projections on multi-manager hubs; null on single-manager or older hubs. */
+    val boardsByManager: Map<String, TodoBoardProjection>? = null,
 )
 
 /** An opaque continuation belongs to the manager whose list supplied it. */

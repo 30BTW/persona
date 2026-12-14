@@ -48,6 +48,7 @@ import persona.core.contracts.TodoDecisionBatchResponse
 import persona.core.contracts.TodoDecisionBatchResult
 import persona.core.contracts.TODO_IMAGES_FEATURE
 import persona.core.contracts.TodoCausalTraceResponse
+import persona.core.contracts.generated.TodoBoardProjection
 import persona.core.contracts.generated.TodoBoardRead
 import persona.core.contracts.TodoDue
 import persona.core.contracts.TodoImageUpload
@@ -123,6 +124,8 @@ interface TodoCache {
 data class TodoListMetadata(
     val counts: TodoCounts? = null,
     val sharedBlockers: List<TodoSharedBlocker> = emptyList(),
+    val board: TodoBoardProjection? = null,
+    val boardsByManager: Map<String, TodoBoardProjection>? = null,
 )
 
 data class TodoHistoryState(
@@ -512,7 +515,12 @@ class TasksStore(
                         }
                     }
                     _todoWindow.value = shown
-                    _todoListMetadata.value = TodoListMetadata(snapshot.counts, snapshot.sharedBlockers)
+                    _todoListMetadata.value = TodoListMetadata(
+                        counts = snapshot.counts,
+                        sharedBlockers = snapshot.sharedBlockers,
+                        board = snapshot.board,
+                        boardsByManager = snapshot.boardsByManager,
+                    )
                     publishTodoHistory()
                     todosReady.value = true
                 }
