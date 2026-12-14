@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -80,6 +81,9 @@ type MigrationReceipt struct {
 // migration number is nonnegative. Its filename and historical renumbering use the ordinary namespace.
 const upgradePrefix = "upgrade:"
 const freshInstallReceiptID = "fresh-install"
+
+// IsFreshInstallReceipt identifies the synthetic baseline recorded by older fresh installs.
+func (r MigrationReceipt) IsFreshInstallReceipt() bool { return r.UnitID == freshInstallReceiptID }
 
 // MigrationLedger is a read snapshot of the database's ordinary migration records and controlled receipts.
 type MigrationLedger struct {
@@ -269,6 +273,15 @@ func (l MigrationLedger) RequireBaseline(tracks ...MigrationTrack) error {
 		}
 	}
 	return nil
+}
+
+// Receipts returns an independent copy in generation order, including any conflicting records.
+func (l MigrationLedger) Receipts(track MigrationTrack) []MigrationReceipt {
+	receipts := slices.Clone(l.receipts[track])
+	slices.SortFunc(receipts, func(a, b MigrationReceipt) int {
+		return cmp.Compare(a.Generation, b.Generation)
+	})
+	return receipts
 }
 
 // Receipt finds a unit's durable commit record in this snapshot.

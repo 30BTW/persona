@@ -16,6 +16,27 @@ import (
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 )
 
+func TestMigrationLedgerReceipts(t *testing.T) {
+	hub, manager := HubMigrationTrack(), ManagerMigrationTrack()
+	first := MigrationReceipt{hub, freshInstallReceiptID, 3}
+	next := MigrationReceipt{hub, "next", 4}
+	ledger := MigrationLedger{receipts: map[MigrationTrack][]MigrationReceipt{
+		hub:     {next, first},
+		manager: {{manager, "other", 2}},
+	}}
+	got := ledger.Receipts(hub)
+	if !slices.Equal(got, []MigrationReceipt{first, next}) || !got[0].IsFreshInstallReceipt() || got[1].IsFreshInstallReceipt() {
+		t.Fatalf("Hub receipts = %+v", got)
+	}
+	got[0].UnitID = "changed"
+	if !slices.Equal(ledger.receipts[hub], []MigrationReceipt{next, first}) {
+		t.Fatalf("reading or editing the copy changed the ledger: %+v", ledger.receipts[hub])
+	}
+	if len((MigrationLedger{}).Receipts(hub)) != 0 {
+		t.Fatal("empty ledger returned receipts")
+	}
+}
+
 func TestOpenUsesLedgerInSecondSearchPathSchema(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
