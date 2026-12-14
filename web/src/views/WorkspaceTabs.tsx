@@ -7,6 +7,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { standaloneOn } from "../core/module-host";
 import { t } from "../i18n";
+import type { AgentPhase } from "../lib/agent-view-wire";
 import { stateOf } from "../lib/format";
 import { taskChatAgents } from "../lib/handoff";
 import { executionMachineId } from "../lib/mesh";
@@ -29,7 +30,6 @@ const WorkspaceTabRow = lazy(() => loadRow().then((m) => ({ default: m.Workspace
 const SubjectPicker = lazy(() => loadRow().then((m) => ({ default: m.SubjectPicker })));
 
 type Fixed = Exclude<WorkspaceTab, "temp">;
-type AgentPhase = ReturnType<typeof stateOf>;
 
 const AGENT_TABS: readonly Fixed[] = ["files", "terminal", "screen"];
 const PERSONA_TABS: readonly Fixed[] = ["tasks", "chat", "terminal", "screen"];
