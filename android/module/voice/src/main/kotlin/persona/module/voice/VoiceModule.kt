@@ -39,10 +39,10 @@ object VoiceModule : PersonaModule {
                 legacy = { "extensions" !in hub.features.value })
         }
         override suspend fun voiceExtension() = api().voiceExtension()
-        override suspend fun voices(extensionId: String, model: String?) = api().voices(extensionId, model)
-        override suspend fun models(extensionId: String) = api().models(extensionId)
-        override suspend fun modelChoice(extensionId: String) = api().modelChoice(extensionId)
-        override fun connect(extensionId: String, listener: VoiceSocketListener) = api().connect(extensionId, listener)
+        override suspend fun voices(extensionId: String, model: String?, manager: String?) = api().voices(extensionId, model, manager)
+        override suspend fun models(extensionId: String, manager: String?) = api().models(extensionId, manager)
+        override suspend fun modelChoice(extensionId: String, manager: String?) = api().modelChoice(extensionId, manager)
+        override fun connect(extensionId: String, listener: VoiceSocketListener, manager: String?) = api().connect(extensionId, listener, manager)
     })
 
     override fun navEntries(entries: EntryProviderScope<NavKey>, context: ModuleNavContext) {
@@ -52,7 +52,7 @@ object VoiceModule : PersonaModule {
             entries.entry<VoiceRoute> { context.unavailable(stringResource(R.string.voice_demo_unavailable)) }
         } else {
             entries.voiceEntries(context.navigator, services.extensions, services.identity, context.audioFocus,
-                onModelConfiguration = { purpose -> context.navigator.navigate(ModelPurposeRoute(purpose)) })
+                onModelConfiguration = { purpose, manager -> context.navigator.navigate(ModelPurposeRoute(purpose, manager)) })
         }
     }
 
@@ -62,8 +62,9 @@ object VoiceModule : PersonaModule {
         // Offered while the hub runs a voice extension: asked each time the surface shows while connected.
         val extension = rememberVoiceExtension((context.services as? VoiceServices)?.extensions, context.active)
             ?: return emptyList()
+        val manager = extension.manager?.trim()?.takeIf { it.isNotEmpty() }
         return listOf(ModuleMenuAction("voice.chat", stringResource(R.string.voice_menu_chat), PersonaIcons.voiceChannel) {
-            context.navigator.navigate(VoiceRoute(extension.id, extension.name))
+            context.navigator.navigate(VoiceRoute(extension.id, extension.name, manager))
         })
     }
 

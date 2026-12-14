@@ -17,19 +17,22 @@ import kotlinx.coroutines.CancellationException
 /**
  * Registers the voice page ([VoiceRoute]) on the paired hub's [extensions]. [identity] is the pairing's (its scope path):
  * the picked voices are kept with it. [onModelConfiguration] opens the model configuration of one purpose, given its
- * id (`extension.<extension id>`, [voicePurposeId]); without it the page offers no way there and only says why the model
- * cannot be used. [audioFocus] is the core's audio broker as the module sees it: the conversation asks it for the audio.
+ * id (`plugin.<extension id>`, [voicePurposeId]) and the extension's manager (null for an unstamped hub); without it
+ * the page offers no way there and only says why the model cannot be used. [audioFocus] is the core's audio broker as
+ * the module sees it: the conversation asks it for the audio.
  */
 fun EntryProviderScope<NavKey>.voiceEntries(
     navigator: Navigator,
     extensions: VoiceExtensions,
     identity: String,
     audioFocus: AudioFocus,
-    onModelConfiguration: ((String) -> Unit)? = null,
+    onModelConfiguration: ((String, String?) -> Unit)? = null,
 ) {
     entry<VoiceRoute> { route ->
-        // A new pairing is a new page: nothing of the old one's conversation carries over.
-        key(extensions, identity) { VoiceScreen(route, navigator, extensions, identity, audioFocus, onModelConfiguration) }
+        // A new pairing or another manager's copy is a new page: nothing of the old one's conversation carries over.
+        key(extensions, identity, route.extensionId, route.manager) {
+            VoiceScreen(route, navigator, extensions, identity, audioFocus, onModelConfiguration)
+        }
     }
 }
 

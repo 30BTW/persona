@@ -45,9 +45,10 @@ internal class VoicePage(
     private val prefs: VoicePrefs,
     private val scope: CoroutineScope,
     private val text: VoiceText,
+    private val manager: String? = null,
     private val audio: () -> VoiceAudio,
 ) {
-    private val mutable = MutableStateFlow(VoicePageState(voice = prefs.voice(extensionId)))
+    private val mutable = MutableStateFlow(VoicePageState(voice = prefs.voice(extensionId, manager)))
     val state: StateFlow<VoicePageState> = mutable.asStateFlow()
     private val current = MutableStateFlow<VoiceSession?>(null)
 
@@ -77,8 +78,8 @@ internal class VoicePage(
     }
 
     private suspend fun prepare(): VoiceSetup = coroutineScope {
-        val models = async { extensions.models(extensionId) }
-        val choice = async { extensions.modelChoice(extensionId) }
+        val models = async { extensions.models(extensionId, manager) }
+        val choice = async { extensions.modelChoice(extensionId, manager) }
         val catalog = models.await()
         mutable.update { it.copy(models = catalog) }
         resolveVoiceModel(choice.await(), catalog, text)
@@ -87,7 +88,7 @@ internal class VoicePage(
     /** A voice list that cannot be read does not stop the conversation: the picked voice (or the default) is used. */
     private suspend fun loadVoices(model: String?) {
         try {
-            val voices = extensions.voices(extensionId, model)
+            val voices = extensions.voices(extensionId, model, manager)
             mutable.update { it.copy(voices = voices, voicesError = null) }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -97,7 +98,7 @@ internal class VoicePage(
     }
 
     private fun talk(model: String?) {
-        val session = VoiceSession(extensions, extensionId, state.value.chosenVoice, model, audio(), text)
+        val session = VoiceSession(extensions, extensionId, state.value.chosenVoice, model, audio(), text, manager = manager)
         current.value = session
         session.start()
     }
@@ -106,7 +107,7 @@ internal class VoicePage(
     fun pickVoice(voice: String) {
         val before = state.value
         if (voice != before.voice) {
-            prefs.setVoice(extensionId, voice)
+            prefs.setVoice(extensionId, voice, manager)
             mutable.update { it.copy(voice = voice) }
         }
         if (voice == before.checkedVoice) return // the voice it already speaks with

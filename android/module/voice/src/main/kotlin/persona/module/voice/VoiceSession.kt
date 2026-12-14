@@ -20,6 +20,7 @@ internal class VoiceSession(
     private val model: String?,
     private val audio: VoiceAudio,
     private val text: VoiceText,
+    private val manager: String? = null,
 ) {
     private val mutable = MutableStateFlow(VoiceState())
     val state: StateFlow<VoiceState> = mutable.asStateFlow()
@@ -74,7 +75,7 @@ internal class VoiceSession(
 
     fun start() {
         val connected = try {
-            extensions.connect(extensionId, listener)
+            extensions.connect(extensionId, listener, manager)
         } catch (error: Exception) {
             // No route or a pairing that just changed: the same as a socket that would not open.
             end(connectFailure(error, null, live = false, text = text))

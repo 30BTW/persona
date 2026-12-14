@@ -23,21 +23,34 @@ internal class FakeExtensions : VoiceExtensions {
     var connectError: Exception? = null
     /** Opens the socket before connect returns (a fast transport). */
     var openAtOnce = false
+    var discovered: HubExtension? = HubExtension("voice", "语音", "voice", "running")
     val voices = VoiceOptions(listOf(VoiceOption("soft", "温柔", "female", listOf("zh")), VoiceOption("calm", "沉稳", "male", listOf("zh", "en"))), default = "calm")
     val voiceRequests = mutableListOf<String?>()
+    val voiceManagers = mutableListOf<String?>()
+    val modelManagers = mutableListOf<String?>()
+    val choiceManagers = mutableListOf<String?>()
+    val connectManagers = mutableListOf<String?>()
     val sockets = mutableListOf<Pair<FakeSocket, VoiceSocketListener>>()
     val socket: FakeSocket get() = sockets.last().first
     val extension: VoiceSocketListener get() = sockets.last().second
 
-    override suspend fun voiceExtension() = HubExtension("voice", "语音", "voice", "running")
-    override suspend fun voices(extensionId: String, model: String?): VoiceOptions {
+    override suspend fun voiceExtension() = discovered
+    override suspend fun voices(extensionId: String, model: String?, manager: String?): VoiceOptions {
         voiceRequests += model
+        voiceManagers += manager
         voicesError?.let { throw it }
         return voices
     }
-    override suspend fun models(extensionId: String): VoiceModelOptions = modelsError?.let { throw it } ?: models
-    override suspend fun modelChoice(extensionId: String): VoiceModelChoice? = choiceError?.let { throw it } ?: choice
-    override fun connect(extensionId: String, listener: VoiceSocketListener): VoiceSocket {
+    override suspend fun models(extensionId: String, manager: String?): VoiceModelOptions {
+        modelManagers += manager
+        return modelsError?.let { throw it } ?: models
+    }
+    override suspend fun modelChoice(extensionId: String, manager: String?): VoiceModelChoice? {
+        choiceManagers += manager
+        return choiceError?.let { throw it } ?: choice
+    }
+    override fun connect(extensionId: String, listener: VoiceSocketListener, manager: String?): VoiceSocket {
+        connectManagers += manager
         connectError?.let { throw it }
         val socket = FakeSocket()
         sockets += socket to listener

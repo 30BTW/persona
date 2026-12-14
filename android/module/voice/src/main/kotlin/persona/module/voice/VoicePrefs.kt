@@ -1,6 +1,7 @@
 package persona.module.voice
 
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.api.AssistantManagerChoice
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -12,18 +13,23 @@ import kotlinx.serialization.json.contentOrNull
 /**
  * The voice picked on this phone for each voice extension, kept with the pairing: one small file in the pairing's
  * own directory (`hub-data/<pairing>/voice.json`), erased with it when the phone is unpaired or paired again. The
- * model is not here: it belongs to the hub's model configuration (docs/assistant/model-config.md).
+ * default manager's copy keeps its plain `<extension>` key so previously saved choices are still read; another
+ * manager's copy is keyed under `<extension>@<manager>`. The model is not here: it belongs to the hub's model
+ * configuration (docs/assistant/model-config.md).
  */
-internal class VoicePrefs(private val file: File) {
+internal class VoicePrefs(
+    private val file: File,
+    private val defaultManager: () -> String? = { AssistantManagerChoice.current.value.defaultId },
+) {
     @Synchronized
-    fun voice(extension: String): String? = read()[extension]
+    fun voice(extension: String, manager: String? = null): String? = read()[key(extension, manager, defaultManager())]
 
     /** Writes only while the pairing's directory exists: never recreates a pairing that was just erased. */
     @Synchronized
-    fun setVoice(extension: String, voice: String) {
+    fun setVoice(extension: String, voice: String, manager: String? = null) {
         val directory = file.parentFile ?: return
         if (!directory.isDirectory) return
-        val voices = read() + (extension to voice)
+        val voices = read() + (key(extension, manager, defaultManager()) to voice)
         val text = JsonObject(voices.mapValues { JsonPrimitive(it.value) }).toString()
         val temporary = File(directory, "${file.name}.tmp")
         try {
@@ -42,6 +48,23 @@ internal class VoicePrefs(private val file: File) {
 
     companion object {
         /** The file of the pairing [identity] (its scope path, `<hub>/<generation>`) under the app's [filesDir]. */
-        fun of(filesDir: File, identity: String) = VoicePrefs(File(filesDir, "hub-data/$identity/voice.json"))
+        fun of(
+            filesDir: File,
+            identity: String,
+            defaultManager: () -> String? = { AssistantManagerChoice.current.value.defaultId },
+        ) = VoicePrefs(File(filesDir, "hub-data/$identity/voice.json"), defaultManager)
+
+        /**
+         * Per-extension preference key: keeps [extension] unchanged for the default manager (or an unstamped hub) so
+         * saved preferences remain compatible, and scopes another manager's copy as `<extension>@<manager>`.
+         */
+        fun key(
+            extension: String,
+            manager: String? = null,
+            defaultManagerId: String? = AssistantManagerChoice.current.value.defaultId,
+        ): String {
+            val owner = voiceManagerHeader(manager, defaultManagerId)
+            return if (owner == null) extension else "$extension@$owner"
+        }
     }
 }

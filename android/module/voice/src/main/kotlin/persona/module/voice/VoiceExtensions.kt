@@ -1,11 +1,28 @@
 package persona.module.voice
 
 import kotlinx.serialization.Serializable
+import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.HubExtension
 import persona.core.contracts.api.MachineMetricsApi
+import persona.core.contracts.api.ManagerRoster
 
 /** A running voice extension: the one the voice page talks to (`kind == "voice"`, docs/extensions/extensions.md "Voice"). */
 val HubExtension.isRunningVoice: Boolean get() = kind == "voice" && status == "running"
+
+/**
+ * The `X-Persona-Manager` header value for a voice extension stamped [manager] (docs/protocol/protocol.md
+ * "Per-manager routing"; docs/assistant/voice.md §3.1): null when [manager] is absent or blank (a hub from before
+ * managers) or matches [defaultManagerId] (the roster's default, or [ManagerRoster.ASSISTANT_MANAGER] until the
+ * roster is read).
+ */
+internal fun voiceManagerHeader(
+    manager: String?,
+    defaultManagerId: String? = AssistantManagerChoice.current.value.defaultId,
+): String? {
+    val owner = manager?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val default = defaultManagerId?.trim()?.takeIf { it.isNotEmpty() } ?: ManagerRoster.ASSISTANT_MANAGER
+    return owner.takeIf { it != default }
+}
 
 /** A voice (timbre) a voice extension offers for one model (`GET /api/v1/extensions/{id}/voices?model=`). */
 @Serializable
@@ -44,23 +61,23 @@ interface VoiceExtensions {
     /** The first running voice extension, or null: a hub without extensions (404) or without a running voice one. */
     suspend fun voiceExtension(): HubExtension?
 
-    /** The voices of [model] (null: the extension's default model). */
-    suspend fun voices(extensionId: String, model: String?): VoiceOptions
+    /** The voices of [model] (null: the extension's default model) on [manager] (null: default manager). */
+    suspend fun voices(extensionId: String, model: String?, manager: String? = null): VoiceOptions
 
-    /** The models the extension offers; an extension from before models could be picked (404) has only its own: empty. */
-    suspend fun models(extensionId: String): VoiceModelOptions
+    /** The models the extension offers on [manager]; an extension from before models could be picked (404) has only its own: empty. */
+    suspend fun models(extensionId: String, manager: String? = null): VoiceModelOptions
 
     /**
-     * The model configuration of `extension.<extensionId>`; null on an older hub without model configuration (404). Any
+     * The model configuration of `plugin.<extensionId>` on [manager]; null on an older hub without model configuration (404). Any
      * other failure is thrown: a newer hub that cannot be read is not the same as one without configuration.
      */
-    suspend fun modelChoice(extensionId: String): VoiceModelChoice?
+    suspend fun modelChoice(extensionId: String, manager: String? = null): VoiceModelChoice?
 
     /**
-     * Opens the extension's socket (`/api/v1/extensions/{id}/ws`). The listener is called on a transport thread; closing
+     * Opens the extension's socket (`/api/v1/extensions/{id}/ws`) on [manager]. The listener is called on a transport thread; closing
      * the socket ends the conversation.
      */
-    fun connect(extensionId: String, listener: VoiceSocketListener): VoiceSocket
+    fun connect(extensionId: String, listener: VoiceSocketListener, manager: String? = null): VoiceSocket
 }
 
 /** One open voice conversation's socket: JSON text frames and PCM16 binary frames (docs/extensions/extensions.md "Voice"). */
