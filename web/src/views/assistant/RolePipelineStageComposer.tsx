@@ -74,7 +74,7 @@ function ContractPills({ stage, role, onChange }: { stage: RolePipelineStage; ro
           <button key={pill.key} type="button" disabled={Boolean(pill.blocked)} title={pill.blocked}
             aria-pressed={on} data-composer-contract={pill.key}
             onClick={() => onChange({ ...stage.contract, [pill.key]: !on })}
-            className={cx("rounded-full px-1.5 py-px text-[10px]", on ? "bg-accent-tint/60 text-ink" : "bg-field text-ink-3", pill.blocked && "cursor-not-allowed opacity-40")}>
+            className={cx("rounded-full px-1.5 py-px text-xs", on ? "bg-accent-tint/60 text-ink" : "bg-field text-ink-3", pill.blocked && "cursor-not-allowed opacity-40")}>
             {pill.label}
           </button>
         );
@@ -140,7 +140,7 @@ export default function RolePipelineStageComposer({
         <div className="flex flex-wrap items-center gap-1" data-composer-presets>
           {presets.map((preset) => (
             <button key={preset.key} type="button" data-composer-preset={preset.key} onClick={() => setStages(preset.stages)}
-              className="rounded-full bg-field px-2 py-0.5 text-[10.5px] text-ink-2 hover:bg-hover">
+              className="rounded-full bg-field px-2 py-0.5 text-xs text-ink-2 hover:bg-hover">
               {preset.label}
             </button>
           ))}
@@ -152,14 +152,14 @@ export default function RolePipelineStageComposer({
           return (
             <div key={`${stage.id}-${i}`} data-composer-stage={i} className="flex min-w-0 flex-col gap-1 rounded-[8px] bg-inset p-2">
               <div className="flex min-w-0 items-center gap-1.5">
-                <span className="w-4 shrink-0 text-center text-[10px] text-ink-3">{i + 1}</span>
+                <span className="w-4 shrink-0 text-center text-xs text-ink-3">{i + 1}</span>
                 <select aria-label={t("role-pipeline.composer_role")} value={stage.role} onChange={(e) => {
                   const r = byRole.get(e.target.value);
                   if (r) update(i, { ...stageFromRole(r), id: stage.id });
-                }} className="min-w-0 max-w-[45%] rounded-control border border-line bg-field px-1.5 py-0.5 text-[11.5px] text-ink">
+                }} className="min-w-0 max-w-[45%] rounded-control border border-line bg-field px-1.5 py-0.5 text-xs text-ink">
                   {roles.map((r) => <option key={r.role} value={r.role}>{r.role} · {r.name}</option>)}
                 </select>
-                <span className="min-w-0 flex-1 truncate text-[10.5px] text-ink-3">
+                <span className="min-w-0 flex-1 truncate text-xs text-ink-3">
                   {stage.kind}{role?.readonly ? ` · ${t("role-pipeline.readonly")}` : stage.worktree ? ` · ${t("role-pipeline.worktree")}` : ""}{role?.runtime ? ` · ${role.runtime}` : ""}
                 </span>
                 <button type="button" aria-label={t("role-pipeline.composer_up")} disabled={i === 0} onClick={() => move(i, -1)} className="touch-hit text-ink-3 hover:text-ink disabled:opacity-30">↑</button>

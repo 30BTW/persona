@@ -94,10 +94,10 @@ func (s *Service) Tools(ctx context.Context) []proto.Tool {
 			}
 		}
 	}
-	// Preserve the original names and schemas only while the importer is available.
-	if s.ext == nil || s.knowledge.HistoryAvailable(ctx) {
-		tools = append(tools, toolsNamed(knowledgeuihost.Tools(s.moduleSwitch))...)
-	}
+	// The history importer's tools are listed while its module is in the build and switched on. The importer's own
+	// readiness is not a listing gate: a module that is on but not started yet still owns these names, and a call
+	// before it starts answers its own module-state refusal.
+	tools = append(tools, toolsNamed(knowledgeuihost.Tools(s.moduleSwitch))...)
 	// A bare Service has no settings store and is used by registry tests. With no
 	// store the opt-in is false; do not call the nil store function just to hide it.
 	if ownerReplyApprovalOn(cfg) {

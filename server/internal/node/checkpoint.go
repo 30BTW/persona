@@ -3,19 +3,17 @@ package node
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/checkpointrewind"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -119,9 +117,6 @@ func (n *Node) noteCheckpointEnds(rows []proto.Session) {
 	}
 	if n.checkpoints.pending == nil {
 		n.checkpoints.pending = map[string][]string{}
-	}
-	if n.checkpoints.repo == nil {
-		n.checkpoints.repo = map[string]*sync.Mutex{}
 	}
 	// The status update and the running/pending reservation are one critical section: waitCheckpoint never observes a
 	// turn as ended before its capture reservation exists.
@@ -696,92 +691,23 @@ func acquireCheckpointGCLock(gitDir string) (func(), error) {
 	return nil, fmt.Errorf("could not acquire the git gc lock")
 }
 
-func (n *Node) checkpointRepoLock(repo string) func() {
-	n.checkpoints.mu.Lock()
-	if n.checkpoints.repo == nil {
-		n.checkpoints.repo = map[string]*sync.Mutex{}
-	}
-	lock := n.checkpoints.repo[repo]
-	if lock == nil {
-		lock = &sync.Mutex{}
-		n.checkpoints.repo[repo] = lock
-	}
-	n.checkpoints.mu.Unlock()
-	lock.Lock()
-	return lock.Unlock
-}
+func (n *Node) checkpointRepoLock(repo string) func() { return checkpointrewind.Lock(repo) }
 
 func checkpointRefs(ctx context.Context, root, session string) ([]checkpointRef, error) {
-	prefix := "refs/persona/checkpoints/" + checkpointSessionComponent(session) + "/"
-	out, err := git(ctx, root, "for-each-ref", "--format=%(refname) %(objectname)", prefix)
-	if err != nil {
-		return nil, err
+	refs, err := checkpointrewind.Refs(ctx, gitWithEnv, root, session)
+	out := make([]checkpointRef, len(refs))
+	for i, r := range refs {
+		out[i] = checkpointRef{Ref: r.Ref, Hash: r.Hash, Turn: r.Turn}
 	}
-	var refs []checkpointRef
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) != 2 {
-			continue
-		}
-		turn, err := strconv.ParseInt(filepath.Base(f[0]), 10, 64)
-		if err != nil || turn <= 0 {
-			continue
-		}
-		refs = append(refs, checkpointRef{Ref: f[0], Hash: f[1], Turn: turn})
-	}
-	sort.Slice(refs, func(i, j int) bool {
-		if refs[i].Turn == refs[j].Turn {
-			return refs[i].Ref < refs[j].Ref
-		}
-		return refs[i].Turn < refs[j].Turn
-	})
-	return refs, nil
+	return out, err
 }
 
 func (n *Node) pruneCheckpointRefs(ctx context.Context, root, session string, keep int) error {
-	refs, err := checkpointRefs(ctx, root, session)
-	if err != nil {
-		return err
-	}
-	if keep <= 0 {
-		keep = checkpointDefaults.keep
-	}
-	if len(refs) <= keep {
-		return nil
-	}
-	// One transaction, each ref at the value read: packed-refs is rewritten once, not once per ref.
-	var in strings.Builder
-	for _, r := range refs[:len(refs)-keep] {
-		fmt.Fprintf(&in, "delete %s %s\n", r.Ref, r.Hash)
-	}
-	_, err = gitWithEnvInput(ctx, root, nil, strings.NewReader(in.String()), "update-ref", "--stdin")
-	return err
+	return checkpointrewind.Prune(ctx, gitWithEnv, gitWithEnvInput, root, session, keep)
 }
 
 func checkpointRefName(session string, turn int64) string {
-	return fmt.Sprintf("refs/persona/checkpoints/%s/%d", checkpointSessionComponent(session), turn)
-}
-
-func checkpointSessionComponent(session string) string {
-	if checkpointRefPart(session) {
-		return session
-	}
-	sum := sha256.Sum256([]byte(session))
-	return "s-" + hex.EncodeToString(sum[:8])
-}
-
-func checkpointRefPart(s string) bool {
-	if s == "" || len(s) > 120 || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") || strings.HasSuffix(s, ".lock") || strings.Contains(s, "..") {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-' {
-			continue
-		}
-		return false
-	}
-	return true
+	return checkpointrewind.RefName(session, turn)
 }
 
 func gitWithEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
@@ -801,272 +727,73 @@ func gitWithEnvInput(ctx context.Context, dir string, env []string, in io.Reader
 }
 
 // ---- listing and restoring a session's turn checkpoints (Labs: workspace_checkpoint_rewind) ----
+// The list and restore live in internal/node/checkpointrewind; these wrappers pass the node's primitives in.
 
-// CheckpointTurnInfo is one captured turn, as the apps list it in the rewind menu.
-type CheckpointTurnInfo struct {
-	Turn      int64     `json:"turn"`
-	Ref       string    `json:"ref"`
-	Hash      string    `json:"hash"`
-	CreatedAt time.Time `json:"created_at"`
-	// Changed is how many files the turn's snapshot differs from the one before it.
-	Changed int `json:"changed"`
+func (n *Node) checkpointRewindDeps() checkpointrewind.Port { return rewindPort{n} }
+
+// rewindPort is one list or restore's access to the node.
+type rewindPort struct{ n *Node }
+
+func (p rewindPort) Git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	return gitWithEnv(ctx, dir, env, args...)
 }
 
-// CheckpointRestore is what restoreCheckpoint did: the files put back and the safety snapshot written first.
-type CheckpointRestore struct {
-	Turn       int64     `json:"turn"`
-	Ref        string    `json:"ref"`
-	Hash       string    `json:"hash"`
-	BackupRef  string    `json:"backup_ref"`
-	BackupHash string    `json:"backup_hash"`
-	Restored   int       `json:"restored"`
-	Removed    int       `json:"removed"`
-	Files      []string  `json:"files"`
-	At         time.Time `json:"at"`
-}
+func (p rewindPort) GitDir(cwd string) (string, error) { return p.n.gitDir(cwd) }
 
-// checkpointRepo is the repository root, its Git directory and the common directory shared by its worktrees.
-func (n *Node) checkpointRepo(ctx context.Context, cwd string) (root, gitDir, commonDir string, err error) {
-	dir, err := n.gitDir(cwd)
-	if err != nil {
-		return "", "", "", err
-	}
-	if _, err := os.Stat(dir); err != nil {
-		return "", "", "", errors.New("folder is not there")
-	}
-	out, err := git(ctx, dir, "rev-parse", "--show-toplevel")
-	if err != nil {
-		if ctx.Err() != nil {
-			return "", "", "", errors.New("timed out")
-		}
-		return "", "", "", errors.New("not a Git repository")
-	}
-	root = strings.TrimSpace(out)
-	if root == "" {
-		return "", "", "", errors.New("not a Git repository")
-	}
-	gitDir, err = git(ctx, root, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return "", "", "", err
-	}
-	gitDir = strings.TrimSpace(gitDir)
-	out, err = git(ctx, root, "rev-parse", "--git-common-dir")
-	if err != nil {
-		return "", "", "", err
-	}
-	commonDir = strings.TrimSpace(out)
-	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(root, commonDir)
-	}
-	return root, gitDir, filepath.Clean(commonDir), nil
-}
-
-// checkpointSessionCwd is the session's working folder: cwd when the caller named one, else the node's own state.
-func (n *Node) checkpointSessionCwd(session, cwd string) string {
-	if cwd != "" {
-		return cwd
-	}
-	if n.state != nil {
-		if st, ok := n.state.get(session); ok {
+func (p rewindPort) SessionCwd(session string) string {
+	if p.n.state != nil {
+		if st, ok := p.n.state.get(session); ok {
 			return st.Cwd
 		}
 	}
 	return ""
 }
 
-// listCheckpoints reads the turn refs of a session, oldest first. A ref whose object is missing (a crashed writer,
-// a foreign pruner) is left out rather than listed as restorable.
-func (n *Node) listCheckpoints(ctx context.Context, session, cwd string) ([]CheckpointTurnInfo, error) {
-	if strings.TrimSpace(session) == "" {
-		return nil, errors.New("session is required")
+func (p rewindPort) Lock(commonDir string) func() { return p.n.checkpointRepoLock(commonDir) }
+
+func (p rewindPort) Backup(ctx context.Context, cwd, session, ref string) (string, string, error) {
+	backup, err := p.n.captureCheckpointRefLocked(ctx, cwd, session, 0, ref, true)
+	return backup.Ref, backup.Hash, err
+}
+
+// listCheckpoints reads the turn refs of a session, oldest first.
+func (n *Node) listCheckpoints(ctx context.Context, session, cwd string) ([]map[string]any, error) {
+	return checkpointrewind.List(ctx, n.checkpointRewindDeps(), session, cwd)
+}
+
+// restoreCheckpoint puts the working tree back to the snapshot commit of one turn.
+func (n *Node) restoreCheckpoint(ctx context.Context, session string, turn int64, cwd string) (map[string]any, error) {
+	return checkpointrewind.RestoreTurn(ctx, n.checkpointRewindDeps(), session, turn, cwd)
+}
+
+func init() {
+	nodeRPC("checkpoint.list", (*Node).checkpointListRPC)
+	nodeRPC("checkpoint.restore", (*Node).checkpointRestoreRPC)
+}
+
+// checkpointListRPC is checkpoint.list: the session's turn checkpoints, for the rewind menu.
+func (n *Node) checkpointListRPC(ctx context.Context, p struct {
+	SessionID string `json:"session_id"`
+	Cwd       string `json:"cwd"`
+}) (map[string]any, error) {
+	if p.SessionID == "" {
+		return nil, errors.New("checkpoint.list needs session_id")
 	}
-	cwd = n.checkpointSessionCwd(session, cwd)
-	if cwd == "" {
-		return nil, errors.New("the session has no known folder")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	root, _, commonDir, err := n.checkpointRepo(ctx, cwd)
+	points, err := n.listCheckpoints(ctx, p.SessionID, p.Cwd)
 	if err != nil {
 		return nil, err
 	}
-	unlock := n.checkpointRepoLock(commonDir)
-	defer unlock()
-	refs, err := checkpointRefs(ctx, root, session)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]CheckpointTurnInfo, 0, len(refs))
-	for _, r := range refs {
-		hashOut, err := git(ctx, root, "rev-parse", "--verify", "-q", r.Ref+"^{commit}")
-		if err != nil {
-			continue
-		}
-		hash := strings.TrimSpace(hashOut)
-		if hash == "" {
-			continue
-		}
-		info := CheckpointTurnInfo{Turn: r.Turn, Ref: r.Ref, Hash: hash}
-		if stamp, err := git(ctx, root, "show", "-s", "--format=%ct", hash); err == nil {
-			if sec, err := strconv.ParseInt(strings.TrimSpace(stamp), 10, 64); err == nil {
-				info.CreatedAt = time.Unix(sec, 0).UTC()
-			}
-		}
-		if changed, err := git(ctx, root, "diff-tree", "--no-commit-id", "--name-only", "--root", "-r", hash); err == nil {
-			for _, line := range strings.Split(changed, "\n") {
-				if strings.TrimSpace(line) != "" {
-					info.Changed++
-				}
-			}
-		}
-		out = append(out, info)
-	}
-	return out, nil
+	return map[string]any{"checkpoints": points}, nil
 }
 
-// restoreCheckpoint puts the working tree back to the snapshot commit of one turn, without touching HEAD, branches,
-// the index or commit history. A pre-restore ref keeps what was there first, so the restore itself is reversible.
-// Only files that differ from the snapshot are written or removed, so a restore does not rewrite an unchanged tree.
-func (n *Node) restoreCheckpoint(ctx context.Context, session string, turn int64, cwd string) (CheckpointRestore, error) {
-	if strings.TrimSpace(session) == "" || turn <= 0 {
-		return CheckpointRestore{}, errors.New("session and a positive turn are required")
+// checkpointRestoreRPC is checkpoint.restore: one turn's working tree back, after its conversation was rewound.
+func (n *Node) checkpointRestoreRPC(ctx context.Context, p struct {
+	SessionID string `json:"session_id"`
+	Cwd       string `json:"cwd"`
+	Turn      int64  `json:"turn"`
+}) (map[string]any, error) {
+	if p.SessionID == "" || p.Turn <= 0 {
+		return nil, errors.New("checkpoint.restore needs session_id and a positive turn")
 	}
-	cwd = n.checkpointSessionCwd(session, cwd)
-	if cwd == "" {
-		return CheckpointRestore{}, errors.New("the session has no known folder")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	root, gitDir, commonDir, err := n.checkpointRepo(ctx, cwd)
-	if err != nil {
-		return CheckpointRestore{}, err
-	}
-	// One restore or capture per repository at a time: the backup and the restore must see the same working tree.
-	unlock := n.checkpointRepoLock(commonDir)
-	defer unlock()
-	refs, err := checkpointRefs(ctx, root, session)
-	if err != nil {
-		return CheckpointRestore{}, err
-	}
-	var target *checkpointRef
-	for i := range refs {
-		if refs[i].Turn == turn {
-			target = &refs[i]
-			break
-		}
-	}
-	if target == nil {
-		return CheckpointRestore{}, rewindError("checkpoint_not_found", "no checkpoint for that turn")
-	}
-	hashOut, err := git(ctx, root, "rev-parse", "--verify", "-q", target.Ref+"^{commit}")
-	if err != nil {
-		return CheckpointRestore{}, rewindError("checkpoint_not_found", "the checkpoint's commit is not there")
-	}
-	hash := strings.TrimSpace(hashOut)
-	if hash == "" || hash != target.Hash {
-		return CheckpointRestore{}, rewindError("checkpoint_not_found", "the checkpoint moved; reload and try again")
-	}
-	// The safety snapshot is written before anything on disk changes. Its ref is outside the turn sequence, so it
-	// never appears as a rewind target itself.
-	// The safety ref sits beside the turn refs, never beneath one: a turn's ref is a file, not a directory.
-	backupRef := fmt.Sprintf("refs/persona/checkpoints/%s/pre-restore-%d", checkpointSessionComponent(session), time.Now().UTC().UnixNano())
-	backup, err := n.captureCheckpointRefLocked(ctx, cwd, session, 0, backupRef, true)
-	if err != nil {
-		return CheckpointRestore{}, fmt.Errorf("could not write the pre-restore backup: %w", err)
-	}
-	restored, removed, files, err := n.applyCheckpointTree(ctx, root, gitDir, hash)
-	if err != nil {
-		// The backup is there and nothing else is promised: say what went wrong and where the before-state is.
-		return CheckpointRestore{Turn: turn, Ref: target.Ref, Hash: hash, BackupRef: backup.Ref, BackupHash: backup.Hash},
-			fmt.Errorf("restore stopped: %w (the pre-restore snapshot is %s)", err, backup.Ref)
-	}
-	sort.Strings(files)
-	return CheckpointRestore{
-		Turn: turn, Ref: target.Ref, Hash: hash, BackupRef: backup.Ref, BackupHash: backup.Hash,
-		Restored: restored, Removed: removed, Files: files, At: time.Now().UTC(),
-	}, nil
-}
-
-// removeEmptyParents removes dir and its parents while they are empty, stopping at root. A directory that holds
-// anything else is left, as are the repository's own top-level directories.
-func removeEmptyParents(root, dir string) {
-	root = filepath.Clean(root)
-	for dir != root && strings.HasPrefix(dir, root+string(filepath.Separator)) {
-		if err := os.Remove(dir); err != nil {
-			return
-		}
-		dir = filepath.Dir(dir)
-	}
-}
-
-// applyCheckpointTree writes the files that differ between the working tree and commit hash, and deletes the ones
-// the working tree has that the snapshot does not. It uses a private index throughout.
-func (n *Node) applyCheckpointTree(ctx context.Context, root, gitDir, hash string) (restored, removed int, files []string, err error) {
-	indexPath, err := os.CreateTemp(gitDir, checkpointTempPrefix("restore-index"))
-	if err != nil {
-		return 0, 0, nil, err
-	}
-	_ = indexPath.Close()
-	_ = os.Remove(indexPath.Name())
-	env := []string{"GIT_INDEX_FILE=" + indexPath.Name()}
-	defer func() {
-		_ = os.Remove(indexPath.Name())
-		_ = os.Remove(indexPath.Name() + ".lock")
-	}()
-	if _, err := gitWithEnv(ctx, root, env, "read-tree", hash); err != nil {
-		return 0, 0, nil, err
-	}
-	treeOut, err := gitWithEnv(ctx, root, env, "ls-tree", "-r", "-z", "--name-only", hash)
-	if err != nil {
-		return 0, 0, nil, err
-	}
-	inTree := make(map[string]bool)
-	for _, p := range splitNul(treeOut) {
-		inTree[p] = true
-	}
-	// Tracked files that differ from the snapshot (changed, added, deleted), and untracked files the snapshot
-	// does not have. Ignored files are in neither: they are not the session's to restore.
-	diffOut, err := git(ctx, root, "diff", "--name-only", "-z", hash, "--")
-	if err != nil {
-		return 0, 0, nil, err
-	}
-	changed := splitNul(diffOut)
-	othersOut, err := git(ctx, root, "ls-files", "-z", "--others", "--exclude-standard")
-	if err != nil {
-		return 0, 0, nil, err
-	}
-	// An untracked file the snapshot kept may itself have changed since (git diff does not compare untracked files
-	// to a commit), so every untracked path is restored from the snapshot; one it never had goes.
-	for _, p := range splitNul(othersOut) {
-		changed = append(changed, p)
-	}
-	changed = uniqueStrings(changed)
-	var write []string
-	for _, p := range changed {
-		if inTree[p] {
-			write = append(write, p)
-			continue
-		}
-		// A file the snapshot does not have: it was created after the turn, so it goes.
-		full := filepath.Join(root, filepath.FromSlash(p))
-		if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return restored, removed, files, fmt.Errorf("remove %s: %w", p, err)
-		}
-		removeEmptyParents(root, filepath.Dir(full))
-		removed++
-		files = append(files, "-"+p)
-	}
-	// checkout-index takes many paths at once; batches keep the argument list bounded.
-	for start := 0; start < len(write); start += 64 {
-		end := min(start+64, len(write))
-		args := append([]string{"checkout-index", "-f", "-q", "--"}, write[start:end]...)
-		if _, err := gitWithEnv(ctx, root, env, args...); err != nil {
-			return restored, removed, files, err
-		}
-	}
-	for _, p := range write {
-		restored++
-		files = append(files, "+"+p)
-	}
-	return restored, removed, files, nil
+	return n.restoreCheckpoint(ctx, p.SessionID, p.Turn, p.Cwd)
 }

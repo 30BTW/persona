@@ -199,17 +199,17 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
             const glyphTone = sentBack ? "text-orange" : accepted ? "text-green" : current ? (rework ? "text-orange" : "text-accent-ink") : "text-ink-3";
             return (
               <span key={stage.id} className="flex shrink-0 items-center gap-1">
-                <span data-role-stage={i} data-role-stage-current={current || undefined} className="inline-flex items-center gap-1 text-[11.5px]">
-                  <span className={`text-[10px] ${glyphTone}`} aria-hidden>{glyph}</span>
+                <span data-role-stage={i} data-role-stage-current={current || undefined} className="inline-flex items-center gap-1 text-xs">
+                  <span className={`text-xs ${glyphTone}`} aria-hidden>{glyph}</span>
                   <span className={current ? "font-medium text-ink" : accepted ? "text-ink-2" : "text-ink-3"}>{stage.role}</span>
                 </span>
-                {i < pipeline.stages.length - 1 && <span className="text-[11px] text-ink-3" aria-hidden>›</span>}
+                {i < pipeline.stages.length - 1 && <span className="text-xs text-ink-3" aria-hidden>›</span>}
               </span>
             );
           })}
         </div>
         <span data-role-pipeline-state={pipeline.state} data-role-pipeline-passed={pipeline.state === "pending_review" || undefined}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] ${statusTone}`}>
+          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs ${statusTone}`}>
           {(pipeline.state === "running" || pipeline.state === "pending_review" || pipeline.state === "completed") && <span aria-hidden className={`size-1.5 rounded-full ${pipeline.state === "running" ? "bg-accent-ink" : "bg-green"}`} />}
           <span className="truncate">{stateLabel(pipeline)}</span>
           {stateHead(pipeline) && <span className="hidden sm:inline"> · {stateHead(pipeline)}</span>}
@@ -217,14 +217,14 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
         {active && (
           <button type="button" data-testid="role-pipeline-hotswap" disabled={busy || roles.length === 0 || Boolean(swap.anchor)}
             onClick={swap.open} aria-label={t("role-pipeline.hot_swap")}
-            className="touch-hit shrink-0 rounded-full bg-field px-1.5 py-0.5 text-[11px] text-ink-2 hover:bg-hover disabled:opacity-50">
+            className="touch-hit shrink-0 rounded-full bg-field px-1.5 py-0.5 text-xs text-ink-2 hover:bg-hover disabled:opacity-50">
             <Icon name="arrowLeftRight" size={11} />
           </button>
         )}
         <button type="button" data-role-pipeline-details-toggle aria-expanded={details}
           aria-label={t(details ? "role-pipeline.collapse" : "role-pipeline.details")}
           onClick={() => setDetails((v) => !v)}
-          className="touch-hit shrink-0 rounded-full px-1 py-0.5 text-[10.5px] text-ink-2 hover:bg-hover sm:px-1.5">
+          className="touch-hit shrink-0 rounded-full px-1 py-0.5 text-xs text-ink-2 hover:bg-hover sm:px-1.5">
           <span className="hidden sm:inline">{t(details ? "role-pipeline.collapse" : "role-pipeline.details")} </span><span aria-hidden>{details ? "▴" : "▾"}</span>
         </button>
       </div>
@@ -238,13 +238,13 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
         }))} />
       )}
       {rework && lastRework && (lastRework.findings.length > 0 || lastRework.head) && (
-        <div data-role-pipeline-findings className="flex min-w-0 items-center gap-1.5 px-4 pb-1.5 text-[10.5px] text-orange">
+        <div data-role-pipeline-findings className="flex min-w-0 items-center gap-1.5 px-4 pb-1.5 text-xs text-orange">
           {lastRework.head && <span className="shrink-0 font-mono text-ink-3">{shortHead(lastRework.head)}</span>}
           {lastRework.findings[0] && <span className="min-w-0 truncate">{lastRework.findings[0]}</span>}
         </div>
       )}
       {details && (
-        <div data-role-pipeline-details className="bg-inset px-4 py-2.5 text-[11px]">
+        <div data-role-pipeline-details className="bg-inset px-4 py-2.5 text-xs">
           <div className="flex min-w-0 flex-col gap-1">
             {pipeline.stages.map((stage, i) => (
               <div key={stage.id} data-role-pipeline-detail-stage={i} className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">

@@ -61,7 +61,7 @@ export default function RolePipelineMiniRail({ todo, className }: { todo: RolePi
   const swapTag = !rework && summary.last_swap ? `${summary.last_swap.from_role} → ${summary.last_swap.to_role}` : "";
   return (
     <section data-role-pipeline-mini={summary.state} aria-label={t("role-pipeline.mini_title")} className={cx("mt-1 flex min-w-0 flex-col gap-1", className)}>
-      <div className="flex min-w-0 flex-wrap items-center gap-1 text-[11px]">
+      <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
         <Icon name="workflow" size={12} className="shrink-0 text-ink-3" />
         {summary.stages.map((stage, i) => (
           <span key={`${stage.id}-${i}`} className="flex items-center gap-1">
@@ -84,7 +84,7 @@ export default function RolePipelineMiniRail({ todo, className }: { todo: RolePi
         )}
       </div>
       {(summary.last_head || summary.last_artifact || finding || swapTag) && (
-        <div className="flex min-w-0 items-center gap-1.5 text-[10.5px] text-ink-3">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
           {summary.last_head && <span className="shrink-0 font-mono">{shortHead(summary.last_head)}</span>}
           {summary.last_artifact && <span className="max-w-[45%] shrink-0 truncate">{summary.last_artifact}</span>}
           {finding && <span data-role-pipeline-mini-finding className={cx("min-w-0 truncate", rework && "text-orange")}>{finding}</span>}

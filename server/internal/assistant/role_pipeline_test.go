@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -559,7 +561,7 @@ func TestAutoStartedPlanSendsStageZeroOnce(t *testing.T) {
 	if err != nil || p == nil || len(p.StageSessions) != 1 {
 		t.Fatalf("stage session = %+v %v", p, err)
 	}
-	if p.StageSessions[0].StageIndex != 0 || p.StageSessions[0].SessionID != onlyTodo(s).Agents[0].SessionID {
+	if p.StageSessions[0].StageIndex != 0 || string(p.StageSessions[0].SessionID) != onlyTodo(s).Agents[0].SessionID {
 		t.Fatalf("stage session was not bound: %+v", p.StageSessions[0])
 	}
 	starts := startsOf(f)
@@ -620,7 +622,7 @@ func TestRoleStageHandoffStartsNewRuntimeAndReleasesPrevious(t *testing.T) {
 	if !ok || next.Agent != "codex" || next.SessionID == "" || next.SessionID == "s0" {
 		t.Fatalf("stage 1 session = %+v (found %v)", next, ok)
 	}
-	if agent, _ := rolePipelineAgent(cur); agent.SessionID != next.SessionID {
+	if agent, _ := rolePipelineAgent(cur); agent.SessionID != string(next.SessionID) {
 		t.Fatalf("the new stage agent is not the active one: %+v", cur.Agents)
 	}
 	for _, a := range cur.Agents {
@@ -1099,7 +1101,7 @@ func TestRoleHotSwapStartsANewAgentWhenTheRuntimeChanges(t *testing.T) {
 	cur, _ := s.todoNow(todo.ID)
 	agent, _ := rolePipelineAgent(cur)
 	ss, ok := stageSessionFor(mustRolePipeline(t, s, todo.ID), 0)
-	if !ok || ss.SessionID != agent.SessionID || ss.Agent != "codex" || !ss.ReadOnly {
+	if !ok || string(ss.SessionID) != agent.SessionID || ss.Agent != "codex" || !ss.ReadOnly {
 		t.Fatalf("hot-swapped stage session = %+v (active %+v)", ss, agent)
 	}
 	for _, a := range cur.Agents {
@@ -1245,7 +1247,7 @@ func TestRolePipelineCrossRuntimeReworkReusesTheExistingWorktree(t *testing.T) {
 	}
 	next, ok := stageSessionFor(mustRolePipeline(t, s, todo.ID), 1)
 	active, _ := rolePipelineAgent(todoNow(s, todo.ID))
-	if !ok || next.SessionID != active.SessionID || !next.Worktree || next.Cwd != "/wt/app" {
+	if !ok || string(next.SessionID) != active.SessionID || !next.Worktree || next.Cwd != "/wt/app" {
 		t.Fatalf("rework Stage 1 session = %+v (active %+v)", next, active)
 	}
 	for _, a := range todoNow(s, todo.ID).Agents {
@@ -1305,7 +1307,7 @@ func TestRolePipelineCrossRuntimeReworkToStageZeroStartsTheAgent(t *testing.T) {
 	}
 	next, ok := stageSessionFor(mustRolePipeline(t, s, todo.ID), 0)
 	active, _ := rolePipelineAgent(todoNow(s, todo.ID))
-	if !ok || next.SessionID != active.SessionID || next.Agent != "claude" {
+	if !ok || string(next.SessionID) != active.SessionID || next.Agent != "claude" {
 		t.Fatalf("Stage 0 session = %+v (active %+v)", next, active)
 	}
 }

@@ -248,7 +248,7 @@ func defaultRoleStageTemplateFor(roles []assistantwire.CollaborationRole) []assi
 		if contractIsZero(contract) {
 			contract = roleContractForKind(kind)
 		}
-		out = append(out, assistantwire.RolePipelineStage{ID: r.Role, Kind: kind, Role: r.Role, Runtime: r.Runtime, Model: r.Model,
+		out = append(out, assistantwire.RolePipelineStage{ID: assistantwire.RolePipelineStageID(r.Role), Kind: kind, Role: r.Role, Runtime: r.Runtime, Model: r.Model,
 			ReadOnly: r.ReadOnly, Worktree: r.Worktree && !r.ReadOnly, Prompt: prompt, Contract: contract})
 	}
 	if read != nil {
@@ -341,7 +341,7 @@ func normalizeRolePipeline(todoID string, title string, in assistantwire.RolePip
 			st.Worktree = true
 		}
 		if st.ID == "" {
-			st.ID = fmt.Sprintf("stage-%d-%s", pos, kind)
+			st.ID = assistantwire.RolePipelineStageID(fmt.Sprintf("stage-%d-%s", pos, kind))
 		}
 		st.Prompt = strings.TrimSpace(st.Prompt)
 		if st.Prompt == "" {
@@ -373,7 +373,7 @@ func normalizeRolePipeline(todoID string, title string, in assistantwire.RolePip
 		return nil, fmt.Errorf("%w: max_rework_rounds must be 0 to %d", errRolePipelineInvalid, rolePipelineReworksMost)
 	}
 	return &assistantwire.RolePipeline{
-		TodoID: todoID, Title: title, Stages: stages, MaxReworkRounds: rounds,
+		TodoID: assistantwire.RolePipelineTodoID(todoID), Title: title, Stages: stages, MaxReworkRounds: rounds,
 		State: assistantwire.RolePipelineRunning, Current: 0, CreatedAt: now, UpdatedAt: now,
 	}, nil
 }
@@ -625,7 +625,7 @@ func rolePipelineSummaryOf(p *assistantwire.RolePipeline) *assistantwire.RolePip
 		if (p.State == assistantwire.RolePipelinePendingReview || p.State == assistantwire.RolePipelineCompleted) && i == p.Current {
 			done = true
 		}
-		stages[i] = assistantwire.RolePipelineSummaryStage{ID: st.ID, Kind: st.Kind, Role: st.Role, Runtime: st.Runtime,
+		stages[i] = assistantwire.RolePipelineSummaryStage{ID: string(st.ID), Kind: st.Kind, Role: st.Role, Runtime: st.Runtime,
 			Done: done, Current: live && i == p.Current, SentBack: sentBack[i]}
 	}
 	lastHead := ""
@@ -768,7 +768,7 @@ func (s *Service) saveRolePipeline(ctx context.Context, p *assistantwire.RolePip
 		if err != nil {
 			return nil, err
 		}
-		row, err := st.PutTodoRolePipeline(ctx, p.TodoID, data, expected, now)
+		row, err := st.PutTodoRolePipeline(ctx, string(p.TodoID), data, expected, now)
 		if errors.Is(err, db.ErrTodoRolePipelineConflict) {
 			return nil, errRolePipelineConflict
 		}
@@ -786,7 +786,7 @@ func (s *Service) saveRolePipeline(ctx context.Context, p *assistantwire.RolePip
 	if s.rolePipelines.byTodo == nil {
 		s.rolePipelines.byTodo = map[string]*assistantwire.RolePipeline{}
 	}
-	s.rolePipelines.byTodo[p.TodoID] = cloneRolePipeline(p)
+	s.rolePipelines.byTodo[string(p.TodoID)] = cloneRolePipeline(p)
 	s.rolePipelines.mu.Unlock()
 	// The rollout plane reads the compact projection on the to-do list; a stage change is a to-do change, so every
 	// open Main chat, direction tray, task board and /todos row follows without a per-row request.
@@ -1036,13 +1036,13 @@ func (s *Service) bindRoleStageSession(ctx context.Context, todoID string, stage
 		return
 	}
 	for _, prev := range p.StageSessions {
-		if prev.StageIndex == stageIndex && prev.SessionID == sessionID && prev.MachineID == machineID {
+		if prev.StageIndex == stageIndex && prev.SessionID == assistantwire.RolePipelineSessionID(sessionID) && prev.MachineID == assistantwire.RolePipelineMachineID(machineID) {
 			return
 		}
 	}
 	stage := p.Stages[stageIndex]
 	p.StageSessions = append(p.StageSessions, assistantwire.RolePipelineStageSession{StageIndex: stageIndex,
-		MachineID: machineID, SessionID: sessionID, Agent: agent, Model: cmpOr(model, stage.Model), Cwd: cwd,
+		MachineID: assistantwire.RolePipelineMachineID(machineID), SessionID: assistantwire.RolePipelineSessionID(sessionID), Agent: agent, Model: cmpOr(model, stage.Model), Cwd: cwd,
 		ReadOnly: readonly, Worktree: worktree, At: now})
 	if _, err := s.saveRolePipeline(ctx, p, p.Revision, now); err != nil {
 		s.logf("task %s: bind stage %d session: %v", todoID, stageIndex+1, err)
@@ -1055,7 +1055,7 @@ func stageBoundToAgent(p *assistantwire.RolePipeline, agent TodoAgent) bool {
 		return false
 	}
 	for _, ss := range p.StageSessions {
-		if ss.StageIndex == p.Current && ss.MachineID == agent.MachineID && ss.SessionID == agent.SessionID {
+		if ss.StageIndex == p.Current && ss.MachineID == assistantwire.RolePipelineMachineID(agent.MachineID) && ss.SessionID == assistantwire.RolePipelineSessionID(agent.SessionID) {
 			return true
 		}
 	}
@@ -1079,12 +1079,12 @@ func liveRoleStageSession(p *assistantwire.RolePipeline, agent TodoAgent) assist
 	if p != nil {
 		for i := len(p.StageSessions) - 1; i >= 0; i-- {
 			ss := p.StageSessions[i]
-			if ss.MachineID == agent.MachineID && ss.SessionID == agent.SessionID {
+			if ss.MachineID == assistantwire.RolePipelineMachineID(agent.MachineID) && ss.SessionID == assistantwire.RolePipelineSessionID(agent.SessionID) {
 				return ss
 			}
 		}
 	}
-	return assistantwire.RolePipelineStageSession{MachineID: agent.MachineID, SessionID: agent.SessionID,
+	return assistantwire.RolePipelineStageSession{MachineID: assistantwire.RolePipelineMachineID(agent.MachineID), SessionID: assistantwire.RolePipelineSessionID(agent.SessionID),
 		Agent: agent.Agent, Cwd: agent.Cwd}
 }
 
@@ -1186,7 +1186,7 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 		case existingPipelineWorktree(p, stageIndex) != "":
 			cwd = existingPipelineWorktree(p, stageIndex)
 		default:
-			wt, err := s.newWorktree(ctx, prev.MachineID, cwd, fmt.Sprintf("role-%s-%d", short(t.ID), stageIndex+1))
+			wt, err := s.newWorktree(ctx, string(prev.MachineID), cwd, fmt.Sprintf("role-%s-%d", short(t.ID), stageIndex+1))
 			if err != nil {
 				s.logf("task %s: stage %d worktree: %v; keeping the current session", t.ID, stageIndex+1, err)
 				s.sendRoleStageMessage(ctx, t, p, stageIndex)
@@ -1209,18 +1209,18 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 	}
 	startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartTimeout)
 	defer cancel()
-	if err := s.call(startCtx, prev.MachineID, DeviceSessionStart, params, &res); err != nil || res.Session.SessionID == "" {
+	if err := s.call(startCtx, string(prev.MachineID), DeviceSessionStart, params, &res); err != nil || res.Session.SessionID == "" {
 		s.logf("task %s: stage %d handoff start: %v; keeping the current session", t.ID, stageIndex+1, err)
 		s.sendRoleStageMessage(ctx, t, p, stageIndex)
 		return
 	}
 	sid, runtime := res.Session.SessionID, cmpOr(res.Session.Agent, stage.Runtime)
-	s.bindRoleStageSession(ctx, t.ID, stageIndex, prev.MachineID, sid, runtime, stage.Model, cwd, stage.ReadOnly, stage.Worktree, time.Now())
-	if err := s.linkTodoAgentMembership(ctx, t.ID, prev.MachineID, sid, t.Title, cwd, runtime, "", "role-stage", "", todoAgentLinkMode{}); err != nil {
+	s.bindRoleStageSession(ctx, t.ID, stageIndex, string(prev.MachineID), sid, runtime, stage.Model, cwd, stage.ReadOnly, stage.Worktree, time.Now())
+	if err := s.linkTodoAgentMembership(ctx, t.ID, string(prev.MachineID), sid, t.Title, cwd, runtime, "", "role-stage", "", todoAgentLinkMode{}); err != nil {
 		s.logf("task %s: stage %d handoff link: %v", t.ID, stageIndex+1, err)
 		return
 	}
-	s.releaseRoleStageAgent(ctx, t.ID, prev.MachineID, prev.SessionID)
+	s.releaseRoleStageAgent(ctx, t.ID, string(prev.MachineID), string(prev.SessionID))
 }
 
 // roleStageMessage is the compact handoff an advancing stage receives on an existing or newly started Agent.

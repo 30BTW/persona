@@ -30,22 +30,22 @@ export default function PlanPipelineChoice({ manager, value, onChange }: {
   return (
     <div data-plan-pipeline-choice className="flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="shrink-0 text-[11px] font-medium text-ink-2">{t("role-pipeline.plan_choice_title")}</span>
+        <span className="shrink-0 text-xs font-medium text-ink-2">{t("role-pipeline.plan_choice_title")}</span>
         <div role="radiogroup" aria-label={t("role-pipeline.plan_choice_title")} className="flex shrink-0 overflow-hidden rounded-full bg-field p-0.5">
           <button type="button" role="radio" aria-checked={!enabled} onClick={() => choose(false)}
-            className={cx("rounded-full px-2 py-0.5 text-[10.5px]", !enabled ? "bg-surface font-medium text-ink shadow-hairline" : "text-ink-3")}>{t("role-pipeline.single_agent")}</button>
+            className={cx("rounded-full px-2 py-0.5 text-xs", !enabled ? "bg-surface font-medium text-ink shadow-hairline" : "text-ink-3")}>{t("role-pipeline.single_agent")}</button>
           <button type="button" role="radio" aria-checked={enabled} onClick={() => choose(true)}
-            className={cx("rounded-full px-2 py-0.5 text-[10.5px]", enabled ? "bg-surface font-medium text-ink shadow-hairline" : "text-ink-3")}>{t("role-pipeline.role_pipeline")}</button>
+            className={cx("rounded-full px-2 py-0.5 text-xs", enabled ? "bg-surface font-medium text-ink shadow-hairline" : "text-ink-3")}>{t("role-pipeline.role_pipeline")}</button>
         </div>
-        {enabled && <span data-plan-pipeline-summary className="min-w-0 flex-1 truncate text-[10.5px] text-ink-3">{chain}</span>}
+        {enabled && <span data-plan-pipeline-summary className="min-w-0 flex-1 truncate text-xs text-ink-3">{chain}</span>}
         {enabled && (
           <button type="button" data-plan-pipeline-customize aria-expanded={customizing} onClick={() => setCustomizing((v) => !v)}
-            className="shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] text-ink-2 hover:bg-hover">
+            className="shrink-0 rounded-full px-1.5 py-0.5 text-xs text-ink-2 hover:bg-hover">
             {t(customizing ? "role-pipeline.customize_done" : "role-pipeline.customize")}
           </button>
         )}
       </div>
-      {enabled && !customizing && <p className="text-[10px] leading-snug text-ink-3">{t("role-pipeline.plan_choice_hint")}</p>}
+      {enabled && !customizing && <p className="text-xs leading-snug text-ink-3">{t("role-pipeline.plan_choice_hint")}</p>}
       {enabled && customizing && (
         <Suspense fallback={null}><RolePipelineStageComposer manager={manager} initial={value?.stages} onChange={stages} compact /></Suspense>
       )}

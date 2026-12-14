@@ -52,6 +52,17 @@
       "exit": "Verify handoff rollback without losing roles, profiles or conversation history."
     },
     {
+      "id": "lab:collaboration_workspace",
+      "classification": "experiment",
+      "owner": "labs",
+      "hosts": [
+        "web"
+      ],
+      "stage": "trial",
+      "requiresTriState": true,
+      "exit": "Keep both Labs preferences, task data and checkpoints when the combined card is withdrawn."
+    },
+    {
       "id": "lab:covered_by_task",
       "classification": "experiment",
       "owner": "labs",

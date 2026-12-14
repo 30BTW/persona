@@ -109,16 +109,16 @@ export function CollaborationRolesCard({ manager }: { manager?: string }) {
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-meta font-medium text-ink">{role.role}</span>
                 <span className="text-meta text-ink-2">{role.name}</span>
-                <span data-role-capability className="rounded-full border border-line px-1.5 py-px text-[10px] text-ink-3">{t(`role-pipeline.kind_${role.capability ?? role.kind}`)}</span>
-                {custom(role) && <span data-role-custom className="rounded-full border border-accent/30 bg-accent-tint/40 px-1.5 py-px text-[10px] text-ink-2">{t("role-pipeline.custom_badge")}</span>}
+                <span data-role-capability className="rounded-full border border-line px-1.5 py-px text-xs text-ink-3">{t(`role-pipeline.kind_${role.capability ?? role.kind}`)}</span>
+                {custom(role) && <span data-role-custom className="rounded-full border border-accent/30 bg-accent-tint/40 px-1.5 py-px text-xs text-ink-2">{t("role-pipeline.custom_badge")}</span>}
               </div>
               <div className="mt-0.5 text-submeta leading-snug text-ink-3">{rolePurpose(role, custom(role))}{role.avoid ? ` · ${t("role-pipeline.avoid", { text: role.avoid })}` : ""}</div>
               <div className="mt-1 flex flex-wrap gap-1">
-                {role.readonly && <span data-role-cap-pill="readonly" className="rounded-full border border-line bg-inset px-1.5 py-px text-[10px] text-ink-3">{t("role-pipeline.readonly")}</span>}
-                {role.worktree && <span data-role-cap-pill="worktree" className="rounded-full border border-line bg-inset px-1.5 py-px text-[10px] text-ink-3">{t("role-pipeline.worktree")}</span>}
+                {role.readonly && <span data-role-cap-pill="readonly" className="rounded-full border border-line bg-inset px-1.5 py-px text-xs text-ink-3">{t("role-pipeline.readonly")}</span>}
+                {role.worktree && <span data-role-cap-pill="worktree" className="rounded-full border border-line bg-inset px-1.5 py-px text-xs text-ink-3">{t("role-pipeline.worktree")}</span>}
                 {[role.default_contract?.artifact && t("role-pipeline.contract_artifact"), role.default_contract?.commit && t("role-pipeline.contract_commit"),
                   role.default_contract?.verdict && t("role-pipeline.contract_verdict"), role.default_contract?.summary && t("role-pipeline.contract_summary")].filter(Boolean).map((label) => (
-                    <span key={String(label)} data-role-contract-pill className="rounded-full border border-line bg-inset px-1.5 py-px text-[10px] text-ink-3">{label}</span>
+                    <span key={String(label)} data-role-contract-pill className="rounded-full border border-line bg-inset px-1.5 py-px text-xs text-ink-3">{label}</span>
                   ))}
               </div>
             </div>
@@ -225,7 +225,7 @@ function RoleEditor({ draft, editing, role, busy, conflict, onChange, onCancel, 
           return (
             <button key={key} type="button" aria-pressed={Boolean(contract[key])} disabled={disabled}
               onClick={() => toggleContract(key)}
-              className={`rounded-full border px-1.5 py-px text-[10px] transition-colors disabled:opacity-40 ${
+              className={`rounded-full border px-1.5 py-px text-xs transition-colors disabled:opacity-40 ${
                 contract[key] ? "border-accent/40 bg-accent-tint/50 text-ink" : "border-line bg-inset text-ink-3"}`}>
               {t(`role-pipeline.contract_${key}`)}
             </button>

@@ -74,13 +74,15 @@ type RolePipelineStageContract struct {
 }
 
 // RolePipelineStage is one ordered stage of a to-do's pipeline.
+type RolePipelineStageID string
+
 type RolePipelineStage struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Role     string `json:"role"` // @codeinsight, @dev, @fast, @review …
-	Runtime  string `json:"runtime,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Launcher string `json:"launcher,omitempty"`
+	ID       RolePipelineStageID `json:"id"`
+	Kind     string              `json:"kind"`
+	Role     string              `json:"role"` // @codeinsight, @dev, @fast, @review …
+	Runtime  string              `json:"runtime,omitempty"`
+	Model    string              `json:"model,omitempty"`
+	Launcher string              `json:"launcher,omitempty"`
 	// Worktree: the stage runs in an isolated worktree (implement's default).
 	Worktree bool `json:"worktree,omitempty"`
 	// ReadOnly: the stage may only read (investigate's default).
@@ -149,8 +151,10 @@ type RolePipelineHotSwap struct {
 }
 
 // RolePipeline is one to-do's pipeline document (the durable row's body).
+type RolePipelineTodoID string
+
 type RolePipeline struct {
-	TodoID          string                `json:"todo_id"`
+	TodoID          RolePipelineTodoID    `json:"todo_id"`
 	Title           string                `json:"title,omitempty"`
 	Stages          []RolePipelineStage   `json:"stages"`
 	MaxReworkRounds int                   `json:"max_rework_rounds"`
@@ -171,16 +175,20 @@ type RolePipeline struct {
 
 // RolePipelineStageSession records the Agent a stage actually ran or started on. It lets a newly launched Stage 0
 // skip a duplicate prompt and tells a later stage whether the live session is compatible.
+type RolePipelineMachineID string
+
+type RolePipelineSessionID string
+
 type RolePipelineStageSession struct {
-	StageIndex int       `json:"stage_index"`
-	MachineID  string    `json:"machine_id"`
-	SessionID  string    `json:"session_id"`
-	Agent      string    `json:"agent,omitempty"`
-	Model      string    `json:"model,omitempty"`
-	Cwd        string    `json:"cwd,omitempty"`
-	ReadOnly   bool      `json:"readonly,omitempty"`
-	Worktree   bool      `json:"worktree,omitempty"`
-	At         time.Time `json:"at"`
+	StageIndex int                   `json:"stage_index"`
+	MachineID  RolePipelineMachineID `json:"machine_id"`
+	SessionID  RolePipelineSessionID `json:"session_id"`
+	Agent      string                `json:"agent,omitempty"`
+	Model      string                `json:"model,omitempty"`
+	Cwd        string                `json:"cwd,omitempty"`
+	ReadOnly   bool                  `json:"readonly,omitempty"`
+	Worktree   bool                  `json:"worktree,omitempty"`
+	At         time.Time             `json:"at"`
 }
 
 // RolePipelinePlanSpec is a planned task's request for a pipeline, from task_plan or the plan card's edit. Stages

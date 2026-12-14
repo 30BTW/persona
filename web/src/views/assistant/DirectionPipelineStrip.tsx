@@ -83,11 +83,11 @@ export default function DirectionPipelineStrip({ sid, name, manager }: { sid: st
                     {todo.title}
                   </button>
                   {rework ? (
-                    <span data-direction-pipeline-rework className="shrink-0 whitespace-nowrap rounded-full bg-orange-tint px-1.5 py-px text-[10px] font-medium text-orange">
+                    <span data-direction-pipeline-rework className="shrink-0 whitespace-nowrap rounded-full bg-orange-tint px-1.5 py-px text-xs font-medium text-orange">
                       {rp.max_rework_rounds > 0 ? t("role-pipeline.rework_count", { count: rp.rework_rounds, max: rp.max_rework_rounds }) : t("role-pipeline.state_rework")}
                     </span>
                   ) : (
-                    <span className="shrink-0 whitespace-nowrap text-[10px] text-ink-3">{t(`role-pipeline.state_${rp.state}`)}</span>
+                    <span className="shrink-0 whitespace-nowrap text-xs text-ink-3">{t(`role-pipeline.state_${rp.state}`)}</span>
                   )}
                   {active && (
                     <button type="button" data-direction-pipeline-swap disabled={busy} onClick={(e) => openSwap(e, todo.id)}
@@ -97,14 +97,14 @@ export default function DirectionPipelineStrip({ sid, name, manager }: { sid: st
                     </button>
                   )}
                 </div>
-                <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-[10.5px]">
+                <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-xs">
                   {shown.map((stage, i) => {
                     const sentBack = rework && stage.sent_back;
                     const glyph = sentBack ? "!" : stage.done ? "✓" : stage.current ? "●" : "○";
                     const tone = sentBack ? "text-orange" : stage.done ? "text-green" : stage.current ? (rework ? "text-orange" : "text-accent-ink") : "text-ink-3";
                     return (
                       <span key={`${stage.id}-${i}`} className="flex shrink-0 items-center gap-1">
-                        <span className={`text-[9.5px] ${tone}`} aria-hidden>{glyph}</span>
+                        <span className={`text-xs ${tone}`} aria-hidden>{glyph}</span>
                         <span className={stage.current ? "font-medium text-ink-2" : "text-ink-3"}>{stage.role}</span>
                         {i < shown.length - 1 && <span className="text-ink-3" aria-hidden>›</span>}
                       </span>
