@@ -5,7 +5,7 @@
 // machines page's own flow (views/machines/AddComputer.tsx) in place where the hub has it (machines_add, machine_trust).
 import { Suspense, useEffect, useState, type ComponentProps } from "react";
 import { lazyPage } from "../../lib/lazy-page";
-import { canAddComputer, canConfirmComputer, pendingToConfirm } from "../../lib/add-computer";
+import { canAddComputer, canConfirmComputer, pendingToConfirm } from "../../lib/computer-reads";
 import { mainConversationMachine } from "../../lib/feed-cache";
 import { requestModelPicker } from "../../lib/model-switch";
 import {

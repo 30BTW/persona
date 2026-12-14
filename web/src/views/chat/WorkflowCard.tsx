@@ -21,7 +21,7 @@ import { t } from "../../i18n";
 import { openBackgroundPanel } from "../../lib/background-panel";
 import { lazyPage } from "../../lib/lazy-page";
 import { useStore } from "../../lib/store";
-import { formatTokens } from "../../lib/tokens";
+import { formatTokens } from "../../lib/token-count";
 import type { Workflow } from "../../lib/types";
 import { workDuration, type ToolStep } from "../../lib/work-groups";
 import {

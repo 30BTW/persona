@@ -3,7 +3,7 @@
 // how-to, like the machines page's empty state; and the empty state those pages show.
 import { useMemo, useState } from "react";
 import { t } from "../../i18n";
-import { canAddComputer } from "../../lib/add-computer";
+import { canAddComputer } from "../../lib/computer-reads";
 import { readinessChanged } from "../../lib/readiness";
 import { useStore } from "../../lib/store";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";

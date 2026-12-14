@@ -237,6 +237,13 @@ reading `isOrchestratorModelId` through `lib/orchestrator-models.ts`'s re-export
 with it: `lib/extension-ui.ts`, on the first screen only for `KNOWN_ITEMS`, would move `lib/extension-ui-v6.ts` into the
 idle tier through the idle chart and view pages, over `IDLE_TIER_BUDGET`.
 
+Such a split also moves the idle line when no idle code changes (#31983). The idle pages import first-screen code by
+its minified export names, and the build counts their gzip without fixing names, so a change in what `app-first` exports
+renames those imports and the locals that follow them. Six splits that left every idle chunk's modules as they were
+moved the idle count by −12 to +34 B a step and +49 B in all; in the +34 B step no idle chunk's raw size changed by
+more than 3 B. Before chasing such a change, check that the idle chunks hold the same modules (source maps) and compare
+their raw sizes.
+
 ## Split a click-only overlay without moving its owner state
 
 A lazy overlay saves useful first-screen code only when its items and rendering move too. Keep the button or chip,

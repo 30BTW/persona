@@ -2,7 +2,7 @@
 // chat: the transcript's notices of one compaction fold into one divider.
 import { formatDate, t } from "../i18n";
 import { enc } from "./api";
-import { formatTokens } from "./tokens";
+import { formatTokens } from "./token-count";
 import type { Compaction, Item } from "./types";
 
 // ── the actions ─────────────────────────────────────────

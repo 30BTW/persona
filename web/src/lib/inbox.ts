@@ -23,7 +23,7 @@ import { toast } from "../ui/atoms";
 import { byTime } from "./times";
 import { homeKey } from "./folded-rows";
 import { supervisorHeld } from "./supervisor-held";
-import { inFolderFilter } from "./inbox-folders";
+import { inFolderFilter } from "./inbox-folder-filter";
 import type { ChainEntry, InboxHandling, InboxRelated, InboxStatus, InboxSuggestion, InboxSuggestionAttempt, SuggestionAction } from "./inbox-events";
 import { actedText, actOnSuggestion, statusOf, type AgentConfirmOptions } from "./inbox-suggestion"; // not inbox-events.ts: that one is the Inbox page's
 import { plainMarkdown } from "./plain-markdown";
