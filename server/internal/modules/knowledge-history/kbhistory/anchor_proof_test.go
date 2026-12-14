@@ -288,3 +288,73 @@ func TestHistoryLocalGapRechecksBeforeFilterFlush(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoryDirectionalNonemptyCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		before, after string
+		pos           int
+		want          [2]int64
+	}{
+		{"before_skips_gap", "100", "", 40, [2]int64{50, 150}},
+		{"before_inside", "100", "", 80, [2]int64{80, 150}},
+		{"before_at_cursor", "100", "", 100, [2]int64{100, 150}},
+		{"after_skips_gap", "", "100", 160, [2]int64{100, 150}},
+		{"after_inside", "", "100", 120, [2]int64{100, 120}},
+		{"after_at_cursor", "", "100", 100, [2]int64{100, 100}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ht, w, st := proofFixture(t)
+			st.Positions.Have = [][2]int64{{100, 150}}
+			if tc.after != "" {
+				st.Positions.Have = [][2]int64{{100, 100}}
+			}
+			ht.src.hook = func(_ int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
+				if q.Before != tc.before || q.After != tc.after {
+					t.Fatalf("query %+v", q)
+				}
+				page := connectorwire.HistoryPage{Messages: ht.src.convs["g"][tc.pos : tc.pos+1]}
+				if tc.pos != 100 {
+					page.More, page.Older, page.Newer = true, "1", "199"
+				}
+				return page, nil, true
+			}
+			_, err := ht.d.stepPositional(context.Background(), ht.e, w, st)
+			if err != nil || !slices.Equal(st.Positions.Have, [][2]int64{tc.want}) {
+				t.Fatalf("coverage %v, want %v: %v", st.Positions.Have, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestHistoryNonemptyAroundProof(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		span   int
+		lo, hi int64
+		want   [][2]int64
+	}{
+		{"missing_mention", 0, 99, 101, [][2]int64{{100, 100}}},
+		{"clip_left", 5, 90, 102, [][2]int64{{95, 102}}},
+		{"clip_right", 5, 98, 110, [][2]int64{{98, 105}}},
+		{"negative", 5, -1, 101, nil},
+		{"misses_center", 5, 101, 105, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ht, w, st := proofFixture(t)
+			st.Positions.Anchors[0].Mine = false
+			w.need.MentionContext = tc.span
+			ht.src.hook = func(_ int, q connectorwire.HistoryQuery) (connectorwire.HistoryPage, error, bool) {
+				if q.Around != "100" {
+					t.Fatalf("query %+v", q)
+				}
+				return connectorwire.HistoryPage{Messages: ht.src.convs["g"][110:111],
+					ProvenLo: proofBound(tc.lo), ProvenHi: proofBound(tc.hi)}, nil, true
+			}
+			_, err := ht.d.stepPositional(context.Background(), ht.e, w, st)
+			if err != nil || !slices.Equal(st.Positions.Have, tc.want) {
+				t.Fatalf("coverage %v, want %v: %v", st.Positions.Have, tc.want, err)
+			}
+		})
+	}
+}

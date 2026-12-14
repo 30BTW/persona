@@ -1077,8 +1077,14 @@ func historyGap(have [][2]int64, w historyWindow) (int64, int64, bool) {
 // The planner supplies one uncovered gap. Require the anchor itself to be newly covered.
 func provedAround(page connectorwire.HistoryPage, q connectorwire.HistoryQuery, have [][2]int64, a, b int64) (int64, int64, bool) {
 	if q.Around == "" || !page.Deferred || page.DeferredReason != "history_around_incomplete" ||
-		page.Pace != nil || page.Unreadable || page.Retry || len(page.Messages) != 0 ||
-		page.ProvenLo == nil || page.ProvenHi == nil || *page.ProvenLo < 0 {
+		page.Pace != nil || page.Unreadable || page.Retry || len(page.Messages) != 0 {
+		return 0, 0, false
+	}
+	return aroundProofRange(page, q, have, a, b)
+}
+
+func aroundProofRange(page connectorwire.HistoryPage, q connectorwire.HistoryQuery, have [][2]int64, a, b int64) (int64, int64, bool) {
+	if page.ProvenLo == nil || page.ProvenHi == nil || *page.ProvenLo < 0 {
 		return 0, 0, false
 	}
 	center, err := strconv.ParseInt(q.Around, 10, 64)
@@ -1304,12 +1310,25 @@ func (d *historyDriver) stepPositionalMode(ctx context.Context, e *kb.Engine, w 
 	// Covered is what was kept: the page's positions inside the windows as they are now (with the anchors it brought).
 	// A position read outside them is not, so a window an anchor found later widens over it is read there again.
 	windows = historyWindows(ps.Anchors, mineSpan, mentionSpan)
-	if hi >= 0 {
+	// Before is b+1 and After is a-1. A page crossing either exclusive
+	// cursor cannot establish coverage, even if it claims to be terminal.
+	inDirection := (q.Before == "" || hi <= b) && (q.After == "" || lo >= a)
+	if hi >= 0 && inDirection {
 		for _, w := range windows {
 			ps.Have = historyCover(ps.Have, max(lo, w.lo), min(hi, w.hi))
 		}
-		// Around proves only the returned span. Missing cursors on an around response
-		// are not evidence that either end of the conversation has been read.
+		// A directional page also proves the skipped positions next to its cursor.
+		// Around needs explicit evidence beyond the returned span.
+		switch {
+		case q.Before != "" && hi < b:
+			ps.Have = historyCover(ps.Have, max(a, hi+1), b)
+		case q.After != "" && lo > a:
+			ps.Have = historyCover(ps.Have, a, min(b, lo-1))
+		case q.Around != "":
+			if l, h, ok := aroundProofRange(page, q, before, a, b); ok {
+				ps.Have = historyCover(ps.Have, l, h)
+			}
+		}
 		if q.Before != "" && page.AtStart() {
 			ps.Have = historyCover(ps.Have, 0, lo-1)
 		}
