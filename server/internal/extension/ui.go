@@ -101,6 +101,10 @@ var UISlots = []UISlot{
 	// face complication. The size it is asked for is the family (FitWidget holds the view to it); the apps list
 	// widgets on their own (GET /api/v1/extensions/-/widgets), not with the slots drawn in the app.
 	{Name: "widget", Size: WidgetFamilySmall, Shown: true, Since: 3},
+	// side_panel is a page the web opens in its right-hand panel beside whatever page the user is on, and keeps open
+	// (with its state) while they move between pages (docs/extensions/extensions.md "Side panel pages"). It is drawn
+	// full size, narrow: the extension learns the placement and lays out for a column. Clients without it ignore it.
+	{Name: "side_panel", Size: SizeFull, Shown: true, Since: 15},
 }
 
 // Widgets: the families a widget is drawn at and how often it is drawn again (docs/extensions/extensions.md "System-level placements").
@@ -159,6 +163,14 @@ func PageSlot(placement string) bool {
 
 // FullPage says whether placement is a whole page a push may open: an extension_page or a nav_page.
 func FullPage(placement string) bool { return PageSlot(placement) || placement == "nav_page" }
+
+// SidePanel says whether placement is a side panel page (side_panel).
+func SidePanel(placement string) bool { return placement == "side_panel" }
+
+// StackPage says whether placement draws a page that holds its own stack of pages: a full page, or a side panel. A
+// push may name only a full page (a side panel is opened by the user, never by a push), but a side panel may push
+// pages of its own state (a push without ui) and is drawn over the page stream like a full page.
+func StackPage(placement string) bool { return FullPage(placement) || SidePanel(placement) }
 
 // UIMachine is the machine a machine_section is drawn for.
 type UIMachine struct {

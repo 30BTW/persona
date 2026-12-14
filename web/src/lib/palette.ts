@@ -275,6 +275,8 @@ export interface PlaceInput {
   icon: IconName;
   navIconUrl?: string;
   to: Route;
+  /** Done instead of going to `to`: an extension's side panel page opens beside the page (`to` is its full page). */
+  run?: () => void;
   /** More words that find it, space-separated (inbox mail lark…). */
   words?: string;
 }

@@ -38,8 +38,8 @@ func fit(v *View, slot UISlot, uiVersion int, unsupported []string, native bool,
 	if v == nil {
 		return nil, errors.New("no view")
 	}
-	if FullPage(slot.Name) {
-		// A full page may navigate to an existing Persona session or to-do; its open is kept only for those targets.
+	if StackPage(slot.Name) {
+		// A full page (or a side panel) may navigate to an existing Persona session or to-do; its open is kept only for those targets.
 		dropped = wire.StripAssistantFieldsForPage(v)
 	} else {
 		dropped = wire.StripAssistantFields(v)

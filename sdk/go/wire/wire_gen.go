@@ -2939,6 +2939,7 @@ var ButtonRoles = []string{"normal", "destructive"}
 
 // Placement: A slot in the apps an extension draws at (docs "UI slots"). extension_page is plugin_page's new name (UI
 // version 3): the hub takes both and answers the new API with extension_page, the old one with plugin_page.
+// side_panel is a page the Web opens in the right-hand panel beside any page; clients that do not know it ignore it.
 const (
 	PlacementPluginPage      = "plugin_page"
 	PlacementLauncherSection = "launcher_section"
@@ -2949,10 +2950,11 @@ const (
 	PlacementExtensionPage   = "extension_page"
 	PlacementWidget          = "widget"
 	PlacementCapsuleCard     = "capsule_card"
+	PlacementSidePanel       = "side_panel"
 )
 
 // Placements are the values of Placement, in order.
-var Placements = []string{"plugin_page", "launcher_section", "nav_page", "overview_card", "machine_section", "inbox_item", "extension_page", "widget", "capsule_card"}
+var Placements = []string{"plugin_page", "launcher_section", "nav_page", "overview_card", "machine_section", "inbox_item", "extension_page", "widget", "capsule_card", "side_panel"}
 
 // Size: how much room a view has: compact (a card), full (a page, a section), or for a widget the family it is drawn
 // for (WidgetFamily).

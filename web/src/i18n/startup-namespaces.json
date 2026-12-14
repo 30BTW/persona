@@ -166,6 +166,8 @@
   "extensions-extensionslots.page_unavailable",
   "extensions-extensionslots.redraw",
   "extensions-extensionslots.sidebar",
+  "extensions-extensionslots.side_panel_close",
+  "extensions-extensionslots.side_panel_open",
   "hidden-agent-dirs.inspect",
   "home.summary_separator",
   "hubs.group_title",

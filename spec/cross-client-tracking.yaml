@@ -1,5 +1,37 @@
 schema_version: 1
 items:
+  - id: extension-side-panel
+    title: Extension side panel pages
+    priority: P2
+    kind: feature
+    client_changes:
+      - Draw a side_panel contribution in the right-hand side panel beside any page and keep it open across pages.
+      - Open it from the extension page header and from the command palette.
+    impact: People keep an extension page such as a book or a checklist beside their work without losing its state.
+    rollout: Additive placement; clients that do not know it filter it out of the UI list. Not deployed.
+    clients:
+      server:
+        status: experiment
+        note: Slot, consent, push and stream rules for side_panel.
+      web:
+        status: experiment
+        note: Panel kind extension, header toggle, command palette entry, en, zh-Hans and ja strings.
+      ios:
+        status: gap
+        note: Ignores the placement; no side panel host for extension pages yet.
+      android:
+        status: gap
+        note: Ignores the placement; no side panel host for extension pages yet.
+      harmony:
+        status: gap
+        note: Ignores the placement; no side panel host for extension pages yet.
+    exit_bar: Verify and ship server and Web; decide the iPad and Android tablet presentation.
+    evidence:
+      issues: [29519]
+      paths:
+        - server/internal/extension/ui.go
+        - web/src/views/extensions/ExtensionSidePanel.tsx
+        - docs/extensions/extensions.md
   - id: scheduled-run-outcomes
     title: Distinguish scheduled run receipts from execution outcomes
     priority: P1

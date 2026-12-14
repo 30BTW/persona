@@ -548,7 +548,7 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 
 // checkPushes holds the pages a view's actions (and an action's answer) push to the extension's own whole pages: a
 // push names one of its ui contributions that is an extension_page or a nav_page, or none for the one drawing (which
-// must then be a whole page itself: a card or a machine's section opens a page by name).
+// must then be a whole page or a side panel itself: a card or a machine's section opens a page by name).
 func checkPushes(m *extension.Manifest, from extension.UIItem, v *extension.View, also *extension.Push) error {
 	pushes := []*extension.Push{also}
 	for _, a := range extension.Actions(v) {
@@ -569,7 +569,8 @@ func checkPushes(m *extension.Manifest, from extension.UIItem, v *extension.View
 			}
 			target = m.UIs()[i]
 		}
-		if !extension.FullPage(target.Placement) {
+		// a side panel pushes pages of its own (no ui, or its own id); a named push opens a whole page
+		if !extension.FullPage(target.Placement) && !(target.ID == from.ID && extension.SidePanel(from.Placement)) {
 			return i18n.Err("hub-extension_ui.push_not_page", i18n.Args{"ui": target.ID})
 		}
 	}

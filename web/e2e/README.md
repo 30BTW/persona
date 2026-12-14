@@ -785,3 +785,18 @@ shell. Then a 360 × 740 window with a mouse (`360-light-mouse`: no key bar, the
 inside the window. Screenshots: `<run>-saved-commands`, `-command-filled`, `-tab-menu`, `-rename-dialog`, `-renamed`,
 `-rename-refused`, `-other-tab-menu`, `-close-confirm`, `-all-closed`, `360-light-mouse-saved-commands`; a failing run
 leaves `<run>-FAILED.png`.
+
+## Extension side panel pages (#29519)
+
+```sh
+MOCK_EXTENSIONS=1 MOCK_EXTENSION_SIDE_PANEL=1 PORT=18791 python3 scripts/mock/mock_hub.py
+PERSONA_HUB_URL=http://127.0.0.1:18791 npx vite --port 18792
+node web/e2e/extension-side-panel.mjs http://127.0.0.1:18792 <artifact-directory> [Chromium executable]
+```
+
+A made-up reader extension (`scripts/mock/extension_side_panel_mock.py`) has a Library `nav_page` and a Reading
+`side_panel`. The script opens the panel from the Library page's header and turns two of its pages. It then moves the
+app to Overview, the Inbox and the main chat without a reload, and checks that the panel is the same DOM element at the
+same page each time. It closes the panel with ×, opens it again from ⌘K, and checks that the page it was on comes
+back. The run covers light and dark at 1280×800 and one shot at a phone's width. Screenshots and `results.json` go to
+the artifact directory; a 240-second watchdog bounds the run.

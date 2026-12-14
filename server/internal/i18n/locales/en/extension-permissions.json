@@ -147,6 +147,7 @@
   "slot_machine_section": "Section on computer details (receives the computer identity)",
   "slot_inbox_item": "Details of items from its connector in the inbox (receives the item title, summary, and tier)",
   "slot_widget": "Home screen widgets and watch complications (outside the app)",
+  "slot_side_panel": "Panel beside any page on the web, kept open while you move between pages",
   "event_kb_changed": "Knowledge base entries changed (type, ID, changed fields; requires knowledge base read access)",
   "event_kb_forgotten": "A source was removed from the knowledge base (source; requires knowledge base read access)",
   "event_inbox_changed": "Inbox items were added or updated (source, kind, title; requires inbox read access)",

@@ -41,6 +41,7 @@ export function panelLabel(p: Panel) {
   if (p.kind === "usage") return t("sidepanel.usage");
   if (p.kind === "inbox-chat") return t("sidepanel.inbox_chat");
   if (p.kind === "extension-conversation") return t("sidepanel.inbox_chat");
+  if (p.kind === "extension") return t("extensions-extensionslots.extensions");
   if (p.kind === "card-details") return t("ui-disclosure.details");
   if (p.kind === "message") return t("chat-messagepins.panel_title");
   if (p.kind === "screen") return t("sidepanel.screen");
@@ -65,7 +66,7 @@ function tempLabel(p: Panel): string {
 const TEMP_ICON: Partial<Record<Panel["kind"], IconName>> = {
   file: "file", link: "link", review: "git", changes: "git", git: "git", files: "folder", preview: "web", background: "history",
   subagent: "robot", task: "todo", agent: "robot", team: "users", sides: "sideSessions", message: "pin",
-  "conversation-tasks": "todo", "inbox-chat": "inbox", "extension-conversation": "chat", usage: "gauge", terminal: "terminal", screen: "monitor", "card-details": "info",
+  "conversation-tasks": "todo", "inbox-chat": "inbox", "extension-conversation": "chat", extension: "extension", usage: "gauge", terminal: "terminal", screen: "monitor", "card-details": "info",
 };
 
 /** The workspace for the panel shown: its tab row, given the controls for its end (⤢, ×); the Terminal and Screen tabs'

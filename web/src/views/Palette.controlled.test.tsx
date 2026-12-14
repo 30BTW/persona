@@ -481,6 +481,23 @@ describe("Palette with controlled props", () => {
     assertNoDefaultSingletonsTouched();
   });
 
+  it("opens an extension's side panel page beside the page instead of going to it", async () => {
+    const { getPanel, closePanel } = await import("../lib/panel");
+    const props = controlledBase({
+      query: "Reading",
+      sidePanels: [{ extension: "bookshelf", id: "reader", title: "Reading", extension_name: "Bookshelf", manager: "m-home" }],
+    });
+    await mount(props);
+    const row = optionByText(t("extensions-extensionslots.side_panel_place", { title: "Reading" }));
+    expect(row).toBeDefined();
+    act(() => row!.click());
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(props.onNavigate).not.toHaveBeenCalled();
+    expect(getPanel()).toEqual({ kind: "extension", extension: "bookshelf", ui: "reader", manager: "m-home" });
+    act(() => closePanel());
+    assertNoDefaultSingletonsTouched();
+  });
+
   it("renders controlled command mode and routes explicit commands and unavailable-command notifications without touching singletons", async () => {
     const runExport = vi.fn();
     const commands: PaletteCommand[] = [

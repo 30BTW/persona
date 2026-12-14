@@ -19,6 +19,7 @@
 
 | Item | Priority | Kind | Server | Web | iOS | Android | Harmony |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [extension-side-panel](#extension-side-panel) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
 | [scheduled-run-outcomes](#scheduled-run-outcomes) | `P1` | `sync-fix` | `experiment` | `experiment` | `gap` | `experiment` | `gap` |
 | [scheduled-task-tags](#scheduled-task-tags) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `experiment` |
 | [progressive-context-inspector](#progressive-context-inspector) | `P2` | `feature` | `gap` | `experiment` | `gap` | `gap` | `experiment` |
@@ -78,6 +79,26 @@
 | [new-conversation-call](#new-conversation-call) | `P2` | `feature` | `shipped` | `experiment` | `shipped` | `gap` | `gap` |
 
 ## Item profiles
+
+### extension-side-panel
+
+**Title:** Extension side panel pages · **Priority:** `P2` · **Kind:** `feature`
+
+1. **Client changes** (`feature`):
+   - Draw a side_panel contribution in the right-hand side panel beside any page and keep it open across pages.
+   - Open it from the extension page header and from the command palette.
+2. **Impact**: People keep an extension page such as a book or a checklist beside their work without losing its state.
+3. **Rollout**: Additive placement; clients that do not know it filter it out of the UI list. Not deployed.
+4. **Client status**:
+   - **Server** (`experiment`): Slot, consent, push and stream rules for side_panel.
+   - **Web** (`experiment`): Panel kind extension, header toggle, command palette entry, en, zh-Hans and ja strings.
+   - **iOS** (`gap`): Ignores the placement; no side panel host for extension pages yet.
+   - **Android** (`gap`): Ignores the placement; no side panel host for extension pages yet.
+   - **Harmony** (`gap`): Ignores the placement; no side panel host for extension pages yet.
+5. **Exit bar**: Verify and ship server and Web; decide the iPad and Android tablet presentation.
+6. **Evidence**:
+   - Issues: [#29519](https://github.com/nwverse/persona/issues/29519)
+   - Paths: `server/internal/extension/ui.go`, `web/src/views/extensions/ExtensionSidePanel.tsx`, `docs/extensions/extensions.md`
 
 ### scheduled-run-outcomes
 

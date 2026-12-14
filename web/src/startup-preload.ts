@@ -1025,7 +1025,10 @@ export function firstScreenOverBudget(bytes: [string, number][], budget = FIRST_
 // ~37 intervening main commits. Raise to the measured Windows maximum plus the
 // standard 31 B room: 47,034 + 31 = 47,065. The repeated same-day Windows-only
 // trips are tracked for a platform-aware budget in #25001.
-export const IDLE_TIER_BUDGET = 47_065;
+// And +155 B (163 B of idle growth) for extension side panel pages (#29519): the idle Palette's Go to lists each `side_panel` page as "<title>
+// in side panel" and opens it beside the current page (panel kind `extension`, lib/panel.ts). Main 8a96db733 sends
+// 47,026 B at idle and the same tree with #29519 47,189 B, in one Linux environment. 31 B of room on top: 47,189 + 31 = 47,220.
+export const IDLE_TIER_BUDGET = 47_220;
 
 const gzip = promisify(gzipCompress);
 

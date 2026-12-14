@@ -161,7 +161,7 @@ export function belongsTo(p: Panel | null, pane: { mid: string; sid: string } | 
 }
 
 /** Panels no conversation owns: they stay across pages and are never kept with one. */
-const OWNERLESS = new Set<Panel["kind"]>(["link", "usage", "inbox-chat", "screen", "card-details", "extension-conversation"]);
+const OWNERLESS = new Set<Panel["kind"]>(["link", "usage", "inbox-chat", "screen", "card-details", "extension-conversation", "extension"]);
 
 /** The panel open now that is the page's own: a session's panels for a session, anything but an ownerless one for a
  *  Persona chat (`pane` null). */
@@ -260,10 +260,11 @@ export function useSessionPanels(at: string, pane: { mid: string; sid: string } 
         if (left.key && left.key !== key) keepPanel(left.key, own && KINDS.has(own.kind) ? kept(own) : null);
       }
       // a session's terminal / files / Git belong to that conversation: moving to another page closes them (a link, a
-      // task and an agent stay, unless a Persona chat being left owns them; a computer's screen stays too). An Inbox chat
+      // task and an agent stay, unless a Persona chat being left owns them; a computer's screen and an extension's side
+      // panel stay too). An Inbox chat
       // is its item page's, which closes it on the way out and opens the next item's (views/inbox/chat-panel.ts); a card's
       // Details are the card's, which closes them when it goes (views/chat/CardDetails.tsx)
-      if (p && p.kind !== "inbox-chat" && p.kind !== "card-details" && p.kind !== "extension-conversation" && (own || (p.kind !== "link" && p.kind !== "usage" && p.kind !== "task" && p.kind !== "agent" && p.kind !== "screen" && !(p.kind !== "file" && pane && p.mid === pane.mid && p.sid === pane.sid)))) closePanel();
+      if (p && p.kind !== "inbox-chat" && p.kind !== "card-details" && p.kind !== "extension-conversation" && (own || (p.kind !== "link" && p.kind !== "usage" && p.kind !== "task" && p.kind !== "agent" && p.kind !== "screen" && p.kind !== "extension" && !(p.kind !== "file" && pane && p.mid === pane.mid && p.sid === pane.sid)))) closePanel();
       if (key) {
         const back = panelBack(key, getPanel());
         if (back) openPanel(back, { push: false });

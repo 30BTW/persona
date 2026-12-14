@@ -144,6 +144,9 @@ export function useNavPages() {
   const slotManager = useChosenManager() ?? undefined;
   const shown = useShownManager();
   const extensionPages = useExtensionSlot("nav_page", slotManager);
+  // the extensions' side panel pages (side_panel): not sidebar rows, ⌘K opens them beside the page
+  const sidePanelPlaces = useExtensionSlot("side_panel", slotManager);
+  const sidePanels = useMemo(() => sidePanelPlaces.map((p) => ({ ...p, ...(slotManager ? { manager: slotManager } : {}) })), [sidePanelPlaces, slotManager]);
   // Colored sidebar icons (#10822): a built-in page's color, an extension's page the one its manifest names; none otherwise
   const colored = useSidebarIconMode() === "colored";
   const tint = (p: NavPage, color: UIColor | undefined): NavPage => (colored && color ? { ...p, color } : p);
@@ -221,7 +224,7 @@ export function useNavPages() {
   const starredKnown = stars !== undefined;
   useStartPageCheck((k) => all.some((p) => p.k === k) || (split && k === "todos"), board !== null, starredKnown, slotManager, artifactsEnabled !== null);
 
-  return { phase, online, total, main, pages, sections, more, order, all, starredKnown, hiddenNavPages, syncedVisibility };
+  return { phase, online, total, main, pages, sections, more, order, all, starredKnown, hiddenNavPages, syncedVisibility, sidePanels };
 }
 
 /** The pages under "More" as menu rows (the phone's grid, the rail): a choice opens the page, then `onNavigate`
