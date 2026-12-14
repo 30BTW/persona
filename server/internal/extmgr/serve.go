@@ -956,8 +956,8 @@ var errNoAppMethod = errors.New("no such method")
 
 // AgentTools are the tools of the connectors that are ok for every agent, and for the assistant's conversations
 // also Cua's, ego's and the connectors' only it gets (in the order the agents always got them). Enabled extensions'
-// switched-on read mcp_tools are appended here too: the agents list gets the tools marked agents from an
-// official/dev package, the assistant-only list every other offered read tool (assistant_tools.go).
+// switched-on mcp_tools are appended here too: the agents list gets read tools marked agents from extensions
+// admitted by agentSkillsAllowed. The assistant-only list gets the other offered tools (assistant_tools.go).
 func (h *Manager) AgentTools(ctx context.Context, assistant bool) (agents, assistantOnly []proto.Tool) {
 	if !h.startedNow() {
 		return nil, nil

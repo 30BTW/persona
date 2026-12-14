@@ -32,8 +32,8 @@ import (
 var mcpToolCallTimeout = 2 * time.Minute
 
 // offeredTool is one extension-declared tool the manager currently offers: its installed package, the manifest item
-// and whether coding Agents get it. For a read tool that is the item's agents flag honoured only for an official-market
-// or extension-dev package (the same agentSkillsAllowed rule as skills[].agents); for a write tool it is always false.
+// and whether coding Agents get it. A read tool's agents flag is honoured for official-market packages, standard
+// built-ins shipped in the binary, and extension-dev packages (agentSkillsAllowed). A write tool's flag is always false.
 type offeredTool struct {
 	ext    *extension.Extension
 	item   extension.MCPToolItem
@@ -42,9 +42,9 @@ type offeredTool struct {
 
 // offeredTools walks the registry in its order and returns every switched-on mcp_tools item of an enabled,
 // problem-free package whose effective manifest carries the point and that does not declare memory_sources (those
-// packages' text outlets stay behind the memory filter). Read tools carry the effective Agents flag
-// (item.Agents honoured only for an official-market or extension-dev package, the same agentSkillsAllowed rule as
-// skills[].agents); a write tool is offered to the assistant only and its effective Agents flag is forced off even
+// packages' text outlets stay behind the memory filter). Read tools carry the effective Agents flag under
+// agentSkillsAllowed, which trusts standard built-ins shipped in the binary like official-market packages.
+// A write tool is offered to the assistant only and its effective Agents flag is forced off even
 // when the manifest declares agents:true (the declaration stays in the consent digest). A name an earlier extension
 // tool, a connector or the assistant's own tool already takes wins: the extension's tool is dropped and the case
 // logged once while it lasts.
@@ -106,7 +106,7 @@ func (h *Manager) offeredTools(ctx context.Context) []offeredTool {
 					ps.dataLog("mcp_tools/write_agents/"+name, fmt.Sprintf("plugin %s: write tool %s not given to Agents", p.Record.ID, name))
 				}
 			} else if item.Agents && !agents {
-				ps.dataLog("mcp_tools/agents/"+name, fmt.Sprintf("plugin %s: tool %s not given to Agents: only a package from the official market, or one under extension dev, gives Agents tools", p.Record.ID, name))
+				ps.dataLog("mcp_tools/agents/"+name, fmt.Sprintf("plugin %s: tool %s not given to Agents: only a package from the official market, a standard built-in, or a package under extension dev gives Agents tools", p.Record.ID, name))
 			} else if item.Agents {
 				ps.dataLogged.Delete("mcp_tools/agents/" + name)
 			}
