@@ -289,4 +289,142 @@ class VoiceDialerAndStarterTest {
         val slowText = voiceText().string(R.string.voice_dialing_slow)
         rule.onNodeWithText(slowText).assertIsDisplayed()
     }
+
+    @Test fun starterComposerStillNavigatesToVoiceRouteWhenOpenImmediatelyUnmountsSlot() {
+        val opened = mutableListOf<NavKey>()
+        val navigator = object : Navigator {
+            override fun navigate(key: NavKey) { opened += key }
+            override fun back() = Unit
+            override fun selectTab(tab: AppTab) = Unit
+        }
+        val extensions = FakeExtensions().apply {
+            extensionInfo = VoiceExtensionInfo(protocol = 2)
+        }
+        val services = VoiceServices("pairing-unmount", extensions)
+        var showStarter by mutableStateOf(true)
+        var contribution by mutableStateOf<ComposerStarterContribution?>(null)
+        val openGate = CompletableDeferred<Unit>()
+
+        try {
+            rule.setContent {
+                PersonaTheme {
+                    if (showStarter) {
+                        contribution = VoiceModule.starterComposer(
+                            StarterComposerContext(
+                                navigator = navigator,
+                                services = services,
+                                canStart = true,
+                                assistantName = "Persona",
+                                startsMain = false,
+                                openConversation = { wanted ->
+                                    if (!wanted()) return@StarterComposerContext null
+                                    // Mirrors openStarterEmptyConversation switching active session immediately
+                                    // before returning SessionKey, which unmounts starterComposer.
+                                    showStarter = false
+                                    openGate.await()
+                                    SessionKey("mac-side", "sess-unmount")
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
+            rule.waitForIdle()
+            val callAction = contribution?.action
+            assertNotNull("Expected call action before tapping", callAction)
+
+            rule.runOnIdle { callAction!!.onClick() }
+            rule.waitForIdle()
+            assertFalse("starterComposer slot should have unmounted", showStarter)
+            assertNotNull("Dialing remains active across slot unmount until open finishes", services.dialer.state.value)
+
+            openGate.complete(Unit)
+            rule.waitUntil(timeoutMillis = 5_000L) { opened.isNotEmpty() }
+            assertEquals(
+                listOf<NavKey>(
+                    VoiceRoute(
+                        extensionId = "voice",
+                        title = "语音",
+                        manager = null,
+                        targetMachineId = "mac-side",
+                        targetSessionId = "sess-unmount",
+                    ),
+                ),
+                opened,
+            )
+            assertNull("Dialing state clears after navigating to VoiceRoute", services.dialer.state.value)
+        } finally {
+            services.close()
+        }
+    }
+
+    @Test fun starterComposerSurvivesTransientCanStartFlickerDuringColdStart() {
+        val opened = mutableListOf<NavKey>()
+        val navigator = object : Navigator {
+            override fun navigate(key: NavKey) { opened += key }
+            override fun back() = Unit
+            override fun selectTab(tab: AppTab) = Unit
+        }
+        val extensions = FakeExtensions().apply {
+            extensionInfo = VoiceExtensionInfo(protocol = 2)
+        }
+        val services = VoiceServices("pairing-flicker", extensions)
+        var canStart by mutableStateOf(true)
+        var contribution by mutableStateOf<ComposerStarterContribution?>(null)
+        val openResult = CompletableDeferred<SessionKey?>()
+
+        try {
+            rule.setContent {
+                PersonaTheme {
+                    val current = VoiceModule.starterComposer(
+                        StarterComposerContext(
+                            navigator = navigator,
+                            services = services,
+                            canStart = canStart,
+                            assistantName = "Persona",
+                            startsMain = false,
+                            openConversation = { wanted ->
+                                val key = openResult.await()
+                                if (wanted()) key else null
+                            },
+                        ),
+                    )
+                    contribution = current
+                    current?.banner?.invoke()
+                }
+            }
+            rule.waitForIdle()
+            val callAction = contribution?.action
+            assertNotNull(callAction)
+
+            rule.runOnIdle { callAction!!.onClick() }
+            rule.waitForIdle()
+            rule.onNodeWithTag("voice-dialing-bar").assertIsDisplayed()
+
+            // Brief connection/canStart flicker during >20s cold start must NOT cancel the call.
+            canStart = false
+            rule.waitForIdle()
+            rule.onNodeWithTag("voice-dialing-bar").assertIsDisplayed()
+            assertNotNull("Dialing must survive transient canStart=false", services.dialer.state.value)
+
+            canStart = true
+            rule.waitForIdle()
+            openResult.complete(SessionKey("mac-1", "sess-after-flicker"))
+            rule.waitUntil(timeoutMillis = 5_000L) { opened.isNotEmpty() }
+            assertEquals(
+                listOf<NavKey>(
+                    VoiceRoute(
+                        extensionId = "voice",
+                        title = "语音",
+                        manager = null,
+                        targetMachineId = "mac-1",
+                        targetSessionId = "sess-after-flicker",
+                    ),
+                ),
+                opened,
+            )
+        } finally {
+            services.close()
+        }
+    }
 }

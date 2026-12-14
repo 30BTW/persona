@@ -10,7 +10,6 @@ import androidx.compose.runtime.setValue
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import persona.core.contracts.api.HubExtension
-import persona.core.hub.HubFailure
 import persona.core.moduleapi.AudioFocus
 import persona.core.navigation.Navigator
 import kotlinx.coroutines.CancellationException
@@ -81,10 +80,8 @@ internal suspend fun probeStarterVoiceExtension(
         extensions.info(extension.id, manager)
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (failure: HubFailure) {
-        if (failure.status == 403) return null
-        return null
     } catch (_: Exception) {
+        // Covers HTTP 403 on answer-only devices as well as transient transport failures.
         return null
     }
     if (requiresProtocol2 && (info == null || info.protocol < 2)) return null
@@ -97,7 +94,7 @@ internal fun rememberStarterVoiceExtension(
     active: Boolean,
     requiresProtocol2: Boolean,
 ): HubExtension? {
-    var extension by remember(extensions) { mutableStateOf<HubExtension?>(null) }
+    var extension by remember(extensions, requiresProtocol2) { mutableStateOf<HubExtension?>(null) }
     LaunchedEffect(extensions, active, requiresProtocol2) {
         if (extensions == null || !active) return@LaunchedEffect
         extension = probeStarterVoiceExtension(extensions, requiresProtocol2)

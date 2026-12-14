@@ -1,16 +1,15 @@
 package persona.module.voice
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.res.stringResource
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.moduleapi.AudioUse
 import persona.core.moduleapi.ComposerStarterAction
@@ -91,15 +90,8 @@ object VoiceModule : PersonaModule {
             active = context.canStart,
             requiresProtocol2 = !context.startsMain,
         )
-        val scope = rememberCoroutineScope()
-        val dialer = remember(services) { VoiceDialer(scope) }
+        val dialer = services.dialer
         val dialing by dialer.state.collectAsState()
-        LaunchedEffect(context.canStart) {
-            if (!context.canStart) dialer.cancel()
-        }
-        DisposableEffect(dialer) {
-            onDispose { dialer.cancel() }
-        }
         if (dialing != null) {
             val active = dialing!!
             return ComposerStarterContribution(
@@ -144,5 +136,14 @@ object VoiceModule : PersonaModule {
     }
 }
 
-/** The voice module's part of one pairing: its hub's voice extensions, and the pairing's identity the picked voices go with. */
-internal class VoiceServices(val identity: String, val extensions: VoiceExtensions) : ModuleServices
+/** The voice module's part of one pairing: its hub's voice extensions, pairing identity, and starter dialer. */
+internal class VoiceServices(val identity: String, val extensions: VoiceExtensions) : ModuleServices {
+    private val dialerHolder = lazy {
+        VoiceDialer(CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+    }
+    val dialer: VoiceDialer get() = dialerHolder.value
+
+    override fun close() {
+        if (dialerHolder.isInitialized()) dialerHolder.value.close()
+    }
+}

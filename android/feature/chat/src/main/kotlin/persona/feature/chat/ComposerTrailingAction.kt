@@ -20,7 +20,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import persona.core.designsystem.BlockedSendButton
 import persona.core.designsystem.ComposerAction
-import persona.core.designsystem.BlockedSendButton
 import persona.core.designsystem.ComposerActionSlot
 import persona.core.designsystem.Haptic
 import persona.core.designsystem.JIcon
