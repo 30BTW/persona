@@ -419,6 +419,9 @@ class InboxDataOwner @Inject constructor(
         override suspend fun updateConversationTagFilters(value: persona.core.contracts.api.ConversationTagFilters) =
             use { it.assistant.updateConversationTagFilters(value) }
         override suspend fun conversationTagFiltersUpdater() = use { it.assistant.conversationTagFiltersUpdater() }
+        override suspend fun updateConversationGroups(value: persona.core.contracts.api.ConversationGroupsSetting) =
+            use { it.assistant.updateConversationGroups(value) }
+        override suspend fun conversationGroupsUpdater() = use { it.assistant.conversationGroupsUpdater() }
         override suspend fun conversationPinsUpdater() = use { it.assistant.conversationPinsUpdater() }
         override suspend fun applyAssistantConfig(owner: String, config: persona.core.contracts.api.AssistantConfig) =
             use { it.assistant.applyAssistantConfig(owner, config) }

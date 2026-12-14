@@ -90,6 +90,21 @@ private class SelectedGroupAssistantSettings(
     override suspend fun pinConversation(session: SessionKey) = api().pinConversation(session)
     override suspend fun unpinConversation(session: SessionKey) = api().unpinConversation(session)
     override suspend fun endDirectionAndPin(session: SessionKey) = api().endDirectionAndPin(session)
+    override suspend fun saveConversationGroups(
+        groups: List<ConversationGroup>,
+        expected: List<ConversationGroup>,
+    ) = api().saveConversationGroups(groups, expected)
+    override suspend fun setConversationGroup(
+        session: SessionKey,
+        group: String,
+        color: String?,
+        expected: List<ConversationGroup>?,
+    ) = api().setConversationGroup(session, group, color, expected)
+    override suspend fun renameConversationGroup(
+        from: String,
+        to: String,
+        expected: List<ConversationGroup>?,
+    ) = api().renameConversationGroup(from, to, expected)
     override suspend fun tasks() = api().tasks()
     override suspend fun saveTask(task: ScheduledTask) = api().saveTask(task)
     override suspend fun deleteTask(id: String) = api().deleteTask(id)

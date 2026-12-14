@@ -190,6 +190,21 @@ private class RoutedAssistantManagement(
     override suspend fun unarchiveConversation(session: SessionKey) = api().unarchiveConversation(session)
     override suspend fun deleteConversation(session: SessionKey) = api().deleteConversation(session)
     override suspend fun setConversationTags(session: SessionKey, tags: List<String>) = api().setConversationTags(session, tags)
+    override suspend fun saveConversationGroups(
+        groups: List<ConversationGroup>,
+        expected: List<ConversationGroup>,
+    ) = api().saveConversationGroups(groups, expected)
+    override suspend fun setConversationGroup(
+        session: SessionKey,
+        group: String,
+        color: String?,
+        expected: List<ConversationGroup>?,
+    ) = api().setConversationGroup(session, group, color, expected)
+    override suspend fun renameConversationGroup(
+        from: String,
+        to: String,
+        expected: List<ConversationGroup>?,
+    ) = api().renameConversationGroup(from, to, expected)
     override suspend fun archivedConversations() = api().archivedConversations()
     override suspend fun searchChats(query: String, limit: Int) = api().searchChats(query, limit)
     override suspend fun renameConversation(session: SessionKey, title: String) = api().renameConversation(session, title)

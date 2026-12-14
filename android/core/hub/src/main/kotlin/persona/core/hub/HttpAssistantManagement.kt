@@ -521,6 +521,65 @@ class HttpAssistantManagement private constructor(
             put("tags", JsonArray(tags.map(::JsonPrimitive)))
         })
     }
+    override suspend fun saveConversationGroups(
+        groups: List<ConversationGroup>,
+        expected: List<ConversationGroup>,
+    ): ConversationGroupAnswer = JsonCodec.decodeFromJsonElement(
+        conversationGroupErrors {
+            assistant("PUT", "conversation-groups", body = buildJsonObject {
+                put("conversation_groups", encodeConversationGroups(groups))
+                put("expected_conversation_groups", encodeConversationGroups(expected))
+            })
+        },
+    )
+    override suspend fun setConversationGroup(
+        session: SessionKey,
+        group: String,
+        color: String?,
+        expected: List<ConversationGroup>?,
+    ): ConversationGroupAnswer {
+        require(session.sessionId.isNotBlank())
+        return JsonCodec.decodeFromJsonElement(
+            conversationGroupErrors {
+                assistant("PUT", "conversations", session.sessionId, "group", body = buildJsonObject {
+                    put("group", group.trim())
+                    color?.trim()?.takeIf(String::isNotEmpty)?.let { put("color", it) }
+                    expected?.let { put("expected_conversation_groups", encodeConversationGroups(it)) }
+                })
+            },
+        )
+    }
+    override suspend fun renameConversationGroup(
+        from: String,
+        to: String,
+        expected: List<ConversationGroup>?,
+    ): ConversationGroupAnswer {
+        val trimmedFrom = from.trim()
+        val trimmedTo = to.trim()
+        require(trimmedFrom.isNotEmpty() && trimmedTo.isNotEmpty())
+        return JsonCodec.decodeFromJsonElement(
+            conversationGroupErrors {
+                assistant("POST", "conversation-groups", "rename", body = buildJsonObject {
+                    put("from", trimmedFrom)
+                    put("to", trimmedTo)
+                    expected?.let { put("expected_conversation_groups", encodeConversationGroups(it)) }
+                })
+            },
+        )
+    }
+    private fun encodeConversationGroups(groups: List<ConversationGroup>): JsonArray =
+        JsonArray(groups.map { JsonCodec.encodeToJsonElement(ConversationGroup.serializer(), it) })
+    private inline fun <T> conversationGroupErrors(block: () -> T): T = try {
+        block()
+    } catch (failure: HubFailure) {
+        when {
+            failure.status == 409 -> throw ConversationGroupConflictException(failure.message, failure.code, failure)
+            failure.status == 404 -> throw ConversationGroupNotFoundException(failure.message, failure.code, failure)
+            failure.delivered == "unknown" || failure.code == "assistant_in_doubt" ->
+                throw ConversationGroupUnconfirmedException(failure.message, failure.status, failure.code, failure)
+            else -> throw failure
+        }
+    }
     override suspend fun searchChats(query: String, limit: Int): AssistantSearchAnswer? = try {
         val q = query.trim().take(200)
         if (q.isEmpty()) AssistantSearchAnswer()

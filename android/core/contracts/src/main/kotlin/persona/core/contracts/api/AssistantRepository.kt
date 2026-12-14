@@ -55,6 +55,10 @@ data class AssistantSnapshot(
     val conversationOrder: List<String>? = null,
     /** Exact tag-filter entries/order; unsupported on a hub that omitted the field, automatic when its entries are null. */
     val conversationTagFilters: ConversationTagFilters = ConversationTagFilters.Unsupported,
+    /** Ordered sidebar conversation groups (#25940); unsupported when omitted by an older hub, unset when entries are null. */
+    val conversationGroups: ConversationGroupsSetting = ConversationGroupsSetting.Unsupported,
+    /** True only when the live hub and selected manager advertise atomic conditional group writes (`conversation_groups_conditional: true`). */
+    val conversationGroupsConditional: Boolean = false,
     /** Chat timeline highlights flag (`timeline_highlights` on `GET /api/v1/assistant`, #18813); null when omitted by an older hub. */
     val timelineHighlights: Boolean? = null,
     /** Agents Highlights tab flag (`agents_highlights` on `GET /api/v1/assistant`, #18803); null when omitted by an older hub. */
@@ -123,6 +127,11 @@ interface AssistantRepository {
     suspend fun updateConversationTagFilters(value: ConversationTagFilters) {}
     suspend fun conversationTagFiltersUpdater(): suspend (ConversationTagFilters) -> Unit = {
         updateConversationTagFilters(it)
+    }
+    /** Apply optimistic conversation group list changes or rollback without retargeting a manager switch. */
+    suspend fun updateConversationGroups(value: ConversationGroupsSetting) {}
+    suspend fun conversationGroupsUpdater(): suspend (ConversationGroupsSetting) -> Unit = {
+        updateConversationGroups(it)
     }
     /** Capture the selected assistant for optimistic ordinary-pin updates and failure rollback. */
     suspend fun conversationPinsUpdater(): suspend (List<ConversationPin>) -> Unit = {}

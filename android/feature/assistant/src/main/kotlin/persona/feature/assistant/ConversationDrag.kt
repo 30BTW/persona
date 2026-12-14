@@ -47,6 +47,9 @@ internal class ConversationDragState(
     private val scope: CoroutineScope,
 ) {
     internal var activityIds: () -> List<String> = { emptyList() }
+    internal var groupDropTargets: () -> Map<String, String> = { emptyMap() }
+    internal var currentGroupOf: (String) -> String = { "" }
+    internal var onDropIntoGroup: ((sessionId: String, targetGroup: String) -> Unit)? = null
     internal var edge = 0f
     internal var speed = 0f
     internal var liftSpec: AnimationSpec<Float> = SharedMotion.instant()
@@ -56,6 +59,9 @@ internal class ConversationDragState(
     var dragging: String? by mutableStateOf(null)
         private set
     var settling: String? by mutableStateOf(null)
+        private set
+    /** Target group tag currently hovered while dragging a chat across groups (`""` = ungrouped/Recent; null = none). */
+    var hoveredGroupTarget: String? by mutableStateOf(null)
         private set
     private var pickedTop = 0f
     private var travel by mutableFloatStateOf(0f)
@@ -87,6 +93,7 @@ internal class ConversationDragState(
         if (arranger.ui.value.drag?.id != id) return
         settling = null
         dragging = id
+        hoveredGroupTarget = null
         pickedTop = drawn
         travel = 0f
         direction = 0
@@ -101,17 +108,27 @@ internal class ConversationDragState(
         if (id != dragging || dy == 0f) return
         travel += dy
         direction = if (dy > 0f) 1 else -1
-        reposition()
+        updateGroupHover(id)
+        if (hoveredGroupTarget == null) reposition()
     }
 
     fun stop(id: String, dropped: Boolean) {
         if (id != dragging) return
+        val dropGroup = hoveredGroupTarget
+        hoveredGroupTarget = null
         droppedAt = pickedTop + travel
         dragging = null
         settling = id
         scrolling?.cancel()
-        if (dropped) scope.launch(start = CoroutineStart.UNDISPATCHED) { arranger.endDrag(activityIds()) }
-        else arranger.cancelDrag()
+        val dropCallback = onDropIntoGroup
+        if (dropped && dropGroup != null && dropGroup != currentGroupOf(id) && dropCallback != null) {
+            arranger.cancelDrag()
+            dropCallback(id, dropGroup)
+        } else if (dropped) {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) { arranger.endDrag(activityIds()) }
+        } else {
+            arranger.cancelDrag()
+        }
         haptics?.performHapticFeedback(HapticFeedbackType.GestureEnd)
         lifting?.cancel()
         lifting = scope.launch {
@@ -119,6 +136,35 @@ internal class ConversationDragState(
             launch { lift.animateTo(0f, settleSpec) }
             glide.animateTo(0f, settleSpec)
             if (settling == id) settling = null
+        }
+    }
+
+    private fun updateGroupHover(id: String) {
+        if (onDropIntoGroup == null) {
+            hoveredGroupTarget = null
+            return
+        }
+        val targets = groupDropTargets()
+        if (targets.isEmpty()) {
+            hoveredGroupTarget = null
+            return
+        }
+        val self = item(id) ?: return
+        val centerY = pickedTop + travel + self.size / 2f
+        val spans = list.layoutInfo.visibleItemsInfo.mapNotNull { info ->
+            val key = info.key as? String ?: return@mapNotNull null
+            ConversationRowSpan(key, info.offset, info.size)
+        }
+        val next = conversationGroupDropTarget(
+            visibleSpans = spans,
+            targetByKey = targets,
+            draggedKey = itemKey(id),
+            draggedCenterY = centerY,
+            currentGroup = currentGroupOf(id),
+        )
+        if (next != hoveredGroupTarget) {
+            hoveredGroupTarget = next
+            if (next != null) haptics?.performHapticFeedback(HapticFeedbackType.SegmentTick)
         }
     }
 
@@ -281,4 +327,26 @@ internal fun conversationEdgeScrollVelocity(
             -maxSpeed * ((start + zone - top) / zone).coerceIn(0f, 1f)
         else -> 0f
     }
+}
+
+/**
+ * Resolves the cross-group drop target (`""` for Ungrouped/Recent, or a group tag) when the dragged chat's vertical
+ * center lies over another group's capsule, empty drop zone, or member row. Returns null when hovering its own group
+ * or a non-target item so normal in-list reordering continues.
+ */
+internal fun conversationGroupDropTarget(
+    visibleSpans: List<ConversationRowSpan>,
+    targetByKey: Map<String, String>,
+    draggedKey: String,
+    draggedCenterY: Float,
+    currentGroup: String,
+): String? {
+    for (span in visibleSpans) {
+        if (span.id == draggedKey) continue
+        val target = targetByKey[span.id] ?: continue
+        if (draggedCenterY >= span.top.toFloat() && draggedCenterY <= (span.top + span.size).toFloat()) {
+            return target.takeIf { it != currentGroup }
+        }
+    }
+    return null
 }

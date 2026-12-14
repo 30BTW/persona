@@ -123,6 +123,38 @@ interface AssistantManagement {
     suspend fun setConversationTags(session: SessionKey, tags: List<String>): Unit =
         throw UnsupportedOperationException("Conversation tags unavailable")
     /**
+     * Atomically replaces the ordered sidebar conversation group list (`PUT /api/v1/assistant/conversation-groups`,
+     * #25940 / #30681) when [expected] matches the manager's current list in order and color.
+     */
+    suspend fun saveConversationGroups(
+        groups: List<ConversationGroup>,
+        expected: List<ConversationGroup>,
+    ): ConversationGroupAnswer =
+        throw UnsupportedOperationException("Conversation groups unavailable")
+    /**
+     * Moves [session] into [group] (creating the group with optional [color] when new) or removes it from every group
+     * when [group] is empty (`PUT /api/v1/assistant/conversations/{id}/group`). Sends `expected_conversation_groups`
+     * when [expected] is non-null.
+     */
+    suspend fun setConversationGroup(
+        session: SessionKey,
+        group: String,
+        color: String? = null,
+        expected: List<ConversationGroup>? = null,
+    ): ConversationGroupAnswer =
+        throw UnsupportedOperationException("Conversation groups unavailable")
+    /**
+     * Renames a sidebar conversation group from [from] to [to] across the group list, filter entries, and every chat
+     * (`POST /api/v1/assistant/conversation-groups/rename`). Refuses taken target names with
+     * [ConversationGroupConflictException] (409) and missing source groups with [ConversationGroupNotFoundException] (404).
+     */
+    suspend fun renameConversationGroup(
+        from: String,
+        to: String,
+        expected: List<ConversationGroup>? = null,
+    ): ConversationGroupAnswer =
+        throw UnsupportedOperationException("Conversation groups unavailable")
+    /**
      * The archived conversations, newest first ("Archived (N)", iOS `archivedConversations`): those `GET /api/v1/assistant?archived=1`
      * marks `archived`, never a health chat. Only the ones their computer still lists (docs/assistant/assistant.md
      * "Managing its own conversations").

@@ -468,6 +468,21 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
         override suspend fun unarchiveConversation(session: SessionKey) = source.unarchiveConversation(names.raw(session))
         override suspend fun deleteConversation(session: SessionKey) = source.deleteConversation(names.raw(session))
         override suspend fun setConversationTags(session: SessionKey, tags: List<String>) = source.setConversationTags(names.raw(session), tags)
+        override suspend fun saveConversationGroups(
+            groups: List<ConversationGroup>,
+            expected: List<ConversationGroup>,
+        ) = source.saveConversationGroups(groups, expected)
+        override suspend fun setConversationGroup(
+            session: SessionKey,
+            group: String,
+            color: String?,
+            expected: List<ConversationGroup>?,
+        ) = source.setConversationGroup(names.raw(session), group, color, expected)
+        override suspend fun renameConversationGroup(
+            from: String,
+            to: String,
+            expected: List<ConversationGroup>?,
+        ) = source.renameConversationGroup(from, to, expected)
         override suspend fun archivedConversations() = source.archivedConversations().map(names::session)
         override suspend fun searchChats(query: String, limit: Int) = source.searchChats(query, limit)?.let { answer ->
             answer.copy(results = answer.results.map { result ->
@@ -600,6 +615,8 @@ internal fun AssistantConversations.inGroup(names: GroupNames, scope: CoroutineS
         override suspend fun conversationOrderUpdater() = source.conversationOrderUpdater()
         override suspend fun updateConversationTagFilters(value: ConversationTagFilters) = source.updateConversationTagFilters(value)
         override suspend fun conversationTagFiltersUpdater() = source.conversationTagFiltersUpdater()
+        override suspend fun updateConversationGroups(value: ConversationGroupsSetting) = source.updateConversationGroups(value)
+        override suspend fun conversationGroupsUpdater() = source.conversationGroupsUpdater()
         override suspend fun conversationPinsUpdater(): suspend (List<ConversationPin>) -> Unit {
             val rawUpdater = source.conversationPinsUpdater()
             return { pins ->

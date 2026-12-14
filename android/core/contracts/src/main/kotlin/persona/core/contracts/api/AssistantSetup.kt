@@ -68,6 +68,11 @@ data class AssistantConfig(
     @SerialName("recent_task_chats") val recentTaskChats: Boolean? = null,
     /** Exact ordered tag filters. [ConversationTagFilters.Unsupported] means the field was absent. */
     @SerialName("conversation_tag_filters") val conversationTagFilters: ConversationTagFilters = ConversationTagFilters.Unsupported,
+    /** Ordered sidebar conversation groups (#25940). [ConversationGroupsSetting.Unsupported] means the field was absent. */
+    @SerialName("conversation_groups") val conversationGroups: ConversationGroupsSetting = ConversationGroupsSetting.Unsupported,
+    /** Whether the selected manager supports atomic conditional conversation group writes (#29422, #30681). */
+    @Serializable(with = StrictOptionalBooleanSerializer::class)
+    @SerialName("conversation_groups_conditional") val conversationGroupsConditional: Boolean? = null,
     /** Suggest the next message after a reply; null from a hub without the setting, never a local opt-in. */
     @SerialName("next_suggestions") val nextSuggestions: Boolean? = null,
     /**
@@ -299,6 +304,9 @@ data class AssistantConfig(
     /** Whether the connected hub and selected manager advertise ordinary conversation pins (#31269). */
     val supportsConversationPins: Boolean get() = conversationPinsSupported == true
 
+    /** Whether the connected hub and selected manager support atomic conversation group editing (#25940, #30681). */
+    val supportsConversationGroupEdits: Boolean get() = conversationGroupsConditional == true
+
     /** Effective visual answers density (`auto`, `compact`, `text_only`). */
     val effectiveVisualAnswersDensity: VisualAnswersDensity
         get() = VisualAnswersDensity.fromWire(visualAnswersDensity)
@@ -390,6 +398,8 @@ data class AssistantConfigUpdate(
     @SerialName("recent_task_chats") val recentTaskChats: Boolean? = null,
     /** Null on this update object omits the field; a nonnull wrapper with null entries writes JSON null. */
     @SerialName("conversation_tag_filters") val conversationTagFilters: ConversationTagFilters? = null,
+    /** Null omits the field; a nonnull wrapper writes JSON null or an array (including `[]`). */
+    @SerialName("conversation_groups") val conversationGroups: ConversationGroupsSetting? = null,
     @SerialName("next_suggestions") val nextSuggestions: Boolean? = null,
     @SerialName("main_supervises_own_tasks") val mainSupervisesOwnTasks: Boolean? = null,
     @SerialName("close_ended_terminals") val closeEndedTerminals: Boolean? = null,

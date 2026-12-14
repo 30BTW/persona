@@ -132,6 +132,10 @@ class RealAssistantRepository(
             conversationTagFilters = data["conversation_tag_filters"]?.let {
                 JsonCodec.decodeFromJsonElement<ConversationTagFilters>(it)
             } ?: ConversationTagFilters.Unsupported,
+            conversationGroups = data["conversation_groups"]?.let {
+                JsonCodec.decodeFromJsonElement<ConversationGroupsSetting>(it)
+            } ?: ConversationGroupsSetting.Unsupported,
+            conversationGroupsConditional = data.strictBooleanOrNull("conversation_groups_conditional") == true,
             tasksKernel = data.strictBooleanOrNull("tasks_kernel"),
             timelineHighlights = data.strictBooleanOrNull("timeline_highlights"),
             agentsHighlights = data.strictBooleanOrNull("agents_highlights"),
@@ -593,6 +597,26 @@ class RealAssistantRepository(
         }
     }
 
+    override suspend fun updateConversationGroups(value: ConversationGroupsSetting) {
+        conversationGroupsUpdater()(value)
+    }
+
+    override suspend fun conversationGroupsUpdater(): suspend (ConversationGroupsSetting) -> Unit {
+        val request = request()
+        return { value ->
+            lock.withLock {
+                val selected = selected(request)
+                val snapshot = if (selected) base else cached[request.key] ?: return@withLock
+                val version = ++refreshVersion
+                mutationVersions[request.key] = version
+                appliedVersions[request.key] = version
+                val updated = snapshot.copy(conversationGroups = value)
+                cached[request.key] = updated
+                if (selected) publish(updated)
+            }
+        }
+    }
+
     override suspend fun conversationPinsUpdater(): suspend (List<ConversationPin>) -> Unit {
         val request = request()
         return { value ->
@@ -634,6 +658,8 @@ class RealAssistantRepository(
                 intelligentUiV1 = config.intelligentUiV1 ?: snapshot.intelligentUiV1,
                 collaborationRoles = config.collaborationRoles,
                 conversationPinsSupported = config.conversationPinsSupported ?: snapshot.conversationPinsSupported,
+                conversationGroups = if (config.conversationGroups.supported) config.conversationGroups else snapshot.conversationGroups,
+                conversationGroupsConditional = config.conversationGroupsConditional ?: snapshot.conversationGroupsConditional,
                 conversationPins = if (config.conversationPinsSupported != null) {
                     normalizeConversationPins(
                         config.conversationPins,
@@ -706,6 +732,8 @@ class RealAssistantRepository(
                 recentTaskChats = if ("recent_task_chats" in data) fresh.recentTaskChats else base.recentTaskChats,
                 conversationOrder = if ("conversation_order" in data) fresh.conversationOrder else base.conversationOrder,
                 conversationTagFilters = if ("conversation_tag_filters" in data) fresh.conversationTagFilters else base.conversationTagFilters,
+                conversationGroups = if ("conversation_groups" in data) fresh.conversationGroups else base.conversationGroups,
+                conversationGroupsConditional = if ("conversation_groups_conditional" in data) fresh.conversationGroupsConditional else base.conversationGroupsConditional,
                 conversationPins = nextPins,
                 conversationPinsSupported = fresh.conversationPinsSupported,
                 collaborationRoles = fresh.collaborationRoles,
@@ -982,6 +1010,8 @@ class RealAssistantRepository(
                                 recentTaskChats = if (newerSettings) base.recentTaskChats else fresh.recentTaskChats,
                                 conversationOrder = if (newerSettings) base.conversationOrder else fresh.conversationOrder,
                                 conversationTagFilters = if (newerSettings) base.conversationTagFilters else fresh.conversationTagFilters,
+                                conversationGroups = if (newerSettings) base.conversationGroups else fresh.conversationGroups,
+                                conversationGroupsConditional = if (newerSettings) base.conversationGroupsConditional else fresh.conversationGroupsConditional,
                                 conversationPins = effectivePins,
                                 conversationPinsSupported = if (newerSettings) base.conversationPinsSupported else fresh.conversationPinsSupported,
                                 collaborationRoles = if (newerSettings) base.collaborationRoles else fresh.collaborationRoles,
