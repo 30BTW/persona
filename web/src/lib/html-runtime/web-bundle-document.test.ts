@@ -47,11 +47,14 @@ describe("extension DOM documents", () => {
       expect(csp.split("; ")).toContain(`${directive}-src 'none'`);
     }
     expect(csp).toContain("base-uri 'none'; form-action 'none'");
+    expect(csp.split("; ")).toContain("script-src 'unsafe-inline' blob:");
     expect(csp).not.toMatch(/unsafe-eval|https?:/);
     expect(guest.scripts).toHaveLength(3);
     const bootstrap = guest.scripts[0].textContent!;
     expect(bootstrap).toContain("module:ui/scripts/plot.mjs");
     expect(bootstrap).toContain("module:ui/scripts/data.json");
+    expect(bootstrap).toContain("import 'module:ui/scripts/chart.js'");
+    expect(bootstrap).not.toContain("import './chart.js'");
     expect(bootstrap).not.toMatch(/persona\.(reply|open)|jsonrpc|mcpAppsReady/);
     expect(guest.scripts[1].textContent).toBe('import "module:ui/scripts/chart.js"');
     expect(guest.scripts[2].textContent).toContain("document.querySelector");
@@ -66,6 +69,8 @@ describe("extension DOM documents", () => {
     `<script type="module">import "//example.com/app.js"</script>`, `<style>@import "https://example.com/app.css";</style>`,
     `<style>body{background:url(ws://example.com/asset)}</style>`, `<img src="../icon.png">`,
     `<script>import(variable)</script>`, `<script>import("data:text/javascript,1")</script>`,
+    `<script type="module" src="blob:null/f0d92244-68be-4700-9b0e-ac37dc06d8cc"></script>`,
+    `<script type="module">import "blob:https://hub.example/script"</script>`,
   ])("rejects unsealed references in %s", html => {
     expect(() => build(html)).toThrow();
   });

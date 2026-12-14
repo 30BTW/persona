@@ -1,5 +1,13 @@
 # Lessons: web UI and interactions
 
+## Test local module loading separately from Electron request filtering (#31301)
+
+Electron 45.3.2 executed the opaque guest's `blob:null` imports without an `onBeforeRequest` event. A working
+page alone therefore cannot prove that the session policy accepts those scripts. After building Desktop and Web,
+run `node web/e2e/extension-web-bundle.mjs <loopback Web origin> <screenshot directory> electron` against the Web
+preview. It checks execution and replays the actual import map URLs and frame through the policy. The page's CSP
+stops fetch before Electron sees it, so a separate sandboxed frame without CSP verifies cancellation by the session.
+
 ## WebSocket admission precedes the first message (#30851)
 
 The browser cannot set the app's HTTP headers on a WebSocket. Put the Web platform and both protocols on the
