@@ -300,6 +300,12 @@ object AssistantCards {
                     for (entry in v) if (entry is JsonObject && !validateObjectExprs(entry)) return false
                 }
                 "action" -> if (v is JsonObject && !collectActionValues(v, boundActionValues)) return false
+                "actions" -> if (v is JsonArray) {
+                    for (entry in v) {
+                        val a = (entry as? JsonObject)?.get("action") as? JsonObject ?: continue
+                        if (!collectActionValues(a, boundActionValues)) return false
+                    }
+                }
                 "button" -> ((v as? JsonObject)?.get("action") as? JsonObject)?.let { a ->
                     if (!collectActionValues(a, boundActionValues)) return false
                 }
@@ -466,13 +472,16 @@ object AssistantCards {
         return p.isString && p.content in allowed
     }
 
-    /** Every action a page declares: rows', buttons', segmented controls', an empty state's, the search, filter and "Load more". */
+    /** Every action a page declares: rows' (and their menu actions), buttons', segmented controls', an empty state's, the search, filter and "Load more". */
     private fun actionsOf(page: WireView): List<ExtensionAction> = buildList {
         page.search?.action?.let(::add)
         page.filter?.action?.let(::add)
         for (section in page.sections) {
             for (item in section.items) when (item) {
-                is ExtensionRowComponent -> item.action?.let(::add)
+                is ExtensionRowComponent -> {
+                    item.action?.let(::add)
+                    item.actions?.forEach { add(it.action) }
+                }
                 is ExtensionButtonComponent -> add(item.action)
                 is ExtensionSegmentedComponent -> add(item.action)
                 is ExtensionEmptyComponent -> item.button?.action?.let(::add)

@@ -358,7 +358,7 @@ private fun ExtensionRow(item: ExtensionViewItem, state: ExtensionViewState, han
     val iconHue = ExtensionViewText.hue(item.iconColor)
     val icon = item.icon?.takeIf { it.isNotBlank() }?.let(ExtensionIcons::of)
     val leading = rowLeading(item, handle)
-    val busy = action != null && state.acting == action.id
+    val busy = (action != null && state.acting == action.id) || actions.any { state.acting == it.action.id }
     val slider = control?.takeIf { it.under() }
     val rowValue = if (slider == null) item.value?.takeIf { it.isNotBlank() } else null
     val stackedSpark = spark != null && rowValue != null
@@ -378,7 +378,7 @@ private fun ExtensionRow(item: ExtensionViewItem, state: ExtensionViewState, han
             }
             if (busy) JSpinner() else badge?.let { ExtensionBadge(it) }
             end?.let { RowControlEnd(it, state, handle, rowHandlesSwitch = rowHandlesSwitch) }
-            RowActionsMenu(actions, menu, { menu = it }, handle, enabled = true)
+            RowActionsMenu(actions, menu, { menu = it }, handle, enabled = enabled)
         }
     }) else null
     val (start, swipeEnd) = rowSwipes(actions, handle)
@@ -492,7 +492,23 @@ internal fun StandaloneItem(item: ExtensionViewItem, state: ExtensionViewState, 
                 { JButton(b.title, { handle.press(item, b.action) }, kind = JButtonKind.Secondary, loading = state.acting == b.action.id,
                     enabled = !state.busy) }
             })
-        "loading" -> JLoading(top, item.title?.takeIf { it.isNotBlank() })
+        "loading" -> {
+            val label = item.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_ext_loading)
+            if (LocalExtensionPreviewCompact.current) {
+                ItemPanel(top) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = rowPadding, vertical = Tokens.Space.m),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                    ) {
+                        JSpinner()
+                        Text(label, Modifier.weight(1f), style = type.callout, color = palette.ink2)
+                    }
+                }
+            } else {
+                JLoading(top, label)
+            }
+        }
         "html" -> LocalViewHtml.current?.invoke(item, top)
         "header" -> CodeHeader(item, handle, top)
         "breadcrumb" -> CodeBreadcrumb(item, state, handle, top)
@@ -673,7 +689,8 @@ private fun CardItem(item: ExtensionViewItem, state: ExtensionViewState, handle:
         "empty" -> Text(item.title.orEmpty(), style = type.callout, color = palette.ink2)
         "loading" -> Row(verticalAlignment = Alignment.CenterVertically) {
             JSpinner()
-            item.title?.takeIf { it.isNotBlank() }?.let { Spacer(Modifier.width(Tokens.Space.s)); Text(it, style = type.caption, color = palette.ink3) }
+            Spacer(Modifier.width(Tokens.Space.s))
+            Text(item.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_ext_loading), style = type.caption, color = palette.ink3)
         }
         // UI version 6: a card's grid has at most four tiles, its carousel six (the hub holds them to it)
         "image" -> ExtensionImage(item, handle, compact = true)
@@ -764,7 +781,7 @@ private fun CardLine(item: ExtensionViewItem, state: ExtensionViewState, handle:
         }
         // a card takes a switch or a stepper (the hub leaves no slider there), and the row's actions only in its menu
         item.drawnControl()?.takeIf { !link && !it.under() }?.let { Spacer(Modifier.width(Tokens.Space.s)); RowControlEnd(it, state, handle) }
-        if (actions.isNotEmpty()) RowActionsMenu(actions, menu, { menu = it }, handle, enabled = true)
+        if (actions.isNotEmpty()) RowActionsMenu(actions, menu, { menu = it }, handle, enabled = !state.busy)
         if (action != null && state.acting == action.id) { Spacer(Modifier.width(Tokens.Space.s)); JSpinner() }
         else if (click != null && actions.isEmpty()) {
             Spacer(Modifier.width(Tokens.Space.xs))

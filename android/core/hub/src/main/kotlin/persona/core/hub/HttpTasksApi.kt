@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -929,19 +930,23 @@ class HttpTasksApi internal constructor(
             JsonCodec.encodeToJsonElement(ExtensionAssistantHTMLActionInput.serializer(), input))
 
     /**
-     * A card's action: the recorded answer, an HTML page's checked link, or one of the two 409s with what their body
-     * carries (the recorded answer; the card's current version and view, `ViewChangedError`).
+     * A card's action: the recorded answer, an accepted non-locking response (`{"ok": true}`), an HTML page's checked
+     * link, or one of the two card-state 409s (`already_answered`, `view_changed`) with what their body carries.
+     * Any other refusal (e.g. `409 task_started`, `503 hand_off_failed`) is thrown as [HubFailure].
      */
     private suspend fun cardCall(path: String, body: JsonElement): AssistantViewAnswer {
         val o = try { call(path, "POST", body) } catch (failure: HubFailure) {
             if (failure.status != 409) throw failure
             val error = failure.body?.let { runCatching { JsonCodec.parseToJsonElement(it) as? JsonObject }.getOrNull() }
-            return if (failure.code == "already_answered") AssistantViewAnswer.AlreadyAnswered(
-                error?.get("action")?.let { runCatching { JsonCodec.decodeFromJsonElement(ExtensionViewAction.serializer(), it) }.getOrNull() })
-            else {
+            return when (failure.code) {
+                "already_answered" -> AssistantViewAnswer.AlreadyAnswered(
+                    error?.get("action")?.let { runCatching { JsonCodec.decodeFromJsonElement(ExtensionViewAction.serializer(), it) }.getOrNull() })
                 // view_changed, or an older hub's plain conflict for the same version check.
-                val changed = error?.let { runCatching { JsonCodec.decodeFromJsonElement(ExtensionViewChangedError.serializer(), it) }.getOrNull() }
-                AssistantViewAnswer.ViewChanged(changed?.version?.takeIf { it > 0 }, changed?.view)
+                "view_changed", "conflict", null -> {
+                    val changed = error?.let { runCatching { JsonCodec.decodeFromJsonElement(ExtensionViewChangedError.serializer(), it) }.getOrNull() }
+                    AssistantViewAnswer.ViewChanged(changed?.version?.takeIf { it > 0 }, changed?.view)
+                }
+                else -> throw failure
             }
         }
         if (o["open"] != null) {
@@ -949,8 +954,11 @@ class HttpTasksApi internal constructor(
             if (open.open.isEmpty() || open.version <= 0) error("no checked link in the answer")
             return AssistantViewAnswer.Open(open.open, open.version)
         }
-        return AssistantViewAnswer.Recorded(JsonCodec.decodeFromJsonElement(ExtensionViewAction.serializer(),
-            o["action"] ?: error("no action in the answer")))
+        o["action"]?.let { action ->
+            return AssistantViewAnswer.Recorded(JsonCodec.decodeFromJsonElement(ExtensionViewAction.serializer(), action))
+        }
+        if ((o["ok"] as? JsonPrimitive)?.booleanOrNull == true) return AssistantViewAnswer.Handled
+        error("no action in the answer")
     }
 
     private fun plan(o: JsonObject): TaskPlan = JsonCodec.decodeFromJsonElement(o["plan"] ?: error("no plan in the answer"))

@@ -645,6 +645,46 @@ class HttpTasksApiTest {
         }
     }
 
+    @Test fun progressCardSortAndUndoHandleOkPageAndServerErrors(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+            server.enqueue(MockResponse().setResponseCode(503).setBody(
+                """{"error":"The items could not be handed to the main chat; try again in a moment.","code":"hand_off_failed"}"""))
+            server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+            server.enqueue(MockResponse().setResponseCode(409).setBody(
+                """{"error":"Someone has started on this task, so it stays open: change it in the task.","code":"task_started"}"""))
+
+            val tasksApi = api(server)
+            val sortInput = persona.core.contracts.generated.ExtensionViewActionInput(
+                action = "sort", clientMsgId = "m-sort", expectedVersion = 1)
+            assertEquals(persona.core.contracts.api.AssistantViewAnswer.Handled,
+                tasksApi.viewAction("c1", "view_progress_r1", sortInput))
+            val sortReq = server.takeRequest()
+            assertEquals("/api/v1/assistant/conversations/c1/views/view_progress_r1/actions", sortReq.path)
+            assertEquals("""{"action":"sort","client_msg_id":"m-sort","expected_version":1}""", sortReq.body.readUtf8())
+
+            val handOff = runCatching { tasksApi.viewAction("c1", "view_progress_r1", sortInput) }.exceptionOrNull() as HubFailure
+            assertEquals(503, handOff.status)
+            assertEquals("hand_off_failed", handOff.code)
+            assertEquals("The items could not be handed to the main chat; try again in a moment.", handOff.message)
+            server.takeRequest()
+
+            val undoInput = persona.core.contracts.generated.ExtensionViewActionInput(
+                action = "undo:r1", page = "sort_record", clientMsgId = "m-undo", confirmed = true, expectedVersion = 2)
+            assertEquals(persona.core.contracts.api.AssistantViewAnswer.Handled,
+                tasksApi.viewAction("c1", "view_progress_r1", undoInput))
+            val undoReq = server.takeRequest()
+            assertEquals("""{"action":"undo:r1","page":"sort_record","client_msg_id":"m-undo","confirmed":true,"expected_version":2}""",
+                undoReq.body.readUtf8())
+
+            val started = runCatching { tasksApi.viewAction("c1", "view_progress_r1", undoInput) }.exceptionOrNull() as HubFailure
+            assertEquals(409, started.status)
+            assertEquals("task_started", started.code)
+            assertEquals("Someone has started on this task, so it stays open: change it in the task.", started.message)
+            server.takeRequest()
+        }
+    }
+
     // A card refused for this device (read-only role, cards switched off) is that request's refusal, not the pairing's
     // end, and so is a credential not usable from this source (#4692); only a 401 ends it.
     @Test fun aRefusedCardKeepsThePairing() = runBlocking {

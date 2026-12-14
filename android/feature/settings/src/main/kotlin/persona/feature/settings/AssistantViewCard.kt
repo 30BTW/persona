@@ -306,7 +306,7 @@ private fun AssistantViewCardBody(
             CardOutcome.Busy -> feedback?.notice(busyText)
             CardOutcome.Unsupported -> feedback?.notice(cannotAnswerText)
             is CardOutcome.Failed -> feedback?.notice(outcome.message ?: notSentText)
-            CardOutcome.Recorded, is CardOutcome.Open -> Unit
+            CardOutcome.Recorded, CardOutcome.Handled, is CardOutcome.Open -> Unit
         }
     }
     val all = host?.store?.state?.collectAsState()?.value
