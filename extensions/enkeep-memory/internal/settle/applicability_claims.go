@@ -1218,43 +1218,49 @@ func claimLastDirectDay(g entry.ClaimGroup) string {
 }
 
 // claimSuperseded reports, for each group, whether supersession stops it from counting
-// at this session.
+// at this session. Returns nil when no group is superseded (O(1) zero-allocation
+// fast path when supersession is disabled or no direct TriLimited candidate exists).
 func claimSuperseded(r ClaimsReading, sess placeNode, now string) []bool {
-	out := make([]bool, len(r.Groups))
 	if !r.supersede || len(r.Groups) < 2 {
-		return out
+		return nil
 	}
-	hasLimited := false
-	for _, gl := range r.Groups {
+	var byCond map[string][]int
+	for j, gl := range r.Groups {
 		if gl.App.Place.Value == TriLimited && claimGroupDirect(gl.Group) && gl.Group.ChangeDay() != "" {
-			hasLimited = true
-			break
+			if byCond == nil {
+				byCond = make(map[string][]int)
+			}
+			byCond[gl.Group.K.C] = append(byCond[gl.Group.K.C], j)
 		}
 	}
-	if !hasLimited {
-		return out
+	if byCond == nil {
+		return nil
 	}
+	var out []bool
 	for i, ge := range r.Groups {
 		if ge.App.Place.Value != TriUnlimited {
 			continue
 		}
+		cands := byCond[ge.Group.K.C]
+		if len(cands) == 0 {
+			continue
+		}
 		last := claimLastDirectDay(ge.Group)
-		for j, gl := range r.Groups {
+		for _, j := range cands {
 			if i == j {
 				continue
 			}
-			k := gl.Group.K
-			cg := gl.Group.ChangeDay()
-			if !claimGroupDirect(gl.Group) || cg == "" || gl.App.Place.Value != TriLimited {
-				continue
-			}
-			if k.C != ge.Group.K.C || cg <= last {
+			gl := r.Groups[j]
+			if gl.Group.ChangeDay() <= last {
 				continue
 			}
 			if active, _ := timeDimensionActive(gl.App.Time, now); !active {
 				continue // the limited group expired: the everywhere group is back
 			}
 			if !claimOnLimitedLine(gl.App, sess) {
+				if out == nil {
+					out = make([]bool, len(r.Groups))
+				}
 				out[i] = true
 				break
 			}
@@ -1275,7 +1281,7 @@ func claimCounting(r ClaimsReading, f SessionFacts) ([]bool, []MatchResult) {
 	res := make([]MatchResult, len(r.Groups))
 	for i, g := range r.Groups {
 		noTime := g.App
-		noTime.Time = TimeApplicability{Value: TriUnstated, Basis: []string{}}
+		noTime.Time = TimeApplicability{Value: TriUnstated}
 		res[i] = matchApplicability(noTime, f, false)
 		if res[i].Shown {
 			mset, ok := g.Input.MainSpaceNameSet.Lookup(g.Input.MainSpaceNames)
@@ -1286,7 +1292,7 @@ func claimCounting(r ClaimsReading, f SessionFacts) ([]bool, []MatchResult) {
 				res[i] = hiddenResult(res[i], HidePlaceCorrected, "corrected as not applicable at the main space")
 			}
 		}
-		counts[i] = res[i].Shown && !superseded[i]
+		counts[i] = res[i].Shown && (superseded == nil || !superseded[i])
 	}
 	return counts, res
 }
@@ -1835,13 +1841,30 @@ func addViolation(w *WireApplicability, reason string) {
 // hubReincluded is the one switch between the two Hub generations: true when
 // the Hub reads where.reincluded (deepest covering node wins, an exclusion on
 // a tie); false when it does not, and then an exclusion with a later "applies
-// here too" below it is not sent (inexact). With true, when the self-check
-// still finds the fold narrower than the per-group reading somewhere, the
-// fold is redone as for false.
+// here too" below it is not sent (inexact). With true, when the narrowing check
+// finds the fold narrower than the per-group reading somewhere, the fold is
+// redone as for false.
+//
+// For online paths, FoldForWire runs equivalence-class compressed foldWhen and
+// an equivalence-class compressed self-check over the minimal distinguishing
+// place/actor set (skipping session probes entirely for trivial single-group
+// entries). Offline audits and parity tests may invoke
+// FoldForWireWithFullSelfCheck to run the exhaustive session matrix.
 func FoldForWire(r ClaimsReading, corrections []ClaimsCorrection, now string, hubReincluded bool) WireApplicability {
-	w := foldForWire(r, corrections, now, hubReincluded)
+	w := foldForWire(r, corrections, now, hubReincluded, false)
 	if hubReincluded && len(w.Where.Reincluded) > 0 && hasViolation(w, FoldViolationNarrower) {
-		w = foldForWire(r, corrections, now, false)
+		w = foldForWire(r, corrections, now, false, false)
+	}
+	return w
+}
+
+// FoldForWireWithFullSelfCheck folds a reading into the Hub's single block and
+// always executes the exhaustive candidate-session matrix (full foldWhen and
+// full claimsFoldSelfCheck), intended for offline audits and parity tests.
+func FoldForWireWithFullSelfCheck(r ClaimsReading, corrections []ClaimsCorrection, now string, hubReincluded bool) WireApplicability {
+	w := foldForWire(r, corrections, now, hubReincluded, true)
+	if hubReincluded && len(w.Where.Reincluded) > 0 && hasViolation(w, FoldViolationNarrower) {
+		w = foldForWire(r, corrections, now, false, true)
 	}
 	return w
 }
@@ -1855,7 +1878,7 @@ func hasViolation(w WireApplicability, reason string) bool {
 	return false
 }
 
-func foldForWire(r ClaimsReading, corrections []ClaimsCorrection, now string, hubReincluded bool) WireApplicability {
+func foldForWire(r ClaimsReading, corrections []ClaimsCorrection, now string, hubReincluded bool, fullSelfCheck bool) WireApplicability {
 	var w WireApplicability
 	switch r.NoGroupReason {
 	case NoGroupUserRejected:
@@ -1900,9 +1923,33 @@ func foldForWire(r ClaimsReading, corrections []ClaimsCorrection, now string, hu
 		return w
 	}
 	foldWho(&w, live, corrections)
-	foldWhen(&w, live, corrections, now)
-	if !claimsFoldSelfCheckTrivial(&w, r, live, corrections) {
+	if fullSelfCheck {
+		foldWhenFull(&w, live, corrections, now)
 		claimsFoldSelfCheck(&w, r, corrections, now)
+	} else {
+		var rCtx *claimsEvalCtx
+		var liveCtx *claimsEvalCtx
+		getRCtx := func() *claimsEvalCtx {
+			if rCtx == nil {
+				rCtx = newClaimsEvalCtx(r)
+			}
+			return rCtx
+		}
+		getLiveCtx := func() *claimsEvalCtx {
+			if len(live.Groups) == len(r.Groups) {
+				return getRCtx()
+			}
+			if liveCtx == nil {
+				liveCtx = newClaimsEvalCtx(live)
+			}
+			return liveCtx
+		}
+		foldWhenWithCtx(&w, live, corrections, now, getLiveCtx)
+		if !isDefaultWireUsedNodeFn() {
+			claimsFoldSelfCheck(&w, r, corrections, now)
+		} else if !claimsFoldIsTrivialSingleGroup(&w, r, live, corrections) {
+			claimsFoldCompressedSelfCheck(&w, r, live, corrections, now, hubReincluded, getRCtx, getLiveCtx)
+		}
 	}
 	sort.Strings(w.Inexact)
 	sort.Strings(w.Violations)
@@ -2648,8 +2695,137 @@ func claimHasGuaranteedCountingGroup(r ClaimsReading) bool {
 
 // foldWhen computes the window at every candidate place the entry is carried
 // at (ignoring time) and sends the common one, or the widest with the
-// per-place deadlines for the condition sentence.
+// per-place deadlines for the condition sentence. It compresses equivalent
+// unique-coordinate UsedAt places and non-explicit actor roles into minimal
+// distinguishing sets while preserving exact Deadlines output when windows differ.
 func foldWhen(w *WireApplicability, r ClaimsReading, corrections []ClaimsCorrection, now string) {
+	foldWhenWithCtx(w, r, corrections, now, func() *claimsEvalCtx { return newClaimsEvalCtx(r) })
+}
+
+func foldWhenWithCtx(w *WireApplicability, r ClaimsReading, corrections []ClaimsCorrection, now string, getCtx func() *claimsEvalCtx) {
+	hasLimited := false
+	hasUnlimited := false
+	hasUnstated := false
+	for _, g := range r.Groups {
+		switch g.App.Time.Value {
+		case TriLimited:
+			hasLimited = true
+		case TriUnlimited:
+			hasUnlimited = true
+		default:
+			hasUnstated = true
+		}
+	}
+	if !hasLimited {
+		if !hasUnlimited {
+			w.When = WireWhen{Mode: WireModeUnstated}
+			return
+		}
+		if !hasUnstated && claimHasGuaranteedCountingGroup(r) {
+			w.When = WireWhen{Mode: WireModeAny}
+			return
+		}
+	}
+	ctx := getCtx()
+	plan := buildDistinguishingPlacePlan(ctx, corrections, now, nil)
+	actors := claimsDistinguishingActors(r)
+	var countsBuf []bool
+	var resBuf []MatchResult
+	coversBuf := make([]bool, len(r.Groups))
+
+	type placeWindows struct {
+		places []Place
+		whens  []WireWhen
+	}
+	var results []placeWindows
+	keys := map[string]bool{}
+	var firstWhen WireWhen
+	hasAny := false
+
+	evalPlace := func(p Place, members []Place) {
+		var pWhens []WireWhen
+		for _, actor := range actors {
+			normActor := normalizeSessionActor(actor)
+			sbuf, sn := claimSessionsForBuf(p, actor, now)
+			for si := 0; si < sn; si++ {
+				f := sbuf[si]
+				sessNode := sessionPlaceNode(f)
+				countsBuf, resBuf = claimCountingPrecomputed(ctx, f, sessNode, normActor, false, false, countsBuf, resBuf)
+				shown := false
+				for _, c := range countsBuf {
+					if c {
+						shown = true
+						break
+					}
+				}
+				if !shown {
+					continue
+				}
+				ww := claimWindowAtPrecomputed(ctx, f, sessNode, countsBuf, coversBuf)
+				if !hasAny {
+					firstWhen = ww
+					hasAny = true
+				}
+				keys[wireWhenKey(ww)] = true
+				pWhens = append(pWhens, ww)
+			}
+		}
+		if len(pWhens) > 0 {
+			results = append(results, placeWindows{places: members, whens: pWhens})
+		}
+	}
+
+	for i := range plan.anchors {
+		evalPlace(plan.anchors[i], plan.anchors[i:i+1])
+	}
+	for i := range plan.classes {
+		evalPlace(plan.classes[i].rep, plan.classes[i].members)
+	}
+	if !hasAny {
+		w.When = WireWhen{Mode: WireModeUnstated}
+		return
+	}
+	if len(keys) == 1 {
+		w.When = firstWhen
+		return
+	}
+	ws := make([]WireWhen, 0, len(results))
+	for _, rw := range results {
+		ws = append(ws, rw.whens...)
+	}
+	w.When = wireWidest(ws)
+	addInexact(w, FoldInexactDeadlines)
+	wk := wireWhenKey(w.When)
+	type dlEntry struct {
+		key string
+		dl  WireDeadline
+	}
+	var dls []dlEntry
+	for _, rw := range results {
+		for _, ww := range rw.whens {
+			if wireWhenKey(ww) == wk {
+				continue
+			}
+			for _, pl := range rw.places {
+				dls = append(dls, dlEntry{key: placeKey(pl), dl: WireDeadline{Place: pl, When: ww}})
+			}
+		}
+	}
+	sort.SliceStable(dls, func(i, j int) bool { return dls[i].key < dls[j].key })
+	seen := map[string]bool{}
+	for _, item := range dls {
+		k := item.key + "\x1e" + wireWhenKey(item.dl.When)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		w.Deadlines = append(w.Deadlines, item.dl)
+	}
+}
+
+// foldWhenFull evaluates the full uncompressed claimCandidateSessions x
+// claimCheckActorsList matrix as the offline/parity reference oracle.
+func foldWhenFull(w *WireApplicability, r ClaimsReading, corrections []ClaimsCorrection, now string) {
 	hasLimited := false
 	hasUnlimited := false
 	hasUnstated := false
@@ -2679,16 +2855,20 @@ func foldWhen(w *WireApplicability, r ClaimsReading, corrections []ClaimsCorrect
 	}
 	var all []at
 	keys := map[string]bool{}
-	// The window depends on the actor (only groups that count for it choose),
-	// so every (place, actor) pair is read and the widest is sent.
+	ctx := newClaimsEvalCtx(r)
+	var countsBuf []bool
+	var resBuf []MatchResult
+	coversBuf := make([]bool, len(r.Groups))
 	for _, p := range claimCandidateSessions(r, corrections) {
 		for _, actor := range claimCheckActorsList {
+			normActor := normalizeSessionActor(actor)
 			sbuf, sn := claimSessionsForBuf(p, actor, now)
 			for si := 0; si < sn; si++ {
 				f := sbuf[si]
-				counts, _ := claimCounting(r, f)
+				sessNode := sessionPlaceNode(f)
+				countsBuf, resBuf = claimCountingPrecomputed(ctx, f, sessNode, normActor, false, false, countsBuf, resBuf)
 				shown := false
-				for _, c := range counts {
+				for _, c := range countsBuf {
 					if c {
 						shown = true
 						break
@@ -2697,7 +2877,7 @@ func foldWhen(w *WireApplicability, r ClaimsReading, corrections []ClaimsCorrect
 				if !shown {
 					continue
 				}
-				ww := claimWindowAtWithCounts(r, f, counts)
+				ww := claimWindowAtPrecomputed(ctx, f, sessNode, countsBuf, coversBuf)
 				all = append(all, at{p, ww})
 				keys[wireWhenKey(ww)] = true
 			}
@@ -2855,7 +3035,7 @@ type hubNode struct {
 }
 
 func hubCoord(s string) string {
-	return strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(s))), " ")
+	return normCoord(s)
 }
 
 func hubSessionNode(f SessionFacts) hubNode {
@@ -2934,12 +3114,6 @@ func hubCoverDepth(n WirePlace, f SessionFacts, sess hubNode, mainNames map[stri
 		return hubFinest(rn.coords)
 	}
 	return -1
-}
-
-// wireWithoutExclusions is w with no excluded or reincluded node.
-func wireWithoutExclusions(w WireApplicability) WireApplicability {
-	w.Where.Excluded, w.Where.Reincluded = nil, nil
-	return w
 }
 
 // mainNamedDepth is how specifically a node one level name covers the main
@@ -3441,98 +3615,6 @@ func isDefaultWireUsedNodeFn() bool {
 	return wireUsedNodeFn != nil && reflect.ValueOf(wireUsedNodeFn).Pointer() == defaultWireUsedNodePtr
 }
 
-func placeSingleCoordBelowSystem(p Place) bool {
-	c := placeCoords(p)
-	if c[0] != SystemPersona {
-		return false
-	}
-	nonEmpty := 0
-	for i := 1; i <= 3; i++ {
-		if c[i] != "" {
-			nonEmpty++
-		}
-	}
-	return nonEmpty <= 1
-}
-
-// claimsFoldSelfCheckTrivial reports whether a freshly folded single-live-group
-// block is mathematically isomorphic to MatchClaims at every session (zero
-// corrections/exclusions/widenings, zero inexact flags, no external system or
-// multi-coordinate projection loss, no bare-seed origin, no bounded time
-// window), allowing foldForWire to skip the full self-check session matrix.
-func claimsFoldSelfCheckTrivial(w *WireApplicability, r, live ClaimsReading, corrections []ClaimsCorrection) bool {
-	if !isDefaultWireUsedNodeFn() {
-		return false
-	}
-	if len(r.Groups) != 1 || len(live.Groups) != 1 {
-		return false
-	}
-	if len(corrections) != 0 || len(w.Inexact) != 0 || len(w.Where.Excluded) != 0 || len(w.Where.Reincluded) != 0 || len(w.ReadingExcluded) != 0 {
-		return false
-	}
-	g := live.Groups[0]
-	a := g.App
-	if a.Place.SystemUnknown || a.Place.ExcludeAll || len(a.Place.NotApplicableAt) != 0 || len(a.Place.WidenedTo) != 0 {
-		return false
-	}
-	if a.Actor.ExcludeAll || len(a.Actor.Excluded) != 0 || len(a.Actor.WidenedTo) != 0 {
-		return false
-	}
-	if a.Time.Value == TriLimited || a.Time.Vt != nil || a.Time.TodoEnd != nil {
-		return false
-	}
-	switch a.Actor.Value {
-	case TriUnlimited, TriUnstated:
-	case TriLimited:
-		if len(a.Actor.LimitedTo) == 0 || len(a.Actor.LimitedTo) > wireMaxExecutors {
-			return false
-		}
-		for _, role := range a.Actor.LimitedTo {
-			if string(role) != string(normalizeActorRole(role)) || !isKnownActorRole(role) {
-				return false
-			}
-		}
-	default:
-		return false
-	}
-	switch a.Place.Value {
-	case TriUnlimited:
-		return w.Where.Mode == WireModeAny && len(w.Where.Places) == 0
-	case TriLimited:
-		if w.Where.Mode != WireModeLimited || len(a.Place.LimitedTo) == 0 || len(a.Place.LimitedTo) > wireMaxPlaces || len(w.Where.Places) == 0 {
-			return false
-		}
-		for _, l := range a.Place.LimitedTo {
-			if !placeSingleCoordBelowSystem(l) {
-				return false
-			}
-		}
-		return true
-	case TriUnstated:
-		if w.Where.Mode != WireModeUnstated {
-			return false
-		}
-		if len(a.Place.UsedAt) == 0 {
-			return len(a.Citations) == 0 && len(w.Where.Places) == 0
-		}
-		if len(w.Where.Places) == 0 || len(w.Where.Places) > wireMaxPlaces {
-			return false
-		}
-		mainRoots := mainRootSystemSet(a.Place.MainRootSystems)
-		for _, u := range a.Place.UsedAt {
-			if !placeSingleCoordBelowSystem(u) {
-				return false
-			}
-			if wirePlaceEmptyBelowSystem(u) && !mainRoots[SystemPersona] {
-				return false
-			}
-		}
-		return true
-	default:
-		return false
-	}
-}
-
 // claimsFoldSelfCheck compares the fold with the per-group reading at every
 // candidate session (both carry/hide and citation tail) and runs the hard
 // static checks.
@@ -3571,21 +3653,34 @@ func claimsFoldSelfCheck(w *WireApplicability, r ClaimsReading, corrections []Cl
 	wider := false
 	citeInexact := false
 	facts := computeLiveWireFacts(live)
+	evalReading := r
+	if evalReading.NoGroupReason == NoGroupUnstated && len(evalReading.Groups) == 0 {
+		evalReading.Groups = []ClaimGroupReading{syntheticUnstatedGroup(ClaimsContext{ID: evalReading.ID})}
+	}
+	ctx := newClaimsEvalCtx(evalReading)
+	pw := newPrecomputedWire(*w)
+	var countsBuf []bool
+	var resBuf []MatchResult
+	coversBuf := make([]bool, len(evalReading.Groups))
 	for _, p := range claimSelfCheckPlaces(r, corrections, *w) {
+		otherSpace := normCoord(p.Space) == claimsOtherSpace
 		for _, a := range claimCheckActorsList {
+			normActor := normalizeSessionActor(a)
 			sbuf, sn := claimSessionsForBuf(p, a, now)
 			for si := 0; si < sn; si++ {
 				f := sbuf[si]
-				got := wireMatch(*w, f, mainNames)
-				wantRes := MatchClaims(r, f)
+				hubSess := hubSessionNode(f)
+				got := wireMatchPrecomputed(&pw, f, hubSess, mainNames, false)
+				sessNode := sessionPlaceNode(f)
+				var wantRes MatchResult
+				wantRes, countsBuf, resBuf = matchClaimsPrecomputed(ctx, f, sessNode, normActor, true, countsBuf, resBuf, coversBuf)
 				want := wantRes.Shown
-				otherSpace := normCoord(p.Space) == claimsOtherSpace
 				switch {
 				case got == want:
 					if !got {
 						continue
 					}
-					gotCite := wireWhereCite(w.Where, f)
+					gotCite := wireWhereCitePrecomputed(&pw, hubSess)
 					wantCite := wantRes.Cite
 					switch {
 					case gotCite == wantCite:
@@ -3610,7 +3705,7 @@ func claimsFoldSelfCheck(w *WireApplicability, r ClaimsReading, corrections []Cl
 							addViolation(w, FoldViolationCiteMismatch)
 						}
 					}
-				case otherSpace && (!want || wireMatch(wireWithoutExclusions(*w), f, mainNames)):
+				case otherSpace && (!want || wireMatchPrecomputed(&pw, f, hubSess, mainNames, true)):
 					// The wire names a project or task without its space: a
 					// same-name one in another space reads like it. Only the
 					// place exclusion is excused; a time or role narrowing at
