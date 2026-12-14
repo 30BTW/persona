@@ -314,14 +314,7 @@ func (h larkHost) MainChat(ctx context.Context) (string, string) {
 // The main conversation's model, read and changed for the assistant (its launcher purpose).
 
 func (h larkHost) MainModel(ctx context.Context, machine, main string, l i18n.Lang) (string, string, string, error) {
-	params := map[string]any{}
-	if err := h.s.sendModel(models.WithLauncherPurpose(ctx, "assistant"), machine, main, params, l); err != nil {
-		return "", "", "", err
-	}
-	launcher, _ := params["launcher"].(string)
-	current, _ := params["model"].(string)
-	effort, _ := params["effort"].(string)
-	return launcher, current, effort, nil
+	return h.s.models().BotMainModel(models.WithLauncherPurpose(ctx, "assistant"), machine, main, l, h.s.sendModel)
 }
 
 func (h larkHost) LauncherModels(ctx context.Context, machine, launcher string) (proto.LauncherModels, error) {

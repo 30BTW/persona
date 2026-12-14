@@ -158,6 +158,38 @@ func (s *Component) ReadModelPick(ctx context.Context, machine, sid string) (Mod
 	return p, ok && p.MachineID == machine, nil
 }
 
+// BotMainModel resolves the main conversation's launcher, model and effort for Lark bot model commands
+// (/modellist, /modelchange). Unlike sendModel, a persisted external pick does not require its previously
+// selected model to remain in the connection's catalog, so the owner can list currently available models and
+// explicitly choose a replacement; external scope, connection usability and agent-kind checks still apply.
+// Non-external conversations delegate to sendModel unchanged.
+func (c *Component) BotMainModel(ctx context.Context, machine, sid string, lang i18n.Lang, sendModel func(context.Context, string, string, map[string]any, i18n.Lang) error) (string, string, string, error) {
+	pick, ok, err := c.ReadModelPick(ctx, machine, sid)
+	if err != nil {
+		return "", "", "", err
+	}
+	if ok && proto.IsExternalLauncher(pick.Launcher) {
+		if !c.host.ExternalScope(ctx, machine, sid) && !c.host.ExternalStartScope(ctx, machine, sid, pick) {
+			return "", "", "", i18n.Err("external-adapter.scope_required")
+		}
+		if err := c.ModelPickRefusal(ctx, machine, pick.Launcher, lang, true); err != nil {
+			return "", "", "", err
+		}
+		if err := c.OtherKindPick(ctx, machine, sid, pick.Launcher); err != nil {
+			return "", "", "", err
+		}
+		return pick.Launcher, pick.Model, pick.Effort, nil
+	}
+	params := map[string]any{}
+	if err := sendModel(ctx, machine, sid, params, lang); err != nil {
+		return "", "", "", err
+	}
+	launcher, _ := params["launcher"].(string)
+	current, _ := params["model"].(string)
+	effort, _ := params["effort"].(string)
+	return launcher, current, effort, nil
+}
+
 // SetModelPick keeps p as conversation sid's pick (nil: drops it) and tells the apps. Dropping a pick that isn't there
 // is no error.
 func (c *Component) SetModelPick(ctx context.Context, sid string, p *ModelPick) error {

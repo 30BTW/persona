@@ -63,6 +63,9 @@ type chatData struct {
 	interrupt      func(ctx context.Context, rt assistantwire.ChatResolved) (string, string)
 	findInterrupt  func(match func(*channel.Run) bool) func(proto.Session, func(string) string)
 	resolutionText func(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string
+	mainModel      func(ctx context.Context, machine, main string, l i18n.Lang) (string, string, string, error)
+	launcherModels func(ctx context.Context, machine, launcher string) (proto.LauncherModels, error)
+	pickModel      func(ctx context.Context, main, machine string, pick proto.ModelPick, l i18n.Lang) error
 
 	guest *guestFake
 }
@@ -335,11 +338,17 @@ func (s *Service) PendingQuestion(ix proto.Interaction) string { return strings.
 
 func (s *Service) MainChat(context.Context) (string, string) { return s.ch().main, "server" }
 
-func (s *Service) MainModel(context.Context, string, string, i18n.Lang) (string, string, string, error) {
+func (s *Service) MainModel(ctx context.Context, machine, main string, l i18n.Lang) (string, string, string, error) {
+	if fn := s.ch().mainModel; fn != nil {
+		return fn(ctx, machine, main, l)
+	}
 	return "claude", "", "", nil
 }
 
-func (s *Service) LauncherModels(context.Context, string, string) (proto.LauncherModels, error) {
+func (s *Service) LauncherModels(ctx context.Context, machine, launcher string) (proto.LauncherModels, error) {
+	if fn := s.ch().launcherModels; fn != nil {
+		return fn(ctx, machine, launcher)
+	}
 	return proto.LauncherModels{}, nil
 }
 
@@ -352,7 +361,10 @@ func (s *Service) ListsModel(res proto.LauncherModels, model string) bool {
 	return false
 }
 
-func (s *Service) PickModel(context.Context, string, string, proto.ModelPick, i18n.Lang) error {
+func (s *Service) PickModel(ctx context.Context, main, machine string, pick proto.ModelPick, l i18n.Lang) error {
+	if fn := s.ch().pickModel; fn != nil {
+		return fn(ctx, main, machine, pick, l)
+	}
 	return nil
 }
 
