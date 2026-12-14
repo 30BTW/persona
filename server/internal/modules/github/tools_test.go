@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	gh "github.com/nwverse/persona/server/extensions/github"
 )
 
 // fakeAPI is GitHub's REST API on made-up data: example-org/example-repo, alice and bob. Paths not listed are 404s.
@@ -131,7 +133,7 @@ func TestReadAPullRequest(t *testing.T) {
 	if strings.Count(out, "bob reviewed") != 0 {
 		t.Errorf("an empty review is listed:\n%s", out)
 	}
-	if len(out) > bodyCap+3000 {
+	if len(out) > gh.BodyCap+3000 {
 		t.Errorf("%d bytes: the description was not cut", len(out))
 	}
 	out = call(t, c, "github_read", `{"repo":"example-org/example-repo","number":12,"comments":1}`)
@@ -159,7 +161,7 @@ func TestChecksWithTheEndOfAFailedLog(t *testing.T) {
 	out := call(t, c, "github_checks", `{"repo":"example-org/example-repo","number":12}`)
 	mustContain(t, out, "2 checks on 0123456789ab", "test: failure", "Process completed with exit code 1.", "lint: in_progress",
 		"--- FAIL: TestExample\nexit status 1")
-	if len(out) > logTail+1000 {
+	if len(out) > gh.LogTail+1000 {
 		t.Errorf("%d bytes: the log was not cut to its end", len(out))
 	}
 }
@@ -365,7 +367,7 @@ func TestReadCommentsLinkPaginationChecksPagesAndTailUTF8(t *testing.T) {
 
 	t.Run("tail preserves valid UTF-8 on long single-line multibyte logs", func(t *testing.T) {
 		line := strings.Repeat("中", 30) // 90 bytes, 3 bytes per rune, no newline
-		got := tail(line, 10)           // 10 % 3 != 0 -> lands mid-rune
+		got := gh.Tail(line, 10)        // 10 % 3 != 0 -> lands mid-rune
 		if !utf8.ValidString(got) {
 			t.Fatalf("tail produced invalid UTF-8: %q", got)
 		}

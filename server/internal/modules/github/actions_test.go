@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -208,7 +209,7 @@ func TestActionsRecallAndArchiveRecheckEdgeGuards(t *testing.T) {
 		t.Fatalf("Describe unknown tool: act=%+v card=%q err=%v", act, card, err)
 	}
 
-	// 1b. Conflicting or malformed chat targets are rejected; wholeID trims JSON whitespace and rejects +/leading zeros.
+	// 1b. Conflicting or malformed chat targets are rejected.
 	for _, bad := range []string{
 		`{"chat":"example-org/example-repo#12","repo":"example-org/other","number":99,"body":"hi"}`,
 		`{"chat":"example-org/example-repo#012","body":"hi"}`,
@@ -220,14 +221,6 @@ func TestActionsRecallAndArchiveRecheckEdgeGuards(t *testing.T) {
 	}
 	if len(*posted) != 0 {
 		t.Fatalf("unexpected posts: %v", *posted)
-	}
-	if got := wholeID(json.RawMessage(" 1234567\n")); got != "1234567" {
-		t.Fatalf("wholeID(whitespace-padded) = %q, want 1234567", got)
-	}
-	for _, badID := range []string{"+123", "0123"} {
-		if got := wholeID(json.RawMessage(badID)); got != "" {
-			t.Fatalf("wholeID(%q) = %q, want empty", badID, got)
-		}
 	}
 
 	// 2. recallTarget rejects leading-zero numbers and trailing JSON; recallGone rejects 304 Not Modified on issue probe.
@@ -244,5 +237,66 @@ func TestActionsRecallAndArchiveRecheckEdgeGuards(t *testing.T) {
 	rs.issue = http.StatusNotModified
 	if err := rc.Recall(ctx, sentComment(commentID, commentTarget)); err == nil {
 		t.Fatal("Recall succeeded when issue lookup returned 304 Not Modified")
+	}
+}
+
+func TestNamedWritesRecheckScopes(t *testing.T) {
+	var readonly atomic.Bool
+	var posted atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posted.Add(1)
+			_, _ = w.Write([]byte(`{"id":1}`))
+			return
+		}
+		if readonly.Load() {
+			w.Header().Set("X-OAuth-Scopes", "notifications, read:org")
+		} else {
+			w.Header().Set("X-OAuth-Scopes", "public_repo")
+		}
+		_, _ = w.Write([]byte(`{"login":"tester","title":"Example change"}`))
+	}))
+	defer api.Close()
+	c := New(Config{APIRoot: api.URL, Auth: AuthConfig{FromMachine: "mac"}}, "Mac", (&machine{tokens: []string{oldToken}}).fetch)
+	ctx := t.Context()
+	args := json.RawMessage(`{"repo":"example-org/example-repo","number":12,"event":"COMMENT","body":"ok"}`)
+	c.check(ctx)
+	if _, err := c.DoRef(ctx, "github_comment", args); err != nil {
+		t.Fatal(err)
+	}
+	readonly.Store(true)
+	c.check(ctx)
+	for _, name := range []string{"github_comment", "github_review"} {
+		if _, summary, _ := c.Describe(ctx, name, args); !strings.Contains(summary, "Example change") {
+			t.Fatalf("read-only title: %s", summary)
+		}
+		if _, err := c.DoRef(ctx, name, args); err == nil {
+			t.Errorf("%s accepted a read-only source", name)
+		}
+	}
+	if posted.Load() != 1 {
+		t.Fatalf("posts=%d, want only the authorized comment", posted.Load())
+	}
+}
+
+func TestNamedWriteDoesNotFollowRedirectOrNewLogin(t *testing.T) {
+	for _, code := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect, http.StatusUnauthorized} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var posts atomic.Int32
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if posts.Add(1) == 1 {
+					w.Header().Set("Location", "/changed")
+					w.WriteHeader(code)
+					return
+				}
+				_, _ = w.Write([]byte(`{"id":2}`))
+			}))
+			defer api.Close()
+			c := New(Config{APIRoot: api.URL, Auth: AuthConfig{FromMachine: "mac"}}, "Mac", (&machine{tokens: []string{oldToken, newToken}}).fetch)
+			_, err := c.DoRef(t.Context(), "github_comment", json.RawMessage(`{"repo":"example/repo","number":12,"body":"ok"}`))
+			if err == nil || posts.Load() != 1 {
+				t.Fatalf("posts=%d err=%v", posts.Load(), err)
+			}
+		})
 	}
 }

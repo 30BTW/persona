@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
@@ -65,8 +66,8 @@ func (f *archiveTieAPI) connector(t *testing.T) *Connector {
 	return c
 }
 
-func (f *archiveTieAPI) issue(n int) issue {
-	return issue{Number: n, Title: fmt.Sprintf("Synthetic issue %d", n), Body: "Synthetic body", User: user{Login: "example"},
+func (f *archiveTieAPI) issue(n int) gh.Issue {
+	return gh.Issue{Number: n, Title: fmt.Sprintf("Synthetic issue %d", n), Body: "Synthetic body", User: gh.User{Login: "example"},
 		RepoURL: "https://api.github.com/repos/example-org/example-repo", CreatedAt: f.at.Add(-time.Hour), UpdatedAt: f.issues[n]}
 }
 
@@ -173,7 +174,7 @@ func (f *archiveTieAPI) search(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid timestamp", http.StatusBadRequest)
 		return
 	}
-	var items []issue
+	var items []gh.Issue
 	for n, at := range f.issues {
 		if at.Before(lower) || exclusive && at.Equal(lower) || !upper.IsZero() && at.After(upper) {
 			continue

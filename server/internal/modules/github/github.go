@@ -26,13 +26,12 @@ import (
 
 // Defined in the contract package githubwire (docs/architecture/core-and-modules.md "Provider seams"); the old names stay.
 type (
-	Config          = githubwire.Config
-	AuthConfig      = githubwire.AuthConfig
-	InboxOptions    = githubwire.InboxOptions
-	TokenSource     = githubwire.TokenSource
-	MachineLogin    = githubwire.MachineLogin
-	RequiredScope   = githubwire.RequiredScope
-	PRCheckSnapshot = githubwire.PRCheckSnapshot
+	Config        = githubwire.Config
+	AuthConfig    = githubwire.AuthConfig
+	InboxOptions  = githubwire.InboxOptions
+	TokenSource   = githubwire.TokenSource
+	MachineLogin  = githubwire.MachineLogin
+	RequiredScope = githubwire.RequiredScope
 )
 
 // Sources of the token.
@@ -314,6 +313,7 @@ func (c *Connector) statusLocked(ctx context.Context) connectorwire.Status {
 		st.Via = "来自 " + c.machine + " 的 gh 登录"
 	}
 	now := time.Now()
+	st.RateLimitReset = c.limitedUntil(now)
 	if st.State == connectorwire.StateOK {
 		var until time.Time
 		var key string
@@ -459,6 +459,11 @@ func (c *Connector) request(ctx context.Context, method, path string, hdr http.H
 		if scoped && bound != current.Epoch() {
 			return 0, nil, errAccountChanged
 		}
+		if method == http.MethodPost {
+			if err := c.checkWrite(current); err != nil {
+				return 0, nil, err
+			}
+		}
 		code, h, err := c.roundTrip(ctx, method, path, hdr, body, out, current.Token())
 		if code != http.StatusUnauthorized {
 			return code, h, err
@@ -468,6 +473,11 @@ func (c *Connector) request(ctx context.Context, method, path string, hdr http.H
 			return code, h, err
 		}
 		c.kickCheck()
+		// An unbound action cannot follow a token refresh to another login.
+		// Inbox replies are bound to the original account epoch.
+		if method == http.MethodPost && !scoped {
+			return code, h, err
+		}
 	}
 }
 

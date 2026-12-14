@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
@@ -224,11 +225,11 @@ func TestThreadAvatar(t *testing.T) {
 
 // The thread page's reply ({chat, text}) is a github_comment like the assistant's ({repo, number, body}).
 func TestCommentFromTheThreadPage(t *testing.T) {
-	a, err := parseWrite("github_comment", json.RawMessage(`{"chat":"example-org/example-repo#12","text":" 好的 "}`))
+	a, err := gh.ParseWrite("github_comment", json.RawMessage(`{"chat":"example-org/example-repo#12","text":" 好的 "}`), ValidRepo)
 	if err != nil || a.Repo != "example-org/example-repo" || a.Number != 12 || a.Body != "好的" {
 		t.Fatalf("%+v %v", a, err)
 	}
-	if _, err := parseWrite("github_comment", json.RawMessage(`{"chat":"notification:7","text":"x"}`)); err == nil {
+	if _, err := gh.ParseWrite("github_comment", json.RawMessage(`{"chat":"notification:7","text":"x"}`), ValidRepo); err == nil {
 		t.Fatal("a thread that is not a PR or issue was commented on")
 	}
 }

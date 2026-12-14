@@ -7,6 +7,9 @@ import (
 )
 
 func TestSyncEnumStrings(t *testing.T) {
+	checkEnum(t, []CheckStatus{CheckQueued, CheckRunning, CheckCompleted, CheckWaiting, CheckRequested, CheckPending},
+		`["queued","in_progress","completed","waiting","requested","pending"]`)
+	checkEnum(t, []CommitState{CommitPending, CommitSuccess, CommitFailure, CommitError}, `["pending","success","failure","error"]`)
 	checkEnum(t, []ThreadState{ThreadOpen, ThreadClosed, ThreadMerged}, `["open","closed","merged"]`)
 	checkEnum(t, []ArchiveChatKind{ArchiveIssue, ArchivePullRequest}, `["issue","pr"]`)
 	checkEnum(t, []ArchiveMessageType{ArchiveText, ArchiveSystem}, `["TEXT","SYSTEM"]`)

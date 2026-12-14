@@ -55,13 +55,13 @@ func TestPauseOutlastsGoodAnswers(t *testing.T) {
 	if st := c.Status(context.Background()); st.State != connectorwire.StateRateLimited || !strings.Contains(st.Error, "约 10 分钟") {
 		t.Fatalf("%+v", st)
 	}
-	if reset := c.PRChecksRateReset(); reset.Before(time.Now().Add(9 * time.Minute)) {
+	if reset := c.Status(t.Context()).RateLimitReset; reset.Before(time.Now().Add(9 * time.Minute)) {
 		t.Fatalf("checks resume at %v", reset)
 	}
 
 	// A shorter Retry-After later on does not shorten the pause.
 	c.notePause(retryAfter("30"), secondaryLimit)
-	if reset := c.PRChecksRateReset(); reset.Before(time.Now().Add(9 * time.Minute)) {
+	if reset := c.Status(t.Context()).RateLimitReset; reset.Before(time.Now().Add(9 * time.Minute)) {
 		t.Fatalf("a shorter Retry-After moved the end to %v", reset)
 	}
 
@@ -69,7 +69,7 @@ func TestPauseOutlastsGoodAnswers(t *testing.T) {
 	c.mu.Lock()
 	c.pausedUntil = time.Now().Add(-time.Second)
 	c.mu.Unlock()
-	if c.ratesLow() || !c.PRChecksRateReset().IsZero() {
+	if c.ratesLow() || !c.Status(t.Context()).RateLimitReset.IsZero() {
 		t.Fatal("still paused after the pause ended")
 	}
 	if st := c.Status(context.Background()); st.State != connectorwire.StateOK {
@@ -110,14 +110,14 @@ func TestPrimaryQuotaBesidePause(t *testing.T) {
 
 	quota("100", reset)
 	c.notePause(retryAfter("60"), secondaryLimit)
-	if got := c.PRChecksRateReset(); got.Unix() != reset.Unix() {
+	if got := c.Status(t.Context()).RateLimitReset; got.Unix() != reset.Unix() {
 		t.Fatalf("resume at %v, not at the quota's reset %v", got, reset)
 	}
 	if st := c.Status(context.Background()); st.State != connectorwire.StateRateLimited || !strings.Contains(st.Error, "约 1 分钟内不读取任何内容") {
 		t.Fatalf("%+v", st)
 	}
 	quota("4900", reset)
-	if got := c.PRChecksRateReset(); got.Before(time.Now().Add(50*time.Second)) || got.After(time.Now().Add(time.Minute)) {
+	if got := c.Status(t.Context()).RateLimitReset; got.Before(time.Now().Add(50*time.Second)) || got.After(time.Now().Add(time.Minute)) {
 		t.Fatalf("resume at %v, not at the pause's end", got)
 	}
 }

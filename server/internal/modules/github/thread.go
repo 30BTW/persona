@@ -573,7 +573,7 @@ func (c *Connector) checkMessages(ctx context.Context, repo, sha string, opened 
 			at = *r.StartedAt
 		}
 		ck := &connectorwire.ThreadCheck{Name: r.Name, State: state, URL: r.HTMLURL}
-		if state == "failure" && r.App.Slug == "github-actions" && logs < failedLogs {
+		if state == "failure" && r.App.Slug == "github-actions" && logs < gh.FailedLogs {
 			logs++
 			ck.Log = c.checkLog(ctx, repo, r.ID)
 		}
@@ -601,7 +601,7 @@ func (c *Connector) checkLog(ctx context.Context, repo string, job int64) string
 	if err != nil {
 		return ""
 	}
-	log = tail(raw, checkLogTail)
+	log = gh.Tail(raw, checkLogTail)
 	e.mu.Lock()
 	if e.epoch != epoch {
 		e.mu.Unlock()

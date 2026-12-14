@@ -23,6 +23,23 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+func githubChecksPublicHost(c connector.Connector) bool {
+	hosts := c.Manifest().Hosts
+	return len(hosts) == 1 && strings.EqualFold(hosts[0], "github.com")
+}
+
+// publicGitHub matches the watched github.com URL before any request.
+func (h *Manager) publicGitHub(ctx context.Context) connector.Connector {
+	if !h.ready(ctx) || h.connectors == nil || !h.connectors.Enabled("github") {
+		return nil
+	}
+	c := h.connectors.Get("github")
+	if c == nil || !githubChecksPublicHost(c) {
+		return nil
+	}
+	return c
+}
+
 // A distinct read tool opts an extension into the snapshot contract. The old
 // github_checks tool returns human prose and logs and is never interpreted here.
 const githubSnapshotTool = "github_ci_snapshot_v1"
@@ -49,10 +66,11 @@ type githubSnapshotV1 struct {
 	} `json:"statuses"`
 }
 
-// githubExtensionChecks calls only the authorized connector's advertised read
-// tool and rejects prose, incomplete pages, mismatched targets and changed heads.
-func githubExtensionChecks(ctx context.Context, c connector.Connector, repo string, number int) (githubwire.PRCheckSnapshot, time.Time, bool, error) {
-	if number <= 0 || !githubwire.ValidRepo(repo) {
+// PRChecks accepts only the versioned snapshot, with the same validation and
+// fingerprint for an in-process reader and an installed connector.
+func (h *Manager) PRChecks(ctx context.Context, repo string, number int) (githubwire.PRCheckSnapshot, time.Time, bool, error) {
+	c := h.publicGitHub(ctx)
+	if c == nil || number <= 0 || !githubwire.ValidRepo(repo) {
 		return githubwire.PRCheckSnapshot{}, time.Time{}, false, nil
 	}
 	if _, ok := connector.As[connector.Accounts](c); !ok {
@@ -60,7 +78,7 @@ func githubExtensionChecks(ctx context.Context, c connector.Connector, repo stri
 	}
 	status := connector.StatusOf(ctx, c)
 	if status.State == connector.StateRateLimited {
-		return githubwire.PRCheckSnapshot{}, time.Now().Add(time.Hour), true, nil
+		return githubwire.PRCheckSnapshot{}, cmp.Or(status.RateLimitReset, time.Now().Add(time.Hour)), true, nil
 	}
 	if status.State != connector.StateOK {
 		return githubwire.PRCheckSnapshot{}, time.Time{}, false, nil
@@ -69,19 +87,16 @@ func githubExtensionChecks(ctx context.Context, c connector.Connector, repo stri
 	if !ok {
 		return githubwire.PRCheckSnapshot{}, time.Time{}, false, nil
 	}
-	found := false
-	for _, tool := range tools.Tools() {
-		if tool.Name == githubSnapshotTool {
-			found = true
-			break
-		}
-	}
-	if !found {
+	args, _ := json.Marshal(map[string]any{"repo": repo, "number": number})
+	text, available, err := callSnapshot(ctx, tools, args)
+	if !available {
 		return githubwire.PRCheckSnapshot{}, time.Time{}, false, nil
 	}
-	args, _ := json.Marshal(map[string]any{"repo": repo, "number": number})
-	text, err := tools.Call(ctx, githubSnapshotTool, args)
+	reset := connector.StatusOf(ctx, c).RateLimitReset
 	if err != nil {
+		if !reset.IsZero() {
+			return githubwire.PRCheckSnapshot{}, reset, true, nil
+		}
 		var re *rpc.Error
 		if errors.As(err, &re) && re.Code == proto.ToolErrorRateLimited {
 			var data struct {
@@ -104,7 +119,24 @@ func githubExtensionChecks(ctx context.Context, c connector.Connector, repo stri
 	if !ok {
 		return githubwire.PRCheckSnapshot{}, time.Time{}, false, nil
 	}
-	return result, time.Time{}, true, nil
+	return result, reset, true, nil
+}
+
+// ReadJSON opts in by handling the exact versioned name. A remote read
+// tool must advertise that name explicitly. Never parse github_checks prose.
+func callSnapshot(ctx context.Context, tools connector.ReadTools, args json.RawMessage) (string, bool, error) {
+	if reader, ok := tools.(connector.ReadJSON); ok {
+		if raw, handled, err := reader.CallJSON(ctx, githubSnapshotTool, args); handled || err != nil {
+			return string(raw), true, err
+		}
+	}
+	for _, tool := range tools.Tools() {
+		if tool.Name == githubSnapshotTool {
+			text, err := tools.Call(ctx, githubSnapshotTool, args)
+			return text, true, err
+		}
+	}
+	return "", false, nil
 }
 
 func parseGitHubSnapshot(text, repo string, number int) (githubwire.PRCheckSnapshot, bool) {
@@ -138,6 +170,44 @@ func parseGitHubSnapshot(text, repo string, number int) (githubwire.PRCheckSnaps
 	}
 	result.Finish()
 	return result, true
+}
+
+// GitHubConnected reports whether the active GitHub connector (built-in or standalone extension) is enabled, signed in,
+// and targeting github.com, using local cached state only (zero remote calls).
+func (h *Manager) GitHubConnected(ctx context.Context) bool {
+	registered := h.publicGitHub(ctx)
+	if registered == nil {
+		return false
+	}
+	if c, builtin := registered.(githubwire.Connector); builtin {
+		return c.Status(ctx).State == connector.StateOK
+	}
+	if !h.githubExtensionPublicHost(registered) {
+		return false
+	}
+	if _, ok := connector.As[connector.Accounts](registered); !ok {
+		return false
+	}
+	state := connector.StatusOf(ctx, registered).State
+	return state == connector.StateOK || state == connector.StateRateLimited
+}
+
+// GitHubGet reads path (a GitHub REST path) into out with the active GitHub connector (built-in or standalone
+// extension), when it is enabled, signed in and on github.com; ok false when there is none to read with (the caller
+// reads some other way). The assistant's deploy check uses it (assistant deploy_check.go, #3205).
+func (h *Manager) GitHubGet(ctx context.Context, path string, out any) (bool, error) {
+	registered := h.publicGitHub(ctx)
+	if registered == nil {
+		return false, nil
+	}
+	if c, builtin := registered.(githubwire.Connector); builtin {
+		if c.Status(ctx).State != connector.StateOK {
+			return false, nil
+		}
+		_, err := c.Get(ctx, path, out)
+		return true, err
+	}
+	return h.githubExtensionGet(ctx, registered, path, out)
 }
 
 // githubExtREST holds the hub-side REST read state for a standalone GitHub extension (*proc.Conn).

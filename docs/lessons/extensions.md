@@ -16,6 +16,10 @@
   Verify its declared contributions and market before projecting or writing the switch. Keep archive access
   tied to the original installation, and check for a local rollback target even after a verified handoff.
 
+- A single call to an HTTP client can send a POST twice on a 307 or 308 redirect (#31852).
+  For an approved comment or review, count requests at the receiving server and reject redirects
+  even on the same origin. Keep signed log downloads working through GET redirects.
+
 - After a GitHub connector handback, the same slot can hold a different login at the same epoch (#31852).
   Compare the saved sign-in on reload, retire conflicting epochs, and check the selected computer and
   host again after a token request returns. Test a revoked login separately from restoring business data.

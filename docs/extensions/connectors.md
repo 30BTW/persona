@@ -84,6 +84,18 @@ the hub drops unknown tiers and leaves classification to the model.
 
 `Registry` (`registry.go`) owns all connectors: offers tools according to status (only `ok`), dispatches calls by prefix, enables/disables (`SetEnabled`), and starts `Run` / `Watch` (restarts with backoff after failure).
 
+**GitHub PR checks** (#31852). For people waiting for CI on a pull request, the manager reads
+`github_ci_snapshot_v1` through the active connector. An in-process connector handles this name with
+`ReadJSON`. An installed connector advertises the versioned read tool. Both return the same log-free
+snapshot for one repository, PR and head. Only complete pages with the same head before and after the
+read can produce a fingerprint. The four model tools keep their text and subscription JSON answers,
+including log excerpts for `github_checks`.
+
+The shared implementation in `server/extensions/github/` describes comments and reviews and sends an
+approved POST. The host keeps the approval decision, the original call context and the sent ledger.
+A known read-only grant removes both actions, including at approval time. A lost response leaves the
+outcome uncertain. Reapplying that approval cannot send another POST.
+
 ### Three execution models
 
 - **In the hub**: Go code implements the interfaces directly.

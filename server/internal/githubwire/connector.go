@@ -3,14 +3,13 @@ package githubwire
 import (
 	"context"
 	"net/http"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
 // Connector is the built-in GitHub connector as the extension manager drives it: a connector (connectorwire) with its
-// status, options and sign-in, plus how its token is chosen, the gh logins it probes on the user's computers, the
-// REST reads the assistant's checks use, and the CI-check snapshot of a pull request.
+// status, options and sign-in, plus how its token is chosen, the gh logins it probes on the user's computers, and the
+// REST reads the assistant's deploy check uses.
 type Connector interface {
 	connectorwire.Connector
 	connectorwire.Accounts
@@ -35,10 +34,6 @@ type Connector interface {
 	Probe(ctx context.Context, fetch TokenSource) MachineLogin
 	// Get reads a REST path into out.
 	Get(ctx context.Context, path string, out any) (http.Header, error)
-	// PRChecks is a pull request's checks, refusing an incomplete read; PRChecksRateReset when the rate limit that
-	// stopped it ends (zero when none did).
-	PRChecks(ctx context.Context, repo string, number int) (PRCheckSnapshot, error)
-	PRChecksRateReset() time.Time
 }
 
 // Factory makes the connector for cfg, reading the token of machine (its display name) through fetch; with a nil

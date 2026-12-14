@@ -1,7 +1,6 @@
 package github
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +8,15 @@ import (
 	"testing"
 	"time"
 )
+
+func readSnapshot(t *testing.T, c *Connector) (json.RawMessage, error) {
+	t.Helper()
+	raw, ok, err := c.CallJSON(t.Context(), "github_ci_snapshot_v1", json.RawMessage(`{"repo":"example/repo","number":12}`))
+	if !ok {
+		t.Fatal("missing versioned snapshot")
+	}
+	return raw, err
+}
 
 func TestPRChecksPagesAndStatuses(t *testing.T) {
 	var calls []string
@@ -37,11 +45,19 @@ func TestPRChecksPagesAndStatuses(t *testing.T) {
 	defer server.Close()
 	m := &machine{tokens: []string{oldToken}}
 	c := New(Config{Auth: AuthConfig{FromMachine: "box"}, APIRoot: server.URL}, "box", m.fetch)
-	result, err := c.PRChecks(context.Background(), "example/repo", 12)
+	raw, err := readSnapshot(t, c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Count != 102 || !result.Pending || len(result.Failures) != 1 || result.Failures[0] != "lint" {
+	var result struct {
+		Complete  bool
+		CheckRuns []struct{ Name, Conclusion string } `json:"check_runs"`
+		Statuses  []struct{ Context string }          `json:"statuses"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.Complete || len(result.CheckRuns) != 101 || result.CheckRuns[100].Name != "lint" || result.CheckRuns[100].Conclusion != "failure" || len(result.Statuses) != 1 || result.Statuses[0].Context != "preview" {
 		t.Fatalf("result %+v", result)
 	}
 	if len(calls) != 5 {
@@ -77,7 +93,7 @@ func TestPRChecksRejectsChangingHeadAndTruncation(t *testing.T) {
 			defer server.Close()
 			m := &machine{tokens: []string{oldToken}}
 			c := New(Config{Auth: AuthConfig{FromMachine: "box"}, APIRoot: server.URL}, "box", m.fetch)
-			if _, err := c.PRChecks(context.Background(), "example/repo", 12); err == nil {
+			if _, err := readSnapshot(t, c); err == nil {
 				t.Fatal("accepted incomplete snapshot")
 			}
 		})
@@ -95,13 +111,13 @@ func TestPRChecksHonorsSecondaryRateLimit(t *testing.T) {
 	defer server.Close()
 	m := &machine{tokens: []string{oldToken}}
 	c := New(Config{Auth: AuthConfig{FromMachine: "box"}, APIRoot: server.URL}, "box", m.fetch)
-	if _, err := c.PRChecks(context.Background(), "example/repo", 12); err == nil {
+	if _, err := readSnapshot(t, c); err == nil {
 		t.Fatal("expected rate limit")
 	}
-	if c.PRChecksRateReset().Before(time.Now().Add(2 * time.Minute)) {
+	if c.Status(t.Context()).RateLimitReset.Before(time.Now().Add(2 * time.Minute)) {
 		t.Fatal("retry too early")
 	}
-	_, _ = c.PRChecks(context.Background(), "example/repo", 12)
+	_, _ = readSnapshot(t, c)
 	if requests != 1 {
 		t.Fatalf("sent %d requests while rate limited", requests)
 	}
@@ -121,7 +137,7 @@ func TestPRChecksRejectsOver1000Runs(t *testing.T) {
 	defer server.Close()
 	m := &machine{tokens: []string{oldToken}}
 	c := New(Config{Auth: AuthConfig{FromMachine: "box"}, APIRoot: server.URL}, "box", m.fetch)
-	if _, err := c.PRChecks(context.Background(), "example/repo", 12); err == nil {
+	if _, err := readSnapshot(t, c); err == nil {
 		t.Fatal("accepted an incomplete capped check set")
 	}
 }

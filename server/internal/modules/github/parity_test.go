@@ -37,7 +37,7 @@ func TestHistoricalThreadNumbers(t *testing.T) {
 			t.Errorf("read %q: %v", tc.ref, got)
 		}
 		args, _ := json.Marshal(map[string]string{"chat": tc.ref, "text": "example", "ref": tc.ref})
-		_, writeErr := parseWrite("github_comment", args)
+		_, writeErr := gh.ParseWrite("github_comment", args, ValidRepo)
 		_, _, recallErr := recallTarget(args)
 		if (writeErr == nil) != tc.write || (recallErr == nil) != tc.write {
 			t.Errorf("%q: write=%v recall=%v", tc.ref, writeErr, recallErr)
