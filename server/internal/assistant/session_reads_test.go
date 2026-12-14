@@ -17,8 +17,8 @@ import (
 
 // countLists has s count the whole lists its readers copy. Called before anything starts a goroutine on s.
 func countLists(s *Service) *listCountingDevs {
-	d := &listCountingDevs{fleetDevs: s.devs.(*fleetDevs)}
-	s.devs = d
+	o, d := countingLists(s.devs.(*fleetDevs))
+	s.devs = o
 	return d
 }
 

@@ -109,13 +109,12 @@ func (st *captureMemStore) capture(t *testing.T, id string) db.Capture {
 }
 
 // inboxDevs are the manager's computers, whose nodes keep track directories and write into their inbox/ unless old.
-type inboxDevs struct {
-	*fleetDevs
-	old bool
-}
-
-func (d inboxDevs) NodeAnnounced(_, capability string) bool {
-	return capability == nodeproto.TrackSpaces || !d.old && capability == nodeproto.TrackInbox
+func inboxDevs(old bool) *devsOver {
+	d := overDevs(newFleetDevs())
+	d.nodeAnnounced = func(_, capability string) bool {
+		return capability == nodeproto.TrackSpaces || !old && capability == nodeproto.TrackInbox
+	}
+	return d
 }
 
 // captureService is the health hub's assistant on a registry with two space tracks that take captures (qa-plain,
@@ -131,7 +130,7 @@ func captureService(t *testing.T) (*Service, *fakeHub, *captureMemStore, *[]map[
 	}}}}
 	s := newServiceOn(t, f, st)
 	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
-	s.devs = inboxDevs{fleetDevs: newFleetDevs()}
+	s.devs = inboxDevs(false)
 	var written []map[string]any
 	f.nodes = map[string]nodeAnswer{assistantwire.DeviceTrackInboxWrite: func(_ string, raw json.RawMessage) (any, error) {
 		var p map[string]any
@@ -288,7 +287,7 @@ func TestCaptureSortAndFile(t *testing.T) {
 func TestCaptureFileWaitsAndFails(t *testing.T) {
 	ctx := context.Background()
 	s, f, st, written := captureService(t)
-	s.devs = inboxDevs{fleetDevs: newFleetDevs(), old: true}
+	s.devs = inboxDevs(true)
 	body := `{"client_id":"qa-share-0010","source":"share_android","kind":"text","text":"qa: a placeholder","space_hint":"qa-plain"}`
 	w := serve(s, http.MethodPost, "/api/v1/assistant/captures", body)
 	var a assistantwire.CaptureAccepted
@@ -305,7 +304,7 @@ func TestCaptureFileWaitsAndFails(t *testing.T) {
 	if c.Status != string(assistantwire.CaptureSorted) || !sorted.AutoFile || sorted.Track != "qa-plain" || c.Attempts != 0 || len(*written) != 0 {
 		t.Fatalf("on an older node: %+v %+v, %d written", c, sorted, len(*written))
 	}
-	s.devs = inboxDevs{fleetDevs: newFleetDevs()}
+	s.devs = inboxDevs(false)
 	s.quickCaptures().SortRound(ctx, st)
 	f.mu.Lock()
 	asked := len(f.captureSortAsked)
@@ -335,7 +334,7 @@ func TestCaptureFileWaitsAndFails(t *testing.T) {
 func TestCaptureWaitingNeverStarvesNew(t *testing.T) {
 	ctx := context.Background()
 	s, f, st, written := captureService(t)
-	s.devs = inboxDevs{fleetDevs: newFleetDevs(), old: true}
+	s.devs = inboxDevs(true)
 	add := func(client, hint string) string {
 		t.Helper()
 		body, _ := json.Marshal(assistantwire.CaptureCreate{ClientID: assistantwire.CaptureClientID(client), Source: assistantwire.CaptureSourceShareIOS, Kind: "text", Text: "qa: a placeholder", SpaceHint: hint})

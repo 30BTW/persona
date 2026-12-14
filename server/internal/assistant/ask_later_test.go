@@ -354,7 +354,7 @@ func TestAskUserNoWaitCardOnTheQueueIsAnsweredFromAnywhere(t *testing.T) {
 	// A manager started on the same history and settings while a card waits puts the same card back on its queue and
 	// takes the answer.
 	ix = a.askLater(t, a.s)
-	next := withSettings(t, a.f, New(Options{Hub: a.f, Store: func() Store { return a.mem }, Logf: testLogf(t), Devices: hookDevs{a.d, a.nudgeRig}}))
+	next := withSettings(t, a.f, New(Options{Hub: a.f, Store: func() Store { return a.mem }, Logf: testLogf(t), Devices: hookDevs(a.d, a.nudgeRig)}))
 	next.fleet.interactions = map[string]*pending{}
 	next.publish(context.Background())
 	waitFor(t, "the card back on the new manager's queue", func() bool { _, up := next.pendingIx(ix.ID); return up })
@@ -370,7 +370,7 @@ func TestAskUserNoWaitCardOnTheQueueIsAnsweredFromAnywhere(t *testing.T) {
 func TestAskUserNoWaitCardIsClaimedBackAfterARestart(t *testing.T) {
 	a := newAskRig(t)
 	ix := a.askLater(t, a.s)
-	next := withSettings(t, a.f, New(Options{Hub: a.f, Store: func() Store { return a.mem }, Logf: testLogf(t), Devices: hookDevs{a.d, a.nudgeRig}}))
+	next := withSettings(t, a.f, New(Options{Hub: a.f, Store: func() Store { return a.mem }, Logf: testLogf(t), Devices: hookDevs(a.d, a.nudgeRig)}))
 	p := &pending{ix: ix, done: make(chan proto.Resolution, 1)} // as restoreInteractions takes a resumable card back
 	next.fleet.mu.Lock()
 	next.fleet.interactions = map[string]*pending{ix.ID: p}

@@ -620,7 +620,7 @@ func newAskRig(t *testing.T) *askRig {
 	t.Helper()
 	r := newNudgeRig(t)
 	mem := newFleetMem()
-	s := withSettings(t, r.f, New(Options{Hub: r.f, Store: func() Store { return mem }, Logf: testLogf(t), Devices: hookDevs{r.d, r}}))
+	s := withSettings(t, r.f, New(Options{Hub: r.f, Store: func() Store { return mem }, Logf: testLogf(t), Devices: hookDevs(r.d, r)}))
 	s.fleet.interactions = map[string]*pending{}
 	s.setLarkNow(func() time.Time { return r.now })
 	var mu sync.Mutex
@@ -712,6 +712,7 @@ type outboundMemoryStore struct {
 	failOutcome  bool
 	claims       map[string]string
 	identityRead chan struct{}
+	afterRecord  func() error // runs after RecordSentAsUser records a row, outside auditMu; its error fails the call
 }
 
 func (st *outboundMemoryStore) Setting(ctx context.Context, key string, out any) (bool, error) {
@@ -770,7 +771,12 @@ func (st *outboundMemoryStore) CompareSetting(ctx context.Context, key string, r
 	return true, st.PutSetting(ctx, key, value)
 }
 
-func (st *outboundMemoryStore) RecordSentAsUser(_ context.Context, row db.SentAsUser) (int64, error) {
+func (st *outboundMemoryStore) RecordSentAsUser(_ context.Context, row db.SentAsUser) (id int64, err error) {
+	defer func() {
+		if err == nil && st.afterRecord != nil {
+			err = st.afterRecord()
+		}
+	}()
 	st.auditMu.Lock()
 	defer st.auditMu.Unlock()
 	if st.failAudit {

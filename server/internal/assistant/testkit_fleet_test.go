@@ -380,8 +380,8 @@ func (d *fleetDevs) SetAttention(a link.Attention) {
 	d.attention = append(d.attention, a)
 }
 
-// confirm is the Persona Link desktop's app confirming it handed these cards' notifications to Notification Center.
-func (d *fleetDevs) confirm(cards ...string) {
+// confirmCards: the Persona Link desktop's app confirms it handed these cards' notifications to Notification Center.
+func confirmCards(d *fleetDevs, cards ...string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.confirmed == nil {
@@ -413,7 +413,7 @@ func (d *fleetDevs) LinkRang(ctx context.Context, card string, within time.Durat
 }
 
 // handedAttention is every summary handed over so far.
-func (d *fleetDevs) handedAttention() []link.Attention {
+func handedAttention(d *fleetDevs) []link.Attention {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return slices.Clone(d.attention)
@@ -1148,14 +1148,59 @@ func init() { _ = apierr.ErrOffline }
 
 func (d *fleetDevs) Follow(context.Context, string, string, bool) error { return nil }
 
+// devsOver is fleetDevs with some methods replaced, the shared type of the tests' watched or answering computers (each
+// type that embeds fleetDevs costs the test binary a compiled wrapper per method): overDevs points each func field at
+// fleetDevs' own method, and a test replaces the ones it answers.
+type devsOver struct {
+	*fleetDevs
+	has              func(id string) bool
+	nodeAnnounced    func(id, capability string) bool
+	callNode         func(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error)
+	follow           func(ctx context.Context, machine, session string, on bool) error
+	list             func() []devices.Summary
+	sessions         func(id string) ([]proto.Session, bool)
+	appendSessions   func(dst []proto.Session, id string) ([]proto.Session, bool)
+	sessionsWhere    func(id string, keep func(*proto.Session) bool) ([]proto.Session, bool)
+	usageAccounts    func(ctx context.Context) []proto.UsageAccount
+	capacitySnapshot func(ctx context.Context) proto.CapacitySnapshot
+}
+
+func overDevs(d *fleetDevs) *devsOver {
+	return &devsOver{fleetDevs: d, has: d.Has, nodeAnnounced: d.NodeAnnounced, callNode: d.CallNode, follow: d.Follow, list: d.List,
+		sessions: d.Sessions, appendSessions: d.AppendSessions, sessionsWhere: d.SessionsWhere, usageAccounts: d.UsageAccounts,
+		capacitySnapshot: d.CapacitySnapshot}
+}
+func (o *devsOver) Has(id string) bool                       { return o.has(id) }
+func (o *devsOver) NodeAnnounced(id, capability string) bool { return o.nodeAnnounced(id, capability) }
+func (o *devsOver) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
+	return o.callNode(ctx, id, method, params)
+}
+func (o *devsOver) Follow(ctx context.Context, machine, session string, on bool) error {
+	return o.follow(ctx, machine, session, on)
+}
+func (o *devsOver) List() []devices.Summary                    { return o.list() }
+func (o *devsOver) Sessions(id string) ([]proto.Session, bool) { return o.sessions(id) }
+func (o *devsOver) UsageAccounts(ctx context.Context) []proto.UsageAccount {
+	return o.usageAccounts(ctx)
+}
+func (o *devsOver) CapacitySnapshot(ctx context.Context) proto.CapacitySnapshot {
+	return o.capacitySnapshot(ctx)
+}
+func (o *devsOver) AppendSessions(dst []proto.Session, id string) ([]proto.Session, bool) {
+	return o.appendSessions(dst, id)
+}
+func (o *devsOver) SessionsWhere(id string, keep func(*proto.Session) bool) ([]proto.Session, bool) {
+	return o.sessionsWhere(id, keep)
+}
+
 func (d *fleetDevs) Watched(id, session string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.watched[[2]string{id, session}]
 }
 
-// watch has an app open machine id's session (on) or close it.
-func (d *fleetDevs) watch(id, session string, on bool) {
+// watchSession has an app open machine id's session (on) or close it.
+func watchSession(d *fleetDevs, id, session string, on bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.watched == nil {
@@ -1185,11 +1230,11 @@ func (d *fleetDevs) HeldMessages(machine string, lang i18n.Lang) map[string][]pr
 }
 
 func (d *fleetDevs) HeldRetry(_ context.Context, sid, msg string) (bool, error) {
-	return d.heldAct("retry", sid, msg)
+	return devsHeldAct(d, "retry", sid, msg)
 }
 
 func (d *fleetDevs) HeldDelete(_ context.Context, sid, msg string) (bool, error) {
-	return d.heldAct("delete", sid, msg)
+	return devsHeldAct(d, "delete", sid, msg)
 }
 
 // AgentTransfer notes t and answers it with transfer (a done file at the path asked when that is nil).
@@ -1205,9 +1250,9 @@ func (d *fleetDevs) AgentTransfer(_ context.Context, t devices.AgentTransfer) (d
 		ResultPath: "/home/me/Downloads/Persona/report.pdf", Size: 2048, SHA256: "abababababababababababababababababababababababababababababababab"}, nil
 }
 
-// heldAct notes Retry or Delete (what) on held message msg of session sid, found on any machine or not; one found is
-// answered heldErr, and a Delete that succeeds takes it away.
-func (d *fleetDevs) heldAct(what, sid, msg string) (bool, error) {
+// devsHeldAct notes Retry or Delete (what) on d's held message msg of session sid, found on any machine or not; one
+// found is answered heldErr, and a Delete that succeeds takes it away.
+func devsHeldAct(d *fleetDevs, what, sid, msg string) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.heldActs = append(d.heldActs, what+" "+sid+"/"+msg)
@@ -1401,20 +1446,70 @@ func memA2AFixture(t *testing.T) (*Service, *a2aTestHub, *memA2AStore, a2aCaller
 	return s, h, st, a2aSessionCaller(from), peer
 }
 
+// a2aTestHub notes each session.a2a.send in sends and answers it sendResp (nil: {}) and sendErr; the first blockOn
+// sends close entered and wait for release (or their call's end) first. With info set it answers node.info from it,
+// noting the device in infoCalls: infoErr fails the call, and infoWait holds it until the call ends.
 type a2aTestHub struct {
 	*fakeHub
-	sends   []DeviceCall
-	sendErr error
-	wakes   chan DeviceCall
+	sends            []DeviceCall
+	sendResp         json.RawMessage
+	sendErr          error
+	wakes            chan DeviceCall
+	blockOn          int
+	entered, release chan struct{}
+	releaseOnce      sync.Once
+	info             map[string]proto.NodeInfo
+	infoErr          error
+	infoWait         bool
+	infoCalls        []string
+}
+
+// unblock releases a send blockOn holds, once.
+func (h *a2aTestHub) unblock() {
+	if h.release != nil {
+		h.releaseOnce.Do(func() { close(h.release) })
+	}
 }
 
 func (h *a2aTestHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+	if call.Method == "node.info" && h.info != nil {
+		h.mu.Lock()
+		h.infoCalls = append(h.infoCalls, call.Device)
+		wait, err, info := h.infoWait, h.infoErr, h.info[call.Device]
+		h.mu.Unlock()
+		if wait {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(info)
+	}
 	if call.Method == "session.a2a.send" {
 		h.mu.Lock()
-		h.sends = append(h.sends, call)
-		sendErr := h.sendErr
+		block := h.blockOn > 0
+		if block {
+			h.blockOn--
+		}
+		entered, release := h.entered, h.release
 		h.mu.Unlock()
-		return json.RawMessage(`{}`), sendErr
+		if block {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		h.mu.Lock()
+		h.sends = append(h.sends, call)
+		resp, sendErr := h.sendResp, h.sendErr
+		h.mu.Unlock()
+		if resp == nil {
+			resp = json.RawMessage(`{}`)
+		}
+		return resp, sendErr
 	}
 	if call.Method == "session.a2a.wake" && h.wakes != nil {
 		h.wakes <- call
@@ -1432,6 +1527,14 @@ func (h *a2aTestHub) sentCalls() []DeviceCall {
 	defer h.mu.Unlock()
 	out := make([]DeviceCall, len(h.sends))
 	copy(out, h.sends)
+	return out
+}
+
+func (h *a2aTestHub) nodeInfoCalls() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]string, len(h.infoCalls))
+	copy(out, h.infoCalls)
 	return out
 }
 
@@ -1905,15 +2008,9 @@ func startedCall(ctx context.Context, s *Service, parent a2aCaller, tool, args s
 	return s.mcpCall(ctx, parent.Ref.Machine, parent.Ref.Session, tool, json.RawMessage(args), false)
 }
 
-// switchDevs are the manager's computers, whose nodes announced launcher_switch_now unless old says otherwise.
-type switchDevs struct {
-	*fleetDevs
-	old bool
-}
-
-func (d *switchDevs) NodeAnnounced(id, capability string) bool {
-	return !d.old && (capability == nodeproto.LauncherSwitchNow || capability == nodeproto.LauncherSwitchIdle) && d.Has(id)
-}
+// switchDevs says whether the manager's computers are old: unless they are, their nodes announced
+// launcher_switch_now.
+type switchDevs struct{ old bool }
 
 // switchRig is a manager with the computer "mac" whose agents s1… a test lists; the node's session.modes and
 // session.send go to the fake hub (f.calls), answered by f.nodes.
@@ -1927,14 +2024,17 @@ func switchRigOn(t *testing.T, st Store) (*fleetTest, *switchDevs) {
 	t.Helper()
 	f := newFakeHub()
 	f.sessions["mac"] = nil
-	d := &switchDevs{fleetDevs: newFleetDevs()}
+	sw, d := &switchDevs{}, overDevs(newFleetDevs())
+	d.nodeAnnounced = func(id, capability string) bool {
+		return !sw.old && (capability == nodeproto.LauncherSwitchNow || capability == nodeproto.LauncherSwitchIdle) && d.Has(id)
+	}
 	d.add("mac", "Mac")
 	opts := Options{Hub: f, Logf: testLogf(t), Devices: d}
 	if st != nil {
 		opts.Store = func() Store { return st }
 	}
 	s := New(opts)
-	return &fleetTest{t: t, s: s, d: d.fleetDevs, f: f}, d
+	return &fleetTest{t: t, s: s, d: d.fleetDevs, f: f}, sw
 }
 
 // nodeCalls are the session.modes and session.send calls the node got, in order.
@@ -5003,14 +5103,13 @@ func seedLegacyPark(t *testing.T, s *Service, id, reason, waitingOn, until strin
 func noSessions(string, string) (proto.Session, bool) { return proto.Session{}, false }
 
 // listCountingDevs counts the copies of a machine's whole list (Sessions): a reader of one row makes none.
-type listCountingDevs struct {
-	*fleetDevs
-	n atomic.Int64
-}
+type listCountingDevs struct{ n atomic.Int64 }
 
-func (d *listCountingDevs) Sessions(id string) ([]proto.Session, bool) {
-	d.n.Add(1)
-	return d.fleetDevs.Sessions(id)
+// countingLists is d counting its copies into the listCountingDevs it returns.
+func countingLists(d *fleetDevs) (*devsOver, *listCountingDevs) {
+	o, c := overDevs(d), &listCountingDevs{}
+	o.sessions = func(id string) ([]proto.Session, bool) { c.n.Add(1); return d.Sessions(id) }
+	return o, c
 }
 
 func (d *listCountingDevs) lists() int { return int(d.n.Load()) }

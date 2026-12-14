@@ -12,7 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func newClearPreflightFixture(t *testing.T, row proto.Session, turnState map[string]any) (*Service, *memClearSwitchStore, clearTestDevices) {
+func newClearPreflightFixture(t *testing.T, row proto.Session, turnState map[string]any) (*Service, *memClearSwitchStore, *devsOver) {
 	t.Helper()
 	base := &memStore{}
 	st := &memClearSwitchStore{
@@ -30,7 +30,7 @@ func newClearPreflightFixture(t *testing.T, row proto.Session, turnState map[str
 			},
 		},
 	}
-	devices := clearTestDevices{fleetDevs: newFleetDevs(), announced: true}
+	devices := clearTestDevices(true)
 	node := devices.add("server", "Fixture")
 	row.SessionID = "lead-chat"
 	row.Assistant = true

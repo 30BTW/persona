@@ -68,7 +68,7 @@ func TestPersonaCardsLiveRoundIsolatesQuietAgents(t *testing.T) {
 	if first.Counts.AgentsNeedsYou.N != 2 {
 		t.Fatalf("expected the worker and sessionless card in the Agents count: %+v", first.Counts.AgentsNeedsYou)
 	}
-	attention := ft.d.handedAttention()[0]
+	attention := handedAttention(ft.d)[0]
 	if len(attention.Items) != 1 || attention.Items[0].InteractionID != "ix-worker" {
 		t.Fatalf("the worker should be the sole Persona Link item: %+v", attention)
 	}
@@ -85,7 +85,7 @@ func TestPersonaCardsLiveRoundIsolatesQuietAgents(t *testing.T) {
 		t.Fatalf("quiet sessions changed Agents keys or held rows: before %+v, after %+v",
 			first.Counts.AgentsNeedsYou, second.Counts.AgentsNeedsYou)
 	}
-	all := ft.d.handedAttention()
+	all := handedAttention(ft.d)
 	if !reflect.DeepEqual(all[len(all)-1], attention) {
 		t.Fatalf("quiet sessions changed Persona Link: before %+v, after %+v", attention, all[len(all)-1])
 	}

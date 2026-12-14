@@ -1351,28 +1351,26 @@ func newNudgeRig(t *testing.T) *nudgeRig {
 	return r
 }
 
-// hookDevs is the computers, running r.onSessions once when a session list is read: a moment in a sweep the test can answer in.
-type hookDevs struct {
-	*fleetDevs
-	r *nudgeRig
-}
-
-func (h hookDevs) Sessions(id string) ([]proto.Session, bool) {
-	if f := h.r.onSessions; f != nil {
-		h.r.onSessions = nil
-		f()
+// hookDevs is the computers d, running r.onSessions once when a session list is read: a moment in a sweep the test can answer in.
+func hookDevs(d *fleetDevs, r *nudgeRig) *devsOver {
+	o := overDevs(d)
+	o.sessions = func(id string) ([]proto.Session, bool) {
+		if f := r.onSessions; f != nil {
+			r.onSessions = nil
+			f()
+		}
+		return d.Sessions(id)
 	}
-	return h.fleetDevs.Sessions(id)
-}
-
-func (h hookDevs) SessionsWhere(id string, keep func(*proto.Session) bool) ([]proto.Session, bool) {
-	list, ok := h.Sessions(id)
-	return keptWhere(list, keep), ok
+	o.sessionsWhere = func(id string, keep func(*proto.Session) bool) ([]proto.Session, bool) {
+		list, ok := o.sessions(id)
+		return keptWhere(list, keep), ok
+	}
+	return o
 }
 
 // service is a manager on r's hub, database and computer.
 func (r *nudgeRig) service() *Service {
-	s := withSettings(r.t, r.f, New(Options{Hub: r.f, Store: func() Store { return r.st }, Logf: testLogf(r.t), Devices: hookDevs{r.d, r}}))
+	s := withSettings(r.t, r.f, New(Options{Hub: r.f, Store: func() Store { return r.st }, Logf: testLogf(r.t), Devices: hookDevs(r.d, r)}))
 	s.fleet.interactions = map[string]*pending{}
 	s.setLarkNow(func() time.Time { return r.now })
 	return s

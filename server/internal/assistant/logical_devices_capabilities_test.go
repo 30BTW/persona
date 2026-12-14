@@ -34,7 +34,7 @@ func TestMachineRedeployThroughLogicalDevices(t *testing.T) {
 
 func TestNodeCapabilitiesThroughLogicalDevices(t *testing.T) {
 	s, _ := newTaskService(t)
-	s.devs = &logicalDevices{Devices: closeoutDevices{newFleetDevs()}, s: s}
+	s.devs = &logicalDevices{Devices: closeoutDevices(newFleetDevs()), s: s}
 	if got := s.closeoutForm("box", "en"); got != closeout.MarkdownExample("en") {
 		t.Fatalf("a node announcing markdown closeouts got the XML form through the logical devices: %q", got)
 	}

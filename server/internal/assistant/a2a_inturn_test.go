@@ -189,55 +189,6 @@ func TestA2ADeliverySequenceGate(t *testing.T) {
 	}
 }
 
-type wakeOutcomeA2AHub struct {
-	*a2aTestHub
-	mu          sync.Mutex
-	entered     chan struct{}
-	release     chan struct{}
-	releaseOnce sync.Once
-	blockOn     int
-	resp        json.RawMessage
-	err         error
-}
-
-func (h *wakeOutcomeA2AHub) unblock() {
-	if h.release != nil {
-		h.releaseOnce.Do(func() { close(h.release) })
-	}
-}
-
-func (h *wakeOutcomeA2AHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
-	if call.Method == "session.a2a.send" {
-		h.mu.Lock()
-		shouldBlock := h.blockOn > 0
-		if shouldBlock {
-			h.blockOn--
-		}
-		entered, release := h.entered, h.release
-		resp, err := h.resp, h.err
-		h.mu.Unlock()
-		if shouldBlock {
-			close(entered)
-			select {
-			case <-release:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-			h.mu.Lock()
-			resp, err = h.resp, h.err
-			h.mu.Unlock()
-		}
-		h.a2aTestHub.mu.Lock()
-		h.a2aTestHub.sends = append(h.a2aTestHub.sends, call)
-		h.a2aTestHub.mu.Unlock()
-		if resp == nil {
-			resp = json.RawMessage(`{}`)
-		}
-		return resp, err
-	}
-	return h.a2aTestHub.DeviceCall(ctx, call)
-}
-
 // seedChildReport creates a parent->child task with one queued report event and returns it with the event's seq.
 func seedChildReport(t *testing.T, s *Service, st a2aStore, parent, child a2aRef, msgID, state, text string) (*a2aTask, int) {
 	t.Helper()
@@ -288,8 +239,8 @@ func seedChainCard(t *testing.T, s *Service, id, session, parent string, heldAt 
 }
 
 // wakeHubOn answers s's wakes with resp / err; blocking makes the first wake wait in the node call until unblock.
-func wakeHubOn(t *testing.T, s *Service, base *a2aTestHub, blocking bool, resp json.RawMessage, err error) *wakeOutcomeA2AHub {
-	wh := &wakeOutcomeA2AHub{a2aTestHub: base, resp: resp, err: err}
+func wakeHubOn(t *testing.T, s *Service, wh *a2aTestHub, blocking bool, resp json.RawMessage, err error) *a2aTestHub {
+	wh.sendResp, wh.sendErr = resp, err
 	if blocking {
 		wh.entered, wh.release, wh.blockOn = make(chan struct{}), make(chan struct{}), 1
 	}
@@ -303,7 +254,7 @@ func busyWake() error { return &rpc.Error{Code: "a2a_session_busy", Message: "se
 
 // startWake starts and processes task id, which wakes parent; with a blocking hub it returns once the wake waits in
 // the node call.
-func startWake(t *testing.T, s *Service, st a2aStore, cfg assistantwire.A2AConfig, caller a2aCaller, parent a2aRef, wh *wakeOutcomeA2AHub, id, text string) *a2aTask {
+func startWake(t *testing.T, s *Service, st a2aStore, cfg assistantwire.A2AConfig, caller a2aCaller, parent a2aRef, wh *a2aTestHub, id, text string) *a2aTask {
 	t.Helper()
 	task, err := s.a2aStart(t.Context(), st, cfg, caller, parent, id, "", text, false, nil)
 	if err != nil {
@@ -323,10 +274,10 @@ func startWake(t *testing.T, s *Service, st a2aStore, cfg assistantwire.A2AConfi
 }
 
 // retryWakeOK lets wh accept wakes and processes wake again once the coalesce window has passed.
-func retryWakeOK(t *testing.T, s *Service, st a2aStore, cfg assistantwire.A2AConfig, wh *wakeOutcomeA2AHub, wake *a2aTask, now *time.Time, clockMu *sync.Mutex) {
+func retryWakeOK(t *testing.T, s *Service, st a2aStore, cfg assistantwire.A2AConfig, wh *a2aTestHub, wake *a2aTask, now *time.Time, clockMu *sync.Mutex) {
 	t.Helper()
 	wh.mu.Lock()
-	wh.err = nil
+	wh.sendErr = nil
 	wh.mu.Unlock()
 	clockMu.Lock()
 	*now = now.Add(a2aWakeCoalesceWindow + time.Second)

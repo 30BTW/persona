@@ -99,6 +99,7 @@ type parkWatchTestStore struct {
 	row        db.ParkWatchRow
 	writes     int
 	controlErr error
+	granted    map[string]bool // computer + "\n" + command → approved; only a set map keeps ApproveParkWatch's grants
 }
 
 func (st *parkWatchTestStore) PutParkWatch(_ context.Context, r db.ParkWatchRow) error {
@@ -113,10 +114,13 @@ func (st *parkWatchTestStore) FinishParkWatch(_ context.Context, r db.ParkWatchR
 	st.writes++
 	return true, nil
 }
-func (st *parkWatchTestStore) ParkWatchApproved(context.Context, string, string) (bool, error) {
-	return false, nil
+func (st *parkWatchTestStore) ParkWatchApproved(_ context.Context, machine, command string) (bool, error) {
+	return st.granted[machine+"\n"+command], nil
 }
-func (st *parkWatchTestStore) ApproveParkWatch(context.Context, string, string, string, time.Time) error {
+func (st *parkWatchTestStore) ApproveParkWatch(_ context.Context, machine, command, _ string, _ time.Time) error {
+	if st.granted != nil {
+		st.granted[machine+"\n"+command] = true
+	}
 	return nil
 }
 func (st *parkWatchTestStore) ControlParkWatch(context.Context, string, time.Time, bool, time.Time) (bool, error) {

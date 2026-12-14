@@ -115,13 +115,13 @@ func (f *handoffSecretsFake) AddHandoffRules(_ context.Context, rules []extmgr.H
 
 // handoffDevs are the manager's computers, whose nodes announced secret_env unless told otherwise.
 type handoffDevs struct {
-	*fleetDevs
-	mu      sync.Mutex
-	without map[string]bool // resident nodes that did not announce secret_env
-	foreign map[string]bool // computers another manager connects
-	older   map[string]bool // nodes from before secret_env_launchers_v1
-	stdio   map[string]bool // nodes the hub starts over ssh for each connection: no resident node
-	pending map[string]bool // those with a resident node they have not reached yet (nodeproto.ResidentPending)
+	fleetDevs *fleetDevs
+	mu        sync.Mutex
+	without   map[string]bool // resident nodes that did not announce secret_env
+	foreign   map[string]bool // computers another manager connects
+	older     map[string]bool // nodes from before secret_env_launchers_v1
+	stdio     map[string]bool // nodes the hub starts over ssh for each connection: no resident node
+	pending   map[string]bool // those with a resident node they have not reached yet (nodeproto.ResidentPending)
 }
 
 func (d *handoffDevs) Has(id string) bool {
@@ -168,8 +168,10 @@ func newHandoffRig(t *testing.T, configure ...func(*handoffRig)) *handoffRig {
 	r.f.hello.SecretHandoffGate = true
 	r.devs = &handoffDevs{fleetDevs: newFleetDevs(), without: map[string]bool{}, foreign: map[string]bool{}, older: map[string]bool{},
 		stdio: map[string]bool{}, pending: map[string]bool{}}
-	r.devs.add("server", "Server")
-	box := r.devs.add("box", "Box")
+	devs := overDevs(r.devs.fleetDevs)
+	devs.has, devs.nodeAnnounced = r.devs.Has, r.devs.NodeAnnounced
+	devs.add("server", "Server")
+	box := devs.add("box", "Box")
 	var err error
 	if r.priv, err = ecdh.P256().GenerateKey(rand.Reader); err != nil {
 		t.Fatal(err)
@@ -181,7 +183,7 @@ func newHandoffRig(t *testing.T, configure ...func(*handoffRig)) *handoffRig {
 		}
 	}
 	mem := newFleetMem()
-	r.s = withSettings(t, r.f, New(Options{Hub: r.f, Store: func() Store { return mem }, Logf: r.logf, Devices: r.devs}))
+	r.s = withSettings(t, r.f, New(Options{Hub: r.f, Store: func() Store { return mem }, Logf: r.logf, Devices: devs}))
 	r.s.refs = r.secrets
 	// The main conversation the user opened, asking from the app: the hub vouched for the send (SendParams.Human).
 	r.s.originSet(context.Background(), "server", "s1", OriginUser, "", "")

@@ -281,8 +281,8 @@ func TestHistorySweepCopiesQuietConversationsTheManagerJudgesItsOwn(t *testing.T
 
 func TestHistorySweepReadsOnlyThePhysicalSessionList(t *testing.T) {
 	q := newQuietSweep(t, newQuietSweepStore(), "a-chat")
-	physical := &listCountingDevs{fleetDevs: q.physical}
-	q.s.devs.(*logicalDevices).Devices = physical
+	devs, physical := countingLists(q.physical)
+	q.s.devs.(*logicalDevices).Devices = devs
 	q.s.historySweep(t.Context(), q.st)
 	if tail, ok := q.stored("a-chat"); !ok || tail != 2 {
 		t.Fatalf("history was not synchronized: tail %d, present %v", tail, ok)

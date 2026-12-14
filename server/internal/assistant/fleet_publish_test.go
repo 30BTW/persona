@@ -396,8 +396,8 @@ func TestFleetLogicalIndexRemovedMachine(t *testing.T) {
 }
 
 type unknownSessionListDevices struct {
-	*fleetDevs
-	unknown atomic.Bool
+	fleetDevs *fleetDevs
+	unknown   atomic.Bool
 }
 
 func (d *unknownSessionListDevices) Sessions(machine string) ([]proto.Session, bool) {
@@ -417,8 +417,9 @@ func (d *unknownSessionListDevices) AppendSessions(dst []proto.Session, machine 
 func TestFleetUnknownDeviceSessionList(t *testing.T) {
 	ft := newFleetTest(t)
 	s := ft.s
-	d := &unknownSessionListDevices{fleetDevs: ft.d}
-	s.devs = d
+	d, o := &unknownSessionListDevices{fleetDevs: ft.d}, overDevs(ft.d)
+	o.sessions, o.appendSessions = d.Sessions, d.AppendSessions
+	s.devs = o
 	ft.d.setSessions("mac", []proto.Session{{SessionID: "idle", Agent: "claude", Status: proto.StatusIdle}})
 	before := s.publishList("mac")
 	if len(before) != 1 || before[0].StateSince.IsZero() {

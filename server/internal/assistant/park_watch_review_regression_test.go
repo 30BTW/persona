@@ -75,9 +75,9 @@ func TestParkWatchSurvivesAgentReply(t *testing.T) {
 }
 
 func TestParkWatchAutoApproveAdmitsRestoredExecutionWithoutGrant(t *testing.T) {
-	st := &parkWatchPermissionStore{parkWatchTestStore: &parkWatchTestStore{memStore: &memStore{}}}
+	st := &parkWatchTestStore{memStore: &memStore{}, granted: map[string]bool{}}
 	d := &parkWatchReplyDevices{fleetDevs: newFleetDevs(), hash: strings.Repeat("a", 64)}
-	s, _ := newQuietServiceWithOpts(t, st, heldSuperviseTimings(), Options{Devices: d})
+	s, _ := newQuietServiceWithOpts(t, st, heldSuperviseTimings(), Options{Devices: d.devs()})
 	on, now := true, time.Now().UTC()
 	setSettings(t, s, func(v *Settings) { v.ParkWatchAutoApprove = &on })
 	task := Todo{ID: "todo_watch_auto_approve_restored", Title: "Watch restored command", Origin: "conv1", CreatedAt: now, UpdatedAt: now,
@@ -102,13 +102,16 @@ func TestParkWatchAutoApproveAdmitsRestoredExecutionWithoutGrant(t *testing.T) {
 }
 
 type parkWatchReplyDevices struct {
-	*fleetDevs
-	hash  string
-	calls int
+	fleetDevs *fleetDevs
+	hash      string
+	calls     int
 }
 
-func (d *parkWatchReplyDevices) NodeAnnounced(_, capability string) bool {
-	return capability == nodeproto.ParkWatch
+func (d *parkWatchReplyDevices) devs() *devsOver {
+	o := overDevs(d.fleetDevs)
+	o.nodeAnnounced = func(_, capability string) bool { return capability == nodeproto.ParkWatch }
+	o.callNode = d.CallNode
+	return o
 }
 func (d *parkWatchReplyDevices) CallNode(ctx context.Context, id, method string, params json.RawMessage) (json.RawMessage, error) {
 	if method != proto.MethodWatchCheck {
@@ -121,7 +124,7 @@ func (d *parkWatchReplyDevices) CallNode(ctx context.Context, id, method string,
 func TestParkWatchChangedStillWakesAfterAgentReply(t *testing.T) {
 	st := &parkWatchTestStore{memStore: &memStore{}}
 	d := &parkWatchReplyDevices{fleetDevs: newFleetDevs(), hash: strings.Repeat("a", 64)}
-	s, _ := newQuietServiceWithOpts(t, st, heldSuperviseTimings(), Options{Devices: d})
+	s, _ := newQuietServiceWithOpts(t, st, heldSuperviseTimings(), Options{Devices: d.devs()})
 	now := time.Now().UTC()
 	task := Todo{
 		ID:        "todo_watch_reply",
@@ -207,7 +210,7 @@ func TestParkWatchApprovalRecheck(t *testing.T) {
 				const target = "Job 42"
 				const reason = "Job 42 reports a terminal result"
 				command := cmp.Or(tc.command, "example-cli jobs describe 42")
-				st := &parkWatchPermissionStore{parkWatchTestStore: &parkWatchTestStore{memStore: &memStore{}}}
+				st := &parkWatchTestStore{memStore: &memStore{}, granted: map[string]bool{}}
 				if tc.approved {
 					st.granted = map[string]bool{"box\n" + command: true}
 				}
@@ -351,22 +354,6 @@ func TestParkWatchAutoApproveSettingToolAndView(t *testing.T) {
 	}
 }
 
-type parkWatchPermissionStore struct {
-	*parkWatchTestStore
-	granted map[string]bool
-}
-
-func (st *parkWatchPermissionStore) ApproveParkWatch(_ context.Context, machine, command, _ string, _ time.Time) error {
-	if st.granted == nil {
-		st.granted = map[string]bool{}
-	}
-	st.granted[machine+"\n"+command] = true
-	return nil
-}
-func (st *parkWatchPermissionStore) ParkWatchApproved(_ context.Context, machine, command string) (bool, error) {
-	return st.granted[machine+"\n"+command], nil
-}
-
 func TestParkWatchAutoApproveSetting(t *testing.T) {
 	for _, tc := range []struct {
 		name, command, wantError string
@@ -381,7 +368,7 @@ func TestParkWatchAutoApproveSetting(t *testing.T) {
 			s, f, task := newSupervisedService(t)
 			f.setSessions("execution-box")
 			holdDigest(s)
-			st := &parkWatchPermissionStore{parkWatchTestStore: &parkWatchTestStore{memStore: &memStore{}}}
+			st := &parkWatchTestStore{memStore: &memStore{}, granted: map[string]bool{}}
 			s.setStore(func() Store { return st })
 			setSettings(t, s, func(v *Settings) { v.Main, v.MainMachineID, v.ParkWatchAutoApprove = "conv1", "supervisor-box", &tc.on })
 			w := &parkWatch{Machine: "execution-box", Command: tc.command, Trigger: "changed"}
@@ -400,7 +387,7 @@ func TestParkWatchPendingApprovalRoutesToReviewerAndRequiresRetry(t *testing.T) 
 	s, f, task := newSupervisedService(t)
 	f.setSessions("execution-box")
 	holdDigest(s)
-	st := &parkWatchPermissionStore{parkWatchTestStore: &parkWatchTestStore{memStore: &memStore{}}}
+	st := &parkWatchTestStore{memStore: &memStore{}, granted: map[string]bool{}}
 	s.setStore(func() Store { return st })
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1"; v.MainMachineID = "supervisor-box" })
 	w := &parkWatch{Machine: "execution-box", Command: "kubectl get jobs", Trigger: "changed"}

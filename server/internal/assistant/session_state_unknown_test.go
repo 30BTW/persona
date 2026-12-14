@@ -123,7 +123,7 @@ func TestFindAgentThreeStateMatrix(t *testing.T) {
 		probe.answer = func(context.Context, json.RawMessage) (json.RawMessage, error) {
 			return json.RawMessage(`{"exists":false}`), nil
 		}
-		ft.s.devs = probe
+		ft.s.devs = probe.devs()
 		ft.d.setSessions("mac", nil)
 
 		// Listed connection + node says exists:false -> "no agent".
@@ -475,7 +475,7 @@ func TestTaskPlanContinuesAndManualRetryRefuseWhenAgentStateUnknown(t *testing.T
 		probe.answer = func(context.Context, json.RawMessage) (json.RawMessage, error) {
 			return json.RawMessage(`{"exists":false}`), nil
 		}
-		ft.s.devs = probe
+		ft.s.devs = probe.devs()
 		ft.d.mu.Lock()
 		ft.d.machines["mac"].unlisted = true
 		ft.d.mu.Unlock()

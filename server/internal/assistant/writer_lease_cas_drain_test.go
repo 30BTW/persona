@@ -94,11 +94,17 @@ func (s *casTestStore) client() *casTestClient {
 	return &casTestClient{casTestStore: s}
 }
 
-// casTestClient gives each simulated manager process its own bound writer lease over the shared casTestStore.
+// casTestClient gives each simulated manager process its own bound writer lease over the shared casTestStore. It counts
+// the relay queue's compare-and-set writes (relayWrites), and transientOnce fails the next one, transientAt that one (1
+// is the first), with a transient error.
 type casTestClient struct {
 	*casTestStore
-	leaseMu sync.Mutex
-	bound   *db.ManagerWriterLease
+	leaseMu       sync.Mutex
+	bound         *db.ManagerWriterLease
+	beforeReclaim func(context.Context) error // runs first in each lease reclaim, failing it with its error (nil: none)
+	relayWrites   atomic.Int32
+	transientOnce atomic.Bool
+	transientAt   atomic.Int32
 }
 
 func (c *casTestClient) SetWriterLease(l *db.ManagerWriterLease) {
@@ -149,6 +155,11 @@ func (c *casTestClient) RenewManagerWriterLease(ctx context.Context, l *db.Manag
 }
 
 func (c *casTestClient) ReclaimManagerWriterLease(ctx context.Context, l *db.ManagerWriterLease, ttl time.Duration) error {
+	if c.beforeReclaim != nil {
+		if err := c.beforeReclaim(ctx); err != nil {
+			return err
+		}
+	}
 	return c.extendLease(ctx, l, ttl, false)
 }
 
@@ -197,6 +208,11 @@ func (c *casTestClient) PutSettings(ctx context.Context, values map[string]any) 
 }
 
 func (c *casTestClient) CompareSettingRevision(_ context.Context, key string, expectedRev int64, v any) (int64, bool, error) {
+	if key == relayKey {
+		if n := c.relayWrites.Add(1); c.transientOnce.CompareAndSwap(true, false) || c.transientAt.Load() == n {
+			return 0, false, context.DeadlineExceeded
+		}
+	}
 	return c.compareSettingRevisionWithLease(c.WriterLease(), key, expectedRev, v)
 }
 
@@ -409,18 +425,6 @@ func TestConcurrentRelayWritersSameConversationPreserveBothMessages(t *testing.T
 	}
 }
 
-type writerLeaseReclaimTestClient struct {
-	*casTestClient
-	beforeReclaim func(context.Context) error
-}
-
-func (c *writerLeaseReclaimTestClient) ReclaimManagerWriterLease(ctx context.Context, lease *db.ManagerWriterLease, ttl time.Duration) error {
-	if err := c.beforeReclaim(ctx); err != nil {
-		return err
-	}
-	return c.casTestClient.ReclaimManagerWriterLease(ctx, lease, ttl)
-}
-
 func TestWriterLeaseRenewalAfterExpiry(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -436,7 +440,7 @@ func TestWriterLeaseRenewalAfterExpiry(t *testing.T) {
 				const ttl = 150 * time.Millisecond
 				base := newCASTestStore()
 				var attempts atomic.Int32
-				client := &writerLeaseReclaimTestClient{casTestClient: base.client(), beforeReclaim: func(ctx context.Context) error {
+				client := &casTestClient{casTestStore: base, beforeReclaim: func(ctx context.Context) error {
 					if role := db.PoolRoleFromContext(ctx); role != db.PoolControl {
 						t.Errorf("renewal reclaim uses %q, want control pool", role)
 					}
@@ -499,7 +503,7 @@ func TestWriterLeaseWriteErrorReclaimsBeforeStopping(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		base := newCASTestStore()
 		var attempts atomic.Int32
-		client := &writerLeaseReclaimTestClient{casTestClient: base.client(), beforeReclaim: func(ctx context.Context) error {
+		client := &casTestClient{casTestStore: base, beforeReclaim: func(ctx context.Context) error {
 			if attempts.Add(1) == 1 {
 				<-ctx.Done()
 				return ctx.Err()
@@ -559,7 +563,7 @@ func TestWriterLeaseWriteErrorIgnoresReplacedBinding(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		resume := make(chan struct{})
 		var attempted atomic.Bool
-		client := &writerLeaseReclaimTestClient{casTestClient: newCASTestStore().client(), beforeReclaim: func(ctx context.Context) error {
+		client := &casTestClient{casTestStore: newCASTestStore(), beforeReclaim: func(ctx context.Context) error {
 			attempted.Store(true)
 			select {
 			case <-resume:
