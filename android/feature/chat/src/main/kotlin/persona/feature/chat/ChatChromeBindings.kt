@@ -113,6 +113,10 @@ data class ChatChromeBindings(
     val skillCatalog: persona.core.contracts.api.SkillCatalogApi? = null,
     /** Mentionable Assistant directions projected from the loaded snapshot for this manager; empty outside Assistant chats. */
     val directionMentions: List<DirectionMention> = emptyList(),
+    /** Home-space terminal panes API for Put in terminal on shell code blocks; null when unavailable. */
+    val terminalPanes: persona.core.contracts.api.TerminalPanes? = null,
+    /** Opens the native Home Terminal space, optionally targeting [machineId] and [terminalId]. */
+    val onOpenHomeTerminal: ((machineId: String?, terminalId: String?) -> Unit)? = null,
 )
 
 /** Where a branch made by "Branch to new chat" opens: an assistant's branch is an assistant conversation, an agent's an agent chat. */

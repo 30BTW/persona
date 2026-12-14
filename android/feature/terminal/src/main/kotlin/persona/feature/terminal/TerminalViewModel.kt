@@ -267,6 +267,34 @@ class TerminalViewModel internal constructor(
         }
         modifiers.pressed(); publishModifiers()
     }
+
+    /**
+     * Types a prepared command from chat ("Put in terminal") without ever pressing Enter or applying sticky
+     * modifiers. Multi-line commands require an active stream ([canDrive]) so they are always sent atomically
+     * inside a single bracketed-paste sequence (`ESC[200~ … ESC[201~`).
+     */
+    fun pasteCommandWithoutEnter(rawText: String, multiline: Boolean): Boolean {
+        val sanitized = sanitizeCommandForTerminalPaste(rawText, multiline)
+        if (sanitized.isEmpty() || !canType()) return false
+        if (multiline || sanitized.any { it == '\n' || it == '\r' }) {
+            if (!canDrive()) return false
+            val payload = TerminalKeyBytes.text(sanitized)
+            if (!transport.input(key, payload)) {
+                disconnectedInput()
+                return false
+            }
+            return true
+        }
+        if (canDrive()) {
+            if (!transport.input(key, sanitized)) {
+                disconnectedInput()
+                return false
+            }
+            return true
+        }
+        legacy(TerminalInputEvent.Text(sanitized))
+        return true
+    }
     fun press(key: String) {
         if (!canType()) return
         // ⌃C is a key of its own (iOS, the old app): the modifiers that are on neither add to it nor get used up by it.

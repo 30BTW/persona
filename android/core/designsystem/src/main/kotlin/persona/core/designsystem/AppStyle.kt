@@ -301,6 +301,23 @@ class AppStyleStore(context: Context) {
         true
     }
 
+    /** Settings › Agents: offer "Put in terminal" on shell code blocks in chats; on by default on this device. */
+    private val currentPutInTerminal = MutableStateFlow(readPutInTerminalEnabled())
+    val putInTerminalEnabled: StateFlow<Boolean> = currentPutInTerminal.asStateFlow()
+
+    fun setPutInTerminalEnabled(enabled: Boolean) {
+        preferences.edit().apply {
+            if (enabled) remove(KEY_PUT_IN_TERMINAL) else putBoolean(KEY_PUT_IN_TERMINAL, false)
+        }.apply()
+        currentPutInTerminal.value = enabled
+    }
+
+    private fun readPutInTerminalEnabled(): Boolean = try {
+        preferences.getBoolean(KEY_PUT_IN_TERMINAL, true)
+    } catch (_: ClassCastException) {
+        true
+    }
+
     init {
         ActiveStyle.value = currentStyle.value
         AppAppearance.scheme = currentScheme.value
@@ -402,6 +419,7 @@ class AppStyleStore(context: Context) {
         const val KEY_SIDEBAR_CONVERSATION_TREE = "sidebar_conversation_tree"
         const val KEY_SIDEBAR_DIRECTIONS_MAX_VISIBLE = "sidebar_directions_max_visible"
         const val KEY_ASSISTANT_TOKEN_SPEED = "assistant_token_speed"
+        const val KEY_PUT_IN_TERMINAL = "chat_put_in_terminal"
     }
 }
 

@@ -86,7 +86,8 @@ object ChatWiringModule {
                     historyReadOnly = options.readOnlyNote != null,
                     healthChat = options.healthChat,
                     onLatestItemChanged = options.onLatestItemChanged,
-                    historyFooter = options.readOnlyNote?.let { note -> { persona.core.designsystem.JNotice(note, status = persona.core.designsystem.Status.Offline) } })
+                    historyFooter = options.readOnlyNote?.let { note -> { persona.core.designsystem.JNotice(note, status = persona.core.designsystem.Status.Offline) } },
+                    terminalPanes = session?.panes.takeIf { session?.demo == null })
             })
             CompositionLocalProvider(LocalAssistantHost provides host, LocalAssistantManagers provides managers) { key(active.scope.path) { content() } }
         }

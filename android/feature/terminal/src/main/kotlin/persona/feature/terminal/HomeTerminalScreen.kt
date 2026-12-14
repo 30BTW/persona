@@ -1,5 +1,8 @@
 package persona.feature.terminal
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,6 +51,7 @@ import persona.core.designsystem.JActionSheet
 import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
+import persona.core.designsystem.JCard
 import persona.core.designsystem.JDialog
 import persona.core.designsystem.JDivider
 import persona.core.designsystem.JEmptyState
@@ -71,10 +75,21 @@ import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.navigation.MachineDetailRoute
 import persona.core.navigation.MachinesRoute
 import persona.core.navigation.Navigator
+import persona.core.navigation.PendingPaste
+import persona.core.navigation.PendingTerminalPaste
 import persona.core.navigation.TerminalPanesRoute
+import persona.core.designsystem.R as DesignR
 
 private data class HomeTabMenuTarget(val machineId: String, val shell: HomeShell, val hostKind: String)
 private data class HomeCloseConfirmTarget(val machineId: String, val shell: HomeShell, val hostKind: String, val stop: TabCloseStop)
+
+/** Banner shown above the Home Terminal after consuming a chat's "Put in terminal" command. */
+sealed interface HomePendingPasteBanner {
+    val message: String
+
+    data class Pasted(override val message: String) : HomePendingPasteBanner
+    data class CopiedInstead(override val message: String, val command: String) : HomePendingPasteBanner
+}
 
 /**
  * Native Terminal home space (`HomeTerminalRoute`, docs/integrations/terminal.md "Home space"):
@@ -87,6 +102,7 @@ fun HomeTerminalScreen(
     navigator: Navigator,
     transportFor: (SessionKey) -> TerminalTransport?,
     preferencesForTerminal: (() -> TerminalPreferences)? = null,
+    initialPasteBanner: HomePendingPasteBanner? = null,
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -94,8 +110,11 @@ fun HomeTerminalScreen(
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.poll() }
     }
 
+    val context = LocalContext.current.applicationContext
     val feedback = LocalAppFeedback.current
     val resources = LocalResources.current
+    var pasteBanner by remember { mutableStateOf(initialPasteBanner) }
+    val pendingPaste by PendingTerminalPaste.current.collectAsStateWithLifecycle()
     LaunchedEffect(model, feedback, resources) {
         model.events.collect { event ->
             when (event) {
@@ -135,6 +154,21 @@ fun HomeTerminalScreen(
     val currentComputerName = state.currentComputer?.name ?: currentMid.orEmpty()
     val currentShell = state.shownTerminalId?.let { id -> state.shells.firstOrNull { it.id == id } }
 
+    fun copyAndReportFallback(command: String, reasonText: String) {
+        copyTerminalText(context, command)
+        val fullMessage = resources.getString(R.string.terminal_put_copied_instead, reasonText)
+        pasteBanner = HomePendingPasteBanner.CopiedInstead(fullMessage, command)
+        feedback?.notice(fullMessage, FeedbackStyle.Info)
+    }
+
+    LaunchedEffect(pendingPaste, resolution) {
+        val pending = pendingPaste ?: return@LaunchedEffect
+        val missed = missedPendingPaste(resolution, pending) ?: return@LaunchedEffect
+        if (PendingTerminalPaste.take(pending)) {
+            copyAndReportFallback(pending.text, missedPasteReasonText(resources, missed, pending.computerName))
+        }
+    }
+
     val stripHeader: @Composable () -> Unit = {
         if (resolution != HomeTerminalResolution.HubOutdated) {
             HomeTerminalStripBar(
@@ -149,6 +183,7 @@ fun HomeTerminalScreen(
                 newPlacement = newPlacement,
                 onPickComputer = { showComputerPicker = true },
                 onSelectShell = { shell ->
+                    pasteBanner = null
                     currentMid?.let { mid -> model.selectShell(mid, shell.id) }
                 },
                 onTabMenu = { shell ->
@@ -159,6 +194,16 @@ fun HomeTerminalScreen(
                 onAdd = {
                     currentMid?.let { mid -> model.openShell(mid, reuse = false, atTerminal = state.shownTerminalId) }
                 },
+            )
+        }
+        pasteBanner?.let { banner ->
+            HomePendingPasteNoticeBar(
+                banner = banner,
+                onCopy = { cmd ->
+                    copyTerminalText(context, cmd)
+                    feedback?.notice(resources.getString(R.string.terminal_put_copied), FeedbackStyle.Success)
+                },
+                onDismiss = { pasteBanner = null },
             )
         }
         val activeFailure = state.openFailure
@@ -188,13 +233,55 @@ fun HomeTerminalScreen(
     val shownTransport = shownKey?.let(transportFor)
 
     if (shownKey != null && shownTransport != null) {
-        val context = LocalContext.current.applicationContext
         val styleStore = LocalAppStyleStore.current
         val termPrefs = remember(context, styleStore, preferencesForTerminal) {
             preferencesForTerminal?.invoke() ?: SharedTerminalPreferences(context, styleStore)
         }
         val terminalModel = viewModel(key = "home-terminal:${shownKey.machineId}:${shownKey.sessionId}") {
             TerminalViewModel(shownKey, shownTransport, preferences = termPrefs)
+        }
+        val terminalState by terminalModel.state.collectAsStateWithLifecycle()
+        LaunchedEffect(pendingPaste, shownKey, terminalState, state.listings, state.shells) {
+            val pending = pendingPaste ?: return@LaunchedEffect
+            if (pending.machineId != shownKey.machineId || pending.terminalId != shownKey.sessionId) return@LaunchedEffect
+            val listing = state.listings[pending.machineId]?.response
+            val pane = findListedPane(listing, pending.terminalId)
+            val step = evaluatePendingPaste(
+                PendingPasteFacts(
+                    typing = terminalState.driving || terminalState.fitted,
+                    canBracketedPaste = terminalState.driving,
+                    wantsDrive = terminalState.drive,
+                    control = pendingPasteControlOf(terminalState),
+                    listed = pane != null,
+                    foreground = effectivePasteForeground(pane),
+                    lines = pending.lines,
+                    fresh = pending.fresh,
+                ),
+            )
+            if (step == PendingPasteStep.Wait) return@LaunchedEffect
+            if (!PendingTerminalPaste.take(pending)) return@LaunchedEffect
+            val tabLabel = state.shells.firstOrNull { it.id == pending.terminalId }?.label?.trim()
+                ?.takeIf(String::isNotEmpty)
+                ?: resources.getString(R.string.terminal_home_title)
+            when (step) {
+                PendingPasteStep.Paste -> {
+                    val sent = terminalModel.pasteCommandWithoutEnter(pending.text, multiline = pending.lines > 1)
+                    if (sent) {
+                        val msg = resources.getString(R.string.terminal_put_pasted_touch, tabLabel, pending.computerName)
+                        pasteBanner = HomePendingPasteBanner.Pasted(msg)
+                        feedback?.notice(msg, FeedbackStyle.Success)
+                    } else {
+                        copyAndReportFallback(
+                            pending.text,
+                            resources.getString(R.string.terminal_put_why_unreachable, pending.computerName),
+                        )
+                    }
+                }
+                is PendingPasteStep.Copy -> {
+                    copyAndReportFallback(pending.text, copyPasteReasonText(resources, step.reason, tabLabel))
+                }
+                PendingPasteStep.Wait -> Unit
+            }
         }
         val pageTitle = currentShell?.label?.trim()?.takeIf(String::isNotEmpty)
             ?: stringResource(R.string.terminal_home_title)
@@ -734,4 +821,98 @@ private fun agentDisplayName(kind: String): String = when (kind.lowercase()) {
     "codex" -> "Codex" // i18n-ignore: product name
     "agy", "antigravity" -> "Antigravity" // i18n-ignore: product name
     else -> kind
+}
+
+@Composable
+internal fun HomePendingPasteNoticeBar(
+    banner: HomePendingPasteBanner,
+    onCopy: (String) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = PersonaTheme.palette
+    val status = when (banner) {
+        is HomePendingPasteBanner.Pasted -> Status.Idle
+        is HomePendingPasteBanner.CopiedInstead -> Status.NeedsYou
+    }
+    val icon = when (banner) {
+        is HomePendingPasteBanner.Pasted -> PersonaIcons.terminal
+        is HomePendingPasteBanner.CopiedInstead -> PersonaIcons.info
+    }
+    val iconTint = when (banner) {
+        is HomePendingPasteBanner.Pasted -> palette.accent
+        is HomePendingPasteBanner.CopiedInstead -> palette.status(status).dot
+    }
+    JCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = pagePadding, vertical = Tokens.Space.s)
+            .testTag("home-terminal-paste-banner"),
+        status = status,
+        padding = Tokens.Space.m,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                JIcon(
+                    icon = icon,
+                    contentDescription = null,
+                    size = Tokens.Size.iconS,
+                    tint = iconTint,
+                    decorative = true,
+                )
+                Text(
+                    text = banner.message,
+                    style = PersonaTheme.type.callout,
+                    color = palette.ink,
+                    modifier = Modifier.weight(1f),
+                )
+                JIconButton(
+                    icon = PersonaIcons.close,
+                    contentDescription = stringResource(DesignR.string.designsystem_close),
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("home-terminal-paste-dismiss"),
+                )
+            }
+            if (banner is HomePendingPasteBanner.CopiedInstead) {
+                JButton(
+                    text = stringResource(R.string.terminal_put_copy),
+                    onClick = { onCopy(banner.command) },
+                    kind = JButtonKind.Secondary,
+                    size = JButtonSize.Small,
+                    icon = PersonaIcons.copy,
+                    modifier = Modifier.testTag("home-terminal-paste-copy"),
+                )
+            }
+        }
+    }
+}
+
+private fun copyTerminalText(context: Context, text: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText("command", text))
+}
+
+private fun copyPasteReasonText(
+    resources: Resources,
+    reason: PendingPasteCopyReason,
+    tabLabel: String,
+): String = when (reason) {
+    PendingPasteCopyReason.Busy -> resources.getString(R.string.terminal_put_why_busy, tabLabel)
+    PendingPasteCopyReason.Watching -> resources.getString(R.string.terminal_put_why_watching, tabLabel)
+    is PendingPasteCopyReason.Program -> resources.getString(R.string.terminal_put_why_program, reason.program, tabLabel)
+    PendingPasteCopyReason.Lines -> resources.getString(R.string.terminal_put_why_lines, tabLabel)
+}
+
+private fun missedPasteReasonText(
+    resources: Resources,
+    missed: PendingPasteMissedReason,
+    computerName: String,
+): String = when (missed) {
+    PendingPasteMissedReason.Gone -> resources.getString(R.string.terminal_put_why_gone, computerName)
+    PendingPasteMissedReason.Offline -> resources.getString(R.string.terminal_put_why_offline, computerName)
+    PendingPasteMissedReason.Unreachable -> resources.getString(R.string.terminal_put_why_unreachable, computerName)
 }

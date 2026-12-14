@@ -1233,7 +1233,17 @@ private fun ChatPageBodyHost(ctx: ChatPageContext) {
         defaultMode = chrome.replyTranslationMode,
         onModeChanged = chrome.onReplyTranslationModeChange,
     )
+    val codeTerminal = rememberCodeTerminalController(
+        assistant = ctx.inputs.renderStyle == ChatRenderStyle.Assistant || ctx.session?.assistant == true,
+        chatMachineId = ctx.key.machineId,
+        sessionCwd = ctx.session?.cwd,
+        machines = ctx.pageSources.machines.value,
+        panes = chrome.terminalPanes,
+        onOpenHomeTerminal = chrome.onOpenHomeTerminal,
+        historyReadOnly = ctx.historyOnly,
+    )
     CompositionLocalProvider(
+        LocalCodeTerminal provides codeTerminal,
         LocalChatMarkdownCache provides ctx.pageReader.markdownCache,
         LocalChatRowActions provides ctx.messageActions.actions,
         LocalContentColor provides PersonaTheme.palette.ink,

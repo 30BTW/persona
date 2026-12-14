@@ -247,7 +247,11 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                     onReplyTranslationModeChange = translationSettings?.let { settings ->
                         { mode -> settings.update { it.copy(replyMode = mode) } }
                     },
-                    archives = archives),
+                    archives = archives,
+                    terminalPanes = session.panes.takeIf { session.demo == null },
+                    onOpenHomeTerminal = if (session.demo == null) ({ mid, tid ->
+                        navigator.navigate(HomeTerminalRoute(machineId = mid, terminal = tid))
+                    }) else null),
                 renderStyle = if (assistant) ChatRenderStyle.Assistant else ChatRenderStyle.Agent,
                 composerState = composer, composerService = wiring?.composer,
                 onDraftChanged = editor?.let { it::changed },

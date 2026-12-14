@@ -33,6 +33,7 @@ import persona.core.contracts.api.*
 import persona.core.navigation.SettingsPageRoute
 import persona.core.navigation.SettingsPage
 import persona.core.navigation.ChatRoute
+import persona.core.navigation.HomeTerminalRoute
 import persona.core.navigation.Navigator
 import persona.core.navigation.TerminalRoute
 import persona.core.navigation.ModelProviderRoute
@@ -89,6 +90,8 @@ data class ChatAppBindings(
     val translationSettings: TranslationSettings? = null,
     /** Skill catalog queries scoped to this hub group's connection; null when unavailable. */
     val skillCatalog: SkillCatalogApi? = null,
+    /** Terminal panes API for Put in terminal on shell code blocks; null when unavailable. */
+    val terminalPanes: TerminalPanes? = null,
 )
 
 interface ChatWiringSource {
@@ -211,6 +214,7 @@ fun ChatDestination(
     onLatestItemChanged: ((Item?) -> Unit)? = null,
     archives: persona.core.contracts.api.AgentArchives? = null,
     onArchivedRestored: ((SessionKey) -> Unit)? = null,
+    terminalPanes: TerminalPanes? = null,
 ) {
     val context = LocalContext.current.applicationContext
     val services = remember(context) { EntryPointAccessors.fromApplication(context, ChatServices::class.java) }
@@ -386,7 +390,11 @@ fun ChatDestination(
                     replyTranslationMode = translationPrefs?.replyMode ?: ReplyTranslationMode.Bilingual,
                     onReplyTranslationModeChange = translationSettings?.let { settings ->
                         { mode -> settings.update { it.copy(replyMode = mode) } }
-                    }),
+                    },
+                    terminalPanes = (terminalPanes ?: wiring?.terminalPanes).takeUnless { historyReadOnly },
+                    onOpenHomeTerminal = if (historyReadOnly) null else ({ mid, tid ->
+                        navigator.navigate(HomeTerminalRoute(machineId = mid, terminal = tid))
+                    })),
                 renderStyle = style,
                 embedded = embedded, showTopBar = showTopBar,
                 historyReadOnly = historyReadOnly, historyFooter = historyFooter, historySession = historySession,

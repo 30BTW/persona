@@ -384,8 +384,33 @@ internal fun CodeText(text: String, language: String = "", syntax: Boolean = fal
     val copy = rememberCopy()
     val palette = PersonaTheme.palette
     val colour = syntax && language.isNotBlank()
+    val streaming = LocalReplyStreaming.current
+    val terminalAction = rememberCodeBlockTerminalState(
+        code = text,
+        language = language,
+        enabledForBlock = bar && syntax && !streaming,
+    )
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp.dense)) {
-        if (bar) CodeBody(preview, language, colour) { CodeBar(language) { copy(text, null) } }
+        if (bar) CodeBody(preview, language, colour) {
+            CodeBar(
+                language = language,
+                onCopy = { copy(text, null) },
+                extraAction = terminalAction?.takeIf { it.visible }?.let { action ->
+                    { PutInTerminalActionButton(busy = action.busy, onClick = action.onPut) }
+                },
+                notice = terminalAction?.notice?.let { activeNotice ->
+                    {
+                        PutInTerminalInlineNotice(
+                            notice = activeNotice,
+                            copyableText = terminalAction.copyableText,
+                            onCopy = { value -> copy(value, null) },
+                            onOpenTerminal = terminalAction.onOpenTerminalPicker,
+                            onDismiss = terminalAction.onDismissNotice,
+                        )
+                    }
+                },
+            )
+        }
         else {
             DisableSelection {
                 InterfaceContent {

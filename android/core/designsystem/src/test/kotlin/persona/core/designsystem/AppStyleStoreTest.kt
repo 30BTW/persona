@@ -154,5 +154,22 @@ class AppStyleStoreTest {
         assertEquals(GlassLevel.Solid, GlassThrottle.ceiling.value)
     }
 
+    @Test fun putInTerminalDefaultsOnAndPersistsAcrossRestarts() {
+        val first = reopen()
+        assertEquals(true, first.putInTerminalEnabled.value)
+
+        first.setPutInTerminalEnabled(false)
+        assertEquals(false, first.putInTerminalEnabled.value)
+
+        val second = reopen()
+        assertEquals(false, second.putInTerminalEnabled.value)
+
+        second.setPutInTerminalEnabled(true)
+        assertEquals(true, second.putInTerminalEnabled.value)
+
+        val third = reopen()
+        assertEquals(true, third.putInTerminalEnabled.value)
+    }
+
     private fun reopen() = AppStyleStore(context).apply { restoreGlassThrottle() }
 }

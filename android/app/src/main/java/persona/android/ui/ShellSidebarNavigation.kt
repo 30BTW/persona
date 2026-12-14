@@ -56,7 +56,7 @@ internal fun rememberShellSettingsServices(
     return remember(
         shellServices, extensionSlots, session.preferences, session.sidebarNavigation, session.assistant,
         session.assistantManagement, session.capabilitiesCatalogApi, session.integrationsProjectionApi,
-        session.assistantModulesApi, placements,
+        session.assistantModulesApi, session.panes, placements,
     ) {
         shellServices.copy(
             extensionSlots = extensionSlots,
@@ -68,6 +68,7 @@ internal fun rememberShellSettingsServices(
             integrationsProjection = session.integrationsProjectionApi.takeUnless { shellServices.demo },
             assistantModules = session.assistantModulesApi.takeUnless { shellServices.demo },
             uiPlacements = placements,
+            homeTerminalAvailable = session.panes?.homeSpaceAvailable?.takeUnless { shellServices.demo },
         )
     }
 }
