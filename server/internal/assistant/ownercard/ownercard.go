@@ -499,6 +499,11 @@ func Approval(ix proto.Interaction) string {
 	case ix.OwnerProposal, ix.ApprovalBatchID != "", ix.ToolName == proto.SecretHandoffTool:
 		return "is an owner action"
 	}
+	if ix.ToolName == "watch_source" {
+		if reason, _ := WatchAutoReplyOwnerOnly(ix); reason != "" {
+			return reason
+		}
+	}
 	if ix.Kind == proto.IxPermission && (ix.ToolName == "Skill" || localFileEditPermission(ix)) {
 		// Skill only loads instructions; later tool calls are classified on their own.
 		return ""
@@ -517,6 +522,31 @@ func Approval(ix proto.Interaction) string {
 		return fmt.Sprintf("would send, reply or comment in the user's name, spend money or delete (%s)", strings.Join(hit, ", "))
 	}
 	return ""
+}
+
+func WatchAutoReplyOwnerOnly(ix proto.Interaction) (string, bool) {
+	raw := strings.TrimSpace(string(ix.ToolInput))
+	if raw == "" {
+		return "", false
+	}
+	const unreadable = "has watch rule details the server cannot read"
+	var card struct {
+		Watch json.RawMessage `json:"watch"`
+	}
+	if raw[0] != '{' || connector.HasRepeatedField(json.RawMessage(raw)) || json.Unmarshal([]byte(raw), &card) != nil {
+		return unreadable, true
+	}
+	watch := strings.TrimSpace(string(card.Watch))
+	var fields struct {
+		AckText string `json:"ack_text"`
+	}
+	if watch == "" || watch[0] != '{' || connector.HasRepeatedField(json.RawMessage(watch)) || json.Unmarshal([]byte(watch), &fields) != nil {
+		return unreadable, true
+	}
+	if ix.DecisionClass == proto.DecisionOutward || ix.OutwardWrite || strings.TrimSpace(fields.AckText) != "" {
+		return "sets up a fixed reply sent in the user's name whenever the watch matches", false
+	}
+	return "", false
 }
 
 // PermissionClass classifies a node- or Codex-originated permission card that Approval

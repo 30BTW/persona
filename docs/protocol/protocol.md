@@ -3801,7 +3801,8 @@ Each watch item (`assistantwire.ExternalWatchView`) carries plain-language label
 `id`, `title`, `source` (`mail`, `lark`, `github`, `subscription`, …), `source_label`, optional `source_detail`
 (human-readable repository/PR/issue, friendly account/mailbox, or feed host; opaque provider identifiers such as
 `oc_…`, `omt_…`, `acc_…`, `sub_…`, UUIDs, and long numeric/hex tokens are omitted), `senders`, `keywords`, `mentions`,
-`match_summary`, `on_match` (`notify` or `wake`), `on_match_label`, optional `instruction`, `one_shot`,
+`match_summary`, `on_match` (`notify` or `wake`), `on_match_label`, optional `instruction`, optional `ack_text` (the
+fixed sentence a Lark rule sends back, as the owner, into the chat or topic it matched), `one_shot`,
 `lifecycle_label`, `status` (`active`, `paused`, or `completed`), `status_label`, `trigger_count`,
 optional `last_triggered_at`, `created_at`, `updated_at`, and optional `space` / `space_label`.
 

@@ -25,6 +25,8 @@
   "resume_watch": "Resume watch \"{title}\" on {source}.",
   "on_match_notify": "When matched: send a direct notification (no model run).",
   "on_match_wake": "When matched: wake a conversation to read and follow up.",
+  "ack_reply": "Auto-reply: sends \"{text}\" exactly as written, as you, into the Lark chat or topic that matched.",
+  "ack_limits": "Auto-reply limits: at most once per chat or topic per hour and at most 10 times per hour for this rule; messages without a sender are skipped.",
   "standing": "Stays active until you pause or delete it.",
   "one_shot": "Triggers once, then turns off automatically.",
   "filter_senders": "Senders: {value}.",

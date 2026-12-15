@@ -11,7 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -94,6 +93,7 @@ func (s *Service) deliverExternalWatches(ctx context.Context, store externalInbo
 			continue
 		}
 		s.broadcastWatchesChanged(ctx)
+		s.externalSources().AcknowledgeWatchMatch(ctx, claimedWatch, work, now)
 		var deliverErr error
 		switch claimedWatch.OnMatch {
 		case w.ExternalWatchActionNotify:
@@ -119,10 +119,10 @@ func (s *Service) deliverExternalWatches(ctx context.Context, store externalInbo
 
 func (s *Service) deliverExternalWatchNotify(ctx context.Context, watch w.ExternalWatch, work w.ExternalInboxWork, now time.Time) error {
 	l := s.lang(ctx)
-	source := externalWatchSourceLabel(l, work.Ref)
-	sender := externalWatchSender(work.Senders)
-	title := externalWatchNotifyTitle(watch.Title, work.Title, source)
-	body := externalWatchNotifyBody(l, sender, work.Title, work.Summary, work.URL)
+	source := inboxview.WatchSourceLabel(l, work.Ref)
+	sender := inboxview.WatchSender(work.Senders)
+	title := inboxview.WatchNotifyTitle(watch.Title, work.Title, source, notifylog.MaxTitleRunes)
+	body := inboxview.WatchNotifyBody(l, sender, work.Title, work.Summary, work.URL, notifylog.MaxBodyRunes)
 
 	machineID := string(watch.MachineID)
 	sessionID := string(watch.SessionID)
@@ -169,8 +169,8 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 		triggeredAt = now
 	}
 	l := s.lang(ctx)
-	source := externalWatchSourceLabel(l, work.Ref)
-	sender := externalWatchSender(work.Senders)
+	source := inboxview.WatchSourceLabel(l, work.Ref)
+	sender := inboxview.WatchSender(work.Senders)
 	message := prompts.ExternalWatchWake{
 		Language:    answerLanguage(s.hello(ctx).Locale),
 		Event:       work.Key,
@@ -248,18 +248,4 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 		}
 	}
 	return nil
-}
-
-func externalWatchSourceLabel(l i18n.Lang, ref w.ExternalRef) string {
-	return inboxview.WatchSourceLabel(l, ref)
-}
-
-func externalWatchSender(senders []string) string { return inboxview.WatchSender(senders) }
-
-func externalWatchNotifyTitle(watchTitle, eventTitle, fallback string) string {
-	return inboxview.WatchNotifyTitle(watchTitle, eventTitle, fallback, notifylog.MaxTitleRunes)
-}
-
-func externalWatchNotifyBody(l i18n.Lang, sender, title, summary, link string) string {
-	return inboxview.WatchNotifyBody(l, sender, title, summary, link, notifylog.MaxBodyRunes)
 }

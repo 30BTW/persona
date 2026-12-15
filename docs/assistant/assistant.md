@@ -1746,6 +1746,50 @@ Everyday app UIs list, pause, resume, and delete watches through the plain-langu
 and reload live on `assistant_watches` events (`server/internal/assistant/externalsources/external_watches_routes.go`,
 [Everyday watch rules API](../protocol/protocol.md#everyday-watch-rules-api-21594)).
 
+**Automatic reply on a watch match.** A watch on a Lark source can carry `ack_text`: one fixed sentence of 1 to 200
+characters on a single line, without control characters or `<at` mention markup. Each time the rule matches, the hub
+sends exactly that text, with no model run, as the owner into the Lark chat or topic of the matched Inbox item, through
+the Inbox reply call (`inbox.reply`) (`server/internal/assistant/externalsources/watch_ack.go`). Nothing is filled into
+the text, and the rule has no target field: the reply always goes to the chat or topic the message came from.
+
+- Creating or resuming a rule with `ack_text` always shows the owner a confirmation card with the text and the limits
+  below, as an outward action. `user_requested`, fleet autonomy and autonomous mode cannot skip that card, and neither
+  the assistant nor an extension token can approve it for the owner. A rule cannot be edited, and pause, resume and
+  delete refuse `ack_text`: to change the text, delete the rule and create it again, which shows a new card.
+- The checks, the reservation and the ledger record below take a few local database reads and writes; the send itself
+  runs in the background, so a slow or failed reply never delays or blocks the rule's notification or wake. When the
+  hub stops, a send still in progress is cancelled and its outcome is saved as `failed_or_unknown`.
+- Each chat or topic gets at most one automatic reply per hour, across all rules: when two rules match the same
+  message, only one replies. The cooldown belongs to the chat or topic, not to the rule, so deleting a rule and
+  creating it again does not reset it. The built-in Lark connector keeps one Inbox item per chat, so for its items the
+  whole chat shares one cooldown. A rule also sends at most 10 replies per hour. The hub reserves each reply in
+  Postgres (`assistant_external_watch_acks`, one row per chat or topic, with expired rows removed in small batches as
+  replies are reserved) before it sends, and a failed send is not retried.
+- Only a message that reached the hub less than 15 minutes ago gets a reply. A match that is delivered again later,
+  after a failed notification or wake, is caught by the one-hour reservation within the hour and by this age limit
+  after it, so one message never gets two replies; and after the hub was down, older messages waiting in the queue get
+  none.
+- No reply is sent when the event is not from Lark, has no Inbox item, or has no sender (a system message); when the
+  Inbox item has no source, or is done or merged; when it is a bot handoff, or a one-to-one chat with a bot or app;
+  when the owner or Persona already replied to the newest message or to the message that matched (the owner's reply
+  the Lark connector reported, the group state recording a reply, or Persona's own sent reply); when its connector cannot reply to it; or when the
+  item comes from lark-cli, whose replies need a chosen sender identity. Items of the built-in Lark connector (a `lark`
+  block, no generic `connector` block) reply into `chat:<feed>` (`chat:<account>:<feed>` for another account), the
+  thread a reply from the Inbox uses; other connectors' items reply into their `connector.thread`.
+- Each reply carries its own `client_id`, derived from the rule and the event, so the Lark gateway does not drop a
+  later automatic reply in the same chat as a repeat of the same text.
+- Before sending, the hub records the reply in the sent-as-user ledger (`let_through` kind `watch_auto_reply`) and
+  does not send if that record cannot be written. The ledger row names the rule (`origin` holds only `watch_id`), not
+  a conversation, so an automatic reply never makes any conversation start following the chat. After the send it saves the outcome (`sent`, `already_delivered` or
+  `failed_or_unknown`). Every skip and failure is logged with the rule and Inbox item ids, and none of them stops the
+  rule's notification or wake.
+- The Lark connector's events do not say whether a message in a group came from a bot, so a bot's message in a
+  watched group can still trigger the reply.
+- Because the reply goes out as the owner, the Lark connector treats the chat as answered by the owner and files its
+  Inbox item as replied.
+- A profile export leaves `ack_text` out on purpose: an import creates rules without a confirmation card, so imported
+  rules never reply on their own. To restore an automatic reply, create the rule again and confirm its card.
+
 **Skip one occurrence (#12075).** In Web Scheduled tasks, open the actions for an active daily, interval or
 cron task and choose **Skip next run**. The row shows the scheduled time you selected. **Cancel skip**
 is available before the chosen time. The hub checks the selected time and the saved skip

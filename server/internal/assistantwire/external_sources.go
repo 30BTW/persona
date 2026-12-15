@@ -106,6 +106,7 @@ type ExternalWatchInput struct {
 	SessionID       ExternalWatchSessionID `json:"session_id,omitempty"`
 	NewConversation bool                   `json:"new_conversation,omitempty"`
 	Space           string                 `json:"space,omitempty"`
+	AckText         string                 `json:"ack_text,omitempty"`
 }
 
 // ExternalWatch is a persisted deterministic watch rule.

@@ -228,6 +228,7 @@ func (c *Component) externalWatchView(ctx context.Context, l i18n.Lang, watch as
 		OnMatch:         watch.OnMatch,
 		OnMatchLabel:    externalWatchActionLabel(l, watch.OnMatch),
 		Instruction:     strings.TrimSpace(watch.Instruction),
+		AckText:         watch.AckText,
 		OneShot:         watch.OneShot,
 		LifecycleLabel:  externalWatchLifecycleLabel(l, watch.OneShot),
 		Status:          watch.Status,

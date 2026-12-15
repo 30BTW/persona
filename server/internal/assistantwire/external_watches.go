@@ -55,6 +55,7 @@ type ExternalWatchView struct {
 	OnMatch         ExternalWatchAction `json:"on_match"`
 	OnMatchLabel    string              `json:"on_match_label"`
 	Instruction     string              `json:"instruction,omitempty"`
+	AckText         string              `json:"ack_text,omitempty"`
 	OneShot         bool                `json:"one_shot"`
 	LifecycleLabel  string              `json:"lifecycle_label"`
 	Status          ExternalWatchStatus `json:"status"`

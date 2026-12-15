@@ -82,6 +82,11 @@ func ExternalWatchApprovalSummary(l i18n.Lang, resume bool, source string, spec 
 	} else {
 		parts = append(parts, i18n.T(l, prefix+"on_match_notify"))
 	}
+	if spec.AckText != "" {
+		parts = append(parts,
+			i18n.T(l, prefix+"ack_reply", i18n.Args{"text": i18n.Verbatim(spec.AckText)}),
+			i18n.T(l, prefix+"ack_limits"))
+	}
 	if spec.OneShot {
 		parts = append(parts, i18n.T(l, prefix+"one_shot"))
 	} else {
