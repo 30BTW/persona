@@ -128,7 +128,7 @@ func (c *Component) memoryDream(ctx context.Context) {
 		}
 		return
 	}
-	PreferencesOn(st, dreamHost{c, b}).Run(ctx, machine, b.main, cwd, c.host.ManagerID())
+	preferencesWithEvidenceGate(st, dreamHost{c, b}).Run(ctx, machine, b.main, cwd, c.host.ManagerID())
 }
 
 type dreamHost struct {
@@ -148,12 +148,30 @@ func (h dreamHost) Memory(ctx context.Context, machine, cwd string) (Snapshot, e
 	return snapshot, err
 }
 
+type memoryDreamJSONModel interface {
+	JSONMax(context.Context, string, string, int, any) error
+}
+
 func (h dreamHost) Generate(ctx context.Context, input string) (string, error) {
+	return generateMemoryDream(ctx, h.c.host.Models().PurposeModel("kb"), input)
+}
+
+func generateMemoryDream(ctx context.Context, model memoryDreamJSONModel, input string) (string, error) {
 	var result struct {
 		Body string `json:"body"`
 	}
-	err := h.c.host.Models().PurposeModel("kb").JSONMax(ctx, prompts.RenderMemoryDream(), input, 1800, &result)
+	err := model.JSONMax(ctx, prompts.RenderMemoryDream(), input, 1800, &result)
 	return result.Body, err
+}
+
+func (h dreamHost) GenerateEvidence(ctx context.Context, input string) (preferenceEvidenceResult, error) {
+	return generatePreferenceEvidence(ctx, h.c.host.Models().PurposeModel("kb"), input)
+}
+
+func generatePreferenceEvidence(ctx context.Context, model memoryDreamJSONModel, input string) (preferenceEvidenceResult, error) {
+	var result preferenceEvidenceResult
+	err := model.JSONMax(ctx, prompts.RenderMemoryDreamEvidence(), input, 1800, &result)
+	return result, err
 }
 
 func (h dreamHost) CanWrite(ctx context.Context, machine, session string) bool {

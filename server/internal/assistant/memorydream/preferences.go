@@ -41,9 +41,10 @@ type PreferencesHost interface {
 }
 
 type Preferences struct {
-	journal Journal
-	store   Store
-	host    PreferencesHost
+	journal  Journal
+	store    Store
+	host     PreferencesHost
+	evidence bool
 }
 
 func PreferencesOn(store Store, host PreferencesHost) Preferences {
@@ -81,7 +82,8 @@ func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant s
 		progress.History = page.History
 	}
 	// A turn that holds a private space's one-time borrow is never distilled (spaceborrow, #29609).
-	messages, sources, seq := Messages(spaceborrow.Without(session, page.Items), progress.Seq, p.host.Message)
+	batch := collectMessages(spaceborrow.Without(session, page.Items), progress.Seq, p.host.Message)
+	messages, sources, seq := batch.messages, batch.ids, batch.seq
 	if len(messages) == 0 {
 		wait(assistantwire.MemoryDreamReasonNoInput, time.Time{})
 		return
@@ -125,13 +127,18 @@ func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant s
 		return
 	}
 	wait(assistantwire.MemoryDreamReasonDailyLimit, progress.CheckedAt.Add(Interval))
-	input, _ := json.Marshal(struct {
-		Current  *string  `json:"current_note"`
-		Index    string   `json:"memory_index"`
-		Messages []string `json:"user_messages"`
-	}{snapshot.Note, snapshot.Index, messages})
-
-	body, err := p.host.Generate(ctx, string(input))
+	var body string
+	var evidenceIDs []string
+	if p.evidence {
+		body, evidenceIDs, err = p.generateEvidence(ctx, batch, snapshot)
+	} else {
+		input, _ := json.Marshal(struct {
+			Current  *string  `json:"current_note"`
+			Index    string   `json:"memory_index"`
+			Messages []string `json:"user_messages"`
+		}{snapshot.Note, snapshot.Index, messages})
+		body, err = p.host.Generate(ctx, string(input))
+	}
 	body = strings.TrimSpace(body)
 	if err != nil || len(body) > 4000 || strings.ContainsRune(body, 0) {
 		finish(assistantwire.MemoryDreamStateFailed, assistantwire.MemoryDreamReasonModel)
@@ -147,6 +154,9 @@ func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant s
 		change.Before, change.After = snapshot.Body, body
 		change.Summary = Summary(change.Before, change.After)
 		change.Sources = conversationSources(target, sources)
+		if p.evidence {
+			change.Sources = conversationSources(target, evidenceIDs)
+		}
 	}
 	if err := p.journal.Prepare(ctx, run, change); err != nil {
 		p.host.Log("memory dreaming: record write intent: %v", err)
@@ -186,7 +196,12 @@ func Outcome(state WriteState) (assistantwire.MemoryDreamState, assistantwire.Me
 }
 
 func Messages(items []proto.Item, after int, message func(proto.Item) (string, bool)) ([]string, []string, int) {
-	var messages, ids []string
+	batch := collectMessages(items, after, message)
+	return batch.messages, batch.ids, batch.seq
+}
+
+func collectMessages(items []proto.Item, after int, message func(proto.Item) (string, bool)) preferenceMessageBatch {
+	var batch preferenceMessageBatch
 	seq, groupSeq, left := after, after, batchBytes
 	for _, it := range items {
 		if it.Seq <= after || it.Role != "user" || it.FullSize > 0 || it.Wake || it.Source != nil || it.Task != nil || it.Compact != nil || it.ToolUseID != "" {
@@ -196,6 +211,7 @@ func Messages(items []proto.Item, after int, message func(proto.Item) (string, b
 		if !ok {
 			continue
 		}
+		original := text
 		if len(text) > messageBytes {
 			text = clip(text, messageBytes-len(excerptSuffix)) + excerptSuffix
 		}
@@ -203,14 +219,16 @@ func Messages(items []proto.Item, after int, message func(proto.Item) (string, b
 		if it.Seq != groupSeq && (left <= 0 || len(text) > left) {
 			break
 		}
-		messages = append(messages, text)
-		if it.ID != "" && len(ids) < 8 {
-			ids = append(ids, it.ID)
+		batch.messages = append(batch.messages, text)
+		batch.sources = append(batch.sources, preferenceSourceMessage{ID: it.ID, Text: text, original: original})
+		if it.ID != "" && len(batch.ids) < 8 {
+			batch.ids = append(batch.ids, it.ID)
 		}
 		seq, groupSeq = max(seq, it.Seq), it.Seq
 		left -= len(text)
 	}
-	return messages, ids, seq
+	batch.seq = seq
+	return batch
 }
 
 func clip(text string, maxBytes int) string {
