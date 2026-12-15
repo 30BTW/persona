@@ -374,16 +374,15 @@ type Service struct {
 	// recoveryBootEpoch is the stable per-manager boot epoch for restart recovery (#16099).
 	// Lazily initialized when a zero-value Service{} is constructed in tests.
 	recoveryBootEpoch atomic.Pointer[string]
-	// born is when this manager started: a background supervisor started before it may be in a profile with no login
-	// (backgroundSignedOut).
-	born  time.Time
-	pubMu sync.Mutex
-	// urgentcallComponent is the urgent calls' component (urgentcall_wire.go: urgentcall() reads it, and makes it for
-	// a Service a test builds as a literal).
+	born              time.Time // backgroundSignedOut distinguishes logins from before this boot.
+	pubMu             struct {
+		sync.Mutex
+		build sync.Mutex
+	} // build orders snapshots; Mutex orders card reconciliation.
+	seq                 uint64
 	urgentcallComponent atomic.Pointer[urgentcall.Component]
 	// calls are the calls going on now on the owner's devices (live_calls.go).
 	calls liveCalls
-	seq   uint64
 
 	startingAssistants sessionauth.Starts // machine_privacy.go
 
@@ -1459,17 +1458,15 @@ func (s *Service) broadcastEvent(ctx context.Context, ev any) {
 	s.currentHub().Broadcast(ctx, Broadcast{Message: raw})
 }
 
-// ---- the snapshot ----
-
-// publish reports the whole snapshot (manager.snapshot) after a change; the hub shows it.
-func (s *Service) publish(ctx context.Context) {
-	s.publishSnapshot(ctx, true)
-}
+// publish reports the whole snapshot (manager.snapshot) after a change.
+func (s *Service) publish(ctx context.Context) { s.publishSnapshot(ctx, true) }
 
 func (s *Service) publishSnapshot(ctx context.Context, directions bool) {
 	s.seedFleetSessionViews(ctx)
+	s.pubMu.build.Lock()
+	snap := s.buildSnapshot(ctx)
 	s.pubMu.Lock()
-	snap := s.snapshot(ctx)
+	snap = s.addSnapshotCards(ctx, snap)
 	s.seq++
 	snap.Epoch, snap.Seq, snap.At = s.epoch, s.seq, time.Now().UTC()
 	finishFleet := s.fleetKeepSnapshot(snap)
@@ -1481,6 +1478,7 @@ func (s *Service) publishSnapshot(ctx context.Context, directions bool) {
 	}
 	_, err := s.currentHub().Snapshot(ctx, snap)
 	s.pubMu.Unlock()
+	s.pubMu.build.Unlock()
 	if err != nil && !errors.Is(err, ErrStaleSnapshot) {
 		s.logf("assistant: snapshot: %v", err)
 	}
@@ -1547,8 +1545,8 @@ func (s *Service) seedBookSessionViews(ctx context.Context, cfg Settings) (map[s
 	return views, view, titles, partial
 }
 
-// snapshot is what the assistant shows now; parts that could not be read are left out and the snapshot is partial.
-func (s *Service) snapshot(ctx context.Context) Snapshot {
+// buildSnapshot reads the non-card parts; unreadable parts are left out of a partial snapshot.
+func (s *Service) buildSnapshot(ctx context.Context) Snapshot {
 	cfg := s.settings(ctx)
 	views, view, titles, partial := s.seedBookSessionViews(ctx, cfg)
 	snap := Snapshot{Partial: partial, TasksKernel: true}
@@ -1606,10 +1604,6 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 	s.kernel.Snapshot(ctx, &snap) // the modules' parts (the Inbox's), before snap.Work: fleetKeepSnapshot reads both
 	snap.Work = s.workReport(ctx) // before the cards: they are read back with it
 	snap.Partial = snap.Partial || snap.Work == nil
-	snap.Interactions = append(s.pendingQuestions(), s.workCards()...)
-	reviewInteractions, reviewOK := s.sessionReviewInteractions(ctx)
-	snap.Interactions = append(snap.Interactions, reviewInteractions...)
-	snap.Partial = snap.Partial || !reviewOK
 	snap.Sessions = make([]SessionView, 0, len(views))
 	for _, v := range views {
 		snap.Sessions = append(snap.Sessions, *v)
@@ -1618,7 +1612,13 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 	return snap
 }
 
-// ---- what the hub saw ----
+func (s *Service) addSnapshotCards(ctx context.Context, snap Snapshot) Snapshot {
+	snap.Interactions = append(s.pendingQuestions(), s.workCards()...)
+	reviews, ok := s.sessionReviewInteractions(ctx)
+	snap.Interactions = append(snap.Interactions, reviews...)
+	snap.Partial = snap.Partial || !ok
+	return snap
+}
 
 // UserSpoke: the user is talking in the conversation again: back in the list, and it works for them, not for a chain
 // of conversations.

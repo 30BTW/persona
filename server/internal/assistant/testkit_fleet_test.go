@@ -985,7 +985,6 @@ func (o *fleetOver) UpdateTaskPlan(ctx context.Context, id, from, to string, tas
 	return o.fleetMem.UpdateTaskPlan(ctx, id, from, to, tasks, at)
 }
 
-// fleetTest is a manager with the fleet on: s, its devices d, its hub f, its store st.
 type fleetTest struct {
 	t      *testing.T
 	s      *Service
@@ -993,6 +992,10 @@ type fleetTest struct {
 	f      *fakeHub
 	st     *fleetMem
 	cancel context.CancelFunc
+}
+
+func (s *Service) snapshot(ctx context.Context) Snapshot {
+	return s.addSnapshotCards(ctx, s.buildSnapshot(ctx))
 }
 
 func (s *Service) fleetTakeSnapshot(snap Snapshot) {
@@ -1012,7 +1015,6 @@ func newFleetTest(t *testing.T, modulesOff ...string) *fleetTest {
 	return &fleetTest{t: t, s: s, d: d, f: f, st: st}
 }
 
-// newFleetTestNoStore is newFleetTest without a database.
 func newFleetTestNoStore(t *testing.T) *fleetTest {
 	t.Helper()
 	f := newFakeHub()
@@ -1021,8 +1023,6 @@ func newFleetTestNoStore(t *testing.T) *fleetTest {
 	s := New(Options{Hub: f, Logf: testLogf(t), Devices: d})
 	return &fleetTest{t: t, s: s, d: d, f: f}
 }
-
-// event is a node's event on machine as the devices hand it over.
 func (ft *fleetTest) event(machine, name string, params any) bool {
 	b, _ := json.Marshal(params)
 	return ft.s.NodeEvent(machine, name, b)
