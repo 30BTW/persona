@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -50,7 +51,9 @@ const (
 
 // interactionCard is the card asking ix, with the app's choices; v is what the core says of it (Host.AskView).
 func interactionCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView) *botcard.Card {
-	c := interactionCardBody(l, ix, v)
+	open, hint := openPage(l, v)
+	c := interactionCardBody(l, ix, v, open, hint == "")
+	c.Note(hint)
 	if ix.Delegate != nil {
 		for i, link := range ix.Delegate.Links {
 			if i >= 4 {
@@ -64,7 +67,7 @@ func interactionCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView)
 	return c
 }
 
-func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView) *botcard.Card {
+func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView, open botcard.Button, public bool) *botcard.Card {
 	place, secondary := feishuAgentPlace(v)
 	place = ixTaskPlace(v, place)
 	where := botcard.EscapeMarkdown(place)
@@ -78,7 +81,6 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 		}
 		return v
 	}
-	open := openPage(v)
 	// Callback-only "more" menu for dismissing a question card. Open-conversation links are always rendered as real
 	// open_url buttons (PageBtn), never inside a callback Overflow menu.
 	dismissMenu := botcard.Overflow(val(nil),
@@ -116,7 +118,7 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 			// The submit handler needs an answer to every question, so a form clipped to the first few could never be
 			// sent: that many questions are answered in the app.
 			c.Note(i18n.T(l, "assistant-feishu_cards.questions_in_app", i18n.Args{"count": len(ix.Questions)}))
-			if open != nil {
+			if open != nil && public {
 				open["type"] = botcard.Primary
 			}
 			return safeCard(l, c.Buttons(open, dismissMenu), open)
@@ -183,17 +185,26 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 		appendVoiceLintSoftCollapsible(l, c, ix.LintReport)
 		if len(ix.Fields) > 0 {
 			if ix.CanClarify && !ix.Private {
-				// Question-only form: no Resolution.Values, Allow or Deny travels with
-				// it. Field-bearing cards keep their fields App-only but may still ask.
 				c.Form("clarify", []any{botcard.Input("question", "", i18n.T(l, "assistant-feishu_cards.question_placeholder"), false)},
 					botcard.Submit(i18n.T(l, "assistant-feishu_cards.have_question"), botcard.Default, "permission_clarify", val(map[string]any{"clarify": "1"})))
 			}
-			// A password or a code is typed in the app, never in a chat.
-			c.Note(i18n.T(l, "assistant-feishu_cards.fields_in_app"))
-			if open != nil {
-				open["type"] = botcard.Primary
+			if inlinePermissionFields(ix) {
+				var fields []any
+				for i, f := range ix.Fields {
+					input := botcard.Input("field"+strconv.Itoa(i), f.Label, f.Placeholder, false)
+					input["required"] = !f.Optional
+					fields = append(fields, input)
+				}
+				c.Form("permission", fields, botcard.Submit(i18n.T(l, "assistant-feishu_cards.allow"), botcard.Primary, "permission_allow", val(map[string]any{"allow": "1"})))
+			} else {
+				c.Note(i18n.T(l, "assistant-feishu_cards.fields_in_app"))
+				if open != nil && public {
+					open["type"] = botcard.Primary
+				}
 			}
-			return safeCard(l, c.Buttons(open), open)
+			// Denial is independent of form validation, even on the short fallback card.
+			deny := botcard.Btn(i18n.T(l, "assistant-feishu_cards.deny"), botcard.Danger, val(map[string]any{"allow": "0"}))
+			return safeCard(l, c.Buttons(deny, open), deny, open)
 		}
 		if len(ix.SenderOptions) > 0 || ix.EditableText != "" || ix.HasVoiceLintHardBlocks() {
 			renderInteractivePermission(l, c, ix, val)
@@ -262,7 +273,7 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 		// the answer controls must never be dropped by safeCard because the screen was long.
 		return screenCard(l, ix, c, open, val)
 	case proto.IxElicitation:
-		return safeCard(l, elicitationCard(l, ix, v, open), open)
+		return safeCard(l, elicitationCard(l, ix, v, open, public), open)
 	}
 	return safeCard(l, botcard.NewCard(where, botcard.Grey, "").Subtitle(secondary).Buttons(open), open)
 }
@@ -353,6 +364,12 @@ func defaultAvailableSender(ix proto.Interaction) (proto.SenderOption, bool) {
 		}
 	}
 	return proto.SenderOption{}, false
+}
+
+// A plain form must not bypass sender selection, text editing or a required acknowledgement.
+func inlinePermissionFields(ix proto.Interaction) bool {
+	return len(ix.Fields) <= maxFormQuestions && len(ix.SenderOptions) == 0 && ix.EditableText == "" &&
+		!ix.HasVoiceLintHardBlocks() && channel.CanSubmitPermissionFields(channel.Feishu, ix)
 }
 
 // permissionAlwaysLabel returns the "Always allow" button label when the interaction supports it,
@@ -741,8 +758,8 @@ func rebuildCard(header *botcard.Card) *botcard.Card {
 }
 
 // safeCard returns c, or, when it would still be too big for Feishu after the clipping above, a short card that sends
-// the owner to the app (with the open button, if any).
-func safeCard(l i18n.Lang, c *botcard.Card, open botcard.Button) *botcard.Card {
+// the owner to the app and keeps only actions that are safe without the full request.
+func safeCard(l i18n.Lang, c *botcard.Card, fallbackButtons ...botcard.Button) *botcard.Card {
 	if len(c.JSON()) <= maxCardJSONBytes {
 		return c
 	}
@@ -752,10 +769,7 @@ func safeCard(l i18n.Lang, c *botcard.Card, open botcard.Button) *botcard.Card {
 	}
 	fallback := botcard.NewCard(title, botcard.Orange, "")
 	fallback.Note(i18n.T(l, "assistant-feishu_cards.too_long_in_app"))
-	if len(open) > 0 {
-		fallback.Buttons(open)
-	}
-	return fallback
+	return fallback.Buttons(fallbackButtons...)
 }
 
 // elicitationTarget is the link an elicitation may open and its host: an absolute http(s) URL with a host and no
@@ -778,7 +792,7 @@ var elicitationURLRe = lazyre.New(`(?i)^https?://[^/\\?#@]`)
 
 // elicitationCard is an MCP server asking to authorize (a link) or to fill in a form: what it asks on the card, its
 // link as a button; a form is filled in the app (its values may be secrets), so only its fields' names are shown.
-func elicitationCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView, open botcard.Button) *botcard.Card {
+func elicitationCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView, open botcard.Button, public bool) *botcard.Card {
 	var msg, link, host string
 	var fields []string
 	if e := ix.Elicitation; e != nil {
@@ -816,7 +830,7 @@ func elicitationCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView,
 		c.Note(i18n.T(l, "assistant-feishu_cards.elicitation_fields", i18n.Args{"fields": clip(strings.Join(fields, "、"), 200)}))
 	}
 	c.Note(i18n.T(l, "assistant-feishu_cards.elicitation_in_app"))
-	if open != nil {
+	if open != nil && public {
 		open["type"] = botcard.Primary
 	}
 	return c.Buttons(open)
@@ -1017,24 +1031,40 @@ func answeredCardOf(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView, 
 	c.Markdown("**✓ " + botcard.EscapeMarkdown(how) + "**")
 	// The conversation's page rides on the card as a link, and the button on safeCard's short card, which takes its
 	// place when this one would exceed Feishu's size budget.
-	if label, web := v.OpenLabel, v.OpenURL; web != "" && v.OpenInline {
-		c.Meta("[" + botcard.EscapeMarkdown(label) + "](" + web + ")")
+	open, hint := openPage(l, v)
+	if open != nil && v.OpenInline {
+		c.Meta("[" + botcard.EscapeMarkdown(v.OpenLabel) + "](" + v.OpenURL + ")")
 	}
-	return safeCard(l, c, openPage(v))
+	out := safeCard(l, c, open)
+	if out != c || (open != nil && v.OpenInline) {
+		out.Note(hint)
+	}
+	return out
 }
 
-// openPage is the button that opens the conversation's page; nil (Card.Buttons leaves it out) when the hub has no
-// valid whitespace-free http(s) address with a non-empty hostname.
-func openPage(v assistantwire.AskView) botcard.Button {
+var sharedCarrier = netip.MustParsePrefix("100.64.0.0/10")
+
+// openPage keeps a local network link usable on that network. Loopback would open
+// the reader's own device. Neither is a reliable way to reach Persona on a phone.
+func openPage(l i18n.Lang, v assistantwire.AskView) (botcard.Button, string) {
 	label, raw := strings.TrimSpace(v.OpenLabel), v.OpenURL
 	if label == "" || raw == "" || strings.ContainsAny(raw, " \t\r\n") {
-		return nil
+		return nil, ""
 	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return nil
+		return nil, ""
 	}
-	return botcard.PageBtn(label, raw)
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	ip, _ := netip.ParseAddr(host)
+	ip = ip.WithZone("").Unmap()
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || ip.IsLoopback() || ip.IsUnspecified() {
+		return nil, i18n.T(l, "assistant-feishu_cards.open_app_directly")
+	}
+	if ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || sharedCarrier.Contains(ip) || strings.HasSuffix(host, ".local") {
+		return botcard.PageBtn(label, raw), i18n.T(l, "assistant-feishu_cards.local_link")
+	}
+	return botcard.PageBtn(label, raw), ""
 }
 
 func ixWhere(v assistantwire.AskView) string {

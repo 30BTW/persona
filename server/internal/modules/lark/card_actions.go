@@ -607,10 +607,23 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 	case ix.Kind == proto.IxPlan:
 		r.Approve, r.Feedback = &no, strings.TrimSpace(a.Form("feedback"))
 	case ix.Kind == proto.IxPermission:
-		if len(ix.Fields) > 0 {
-			return toast("warning", i18n.T(l, "assistant-feishu_cards.fill_in_app"))
-		}
 		if a.Str("allow") == "1" {
+			if len(ix.Fields) > 0 {
+				if !inlinePermissionFields(ix) || a.Str("always") == "1" {
+					return toast("warning", i18n.T(l, "assistant-feishu_cards.fill_in_app"))
+				}
+				r.Values = make(map[string]string, len(ix.Fields))
+				for i, f := range ix.Fields {
+					value := a.Form("field" + strconv.Itoa(i))
+					if strings.TrimSpace(value) == "" {
+						if f.Optional {
+							continue
+						}
+						return toast("warning", i18n.T(l, "hub-hub.fill_in", i18n.Args{"field": f.Label}))
+					}
+					r.Values[f.Key] = value
+				}
+			}
 			if strings.TrimSpace(a.Form("deny_reason")) != "" {
 				return toast("warning", i18n.T(l, "assistant-feishu_cards.deny_reason_blocks_allow"))
 			}
@@ -657,6 +670,11 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 			if r.EditedText != "" && !r.PlainAllowWithEditedText() {
 				return toast("error", i18n.T(l, "assistant-feishu_cards.edited_text_invalid"))
 			}
+		} else if len(ix.Fields) > 0 {
+			if a.Str("allow") != "0" {
+				return toast("error", i18n.T(l, "assistant-feishu_cards.unknown_action"))
+			}
+			r.Allow = &no
 		} else {
 			// Deny never carries SelectedSender, EditedText, or Always.
 			editReason, toastResp := resolvePermissionEditReason(l, a, false, false)

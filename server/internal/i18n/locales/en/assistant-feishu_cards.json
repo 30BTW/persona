@@ -35,6 +35,8 @@
   "send_back": "Send back",
   "permission_summary": "Needs approval: {tool}",
   "fields_in_app": "This step needs details filled in in the app; it can't be approved in Lark.",
+  "open_app_directly": "Open the Persona app directly on your phone or computer.",
+  "local_link": "This link requires access to your private network. Elsewhere, open the Persona app directly.",
   "questions_in_app": "{count} questions are too many for a Lark card. Answer them in the app.",
   "too_long_in_app": "Too long for a Lark card. See and answer it in the app.",
   "allow": "Allow",

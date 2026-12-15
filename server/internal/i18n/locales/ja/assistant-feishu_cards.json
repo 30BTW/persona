@@ -35,6 +35,8 @@
   "send_back": "差し戻す",
   "permission_summary": "承認が必要：{tool}",
   "fields_in_app": "このステップはAppで入力が必要なため、Larkでは承認できません。",
+  "open_app_directly": "スマートフォンまたはパソコンでPersonaアプリを直接開いてください。",
+  "local_link": "このリンクはプライベートネットワーク内でのみ使えます。外出先ではPersonaアプリを直接開いてください。",
   "questions_in_app": "質問が {count} 件あり、Larkカードに収まりません。Appで回答してください。",
   "too_long_in_app": "長すぎてLarkカードに収まりません。Appで確認・操作してください。",
   "allow": "許可",

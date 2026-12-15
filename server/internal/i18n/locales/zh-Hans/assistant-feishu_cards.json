@@ -35,6 +35,8 @@
   "send_back": "打回修改",
   "permission_summary": "要你批准：{tool}",
   "fields_in_app": "这一步要在 App 里填写内容，飞书里不能批准。",
+  "open_app_directly": "请直接打开手机或电脑上的 Persona App。",
+  "local_link": "此链接需要连接到内网。在外网时，请直接打开 Persona App。",
   "questions_in_app": "一共 {count} 个问题，飞书卡片放不下，请到 App 里回答。",
   "too_long_in_app": "内容太长，飞书卡片放不下，请到 App 里查看和操作。",
   "allow": "允许",

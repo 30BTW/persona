@@ -193,7 +193,8 @@ func TestAskCardIsLaidOutFromTheView(t *testing.T) {
 		t.Errorf("an address a Markdown link cannot hold is linked: %s", done)
 	}
 	v.OpenLabel, v.OpenURL = "", ""
-	if js := interactionCard(i18n.Lang("en"), ix, v).JSON(); strings.Contains(js, "hub.example") || openPage(v) != nil {
+	open, _ := openPage(i18n.En, v)
+	if js := interactionCard(i18n.Lang("en"), ix, v).JSON(); strings.Contains(js, "hub.example") || open != nil {
 		t.Errorf("a card without a page has a link: %s", js)
 	}
 }
@@ -397,7 +398,7 @@ func TestInteractionCardsNeverPutURLsInOverflow(t *testing.T) {
 	} {
 		badView := validView
 		badView.OpenURL = bad
-		if openPage(badView) != nil {
+		if open, _ := openPage(i18n.En, badView); open != nil {
 			t.Errorf("openPage accepted invalid URL %q", bad)
 		}
 		js := interactionCard(i18n.En, proto.Interaction{ID: "ix_p", Kind: proto.IxPermission, ToolName: "Bash"}, badView).JSON()

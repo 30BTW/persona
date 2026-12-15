@@ -578,6 +578,25 @@ func TestSplitKeepsCodeBlocksWhole(t *testing.T) {
 	}
 }
 
+func TestCanSubmitPermissionFields(t *testing.T) {
+	ix := proto.Interaction{Kind: proto.IxPermission, Fields: []proto.Field{{Key: "project", Label: "Project"}}}
+	if !CanSubmitPermissionFields(Feishu, ix) || CanSubmitPermissionFields("other", ix) {
+		t.Fatal("ordinary fields should be available only on the supported channel")
+	}
+	ix.Private = true
+	if CanSubmitPermissionFields(Feishu, ix) {
+		t.Fatal("private interaction allowed")
+	}
+	ix.Private = false
+	for _, field := range []proto.Field{{Key: "value", Secret: true}, {Key: "password"}, {Key: "value", Label: "API key"}} {
+		mixed := ix
+		mixed.Fields = append(ix.Fields, field)
+		if CanSubmitPermissionFields(Feishu, mixed) {
+			t.Errorf("credential field allowed: %+v", field)
+		}
+	}
+}
+
 // Asked in text, answered by a reply: numbers, words, one question at a time.
 func TestAskAndReadAnswer(t *testing.T) {
 	ix := proto.Interaction{ID: "q", Kind: proto.IxQuestion, SessionTitle: "周报", Questions: []proto.Question{
