@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -103,42 +104,42 @@ type claudePeer struct {
 	fromMode string    // the class the node states in the envelope's from-mode (peerAttest); "" states none
 }
 
-// peerVoice is whose words a message to the inbox carries. Only owner is the user's own: a verified owner message
-// (owner_input), the owner's card answer or Stop (ownerDeliveryOf), under the head of prompts/agents/peer_message.
-// Everything else (an Agent's agent_send, source-attested or not, a manager's own message, an answer or Stop the owner
-// did not give) goes under the relay head of prompts/agents/peer_relay, naming from when the manager named the sender
-// (relay_from, withRelayFrom): an Agent's or Persona's words never read as the user's (#25790).
+// peerVoice is whose words a message to the inbox carries: owner (prompts/agents/peer_message) or relayed (#25790, #16407).
 type peerVoice struct {
-	owner bool
-	from  string
+	owner                                      bool
+	from, fromMachine, fromSession, executable string
 }
 
 // peerVoiceOf is the voice of the message ctx sends (peerVoice).
-func peerVoiceOf(ctx context.Context) peerVoice {
+func peerVoiceOf(ctx context.Context, exePaths ...string) peerVoice {
 	if ownerDeliveryOf(ctx) != nil {
 		return peerVoice{owner: true}
 	}
-	return peerVoice{from: relayFromOf(ctx).From}
+	r := relayMetaOf(ctx)
+	return peerVoice{from: r.held.From, fromMachine: r.machine, fromSession: r.held.FromSession, executable: nodekit.QuotedExecutable(exePaths...)}
 }
 
 type relayFromKey struct{}
+type relayMeta struct {
+	held    dialogwire.HeldSend
+	machine string
+}
 
-// withRelayFrom keeps, for a send through the inbox, who the manager says wrote the text (session.send's relay_from,
-// relay_from_runtime and relay_from_session: the conversation that called agent_send). It only names the sender in the
-// relay head (peerVoice) and on the card of a message the session holds (heldsend.go), never the owner's head, and
-// decides nothing else; the hub drops these fields from the apps' and extensions' sends.
-func withRelayFrom(ctx context.Context, from dialogwire.HeldSend) context.Context {
-	if strings.TrimSpace(from.From) == "" && from.FromSession == "" {
+// withRelayFrom keeps manager-attested sender identity for the relay head (#25790, #16407) and held cards (#25941).
+func withRelayFrom(ctx context.Context, from dialogwire.HeldSend, machine string) context.Context {
+	if strings.TrimSpace(from.From) == "" && from.FromSession == "" && machine == "" {
 		return ctx
 	}
-	return context.WithValue(ctx, relayFromKey{}, from)
+	return context.WithValue(ctx, relayFromKey{}, relayMeta{held: from, machine: machine})
+}
+
+func relayMetaOf(ctx context.Context) relayMeta {
+	r, _ := ctx.Value(relayFromKey{}).(relayMeta)
+	return r
 }
 
 // relayFromOf is who the manager says wrote the text ctx sends (withRelayFrom), zero when it said nothing.
-func relayFromOf(ctx context.Context) dialogwire.HeldSend {
-	from, _ := ctx.Value(relayFromKey{}).(dialogwire.HeldSend)
-	return from
-}
+func relayFromOf(ctx context.Context) dialogwire.HeldSend { return relayMetaOf(ctx).held }
 
 // peerOf is c's inbox, ok false when its file names none.
 func peerOf(c claudeProc) (claudePeer, bool) {
@@ -264,7 +265,7 @@ func peerMessageFor(sessionID, text, priority, fromMode, language string, voice 
 	if strings.TrimSpace(text) == "" {
 		return nil, errors.New("empty message")
 	}
-	body := prompts.RenderPeerRelay(prompts.PeerRelay{Language: language, Sender: voice.from, Text: text})
+	body := prompts.RenderPeerRelay(prompts.PeerRelay{Language: language, Sender: voice.from, ReplyMachine: voice.fromMachine, ReplySession: voice.fromSession, Executable: voice.executable, Text: text})
 	if voice.owner {
 		body = prompts.RenderPeerMessage(prompts.PeerMessage{Language: language, Text: text})
 	}

@@ -291,15 +291,10 @@ func TestShareDelegationPathBOldVsNewNodeAndReservedFieldStripping(t *testing.T)
 		t.Fatalf("resume on Path B must stay system with no ShareMode: %+v", ncRes)
 	}
 
-	// 4. stripReservedSendFields removes todo_creation_id, share_mode, share_delegation (case-insensitively).
-	body := map[string]any{
-		"text":             "hello",
-		"todo_creation_id": "todo_fake",
-		"SHARE_MODE":       "direct",
-		"Share_Delegation": map[string]any{"token": "x"},
-	}
+	// 4. stripReservedSendFields removes reserved internal fields case-insensitively.
+	body := map[string]any{"text": "hello", "todo_creation_id": "todo_fake", "SHARE_MODE": "direct", "Share_Delegation": map[string]any{"token": "x"}, "Relay_From_Machine": "m-fake"}
 	stripReservedSendFields(body)
-	for _, k := range []string{"todo_creation_id", "SHARE_MODE", "Share_Delegation"} {
+	for _, k := range []string{"todo_creation_id", "SHARE_MODE", "Share_Delegation", "Relay_From_Machine"} {
 		if _, exists := body[k]; exists {
 			t.Fatalf("stripReservedSendFields failed to remove %q", k)
 		}

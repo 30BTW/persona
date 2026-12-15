@@ -143,12 +143,10 @@ type sendOpts struct {
 	// human-input marker and drops any a caller sent). A Claude outside Persona's terminals takes it as the person's
 	// input through its tmux pane, or through Persona's plugin when it has no pane; every other message keeps its inbox.
 	OwnerInput bool `json:"owner_input"`
-	// RelayFrom: who wrote a message that is not the owner's own, as the manager names them (agent_send: the calling
-	// conversation). A Claude outside Persona's terminals is told the message came from them, not from the user
-	// (claudepeer.go peerVoice, #25790); it decides nothing else, and the hub drops it from the apps' and extensions' sends.
-	RelayFrom string `json:"relay_from"`
-	// RelayFromRuntime and RelayFromSession: that conversation's runtime, by its display name, and its session. The card
-	// of a message an outside Claude holds names them, and declining it there tells that session (heldsend.go, #25941).
+	// RelayFrom, RelayFromMachine, RelayFromRuntime and RelayFromSession: who wrote a non-owner message
+	// (agent_send); hub drops them from app/extension sends. Used for the relay head (#25790, #16407) and held cards (#25941).
+	RelayFrom        string `json:"relay_from"`
+	RelayFromMachine string `json:"relay_from_machine"`
 	RelayFromRuntime string `json:"relay_from_runtime"`
 	RelayFromSession string `json:"relay_from_session"`
 	// CompactIfFull: the assistant's agent_send (#11137): a Claude Code or Codex Agent whose context is nearly full when

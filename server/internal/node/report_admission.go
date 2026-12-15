@@ -28,6 +28,11 @@ func (n *Node) submitWorkerReport(ctx context.Context, c net.Conn, req sockReque
 		return reportRefused()
 	}
 	session := n.cliAgentCaller(req)
+	if session == "" && req.CodexThreadID == "" && c != nil {
+		if pid, err := peerPID(c); err == nil {
+			session, req.Pane = n.runtimeClaudeCaller(lineage(pid, parentPID), true), ""
+		}
+	}
 	if session == "" {
 		return reportRefused()
 	}
@@ -130,15 +135,17 @@ func (n *Node) forwardBoundReport(ctx context.Context, raw any) ([]byte, error) 
 	if json.Unmarshal(r.Args, &a) != nil {
 		return json.Marshal(reportRefused())
 	}
-	// A completed worker may have exited before reconnect. Only its
-	// persisted task binding can stand in for a missing live registry row.
+	// A completed worker may have exited before reconnect: only its persisted task binding stands in for a missing row.
 	if a.Todo != "" {
 		if current := n.reportTodo(r.SessionID); current == "" {
 			return nil, errors.New("worker task binding is not available")
 		} else if current != a.Todo {
 			return json.Marshal(reportRefused())
 		}
-		if session == "" {
+		session = cmp.Or(session, r.SessionID)
+	}
+	if session == "" && r.Pane == "" && r.CodexThreadID == "" {
+		if _, ok := n.outsideClaude(r.SessionID); ok {
 			session = r.SessionID
 		}
 	}

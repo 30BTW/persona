@@ -498,7 +498,7 @@ func (n *Node) sendOutsidePriority(ctx context.Context, id, text string, images 
 		return false, nil
 	}
 	p.fromMode = n.peerAttest(ctx, c, id)
-	p.voice = peerVoiceOf(ctx) // only the owner's own words read as the user's (#25790)
+	p.voice = peerVoiceOf(ctx, n.bin, n.exe) // only the owner's own words read as the user's (#25790, #16407)
 	err = peerSendAt(ctx, p, id, text, priority)
 	var pe *errPeer
 	if asPeer(err, &pe) {
