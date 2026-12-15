@@ -45,16 +45,17 @@ const DIRECTION_DROP_LINE = {
 } as const;
 
 type DirectionDrop = { from: string; over: string | null; after: boolean };
-type DragHeaderProps = {
+export type DirectionDragHeaderProps = {
   draggable: true;
   onDragStart: (e: React.DragEvent<HTMLElement>) => void;
   onDragEnd: () => void;
 };
+type DragHeaderProps = DirectionDragHeaderProps;
 
 /** The grip that makes a reorderable pinned direction's whole-header drag discoverable. Decorative on purpose: the
  *  header itself is the drag surface and its ⋯ menu carries labeled Move up / Move down actions for keyboards and
  *  screen readers; styles.css floats this in the indent gutter, hidden until hover/focus on precise pointers. */
-function DirectionDragGrip() {
+export function DirectionDragGrip() {
   return <span aria-hidden className="direction-drag-grip"><Icon name="grip" size={12} /></span>;
 }
 
@@ -88,6 +89,8 @@ type Props = {
   features?: readonly string[];
   /** Drag handlers bound strictly to the direction header row so expanded subtree rows cannot trigger a reorder. */
   dragHeaderProps?: DragHeaderProps;
+  /** Reserve the leading disclosure slot even when this direction currently has no expandable tree node. */
+  reserveSlot?: boolean;
   /** Filters out filed sessions already displayed in the top-level Pinned section of this sidebar container. */
   isHiddenFiledSession?: (filed: Pick<DirectionFiledSession, "machine_id" | "session_id" | "assistant">) => boolean;
 };
@@ -103,13 +106,13 @@ function StoreSidebarDirectionRow(p: Omit<Props, "directionTree">) {
   return <SidebarDirectionRowInner directionTree={directionTree ?? null} {...p} />;
 }
 
-function SidebarDirectionRowInner({ id, row, directionTree, agentSessions, dragHeaderProps, ...p }: Omit<Props, "directionTree"> & { directionTree: DirectionTree | null }) {
+function SidebarDirectionRowInner({ id, row, directionTree, agentSessions, dragHeaderProps, reserveSlot, ...p }: Omit<Props, "directionTree"> & { directionTree: DirectionTree | null }) {
   const node = useMemo(() => directionTree?.directions.find((d) => d.id === id && !d.secretary), [directionTree, id]);
   if (!node) {
-    const content = typeof row === "function" ? row(null) : row;
+    const content = typeof row === "function" ? row(reserveSlot ? CONVERSATION_SPACER : null) : row;
     return dragHeaderProps ? <div data-direction-drag-handle={id} {...dragHeaderProps}><DirectionDragGrip />{content}</div> : <>{content}</>;
   }
-  return <DirectionTasks key={id} id={id} row={row} node={node} agentSessions={agentSessions} dragHeaderProps={dragHeaderProps} {...p} />;
+  return <DirectionTasks key={id} id={id} row={row} node={node} agentSessions={agentSessions} dragHeaderProps={dragHeaderProps} reserveSlot={reserveSlot} {...p} />;
 }
 
 type MainChatTasksProps = Pick<Props, "row" | "reg" | "hover" | "go" | "onNavigate" | "isHiddenFiledSession">;
@@ -171,6 +174,10 @@ export type SidebarDirectionsSectionProps = {
   maxVisible?: number;
   /** Browser-local fold key for whole-section collapse (defaults to `"directions"`). */
   foldKey?: string;
+  /** Section container marker (`"directions"` default; `"pinned"` sets `data-pinned-conversations` for unified Pinned). */
+  dataAttr?: "directions" | "pinned";
+  /** Optional custom item renderer (used by orthogonal Pinned to mix direction rows and ordinary pinned chats with shared drag-and-drop). */
+  renderItem?: (entry: SidebarDirectionEntry, dragHeaderProps?: DirectionDragHeaderProps) => React.ReactNode;
 };
 
 /** Controlled pinned-directions section reusable across default sidebar and web_shells hosts. */
@@ -192,6 +199,8 @@ export function SidebarDirectionsSection({
   counts,
   maxVisible,
   foldKey = DIRECTIONS_FOLD_KEY,
+  dataAttr = "directions",
+  renderItem,
 }: SidebarDirectionsSectionProps) {
   const storedMaxVisible = useDirectionsMaxVisible();
   const effectiveMaxVisible = maxVisible ?? storedMaxVisible;
@@ -242,7 +251,7 @@ export function SidebarDirectionsSection({
     ? <StateTally chats counts={sectionCounts} />
     : undefined;
   return (
-    <div data-directions-section="">
+    <div {...(dataAttr === "pinned" ? { "data-pinned-conversations": "" } : { "data-directions-section": "" })}>
       <SubHeading label={label} folded={sectionFolded} onToggle={toggleSection} tally={sectionTally} />
       <Collapse open={!sectionFolded} sidebarFold>
         <div
@@ -265,7 +274,7 @@ export function SidebarDirectionsSection({
             const rowProps = {
               id: d.id,
               name: nameOf(d),
-              row: renderRow(d),
+              row: renderItem ? null : renderRow(d),
               reg,
               hover,
               go,
@@ -275,7 +284,7 @@ export function SidebarDirectionsSection({
               features,
               isHiddenFiledSession,
             };
-            if (!canReorder) return <SidebarDirectionRow key={d.id} {...rowProps} />;
+            if (!canReorder) return renderItem ? <div key={d.id}>{renderItem(d)}</div> : <SidebarDirectionRow key={d.id} {...rowProps} />;
             const dragging = activeDrop?.from === d.id;
             const line = activeDrop && activeDrop.over === d.id && activeDrop.from !== d.id
               ? (activeDrop.after ? "after" : "before")
@@ -346,7 +355,7 @@ export function SidebarDirectionsSection({
                     style={{ ...DIRECTION_DROP_LINE, [line === "after" ? "bottom" : "top"]: -1.5 }}
                   />
                 )}
-                <SidebarDirectionRow {...rowProps} dragHeaderProps={dragHeaderProps} />
+                {renderItem ? renderItem(d, dragHeaderProps) : <SidebarDirectionRow {...rowProps} dragHeaderProps={dragHeaderProps} />}
               </div>
             );
           })}
@@ -390,7 +399,7 @@ function StoreDirectionTasks(p: DirectionTasksProps) {
   return <DirectionTasksView agentSessions={agentSessions} {...p} />;
 }
 
-const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, node, reg, hover, go, onNavigate, agentSessions, features, dragHeaderProps, isHiddenFiledSession, mode = "pinned" }: DirectionTasksProps & { agentSessions: readonly Session[] }) {
+const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, node, reg, hover, go, onNavigate, agentSessions, features, dragHeaderProps, reserveSlot, isHiddenFiledSession, mode = "pinned" }: DirectionTasksProps & { agentSessions: readonly Session[] }) {
   // only the saved fold (or folded): an open agent under it does not unfold it. Its rows are copies of the Agents list's,
   // which owns the open row (highlight, scroll to it): these register under their own keys and are never the open one
   const [folded, toggle] = useFolded(`direction:${id}`, true);
@@ -424,10 +433,10 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
     <button type="button" data-ui-placement={NAV_CONVERSATION_DIRECTION_TODOS} data-conversation-slot={unified ? "disclosure" : undefined} aria-expanded={!folded} aria-controls={unified && !folded ? panelId : undefined} aria-label={foldLabel} title={foldLabel} onClick={toggle} className={chevron}>
       <SidebarFoldChevron open={!folded} size={9} className="opacity-80 transition-transform group-hover/chevron:opacity-100" />
     </button>
-  ) : (
+  ) : reserveSlot !== false ? (
     // nothing to open: the name stays in the column of the others
     <span aria-hidden className={cx(chevron, "invisible")} />
-  );
+  ) : null;
   const header = drawRow(row, disclosure);
   return (
     <div data-direction={id} className="sidebar-direction">

@@ -27,5 +27,19 @@
   "move_to_other": "別の方向へ移動…",
   "remove_from_direction": "方向から外す",
   "show_all": "全 {count} 件を表示",
-  "show_first": "最初の {count} 件を表示"
+  "show_first": "最初の {count} 件を表示",
+  "assign_title": "方向設定",
+  "assign_role_group": "チャット方向の分類",
+  "assign_standalone": "独立したチャット",
+  "assign_standalone_desc": "方向にもせず、どの方向にも属さない通常のチャットとして扱います。",
+  "assign_filed": "既存の方向にまとめる",
+  "assign_filed_desc": "既存の方向の下に整理し、自動アーカイブを防ぎます。",
+  "assign_search_placeholder": "方向を絞り込む",
+  "assign_direction": "独立した方向にする",
+  "assign_direction_desc": "このチャットを方向にし、独自のタスクと関連セッションを追跡します。",
+  "assign_direction_confirm_detail": "方向にすると、このチャットが始めたタスクを単独で追跡し、既定でピン留めされます。方向を終了せずにいつでもピン留めを外せます。",
+  "assign_make_action": "方向にする",
+  "assign_active_title": "現在の方向",
+  "assign_active_desc": "配下のタスクと関連セッションを監督しています。ピン留めの有無は方向に影響しません。",
+  "assign_end_confirm_detail": "このチャットは方向ではなくなります。進行中のタスクはメインチャットの監督への引き継ぎを試みます。終了や削除はされず、現在のピン留め状態も維持されます。"
 }

@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../i18n";
 import { useCloseOnBack } from "../../lib/back-close";
 import { autoOrigin, matchesOrigin, PRIMARY_ORIGIN_FILTERS, primaryOriginLabel, type OriginFilter } from "../../lib/conversation-origins";
-import { resolveSidebarPinnedConversations } from "../../lib/assistant-conversation-pins";
+import { conversationPinsOrthogonal, resolveSidebarPinnedConversations } from "../../lib/assistant-conversation-pins";
 import { conversationTitle, groupByDay } from "../../lib/conversations";
 import { sidebarLeaders } from "../sidebar-persona-order";
 import { activityOf, shortTime } from "../../lib/format";
@@ -58,8 +58,13 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
   const [query, setQuery] = useState("");
   const [composingSearch, setComposingSearch] = useState(false);
   const [filter, setFilter] = useState<OriginFilter>("all");
+  const [directionsOnly, setDirectionsOnly] = useState(false);
   const [at, setAt] = useState(0);
   const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number; origin: string } | null>(null);
+  const orthogonal = conversationPinsOrthogonal(assistant);
+  const leaderIds = useMemo(() => sidebarLeaders(assistant), [assistant]);
+  const leaderSet = useMemo(() => new Set(leaderIds), [leaderIds]);
+  const hasDirections = useMemo(() => chats.some((s) => leaderSet.has(s.session_id)), [chats, leaderSet]);
   useCloseOnBack(open, onClose);
   // closed, it stays on screen while it goes back toward its row (useExit), then leaves the page
   const { mounted, leaving } = useExit(open, OUT_MS, () => [panel.current?.animate(OUT, { duration: OUT_MS, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" })]);
@@ -71,25 +76,28 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
     opener.current?.focus({ preventScroll: true });
   });
 
-  // Filter first, then separate Directions and server-backed Pinned chats ahead of date groups.
+  // Filter first, then separate Pinned (and legacy Directions) ahead of date groups.
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
     const shown = chats.filter((s) => (!originFilters || matchesOrigin(s, filter, background))
+      && (!orthogonal || !directionsOnly || leaderSet.has(s.session_id))
       && (!q || `${conversationTitle(s)}\n${s.last_text ?? ""}`.toLowerCase().includes(q)));
     const byId = new Map(shown.map((s) => [s.session_id, s]));
-    const leaderIds = sidebarLeaders(assistant);
-    const directions = leaderIds.flatMap((id) => {
-      const chat = byId.get(id);
-      if (!chat) return [];
-      byId.delete(id);
-      return [chat];
-    });
+    const directions = orthogonal
+      ? []
+      : leaderIds.flatMap((id) => {
+          const chat = byId.get(id);
+          if (!chat) return [];
+          byId.delete(id);
+          return [chat];
+        });
     const pinned = resolveSidebarPinnedConversations({
       pins: assistant?.pinned_conversations,
       main: assistant?.main,
       backgroundSupervisor: assistant?.background_supervisor,
       leaders: leaderIds,
       conversations: [...byId.values()],
+      orthogonal,
     });
     for (const chat of pinned) byId.delete(chat.session_id);
     const days = groupByDay([...byId.values()], new Date());
@@ -98,7 +106,7 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
     if (pinned.length) out.push({ title: t("sidebar.pinned_section"), items: pinned });
     out.push(...days);
     return out;
-  }, [chats, query, originFilters, filter, background, assistant]);
+  }, [chats, query, originFilters, filter, background, assistant, orthogonal, directionsOnly, leaderIds, leaderSet]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
   useLayoutEffect(() => {
@@ -112,6 +120,7 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
     setPlace({ left: Math.min(side.right + GAP, innerWidth - WIDTH - 8), top, maxHeight: innerHeight - top - 8, origin });
     setQuery("");
     setComposingSearch(false);
+    setDirectionsOnly(false);
     setAt(0);
   }, [open, anchor]);
   // the search field takes the keys once the panel is there: on its first open it is drawn only after `place` is set
@@ -206,9 +215,20 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
           )}
         </label>
       </div>
-      {originFilters && (
+      {(originFilters || (orthogonal && hasDirections)) && (
         <div role="group" aria-label={t("assistant-conversations.origin_filter")} className="flex flex-wrap gap-1.5 px-2 pb-1">
-          {PRIMARY_ORIGIN_FILTERS.map((f) => <Chip key={f} on={f === filter} onClick={() => { setFilter(f); setAt(0); }}>{primaryOriginLabel(f)}</Chip>)}
+          {originFilters && PRIMARY_ORIGIN_FILTERS.map((f) => <Chip key={f} on={f === filter} onClick={() => { setFilter(f); setAt(0); }}>{primaryOriginLabel(f)}</Chip>)}
+          {orthogonal && hasDirections && (
+            <Chip
+              on={directionsOnly}
+              onClick={() => { setDirectionsOnly((v) => !v); setAt(0); }}
+            >
+              <span data-all-chats-directions-filter="" className="inline-flex items-center gap-1">
+                <Icon name="target" size={11} stroke={2} />
+                {t("assistant-history.directions_only")}
+              </span>
+            </Chip>
+          )}
         </div>
       )}
       <div role="listbox" aria-label={t("sidebar.all_chats")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
@@ -244,6 +264,16 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, acti
                     <StatusMark state={st === "working" || st === "unread" || st === "needs_you" ? st : "idle"} />
                   </span>
                   <span className={cx("min-w-0 flex-1 truncate", st === "needs_you" || st === "unread" ? "font-medium" : undefined)}>{conversationTitle(s)}</span>
+                  {orthogonal && leaderSet.has(s.session_id) && (
+                    <span
+                      data-direction-indicator=""
+                      title={t("sidebar.direction_badge")}
+                      aria-label={t("sidebar.direction_badge")}
+                      className="inline-flex shrink-0 items-center text-ink-3"
+                    >
+                      <Icon name="target" size={12} stroke={1.9} />
+                    </span>
+                  )}
                   {origin && <OriginMark origin={origin} size={16} session={s} />}
                   {isSwitchedMachine(s, assistantMachine) && (
                     <span

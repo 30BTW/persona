@@ -16,6 +16,7 @@ import { timeMs } from "./times";
 import type { Session } from "./types";
 
 export const DIRECTIONS_FOLD_KEY = "directions";
+const PINNED_ORDER_PREFIX = "persona.sidebar-pinned-order:";
 export const DIRECTIONS_MAX_VISIBLE_KEY = "persona.sidebar-directions-max-visible";
 export const DIRECTIONS_MAX_VISIBLE_DEFAULT = 0;
 export const DIRECTIONS_MAX_VISIBLE_PRESETS = [0, 3, 5, 8, 10] as const;
@@ -77,6 +78,49 @@ export function resetDirectionsMaxVisible(): number {
 
 export function useDirectionsMaxVisible(): number {
   return useSyncExternalStore(subscribe, getDirectionsMaxVisible, () => DIRECTIONS_MAX_VISIBLE_DEFAULT);
+}
+
+const NO_PIN_ORDER: readonly string[] = [];
+const pinOrderListeners = new Set<() => void>();
+let pinOrderCache: { key: string; raw: string | null; value: readonly string[] } = { key: "", raw: null, value: NO_PIN_ORDER };
+const notifyPinOrder = () => {
+  pinOrderCache = { key: "", raw: null, value: NO_PIN_ORDER };
+  pinOrderListeners.forEach((l) => l());
+};
+const subscribePinOrder = (l: () => void) => (pinOrderListeners.add(l), () => void pinOrderListeners.delete(l));
+export const PINNED_ORDER_EVENT = "persona:pinned-order";
+export const pinnedOrderKey = (manager?: string) => `${PINNED_ORDER_PREFIX}${manager?.trim() || "default"}`;
+
+function readPinOrder(manager?: string): readonly string[] {
+  const key = pinnedOrderKey(manager);
+  let raw: string | null = null;
+  try { raw = localStorage.getItem(key); } catch {}
+  if (pinOrderCache.key === key && pinOrderCache.raw === raw) return pinOrderCache.value;
+  let value: readonly string[] = NO_PIN_ORDER;
+  if (raw) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) value = [...new Set(parsed.filter((x): x is string => typeof x === "string" && Boolean(x.trim())).map((x) => x.trim()))];
+    } catch {}
+  }
+  pinOrderCache = { key, raw, value: value.length ? value : NO_PIN_ORDER };
+  return pinOrderCache.value;
+}
+
+export function usePinnedOrder(manager?: string, enabled = true): readonly string[] {
+  return useSyncExternalStore(
+    enabled ? subscribePinOrder : () => () => {},
+    () => (enabled ? readPinOrder(manager) : NO_PIN_ORDER),
+    () => NO_PIN_ORDER,
+  );
+}
+
+/** Applies a browser-local manual order to pinned rows; newly pinned items from the Hub stay at the top. */
+export function applyPinnedOrder<T extends { session_id: string }>(items: readonly T[], savedOrder: readonly string[]): T[] {
+  if (!savedOrder.length || items.length < 2) return [...items];
+  const byId = new Map(items.map((item) => [item.session_id, item]));
+  const known = new Set(savedOrder);
+  return [...items.filter((item) => !known.has(item.session_id)), ...savedOrder.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []))];
 }
 
 /** Row key used by the sidebar highlight/selection state for a direction entry. */
@@ -247,7 +291,7 @@ export function useOrderedSidebarDirections(
   }, [recentMode, timeSortActive, directions, stabilized, exactActivity, liveActivity]);
 }
 
-// Sync across browser tabs (including storage.clear(), where e.key === null).
+// Sync across browser tabs (including storage.clear(), where e.key === null) and lazy local saves.
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (e) => {
     if (e.key === null || e.key === DIRECTIONS_MAX_VISIBLE_KEY) {
@@ -255,5 +299,7 @@ if (typeof window !== "undefined") {
       cached = { raw: null, value: DIRECTIONS_MAX_VISIBLE_DEFAULT };
       notify();
     }
+    if (e.key === null || e.key.startsWith(PINNED_ORDER_PREFIX)) notifyPinOrder();
   });
+  window.addEventListener(PINNED_ORDER_EVENT, notifyPinOrder);
 }

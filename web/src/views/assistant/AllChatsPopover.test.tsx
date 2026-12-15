@@ -142,6 +142,50 @@ describe("All Persona chats beside the sidebar", () => {
     expect(panel()!.querySelector('[role="group"]')?.getAttribute("aria-label")).not.toBe(t("sidebar.pinned_section"));
   });
 
+  it("unifies Pinned + date groups and offers a Directions-only filter chip in orthogonal mode (#32533)", async () => {
+    await initI18n("en");
+    getState().assistant = {
+      machine_id: "m1",
+      leaders: ["dir-pinned", "dir-unpinned"],
+      pinned_conversations: [
+        { conversation_id: "dir-pinned", machine_id: "m1" },
+        { conversation_id: "pin-plain", machine_id: "m1" },
+      ],
+      conversation_pins_supported: true,
+      conversation_pins_orthogonal: true,
+    } as NonNullable<ReturnType<typeof getState>["assistant"]>;
+    draw(true, vi.fn(), [
+      chat("dir-pinned", "Release Rollout", { updated_at: "2026-12-07T10:00:00Z" }),
+      chat("dir-unpinned", "Quarterly Ops", { updated_at: "2026-12-08T10:00:00Z" }),
+      chat("pin-plain", "Reading List", { updated_at: "2026-12-06T10:00:00Z" }),
+      chat("plain-recent", "Quick Note", { updated_at: "2026-12-09T10:00:00Z" }),
+    ]);
+
+    // No standalone Directions group in orthogonal mode; first group is Pinned containing both dir-pinned and pin-plain.
+    const groups = [...panel()!.querySelectorAll<HTMLElement>('[role="listbox"] [role="group"]')];
+    expect(groups.map((g) => g.getAttribute("aria-label"))).not.toContain(t("sidebar.directions"));
+    expect(groups[0].getAttribute("aria-label")).toBe(t("sidebar.pinned_section"));
+    expect(options(groups[0]).map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Release Rollout"),
+      expect.stringContaining("Reading List"),
+    ]);
+    // Both pinned and unpinned directions carry the subtle direction indicator.
+    expect(panel()!.querySelectorAll("[data-direction-indicator]")).toHaveLength(2);
+
+    // Toggle Directions-only filter chip: keeps only pinned + unpinned directions.
+    const filterChip = panel()!.querySelector<HTMLElement>("[data-all-chats-directions-filter]")!.closest("button")!;
+    expect(filterChip).not.toBeNull();
+    act(() => { filterChip.click(); });
+    expect(options().map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Release Rollout"),
+      expect.stringContaining("Quarterly Ops"),
+    ]);
+
+    // Toggle off restores all 4 chats.
+    act(() => { filterChip.click(); });
+    expect(options()).toHaveLength(4);
+  });
+
   it.each([
     ["en", "Search titles or last messages", "Clear search", "Directions", "Pinned"],
     ["zh-Hans", "搜索标题或最新消息", "清除搜索", "方向", "置顶"],

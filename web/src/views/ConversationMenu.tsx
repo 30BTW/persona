@@ -102,10 +102,14 @@ export interface ConversationMenuOptions {
   pinned?: boolean;
   canPin?: boolean;
   canConvertToPin?: boolean;
+  /** True when the Hub advertises `conversation_pins_orthogonal` (unified Pin + Direction… menu, #32533). */
+  orthogonalPins?: boolean;
   builtIn?: boolean;
   canDelete?: boolean;
   onDelete?: () => void;
   onMoveToDirection?: () => void;
+  /** Opens the unified 3-state Direction assignment dialog in orthogonal mode (#32533). */
+  onManageDirection?: () => void;
   canCompact?: boolean;
   canClearMain?: boolean;
   canNewMain?: boolean;

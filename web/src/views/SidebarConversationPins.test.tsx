@@ -67,6 +67,7 @@ let root: Root;
 let leaders: string[];
 let pinnedConversations: ConversationPin[];
 let pinsSupported: boolean;
+let pinsOrthogonal: boolean;
 let conversations: Session[];
 let directionTree: { directions: unknown[] };
 
@@ -95,6 +96,7 @@ beforeEach(async () => {
   leaders = [];
   pinnedConversations = [];
   pinsSupported = true;
+  pinsOrthogonal = false;
   conversations = [
     chat("main", 0),
     chat("dir-1", 30, { title: "Release Direction" }),
@@ -117,6 +119,7 @@ beforeEach(async () => {
           leaders,
           pinned_conversations: pinnedConversations,
           conversation_pins_supported: pinsSupported,
+          conversation_pins_orthogonal: pinsOrthogonal,
           conversations,
         });
       }
@@ -236,5 +239,93 @@ describe("Sidebar decoupled Directions & Pinned sections (#31269)", () => {
     await vi.waitFor(() => {
       expect(pinnedContainer()?.querySelector('a[href="/persona/pin-old"]')).not.toBeNull();
     });
+  });
+
+  it("renders unified 2-section Pinned + Recent with direction indicators and disclosure trees in both sections when orthogonal (#32533)", async () => {
+    pinsOrthogonal = true;
+    leaders = ["dir-1", "dir-unpinned"];
+    conversations = [
+      chat("main", 0),
+      chat("dir-1", 30, { title: "Release Direction" }),
+      chat("dir-unpinned", 2, { title: "Design System Direction" }),
+      chat("pin-old", 900, { title: "Pinned Travel Notes" }),
+      chat("r1", 1, { title: "Quick Question" }),
+    ];
+    pinnedConversations = [
+      { conversation_id: "dir-1", machine_id: "hub" },
+      { conversation_id: "pin-old", machine_id: "hub" },
+    ];
+    localStorage.setItem("fold:direction:dir-1", "0");
+    localStorage.setItem("fold:direction:dir-unpinned", "0");
+    directionTree = {
+      directions: [
+        {
+          id: "dir-1",
+          name: "Release Direction",
+          counts: { working: 1, needs_you: 0, stuck: 0, review: 0 },
+          running: true,
+          tasks: [{ id: "todo-pinned", title: "Cut release tag", state: "working", agents: [] }],
+          sessions: [],
+        },
+        {
+          id: "dir-unpinned",
+          name: "Design System Direction",
+          counts: { working: 0, needs_you: 0, stuck: 0, review: 0 },
+          running: false,
+          tasks: [{ id: "todo-recent", title: "Audit sidebar contrast", state: "waiting", agents: [] }],
+          sessions: [],
+        },
+      ],
+    };
+
+    await renderSidebar();
+
+    const box = pinnedContainer()!;
+    expect(box).not.toBeNull();
+    // Single Pinned section (no standalone Directions heading).
+    expect(box.textContent).toContain(t("sidebar.pinned_section"));
+    expect(box.textContent).not.toContain(t("sidebar.directions"));
+    expect(box.querySelector("[data-pinned-conversations]")).not.toBeNull();
+    expect(box.querySelector("[data-directions-section]")).toBeNull();
+
+    // Pinned contains both the pinned direction and the pinned ordinary chat.
+    expect(box.querySelector('a[href="/persona/dir-1"]')).not.toBeNull();
+    expect(box.querySelector('a[href="/persona/pin-old"]')).not.toBeNull();
+    // Unpinned direction sits in Recent (not inside Pinned), still keeping its direction indicator and disclosure tree!
+    expect(box.querySelector('a[href="/persona/dir-unpinned"]')).toBeNull();
+    const recentSection = host.querySelector<HTMLElement>('[data-ui-placement="core/navigation.conversation-recent-section"]')!;
+    expect(recentSection.querySelector('a[href="/persona/dir-unpinned"]')).not.toBeNull();
+
+    // Both pinned and unpinned directions show their direction indicator and expanded task trees.
+    expect(box.querySelectorAll("[data-direction-indicator]")).toHaveLength(1);
+    expect(recentSection.querySelectorAll("[data-direction-indicator]")).toHaveLength(1);
+    expect(host.querySelector('a[href="/todos?id=todo-pinned"]')).not.toBeNull();
+    expect(host.querySelector('a[href="/todos?id=todo-recent"]')).not.toBeNull();
+
+    // Every conversation renders at most once across the entire sidebar.
+    expect(personaRowHrefs().filter((h) => h === "/persona/dir-1")).toHaveLength(1);
+    expect(personaRowHrefs().filter((h) => h === "/persona/dir-unpinned")).toHaveLength(1);
+    expect(personaRowHrefs().filter((h) => h === "/persona/pin-old")).toHaveLength(1);
+
+    // Drag-and-drop reorder in mixed Pinned swaps pin-old before dir-1.
+    const dragItems = [...box.querySelectorAll<HTMLElement>("[data-direction-drag-item]")];
+    expect(dragItems.map((el) => el.getAttribute("data-direction-drag-item"))).toEqual(["dir-1", "pin-old"]);
+    const pinOldHandle = box.querySelector<HTMLElement>('[data-direction-drag-handle="pin-old"]')!;
+    const dirItem = dragItems[0];
+    dirItem.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 240, height: 32 });
+    act(() => {
+      pinOldHandle.dispatchEvent(new Event("dragstart", { bubbles: true, cancelable: true }));
+    });
+    act(() => {
+      const over = new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: 4 });
+      dirItem.dispatchEvent(over);
+    });
+    act(() => {
+      const drop = new MouseEvent("drop", { bubbles: true, cancelable: true, clientY: 4 });
+      dirItem.dispatchEvent(drop);
+    });
+    await flush();
+    const reordered = [...box.querySelectorAll<HTMLElement>("[data-direction-drag-item]")].map((el) => el.getAttribute("data-direction-drag-item"));
+    expect(reordered).toEqual(["pin-old", "dir-1"]);
   });
 });

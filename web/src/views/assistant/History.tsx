@@ -20,8 +20,11 @@ import { manualRead } from "../../lib/manual-read";
 import { isResumed } from "../../lib/reconnect";
 import type { AssistantInfo, Session } from "../../lib/types";
 import { canConvertDirectionToPin, canPinConversation } from "../../lib/assistant-conversation-pin-actions";
-import { isConversationPinned } from "../../lib/assistant-conversation-pins";
+import { conversationPinsOrthogonal, isConversationPinned } from "../../lib/assistant-conversation-pins";
 import { ConversationDeleteConfirmation, conversationRoleItems } from "../ConversationMenuItems";
+import { lazyDialog } from "../LazyOverlay";
+
+const LazyDirectionAssignmentDialog = lazyDialog(() => import("../DirectionAssignmentDialog").then((m) => m.DirectionAssignmentDialog));
 import { GroupCount } from "../SidebarSection";
 import { Button, Collapse, copyText, cx, Dialog, IconButton, Loading, Menu, StatePill, toast, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { InfoTip } from "../../ui/InfoTip";
@@ -550,8 +553,9 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
   const origin = autoOrigin(s, builtIn ? s.session_id : undefined);
   const assistant = useStore((x) => x.assistant);
   const readOnlySession = useStore((x) => x.readOnlySession);
+  const orthogonalPins = conversationPinsOrthogonal(assistant);
   const leader = !main && !builtIn && !!assistant?.leaders?.includes(s.session_id);
-  const pinned = !main && !builtIn && !leader && isConversationPinned(assistant, s.session_id);
+  const pinned = !main && !builtIn && (orthogonalPins || !leader) && isConversationPinned(assistant, s.session_id);
   const canPin = canPinConversation(s, { assistant, main, leader, builtIn, readOnly: readOnlySession });
   const canConvertToPin = canConvertDirectionToPin(s, { assistant, main, leader, builtIn, readOnly: readOnlySession });
   const own = !main && !builtIn;
@@ -570,10 +574,11 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
       ].filter(Boolean).join(" · ")
     : undefined;
   const [deleting, setDeleting] = useState(false);
+  const [managingDirection, setManagingDirection] = useState(false);
   const items: MenuItem[] = [
     // Manual mark as read (#7356): an Unread conversation is read from its row, as from its chat's header
     ...(manualRead() && st === "unread" ? [{ key: "mark-read", label: t("mark-read.action"), icon: "check" as const, onSelect: () => markRead(s.machine_id, s.session_id) }] : []),
-    ...(own && !s.archived ? conversationRoleItems(s, { leader, pinned, canPin, canConvertToPin }) : []),
+    ...(own && !s.archived ? conversationRoleItems(s, { leader, pinned, canPin, canConvertToPin, orthogonalPins, ...(orthogonalPins ? { onManageDirection: () => setManagingDirection(true) } : {}) }) : []),
     ...(own ? [{ key: "rename", label: t("assistant-history.rename_ellipsis"), icon: "pencil" as const, onSelect: () => onRename(s) }] : []),
     // tags are user labels the main chat carries too; only the built-in supervisor keeps its copy-id-only menu
     ...(!builtIn ? [{ key: "tags", label: t("assistant-history.edit_tags_ellipsis"), icon: "tag" as const, onSelect: () => onEditTags(s) }] : []),
@@ -697,6 +702,14 @@ function ConvRow({ s, main, now, said, fit, order, onRename, onArchive, onEditTa
         className={menu.anchor ? "" : "sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"}
       />
       {deleting && <ConversationDeleteConfirmation s={s} onClose={() => setDeleting(false)} />}
+      {managingDirection && (
+        <LazyDirectionAssignmentDialog
+          open
+          session={s}
+          leader={leader}
+          onClose={() => setManagingDirection(false)}
+        />
+      )}
       {menu.anchor && <Menu anchor={menu.anchor} onClose={menu.close} items={items} align="right" width={180} />}
     </div>
   );

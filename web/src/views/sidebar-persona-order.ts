@@ -4,7 +4,7 @@
 // two keep one order when the sidebar changes.
 // No DOM, no hooks: what it reads (the count, the mutes, the tags just written) comes in as arguments.
 import { awaitsReply, type AgentMutes } from "../lib/agent-groups";
-import { resolveSidebarPinnedConversations } from "../lib/assistant-conversation-pins";
+import { conversationPinsOrthogonal, resolveSidebarPinnedConversations } from "../lib/assistant-conversation-pins";
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
 import { conversationGroups, groupConversations, withPendingTags, type ConversationTagGroup, type GroupPreview } from "../lib/conversation-groups";
 import { recentConversations } from "../lib/conversation-origins";
@@ -21,9 +21,9 @@ import type { ProjectedSidebarConversations } from "./sidebar-placements";
 // hand and so gets a subgroup of its own above Recent; one at work (its row's arc); one holding a reply nobody has read
 // (its row's Unread dot). Just finished's plain dot stays an ordinary chat. The rows are the store's, which the seen
 // outbox already holds seen (lib/store.ts).
-export const alwaysKind = (c: Session, mutes: AgentMutes, treeRunning = false): AlwaysKind | undefined => {
+export const alwaysKind = (c: Session, mutes: AgentMutes, treeRunning = false, treeNeedsYou = false): AlwaysKind | undefined => {
   const st = activityOf(c);
-  if (st === "needs_you" || awaitsReply(c, mutes)) return "waiting";
+  if (st === "needs_you" || treeNeedsYou || awaitsReply(c, mutes)) return "waiting";
   if (st === "working" || treeRunning) return "running";
   if (unreadShown(c)) return "unread";
 };
@@ -37,13 +37,15 @@ export function sidebarLeaders(assistant: Pick<AssistantInfo, "leaders" | "main"
 }
 
 export interface PersonaChatOrder {
+  /** Whether the Hub uses orthogonal pins + directions (2-section Pinned + Recent sidebar, #32533). */
+  orthogonal: boolean;
   /** Directions (leaders), in the hub's order; an external one stands for an Agent and has no conversation. */
   directions: SidebarDirectionEntry[];
-  /** Ordinary pinned conversations in the hub's order, resolved before Recent filters and caps. */
+  /** Pinned conversations in the hub's order (ordinary chats, plus pinned directions in orthogonal mode), resolved before Recent filters and caps. */
   pinned: Session[];
-  /** Ordinary pinned conversations actually rendered in the Pinned section this turn (empty when the combined section is hidden). */
+  /** Pinned conversations actually rendered in the Pinned section this turn (empty when the section is hidden). */
   displayedPins: Session[];
-  /** Ordinary non-direction, non-displayed-pinned conversations in their order (Recent's list before its count). */
+  /** Non-displayed-pinned conversations in their order (also excluding leaders in legacy mode). */
   own: Session[];
   /** `own` with the tags just written drawn in. */
   chats: readonly Session[];
@@ -74,6 +76,7 @@ export function personaChatOrder(o: {
   alwaysOpen?: boolean;
   codeProjects?: boolean;
   treeRunningIds?: ReadonlySet<string>;
+  treeNeedsYouIds?: ReadonlySet<string>;
   sections?: PersonaChatSectionVisibility;
   /** While the sidebar holds the block still (use-held-persona-chats.ts): each chat's time and kind as of the hold. */
   timeOf?: (c: Session) => string | undefined;
@@ -82,6 +85,7 @@ export function personaChatOrder(o: {
   compareRecent?: (a: Session, b: Session) => number;
 }): PersonaChatOrder {
   const a = o.assistant;
+  const orthogonal = conversationPinsOrthogonal(a);
   const showPinnedSection = o.sections?.showPinnedSection ?? true;
   const showTagGroups = o.sections?.showTagGroups ?? true;
   const showWaiting = o.sections?.showWaitingSection ?? true;
@@ -93,13 +97,14 @@ export function personaChatOrder(o: {
     conversations: o.conversations,
     externalOf: directionExternal,
   });
-  // Resolve ordinary pinned conversations before Recent's automatic-task filter, manual order window, and Recent cap.
+  // Resolve pinned conversations before Recent's automatic-task filter, manual order window, and Recent cap.
   const pinned = resolveSidebarPinnedConversations({
     pins: a?.pinned_conversations,
     main: a?.main,
     backgroundSupervisor: a?.background_supervisor,
     leaders,
     conversations: o.conversations,
+    orthogonal,
   });
   // Only pins actually presented in the combined section this turn deduplicate downstream navigation sections.
   // If the user hid `core/navigation.conversation-pinned-section`, pinned chats fall back cleanly to their normal groups/Recent.
@@ -108,7 +113,7 @@ export function personaChatOrder(o: {
   const own = recentConversations(
     o.conversations,
     a?.main,
-    leaders,
+    orthogonal ? [] : leaders,
     a?.background_supervisor,
     a?.recent_task_chats === true,
     a?.conversation_order,
@@ -120,9 +125,10 @@ export function personaChatOrder(o: {
   const groupableChats = displayedPins.length > 0 ? withPendingTags([...displayedPins, ...own], o.preview.tags) : chats;
   const groupList = o.preview.groups ?? conversationGroups(a);
   const { groups: tagGroups, ungrouped } = showTagGroups ? groupConversations(chats, groupList) : { groups: [], ungrouped: [...chats] };
-  const kindOf = o.kindOf ?? ((c: Session) => alwaysKind(c, o.mutes, o.treeRunningIds?.has(c.session_id)));
+  const kindOf = o.kindOf ?? ((c: Session) => alwaysKind(c, o.mutes, o.treeRunningIds?.has(c.session_id), o.treeNeedsYouIds?.has(c.session_id)));
   const plan = o.codeProjects ? NO_PLAN : planRecent(ungrouped, o.recentCount, ALWAYS_SHOWN_CAP, kindOf, o.alwaysOpen ?? false, showWaiting);
   return {
+    orthogonal,
     directions,
     pinned,
     displayedPins,
