@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -201,27 +200,16 @@ func TestWorkCardTickCannotRestoreConcurrentlyCancelledCard(t *testing.T) {
 	s.waitWorkEvents()
 }
 
-type blockedWorkWriteStore struct {
-	*failingDeferredWorkStore
-	once             sync.Once
-	started, release chan struct{}
-}
-
-func (s *blockedWorkWriteStore) PutSessionWork(ctx context.Context, w db.SessionWork) error {
-	s.once.Do(func() { close(s.started); <-s.release })
-	return s.failingDeferredWorkStore.PutSessionWork(ctx, w)
-}
-
 func TestWorkCardCancelSerializesWithOlderWrites(t *testing.T) {
 	st := &failingDeferredWorkStore{}
 	s, _, ix := deferredCardFixture(t, st)
 	s.waitWorkEvents()
 	old := entryOf(t, s, "s1")
-	blocked := &blockedWorkWriteStore{failingDeferredWorkStore: st, started: make(chan struct{}), release: make(chan struct{})}
-	s.setStore(func() Store { return blocked })
+	started, release := make(chan struct{}), make(chan struct{})
+	st.held = sync.OnceFunc(func() { close(started); <-release })
 	oldDone := make(chan struct{})
 	go func() { s.saveWork(old); close(oldDone) }()
-	<-blocked.started
+	<-started
 	cancelDone := make(chan error, 1)
 	go func() {
 		_, err := s.workAnswer(context.Background(), ix.ID, proto.Resolution{Cancel: true})
@@ -233,10 +221,10 @@ func TestWorkCardCancelSerializesWithOlderWrites(t *testing.T) {
 	select {
 	case <-snapshotDone:
 	case <-time.After(time.Second):
-		close(blocked.release)
+		close(release)
 		t.Fatal("database write blocked all work snapshots")
 	}
-	close(blocked.release)
+	close(release)
 	<-oldDone
 	if err := <-cancelDone; err != nil {
 		t.Fatal(err)
@@ -259,14 +247,14 @@ func TestWorkCardCancelMergesConcurrentSameTurnWithdrawal(t *testing.T) {
 	st := &failingDeferredWorkStore{}
 	s, _, ix := deferredCardFixture(t, st)
 	s.waitWorkEvents()
-	blocked := &blockedWorkWriteStore{failingDeferredWorkStore: st, started: make(chan struct{}), release: make(chan struct{})}
-	s.setStore(func() Store { return blocked })
+	started, release := make(chan struct{}), make(chan struct{})
+	st.held = sync.OnceFunc(func() { close(started); <-release })
 	cancelDone := make(chan error, 1)
 	go func() {
 		_, err := s.workAnswer(context.Background(), ix.ID, proto.Resolution{Cancel: true})
 		cancelDone <- err
 	}()
-	<-blocked.started
+	<-started
 	withdrawn := entryOf(t, s, "s1")
 	withdrawn.InteractionID, withdrawn.Work.InteractionID = "", ""
 	withdrawn.Work.Line = "Updated by the same turn"
@@ -275,12 +263,12 @@ func TestWorkCardCancelMergesConcurrentSameTurnWithdrawal(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for entryOf(t, s, "s1").InteractionID != "" {
 		if time.Now().After(deadline) {
-			close(blocked.release)
+			close(release)
 			t.Fatal("same-turn update did not reach memory")
 		}
 		time.Sleep(time.Millisecond)
 	}
-	close(blocked.release)
+	close(release)
 	if err := <-cancelDone; err != nil {
 		t.Fatal(err)
 	}

@@ -45,6 +45,9 @@ type casTestStore struct {
 	revs  map[string]int64
 	lease *testWriterLeaseState
 	now   func() time.Time
+	// compare and update run first in CompareSettingRevision and UpdateSetting, failing them with their error (nil: none).
+	compare func(ctx context.Context, key string, rev int64, v any) error
+	update  func(key string) error
 }
 
 func newCASTestStore() *casTestStore {
@@ -260,8 +263,22 @@ func (s *casTestStore) SettingWithRevision(ctx context.Context, key string, out 
 	return s.revs[key], true, err
 }
 
-func (s *casTestStore) CompareSettingRevision(_ context.Context, key string, expectedRev int64, v any) (int64, bool, error) {
+func (s *casTestStore) CompareSettingRevision(ctx context.Context, key string, expectedRev int64, v any) (int64, bool, error) {
+	if s.compare != nil {
+		if err := s.compare(ctx, key, expectedRev, v); err != nil {
+			return 0, false, err
+		}
+	}
 	return s.compareSettingRevisionWithLease(nil, key, expectedRev, v)
+}
+
+func (s *casTestStore) UpdateSetting(ctx context.Context, key string, edit func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
+	if s.update != nil {
+		if err := s.update(key); err != nil {
+			return nil, err
+		}
+	}
+	return s.memStore.UpdateSetting(ctx, key, edit)
 }
 
 func (s *casTestStore) compareSettingRevisionWithLease(l *db.ManagerWriterLease, key string, expectedRev int64, v any) (int64, bool, error) {

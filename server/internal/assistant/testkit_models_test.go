@@ -492,9 +492,15 @@ type usageStore struct {
 	*downStore
 	mu    sync.Mutex
 	calls []db.ModelCall
+	wait  func(context.Context) error // runs first in each AddModelCall, failing it with its error (nil: none)
 }
 
-func (u *usageStore) AddModelCall(_ context.Context, _ time.Time, c db.ModelCall) error {
+func (u *usageStore) AddModelCall(ctx context.Context, _ time.Time, c db.ModelCall) error {
+	if u.wait != nil {
+		if err := u.wait(ctx); err != nil {
+			return err
+		}
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.calls = append(u.calls, c)

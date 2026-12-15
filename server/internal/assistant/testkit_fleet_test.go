@@ -1276,6 +1276,7 @@ type memA2AStore struct {
 	mu            sync.Mutex
 	rows          map[string]db.A2ARow
 	launchQueries int
+	onReady       func(ctx context.Context) // runs first in each A2AReady (nil: none)
 }
 
 func newMemA2AStore() *memA2AStore {
@@ -1387,7 +1388,12 @@ func (m *memA2AStore) A2AClaim(_ context.Context, limit int) ([]db.A2ARow, error
 	return out, nil
 }
 
-func (m *memA2AStore) A2AReady(_ context.Context, _, _ string) error { return nil }
+func (m *memA2AStore) A2AReady(ctx context.Context, _, _ string) error {
+	if m.onReady != nil {
+		m.onReady(ctx)
+	}
+	return nil
+}
 
 func (m *memA2AStore) A2ADispatches(_ context.Context, owner, machine, session string, since time.Time) ([]db.A2ARow, error) {
 	m.mu.Lock()
@@ -2642,9 +2648,13 @@ func (*restoredTodoCIStore) ListTodoSources(context.Context) (map[string]db.Todo
 type failingDeferredWorkStore struct {
 	workMemStore
 	fail bool
+	held func() // runs first in each PutSessionWork (nil: none)
 }
 
 func (s *failingDeferredWorkStore) PutSessionWork(ctx context.Context, w db.SessionWork) error {
+	if s.held != nil {
+		s.held()
+	}
 	if s.fail {
 		return errors.New("database unavailable")
 	}
@@ -2819,6 +2829,25 @@ type workMemStore struct {
 	// eventLag makes each event insert take this long, as a database round trip does (the service writes them
 	// in the background, #4179).
 	eventLag time.Duration
+	// putSetting runs first in each PutSetting, failing it with its error (nil: none); failBatch fails each PutSettings.
+	putSetting func(ctx context.Context, key string) error
+	failBatch  atomic.Bool
+}
+
+func (m *workMemStore) PutSetting(ctx context.Context, key string, value any) error {
+	if m.putSetting != nil {
+		if err := m.putSetting(ctx, key); err != nil {
+			return err
+		}
+	}
+	return m.memStore.PutSetting(ctx, key, value)
+}
+
+func (m *workMemStore) PutSettings(ctx context.Context, values map[string]any) error {
+	if m.failBatch.Load() {
+		return errors.New("atomic settings write failed")
+	}
+	return m.memStore.PutSettings(ctx, values)
 }
 
 func (m *workMemStore) PutSessionWork(_ context.Context, w db.SessionWork) error {
