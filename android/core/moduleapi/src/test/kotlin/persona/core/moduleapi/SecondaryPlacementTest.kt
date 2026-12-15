@@ -45,7 +45,7 @@ class SecondaryPlacementTest {
         "terminal.history-and-pane-actions" to "new settings | wrap",
         "files.preview-toolbar" to "| view-mode preview-reload",
         "files.browser-toolbar" to "| hidden-files download rename move copy-path delete",
-        "files.workspace-tabs" to "workspace-browser workspace-git git-refresh git-history",
+        "files.workspace-tabs" to "workspace-browser workspace-git git-refresh git-history || workspace-review git-branches git-stashes git-push git-stage-all",
         "web-and-document-preview.toolbar" to "| copy-link open-tab",
     )
 
@@ -109,8 +109,11 @@ class SecondaryPlacementTest {
         }
     }
 
-    @Test fun collaborationIsOptInForEachWindowEvenWithAnExistingWebLayout() {
-        val actions = listOf(SecondaryAction.InboxCollaboration, SecondaryAction.NewCollaboration, SecondaryAction.CollaborationMentions)
+    @Test fun newAndroidActionsAreOptInForEachWindowEvenWithAnExistingWebLayout() {
+        val actions = listOf(
+            SecondaryAction.InboxCollaboration, SecondaryAction.NewCollaboration, SecondaryAction.CollaborationMentions,
+            SecondaryAction.WorkspaceReview,
+        )
         for (action in actions) {
             val region = action.surface.region
             val web = UIPlacementBucket(UIPlacementScope("global"), region.id, entries = listOf(
@@ -132,6 +135,25 @@ class SecondaryPlacementTest {
                     assertEquals(window == form, placement.shown(action))
                 }
             }
+        }
+    }
+
+    @Test fun cachedGitPinsNeedAnAndroidBindingOnTheCurrentHub() {
+        val surface = SecondaryPlacementRegion.FileWorkspace
+        val oldWorkspace = UIPlacementBucket(UIPlacementScope("global"), surface.region.id, entries = listOf(
+            UIPlacementEntry(SecondaryAction.WorkspaceGit.id, host, Pinned),
+            UIPlacementEntry(SecondaryAction.WorkspaceReview.id, UIPlacementBinding(hosts = listOf("web", "ios")), Pinned),
+        ))
+        val actions = listOf(SecondaryAction.WorkspaceReview, SecondaryAction.GitBranches, SecondaryAction.GitStashes,
+            SecondaryAction.GitPush, SecondaryAction.GitStageAll)
+        for (form in UIPlacementFormFactor.entries) {
+            val pins = UIPlacementBucket(form.clientScope, surface.region.id, entries = actions.map { UIPlacementEntry(it.id, visibility = Pinned) })
+            val enabled = snapshot(overrides = listOf(pins))
+            val older = enabled.copy(recommendation = UIPlacementRecommendation("older", listOf(oldWorkspace)))
+            val fallback = SecondaryPlacement(older, form, surface)
+            assertTrue(fallback.pinned(SecondaryAction.WorkspaceGit))
+            assertTrue(actions.all(SecondaryPlacement(enabled, form, surface)::pinned))
+            assertFalse(actions.any(fallback::shown))
         }
     }
 

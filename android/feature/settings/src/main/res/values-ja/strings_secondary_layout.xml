@@ -85,6 +85,11 @@
     <string name="settings_layout_action_workspace_git">Git タブ</string>
     <string name="settings_layout_action_git_refresh">Git を更新</string>
     <string name="settings_layout_action_git_history">コミット履歴</string>
+    <string name="settings_layout_action_workspace_review">コードレビュー</string>
+    <string name="settings_layout_action_git_branches">ブランチ</string>
+    <string name="settings_layout_action_git_stashes">スタッシュ</string>
+    <string name="settings_layout_action_git_push">プッシュ</string>
+    <string name="settings_layout_action_git_stage_all">すべてステージまたは解除</string>
     <string name="settings_layout_action_link_copy">リンクをコピー</string>
     <string name="settings_layout_action_link_open">ブラウザーで開く</string>
     <string name="settings_layout_show">表示</string>

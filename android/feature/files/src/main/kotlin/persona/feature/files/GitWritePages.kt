@@ -58,6 +58,7 @@ import persona.core.contracts.api.SessionGitStatus
 import persona.core.contracts.api.SessionGitWriteErrorCode
 import persona.core.designsystem.FeedbackStyle
 import persona.core.designsystem.GroupPosition
+import persona.core.designsystem.JAction
 import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
@@ -281,28 +282,17 @@ internal fun GitCommitCard(
     }
 }
 
-/** Push button with confirmation dialog explaining what will be pushed (never force-pushes). */
+/** The button and the workspace menu share the same push confirmation. */
 @Composable
-internal fun GitPushButton(
+internal fun gitPushAction(
     git: SessionGitStatus,
     busyKey: String?,
     onConfirmPush: (setUpstream: Boolean) -> Unit,
-) {
-    if (!git.canPush) return
-    val branch = git.branch ?: return
+): JAction? {
+    if (!git.canPush) return null
+    val branch = git.branch ?: return null
     val fresh = git.upstream.isNullOrBlank()
     var confirming by remember { mutableStateOf(false) }
-    JButton(
-        text = stringResource(R.string.files_git_push),
-        onClick = { confirming = true },
-        modifier = Modifier.testTag("git-push-button"),
-        kind = JButtonKind.Secondary,
-        size = JButtonSize.Small,
-        icon = PersonaIcons.send,
-        enabled = busyKey == null,
-        loading = busyKey == "push",
-        loadingText = stringResource(R.string.files_git_pushing),
-    )
     if (confirming) {
         val body = when {
             fresh -> stringResource(R.string.files_git_push_new_confirm, branch)
@@ -318,6 +308,9 @@ internal fun GitPushButton(
                 onConfirmPush(fresh)
             },
         )
+    }
+    return JAction(stringResource(R.string.files_git_push), PersonaIcons.send, enabled = busyKey == null) {
+        confirming = true
     }
 }
 

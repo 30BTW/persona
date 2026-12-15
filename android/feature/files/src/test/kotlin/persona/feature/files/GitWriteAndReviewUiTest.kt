@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +12,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -20,6 +23,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -27,6 +31,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -41,9 +46,27 @@ import persona.core.contracts.GitReviewFileStatus
 import persona.core.contracts.GitReviewHunk
 import persona.core.contracts.GitReviewScopeKind
 import persona.core.contracts.GitReviewTargetSpec
+import persona.core.contracts.UIPlacementAccess
+import persona.core.contracts.UIPlacementEditorState
+import persona.core.contracts.UIPlacementSnapshot
 import persona.core.contracts.api.*
+import persona.core.contracts.generated.UIPlacementBinding
+import persona.core.contracts.generated.UIPlacementBucket
+import persona.core.contracts.generated.UIPlacementEntry
+import persona.core.contracts.generated.UIPlacementLayout
+import persona.core.contracts.generated.UIPlacementRecommendation
+import persona.core.contracts.generated.UIPlacementRevision
+import persona.core.contracts.generated.UIPlacementScope
+import persona.core.contracts.generated.UIPlacementVisibility
+import persona.core.contracts.generated.UIPlacementVisibility.Hidden
+import persona.core.contracts.generated.UIPlacementVisibility.More
+import persona.core.contracts.generated.UIPlacementVisibility.Pinned
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
+import persona.core.moduleapi.LocalUIPlacementState
+import persona.core.moduleapi.SecondaryAction
+import persona.core.moduleapi.SecondaryAction.*
+import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.navigation.ChatRoute
 import java.io.File
 import java.time.Instant
@@ -54,22 +77,134 @@ import java.time.ZoneOffset
 class GitWriteAndReviewUiTest {
     @get:Rule val rule = createComposeRule()
 
-    @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
-    @Test fun gitWriteStageCommitPushAndConfirmationsWork() {
-        val machine = UiGitWriteMachine()
+    private val placements = MutableStateFlow(UIPlacementEditorState())
+
+    private fun layout(vararg choices: Pair<SecondaryAction, UIPlacementVisibility>): UIPlacementEditorState {
+        val region = SecondaryPlacementRegion.FileWorkspace
+        val baseline = listOf(UIPlacementBucket(UIPlacementScope("global"), region.region.id, entries = region.actions.map {
+            UIPlacementEntry(it.id, UIPlacementBinding(hosts = listOf("android")), it.defaultVisibility)
+        }))
+        val overrides = UIPlacementBucket(UIPlacementScope("android:compact"), region.region.id, entries = choices.map { (action, value) ->
+            UIPlacementEntry(action.id, visibility = value)
+        })
+        return UIPlacementEditorState(UIPlacementSnapshot(
+            UIPlacementLayout(revision = UIPlacementRevision("accepted"), baseline = baseline, overrides = listOf(overrides)),
+            UIPlacementRecommendation("current", baseline),
+        ), UIPlacementAccess.Ready)
+    }
+
+    private fun showGit(machine: UiGitWriteMachine, insertReview: ((String) -> Unit)? = null) {
         rule.setContent {
-            PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
-                SessionFilesScreen(
-                    session = ChatRoute("mac", "sess-1"),
-                    cwd = machine.root,
-                    api = machine,
-                    onBackToChat = {},
-                    onInsertPath = {},
-                    initialPane = FilesPane.Git,
-                )
+            CompositionLocalProvider(LocalUIPlacementState provides placements) {
+                PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
+                    SessionFilesScreen(
+                        session = ChatRoute("mac", "sess-1"),
+                        cwd = machine.root,
+                        api = machine,
+                        onBackToChat = {},
+                        onInsertPath = {},
+                        onInsertReviewText = insertReview,
+                        initialPane = FilesPane.Git,
+                    )
+                }
             }
         }
         rule.waitForIdle()
+    }
+
+    private fun assertGitActionsHidden() {
+        for (tag in listOf("git-open-review", "git-open-branches", "git-open-stashes", "git-push-button", "git-stage-all")) {
+            rule.onNodeWithTag(tag).assertDoesNotExist()
+        }
+        rule.onNodeWithText("origin/feat/session-review").assertHasNoClickAction()
+        rule.onNodeWithContentDescription("File options").assertDoesNotExist()
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
+    @Test fun newActionsStayHiddenByDefaultAndOnAnOlderHubWithCachedChoices() {
+        showGit(UiGitWriteMachine())
+        assertGitActionsHidden()
+        placements.value = layout()
+        rule.waitForIdle()
+        assertGitActionsHidden()
+        placements.value = layout(GitBranches to Pinned, WorkspaceReview to More).copy(access = UIPlacementAccess.Unsupported)
+        rule.waitForIdle()
+        assertGitActionsHidden()
+        rule.onNodeWithTag("git-stage-src/App.kt").assertExists()
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
+    @Test fun explicitChoicesStillRequireHubCapabilities() {
+        placements.value = layout(WorkspaceReview to Pinned, GitBranches to Pinned, GitStashes to More, GitPush to More, GitStageAll to Pinned)
+        showGit(UiGitWriteMachine(writable = false, reviewable = false))
+        assertGitActionsHidden()
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
+    @Test fun branchRowAndButtonFollowTheSamePinAndRehideTogether() {
+        showGit(UiGitWriteMachine())
+        placements.value = layout(GitBranches to Pinned)
+        rule.waitForIdle()
+        rule.onNodeWithTag("git-open-branches").assertIsDisplayed()
+        rule.onNodeWithText("origin/feat/session-review").assertHasClickAction()
+        placements.value = layout(GitBranches to Hidden)
+        rule.waitForIdle()
+        assertGitActionsHidden()
+        placements.value = layout(GitBranches to Pinned)
+        rule.waitForIdle()
+        rule.onNodeWithText("origin/feat/session-review").performClick()
+        rule.onNodeWithTag("git-branch-search").assertIsDisplayed()
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
+    @Test fun branchButtonAndBulkStagingWorkWhenPinned() {
+        val machine = UiGitWriteMachine()
+        placements.value = layout(GitBranches to Pinned, GitStageAll to Pinned)
+        showGit(machine)
+        rule.onNodeWithTag("git-stage-all").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("git-stage-all").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("src/App.kt" to false, "README.md" to false, "src/App.kt" to true, "README.md" to true), machine.stageCalls)
+        rule.onNodeWithTag("git-open-branches").performScrollTo().performClick()
+        rule.onNodeWithTag("git-branch-search").assertIsDisplayed()
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
+    @Test fun moreKeepsBothBranchShortcutsOffThePageAndHiddenActionsOutOfTheMenu() {
+        placements.value = layout(GitBranches to More)
+        showGit(UiGitWriteMachine())
+        rule.onNodeWithTag("git-open-branches").assertDoesNotExist()
+        rule.onNodeWithText("origin/feat/session-review").assertHasNoClickAction()
+        rule.onNodeWithContentDescription("File options").performClick()
+        for (label in listOf("Review", "Push", "Stashes (1)", "Stage all")) {
+            rule.onNodeWithText(label).assertDoesNotExist()
+        }
+        rule.onNodeWithText("Branches").performClick()
+        rule.onNodeWithTag("git-branch-search").assertIsDisplayed()
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
+    @Test fun pushInMoreRequiresConfirmationEvenWithoutReviewSupport() {
+        val machine = UiGitWriteMachine(reviewable = false)
+        placements.value = layout(WorkspaceReview to Pinned, GitPush to More)
+        showGit(machine)
+        rule.onNodeWithTag("git-open-review").assertDoesNotExist()
+        rule.onNodeWithTag("git-push-button").assertDoesNotExist()
+        rule.onNodeWithContentDescription("File options").performClick()
+        rule.onNodeWithText("Push").performClick()
+        rule.onNodeWithText("Push changes?").assertIsDisplayed()
+        assertTrue(machine.pushCalls.isEmpty())
+        rule.onNodeWithText("Push").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(false), machine.pushCalls)
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
+    @Test fun gitWriteStageCommitPushAndConfirmationsWork() {
+        val machine = UiGitWriteMachine()
+        placements.value = layout(GitPush to Pinned, GitStashes to Pinned)
+        showGit(machine)
 
         // Commit button disabled until staged & non-empty message
         rule.onNodeWithTag("git-commit-submit").performScrollTo().assertIsNotEnabled()
@@ -111,22 +246,11 @@ class GitWriteAndReviewUiTest {
 
     @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi")
     @Test fun reviewSupportsScopesViewedLineCommentSuggestionAndDraftInsertion() {
-        val machine = UiGitWriteMachine()
+        val machine = UiGitWriteMachine(writable = false)
         val insertedDrafts = mutableListOf<String>()
-        rule.setContent {
-            PersonaTheme(darkTheme = false, reduceMotion = true, style = AppStyle.Glass) {
-                SessionFilesScreen(
-                    session = ChatRoute("mac", "sess-1"),
-                    cwd = machine.root,
-                    api = machine,
-                    onBackToChat = {},
-                    onInsertPath = {},
-                    onInsertReviewText = { insertedDrafts += it },
-                    initialPane = FilesPane.Git,
-                    initialSelection = FileSelection.Review(GitReviewScopeKind.UNCOMMITTED),
-                )
-            }
-        }
+        placements.value = layout(WorkspaceReview to Pinned)
+        showGit(machine) { insertedDrafts += it }
+        rule.onNodeWithTag("git-open-review").performScrollTo().performClick()
         rule.waitForIdle()
 
         // Switch scope to Branch
@@ -188,6 +312,9 @@ class GitWriteAndReviewUiTest {
     @Config(sdk = [35], qualifiers = "ja-w360dp-h780dp-xhdpi")
     @Test fun capture360dpJapaneseShots() = capture360dpMatrix("ja")
 
+    @Config(sdk = [35], qualifiers = "en-w360dp-h780dp-xhdpi", fontScale = 2f)
+    @Test fun capture360dpLargeTextShots() = capture360dpMatrix("en-large")
+
     private fun capture360dpMatrix(language: String) {
         val dirPath = (System.getProperty("persona.shots") ?: System.getenv("PERSONA_SHOTS"))
             ?.takeIf(String::isNotBlank) ?: return
@@ -200,24 +327,26 @@ class GitWriteAndReviewUiTest {
         rule.setContent {
             PersonaTheme(darkTheme = dark, reduceMotion = true, style = style) {
                 Box(Modifier.testTag("shot360").size(360.dp, 780.dp).background(PersonaTheme.palette.background)) {
-                    key(screen) {
-                        val selection = when (screen) {
-                            "review" -> FileSelection.Review(GitReviewScopeKind.UNCOMMITTED)
-                            "branches" -> FileSelection.Branches
-                            "stashes" -> FileSelection.Stashes
-                            "pr" -> FileSelection.PullRequest
-                            else -> null
+                    CompositionLocalProvider(LocalUIPlacementState provides placements) {
+                        key(screen) {
+                            val selection = when (screen) {
+                                "review" -> FileSelection.Review(GitReviewScopeKind.UNCOMMITTED)
+                                "branches" -> FileSelection.Branches
+                                "stashes" -> FileSelection.Stashes
+                                "pr" -> FileSelection.PullRequest
+                                else -> null
+                            }
+                            SessionFilesScreen(
+                                session = ChatRoute("mac", "sess-1"),
+                                cwd = machine.root,
+                                api = machine,
+                                onBackToChat = {},
+                                onInsertPath = {},
+                                onInsertReviewText = {},
+                                initialPane = FilesPane.Git,
+                                initialSelection = selection,
+                            )
                         }
-                        SessionFilesScreen(
-                            session = ChatRoute("mac", "sess-1"),
-                            cwd = machine.root,
-                            api = machine,
-                            onBackToChat = {},
-                            onInsertPath = {},
-                            onInsertReviewText = {},
-                            initialPane = FilesPane.Git,
-                            initialSelection = selection,
-                        )
                     }
                 }
             }
@@ -234,7 +363,10 @@ class GitWriteAndReviewUiTest {
             for (d in listOf(false, true)) {
                 style = s
                 dark = d
-                screen = "git"; snap("git-write")
+                placements.value = layout()
+                screen = "git"; snap("git-default")
+                placements.value = layout(WorkspaceReview to Pinned, GitBranches to Pinned, GitStashes to Pinned, GitPush to Pinned, GitStageAll to Pinned)
+                snap("git-write")
                 screen = "review"; snap("code-review")
                 if (language == "en" && s == AppStyle.Glass) {
                     screen = "branches"; snap("git-branches")
@@ -246,7 +378,7 @@ class GitWriteAndReviewUiTest {
     }
 }
 
-private class UiGitWriteMachine : SessionFiles {
+private class UiGitWriteMachine(private val writable: Boolean = true, private val reviewable: Boolean = true) : SessionFiles {
     val root = "/Users/dev/project"
     private val now = Instant.now()
     private fun ago(seconds: Long) = now.minusSeconds(seconds).atOffset(ZoneOffset.UTC).toString()
@@ -306,8 +438,8 @@ private class UiGitWriteMachine : SessionFiles {
         ),
     )
 
-    override fun writesGit(machineId: String) = true
-    override fun reviewsChanges(machineId: String) = true
+    override fun writesGit(machineId: String) = writable
+    override fun reviewsChanges(machineId: String) = reviewable
     override suspend fun directory(machineId: String, cwd: String, path: String) = SessionDirectory(root)
     override suspend fun file(machineId: String, cwd: String, path: String) = SessionFileContent(path, "App.kt")
     override suspend fun status(machineId: String, cwd: String) = status

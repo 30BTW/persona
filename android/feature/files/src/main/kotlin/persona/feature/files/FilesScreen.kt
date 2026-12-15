@@ -325,7 +325,8 @@ private fun FilesBrowser(
         }
     }
 
-    val workspaceActions = workspace.order(listOf(WorkspaceBrowser, WorkspaceGit, GitRefresh, GitHistory))
+    val workspaceActions = workspace.order(SecondaryPlacementRegion.FileWorkspace.actions).filter(workspace::shown)
+    val gitActions = if (showingGit) gitWorkspaceActions(state, controller, workspaceActions) else emptyMap()
     val overflow = workspaceActions.filter(workspace::more).mapNotNull { action ->
         when (action) {
             WorkspaceBrowser -> JAction(filesLabel, PersonaIcons.folder, checked = !showingGit) { onPane(FilesPane.Files) }
@@ -334,7 +335,7 @@ private fun FilesBrowser(
             GitHistory -> if (showingGit && state.git?.isRepo == true) JAction(historyLabel, PersonaIcons.time, checked = showHistory) {
                 showHistory = !showHistory
             } else null
-            else -> null
+            else -> gitActions[action]
         }
     }
     val resolvedSession = sessionFolder?.let { FilesPaths.normalize(it) }
@@ -556,7 +557,11 @@ private fun FilesBrowser(
                     trash = if (canEdit) ({ trashing = listOf(it) }) else null,
                 )
             }
-        } else gitBrowser(state, controller, includeHistory = workspace.pinned(GitHistory) || workspace.more(GitHistory) && showHistory)
+        } else gitBrowser(
+            state, controller,
+            pinned = gitActions.filterKeys(workspace::pinned),
+            includeHistory = workspace.pinned(GitHistory) || workspace.more(GitHistory) && showHistory,
+        )
     }
     FilesBrowserOverlays(
         here = shown,

@@ -46,9 +46,13 @@ func globalWorkspaceBuckets() []assistantwire.UIPlacementBucket {
 				hostedPlacement("core/files.workspace-browser", pinned, "web", "android", "harmony", "ios"),
 				hostedPlacement("core/files.workspace-git", pinned, "web", "android", "harmony", "ios"),
 				web("core/files.workspace-changes", pinned),
-				hostedPlacement("core/files.workspace-review", pinned, "web", "ios"),
+				hostedPlacement("core/files.workspace-review", pinned, "web", "ios", "android"),
 				hostedPlacement("core/files.git-refresh", pinned, "web", "android", "harmony"),
 				hostedPlacement("core/files.git-history", pinned, "web", "android", "harmony", "ios"),
+				hostedPlacement("core/files.git-branches", hidden, "android"),
+				hostedPlacement("core/files.git-stashes", hidden, "android"),
+				hostedPlacement("core/files.git-push", hidden, "android"),
+				hostedPlacement("core/files.git-stage-all", hidden, "android"),
 				hostedPlacement("core/files.diff-scope", pinned, "web", "ios"),
 				web("core/files.diff-view", pinned),
 				hostedPlacement("core/files.review-commit", pinned, "web", "ios"),
@@ -110,6 +114,9 @@ func nativeWorkspaceDefaults() []assistantwire.UIPlacementBucket {
 	androidFileBrowserDefaults := []assistantwire.UIPlacementEntry{
 		{ID: "core/files.copy-path", Visibility: more},
 	}
+	androidWorkspaceDefaults := []assistantwire.UIPlacementEntry{
+		{ID: "core/files.workspace-review", Visibility: hidden},
+	}
 	iosWorkspaceMenuDefaults := []assistantwire.UIPlacementEntry{
 		{ID: "core/files.workspace-browser", Visibility: more},
 		{ID: "core/files.workspace-git", Visibility: more},
@@ -145,6 +152,8 @@ func nativeWorkspaceDefaults() []assistantwire.UIPlacementBucket {
 			Scope: "harmony:regular", RegionID: "core/files.workspace-tabs",
 			Entries: []assistantwire.UIPlacementEntry{{ID: "core/files.git-refresh", Visibility: more}},
 		},
+		{Scope: "android:compact", RegionID: "core/files.workspace-tabs", Entries: androidWorkspaceDefaults},
+		{Scope: "android:regular", RegionID: "core/files.workspace-tabs", Entries: androidWorkspaceDefaults},
 		{Scope: "ios:compact", RegionID: "core/files.workspace-tabs", Entries: iosWorkspaceMenuDefaults},
 		{Scope: "ios:regular", RegionID: "core/files.workspace-tabs", Entries: iosWorkspaceMenuDefaults},
 		{Scope: "harmony:compact", RegionID: "core/terminal.history-and-pane-actions", Entries: harmonyTerminalDefaults},

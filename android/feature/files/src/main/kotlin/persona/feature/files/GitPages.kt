@@ -28,13 +28,66 @@ import persona.core.contracts.api.SessionGitFile
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
+import persona.core.moduleapi.SecondaryAction
+import persona.core.moduleapi.SecondaryAction.*
 import java.time.Instant
 
-/** The Git half: branch & sync, write actions (when hub advertises `git_write`), PR card, review entry, changes, and history. */
-internal fun LazyListScope.gitBrowser(state: FilesState, controller: FilesController, includeHistory: Boolean) {
+/** Build the selected actions once so the inline controls and More use the same capability checks and callbacks. */
+@Composable
+internal fun gitWorkspaceActions(
+    state: FilesState,
+    controller: FilesController,
+    actions: List<SecondaryAction>,
+): Map<SecondaryAction, JAction> {
+    val git = state.git?.takeIf { it.isRepo } ?: return emptyMap()
+    val writable = controller.writesGit
+    val feedback = LocalAppFeedback.current
+    val resources = LocalResources.current
+    return buildMap {
+        for (action in actions) {
+            when (action) {
+                WorkspaceReview -> if (controller.reviewsChanges) {
+                    put(action, JAction(stringResource(R.string.files_review_action), PersonaIcons.pullRequest) {
+                        controller.push(FileSelection.Review())
+                    })
+                }
+                GitBranches -> if (writable) {
+                    put(action, JAction(stringResource(R.string.files_git_branches), PersonaIcons.gitBranch) {
+                        controller.push(FileSelection.Branches)
+                    })
+                }
+                GitStashes -> if (writable) {
+                    val label = if (git.stashes > 0) stringResource(R.string.files_git_stashes_count_label, git.stashes)
+                        else stringResource(R.string.files_git_stashes_title)
+                    put(action, JAction(label, PersonaIcons.archive) { controller.push(FileSelection.Stashes) })
+                }
+                GitPush -> if (writable) {
+                    gitPushAction(git, state.gitWriteBusy) { setUpstream ->
+                        controller.pushBranch(setUpstream) {
+                            feedback?.notice(resources.getString(R.string.files_git_pushed, git.branch.orEmpty()), FeedbackStyle.Success)
+                        }
+                    }?.let { put(action, it) }
+                }
+                GitStageAll -> if (writable && git.files.isNotEmpty()) {
+                    val label = stringResource(if (git.allStaged) R.string.files_git_unstage_all else R.string.files_git_stage_all)
+                    put(action, JAction(label, enabled = state.gitWriteBusy == null && !state.pulling) { controller.toggleStageAll() })
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
+internal fun LazyListScope.gitBrowser(
+    state: FilesState,
+    controller: FilesController,
+    pinned: Map<SecondaryAction, JAction>,
+    includeHistory: Boolean,
+) {
     val git = state.git
     val writable = controller.writesGit
-    val reviewable = controller.reviewsChanges
+    val buttons = pinned - GitStageAll
+    val stageAll = pinned[GitStageAll]
     when {
         state.gitError && git == null -> item { RetryState(stringResource(R.string.files_git_failed), stringResource(R.string.files_error_connection), controller::refreshGit) }
         git == null -> item { Loading() }
@@ -43,8 +96,6 @@ internal fun LazyListScope.gitBrowser(state: FilesState, controller: FilesContro
             if (state.gitError) item { RetryState(stringResource(R.string.files_git_refresh_failed), stringResource(R.string.files_git_refresh_failed_message), controller::refreshGit) }
             if (state.gitLoading) item { JLinearProgress(null, Modifier.fillMaxWidth()) }
             item("branch") {
-                val feedback = LocalAppFeedback.current
-                val resources = LocalResources.current
                 JSectionHeader(git.branch ?: stringResource(R.string.files_git_detached),
                     action = if (git.upstream != null && !git.gone) ({ PullButton(git.behind, state, controller) }) else null)
                 JGroupItem(GroupPosition.Single) {
@@ -53,10 +104,10 @@ internal fun LazyListScope.gitBrowser(state: FilesState, controller: FilesContro
                         subtitle = git.root,
                         leadingIcon = PhIcons.GitBranch,
                         value = gitSync(LocalResources.current, git),
-                        onClick = if (writable) ({ controller.push(FileSelection.Branches) }) else null,
+                        onClick = buttons[GitBranches]?.onClick,
                     )
                 }
-                if (writable || reviewable) {
+                if (buttons.isNotEmpty()) {
                     Spacer(Modifier.height(Tokens.Space.s))
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(
@@ -64,47 +115,25 @@ internal fun LazyListScope.gitBrowser(state: FilesState, controller: FilesContro
                         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
                         verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
                     ) {
-                        if (reviewable) {
-                            JButton(
-                                text = stringResource(R.string.files_review_action),
-                                onClick = { controller.push(FileSelection.Review()) },
-                                modifier = Modifier.testTag("git-open-review"),
-                                kind = JButtonKind.Secondary,
-                                size = JButtonSize.Small,
-                                icon = PersonaIcons.pullRequest,
-                            )
-                        }
-                        if (writable) {
-                            JButton(
-                                text = stringResource(R.string.files_git_branches),
-                                onClick = { controller.push(FileSelection.Branches) },
-                                modifier = Modifier.testTag("git-open-branches"),
-                                kind = JButtonKind.Secondary,
-                                size = JButtonSize.Small,
-                                icon = PersonaIcons.gitBranch,
-                            )
-                            val stashesLabel = if (git.stashes > 0) {
-                                stringResource(R.string.files_git_stashes_count_label, git.stashes)
-                            } else {
-                                stringResource(R.string.files_git_stashes_title)
+                        for ((action, button) in buttons) {
+                            val tag = when (action) {
+                                WorkspaceReview -> "git-open-review"
+                                GitBranches -> "git-open-branches"
+                                GitStashes -> "git-open-stashes"
+                                GitPush -> "git-push-button"
+                                else -> continue
                             }
                             JButton(
-                                text = stashesLabel,
-                                onClick = { controller.push(FileSelection.Stashes) },
-                                modifier = Modifier.testTag("git-open-stashes"),
+                                text = button.label,
+                                onClick = button.onClick,
+                                modifier = Modifier.testTag(tag),
                                 kind = JButtonKind.Secondary,
                                 size = JButtonSize.Small,
-                                icon = PersonaIcons.archive,
+                                icon = button.icon,
+                                enabled = button.enabled,
+                                loading = action == GitPush && state.gitWriteBusy == "push",
+                                loadingText = if (action == GitPush) stringResource(R.string.files_git_pushing) else null,
                             )
-                            GitPushButton(git = git, busyKey = state.gitWriteBusy) { setUpstream ->
-                                val branchName = git.branch.orEmpty()
-                                controller.pushBranch(setUpstream) {
-                                    feedback?.notice(
-                                        resources.getString(R.string.files_git_pushed, branchName),
-                                        FeedbackStyle.Success,
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -130,17 +159,17 @@ internal fun LazyListScope.gitBrowser(state: FilesState, controller: FilesContro
                     if (added + deleted > 0) {
                         Text("+$added", Modifier.alignByBaseline(), style = PersonaTheme.type.micro, color = PersonaTheme.palette.diffAdd, maxLines = 1)
                         Spacer(Modifier.width(Tokens.Space.s))
-                        Text("−$deleted", Modifier.alignByBaseline().padding(end = if (writable && git.files.isNotEmpty()) Tokens.Space.xs else rowPadding), style = PersonaTheme.type.micro,
+                        Text("−$deleted", Modifier.alignByBaseline().padding(end = if (stageAll != null) Tokens.Space.xs else rowPadding), style = PersonaTheme.type.micro,
                             color = PersonaTheme.palette.diffDel, maxLines = 1)
                     }
-                    if (writable && git.files.isNotEmpty()) {
+                    if (stageAll != null) {
                         JButton(
-                            text = stringResource(if (git.allStaged) R.string.files_git_unstage_all else R.string.files_git_stage_all),
-                            onClick = { controller.toggleStageAll() },
+                            text = stageAll.label,
+                            onClick = stageAll.onClick,
                             modifier = Modifier.testTag("git-stage-all"),
                             kind = JButtonKind.Quiet,
                             size = JButtonSize.Small,
-                            enabled = state.gitWriteBusy == null && !state.pulling,
+                            enabled = stageAll.enabled,
                             loading = state.gitWriteBusy == "stage:all",
                         )
                     }

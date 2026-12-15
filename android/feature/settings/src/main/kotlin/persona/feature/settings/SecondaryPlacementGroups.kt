@@ -106,6 +106,11 @@ internal val SecondaryAction.layoutLabel: Int get() = when (this) {
     SecondaryAction.WorkspaceGit -> R.string.settings_layout_action_workspace_git
     SecondaryAction.GitRefresh -> R.string.settings_layout_action_git_refresh
     SecondaryAction.GitHistory -> R.string.settings_layout_action_git_history
+    SecondaryAction.WorkspaceReview -> R.string.settings_layout_action_workspace_review
+    SecondaryAction.GitBranches -> R.string.settings_layout_action_git_branches
+    SecondaryAction.GitStashes -> R.string.settings_layout_action_git_stashes
+    SecondaryAction.GitPush -> R.string.settings_layout_action_git_push
+    SecondaryAction.GitStageAll -> R.string.settings_layout_action_git_stage_all
     SecondaryAction.LinkCopy -> R.string.settings_layout_action_link_copy
     SecondaryAction.LinkOpen -> R.string.settings_layout_action_link_open
 }

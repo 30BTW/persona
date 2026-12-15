@@ -85,6 +85,11 @@
     <string name="settings_layout_action_workspace_git">Git 标签页</string>
     <string name="settings_layout_action_git_refresh">刷新 Git</string>
     <string name="settings_layout_action_git_history">提交历史</string>
+    <string name="settings_layout_action_workspace_review">代码评审</string>
+    <string name="settings_layout_action_git_branches">分支</string>
+    <string name="settings_layout_action_git_stashes">贮藏</string>
+    <string name="settings_layout_action_git_push">推送</string>
+    <string name="settings_layout_action_git_stage_all">全部暂存或取消暂存</string>
     <string name="settings_layout_action_link_copy">复制链接</string>
     <string name="settings_layout_action_link_open">在浏览器中打开</string>
     <string name="settings_layout_show">显示</string>

@@ -251,8 +251,10 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 				copy-to=more copy-path=more delete=more`,
 		},
 		{
-			region:         "core/files.workspace-tabs",
-			android:        "workspace-browser=pinned workspace-git=pinned git-refresh=pinned git-history=pinned",
+			region: "core/files.workspace-tabs",
+			android: `
+				workspace-browser=pinned workspace-git=pinned workspace-review=hidden git-refresh=pinned git-history=pinned
+				git-branches=hidden git-stashes=hidden git-push=hidden git-stage-all=hidden`,
 			harmony:        "workspace-browser=more workspace-git=more git-refresh=more git-history=pinned",
 			harmonyRegular: new("workspace-browser=pinned workspace-git=pinned git-refresh=more git-history=pinned"),
 			ios: `
@@ -346,6 +348,40 @@ func TestPublicRecommendationInheritsSecondaryPageScopes(t *testing.T) {
 		got := placementsOn(after.Effective, tc.scope, region, host)
 		if !slices.Contains(got, id.String()+"="+tc.want) {
 			t.Errorf("%s search should be %s in %v", tc.scope, tc.want, got)
+		}
+	}
+}
+
+// A saved Web/iOS review pin predates the Android binding. Opting in on a phone must leave tablets alone.
+func TestAndroidWorkspaceReviewAdoptionIsScoped(t *testing.T) {
+	const region = "core/files.workspace-tabs"
+	const review = "core/files.workspace-review"
+	client := composerFixture(t, assistantwire.UIPlacementBucket{
+		Scope: "global", RegionID: region,
+		Entries: []assistantwire.UIPlacementEntry{hostedPlacement(review, pinned, "web", "ios")},
+	})
+	before := client.get(t, presentationPath)
+	for _, scope := range []assistantwire.UIPlacementScope{"android:compact", "android:regular"} {
+		if got := placementsOn(before.Effective, scope, region, "android"); len(got) != 0 {
+			t.Fatalf("%s inherited an existing review pin: %v", scope, got)
+		}
+	}
+	target := assistantwire.UIPlacementTarget{Scope: "android:compact", RegionID: region, ID: review}
+	client.patch(t, presentationPath, before.Layout.Revision, http.StatusOK,
+		assistantwire.UIPlacementOp{Op: "adopt_recommendation", Revision: before.Layout.Revision, RecommendationDigest: before.Recommendation.Digest,
+			Confirmed: []assistantwire.UIPlacementConfirmation{{Target: target, Leaf: "binding"}, {Target: target, Leaf: "visibility"}}},
+		assistantwire.UIPlacementOp{Op: "set_visibility", Target: &target, Visibility: more},
+	)
+	after := client.get(t, presentationPath)
+	for scope, want := range map[assistantwire.UIPlacementScope][]string{
+		"android:compact": {review + "=more"},
+		"android:regular": nil,
+		"web:compact":     {review + "=pinned"},
+		"ios:compact":     {review + "=pinned"},
+	} {
+		host, _, _ := strings.Cut(scope.String(), ":")
+		if got := placementsOn(after.Effective, scope, region, host); !slices.Equal(got, want) {
+			t.Errorf("%s got %v, want %v", scope, got, want)
 		}
 	}
 }

@@ -85,6 +85,11 @@
     <string name="settings_layout_action_workspace_git">Git tab</string>
     <string name="settings_layout_action_git_refresh">Refresh Git</string>
     <string name="settings_layout_action_git_history">Commit history</string>
+    <string name="settings_layout_action_workspace_review">Code review</string>
+    <string name="settings_layout_action_git_branches">Branches</string>
+    <string name="settings_layout_action_git_stashes">Stashes</string>
+    <string name="settings_layout_action_git_push">Push</string>
+    <string name="settings_layout_action_git_stage_all">Stage or unstage all</string>
     <string name="settings_layout_action_link_copy">Copy link</string>
     <string name="settings_layout_action_link_open">Open in browser</string>
     <string name="settings_layout_show">Show</string>
