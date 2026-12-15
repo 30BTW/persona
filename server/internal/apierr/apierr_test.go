@@ -175,6 +175,26 @@ func TestAgyStartTimeoutSentence(t *testing.T) {
 	}
 }
 
+func TestAgyMCPUnavailableSentence(t *testing.T) {
+	const code = proto.CodeAgyMCPUnavailable
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		wantPlain := i18n.T(lang, "rpc-errors.agy_mcp_unavailable")
+		if wantPlain == "" || wantPlain == "rpc-errors.agy_mcp_unavailable" {
+			t.Fatalf("%s missing rpc-errors.agy_mcp_unavailable", lang)
+		}
+		if got := Sentence(lang, code, nil); got != wantPlain {
+			t.Fatalf("%s plain sentence = %q, want %q", lang, got, wantPlain)
+		}
+		if got := Sentence(lang, code, map[string]any{"reason": "receipt_unavailable"}); got != wantPlain {
+			t.Fatalf("%s receipt_unavailable sentence = %q, want %q", lang, got, wantPlain)
+		}
+		wantGoogle := i18n.T(lang, "rpc-errors.agy_google_unreachable")
+		if got := Sentence(lang, code, map[string]any{"reason": "google_unreachable"}); got != wantGoogle {
+			t.Fatalf("%s google_unreachable sentence = %q, want %q", lang, got, wantGoogle)
+		}
+	}
+}
+
 // A Stop that found the turn already over (#10828) is said in the request's language, not the node's.
 func TestTurnOverBackgroundLocalization(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
@@ -468,7 +488,8 @@ func TestRPCFailureLocalePreservesOutcomeAndDiagnostics(t *testing.T) {
 		// a read of an agent its engine let go, which only an open chat starts (Paseo, #8132)
 		{"not loaded", &rpc.Error{Code: proto.CodeNotLoaded, Message: "the runtime's own words"}, "rpc-errors.not_loaded"},
 		// an Antigravity send refused because agy could not reach Google to load the Persona tools (#31745)
-		{"agy google unreachable", &rpc.Error{Code: "agy_mcp_unavailable", Message: "the runtime's own words", Data: json.RawMessage(`{"delivered":"none","retryable":true,"reason":"google_unreachable"}`)}, "rpc-errors.agy_google_unreachable"},
+		{"agy google unreachable", &rpc.Error{Code: proto.CodeAgyMCPUnavailable, Message: "the runtime's own words", Data: json.RawMessage(`{"delivered":"none","retryable":true,"reason":"google_unreachable"}`)}, "rpc-errors.agy_google_unreachable"},
+		{"agy mcp unavailable", &rpc.Error{Code: proto.CodeAgyMCPUnavailable, Message: "Antigravity could not load Persona tools. Try again.", Data: json.RawMessage(`{"delivered":"none","retryable":true,"reason":"receipt_unavailable"}`)}, "rpc-errors.agy_mcp_unavailable"},
 		// an owner's message to an Agent with older ones held for it (devices held.go, #10661)
 		{"held ahead", &rpc.Error{Code: "held_ahead", Message: "the manager's own words", Data: json.RawMessage(`{"delivered":"none"}`)}, "rpc-errors.held_ahead"},
 		{"held not kept", &rpc.Error{Code: "held_not_kept", Message: "the manager's own words", Data: json.RawMessage(`{"delivered":"none"}`)}, "rpc-errors.held_not_kept"},

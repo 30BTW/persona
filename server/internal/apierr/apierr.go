@@ -771,8 +771,9 @@ var rpcFailureKeys = map[string]string{
 	proto.CodeAgyUpgrading:        "rpc-errors.agy_upgrading",
 	proto.CodeAgyColdStartTimeout: "rpc-errors.agy_cold_start_timeout",
 	// Post-dispatch registration timeout (#24107); the _reason template appends the bridge's deterministic last_error.
-	proto.CodeAgyStartTimeout: "rpc-errors.agy_start_timeout",
-	proto.CodeAgyIncompatible: "rpc-errors.agy_incompatible",
+	proto.CodeAgyStartTimeout:   "rpc-errors.agy_start_timeout",
+	proto.CodeAgyIncompatible:   "rpc-errors.agy_incompatible",
+	proto.CodeAgyMCPUnavailable: "rpc-errors.agy_mcp_unavailable",
 	// Exclusive task workspace concurrency refusals (#21106)
 	proto.CodeWorkspaceStartInFlight: "rpc-errors.workspace_start_in_flight",
 	proto.CodeWorkspaceSessionActive: "rpc-errors.workspace_session_active",
@@ -934,7 +935,7 @@ var rpcFailureKeys = map[string]string{
 var reasonKeys = map[string]map[string]string{
 	"agent_busy": {"terminal_changed": "rpc-errors.agent_busy_terminal_changed"},
 	// an Antigravity send whose Persona tools did not load because agy could not reach Google (#31745)
-	"agy_mcp_unavailable": {"google_unreachable": "rpc-errors.agy_google_unreachable"},
+	proto.CodeAgyMCPUnavailable: {"google_unreachable": "rpc-errors.agy_google_unreachable"},
 	"codex_launch_preferences": {
 		"unreadable": "rpc-errors.codex_launch_preferences_unreadable",
 		"custom":     "rpc-errors.codex_launch_preferences_custom",
@@ -1431,6 +1432,12 @@ func Sentence(l i18n.Lang, code string, data map[string]any) string {
 			return i18n.T(l, key+"_reason", i18n.Args{"last_error": reason})
 		}
 		return i18n.T(l, key)
+	}
+	if code == proto.CodeAgyMCPUnavailable {
+		if k := reasonKey(code, data); k != "" {
+			return i18n.T(l, k)
+		}
+		return i18n.T(l, rpcFailureKeys[code])
 	}
 	if code == proto.CodeModelNotOffered {
 		model, _ := data["model"].(string)

@@ -217,8 +217,8 @@ func (e *workspaceExecutor) rejectLaunch(id string, closed bool) error {
 func isPreservedStartRefusal(err error) bool {
 	switch rpcCode(err) {
 	case proto.CodeAgyPoolFull, proto.CodeAgyUpgrading, proto.CodeAgyColdStartTimeout,
-		proto.CodeAgyStartTimeout, proto.CodeAgyIncompatible, proto.CodeWorkspaceStartInFlight,
-		proto.CodeWorkspaceSessionActive:
+		proto.CodeAgyStartTimeout, proto.CodeAgyIncompatible, proto.CodeAgyMCPUnavailable,
+		proto.CodeWorkspaceStartInFlight, proto.CodeWorkspaceSessionActive:
 		return true
 	default:
 		return false

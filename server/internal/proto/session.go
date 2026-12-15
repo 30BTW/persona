@@ -683,6 +683,10 @@ const (
 	// CodeAgyIncompatible: the installed Antigravity CLI failed Persona's compatibility probe (#16311, #21106).
 	// Nothing ran.
 	CodeAgyIncompatible = "agy_incompatible"
+	// CodeAgyMCPUnavailable: Antigravity could not load Persona's MCP tools before sending the start or follow-up
+	// prompt (for example receipt preload timed out or Google was unreachable, #31628, #31745, #32252). Nothing ran.
+	// Data may carry reason (for example "google_unreachable" or "receipt_unavailable").
+	CodeAgyMCPUnavailable = "agy_mcp_unavailable"
 	// CodeWorkspaceStartInFlight: another exclusive task start is already running for the same workspace directory
 	// on this computer (#21106). Nothing ran.
 	CodeWorkspaceStartInFlight = "workspace_start_in_flight"

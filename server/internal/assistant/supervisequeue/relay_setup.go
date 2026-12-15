@@ -60,7 +60,7 @@ var RelaySetupCodes = append([]string{
 // RelayToolSetupCodes are refusals from a runtime that could not load Persona's tools for the conversation and so took
 // no prompt (delivered "none"): Antigravity's MCP preload timing out on session/resume (#31628). A prompt without the
 // tools is never sent instead. They are retried as setup failures, with ToolSetupBackoffMax and ToolSetupNoticeAfter.
-var RelayToolSetupCodes = []string{"agy_mcp_unavailable"}
+var RelayToolSetupCodes = []string{proto.CodeAgyMCPUnavailable}
 
 // ToolSetupCode reports whether code is a tool-setup refusal (RelayToolSetupCodes).
 func ToolSetupCode(code string) bool { return slices.Contains(RelayToolSetupCodes, code) }
