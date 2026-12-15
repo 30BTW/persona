@@ -139,7 +139,7 @@ MODULE_ROUTES = {"mail": "/api/v1/mail/accounts", "recording": "/api/v1/recordin
 
 
 # The recordings the knowledge base holds before the hub starts
-# (server/internal/modules/recording/writers/recording_fixture_test.go writes them with the knowledge base and the
+# (server/internal/modules/all/recording_writers_recording_fixture_test.go writes them with the knowledge base and the
 # recording module's writers, as a hub with the recording module leaves them): a meeting with its transcript
 # and minutes, and one whose minutes were still to be written. KEPT_WORDS are found by search: a word of the transcript
 # and one of the minutes.
@@ -157,7 +157,7 @@ def seed_recordings(home, server=SERVER):
     data = home / ".persona/data"
     data.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, PERSONA_RECORDING_FIXTURE_DIR=str(data))
-    r = run(["go", "test", "-count=1", "-run", "^TestWriteRecordingFixture$", "./internal/modules/recording/writers/"], 600, cwd=server, env=env)
+    r = run(["go", "test", "-count=1", "-run", "^TestWriteRecordingFixture$", "./internal/modules/all/"], 600, cwd=server, env=env)
     if r.returncode != 0:
         raise Failed("writing the kept recordings: " + (r.stdout + r.stderr).strip()[-2000:])
     check(recording_files(home), f"the fixture wrote no recording under {data}")
