@@ -102,7 +102,7 @@ func (s *Service) cardDecisionScopeAndMeta(ctx context.Context, ix proto.Interac
 // These are trusted card resolutions. Model-supplied quotes enter as inferred
 // until the source messages verify them.
 func (s *Service) ledgerCardDecisions(ctx context.Context, ix proto.Interaction, r proto.Resolution, status string) error {
-	st := s.entriesDB()
+	st := s.entries().DB()
 	if st == nil || ix.Kind != proto.IxQuestion || ix.Secret || len(ix.Fields) > 0 || r.Dismiss || r.Cancel || (status != "resolved" && !(status == "expired" && r.AnsweredBy == proto.AnsweredByDefault)) {
 		return nil
 	}
@@ -171,7 +171,7 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 		}
 		p.Type = "decision"
 		personal := machine != "" && machine == s.settings(ctx).MachineID
-		out, err := s.listEntries(ctx, p, personal)
+		out, err := s.entries().List(ctx, p, personal)
 		if err != nil {
 			return "", err
 		}
@@ -235,7 +235,7 @@ func (s *Service) toolEntries(ctx context.Context, machine, session, name string
 		}
 		quotes = append(quotes, q)
 	}
-	st := s.entriesDB()
+	st := s.entries().DB()
 	if st == nil {
 		return "", errors.New("entries require the manager database")
 	}

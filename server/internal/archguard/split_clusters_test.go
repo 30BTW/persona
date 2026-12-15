@@ -686,6 +686,14 @@ var movedClusters = []struct {
 	// which the package keeps unexported; the rest were Service methods, which the check does not read.
 	{"assistant", "assistant/task/supervisionpolicy", nil, []string{"runtimeSessionSupportsSupervisionPolicy",
 		"putDirectLeader"}},
+	// The memory ledger's API (#7891): the owner's and an extension's list of the ledger's entries, the wrong mark,
+	// the RPC answers, the hub's live read grant and the same-machine proof, a component on the Service's entriesDial
+	// field whose Host names what it uses. The root keeps the file's name, entries.go, for its side (entriesRef, the
+	// field's type; the accessor; the Host adapter; and BusHub's two ledger calls with their interfaces), so the row
+	// has no prefix: entries_sources.go and the root's entries tests are other things. It lists the set's own
+	// top-level names that left (entriesStore is the package's Ledger, entriesQuery stays unexported); the rest were
+	// Service methods, which the check does not read.
+	{"assistant", "assistant/entries", nil, []string{"entriesStore", "entriesQuery"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

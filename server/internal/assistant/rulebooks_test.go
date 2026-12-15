@@ -299,7 +299,7 @@ func TestFactbookRPCWiring(t *testing.T) {
 	if wd.Entry.Supersedes != string(w.ID) || wd.Entry.Text != "corrected" || wd.Entry.By != "example-extension" {
 		t.Fatalf("withdrawal record: %+v", wd.Entry)
 	}
-	page, err := e.s.listEntries(ctx, proto.AssistantEntriesParams{Type: "fact", Tag: "factbook:example-facts", Limit: 50}, true)
+	page, err := e.s.entries().List(ctx, proto.AssistantEntriesParams{Type: "fact", Tag: "factbook:example-facts", Limit: 50}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

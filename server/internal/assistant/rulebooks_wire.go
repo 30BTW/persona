@@ -139,7 +139,7 @@ func (h rulebooksHost) DirectionProject(ctx context.Context, id string) (string,
 	return "", false
 }
 
-func (h rulebooksHost) EntriesReadAccess(id string) (bool, bool) { return h.s.entriesReadAccess(id) }
+func (h rulebooksHost) EntriesReadAccess(id string) (bool, bool) { return h.s.entries().ReadAccess(id) }
 
 func (h rulebooksHost) EntriesChanged(ev assistantwire.AssistantEntriesChanged) error {
 	publisher, ok := h.s.hub.(entriesEventPublisher)

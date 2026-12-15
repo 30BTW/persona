@@ -67,6 +67,7 @@ missingreply          7    # embeds platform.Base, platform.SessionLookup
 spaceborrow           7    # embeds nothing
 spacereview           7    # embeds nothing
 skillimport           7    # embeds platform.Base
+entries               7    # embeds nothing
 attentionmode         6    # embeds platform.Routes
 nativearchive         6    # embeds nothing
 northstar             6    # embeds platform.Base, platform.Routes

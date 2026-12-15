@@ -117,7 +117,7 @@ func TestEntriesPersonalInstanceBoundary(t *testing.T) {
 		{"offline", "", errors.New("offline"), 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e.s.entriesDial = func(context.Context, any) ([]byte, error) { return []byte(tc.raw), tc.err }
+			e.s.entries().SetNodeDialForTest(func(context.Context, any) ([]byte, error) { return []byte(tc.raw), tc.err })
 			var out proto.AssistantEntriesResult
 			if err := askConversations(t, e.s, assistantwire.MethodAssistantEntriesList, `{"scope":{"personal":true}}`, &out); err != nil || len(out.Entries) != tc.want {
 				t.Fatalf("got %+v %v", out, err)
@@ -307,9 +307,9 @@ func TestEntriesHTTPPersonalGrantRevocationAndCategories(t *testing.T) {
 	ctx := context.Background()
 	h := &entriesAccessHub{Hub: e.f, allowed: true, personal: true}
 	e.s.hub = h
-	e.s.entriesDial = func(context.Context, any) ([]byte, error) {
+	e.s.entries().SetNodeDialForTest(func(context.Context, any) ([]byte, error) {
 		return []byte(`{"ok":true,"machine_id":"a-different-computer"}`), nil
-	}
+	})
 	for _, space := range []string{"", "health", "finance", "relationship"} {
 		item := proto.AssistantEntry{ID: proto.AssistantEntryID("entry-space-" + space), Type: "decision", Text: "Keep the example choice.", Quote: "Stage", OriginSpace: space, Category: []string{"health", "finance"}, Source: proto.AssistantEntrySource{Machine: "computer-example", Session: "session-example", Message: "message-example"}, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}, By: "user", Trust: "user_verbatim", Status: "active", Decision: &proto.AssistantEntryDecision{Options: []string{"Stage", "Release"}, Selected: []string{"Stage"}, Rejected: []string{"Release"}, Reason: "Example rationale."}}
 		if _, err := database.AppendAssistantEntry(ctx, item); err != nil {
@@ -354,9 +354,9 @@ func TestEntriesHTTPPersonalGrantRevocationAndCategories(t *testing.T) {
 	// A read grant without explicit personal consent can use the retained local proof.
 	h.allowed = true
 	owner := e.s.settings(ctx).MachineID
-	e.s.entriesDial = func(context.Context, any) ([]byte, error) {
+	e.s.entries().SetNodeDialForTest(func(context.Context, any) ([]byte, error) {
 		return []byte(`{"ok":true,"machine_id":"` + owner + `"}`), nil
-	}
+	})
 	code, out = get("example-reader")
 	if code != 200 || len(out.Entries) != 4 {
 		t.Fatalf("local alternative: %d %+v", code, out)
@@ -378,9 +378,9 @@ func TestEntriesExtensionCategoryFilteringPaginationAndUnknowns(t *testing.T) {
 	ctx := context.Background()
 	h := &entriesAccessHub{Hub: e.f, allowed: true, personal: true}
 	e.s.hub = h
-	e.s.entriesDial = func(context.Context, any) ([]byte, error) {
+	e.s.entries().SetNodeDialForTest(func(context.Context, any) ([]byte, error) {
 		return []byte(`{"ok":true,"machine_id":"a-different-computer"}`), nil
-	}
+	})
 	appendRule := func(id, space string, cats []string, personal bool) {
 		t.Helper()
 		item := proto.AssistantEntry{ID: proto.AssistantEntryID(id), Type: "rule", Text: "Example entry " + id, OriginSpace: space, Category: cats, Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: personal}, By: "agent", Trust: "agent", Status: "active"}

@@ -2770,6 +2770,27 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   directory, the file read and upload, and a turn's items; no root type is in it. The root's task file tests run them
   through a whole `Service`; the paths, the book's merge, the receiver, the copies with their limits and failures, an
   old node's terminal paste and the whole answer are the component's own tests, on a fake `Host`.
+- **The memory ledger's API** is `assistant/entries` (#7891, `docs/assistant/health.md` "Memory by scene"): `GET
+  /api/v1/assistant/entries`, the owner's list of the ledger's entries and an extension's, which shows only what its
+  trust and category grants allow (scene 6, #13548) and reads on past hidden entries so a page is neither short nor
+  names one in its cursor, with the behavior events' feed on the same path; `POST
+  /api/v1/assistant/entries/{id}/wrong`, the owner's wrong mark (an appended copy) and its change notice to the hub;
+  the `assistant.entries.list` and `assistant.memory_deliveries.list` answers; the hub's live read grant; and the
+  same-machine proof a personal read without that grant takes. `entries.go`'s body moved with the codemod
+  (`server/scripts/assistant_extract/entries.map` has the replay command and the hand edits), with `extensionEntries`,
+  which a preparation commit moved there from `conversations_rpc.go`. Its state is the node dial the proof uses, which
+  was the `Service`'s `entriesDial` field: that field is now an atomic pointer to the component, under the same name
+  (a new name would be a field the root ratchet names as gained while the root is over its field limit), so the
+  `Service` gains no field, and the root makes the component at its first use through `s.entries()`. The root keeps
+  the file's name, `entries.go`, for its side: the field's type, the accessor, the `Host` adapter, and `BusHub`'s
+  `EntriesEvent` (which the rulebook writes' notice uses too) and `EntriesReadAccess` (an ask of the hub's extension
+  registry) with their interfaces. Its `Host` embeds nothing: it names the `platform.Base` methods it uses (`Store`,
+  `Logf`), the route, the owner's machine, the hub, the reading extension's context and one filter per listing,
+  `ExtensionHidesEntry`, so the extension trust's rules and `infoUse` stay in `extension_trust.go` and `usage.go`; no
+  root type is in it. The card decisions and the `entries` tool (`entries_sources.go`) stay in the root and call the
+  component. The root's ledger tests run it through a whole `Service` and answer the proof's node ping through the
+  hook `SetNodeDialForTest`; the routes' answers and refusals, the paging past hidden entries, the proof, the wrong
+  mark and its notice, the grant and the deliveries are the component's own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

@@ -41,14 +41,14 @@ func entrySourceID(parts ...string) string {
 	return "entry_" + hex.EncodeToString(sum[:16])
 }
 
-// entriesStore is the ledger as the store has it (the root's entries.go).
+// entriesStore is the ledger as the store has it (internal/assistant/entries's Ledger).
 type entriesStore interface {
 	AppendAssistantEntry(context.Context, proto.AssistantEntry) (proto.AssistantEntry, error)
 	ListAssistantEntries(context.Context, proto.AssistantEntriesParams, bool) (proto.AssistantEntriesResult, error)
 	AssistantEntry(context.Context, string) (proto.AssistantEntry, error)
 }
 
-// entriesDB is the store's ledger; nil without the manager database (the root's entries.go).
+// entriesDB is the store's ledger; nil without the manager database (internal/assistant/entries's DB).
 func (c *Component) entriesDB() entriesStore {
 	st, _ := c.host.Store().(entriesStore)
 	return st

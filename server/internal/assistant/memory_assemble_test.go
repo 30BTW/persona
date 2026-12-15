@@ -277,7 +277,7 @@ func TestMemoryDecisionsQueryIsARecall(t *testing.T) {
 	}
 }
 
-// entriesMemStore is the fake ledger as the manager database's entries (entriesStore) on the info categories' store, for the tools that read it.
+// entriesMemStore is the fake ledger as the manager database's entries (entries.Ledger) on the info categories' store, for the tools that read it.
 type entriesMemStore struct {
 	*infoCategoryMemStore
 	entries []proto.AssistantEntry

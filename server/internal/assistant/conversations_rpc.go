@@ -54,9 +54,9 @@ func (s *Service) conversationsRequest(ctx context.Context, method string, param
 	case assistantwire.MethodAssistantSessionPlaces:
 		return models.HandleAssistantRequest(ctx, assistantwire.AssistantSessionPlacesMethod, decode, s.extensionSessionPlaces)
 	case assistantwire.MethodAssistantEntriesList:
-		return models.HandleAssistantRequest(ctx, assistantwire.AssistantEntriesListMethod, decode, s.extensionEntries)
+		return models.HandleAssistantRequest(ctx, assistantwire.AssistantEntriesListMethod, decode, s.entries().ExtensionEntries)
 	case assistantwire.MethodAssistantMemoryDeliveriesList:
-		out, err := s.listMemoryDeliveries(ctx, params)
+		out, err := s.entries().MemoryDeliveries(ctx, params)
 		return out, true, err
 	case assistantwire.MethodAssistantMemory:
 		return models.HandleAssistantRequest(ctx, assistantwire.AssistantMemoryMethod, decode, s.extensionMemory)
@@ -88,17 +88,6 @@ func (s *Service) extensionRead(ctx context.Context, p assistantwire.AssistantEx
 		return nil, err
 	}
 	return rpc.Marshal(out)
-}
-
-func (s *Service) extensionEntries(ctx context.Context, p assistantwire.AssistantEntriesParams) (assistantwire.AssistantEntriesResult, error) {
-	personal, err := s.extensionEntriesPersonal(ctx)
-	if err != nil {
-		return assistantwire.AssistantEntriesResult{}, err
-	}
-	if extID := assistantwire.EntriesReader(ctx); extID != "" {
-		ctx = s.withExtensionReader(ctx, extID)
-	}
-	return s.listEntriesForExtension(ctx, p, personal)
 }
 
 func strictParams(method string, raw json.RawMessage, out any) error {
