@@ -513,7 +513,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				// its real launcher, runtime, channel, model, effort and ordered candidates reach the first start.
 				t.Tier = ""
 				if pick, perr := s.models().PickTierCandidate(ctx, string(stage.Role), models.TierFacts{Machine: t.Machine}); perr == nil {
-					t.Launcher, t.Runtime, t.Model = pick.Tier.Launcher, pick.Tier.Runtime, pick.Tier.Model
+					t.Tier, t.Launcher, t.Runtime, t.Model = pick.Name, pick.Tier.Launcher, pick.Tier.Runtime, pick.Tier.Model
 					t.Effort, t.Channel, t.Speed = pick.Tier.Effort, pick.Tier.Channel, pick.Tier.Speed
 				} else {
 					t.Launcher, t.Runtime, t.Model = stage.Launcher, stage.Runtime, stage.Model

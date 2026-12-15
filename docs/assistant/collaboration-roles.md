@@ -44,7 +44,7 @@ the handle and kind"):
 | Field | Meaning |
 | --- | --- |
 | `pipeline_kind` | The stage kind this role takes in a pipeline: investigate, design, implement, verify, review or custom. |
-| `pipeline_worktree` | Run the stage in its own worktree. The server writes false when the role is read-only or the kind is review/verify. |
+| `pipeline_worktree` | Run the stage in its own worktree. An implement stage takes one unless the role sets this to false; the server writes false when the role is read-only or the kind is review/verify. |
 | `pipeline_contract` | The default contract: `artifact`, `commit`, `verdict` and/or `summary`. Empty follows the kind. |
 
 Without them, a handle names its defaults: `codeinsight` investigates, `review` reviews, `qa`/`verify` verify,

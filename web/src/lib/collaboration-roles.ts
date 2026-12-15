@@ -1,4 +1,5 @@
 import type { ModelProfileTier, ModelProfileTierCandidate, ModelRoles } from "./model-profiles";
+import type { RoleStageKind } from "./role-pipeline";
 import { stripToolResultTimestampHeaders } from "./turns";
 
 export interface RoleIdentity {
@@ -26,6 +27,42 @@ export function roleDelegationMode(role?: Pick<ModelProfileTier, "delegation_mod
 /** The fallback policy the role editor should show; an absent value is the default quota-aware "pace". */
 export function roleFallbackPolicy(role?: Pick<ModelProfileTier, "candidate_policy">): "pace" | "ordered" {
   return role?.candidate_policy === "ordered" ? "ordered" : "pace";
+}
+
+const ROLE_STAGE_KINDS: readonly RoleStageKind[] = ["investigate", "design", "implement", "verify", "review", "custom"];
+const INFERRED_ROLE_KINDS: Record<string, RoleStageKind> = {
+  codeinsight: "investigate", review: "review", qa: "verify", verify: "verify", architect: "design", design: "design",
+};
+
+/**
+ * The stage defaults a collaboration role projects, mirroring the server's rolepipeline.FromTier: an explicit
+ * pipeline_kind wins; otherwise the handle and read-only constraint name the kind (codeinsight investigates, review
+ * reviews, qa/verify verify, architect/design design, another read-only role investigates, another writable role
+ * implements in a worktree). An explicit pipeline_worktree overrides the implement default; a read-only, review or
+ * verify role never uses one.
+ */
+export function rolePipelineDefaults(
+  id: string,
+  role: Pick<ModelProfileTier, "pipeline_kind" | "pipeline_worktree" | "readonly">,
+): { kind: RoleStageKind; readonly: boolean; worktree: boolean } {
+  const handle = id.trim().replace(/^@/, "").toLowerCase();
+  let readonly = Boolean(role.readonly);
+  let kind: RoleStageKind;
+  if (role.pipeline_kind && (ROLE_STAGE_KINDS as readonly string[]).includes(role.pipeline_kind)) {
+    kind = role.pipeline_kind;
+  } else {
+    const inferred = INFERRED_ROLE_KINDS[handle];
+    if (inferred) {
+      kind = inferred;
+      readonly = true;
+    } else {
+      kind = readonly ? "investigate" : "implement";
+    }
+  }
+  let worktree = kind === "implement" && !readonly;
+  if (role.pipeline_worktree !== undefined) worktree = role.pipeline_worktree;
+  if (readonly || kind === "review" || kind === "verify") worktree = false;
+  return { kind, readonly, worktree };
 }
 
 /**
