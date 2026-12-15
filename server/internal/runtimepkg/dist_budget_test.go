@@ -564,7 +564,14 @@ func TestDistBudget(t *testing.T) {
 	// Per-conversation cumulative image payload budget in `integrations/antigravity/{src,lib}/media-guard.js` and
 	// compaction/rewind budget reset in `integrations/antigravity/lib/runtime.js` (#31201) add 861 B packed over
 	// origin/main (477,858 B on 0d78e40f -> 478,719 B, Go 1.27.4).
-	const budget = 478_719
+	// #32317 (replace an agy process whose start directory was deleted; `integrations/antigravity/src/acp.js` ->
+	// `lib/acp.js`) and #32094 landed as squashes 15 s apart and both edit the same packed module. Measured separately
+	// each PR was green: #32317 alone moves 477,858 B on 4a37d7df to 478,116 B on f12ffc1 (+258 B, Go 1.27.1), and
+	// #32094's CI merge-ref ffbc41f7 measured exactly 478,719 B against its own ceiling. The combined main tree
+	// (c5fb8c92) measures 478,966 B, i.e. +247 B over the 478,719 ceiling once gzip-window reuse and archive ordering
+	// are shared; go1.27.1 (the pinned toolchain), go1.27.3 and go1.27.4 all report 478,966 B. Issue #32349 carries
+	// the accounting; this is the exact measured size, not a headroom raise.
+	const budget = 478_966
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
