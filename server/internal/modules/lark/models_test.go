@@ -122,3 +122,37 @@ func TestBotModelsListsAndReplacesRemovedExternalModel(t *testing.T) {
 		t.Fatalf("MainModel error on /modelchange: note=%q pickCalls=%d", got, pickCalls)
 	}
 }
+
+func TestModelChangeRememberedCustom(t *testing.T) {
+	f := newFakeHub()
+	s := newTestService(t, f)
+	s.ch().main = "main"
+	s.chat().setBotCurrent(botTarget{Kind: targetMain})
+	const id = "vendor/sample-custom"
+	s.ch().launcherModels = func(context.Context, string, string) (proto.LauncherModels, error) {
+		return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: id, Custom: true}}}, nil
+	}
+	var saved proto.ModelPick
+	s.ch().pickModel = func(_ context.Context, _, _ string, pick proto.ModelPick, _ i18n.Lang) error {
+		saved = pick
+		return nil
+	}
+	var note struct{ Text string }
+	f.answerApp(AppFeishu, FeishuText, func(raw json.RawMessage) (any, error) {
+		return map[string]any{}, json.Unmarshal(raw, &note)
+	})
+	run := func(cmd string) {
+		t.Helper()
+		if handled, rest := s.chat().botCommand(t.Context(), FeishuFeatures{Main: true}, "om_model", cmd, "", ""); !handled || rest != "" {
+			t.Fatalf("command %q not handled", cmd)
+		}
+	}
+	run("/modellist")
+	if !strings.Contains(note.Text, "• "+id) || saved.Model != "" {
+		t.Fatalf("list = %q, saved = %+v", note.Text, saved)
+	}
+	run("/modelchange " + id)
+	if saved.Model != id || saved.Launcher != "claude" {
+		t.Fatalf("selection = %+v, note = %q", saved, note.Text)
+	}
+}

@@ -698,6 +698,11 @@ func (c *Component) ResolveLauncherModel(ctx context.Context, machine, launcher,
 	if c.isCustomModel(ctx, machine, launcher, model) {
 		return model, true
 	}
+	// Keep the logical base until the caller supplies the requested effort.
+	rows := c.cachedLauncherModelRows(ctx, machine, launcher)
+	if match := proto.ResolveCatalogModelEffort(rows, model, "", proto.CatalogResolveOptions{AllowDefaultEffort: true, AllowAliasMatch: true}); match.Matched {
+		return model, true
+	}
 	return "", false
 }
 

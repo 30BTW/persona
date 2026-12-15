@@ -299,23 +299,6 @@ func extractAgyUsage(steps []agyStep) agyTranscriptUsage {
 	return u
 }
 
-// trimAgyEffortSuffix strips one trailing Antigravity effort suffix (-low, -medium, -high, -xhigh, -max)
-// so catalog/provider lookups match base model IDs (e.g. gemini-4-carbon-high -> gemini-4-carbon).
-func trimAgyEffortSuffix(model string) string {
-	trimmed := strings.TrimSpace(model)
-	if trimmed == "" {
-		return ""
-	}
-	base := proto.TrimModelWindow(trimmed)
-	lower := strings.ToLower(base)
-	for _, level := range proto.EffortLevels {
-		if strings.HasSuffix(lower, "-"+level) && len(base) > len(level)+1 {
-			return base[:len(base)-len(level)-1]
-		}
-	}
-	return ""
-}
-
 // parseAgyModelWindow parses an optional context window token count from an extra column of `agy models`
 // (such as "1000000", "200k", "1m", or "context_window=1000000"). Arbitrary text returns 0.
 func parseAgyModelWindow(raw string) int {
@@ -422,7 +405,7 @@ func agyModelCandidates(models ...string) []string {
 	}
 	for _, m := range models {
 		add(m)
-		if stripped := trimAgyEffortSuffix(m); stripped != "" {
+		if stripped, _, ok := proto.SplitModelEffortSuffix(proto.TrimModelWindow(m)); ok {
 			add(stripped)
 		}
 	}

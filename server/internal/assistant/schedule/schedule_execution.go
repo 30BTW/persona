@@ -189,8 +189,15 @@ func (c *Component) taskExecutionOn(ctx context.Context, t Task, machine string,
 	if err := c.validateTaskExecutionModel(ctx, p, b, known); err != nil {
 		return ex, err
 	}
-	if err := c.checkTaskModelCapabilities(ctx, machine, b); err != nil {
+	match, err := c.host.Models().ResolvePickedModelEffort(ctx, machine, ex.Launcher, b.Model, b.Effort)
+	if err != nil {
 		return ex, err
+	}
+	// Both starts and resumes consume this snapshot. Leave the saved task or tier logical.
+	if match.Folded {
+		ex.Model, ex.Effort = match.ConcreteModel, ""
+		b.Model, b.Effort = ex.Model, ex.Effort
+		ex.BindingFingerprint, ex.Fingerprint = c.taskExecutionFingerprints(ctx, machine, b)
 	}
 	ex.Agent = c.host.Models().LauncherAgent(models.WithUnhidden(ctx, ex.Launcher), machine, ex.Launcher)
 	if ex.Cwd != "" {
@@ -348,8 +355,11 @@ func (c *Component) patchTaskExecution(ctx context.Context, t *Task, raw map[str
 	if err := c.validateTaskExecutionModel(ctx, p, effective, known); err != nil {
 		return nil, err
 	}
-	if err := c.checkTaskModelCapabilities(ctx, p.MachineID, effective); err != nil {
-		return nil, err
+	// ResolveTaskTier already checked the selected candidate on this machine.
+	if t.Tier == "" || effective.Model == "" {
+		if err := c.checkTaskModelCapabilities(ctx, p.MachineID, effective); err != nil {
+			return nil, err
+		}
 	}
 	if t.Cwd != "" {
 		var result struct {
@@ -693,29 +703,5 @@ func taskConversationUnavailable(err error, id string) bool {
 
 // Use the launcher's own capability metadata when it advertises model-specific thinking levels.
 func (c *Component) checkTaskModelCapabilities(ctx context.Context, machine string, b assistantwire.ModelBinding) error {
-	// Scheduled conversations run on the Assistant backend, independently of the Agent engine.
-	// Its same-named provider can have a different model catalog and thinking vocabulary.
-	ctx = models.WithLauncherPurpose(ctx, "assistant")
-	launcher := strings.TrimPrefix(b.Provider, "launcher.")
-	if b.Model != "" {
-		if err := c.host.Models().PickedModelRefusal(ctx, machine, launcher, b.Model); err != nil {
-			return err
-		}
-	}
-	if b.Effort == "" {
-		return nil
-	}
-	list, err := c.host.Models().AskLauncherModels(ctx, machine, launcher, false)
-	if err != nil {
-		return nil
-	} // older catalogs do not advertise these levels; the node still validates its input
-	for _, m := range list.Models {
-		if b.Model == m.ID || b.Model != "" && (b.Model == m.Resolved || slices.Contains(m.Aliases, b.Model)) || b.Model == "" && m.Default {
-			if len(m.Efforts) > 0 && !slices.Contains(m.Efforts, b.Effort) {
-				return i18n.Err("assistant-models.err_effort_unsupported")
-			}
-			break
-		}
-	}
-	return nil
+	return c.host.Models().PickedModelEffortRefusal(ctx, machine, strings.TrimPrefix(b.Provider, "launcher."), b.Model, b.Effort)
 }

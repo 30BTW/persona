@@ -3,6 +3,7 @@ package models
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -592,5 +593,62 @@ func TestSystemRoleRefusesWorkerDispatchOnly(t *testing.T) {
 	pick, err := c.PickTierCandidate(t.Context(), SuperviseRole, TierFacts{Profile: p})
 	if err != nil || pick.Name != SuperviseRole {
 		t.Fatalf("system execution should still resolve: %+v, %v", pick, err)
+	}
+}
+
+func TestResolveLaunchSharedChannelVariantScope(t *testing.T) {
+	c, h := newRoleLaunchComponent(t, proto.Launcher{Name: "agy", Agent: "agy", Source: "agy", Assistant: true, BuiltinCompanion: true})
+	ctx := t.Context()
+	if err := h.MemStore().PutSetting(ctx, ExecChannelsKey, []StoredChannel{sharedVariantChannel()}); err != nil {
+		t.Fatal(err)
+	}
+	c.CacheLauncherModelRows(ctx, "box", "example-agy", []proto.AgentModel{{ID: "sample-low"}, {ID: "sample-high"}})
+	d := c.ExecDecl(ctx)
+	for _, rt := range []string{"agy", "claude"} {
+		spec := proto.ExecutionSpec{Runtime: rt, Channel: "example", Model: "sample", Effort: "high"}
+		want, effort := "sample", "high"
+		if rt == "agy" {
+			want, effort = "sample-high", ""
+		}
+		out, ok := d.ExecTurnOn(spec, "box")
+		if !ok || out.Turn.Spec != spec || out.Turn.WireModel != want || out.Turn.WireEffort != effort || out.Folded != (rt == "agy") {
+			t.Fatalf("%s turn = %+v, ok=%v", rt, out, ok)
+		}
+		wire, _, err := c.ResolveLaunch(ctx, LaunchResolveReq{DraftFn: launchadapt.DraftFromTaskPlan, TaskDispatch: true,
+			Draft: assistantwire.LaunchDraftInput{Machine: "box", Launcher: "example-" + rt, Model: "sample", Effort: "high"}})
+		if err != nil || wire.WireModel != want || wire.WireEffort != effort || wire.Folded != (rt == "agy") {
+			t.Fatalf("%s launch = %+v, %v", rt, wire, err)
+		}
+	}
+}
+
+func TestResolveLaunchRejectsUnknownRuntimeModel(t *testing.T) {
+	c, h := newRoleLaunchComponent(t, proto.Launcher{Name: "agy", Agent: "agy", Source: "agy", Assistant: true, BuiltinCompanion: true})
+	ctx := t.Context()
+	if err := h.MemStore().PutSetting(ctx, ExecChannelsKey, []StoredChannel{sharedVariantChannel()}); err != nil {
+		t.Fatal(err)
+	}
+	c.CacheLauncherModelRows(ctx, "box", "example-agy", []proto.AgentModel{{ID: "sample-low"}, {ID: "sample-high"}})
+	req := LaunchResolveReq{DraftFn: launchadapt.DraftFromTaskPlan, TaskDispatch: true,
+		Draft: assistantwire.LaunchDraftInput{Machine: "box", Launcher: "example-agy", Model: "missing", Effort: "high"}}
+	_, _, err := c.ResolveLaunch(ctx, req)
+	var refusal *rpc.Error
+	if !errors.As(err, &refusal) || refusal.Code != proto.CodeModelNotOffered || !strings.Contains(string(refusal.Data), "sample-high") {
+		t.Fatalf("task refusal = %v", err)
+	}
+	_, err = c.ResolveAgentLaunch(ctx, req, StartPick{Launcher: "example-agy", Model: "missing"})
+	if !errors.As(err, &refusal) || refusal.Code != proto.CodeModelNotOffered {
+		t.Fatalf("agent refusal = %v", err)
+	}
+}
+
+func TestResolveLaunchInitializesRuntimeCatalog(t *testing.T) {
+	c, h, _ := modelService(t)
+	h.answerNode(assistantwire.DeviceLaunchersModels, func(string, json.RawMessage) (any, error) {
+		return proto.LauncherModels{Agent: "agy", Models: []proto.AgentModel{{ID: "sample-high"}}}, nil
+	})
+	d := ExecDecl{Aliases: []ExecAlias{{Name: "agy", Spec: proto.ExecutionSpec{Runtime: "agy", Channel: "example"}}}}
+	if !c.loadChannelModels(t.Context(), &d, "server", "agy", "example", "") || len(d.agyCatalogs[execModelScope{machine: "server", launcher: "agy"}]) != 1 {
+		t.Fatal("missing runtime catalog")
 	}
 }

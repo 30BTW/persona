@@ -241,27 +241,6 @@ func (c *Component) FinishModel(ctx context.Context, id string, params map[strin
 	if err := CheckModelID(b.Model); err != nil {
 		return err
 	}
-	if b.Model != "" && b.Effort != "" && !ExternalProvider(b.Provider) {
-		runtime := ""
-		if turn, ok := params["exec"].(proto.ExecTurn); ok {
-			runtime = turn.Spec.Runtime
-		}
-		machine, _ := params["machine_id"].(string)
-		nextModel, nextEffort := c.normalizeAgyVariantOn(ctx, machine, name, runtime, b.Model, b.Effort, false)
-		if nextModel != b.Model {
-			b.Model, b.Effort = nextModel, nextEffort
-			if b.Effort == "" {
-				delete(params, "effort")
-			}
-			if turn, ok := params["exec"].(proto.ExecTurn); ok {
-				turn.WireModel = b.Model
-				turn.WireEffort = b.Effort
-				turn.Spec.Model = b.Model
-				turn.Spec.Effort = b.Effort
-				params["exec"] = turn
-			}
-		}
-	}
 	for _, provider := range c.StoredLaunchers(ctx) {
 		// A direct API provider speaking Messages starts Claude on its gateway (node, contract #2455 §2);
 		// other direct API protocols cannot.
@@ -295,6 +274,25 @@ func (c *Component) FinishModel(ctx context.Context, id string, params map[strin
 	}
 	if _, done := params["exec"]; !done && !ExternalProvider(b.Provider) {
 		c.WithBindingTurn(ctx, params, name, b.Model, b.Effort)
+	}
+	// Project only the outgoing pair. Keep the requested spec intact for
+	// conversation picks, attribution and older clients.
+	if machine, _ := params["machine_id"].(string); machine != "" && b.Model != "" && !ExternalProvider(b.Provider) {
+		turn, hasTurn := params["exec"].(proto.ExecTurn)
+		model, effort := c.normalizeAgyVariantOn(ctx, machine, name, turn.Spec.Runtime, b.Model, b.Effort)
+		if model != b.Model || effort != b.Effort {
+			b.Model, b.Effort = model, effort
+			params["model"] = model
+			if effort == "" {
+				delete(params, "effort")
+			} else {
+				params["effort"] = effort
+			}
+			if hasTurn {
+				turn.WireModel, turn.WireEffort = model, effort
+				params["exec"] = turn
+			}
+		}
 	}
 	c.stampBindingFingerprints(ctx, params, b)
 	return nil

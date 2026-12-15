@@ -66,6 +66,15 @@ func (d ExecDecl) factsSnapshot(asked string) assistantwire.LaunchFactsSnapshot 
 			}
 			ch, rc := d.channelOn(p.channel, id), d.Runtimes[p.runtime]
 			sup := proto.ChannelSupply{Name: ch.Name, DisplayName: ch.DisplayName, Kind: ch.Kind, Runtime: ch.Runtime, Endpoints: ch.Endpoints, ModelPolicy: ch.ModelPolicy}
+			var rows []proto.AgentModel
+			if p.runtime == "agy" {
+				launcher := d.launcherFor(p.runtime, p.channel)
+				if a, ok := d.Alias(asked); ok && a.Spec.Runtime == p.runtime && a.Spec.Channel == p.channel {
+					launcher = asked
+				}
+				rows = d.agyCatalogs[execModelScope{machine: id, launcher: launcher}]
+			}
+			groups := proto.CatalogVariantGroups(rows)
 			for _, cm := range ch.Models {
 				if len(cm.Efforts) == 0 && (cm.EffortWire == nil || cm.EffortWire.Via != proto.EffortNone) {
 					cm.Efforts = d.catalogEfforts(p.runtime, cm.Canonical)
@@ -79,6 +88,15 @@ func (d ExecDecl) factsSnapshot(asked string) assistantwire.LaunchFactsSnapshot 
 							}
 						}
 						edge = proto.ChannelEdge{Tier: e.Tier, WireModel: e.WireModel, EffortVia: e.EffortVia}
+					}
+				}
+				if len(groups) > 0 {
+					id := cmp.Or(edge.WireModel, cm.Canonical)
+					match := proto.ResolveCatalogModelEffort(rows, id, "", proto.CatalogResolveOptions{AllowDefaultEffort: true})
+					if match.Folded {
+						base, _, _ := proto.SplitModelEffortSuffix(proto.TrimModelWindow(match.ConcreteModel))
+						cm.EffortWire = &proto.EffortWire{Via: proto.EffortModelSuffix, Map: groups[strings.ToLower(base)]}
+						cm.Efforts, cm.DefaultEffort = match.SupportedEfforts, match.EffectiveEffort
 					}
 				}
 				cm.Edges = []proto.ChannelEdge{edge}
@@ -476,9 +494,18 @@ func (c *Component) loadChannelModels(ctx context.Context, d *ExecDecl, machine,
 	if err != nil || len(rows.Models) == 0 {
 		return false
 	}
+	if a, ok := d.Alias(launcher); ok && a.Spec.Runtime == "agy" && rows.Locked == "" {
+		if d.agyCatalogs == nil {
+			d.agyCatalogs = make(map[execModelScope][]proto.AgentModel)
+		}
+		d.agyCatalogs[execModelScope{machine: machine, launcher: launcher}] = rows.Models
+	}
 	supply := hydrateChannelModels(d.Channels[channel], rows.Models)
 	if rows.Locked != "" {
 		supply.ModelPolicy = &proto.ModelPolicy{Mode: proto.ModelPolicyFixed}
+	}
+	if d.machineChannels == nil {
+		d.machineChannels = make(map[string]map[string]proto.ChannelSupply)
 	}
 	if d.machineChannels[machine] == nil {
 		d.machineChannels[machine] = map[string]proto.ChannelSupply{}
@@ -794,7 +821,7 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 				presetInput.Launcher = standIn
 			}
 			dropped := ""
-			if wantModel != "" && strings.TrimSpace(draftIn.Model) == "" && !c.LauncherModelSet(ctx, targetMachine, standIn)[wantModel] && !c.isCustomModel(ctx, targetMachine, standIn, wantModel) {
+			if wantModel != "" && strings.TrimSpace(draftIn.Model) == "" && !c.LauncherHasModel(ctx, targetMachine, standIn, wantModel) {
 				dropped, modelDefs.Model, spaceDefs.Model = wantModel, "", ""
 				if presetInput != nil {
 					presetInput.Model = ""
@@ -915,6 +942,28 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 		}))
 	}
 	wire, rf := resolve()
+	if rf == nil && hasTargetDev && wire.Runtime == "agy" && wire.Model != "" && wire.LegacyLauncher != "" {
+		scope := execModelScope{machine: targetMachine, launcher: wire.LegacyLauncher}
+		if len(d.agyCatalogs[scope]) == 0 && c.loadChannelModels(ctx, &d, targetMachine, wire.LegacyLauncher, wire.Channel, effHost) {
+			wire, rf = resolve()
+		}
+		if rows := d.agyCatalogs[scope]; rf == nil && len(rows) > 0 && wire.EffectiveModel() != "" {
+			model := wire.EffectiveModel()
+			if wire.Folded {
+				model = wire.WireModel
+			}
+			match := proto.ResolveCatalogModelEffort(rows, model, wire.Effort, proto.CatalogResolveOptions{AllowDefaultEffort: true})
+			if match.EffortUnsupported {
+				return assistantwire.ResolvedLaunchWire{}, pick, i18n.Err("assistant-models.err_effort_unsupported")
+			}
+			if !match.Matched {
+				return assistantwire.ResolvedLaunchWire{}, pick, c.modelNotOfferedError(ctx, targetMachine, wire.LegacyLauncher, model, availableAgentModelIDs(rows))
+			}
+			if match.Folded {
+				wire.WireModel, wire.WireEffort, wire.Folded = match.ConcreteModel, "", true
+			}
+		}
+	}
 	// Codex's runtime-wide levels can be broader than a model's. If this target hasn't supplied a model list
 	// yet, ask its selected launcher before accepting an effort that passed only the runtime-wide check.
 	if rf == nil && requireCompatibleEffort && hasTargetDev && wire.Runtime == "codex" && wire.LegacyLauncher != "" &&

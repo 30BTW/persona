@@ -877,7 +877,7 @@ func discoverAgyModels(ctx context.Context, cmd *exec.Cmd, name string) ([]proto
 		return nil, fmt.Errorf("%s models: %w", name, ctx.Err())
 	}
 	if err := errors.Join(parseErr, waitErr); err != nil {
-		if detail := catalogErrorDetail(stderr.String(), stdoutTail.String()); detail != "" {
+		if detail := catalogErrorDetail(dropShellStartupNoise(stderr.String()), stdoutTail.String()); detail != "" {
 			return nil, fmt.Errorf("%s models failed: %w (%s)", name, err, detail)
 		}
 		return nil, fmt.Errorf("%s models failed: %w", name, err)
@@ -928,21 +928,22 @@ func agyModelListWithWindows(r io.Reader) ([]proto.AgentModel, map[string]int, e
 			}
 		}
 	}
+	groups := proto.CatalogVariantGroups(models)
 	for i := range models {
 		model := &models[i]
 		if proto.IsOrchestratorModelID(model.ID) {
 			model.Orchestrator = inferAgyOrchestratorSpec(model.ID, seen)
 			continue
 		}
-		base := model.ID
-		for _, level := range proto.EffortLevels {
-			if prefix, ok := strings.CutSuffix(base, "-"+level); ok {
-				model.DefaultEffort, base = level, prefix
-				break
-			}
+		base := proto.TrimModelWindow(model.ID)
+		if prefix, level, ok := proto.SplitModelEffortSuffix(base); ok && len(groups[strings.ToLower(prefix)]) > 1 {
+			model.DefaultEffort, base = level, prefix
 		}
+		// A lone suffix is part of the name. It cannot establish a fixed
+		// effort for the row merely by appearing in its own catalog.
+		variants := groups[strings.ToLower(base)]
 		for _, level := range proto.EffortLevels {
-			if seen[base+"-"+level] {
+			if variants[level] != "" {
 				model.Efforts = append(model.Efforts, level)
 			}
 		}

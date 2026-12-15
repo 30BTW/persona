@@ -177,66 +177,27 @@ func (n *Node) agyPaneStartModel(ctx context.Context, launcher, model, effort st
 			model = strings.TrimSpace(managed.Model)
 		}
 	}
-	if model == "" || effort == "" || strings.EqualFold(effort, "auto") || proto.IsOrchestratorModelID(model) {
+	if model == "" {
 		return model, nil
 	}
-	eff := strings.ToLower(effort)
-	if !slices.Contains(proto.EffortLevels, eff) {
-		return model, nil
-	}
-	modelCore := proto.TrimModelWindow(model)
-	window := model[len(modelCore):]
-	resolvedSuffix, hasSuffix := proto.ResolveEffortVariantModel(model, eff)
-	if hasSuffix && strings.EqualFold(resolvedSuffix, model) {
-		return model, nil
-	}
-	base := modelCore
-	if hasSuffix {
-		if b := trimAgyEffortSuffix(modelCore); b != "" {
-			base = b
-		}
-	}
-	var models []proto.AgentModel
-	if hasSuffix {
+	_, suffix, hasSuffix := proto.SplitModelEffortSuffix(proto.TrimModelWindow(model))
+	verify := hasSuffix && effort != "" && !strings.EqualFold(effort, "auto") && !strings.EqualFold(suffix, effort)
+	rows := n.agyCatalogModels(launcher)
+	if verify || len(rows) == 0 && !hasSuffix {
 		catalog, err := n.launcherModels(ctx, launcher, agyAgent, false)
-		if err != nil {
+		if err != nil && verify {
 			return "", fmt.Errorf("verify Antigravity model %q at effort %q: %w", model, effort, err)
 		}
-		models = catalog.Models
-	} else {
-		models = n.agyCatalogModels(launcher)
-		if len(models) == 0 {
-			if catalog, err := n.launcherModels(ctx, launcher, agyAgent, false); err == nil {
-				models = catalog.Models
-			}
-		}
+		rows = catalog.Models
 	}
-	variants := agyCatalogVariantGroup(models, base)
-	isVariantGroup := len(variants) > 1 || (!hasSuffix && len(variants) >= 1)
-	if !isVariantGroup {
-		if hasSuffix {
-			if target, ok := variants[eff]; ok {
-				return appendAgyModelWindow(target, window), nil
-			}
-			if agyCatalogHasModel(models, modelCore) {
-				return model, nil
-			}
-			return "", fmt.Errorf("Antigravity model %q does not offer effort %q (model %q is unavailable)", model, effort, resolvedSuffix)
-		}
-		return model, nil
+	match := proto.ResolveCatalogModelEffort(rows, model, effort, proto.CatalogResolveOptions{AllowDefaultEffort: true})
+	if match.Matched {
+		return match.ConcreteModel, nil
 	}
-	target, ok := variants[eff]
-	if !ok {
-		if !hasSuffix && agyCatalogHasModel(models, modelCore) {
-			return model, nil
-		}
-		want := resolvedSuffix
-		if !hasSuffix {
-			want = base + "-" + eff + window
-		}
-		return "", fmt.Errorf("Antigravity model %q does not offer effort %q (model %q is unavailable)", model, effort, want)
+	if verify || match.EffortUnsupported {
+		return "", fmt.Errorf("Antigravity model %q does not offer effort %q", model, effort)
 	}
-	return appendAgyModelWindow(target, window), nil
+	return model, nil
 }
 
 // cursorPaneStartModel resolves a folded Cursor model row and optional effort into the concrete `--model` ID

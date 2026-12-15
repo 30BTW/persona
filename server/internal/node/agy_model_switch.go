@@ -63,7 +63,7 @@ func recordAgyModelCatalog(models []proto.AgentModel) bool {
 		if proto.IsOrchestratorModelID(m.ID) {
 			continue
 		}
-		if base := trimAgyEffortSuffix(m.ID); base != "" {
+		if base, _, ok := proto.SplitModelEffortSuffix(proto.TrimModelWindow(m.ID)); ok {
 			if _, exists := agyModelCatalogCache.byID[strings.ToLower(base)]; !exists && len(m.Efforts) > 0 {
 				put(base, agyCatalogEntry{efforts: m.Efforts})
 			}
@@ -92,8 +92,8 @@ func lookupAgyCatalogEntry(models []proto.AgentModel, model string) (agyCatalogE
 			continue
 		}
 		for _, m := range models {
-			base := strings.ToLower(trimAgyEffortSuffix(m.ID))
-			if base != "" && base == target {
+			base, _, ok := proto.SplitModelEffortSuffix(proto.TrimModelWindow(m.ID))
+			if ok && strings.EqualFold(base, target) {
 				return agyCatalogEntry{efforts: slices.Clone(m.Efforts)}, true
 			}
 		}
@@ -150,14 +150,8 @@ func (n *Node) agyCatalogFor(launcher, model string) (agyCatalogEntry, bool) {
 
 // agyModelEffort extracts the trailing effort tier from a suffixed agy model ID, or "" if none.
 func agyModelEffort(model string) string {
-	trimmed := strings.TrimSpace(proto.TrimModelWindow(model))
-	lower := strings.ToLower(trimmed)
-	for _, level := range proto.EffortLevels {
-		if strings.HasSuffix(lower, "-"+level) && len(trimmed) > len(level)+1 {
-			return level
-		}
-	}
-	return ""
+	_, level, _ := proto.SplitModelEffortSuffix(proto.TrimModelWindow(model))
+	return level
 }
 
 func (n *Node) agyCatalogModels(launcher string) []proto.AgentModel {
@@ -185,82 +179,20 @@ func (n *Node) agyCatalogModels(launcher string) []proto.AgentModel {
 	return nil
 }
 
-func agyCatalogVariantGroup(catalog []proto.AgentModel, base string) map[string]string {
-	variants := map[string]string{}
-	for _, row := range catalog {
-		id := strings.TrimSpace(row.ID)
-		if row.Custom || id == "" || proto.IsOrchestratorModelID(id) {
-			continue
-		}
-		idCore := proto.TrimModelWindow(id)
-		lvl := agyModelEffort(idCore)
-		if lvl == "" {
-			continue
-		}
-		if rb := trimAgyEffortSuffix(idCore); rb != "" && strings.EqualFold(rb, base) {
-			if _, exists := variants[lvl]; !exists {
-				variants[lvl] = id
-			}
-		}
-	}
-	return variants
-}
-
-func agyCatalogHasModel(catalog []proto.AgentModel, modelCore string) bool {
-	for _, row := range catalog {
-		id := strings.TrimSpace(row.ID)
-		if id == "" {
-			continue
-		}
-		if strings.EqualFold(proto.TrimModelWindow(id), modelCore) {
-			return true
-		}
-	}
-	return false
-}
-
-func appendAgyModelWindow(target, window string) string {
-	if window != "" && !strings.HasSuffix(strings.ToLower(target), proto.OneMillionSuffix) {
-		return target + window
-	}
-	return target
-}
-
-// agyRuntimeModelEffort folds an explicit effort into the concrete Antigravity sibling variant model ID before
-// forwarding options to the ACP runtime, preventing misaligned (model="...-medium", effort="xhigh") dispatches.
+// agyRuntimeModelEffort uses the companion's concrete rows. Older companions
+// without a catalog can only resolve a model that already carries a suffix.
 func (n *Node) agyRuntimeModelEffort(launcher, model, effort string) (string, string) {
-	model = strings.TrimSpace(model)
-	effort = strings.TrimSpace(effort)
-	if model == "" || effort == "" || strings.EqualFold(effort, "auto") || proto.IsOrchestratorModelID(model) {
+	model, effort = strings.TrimSpace(model), strings.TrimSpace(effort)
+	if model == "" {
 		return model, effort
 	}
-	eff := strings.ToLower(effort)
-	if !slices.Contains(proto.EffortLevels, eff) {
-		return model, effort
-	}
-	modelCore := proto.TrimModelWindow(model)
-	window := model[len(modelCore):]
-	resolvedSuffix, hasSuffix := proto.ResolveEffortVariantModel(model, eff)
-	base := modelCore
-	if hasSuffix {
-		if b := trimAgyEffortSuffix(modelCore); b != "" {
-			base = b
+	if rows := n.agyCatalogModels(launcher); len(rows) > 0 {
+		match := proto.ResolveCatalogModelEffort(rows, model, effort, proto.CatalogResolveOptions{AllowDefaultEffort: true})
+		if match.Matched {
+			return match.ConcreteModel, match.WireEffort
 		}
-	}
-	if catalog := n.agyCatalogModels(launcher); len(catalog) > 0 {
-		variants := agyCatalogVariantGroup(catalog, base)
-		isVariantGroup := len(variants) > 1 || (!hasSuffix && len(variants) >= 1)
-		if !isVariantGroup {
-			return model, effort
-		}
-		target, ok := variants[eff]
-		if !ok {
-			return model, effort
-		}
-		return appendAgyModelWindow(target, window), ""
-	}
-	if hasSuffix {
-		return resolvedSuffix, ""
+	} else if resolved, ok := proto.ResolveEffortVariantModel(model, effort); ok {
+		return resolved, ""
 	}
 	return model, effort
 }
