@@ -224,6 +224,9 @@ type syncBinding struct {
 	// sealed, and whose authorization it is, so a restarted hub polls the same one and a card already sent still works.
 	AuthLinkEnc string `json:"auth_link_enc,omitempty"`
 	AuthOwner   string `json:"auth_owner,omitempty"`
+	// AuthScopes are the scopes that authorization asks for, so a later ask for a scope it lacks starts its own rather
+	// than sharing a page that would not grant it. One kept by an older hub has none: it asked for MeetingScope.
+	AuthScopes []string `json:"auth_scopes,omitempty"`
 }
 
 // pending says whether b is an authorization under way rather than a binding.
@@ -378,6 +381,9 @@ type Service struct {
 
 	lastPrune time.Time
 
+	// ownerBegin is held while AskOwner joins or starts the owner's authorization, so two asked at once (the meeting's
+	// and the calendar's) never both start one without the other's scopes: the second joins the first, or covers it.
+	ownerBegin sync.Mutex
 	// ownerAsk is the meetings' authorization of the owner this hub polls (meeting_grant.go), nil when none.
 	ownerMu  sync.Mutex
 	ownerAsk *ownerAsk

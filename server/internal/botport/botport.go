@@ -190,6 +190,18 @@ type MeetingService interface {
 	OnInvite(ctx context.Context, invite larkmeetingwire.Invite)
 	OnEnded(ctx context.Context, ended larkmeetingwire.Ended)
 	SetAttendance(ctx context.Context, recordingID, attendance string) (*botcard.CardResponse, error)
+
+	// The meeting the owner picks in Persona (docs/protocol/protocol.md "Joining a Feishu meeting the owner picks"):
+	// the bot joins that one by its number (POST /api/v1/meetings/lark/join), where it is (GET …/join/{id}), the
+	// owner's Feishu meetings to pick from (GET /api/v1/meetings/lark/upcoming), and the one-tap authorization to read
+	// their calendar (POST /api/v1/meetings/lark/calendar-grant). larkmeetingwire.ErrJoinOff: not here now.
+	JoinByNumber(ctx context.Context, req larkmeetingwire.LarkMeetingJoinRequest) (larkmeetingwire.LarkMeetingJoin, error)
+	JoinStatus(ctx context.Context, id larkmeetingwire.LarkJoinRecordingID) (larkmeetingwire.LarkMeetingJoin, bool)
+	Upcoming(ctx context.Context) (larkmeetingwire.LarkUpcomingMeetings, error)
+	AskCalendarGrant(ctx context.Context) (larkmeetingwire.LarkCalendarGrant, error)
+	// ForgetOwner ends every join the owner picked that the service keeps, and forgets what it cached of the owner,
+	// telling nobody: the paired owner changed or left.
+	ForgetOwner(ctx context.Context)
 }
 
 // Provider is what the lark module provides.
@@ -314,6 +326,19 @@ func (nopMeetingService) OnEnded(context.Context, larkmeetingwire.Ended)   {}
 func (nopMeetingService) SetAttendance(context.Context, string, string) (*botcard.CardResponse, error) {
 	return nil, nil
 }
+func (nopMeetingService) JoinByNumber(context.Context, larkmeetingwire.LarkMeetingJoinRequest) (larkmeetingwire.LarkMeetingJoin, error) {
+	return larkmeetingwire.LarkMeetingJoin{}, larkmeetingwire.ErrJoinOff
+}
+func (nopMeetingService) JoinStatus(context.Context, larkmeetingwire.LarkJoinRecordingID) (larkmeetingwire.LarkMeetingJoin, bool) {
+	return larkmeetingwire.LarkMeetingJoin{}, false
+}
+func (nopMeetingService) Upcoming(context.Context) (larkmeetingwire.LarkUpcomingMeetings, error) {
+	return larkmeetingwire.LarkUpcomingMeetings{}, larkmeetingwire.ErrJoinOff
+}
+func (nopMeetingService) AskCalendarGrant(context.Context) (larkmeetingwire.LarkCalendarGrant, error) {
+	return larkmeetingwire.LarkCalendarGrant{}, larkmeetingwire.ErrJoinOff
+}
+func (nopMeetingService) ForgetOwner(context.Context) {}
 
 // NopMeetingService returns a no-op MeetingService used when no meeting session implementation is wired.
 func NopMeetingService() MeetingService { return nopMeetingService{} }

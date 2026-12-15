@@ -72,14 +72,6 @@ func TestMain(m *testing.M) {
 		}
 		return
 	}
-	if os.Getenv("PERSONA_TEST_PLUGIN") == "eventer" { // assistant.event from a real program (extension_assistant_event_test.go)
-		serveEventExtensionForTest()
-		return
-	}
-	if os.Getenv("PERSONA_TEST_PLUGIN") == "boxed" {
-		serveBoxedExtensionForTest()
-		return
-	}
 	if os.Getenv("PERSONA_TEST_PLUGIN") == "1" {
 		serveExtensionForTest()
 		return
@@ -237,7 +229,9 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("PERSONA_TEST_LARKSYNC_UNTHROTTLED", "1"); err != nil {
 		log.Fatal(err)
 	}
-	os.Exit(dbtest.Main(m))
+	code := dbtest.Main(m)
+	removeSandboxProgram()
+	os.Exit(code)
 }
 
 func serveExtensionForTest() {

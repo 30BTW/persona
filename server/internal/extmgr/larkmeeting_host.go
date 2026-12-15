@@ -175,12 +175,14 @@ func (a larkMeetingHost) Audit(ctx context.Context, action string, detail map[st
 func (a larkMeetingHost) IsMember() bool { return a.h.isMember() }
 
 // ownerGrants is what the Lark user sync gives a meeting of the owner's grant on the primary bot's app
-// (internal/modules/lark/larksync meeting_grant.go): the one holder of that grant, so a meeting and the daily sync
-// never refresh it twice.
+// (internal/modules/lark/larksync meeting_grant.go): the one holder of that grant, so a meeting, the calendar read for
+// the meetings the owner picks and the daily sync never refresh it twice.
 type ownerGrants interface {
 	OwnerToken(ctx context.Context, ownerOpenID, scope, refused string) (token string, ok bool, err error)
 	AskOwner(ctx context.Context, ownerOpenID, scope string, done func()) (link string, err error)
 	AwaitOwner(ctx context.Context, ownerOpenID string, done func()) bool
+	CanAskOwner(ctx context.Context) bool
+	OwnerAskLink(ctx context.Context, ownerOpenID, scope string) (link string, ok bool)
 }
 
 // meetingOwnerScope is the user scope the realtime meeting endpoint needs when it is asked as the owner.
@@ -259,4 +261,100 @@ func (h *Manager) larkMeeting() botport.MeetingService {
 
 func (h *Manager) larkMeetingStart(ctx context.Context) {
 	h.larkMeeting().Start(ctx)
+}
+
+// ---- what the meeting service asks of the manager for a meeting the owner picks (bots_meeting_join.go) ----
+
+// The scope sets of the owner's grant that read both their primary calendar (calendars/primary: calendar:calendar:read
+// or :readonly) and its events (instance_view: calendar:calendar, calendar:calendar.event:read or :readonly):
+// calendar:calendar:readonly alone (what the one-tap authorization asks for), or calendar:calendar:read with either
+// calendar:calendar.event:read or calendar:calendar.
+const larkCalendarAskScope = "calendar:calendar:readonly"
+
+var larkCalendarScopeSets = [][]string{
+	{larkCalendarAskScope},
+	{"calendar:calendar:read", "calendar:calendar.event:read"},
+	{"calendar:calendar:read", "calendar:calendar"},
+}
+
+// ownerCalendarToken is the owner's user access token when their grant g holds one of larkCalendarScopeSets, asked
+// with refused (a token a call saw refused) so the grant refreshes it; ok false when none is held.
+func ownerCalendarToken(ctx context.Context, g ownerGrants, owner, refused string) (string, bool, error) {
+	for _, set := range larkCalendarScopeSets {
+		token := ""
+		held := true
+		for _, scope := range set {
+			tok, ok, err := g.OwnerToken(ctx, owner, scope, refused)
+			if err != nil {
+				return "", false, err
+			}
+			if !ok {
+				held = false
+				break
+			}
+			token = tok
+		}
+		if held && token != "" {
+			return token, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// Setting reads a setting of the meeting service (the joins waiting for their meeting).
+func (a larkMeetingHost) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if a.h == nil || a.h.store == nil {
+		return false, nil
+	}
+	return a.h.store.Setting(ctx, key, out)
+}
+
+// PutSetting keeps a setting of the meeting service.
+func (a larkMeetingHost) PutSetting(ctx context.Context, key string, v any) error {
+	if a.h == nil || a.h.store == nil {
+		return errors.New("no settings store")
+	}
+	return a.h.store.PutSetting(ctx, key, v)
+}
+
+// SealSecret seals a meeting password kept with a waiting join.
+func (a larkMeetingHost) SealSecret(plain string) (string, error) { return a.h.sealKey(plain) }
+
+// OpenSecret opens a sealed meeting password.
+func (a larkMeetingHost) OpenSecret(sealed string) (string, error) { return a.h.openKey(sealed) }
+
+// OwnerCalendarToken is the owner's user access token for the bot's app when their grant reads the calendar (one of
+// larkCalendarScopeSets), refreshed silently when it must be; ok false when it does not and the owner must authorize.
+func (a larkMeetingHost) OwnerCalendarToken(ctx context.Context, refused string) (string, bool, error) {
+	g, owner := a.grants()
+	if g == nil || owner == "" {
+		return "", false, nil
+	}
+	return ownerCalendarToken(ctx, g, owner, refused)
+}
+
+// OwnerCalendarGrantLink is the page of an authorization of the owner that asks for the calendar and is still open;
+// ok false when there is none. It only reads.
+func (a larkMeetingHost) OwnerCalendarGrantLink(ctx context.Context) (string, bool) {
+	g, owner := a.grants()
+	if g == nil || owner == "" {
+		return "", false
+	}
+	return g.OwnerAskLink(ctx, owner, larkCalendarAskScope)
+}
+
+// CanAskOwnerCalendar reports whether the owner's one-tap authorization can be asked for here.
+func (a larkMeetingHost) CanAskOwnerCalendar(ctx context.Context) bool {
+	g, owner := a.grants()
+	return g != nil && owner != "" && g.CanAskOwner(ctx)
+}
+
+// AskOwnerCalendarGrant starts the owner's one-tap authorization for reading their calendar, or joins the one under
+// way that asks for it, and gives its page; done runs once it is in, while ctx lives.
+func (a larkMeetingHost) AskOwnerCalendarGrant(ctx context.Context, done func()) (string, error) {
+	g, owner := a.grants()
+	if g == nil || owner == "" {
+		return "", errors.New("the owner's authorization is not available on this server")
+	}
+	return g.AskOwner(ctx, owner, larkCalendarAskScope, done)
 }

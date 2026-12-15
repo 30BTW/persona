@@ -4352,6 +4352,44 @@ the work; the page says so, and the first meeting on a computer asks once, `pers
   also with a hub from before #22551. Such a hub answers the stop with its own 404 or 405 (not `recording_not_found`):
   for a meeting on another device the toast says the hub has not been updated yet and to end it on the device that
   records it.
+- **A Feishu meeting** (on a hub that lists `lark_meeting_join`; `meetings/lark-join.ts`, `meetings/LarkJoin.tsx`; the
+  contract is `schema/wire/lark-meeting-join.schema.json`): **Sound** also offers **Feishu meeting** (remembered as `lark`
+  in `persona.meetings.source`; a hub without the feature, or one that refuses with `lark_meeting_join_off` or
+  `forbidden`, shows the three sources only). Persona's Feishu meeting bot then joins the one meeting the owner picks,
+  and this browser records nothing: no microphone, no consent, no transcription choice and no name to type (the hub
+  names the recording, after the calendar event when one was picked). The picker lists the upcoming Feishu meetings
+  (`GET /api/v1/meetings/lark/upcoming`: going on now or in the next 12 hours, at most five, going on now first, each
+  with its times as the app's clock writes them, with the date when not today, In progress, the organizer when someone
+  else organizes it and a lock when it is private). While the bot's app may not read the calendar, **Allow** asks the hub
+  for Feishu's authorization page (`POST …/calendar-grant`) and shows it as a link to tap, **Open Feishu**: a tab opened
+  once an answer came is one Safari and iOS block. While the hub says one is open (`grant_pending`, also after a reload)
+  the row says it waits for the owner to allow it in Feishu, with its page again (`grant_link`, read with the meetings:
+  the page never asks for another, which near its end would replace the one the owner is on), and the
+  meetings are read every 5 seconds while the page shows, for up to 10 minutes from then or from the last tap on the
+  link, and when the page is shown again. A hub that can't ask (`unavailable`, or `lark_calendar_grant_unavailable`)
+  says to type the number. It also says loading, none in the next 12 hours, and couldn't load (`lark_calendar_failed`)
+  with **Retry**, the number still typed. The **meeting number** takes 9 digits with spaces or dashes, a pasted meeting
+  link (`…/j/<9 digits>`) or an invitation with one number in it, shown in threes; typing one lets go of a calendar row
+  and picking a row clears it; **Meeting password (optional)** folds under it (a password field, at most 64
+  characters, never offered to save), and a number the hub refuses (`invalid_meeting_no`) is said under the field. **Let
+  Persona join** (until a meeting is picked or the number is one, disabled) posts `…/join`, and a card takes the quick
+  start's place at once: **Persona is joining…**; **in the meeting · taking notes**, after which the recording's page
+  opens (`/kb/recordings/{id}`, as the row's Open does); **waiting** for the meeting to start, in the hub's words with
+  when it stops waiting, read again every 15 seconds while the page shows (`GET …/join/{id}`; `join_not_found` means the
+  hub no longer follows it: done) and kept across a reload (`persona.meetings.lark_join`, never its password), with
+  **Cancel** (the recording's `…/stop`); or **couldn't join**, in the hub's words (a line of the page's own when it gives
+  none), with what the hub says to offer and nothing the page would read from the reason: **Try again** only when the
+  answer is `retryable`, the password field only for the `password` action, and **Enable meeting permissions** only for
+  `enable_permissions` (Settings' call; the apply page, or the developer console, it answers comes as a link to tap), and
+  always **Choose another meeting** and **Record with this device instead** (the microphone, named after the meeting,
+  started at once unless the consent or the hub's speech setup comes first). A refused request says the hub's words (its
+  `error`) and offers no second try; one that got no answer at all does. While the bot records, the row above says
+  **Persona is taking notes in Feishu**, and Start Meeting's question names the bot, not a device. The bot never joins a
+  meeting by itself (the Lark bot's **Join online meetings** setting says so). Mock: `MOCK_LARK_MEETING_JOIN=1`
+  (`scripts/mock/lark_meeting_join_mock.py`, which answers as the hub does, in its words; `GET
+  /mock/lark-meeting-join?calendar=&join=&reason=` sets the states, `calendar=grant_pending` among them); light and dark
+  shots of each state: `node web/e2e/lark-meeting-join.mjs <web origin> <mock hub origin> <out directory>
+  [en|zh-Hans|ja]` (its header has the commands that start both).
 - Not yet: continuing the same meeting after a closed tab, Persona attending a web meeting (its role, asking the room),
   and a meeting recorded elsewhere shown on every page.
 

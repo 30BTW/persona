@@ -503,9 +503,11 @@ func (h *Manager) switchBotTokenSource(ctx context.Context, provider string, app
 	if dom != "" {
 		d["domain"] = dom
 	}
+	ownerLeft := false // another app: the paired owner goes, and with them the meeting joins they picked
 	if id != cur.AppID {
 		if cur.Owner != nil {
 			d["owner_reset"] = true
+			ownerLeft = true
 		}
 		cur.Owner, cur.Pairing, cur.TopicChats, cur.AISources, cur.Handoff, cur.GroupAccess, cur.GuestSources = nil, nil, nil, nil, nil, nil, nil
 	}
@@ -520,6 +522,9 @@ func (h *Manager) switchBotTokenSource(ctx context.Context, provider string, app
 	}
 	b.mu.Unlock()
 	h.auditBot(ctx, botRecord{auditBotCredentials, d})
+	if ownerLeft {
+		h.larkMeeting().ForgetOwner(ctx)
+	}
 	h.restartBot()
 	syncCtx := h.ctx
 	if syncCtx == nil {

@@ -39,6 +39,7 @@ class Field:
     legacy_type: str = ""  # x-legacy-type: preserve legacy Go/Swift/Kotlin field type while schema accepts Bindable*
     go_field_name: str = ""  # x-go-field: disambiguate colliding JSON property names in Go's flat union struct
     side: str = ""  # Optional properties used only by the plugin protocol.
+    go_name: str = ""  # x-go-name: the Go field's name where the property's would read as a weak one; JSON keeps it
 
 
 def legacy_type_ref(legacy: str) -> TypeRef:
@@ -84,6 +85,8 @@ class Def:
 # The opt-in keywords and the values they take.
 ENUM_MODES = ("closed",)
 UNKNOWN_MODES = ("count",)
+# x-go-name: an exported Go identifier.
+GO_NAME = re.compile(r"[A-Z][A-Za-z0-9]*")
 DECODE_MODES = ("strict",)
 # The keywords that make types of what is otherwise a string or a map. A target a schema lists in x-typed-except is
 # generated with them taken out, as if the schema had none of them (see load's typed).
@@ -303,13 +306,20 @@ def load(schema_dir: Path, schema_files: list[str], *, shared: tuple[str, ...] =
                     raise SchemaError(f"{name}.{fname}: required nullable fields support booleans")
                 field = Field(fname, field_type, fname in req, fs.get("description", ""),
                               bool(fs.get("x-go-pointer")), fs.get("const"), nullable,
-                              fs.get("x-legacy-type", ""), fs.get("x-go-field", ""), fs.get("x-side", ""))
+                              fs.get("x-legacy-type", ""), fs.get("x-go-field", ""), fs.get("x-side", ""),
+                              fs.get("x-go-name", ""))
+                if field.go_name and (not isinstance(field.go_name, str) or not GO_NAME.fullmatch(field.go_name)
+                                      or field.go_field_name):
+                    raise SchemaError(f"{name}.{fname}: x-go-name is an exported Go identifier, and not with x-go-field")
                 if field.side and (field.side not in SIDES or field.required):
                     raise SchemaError(f"{name}.{fname}: x-side must be plugin and the field must be optional")
                 if field_type.kind == "bool" and field_type.ref and (field.pointer or (field.required and not nullable)):
                     raise SchemaError(f"{name}.{fname}: an x-tristate field is optional or explicitly nullable "
                                       "and takes no x-go-pointer")
                 fields.append(field)
+            for renamed in (fd for fd in fields if fd.go_name):
+                if sum((g.go_name or go_field(g.name)) == renamed.go_name for g in fields) > 1:
+                    raise SchemaError(f"{name}.{renamed.name}: x-go-name {renamed.go_name} is another field's Go name")
             exclusive = []
             for option in s.get("oneOf", []):
                 if set(option) != {"required"} or len(option["required"]) != 1:

@@ -739,3 +739,26 @@ func TestBotTokensWarnBeforeTheirExtensionGoes(t *testing.T) {
 		}
 	}
 }
+
+// Switching to tokens for another app ends the pairing, and the meeting joins the owner picked go with them (#32149),
+// as when they unpair.
+func TestBotTokenSwitchToAnotherAppForgetsTheOwnersJoins(t *testing.T) {
+	w, _, _ := newTokenBotWorld(t)
+	svc := installFakeMeetingService(w.h)
+	w.pair(t)
+	svc.mu.Lock()
+	before := svc.forgotOwner
+	svc.mu.Unlock()
+	code, out := w.do(t, "POST", "/api/v1/bots/feishu/token-source", `{"provider":"`+testTokenProvider+`","app_id":"cli_other"}`)
+	if code != http.StatusOK {
+		t.Fatalf("switch: %d %v", code, out)
+	}
+	if out["owner"] != nil {
+		t.Fatalf("still paired after moving to another app: %v", out["owner"])
+	}
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if svc.forgotOwner != before+1 {
+		t.Fatalf("ForgetOwner calls = %d, want %d: the owner's joins outlived their pairing", svc.forgotOwner, before+1)
+	}
+}

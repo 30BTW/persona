@@ -487,7 +487,7 @@ The authenticated WS `hello.features` lists server capabilities. Trusted `/healt
   - The assistant's cards, always listed since #5509 (an older hub lists them only with its `assistant.persona_view` / `assistant.html_views` switches on): `assistant_views` (declarative actions carry `expected_version`, live cards, and the APIs registered by in-body cards are available), `assistant_html_bridge` (`…/html-actions` is available; whether a client runs HTML still depends on its own security sign-off, and it does not run JS based on this flag). See the card APIs in the REST table and [assistant-views.md](../assistant/assistant-views.md).
   - `preview_origin` only when `preview.domain` is validly configured in `hub.json` (an extension's report cannot add it; #17857): `POST /api/v1/machines/{mid}/preview/grant` issues a short-lived one-time redemption URL on an isolated wildcard preview origin `https://<label>.<preview.domain>[:port]` that proxies HTTP and WebSocket (HMR) over the existing `port.dial` + `streams.Mux` tunnel ([preview.md](../web/preview.md) "Isolated preview origin"). Without it web clients use the headless browser stream (`GET …/preview/connect`).
   - `sandbox_origin` only when `sandbox.origin` is validly configured in `hub.json` (cross-origin HTTPS with no credentials, path, query, or fragment; an extension's report cannot add it): advertises the optional isolated sandbox origin (`hello.sandbox_origin`) for Lane 2C non-sensitive HTML/MCP views ([assistant-views.md](../assistant/assistant-views.md) "Context sensitivity, sandbox origin, and MCP `ui://`"). Zero-config single-domain hubs omit both the feature and `hello.sandbox_origin`.
-- Reported by the manager for the extensions (its `extensions.report`, [extensions.md](../extensions/extensions.md) "Who owns what"): `extension_ui_stream_v1` (whenever the manager runs extensions: extension pages streamed on the app WebSocket once a client negotiates `context.stream`, [extensions.md](../extensions/extensions.md) "Source runtime"), `messaging` (while an extension has a message source, [extension-messaging.md](../extensions/extension-messaging.md)), `error_reports` (while an extension takes error reports, see "Error reports"), `source_subscriptions` (source subscriptions deliver to the Inbox and the knowledge base, #2039: the apps show their entry rows only with it; a manager from before that answers `/api/v1/subscriptions…` and sends `subscription` events without it, [subscriptions.md](../extensions/subscriptions.md) "API"), `subscription_push` (beside it: a device can hand in its own items with `POST /api/v1/subscriptions/-/push`, #3848; the iOS Shortcuts action tells an older hub apart by it, [subscriptions.md](../extensions/subscriptions.md) "Push sources"), `inbox_sources` (beside them: the pages are Inbox Sources, with the built-in sources, recommended subscriptions, Set Up with the assistant and the preview, #5278; the apps show Settings' Inbox Sources row only with it, [subscriptions.md](../extensions/subscriptions.md) "Pages"), `inbox_sources_graph` (beside them: `GET /api/v1/subscriptions/-/graph` answers with Inbox Sources as relations, #5741; the apps offer the relationship view only with it, the same "Pages"), `lark_docs` (while the manager's machine has lark-cli and the lark module is on: `GET /api/v1/lark/raw/documents/read` reads a Feishu document through that lark-cli, whether or not it is signed in, see "Lark API (Lark gateway)"; iOS and Android open Feishu docx and wiki links in their native readers with it, #22873), and the `features` that the `api` contributions of enabled, running extensions declare ([extensions.md](../extensions/extensions.md) "App endpoints"). The report's features never carry `modules` or a `module.<id>` flag (the manager and the hub both drop them); an approved installed extension supplies its module's flag only through the report's `modules` ([core-and-modules.md](../architecture/core-and-modules.md) "Modules from extensions"). The report cannot add `agent_session_archives`, `agent_session_archive_close`, `agent_session_idle_archive`, `meeting_attendance`, `meeting_conversation`, `meeting_photos`, `meeting_live_view`, `meeting_highlights`, `meeting_notes`, `meeting_echo`, `meeting_transcription` or `meeting_speakers` or add `assistant_start_service_tier`, `direction_sessions`, `quiet_external_messages`, `todo_view`, `todo_revision`, `todo_places`, `todo_asks`, `todo_timeline` or `todo_images`: only the managers' hellos decide those.
+- Reported by the manager for the extensions (its `extensions.report`, [extensions.md](../extensions/extensions.md) "Who owns what"): `extension_ui_stream_v1` (whenever the manager runs extensions: extension pages streamed on the app WebSocket once a client negotiates `context.stream`, [extensions.md](../extensions/extensions.md) "Source runtime"), `messaging` (while an extension has a message source, [extension-messaging.md](../extensions/extension-messaging.md)), `error_reports` (while an extension takes error reports, see "Error reports"), `source_subscriptions` (source subscriptions deliver to the Inbox and the knowledge base, #2039: the apps show their entry rows only with it; a manager from before that answers `/api/v1/subscriptions…` and sends `subscription` events without it, [subscriptions.md](../extensions/subscriptions.md) "API"), `subscription_push` (beside it: a device can hand in its own items with `POST /api/v1/subscriptions/-/push`, #3848; the iOS Shortcuts action tells an older hub apart by it, [subscriptions.md](../extensions/subscriptions.md) "Push sources"), `inbox_sources` (beside them: the pages are Inbox Sources, with the built-in sources, recommended subscriptions, Set Up with the assistant and the preview, #5278; the apps show Settings' Inbox Sources row only with it, [subscriptions.md](../extensions/subscriptions.md) "Pages"), `inbox_sources_graph` (beside them: `GET /api/v1/subscriptions/-/graph` answers with Inbox Sources as relations, #5741; the apps offer the relationship view only with it, the same "Pages"), `lark_docs` (while the manager's machine has lark-cli and the lark module is on: `GET /api/v1/lark/raw/documents/read` reads a Feishu document through that lark-cli, whether or not it is signed in, see "Lark API (Lark gateway)"; iOS and Android open Feishu docx and wiki links in their native readers with it, #22873), `lark_meeting_join` (while the Feishu bot is paired with Join online meetings turned on, on the owner's own hub: the apps offer to send the meeting bot into a meeting the owner picks, see "Joining a Feishu meeting the owner picks"; a hub without it shows no such option, #32149), and the `features` that the `api` contributions of enabled, running extensions declare ([extensions.md](../extensions/extensions.md) "App endpoints"). The report's features never carry `modules` or a `module.<id>` flag (the manager and the hub both drop them); an approved installed extension supplies its module's flag only through the report's `modules` ([core-and-modules.md](../architecture/core-and-modules.md) "Modules from extensions"). The report cannot add `agent_session_archives`, `agent_session_archive_close`, `agent_session_idle_archive`, `meeting_attendance`, `meeting_conversation`, `meeting_photos`, `meeting_live_view`, `meeting_highlights`, `meeting_notes`, `meeting_echo`, `meeting_transcription` or `meeting_speakers` or add `assistant_start_service_tier`, `direction_sessions`, `quiet_external_messages`, `todo_view`, `todo_revision`, `todo_places`, `todo_asks`, `todo_timeline` or `todo_images`: only the managers' hellos decide those.
 
 A feature flag means the implementation supports it; `tls` does not mean the listener is on, so also check `tls_port` / `fp`. A new client talking to an old hub falls back to the old behavior based on the flags. `node_version` / `node_mismatch` in the machine list flag whether the hub offers to redeploy the node: it runs another build than the one its platform gets (the hub's, or, with no build of the hub's version for that platform, the newest release its manager drives: `docs/operations/node-update.md` ("Node packages")) (the personad on that computer was not deployed by this hub deployment, i.e. `deploy.sh` deployed only part of it, or it was installed on its own; the hub also logs a line when it connects), or its manager cannot drive it. Optional `node_pinned` is `true` while an online node's resolved target comes from a manually pinned local `.version` sidecar differing from the hub's version (without a matching `package-manifest.json`), and is omitted for hub builds, release fallbacks, downgrade-protected newer nodes, and offline machines; a node already running that pinned build keeps `node_mismatch` false while resource health checks leave its outdated status unknown rather than asserting it is up to date. Another build alone is an upgrade offer, not a fault: whether a node can be used is decided by the node handshake (`node_protocol`, `node_incompatible`; see "Node handshake"). New fields are all optional, and the App currently checks whether a field is present. When a future request would be "misunderstood by an old hub", check here first.
 
@@ -8119,6 +8119,174 @@ When the list changes, WebSocket pushes `{"type":"inbox"}` (no content; the App 
 
 `/api/v1/bots/feishu` (read status / change credentials, toggles and features), `…/identity` (the paired bot's public identity, scope `bots.feishu.identity`), `…/handoffs` (hand a group question to the bot, scope `bots.feishu.handoff`), `…/group-access` (GET/PUT the group-access policy, full credentials only), `…/pair` (pairing code), `…/owner` (DELETE unpairs), `…/test` (test message); fields in `docs/extensions/bots.md` ("Configuration and endpoints").
 
+### Joining a Feishu meeting the owner picks
+
+Besides answering an invite from inside a Feishu / Lark meeting, the meeting bot joins one meeting the owner picks in
+Persona (#32149): by its number, typed or pasted, or from their Feishu calendar. It joins that meeting only; it never
+joins a meeting because the owner is in it. The apps offer it while hello's features carry `lark_meeting_join` (above).
+The extension manager answers the routes (`server/internal/extmgr/bots_meeting_join.go`, the bot's side in
+`server/internal/modules/lark/meetingbot/meeting_join.go`).
+
+**Contract.** The shapes are `schema/wire/lark-meeting-join.schema.json` (samples in `spec/fixtures/lark-meeting-join`),
+generated for Go (`larkmeetingwire`) and the web (`web/src/lib/lark-meeting-join-wire.ts`). Swift, Kotlin and ArkTS are
+not generated yet: the change that adds a client's reader adds its language to the schema's `x-out` (dropping it from
+`x-guard`) and runs `scripts/gen/extension_schema.py`. This section and the schema are everything a client needs; it
+never maps a Feishu code or a reason to an affordance itself.
+
+| Method | Path | Answer |
+| --- | --- | --- |
+| POST | `/api/v1/meetings/lark/join` | `LarkMeetingJoinRequest {meeting_no, password?, event_id?}` → 200 `LarkMeetingJoin {recording_id?, state, reason?, message?, give_up_at?, retryable?, action?}` |
+| GET | `/api/v1/meetings/lark/join/{id}` | 200 `LarkMeetingJoin`: where the join `id` (a `recording_id` a join answered) is now |
+| GET | `/api/v1/meetings/lark/upcoming` | 200 `LarkUpcomingMeetings {calendar, events, grant_pending?, grant_link?}` |
+| POST | `/api/v1/meetings/lark/calendar-grant` | 200 `LarkCalendarGrant {link}` |
+
+**Refusals.** Every refusal is `LarkMeetingJoinError {error, code}`: `error` is the reason in the owner's words, `code`
+one of a closed set (an unknown code reads as a failed request):
+
+- `forbidden` (403, all four routes): the caller is not one of the owner's own signed-in devices (a pairing token, an
+  extension, an answer-only device such as a watch).
+- `lark_meeting_join_off` (409, all four): the bot cannot join meetings on this hub now (not paired, Join online
+  meetings off, a member's hub).
+- `invalid_meeting_no` (400, join): `meeting_no` is not a meeting number or link, the password is longer than 64
+  characters (its own words), or the body is not JSON.
+- `join_not_found` (404, status): the hub does not follow that join (below).
+- `lark_calendar_failed` (502, upcoming): Feishu's calendar could not be read; the number field still works.
+- `lark_calendar_grant_unavailable` (503, calendar-grant): the one-tap authorization is not offered here (the app's
+  tokens come from an extension, or the user authorization is not offered); the client says to type the number.
+
+A client hides the Feishu meeting option on `forbidden` and `lark_meeting_join_off`, and when hello lacks the feature.
+Every `message` and `error` is in the language of the request's `Accept-Language` ([i18n.md](i18n.md)).
+
+**The request.**
+
+- `meeting_no` is authoritative: the 9 digits, spaces or dashes allowed (`123 456 789`), or a pasted link whose path
+  ends in `/j/<9 digits>` on a feishu.cn, larksuite.com or larkoffice.com host. A client may normalize it for display;
+  the hub reads and checks it either way.
+- `password` only for a meeting that asks for one (`action: password`): at most 64 characters, sent as typed (the hub
+  trims spaces). A client never stores it, not even with a waiting join.
+- `event_id` is an event from `upcoming`. The hub uses it only when that event's meeting number is `meeting_no`: to
+  name the recording after the event and to wait until the event ends. Otherwise the request counts as a typed number
+  (the recording is named after the meeting's topic, and a wait lasts 2 hours).
+
+**The answer.**
+
+- `state: joined`: the bot is in the meeting (or was), and `recording_id` is its recording (`GET
+  /api/v1/kb/recordings/{id}`, the existing meeting-bot recording view). Joined at once, the id is the meeting's own, as
+  for an invite. If the bot was in that meeting already, the answer is that recording.
+- `state: waiting`, with `reason: not_started`: the meeting has not started. `recording_id` is the id the recording
+  will have once the bot is in, and `give_up_at` is when the hub stops waiting.
+- `state: failed`: `reason` says why (`LarkMeetingJoinReason`). `retryable` says the same request may be sent again (Try
+  again). `action` is what else to offer:
+  - `password`: ask for the password and send the join again with it;
+  - `enable_permissions`: offer Enable meeting permissions, `POST /api/v1/bots/feishu/meetings/configure`. Its answer's
+    `ok`, `reason`, `apply_url` and `console_url` are as in [bots.md](../extensions/bots.md). When it is not `ok`, show
+    `reason` with a link to `apply_url` (one tap approves the scopes), or to `console_url`, the app's page in the
+    developer console, when there is no `apply_url`; the owner opens either with a tap;
+  - `none`: nothing besides the message.
+
+  Always offer recording with the device instead. `recording_id` is absent when the join failed at once.
+- `state: cancelled`: the owner stopped the wait.
+- How `bots/join` codes map, read as this call site means them (no invite came first, so 121005 is not the invite race
+  and is asked once; the invite path still retries it):
+
+  | Code | Reason | Retryable | Action |
+  | --- | --- | --- | --- |
+  | 121003 | `no_permission` | yes | `enable_permissions` |
+  | 121004 | `meeting_unavailable` | no | none |
+  | 121005 | `meeting_not_found` (Feishu found no meeting with this number: it is wrong or has expired) | no | none |
+  | 121006 | `meeting_full` | yes | none |
+  | 121007 | `bot_busy` (the bot can be in one meeting at a time) | yes | none |
+  | 121008 | `meeting_locked` | yes | none |
+  | 121009, 121010 | `password_required`, `password_wrong` | yes | `password` |
+  | 121011 | `password_attempts` | no | none |
+  | 121012 | `rate_limited` | yes | none |
+  | 121013 | `not_allowed` | no | none |
+  | 121014 | `not_started` | (waits) | none |
+  | 121015 | `security_blocked` | no | none |
+  | 121016 | `agents_not_allowed` (the host must turn on AI Summary and Allow agents to join meetings; other words when the owner organizes the event) | yes | none |
+  | others | `join_failed` | yes | none |
+
+  A wait that gives up ends `not_started_timeout` (not retryable).
+
+**Sending again.** The same `meeting_no` while its meeting is waited for answers the same wait (the same
+`recording_id`), and a password sent then is used from the next try. Two requests at once for one number (a double tap,
+two devices) share one wait. While the bot is in that meeting, the answer is its recording.
+
+**Waiting.** A meeting that has not started is tried again every minute. Each time Feishu asks to slow down the wait
+doubles, up to 16 minutes. It goes on until the event ends, or for 2 hours for a typed number. It ends `failed` on any
+refusal Feishu names for good, on Feishu's internal error or invalid parameters (121001, 121002), or after 10 tries in a
+row that fail for no named reason. The wait is kept in the manager's settings (`bots.feishu.meeting_joins`, its
+password sealed with the manager's key, which a key rotation re-seals), with the owner who asked, and goes on after a
+restart. It is dropped without a word to anyone:
+
+- when the owner unpairs, or another account pairs;
+- when a restart finds Join online meetings off;
+- when its give-up passed more than an hour before a restart found it.
+
+A wait that ends `failed` in the background is also told to the owner in the bot's chat.
+
+**Polling.** No event pushes a join's state; a client polls.
+
+- `GET …/join/{id}` every 15 seconds while a waiting join is on screen, and once when the app comes back to the
+  foreground.
+- `GET …/upcoming` once when the picker opens. After a `calendar-grant`, every 5 seconds while the page shows, for up to
+  10 minutes, until `calendar` is no longer `needs_grant`. The hub itself polls the authorization for 15 minutes.
+
+**Lost state.** `GET …/join/{id}` answers `join_not_found` (404) for a join this hub does not follow: one never asked
+here, or one whose last state is older than 12 hours or a restart. Then `GET /api/v1/kb/recordings/{id}` says what
+happened:
+
+- 200: the bot joined, so open the recording;
+- 404: the bot never got in (the join failed or was cancelled), so drop the card.
+
+A client may keep a waiting join across a relaunch: its `recording_id`, the meeting's name and `give_up_at`, never
+the password. On launch it reads the status again. To offer Try again when that status is a retryable `failed`, it keeps
+the `meeting_no` it sent too (and the `event_id`, when one was sent): the new join is that request again.
+
+**Cancelling.** `POST /api/v1/recordings/{recording_id}/stop` on a waiting join ends the wait and answers
+`{"state": "ended"}`: the recording module asks the capture kinds about an id that is no recording yet,
+`recordingwire.Capture.RegisterWaitStopper`. The status then says `cancelled`.
+
+- There is nothing to cancel before the first answer arrives (there is no id yet): show the joining state until then.
+- A stop that races a try that got in makes the bot leave again at once. A stop that lands after the bot is in stops
+  its recording like any meeting's, and the recording stays, short, in the meeting list.
+
+**The calendar.** `upcoming` lists the owner's Feishu video meetings (`vchat.vc_type` `vc`) going on now or starting
+in the next 12 hours, those going on first, then by start, at most 5. `calendar` is:
+
+- `needs_grant`: the owner has not let the bot's app read their calendar. `events` is empty. While an authorization
+  they were asked for is still open, `grant_pending` is true and `grant_link` is its page: show that Persona waits for
+  them to allow it, with that page to open again. A reload or another device reads the page here and never sends
+  `calendar-grant` for it: near its end that would start a new authorization and stop following the page the owner
+  may be on.
+- `unavailable`: it cannot be asked for here.
+- `ready`: `events` lists the meetings.
+
+`private: true` marks an event private in the owner's calendar. Its title may be shown on the owner's own screens in
+the app, but never in a notification, a lock-screen or widget surface, a Live Activity or anything shared with others.
+
+`calendar-grant` starts, or joins, the owner's one-tap device authorization of `calendar:calendar:readonly` on the
+bot's app, and answers its page. Send it only when the owner taps Allow and `upcoming` says `needs_grant` without
+`grant_pending`. The client opens the link from the owner's tap: a page opened after an await is blocked by Safari and
+iOS, so render it as a link or button.
+
+The calendar is read with the owner's user access token for the bot's app (`POST
+/open-apis/calendar/v4/calendars/primary`, then `GET …/calendars/{id}/events/instance_view`, repeating events
+expanded). This is the grant the daily sync uses, under its one refresh lock (`larksync` `OwnerToken`), never
+lark-cli's. A grant holding `calendar:calendar:readonly`, or `calendar:calendar:read` with
+`calendar:calendar.event:read` or `calendar:calendar`, reads it. An authorization under way is shared only by callers
+whose scope it asks for. A newer one that covers an older one replaces it: the older one's callers wait for the newer
+one, and its page no longer completes anything.
+
+The meeting number is the last 9 digits of the event's `vchat.meeting_url`, as the open platform defines a meeting
+number. That a calendar's links always have that shape is still to be confirmed against a live calendar.
+
+**Once in.** The bot posts one line in the meeting chat (`POST /open-apis/vc/v1/bots/message`) saying whose
+assistant it is and how not to be recorded. Without `vc:meeting.message:write` it skips that quietly and tries again an
+hour later. A meeting with a password keeps it sealed until its recording ends, so a restart joins it again.
+
+The logs never carry an event's title, a link, a password or a token, and name a meeting number by its last 4 digits.
+
 ## Knowledge base API
 
 The knowledge base belongs to a manager (the assistant). The hub forwards these endpoints to it as-is (the forwarding in "Bus" above); when it is not connected the hub returns `503 assistant_offline`. Returns `503 kb_disabled` when the manager has disabled the knowledge base, and `503 kb_unavailable` while it is enabled but not ready. A successful list with no entries is `200 {"items":[],"tags":[]}`. Clients distinguish these states from transport failures. `kind` supports `projects`, `chats`, `people`, `docs`, `meetings`, `events`, `recordings` (recordings are read-only here; writes go through "Recording sync" below), `topics` (knowledge points by subject, #3783: the list puts the most points first with the count in `extra`; `detail.points` is `[{id, path?, kind, text, why?, sources?: [{kind, id, day?}], when?}]` with `kind` one of `concept`, `decision`, `practice`, `pitfall`, `fact`, `question`; `PUT` changes `name`, `note`, aliases, tags and `pinned` only; `docs/assistant/knowledge.md` "Topics").
@@ -8178,7 +8346,7 @@ Like the other knowledge base endpoints, the hub forwards them as-is to the mana
 | --- | --- | --- |
 | PUT | `/api/v1/recordings/{id}` | Upload or update a recording (idempotent, see below) |
 | DELETE | `/api/v1/recordings/{id}` | Delete: `200 {"deleted": true\|false}` (false means it did not exist); removes the files and index, leaves a tombstone |
-| GET | `/api/v1/recordings` | Reconciliation: `{"days":14,"audio_days":14,"text_days":0,"recordings":[{"id","revision","complete","started_at","minutes_state"?,"trimmed_at"?,"name"?,"name_source"?}],"deleted":["<id>"]}` (`days` is the legacy form of `recording_audio_days`, said as 365 when it is forever (`0`) or longer for older phones; `audio_days` is the exact audio window and `text_days` the exact text window, `0` meaning forever, #16412; #16444 makes the iPhone read both exact fields and fall back to `days` for an older hub; a trimmed recording is listed with `trimmed_at`, see below; `name` / `name_source` below); one saved into a track is listed with `space`, its tombstone in `deleted`, below) With `?now=1` it answers only `{"now": [{"id","name","device","started_at"}]}` (#21156): the meetings some device records now, as the hub decides it (kind `meeting`, no `ended_at`, not complete, not trimmed, started within 12 hours, and its audio socket open or its last upload under 10 minutes old), newest first, for a computer's Meetings page; an older hub ignores the query and answers the reconciliation list. |
+| GET | `/api/v1/recordings` | Reconciliation: `{"days":14,"audio_days":14,"text_days":0,"recordings":[{"id","revision","complete","started_at","minutes_state"?,"trimmed_at"?,"name"?,"name_source"?}],"deleted":["<id>"]}` (`days` is the legacy form of `recording_audio_days`, said as 365 when it is forever (`0`) or longer for older phones; `audio_days` is the exact audio window and `text_days` the exact text window, `0` meaning forever, #16412; #16444 makes the iPhone read both exact fields and fall back to `days` for an older hub; a trimmed recording is listed with `trimmed_at`, see below; `name` / `name_source` below); one saved into a track is listed with `space`, its tombstone in `deleted`, below) With `?now=1` it answers only `{"now": [{"id","name","device","started_at"}]}` (#21156): the meetings some device records now, as the hub decides it (kind `meeting`, no `ended_at`, not complete, not trimmed, started within 12 hours, and its audio socket open or its last upload under 10 minutes old), newest first, for a computer's Meetings page; an older hub ignores the query and answers the reconciliation list. `device` is the recorder: `phone`, `watch` or `computer`, or `lark` for the Feishu meeting bot taking notes in an online meeting (no device of the owner's: clients name it as Persona's meeting bot, not as a phone, "Joining a Feishu meeting the owner picks"). |
 | PUT | `/api/v1/recordings/{id}/title` | The owner's name from the web, `{"title": "…"}` (`""` clears it); full credentials only (below) |
 | POST | `/api/v1/recordings/{id}/keep` | Keep Recording after a reminder, `{"reason": "quiet" \| "long"}` → `{"kept": bool}` (#22603); full credentials only ([meeting-minutes.md](../assistant/meeting-minutes.md) "Reminders while a meeting records") |
 | POST | `/api/v1/recordings/{id}/stop` | Stop a meeting that is still recording, from any of the owner's devices (#22551): `200 {"state": "stopping"}` (its recorder was told over the audio socket) or `{"state": "ended"}` (over already, or ended by the hub); full credentials only ([meeting-minutes.md](../assistant/meeting-minutes.md) "Stopping a meeting from anywhere") |

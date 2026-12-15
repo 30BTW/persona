@@ -85,7 +85,7 @@ def gen_go(defs: dict[str, Def], calls: list[Call] | None = None, *, header: lis
         return legacy_type_ref(f.legacy_type) if f.legacy_type else f.type
 
     def go_name(f: Field) -> str:
-        return f.go_field_name or go_field(f.name)
+        return f.go_field_name or f.go_name or go_field(f.name)
 
     def field_line(f: Field, force_optional: bool = False) -> list[str]:
         optional = force_optional or not f.required

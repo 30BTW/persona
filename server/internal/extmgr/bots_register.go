@@ -318,10 +318,14 @@ func (h *Manager) finishFeishuRegistration(ctx context.Context, reg botRegistrat
 		return "", err
 	}
 	b.mu.Lock()
+	ownerChanged := b.set.Owner == nil || b.set.Owner.OpenID != reg.OpenID
 	b.set.Owner = &BotOwner{OpenID: reg.OpenID, ChatID: chatID, At: b.clock().UTC()}
 	b.set.Pairing = nil
 	h.saveBotSettingsLocked()
 	b.mu.Unlock()
+	if ownerChanged {
+		h.larkMeeting().ForgetOwner(ctx) // another owner: nothing kept of the last one's joins
+	}
 	h.rememberMessageChat(msgID, chatID)
 	h.auditBot(ctx, botRecord{auditBotPaired, map[string]any{"open_id": reg.OpenID, "registered": true}})
 	name := h.botName(ctx, api, reg.OpenID)
@@ -333,5 +337,6 @@ func (h *Manager) finishFeishuRegistration(ctx context.Context, reg botRegistrat
 	b.mu.Unlock()
 	// The chat starts afresh; the greeting is already there.
 	_ = h.notifyAssistant(assistantwire.EventFeishuOwner, assistantwire.FeishuOwner{Paired: true, Greeted: true})
+	h.sendReport() // a paired bot may join meetings now (lark_meeting_join)
 	return name, nil
 }
