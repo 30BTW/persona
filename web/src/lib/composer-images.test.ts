@@ -288,4 +288,111 @@ describe("composer image draft persistence", () => {
     await vi.dynamicImportSettled();
     expect(images.getComposerImages(key)).toEqual([next]);
   });
+
+  it.each(["clear", "send"] as const)("clears the localStorage marker synchronously on %s so immediate reload never resurrects the image", async (action) => {
+    const draft = picture("ephemeral.png");
+    images.setComposerImages(key, [draft]);
+    await saved();
+    expect(hasImageDraft(key)).toBe(true);
+
+    // Clear or send optimistically: marker must disappear synchronously before any async IDB transaction runs.
+    if (action === "clear") images.setComposerImages(key, []);
+    else images.takeComposerImages(key, [draft]);
+    expect(hasImageDraft(key)).toBe(false);
+
+    // Simulating an immediate page reload before IDB delete finishes must not resurrect the cleared image.
+    await reload();
+    await images.hydrateComposerImages(key);
+    expect(images.getComposerImages(key)).toEqual([]);
+  });
+
+  it("moves disk-backed unhydrated image drafts across carryDraft key changes", async () => {
+    images.setComposerImages("cached/main", [picture("disk-carried.png", "carried-bytes")]);
+    await saved("cached/main");
+
+    // Simulate reload where cached/main has not hydrated into memory yet, then carryDraft re-addresses it.
+    await reload();
+    expect(images.getComposerImages("cached/main")).toEqual([]);
+    expect(hasImageDraft("cached/main")).toBe(true);
+
+    images.moveComposerImages("cached/main", "current/main");
+    await vi.waitFor(() => expect(images.getComposerImages("current/main").map((img) => img.name)).toEqual(["disk-carried.png"]));
+    await vi.waitFor(() => expect(hasImageDraft("current/main")).toBe(true));
+    expect(hasImageDraft("cached/main")).toBe(false);
+    expect((await records()).map((r) => r.draftKey)).toEqual(["current/main"]);
+  });
+
+  it("preserves the target's disk-backed images when a carry starts before target hydration", async () => {
+    images.setComposerImages("cached/main", [picture("from-cached.png", "cached")]);
+    images.setComposerImages("current/main", [picture("already-current.png", "current")]);
+    await Promise.all([saved("cached/main"), saved("current/main")]);
+    await reload();
+
+    images.moveComposerImages("cached/main", "current/main");
+
+    await vi.waitFor(() => expect(images.getComposerImages("current/main").some((img) => img.name === "from-cached.png")).toBe(true));
+    expect(images.getComposerImages("current/main").map((img) => img.name).sort()).toEqual(["already-current.png", "from-cached.png"]);
+    await vi.waitFor(async () => {
+      const current = (await records()).find((record) => record.draftKey === "current/main");
+      expect(current?.images.map((image) => image.data).sort()).toEqual([btoa("cached"), btoa("current")].sort());
+    });
+    expect(hasImageDraft("cached/main")).toBe(false);
+  });
+
+  it("re-hydrates cleanly after deletion scope changes leave a stale in-memory entry", async () => {
+    images.setComposerImages(key, [picture("survives.png")]);
+    await saved();
+    deletions.clearConversationDeletions();
+    expect(images.getComposerImages(key)).toEqual([]);
+
+    await images.hydrateComposerImages(key);
+    expect(images.getComposerImages(key).map((img) => img.name)).toEqual(["survives.png"]);
+  });
+
+  it("drops cached images when another tab removes the presence marker via storage event", async () => {
+    const draft = picture("shared.png");
+    images.setComposerImages(key, [draft]);
+    await saved();
+    expect(images.getComposerImages(key)).toHaveLength(1);
+
+    const marker = `${imageDraftPrefix}${key}`;
+    localStorage.removeItem(marker);
+    window.dispatchEvent(new StorageEvent("storage", { key: marker, oldValue: "owner", newValue: null }));
+
+    expect(images.getComposerImages(key)).toEqual([]);
+    expect(revoke).toHaveBeenCalledWith(draft.url);
+  });
+
+  it("honors another tab's removal while a replacement disk write is pending", async () => {
+    images.setComposerImages(key, [picture("before-pending.png")]);
+    await saved();
+    const disk = await import("./composer-images-idb");
+    const write = disk.writeImageDraft;
+    const started = pause();
+    const held = pause();
+    const finished = pause();
+    vi.spyOn(disk, "writeImageDraft").mockImplementationOnce(async (...args) => {
+      started.resume();
+      await held.ready;
+      try { return await write(...args); }
+      finally { finished.resume(); }
+    });
+    const next = picture("pending-replacement.png");
+    images.setComposerImages(key, [next]);
+    await started.ready;
+
+    const marker = `${imageDraftPrefix}${key}`;
+    localStorage.removeItem(marker);
+    window.dispatchEvent(new StorageEvent("storage", { key: marker, oldValue: "owner", newValue: null }));
+
+    expect(images.getComposerImages(key)).toEqual([]);
+    expect(revoke).toHaveBeenCalledWith(next.url);
+    held.resume();
+    await finished.ready;
+    expect(hasImageDraft(key)).toBe(false);
+
+    await reload();
+    await images.hydrateComposerImages(key);
+    expect(images.getComposerImages(key)).toEqual([]);
+  });
 });

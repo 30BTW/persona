@@ -96,17 +96,21 @@ export async function addPickedFiles(picked: readonly (File | PickedEntry)[], ta
   attachPreparing,
   cancelPreparing,
   preparingKey,
+  resolveKey,
   imageScale,
 }: {
   current: () => boolean;
   roomForImage: (size: number, excludePreparing?: number, key?: string) => "ok" | ImageOverflow;
-  startPreparing: (file: File) => { id: string } | null;
+  startPreparing: (file: File, key?: string) => { id: string } | null;
   attachPreparing: (id: string, image: DraftImage, original: File) => boolean;
   cancelPreparing: (id: string) => void;
   preparingKey: (id: string) => string | undefined;
+  resolveKey?: () => string;
   imageScale?: Promise<typeof import("../../lib/image-scale")>;
 }) {
   const { draftKey, machineId, uploadDest, limits } = target;
+  let activeKey = draftKey;
+  const currentTargetKey = () => resolveKey?.() ?? activeKey;
   const entries = picked.map((entry) => (entry instanceof File ? { file: entry } : entry));
   const spills = new Map<string, Record<ImageOverflow, File[]>>();
   const others = new Map<string, File[]>();
@@ -137,25 +141,28 @@ export async function addPickedFiles(picked: readonly (File | PickedEntry)[], ta
       return;
     }
     if (!activePreparingId) {
+      const targetKey = currentTargetKey();
       if (!file.type.startsWith("image/")) {
-        if (machineId) pushOther(draftKey, file);
+        if (machineId) pushOther(targetKey, file);
         else toast(t("chat-composeroverlays.images_only"), "error");
         continue;
       }
       if (file.size > MAX_PICTURE_SOURCE) {
-        if (machineId) pushOther(draftKey, file);
+        if (machineId) pushOther(targetKey, file);
         else showImageAttachmentError(file);
         continue;
       }
-      if (roomForImage(0) === "count") {
-        pushSpill(draftKey, "count", file);
+      if (roomForImage(0, 0, targetKey) === "count") {
+        pushSpill(targetKey, "count", file);
         continue;
       }
       // A slot freed mid-batch (for example after cancelling a preparing tile): track this image too so Send stays gated.
-      activePreparingId = startPreparing(file)?.id;
+      activePreparingId = startPreparing(file, targetKey)?.id;
       if (!activePreparingId) continue;
     }
-    if (!preparingKey(activePreparingId)) continue;
+    const beforeKey = preparingKey(activePreparingId);
+    if (!beforeKey) continue;
+    activeKey = beforeKey;
     let image: DraftImage | null = null;
     try {
       image = await fitDraftImage(file, limits(), imageScale);
@@ -169,6 +176,7 @@ export async function addPickedFiles(picked: readonly (File | PickedEntry)[], ta
       return;
     }
     if (!key) continue;
+    activeKey = key;
     if (!image) {
       cancelPreparing(activePreparingId);
       if (machineId) pushOther(key, file);

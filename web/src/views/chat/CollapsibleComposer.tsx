@@ -13,8 +13,14 @@ import {
   shouldDefaultCollapseComposer,
   useComposerSurfaceMode,
 } from "../../lib/composer-collapse";
+import { storedValue } from "../../lib/compatibility";
+import { useComposerFiles } from "../../lib/composer-files";
+import { hasImageDraft } from "../../lib/composer-images-index";
+import { useComposerImages, useComposerPreparingImages } from "../../lib/composer-images";
+import { useComposerPasted } from "../../lib/composer-pasted";
 import { COMPOSER_INPUT } from "../../lib/dock-focus";
 import { onDraftEvent, useLeftDraft, useQuotes } from "../../lib/drafts";
+import { draftText } from "../../lib/inline-mentions";
 import { useContexts } from "../../lib/links";
 import { NARROW, useMedia } from "../../lib/viewport";
 import { Icon } from "../../ui/icons";
@@ -65,8 +71,14 @@ export function CollapsibleComposer({
   const leftDraft = useLeftDraft(draftKey);
   const liveQuotes = useQuotes(draftKey);
   const liveContexts = useContexts(draftKey);
-  const hasDraftText = leftDraft.text.trim().length > 0;
-  const hasQuotes = leftDraft.quoted || liveQuotes.list.length > 0 || liveContexts.length > 0;
+  const liveImages = useComposerImages(draftKey);
+  const livePreparing = useComposerPreparingImages(draftKey);
+  const liveFiles = useComposerFiles(draftKey);
+  const livePasted = useComposerPasted(draftKey);
+  const storedDraftText = draftText(storedValue(`draft:${draftKey}`) ?? "").trim();
+  const hasDraftText = leftDraft.text.trim().length > 0 || storedDraftText.length > 0;
+  const hasStagedDraft = liveImages.length > 0 || livePreparing.length > 0 || liveFiles.length > 0 || livePasted.length > 0 || hasImageDraft(draftKey);
+  const hasQuotes = leftDraft.quoted || liveQuotes.list.length > 0 || liveContexts.length > 0 || hasStagedDraft;
   const hasDraftContent = hasDraftText || hasQuotes;
 
   const computeDefaultCollapsed = useCallback(
@@ -97,6 +109,8 @@ export function CollapsibleComposer({
   const prevCompactRef = useRef(collapsible);
   const prevEmptyRef = useRef(isEmptyWelcome);
   const userInteractedRef = useRef(false);
+  const manualCollapsedRef = useRef(false);
+  const prevHasDraftRef = useRef(hasDraftContent);
 
   const focusInnerInput = useCallback(() => {
     const focusNow = () => {
@@ -119,6 +133,7 @@ export function CollapsibleComposer({
   const expand = useCallback(
     (shouldFocus = true) => {
       userInteractedRef.current = true;
+      manualCollapsedRef.current = false;
       setCollapsed(false);
       if (shouldFocus) focusInnerInput();
     },
@@ -144,6 +159,7 @@ export function CollapsibleComposer({
 
     if (keyChanged) {
       userInteractedRef.current = false;
+      manualCollapsedRef.current = false;
       setCollapsed(computeDefaultCollapsed());
     } else if (enteredCompact || (transcriptLoaded && compactNow && !userInteractedRef.current)) {
       const dom = probeComposerDomGuard(editorRef.current);
@@ -166,7 +182,10 @@ export function CollapsibleComposer({
 
   // Any draft, quote, edit-last, or immediate-input requirement expands the composer immediately.
   useEffect(() => {
-    if (collapsed && (hasDraftContent || needsImmediateInput || loadingDraft)) {
+    const gainedDraft = !prevHasDraftRef.current && hasDraftContent;
+    prevHasDraftRef.current = hasDraftContent;
+    if (gainedDraft) manualCollapsedRef.current = false;
+    if (collapsed && ((!manualCollapsedRef.current && hasDraftContent) || needsImmediateInput || loadingDraft)) {
       setCollapsed(false);
     }
   }, [collapsed, hasDraftContent, loadingDraft, needsImmediateInput]);
@@ -322,6 +341,7 @@ export function CollapsibleComposer({
             data-composer-collapse-btn
             onClick={() => {
               userInteractedRef.current = true;
+              manualCollapsedRef.current = true;
               setCollapsed(true);
             }}
             aria-label={t("chat-composer.collapse_composer")}

@@ -606,6 +606,15 @@ export function removeContext(key: string, id: string) {
   emitContexts();
 }
 
+export function moveContexts(from: string, to: string) {
+  if (from === to || conversationKeyDeleted(to)) return;
+  const source = getContexts(from);
+  if (!source.length) return;
+  pending.delete(from);
+  for (const ref of source) addContext(to, ref);
+  emitContexts();
+}
+
 export function useContexts(key: string): ContextRef[] {
   // The third argument is the server snapshot: the composer is drawn with renderToStaticMarkup in ChatView's tests.
   return useSyncExternalStore(
