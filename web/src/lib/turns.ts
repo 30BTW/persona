@@ -158,8 +158,162 @@ export function sortItems(items: Item[]): Item[] {
   return [...items].sort(blockOrder);
 }
 
+/** A real user message boundary (including mid-turn queued/steered follow-ups), excluding injected/background rounds
+ *  and hidden view-feedback items. */
+function isRealUserBoundary(it: Item): boolean {
+  return isUserInput(it) && !it.withdrawn && !viewFeedbackOnly(it) && !injectedOf(it) &&
+    !isSupervisionInput(it) && !backgroundSource(it) && !fullFoldSource(it);
+}
+
+function nonRealUserEntries(items: readonly Item[]): Set<string> {
+  const entries = new Set<string>();
+  for (const it of items) {
+    if (isUserInput(it) && !it.withdrawn && !viewFeedbackOnly(it) && !isRealUserBoundary(it)) {
+      entries.add(it.id.split("#")[0]);
+    }
+  }
+  return entries;
+}
+
+function realUserBoundaries(items: readonly Item[]): Item[] {
+  const deduped = [...new Map(items.map((it) => [it.id, it])).values()];
+  const filtered = withoutReplayedInputs(deduped);
+  const nonReal = nonRealUserEntries(filtered);
+  return sortItems(filtered.filter((it) => isRealUserBoundary(it) && !nonReal.has(it.id.split("#")[0])));
+}
+
+type OrderedItem = Pick<Item, "id" | "seq">;
+
+function lowerItem<T extends OrderedItem>(items: readonly T[], target: OrderedItem): number {
+  let low = 0, high = items.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (blockOrder(items[mid], target) < 0) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+function upperItem<T extends OrderedItem>(items: readonly T[], target: OrderedItem): number {
+  let low = 0, high = items.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (blockOrder(items[mid], target) <= 0) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** A fold covers one contiguous, block-aware interval. An optional real user boundary clips its right edge. */
+function foldRange<T extends OrderedItem>(items: readonly T[], f: Item, before?: OrderedItem): [number, number] {
+  const start = lowerItem(items, f);
+  if (!f.fold) return [start, start];
+  const throughSeq = f.fold.through_seq;
+  const throughID = f.fold.through_id;
+  const throughBlock = throughID ? blockPart(throughID) : 0;
+  let low = start, high = items.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    const it = items[mid];
+    const after = it.seq > throughSeq || it.seq === throughSeq && Boolean(throughID) && !(blockPart(it.id) <= throughBlock);
+    if (after) high = mid;
+    else low = mid + 1;
+  }
+  const end = before ? Math.min(low, lowerItem(items, before)) : low;
+  return [start, Math.max(start, end)];
+}
+
+/** Mark overlapping ranges with a difference array instead of rescanning every item for every fold. */
+function coveredByFoldRanges<T extends OrderedItem>(items: readonly T[], ranges: readonly { fold: Item; before?: OrderedItem }[]): Set<T> {
+  const delta = new Array<number>(items.length + 1).fill(0);
+  for (const { fold, before } of ranges) {
+    const [start, end] = foldRange(items, fold, before);
+    if (start >= end) continue;
+    delta[start]++;
+    delta[end]--;
+  }
+  const covered = new Set<T>();
+  let active = 0;
+  for (let index = 0; index < items.length; index++) {
+    active += delta[index];
+    if (active > 0) covered.add(items[index]);
+  }
+  return covered;
+}
+
+function nextUserBoundary(item: OrderedItem, users: readonly Item[]): Item | undefined {
+  return users[lowerItem(users, item)];
+}
+
+/** True when a fold's recorded counts leave room for hidden non-tool, non-thinking items (such as folded narration).
+ *  When a later unmatched tool_result is visible after the fold, one of this fold's tool_use entries completed later,
+ *  so its in-fold item count can be as low as tools + thoughts + 1 even when a reply is folded inside. */
+function foldMayHideReply(f: Item, hasOrphanResultAfter = false): boolean {
+  const fo = f.fold;
+  if (!fo || typeof fo.items !== "number") return false;
+  const tools = fo.tools ?? 0;
+  const thoughts = fo.thoughts ?? 0;
+  if (fo.items > tools * 2 + thoughts) return true;
+  return hasOrphanResultAfter && fo.items > tools + thoughts;
+}
+
+/** Folds that either span across a real user follow-up boundary or sit right before one with no newer visible reply
+ *  while carrying extra non-tool/non-thinking items (e.g. a folded prior user-facing reply, #32887). */
+export function foldsNeedingBoundaryRecovery(items: readonly Item[]): Item[] {
+  if (!items.some((i) => i.kind === "fold" && i.fold)) return [];
+  const deduped = [...new Map(items.map((it) => [it.id, it])).values()];
+  const ordered = sortItems(withoutReplayedInputs(deduped));
+  const nonReal = nonRealUserEntries(ordered);
+  const isReal = (it: Item) => isRealUserBoundary(it) && !nonReal.has(it.id.split("#")[0]);
+  const users = ordered.filter(isReal);
+  if (!users.length) return [];
+
+  const visibleToolUses = new Set(ordered.filter((i) => i.kind === "tool_use" && i.tool_use_id).map((i) => i.tool_use_id));
+  const orphanResults = ordered.filter((i) => i.kind === "tool_result" && Boolean(i.tool_use_id) && !visibleToolUses.has(i.tool_use_id));
+  const lastOrphanResult = orphanResults[orphanResults.length - 1];
+
+  const spanning = new Map<string, Item>();
+  // Pass 1: any fold spanning across a real user boundary must always be expanded so each turn's work and reply separate.
+  for (const it of ordered) {
+    if (it.kind !== "fold" || !it.fold) continue;
+    const nextUser = nextUserBoundary(it, users);
+    if (nextUser && insideFold(nextUser, it)) spanning.set(it.id, it);
+  }
+
+  // Pass 2: for each segment preceding a real user follow-up, recover only the latest trailing fold that may hide
+  // a prior user-facing reply (leaving earlier folds and single-turn / background folds untouched per Rule 2).
+  const trailing: Item[] = [];
+  let prevAnyUser: Item | undefined;
+  let lastReplyAfterUser: Item | undefined;
+  let candidateFold: Item | undefined;
+  for (const it of ordered) {
+    if (isUserInput(it) && !it.withdrawn && !viewFeedbackOnly(it)) {
+      if (isReal(it) && candidateFold && (!prevAnyUser || isReal(prevAnyUser))) {
+        trailing.push(candidateFold);
+      }
+      prevAnyUser = it;
+      lastReplyAfterUser = undefined;
+      candidateFold = undefined;
+      continue;
+    }
+    if (isAnswerText(it)) {
+      lastReplyAfterUser = it;
+      candidateFold = undefined;
+      continue;
+    }
+    if (it.kind === "fold" && it.fold && !spanning.has(it.id)) {
+      const hasOrphanAfter = Boolean(lastOrphanResult && blockOrder(it, lastOrphanResult) < 0);
+      if (foldMayHideReply(it, hasOrphanAfter) && (!lastReplyAfterUser || blockOrder(lastReplyAfterUser, it) < 0)) {
+        candidateFold = it;
+      }
+    }
+  }
+  // Prioritize spanning folds first, then newest pre-interjection folds closest to the live viewport.
+  return [...spanning.values(), ...trailing.reverse()];
+}
+
 // Merge a batch into what we have, by id. A fold stands for a range of work: once any real step of that range
-// is here (the fold was expanded, or a later page overlaps it) the fold goes.
+// (within the same user segment before any subsequent real user boundary) is here, the fold goes.
 export function mergeItems(have: Item[], batch: Item[]): Item[] {
   const byId = new Map(have.map((i) => [i.id, i]));
   for (const it of batch) {
@@ -170,23 +324,52 @@ export function mergeItems(have: Item[], batch: Item[]): Item[] {
     byId.set(it.id, next);
   }
   const all = [...byId.values()];
-  const work = all.filter((i) => i.kind === "tool_use" || i.kind === "tool_result" || i.kind === "thinking" ||
+  const ordered = sortItems(all);
+  const folds = ordered.filter((i) => i.kind === "fold" && i.fold);
+  const users = folds.length ? realUserBoundaries(ordered) : [];
+  const boundaries = new Map(folds.map((fold) => [fold.id, nextUserBoundary(fold, users)]));
+  const work = ordered.filter((i) => i.kind === "tool_use" || i.kind === "tool_result" || i.kind === "thinking" ||
     (i.kind === "text" && i.role === "assistant")); // text inside a fold's range is its narration; outside it is the answer
-  const promotedFolds = all.filter((i) => i.fold?.supervision_user);
-  const kept = all.filter((f) => f.kind !== "fold" || !f.fold || !work.some((i) => insideFold(i, f)));
+  const promotedFolds = folds.filter((i) => i.fold?.supervision_user);
+  const kept = all.filter((f) => {
+    if (f.kind !== "fold" || !f.fold) return true;
+    const [start, end] = foldRange(work, f, boundaries.get(f.id));
+    return start === end;
+  });
   // An overlapping page may replace only part of a fold. Its authoritative promotion must survive that replacement,
   // even if the real visibility tool is on the part that has not arrived yet, or a later receipt says silent.
   if (!promotedFolds.length) return sortItems(kept);
-  const realWork = new Set(work);
-  return sortItems(kept.map((i) => realWork.has(i) && promotedFolds.some((f) => insideFold(i, f)) ? { ...i, supervisionUser: true } : i));
+  const promotedWork = coveredByFoldRanges(work, promotedFolds.map((fold) => ({ fold, before: boundaries.get(fold.id) })));
+  return sortItems(kept.map((i) => promotedWork.has(i) ? { ...i, supervisionUser: true } : i));
 }
 
 /** `have` without what a fold of this fresh page now stands for. Left in, a step kept from before the fold existed
- *  would make mergeItems drop the fold as if it had been expanded, and every other step in it would be lost. */
+ *  would make mergeItems drop the fold as if it had been expanded, and every other step in it would be lost.
+ *  A fold spanning a real user boundary, or covering the prior segment's last assistant reply before a follow-up
+ *  without a newer visible reply on `page`, is never allowed to discard those kept items (#32887). */
 export function withoutFolded(have: Item[], page: Item[]): Item[] {
   const folds = page.filter((f) => f.fold);
   if (!folds.length) return have;
-  return have.filter((i) => !((i.kind === "thinking" || (i.kind === "text" && i.role === "assistant") || i.kind === "fold" || i.tool_use_id) && folds.some((f) => insideFold(i, f))));
+  const users = realUserBoundaries([...have, ...page]);
+  const replies = sortItems(have.filter(isAnswerText));
+  const pageReplies = sortItems(page.filter(isAnswerText));
+  const safeFolds = folds.filter((f) => {
+    const nextIndex = lowerItem(users, f);
+    const nextUser = users[nextIndex];
+    if (!nextUser) return true;
+    if (insideFold(nextUser, f)) return false;
+    const prevUser = users[nextIndex - 1];
+    const last = replies[lowerItem(replies, nextUser) - 1];
+    // Keep the first item when malformed input has equal ordering keys, matching the original forward scan.
+    const lastReply = last ? replies[lowerItem(replies, last)] : undefined;
+    if (lastReply && prevUser && blockOrder(lastReply, prevUser) <= 0) return true;
+    if (!lastReply || !insideFold(lastReply, f)) return true;
+    const newer = pageReplies[upperItem(pageReplies, lastReply)];
+    return Boolean(newer && blockOrder(newer, nextUser) < 0);
+  });
+  if (!safeFolds.length) return have;
+  const covered = coveredByFoldRanges(sortItems(have), safeFolds.map((fold) => ({ fold })));
+  return have.filter((i) => !((i.kind === "thinking" || (i.kind === "text" && i.role === "assistant") || i.kind === "fold" || i.tool_use_id) && covered.has(i)));
 }
 
 // Only the canonical persona-context tag is recognized.
@@ -479,7 +662,28 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
 
   // the answer: the last thing the agent said in the segment
   let previous: string | undefined;
-  for (const s of out) {
+  const clampTs = (ts: string | undefined, limit: string | undefined): string | undefined => {
+    if (!ts || !limit) return ts;
+    const a = Date.parse(ts), b = Date.parse(limit);
+    return Number.isFinite(a) && Number.isFinite(b) && a > b ? limit : ts;
+  };
+  for (let idx = 0; idx < out.length; idx++) {
+    const s = out[idx];
+    const nextUserItem = out[idx + 1]?.user?.rawInput?.[0];
+    const nextUserTs = nextUserItem && isRealUserBoundary(nextUserItem) ? out[idx + 1].user?.ts : undefined;
+    if (nextUserItem && nextUserTs && s.folds.length) {
+      let spanned = false;
+      for (let j = 0; j < s.steps.length; j++) {
+        const st = s.steps[j];
+        if (st.kind !== "fold" || !st.item.fold || !insideFold(nextUserItem, st.item)) continue;
+        spanned = true;
+        const clampedUntil = clampTs(st.item.fold.until, nextUserTs);
+        if (clampedUntil !== st.item.fold.until) {
+          s.steps[j] = { ...st, item: { ...st.item, fold: { ...st.item.fold, until: clampedUntil } } };
+        }
+      }
+      if (spanned) s.end = clampTs(s.end, nextUserTs);
+    }
     for (let i = s.steps.length - 1; i >= 0; i--) {
       const st = s.steps[i];
       if (st.kind === "text") {
