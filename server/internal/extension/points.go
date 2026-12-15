@@ -66,6 +66,8 @@ type ConnectorItem struct {
 	// KindDescriptions tell the models what each kind of its inbox things is (the "kind: ..." line in the inbox's prompts), by
 	// kind: a plugin's connector says it itself (a built-in one has prompts/inbox/kinds/<id>.md).
 	KindDescriptions map[string]string `json:"kind_descriptions,omitempty"`
+	// HistoryPageLimit caps archive.history reads. Zero leaves sizing to the profile.
+	HistoryPageLimit int `json:"history_page_limit,omitempty"`
 	// ArchiveSources are other names its archive files conversations under (connector.Manifest.ArchiveSources).
 	ArchiveSources []string `json:"archive_sources,omitempty"`
 	// MetaDescription says what its inbox events' meta is, for the model that relates new messages to them: required

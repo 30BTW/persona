@@ -1192,6 +1192,7 @@
         "poll_seconds": {"type": "integer", "minimum": 0},
         "kinds": {"type": "array", "items": {"type": "string"}},
         "kind_descriptions": {"type": "object", "additionalProperties": {"type": "string"}},
+        "history_page_limit": {"type": "integer", "minimum": 0, "maximum": 200, "description": "Maximum archive.history page size. Zero uses the profile default."},
         "archive_sources": {"type": "array", "maxItems": 4, "items": {"type": "string", "pattern": "^[a-z][a-z0-9]*$"}},
         "meta_description": {"type": "string", "maxLength": 4000},
         "cli": {"type": "string", "pattern": "^([a-z][a-z0-9-]{0,31})?$", "not": {"enum": ["personad", "lark-cli", "sh", "bash", "git", "gh", "curl", "python3", "node", "claude", "codex"]}},

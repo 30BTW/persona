@@ -447,6 +447,7 @@
         },
         "poll_seconds": {"type": "integer", "minimum": 0},
         "kinds": {"type": "array", "items": {"type": "string"}},
+        "history_page_limit": {"type": "integer", "minimum": 0, "maximum": 200, "description": "Maximum archive.history page size. Zero uses the profile default."},
         "archive_sources": {"type": "array", "maxItems": 4, "items": {"type": "string"}},
         "history_fill": {"type": "string", "description": "Optional current history read mode, for example local or ephemeral; runtime information, not a capability."},
         "meta_description": {"type": "string", "maxLength": 4000},
@@ -1382,6 +1383,7 @@
       "type": "object",
       "properties": {
         "messages": {"type": "array", "items": {"$ref": "#/$defs/ConnectorArchiveMessage"}},
+        "local_only": {"type": "boolean", "description": "The entire page required no upstream calls. Omit when uncertain."},
         "older": {"type": "string"},
         "newer": {"type": "string"},
         "more": {"type": "boolean"},
@@ -1423,6 +1425,7 @@
       "description": "history.anchors' answer: next is the cursor for the next call, more says there are more. fill reports the anchor read mode that produced this page (for example \"local\") when known.",
       "type": "object",
       "properties": {
+        "monotonic_order": {"type": "string", "enum": ["desc", "asc"], "description": "Certified timestamp order across every page of this window, without rewinds."},
         "anchors": {"type": "array", "items": {"$ref": "#/$defs/ConnectorHistoryAnchor"}},
         "next": {"type": "string"},
         "more": {"type": "boolean"},

@@ -248,10 +248,12 @@ type historyPacer struct {
 	slowPending bool      // a slow start asked for, its two hours from the next call
 	// notBefore: no call before then (a rest or a pause under way, waiting is which), kept across a restart.
 	// notBeforeLogged and nextCall are in-memory only and never persisted.
-	notBefore       time.Time
-	waiting         string
-	notBeforeLogged bool
-	nextCall        time.Time
+	notBefore          time.Time
+	waiting            string
+	notBeforeLogged    bool
+	nextCall           time.Time
+	ready              bool // the initial or post-call interval has already elapsed
+	callsSinceLongRest int
 
 	batchLeft    int       // calls before the next rest
 	nextLongRest time.Time // zero: none
@@ -335,10 +337,20 @@ func (pc *historyPacer) interval(image bool, now time.Time) time.Duration {
 	return min(historySeconds(base*m), limit)
 }
 
+func (pc *historyPacer) armNextCall(now time.Time) {
+	pc.nextCall = now.Add(pc.interval(false, now))
+	pc.ready = false
+}
+
+func (pc *historyPacer) longRestDue(now time.Time) bool {
+	return pc.callsSinceLongRest > 0 && !pc.nextLongRest.IsZero() && !now.Before(pc.nextLongRest)
+}
+
 // rest is the wait before the next call for a rest that is due (batch done, long rest), zero when none; a long rest
 // counts as the batch's rest as well.
 func (pc *historyPacer) rest(now time.Time) (time.Duration, string) {
-	if !pc.nextLongRest.IsZero() && !now.Before(pc.nextLongRest) {
+	if pc.longRestDue(now) {
+		pc.callsSinceLongRest = 0
 		pc.scheduleLongRest(now)
 		pc.batchLeft = pc.drawInt(pc.pace.Batch)
 		return time.Duration(pc.draw(pc.pace.LongRest) * float64(time.Minute)), "long_rest"
@@ -397,6 +409,7 @@ type historyVerdict struct {
 func (pc *historyPacer) observeCall(method, result string, items int, singlePoint bool, d time.Duration, now time.Time) historyVerdict {
 	pc.lastCall = now
 	pc.batchLeft--
+	pc.callsSinceLongRest++
 	day := now.In(pc.zone).Format("2006-01-02")
 	if day != pc.day { // a new day: a new baseline from its first calls (yesterday's until then)
 		pc.day, pc.samples = day, map[string][]time.Duration{}
@@ -419,7 +432,7 @@ func (pc *historyPacer) observeCall(method, result string, items int, singlePoin
 	verySlowAt := pc.pace.VerySlow
 	if scale > 1 {
 		slowAt = time.Duration(float64(slowAt) * scale)
-		verySlowAt = min(time.Duration(float64(verySlowAt)*scale), 30*time.Second)
+		verySlowAt = min(time.Duration(float64(verySlowAt)*scale), max(30*time.Second, pc.pace.VerySlow))
 	}
 	if method == historyImageMethod {
 		verySlowAt = max(3*base, pc.pace.VerySlow)

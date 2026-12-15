@@ -135,3 +135,28 @@ func TestHistoryConnectorErrorCodes(t *testing.T) {
 		}
 	}
 }
+
+type hintHost struct{ knowledgeuihost.Host }
+
+func (hintHost) Archives(context.Context) ([]assistantwire.ArchiveSource, error) {
+	return []assistantwire.ArchiveSource{{HistoryPageLimit: 90}}, nil
+}
+
+func (hintHost) HistoryPage(context.Context, string, connectorwire.HistoryQuery) (connectorwire.HistoryPage, error) {
+	return connectorwire.HistoryPage{LocalOnly: true}, nil
+}
+
+func (hintHost) HistoryAnchors(context.Context, string, connectorwire.HistoryAnchorsQuery) (connectorwire.HistoryAnchors, error) {
+	return connectorwire.HistoryAnchors{MonotonicOrder: "desc"}, nil
+}
+
+func TestHistoryHintBinding(t *testing.T) {
+	s := source{hintHost{}}
+	ctx := context.Background()
+	a, e1 := s.Archives(ctx)
+	p, e2 := s.Page(ctx, "example", connectorwire.HistoryQuery{})
+	h, e3 := s.Anchors(ctx, "example", connectorwire.HistoryAnchorsQuery{})
+	if e1 != nil || e2 != nil || e3 != nil || len(a) != 1 || a[0].HistoryPageLimit != 90 || !p.LocalOnly || h.MonotonicOrder != "desc" {
+		t.Fatalf("lost history hints: %+v %+v %+v", a, p, h)
+	}
+}

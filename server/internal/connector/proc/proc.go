@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/serve"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -178,10 +179,15 @@ func (c *Conn) Manifest() connector.Manifest {
 	if len(c.cfg.Manifest.Capabilities) > 0 {
 		m := c.cfg.Manifest
 		m.Proxy = true
-		if m.HistoryFill == "" { // a runtime mode the program reports at init is not a declared capability
-			c.mu.Lock()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		// A smaller runtime limit can tighten the installed declaration.
+		if limit := c.man.HistoryPageLimit; limit > 0 && (m.HistoryPageLimit <= 0 || limit < m.HistoryPageLimit) {
+			m.HistoryPageLimit = limit
+		}
+		m.HistoryPageLimit = min(max(m.HistoryPageLimit, 0), connectorwire.HistoryMost)
+		if m.HistoryFill == "" {
 			m.HistoryFill = c.man.HistoryFill
-			c.mu.Unlock()
 		}
 		return m
 	}
@@ -218,6 +224,7 @@ func (c *Conn) Status(context.Context) connector.Status {
 func (c *Conn) setState(state, why string) {
 	c.mu.Lock()
 	if state != connector.StateOK {
+		c.man.HistoryPageLimit = 0
 		c.man.HistoryFill = "" // a disconnected or restarting generation must not leak its old read mode
 	}
 	if c.peer == nil && c.status.State == state && c.status.Error == why &&

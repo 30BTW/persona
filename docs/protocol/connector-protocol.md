@@ -51,6 +51,7 @@ Manifest fields:
 | kinds | Inbox item kinds; undeclared kind logs |
 | `meta_description` | Required iff meta declared; describes every event-meta field, inserted verbatim into association prompt, max 4000 characters |
 | `archive_sources` | Other archive source names besides own ID, max 4, ID format, not another connector ID. Separate one class of chats, e.g. user-related feed posts, or existing knowledge IDs before migration out of hub (“Knowledge base” below) |
+| `history_page_limit` | Optional maximum requested size for `archive.history` (1–200). Zero or omission leaves sizing to the profile. The lower positive bound wins when the installed contribution and runtime manifest differ. |
 | `history_fill` | Optional current history read mode, e.g. `local` or `ephemeral`; runtime information reported at init, not a capability. The knowledge base uses a change to retry conversations it deferred under the previous mode |
 | cli | Connector CLI name on assistant PATH, lowercase letters / digits / hyphens, e.g. tg; “Command line” below; omit if absent |
 
@@ -305,6 +306,9 @@ Messages have the `archive.changes` shape (see `mentioned` below) and are filed 
   - **`limit` is a hint, not a count.** The hub sends at most 200; 0 or absent is the program's own default. A program
     may answer more than the requested limit. The caller goes on
     from the cursors in the answer, never from how many it asked for.
+  - Set `local_only: true` only when **every** part of the page, including context and metadata, required zero upstream
+    calls. Omit it on uncertainty, errors or pacing signals. A cache hit leaves the source's `fill` unchanged.
+    Missing or false uses the normal source track.
   - Honor `pace` first. A deferral suppresses unreadable search recovery. An ordinary backward page reaches the
     start when `more` is false or a legacy empty page has no `older`. A changed `older` with `more` advances even
     across an empty deleted range. The forward equivalent is a changed `newer` for `after`. This also applies to
@@ -330,6 +334,9 @@ Messages have the `archive.changes` shape (see `mentioned` below) and are filed 
   is the name its conversation is filed under, as in `history.chats` (one the account left is often missing there). A
   search hit may carry no `sender_id`. Say `mine` or `mention` for every hit: the caller reads the `mine` rule's context
   around the owner's own messages but only the message itself for a mention (a hit that says neither counts as mine).
+  - Optional `monotonic_order` certifies timestamp order (`desc` or `asc`) across the entire window. Repeat it on every
+    page. Omit it if passes can rewind, for example when a second search starts after the first finishes.
+    Only a verified descending scan lets the importer skip a completed prefix after a split.
   - **Local anchor seed (`history_local_anchors`)**: a connector declaring `history_local_anchors` (requires `history_anchors`,
     no additional RPC method) promises that when `history.anchors` is called with `fill: "local"` (omitting `chat`, `since`,
     and `until`), it pages strictly through its local cache without making remote API calls and echoes `fill: "local"` on

@@ -192,12 +192,14 @@ func cloneHistoryAnchorYears(years []historyAnchorYear) map[int]historyAnchorYea
 }
 
 func historyAnchorPeriodEqual(a, b historyAnchorPeriod) bool {
-	return a.Cursor == b.Cursor && a.Done == b.Done && a.Hits == b.Hits && a.Partial == b.Partial &&
+	return a.CursorPeak == b.CursorPeak && a.Pages == b.Pages && a.Descending == b.Descending &&
+		a.MinSeenAt.Equal(b.MinSeenAt) && a.MaxSeenAt.Equal(b.MaxSeenAt) &&
+		a.Cursor == b.Cursor && a.Done == b.Done && a.Hits == b.Hits && a.Partial == b.Partial &&
 		a.Since.Equal(b.Since) && a.Until.Equal(b.Until)
 }
 
 func historyAnchorYearEqual(a, b historyAnchorYear) bool {
-	if a.Year != b.Year || a.Cursor != b.Cursor || a.Done != b.Done || a.Hits != b.Hits ||
+	if a.Split != b.Split || a.Year != b.Year || a.Cursor != b.Cursor || a.Done != b.Done || a.Hits != b.Hits ||
 		a.Partial != b.Partial || !a.Since.Equal(b.Since) || !a.Until.Equal(b.Until) ||
 		len(a.Periods) != len(b.Periods) {
 		return false

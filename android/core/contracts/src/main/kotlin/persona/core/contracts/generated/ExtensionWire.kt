@@ -1921,6 +1921,10 @@ data class ExtensionConnectorItem(
     @SerialName("poll_seconds") val pollSeconds: Int? = null,
     val kinds: List<String>? = null,
     @SerialName("kind_descriptions") val kindDescriptions: Map<String, String>? = null,
+    /**
+     * Maximum archive.history page size. Zero uses the profile default.
+     */
+    @SerialName("history_page_limit") val historyPageLimit: Int? = null,
     @SerialName("archive_sources") val archiveSources: List<String>? = null,
     @SerialName("meta_description") val metaDescription: String? = null,
     val cli: String? = null,

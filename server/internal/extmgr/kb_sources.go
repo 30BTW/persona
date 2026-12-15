@@ -167,10 +167,12 @@ func (h *Manager) kbArchives(ctx context.Context) assistantwire.Archives {
 		_, media := a.(connector.ArchiveMedia)
 		_, history := connector.As[connector.History](c)
 		_, anchors := connector.As[connector.HistoryAnchors](c)
-		src := assistantwire.ArchiveSource{ID: c.ID(), PollMS: c.Manifest().Poll.Milliseconds(),
+		manifest := c.Manifest()
+		src := assistantwire.ArchiveSource{ID: c.ID(), PollMS: manifest.Poll.Milliseconds(),
 			Sources: h.archiveSources(c), Media: media, History: history, HistoryAnchors: history && anchors,
-			HistoryLocalAnchors: history && anchors && c.Manifest().Has(connector.CapHistoryLocalAnchors),
-			HistoryFill:         c.Manifest().HistoryFill}
+			HistoryLocalAnchors: history && anchors && manifest.Has(connector.CapHistoryLocalAnchors),
+			HistoryPageLimit:    min(max(manifest.HistoryPageLimit, 0), connectorwire.HistoryMost),
+			HistoryFill:         manifest.HistoryFill}
 		if c.ID() == imessagewire.ID {
 			src.FenceVersion = assistantwire.ArchiveFenceV1
 		}
@@ -267,7 +269,7 @@ func (h *Manager) kbHistoryCall(ctx context.Context, p assistantwire.AppCall) (j
 		if err := q.Check(); err != nil {
 			return nil, true, err
 		}
-		out, err = hist.History(ctx, q.Clamped())
+		out, err = hist.History(ctx, q.Bounded(c.Manifest().HistoryPageLimit))
 	default:
 		anchors, ok := connector.As[connector.HistoryAnchors](c)
 		if !ok {

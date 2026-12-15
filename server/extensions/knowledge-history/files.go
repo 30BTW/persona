@@ -193,6 +193,7 @@ func readLease(data string) (historyLease, bool) {
 // logLine is one line of log-YYYY-MM-DD.jsonl: a call (Method) or an event (Event). Never a message's text,
 // a chat's name or its id: Chat is a keyed hash of the id.
 type logLine struct {
+	Track       string    `json:"track,omitempty"`
 	At          time.Time `json:"at"`
 	Source      string    `json:"source,omitempty"`
 	Method      string    `json:"method,omitempty"`

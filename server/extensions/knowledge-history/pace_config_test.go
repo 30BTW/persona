@@ -385,15 +385,17 @@ func TestSteadySourceSignals(t *testing.T) {
 			d := ht.d
 			src := &ht.cfg.Sources[0]
 			src.Profile, src.PageLimit = "steady", 0
+			d.info.HistoryFill = "ephemeral"
+			d.localPacer = newHistoryPacer(localPaceFor(*src), d.rng, time.UTC, d.now(), time.Time{})
 			d.remotePacer = newHistoryPacer(PaceFor(*src), d.rng, time.UTC, d.now(), time.Time{})
 			ht.src.hook = func(_ int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
-				return history.HistoryPage{Messages: make([]history.SourceMessage, 100), Pace: tc.pace}, tc.err, true
+				return history.HistoryPage{Messages: make([]history.SourceMessage, 100), LocalOnly: true, Pace: tc.pace}, tc.err, true
 			}
 			ctx := context.Background()
 			page, c, err := d.page(ctx, w, history.HistoryQuery{})
 			start := d.now()
 			handled, _, err := d.answered(ctx, ht.e, w, st, page, c, err, nil)
-			if !handled || len(d.remotePacer.samples["history"]) != 0 || len(ht.src.queries) != 1 {
+			if c.pacer != d.remotePacer || !handled || len(d.remotePacer.samples["history"]) != 0 || len(ht.src.queries) != 1 {
 				t.Fatal("response bypassed safety handling")
 			}
 			if tc.stop != "" {
@@ -405,5 +407,20 @@ func TestSteadySourceSignals(t *testing.T) {
 				t.Fatalf("pause: %v %v", d.now().Sub(start), err)
 			}
 		})
+	}
+}
+
+func TestLargePageVerySlowOverride(t *testing.T) {
+	ht, _, _ := proofFixture(t)
+	now := ht.d.now()
+	for _, threshold := range []time.Duration{20, 30, 45} {
+		p := historyProfile("steady")
+		p.VerySlow = threshold * time.Second
+		pc := newHistoryPacer(p, ht.d.rng, time.UTC, now, time.Time{})
+		at := max(p.VerySlow, 30*time.Second)
+		if pc.observeCall("history", "ok", 100, false, at, now).verySlow ||
+			!pc.observeCall("history", "ok", 100, false, at+time.Millisecond, now).verySlow {
+			t.Fatalf("wrong large-page threshold at %v", at)
+		}
 	}
 }

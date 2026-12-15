@@ -157,6 +157,8 @@ type Manifest struct {
 	Kinds          []string                       `json:"kinds,omitempty"`
 	// ArchiveSources: connector.Manifest.ArchiveSources.
 	ArchiveSources []string `json:"archive_sources,omitempty"`
+	// HistoryPageLimit caps archive.history reads. Zero leaves sizing to the profile.
+	HistoryPageLimit int `json:"history_page_limit,omitempty"`
 	// HistoryFill: connector.Manifest.HistoryFill, the history read mode the program currently uses.
 	HistoryFill string `json:"history_fill,omitempty"`
 	// MetaDescription: connector.Manifest.MetaDescription.
@@ -330,7 +332,7 @@ func ItemOf(m Manifest) extension.ConnectorItem {
 		Unlisted: m.Unlisted, ConfirmAlways: m.ConfirmAlways, WritePolicies: m.WritePolicies,
 		VisibleWrites: m.VisibleWrites, HandlePrefixes: m.HandlePrefixes, Autolinks: m.Autolinks,
 		PollSeconds: m.PollSeconds, Kinds: m.Kinds, ArchiveSources: m.ArchiveSources,
-		MetaDescription: m.MetaDescription, CLI: m.CLI}
+		HistoryPageLimit: m.HistoryPageLimit, MetaDescription: m.MetaDescription, CLI: m.CLI}
 }
 
 // ManifestOf is c's manifest on the wire.
@@ -340,7 +342,7 @@ func ManifestOf(c connector.Connector) Manifest {
 		Unlisted: cm.Unlisted, ConfirmAlways: cm.ConfirmAlways, WritePolicies: cm.WritePolicies,
 		VisibleWrites: cm.VisibleWrites, HandlePrefixes: cm.HandlePrefixes, Autolinks: cm.Autolinks,
 		PollSeconds: int(cm.Poll / time.Second), Kinds: cm.Kinds,
-		ArchiveSources: cm.ArchiveSources, HistoryFill: cm.HistoryFill, MetaDescription: cm.MetaDescription, CLI: cm.CLI}
+		ArchiveSources: cm.ArchiveSources, HistoryFill: cm.HistoryFill, HistoryPageLimit: min(max(cm.HistoryPageLimit, 0), connectorwire.HistoryMost), MetaDescription: cm.MetaDescription, CLI: cm.CLI}
 	for _, cp := range cm.Capabilities {
 		m.Capabilities = append(m.Capabilities, string(cp))
 	}
@@ -352,7 +354,7 @@ func (m Manifest) Of() connector.Manifest {
 	out := connector.Manifest{Hosts: m.Hosts, AgentTools: m.AgentTools, Unlisted: m.Unlisted, ConfirmAlways: m.ConfirmAlways,
 		WritePolicies: m.WritePolicies, VisibleWrites: m.VisibleWrites, HandlePrefixes: m.HandlePrefixes, Autolinks: m.Autolinks,
 		Poll: time.Duration(m.PollSeconds) * time.Second, Kinds: m.Kinds, ArchiveSources: m.ArchiveSources,
-		HistoryFill: m.HistoryFill, MetaDescription: m.MetaDescription, CLI: m.CLI, Proxy: true}
+		HistoryFill: m.HistoryFill, HistoryPageLimit: min(max(m.HistoryPageLimit, 0), connectorwire.HistoryMost), MetaDescription: m.MetaDescription, CLI: m.CLI, Proxy: true}
 	for _, cp := range m.Capabilities {
 		out.Capabilities = append(out.Capabilities, connector.Capability(cp))
 	}

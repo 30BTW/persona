@@ -23,6 +23,8 @@ type ArchiveSource struct {
 	HistoryAnchors bool `json:"history_anchors,omitempty"`
 	// HistoryLocalAnchors: it supports fast local-only anchor seeding via connectors.history_anchors with fill "local".
 	HistoryLocalAnchors bool `json:"history_local_anchors,omitempty"`
+	// HistoryPageLimit caps archive.history reads. Zero leaves sizing to the profile.
+	HistoryPageLimit int `json:"history_page_limit,omitempty"`
 	// HistoryFill is the source's current history read mode, when it reports one (for example "local" or
 	// "ephemeral"). A change lets the import try conversations it deferred in the previous mode again.
 	HistoryFill string `json:"history_fill,omitempty"`

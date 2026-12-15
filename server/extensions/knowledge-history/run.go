@@ -253,24 +253,35 @@ func (d *historyDriver) pagePlan(ctx context.Context, w historyWork) (time.Time,
 	return at, err
 }
 
+// Resolve after the gate refreshes settings. Implicit local reads keep
+// their own default. Connector bounds apply on both tracks.
+func (d *historyDriver) pageLimit(pc *historyPacer, q history.HistoryQuery) int {
+	limit := pc.pace.PageLimit
+	hint := historyLimit(d.info.HistoryPageLimit, 0)
+	if pc == d.remotePacer && d.pageOverride <= 0 && hint > 0 {
+		limit = hint
+	}
+	limit = historyLimit(q.Limit, limit)
+	if hint > 0 {
+		limit = min(limit, hint)
+	}
+	if q.Around != "" && pc == d.remotePacer && (q.Limit <= 0 || hint > 0) {
+		limit = min(limit, historyPageLimit)
+	}
+	return limit
+}
+
 // page reads one page of the chat (one call).
 func (d *historyDriver) page(ctx context.Context, w historyWork, q history.HistoryQuery) (history.HistoryPage, Call, error) {
 	pc := d.pagePacer()
 	q.Chat = w.chat.ID
 	var page history.HistoryPage
-	c, err := d.callWithDetails(ctx, pc, "history", w.chat.FiledAs, w.chat.ID, false, callDetails{query: &q}, func(cctx context.Context) (int, string, string, error) {
+	c, err := d.callWithDetails(ctx, pc, "history", w.chat.FiledAs, w.chat.ID, false, callDetails{query: &q, page: &page}, func(cctx context.Context) (int, string, string, error) {
 		before, err := d.pagePlan(ctx, w)
 		if err != nil {
 			return 0, "", "", err
 		}
-		// Resolve defaults after pacing, when the gate has refreshed page_limit.
-		// Remote centered reads may fetch extra context on both sides.
-		if q.Limit <= 0 {
-			q.Limit = pc.pace.PageLimit
-			if pc == d.remotePacer && q.Around != "" {
-				q.Limit = min(q.Limit, historyPageLimit)
-			}
-		}
+		q.Limit = d.pageLimit(pc, q)
 		p, err := d.src.Page(cctx, d.source, q)
 		// Errors and pace hints never commit a page. In particular, a source
 		// stop still applies to other chats if this chat just lost approval.

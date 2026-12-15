@@ -63,6 +63,7 @@ type historyAnchorPeriod struct {
 	Pages      int       `json:"pages,omitempty"`
 	MinSeenAt  time.Time `json:"min_seen_at,omitempty,omitzero"`
 	MaxSeenAt  time.Time `json:"max_seen_at,omitempty,omitzero"`
+	Descending bool      `json:"descending,omitempty"` // certified continuously from the first page
 }
 
 type historyAnchorYear struct {
@@ -340,6 +341,24 @@ func historyAnchorMonths(since, until time.Time, zone *time.Location) []historyA
 	return out
 }
 
+// Keep contiguous whole-second coverage for hit recounts and restarts.
+// Only a verified descending scan can retire the newer prefix. Revisit
+// the watermark second and one extra second for ties at the boundary.
+func remainingAnchorWindows(p historyAnchorPeriod, zone *time.Location) []historyAnchorPeriod {
+	if p.Descending && !p.MinSeenAt.IsZero() && p.MinSeenAt.After(p.Since) && p.MinSeenAt.Before(p.Until) {
+		end := p.MinSeenAt.Truncate(time.Second).Add(time.Second)
+		if end.Before(p.Until) {
+			done := historyAnchorPeriod{Since: end.Add(time.Second), Until: p.Until, Done: true}
+			tail := historyAnchorPeriod{Since: p.Since, Until: end}
+			if canSplitHistoryAnchorWindow(tail) {
+				return append([]historyAnchorPeriod{done}, splitHistoryAnchorWindow(tail, zone)...)
+			}
+			return []historyAnchorPeriod{done, tail}
+		}
+	}
+	return splitHistoryAnchorWindow(p, zone)
+}
+
 // splitHistoryAnchorWindow turns one too-large window into smaller ones, newest first. A wide legacy window becomes
 // natural months; a narrower one is bisected with a one-second boundary so both children cover the old range.
 func splitHistoryAnchorWindow(p historyAnchorPeriod, zone *time.Location) []historyAnchorPeriod {
@@ -575,11 +594,17 @@ func (s *historyAnchorSearch) recordPage(ans history.HistoryAnchors, y *historyA
 	var p *historyAnchorPeriod
 	if y != nil {
 		p = &y.Periods[idx]
+		// An old checkpoint with a cursor has no proof for earlier pages.
+		first := p.Pages == 0 && p.Cursor == ""
+		p.Descending = (first || p.Descending) && ans.MonotonicOrder == "desc"
 		p.Pages++
 		p.CursorPeak = max(p.CursorPeak, len(p.Cursor), line.CursorBytes)
 	}
 	for _, a := range ans.Anchors {
 		if a.Chat == "" || a.Position == "" {
+			if p != nil {
+				p.Descending = false
+			}
 			continue
 		}
 		s.noteTouched(a.Chat)
@@ -593,6 +618,9 @@ func (s *historyAnchorSearch) recordPage(ans history.HistoryAnchors, y *historyA
 			continue
 		}
 		at := historyAnchorAt(a)
+		if at.IsZero() || at.Before(p.Since) || at.After(p.Until) || !p.MinSeenAt.IsZero() && at.After(p.MinSeenAt) {
+			p.Descending = false
+		}
 		if !at.IsZero() {
 			if p.MinSeenAt.IsZero() || at.Before(p.MinSeenAt) {
 				p.MinSeenAt = at
@@ -863,7 +891,7 @@ func (d *historyDriver) gatherAnchorPage(ctx context.Context, search *historyAnc
 	if split {
 		var children []historyAnchorPeriod
 		if canSplitHistoryAnchorWindow(*p) {
-			children = splitHistoryAnchorWindow(*p, zone)
+			children = remainingAnchorWindows(*p, zone)
 		}
 		if len(children) == 0 {
 			p.Cursor, p.Done, p.Partial = "", true, true

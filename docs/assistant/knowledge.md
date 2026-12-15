@@ -742,7 +742,10 @@ again. A change that reads less needs no approval and applies from the next page
      the driver divides unopened windows longer than ten days into roughly ten-day sections. The adjacent older year starts with sections of up to
      15 days. Preventive subdivision alone does not trigger subdivision in further years. Boundaries cover every second exactly once.
      A cursor over 512 KiB is never sent. An oversized cursor or a rejected window splits the search by month or bisection and restarts the children
-     from their first page. A rejected period at most 24 hours wide becomes partial. The year
+     from their first page. When every page certifies `monotonic_order: "desc"` and all hit times are valid and nonincreasing,
+     the importer keeps the newer prefix as complete. It searches through one second past the oldest hit again to protect ties.
+     Missing declarations, rewinds, unknown times and legacy cursors without a proof retain the full window.
+     A rejected period at most 24 hours wide becomes partial. The year
      aggregates that into the same fallback as before. Authorization, unreadable, timeout and rate-limit outcomes keep their existing handling. Repeated hits
      from overlapping windows merge by chat and position. The journal writes only new or enriched hits alongside search progress.
      Search logs count new keys (`new`), merges that add information (`upgraded`) and the returned cursor length (`cursor_bytes`).
@@ -777,8 +780,14 @@ under way starts over when the selection widens it (what was written stays; a pa
 One request is in flight at any time, the driver's and the tools' alike (a shared mutex); a stop never cancels it (its context ends only on its own timeout). Every wait is
 drawn afresh, and the chat order is shuffled each run; after 20–200 pages (drawn) the driver moves to another chat. Each source keeps two independent pacing tracks:
 
-- **Remote track** (`profile`, defaulting to `careful`): governs remote calendar-year `connectors.history_anchors`, `connectors.archive_media`, `connectors.history_chats`, and every `connectors.history` page read whose active fill mode is not `"local"`. It is never accelerated by `history_fill: "local"`.
-- **Local track** (`local`): governs `connectors.history` page reads only while the connector's active fill mode is confirmed `"local"` (from `history_fill: "local"` or a page's `fill`), even when `profile` is set to `careful`, `standard` or `steady` to protect remote calls. When the connector also declares `history_local_anchors` and the anchor cache is not yet done, the local track first runs a fast local-only anchor seed (`connectors.history_anchors` with `fill: "local"`, omitting `chat`/`since`/`until`) persisted under `local_seed` in `history/anchors-<source>.json`, immediately feeding newly discovered hits into incremental personal chat scheduling while the remote track continues completing the calendar-year anchor search. If a local-seed response without error or `pace` omits `fill: "local"`, its duration observation is charged immediately to the remote track and local seeding is disabled for the remainder of the run (without marking `local_seed.done`). Any `connectors.history` response reporting a non-local `fill` immediately routes subsequent `connectors.history` calls back to the remote track.
+- **Remote track** (`profile`, defaulting to `careful`): governs remote calendar-year `connectors.history_anchors`, `connectors.archive_media`, `connectors.history_chats`, and admission for every `connectors.history` read that might contact the source. It is never accelerated by `history_fill: "local"`.
+- **Local track** (`local`): accounts for successful pages marked `local_only: true` without a pace hint. It also governs all page reads while the connector's active fill mode is confirmed `"local"` (from `history_fill: "local"` or a page's `fill`), even when `profile` is set to `careful`, `standard` or `steady` to protect remote calls. When the connector also declares `history_local_anchors` and the anchor cache is not yet done, the local track first runs a fast local-only anchor seed (`connectors.history_anchors` with `fill: "local"`, omitting `chat`/`since`/`until`) persisted under `local_seed` in `history/anchors-<source>.json`, immediately feeding newly discovered hits into incremental personal chat scheduling while the remote track continues completing the calendar-year anchor search. If a local-seed response without error or `pace` omits `fill: "local"`, its duration observation is charged immediately to the remote track and local seeding is disabled for the remainder of the run (without marking `local_seed.done`). Any `connectors.history` response reporting a non-local `fill` immediately routes subsequent `connectors.history` calls back to the remote track.
+
+The importer waits for the first remote interval and starts a new cooldown after each remote call. A certified cache hit
+keeps the paid interval available. Consecutive hits observe local pacing and leave remote batches and latency samples alone.
+Quiet periods, rests and pauses still block requests that might contact the source. During discovery, a mixed-source turn
+yields after three remote pages or 50 local pages, whichever comes first, subject to the chat switch limit.
+The call log records the charged `track` as `local` or `remote`.
 
 Choose a pacing profile for each source. The default stays `careful`. For a large backlog on a source that supports larger pages, opt into `steady`.
 
@@ -796,7 +805,8 @@ Choose a pacing profile for each source. The default stays `careful`. For a larg
 | Rest after a very slow call | 30 min | 30 min | 15 min | 30 s |
 
 A first page or directional read uses the full page limit. An automatic remote `around` read asks for at most 50 messages because a source may
-fetch additional context on both sides. An explicit query limit always wins, including one-message probes. The next call picks up changes to
+fetch additional context on both sides. A positive connector `history_page_limit` supplies the remote default for history pages
+and bounds both tracks, including explicit requests. One-message probes stay at one. Anchor search keeps its own profile limit. The next call picks up changes to
 `page_limit` (maximum 200). The implicit local track keeps 200 even with a smaller remote setting. It shares `switch_chat_pages` and `slow_factor`.
 An explicit `profile: "local"` shares all overrides across both tracks and is intended for local-only sources.
 
@@ -807,7 +817,7 @@ and backoff but stay out of the baseline. A call is slow above the greater of th
 times their own baseline as a lower bound on the very slow threshold. The next call picks up overrides to `slow_floor_ms` and `very_slow_ms`.
 
 Only successful history pages returning more than 50 messages scale both thresholds by `min(returned / 50, 2.5)`. The scaled very slow threshold
-is capped at 30 seconds. Divide the sample duration by the same factor before computing the median. Empty, small, deferred and failed pages,
+is capped at the greater of 30 seconds and the configured very slow threshold. Divide the sample duration by the same factor before computing the median. Empty, small, deferred and failed pages,
 source pacing responses and other methods keep their original thresholds.
 
 One slow call doubles the interval up to the profile cap unless the drawn base interval is already longer. Three slow calls among the last 20

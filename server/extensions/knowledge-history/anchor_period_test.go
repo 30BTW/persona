@@ -769,3 +769,77 @@ func TestLegacySplitSignalsDenseYear(t *testing.T) {
 	}
 	checkAnchorCoverage(t, y.Periods[1:], y.Since, children[0].Since.Add(-time.Second), anchorDenseSplitSpan)
 }
+
+func TestDescendingAnchorSplit(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(25 * 24 * time.Hour)
+	mark := start.Add(10 * 24 * time.Hour)
+	for _, tc := range []struct {
+		name, first, second string
+		at                  time.Time
+		truncate, refused   bool
+	}{
+		{"descending", "desc", "desc", mark, true, false},
+		{"continuation refused", "desc", "desc", mark, true, true},
+		{"legacy", "", "", mark, false, false},
+		{"missing first", "", "desc", mark, false, false},
+		{"missing second", "desc", "", mark, false, false},
+		{"ascending", "asc", "asc", mark, false, false},
+		{"rewind", "desc", "desc", end, false, false},
+		{"undated", "desc", "desc", time.Time{}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := mark.Add(time.Hour)
+			d, rec := newAnchorPeriodDriver(t, func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error) {
+				if q.Since != start || q.Until != end {
+					return history.HistoryAnchors{}, nil
+				}
+				if q.Cursor == "" {
+					return history.HistoryAnchors{MonotonicOrder: tc.first, Anchors: []history.HistoryAnchor{{Chat: "g", Position: "2", At: first, Mine: true}}, More: true, Next: "next"}, nil
+				}
+				if tc.refused {
+					return history.HistoryAnchors{}, &testWireError{Code: "cursor_too_large"}
+				}
+				return history.HistoryAnchors{MonotonicOrder: tc.second, Anchors: []history.HistoryAnchor{{Chat: "g", Position: "1", At: tc.at, Mine: true}}, More: true, Next: poisonedCursor()}, nil
+			})
+			cache := &historyAnchorsCache{Source: testSource, Since: start, Years: []historyAnchorYear{{Year: 2026, Since: start, Until: end, Periods: []historyAnchorPeriod{{Since: start, Until: end}}}}}
+			search := &historyAnchorSearch{cache: cache, zone: time.UTC}
+			if err := d.stepAnchors(context.Background(), search); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := loadHistoryAnchors(d.data, testSource)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := gatherTestAnchors(context.Background(), d, saved); err != nil {
+				t.Fatal(err)
+			}
+			want := end
+			if tc.truncate {
+				want = mark.Add(time.Second)
+				if tc.refused {
+					want = first.Add(time.Second)
+				}
+			}
+			if len(rec.queries) < 3 || !rec.queries[2].Until.Equal(want) || rec.queries[2].Cursor != "" {
+				t.Fatalf("want first child through %v, queries %+v", want, rec.queries)
+			}
+			for _, q := range rec.queries[2:] {
+				if q.Until.After(want) {
+					t.Fatalf("rescanned completed prefix %+v", q)
+				}
+			}
+		})
+	}
+}
+
+func TestAnchorCheckpointEquality(t *testing.T) {
+	for _, p := range []historyAnchorPeriod{{CursorPeak: 1}, {Pages: 1}, {MinSeenAt: time.Unix(1, 0)}, {MaxSeenAt: time.Unix(1, 0)}, {Descending: true}} {
+		if historyAnchorYearEqual(historyAnchorYear{Periods: []historyAnchorPeriod{p}}, historyAnchorYear{Periods: []historyAnchorPeriod{{}}}) {
+			t.Fatalf("missed checkpoint change %+v", p)
+		}
+	}
+	if historyAnchorYearEqual(historyAnchorYear{Split: true}, historyAnchorYear{}) {
+		t.Fatal("missed split flag")
+	}
+}

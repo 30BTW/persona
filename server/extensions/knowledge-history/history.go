@@ -74,9 +74,11 @@ type historyDriver struct {
 	sourceCfg   history.KBHistorySource
 	info        history.ArchiveSource
 	remotePacer *historyPacer // governs history_anchors, archive_media, and all non-local archive.history calls
-	localPacer  *historyPacer // governs archive.history only while info.HistoryFill == "local"
+	localPacer  *historyPacer // governs local sources and certified local pages
 	// localPaceUsed tracks whether localPacer was restored or used, so non-local runs omit local_pace from status.json.
 	localPaceUsed bool
+	lastStepLocal bool
+	pageOverride  int // refreshed at the gate, separate from the anchor limit
 	// localAnchorSeedDisabled disables fast local anchor seeding for the remainder of the current runSource execution
 	// after a connector returns fill != "local" or refuses local paging (without persisting LocalSeed.Done).
 	localAnchorSeedDisabled bool

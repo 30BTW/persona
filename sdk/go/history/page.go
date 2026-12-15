@@ -72,6 +72,15 @@ func (q HistoryQuery) Clamped() HistoryQuery {
 	return q
 }
 
+// Bounded applies a connector declaration to a checked query. An absent
+// declaration keeps the source default, subject to the protocol ceiling.
+func (q HistoryQuery) Bounded(limit int) HistoryQuery {
+	if limit > 0 && (q.Limit == 0 || q.Limit > limit) {
+		q.Limit = limit
+	}
+	return q.Clamped()
+}
+
 // HistoryPage is one page of a conversation's messages, oldest first.
 //
 // A caller reads one in this order, since a paced page and an unreadable one are empty with More false too:
@@ -84,6 +93,9 @@ func (q HistoryQuery) Clamped() HistoryQuery {
 //
 // AtStart says the last.
 type HistoryPage struct {
+	// LocalOnly certifies zero upstream calls for this entire page, independent of Fill.
+	LocalOnly bool `json:"local_only,omitempty"`
+
 	Messages []SourceMessage `json:"messages,omitempty"`
 	// Older is the cursor to go further back (HistoryQuery.Before); "" when there is nothing older.
 	Older string `json:"older,omitempty"`
@@ -192,6 +204,9 @@ type HistoryAnchor struct {
 
 // HistoryAnchors is one page of anchors: Next is the cursor for the next call, More says it has more.
 type HistoryAnchors struct {
+	// MonotonicOrder certifies timestamp order across all pages of this window (desc or asc).
+	MonotonicOrder string `json:"monotonic_order,omitempty"`
+
 	Anchors []HistoryAnchor `json:"anchors,omitempty"`
 	Next    string          `json:"next,omitempty"`
 	More    bool            `json:"more,omitempty"`

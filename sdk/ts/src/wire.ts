@@ -1326,6 +1326,8 @@ export interface ConnectorItem {
   poll_seconds?: number;
   kinds?: string[];
   kind_descriptions?: Record<string, string>;
+  /** Maximum archive.history page size. Zero uses the profile default. */
+  history_page_limit?: number;
   archive_sources?: string[];
   meta_description?: string;
   cli?: string;
@@ -6470,6 +6472,8 @@ export interface ConnectorManifest {
   autolinks?: string[];
   poll_seconds?: number;
   kinds?: string[];
+  /** Maximum archive.history page size. Zero uses the profile default. */
+  history_page_limit?: number;
   archive_sources?: string[];
   /** Optional current history read mode, for example local or ephemeral; runtime information, not a capability. */
   history_fill?: string;
@@ -7804,6 +7808,8 @@ export interface ConnectorHistoryParams {
  */
 export interface ConnectorHistoryPage {
   messages?: ConnectorArchiveMessage[];
+  /** The entire page required no upstream calls. Omit when uncertain. */
+  local_only?: boolean;
   older?: string;
   newer?: string;
   more?: boolean;
@@ -7856,6 +7862,8 @@ export interface ConnectorHistoryAnchorsParams {
  * read mode that produced this page (for example "local") when known.
  */
 export interface ConnectorHistoryAnchors {
+  /** Certified timestamp order across every page of this window, without rewinds. */
+  monotonic_order?: string;
   anchors?: ConnectorHistoryAnchor[];
   next?: string;
   more?: boolean;

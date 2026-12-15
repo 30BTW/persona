@@ -18,6 +18,7 @@ import (
 // historyExample is sourceExample that can import its history (and search it when anchors): it records each query.
 type historyExample struct {
 	*sourceExample
+	limit        int
 	anchors      bool
 	localAnchors bool
 	onPage       func()
@@ -27,6 +28,7 @@ type historyExample struct {
 
 func (h *historyExample) Manifest() connector.Manifest {
 	m := h.sourceExample.Manifest()
+	m.HistoryPageLimit = h.limit
 	m.Capabilities = append(m.Capabilities, connector.CapHistory)
 	if h.anchors {
 		m.Capabilities = append(m.Capabilities, connector.CapHistoryAnchors)
@@ -238,5 +240,32 @@ func TestKBHistoryRevokedDuringPage(t *testing.T) {
 				t.Fatalf("retired source returned %s, err %v, requests %+v", out, err, hist.queries)
 			}
 		})
+	}
+}
+
+func TestHistoryPageLimitRouting(t *testing.T) {
+	for _, tc := range []struct{ hint, want, request int }{{-1, 0, 150}, {90, 90, 90}, {999, 200, 150}} {
+		h := newTestManager(t)
+		h.connectors = connector.NewRegistry(nil)
+		src := &historyExample{sourceExample: &sourceExample{}, limit: tc.hint}
+		if err := h.addConnector(src); err != nil {
+			t.Fatal(err)
+		}
+		call := func(method, params string) []byte {
+			raw, ok, err := h.kbSourcesCall(context.Background(), assistantwire.AppCall{AppID: assistantwire.AppConnectors, Method: method, Params: json.RawMessage(params)})
+			if !ok || err != nil {
+				t.Fatalf("%s: %v", method, err)
+			}
+			return raw
+		}
+		var out struct{ Archives []assistantwire.ArchiveSource }
+		raw := call(assistantwire.ConnectorsArchives, `{}`)
+		if json.Unmarshal(raw, &out) != nil || len(out.Archives) != 1 || out.Archives[0].HistoryPageLimit != tc.want {
+			t.Fatalf("hint %d: %s", tc.hint, raw)
+		}
+		call(assistantwire.ConnectorsHistory, `{"id":"example","query":{"chat":"g1","limit":150}}`)
+		if got := src.queries[0].Limit; got != tc.request {
+			t.Fatalf("hint %d: requested %d", tc.hint, got)
+		}
 	}
 }

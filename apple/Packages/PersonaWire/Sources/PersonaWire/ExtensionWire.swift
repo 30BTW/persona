@@ -3173,6 +3173,8 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
     public var pollSeconds: Int?
     public var kinds: [String]?
     public var kindDescriptions: [String: String]?
+    /// Maximum archive.history page size. Zero uses the profile default.
+    public var historyPageLimit: Int?
     public var archiveSources: [String]?
     public var metaDescription: String?
     public var cli: String?
@@ -3181,7 +3183,7 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
     /// install preview says so.
     public var sendsAsUser: Bool?
 
-    public init(id: String = "", name: String = "", capabilities: [String] = [], hosts: [String]? = nil, agentTools: [String]? = nil, unlisted: [String]? = nil, confirmAlways: [String]? = nil, writePolicies: [ExtensionConnectorWritePolicy]? = nil, visibleWrites: [ExtensionConnectorVisibleWrite]? = nil, handlePrefixes: [String]? = nil, autolinks: [String]? = nil, pollSeconds: Int? = nil, kinds: [String]? = nil, kindDescriptions: [String: String]? = nil, archiveSources: [String]? = nil, metaDescription: String? = nil, cli: String? = nil, sendsAsUser: Bool? = nil) {
+    public init(id: String = "", name: String = "", capabilities: [String] = [], hosts: [String]? = nil, agentTools: [String]? = nil, unlisted: [String]? = nil, confirmAlways: [String]? = nil, writePolicies: [ExtensionConnectorWritePolicy]? = nil, visibleWrites: [ExtensionConnectorVisibleWrite]? = nil, handlePrefixes: [String]? = nil, autolinks: [String]? = nil, pollSeconds: Int? = nil, kinds: [String]? = nil, kindDescriptions: [String: String]? = nil, historyPageLimit: Int? = nil, archiveSources: [String]? = nil, metaDescription: String? = nil, cli: String? = nil, sendsAsUser: Bool? = nil) {
         self.id = id
         self.name = name
         self.capabilities = capabilities
@@ -3196,6 +3198,7 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
         self.pollSeconds = pollSeconds
         self.kinds = kinds
         self.kindDescriptions = kindDescriptions
+        self.historyPageLimit = historyPageLimit
         self.archiveSources = archiveSources
         self.metaDescription = metaDescription
         self.cli = cli
@@ -3217,6 +3220,7 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
         case pollSeconds = "poll_seconds"
         case kinds
         case kindDescriptions = "kind_descriptions"
+        case historyPageLimit = "history_page_limit"
         case archiveSources = "archive_sources"
         case metaDescription = "meta_description"
         case cli
@@ -3239,6 +3243,7 @@ public nonisolated struct ExtensionConnectorItem: Codable, Hashable, Sendable {
         self.pollSeconds = try? c.decodeIfPresent(Int.self, forKey: .pollSeconds)
         self.kinds = try? c.decodeIfPresent([String].self, forKey: .kinds)
         self.kindDescriptions = try? c.decodeIfPresent([String: String].self, forKey: .kindDescriptions)
+        self.historyPageLimit = try? c.decodeIfPresent(Int.self, forKey: .historyPageLimit)
         self.archiveSources = try? c.decodeIfPresent([String].self, forKey: .archiveSources)
         self.metaDescription = try? c.decodeIfPresent(String.self, forKey: .metaDescription)
         self.cli = try? c.decodeIfPresent(String.self, forKey: .cli)

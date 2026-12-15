@@ -607,3 +607,32 @@ func TestReadyHistoryYieldsToAnchorSearch(t *testing.T) {
 		t.Fatalf("search checkpoints %v, calls %v", pagesAtSearch, ht.src.calls)
 	}
 }
+
+func TestSearchPageBudgets(t *testing.T) {
+	for _, tc := range []struct{ hits, want int }{{0, 3}, {7, 10}, {60, 50}} {
+		ht := interleavedHistory(t)
+		ht.cfg.Sources[0].SwitchChatPages = &history.KBRange{100, 100}
+		src := ht.src
+		src.info.HistoryFill = "ephemeral"
+		src.convs["a"] = historyConv("a", 930, recentStart(930, time.Minute), time.Minute)
+		reader := &fakeHistory{convs: src.convs}
+		src.hook = func(n int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
+			page, err := reader.Page(context.Background(), testSource, q)
+			page.LocalOnly = n <= tc.hits
+			return page, err, true
+		}
+		anchor := src.anchorHook
+		searched := false
+		src.anchorHook = func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
+			searched = true
+			if q.Cursor == "" && src.pages != tc.want {
+				t.Fatalf("%d local pages: yielded after %d, want %d", tc.hits, src.pages, tc.want)
+			}
+			return anchor(q)
+		}
+		ht.run()
+		if !searched {
+			t.Fatal("search never ran")
+		}
+	}
+}

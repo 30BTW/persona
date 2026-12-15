@@ -444,7 +444,7 @@ func historyCall(ctx context.Context, c connector.Connector, method string, para
 		if err := q.Check(); err != nil {
 			return nil, err
 		}
-		return h.History(ctx, q.Clamped())
+		return h.History(ctx, q.Bounded(c.Manifest().HistoryPageLimit))
 	}
 	a, ok := connector.As[connector.HistoryAnchors](c)
 	if !ok {

@@ -1284,9 +1284,11 @@ type ConnectorItem struct {
 	PollSeconds      int               `json:"poll_seconds,omitempty"`
 	Kinds            []string          `json:"kinds,omitempty"`
 	KindDescriptions map[string]string `json:"kind_descriptions,omitempty"`
-	ArchiveSources   []string          `json:"archive_sources,omitempty"`
-	MetaDescription  string            `json:"meta_description,omitempty"`
-	CLI              string            `json:"cli,omitempty"`
+	// Maximum archive.history page size. Zero uses the profile default.
+	HistoryPageLimit int      `json:"history_page_limit,omitempty"`
+	ArchiveSources   []string `json:"archive_sources,omitempty"`
+	MetaDescription  string   `json:"meta_description,omitempty"`
+	CLI              string   `json:"cli,omitempty"`
 	// The connector sends messages in the user's name by itself, not through the hub's write gate (a read tool that also
 	// replies, say). Its program may then record each one in the sent-as-user ledger with sent.record, and the install
 	// preview says so.
@@ -6470,10 +6472,12 @@ type ConnectorManifest struct {
 	// Persona's visible-write boundary.
 	HandlePrefixes []string `json:"handle_prefixes,omitempty"`
 	// Destination-platform autolink prefixes exempted from bare-reference observations.
-	Autolinks      []string `json:"autolinks,omitempty"`
-	PollSeconds    int      `json:"poll_seconds,omitempty"`
-	Kinds          []string `json:"kinds,omitempty"`
-	ArchiveSources []string `json:"archive_sources,omitempty"`
+	Autolinks   []string `json:"autolinks,omitempty"`
+	PollSeconds int      `json:"poll_seconds,omitempty"`
+	Kinds       []string `json:"kinds,omitempty"`
+	// Maximum archive.history page size. Zero uses the profile default.
+	HistoryPageLimit int      `json:"history_page_limit,omitempty"`
+	ArchiveSources   []string `json:"archive_sources,omitempty"`
 	// Optional current history read mode, for example local or ephemeral; runtime information, not a capability.
 	HistoryFill     string `json:"history_fill,omitempty"`
 	MetaDescription string `json:"meta_description,omitempty"`
@@ -7617,11 +7621,13 @@ type ConnectorHistoryParams struct {
 // deleted positions, including a history_cursor_unknown deferral without retry. An empty backward page without a
 // cursor retains the legacy start signal.
 type ConnectorHistoryPage struct {
-	Messages   []ConnectorArchiveMessage `json:"messages,omitempty"`
-	Older      string                    `json:"older,omitempty"`
-	Newer      string                    `json:"newer,omitempty"`
-	More       bool                      `json:"more,omitempty"`
-	Unreadable bool                      `json:"unreadable,omitempty"`
+	Messages []ConnectorArchiveMessage `json:"messages,omitempty"`
+	// The entire page required no upstream calls. Omit when uncertain.
+	LocalOnly  bool   `json:"local_only,omitempty"`
+	Older      string `json:"older,omitempty"`
+	Newer      string `json:"newer,omitempty"`
+	More       bool   `json:"more,omitempty"`
+	Unreadable bool   `json:"unreadable,omitempty"`
 	// The range cannot be read in the current history mode; the caller keeps its cursor and does not mark the
 	// conversation done.
 	Deferred bool `json:"deferred,omitempty"`
@@ -7662,11 +7668,13 @@ type ConnectorHistoryAnchorsParams struct {
 // ConnectorHistoryAnchors: history.anchors' answer: next is the cursor for the next call, more says there are more.
 // fill reports the anchor read mode that produced this page (for example "local") when known.
 type ConnectorHistoryAnchors struct {
-	Anchors []ConnectorHistoryAnchor `json:"anchors,omitempty"`
-	Next    string                   `json:"next,omitempty"`
-	More    bool                     `json:"more,omitempty"`
-	Fill    string                   `json:"fill,omitempty"`
-	Pace    *ConnectorPace           `json:"pace,omitempty"`
+	// Certified timestamp order across every page of this window, without rewinds.
+	MonotonicOrder string                   `json:"monotonic_order,omitempty"`
+	Anchors        []ConnectorHistoryAnchor `json:"anchors,omitempty"`
+	Next           string                   `json:"next,omitempty"`
+	More           bool                     `json:"more,omitempty"`
+	Fill           string                   `json:"fill,omitempty"`
+	Pace           *ConnectorPace           `json:"pace,omitempty"`
 }
 
 // ConnectorHistoryAnchor: one message the owner sent (mine) or was mentioned in (mention), at position in chat: the
