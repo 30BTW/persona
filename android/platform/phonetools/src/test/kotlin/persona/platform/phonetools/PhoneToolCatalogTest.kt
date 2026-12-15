@@ -121,13 +121,15 @@ class PhoneToolCatalogTest {
         assertEquals(PhoneToolCatalog.confirmedWriteNames, PhoneToolCatalog.all
             .filter { it.confirmation != null || it.confirmationNeedsPreparation }.map { it.spec.name }.toSet())
         assertEquals(setOf("phone_calendar_create_event", "phone_calendar_update_event", "phone_calendar_delete_event",
-            "phone_contacts_create", "phone_contacts_update", "phone_call_start"), PhoneToolCatalog.confirmedWriteNames)
+            "phone_contacts_create", "phone_contacts_update", "phone_call_start", "phone_alarm_create", "phone_timer_start",
+            "phone_alarm_cancel"), PhoneToolCatalog.confirmedWriteNames)
         // Updates and deletes show before → after, so their card is prepared in the suspend path; the others stay pure.
         assertEquals(setOf("phone_calendar_update_event", "phone_calendar_delete_event", "phone_contacts_update"),
             PhoneToolCatalog.all.filter { it.confirmationNeedsPreparation }.map { it.spec.name }.toSet())
         assertTrue(PhoneToolCatalog.all.filter { it.confirmationNeedsPreparation }.all { it.confirmation == null })
         assertEquals(setOf("phone_location_current", "phone_clipboard_get", "phone_clipboard_set", "phone_call_start",
-            "phone_maps_navigate", "phone_messages_compose"), PhoneToolCatalog.all.filter { it.foregroundOnly }.map { it.spec.name }.toSet())
+            "phone_maps_navigate", "phone_messages_compose", "phone_alarm_create", "phone_timer_start", "phone_alarm_cancel"),
+            PhoneToolCatalog.all.filter { it.foregroundOnly }.map { it.spec.name }.toSet())
         // The maps tools ride on the Location switch and permission, as on iOS, and none of them asks first.
         assertEquals(listOf("phone_location_current", "phone_location_search", "phone_maps_search_nearby", "phone_maps_navigate"),
             PhoneToolCatalog.all.filter { it.source == PhoneSource.Location }.map { it.spec.name })
@@ -138,6 +140,10 @@ class PhoneToolCatalogTest {
         // The messages app is the user's decision, as iOS's sheet is: no Persona card first.
         assertEquals(listOf("phone_messages_compose"),
             PhoneToolCatalog.all.filter { it.source.key == "messages" }.map { it.spec.name })
+        // Alarms and timers ask first, as on iOS; listing, pausing and resuming need the clock to answer, which Android's
+        // clock apps do not.
+        assertEquals(listOf("phone_alarm_create", "phone_timer_start", "phone_alarm_cancel"),
+            PhoneToolCatalog.all.filter { it.source == PhoneSource.Alarms }.map { it.spec.name })
     }
 
     @Test fun argumentsAreReadLikeTheIosApp() {

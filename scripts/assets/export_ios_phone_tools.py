@@ -9,10 +9,11 @@ PhoneToolCatalogTest compares against.
     python3 scripts/assets/export_ios_phone_tools.py           # rewrite the fixture
     python3 scripts/assets/export_ios_phone_tools.py --check   # exit 1 if the fixture is out of date
 
-Tools of iOS-only sources (reminders and the iPhone system integrations: alarms, shortcuts, media, home),
-write-only health tools (phone_health_write_sample), the locked-iPhone health snapshot (phone_health_watch), and the iPhone-only route tool (phone_maps_route)
-are left out. Descriptions are exported verbatim: any sentence an iPhone declares that Android does not yet is listed by name
-in PhoneToolCatalogTest, never trimmed here.
+Tools of iOS-only sources (reminders and the iPhone system integrations: shortcuts, media, home),
+write-only health tools (phone_health_write_sample), the locked-iPhone health snapshot (phone_health_watch), the
+iPhone-only route tool (phone_maps_route) and the alarm tools that read alarms back (phone_alarms_list,
+phone_alarm_pause, phone_alarm_resume) are left out. Descriptions are exported verbatim: any sentence an iPhone declares
+that Android does not yet is listed by name in PhoneToolCatalogTest, never trimmed here.
 """
 import argparse
 import json
@@ -24,7 +25,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SOURCES = os.path.join(ROOT, "apple", "Persona", "PhoneTools")
 FIXTURE = os.path.join(ROOT, "android", "platform", "phonetools", "src", "test", "resources", "ios-phone-tools.json")
-IOS_ONLY = {"reminders", "alarms", "shortcuts", "media", "home"}
+IOS_ONLY = {"reminders", "shortcuts", "media", "home"}
 IOS_ONLY_TOOLS = {
     "phone_health_write_sample",
     # The on-device snapshot of watched types (#13740): the hub never wakes an Android phone, so it has nothing to keep.
@@ -32,6 +33,11 @@ IOS_ONLY_TOOLS = {
     # Android's maps tools search with the phone's geocoder and hand directions to the maps app (#4050); it works out no
     # route itself.
     "phone_maps_route",
+    # Android hands alarms and timers to the clock app (#4050), which gives apps no way to read them back: nothing to
+    # list, and no running timer to pause or resume.
+    "phone_alarms_list",
+    "phone_alarm_pause",
+    "phone_alarm_resume",
 }
 
 
@@ -111,6 +117,8 @@ def schema_property(call):
     val_m = re.search(r'\bvalues:\s*(\w+)', rest)
     if re.search(r'\bvalues:\s*WorkoutReader\.activities\.keys\.sorted\(\)', rest):
         prop["enum"] = workout_activity_keys()
+    elif re.search(r'\bvalues:\s*AlarmRequest\.weekdays\b', rest):
+        prop["enum"] = alarm_weekdays()
     elif val_m:
         val_name = val_m.group(1)
         if val_name == "metricNames":
@@ -134,6 +142,15 @@ def workout_activity_keys():
     if not keys:
         raise ValueError("WorkoutReader.activities has no entries the exporter can read")
     return sorted(keys)
+
+
+def alarm_weekdays():
+    """AlarmsTool.AlarmRequest.weekdays, read from its array literal (AlarmsTool.swift)."""
+    text = open(os.path.join(SOURCES, "AlarmsTool.swift"), encoding="utf-8").read()
+    m = re.search(r'static let weekdays\s*=\s*(\[[^\]]*\])', text)
+    if not m:
+        raise ValueError("AlarmRequest.weekdays not found in AlarmsTool.swift")
+    return json.loads(m.group(1))
 
 
 def schema_object(call):
@@ -194,7 +211,8 @@ def main():
         print("ios-phone-tools.json 与 iOS 源码一致")
         return 0
     os.makedirs(os.path.dirname(FIXTURE), exist_ok=True)
-    with open(FIXTURE, "w", encoding="utf-8") as f:
+    # "\n" even on Windows, where text mode would write CRLF and change every line of the fixture.
+    with open(FIXTURE, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     print("wrote %s (%d tools)" % (PurePath(os.path.relpath(FIXTURE, ROOT)).as_posix(), text.count('"source"')))
     return 0

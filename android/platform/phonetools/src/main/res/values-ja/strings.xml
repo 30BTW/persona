@@ -20,6 +20,8 @@
     <string name="phonetools_source_calls_detail">確認後にダイヤラーを開きます。自動では発信しません</string>
     <string name="phonetools_source_messages">メッセージ</string>
     <string name="phonetools_source_messages_detail">本文を入れてメッセージアプリを開きます。送信はご自身で行います</string>
+    <string name="phonetools_source_alarms">アラームとタイマー</string>
+    <string name="phonetools_source_alarms_detail">確認後に時計アプリで設定します</string>
     <string name="phonetools_status_unavailable">利用不可</string>
     <string name="phonetools_status_granted">許可済み</string>
     <string name="phonetools_status_partial">一部許可</string>
@@ -50,6 +52,13 @@
     <string name="phonetools_confirm_channel">スマートフォンの操作の確認</string>
     <string name="phonetools_confirm_notification">スマートフォンの操作を確認してください</string>
     <string name="phonetools_call_start">%1$s に発信</string>
+    <string name="phonetools_alarm_set_at">%1$s にアラームを設定</string>
+    <string name="phonetools_alarm_set_for">アラームを設定：%1$s</string>
+    <string name="phonetools_alarm_repeats">繰り返し：%1$s</string>
+    <string name="phonetools_alarm_label">ラベル：%1$s</string>
+    <string name="phonetools_timer_start">%1$s のタイマーを開始</string>
+    <string name="phonetools_alarm_turn_off">時計アプリで %1$s のアラームをオフにする</string>
+    <string name="phonetools_alarm_turn_off_detail">繰り返しのアラームは次の1回だけスキップされます</string>
     <string name="phonetools_messages_channel">Personaからの通知</string>
     <string name="phonetools_calendar_new">新しい予定「%1$s」</string>
     <string name="phonetools_calendar_all_day">%1$s（終日）</string>

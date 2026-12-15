@@ -1,4 +1,51 @@
 {
+ "phone_alarm_cancel": {
+  "description": "Cancel (delete) an alarm or timer Persona set: pass its id from phone_alarms_list. The user must approve on the phone.",
+  "properties": {
+   "id": {
+    "description": "Alarm or timer id from phone_alarms_list.",
+    "type": "string"
+   }
+  },
+  "required": [
+   "id"
+  ],
+  "source": "alarms"
+ },
+ "phone_alarm_create": {
+  "description": "Set an alarm that rings like the Clock app's, even in silent mode or Focus. `time` is either HH:mm (24-hour, the next time it comes, or on the `repeat` days) or an ISO 8601 date and time with a timezone for one exact moment. The user must approve on the phone. Returns the alarm's id.",
+  "properties": {
+   "label": {
+    "description": "What the alarm is for, shown when it rings.",
+    "type": "string"
+   },
+   "repeat": {
+    "description": "Days it repeats on, with HH:mm: mon, tue, wed, thu, fri, sat, sun. Default: once.",
+    "items": {
+     "description": "A weekday.",
+     "enum": [
+      "mon",
+      "tue",
+      "wed",
+      "thu",
+      "fri",
+      "sat",
+      "sun"
+     ],
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "time": {
+    "description": "HH:mm (24-hour), or ISO 8601 date-time with a timezone.",
+    "type": "string"
+   }
+  },
+  "required": [
+   "time"
+  ],
+  "source": "alarms"
+ },
  "phone_calendar_create_event": {
   "description": "Create a calendar event. `start` and `end` are ISO 8601 with a timezone (e.g. 2026-10-24T14:00:00+08:00). For an all-day event pass all_day=true and dates at 00:00. The user must approve the event on the phone before it is saved. Returns the new event's identifier.",
   "properties": {
@@ -666,6 +713,25 @@
   },
   "required": [],
   "source": "photos"
+ },
+ "phone_timer_start": {
+  "description": "Start a countdown timer that rings when it ends, even in silent mode or Focus. The user must approve on the phone. Returns the timer's id (pause, resume and cancel it with that id).",
+  "properties": {
+   "label": {
+    "description": "What the timer is for.",
+    "type": "string"
+   },
+   "seconds": {
+    "description": "Length in seconds, 1–86400.",
+    "maximum": 86400,
+    "minimum": 1,
+    "type": "integer"
+   }
+  },
+  "required": [
+   "seconds"
+  ],
+  "source": "alarms"
  },
  "phone_workout_detail": {
   "description": "One workout from Apple Health by its id (from phone_workouts_recent or a workout report): the fields phone_workouts_recent gives, plus splits (whole kilometres in order, the seconds each took with pauses left out) for runs, walks, hikes and rides, and heart_rate (the average bpm of each minute from the start). No route or location is read.",

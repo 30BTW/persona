@@ -20,6 +20,8 @@
     <string name="phonetools_source_calls_detail">确认后打开拨号器，不会自动拨打电话</string>
     <string name="phonetools_source_messages">短信</string>
     <string name="phonetools_source_messages_detail">打开短信 App 并填好内容，由你自己发送</string>
+    <string name="phonetools_source_alarms">闹钟和计时器</string>
+    <string name="phonetools_source_alarms_detail">确认后交给时钟 App 设置</string>
     <string name="phonetools_status_unavailable">不可用</string>
     <string name="phonetools_status_granted">已授权</string>
     <string name="phonetools_status_partial">部分授权</string>
@@ -50,6 +52,13 @@
     <string name="phonetools_confirm_channel">手机操作确认</string>
     <string name="phonetools_confirm_notification">请确认手机操作</string>
     <string name="phonetools_call_start">拨打 %1$s</string>
+    <string name="phonetools_alarm_set_at">设一个 %1$s 的闹钟</string>
+    <string name="phonetools_alarm_set_for">设一个闹钟：%1$s</string>
+    <string name="phonetools_alarm_repeats">重复：%1$s</string>
+    <string name="phonetools_alarm_label">标签：%1$s</string>
+    <string name="phonetools_timer_start">开一个 %1$s 的计时器</string>
+    <string name="phonetools_alarm_turn_off">在时钟 App 里关掉 %1$s 的闹钟</string>
+    <string name="phonetools_alarm_turn_off_detail">重复的闹钟只跳过下一次响铃</string>
     <string name="phonetools_messages_channel">Persona 发来的通知</string>
     <string name="phonetools_calendar_new">新建日程「%1$s」</string>
     <string name="phonetools_calendar_all_day">%1$s（全天）</string>

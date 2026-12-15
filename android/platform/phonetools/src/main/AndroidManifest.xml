@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- phone_alarm_create, phone_timer_start, phone_alarm_cancel: the clock app's AlarmClock intents ask callers for it.
+         A normal permission, granted at install without a prompt; it reads no alarms. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- phone_health_summary (Settings › Phone data › Health): read only, granted in Health Connect's own dialog. -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
     <uses-permission android:name="android.permission.health.READ_DISTANCE" />
@@ -62,6 +65,16 @@
         <intent>
             <action android:name="android.intent.action.SENDTO" />
             <data android:scheme="smsto" />
+        </intent>
+        <!-- Alarms and timers: report a missing clock app before handoff. -->
+        <intent>
+            <action android:name="android.intent.action.SET_ALARM" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_TIMER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DISMISS_ALARM" />
         </intent>
         <!-- phone_maps_navigate: directions in Google Maps when it is installed, else any app that opens a geo: link. -->
         <package android:name="com.google.android.apps.maps" />
