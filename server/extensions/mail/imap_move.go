@@ -48,6 +48,7 @@ var (
 	moveGmailArchive     = MoveError{"unsupported", "move_gmail_archive", http.StatusUnprocessableEntity}
 	moveUnsupported      = MoveError{"unsupported", "move_unsupported", http.StatusUnprocessableEntity}
 	moveFailed           = MoveError{"mail_move_failed", "move_failed", http.StatusBadGateway}
+	moveUnreachable      = MoveError{"mail_unreachable", "unreachable", http.StatusBadGateway}
 	moveTimedOut         = MoveError{"mail_move_timeout", "move_timeout", http.StatusGatewayTimeout}
 	movePartial          = MoveError{"mail_move_partial", "move_partial", http.StatusConflict}
 	moveUnknown          = MoveError{"mail_move_unknown", "move_unknown", http.StatusConflict}
@@ -304,7 +305,10 @@ const (
 // MoveResponseError keeps expected failures and hides raw provider replies from API and tool callers.
 func MoveResponseError(err error) MoveError {
 	var coded MoveError
+	var unreachable *UnreachableError
 	switch {
+	case errors.As(err, &unreachable):
+		return moveUnreachable
 	case errors.As(err, &coded):
 		return coded
 	case errors.Is(err, ErrTimedOut), errors.Is(err, context.DeadlineExceeded):

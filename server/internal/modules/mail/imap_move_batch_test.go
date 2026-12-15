@@ -30,6 +30,7 @@ func postBatchMoveWithLang(t *testing.T, srv *Service, req BatchMoveRequest, lan
 	}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mail/messages/acc_test/move", bytes.NewReader(raw))
+	r = r.WithContext(i18n.With(r.Context(), lang))
 	srv.Handler().ServeHTTP(mailLanguageWriter{w, lang}, r)
 	return w
 }
@@ -522,6 +523,32 @@ func TestBatchMoveChunkFailureNoReplayAndStopsRemaining(t *testing.T) {
 			t.Fatalf("chunk 0 partial = %+v", res)
 		}
 	})
+}
+
+func TestBatchMoveExhaustedReconnectKeepsSkippedDiagnostic(t *testing.T) {
+	srv, s := moveServer(t, imap.CapMove)
+	uids, validity := appendBatchMessages(t, srv, "INBOX", 110)
+	commands, logins := observeMove(t, srv, s, nil, imapProxyScript{})
+	s.beforeBatchChunk = func(chunk int, c *imapclient.Client) {
+		// The second chunk uses the only reconnect. The third must stay unwritten.
+		if chunk > 0 {
+			_ = c.Close()
+			<-c.Closed()
+		}
+	}
+	res := decodeBatchMove(t, postBatchMoveWithLang(t, s, BatchMoveRequest{
+		MoveRequest: MoveRequest{Mailbox: "INBOX", UIDValidity: validity, To: string(RoleArchive)},
+		UIDs:        uids,
+	}, i18n.Ja))
+	if res.Moved != 100 || res.Skipped != 10 || logins.Load() != 2 || !slices.Equal(commands(), []string{"UID MOVE", "UID MOVE"}) {
+		t.Fatalf("moved=%d skipped=%d logins=%d commands=%v", res.Moved, res.Skipped, logins.Load(), commands())
+	}
+	want := i18n.T(i18n.Ja, "mail-errors.unreachable")
+	for i, item := range res.Results[100:] {
+		if item.UID != uids[100+i] || item.Status != BatchMoveSkipped || item.Code != "mail_unreachable" || item.Message != want {
+			t.Fatalf("skipped item = %+v, want mail_unreachable and %q", item, want)
+		}
+	}
 }
 
 func TestBatchMovePreWriteReconnectAndValidityRecheck(t *testing.T) {
