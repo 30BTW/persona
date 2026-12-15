@@ -37,6 +37,9 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -203,12 +206,13 @@ class HubSessionFiles internal constructor(
             if (!response.isSuccessful) throw HubFailure.from(response)
             withContext(Dispatchers.IO) {
                 val _ = into.parentFile?.mkdirs()
+                // A part file moved into place at the end, as `download` into a file does below.
                 val part = File(into.path + ".part-" + System.nanoTime())
                 try {
                     val n = part.outputStream().use { out ->
                         copyResponseBody(response, out, onProgress)
                     }
-                    if (!part.renameTo(into)) throw IOException("rename")
+                    movePartIntoPlace(part, into)
                     n
                 } finally {
                     val _ = part.delete()
@@ -802,14 +806,15 @@ class HubSessionFiles internal constructor(
             if (!response.isSuccessful) throw HubFailure.from(response)
             withContext(Dispatchers.IO) {
                 val _ = into.parentFile?.mkdirs()
-                // A part file renamed at the end: a download cut short never passes for the whole file.
+                // A part file moved into place at the end: a download cut short never passes for the whole file, and
+                // the file already there stays until the new one is complete.
                 // Its own part name: two pages fetching one file don't write into each other.
                 val part = File(into.path + ".part-" + System.nanoTime())
                 try {
                     val n = part.outputStream().use { out ->
                         copyResponseBody(response, out, onProgress)
                     }
-                    if (!part.renameTo(into)) throw IOException("rename")
+                    movePartIntoPlace(part, into)
                     n
                 } finally {
                     val _ = part.delete()
@@ -915,6 +920,19 @@ class HubSessionFiles internal constructor(
 
 private val JSON = "application/json".toMediaType()
 private val OCTET_STREAM = "application/octet-stream".toMediaType()
+
+/**
+ * Moves a finished download's [part] file onto [into], replacing a file already there on every host. `File.renameTo`
+ * leaves an existing target alone on Windows and fails there (#32437), while Linux and Android replace it. The move is
+ * atomic where the file system can do that, so a reader sees the old file or the whole new one, never a mix.
+ */
+private fun movePartIntoPlace(part: File, into: File) {
+    try {
+        Files.move(part.toPath(), into.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(part.toPath(), into.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+}
 
 private fun mapFileWriteConflict(failure: HubFailure, fallbackName: String): Exception? {
     if (failure.status != 409) return null
