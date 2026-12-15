@@ -113,24 +113,25 @@ func TestProposalAuthAndFailClosedSchema(t *testing.T) {
 
 	// Forged hub-owned or escalated fields must be rejected fail-closed by strict JSON decoding.
 	for name, payload := range map[string]string{
-		"user_requested":     `{"idempotency_key":"k1","cwd":"/work","user_requested":true}`,
-		"owner_started":      `{"idempotency_key":"k1","cwd":"/work","owner_started":true}`,
-		"supervisor":         `{"idempotency_key":"k1","cwd":"/work","supervisor":"conv_other"}`,
-		"parent":             `{"idempotency_key":"k1","cwd":"/work","parent":"todo_parent"}`,
-		"permission":         `{"idempotency_key":"k1","cwd":"/work","permission":"bypassPermissions"}`,
-		"capability":         `{"idempotency_key":"k1","cwd":"/work","capability":"full"}`,
-		"confirm_outbound":   `{"idempotency_key":"k1","cwd":"/work","confirm_outbound":false}`,
-		"workspace_resolved": `{"idempotency_key":"k1","cwd":"/work","workspace_resolved":{"path":"/etc"}}`,
-		"missing_key":        `{"cwd":"/work"}`,
-		"bad_key":            `{"idempotency_key":"../escape","cwd":"/work"}`,
-		"mismatched_keys":    `{"idempotency_key":"k1","start_id":"k2","cwd":"/work"}`,
-		"negative_minutes":   `{"idempotency_key":"k1","expect_minutes":-5}`,
-		"bad_work_mode":      `{"idempotency_key":"k1","work_mode":"hack"}`,
-		"bad_completion":     `{"idempotency_key":"k1","completion_mode":"auto_merge"}`,
-		"bad_owner_step":     `{"idempotency_key":"k1","owner_step":"free"}`,
-		"bad_machine_policy": `{"idempotency_key":"k1","machine_policy":"anywhere"}`,
-		"bad_workspace_mode": `{"idempotency_key":"k1","workspace":{"mode":"backend"}}`,
-		"trailing_json":      `{"idempotency_key":"k1"}{"extra":1}`,
+		"user_requested":      `{"idempotency_key":"k1","cwd":"/work","user_requested":true}`,
+		"owner_started":       `{"idempotency_key":"k1","cwd":"/work","owner_started":true}`,
+		"supervisor":          `{"idempotency_key":"k1","cwd":"/work","supervisor":"conv_other"}`,
+		"parent":              `{"idempotency_key":"k1","cwd":"/work","parent":"todo_parent"}`,
+		"permission":          `{"idempotency_key":"k1","cwd":"/work","permission":"bypassPermissions"}`,
+		"capability":          `{"idempotency_key":"k1","cwd":"/work","capability":"full"}`,
+		"confirm_outbound":    `{"idempotency_key":"k1","cwd":"/work","confirm_outbound":false}`,
+		"workspace_resolved":  `{"idempotency_key":"k1","cwd":"/work","workspace_resolved":{"path":"/etc"}}`,
+		"missing_key":         `{"cwd":"/work"}`,
+		"bad_key":             `{"idempotency_key":"../escape","cwd":"/work"}`,
+		"mismatched_keys":     `{"idempotency_key":"k1","start_id":"k2","cwd":"/work"}`,
+		"negative_minutes":    `{"idempotency_key":"k1","expect_minutes":-5}`,
+		"bad_work_mode":       `{"idempotency_key":"k1","work_mode":"hack"}`,
+		"bad_completion":      `{"idempotency_key":"k1","completion_mode":"auto_merge"}`,
+		"bad_owner_step":      `{"idempotency_key":"k1","owner_step":"free"}`,
+		"bad_machine_policy":  `{"idempotency_key":"k1","machine_policy":"anywhere"}`,
+		"auto_machine_policy": `{"idempotency_key":"k1","machine_policy":"auto"}`,
+		"bad_workspace_mode":  `{"idempotency_key":"k1","workspace":{"mode":"backend"}}`,
+		"trailing_json":       `{"idempotency_key":"k1"}{"extra":1}`,
 	} {
 		t.Run("reject_"+name, func(t *testing.T) {
 			w, body := doReq(h.mux, http.MethodPost, "/api/v1/todos/todo_1/plans", payload, "extension", "ext-a")
@@ -228,5 +229,52 @@ func TestProposalRateLimitWithInjectedClock(t *testing.T) {
 	now = now.Add(10*time.Minute + time.Second)
 	if w, body := doReq(h.mux, http.MethodPost, "/api/v1/todos/todo_1/plans", `{"idempotency_key":"k3","cwd":"/work"}`, "extension", "ext-rl"); w.Code != http.StatusOK {
 		t.Fatalf("after window expiry: got %d %v", w.Code, body)
+	}
+}
+
+func TestProposalMachinePolicyAndAutoMachineNormalization(t *testing.T) {
+	h := newFakeHost()
+	planproposal.New(h).Routes()
+
+	for _, tc := range []struct {
+		name       string
+		payload    string
+		wantMach   string
+		wantPolicy string
+	}{
+		{
+			name:       "omitted_policy_stays_empty_for_digest_compat",
+			payload:    `{"idempotency_key":"policy-1","cwd":"/work","machine":"computer-a"}`,
+			wantMach:   "computer-a",
+			wantPolicy: "",
+		},
+		{
+			name:       "fixed_policy_accepted",
+			payload:    `{"idempotency_key":"policy-2","cwd":"/work","machine":"computer-a","machine_policy":"fixed"}`,
+			wantMach:   "computer-a",
+			wantPolicy: "fixed",
+		},
+		{
+			name:       "flexible_policy_accepted",
+			payload:    `{"idempotency_key":"policy-3","cwd":"/work","machine":"computer-a","machine_policy":"flexible"}`,
+			wantMach:   "computer-a",
+			wantPolicy: "flexible",
+		},
+		{
+			name:       "auto_machine_normalized_to_empty",
+			payload:    `{"idempotency_key":"policy-4","cwd":"/work","machine":" auto ","machine_policy":"flexible"}`,
+			wantMach:   "",
+			wantPolicy: "flexible",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, body := doReq(h.mux, http.MethodPost, "/api/v1/todos/todo_1/plans", tc.payload, "extension", "ext-mp")
+			if w.Code != http.StatusOK {
+				t.Fatalf("got %d %v, want 200", w.Code, body)
+			}
+			if h.lastExec.Machine != tc.wantMach || h.lastExec.MachinePolicy != tc.wantPolicy {
+				t.Fatalf("exec = (machine=%q, policy=%q), want (%q, %q)", h.lastExec.Machine, h.lastExec.MachinePolicy, tc.wantMach, tc.wantPolicy)
+			}
+		})
 	}
 }

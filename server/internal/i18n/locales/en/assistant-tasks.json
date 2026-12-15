@@ -221,5 +221,6 @@
   "placement_auto_selected": "auto-selected: {headroom}",
   "placement_auto_selected_hub": "auto-selected the computer running the Persona server (no other eligible computer online): {headroom}",
   "placement_auto_selected_bare": "auto-selected",
-  "placement_auto_selected_hub_bare": "auto-selected the computer running the Persona server (no other eligible computer online)"
+  "placement_auto_selected_hub_bare": "auto-selected the computer running the Persona server (no other eligible computer online)",
+  "auto_machine_local_bound": "This task is bound to a local checkout, workspace, or terminal pane and cannot switch to automatic computer selection."
 }

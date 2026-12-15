@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/launch"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -32,33 +33,31 @@ import (
 )
 
 const (
-	machineFixed    = "fixed"
-	machineFlexible = "flexible"
+	machineFixed    = placementrank.MachinePolicyFixed
+	machineFlexible = placementrank.MachinePolicyFlexible
 )
 
+func (t *PlanTask) workspaceLocality(override *TaskWorkspace) placementrank.WorkspaceLocality {
+	ws, inferred, mode := cmp.Or(override, t.Workspace), t.WorkspaceInferred && override == nil, ""
+	if ws != nil {
+		mode = ws.Mode
+	}
+	return placementrank.NewWorkspaceLocality(t.inPane != "", t.Start != nil && t.Start.State == remedying && t.Start.Pane != "", t.usesPreparedWorkspace(), mode, inferred, t.WorkspaceResolved != nil && (t.WorkspaceResolved.Created || t.WorkspaceResolved.Reused))
+}
+
 func (t *PlanTask) normalizeMachinePolicy() error {
-	if t.MachinePolicy == "" {
-		t.MachinePolicy = machineFixed
+	p, err := placementrank.NormalizeMachinePolicy(t.MachinePolicy, t.machineLocalWorkspace())
+	if err == nil {
+		t.MachinePolicy = p
 	}
-	if t.MachinePolicy != machineFixed && t.MachinePolicy != machineFlexible {
-		return fmt.Errorf("unknown machine_policy %q; use fixed or flexible", t.MachinePolicy)
-	}
-	if t.machineLocalWorkspace() {
-		t.MachinePolicy = machineFixed
-	}
-	return nil
+	return err
 }
 
-// A checkout selected explicitly or already allocated belongs to its computer. An inferred directory can be resolved again.
 func (t *PlanTask) machineLocalWorkspace() bool {
-	return t.inPane != "" || t.Start != nil && t.Start.State == remedying && t.Start.Pane != "" ||
-		t.usesPreparedWorkspace() ||
-		t.Workspace != nil && t.Workspace.Mode == workspaceExisting && !t.WorkspaceInferred ||
-		t.WorkspaceResolved != nil && (t.WorkspaceResolved.Created || t.WorkspaceResolved.Reused)
+	return placementrank.MachineLocalWorkspace(t.workspaceLocality(nil))
 }
-
 func (t *PlanTask) canReroute() bool {
-	return t.MachinePolicy == machineFlexible && !t.machineLocalWorkspace()
+	return placementrank.CanReroute(t.MachinePolicy, t.machineLocalWorkspace())
 }
 
 func (s *Service) taskRerouteWorkspace(ctx context.Context, task PlanTask, from, alt Device) bool {
@@ -150,19 +149,10 @@ func (s *Service) healthyPlace(ctx context.Context, t *PlanTask) bool {
 	return moved
 }
 
-// noteWhy adds note to t's why (once), in brackets after the assistant's reason: the card shows it.
-func (t *PlanTask) noteWhy(note string) {
-	if note != "" && !strings.Contains(t.Why, note) {
-		t.Why = strings.TrimSpace(t.Why + " (" + note + ")")
-	}
-}
+func (t *PlanTask) noteWhy(note string) { t.Why = placementrank.AppendWhyNote(t.Why, note) }
 
-// fitTaskLauncher resolves and fits the launcher, including read-only support.
 func checkAliasAgent(aliases proto.ModelAliases, agent models.StartAgent) error {
-	if len(aliases) > 0 && agent.Agent != "" && agent.Agent != "claude" {
-		return fmt.Errorf("model_aliases require a Claude Code terminal launcher")
-	}
-	return nil
+	return placementrank.CheckAliasAgent(len(aliases) > 0, agent.Agent)
 }
 
 func (s *Service) fitTaskLauncher(ctx context.Context, t *PlanTask, m Device, own models.StartPick, params map[string]any) (models.StartAgent, error) {

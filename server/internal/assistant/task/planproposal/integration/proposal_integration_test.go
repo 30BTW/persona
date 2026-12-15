@@ -308,6 +308,7 @@ func TestExtensionProposalRefusesIneligibleTodosAndValidationErrors(t *testing.T
 		"invalid_model_id":    `{"idempotency_key":"bad3","machine":"dev-box","cwd":"/work/repo","model":"bad model id"}`,
 		"missing_cwd":         `{"idempotency_key":"bad4","machine":"dev-box"}`,
 		"below_delivery_gate": `{"idempotency_key":"bad5","machine":"dev-box","cwd":"/work/repo","completion_mode":"draft"}`,
+		"auto_machine_policy": `{"idempotency_key":"policy-auto","cwd":"/work/repo","machine_policy":"auto"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec, body := doHTTP(t, svc, http.MethodPost, "/api/v1/todos/"+openID+"/plans", payload, "extension", "ext-a")
@@ -315,6 +316,17 @@ func TestExtensionProposalRefusesIneligibleTodosAndValidationErrors(t *testing.T
 				t.Fatalf("%s: got %d %v, want 400 invalid_input", name, rec.Code, body)
 			}
 		})
+	}
+
+	// Explicit machine="auto" normalizes to empty machine for automatic placement.
+	autoRec, autoBody := doHTTP(t, svc, http.MethodPost, "/api/v1/todos/"+openID+"/plans",
+		`{"idempotency_key":"auto1","machine":"auto","cwd":"/work/repo"}`, "extension", "ext-a")
+	if autoRec.Code != http.StatusOK {
+		t.Fatalf("machine=auto proposal failed: %d %v", autoRec.Code, autoBody)
+	}
+	autoTasks := autoBody["plan"].(map[string]any)["tasks"].([]any)
+	if got := autoTasks[0].(map[string]any)["machine"]; got != "" {
+		t.Fatalf("machine=auto task machine = %q, want empty", got)
 	}
 }
 

@@ -911,3 +911,134 @@ func TestTierViewsAndSnapshotDisplayConcreteResolvedModelNames(t *testing.T) {
 		t.Fatalf("assistant snapshot missing concrete tier->model mapping:\n%s", snap)
 	}
 }
+
+func TestPlanAutoMachineEditAndWorkspacePreview(t *testing.T) {
+	seedPlan := func(t *testing.T, st *intMemStore, id string, tasks []map[string]any) {
+		t.Helper()
+		raw, err := json.Marshal(tasks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		if err := st.CreateTaskPlan(context.Background(), db.TaskPlanRow{
+			ID: id, Conversation: "main-sess", State: "open", Tasks: raw, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("workspace_preview_accepts_empty_and_auto_machine_and_rejects_local_bound", func(t *testing.T) {
+		svc, _, _, st := newIntegrationService(t, map[string]any{"enabled": true})
+		seedPlan(t, st, "plan_empty_machine", []map[string]any{{
+			"title": "Auto task", "prompt": "Run checks", "cwd": "/work/repo",
+			"machine": "", "readonly": true, "role": "worker",
+		}})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/plan_empty_machine/workspace-preview", strings.NewReader(`{"tasks":[{}]}`))
+		svc.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("empty-machine workspace preview = %d %s, want 200", rec.Code, rec.Body.String())
+		}
+
+		seedPlan(t, st, "plan_switch_auto", []map[string]any{{
+			"title": "Switchable", "prompt": "Run checks", "cwd": "/work/repo",
+			"machine": "low-disk", "readonly": true, "role": "worker",
+			"workspace":          map[string]any{"existing": "/work/repo"},
+			"workspace_inferred": true,
+			"workspace_resolved": map[string]any{"machine": "low-disk", "path": "/work/repo"},
+		}})
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/plan_switch_auto/workspace-preview", strings.NewReader(`{"tasks":[{"machine":"auto"}]}`))
+		svc.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("auto workspace preview = %d %s, want 200", rec.Code, rec.Body.String())
+		}
+		var previewResp struct {
+			Plan struct {
+				Tasks []struct {
+					Machine           string `json:"machine"`
+					WorkspaceResolved any    `json:"workspace_resolved"`
+				} `json:"tasks"`
+			} `json:"plan"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &previewResp); err != nil {
+			t.Fatal(err)
+		}
+		if len(previewResp.Plan.Tasks) != 1 || previewResp.Plan.Tasks[0].Machine != "" || previewResp.Plan.Tasks[0].WorkspaceResolved != nil {
+			t.Fatalf("auto preview did not clear machine/workspace_resolved: %s", rec.Body.String())
+		}
+
+		seedPlan(t, st, "plan_local_existing", []map[string]any{{
+			"title": "Pinned checkout", "prompt": "Edit local checkout", "cwd": "/work/repo",
+			"machine": "low-disk", "readonly": false, "role": "worker",
+			"workspace": map[string]any{"existing": "/work/repo"},
+		}})
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/plan_local_existing/workspace-preview", strings.NewReader(`{"tasks":[{"machine":"auto"}]}`))
+		svc.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("local-bound auto preview = %d %s, want 400", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("start_with_machine_auto_enters_auto_placement_queue_and_picks_healthy_disk", func(t *testing.T) {
+		svc, hub, _, st := newIntegrationService(t, map[string]any{"enabled": true})
+		seedPlan(t, st, "plan_auto_start", []map[string]any{{
+			"title": "Portable check", "prompt": "Inspect repo", "cwd": "/home/dev/repo",
+			"machine": "low-disk", "machine_policy": "fixed", "readonly": true, "role": "worker",
+			"workspace":          "none",
+			"workspace_resolved": map[string]any{"machine": "low-disk", "path": "/home/dev/repo"},
+			"reroute":            map[string]any{"from_machine": hub.devices[0].ID, "to_machine": "low-disk", "reason": "stale"},
+		}})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/plan_auto_start/start", strings.NewReader(`{"tasks":[{"machine":"auto"}]}`))
+		svc.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("start with machine=auto = %d %s, want 200", rec.Code, rec.Body.String())
+		}
+		select {
+		case startedMachine := <-hub.starts:
+			if startedMachine != "healthy-disk" {
+				t.Fatalf("auto placement picked %q, want healthy-disk", startedMachine)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for auto-placed start")
+		}
+	})
+
+	t.Run("start_with_machine_auto_rejects_local_bound_and_omitted_machine_keeps_original", func(t *testing.T) {
+		svc, hub, _, st := newIntegrationService(t, map[string]any{"enabled": true})
+		seedPlan(t, st, "plan_local_start", []map[string]any{{
+			"title": "Pinned checkout", "prompt": "Inspect local checkout", "cwd": "/work/repo",
+			"machine": "low-disk", "readonly": true, "role": "worker",
+			"workspace": map[string]any{"existing": "/work/repo"},
+		}})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/plan_local_start/start", strings.NewReader(`{"tasks":[{"machine":"auto"}]}`))
+		svc.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("local-bound auto start = %d %s, want 400", rec.Code, rec.Body.String())
+		}
+
+		// Legacy client omitting machine keeps the originally assigned machine.
+		seedPlan(t, st, "plan_legacy_start", []map[string]any{{
+			"title": "Legacy edit", "prompt": "Inspect repo", "cwd": "/home/dev/repo",
+			"machine": "low-disk", "readonly": true, "role": "worker",
+			"workspace": "none",
+		}})
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/plan_legacy_start/start", strings.NewReader(`{"tasks":[{"title":"Legacy renamed"}]}`))
+		svc.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("legacy start = %d %s, want 200", rec.Code, rec.Body.String())
+		}
+		select {
+		case startedMachine := <-hub.starts:
+			if startedMachine != "low-disk" {
+				t.Fatalf("legacy omitted machine changed target to %q, want low-disk", startedMachine)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for legacy start")
+		}
+	})
+}

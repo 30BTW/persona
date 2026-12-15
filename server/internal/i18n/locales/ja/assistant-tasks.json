@@ -219,5 +219,6 @@
   "placement_auto_selected": "自動選択：{headroom}",
   "placement_auto_selected_hub": "自動選択（利用可能なほかのコンピューターがオンラインでないため、Persona サーバーを動かしているコンピューターを選択）：{headroom}",
   "placement_auto_selected_bare": "自動選択",
-  "placement_auto_selected_hub_bare": "自動選択（利用可能なほかのコンピューターがオンラインでないため、Persona サーバーを動かしているコンピューターを選択）"
+  "placement_auto_selected_hub_bare": "自動選択（利用可能なほかのコンピューターがオンラインでないため、Persona サーバーを動かしているコンピューターを選択）",
+  "auto_machine_local_bound": "このタスクはローカルのチェックアウト、ワークスペース、またはターミナルペインに紐付いているため、自動選択に切り替えられません。"
 }

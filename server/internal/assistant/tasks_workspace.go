@@ -982,7 +982,18 @@ func (s *Service) previewPlanWorkspaces(w http.ResponseWriter, r *http.Request) 
 	}
 	for i := range p.Tasks {
 		if i < len(in.Tasks) {
-			applyPlanEdit(&p.Tasks[i], in.Tasks[i])
+			if err := applyPlanEdit(&p.Tasks[i], in.Tasks[i]); err != nil {
+				apierr.Write(w, http.StatusBadRequest, err)
+				return
+			}
+		}
+		if p.Tasks[i].Machine == "" {
+			if p.Tasks[i].backendWorkspace() || p.Tasks[i].containerWorkspace() {
+				apierr.Write(w, http.StatusBadRequest, errors.New("workspace.backend and workspace.container require an explicit machine"))
+				return
+			}
+			p.Tasks[i].WorkspaceResolved = nil
+			continue
 		}
 		if !s.placeTask(r.Context(), &p.Tasks[i]) {
 			apierr.Write(w, http.StatusBadRequest, fmt.Errorf("unknown machine %s", p.Tasks[i].Machine))

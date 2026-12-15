@@ -12,8 +12,8 @@ When the matter is unclear, call `task_plan` with the proposed tasks and `previe
 
 ## Placement
 
-- Omit `machine` for automatic placement; `placement_constraints` then narrows it: `os` (linux, darwin, windows), `capabilities` (up to 16), `require_hub` (default false: the hub is excluded), `workload` (light, standard, heavy), `candidate_machines` (up to 32).
-- `pool` is a pool id or alias; it picks the computer. `machine_policy` is `fixed` (default) or `flexible` (health-based moves for portable work).
+- Omit `machine` for automatic placement unless a specific computer is required (explicit owner choice, local-only checkout, or backend/container workspace); `placement_constraints` then narrows it: `os` (linux, darwin, windows), `capabilities` (up to 16), `require_hub` (default false: the hub is excluded), `workload` (light, standard, heavy), `candidate_machines` (up to 32).
+- `pool` is a pool id or alias; it picks the computer. `machine_policy` is `fixed` (default) or `flexible` (overflow and health-based moves for portable work).
 - `cwd` is an absolute or `~/` directory; omit it for scratch, backend or container workspaces.
 - When `<persona-context>` lists collaboration roles, match the task to their descriptions and pass the best-matching handle in `tier`. If none fits, omit `tier` to use the configured dispatch fallback. Persona tries the role’s ordered fallback configurations on the selected computer. Set `model`, `effort`, or `speed` only if explicitly requested by the user, and pass a requested model name verbatim.
 - With collaboration roles off, `tier` is a profile preset shortcut. Omitting `tier` and a launcher, runtime, or channel uses the Coding default. Explicit fields still take precedence over preset values.
@@ -48,7 +48,7 @@ When the matter is unclear, call `task_plan` with the proposed tasks and `previe
 - `out_of_bounds`: optional forbidden actions or areas, one per entry (up to 6).
 - `completion_mode` (new task): `inherit` uses the assistant settings, `draft` is a draft artifact, `ready` is ready for review, `landed` is merged or published, `verified` is confirmed live.
 - `user_requested` is true only when the owner's latest message asked for it. `started_why` saves the reason for a start the owner did not request. `owner_step` is `money`, `outward` (speaking for the owner) or `irreversible` (including deletion).
-- `why`: one line on the machine, directory and model choice.
+- `why`: one line on the directory and model choice (and machine only when explicitly pinned).
 - `due`: a date, RFC 3339, or `2h`/`3d`; omit to keep or auto-set. `expect_minutes` overrides the expected minutes (0 or omitted: automatic or 60 minutes).
 - `attachments`: up to 8 absolute paths of chat files (Claude or app); they are copied and mentions updated.
 - `project`: an existing `kb_list` projects slug or name; never a near-duplicate. `audience`: `human` or `autonomous`. `direction_id`: the direction.

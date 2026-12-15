@@ -3416,7 +3416,7 @@
         },
         "preview_parents": {
           "type": "boolean",
-          "description": "Read-only parent candidates + evidence"
+          "description": "Parent candidates + evidence"
         },
         "tasks": {
           "type": "array",
@@ -3453,14 +3453,15 @@
               },
               "skip_project_memory": {
                 "type": "boolean",
-                "description": "default false; true: no project/direction memory in prompt"
+                "description": "default false; no project/direction memory in prompt"
               },
               "pool": {
                 "type": "string",
                 "description": "id/alias"
               },
               "machine": {
-                "type": "string"
+                "type": "string",
+                "description": "omit for auto placement"
               },
               "machine_policy": {
                 "type": "string",
@@ -3468,7 +3469,7 @@
                   "fixed",
                   "flexible"
                 ],
-                "description": "default fixed"
+                "description": "fixed (default) or flexible (overflow)"
               },
               "placement_constraints": {
                 "type": "object",
@@ -3738,7 +3739,7 @@
               },
               "user_requested": {
                 "type": "boolean",
-                "description": "only if user's last message asked"
+                "description": "if user's last message asked"
               },
               "owner_step": {
                 "type": "string",
@@ -3750,7 +3751,7 @@
               },
               "why": {
                 "type": "string",
-                "description": "English reason: machine/dir/model."
+                "description": "English reason: dir/model."
               },
               "done_when": {
                 "type": "array",
@@ -3762,7 +3763,7 @@
               },
               "goal": {
                 "type": "string",
-                "description": "English outcome; read-only tasks."
+                "description": "English outcome; readonly."
               },
               "out_of_bounds": {
                 "type": "array",
@@ -3770,7 +3771,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Forbidden actions/areas (English)."
+                "description": "Forbidden bounds (English)."
               },
               "due": {
                 "type": "string",
@@ -3778,11 +3779,11 @@
               },
               "continues": {
                 "type": "string",
-                "description": "same delivery; original todo id + continues_why"
+                "description": "original todo id + continues_why"
               },
               "scope_revision": {
                 "type": "string",
-                "description": "exact task_scope revision"
+                "description": "task_scope revision"
               },
               "continues_why": {
                 "type": "string",
@@ -3832,7 +3833,7 @@
               },
               "audience": {
                 "type": "string",
-                "description": "autonomous: caller; human: owner review",
+                "description": "autonomous: caller; human: owner",
                 "enum": [
                   "human",
                   "autonomous"

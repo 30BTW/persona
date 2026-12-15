@@ -219,5 +219,6 @@
   "placement_auto_selected": "自动选机：{headroom}",
   "placement_auto_selected_hub": "自动选机（没有其他可用电脑在线，回退到运行 Persona 服务器的电脑）：{headroom}",
   "placement_auto_selected_bare": "自动选机",
-  "placement_auto_selected_hub_bare": "自动选机（没有其他可用电脑在线，回退到运行 Persona 服务器的电脑）"
+  "placement_auto_selected_hub_bare": "自动选机（没有其他可用电脑在线，回退到运行 Persona 服务器的电脑）",
+  "auto_machine_local_bound": "这个任务绑定了本机目录、工作区或终端窗格，无法切换为自动选机。"
 }

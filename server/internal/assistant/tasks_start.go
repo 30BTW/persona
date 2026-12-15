@@ -157,7 +157,9 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		edit := edits[i]
 		task := &p.Tasks[i]
 		before := *task
-		applyPlanEdit(task, edit)
+		if err := applyPlanEdit(task, edit); err != nil {
+			return nil, planInvalid{err}
+		}
 		if before.OwnerStep == ownerStepIrreversible && irreversibleScopeChanged(before, *task, edit) {
 			return nil, planInvalid{i18n.Err("assistant-tasks.irreversible_plan_scope_changed")}
 		}

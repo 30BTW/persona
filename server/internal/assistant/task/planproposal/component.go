@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -307,10 +308,12 @@ func validateProposal(todoID string, fromExt bool, extID, origin string, in assi
 		return assistantwire.TaskPlanProposalExec{}, NewFailure(http.StatusBadRequest, "invalid_input", `owner_step must be empty, "money", "outward" or "irreversible"`)
 	}
 	machinePolicy := strings.TrimSpace(in.MachinePolicy)
-	switch machinePolicy {
-	case "", "fixed", "flexible", "auto":
-	default:
-		return assistantwire.TaskPlanProposalExec{}, NewFailure(http.StatusBadRequest, "invalid_input", `machine_policy must be empty, "fixed", "flexible" or "auto"`)
+	if machinePolicy != "" {
+		normalized, err := placement.NormalizeMachinePolicy(machinePolicy, false)
+		if err != nil {
+			return assistantwire.TaskPlanProposalExec{}, NewFailure(http.StatusBadRequest, "invalid_input", err.Error())
+		}
+		machinePolicy = normalized
 	}
 	var ws *assistantwire.TaskPlanProposalWorkspace
 	if in.Workspace != nil {
@@ -341,7 +344,7 @@ func validateProposal(todoID string, fromExt bool, extID, origin string, in assi
 		ExpectMinutes:        min(in.ExpectMinutes, maxExpectMinutes),
 		Cwd:                  strings.TrimSpace(in.Cwd),
 		Workspace:            ws,
-		Machine:              strings.TrimSpace(in.Machine),
+		Machine:              placement.NormalizeAutoMachine(in.Machine),
 		MachinePolicy:        machinePolicy,
 		PlacementConstraints: in.PlacementConstraints,
 		Pool:                 strings.TrimSpace(in.Pool),

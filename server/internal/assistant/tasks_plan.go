@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
@@ -244,7 +245,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		t.Dispatch = nil // the hub's: written by the start that resolves the tier
 		t.Resolved = nil // the hub's: written by launch.Resolve
 		t.Title, t.Prompt, t.Cwd = strings.TrimSpace(t.Title), strings.TrimSpace(t.Prompt), strings.TrimSpace(t.Cwd)
-		t.Machine = strings.TrimSpace(t.Machine)
+		t.Machine = placementrank.NormalizeAutoMachine(t.Machine)
 		if err := validatePlacementForceReason(t); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
@@ -1010,10 +1011,12 @@ func (s *Service) planSupervisor(ctx context.Context, self, lead string) (string
 }
 
 // applyPlanEdit takes what the user changed on the card; an empty field keeps the assistant's.
-func applyPlanEdit(t *PlanTask, e PlanTask) {
-	if e.RolePipeline != nil {
-		t.RolePipeline = e.RolePipeline
+func applyPlanEdit(t *PlanTask, e PlanTask) error {
+	res, err := placementrank.ApplyPlanMachineEdit(t.Machine, t.MachinePolicy, e.Machine, e.MachinePolicy, t.workspaceLocality(e.Workspace))
+	if err != nil {
+		return err
 	}
+	t.RolePipeline = cmp.Or(e.RolePipeline, t.RolePipeline)
 	if e.ModelAliases != nil {
 		t.ModelAliases = e.ModelAliases
 	}
@@ -1023,62 +1026,36 @@ func applyPlanEdit(t *PlanTask, e PlanTask) {
 			t.Cwd = ""
 		}
 	}
-	if s := strings.TrimSpace(e.Title); s != "" {
-		t.Title = s
+	t.Machine, t.MachinePolicy = res.Machine(), res.MachinePolicy()
+	if res.ClearReroute() {
+		t.Resolved, t.Reroute, t.Placement, t.schedulerForceAudited, t.schedulerWarnings = nil, nil, nil, false, nil
 	}
-	if s := strings.TrimSpace(e.Prompt); s != "" {
-		t.Prompt = s
+	if res.ClearWorkspaceResolved() {
+		t.WorkspaceResolved = nil
 	}
-	if s := strings.TrimSpace(e.Machine); s != "" {
-		if s != t.Machine {
-			t.MachinePolicy, t.Resolved = machineFixed, nil
-			// The user's explicit retarget supersedes a plan-time health detour: drop the stale reroute so the receipt
-			// names the machine the task will actually run on, not the old landing (#2271).
-			t.Reroute, t.Placement = nil, nil
-			t.schedulerForceAudited = false
-			t.schedulerWarnings = nil
-			if t.scratchWorkspace() && (t.WorkspaceResolved == nil || (!t.WorkspaceResolved.Created && !t.WorkspaceResolved.Reused)) {
-				t.WorkspaceResolved = nil
-			}
+	if res.ClearedToAuto() {
+		t.ForceMachine, t.ForceReason, t.Repo = false, "", ""
+		if res.ClearInferredWorkspace() {
+			t.Workspace, t.WorkspaceInferred = nil, false
 		}
-		t.Machine = s
-	}
-	if e.MachinePolicy != "" {
-		t.MachinePolicy = e.MachinePolicy
 	}
 	if e.ForceMachine || strings.TrimSpace(e.ForceReason) != "" {
-		t.ForceMachine = e.ForceMachine
-		t.ForceReason = strings.TrimSpace(e.ForceReason)
-		t.schedulerForceAudited = false
+		t.ForceMachine, t.ForceReason, t.schedulerForceAudited = e.ForceMachine, strings.TrimSpace(e.ForceReason), false
 	}
-	if s := strings.TrimSpace(e.Cwd); s != "" {
-		t.Cwd = s
-	}
-	if s := strings.TrimSpace(e.Launcher); s != "" && s != t.Launcher {
-		t.Launcher, t.Resolved = s, nil
-	}
-	if s := strings.TrimSpace(e.Model); s != "" && s != t.Model {
-		t.Model, t.Resolved = s, nil
-	}
-	if s := strings.TrimSpace(e.Tier); s != "" && s != t.Tier {
-		t.Tier, t.Resolved = s, nil
-	}
-	if s := strings.TrimSpace(e.Effort); s != "" && s != t.Effort {
-		t.Effort, t.Resolved = s, nil
-	}
-	if s := strings.TrimSpace(e.Speed); s != "" && s != t.Speed {
-		t.Speed, t.Resolved = s, nil
+	placementrank.ApplyTrimmed(&t.Title, e.Title)
+	placementrank.ApplyTrimmed(&t.Prompt, e.Prompt)
+	placementrank.ApplyTrimmed(&t.Cwd, e.Cwd)
+	if placementrank.ApplyLaunchFields(&t.Launcher, &t.Model, &t.Tier, &t.Effort, &t.Speed, e.Launcher, e.Model, e.Tier, e.Effort, e.Speed) {
+		t.Resolved = nil
 	}
 	if s := strings.TrimSpace(e.Permission); s != "" && s != strings.TrimSpace(t.Permission) {
-		t.Permission, t.Resolved = s, nil
-		t.CallerPermission = &s
+		t.Permission, t.Resolved, t.CallerPermission = s, nil, &s
 	}
-	if e.Ultracode != nil {
-		t.Ultracode = e.Ultracode
-	}
+	t.Ultracode = cmp.Or(e.Ultracode, t.Ultracode)
 	if e.AgyMode != nil {
 		t.AgyMode = models.CopyString(e.AgyMode)
 	}
+	return nil
 }
 
 func agyRestrictionLabel(origin string, guest bool) string {
