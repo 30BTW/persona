@@ -200,6 +200,15 @@ with what each runs (launcher, model, effort, speed) and its description. The
 list is filtered as New Agent's is: only presets whose launcher that computer
 has, a preset whose launcher failed its latest check marked `unavailable`, and
 `presets_unread` on an online computer whose launcher list could not be read.
+Without `machine_id`, `a2a_sessions` orders peers round-robin across online
+machines (active and recently updated sessions first within each machine) before
+applying `session_limit` (default 50, max 200) and the byte cap so every online
+computer is represented. Non-presets calls keep the bare JSON array when all
+matching sessions fit; whenever either cap truncates the list, every response
+shape (`presets`, `catalog_only`, and non-presets) returns the envelope with
+`session_total`, `session_returned`, `session_truncated: true`, and
+`truncation_hint` advising the caller to pass `machine_id` or raise
+`session_limit`.
 
 When Agent dispatch is enabled, `dispatch_start` uses A2A for new tasks and
 keeps the existing launcher, worktree and supervision options. It returns the

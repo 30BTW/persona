@@ -152,13 +152,10 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 			return nil, scopeErr
 		}
 		peers := s.a2aDiscover(ctx, cfg, c.Ref, a.Machine)
-		kept, total, truncated := a2adirectory.Filter(peers, callerSpace, scope, a.SessionLimit)
-		kept, _ = a2adirectory.CapToBytes(kept, a2adirectory.MaxPeerJSONBytes)
-		return a2adirectory.SessionsResponse(
-			a.CatalogOnly, a.Presets, scope, kept, total, len(kept), truncated,
+		kept, total, truncated := a2adirectory.Select(peers, callerSpace, scope, a.SessionLimit, a2adirectory.MaxPeerJSONBytes)
+		return a2adirectory.SessionsResponse(a.CatalogOnly, a.Presets, scope, kept, total, len(kept), truncated,
 			s.models().A2AComputers(ctx, cfg, a.Machine, s.a2aMachineAllowed),
-			dispatchlimit.Advertised(s.hello(ctx).Agents.Dispatch.Limit()),
-		), nil
+			dispatchlimit.Advertised(s.hello(ctx).Agents.Dispatch.Limit())), nil
 	case "a2a_read":
 		return s.a2aRead(ctx, cfg, c.Ref, a.a2aRef, a.Turns, a.transcriptReadOptions)
 	case "a2a_get":
@@ -459,10 +456,10 @@ func (s *Service) a2aInbox(ctx context.Context, st a2aStore, cfg assistantwire.A
 }
 
 func (s *Service) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, self a2aRef, machine string) []assistantwire.A2ASessionPeer {
-	out := []assistantwire.A2ASessionPeer{}
-	machines := cfg.Machines
-	if machines == nil {
-		for _, d := range s.devices(ctx) {
+	out, machines, offline := []assistantwire.A2ASessionPeer{}, cfg.Machines, map[string]bool{}
+	for _, d := range s.devices(ctx) {
+		offline[d.ID] = !d.Online
+		if cfg.Machines == nil {
 			machines = append(machines, d.ID)
 		}
 	}
@@ -476,6 +473,7 @@ func (s *Service) a2aDiscover(ctx context.Context, cfg assistantwire.A2AConfig, 
 				out = append(out, assistantwire.A2ASessionPeer{
 					MachineID: ref.Machine, SessionID: ref.Session, Title: sess.Title, Agent: sess.Agent,
 					Status: assistantwire.A2ASessionStatus(sess.Status), Assistant: sess.Assistant, Space: runSpace(sess),
+					UpdatedAt: sess.UpdatedAt, MachineOffline: offline[mid],
 				})
 			}
 		}
