@@ -78,12 +78,19 @@ func RequestOpener(r *http.Request) string {
 	return r.Header.Get(assistantwire.ExtensionHeader)
 }
 
-// OriginDevice returns the sanitized hub-authenticated paired device ID for non-guest, non-extension starts.
+// OriginDevice returns the sanitized hub-authenticated paired device ID for non-guest starts.
+// The hub strips client-supplied DeviceIDHeader and populates it only for verified paired user devices
+// (directly or via a hub-verified live voice call on that paired device); never for pairing codes or
+// generic extension calls.
 func OriginDevice(r *http.Request, guest bool) string {
-	if guest || r.Header.Get(assistantwire.RoleHeader) == roleExtension {
+	if guest {
 		return ""
 	}
-	return sanitizeDeviceID(r.Header.Get(assistantwire.DeviceIDHeader))
+	dev := sanitizeDeviceID(r.Header.Get(assistantwire.DeviceIDHeader))
+	if dev == "" || strings.HasPrefix(dev, "extension:") || strings.HasPrefix(dev, "pair_") {
+		return ""
+	}
+	return dev
 }
 
 func sanitizeDeviceID(raw string) string {

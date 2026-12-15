@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/memtrim"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -44,6 +45,7 @@ var strippedRelayHeaders = []string{
 	assistantwire.RoleHeader, assistantwire.ExtensionHeader, assistantwire.AdminHeader,
 	assistantwire.DeviceNameHeader, assistantwire.DeviceIDHeader, assistantwire.ClientHeader, assistantwire.PersonHeader,
 	assistantwire.UIPlacementHubHeader, assistantwire.HealthCatalogHeader, assistantwire.ConversationPinsHeader,
+	extwire.HeaderVoiceOriginDevice,
 }
 
 // forwardHTTP passes r on to manager id as http.request and writes its answer.
@@ -360,6 +362,9 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 	}
 	if isUIPlacementsRoute(r.Pattern) {
 		hdr.Set(assistantwire.UIPlacementHubHeader, h.hubID())
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/assistant/conversations" {
+		r = h.withVerifiedVoiceOrigin(r)
 	}
 	ctx := r.Context()
 	p := principalOf(ctx)

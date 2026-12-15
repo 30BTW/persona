@@ -869,6 +869,7 @@ func (h *Manager) report() extwire.Report {
 	}
 	if ps := h.extensions; ps != nil {
 		r.PushGradingDeclared = true
+		r.VoiceExtensionsDeclared = true
 		// The alert categories with their switches go to the hub in the default language; the per-request route
 		// answers the same rows localized for the caller (#13402).
 		r.NotifyCategoriesDeclared = true
@@ -881,6 +882,9 @@ func (h *Manager) report() extwire.Report {
 				r.PushGradingExtensions = append(r.PushGradingExtensions, p.Record.ID)
 			}
 			hp := ps.get(p.Record.ID)
+			if hp != nil && hp.kind == "voice" {
+				r.VoiceExtensions = append(r.VoiceExtensions, p.Record.ID)
+			}
 			if hp == nil || hp.proc == nil || hp.proxy == nil {
 				continue
 			}
@@ -889,6 +893,7 @@ func (h *Manager) report() extwire.Report {
 			}
 		}
 		slices.Sort(r.PushGradingExtensions)
+		slices.Sort(r.VoiceExtensions)
 		r.Modules = h.reportModules() // the modules approved installed extensions supply (module_providers.go)
 	}
 	for _, m := range h.machinesNow() {

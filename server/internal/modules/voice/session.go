@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -677,4 +678,22 @@ func nilIfEmpty(s string) any {
 		return nil
 	}
 	return s
+}
+
+// originDevice returns the paired user device ID to attribute a live user-spoken delegation to,
+// or "" when the call must not be attributed to an attended user device (another extension's call,
+// dictation, master-token call without a device, pairing code, or a continuous meeting call that
+// hears non-owner participants).
+func (c *conversation) originDevice() string {
+	if c == nil || c.role == roleExtension || c.dictation {
+		return ""
+	}
+	if c.meeting != nil && c.meeting.continuous {
+		return ""
+	}
+	dev := strings.TrimSpace(c.device)
+	if dev == "" || strings.HasPrefix(dev, "pair_") || strings.HasPrefix(dev, "extension:") {
+		return ""
+	}
+	return dev
 }

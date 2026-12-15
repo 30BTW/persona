@@ -115,16 +115,18 @@ func personSent(ctx context.Context) bool {
 }
 
 // originDeviceID returns the hub-authenticated paired user device ID for ctx, or "" when the caller is not a
-// paired user device (master token, extension, pairing code, machine link, peer, or read-only session).
+// paired user device (master token, extension, pairing code, machine link, peer, or read-only session),
+// unless the hub verified an active live voice call for that paired device on a voice delegation route
+// (voice_origin.go).
 func originDeviceID(ctx context.Context) string {
 	p := principalOf(ctx)
-	if p.ID == "" || p.PairHash != "" {
-		return ""
+	if p.ID != "" && p.PairHash == "" && (p.Role == roleFull || p.Role == roleAnswer) {
+		return p.ID
 	}
-	if p.Role != roleFull && p.Role != roleAnswer {
-		return ""
+	if dev, _ := ctx.Value(voiceOriginDeviceKey{}).(string); dev != "" {
+		return dev
 	}
-	return p.ID
+	return ""
 }
 
 // legacyAppOwner checks the direct HTTP request's authenticated owner. principalOf also returns a full role for

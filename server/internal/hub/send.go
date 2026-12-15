@@ -367,6 +367,9 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 	}
 	text, isText := p["text"].(string)
 	clientMsgID, _ := p["client_msg_id"].(string)
+	if !terminal && !strict && channel.FromClientMsgID(clientMsgID, []string{"voice"}) == "voice" {
+		r = h.withVerifiedVoiceOrigin(r)
+	}
 	if isText && strings.TrimSpace(text) != "" || p["images"] != nil {
 		r = h.captureHumanSubmission(r, text)
 	}
@@ -970,9 +973,13 @@ func (h *Hub) keepUndeliveredWithBody(ctx context.Context, m *Machine, sid strin
 		tried = sendTimingOf(ctx).start
 	}
 	p := principalOf(ctx)
+	originDev := originDeviceID(ctx)
 	credential := ""
 	if p.Role == roleFull || p.Role == roleAnswer {
 		credential = p.ID
+	}
+	if credential == "" && originDev != "" {
+		credential = originDev
 	}
 	var blocker proto.UndeliveredBlocker
 	var bgTasks []proto.BlockingBackgroundTask
@@ -982,7 +989,7 @@ func (h *Hub) keepUndeliveredWithBody(ctx context.Context, m *Machine, sid strin
 	}
 	res, err := callAssistant(kctx, h.asstOf(h.sessionOwner(m.cfg.ID, sid)), assistantwire.KeepUndeliveredMethod, assistantwire.KeepUndeliveredParams{
 		MachineID: m.cfg.ID, SessionID: sid, Params: msg, Human: personSent(ctx), Lang: string(h.contextLang(ctx)), Code: code, Error: why, TriedAt: tried,
-		CredentialID: credential, OriginDeviceID: wireids.DeviceID(originDeviceID(ctx)),
+		CredentialID: credential, OriginDeviceID: wireids.DeviceID(originDev),
 		Blocker: blocker, BackgroundTasks: bgTasks, BackgroundTasksCount: bgCount,
 	})
 	if err != nil || res.Undelivered == nil {

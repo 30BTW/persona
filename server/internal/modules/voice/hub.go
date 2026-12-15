@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -148,6 +149,10 @@ func localizeVoiceHubCodeOrError(l i18n.Lang, code, msg string) (string, bool) {
 }
 
 func (h *hubClient) call(ctx context.Context, method, path string, body, out any) error {
+	return h.callWithHeaders(ctx, method, path, body, out, nil)
+}
+
+func (h *hubClient) callWithHeaders(ctx context.Context, method, path string, body, out any, headers http.Header) error {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, callTimeout)
@@ -168,6 +173,11 @@ func (h *hubClient) call(ctx context.Context, method, path string, body, out any
 	req.Header.Set("Authorization", "Bearer "+h.token)
 	if l := i18n.From(ctx); l != "" {
 		req.Header.Set("Accept-Language", string(l)) // what the hub answers in, where it says something for people
+	}
+	for k, vals := range headers {
+		for _, v := range vals {
+			req.Header.Add(k, v)
+		}
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -454,16 +464,25 @@ func (h *hubClient) itemFull(ctx context.Context, machine, session, id string) (
 }
 
 // sendOpts are a send's options (docs/protocol/protocol.md "Sending messages"): the draft in the agent's input box to clear first (as
-// the refusal gave it), and closing a notice that Enter only closes.
+// the refusal gave it), closing a notice that Enter only closes, and the live paired device ID of a voice call.
 type sendOpts struct {
 	ClearDraft    string
 	DismissNotice bool
+	OriginDevice  string
+}
+
+func voiceOriginHeaders(device string) http.Header {
+	if device == "" {
+		return nil
+	}
+	return http.Header{extwire.HeaderVoiceOriginDevice: {device}}
 }
 
 // send types text into a conversation as message id (voice-…: the conversation shows it came by voice,
 // docs/extensions/channels.md "Source markers"; the hub sends an id once, and forgets one it refused: the same id goes again).
 func (h *hubClient) send(ctx context.Context, machine, session, text, id string, opts ...sendOpts) error {
 	body := map[string]any{"text": text, "client_msg_id": id}
+	originDevice := ""
 	for _, o := range opts {
 		if o.ClearDraft != "" {
 			body["clear_draft"] = o.ClearDraft
@@ -471,8 +490,11 @@ func (h *hubClient) send(ctx context.Context, machine, session, text, id string,
 		if o.DismissNotice {
 			body["dismiss_notice"] = true
 		}
+		if o.OriginDevice != "" {
+			originDevice = o.OriginDevice
+		}
 	}
-	return h.call(ctx, "POST", sessionPath(machine, session)+"/messages", body, nil)
+	return h.callWithHeaders(ctx, "POST", sessionPath(machine, session)+"/messages", body, nil, voiceOriginHeaders(originDevice))
 }
 
 // assistant: where the Persona tab's assistant runs and its main conversation (empty until there is one).
@@ -486,13 +508,17 @@ func (h *hubClient) assistant(ctx context.Context) (machine, main string, err er
 }
 
 // startMain starts an assistant conversation with prompt as its first message and makes it the main one.
-func (h *hubClient) startMain(ctx context.Context, prompt string) (proto.Session, error) {
+func (h *hubClient) startMain(ctx context.Context, prompt string, originDevice ...string) (proto.Session, error) {
 	var out struct {
 		Session proto.Session `json:"session"`
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute) // the hub waits up to 110 s for the conversation to start
 	defer cancel()
-	err := h.call(ctx, "POST", "/api/v1/assistant/conversations", map[string]any{"prompt": prompt, "main": true}, &out)
+	dev := ""
+	if len(originDevice) > 0 {
+		dev = originDevice[0]
+	}
+	err := h.callWithHeaders(ctx, "POST", "/api/v1/assistant/conversations", map[string]any{"prompt": prompt, "main": true}, &out, voiceOriginHeaders(dev))
 	return out.Session, err
 }
 

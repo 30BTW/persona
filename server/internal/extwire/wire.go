@@ -131,6 +131,10 @@ const (
 	HeaderRemote         = "X-Persona-Remote"          // the caller's address
 	HeaderLoopbackOrigin = "X-Persona-Loopback-Origin" // loopback http://<host>:<port> origin, set only by the hub for local plaintext requests
 	HeaderLang           = wire.HeaderLang             // the language the hub would answer it in
+	// HeaderVoiceOriginDevice is sent by a voice extension on a live user-spoken delegation (POST .../messages or
+	// POST /api/v1/assistant/conversations) to name the paired user device on the active voice WebSocket. The hub
+	// strips it before relaying and accepts it only after verifying an active live voice /ws for that paired device.
+	HeaderVoiceOriginDevice = "X-Persona-Voice-Origin-Device"
 )
 
 // Hub → manager.
@@ -315,6 +319,12 @@ type Report struct {
 	// push level. An older manager omits both fields, so the hub checks categories neither and accepts them as today.
 	NotifyCategoriesDeclared bool                     `json:"notify_categories_declared,omitempty"`
 	NotifyCategories         []ExtensionAlertCategory `json:"notify_categories,omitempty"`
+	// VoiceExtensionsDeclared: VoiceExtensions lists every enabled extension on this manager whose kind is "voice"
+	// (built-in voice, hub.json voice, or installed voice package). The hub uses this list so only genuine voice
+	// extensions can track live voice WebSocket calls and attribute voice-delegated turns to the live paired device.
+	// Older managers omit VoiceExtensionsDeclared and fall back to matching only "voice".
+	VoiceExtensionsDeclared bool     `json:"voice_extensions_declared,omitempty"`
+	VoiceExtensions         []string `json:"voice_extensions,omitempty"`
 }
 
 // ModuleID is a module's id (module.<id> is its flag).

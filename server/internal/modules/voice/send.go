@@ -398,6 +398,9 @@ func (t *tracker) sendTo(ctx context.Context, r *voiceRun, opts sendOpts) error 
 // sendLogged sends r's message to its conversation, and logs how that went: the hub's status and code, how long it took.
 func (t *tracker) sendLogged(ctx context.Context, r *voiceRun, opts sendOpts) error {
 	began := time.Now()
+	if opts.OriginDevice == "" {
+		opts.OriginDevice = t.c.originDevice()
+	}
 	err := t.c.pl.hub.send(ctx, r.MachineID, r.SessionID, r.message, r.ID, opts)
 	t.c.logf("run %s: sent to %s/%s: %s in %v%s", r.ID, r.MachineID, r.SessionID, hubOutcome(err), logDur(time.Since(began)), optsLog(opts))
 	return err
