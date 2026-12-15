@@ -218,7 +218,7 @@ export function PurposeEditor({
         ? t("settings-modelconfiguration.follow_target", { target: inheritanceParentLabel })
         : "")
     : followsAgents ? t("settings-modelconfiguration.follow_agents")
-      : p?.id === "lark.agent" && p.parent === "assistant" ? t("settings-modelconfiguration.follow_conversation_defaults")
+      : (p?.id === "lark.agent" || p?.id === "larkx.guest") && p.parent === "assistant" ? t("settings-modelconfiguration.follow_conversation_defaults")
       : category ? t("settings-modelconfiguration.follow_category", { name: category.name }) : "";
 
   const onlyClaudeID = useId();
@@ -227,7 +227,7 @@ export function PurposeEditor({
   const effectiveProvider = data?.providers.find((v) => v.id === p?.effective?.provider);
   const effortAllowed = !!p && effortOffered(p, chosen, effectiveProvider, followsAgents,
     !!data?.providers.some((provider) => provider.chat_effort === true));
-  const isHeadlessOverride = Boolean(p && (p.id === "inbox.agent" || p.id === "lark.agent"));
+  const isHeadlessOverride = Boolean(p && (p.id === "inbox.agent" || p.id === "lark.agent" || p.id === "larkx.guest"));
   const sameEffective = Boolean(runsOn && runsOn === p?.effective?.provider);
   const clearingOverride = Boolean(
     p

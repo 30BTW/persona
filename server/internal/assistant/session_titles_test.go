@@ -68,7 +68,7 @@ func TestResolveInteractionSessionTitlePrioritizesRealTitles(t *testing.T) {
 		{"mac", "agent-personal-todo"}: "todo-2",
 	}
 	ft.s.todos.mu.Unlock()
-	ft.s.fleetTakeSnapshot(ft.s.snapshot(ctx))
+	ft.s.fleetTakeSnapshot(ft.s.snapshotWithCards(ctx))
 
 	cases := []struct {
 		name string

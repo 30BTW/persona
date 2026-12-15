@@ -209,6 +209,8 @@ type StartParams struct {
 	// GuestGroup: a group guest's conversation key (chat and thread, assistant/bot_guest.go). The manager registers it
 	// before the node starts it; never over the bus.
 	GuestGroup string `json:"-"`
+	// GuestLarkxDM: a private-DM visitor's sender/chat key (larkx_dm_guest.go); never over the bus.
+	GuestLarkxDM string `json:"-"`
 	// NewSessionID: start it under this session id (a meeting's follow-up, made once also across a restart); a node
 	// that cannot picks its own. Never over the bus.
 	NewSessionID string `json:"-"`

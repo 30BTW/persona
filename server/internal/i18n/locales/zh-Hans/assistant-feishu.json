@@ -199,5 +199,16 @@
   "handoff_reply_footer": "由 {owner} 的 AI 助手代答，仅供参考。",
   "guest_cot_step": "正在使用 {tool}",
   "guest_cot_done": "完成",
-  "guest_cot_failed": "失败"
+  "guest_cot_failed": "失败",
+  "larkx_dm_decision_source": "飞书私聊访客",
+  "larkx_dm_decision_title": "确认私聊 AI 代答草稿",
+  "larkx_dm_decision_background": "访客在与你的一对一私聊中提问。批准后只把这版草稿以你的身份发出，并标注 AI 代答。\n\n问题：{question}\n\n草稿：{draft}",
+  "larkx_dm_decision_why": "visible_to_others",
+  "larkx_dm_decision_send": "发送这版草稿",
+  "larkx_dm_decision_send_leads": "仅向等待中的私聊发送这版草稿，末尾保留 AI 代答标记。",
+  "larkx_dm_decision_drop": "不发送",
+  "larkx_dm_decision_drop_leads": "丢弃这版草稿，不向访客发送任何内容。",
+  "larkx_dm_research_review_fallback": "这次的查询结果无法确认可以分享。请直接向本人核实。",
+  "larkx_dm_decision_wait": "访客正在等待；草稿 24 小时后过期。",
+  "larkx_dm_decision_no_live_evidence": "这版草稿没有取得任何实时工作区证据（只读查询被拒绝或失败），可能基于过时的参考资料；发送前请核实。"
 }

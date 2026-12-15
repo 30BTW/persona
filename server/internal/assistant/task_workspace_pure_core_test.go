@@ -154,7 +154,7 @@ func testPureCoreBackgroundReads(t *testing.T) {
 	if stalled.Unknown || stalled.Parked != 1 || len(stalled.Samples) != 1 || stalled.Samples[0].TodoID != parked {
 		t.Fatalf("self-check stalled tasks = %+v, want the parked task and no Someday task", stalled)
 	}
-	report := e.s.snapshot(ctx).Todos
+	report := e.s.snapshotWithCards(ctx).Todos
 	if report == nil || len(report.Links) != 1 || report.Links[0].TodoID != parked || report.Links[0].SessionID != "agent_waiting" ||
 		len(report.Completed) != 1 || report.Completed[0].TodoID != closed || report.Completed[0].SessionID != "agent_finished" {
 		t.Fatalf("Fleet task attribution = %+v", report)

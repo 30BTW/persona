@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -27,13 +26,7 @@ var (
 	ixToolName = textfmt.ToolName
 )
 
-// cmpOr is s, or fallback when s is blank.
-func cmpOr(s, fallback string) string {
-	if strings.TrimSpace(s) == "" {
-		return fallback
-	}
-	return s
-}
+var cmpOr = textfmt.CmpOr
 
 const (
 	defaultTranscriptBytes = textfmt.DefaultTranscriptBytes
@@ -52,7 +45,7 @@ type transcriptReadOptions struct {
 func readTranscriptText(ctx context.Context, head, link string, items []proto.Item, opts transcriptReadOptions) string {
 	var linkFn func(string) string
 	if link != "" {
-		linkFn = func(id string) string { return itemLink(link, id) }
+		linkFn = func(id string) string { return deeplink.At(link, id) }
 	}
 	var redact func(string) string
 	if isOutwardReader(ctx) {
@@ -65,7 +58,7 @@ func readTranscriptText(ctx context.Context, head, link string, items []proto.It
 func transcriptText(head, link string, items []proto.Item) string {
 	var linkFn func(string) string
 	if link != "" {
-		linkFn = func(id string) string { return itemLink(link, id) }
+		linkFn = func(id string) string { return deeplink.At(link, id) }
 	}
 	out := head + "\n\n" + textfmt.RenderTranscript(items, true, 4000, linkFn)
 	if len(out) > maxTranscriptBytes {
@@ -74,17 +67,4 @@ func transcriptText(head, link string, items []proto.Item) string {
 	return out
 }
 
-// itemLink is the link to one item of a conversation whose page is link, "" when either is.
-func itemLink(link, id string) string {
-	if link == "" || id == "" {
-		return ""
-	}
-	return deeplink.At(link, id)
-}
-
-func clipRunesTo(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n])
-	}
-	return s
-}
+var clipRunesTo = textfmt.ClipRunes

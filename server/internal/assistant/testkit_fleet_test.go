@@ -994,8 +994,8 @@ type fleetTest struct {
 	cancel context.CancelFunc
 }
 
-func (s *Service) snapshot(ctx context.Context) Snapshot {
-	return s.addSnapshotCards(ctx, s.buildSnapshot(ctx))
+func (s *Service) snapshotWithCards(ctx context.Context) Snapshot {
+	return s.addSnapshotCards(ctx, s.snapshot(ctx))
 }
 
 func (s *Service) fleetTakeSnapshot(snap Snapshot) {

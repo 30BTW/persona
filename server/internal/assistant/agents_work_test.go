@@ -603,7 +603,7 @@ func TestWorkComesBackAfterARestart(t *testing.T) {
 	if sw := s.triageSwitches(ctx); !sw.Enabled || !sw.Decide {
 		t.Fatalf("switches %+v", sw)
 	}
-	snap := s.snapshot(ctx)
+	snap := s.snapshotWithCards(ctx)
 	if snap.Work == nil || len(snap.Work.Sessions) != 2 || len(snap.Interactions) != 0 {
 		t.Fatalf("read back with the machine away: %+v %+v", snap.Work, snap.Interactions)
 	}

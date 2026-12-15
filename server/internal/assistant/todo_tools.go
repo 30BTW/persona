@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -347,7 +348,7 @@ func (s *Service) toolTodoGet(ctx context.Context, machine, self string, args js
 	}
 	if t.Responsible != nil {
 		fmt.Fprintf(&b, "responsible: %s %q", t.Responsible.Kind, clip(oneLine(t.Responsible.Name), 120))
-		if hints := formatResponsibleHints(t.Responsible); hints != "" {
+		if hints := todolist.FormatResponsibleHints(t.Responsible); hints != "" {
 			fmt.Fprintf(&b, " (%s)", hints)
 		}
 		b.WriteString("\n")

@@ -1,0 +1,44 @@
+package prompts
+
+// LarkxDMGuestSource is one explicitly selected and bounded piece of reference material.
+type LarkxDMGuestSource struct {
+	ID   string
+	Text string
+}
+
+// LarkxDMGuestTurn is the first turn of a private-DM visitor. The source text and question are rendered as data.
+type LarkxDMGuestTurn struct {
+	Owner     string
+	Language  string
+	Max       int
+	Sender    string
+	RequestID string
+	Question  string
+	// Empty is a request with no question: only the trigger or a mention of the owner.
+	Empty bool
+	// Workspace marks a scoped read-only research request: the guest receives the listed workspace_* tools.
+	Workspace      bool
+	WorkspaceTools []string
+	Projects       []LarkxDMGuestSource
+	Memories       []LarkxDMGuestSource
+	Published      []LarkxDMGuestSource
+	OwnerNote      string
+}
+
+// HasContext tells the template whether any owner-selected material exists.
+func (d LarkxDMGuestTurn) HasContext() bool {
+	return len(d.Projects)+len(d.Memories)+len(d.Published) > 0 || d.OwnerNote != ""
+}
+
+// RenderLarkxDMGuestTurn renders one isolated visitor turn.
+func RenderLarkxDMGuestTurn(d LarkxDMGuestTurn) string {
+	return render("assistant/larkx_dm_guest_turn", d)
+}
+
+// LarkxDMReview is the cheap model's output-boundary review prompt.
+type LarkxDMReview struct{ Language string }
+
+// RenderLarkxDMReview renders the strict-JSON review instruction.
+func RenderLarkxDMReview(d LarkxDMReview) string {
+	return render("assistant/larkx_dm_review", d)
+}

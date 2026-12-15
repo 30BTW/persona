@@ -319,6 +319,8 @@ func (s *Service) sessionsChanged(machine string) {
 	if _, ok := s.fleetMachine(machine); !ok {
 		return
 	}
+	// A node (re)connected or republished its sessions: retry revocation stops that could not be delivered before.
+	_ = (&s.guests.dm).ReconcileWorkspaceStops(context.Background(), machine)
 	list, known := s.publishListAtArchiveMark(machine)
 	s.syncPendingInteractionsToNode(machine)
 	if known {

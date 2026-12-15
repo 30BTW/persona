@@ -285,7 +285,7 @@ func TestSupervisedTaskRound(t *testing.T) {
 		t.Fatal("its turn would be pushed")
 	}
 	var held bool
-	for _, v := range s.snapshot(ctx).Sessions {
+	for _, v := range s.snapshotWithCards(ctx).Sessions {
 		held = held || v.SessionID == "conv1" && v.Supervising
 	}
 	if !held {

@@ -4,13 +4,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/memoryselect"
 )
 
 // The assistant's memory is Claude Code's auto-memory for its directory: one Markdown file per fact under
@@ -19,18 +19,20 @@ import (
 // any profile is told to (autoMemoryDirectory, memory_merge.go), so it is one memory either way.
 
 type memoryOp struct {
-	Op            string                   `json:"op"` // list | write | edit | delete | dream-read | dream-write | dream-apply | dream-undo | merges
-	Cwd           string                   `json:"cwd"`
-	Name          string                   `json:"name"`
-	Content       string                   `json:"content"`
-	Previous      *string                  `json:"previous"`
-	PreviousIndex string                   `json:"previous_index"`
-	OperationID   string                   `json:"operation_id"`
-	Revision      string                   `json:"revision"`
-	ResumeOnly    bool                     `json:"resume_only"`
-	After         string                   `json:"after"` // merges: only the runs after this id
-	Cards         bool                     `json:"cards"`
-	Edit          assistantwire.MemoryEdit `json:"edit"`
+	Op            string  `json:"op"` // list | write | edit | delete | dream-read | dream-write | dream-apply | dream-undo | merges
+	Cwd           string  `json:"cwd"`
+	Name          string  `json:"name"`
+	Content       string  `json:"content"`
+	Previous      *string `json:"previous"`
+	PreviousIndex string  `json:"previous_index"`
+	OperationID   string  `json:"operation_id"`
+	Revision      string  `json:"revision"`
+	ResumeOnly    bool    `json:"resume_only"`
+	After         string  `json:"after"` // merges: only the runs after this id
+	Cards         bool    `json:"cards"`
+	// Names limits a list to exact memory filenames. The guest context uses it so unselected entries are not read.
+	Names []string                 `json:"names,omitempty"`
+	Edit  assistantwire.MemoryEdit `json:"edit"`
 }
 
 type MemoryFile struct {
@@ -80,32 +82,23 @@ func (n *Node) assistantMemory(a memoryOp) (any, error) {
 	case "merges":
 		return map[string]any{"runs": n.memoryMerges(a.Cwd, a.After), "dir": dir}, nil
 	case "list":
-		entries, err := os.ReadDir(dir)
-		if err != nil && !os.IsNotExist(err) {
+		selected, err := memoryselect.List(dir, a.Names)
+		if err != nil {
 			return nil, err
 		}
 		files := []MemoryFile{}
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
-				continue
-			}
-			path := filepath.Join(dir, e.Name())
-			b, err := os.ReadFile(path)
-			if err != nil {
-				continue
-			}
-			info, _ := e.Info()
-			f := MemoryFile{Name: e.Name(), Content: string(b)}
+		for _, selectedFile := range selected {
+			name, content, info := selectedFile.Name(), selectedFile.Content(), selectedFile.Info()
+			f := MemoryFile{Name: name, Content: content}
 			if info != nil {
 				f.regular = info.Mode().IsRegular()
 				f.UpdatedAt = info.ModTime().UTC()
-				if born, ok := fileBirth(path, info); ok {
+				if born, ok := fileBirth(filepath.Join(dir, name), info); ok {
 					f.CreatedAt = &born
 				}
 			}
 			files = append(files, f)
 		}
-		sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
 		if a.Cards {
 			files = memoryCards(files)
 		}

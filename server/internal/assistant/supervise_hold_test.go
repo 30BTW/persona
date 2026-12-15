@@ -76,7 +76,7 @@ func TestSupervisionHoldAcrossRestart(t *testing.T) {
 			if got := restarted.supervising(session); got != tc.held {
 				t.Errorf("supervising after restart = %t, want %t", got, tc.held)
 			}
-			shown := slices.ContainsFunc(restarted.snapshot(ctx).Sessions, func(v SessionView) bool {
+			shown := slices.ContainsFunc(restarted.snapshotWithCards(ctx).Sessions, func(v SessionView) bool {
 				return v.SessionID == session && v.Supervising
 			})
 			if shown != tc.held {

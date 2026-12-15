@@ -305,7 +305,7 @@ func anyStrings(v any) []string {
 func TestGoldenGuestClaudeMD(t *testing.T) {
 	f, s, _ := guestService(t)
 	f.hello.Owner = "示例用户"
-	if _, err := s.guestPrepare(context.Background(), "server"); err != nil {
+	if _, err := s.guestPrepare(context.Background(), "server", false); err != nil {
 		t.Fatal(err)
 	}
 	golden(t, "guest_claude_md", f.guestPrepared[0]["claude_md"].(string))

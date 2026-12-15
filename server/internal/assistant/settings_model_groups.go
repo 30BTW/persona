@@ -20,14 +20,15 @@ import (
 func (s *Service) modelGroupOwnSettings() []ownSetting {
 	actions := []string{"get", "set", "test"}
 	out := make([]ownSetting, 0, len(models.BackgroundModelGroupIDs))
-	for _, id := range append(slices.Clone(models.BackgroundModelGroupIDs), models.PurposeLarkAgent) {
+	for _, id := range append(slices.Clone(models.BackgroundModelGroupIDs), models.PurposeLarkAgent, models.PurposeLarkxGuest) {
 		id := id
-		lark := id == models.PurposeLarkAgent
+		larkStyle := id == models.PurposeLarkAgent || id == models.PurposeLarkxGuest
 		canFollow := id != "kb"
 		about := "provider for this background model group; get returns the effective provider, model, effort and revision plus valid provider IDs; set waits for phone approval and a provider change clears the old provider's model, effort and permission mode; test makes one bounded connection request and saves no model-group setting"
 		value := "provider ID string from get's purpose.provider_ids (set and test)"
-		if lark {
-			about = "model and thinking effort for Lark /agent conversations started by the trigger prefix or self-mention; get returns the effective binding, override, revision and valid provider IDs; set waits for phone approval and writes the same record as Settings › Model configuration › Lark /agent; empty provider/model/effort inherit the conversation defaults; test makes one bounded connection request and saves nothing"
+		if larkStyle {
+			label := models.PurposeName(i18n.En, id)
+			about = "model and thinking effort for " + label + " conversations; get returns the effective binding, override, revision and valid provider IDs; set waits for phone approval and writes the same record as Settings › Model configuration › " + label + "; empty provider/model/effort inherit the conversation defaults; test makes one bounded connection request and saves nothing"
 			value = `{"provider": provider ID from purpose.provider_ids, "model": model id or null, "effort": effort or null}; only fields to change, or null to clear the whole override and inherit; a provider ID string is also accepted and clears that provider's old model/effort/permission mode`
 		} else if canFollow {
 			value += "; set also accepts null to clear this group's override and follow its default"
@@ -42,8 +43,8 @@ func (s *Service) modelGroupOwnSettings() []ownSetting {
 			},
 			get: func(ctx context.Context) (string, error) { return s.models().ModelGroupSetting(ctx, id) },
 			set: func(ctx context.Context, v json.RawMessage) (*ownChange, error) {
-				if lark {
-					return s.setLarkAgentModel(ctx, v)
+				if larkStyle {
+					return s.setLarkStyleModel(ctx, id, v)
 				}
 				if canFollow && bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 					clear := json.RawMessage("null")
@@ -174,10 +175,11 @@ func overriddenBinding(b ModelBinding) bool {
 	return b.Provider != "" || b.Model != "" || b.Effort != "" || b.PermissionMode != "" || !b.Orchestrator.Empty()
 }
 
-// setLarkAgentModel accepts the same fields as the Web purpose editor. Unlike the older provider-only model groups,
-// it can set just model/effort and can clear the whole override with null; writes still need the owner's approval.
-func (s *Service) setLarkAgentModel(ctx context.Context, v json.RawMessage) (*ownChange, error) {
-	const id = models.PurposeLarkAgent
+// setLarkStyleModel accepts the same fields as the Web purpose editor for the Lark /agent and private-chat guest
+// research purposes. Unlike the older provider-only model groups, it can set just model/effort and can clear the
+// whole override with null; writes still need the owner's approval.
+func (s *Service) setLarkStyleModel(ctx context.Context, id string, v json.RawMessage) (*ownChange, error) {
+	label := models.PurposeName(i18n.En, id)
 	trimmed := bytes.TrimSpace(v)
 	if len(trimmed) == 0 {
 		return nil, errors.New(`value must be a provider ID, null, or {"provider"?, "model"?, "effort"?}`)
@@ -195,11 +197,11 @@ func (s *Service) setLarkAgentModel(ctx context.Context, v json.RawMessage) (*ow
 		dec := json.NewDecoder(bytes.NewReader(trimmed))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&patch); err != nil {
-			return nil, fmt.Errorf("invalid Lark /agent model value: %w", err)
+			return nil, fmt.Errorf("invalid %s model value: %w", label, err)
 		}
 		var trailing any
 		if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-			return nil, errors.New("Lark /agent model value must be one JSON object")
+			return nil, errors.New(label + " model value must be one JSON object")
 		}
 		if patch.Revision != nil {
 			return nil, errors.New("revision is read from the current setting; read it again and retry")
@@ -209,7 +211,7 @@ func (s *Service) setLarkAgentModel(ctx context.Context, v json.RawMessage) (*ow
 		}
 	case 'n':
 		if !bytes.Equal(trimmed, []byte("null")) {
-			return nil, errors.New("invalid Lark /agent model value")
+			return nil, errors.New("invalid " + label + " model value")
 		}
 		patch.Provider, patch.Model, patch.Effort = json.RawMessage("null"), json.RawMessage("null"), json.RawMessage("null")
 	default:

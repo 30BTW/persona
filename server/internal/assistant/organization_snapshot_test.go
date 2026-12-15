@@ -351,7 +351,7 @@ func TestOrganizationSnapshotParentDeduplicationAndConflicts(t *testing.T) {
 	sameChild := orgWorkingSession("mac", "child")
 	sameChild.ParentSessionID = "parent"
 	conflictChild := orgWorkingSession("mac", "child-conflict")
-	conflictChild.ParentSessionID = "parent-b"
+	conflictChild.State, conflictChild.Status, conflictChild.ParentSessionID = "", proto.StatusBlocked, "parent-b"
 	missingChild := orgWorkingSession("mac", "child-missing")
 	missingChild.ParentSessionID = "absent"
 	e.f.setSessions("mac", orgWorkingSession("mac", "parent"), sameChild,

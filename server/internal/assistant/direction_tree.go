@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/roundread"
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -1102,7 +1103,7 @@ func (tb *treeBuild) tree(names, conversations map[string]string) directionTree 
 			}
 		}
 		g.Tasks = append(g.Tasks, treeTask{ID: t.ID, Title: t.Title, State: state, Reason: reason, WaitKind: waitKind, Agents: agents,
-			Responsible: cloneResponsible(t.Responsible), last: tb.placed[id].Last})
+			Responsible: todolist.CloneResponsible(t.Responsible), last: tb.placed[id].Last})
 	}
 	for _, g := range append(supervisionstore.OrderedGroups(groups, tb.leads), sec) {
 		g.sortTasks()

@@ -75,6 +75,9 @@ type TodoAgent struct {
 	resumeInvalidatedAt time.Time
 }
 
+// TodoResponsible is an external responsible party on a to-do (#12712).
+type TodoResponsible = db.TodoResponsible
+
 type Todo struct {
 	assistantwire.TodoCategoryAssignment // legacy To-dos read metadata, filled in only for the owner
 	criterionObservations                []assistantwire.CriterionArtifact
@@ -976,7 +979,7 @@ func copyTodoLocked(t *Todo) Todo {
 		out.Source = &src
 	}
 	out.ExternalRun = cloneExternalRun(t.ExternalRun)
-	out.Responsible = cloneResponsible(t.Responsible)
+	out.Responsible = todolist.CloneResponsible(t.Responsible)
 	return out
 }
 
@@ -1325,7 +1328,7 @@ func (s *Service) todoRoutes() {
 			apierr.WriteCode(w, http.StatusBadRequest, "invalid_todo_waiting_kind", err)
 			return
 		}
-		fields, err := parseTodoListFields(query)
+		fields, err := todolist.ParseFields(query, todoFieldsFull, todoFieldsList, todoFieldsNotes)
 		if err != nil {
 			apierr.WriteCode(w, http.StatusBadRequest, assistantwire.CodeInvalidTodoFields, err)
 			return
@@ -1515,7 +1518,7 @@ func (s *Service) todoRoutes() {
 			return
 		}
 		var plan db.TodoEdit
-		if setResp, respVal, err := parseResponsiblePatch(in.Responsible); err != nil {
+		if setResp, respVal, err := todolist.ParseResponsiblePatch(in.Responsible); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		} else if setResp {
@@ -1654,7 +1657,7 @@ func (s *Service) todoRoutes() {
 			}
 			e.Title = &t
 		}
-		if setResp, respVal, err := parseResponsiblePatch(in.Responsible); err != nil {
+		if setResp, respVal, err := todolist.ParseResponsiblePatch(in.Responsible); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		} else if setResp {

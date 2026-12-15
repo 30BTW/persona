@@ -119,9 +119,9 @@ func TestTodoResponsibleAPIAndPersistence(t *testing.T) {
 			`{"responsible":"ops"}`,
 			`{"responsible":123}`,
 			`{"responsible":{}}`,
-			`{"responsible":{"kind":"session","name":"` + strings.Repeat("a", responsibleNameMax+1) + `"}}`,
-			`{"responsible":{"kind":"session","name":"ops","machine_id":"` + strings.Repeat("m", responsibleHintMax+1) + `"}}`,
-			`{"responsible":{"kind":"session","name":"ops","session_id":"` + strings.Repeat("s", responsibleHintMax+1) + `"}}`,
+			`{"responsible":{"kind":"session","name":"` + strings.Repeat("a", 200+1) + `"}}`,
+			`{"responsible":{"kind":"session","name":"ops","machine_id":"` + strings.Repeat("m", 256+1) + `"}}`,
+			`{"responsible":{"kind":"session","name":"ops","session_id":"` + strings.Repeat("s", 256+1) + `"}}`,
 		}
 		for _, body := range badPayloads {
 			if w := e.do("PATCH", "/api/v1/todos/"+created.Todo.ID, body); w.Code != http.StatusBadRequest {

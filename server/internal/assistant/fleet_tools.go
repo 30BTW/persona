@@ -226,6 +226,9 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 	if _, handoff, err := s.handoffOf(ctx, machine, session); guest && err == nil && handoff {
 		return exttools.GuestTools(s.larkModule().HandoffTools(), allowed), nil
 	}
+	if key, dm, err := larkxDMGuestOf(s, ctx, machine, session); guest && err == nil && dm {
+		return exttools.GuestTools((&s.guests.dm).WorkspaceTools(ctx, key, session), allowed), nil
+	}
 	// A group guest lists the reply tool and the owner-listed connector tools (bot_guest.go).
 	if _, group, err := s.groupGuestOf(ctx, machine, session); guest && err == nil && group {
 		tools := exttools.GuestTools(append(s.larkModule().HandoffTools(), exttools.GuestConnectors(ctx, s.ext)...), allowed)

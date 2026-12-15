@@ -30,7 +30,7 @@ func TestInboxHandlingVisibilitySnapshot(t *testing.T) {
 	} {
 		s.originSet(ctx, "server", id, origin, "ref", "")
 	}
-	for _, v := range s.snapshot(ctx).Sessions {
+	for _, v := range s.snapshotWithCards(ctx).Sessions {
 		if want := v.SessionID == "inbox"; v.Archived != want {
 			t.Errorf("%s: archived=%v, want %v", v.SessionID, v.Archived, want)
 		}
@@ -40,7 +40,7 @@ func TestInboxHandlingVisibilitySnapshot(t *testing.T) {
 	s.origins.loaded = false
 	s.origins.mu.Unlock()
 	s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "inbox"})
-	for _, v := range s.snapshot(ctx).Sessions {
+	for _, v := range s.snapshotWithCards(ctx).Sessions {
 		if v.SessionID == "inbox" && (!v.Archived || v.OriginRef != "ref") {
 			t.Fatalf("continuing a recovered handling chat exposed it: %+v", v)
 		}
@@ -114,7 +114,7 @@ func TestInboxHandlingVisibilityKeepsInstructions(t *testing.T) {
 		t.Fatal("the Inbox chain lost the processing-chat link")
 	}
 	h.Service.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "s1"})
-	for _, v := range h.Service.snapshot(ctx).Sessions {
+	for _, v := range h.Service.snapshotWithCards(ctx).Sessions {
 		if v.SessionID == "s1" && !v.Archived {
 			t.Fatal("an instruction brought the processing chat into the default list")
 		}

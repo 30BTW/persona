@@ -199,5 +199,16 @@
   "handoff_reply_footer": "Answered by {owner}'s AI assistant, for reference.",
   "guest_cot_step": "Using {tool}",
   "guest_cot_done": "Done",
-  "guest_cot_failed": "Failed"
+  "guest_cot_failed": "Failed",
+  "larkx_dm_decision_source": "Larkx private-chat guest",
+  "larkx_dm_decision_title": "Approve the AI reply in a private chat",
+  "larkx_dm_decision_background": "The visitor asked in a one-to-one chat. This exact draft will be sent as you, with the AI-reply marker.\n\nQuestion: {question}\n\nDraft: {draft}",
+  "larkx_dm_decision_why": "visible_to_others",
+  "larkx_dm_decision_send": "Send this draft",
+  "larkx_dm_decision_send_leads": "Send only this exact draft to the waiting private chat, with the AI-reply marker.",
+  "larkx_dm_decision_drop": "Do not send",
+  "larkx_dm_decision_drop_leads": "Discard this draft and send nothing.",
+  "larkx_dm_research_review_fallback": "I couldn’t verify that the research result is safe to share. Please check with the owner directly.",
+  "larkx_dm_decision_wait": "The visitor is waiting. The draft expires after 24 hours.",
+  "larkx_dm_decision_no_live_evidence": "No live workspace evidence was obtained for this draft (the read-only check was refused or failed). It may rely on stale reference material; verify before sending."
 }

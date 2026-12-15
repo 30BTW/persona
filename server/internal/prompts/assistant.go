@@ -176,6 +176,9 @@ type AssistantGuestClaudeMD struct {
 	Owner     string // An empty name uses the generic user label.
 	Assistant string // what the owner calls the assistant; "" is Persona
 	Language  string
+	// Workspace marks a scoped read-only research guest that additionally receives workspace_* tools. Without it
+	// the generic "only the reply tool exists" wording stays authoritative.
+	Workspace bool
 }
 
 func RenderAssistantGuestClaudeMD(d AssistantGuestClaudeMD) string {
