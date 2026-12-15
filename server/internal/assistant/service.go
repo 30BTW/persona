@@ -66,6 +66,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/setuproutes"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/todo/categories"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
@@ -97,8 +98,7 @@ import (
 // Options are what a Service runs with.
 type Options struct {
 	Hub Hub
-	// Store is read on every use: nil, or a func returning nil, means no database (unit tests); the state then lives
-	// in memory only.
+	// Store is read on every use: nil, or a func returning nil, means no database (unit tests); state stays in memory only.
 	Store func() Store
 	Logf  func(format string, args ...any)
 	// KB is the knowledge base it keeps (kb.go); nil: none.
@@ -626,8 +626,7 @@ var _ Handler = (*Service)(nil)
 
 // New makes the assistant; nothing runs until the hub calls it.
 func New(o Options) *Service {
-	// What the modules row switches off with another (modapi.ImpliedOff), whoever built the list: ReadModuleSwitch's
-	// Off has added it already, a caller that names ids itself has not.
+	// What the modules row switches off with another (modapi.ImpliedOff): ReadModuleSwitch's Off has added it already, a caller that names ids itself has not.
 	o.ModulesOff = modapi.WithImpliedOff(o.ModulesOff)
 	s := &Service{moduleSwitch: moduleswitch.Off(o.ModulesOff...), hub: o.Hub, logf: o.Logf, epoch: randomHex(8), tasks: newTasksState(), born: time.Now(),
 		devs: o.Devices, trustSrc: o.Trust, agentDirs: o.AgentDirs, herdrSessions: o.HerdrSessions, orcaChats: o.OrcaChats, id: o.ID, build: o.Build, repositoryConfig: o.RepositoryConfig,
@@ -724,6 +723,7 @@ func New(o Options) *Service {
 	s.entries().Routes()
 	s.skillImportRoutes()
 	s.readiness().Routes()
+	setuproutes.Routes(s, s.managerIdentity(), s.settingsChanged)
 	s.availability().AvailabilityRoutes()
 	s.handle(assistantwire.RouteHandoffLatency, handoffstats.Handler(s.location, func() any { return s.workDB() }, s.handoffsPending))
 	s.interactiveTurnWake = make(chan struct{}, 2)

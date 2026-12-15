@@ -248,6 +248,7 @@ assistant.ask        GET /api/v1/assistant/capabilities
 -                    GET /api/v1/assistant/capabilities/tool-surface
 -                    GET /api/v1/assistant/capabilities/usage
 -                    GET /api/v1/assistant/capabilities/{kind}/{id}
+-                    GET /api/v1/assistant/capability-matrix
 -                    GET /api/v1/assistant/captures
 -                    GET /api/v1/assistant/cli-capabilities
 -                    GET /api/v1/assistant/collaboration-roles
@@ -302,6 +303,8 @@ machines.read        GET /api/v1/assistant/machine-resources
 -                    GET /api/v1/assistant/modules
 -                    GET /api/v1/assistant/north-star
 -                    GET /api/v1/assistant/notifications
+-                    GET /api/v1/assistant/onboard-presets
+-                    GET /api/v1/assistant/onboarding
 -                    GET /api/v1/assistant/organization/snapshot
 -                    GET /api/v1/assistant/outbound-messages
 -                    GET /api/v1/assistant/overview-digest
@@ -865,6 +868,11 @@ leaders.write        POST /api/v1/assistant/directions/{id}/progress
 -                    POST /api/v1/assistant/memory/dreams/proposals/{id}/reject
 -                    POST /api/v1/assistant/memory/dreams/{id}/undo
 -                    POST /api/v1/assistant/notifications/{id}/ack
+-                    POST /api/v1/assistant/onboard-presets/apply
+-                    POST /api/v1/assistant/onboard-presets/preview
+-                    POST /api/v1/assistant/onboarding/complete
+-                    POST /api/v1/assistant/onboarding/skip
+-                    POST /api/v1/assistant/onboarding/start
 -                    POST /api/v1/assistant/origins/backfill
 -                    POST /api/v1/assistant/outbound-messages
 -                    POST /api/v1/assistant/outbound/adapt-tone

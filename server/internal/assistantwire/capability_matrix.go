@@ -9,6 +9,8 @@ const (
 	CapabilityMatrixVersion = 1
 )
 
+func init() { Routes = append(Routes, RouteCapabilityMatrix) }
+
 // CapabilityMatrixSnapshot is the already-known adapter input. It deliberately contains only
 // readiness facts, never configuration values, endpoint addresses, credentials or error text.
 // The zero value describes a new installation with none of the five capabilities ready.
