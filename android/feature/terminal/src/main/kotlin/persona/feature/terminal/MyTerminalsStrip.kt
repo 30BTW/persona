@@ -171,9 +171,10 @@ internal fun MyTerminalsStrip(
 }
 
 /**
- * Device-local saved commands sheet (aligned with Web #24422).
- * Shows shell defaults until edited, allows adding, editing, and deleting commands locally (never uploaded to the hub),
- * and tapping a command types it into the active terminal WITHOUT pressing Enter.
+ * Device-local saved commands sheet (aligned with Web `Shortcuts.tsx`).
+ * Shows shell defaults until edited, allows adding, editing, reordering, deleting, and resetting commands locally
+ * (never uploaded to the hub). Tapping a command types it without pressing Enter; its trailing Run button sends it
+ * with Enter (both respect read-only / driver protection).
  */
 @Composable
 internal fun SavedCommandsSheet(
@@ -181,9 +182,11 @@ internal fun SavedCommandsSheet(
     canType: Boolean,
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
+    onRun: ((String) -> Unit)? = null,
     onAdd: (String) -> Unit,
     onUpdate: (index: Int, command: String) -> Unit,
     onRemove: (index: Int) -> Unit,
+    onMove: ((index: Int, delta: Int) -> Unit)? = null,
     onReset: () -> Unit,
 ) {
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -196,9 +199,15 @@ internal fun SavedCommandsSheet(
         modifier = Modifier.testTag("saved-commands-sheet"),
     ) {
         Text(
-            text = stringResource(R.string.terminal_saved_commands_note),
+            text = stringResource(
+                when {
+                    editing -> R.string.terminal_saved_commands_edit_note
+                    canType -> R.string.terminal_saved_commands_note
+                    else -> R.string.terminal_saved_commands_readonly_note
+                },
+            ),
             style = PersonaTheme.type.caption,
-            color = PersonaTheme.palette.ink2,
+            color = if (canType || editing) PersonaTheme.palette.ink2 else PersonaTheme.palette.cautionText,
         )
         Spacer(Modifier.height(Tokens.Space.m))
         Row(
@@ -221,6 +230,7 @@ internal fun SavedCommandsSheet(
                 JTextButton(
                     text = stringResource(if (editing) R.string.terminal_saved_commands_done else R.string.terminal_saved_commands_manage),
                     onClick = { editing = !editing },
+                    modifier = Modifier.testTag("saved-commands-manage-toggle"),
                 )
             }
         }
@@ -247,14 +257,16 @@ internal fun SavedCommandsSheet(
                                     onDismiss()
                                 }
                             },
-                            leading = {
-                                JIcon(
-                                    PersonaIcons.terminal,
-                                    contentDescription = null,
-                                    size = Tokens.Space.l,
-                                    tint = PersonaTheme.palette.ink2,
-                                    decorative = true,
-                                )
+                            leading = if (editing) null else {
+                                {
+                                    JIcon(
+                                        PersonaIcons.terminal,
+                                        contentDescription = null,
+                                        size = Tokens.Space.l,
+                                        tint = PersonaTheme.palette.ink2,
+                                        decorative = true,
+                                    )
+                                }
                             },
                             trailing = if (editing) {
                                 {
@@ -264,12 +276,39 @@ internal fun SavedCommandsSheet(
                                             contentDescription = stringResource(R.string.terminal_saved_commands_edit),
                                             onClick = { editorTarget = SavedCommandEditTarget(index = index, initial = command) },
                                         )
+                                        if (onMove != null) {
+                                            JIconButton(
+                                                icon = PersonaIcons.collapse,
+                                                contentDescription = stringResource(R.string.terminal_saved_commands_move_up),
+                                                enabled = index > 0,
+                                                onClick = { onMove(index, -1) },
+                                            )
+                                            JIconButton(
+                                                icon = PersonaIcons.expand,
+                                                contentDescription = stringResource(R.string.terminal_saved_commands_move_down),
+                                                enabled = index < commands.lastIndex,
+                                                onClick = { onMove(index, 1) },
+                                            )
+                                        }
                                         JIconButton(
                                             icon = PersonaIcons.delete,
                                             contentDescription = stringResource(R.string.terminal_saved_commands_delete),
                                             onClick = { onRemove(index) },
                                         )
                                     }
+                                }
+                            } else if (onRun != null) {
+                                {
+                                    JIconButton(
+                                        icon = PersonaIcons.run,
+                                        contentDescription = stringResource(R.string.terminal_saved_commands_run, command),
+                                        enabled = canType,
+                                        tint = PersonaTheme.palette.accent,
+                                        onClick = {
+                                            onRun(command)
+                                            onDismiss()
+                                        },
+                                    )
                                 }
                             } else null,
                         )

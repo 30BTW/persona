@@ -69,32 +69,6 @@ fun EntryProviderScope<NavKey>.terminalEntries(
                 preferences = SharedTerminalPreferences(context, styleStore), resumer = resumer)
         }
         val pageTitle = route.title.ifEmpty { null } ?: title(model.key) ?: model.key.sessionId
-        val preferences = remember(context, styleStore) { SharedTerminalPreferences(context, styleStore) }
-        var savedCommands by remember(preferences) { mutableStateOf(SavedCommands.resolve(preferences.savedCommands)) }
-        val savedCommandsController = SavedCommandsController(
-            commands = savedCommands,
-            onAdd = { raw ->
-                SavedCommands.add(savedCommands, raw)?.let { next ->
-                    preferences.savedCommands = next
-                    savedCommands = next
-                }
-            },
-            onUpdate = { index, raw ->
-                SavedCommands.update(savedCommands, index, raw)?.let { next ->
-                    preferences.savedCommands = next
-                    savedCommands = next
-                }
-            },
-            onRemove = { index ->
-                val next = SavedCommands.remove(savedCommands, index)
-                preferences.savedCommands = next
-                savedCommands = next
-            },
-            onReset = {
-                preferences.savedCommands = null
-                savedCommands = SavedCommands.SHELL_DEFAULTS
-            },
-        )
         val paneActions = rememberTerminalPaneQuickActions(
             key = model.key,
             pageTitle = pageTitle,
@@ -110,7 +84,6 @@ fun EntryProviderScope<NavKey>.terminalEntries(
             grab = null,
             resumeOnOpen = route.resume,
             paneActions = paneActions,
-            savedCommands = savedCommandsController,
         )
     }
     if (panes != null && sessions != null) {

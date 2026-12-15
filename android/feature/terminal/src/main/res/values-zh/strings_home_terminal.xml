@@ -49,7 +49,7 @@
     <string name="terminal_home_close_running_unknown">此标签页中可能有 Shell 以外的程序在运行，关闭标签页会停止它。</string>
     <string name="terminal_saved_commands">常用命令</string>
     <string name="terminal_saved_commands_title">常用命令</string>
-    <string name="terminal_saved_commands_note">仅保存在本机。点按命令只会输入到终端，不会自动回车。</string>
+    <string name="terminal_saved_commands_note">仅保存在本机。点按命令仅输入不回车，点按右侧运行按钮会直接发送并回车。</string>
     <string name="terminal_saved_commands_empty">还没有保存常用命令。</string>
     <string name="terminal_saved_commands_add">添加命令</string>
     <string name="terminal_saved_commands_edit">编辑命令</string>

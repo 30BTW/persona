@@ -290,6 +290,7 @@ fun HomeTerminalScreen(
             onAdd = model::addSavedCommand,
             onUpdate = model::updateSavedCommand,
             onRemove = model::removeSavedCommand,
+            onMove = model::moveSavedCommand,
             onReset = model::resetSavedCommands,
         )
         TerminalPage(

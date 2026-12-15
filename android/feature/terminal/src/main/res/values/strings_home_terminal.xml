@@ -49,7 +49,7 @@
     <string name="terminal_home_close_running_unknown">Something other than the shell may be running in this tab. Closing the tab stops it.</string>
     <string name="terminal_saved_commands">Commands</string>
     <string name="terminal_saved_commands_title">Saved commands</string>
-    <string name="terminal_saved_commands_note">Stored only on this device. Tapping a command types it into the terminal without pressing Enter.</string>
+    <string name="terminal_saved_commands_note">Stored only on this device. Tap a command to type it without Enter, or tap Run to send it with Enter.</string>
     <string name="terminal_saved_commands_empty">No saved commands yet.</string>
     <string name="terminal_saved_commands_add">Add command</string>
     <string name="terminal_saved_commands_edit">Edit command</string>

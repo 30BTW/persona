@@ -386,6 +386,12 @@ class HomeTerminalViewModel(
         persistSavedCommands(next)
     }
 
+    fun moveSavedCommand(index: Int, delta: Int) {
+        val next = SavedCommands.move(savedCommands.value, index, delta)
+        if (next == savedCommands.value) return
+        persistSavedCommands(next)
+    }
+
     fun resetSavedCommands() {
         preferences.savedCommands = null
         savedCommands.value = SavedCommands.SHELL_DEFAULTS

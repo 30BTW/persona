@@ -4,6 +4,37 @@ import android.content.Context
 import persona.core.designsystem.AppStyleStore
 import java.util.Locale
 
+/** Terminal color theme choice kept on this device (defaults to Dark for backward compatibility). */
+enum class TerminalThemeMode(val key: String) {
+    Dark("dark"),
+    Light("light"),
+    FollowApp("follow_app");
+
+    /** Whether the terminal canvas draws its dark palette for a host app in [appDarkTheme]. */
+    fun isDark(appDarkTheme: Boolean): Boolean = when (this) {
+        Dark -> true
+        Light -> false
+        FollowApp -> appDarkTheme
+    }
+
+    companion object {
+        val DEFAULT = Dark
+        fun fromKey(key: String?): TerminalThemeMode = entries.firstOrNull { it.key == key } ?: DEFAULT
+    }
+}
+
+/** Terminal cursor shape kept on this device (aligned with Web `CursorStyle`). */
+enum class TerminalCursorStyle(val key: String) {
+    Block("block"),
+    Underline("underline"),
+    Bar("bar");
+
+    companion object {
+        val DEFAULT = Block
+        fun fromKey(key: String?): TerminalCursorStyle = entries.firstOrNull { it.key == key } ?: DEFAULT
+    }
+}
+
 /**
  * What the phone remembers about its terminal: kept on this phone for every pairing, never sent to the hub, and kept
  * when the pairing changes.
@@ -25,6 +56,22 @@ interface TerminalPreferences {
      */
     var savedCommands: List<String>?
         get() = null
+        set(_) = Unit
+    /** Terminal canvas theme: dark (default), light, or follow the app's light/dark appearance. */
+    var themeMode: TerminalThemeMode
+        get() = TerminalThemeMode.DEFAULT
+        set(_) = Unit
+    /** Terminal cursor shape: block (default), underline, or vertical bar. */
+    var cursorStyle: TerminalCursorStyle
+        get() = TerminalCursorStyle.DEFAULT
+        set(_) = Unit
+    /** Whether the terminal cursor blinks while focused (disabled automatically under Reduce Motion). */
+    var cursorBlink: Boolean
+        get() = false
+        set(_) = Unit
+    /** Whether touch taps and scroll drags report mouse clicks/wheel to the driven program (off = local scroll only). */
+    var mouseReporting: Boolean
+        get() = true
         set(_) = Unit
 }
 
@@ -53,6 +100,10 @@ class MemoryTerminalPreferences(
     @Volatile override var nativeVtEnabled: Boolean = false,
     override var homeRecency: HomeTerminalRecency = HomeTerminalRecency.EMPTY,
     override var savedCommands: List<String>? = null,
+    override var themeMode: TerminalThemeMode = TerminalThemeMode.DEFAULT,
+    override var cursorStyle: TerminalCursorStyle = TerminalCursorStyle.DEFAULT,
+    override var cursorBlink: Boolean = false,
+    override var mouseReporting: Boolean = true,
 ) : TerminalPreferences {
     override var fontSize: Float = TerminalFontSize.valid(fontSize)
         set(value) { field = TerminalFontSize.valid(value) }
@@ -80,4 +131,32 @@ internal class SharedTerminalPreferences(context: Context, private val styleStor
             else editor.putString("saved_commands", SavedCommands.encode(value))
             editor.apply()
         }
+    override var themeMode: TerminalThemeMode
+        get() = try {
+            TerminalThemeMode.fromKey(stored.getString("theme_mode", null))
+        } catch (_: ClassCastException) {
+            TerminalThemeMode.DEFAULT
+        }
+        set(value) = stored.edit().putString("theme_mode", value.key).apply()
+    override var cursorStyle: TerminalCursorStyle
+        get() = try {
+            TerminalCursorStyle.fromKey(stored.getString("cursor_style", null))
+        } catch (_: ClassCastException) {
+            TerminalCursorStyle.DEFAULT
+        }
+        set(value) = stored.edit().putString("cursor_style", value.key).apply()
+    override var cursorBlink: Boolean
+        get() = try {
+            stored.getBoolean("cursor_blink", false)
+        } catch (_: ClassCastException) {
+            false
+        }
+        set(value) = stored.edit().putBoolean("cursor_blink", value).apply()
+    override var mouseReporting: Boolean
+        get() = try {
+            stored.getBoolean("mouse_reporting", true)
+        } catch (_: ClassCastException) {
+            true
+        }
+        set(value) = stored.edit().putBoolean("mouse_reporting", value).apply()
 }

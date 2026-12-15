@@ -153,3 +153,36 @@ internal fun sanitizeCommandForTerminalPaste(raw: String, multiline: Boolean): S
     if (normalized.isEmpty()) return ""
     return if (multiline) normalized else normalized.replace('\t', ' ')
 }
+
+/** Result of sanitizing manual clipboard text for terminal paste using the same rules as [sanitizeCommandForTerminalPaste]. */
+internal data class TerminalClipboardPaste(
+    val sanitized: String,
+    val lineCount: Int,
+    val strippedControlChars: Boolean,
+    val hadTrailingNewline: Boolean,
+) {
+    val isMultiline: Boolean get() = lineCount > 1
+}
+
+/**
+ * Prepares raw clipboard text for terminal pasting: normalizes line endings, strips unsafe C0/C1/ESC control
+ * characters and trailing newlines so an accidental Enter is never injected, and reports whether anything was stripped.
+ * Returns null when nothing safe remains to paste.
+ */
+internal fun prepareClipboardPaste(raw: String): TerminalClipboardPaste? {
+    if (raw.isEmpty()) return null
+    val normalized = raw.replace("\r\n", "\n").replace('\r', '\n')
+    val strippedControls = PASTE_UNSAFE_CONTROLS.containsMatchIn(normalized)
+    val hadTrailingNewline = normalized.endsWith('\n')
+    val withoutControlsAndTrailing = normalized.replace(PASTE_UNSAFE_CONTROLS, "").trimEnd('\n')
+    val multiline = withoutControlsAndTrailing.contains('\n')
+    val sanitized = sanitizeCommandForTerminalPaste(raw, multiline = multiline)
+    if (sanitized.isEmpty()) return null
+    val lineCount = sanitized.count { it == '\n' } + 1
+    return TerminalClipboardPaste(
+        sanitized = sanitized,
+        lineCount = lineCount,
+        strippedControlChars = strippedControls,
+        hadTrailingNewline = hadTrailingNewline,
+    )
+}
