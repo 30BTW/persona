@@ -562,7 +562,7 @@ private fun LazyListScope.newAgentItems(
             // Nothing of it to pick here: its radio is off and the hub's words say why, in full (they say what to change).
             // How to fix, under them so they keep the row's width at every text size, opens its page in Settings, where
             // "Computers" has the switch (the web's New Agent panel, #8122).
-            val engine = AgentModelPanel.unavailableEngine(u.name, u.kind, u.agent)
+            val engine = AgentModelPanel.unavailableAgentType(u.kind, u.agent)
             val isDirectApi = u.kind.equals(AgentModelPanel.DIRECT_API_ENGINE, ignoreCase = true) ||
                 AgentModelPanel.isDirectApiEngine(engine)
             val engineLabel = when {

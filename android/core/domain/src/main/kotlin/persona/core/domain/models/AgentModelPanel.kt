@@ -98,6 +98,19 @@ object AgentModelPanel {
         direct || engine?.trim()?.equals(DIRECT_API_ENGINE, ignoreCase = true) == true
 
     /**
+     * Resolves the raw agent type for an unavailable provider where launchers are grouped by
+     * [AgentLauncher.agentType] (e.g. New Agent): direct API providers (`kind == "api"`) stay on
+     * [DIRECT_API_ENGINE] when [agent] is blank instead of falling back to `"claude"`, while Paseo
+     * providers keep `"paseo"` instead of expanding to their launcher name.
+     */
+    fun unavailableAgentType(kind: String?, agent: String?): String =
+        if (kind?.trim().equals(DIRECT_API_ENGINE, ignoreCase = true)) {
+            agent?.trim()?.lowercase()?.takeIf(String::isNotEmpty) ?: DIRECT_API_ENGINE
+        } else {
+            engineId(agent)
+        }
+
+    /**
      * Resolves the engine ID for an unavailable provider: direct API providers (`kind == "api"`) stay on
      * [DIRECT_API_ENGINE] instead of falling back to `"claude"` when [agent] is blank; explicit runtime
      * agents still route through [launcherEngine] so gateway and Paseo providers keep their own identity.
