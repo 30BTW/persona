@@ -5827,15 +5827,28 @@ final class AppModel {
     /// A send the computer refused because its input box holds a draft (SendSafety.swift).
     var sendRefusal: SendRefusal?
 
+    /// Snapshot fields required by the runtime's queue edit guard: Codex always binds `expected_queue`, and any session
+    /// with `queued_unconfirmed` entries binds both `expected_queue` and `expected_unconfirmed` (#31848, #32222).
+    nonisolated static func queueEditGuard(for session: Session, ownQueue: [String]) -> (expectedQueue: [String]?, expectedUnconfirmed: [Int]?) {
+        let unconfirmed = session.unconfirmedQueuedIndexes
+        let expectedUnconfirmed = unconfirmed.isEmpty ? nil : unconfirmed
+        let expectedQueue = (session.isCodex || expectedUnconfirmed != nil) ? ownQueue : nil
+        return (expectedQueue, expectedUnconfirmed)
+    }
+
     /// Edit or delete one queued message: everything is pulled back out of claude and the others re-queued. One taken
     /// back to edit goes into the composer as it was written (#3022), not as the text Claude's queue keeps of it.
     func editQueued(_ key: SessionKey, index: Int, delete: Bool) async {
         guard allowSend(key), let api = api(key.group), let session = session(key), let queue = session.queued,
               queue.indices.contains(index), index < session.ownQueuedCount else { return }
+        let ownQueue = Array(queue.prefix(session.ownQueuedCount))
+        let guardSnapshot = Self.queueEditGuard(for: session, ownQueue: ownQueue)
         do {
             let response = try await api.editQueue(
-                key, keep: queue.indices.filter { $0 < session.ownQueuedCount && $0 != index },
-                expectedQueue: session.isCodex ? Array(queue.prefix(session.ownQueuedCount)) : nil
+                key,
+                keep: queue.indices.filter { $0 < session.ownQueuedCount && $0 != index },
+                expectedQueue: guardSnapshot.expectedQueue,
+                expectedUnconfirmed: guardSnapshot.expectedUnconfirmed
             )
             let pulled = response.queue
             let taken = pulled.indices.contains(index) ? pulled[index] : nil
@@ -5929,10 +5942,17 @@ final class AppModel {
 
     /// Moves a queued message one place up or down (#6088): the queue is pulled back and re-queued in the new order.
     func moveQueued(_ key: SessionKey, index: Int, by step: Int) async {
-        guard allowSend(key), let api = api(key.group), let session = session(key),
+        guard allowSend(key), let api = api(key.group), let session = session(key), let queue = session.queued,
               let keep = QueueOrder.moved(count: session.ownQueuedCount, index: index, by: step) else { return }
+        let ownQueue = Array(queue.prefix(session.ownQueuedCount))
+        let guardSnapshot = Self.queueEditGuard(for: session, ownQueue: ownQueue)
         do {
-            _ = try await api.editQueue(key, keep: keep)
+            _ = try await api.editQueue(
+                key,
+                keep: keep,
+                expectedQueue: guardSnapshot.expectedQueue,
+                expectedUnconfirmed: guardSnapshot.expectedUnconfirmed
+            )
             Haptics.tap()
         } catch {
             show(error)
@@ -6001,8 +6021,10 @@ final class AppModel {
     }
 
     /// Gives the agent its queued messages now instead of at its next tool boundary (#6088).
+    /// Skips dispatching when every own queued entry is delivery-unconfirmed (#32222) so Send Now never triggers
+    /// `"Result unconfirmed"`; mixed queues dispatch to the runtime which skips unconfirmed entries.
     func sendQueuedNow(_ key: SessionKey) async {
-        guard allowSend(key), let api = api(key.group), (session(key)?.ownQueuedCount ?? 0) > 0 else { return }
+        guard allowSend(key), let api = api(key.group), session(key)?.hasSendableQueued == true else { return }
         do {
             try await api.sendQueuedNow(key)
             Haptics.success()

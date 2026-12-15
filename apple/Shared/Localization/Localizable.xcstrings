@@ -326940,6 +326940,167 @@
           }
         }
       }
+    },
+    "%lld queued · Delivery unconfirmed [Queue Strip]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld queued · Delivery unconfirmed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キュー%lld件・配信未確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排队中 %lld 条 · 送达待确认"
+          }
+        }
+      }
+    },
+    "%lld queued, delivery unconfirmed [Queue Strip]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld queued, delivery unconfirmed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キュー%lld件、配信未確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排队中 %lld 条，送达待确认"
+          }
+        }
+      }
+    },
+    "Check the chat before sending again. [Queue Strip]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the chat before sending again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再送する前に会話を確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先查看对话，避免重复发送。"
+          }
+        }
+      }
+    },
+    "Delivery unconfirmed [Queue Strip]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delivery unconfirmed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配信未確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送达待确认"
+          }
+        }
+      }
+    },
+    "Item %lld: Delivery unconfirmed, %@ [Queue Strip]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Item %1$lld: Delivery unconfirmed, %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld件目：配信未確認、%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %1$lld 条：送达待确认，%2$@"
+          }
+        }
+      }
+    },
+    "Item %lld: Delivery unconfirmed, %@, %lld images [Queue Strip]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Item %1$lld: Delivery unconfirmed, %2$@, %3$lld images"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld件目：配信未確認、%2$@、画像%3$lld枚"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %1$lld 条：送达待确认，%2$@，%3$lld 张图片"
+          }
+        }
+      }
+    },
+    "Check the chat before sending again. Tap to edit or delete. [Queue Strip]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the chat before sending again. Tap to edit or delete."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再送する前に会話を確認してください。タップして編集または削除できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先查看对话，避免重复发送。点按可编辑取回或删除。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
