@@ -73,6 +73,7 @@ export class PromptSession {
     confirmNoActivity?: () => boolean;
     startSteering?: (send: (blocks: readonly unknown[], options: SteerOptions) => void) => void;
     stopSteering: () => void;
+    onLatestReply?: (reply: PromptResult) => void;
     drain: (pending: Promise<unknown>, failure: unknown) => Promise<boolean>;
   }): Promise<Outcome> {
     const pending = new Set<Request>();
@@ -101,6 +102,7 @@ export class PromptSession {
         // the latest prompt has not returned yet.
         if (latest === request || reply?.stopReason === "cancelled") result = reply;
         if (failure || reply?.stopReason === "cancelled" || !pending.size) resolve({ result, failure });
+        else if (latest === request && reply) options.onLatestReply?.(reply);
       };
       request.done = this.acp.prompt(this.#sessionId, blocks, {
         cancelled: () => request.detached || options.cancelled() || !!steer?.cancelled?.(),

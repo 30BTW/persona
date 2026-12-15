@@ -753,7 +753,7 @@ function markDirtySeq(pid,seq){let set=dirtyLiveSeqs.get(pid);set||dirtyLiveSeqs
 
 function liveOverlay(pid) {
   const turn = liveTurnOf(pid);
-  return turn?.liveSteps.length && !turn.yielded ? turn : null;
+  return turn?.liveSteps.length && !turn.yielded && !(turn.bgSettledIndex !== undefined && turn.compactionCheckpoint !== undefined) ? turn : null;
 }
 
 function transcriptOf(rawId, native, transcript, rawTranscript) {
@@ -1047,12 +1047,21 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     rt.compactionSettled(pid);
     rt.sessionsChanged(0);
   }
+  function reconcileCompactionInput(turn, steps, cpIndex) {
+    if (turn.compactionInputChecked) return;
+    turn.compactionInputChecked = true;
+    if (steps.some(s => (s.step_index ?? -1) > turn.exportedBaseMax && (s.step_index ?? -1) < cpIndex &&
+        explicitInput(s) && isCompactCommand(cleanUserText(s.content)))) return;
+    turn.inputCount = Math.max(0, turn.inputCount - 1);
+    if (turn.deferredSteers) for (const item of turn.deferredSteers) item.ordinal = Math.max(0, item.ordinal - 1);
+  }
   function observeCompaction(rawId, pid, turn, steps, params, acp) {
     const silent = params.silent_compaction === true;
     if (turn.compaction && turn.compactionCheckpoint === undefined && Number.isInteger(turn.exportedBaseMax)) {
       const cp = steps.find(s => s.type === "CHECKPOINT" && s.status === "DONE" && s.step_index > turn.exportedBaseMax);
       if (!cp) return;
       turn.compactionCheckpoint = cp.step_index;
+      reconcileCompactionInput(turn, steps, cp.step_index);
       // Cancel only the maintenance prompt. A session cancel also stops any concurrent steer.
       if ((silent || params.compact_only || /^\/compact$/i.test(turn.userText)) &&
           turn.written && !turn.cancelled && !turn.steering && !turn.hadBackground &&
@@ -1224,6 +1233,10 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     if (verdict?.kind === "done") {
       const completion = verdict.reply;
       rememberForeground(rawId, completion);
+      if (turn.compactionCheckpoint === undefined) {
+        const cp = exported.steps.find(step => step.type === "CHECKPOINT" && step.step_index > turn.exportedBaseMax);
+        if (cp) turn.compactionCheckpoint = cp.step_index;
+      }
       turn.bgSettledIndex = completion.index;
       turn.previousDeadline = false;
       turn.yielded = false;
@@ -4148,6 +4161,7 @@ function prepareLiveTurn(rawId, turn) {
 
   function markForeground(rawId, pid, turn, at = workClock()) {
     if (turn.foregroundAt === undefined || turn.cancelled) return;
+    if (turn.latestPromptEndedAt !== undefined && at > turn.latestPromptEndedAt) turn.latestPromptEndedAt = undefined;
     turn.foregroundAt = at;
     turn.workProbed = false;
     if (!turn.yielded && turn.bgSettledIndex === undefined) return;
@@ -4280,7 +4294,6 @@ async function runQueue(rawId, pid, runner, entry) {
       }
       if (abandoned()) break;
       if (queueHead(pid) && repeatedStreamTimeout(exportedTranscriptOf(rawId).steps, runner.turn?.exportedBaseMax)) break;
-      syncTranscriptAppend(rawId);
       const done = runner.turn;
       let followUp;
       if (done && !done.yielded && !done.cancelled && !done.pendingDetach && !done.failed && !cancelling.has(rawId)) {
@@ -4298,6 +4311,7 @@ async function runQueue(rawId, pid, runner, entry) {
       };
       const native = runner.nativePrompt;
       if (done?.cancelled) native?.settle(false);
+      if (native?.open || head()) syncTranscriptAppend(rawId);
       const nextOptions = {
         abandoned,
         ready: () => !runner.finishPending || released(done) || done.cancelled || !runner.acp.proc,
@@ -4364,6 +4378,8 @@ const invalidateMcpForTurn = () => {
 const finish = () => {try{    wasCancelled=turn.cancelled||cancelling.has(rawId);
     if (compactPrompted) invalidateMcpForTurn();
     if(clearTimeout(turn.thoughtTimer),turn.thoughtTimer=void 0,clearInterval(turn.pollTimer),wasCancelled=turn.cancelled||cancelling.has(rawId),(promptTurns.get(pid)===turn||activeTurns.get(pid)?.turn===turn)&&cancelling.delete(rawId),((wasCancelled||turn.gateStopped)&&turn.exportedBaseMax!==void 0||turn.signInReplaced)){markStaleWorking(rawId)}withdrawPermissionAsks(rawId,"the turn ended");const missingSteers=!stopped&&!archived.has(rawId)&&finishSteerInputs(rawId,pid,turn);const expectReply=!!turn.streamingText.trim(),rollbackEarly=earlyPrepared&&!prepared||entry.input&&!continuation&&!turn.written;rollbackEarly&&(turn.liveSteps.length=0,turn.clientMsgId&&sentMsgIds.get(`${rawId}:${turn.inputCount}`)?.clientMsgId===turn.clientMsgId&&(sentMsgIds.delete(`${rawId}:${turn.inputCount}`),bumpSentMsgVersion(rawId)));let awaitExport=!1;if(!rollbackEarly&&!stopped&&!archived.has(rawId)&&turn.exportedBaseMax!==void 0){const notice=turn.streamedError?`API Error: ${turn.streamedError.turn_error}`:wasCancelled&&!expectReply&&!turn.pendingDetach&&!turn.cancelUnconfirmed?"\u5DF2\u4E2D\u65AD":turn.emptyResponse?`API Error: ${EMPTY_RESPONSE}`:!wasCancelled&&!turn.pendingDetach&&!turn.failed&&turn.gateRuleDenials?.length&&(entry.policyFollowUpCount||0)>=MAX_GATE_RULE_FOLLOW_UPS&&!turn.repliedAfterGateRule?formatGateRuleNotice(turn.gateRuleDenials):"",recorded=notice&&rememberPromptNotice(rawId,turn,notice,turn.streamedError),keepPartial=wasCancelled&&expectReply&&!turn.pendingDetach,keepFailedWork=turn.failed&&!wasCancelled&&!turn.pendingDetach&&promptWork(turn,[]),keepPrior=!recorded&&!keepPartial&&!keepFailedWork&&(wasCancelled||turn.failed)&&turn.priorPending.length>0;if(recorded||keepPartial||keepFailedWork||!wasCancelled&&!turn.failed&&!turn.yielded){const exported=exportedTranscriptOf(rawId);
+        const compactCp = isCompact && !turn.compactionInputChecked && exported.steps.find(step => step.type === "CHECKPOINT" && step.step_index > turn.exportedBaseMax);
+        if (compactCp) reconcileCompactionInput(turn, exported.steps, compactCp.step_index);
         if (acp.verifyPersonaMcp && exported.steps.findLast(step => step.type === "CHECKPOINT")?.step_index > turn.exportedBaseMax) {
           invalidateMcpForTurn();
         }
@@ -4473,9 +4489,12 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
       turn.written = true;
       if (!continuation) return entry.input && readyResolve?.();
       if (entry.fromQueue) shiftQueue(pid, entry);
-      recordSteeredInput(rawId, turn.inputCount, turn.userText, turn.clientMsgId);
       prepare();
       readyResolve?.();
+    },
+    onLatestReply: () => {
+      if (runner.turn !== turn || turn.cancelled) return;
+      turn.latestPromptEndedAt = workClock();
     },
     drain: pending => !stopped && !turn.cancelled && acp.proc && waitBounded(pending, Math.max(1, Math.min(interruptSettleMs, 2e3))),
     stopSteering: () => {
@@ -4494,6 +4513,7 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
           delivery?.onSent();
           if (turn.compaction && params.silent_compaction === true) settleCompactionTurn(pid, turn);
           steered = true;
+          turn.latestPromptEndedAt = undefined;
           turn.inputCount++;
           if (text || images.length) {
             const input = liveUserInput(text, clientMsgId, new Date().toISOString(), images);

@@ -593,7 +593,11 @@ func TestDistBudget(t *testing.T) {
 	// add 62 B packed (482,034 B -> 482,096 B, measured with Go 1.27.4 rather than weakening the gate).
 	// Implementing OpenCode companion `driver.check` (`launchers.check`) and graceful ACP effort/variant fallback
 	// in `integrations/opencode/lib/companion.js` (#32795) adds 3,289 B packed (482,096 B -> 485,385 B, exact measured size).
-	const budget = 485_385
+	// Persisting Antigravity turn completion after context compaction and starting fresh continuation turns
+	// (`integrations/antigravity/lib/{runtime,prompt-session,turn-lifecycle,work-progress}.js`) adds 517 B packed
+	// (485,352 B on current main -> 485,869 B, exact measured size; main had only 33 B of headroom). This is runtime
+	// code the bridge needs, so raise to the measured size rather than weakening the gate.
+	const budget = 485_869
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {
