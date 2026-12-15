@@ -11,7 +11,14 @@ plugins {
 android {
     namespace = "persona.module.knowledge"
     // The pages are drawn under Robolectric in each language (KnowledgeShotsTest).
-    testOptions { unitTests { isIncludeAndroidResources = true } }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all { test ->
+                System.getProperty("persona.shots")?.let { test.systemProperty("persona.shots", it) }
+            }
+        }
+    }
 }
 
 dependencies {

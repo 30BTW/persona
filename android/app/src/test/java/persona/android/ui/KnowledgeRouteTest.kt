@@ -325,6 +325,66 @@ class KnowledgeRouteTest {
         )
     }
 
+    @Test fun onlyWithRouteForwardsDeepEditingAndLessonsAndFailsWithNoNetworkWhenOffline() = runTest {
+        val calls = mutableListOf<String>()
+        val lessonsList = ProjectLessonsList(
+            enabled = true,
+            lessons = listOf(ProjectLesson(id = "l1", kind = ProjectLessonKind.Improvement, text = "Check 360dp")),
+        )
+        val inner = object : KnowledgeRepository {
+            override val scope = HubScope("hub1", "gen1")
+            override suspend fun list(kind: KnowledgeKind, tag: String?) = KnowledgeList()
+            override suspend fun detail(kind: KnowledgeKind, id: String): KnowledgeDetail = error("unused")
+            override suspend fun search(query: String): List<KnowledgeHit> = emptyList()
+            override suspend fun entryWithQuery(kind: KnowledgeKind, id: String, query: String?): KnowledgeDetailResponse {
+                calls += "entryWithQuery:${kind.wire}:$id:$query"
+                return KnowledgeDetailResponse(KnowledgeDetail(kind.wire, id, "data/${kind.wire}/$id"))
+            }
+            override suspend fun updateEntry(kind: KnowledgeKind, id: String, update: KnowledgeUpdate): KnowledgeUpdateResponse {
+                calls += "updateEntry:${kind.wire}:$id:${update.pinned}"
+                return KnowledgeUpdateResponse(id = id)
+            }
+            override suspend fun projectLessons(projectId: String): ProjectLessonsList {
+                calls += "projectLessons:$projectId"
+                return lessonsList
+            }
+            override suspend fun editProjectLesson(projectId: String, lessonId: String, text: String): ProjectLessonMutationResult {
+                calls += "editProjectLesson:$projectId:$lessonId:$text"
+                return ProjectLessonMutationResult.Updated(lessonsList)
+            }
+            override suspend fun deleteProjectLesson(projectId: String, lessonId: String): ProjectLessonMutationResult {
+                calls += "deleteProjectLesson:$projectId:$lessonId"
+                return ProjectLessonMutationResult.Updated(ProjectLessonsList(enabled = true))
+            }
+        }
+        var route = false
+        val kept = OnlyWithRoute(inner) { route }
+
+        assertEquals(HubError.NoNetwork, (runCatching { kept.entryWithQuery(KnowledgeKind.Projects, "w", "q") }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(HubError.NoNetwork, (runCatching { kept.updateEntry(KnowledgeKind.Projects, "w", KnowledgeUpdate(pinned = "x")) }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(HubError.NoNetwork, (runCatching { kept.projectLessons("w") }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(HubError.NoNetwork, (runCatching { kept.editProjectLesson("w", "l1", "next") }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(HubError.NoNetwork, (runCatching { kept.deleteProjectLesson("w", "l1") }.exceptionOrNull() as HubFailure).kind)
+        assertEquals(emptyList<String>(), calls)
+
+        route = true
+        assertEquals("w", kept.entryWithQuery(KnowledgeKind.Projects, "w", "q").detail.id)
+        assertEquals("w", kept.updateEntry(KnowledgeKind.Projects, "w", KnowledgeUpdate(pinned = "fact")).id)
+        assertEquals(lessonsList, kept.projectLessons("w"))
+        assertEquals(ProjectLessonMutationResult.Updated(lessonsList), kept.editProjectLesson("w", "l1", "next"))
+        assertTrue(kept.deleteProjectLesson("w", "l1").list.lessons.isEmpty())
+        assertEquals(
+            listOf(
+                "entryWithQuery:projects:w:q",
+                "updateEntry:projects:w:fact",
+                "projectLessons:w",
+                "editProjectLesson:w:l1:next",
+                "deleteProjectLesson:w:l1",
+            ),
+            calls,
+        )
+    }
+
     @Test fun onlyWithRouteExplicitlyOverridesEveryKnowledgeRepositoryMethod() {
         val interfaceMethods = KnowledgeRepository::class.java.declaredMethods
             .filter { !it.isSynthetic && !Modifier.isStatic(it.modifiers) && '$' !in it.name }

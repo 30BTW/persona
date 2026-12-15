@@ -82,9 +82,8 @@ import androidx.annotation.StringRes
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 
-/** Timeline lines shown before "Show all", related entries of one kind before "All" (as iOS and the old app). */
+/** Timeline lines shown before "Show all" (as iOS and the old app). */
 private const val LOG_SHOWN = 6
-private const val LINKS_SHOWN = 4
 
 @Composable
 internal fun KnowledgeScreen(
@@ -225,7 +224,7 @@ private fun LazyListScope.searchResults(page: KnowledgePage, navigator: Navigato
         else -> searchSections(page.groups).forEach { (kind, groups) ->
             item(key = "hits/${kind.wire}", contentType = "section") { JSectionHeader(kind.label(), count = groups.size) }
             items(groups, key = { "hit/${it.key}" }, contentType = { "hit" }) { group ->
-                KnowledgeRow(group.entry, metadata = group.named, name = if (group.named) group.entry.name else kind.label(), onClick = { navigator.open(group.entry, owner) }, trailing = {
+                KnowledgeRow(group.entry, metadata = group.named, name = if (group.named) group.entry.name else kind.label(), onClick = { navigator.open(group.entry, owner, query = query) }, trailing = {
                     if (group.hits.size > 2) Text(pluralStringResource(R.plurals.knowledge_ui_hits, group.hits.size, group.hits.size), style = PersonaTheme.type.micro, color = PersonaTheme.palette.ink3, maxLines = 1)
                 }) {
                     group.hits.take(2).forEach { hit ->
@@ -384,6 +383,13 @@ internal fun KnowledgeDetailScreen(
     val meetingWork by model.meetingHandoffWork.collectAsStateWithLifecycle()
     val handoffSheet by model.meetingHandoffSheet.collectAsStateWithLifecycle()
     val meetingAttendance by model.meetingAttendance.collectAsStateWithLifecycle()
+    val confirmedFacts by model.confirmedFacts.collectAsStateWithLifecycle()
+    val relationshipRemoval by model.relationshipRemoval.collectAsStateWithLifecycle()
+    val relationshipConfirmed by model.relationshipConfirmed.collectAsStateWithLifecycle()
+    val allowBusyKey by model.allowBusyKey.collectAsStateWithLifecycle()
+    val allowFailure by model.allowFailure.collectAsStateWithLifecycle()
+    val projectLessons by model.projectLessons.collectAsStateWithLifecycle()
+    val projectTreeWork by model.projectTreeWork.collectAsStateWithLifecycle()
     val sessionFlow = remember(model) { model.sessions?.sessions ?: flowOf(emptyList<Session>()) }
     val machineFlow = remember(model) { model.sessions?.machines ?: flowOf(emptyList<Machine>()) }
     val sessionRows by sessionFlow.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -394,9 +400,15 @@ internal fun KnowledgeDetailScreen(
     val listState = rememberLazyListState()
     val scrolls = rememberCoroutineScope()
     var allLog by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
+    var allMatches by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
+    var allLessons by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
+    var inboxDoneShown by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
     var recent by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
     var openLinks by rememberSaveable(page.scope?.path) { mutableStateOf(listOf<String>()) }
     var editing by rememberSaveable(page.scope?.path) { mutableStateOf(false) }
+    var showMoveProject by remember(page.scope) { mutableStateOf(false) }
+    var showRenameProject by remember(page.scope) { mutableStateOf(false) }
+    var editingMilestone by remember(page.scope) { mutableStateOf<Pair<Boolean, KnowledgeMilestone?>>(false to null) }
     var openPoint by remember(page.scope) { mutableStateOf<Pair<TopicPoint, List<String>>?>(null) }
     val defaultQuestion = stringResource(R.string.knowledge_ui_question_default)
     var question by rememberSaveable(page.scope?.path) { mutableStateOf(defaultQuestion) }
@@ -488,8 +500,19 @@ internal fun KnowledgeDetailScreen(
                     page.message?.let { message -> item("reload-error") { JNotice(stringResource(message), Modifier.padding(vertical = Tokens.Space.s), status = Status.NeedsYou) } }
                     item("header", contentType = "header") {
                         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+                            val activeQuery = page.query?.takeIf { it.isNotBlank() }
+                            if (activeQuery != null) {
+                                Text(
+                                    highlightedText(entry.name, activeQuery),
+                                    style = PersonaTheme.type.title,
+                                    color = PersonaTheme.palette.ink,
+                                    modifier = Modifier.testTag("knowledge-detail-highlighted-title"),
+                                )
+                            }
                             EntryMetadata(entry, allTags = true)
-                            entry.oneLine?.takeIf { it.isNotBlank() }?.let { Text(it, style = PersonaTheme.type.body, color = PersonaTheme.palette.ink) }
+                            entry.oneLine?.takeIf { it.isNotBlank() }?.let {
+                                Text(highlightedText(it, activeQuery), style = PersonaTheme.type.body, color = PersonaTheme.palette.ink)
+                            }
                             // A field of the page: the chat's composer frame brings its own inset (and the board's rule
                             // across the page), so it stood out of line with the tags and the buttons.
                             JTextField(question, { question = it }, placeholder = stringResource(R.string.knowledge_ui_ask_placeholder), enabled = !sending.busy)
@@ -503,6 +526,15 @@ internal fun KnowledgeDetailScreen(
                             linkMessage?.let { JNotice(it) }
                         }
                     }
+                    val activeQuery = page.query?.takeIf { it.isNotBlank() }
+                    if (activeQuery != null && page.matches != null) {
+                        searchMatchesSection(
+                            matches = page.matches.orEmpty(),
+                            query = activeQuery,
+                            showAll = allMatches,
+                            onToggleAll = { allMatches = !allMatches },
+                        )
+                    }
                     latestHandoff?.let { handoff ->
                         item("meeting-handoff", contentType = "meeting-handoff") {
                             MeetingHandoffRow(handoff, navigator,
@@ -511,6 +543,15 @@ internal fun KnowledgeDetailScreen(
                         }
                     }
                     agents(page.agents, navigator)
+                    if (detail.kind == KnowledgeKind.Chats.wire && page.inbox.isNotEmpty()) {
+                        chatInboxSection(
+                            items = page.inbox,
+                            doneShown = inboxDoneShown,
+                            onToggleDone = { inboxDoneShown = !inboxDoneShown },
+                            navigator = navigator,
+                            owner = model.owner,
+                        )
+                    }
                     if (detail.kind == KnowledgeKind.Topics.wire) {
                         topicMetaSection(detail.topicMeta)
                         topicPoints(detail, entry.name) { point, crumbs -> openPoint = point to crumbs }
@@ -526,7 +567,61 @@ internal fun KnowledgeDetailScreen(
                             }
                         }
                     }
-                    timeline(timeline(detail.log), allLog) { allLog = !allLog }
+                    if (detail.kind == KnowledgeKind.Projects.wire) {
+                        page.tree?.let { tree ->
+                            projectTreeSection(
+                                tree = tree,
+                                work = projectTreeWork,
+                                onOpenProject = { targetId, targetName ->
+                                    navigator.open(KnowledgeEntry(KnowledgeKind.Projects.wire, targetId, targetName), model.owner)
+                                },
+                                onOpenMoveSheet = {
+                                    model.dismissProjectTreeError()
+                                    model.loadProjectMoveTargets()
+                                    showMoveProject = true
+                                },
+                                onOpenRenameDialog = {
+                                    model.dismissProjectTreeError()
+                                    showRenameProject = true
+                                },
+                                onMoveChildOut = model::moveChildProjectOut,
+                                onAddMilestone = {
+                                    model.dismissProjectTreeError()
+                                    editingMilestone = true to null
+                                },
+                                onEditMilestone = { ms ->
+                                    model.dismissProjectTreeError()
+                                    editingMilestone = true to ms
+                                },
+                                onUndo = model::undoProjectTree,
+                                onDismissUndo = model::dismissProjectTreeUndo,
+                                onDismissError = model::dismissProjectTreeError,
+                            )
+                        }
+                    }
+                    timeline(timeline(detail.log), allLog, activeQuery) { allLog = !allLog }
+                    if (detail.kind == KnowledgeKind.Projects.wire) {
+                        projectLessonsSection(
+                            state = projectLessons,
+                            showAll = allLessons,
+                            onToggleAll = { allLessons = !allLessons },
+                            onOpenEdit = model::openEditLesson,
+                            onOpenDelete = model::openDeleteLesson,
+                            onDismissNotice = model::dismissLessonNotice,
+                        )
+                    }
+                    if (KnowledgeKind.fromWire(detail.kind) != null) {
+                        confirmedFactsSection(
+                            value = detail.confirmedFactsValue,
+                            state = confirmedFacts,
+                            query = activeQuery,
+                            onStartEdit = model::startEditConfirmedFacts,
+                            onDraftChange = model::updateConfirmedFactsDraft,
+                            onSave = model::saveConfirmedFacts,
+                            onRetryRefresh = model::retryConfirmedFactsRefresh,
+                            onCancel = model::cancelEditConfirmedFacts,
+                        )
+                    }
                     // A topic's summary is its points as Markdown (for search and Persona): the page shows the points themselves.
                     val profileText = if (detail.kind == KnowledgeKind.Topics.wire) "" else profile(detail.summary, entry.oneLine)
                     // A card like the other sections (and iOS): bare text sat at the card edge, left of every heading.
@@ -534,14 +629,28 @@ internal fun KnowledgeDetailScreen(
                         JSectionHeader(stringResource(if (recording) R.string.knowledge_ui_recording_summary else R.string.knowledge_ui_profile))
                         JGroupItem(GroupPosition.Single) {
                             Box(Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.m)) {
-                                ReadingContent { KnowledgeMarkdown(profileText) }
+                                ReadingContent { KnowledgeMarkdown(highlightMarkdownForQuery(profileText, activeQuery)) }
                             }
                         }
                     }
                     facts?.let { recordingBookmarks(it) }
-                    links(linkGroups(detail.links), openLinks, { kind ->
-                        openLinks = if (kind in openLinks) openLinks - kind else openLinks + kind
-                    }, navigator, model.owner)
+                    relationshipsSection(
+                        detail = detail,
+                        entryName = entry.name,
+                        openKinds = openLinks,
+                        onToggleKind = { kind ->
+                            openLinks = if (kind in openLinks) openLinks - kind else openLinks + kind
+                        },
+                        removalState = relationshipRemoval,
+                        confirmation = relationshipConfirmed,
+                        allowBusyKey = allowBusyKey,
+                        allowFailure = allowFailure,
+                        onStartRemove = model::startRemoveRelationship,
+                        onReopenPending = model::reopenPendingRelationshipRemoval,
+                        onAllowRemoved = model::allowRemovedLink,
+                        navigator = navigator,
+                        owner = model.owner,
+                    )
                     dirs(detail.meta.strings("dirs"))
                     // A recording's minutes (#2738), right above its transcript as on iOS; a time scrolls to its line.
                     val lines = transcript(detail.segments)
@@ -562,21 +671,15 @@ internal fun KnowledgeDetailScreen(
                     // A recording's `recent` is its transcript as text: the transcript below shows it line by line.
                     facts?.let { recordingTranscript(it, lines) }
                     if (!recording && !detail.recent.isNullOrBlank()) {
-                        item("recent-header", contentType = "section") { JSectionHeader(stringResource(R.string.knowledge_ui_chat_history)) }
-                        item("recent-toggle", contentType = "row") {
-                            JGroupItem(GroupPosition(first = true, last = !recent)) {
-                                JRow(stringResource(R.string.knowledge_ui_recent_messages), leadingIcon = PhIcons.ChatCircleDots, onClick = { recent = !recent }, chevron = false,
-                                    trailing = { JIcon(if (recent) PhIcons.CaretUp else PhIcons.CaretDown, null, tint = PersonaTheme.palette.ink3) })
-                            }
-                        }
-                        if (recent) item("recent", contentType = "text") {
-                            JGroupItem(GroupPosition(first = false, last = true)) {
-                                SelectionContainer {
-                                    Text(detail.recent.orEmpty(), style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink,
-                                        modifier = Modifier.padding(horizontal = rowPadding, vertical = Tokens.Space.m))
-                                }
-                            }
-                        }
+                        chatRecentMessagesSection(
+                            recentText = detail.recent.orEmpty(),
+                            inboxItems = if (detail.kind == KnowledgeKind.Chats.wire) page.inbox else emptyList(),
+                            expanded = recent,
+                            onToggle = { recent = !recent },
+                            query = activeQuery,
+                            navigator = navigator,
+                            owner = model.owner,
+                        )
                     }
                     item("path", contentType = "text") {
                         JSectionHeader(stringResource(R.string.knowledge_ui_directory))
@@ -607,6 +710,73 @@ internal fun KnowledgeDetailScreen(
             onSend = model::handOff,
             onDismiss = model::dismissMeetingHandoff)
     }
+    relationshipRemoval?.takeIf { it.dialogOpen }?.let { relState ->
+        RelationshipRemovalDialog(
+            state = relState,
+            onLockListsChange = model::setRelationshipLockLists,
+            onConfirmRemove = model::confirmRemoveRelationship,
+            onRetryRead = model::retryRelationshipReadback,
+            onDismiss = model::dismissRelationshipDialog,
+        )
+    }
+    if (projectLessons.editing != null) {
+        EditProjectLessonSheet(
+            state = projectLessons,
+            onDraftChange = model::updateEditLessonDraft,
+            onSave = model::saveEditLesson,
+            onDismiss = model::closeEditLesson,
+        )
+    }
+    if (projectLessons.deleting != null) {
+        DeleteProjectLessonDialog(
+            state = projectLessons,
+            onConfirm = model::confirmDeleteLesson,
+            onDismiss = model::closeDeleteLesson,
+        )
+    }
+    if (showMoveProject && detail != null) {
+        MoveProjectSheet(
+            projectId = detail.id,
+            work = projectTreeWork,
+            onPickTarget = { targetId, targetName ->
+                showMoveProject = false
+                model.moveProject(targetId, targetName)
+            },
+            onDismiss = { showMoveProject = false },
+        )
+    }
+    if (showRenameProject && entry != null) {
+        RenameProjectDialog(
+            initialName = entry.name,
+            busy = projectTreeWork.busy,
+            error = projectTreeWork.error,
+            onSave = { nextName ->
+                model.renameProject(nextName) { showRenameProject = false }
+            },
+            onDismiss = { showRenameProject = false },
+        )
+    }
+    if (editingMilestone.first && detail != null) {
+        val currentMs = editingMilestone.second
+        MilestoneEditorSheet(
+            initial = currentMs,
+            busy = projectTreeWork.busy,
+            error = projectTreeWork.error,
+            onSave = { edit ->
+                val doneRes = if (edit.id == null) R.string.knowledge_ui_tree_milestone_added else R.string.knowledge_ui_tree_milestone_saved
+                model.saveMilestone(edit, doneRes) { editingMilestone = false to null }
+            },
+            onRemove = currentMs?.id?.takeIf { it.isNotBlank() }?.let {
+                { msId ->
+                    model.saveMilestone(
+                        KnowledgeMilestoneEdit(id = msId, remove = true),
+                        R.string.knowledge_ui_tree_milestone_removed,
+                    ) { editingMilestone = false to null }
+                }
+            },
+            onDismiss = { editingMilestone = false to null },
+        )
+    }
 }
 
 /** "Agents on this project": the hub's live sessions in the project's code directories; a tap opens the conversation. */
@@ -632,14 +802,14 @@ private fun AgentState.status(): Status = when (this) {
 }
 
 /** Newest first; the newest in the accent; "Show all" past the first few. */
-private fun LazyListScope.timeline(lines: List<KnowledgeLogLine>, all: Boolean, toggle: () -> Unit) {
+private fun LazyListScope.timeline(lines: List<KnowledgeLogLine>, all: Boolean, query: String? = null, toggle: () -> Unit) {
     if (lines.isEmpty()) return
     val more = lines.size > LOG_SHOWN
     val shown = if (all) lines else lines.take(LOG_SHOWN)
     val count = shown.size + if (more) 1 else 0
     item("timeline-header", contentType = "section") { JSectionHeader(stringResource(R.string.knowledge_ui_timeline), count = lines.size) }
     itemsIndexed(shown, key = { index, _ -> "log/$index" }, contentType = { _, _ -> "log" }) { index, line ->
-        JGroupItem(GroupPosition.of(index, count)) { TimelineLine(line, newest = index == 0) }
+        JGroupItem(GroupPosition.of(index, count)) { TimelineLine(line, newest = index == 0, query = query) }
     }
     if (more) item("timeline-more", contentType = "row") {
         JGroupItem(GroupPosition(first = false, last = true)) {
@@ -650,7 +820,7 @@ private fun LazyListScope.timeline(lines: List<KnowledgeLogLine>, all: Boolean, 
 }
 
 @Composable
-private fun TimelineLine(line: KnowledgeLogLine, newest: Boolean) {
+private fun TimelineLine(line: KnowledgeLogLine, newest: Boolean, query: String? = null) {
     val palette = PersonaTheme.palette
     JRow {
         JStatusDot(if (newest) Status.Working else Status.Idle, Modifier.align(Alignment.Top).padding(top = Tokens.Space.s))
@@ -666,7 +836,7 @@ private fun TimelineLine(line: KnowledgeLogLine, newest: Boolean) {
                 },
                 style = PersonaTheme.type.caption, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Text(line.text, style = PersonaTheme.type.body, color = palette.ink)
+            Text(highlightedText(line.text, query), style = PersonaTheme.type.body, color = palette.ink)
         }
     }
 }
@@ -787,29 +957,6 @@ private fun RecordingLength.label(): String = when (this) {
     is RecordingLength.Seconds -> stringResource(R.string.knowledge_ui_duration_seconds, seconds.toInt())
 }
 
-/** Related entries by kind, a few each with "All" for the rest. */
-private fun LazyListScope.links(groups: List<Pair<KnowledgeKind, List<KnowledgeEntry>>>, open: List<String>, toggle: (String) -> Unit, navigator: Navigator,
-    owner: String?) {
-    groups.forEach { (kind, entries) ->
-        val all = kind.wire in open
-        val more = entries.size > LINKS_SHOWN
-        val shown = if (all) entries else entries.take(LINKS_SHOWN)
-        val count = shown.size + if (more) 1 else 0
-        item("links-header/${kind.wire}", contentType = "section") { JSectionHeader(stringResource(kind.words.linked), count = entries.size) }
-        itemsIndexed(shown, key = { _, linked -> "link/${kind.wire}/${linked.key}" }, contentType = { _, _ -> "link" }) { index, linked ->
-            JGroupItem(GroupPosition.of(index, count)) {
-                JRow(linked.name, subtitle = linked.oneLine?.takeIf { it.isNotBlank() }, subtitleLines = 1, onClick = { navigator.open(linked, owner) })
-            }
-        }
-        if (more) item("links-more/${kind.wire}", contentType = "row") {
-            JGroupItem(GroupPosition(first = false, last = true)) {
-                JRow(if (all) stringResource(R.string.knowledge_ui_collapse)
-                else pluralStringResource(R.plurals.knowledge_ui_all_count, entries.size, entries.size), onClick = { toggle(kind.wire) }, chevron = false)
-            }
-        }
-    }
-}
-
 /** A project's code directories: the path's last folders, and the machine they are on. */
 private fun LazyListScope.dirs(dirs: List<String>) {
     if (dirs.isEmpty()) return
@@ -842,7 +989,7 @@ private fun KnowledgeMarkdown(text: String) {
             Markdown(it, modifier = Modifier.fillMaxWidth(), imageTransformer = formulas,
                 colors = markdownColor(text = palette.ink, codeBackground = palette.sunken, inlineCodeBackground = palette.sunken,
                     dividerColor = palette.line, tableBackground = palette.surface, darkTheme = palette.dark,
-                    highlightText = palette.ink, highlightBackground = palette.marker),
+                    highlightText = palette.onMarker, highlightBackground = palette.marker),
                 typography = markdownTypography(h1 = type.largeTitle, h2 = type.title, h3 = type.headline,
                     h4 = type.bodyStrong, h5 = type.callout, h6 = type.caption,
                     text = body, paragraph = body, code = type.code, inlineCode = type.code,
@@ -865,8 +1012,8 @@ private fun KnowledgeMarkdown(text: String) {
 }
 
 /** [entry]'s page, kept [manager]'s (the assistant whose knowledge base listed it, or the entry's page it was linked from). */
-internal fun Navigator.open(entry: KnowledgeEntry, manager: String?) {
-    KnowledgeKind.fromWire(entry.kind)?.let { navigate(KnowledgeDetailRoute(it, entry.id, manager)) }
+internal fun Navigator.open(entry: KnowledgeEntry, manager: String?, query: String? = null) {
+    KnowledgeKind.fromWire(entry.kind)?.let { navigate(KnowledgeDetailRoute(it, entry.id, manager, query?.takeIf { q -> q.isNotBlank() })) }
 }
 
 @Composable

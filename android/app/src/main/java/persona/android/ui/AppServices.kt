@@ -411,7 +411,16 @@ internal class OnlyWithRoute(private val delegate: KnowledgeRepository, private 
     override suspend fun detail(kind: KnowledgeKind, id: String) = routed { delegate }.detail(kind, id)
     override suspend fun search(query: String) = routed { delegate }.search(query)
     override suspend fun entry(kind: KnowledgeKind, id: String) = routed { delegate }.entry(kind, id)
+    override suspend fun entryWithQuery(kind: KnowledgeKind, id: String, query: String?) =
+        routed { delegate }.entryWithQuery(kind, id, query)
     override suspend fun update(kind: KnowledgeKind, id: String, update: KnowledgeUpdate) = routed { delegate }.update(kind, id, update)
+    override suspend fun updateEntry(kind: KnowledgeKind, id: String, update: KnowledgeUpdate) =
+        routed { delegate }.updateEntry(kind, id, update)
+    override suspend fun projectLessons(projectId: String) = routed { delegate }.projectLessons(projectId)
+    override suspend fun editProjectLesson(projectId: String, lessonId: String, text: String) =
+        routed { delegate }.editProjectLesson(projectId, lessonId, text)
+    override suspend fun deleteProjectLesson(projectId: String, lessonId: String) =
+        routed { delegate }.deleteProjectLesson(projectId, lessonId)
     override suspend fun makeMinutes(id: String) = routed { delegate }.makeMinutes(id)
     override suspend fun addMinutesTodos(id: String, version: Int, actions: List<String>) =
         routed { delegate }.addMinutesTodos(id, version, actions)

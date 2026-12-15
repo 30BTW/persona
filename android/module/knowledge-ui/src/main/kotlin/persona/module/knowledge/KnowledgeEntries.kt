@@ -86,9 +86,9 @@ fun EntryProviderScope<NavKey>.knowledgeEntries(
         val current = persona.core.designsystem.currentAssistant().id
         val owner = route.manager ?: androidx.compose.runtime.saveable.rememberSaveable { current }
         val hierarchy = rememberUpdatedState("sessions_hierarchy" in LocalHubFeatures.current)
-        val model = viewModel(key = "knowledge/$owner/${route.kind.wire}/${route.id}") {
+        val model = viewModel(key = "knowledge/$owner/${route.kind.wire}/${route.id}?q=${route.query.orEmpty()}") {
             KnowledgeDetailViewModel(route.kind, route.id, connection, mainSender, owner, assistant, sender,
-                sessions = sessions, namespace = namespace) { hierarchy.value }
+                sessions = sessions, namespace = namespace, hierarchy = { hierarchy.value }, query = route.query)
         }
         // The hub's recording module, by the rule every module follows (#15214): the one place its flag is read.
         val features = LocalHubFeatures.current
