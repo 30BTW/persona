@@ -62,6 +62,44 @@ describe("message provenance", () => {
     expect(msg.source).toEqual(source);
   });
 
+  it.each(["agent_question", "confirm_outbound", "ask_answer"])("recognizes a complete legacy relay sent via %s", (tool) => {
+    const msg = segments([item(1, { text: relay.replace("用 conversation_send", `用 ${tool}`) })])[0].user!;
+    expect(msg.source).toEqual(source);
+    expect(isOwnMessage(msg)).toBe(false);
+  });
+
+  it("recognizes manager-assigned a2a and segment-once relay delivery IDs only when bound to matching metadata", () => {
+    const a2aId = "a2a:deliv-001";
+    const a2aText = `<persona-context kind="message-source" title="">${JSON.stringify({ ...source, relay_id: a2aId })}</persona-context>\nRelay payload`;
+    const a2aMsg = segments([item(1, { text: a2aText, client_msg_id: a2aId })])[0].user!;
+    expect(a2aMsg.source).toEqual(source);
+    expect(isOwnMessage(a2aMsg)).toBe(false);
+    // Mismatched delivery id must not spoof conversation provenance
+    const mismatchA2a = segments([item(2, { text: a2aText, client_msg_id: "a2a:other" })])[0].user!;
+    expect(mismatchA2a.source).toBeUndefined();
+    expect(isOwnMessage(mismatchA2a)).toBe(true);
+
+    const relayId = `relay-${"a".repeat(24)}`;
+    const supText = `<persona-context kind="message-source" title="">${JSON.stringify({ kind: "supervision", relay_id: relayId })}</persona-context>\nSupervision payload`;
+    const supMsg = segments([item(3, { text: supText, client_msg_id: `segment-once:${relayId}` })])[0].user!;
+    expect(supMsg.source).toEqual({ kind: "supervision" });
+    expect(isOwnMessage(supMsg)).toBe(false);
+    // Mismatched segment-once relay id must not spoof supervision provenance
+    const mismatchSup = segments([item(4, { text: supText, client_msg_id: `segment-once:relay-${"b".repeat(24)}` })])[0].user!;
+    expect(mismatchSup.source).toBeUndefined();
+    expect(isOwnMessage(mismatchSup)).toBe(true);
+  });
+
+  it("respects hub-stamped wire injected provenance even when client_msg_id is set, without trusting raw pasted text", () => {
+    const stamped = item(1, {
+      client_msg_id: "sched-1",
+      injected: { kind: "followup", state: "daily", title: "Morning patrol", line: "Morning patrol started" },
+    });
+    expect(sourceOf(stamped, stamped.injected ?? null)).toEqual({ kind: "patrol", title: "Morning patrol" });
+    const rawUser = item(2, { client_msg_id: "user-1", text: relay });
+    expect(sourceOf(rawUser, null)).toBeUndefined();
+  });
+
   it("reads durable metadata without relying on an Item.source from the hub", () => {
     const text = '<persona-context kind="message-source" title="">' + JSON.stringify({ ...source, kind: "patrol" }) + '</persona-context>\nReport ready';
     expect(segments([item(1, { text })])[0].user?.source).toEqual({ ...source, kind: "patrol" });

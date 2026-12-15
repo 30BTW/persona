@@ -12,7 +12,7 @@ import { engineSwitchOf, type EngineSwitch } from "./engine-switch";
 import { IMAGE_EXTS, isImagePath } from "./files";
 import { injectedOf } from "./injected";
 import { markModelChanges, markReplyModels, type ModelChange, type ReplyModel } from "./model-change";
-import { backgroundFoldCategory, backgroundNewsNotice, foldsMainChatBackground, ownerVisibleBackgroundRound, receiptOf, type BackgroundFoldCategory } from "./main-chat-fold";
+import { backgroundFoldCategory, backgroundNewsNotice, foldsLeaderChatBackground, foldsMainChatBackground, ownerVisibleBackgroundRound, receiptOf, type BackgroundFoldCategory } from "./main-chat-fold";
 import { sourceKey, sourceOf, userSourceSentinel } from "./message-source";
 import { canonicalMcpToolName, isPersonaMcpServer, readPersonaToolCall } from "./persona-tool-call";
 import { attachedAgentNotices, taskCalls } from "./task-association";
@@ -63,6 +63,8 @@ export interface UserMessage {
   botmux?: Botmux;
   /** A promoted main-chat background round keeps its input behind its source disclosure by default. */
   promotedRelay?: boolean;
+  /** A direction leader conversation compacts automated inputs into a muted single-line expandable strip. */
+  compactAutomated?: boolean;
   /** Earlier than the latest compaction boundary (Item.before_compact, #18238). */
   beforeCompact?: boolean;
   /** Belongs to a retired segment before an engine or machine switch (Item.retired_segment, #18238). */
@@ -1288,6 +1290,10 @@ export interface ChatLinesOptions {
   background?: boolean;
   /** This is the main conversation: unpromoted supervision belongs in Background activity. */
   main?: boolean;
+  /** This is a direction leader conversation: automated inputs render compactly and routine automated rounds fold inline in Focused view. */
+  leader?: boolean;
+  /** When `leader` is true, expand all automated rounds chronologically instead of folding routine ones. */
+  leaderFullLog?: boolean;
   /** The main conversation opted in to folding ordinary nonempty relay replies. Explicit promotions stay visible. */
   foldRoutineRelayReplies?: boolean;
   /** The hub's push grading switch. With `main` and `background` on, the main chat folds every background category
@@ -1383,10 +1389,14 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
   const attached = attachedAgentNotices(items);
   const feed = withoutReplayedInputs(items).filter((i) => !attached.has(i.id));
   const background = opts.background === true;
-  // Full-caliber background folding (lib/main-chat-fold.ts, #7711): the main chat with both switches on folds every
-  // category that module names, not only supervision and relayed rounds; anything else keeps the older rules exactly.
-  const fullFold = foldsMainChatBackground({ isMain: opts.main, foldBackground: background, pushGrading: opts.pushGrading });
-  const blocks = buildBlocks(foldCompactions(feed), background, fullFold);
+  const leader = opts.leader === true && !opts.main;
+  const leaderFullLog = leader && opts.leaderFullLog === true;
+  // Full-caliber background folding (lib/main-chat-fold.ts, #7711): the main chat with both switches on, or a
+  // direction leader conversation in Focused view, folds every category that module names.
+  const mainFullFold = foldsMainChatBackground({ isMain: opts.main, foldBackground: background, pushGrading: opts.pushGrading });
+  const leaderFold = foldsLeaderChatBackground({ isLeader: leader, foldBackground: background, fullLog: leaderFullLog });
+  const fullFold = mainFullFold || leaderFold;
+  const blocks = buildBlocks(foldCompactions(feed), background, fullFold || leaderFullLog);
   const source = feed.at(-1);
   // The latest reply the session needs attended (a failed turn, a blocked session): never folded away by either path.
   const attentionReply = opts.latestReplyNeedsAttention && (opts.foldRoutineRelayReplies || fullFold) ? feed.findLast(isAnswerText)?.id : undefined;
@@ -1415,13 +1425,14 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
     const answersOwner = round.absorbed && !round.live && hasBackgroundReply(round.ordered, false);
     const needsAttention = attentionReply !== undefined && round.ordered.some((i) => i.id === attentionReply);
     // A finished relay round whose final reply is substantive stays readable, as with push grading off, on the other
-    // clients and in the hub's finished push, unless the owner opted in to folding routine relay replies, the round
-    // settled silent, or the model itself graded it background news (docs/assistant/assistant.md "Background rounds").
-    const relayReply = relay && !round.live && !opts.foldRoutineRelayReplies && disposition === undefined &&
+    // clients and in the hub's finished push, unless the owner opted in to folding routine relay replies, the leader
+    // conversation is in Focused view, the round settled silent, or the model itself graded it background news.
+    const relayReply = relay && !round.live && !opts.foldRoutineRelayReplies && !leaderFold && disposition === undefined &&
       hasBackgroundReply(round.ordered, false) && !sentBackgroundNews(round.ordered, results);
-    if (fullFold && !round.ownerVisible && !answersOwner && !waitingOnOwner && !needsAttention && !relayReply && disposition !== "user") {
+    const terminalError = leaderFold && round.lines.some((line) => lineError(line)?.rest);
+    if (fullFold && !terminalError && !round.ownerVisible && !answersOwner && !waitingOnOwner && !needsAttention && !relayReply && disposition !== "user") {
       // Undefined for anything fail-visible: such a round falls through to the older rules and stays open.
-      const fold = backgroundFoldCategory({ items: round.ordered, source: round.source, results });
+      const fold = backgroundFoldCategory({ items: round.ordered, source: round.source, results }, leaderFold ? { leaderFocused: true } : undefined);
       if (fold) {
         out.push({
           kind: "supervision", id: round.lines[0].id, lines: round.lines, live: round.live, source: round.source,
@@ -1459,8 +1470,8 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
   for (const b of blocks) {
     if (b.kind === "turn" && b.turn.users.length) {
       flush(b.turn.users[0]?.ts);
-      const supervision = b.turn.users.some(isSupervisionInput);
-      const source = !supervision && background
+      const supervision = !leaderFullLog && b.turn.users.some(isSupervisionInput);
+      const source = !leaderFullLog && !supervision && background
         ? (fullFold ? fullFoldSource(b.turn.users[0]) : backgroundSource(b.turn.users[0]))
         : undefined;
       if (supervision || source) {
@@ -1495,6 +1506,7 @@ export function chatLines(items: Item[], opts: ChatLinesOptions = {}): ChatLine[
   lineUsage(out, items);
   const lines = markReplyModels(markModelChanges(foldRecaps(foldAPIErrors(out)), opts.collaborationRoles), opts);
   if (background) hideScheduledPrompts(lines);
+  if (leader) compactAutomatedInputs(lines);
   let previous: string | undefined;
   for (const line of lines) {
     if (line.kind === "supervision") {
@@ -1560,6 +1572,25 @@ function hideScheduledPrompts(lines: ChatLine[]) {
     if (line.kind === "supervision") hideScheduledPrompts(line.lines);
     const user = line.kind === "segment" ? line.seg.user : undefined;
     if (user && (user.source?.kind === "patrol" || user.source?.kind === "followup")) user.promptHidden = true;
+  }
+}
+
+const LEADER_COMPACT_SOURCES: ReadonlySet<string> = new Set([
+  "supervision", "conversation", "patrol", "scheduled_task", "followup", "extension", "notice",
+]);
+
+/** In direction leader conversations, automated inputs always render as compact single-line muted strips. */
+function compactAutomatedInputs(lines: ChatLine[]) {
+  for (const line of lines) {
+    if (line.kind === "supervision") {
+      compactAutomatedInputs(line.lines);
+      continue;
+    }
+    const user = line.kind === "segment" ? line.seg.user : undefined;
+    if (user?.source && LEADER_COMPACT_SOURCES.has(user.source.kind)) {
+      user.promotedRelay = true;
+      user.compactAutomated = true;
+    }
   }
 }
 

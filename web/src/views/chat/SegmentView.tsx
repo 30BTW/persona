@@ -799,7 +799,7 @@ export const SegmentView = memo(function SegmentView({
           ? <InjectedHint msg={seg.user} mid={mid} sid={sid} />
           : seg.user.source ? (
             <Suspense fallback={<div aria-hidden="true" className={seg.user.promotedRelay ? "h-10" : "h-24"} />}>
-              <SourceMessage msg={seg.user} mid={mid} sid={sid} roleActivity={collaborationRoles && seg.user.source.kind === "supervision" ? {
+              <SourceMessage msg={seg.user} mid={mid} sid={sid} roleActivity={collaborationRoles && seg.user.source.kind === "supervision" && !seg.user.compactAutomated ? {
                 live, failed: seg.cut === true, launcher: seg.engineSwitch?.to ?? launcher, model: seg.replyModel?.answered,
               } : undefined} />
             </Suspense>

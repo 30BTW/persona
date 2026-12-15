@@ -175,7 +175,7 @@ import { backgroundTurn, waitingOnSubagents } from "../../lib/background-work";
 import { doneOverviewSubagentsAsk, doneSubagentLink, doneSubagentPanelAsk, splitSubagentLink, useOverviewSubagentsAsk, useSubagentLink, useSubagentPanelAsk } from "../../lib/subagent-link";
 import { childCall, childCardKey, childOfCall, childPlaces, childRefOfCall, exchangeStarts, placeChildren, type ChildPlace } from "../../lib/child-cards";
 import { useChildRow, useChildSessions } from "../../lib/use-child-sessions";
-import { openExpanded } from "./expanded";
+import { openExpanded, useExpanded } from "./expanded";
 import { containsInput } from "../../lib/user-input-index";
 import type { IndexedJump } from "./ChatNavRail";
 import { useChatScrollbar } from "./useChatScrollbar";
@@ -243,7 +243,7 @@ import { FALLBACK_UNAVAILABLE, recoveryExhausted } from "../../lib/model-fallbac
 import { BASE } from "../../lib/base";
 import { usageLimitLabel } from "../../lib/usage-limit";
 import { displayLines, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, retainFeedConversation, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useEarlierFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
-import { foldsMainChatBackground } from "../../lib/main-chat-fold";
+import { foldsLeaderChatBackground, foldsMainChatBackground } from "../../lib/main-chat-fold";
 import { splitBackgroundActivity } from "../../lib/quiet-activity";
 import { CardConversation } from "../../ui/AssistantCard";
 import { CardReplyPlaces, cardReplyPlaces } from "../../lib/card-reply-place";
@@ -324,6 +324,7 @@ const AutoClassifierBanner = lazyPage(() => import("./AutoClassifierBanner").the
 const BackgroundActivity = lazyDialog(() => import("./BackgroundActivity").then((m) => m.default));
 // In-place editing and read-only history branch viewer load lazily off the first screen (#18238).
 const RewindEditController = lazy(() => import("./RewindEditController"));
+const LeaderTimelineBar = lazy(() => import("./LeaderTimelineBar"));
 
 const NO_FEED: FeedItem[] = [];
 const NO_DISPLAY_LINES: DisplayLine[] = [];
@@ -2801,7 +2802,16 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // The hub's push grading switch (same standard the phone grades pushes by, #7711): with background folding on, the
   // main chat folds every category lib/main-chat-fold.ts names. Off, only supervision and relayed rounds fold.
   const pushGrading = useStore((s) => s.pushGrading);
-  const inlineBackgroundFold = foldsMainChatBackground({ isMain, foldBackground, pushGrading });
+  const leaderModeKey = `persona.leaderTimelineMode:${sessionKey}`;
+  const [leaderFullLog, setLeaderFullLog] = useExpanded(`${sessionKey}:leader-view`, (() => {
+    try { return localStorage.getItem(leaderModeKey) === "full"; } catch { return false; }
+  })());
+  const setLeaderTimeline = useCallback((full: boolean) => {
+    setLeaderFullLog(full);
+    try { localStorage.setItem(leaderModeKey, full ? "full" : "focused"); } catch { /* ignore storage errors */ }
+  }, [leaderModeKey, setLeaderFullLog]);
+  const leaderFold = foldsLeaderChatBackground({ isLeader: isDirectionLeader, foldBackground, fullLog: leaderFullLog });
+  const inlineBackgroundFold = foldsMainChatBackground({ isMain, foldBackground, pushGrading }) || leaderFold;
   const latestReplyNeedsAttention = Boolean(turnFailure || relayNeedsAttention(session));
   // A reload shows the cached page before the hub's newest page comes (a stalled hub held that read across several
   // reloads, #16214), keeps it when the read failed, shows a degraded durable fallback (`live.partial`), or holds the
@@ -2821,8 +2831,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const replyModelAgent = liveModelState ? session?.agent : undefined;
   const activeModelFallback = liveModelState ? session?.model_fallback : undefined;
   const allLines = useMemo(
-    () => stabilizeLines(lastLines.current, chatLines(displayItems, { live: !viewingHistory && lastLive && !outgoing, background: foldBackground, main: isMain, collaborationRoles, foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale, needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail, asked: askedModel, replyModelAgent, activeModelFallback })),
-    [displayItems, viewingHistory, lastLive, outgoing, foldBackground, isMain, collaborationRoles, foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown, compactingTail, askedModel, replyModelAgent, activeModelFallback],
+    () => stabilizeLines(lastLines.current, chatLines(displayItems, { live: !viewingHistory && lastLive && !outgoing, background: foldBackground, main: isMain, leader: isDirectionLeader, leaderFullLog, collaborationRoles, foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale, needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail, asked: askedModel, replyModelAgent, activeModelFallback })),
+    [displayItems, viewingHistory, lastLive, outgoing, foldBackground, isMain, isDirectionLeader, leaderFullLog, collaborationRoles, foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown, compactingTail, askedModel, replyModelAgent, activeModelFallback],
   );
   lastLines.current = allLines;
   // The timeline split and the assistant display use the same history boundary: one feed walk per items change.
@@ -4587,6 +4597,16 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           onJumpToItem={jumpToTopicItem}
           onOpenTodo={openTask}
         />
+      )}
+      {isDirectionLeader && foldBackground && !notFound && displayItems.some((it) => !it.withdrawn) && (
+        <Suspense fallback={null}>
+          <LeaderTimelineBar
+            lines={allLines}
+            expanded={leaderFullLog}
+            collapse={() => setLeaderTimeline(false)}
+            expand={() => setLeaderTimeline(true)}
+          />
+        </Suspense>
       )}
       {!embedded && banner}
       {showAutoClassifierBanner && session && autoClassifierFailure && (
