@@ -491,6 +491,12 @@ type ResidentOptions struct {
 	// claims_read=on, context-unaware exits omit entries carrying user-grade
 	// partial exclusions (where/who/when) so those exclusions are never breached.
 	WireApplicabilityActive bool
+	// WireFoldOptions, when non-nil alongside WireApplicabilityActive, carries
+	// the exact Hub wire-folding inputs (HubReincluded, ExpectedHubSystemID,
+	// PlaceIndex, Source, Reader) so standing selection pre-excludes wire
+	// NoSend candidates before deducting standing budget using the same helper
+	// as wire export.
+	WireFoldOptions *WireFoldOptions
 	// NonMainEntityRecallVerified reports whether entity-triggered recall has been
 	// verified outside the main conversation. While false (the default under
 	// StandingProfileApplicability), non-sensitive confirmed personal detail items
@@ -504,6 +510,13 @@ type ResidentOptions struct {
 	// classifyCache is an optional pass-scoped cache created inside
 	// compileStandingWithOptions and discarded on return (never retained).
 	classifyCache *standingClassifyCache
+	// wireBackingFn resolves live backing entries matching wire export's
+	// evalWirePoolItemCore input set during standing wire-NoSend pre-exclusion.
+	wireBackingFn func(Candidate) []*entry.Entry
+	// wirePreExcludeAudit, when non-nil, accumulates wire audit records for
+	// candidates pre-excluded as NoSend (deduplicated by ID) so StandingEntriesWith
+	// reports complete NoSend counts/IDs/reasons alongside standingItems.
+	wirePreExcludeAudit *WireApplicabilityAudit
 }
 
 type polarityTextKey struct {
@@ -802,6 +815,8 @@ type Candidate struct {
 	// v0.5 semantic coverage, ledger priority, guardrail, and ExitTrace metadata (all optional).
 	CoveredIDs      []string // L0/seed IDs explicitly covered by this L1 pattern or ledger rule (may be lineage-expanded for L0 dedup)
 	ReadingIDs      []string // unflattened backing IDs passed to exitline.ReadingFromEntriesResolved under claims_read=on
+	wireBackingIDs  []string // raw backing IDs matching evalWirePoolItemCore (r.CoveredIDs / cl.EvidenceIDs / x.Evidence)
+	wireBackingSet  bool     // distinguishes explicit empty wireBackingIDs from direct ResidentWithinWithOptions callers
 	ViolationCount  int      // cumulative recorded violation count
 	RecentViol14d   int      // violations in the last 14 days (promotes to Band 0 when >= 2)
 	SeedConfirmed   bool     // user-confirmed seed (eligible for uncovered L1 fallback)

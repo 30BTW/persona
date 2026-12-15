@@ -189,13 +189,20 @@ type Options struct {
 	HubReincluded bool
 	// Lang chooses formatting copy: "" or "zh" (default) for Chinese, "en" for English.
 	Lang string
-	// MaxBytes caps the rendered Unicode character (UTF-8 rune) length (<= 0 disables the cap).
+	// MaxBytes caps the rendered Unicode character (UTF-8 rune) length (<= 0 disables the cap),
+	// matching the Hub wire protocol's text.maxLength contract for recall and general exits.
 	// Citation tails are shortened or dropped first. When the remaining core still
-	// exceeds MaxBytes, non-protected lines are omitted whole; protected lines compact
-	// body text while preserving protected clauses, and confirmed-hard lines whose
-	// protected clauses alone exceed MaxBytes pack whole clauses in priority order with
-	// a visible omission marker so emitted text strictly stays within MaxBytes runes.
+	// exceeds MaxBytes runes, non-protected lines are omitted whole; protected lines
+	// compact body text while preserving protected clauses, and confirmed-hard lines
+	// run staged compaction so emitted text stays within MaxBytes runes.
 	MaxBytes int
+	// MaxUTF8Bytes optionally caps the rendered UTF-8 byte length (<= 0 disables the cap)
+	// for standing compilation paths whose budget is accounted in UTF-8 bytes.
+	// When a line exceeds MaxUTF8Bytes bytes while staying within MaxBytes runes,
+	// it is never dropped whole: non-protected lines truncate safely on a rune
+	// boundary with a truncation marker, and non-confirmed protected lines reuse
+	// the same staged compaction as confirmed-hard lines.
+	MaxUTF8Bytes int
 	// SuppressUnstatedTail disables citation tails in session-agnostic mode
 	// (Session == nil), e.g. when a downstream renderer appends tails itself.
 	SuppressUnstatedTail bool
@@ -2791,17 +2798,33 @@ func formatBucketWithPrecleaned(lane, bodyKey string, items []Item, opts Options
 	}
 	fullTail := formatCitationTail(citeParts, false, lang)
 
+	maxRunes := opts.MaxBytes
+	maxBytes := opts.MaxUTF8Bytes
 	coreRunes := utf8.RuneCountInString(core)
 	tailRunes := utf8.RuneCountInString(fullTail)
-	if opts.MaxBytes <= 0 || coreRunes+tailRunes <= opts.MaxBytes {
+	coreBytes := len(core)
+	tailBytes := len(fullTail)
+	if fitsLineCap(coreRunes+tailRunes, coreBytes+tailBytes, maxRunes, maxBytes) {
 		res.Text = core + fullTail
 		return res, ""
 	}
 
-	// Level 1: trim or drop citation tail first (measured in UTF-8 runes).
+	// Level 1: trim or drop citation tail first.
 	if fullTail != "" {
-		if coreRunes <= opts.MaxBytes {
-			if shortTail := fitCitationTail(citeParts, opts.MaxBytes-coreRunes, lang); shortTail != "" {
+		if fitsLineCap(coreRunes, coreBytes, maxRunes, maxBytes) {
+			if (maxRunes > 0 && coreRunes >= maxRunes) || (maxBytes > 0 && coreBytes >= maxBytes) {
+				res.Text = core
+				res.TailDropped = true
+				return res, ""
+			}
+			remRunes, remBytes := 0, 0
+			if maxRunes > 0 {
+				remRunes = maxRunes - coreRunes
+			}
+			if maxBytes > 0 {
+				remBytes = maxBytes - coreBytes
+			}
+			if shortTail := fitCitationTailCaps(citeParts, remRunes, remBytes, lang); shortTail != "" {
 				res.Text = core + shortTail
 				res.TailTrimmed = true
 				return res, ""
@@ -2813,23 +2836,56 @@ func formatBucketWithPrecleaned(lane, bodyKey string, items []Item, opts Options
 		res.TailDropped = true
 	}
 
-	// Level 2: core itself exceeds MaxBytes runes even without a tail.
-	if !protectedCore {
-		res.Dropped = true
-		res.DropReason = DropOverBudget
-		res.Text = ""
-		return res, overBudgetBucketOther
-	}
-
+	// Level 2: core itself exceeds MaxBytes runes and/or MaxUTF8Bytes bytes.
 	const truncMarker = "[已截断]"
-	bodyAvail := opts.MaxBytes - utf8.RuneCountInString(prefix) - utf8.RuneCountInString(protected) - utf8.RuneCountInString(truncMarker)
-	if bodyAvail > 0 {
-		res.Text = prefix + truncateRunes(body, bodyAvail) + truncMarker + protected
-		res.HardLineCompacted = true
+	truncRunes := utf8.RuneCountInString(truncMarker)
+	exceedsRunes := maxRunes > 0 && coreRunes > maxRunes
+	exceedsBytes := maxBytes > 0 && coreBytes > maxBytes
+	bytesOnlyOverflow := exceedsBytes && !exceedsRunes
+
+	prefixRunes := utf8.RuneCountInString(prefix)
+	protectedRunes := utf8.RuneCountInString(protected)
+	remBodyRunes, remBodyBytes, okBody := subLineCap(maxRunes, maxBytes, prefixRunes+protectedRunes+truncRunes, len(prefix)+len(protected)+len(truncMarker))
+
+	if !protectedCore {
+		if !bytesOnlyOverflow {
+			res.Dropped = true
+			res.DropReason = DropOverBudget
+			res.Text = ""
+			return res, overBudgetBucketOther
+		}
+		// Byte-only overflow within protocol rune limit: truncate safely instead of dropping whole.
+		if okBody {
+			if tb := truncateToCap(body, remBodyRunes, remBodyBytes); tb != "" {
+				res.Text = prefix + tb + truncMarker + protected
+				return res, ""
+			}
+		}
+		if remCoreR, remCoreB, okCore := subLineCap(maxRunes, maxBytes, truncRunes, len(truncMarker)); okCore {
+			if tc := truncateToCap(core, remCoreR, remCoreB); tc != "" {
+				res.Text = tc + truncMarker
+				return res, ""
+			}
+		}
+		res.Text = truncateToCap(truncMarker, maxRunes, maxBytes)
 		return res, ""
 	}
 
-	if !isConfirmedHard {
+	useStagedCompact := isConfirmedHard || bytesOnlyOverflow
+	bodyRunes := utf8.RuneCountInString(body)
+	bodyTooSmall := !okBody ||
+		(maxRunes > 0 && remBodyRunes < min(bodyRunes, confirmedHardMinBodyRunes)) ||
+		(maxBytes > 0 && remBodyBytes < min(len(body), confirmedHardMinBodyBytes))
+	preferStagedCompact := useStagedCompact && (hasAnySituation(allVariants, carrierSits) || bodyTooSmall)
+	if !preferStagedCompact && okBody {
+		if tb := truncateToCap(body, remBodyRunes, remBodyBytes); tb != "" {
+			res.Text = prefix + tb + truncMarker + protected
+			res.HardLineCompacted = true
+			return res, ""
+		}
+	}
+
+	if !useStagedCompact {
 		res.Dropped = true
 		res.DropReason = DropOverBudget
 		res.Text = ""
@@ -2837,7 +2893,7 @@ func formatBucketWithPrecleaned(lane, bodyKey string, items []Item, opts Options
 	}
 
 	text, omitted := compactConfirmedHardProtected(
-		prefix, body, truncMarker, opts.MaxBytes,
+		prefix, body, truncMarker, maxRunes, maxBytes,
 		allVariants, carrierSits, carrierPoles, carrierExcs, sideNotes,
 		res.PlaceUnverified, res.ActorUnverified, lang,
 	)
@@ -3017,15 +3073,11 @@ func applyNoGroupSituation(ev *evaluatedItem, v *conditionVariant, itemSit, lang
 	if itemSit == "" {
 		return
 	}
-	prohibitive := isProhibitiveRuleBody(ev.item.Body)
-	protected := ev.item.ProtectedCore || ev.item.IsConfirmedHard
+	bounded := ev.item.ProtectedCore || ev.item.IsConfirmedHard || isProhibitiveRuleBody(ev.item.Body)
 	var rendered string
-	switch {
-	case prohibitive:
-		rendered = itemSit
-	case protected:
+	if bounded {
 		rendered = formatProtectedOwnSituation(itemSit, lang)
-	default:
+	} else {
 		rendered = compactOwnSituation(itemSit, lang)
 	}
 	if ev.item.IsSynthesizedCarrier {
@@ -3036,27 +3088,18 @@ func applyNoGroupSituation(ev *evaluatedItem, v *conditionVariant, itemSit, lang
 }
 
 func applyItemSituations(ev *evaluatedItem, groups []settle.ClaimGroupReading, itemSit, lang string) {
-	prohibitive := isProhibitiveRuleBody(ev.item.Body)
-	protected := ev.item.ProtectedCore || ev.item.IsConfirmedHard
+	bounded := ev.item.ProtectedCore || ev.item.IsConfirmedHard || isProhibitiveRuleBody(ev.item.Body)
 	formatOwn := func(sit string) string {
-		switch {
-		case prohibitive:
-			return sit
-		case protected:
+		if bounded {
 			return formatProtectedOwnSituation(sit, lang)
-		default:
-			return compactOwnSituation(sit, lang)
 		}
+		return compactOwnSituation(sit, lang)
 	}
 	formatList := func(sits []string) string {
-		switch {
-		case prohibitive:
-			return joinUniqueSituations(sits, lang)
-		case protected:
+		if bounded {
 			return formatProtectedSituations(sits, lang)
-		default:
-			return compactSituations(sits, true, lang)
 		}
+		return compactSituations(sits, true, lang)
 	}
 
 	if ev.item.IsSynthesizedCarrier {
@@ -3111,7 +3154,7 @@ func applyItemSituations(ev *evaluatedItem, groups []settle.ClaimGroupReading, i
 	if len(groupSits) <= 2 && len(ev.variants) == len(groups) {
 		for i, g := range groups {
 			if s := cleanText(g.Group.Sit); s != "" {
-				ev.variants[i].situation = s
+				ev.variants[i].situation = formatOwn(s)
 				ev.variants[i].unconditional = variantIsEmpty(ev.variants[i])
 			}
 		}
@@ -3120,48 +3163,230 @@ func applyItemSituations(ev *evaluatedItem, groups []settle.ClaimGroupReading, i
 	ev.carrierSit = formatList(groupSits)
 }
 
-func formatProtectedOwnSituation(itemSit, lang string) string {
-	parts := splitClauseParts(itemSit)
-	if len(parts) <= 1 {
-		return itemSit
-	}
-	sep := "；"
+func situationSep(lang string) string {
 	if lang == "en" {
-		sep = "; "
+		return "; "
 	}
-	var benign []string
-	seen := map[string]bool{}
-	for _, p := range parts {
-		k := norm.Q(p)
-		if k == "" || seen[k] {
-			continue
-		}
-		seen[k] = true
-		if !clauseHasRestrictionOrException(p) {
-			benign = append(benign, p)
-		}
-	}
-	if len(benign) <= protectedBenignSitMinClauses || utf8.RuneCountInString(strings.Join(benign, sep)) <= protectedBenignSitSoftLimitRunes {
-		return itemSit
-	}
-	return formatProtectedSituations(parts, lang)
+	return "；"
 }
 
-// formatProtectedSituations preserves every restrictive/exception clause verbatim
-// on non-prohibitive protected lines and keeps all benign positive situations
-// unless there are >3 benign clauses totaling >400 runes, in which case leading
-// benign clauses are kept with an explicit recall pointer (never rewritten to
-// "N situations total").
+func formatSituationSummarySuffix(total int, lang string) string {
+	if lang == "en" {
+		return " (" + strconv.Itoa(total) + " situations total; see recall)"
+	}
+	return " 等 " + strconv.Itoa(total) + " 种情形，详见召回"
+}
+
+func formatSituationCountOnly(total int, lang string) string {
+	if lang == "en" {
+		return "(" + strconv.Itoa(total) + " situations total; see recall)"
+	}
+	return "共 " + strconv.Itoa(total) + " 种情形，详见召回"
+}
+
+func formatSituationTruncatedRecallSuffix(lang string) string {
+	if lang == "en" {
+		return " (see recall)"
+	}
+	return "（详见召回）"
+}
+
+// parseSituationSummarySuffix recognizes counted and recall-pointer suffixes
+// emitted by formatProtectedSituations, compactConfirmedHardProtected, and
+// compactSituations (including delta markers such as "另有 N 项" and "+N more").
+func parseSituationSummarySuffix(seg string) (head string, count int, isDelta bool, truncated bool, ok bool) {
+	s := strings.TrimSpace(seg)
+	for _, suf := range []string{" 种情形，详见召回", " 种情形"} {
+		if strings.HasSuffix(s, suf) {
+			trimmed := strings.TrimSuffix(s, suf)
+			if idx := strings.LastIndex(trimmed, " 等 "); idx >= 0 {
+				if n, err := strconv.Atoi(trimmed[idx+len(" 等 "):]); err == nil && n > 0 {
+					return strings.TrimSpace(trimmed[:idx]), n, false, false, true
+				}
+			}
+			if strings.HasPrefix(trimmed, "共 ") {
+				if n, err := strconv.Atoi(strings.TrimPrefix(trimmed, "共 ")); err == nil && n > 0 {
+					return "", n, false, false, true
+				}
+			}
+		}
+	}
+	for _, suf := range []string{" situations total; see recall)", " situations total)"} {
+		if strings.HasSuffix(s, suf) {
+			trimmed := strings.TrimSuffix(s, suf)
+			if idx := strings.LastIndex(trimmed, " ("); idx >= 0 {
+				if n, err := strconv.Atoi(trimmed[idx+len(" ("):]); err == nil && n > 0 {
+					return strings.TrimSpace(trimmed[:idx]), n, false, false, true
+				}
+			}
+			if strings.HasPrefix(trimmed, "(") {
+				if n, err := strconv.Atoi(strings.TrimPrefix(trimmed, "(")); err == nil && n > 0 {
+					return "", n, false, false, true
+				}
+			}
+		}
+	}
+	if strings.HasPrefix(s, "另有 ") {
+		for _, suf := range []string{" 项见召回", " 项"} {
+			if strings.HasSuffix(s, suf) {
+				numStr := strings.TrimSuffix(strings.TrimPrefix(s, "另有 "), suf)
+				if n, err := strconv.Atoi(numStr); err == nil && n > 0 {
+					return "", n, true, false, true
+				}
+			}
+		}
+	}
+	if strings.HasPrefix(s, "+") {
+		for _, suf := range []string{" more in recall", " more"} {
+			if strings.HasSuffix(s, suf) {
+				numStr := strings.TrimSuffix(strings.TrimPrefix(s, "+"), suf)
+				if n, err := strconv.Atoi(numStr); err == nil && n > 0 {
+					return "", n, true, false, true
+				}
+			}
+		}
+	}
+	for _, suf := range []string{"（详见召回）", " (see recall)"} {
+		if strings.HasSuffix(s, suf) {
+			trimmed := strings.TrimSpace(strings.TrimSuffix(s, suf))
+			return trimmed, 0, false, true, true
+		}
+	}
+	return "", 0, false, false, false
+}
+
+// splitSituationPartsWithExtra deduplicates raw situation strings by normalized
+// text, strips trailing summary/recall suffixes BEFORE semicolon splitting (so
+// "; see recall)" stays intact), falls back to enumeration comma/ideographic-
+// comma splitting when a single semicolon-free segment exceeds the benign byte
+// cap, and takes the max hidden count across entries so overlapping merges do
+// not inflate totals.
+func splitSituationPartsWithExtra(raws []string) ([]string, int, bool) {
+	var parts []string
+	extra := 0
+	anyTruncated := false
+	seenRaw := map[string]bool{}
+	for _, raw := range raws {
+		cleaned := cleanText(raw)
+		rk := norm.Q(cleaned)
+		if rk == "" || seenRaw[rk] {
+			continue
+		}
+		seenRaw[rk] = true
+
+		body := cleaned
+		trailingTotal := 0
+		trailingDelta := 0
+		if head, n, isDelta, trunc, ok := parseSituationSummarySuffix(body); ok && !isDelta {
+			body = head
+			if trunc {
+				anyTruncated = true
+			} else {
+				trailingTotal = n
+			}
+		}
+
+		segs := splitClauseParts(body)
+		if len(segs) == 1 && len(segs[0]) > protectedBenignSitMaxBytes {
+			var sub []string
+			for _, seg := range strings.FieldsFunc(segs[0], func(r rune) bool {
+				return r == '、' || r == '，' || r == ',' || r == '\n'
+			}) {
+				if c := cleanText(seg); c != "" {
+					sub = append(sub, c)
+				}
+			}
+			if len(sub) > 1 {
+				segs = sub
+			}
+		}
+		for len(segs) > 0 {
+			lastIdx := len(segs) - 1
+			head, n, isDelta, trunc, ok := parseSituationSummarySuffix(segs[lastIdx])
+			if !ok {
+				break
+			}
+			if head != "" {
+				segs[lastIdx] = head
+			} else {
+				segs = segs[:lastIdx]
+			}
+			if trunc {
+				anyTruncated = true
+			} else if isDelta {
+				trailingDelta += n
+			} else if n > trailingTotal {
+				trailingTotal = n
+			}
+		}
+
+		hidden := trailingDelta
+		if trailingTotal > len(segs) && trailingTotal-len(segs) > hidden {
+			hidden = trailingTotal - len(segs)
+		}
+		if hidden > extra {
+			extra = hidden
+		}
+		parts = append(parts, segs...)
+	}
+	return parts, extra, anyTruncated
+}
+
+func joinedByteLen(items []string, sepLen int) int {
+	if len(items) == 0 {
+		return 0
+	}
+	n := sepLen * (len(items) - 1)
+	for _, s := range items {
+		n += len(s)
+	}
+	return n
+}
+
+func formatProtectedOwnSituation(itemSit, lang string) string {
+	parts, extra, anyTrunc := splitSituationPartsWithExtra([]string{itemSit})
+	if len(parts) <= 1 && extra == 0 && !anyTrunc && len(itemSit) <= protectedSitTotalMaxBytes {
+		return itemSit
+	}
+	out, summarized := formatProtectedSituationsWithFlag([]string{itemSit}, lang)
+	if !summarized && extra == 0 && !anyTrunc {
+		return itemSit
+	}
+	return out
+}
+
+// formatProtectedSituations bounds enumerated free-text situations on both
+// protected and prohibitive lines while structured exceptions, exclusions, and
+// scope boundaries stay untouched in their own sections. Short lists within the
+// inline clause and UTF-8 byte caps stay verbatim; larger lists (such as
+// multi-leaf carrier member fallbacks) keep leading restrictive clauses first,
+// then the shortest representative benign clauses strictly within the byte cap
+// (truncating an oversized leading clause on a rune boundary), followed by a
+// counted summary suffix with an explicit recall pointer.
 func formatProtectedSituations(raws []string, lang string) string {
+	out, _ := formatProtectedSituationsWithFlag(raws, lang)
+	return out
+}
+
+func truncateSituationClause(s string, maxBytes int) string {
+	const ell = "…"
+	if len(s) <= maxBytes {
+		return s
+	}
+	if maxBytes <= len(ell) {
+		return truncateUTF8Bytes(ell, maxBytes)
+	}
+	base := truncateUTF8Bytes(strings.TrimSuffix(s, ell), maxBytes-len(ell))
+	return strings.TrimSpace(base) + ell
+}
+
+func formatProtectedSituationsWithFlag(raws []string, lang string) (string, bool) {
+	parts, extraOmitted, anyTrunc := splitSituationPartsWithExtra(raws)
 	var ordered []string
 	var mustKeep []string
 	var benign []string
 	seen := map[string]bool{}
-	for _, raw := range raws {
-		s := cleanText(raw)
-		if s == "" {
-			continue
-		}
+	for _, s := range parts {
 		k := norm.Q(s)
 		if k == "" || seen[k] {
 			continue
@@ -3174,83 +3399,119 @@ func formatProtectedSituations(raws []string, lang string) string {
 			benign = append(benign, s)
 		}
 	}
+	total := len(ordered) + extraOmitted
 	if len(ordered) == 0 {
-		return ""
-	}
-	sep := "；"
-	if lang == "en" {
-		sep = "; "
-	}
-	if len(benign) <= protectedBenignSitMinClauses || utf8.RuneCountInString(strings.Join(benign, sep)) <= protectedBenignSitSoftLimitRunes {
-		return strings.Join(ordered, sep)
-	}
-	sepRunes := utf8.RuneCountInString(sep)
-	keptBenign := make([]string, 0, len(benign))
-	usedRunes := 0
-	for i, s := range benign {
-		rlen := utf8.RuneCountInString(s)
-		add := rlen
-		if i > 0 {
-			add += sepRunes
+		if total > 0 {
+			return formatSituationCountOnly(total, lang), true
 		}
-		if i > 0 && usedRunes+add > protectedBenignSitSoftLimitRunes {
-			break
-		}
-		keptBenign = append(keptBenign, s)
-		usedRunes += add
-		if len(keptBenign) >= len(benign)-1 {
-			break
-		}
+		return "", false
 	}
-	omitted := len(benign) - len(keptBenign)
-	out := make([]string, 0, len(mustKeep)+len(keptBenign)+1)
-	out = append(out, mustKeep...)
-	out = append(out, keptBenign...)
-	if omitted > 0 {
-		if lang == "en" {
-			out = append(out, "+"+strconv.Itoa(omitted)+" more in recall")
-		} else {
-			out = append(out, "另有 "+strconv.Itoa(omitted)+" 项见召回")
-		}
+	sep := situationSep(lang)
+	sepLen := len(sep)
+	if extraOmitted == 0 && !anyTrunc &&
+		len(mustKeep) <= protectedMustKeepSitMaxClauses &&
+		len(benign) <= protectedSitInlineMaxClauses &&
+		joinedByteLen(ordered, sepLen) <= protectedSitTotalMaxBytes &&
+		joinedByteLen(benign, sepLen) <= protectedBenignSitMaxBytes {
+		return strings.Join(ordered, sep), false
 	}
-	return strings.Join(out, sep)
-}
 
-func joinUniqueSituations(raws []string, lang string) string {
-	var uniq []string
-	seen := map[string]bool{}
-	for _, raw := range raws {
-		s := cleanText(raw)
-		if s == "" {
-			continue
+	kept := make([]string, 0, min(len(ordered), protectedMustKeepSitMaxClauses+protectedBenignSitCompactKeep))
+	usedBytes := 0
+	truncatedFirst := anyTrunc
+	for _, s := range mustKeep {
+		if len(kept) >= protectedMustKeepSitMaxClauses {
+			break
 		}
-		k := norm.Q(s)
-		if k == "" || seen[k] {
-			continue
+		if len(kept) == 0 && len(s) > protectedSitTotalMaxBytes {
+			clipped := truncateSituationClause(s, protectedSitTotalMaxBytes)
+			kept = append(kept, clipped)
+			usedBytes = len(clipped)
+			truncatedFirst = true
+			break
 		}
-		seen[k] = true
-		uniq = append(uniq, s)
+		add := len(s)
+		if len(kept) > 0 {
+			add += sepLen
+		}
+		if usedBytes+add > protectedSitTotalMaxBytes {
+			break
+		}
+		kept = append(kept, s)
+		usedBytes += add
 	}
-	if len(uniq) == 0 {
-		return ""
+	if len(benign) > 1 {
+		sort.Slice(benign, func(i, j int) bool {
+			ri, rj := utf8.RuneCountInString(benign[i]), utf8.RuneCountInString(benign[j])
+			if ri != rj {
+				return ri < rj
+			}
+			if len(benign[i]) != len(benign[j]) {
+				return len(benign[i]) < len(benign[j])
+			}
+			return benign[i] < benign[j]
+		})
 	}
-	sep := "；"
-	if lang == "en" {
-		sep = "; "
+	keptBenign := 0
+	benignBytes := 0
+	for _, s := range benign {
+		if keptBenign >= protectedBenignSitCompactKeep {
+			break
+		}
+		if len(kept) == 0 && len(s) > protectedBenignSitMaxBytes {
+			clipped := truncateSituationClause(s, protectedBenignSitMaxBytes)
+			kept = append(kept, clipped)
+			usedBytes = len(clipped)
+			benignBytes = len(clipped)
+			keptBenign++
+			truncatedFirst = true
+			break
+		}
+		addTotal := len(s)
+		if len(kept) > 0 {
+			addTotal += sepLen
+		}
+		addBenign := len(s)
+		if keptBenign > 0 {
+			addBenign += sepLen
+		}
+		if usedBytes+addTotal > protectedSitTotalMaxBytes || benignBytes+addBenign > protectedBenignSitMaxBytes {
+			break
+		}
+		kept = append(kept, s)
+		usedBytes += addTotal
+		benignBytes += addBenign
+		keptBenign++
 	}
-	return strings.Join(uniq, sep)
+	if len(kept) < total {
+		return strings.Join(kept, sep) + formatSituationSummarySuffix(total, lang), true
+	}
+	if truncatedFirst {
+		return strings.Join(kept, sep) + formatSituationTruncatedRecallSuffix(lang), true
+	}
+	return strings.Join(ordered, sep), false
 }
 
 func compactOwnSituation(itemSit, lang string) string {
-	parts := splitClauseParts(itemSit)
+	parts, extra, anyTrunc := splitSituationPartsWithExtra([]string{itemSit})
+	if extra > 0 || anyTrunc {
+		return formatProtectedOwnSituation(itemSit, lang)
+	}
 	if len(parts) <= 1 {
+		if len(itemSit) > protectedSitTotalMaxBytes {
+			return formatProtectedOwnSituation(itemSit, lang)
+		}
 		return itemSit
 	}
-	// Never compact or rewrite conjunctive single-item clauses when any clause
-	// carries a negation, exception, or scope restriction.
+	// Never compact short conjunctive single-item clauses when any clause
+	// carries a negation, exception, or scope restriction; still bound
+	// oversized lists through formatProtectedOwnSituation.
 	for _, part := range parts {
 		if clauseHasRestrictionOrException(part) {
-			return itemSit
+			if len(itemSit) <= protectedSitTotalMaxBytes {
+				return itemSit
+			}
+			return formatProtectedOwnSituation(itemSit, lang)
 		}
 	}
 	return compactSituations(parts, false, lang)
@@ -3285,6 +3546,9 @@ func compactSituations(raws []string, alwaysSort bool, lang string) string {
 		sep = "; "
 	}
 	if len(mustKeep) > 0 {
+		if len(mustKeep) > protectedMustKeepSitMaxClauses || joinedByteLen(mustKeep, len(sep)) > protectedSitTotalMaxBytes {
+			return formatProtectedSituations(raws, lang)
+		}
 		if len(benign) <= 2 {
 			all := make([]string, 0, total)
 			all = append(all, mustKeep...)
@@ -3534,11 +3798,15 @@ func renderProtectedBlock(
 
 	prohibitive := isProhibitiveRuleBody(body)
 	allowCompact := !protectedCore && !prohibitive
-	if allowCompact && len(carrierSits) > 2 {
+	if allowCompact && (len(carrierSits) > 2 || (len(carrierSits) > 1 && joinedByteLen(carrierSits, len(situationSep(lang))) > protectedSitTotalMaxBytes)) {
 		if compacted := compactSituations(carrierSits, true, lang); compacted != "" {
 			carrierSits = []string{compacted}
 		}
-	} else if protectedCore && !prohibitive && len(carrierSits) > protectedBenignSitMinClauses {
+	} else if allowCompact && len(carrierSits) == 1 && len(carrierSits[0]) > protectedSitTotalMaxBytes {
+		if bounded := formatProtectedOwnSituation(carrierSits[0], lang); bounded != "" {
+			carrierSits = []string{bounded}
+		}
+	} else if !allowCompact && (len(carrierSits) > 1 || (len(carrierSits) == 1 && len(carrierSits[0]) > protectedSitTotalMaxBytes)) {
 		if bounded := formatProtectedSituations(carrierSits, lang); bounded != "" {
 			carrierSits = []string{bounded}
 		}
@@ -3745,9 +4013,48 @@ type protectedClause struct {
 	text string
 }
 
+func hasAnySituation(variants []conditionVariant, carrierSits []string) bool {
+	for _, s := range carrierSits {
+		if s != "" {
+			return true
+		}
+	}
+	for _, v := range variants {
+		if v.situation != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func formatConfirmedHardHead(prefix, body, truncMarker string, bodyRunes, bodyBytes int, hasRuneCap, hasByteCap bool) (string, bool) {
+	if (hasRuneCap && bodyRunes <= 0) || (hasByteCap && bodyBytes <= 0) {
+		return prefix, false
+	}
+	capR, capB := 0, 0
+	if hasRuneCap {
+		capR = bodyRunes
+	}
+	if hasByteCap {
+		capB = bodyBytes
+	}
+	if fitsStringCap(body, capR, capB) {
+		return prefix + body, true
+	}
+	remR, remB, ok := subLineCap(capR, capB, utf8.RuneCountInString(truncMarker), len(truncMarker))
+	if !ok {
+		return prefix + truncateToCap(truncMarker, capR, capB), false
+	}
+	tb := truncateToCap(body, remR, remB)
+	if tb == "" {
+		return prefix + truncateToCap(truncMarker, capR, capB), false
+	}
+	return prefix + tb + truncMarker, true
+}
+
 func compactConfirmedHardProtected(
 	prefix, body, truncMarker string,
-	maxRunes int,
+	maxRunes, maxBytes int,
 	rawVariants []conditionVariant,
 	carrierSits []string,
 	carrierPoles []Pole,
@@ -3818,8 +4125,12 @@ func compactConfirmedHardProtected(
 		}
 	}
 
-	// Priority 3: remaining protected clauses (places, actors, time, situations, side notes).
+	// Priority 3: remaining protected clauses (places, actors, time, side notes).
+	// Free-text situations are extracted and split separately below so a long
+	// situation list shrinks to a counted summary before body text or exceptions
+	// are ever truncated or omitted.
 	seenOther := map[string]bool{}
+	var rawSits []string
 	for _, v := range rawVariants {
 		if len(v.places) > 0 {
 			if lang == "en" {
@@ -3842,12 +4153,10 @@ func compactConfirmedHardProtected(
 			addClause(seenOther, clauseOtherApplies, rt)
 		}
 		if v.situation != "" {
-			addClause(seenOther, clauseOtherApplies, v.situation)
+			rawSits = append(rawSits, v.situation)
 		}
 	}
-	for _, s := range carrierSits {
-		addClause(seenOther, clauseOtherApplies, s)
-	}
+	rawSits = append(rawSits, carrierSits...)
 	seenNote := map[string]bool{}
 	for _, sn := range sideNotes {
 		addClause(seenNote, clauseSideNote, sn)
@@ -3867,44 +4176,220 @@ func compactConfirmedHardProtected(
 		}
 	}
 
-	const confirmedHardMinBodyRunes = 40
-	head := prefix + truncateRunes(body, confirmedHardMinBodyRunes) + truncMarker
-	total := len(clauses)
+	splitSits, extraOmittedSits, anyTruncSits := splitSituationPartsWithExtra(rawSits)
+	var mustSits, benignSits []string
+	seenSit := map[string]bool{}
+	for _, s := range splitSits {
+		k := norm.Q(s)
+		if k == "" || seenSit[k] {
+			continue
+		}
+		seenSit[k] = true
+		if clauseHasRestrictionOrException(s) {
+			mustSits = append(mustSits, s)
+		} else {
+			benignSits = append(benignSits, s)
+		}
+	}
+	sitParts := append(mustSits, benignSits...)
+	totalSits := len(sitParts) + extraOmittedSits
+	sep := situationSep(lang)
+	countOnlySit := ""
+	if totalSits > 0 {
+		countOnlySit = formatSituationCountOnly(totalSits, lang)
+	}
+	renderWithSit := func(cs []protectedClause, sitText string) string {
+		if sitText == "" {
+			return renderTrimmedProtectedClauses(cs, lang)
+		}
+		withSit := make([]protectedClause, len(cs)+1)
+		copy(withSit, cs)
+		withSit[len(cs)] = protectedClause{kind: clauseOtherApplies, text: sitText}
+		return renderTrimmedProtectedClauses(withSit, lang)
+	}
+	renderSitSlice := func(k int) string {
+		if totalSits == 0 {
+			return ""
+		}
+		if k == len(sitParts) && extraOmittedSits == 0 {
+			if anyTruncSits {
+				return strings.Join(sitParts, sep) + formatSituationTruncatedRecallSuffix(lang)
+			}
+			return strings.Join(sitParts, sep)
+		}
+		if k > 0 {
+			return strings.Join(sitParts[:k], sep) + formatSituationSummarySuffix(totalSits, lang)
+		}
+		return countOnlySit
+	}
 
-	// Check the full clause list without an omission tail first because length
-	// is non-monotonic at the final step (m == total drops the omission marker).
-	if total > 0 {
-		fullCand := head + renderTrimmedProtectedClauses(clauses, lang)
-		if utf8.RuneCountInString(fullCand) <= maxRunes {
-			return fullCand, 0
+	// Stage 1: preserve full body and all non-situation protected clauses while
+	// shrinking situations by sub-clause to a counted summary with recall pointer.
+	// If even the count-only marker cannot fit, count the omitted situation block
+	// in omitted so callers always audit the drop.
+	fullHead := prefix + body
+	coreBlock := renderTrimmedProtectedClauses(clauses, lang)
+	if fitsStringCap(fullHead+coreBlock, maxRunes, maxBytes) {
+		if totalSits > 0 {
+			for k := len(sitParts); k >= 0; k-- {
+				cand := fullHead + renderWithSit(clauses, renderSitSlice(k))
+				if fitsStringCap(cand, maxRunes, maxBytes) {
+					return cand, 0
+				}
+			}
+			omitTail := formatOmittedProtectedTail(1, lang)
+			if fitsStringCap(fullHead+coreBlock+omitTail, maxRunes, maxBytes) {
+				return fullHead + coreBlock + omitTail, 1
+			}
+			return fullHead + coreBlock, 1
+		}
+		return fullHead + coreBlock, 0
+	}
+
+	hasRuneCap := maxRunes > 0
+	hasByteCap := maxBytes > 0
+	prefixR := utf8.RuneCountInString(prefix)
+	bodyR := utf8.RuneCountInString(body)
+	truncR := utf8.RuneCountInString(truncMarker)
+	remAfter := func(suffix string) (int, int) {
+		r, b := 0, 0
+		if hasRuneCap {
+			r = maxRunes - prefixR - utf8.RuneCountInString(suffix)
+		}
+		if hasByteCap {
+			b = maxBytes - len(prefix) - len(suffix)
+		}
+		return r, b
+	}
+	fitsMinBody := func(r, b int) bool {
+		if hasRuneCap && r < min(bodyR, confirmedHardMinBodyRunes+truncR) {
+			return false
+		}
+		if hasByteCap && b < min(len(body), confirmedHardMinBodyBytes+len(truncMarker)) {
+			return false
+		}
+		return true
+	}
+
+	// Stage 2: keep all non-situation protected clauses intact when enough room
+	// remains for the body, preferring to retain countOnlySit before omitting it.
+	total := len(clauses)
+	if totalSits > 0 {
+		coreWithSit := renderWithSit(clauses, countOnlySit)
+		s2r, s2b := remAfter(coreWithSit)
+		if total == 0 || fitsMinBody(s2r, s2b) {
+			if head, ok := formatConfirmedHardHead(prefix, body, truncMarker, s2r, s2b, hasRuneCap, hasByteCap); ok && fitsStringCap(head+coreWithSit, maxRunes, maxBytes) {
+				return head + coreWithSit, 0
+			}
+		}
+	}
+	sitOmit := 0
+	if totalSits > 0 {
+		sitOmit = 1
+	}
+	stage2Suffix := coreBlock
+	if sitOmit > 0 {
+		withTail := coreBlock + formatOmittedProtectedTail(sitOmit, lang)
+		tr, tb := remAfter(withTail)
+		if total == 0 || fitsMinBody(tr, tb) {
+			if head, ok := formatConfirmedHardHead(prefix, body, truncMarker, tr, tb, hasRuneCap, hasByteCap); ok && fitsStringCap(head+withTail, maxRunes, maxBytes) {
+				return head + withTail, sitOmit
+			}
+		}
+	}
+	s2r, s2b := remAfter(stage2Suffix)
+	if total == 0 || fitsMinBody(s2r, s2b) {
+		if head, ok := formatConfirmedHardHead(prefix, body, truncMarker, s2r, s2b, hasRuneCap, hasByteCap); ok && fitsStringCap(head+stage2Suffix, maxRunes, maxBytes) {
+			return head + stage2Suffix, sitOmit
 		}
 	}
 
+	// Stage 3: append countOnlySit at lowest priority so situations are either
+	// explicitly summarized or counted in omitted when dropped under tight caps.
+	if totalSits > 0 {
+		clauses = append(clauses, protectedClause{kind: clauseOtherApplies, text: countOnlySit})
+		coreBlock = renderTrimmedProtectedClauses(clauses, lang)
+		total = len(clauses)
+	}
+
+	// Preserve full body text whenever it fits within the reserved share (never
+	// appending truncMarker to an untruncated body), then pack whole clauses in
+	// priority order and give any leftover room back to the body.
+	prefR, prefB := 0, 0
+	if hasRuneCap {
+		prefR = min(bodyR, max(confirmedHardMinBodyRunes, maxRunes/4))
+		if maxPrefixBody := max(0, maxRunes-prefixR); prefR > maxPrefixBody {
+			prefR = maxPrefixBody
+		}
+	}
+	if hasByteCap {
+		prefB = min(len(body), max(confirmedHardMinBodyBytes, maxBytes/4))
+		if maxPrefixBody := max(0, maxBytes-len(prefix)); prefB > maxPrefixBody {
+			prefB = maxPrefixBody
+		}
+	}
+	head, _ := formatConfirmedHardHead(prefix, body, truncMarker, prefR, prefB, hasRuneCap, hasByteCap)
+	expandHead := func(block, omitTail string) string {
+		rr, rb := remAfter(block + omitTail)
+		if h, ok := formatConfirmedHardHead(prefix, body, truncMarker, rr, rb, hasRuneCap, hasByteCap); ok && fitsStringCap(h+block+omitTail, maxRunes, maxBytes) {
+			return h + block + omitTail
+		}
+		return head + block + omitTail
+	}
+
+	// Check the full clause list without an omission tail first because length
+	// is non-monotonic at the final step (m == total drops the omission marker).
+	if total > 0 && fitsStringCap(head+coreBlock, maxRunes, maxBytes) {
+		return expandHead(coreBlock, ""), 0
+	}
+
 	packed := 0
-	best := ""
+	bestBlock := ""
+	bestTail := ""
 	for m := 1; m < total; m++ {
-		k := total - m
-		cand := head + renderTrimmedProtectedClauses(clauses[:m], lang) + formatOmittedProtectedTail(k, lang)
-		if utf8.RuneCountInString(cand) <= maxRunes {
+		block := renderTrimmedProtectedClauses(clauses[:m], lang)
+		tail := formatOmittedProtectedTail(total-m, lang)
+		if fitsStringCap(head+block+tail, maxRunes, maxBytes) {
 			packed = m
-			best = cand
+			bestBlock = block
+			bestTail = tail
 		} else {
 			break
 		}
 	}
-	if best != "" {
-		return best, total - packed
+	if packed > 0 {
+		return expandHead(bestBlock, bestTail), total - packed
+	}
+
+	if total == 0 {
+		return truncateToCap(head, maxRunes, maxBytes), 0
 	}
 
 	omitTail := formatOmittedProtectedTail(total, lang)
-	if utf8.RuneCountInString(head+omitTail) <= maxRunes {
-		return head + omitTail, total
+	if fitsStringCap(head+omitTail, maxRunes, maxBytes) {
+		return expandHead("", omitTail), total
 	}
-	availBody := maxRunes - utf8.RuneCountInString(prefix) - utf8.RuneCountInString(truncMarker) - utf8.RuneCountInString(omitTail)
-	if availBody >= 0 {
-		return prefix + truncateRunes(body, availBody) + truncMarker + omitTail, total
+	ar, ab := remAfter(omitTail)
+	if (!hasRuneCap || ar >= bodyR) && (!hasByteCap || ab >= len(body)) {
+		return prefix + body + omitTail, total
 	}
-	return truncateRunes(head+omitTail, maxRunes), total
+	if h, ok := formatConfirmedHardHead(prefix, body, truncMarker, ar, ab, hasRuneCap, hasByteCap); ok && fitsStringCap(h+omitTail, maxRunes, maxBytes) {
+		return h + omitTail, total
+	}
+	if (!hasRuneCap || ar >= truncR) && (!hasByteCap || ab >= len(truncMarker)) {
+		capR, capB := 0, 0
+		if hasRuneCap {
+			capR = ar - truncR
+		}
+		if hasByteCap {
+			capB = ab - len(truncMarker)
+		}
+		if (hasRuneCap && capR <= 0) || (hasByteCap && capB <= 0) {
+			return prefix + truncMarker + omitTail, total
+		}
+		return prefix + truncateToCap(body, capR, capB) + truncMarker + omitTail, total
+	}
+	return truncateToCap(head+omitTail, maxRunes, maxBytes), total
 }
 
 func renderTrimmedProtectedClauses(clauses []protectedClause, lang string) string {
@@ -3978,25 +4463,80 @@ func formatOmittedProtectedTail(k int, lang string) string {
 	return "（另有 " + strconv.Itoa(k) + " 条例外未列，完整内容见规则页）"
 }
 
-func truncateRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 {
+func fitsLineCap(runes, bytes, maxRunes, maxBytes int) bool {
+	return (maxRunes <= 0 || runes <= maxRunes) && (maxBytes <= 0 || bytes <= maxBytes)
+}
+
+func fitsStringCap(s string, maxRunes, maxBytes int) bool {
+	if maxBytes > 0 && len(s) > maxBytes {
+		return false
+	}
+	if maxRunes > 0 && utf8.RuneCountInString(s) > maxRunes {
+		return false
+	}
+	return true
+}
+
+func subLineCap(maxRunes, maxBytes, usedRunes, usedBytes int) (remRunes, remBytes int, ok bool) {
+	if maxRunes > 0 {
+		remRunes = maxRunes - usedRunes
+		if remRunes <= 0 {
+			return 0, 0, false
+		}
+	}
+	if maxBytes > 0 {
+		remBytes = maxBytes - usedBytes
+		if remBytes <= 0 {
+			return 0, 0, false
+		}
+	}
+	return remRunes, remBytes, true
+}
+
+func truncateToCap(s string, maxRunes, maxBytes int) string {
+	out := s
+	if maxBytes > 0 && len(out) > maxBytes {
+		out = truncateUTF8Bytes(out, maxBytes)
+	}
+	if maxRunes > 0 {
+		count := 0
+		for i := range out {
+			if count == maxRunes {
+				return out[:i]
+			}
+			count++
+		}
+	}
+	return out
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
 		return ""
 	}
-	count := 0
-	for i := range s {
-		if count == maxRunes {
-			return s[:i]
-		}
-		count++
+	if len(s) <= maxBytes {
+		return s
 	}
-	return s
+	last := 0
+	for i := range s {
+		if i > maxBytes {
+			return s[:last]
+		}
+		last = i
+	}
+	return s[:last]
 }
 
 const (
-	maxRenderedPositiveBranches      = 3
-	maxRenderedPlacesOrActors        = 3
-	protectedBenignSitMinClauses     = 3
-	protectedBenignSitSoftLimitRunes = 400
+	maxRenderedPositiveBranches    = 3
+	maxRenderedPlacesOrActors      = 3
+	protectedSitInlineMaxClauses   = 5
+	protectedBenignSitMaxBytes     = 240
+	protectedBenignSitCompactKeep  = 3
+	protectedMustKeepSitMaxClauses = 6
+	protectedSitTotalMaxBytes      = 360
+	confirmedHardMinBodyRunes      = 40
+	confirmedHardMinBodyBytes      = 120
 )
 
 var (
@@ -4754,12 +5294,21 @@ func formatCitationTail(parts []string, truncated bool, lang string) string {
 // fitCitationTail keeps the largest prefix of complete citation parts that fits
 // within budget UTF-8 runes, returning "" if even one complete citation does not fit.
 func fitCitationTail(parts []string, budget int, lang string) string {
-	if len(parts) == 0 || budget <= 0 {
+	if budget <= 0 {
+		return ""
+	}
+	return fitCitationTailCaps(parts, budget, 0, lang)
+}
+
+// fitCitationTailCaps keeps the largest prefix of complete citation parts that
+// fits within both maxRunes (when > 0) and maxBytes (when > 0).
+func fitCitationTailCaps(parts []string, maxRunes, maxBytes int, lang string) string {
+	if len(parts) == 0 || (maxRunes <= 0 && maxBytes <= 0) {
 		return ""
 	}
 	for n := len(parts); n >= 1; n-- {
 		cand := formatCitationTail(parts[:n], n < len(parts), lang)
-		if utf8.RuneCountInString(cand) <= budget {
+		if fitsStringCap(cand, maxRunes, maxBytes) {
 			return cand
 		}
 	}
