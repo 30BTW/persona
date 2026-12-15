@@ -238,7 +238,8 @@ func TestConversationSwitchReportPhaseSettledAndJSONValidity(t *testing.T) {
 	})
 
 	t.Run("all-refused non-preview execution reports settled=true and phase=rejected", func(t *testing.T) {
-		s, _, _ := newConvSwitchTerminalFixture(t)
+		s, f, _ := newConvSwitchTerminalFixture(t)
+		f.setSessions("server", proto.Session{SessionID: "busy-chat", MachineID: "server", Assistant: true, Status: proto.StatusBlocked})
 		text, err := s.runTool(ctx, "server", "main-chat", "conversations_switch",
 			json.RawMessage(`{"conversation_ids":["busy-chat"],"launcher":"sub","model":"old-model","effort":"medium","fresh_segment":true}`))
 		if err != nil {

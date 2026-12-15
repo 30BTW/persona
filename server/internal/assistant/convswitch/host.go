@@ -45,9 +45,9 @@ type Host interface {
 	BlockedInput(ctx context.Context, st ports.LogicalSwitchStore, c *db.LogicalConversation) *db.ConversationInput
 	// ConfirmOutbound is Service.confirmOutbound: the owner's confirmation of the tool's batch on the phone (1 uses).
 	ConfirmOutbound(ctx context.Context, machine string, self string, tool string, text string, summary string, input json.RawMessage) (bool, string, error)
-	// ConversationSwitchBusy is Service.conversationSwitchBusy: the conversation has a turn, a question or other work
-	// under way, so its item waits (1 uses).
-	ConversationSwitchBusy(machine string, id string, row proto.Session) bool
+	// ConversationSwitchBlocked is Service.conversationSwitchBlocked: work other than the active turn
+	// prevents a switch.
+	ConversationSwitchBlocked(machine string, id string, row proto.Session, fresh bool) bool
 	// DirectionMachine is Service.directionMachineNow: the computer hosting conversation id, by the settings as they
 	// are (1 uses).
 	DirectionMachine(ctx context.Context, id string) string

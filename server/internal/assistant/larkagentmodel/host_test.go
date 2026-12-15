@@ -149,7 +149,7 @@ type nilBookHost struct{ convswitch.Host }
 
 func (h *bookHost) Models() *models.Component { return h.models }
 
-func (h *bookHost) ConversationSwitchBusy(string, string, proto.Session) bool { return true }
+func (h *bookHost) ConversationSwitchBlocked(string, string, proto.Session, bool) bool { return true }
 
 func (h *bookHost) ExecutionNow(machine string, row proto.Session, _ *db.LogicalConversation) models.ConversationExecution {
 	return executionOf(machine, row)

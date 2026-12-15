@@ -91,20 +91,37 @@ func newFreshAgyRig(t *testing.T, summary string) *conversationSwitchTestRig {
 	return r
 }
 
-func TestConversationSwitchFreshSegmentSameAgyExecution(t *testing.T) {
+func TestConversationSwitchFreshSegmentQueuesOnActiveMainAgy(t *testing.T) {
 	const handoff = "Open to-do: todo-123; unresolved wait: the owner's decision; key file: docs/assistant/assistant.md."
 	r := newFreshAgyRig(t, handoff)
 	ctx := t.Context()
-	started := freshSegmentSwitchToolCall(t, r.s, `{"conversation_ids":["agy-chat"],"launcher":"gem-agy","model":"test-model","fresh_segment":true}`)
-	if started.BatchID == "" || !started.Items[0].FreshSegment || started.Items[0].OperationID == "" {
+	row, _ := r.s.session(ctx, "server", "agy-chat")
+	row.SessionID, row.Status, row.State = "main-chat", proto.StatusWorking, proto.StateWorking
+	r.f.setSessions("server", row)
+	const request = `{"conversation_ids":["main-chat"],"launcher":"gem-agy","model":"test-model","fresh_segment":true}`
+	started := freshSegmentSwitchToolCall(t, r.s, request)
+	if started.Items[0].Outcome != convswitch.Queued || started.BatchID == "" || !started.Items[0].FreshSegment || started.Items[0].OperationID == "" {
 		t.Fatalf("fresh same-execution switch was not durably planned: %+v", started)
 	}
-	conversationSwitchTestDrive(t, r.s, started.BatchID, map[string]string{"agy-chat": convswitch.Switched})
+	if duplicate := freshSegmentSwitchToolCall(t, r.s, request); duplicate.Items[0].Outcome != convswitch.Refused || duplicate.BatchID != "" {
+		t.Fatalf("duplicate rotation: %+v", duplicate)
+	}
+	if calls := conversationSwitchTestOperationCallsFor(r, "main-chat"); len(calls) != 0 {
+		t.Fatalf("queued rotation reached the node: %+v", calls)
+	}
+	row.Status, row.State = proto.StatusIdle, proto.StateIdle
+	r.f.setSessions("server", row)
+	r.s.convswitch().Wake()
+	waitFor(t, "idle wake to start the saved operation", func() bool {
+		op, err := r.d.ConversationSwitch(ctx, "server", "main-chat", started.Items[0].OperationID)
+		return err == nil && op != nil
+	})
+	conversationSwitchTestDrive(t, r.s, started.BatchID, map[string]string{"main-chat": convswitch.Switched})
 	settled := freshSegmentSwitchToolCall(t, r.s, `{"batch_id":"`+started.BatchID+`"}`)
 	if settled.Items[0].SummarySource != proto.HandoffSummaryRuntime || settled.Items[0].SummaryFallback != "" {
 		t.Fatalf("agy fresh switch did not report runtime summary provenance: %+v", settled.Items[0])
 	}
-	logical, err := r.d.LogicalConversation(ctx, "server", "agy-chat")
+	logical, err := r.d.LogicalConversation(ctx, "server", "main-chat")
 	if err != nil || logical == nil || logical.Epoch != 2 || len(logical.Segments) != 2 || len(visibleSegments(logical)) != 2 {
 		t.Fatalf("same-execution rotation did not retain two segments at epoch 2: %+v, %v", logical, err)
 	}
@@ -146,7 +163,7 @@ func TestConversationSwitchFreshSegmentSameAgyExecution(t *testing.T) {
 	}
 	send := func(text, id string) {
 		t.Helper()
-		if err := r.s.call(ctx, "server", DeviceSessionSend, map[string]any{"session_id": "agy-chat", "text": text, "client_msg_id": id}, nil); err != nil {
+		if err := r.s.call(ctx, "server", DeviceSessionSend, map[string]any{"session_id": "main-chat", "text": text, "client_msg_id": id}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -170,7 +187,7 @@ func TestConversationSwitchFreshSegmentSameAgyExecution(t *testing.T) {
 	if strings.Contains(secondText, "<persona-context") || strings.Contains(secondText, handoff) {
 		t.Fatalf("the handoff was injected more than once: %q", secondText)
 	}
-	if got := to("agy-chat"); len(got) != 0 {
+	if got := to("main-chat"); len(got) != 0 {
 		t.Fatalf("input reached the retired source: %+v", got)
 	}
 
@@ -178,8 +195,8 @@ func TestConversationSwitchFreshSegmentSameAgyExecution(t *testing.T) {
 	if restoring.RestoreOf != started.BatchID || !restoring.Items[0].FreshSegment {
 		t.Fatalf("restore lost the fresh-segment intent: %+v", restoring)
 	}
-	conversationSwitchTestDrive(t, r.s, restoring.BatchID, map[string]string{"agy-chat": convswitch.Switched})
-	logical, err = r.d.LogicalConversation(ctx, "server", "agy-chat")
+	conversationSwitchTestDrive(t, r.s, restoring.BatchID, map[string]string{"main-chat": convswitch.Switched})
+	logical, err = r.d.LogicalConversation(ctx, "server", "main-chat")
 	if err != nil || logical == nil || logical.Epoch != 3 || len(logical.Segments) != 3 || len(visibleSegments(logical)) != 3 {
 		t.Fatalf("same-execution restore did not create a third retained segment: %+v, %v", logical, err)
 	}
@@ -242,45 +259,26 @@ func TestAutoFreshCompactionFailedSessionsChanged(t *testing.T) {
 	}
 }
 
-func TestConversationSwitchFreshSegmentRefusesBusyAndPendingInteraction(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		state func(*proto.Session)
-	}{
-		{"working", func(row *proto.Session) { row.Status, row.State = proto.StatusWorking, proto.StateWorking }},
-		{"pending interaction", func(row *proto.Session) {
-			row.Status, row.State, row.PendingInteractions = proto.StatusIdle, proto.StateNeedsYou, 1
-		}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			r := newConversationSwitchTestRig(t)
-			r.setTurn(proto.StatusIdle)
-			r.f.mu.Lock()
-			for i := range r.f.sessions["server"] {
-				if r.f.sessions["server"][i].SessionID == "busy-chat" {
-					test.state(&r.f.sessions["server"][i])
-				}
-			}
-			r.f.mu.Unlock()
-			const target = `"conversation_ids":["busy-chat"],"launcher":"sub","model":"old-model","effort":"medium"`
-			report := freshSegmentSwitchToolCall(t, r.s, `{`+target+`,"fresh_segment":true}`)
-			item := report.Items[0]
-			if report.BatchID != "" || item.Outcome != convswitch.Refused || item.Code != assistantwire.CodeConversationBusy || item.OperationID != "" {
-				t.Fatalf("non-idle fresh segment was not refused with busy: %+v", report)
-			}
-			if logical, err := r.d.LogicalConversation(context.Background(), "server", "busy-chat"); err != nil || logical != nil {
-				t.Fatalf("refused fresh segment changed the conversation: %+v, %v", logical, err)
-			}
-			if calls := conversationSwitchTestOperationCallsFor(r, "busy-chat"); len(calls) != 0 {
-				t.Fatalf("refused fresh segment reached the node: %+v", calls)
-			}
-
-			// The same busy conversation keeps the existing queued behavior when fresh_segment is omitted.
-			ordinary := freshSegmentSwitchToolCall(t, r.s, `{`+target+`}`)
-			if ordinary.BatchID == "" || ordinary.Items[0].Outcome != convswitch.Queued || ordinary.Items[0].FreshSegment {
-				t.Fatalf("ordinary busy switch no longer queues: %+v", ordinary)
-			}
-		})
+func TestConversationSwitchFreshSegmentRefusesPendingInteraction(t *testing.T) {
+	r := newConversationSwitchTestRig(t)
+	row, _ := r.s.session(t.Context(), "server", "busy-chat")
+	row.PendingInteractions = 1
+	r.f.setSessions("server", row)
+	const target = `"conversation_ids":["busy-chat"],"launcher":"sub","model":"old-model","effort":"medium"`
+	report := freshSegmentSwitchToolCall(t, r.s, `{`+target+`,"fresh_segment":true}`)
+	item := report.Items[0]
+	if report.BatchID != "" || item.Outcome != convswitch.Refused || item.Code != assistantwire.CodeConversationBusy || item.OperationID != "" {
+		t.Fatalf("pending interaction allowed a fresh segment: %+v", report)
+	}
+	if logical, err := r.d.LogicalConversation(t.Context(), "server", "busy-chat"); err != nil || logical != nil {
+		t.Fatalf("refused fresh segment changed the conversation: %+v, %v", logical, err)
+	}
+	if calls := conversationSwitchTestOperationCallsFor(r, "busy-chat"); len(calls) != 0 {
+		t.Fatalf("refused fresh segment reached the node: %+v", calls)
+	}
+	ordinary := freshSegmentSwitchToolCall(t, r.s, `{`+target+`}`)
+	if ordinary.BatchID == "" || ordinary.Items[0].Outcome != convswitch.Queued || ordinary.Items[0].FreshSegment {
+		t.Fatalf("ordinary busy switch no longer queues: %+v", ordinary)
 	}
 }
 

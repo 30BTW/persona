@@ -342,7 +342,7 @@ func (s *Component) PlanItem(ctx context.Context, state ConversationSwitchState,
 	if Pending(state, machine, id) {
 		return refuse("another batch switch is already queued or running")
 	}
-	if !row.Assistant || row.PaneID != "" || row.IsDeleted() {
+	if !row.Assistant || row.PaneID != "" || row.IsDeleted() || (item.FreshSegment && row.Archived) {
 		return refuse("not an available Assistant conversation")
 	}
 	c, err := st.LogicalConversation(ctx, machine, id)
@@ -369,17 +369,32 @@ func (s *Component) PlanItem(ctx context.Context, state ConversationSwitchState,
 	if require != nil && !s.host.Models().SameExecutionNow(ctx, item.Before, *require) {
 		return refuse("the conversation changed independently; its newer settings were left untouched")
 	}
-	if s.host.ConversationSwitchBusy(machine, id, row) {
-		if freshSegment {
-			item.Outcome, item.Code = Refused, assistantwire.CodeConversationBusy
-			item.Reason = s.host.Refusal(ctx, "busy").Error()
-		} else {
-			item.Outcome = Queued
-		}
-	} else {
-		item.Outcome = Ready
+	item.Outcome = s.readiness(&item, row)
+	if item.Outcome == Refused {
+		item.Code, item.Reason = assistantwire.CodeConversationBusy, s.host.Refusal(ctx, "busy").Error()
 	}
 	return item
+}
+
+// An explicit fresh segment can wait for the current turn, but cannot outlive
+// a pending decision. Recheck the same constraints when the queue wakes.
+func (s *Component) readiness(item *ConversationSwitchItem, row proto.Session) string {
+	blocked := s.host.ConversationSwitchBlocked(item.Machine, item.ConversationID, row, item.FreshSegment)
+	if item.FreshSegment {
+		if blocked || row.State == proto.StateNeedsYou || row.PendingSwitch != nil || row.State == proto.StateOffline || row.State == proto.StateUnknown {
+			return Refused
+		}
+		if row.Status == proto.StatusWorking || row.State == proto.StateWorking {
+			return Queued
+		}
+		if row.Status != proto.StatusIdle && row.Status != proto.StatusDone {
+			return Refused
+		}
+	}
+	if blocked || row.Status == proto.StatusWorking {
+		return Queued
+	}
+	return Ready
 }
 
 func checkConversationSwitchUnique(items []ConversationSwitchItem) error {
@@ -767,6 +782,19 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, st ports.Logi
 		item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the conversation changed independently; its newer settings were left untouched"
 		return true
 	}
+	if item.FreshSegment && batch.AutoFresh == nil {
+		if row.Archived || c != nil && (c.Deleted || c.Switch != nil) {
+			item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the conversation is no longer available for a fresh segment"
+			return true
+		}
+		switch s.readiness(item, row) {
+		case Queued:
+			return false
+		case Refused:
+			item.Outcome, item.Phase, item.Code, item.Reason = Refused, "rejected", assistantwire.CodeConversationBusy, s.host.Refusal(ctx, "busy").Error()
+			return true
+		}
+	}
 	permission := item.Target.PermissionMode
 	if batch.RestoreOf != "" && permission == "" {
 		permission = "default"
@@ -890,7 +918,7 @@ func conversationSwitchReportNote(batchID string, preview, settled bool, items [
 	}
 	if !settled {
 		if batchID != "" {
-			return fmt.Sprintf("Switch is still in progress (settled: false). Poll conversations_switch with batch_id %q until settled is true before confirming completion.", batchID)
+			return fmt.Sprintf("Switch is still in progress (settled: false). If this conversation is queued, finish this turn. Check batch_id %q for settled: true before confirming completion.", batchID)
 		}
 		return "Switch is still in progress (settled: false). Switching or queued items are not complete yet."
 	}

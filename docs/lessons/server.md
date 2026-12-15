@@ -242,6 +242,9 @@ never asked (`result=deadline took=0s sent=false`, the fallback running on an ex
   subqueries, i.e. init plans) and read the page as one index range scan; no estimate can make that re-run per row.
   Test the plan with `EXPLAIN (ANALYZE, FORMAT JSON)` on a conversation inserted after `ANALYZE`
   (`TestConversationItemsPlanStaysBoundedWithoutStatistics`): fresh statistics hide the bad plan.
+- For sparse timeline highlights (#32661), materializing the keys alone still allowed a nested-loop semi join to
+  scan them once per item. Drive the lookups from the filtered keys and include sequence and position with the item
+  ID so the sequence index can seek directly even before the planner knows the conversation's size.
 - A durable read made while a reader waits gets its own bound (`historyDurableReadTimeout`), shorter than the
   reader's: a slow database then falls back to the source with time left instead of spending the whole deadline.
 - Postgres' own log says which statement ate the time (`canceling statement due to user request` at the

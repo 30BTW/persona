@@ -45,7 +45,7 @@ func (fakeHost) ConfirmOutbound(context.Context, string, string, string, string,
 	return false, "", errNoFake
 }
 
-func (fakeHost) ConversationSwitchBusy(string, string, proto.Session) bool { return false }
+func (fakeHost) ConversationSwitchBlocked(string, string, proto.Session, bool) bool { return false }
 
 func (fakeHost) DirectionMachine(context.Context, string) string { return "" }
 

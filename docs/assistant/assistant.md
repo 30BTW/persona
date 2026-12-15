@@ -3869,9 +3869,11 @@ items. Each report also carries read-only `settled` (`true` once no item is `rea
 optional `note`, and each non-preview item exposes read-only `phase` projected from the underlying switch operation
 (`preparing`, `prepared`, `active`, `accepted`, `rejected`, `in_doubt`, or `accepted`/`rejected` for synchronously
 settled items). A forward request with `fresh_segment: true` explicitly selects the handoff path even when every execution
-dimension is unchanged, including on `agy`. It prepares an empty new segment under the same public conversation. A fresh
-item requires strict idleness: active or starting work, a blocked turn, background work, queued input, running
-compaction or a pending interaction returns `refused` with `code: "busy"` instead of entering the ordinary busy queue.
+dimension is unchanged, including on `agy`. It prepares an empty new segment under the same public conversation. An
+explicit request during a running turn queues until the turn ends. If the conversation requests its own rotation,
+it should finish the turn after reporting that the switch is queued. The batch checks again before starting the
+handoff. Starting work, a blocked turn, background work, queued input, running compaction or a pending interaction
+still returns `refused` with `code: "busy"`. Automatic rotations remain idle-only.
 The per-item intent is durable, so `restore_batch_id` also makes a real handoff segment toward the saved before-image
 rather than turning a same-execution restore into an in-place pick. Omitting `fresh_segment` preserves the ordinary
 classifier and queue behavior.

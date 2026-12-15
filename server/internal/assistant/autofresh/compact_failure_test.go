@@ -123,6 +123,9 @@ func (s refusalHost) Session(ctx context.Context, machine, sid string) (proto.Se
 func (s refusalHost) ExecutionNow(machine string, row proto.Session, c *db.LogicalConversation) models.ConversationExecution {
 	return s.h.ExecutionNow(machine, row, c)
 }
+func (s refusalHost) ConversationSwitchBlocked(_, _ string, _ proto.Session, fresh bool) bool {
+	return s.h.busy || fresh && s.h.question
+}
 func (s refusalHost) FallbacksLocked(_ context.Context, state *convswitch.ConversationSwitchState, now time.Time) bool {
 	return New(s.h).SettleLocked(state, now)
 }

@@ -273,16 +273,15 @@ func (s *Service) logicalRoleRequired(ctx context.Context, machine, id string) (
 }
 
 func (s *Service) conversationSwitchBusy(machine, id string, row proto.Session) bool {
-	if row.Starting || row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked || row.PendingInteractions > 0 ||
-		backgroundRunning(row) || len(row.Queued) > 0 || (row.Compaction != nil && row.Compaction.State == proto.CompactionRunning) {
-		return true
-	}
-	for _, ix := range s.pendingInteractions() {
-		if ix.SessionID == id && ix.MachineID == machine {
-			return true
-		}
-	}
-	return false
+	return row.Status == proto.StatusWorking || s.conversationSwitchBlocked(machine, id, row)
+}
+
+func (s *Service) conversationSwitchBlocked(machine, id string, row proto.Session) bool {
+	return row.Starting || row.Status == proto.StatusBlocked || row.PendingInteractions > 0 ||
+		backgroundRunning(row) || len(row.Queued) > 0 || row.Compaction.Running() ||
+		slices.ContainsFunc(s.pendingInteractions(), func(ix proto.Interaction) bool {
+			return ix.SessionID == id && ix.MachineID == machine
+		})
 }
 
 func (s *Service) beginLogicalSwitch(ctx context.Context, machine, id string, p logicalSwitchRequest) (any, error) {

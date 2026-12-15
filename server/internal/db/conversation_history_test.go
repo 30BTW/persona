@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -231,6 +232,54 @@ func TestConversationHistoryKeepsJSONToolBytesIncludingNUL(t *testing.T) {
 	}
 	if _, err := d.pool.Exec(ctx, `UPDATE conversation_items SET payload=$1`, []byte(strings.Repeat("x", conversationlog.MaxItemBytes+1))); err == nil {
 		t.Fatal("database did not enforce the payload ceiling")
+	}
+}
+
+func TestConversationHighlightsFilterAndFence(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	const answer = "yes\x00"
+	p := ConversationPage{MachineID: "box", SessionID: "chat", History: "h1", ThroughSeq: 10, Tail: true, Items: []proto.Item{
+		historyItem("z", 1, "Question"), historyItem("a", 1, "Same line"),
+		{ID: "ordinary", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Answer"},
+		{ID: "call", Seq: 2, Kind: proto.KindToolUse, ToolName: "Read", ToolUseID: "read"},
+		{ID: "output", Seq: 3, Kind: proto.KindToolResult, ToolUseID: "read", Text: strings.Repeat("x", 60000) + "\x00"},
+		{ID: "decision", Seq: 4, Kind: proto.KindToolUse, ToolName: "mcp__persona__ask_user", ToolUseID: "ask"},
+		{ID: "answer", Seq: 5, Kind: proto.KindToolResult, ToolUseID: "ask", Text: answer},
+		{ID: "pending", Seq: 6, Kind: proto.KindToolUse, ToolName: "Write", ToolUseID: "write"},
+		{ID: "star", Seq: 7, Kind: proto.KindToolResult, ToolUseID: "read"},
+		{ID: "wake", Seq: 8, Kind: proto.KindNotice, Wake: true},
+		{ID: "promotion", Seq: 9, Kind: proto.KindNotice, SupervisionUser: true},
+		historyItem("later", 10, "Outside the window"),
+	}}
+	if err := d.PutConversationPage(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.pool.Query(ctx, conversationHighlightsQuery, "box", "chat", 9, []string{"%ask_user"}, []string{"write"}, []string{"star"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		row, err := scanConversationItem(rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, row.Item.ID)
+		if row.Item.ID == "answer" && row.Item.Text != answer {
+			t.Fatalf("decision result changed: %q", row.Item.Text)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"z", "a", "decision", "answer", "pending", "star", "wake", "promotion"}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("candidates = %v, want %v", ids, want)
+	}
+	if _, err := d.ConversationHighlights(ctx, "box", "chat", "stale", 9, nil, nil); !errors.Is(err, ErrConversationHistoryChanged) {
+		t.Fatalf("wrong generation: %v", err)
 	}
 }
 

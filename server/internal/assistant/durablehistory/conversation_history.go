@@ -722,6 +722,15 @@ func (c *Component) historyPage(ctx context.Context, st PageStore, h *db.Convers
 	return out, coveragePartial, payloadIncomplete, err == nil
 }
 
+type compactInputIndex interface {
+	Add([]proto.Item)
+	Index(string) proto.UserInputIndex
+}
+
+type highlightStore interface {
+	ConversationHighlights(context.Context, string, string, string, int, []string, []string) (proto.UserInputIndex, error)
+}
+
 // historyUserInputs serves user_inputs=1 directly from durable conversation_items
 // when [0, end] is completely covered, fresh against the live session revision,
 // and every item that affects the projection retains its semantic fields.
@@ -749,18 +758,31 @@ func (s *Component) historyUserInputs(ctx context.Context, st PageStore, h *db.C
 	if !conversationlog.Covers(h.Coverage, 0, end) {
 		return nil, false
 	}
+	read, cancel := s.DurableRead(ctx)
+	defer cancel()
+	if projected, ok := st.(highlightStore); ok && p.MetaOnly && p.Highlights {
+		index, err := projected.ConversationHighlights(read, h.MachineID, h.SessionID, h.History, end, p.PendingToolUseIDs, p.StarredItemIDs)
+		if err != nil {
+			s.historyDurableReadFailed(ctx, read, h, "user inputs", err)
+			return nil, false
+		}
+		out, err := json.Marshal(index)
+		return out, err == nil
+	}
 	const (
 		batchLimit = 5000
 		maxBatches = 20
 	)
-	var (
-		compact    transcript.CompactInputIndex
-		all        []proto.Item
-		useCompact = p.MetaOnly && !p.Highlights
-	)
+	var compact compactInputIndex
+	if p.MetaOnly {
+		if p.Highlights {
+			compact = transcript.NewCompactHighlightIndex(p.PendingToolUseIDs, p.StarredItemIDs)
+		} else {
+			compact = &transcript.CompactInputIndex{}
+		}
+	}
+	var all []proto.Item
 	after := 0
-	read, cancel := s.DurableRead(ctx) // one bound for every batch: the reader waits for all of them
-	defer cancel()
 	for batch := 0; after < end; batch++ {
 		if batch >= maxBatches {
 			return nil, false
@@ -775,15 +797,12 @@ func (s *Component) historyUserInputs(ctx context.Context, st PageStore, h *db.C
 		}
 		chunk := make([]proto.Item, 0, len(rows))
 		for _, row := range rows {
-			if row.Item.Fold != nil {
-				return nil, false
-			}
-			if !row.Complete && !userInputRowSafe(row, useCompact) {
+			if !db.UserInputRowSafe(row, p.MetaOnly && !p.Highlights) {
 				return nil, false
 			}
 			chunk = append(chunk, row.Item)
 		}
-		if useCompact {
+		if compact != nil {
 			compact.Add(chunk)
 		} else {
 			all = append(all, chunk...)
@@ -799,10 +818,10 @@ func (s *Component) historyUserInputs(ctx context.Context, st PageStore, h *db.C
 	}
 	var index proto.UserInputIndex
 	switch {
-	case useCompact:
+	case compact != nil:
 		index = compact.Index(h.History)
 	case p.Highlights:
-		positions := transcript.UserInputPositionsWithHighlights(all, p.MetaOnly, p.PendingToolUseIDs, p.StarredItemIDs)
+		positions := transcript.UserInputPositionsWithHighlights(all, false, p.PendingToolUseIDs, p.StarredItemIDs)
 		if positions == nil {
 			positions = []proto.UserInputPosition{}
 		}
@@ -816,23 +835,6 @@ func (s *Component) historyUserInputs(ctx context.Context, st PageStore, h *db.C
 	}
 	out, err := json.Marshal(index)
 	return out, err == nil
-}
-
-// userInputRowSafe reports whether an incomplete durable row still preserves every
-// field required by CompactInputIndex (meta_only) or UserInputPositions (full).
-func userInputRowSafe(row conversationlog.Item, metaOnly bool) bool {
-	it := row.Item
-	lazyImageOnly := it.Kind == proto.KindImage && it.FullSize == 0 && row.SourceBytes <= conversationlog.MaxItemBytes
-	if it.Role == "user" && (it.Kind == proto.KindText || it.Kind == proto.KindImage) && it.ToolUseID == "" {
-		return lazyImageOnly
-	}
-	if metaOnly {
-		return true
-	}
-	if it.Role == "assistant" && it.Kind == proto.KindText && it.ToolUseID == "" {
-		return false
-	}
-	return true
 }
 
 // Remember stores only coverage the source page proves. No content-equality deduplication.
