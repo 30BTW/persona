@@ -64,3 +64,86 @@ describe("Tab in an open menu", () => {
     expect(document.activeElement).toBe(button);
   });
 });
+
+describe("Menu active descendant", () => {
+  const items = (): React.ComponentProps<typeof Menu>["items"] => [
+    { key: "copy", label: "Copy", onSelect: () => {} },
+    { key: "locked", label: "Locked", disabled: true, onSelect: () => {} },
+    { key: "move", label: "Move", onSelect: () => {} },
+  ];
+  const rows = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const menu = () => document.querySelector<HTMLElement>('[role="menu"]')!;
+
+  it("moves the focus into the menu and names the highlighted row on its panel", () => {
+    act(() => root.render(<Menu anchor={button} onClose={() => {}} items={items()} />));
+    const ids = rows().map((row) => row.id);
+    expect(ids.every(Boolean)).toBe(true);
+    expect(new Set(ids).size).toBe(3);
+    // a plain button cannot carry aria-activedescendant, so the menu panel takes the focus and names the row
+    expect(button.getAttribute("aria-activedescendant")).toBeNull();
+    expect(document.activeElement).toBe(menu());
+    expect(menu().getAttribute("aria-activedescendant")).toBeNull();
+
+    key("ArrowDown");
+    expect(document.activeElement).toBe(menu());
+    expect(button.getAttribute("aria-activedescendant")).toBeNull();
+    expect(menu().getAttribute("aria-activedescendant")).toBe(ids[0]);
+
+    key("ArrowDown");
+    expect(rows()[2].id).toBe(ids[2]);
+    expect(button.getAttribute("aria-activedescendant")).toBeNull();
+    expect(menu().getAttribute("aria-activedescendant")).toBe(ids[2]);
+    expect(document.activeElement).toBe(menu());
+
+    key("ArrowUp");
+    expect(menu().getAttribute("aria-activedescendant")).toBe(ids[0]);
+    act(() => root.render(<Menu anchor={button} onClose={() => {}} items={items()} />));
+    expect(rows()[0].id).toBe(ids[0]);
+    expect(menu().getAttribute("aria-activedescendant")).toBe(ids[0]);
+  });
+
+  it("moves the focus to a newly mounted submenu and names its row there", () => {
+    act(() => root.render(<Menu anchor={button} onClose={() => {}} items={[{ key: "more", label: "More", children: [{ key: "child", label: "Child", onSelect: () => {} }], onSelect: () => {} }]} />));
+    key("ArrowDown");
+    key("ArrowRight");
+    const panels = [...document.querySelectorAll<HTMLElement>('[role="menu"]')];
+    const child = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) => row.textContent === "Child")!;
+    expect(panels).toHaveLength(2);
+    expect(child.id).not.toBe("");
+    expect(panels[1].getAttribute("aria-activedescendant")).toBe(child.id);
+    expect(document.activeElement).toBe(panels[1]);
+    expect(button.getAttribute("aria-activedescendant")).toBeNull();
+  });
+
+  it("returns the focus to its button when a key closes it", () => {
+    act(() => root.render(<Open />));
+    key("ArrowDown");
+    expect(document.activeElement?.getAttribute("role")).toBe("menu");
+    key("Escape");
+    expect(document.querySelector("[data-menu]")).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("keeps a typing field's focus and names the row on it", () => {
+    const field = document.createElement("input");
+    field.setAttribute("role", "combobox");
+    document.body.append(field);
+    field.focus();
+    try {
+      act(() => root.render(<Menu anchor={field} onClose={() => {}} items={items()} />));
+      const ids = rows().map((row) => row.id);
+      expect(document.activeElement).toBe(field);
+      expect(field.getAttribute("aria-activedescendant")).toBeNull();
+
+      key("ArrowDown");
+      expect(document.activeElement).toBe(field);
+      expect(field.getAttribute("aria-activedescendant")).toBe(ids[0]);
+
+      // the field's own value comes back when the menu closes
+      act(() => root.render(null));
+      expect(field.getAttribute("aria-activedescendant")).toBeNull();
+    } finally {
+      field.remove();
+    }
+  });
+});

@@ -2,7 +2,7 @@
 // a reply actually contains a ```persona-view / ```persona-card block or a feed mounts a LiveCard. Keeping this module
 // and its static imports (lib/assistant-view.ts, lib/assistant-html.ts, views/extensions/view-sections-lazy.tsx) out of
 // the cold first screen reduces first-screen bytes without adding anything to IDLE_TIER_BUDGET.
-import { lazy, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { assistantView, cardText } from "../lib/assistant-view";
 import { assistantCardSummary, blockKey, blockOf, cardKnown, cardTooLarge, checkCard } from "../lib/assistant-blocks";
 import { hasHtml, HTML_BRIDGE_FEATURE } from "../lib/assistant-html";
@@ -26,6 +26,7 @@ import { PinnedCardLook } from "../views/extensions/pinned-look";
 import { t } from "../i18n";
 import { CardConversation, CardExportMode, CardItem, HtmlRuntime, openTargetOf, VIEWS_FEATURE, type AssistantCardProps } from "./AssistantCard";
 import { CardDisplayModal, effectiveCardDisplayMode, type CardDisplayMode } from "./CardDisplayModal";
+import { useReplacementFocus } from "./modal-background";
 import { Button, cx, Dialog, toast } from "./atoms";
 import { Icon } from "./icons";
 import "./intelligent-card.css";
@@ -318,6 +319,8 @@ export function CardBody({
     return () => window.removeEventListener("resize", onResize);
   }, []);
   const displayMode = effectiveCardDisplayMode(requestedMode, viewportWidth);
+  const opener = useRef<HTMLButtonElement>(null);
+  useReplacementFocus(displayMode !== "inline", opener);
 
   const actions = useMemo(() => cardActions(raw), [raw]);
   // the pages still there in this version (an update may take one away): the stack keeps what still reads
@@ -540,7 +543,7 @@ export function CardBody({
                 <Button tone="quiet" onClick={() => setRequestedMode("side_panel")} className="hidden h-6 shrink-0 px-1.5 text-submeta sm:inline-flex">
                   {t("ui-htmlcard.mode_side_panel")}
                 </Button>
-                <Button tone="quiet" onClick={() => setRequestedMode("fullscreen")} className="h-6 shrink-0 px-1.5 text-submeta">
+                <Button ref={opener} tone="quiet" onClick={() => setRequestedMode("fullscreen")} className="h-6 shrink-0 px-1.5 text-submeta">
                   {t("ui-htmlcard.mode_fullscreen")}
                 </Button>
               </>
@@ -568,7 +571,7 @@ export function CardBody({
                       <button type="button" onClick={() => setRequestedMode("side_panel")} className="p-v14-mode-btn hidden sm:inline-flex">
                         {t("ui-htmlcard.mode_side_panel")}
                       </button>
-                      <button type="button" onClick={() => setRequestedMode("fullscreen")} className="p-v14-mode-btn">
+                      <button ref={opener} type="button" onClick={() => setRequestedMode("fullscreen")} className="p-v14-mode-btn">
                         {t("ui-htmlcard.mode_fullscreen")}
                       </button>
                     </div>
