@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Meeting recording strings in Japanese (#4051, docs/apple/recording.md). -->
+<resources>
+    <string name="knowledge_ui_record_action">録音</string>
+    <string name="knowledge_ui_record_meeting_subtitle">会議を録音し、Persona に議事録を作成してもらいます</string>
+    <string name="knowledge_ui_record_shortcut_long">会議を録音</string>
+    <string name="knowledge_ui_record_tile_idle">会議の録音を開始</string>
+    <string name="knowledge_ui_record_tile_active">録音中 · %1$s</string>
+    <string name="knowledge_ui_record_live_status">会議を録音中</string>
+    <string name="knowledge_ui_record_finalizing_status">録音を保存しています…</string>
+    <string name="knowledge_ui_record_completed_status">録音を保存しました</string>
+    <string name="knowledge_ui_record_stop">録音を停止</string>
+    <string name="knowledge_ui_record_bookmark">ブックマーク</string>
+    <string name="knowledge_ui_record_open_minutes">議事録を見る</string>
+    <string name="knowledge_ui_record_dismiss">完了</string>
+    <string name="knowledge_ui_record_retry_upload">同期を再試行</string>
+    <string name="knowledge_ui_record_delete_local">削除</string>
+    <string name="knowledge_ui_record_default_title">会議 · %1$s</string>
+    <string name="knowledge_ui_record_privacy_hub">音声は文字起こしのため Persona サーバーに設定された音声サービスへ送信されます。議事録の作成後にサーバー側の音声は削除され、端末内の音声は自動整理または手動削除まで保持されます。</string>
+    <string name="knowledge_ui_record_sync_uploading">音声を同期中（%1$d/%2$d セグメント）</string>
+    <string name="knowledge_ui_record_sync_uploaded">%1$d セグメントをナレッジへ同期済み</string>
+    <string name="knowledge_ui_record_sync_waiting">同期待機中（端末に %1$d セグメント保存済み）</string>
+    <string name="knowledge_ui_record_sync_starting">Persona サーバーへ接続中…</string>
+    <string name="knowledge_ui_record_sync_hub_unavailable">サーバーの文字起こし機能が利用できないため、音声は端末に保存されています。</string>
+    <string name="knowledge_ui_record_sync_paused_tag">同期を一時停止</string>
+    <string name="knowledge_ui_record_sync_paused_disabled">Persona サーバーでナレッジが無効のため同期を一時停止しています。録音は端末に残ります。</string>
+    <string name="knowledge_ui_record_sync_paused_readonly">Persona サーバーのナレッジが読み取り専用のため同期を一時停止しています。録音は端末に残ります。</string>
+    <string name="knowledge_ui_record_sync_paused_auth">同期を再開するには Persona サーバーへ再度接続してください。</string>
+    <string name="knowledge_ui_record_sync_failed">現在は同期できません。端末に保存され、自動で再試行します。</string>
+    <string name="knowledge_ui_record_completed_ready">ナレッジへアップロードしました。Persona サーバーが文字起こしと議事録を作成しています。</string>
+    <string name="knowledge_ui_record_completed_pending">端末に保存しました。同期が完了すると議事録が作成されます。</string>
+    <string name="knowledge_ui_record_permission_denied">会議を録音するにはマイクの権限が必要です。開始するには権限を許可してください。</string>
+    <string name="knowledge_ui_record_permission_retry">マイクを許可</string>
+    <string name="knowledge_ui_record_permission_settings">設定を開く</string>
+    <string name="knowledge_ui_record_audio_focus_lost">通話や他の音声セッションがマイクを使用したため、録音を保存して停止しました。</string>
+    <string name="knowledge_ui_record_audio_focus_busy">別の通話または音声セッションがマイクを使用中です。</string>
+    <string name="knowledge_ui_record_capture_failed">マイクを開けませんでした。しばらくしてからもう一度お試しください。</string>
+    <string name="knowledge_ui_record_module_off">この Persona サーバーでは会議録音がオフになっています。</string>
+    <string name="knowledge_ui_record_channel_name">会議の録音</string>
+    <string name="knowledge_ui_record_channel_description">会議の録音状況とすばやく停止できる操作を表示します。</string>
+    <string name="knowledge_ui_record_notification_title">会議を録音中</string>
+    <string name="knowledge_ui_record_notification_text">%1$s · %2$s</string>
+    <string name="knowledge_ui_record_local_section">この端末内</string>
+    <string name="knowledge_ui_record_recovered_note">予期しない中断の前に完了していた音声セグメントを復元しました。</string>
+    <string name="knowledge_ui_record_bookmarks_count">ブックマーク %1$d 件</string>
+</resources>

@@ -59,7 +59,10 @@ internal class KnowledgeViewModel(
     edits: StateFlow<Int> = KnowledgeEdits.revision,
     initialKind: KnowledgeKind = KnowledgeKind.Projects,
 ) : ViewModel() {
-    private val filter = MutableStateFlow(KnowledgeFilter(kind = initialKind))
+    // Recordings live under Meetings; normalize deep links such as persona://kb/recordings to that unified list.
+    private val filter = MutableStateFlow(
+        KnowledgeFilter(kind = if (initialKind == KnowledgeKind.Recordings) KnowledgeKind.Meetings else initialKind),
+    )
     /** Names of the entries lists have shown, per pairing: search hits carry little more than an id. */
     private val names = mutableMapOf<String, KnowledgeEntry>()
     private var namesScope: HubScope? = null

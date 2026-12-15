@@ -358,6 +358,33 @@ interface KnowledgeRepository {
     /** Switches Persona's live attendance role (`PUT /api/v1/recordings/{id}/attendance`, #28521). */
     suspend fun setMeetingAttendance(id: String, role: MeetingAttendanceRole): MeetingLiveRoomState =
         throw UnsupportedOperationException("Meeting attendance unavailable")
+
+    /** Creates or replaces a phone recording's state on the hub (`PUT /api/v1/recordings/{id}`, #4051). */
+    suspend fun putRecording(id: String, upload: RecordingUploadRequest): RecordingPutResponse =
+        throw UnsupportedOperationException("Recording upload unavailable")
+
+    /**
+     * Uploads raw 16 kHz mono PCM16 audio for a hub-transcribed meeting recording at offset [atSeconds]
+     * (`PUT /api/v1/recordings/{id}/audio?at=`, #4051). Returns the remaining missing spans.
+     */
+    suspend fun putRecordingAudio(id: String, atSeconds: Double, pcm16Bytes: ByteArray): RecordingAudioPutResponse =
+        throw UnsupportedOperationException("Recording audio upload unavailable")
+
+    /** Appends transcript segments by position (`POST /api/v1/recordings/{id}/segments`). */
+    suspend fun appendRecordingSegments(id: String, append: RecordingSegmentsAppendRequest): RecordingSegmentsAppendResponse =
+        throw UnsupportedOperationException("Recording segments append unavailable")
+
+    /** Reads recording sync reconciliation state and retention windows (`GET /api/v1/recordings`). */
+    suspend fun recordingStates(): RecordingSyncStateResponse =
+        throw UnsupportedOperationException("Recording sync unavailable")
+
+    /** Deletes a recording from the hub and leaves a tombstone (`DELETE /api/v1/recordings/{id}`). */
+    suspend fun deleteRecording(id: String): Boolean =
+        throw UnsupportedOperationException("Recording delete unavailable")
+
+    /** Requests the hub to stop an active meeting recording (`POST /api/v1/recordings/{id}/stop`). */
+    suspend fun stopRecording(id: String): RecordingStopResponse =
+        throw UnsupportedOperationException("Recording stop unavailable")
 }
 
 /** The composition root clears this before disposing a pairing's HTTP client. */
