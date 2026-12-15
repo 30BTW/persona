@@ -163,3 +163,124 @@ func TestSupervisorRoutes(t *testing.T) {
 		request("PUT", path, assign, 409)
 	})
 }
+
+func TestSpaceSupervisorReadonlyReview(t *testing.T) {
+	base := os.Getenv("PERSONA_TEST_DATABASE_URL")
+	if base == "" {
+		t.Skip("database fixture unavailable")
+	}
+	const (
+		member    = "example-member"
+		lead      = "example-lead"
+		main      = "main-0000-0000"
+		space     = "example-space"
+		worker    = "example-worker"
+		todo      = "todo_example_review"
+		plan      = "plan_example_review"
+		criterion = "Compare the totals"
+	)
+	for _, tc := range []struct {
+		name, origin, audience string
+		accept                 bool
+	}{
+		{"adopted member task", member, "", true},
+		{"explicit human delivery", member, db.AudienceHuman, false},
+		{"delegated main task", main, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			url, release, err := dbtest.Own(ctx, base)
+			check(err)
+			defer release()
+			store, err := db.Open(ctx, url, db.ManagerSet)
+			check(err)
+			defer store.Close()
+			check(store.PutSetting(ctx, "assistant", assistant.Settings{MachineID: "server", Main: main}))
+			check(store.PutSetting(ctx, "assistant.titles", map[string]any{lead: map[string]string{"title": "Example\nsupervisor"}}))
+			check(store.InsertTrack(ctx, db.Track{Slug: space, Title: "Example space", Kind: "orchestration", Template: "space"}))
+			check(store.NoteConversationSpaces(ctx, []db.ConversationSpace{
+				{MachineID: "server", SessionID: lead, Space: space},
+				{MachineID: "server", SessionID: member, Space: space},
+				{MachineID: "server", SessionID: main, Space: ""},
+			}))
+			hub := newDispatchSpyHub()
+			for _, id := range []string{member, lead} {
+				hub.sessions = append(hub.sessions, proto.Session{MachineID: "server", SessionID: id, Space: space, Assistant: true, Status: proto.StatusIdle})
+			}
+			now := time.Now().UTC().Add(-time.Minute)
+			hub.sessions = append(hub.sessions, proto.Session{MachineID: "server", SessionID: worker, Space: space, Agent: "claude", Cwd: "/example", Status: proto.StatusDone, UpdatedAt: now})
+			service := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }})
+			// Seed a started assignment so review must resolve its execution binding after transfer.
+			tasks, err := json.Marshal([]assistant.PlanTask{{Title: criterion, TodoID: todo, Machine: "server", Readonly: true, UserRequested: true, Audience: tc.audience}})
+			check(err)
+			check(store.CreateTaskPlan(ctx, db.TaskPlanRow{ID: plan, Conversation: tc.origin, State: "started", Tasks: tasks, CreatedAt: now, UpdatedAt: now}))
+			check(store.CreateTodo(ctx, db.TodoRow{ID: todo, Title: criterion, Origin: tc.origin, PlanID: plan, Audience: tc.audience, CreatedAt: now, UpdatedAt: now}))
+			_, err = store.LinkTodoAgent(ctx, todo, "server", worker, criterion, "/example", "claude", "", now)
+			check(err)
+			supervisor := tc.origin
+			if tc.origin == main {
+				supervisor = lead // Exercise an existing cross-space assignment.
+			}
+			check(store.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: todo, Supervisor: supervisor, SupervisorSource: "plan", DoneWhen: []string{criterion}, UpdatedAt: now}))
+			role := func(id string) string {
+				t.Helper()
+				text := service.Context(ctx, assistant.ContextParams{MachineID: "server", SessionID: id}).Text
+				_, rest, ok := strings.Cut(text, "\n- 角色：")
+				if !ok || strings.Contains(text, main) {
+					t.Fatalf("unexpected space context: %q", text)
+				}
+				line, _, _ := strings.Cut(rest, "\n")
+				return line
+			}
+			if got := role(member); !strings.Contains(got, "暂无空间主管") {
+				t.Fatal(got)
+			}
+			w := serveReq(service, "full", "PUT", "/api/v1/assistant/spaces/"+space+"/supervisor", `{"conversation_id":"example-lead"}`)
+			if w.Code != 200 {
+				t.Fatalf("appoint: %d %s", w.Code, w.Body.String())
+			}
+			if got := role(lead); !strings.HasPrefix(got, "本空间主管") || strings.Contains(got, lead) {
+				t.Fatal(got)
+			}
+			if got := role(member); !strings.Contains(got, "Example supervisor") || !strings.Contains(got, lead) {
+				t.Fatal(got)
+			}
+			call := func(name string, args map[string]any) proto.ToolResult {
+				t.Helper()
+				raw, err := json.Marshal(args)
+				check(err)
+				return service.Tool(ctx, assistant.ToolCall{Name: name, MachineID: "server", SessionID: lead, Arguments: raw})
+			}
+			if tc.origin == member {
+				if r := call("agent_supervise", map[string]any{"machine": "server", "session_id": worker}); r.IsError {
+					t.Fatalf("adopt: %+v", r)
+				}
+			}
+			rows, err := store.ListTodoSupervision(ctx)
+			check(err)
+			if len(rows) != 1 || rows[0].Supervisor != lead {
+				t.Fatalf("unexpected supervision: %+v", rows)
+			}
+			const evidence = "Both totals equal 42."
+			r := call("task_review", map[string]any{"todo_id": todo, "verdict": "accepted", "reason": evidence,
+				"checks": []assistantwire.ReviewCheck{{Criterion: criterion, Met: true, Evidence: evidence}}})
+			row, err := store.GetTodo(ctx, todo)
+			check(err)
+			if row == nil || row.Origin != tc.origin || row.Audience != tc.audience || (row.DoneAt != nil) != tc.accept || r.IsError == tc.accept {
+				t.Fatalf("review: %+v, task: %+v", r, row)
+			}
+			if tc.accept && row.DoneBy != db.DoneByReview {
+				t.Fatalf("expected a completed review, got %q", row.DoneBy)
+			}
+			if !tc.accept && (len(r.Content) == 0 || !strings.Contains(r.Content[0].Text, "the owner needs this task's result")) {
+				t.Fatalf("unexpected refusal: %+v", r)
+			}
+		})
+	}
+}

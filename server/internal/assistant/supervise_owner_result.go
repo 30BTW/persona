@@ -19,22 +19,12 @@ import (
 )
 
 const (
-	// ownerResultWakeSearchLimit bounds candidate rows fetched per segment when
-	// locating a task result wake older than the recent 32-turn tail.
-	ownerResultWakeSearchLimit = 32
-	// ownerResultWakeMaxCandidates caps how many matching historical wakes we
-	// verify via forward window reads within ownerResultDelivery's 10s budget.
+	// Bound the historical wake search and page reads within the delivery timeout.
+	ownerResultWakeSearchLimit   = 32
 	ownerResultWakeMaxCandidates = 4
-	// ownerResultRoundMaxPages caps forward pages read to assemble one targeted
-	// supervision round (4 * 500 = 2000 items, matching a turns page limit).
-	ownerResultRoundMaxPages = 4
-	// ownerResultFallbackMaxPages caps additional backward pages scanned when
-	// durable history cannot cover the older range (non-durable or unsynced
-	// sessions), keeping total RPC cost bounded inside the 10s budget.
-	ownerResultFallbackMaxPages = 16
-	// ownerResultTimestampSkew tolerates small backward clock steps on the
-	// supervisor machine before cutting off backward pagination prior to after.
-	ownerResultTimestampSkew = 5 * time.Minute
+	ownerResultRoundMaxPages     = 4               // Up to 2,000 items in one supervision round.
+	ownerResultFallbackMaxPages  = 16              // Older history without durable coverage.
+	ownerResultTimestampSkew     = 5 * time.Minute // Allow small backward clock steps.
 )
 
 type ownerResultWakeSearchStore interface {
@@ -120,7 +110,19 @@ func (s *Service) checkOwnerResultBeforeAccept(ctx context.Context, self string,
 	if t.Audience == db.AudienceAutonomous {
 		return nil, nil
 	}
-	if space, inSpace := s.selfSpace(ctx, self); reviewgate.CanCloseSpaceReadonlyResult(space, inSpace, self == t.Origin, p.Tasks[i].Readonly, in.Reason, in.Note) {
+	space, inSpace := s.selfSpace(ctx, self)
+	origin, assigned, human := self == t.Origin, supervisorOf(t) == self, t.Audience == db.AudienceHuman
+	var originSpace string
+	var active, known bool
+	if !origin && assigned && !human && inSpace && space != "" && t.Origin != "" {
+		seat, ok := s.activeSupervisor(ctx, self)
+		active = ok && seat.IsSpace() && seat.Space == space
+		if active {
+			originSpace, known = s.conversationSpace(ctx, t.Origin)
+		}
+	}
+	if reviewgate.CanCloseSpaceGovernedReadonlyResult(space, inSpace, origin, active, assigned,
+		originSpace, known, p.Tasks[i].Readonly, human, in.Reason, in.Note) {
 		return nil, nil
 	}
 	delivery := s.ownerResultDelivery(ctx, self, t, in)
@@ -138,10 +140,7 @@ func (s *Service) ownerResultDelivery(ctx context.Context, self string, t Todo, 
 	defer cancel()
 	delivery := &ownerResultDelivery{task: t, work: s.taskStretch(t)}
 	if heard, _ := s.turnStartHeard(t.ID); heard && !s.ownerResultCompactTail(ctx, t) {
-		// The last stopped row predates a start the hub has already heard. That
-		// start is a real new stretch unless the worker page's tail is only the
-		// runtime compaction fragment of the already judged result turn; a genuine
-		// resume still blocks the bare accept.
+		// A later start invalidates the stopped row unless it only compacted the judged turn.
 		return nil
 	}
 	turn, _ := s.turnOf(ctx, t.ID)

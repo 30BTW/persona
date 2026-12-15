@@ -60,7 +60,7 @@ func (s *Service) Context(ctx context.Context, p ContextParams) ContextResult {
 			// a conversation in a track other than the main space: its own short context, not the snapshot (space_context.go)
 			text := ""
 			if track != "" {
-				text = s.spaceContext(ctx, track)
+				text = s.spaceContext(ctx, track, p.SessionID)
 				if text != "" {
 					text = s.withStandingMemoryWith(ctx, p.MachineID, p.SessionID, text, dedup)
 					text = appendSnapshotSection(text, s.entityMemorySectionWith(ctx, p.MachineID, p.SessionID, p.Query, dedup))

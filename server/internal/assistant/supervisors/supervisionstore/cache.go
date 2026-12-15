@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors"
 	a "github.com/nwverse/persona/server/internal/assistant/supervisors/supervisorsadapt"
+	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 type Record a.Record
@@ -205,6 +206,18 @@ func (d Directory) SpaceSupervisorOf(ctx context.Context, slug string) (Record, 
 	s, _ := d.read(ctx)
 	v, ok := s.bySpace[slug]
 	return clone(v), ok
+}
+
+// SpaceContextRole exposes only this space's active seat. A new session without an ID is a member.
+func (d Directory) SpaceContextRole(ctx context.Context, slug, sessionID string) (role, supervisorID, supervisorName string) {
+	seat, ok := d.SpaceSupervisorOf(ctx, slug)
+	if !ok {
+		return prompts.SpaceRoleMember, "", ""
+	}
+	if sessionID != "" && seat.ID == sessionID {
+		return prompts.SpaceRoleSupervisor, "", ""
+	}
+	return prompts.SpaceRoleMember, seat.ID, seat.Name
 }
 
 func (d Directory) ActiveSupervisors(ctx context.Context) ([]Record, error) {
