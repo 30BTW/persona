@@ -26,6 +26,17 @@ type FeedNoticeBody struct {
 	Text string `json:"text"`
 }
 
+// FeedReportBody is the payload of a supervisor's task report.
+type FeedReportBody struct {
+	Kind     string   `json:"kind"`
+	Text     string   `json:"text"`
+	Evidence []string `json:"evidence,omitempty"`
+	Step     int      `json:"step,omitempty"`
+	Steps    int      `json:"steps,omitempty"`
+	// Later marks a question deferred without waking the supervisor.
+	Later bool `json:"later,omitempty"`
+}
+
 // FeedAnsweredBody is the body of a line of kind "answered", the conversation's record of a task's card the user dealt
 // with (internal/assistant/cardanswer.FeedBody writes it): a line for the collapsed row, and every question with its
 // answer in full for when the row is opened (#1231). Question and Answer stay one clipped line each: older apps draw

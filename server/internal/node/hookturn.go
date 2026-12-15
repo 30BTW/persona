@@ -1,11 +1,11 @@
 package node
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
 // Turn state from Persona's own hooks (docs/protocol/agent-states.md "Hook turn signals").
@@ -246,14 +246,7 @@ func judgeHookTurn(s hookSignals) hookVerdict {
 // stopSignature identifies the reply a Stop ended the turn with ("" for none): the hub does not push the same
 // completion twice (hub/machine.go, stopSig). Only a hash leaves the hook handler for it; the text itself goes
 // as the snippet it always did.
-func stopSignature(reply string) string {
-	reply = strings.TrimSpace(reply)
-	if reply == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(reply))
-	return hex.EncodeToString(sum[:8])
-}
+var stopSignature = nodekit.StopSignature
 
 // sameProcess says whether pid is still the process that was seen with that start. Where the start is known it is the
 // check against a reused pid (a different program with the old number); otherwise only whether the pid is alive.

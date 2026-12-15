@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/larkgateport"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/readonlyguard"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -32,7 +33,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/toolfold"
 	"github.com/nwverse/persona/server/internal/toolschema"
-	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
 	"github.com/nwverse/persona/server/internal/writeboundary"
 )
@@ -1237,42 +1237,13 @@ func hookEventParams(in hookInput, stopSig string, reportOnly bool) map[string]a
 		p["report_only"] = true
 	}
 	if in.HookEventName == "UserPromptSubmit" {
-		p["prompt_source"] = promptSource(in.Prompt) // never the prompt itself: the apps see the event too
+		p["prompt_source"] = nodekit.HookPromptSource(in.Prompt) // never the prompt itself: the apps see the event too
 	}
 	return p
 }
 
-// promptSource says who a UserPromptSubmit's prompt is from, for the manager (a meeting's batch is not the user's own
-// message: docs/assistant/meeting-minutes.md "Feeding the attending session"): the kind of message source it carries
-// (meeting, conversation, task…), "notification" for a background task reporting back, "side_conversation" for an
-// unrelated agent_send wrapped by RenderSideConversation, else "user".
-func promptSource(prompt string) string {
-	if inner, ok := transcript.WholePaste(prompt); ok {
-		// A long prompt reaches the hook as Claude Code's paste: a script's or a relay's send is all paste, so its
-		// source block is read inside it (#26605). Never past words typed around a paste: those stay the owner's.
-		prompt = inner
-	}
-	if src := prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: prompt}); src != nil && src.Kind != "" {
-		return src.Kind
-	}
-	if strings.Contains(prompt, "<task-notification>") {
-		return "notification"
-	}
-	if prompts.IsSideConversation(prompt) {
-		return proto.SourceSideConversation
-	}
-	return "user"
-}
-
-// reportedEvent: what a global report-only hook (globalhooks.go) may tell the hub; the tools are the cards.
 func reportedEvent(in hookInput) bool {
-	switch in.HookEventName {
-	case "SessionStart", "UserPromptSubmit", "Stop", "Notification":
-		return true
-	case "PreToolUse", "PostToolUse":
-		return in.ToolName == "AskUserQuestion" || in.ToolName == "ExitPlanMode"
-	}
-	return false
+	return nodekit.ReportedHookEvent(in.HookEventName, in.ToolName)
 }
 
 // takesReport says whether an event from a global report-only hook is for the hub and the counters. A session Persona

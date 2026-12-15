@@ -1109,16 +1109,7 @@ func criteriaWords(list []string, v *Supervision) string {
 	return strconv.Quote(strings.Join(list, "; "))
 }
 
-// reportBody is a report feed item's body (feedReport).
-type reportBody struct {
-	Kind     string   `json:"kind"`
-	Text     string   `json:"text"`
-	Evidence []string `json:"evidence,omitempty"`
-	Step     int      `json:"step,omitempty"`
-	Steps    int      `json:"steps,omitempty"`
-	// Later: a question deferred without waking the supervisor (the main briefing queue or a reporting conversation's feed).
-	Later bool `json:"later,omitempty"`
-}
+type reportBody = assistantwire.FeedReportBody
 
 // ---- report_to_supervisor ----
 

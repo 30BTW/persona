@@ -2,6 +2,8 @@ package nodeclient
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"log"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,6 +30,42 @@ const (
 	ReportSubmit = "report.submit"
 	BoundReport  = "report.bound"
 )
+
+// BoundReportArgs replaces caller-supplied receipt fields with the node's own
+// binding and occurrence time.
+func BoundReportArgs(args json.RawMessage, op, todo string, at time.Time) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(args, &fields) != nil || fields == nil {
+		return nil
+	}
+	for k := range fields {
+		if strings.EqualFold(k, "report_id") || strings.EqualFold(k, "reported_at") || strings.EqualFold(k, "report_todo_id") {
+			delete(fields, k)
+		}
+	}
+	if len(op) != 36 || !ValidSessionID(op) {
+		op = NewAttempt()
+	}
+	fields["report_id"], _ = json.Marshal(op)
+	fields["reported_at"], _ = json.Marshal(at.UTC())
+	if todo != "" {
+		fields["report_todo_id"], _ = json.Marshal(todo)
+	}
+	raw, _ := json.Marshal(fields)
+	return raw
+}
+
+func BoundReportTag(r Request, machine, key string) ([]byte, error) {
+	r.Input = nil
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte("persona-worker-report-v1\x00" + machine + "\x00"))
+	mac.Write(raw)
+	return mac.Sum(nil), nil
+}
 
 // DurableReportCall keeps a worker report until delivery is acknowledged or permanently refused.
 // Only stable pane/thread bindings can be replayed: raw claimed session IDs are not credentials.

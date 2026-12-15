@@ -114,16 +114,6 @@ func TestHookTurnsCount(t *testing.T) {
 	}
 }
 
-func TestStopSignature(t *testing.T) {
-	a, b := stopSignature("All done."), stopSignature("  All done.\n")
-	if a == "" || a != b {
-		t.Fatalf("whitespace changed the signature: %q %q", a, b)
-	}
-	if stopSignature("All done!") == a || stopSignature("") != "" || stopSignature(" \n") != "" {
-		t.Fatal("signatures")
-	}
-}
-
 func TestRecordHookTurn(t *testing.T) {
 	n := &Node{hooks: &hookTurns{}}
 	const id = "0bd545f1-681d-4d98-bf5a-eb7c1251a0f0"

@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1152,32 +1153,16 @@ func digestWait(now, last time.Time, pending []superviseSignal, p superviseTimin
 // digestWaitWithUrgency keeps the saved urgency verdicts out of the legacy scheduler. The enabled digest passes true;
 // switching it off therefore restores the exact custody-class timing even when a verdict is still in memory.
 func digestWaitWithUrgency(now, last time.Time, pending []superviseSignal, p superviseTimings, digestEnabled bool) (time.Duration, bool) {
-	var due time.Time
+	var due supervisequeue.DigestDue
+	var cooldown time.Time
+	if !last.IsZero() {
+		cooldown = last.Add(p.every)
+	}
 	for _, g := range pending {
-		at := superviseGatherAt(g, p.gather)
-		if g.NotBefore.After(at) {
-			at = g.NotBefore
-		}
-		atOnce := g.immediate()
-		if digestEnabled {
-			atOnce = g.digestAtOnce()
-		}
-		if !last.IsZero() && !atOnce {
-			if next := last.Add(p.every); next.After(at) {
-				at = next
-			}
-		}
-		if !atOnce && g.batchUntil.After(at) {
-			at = g.batchUntil // held for its recipient's routine cooldown (gateDigestBatches)
-		}
-		if due.IsZero() || at.Before(due) {
-			due = at
-		}
+		atOnce := g.immediate() || (digestEnabled && g.digestAtOnce())
+		due.Add(superviseGatherAt(g, p.gather), g.NotBefore, cooldown, g.batchUntil, atOnce)
 	}
-	if due.IsZero() {
-		return 0, false
-	}
-	return max(0, due.Sub(now)), true
+	return due.Wait(now)
 }
 
 // signal records g for the supervisor, unless the same stretch of state was told already, and sees that the message
