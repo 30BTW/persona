@@ -155,9 +155,11 @@ export function backgroundFoldCategory(round: BackgroundRound, opts?: { leaderFo
   if (source?.kind === "supervision" || !source && injected?.state === "supervise") return "supervision";
   if (source?.kind === "conversation") return "conversation";
   // Only a run delivered as "asked" (or one that ended quietly) is safe in main chat; unmarked may be the owner's reminder.
-  // In a leader conversation's Focused view, non-subscribed routine patrols/followups also fold while wake/limit_continue stay visible.
+  // In a leader conversation's Focused view, routine patrols and titled scheduled followups also fold; own-work
+  // continuations and untitled followups stay visible.
   if (source?.kind === "patrol" || source?.kind === "followup") {
-    if (injected?.state === "limit_continue" || injected?.state === "wake") return undefined;
+    if (injected?.state === "limit_continue" || injected?.state === "limit_fallback" || injected?.state === "wake") return undefined;
+    if (opts?.leaderFocused && source.kind === "followup" && !source.title?.trim()) return undefined;
     return opts?.leaderFocused || source.push === "asked" || quietScheduledRun(items, results) ? "patrol" : undefined;
   }
   if (source?.kind === "scheduled_task") return "scheduled_task";

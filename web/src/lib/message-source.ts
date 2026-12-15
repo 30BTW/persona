@@ -4,7 +4,7 @@ import type { Injected, Item, MessageSource } from "./types";
 
 const RELAY_TITLE = /\btitle="来自对话「(.*?)」"/u; // i18n-ignore: canonical relay template
 const RELAY_BODY = /^这条消息不是用户本人发的，是 Persona 的另一段对话（([^\s（）]+)）用 ([a-z][a-z0-9_]*) 发来的，第 ([0-9]+) 跳（最多 ([0-9]+) 跳）。\n按里面说的做。要把结果告诉那段对话就用 conversation_send 发回 ([^\s；]+)；只是确认收到就不要回，免得两段对话来回发。$/u; // i18n-ignore: canonical relay template
-const A2A_DELIVERY_PREFIX = "a2a:";
+const A2A_DELIVERY_PREFIX = "persona-a2a-";
 const SEGMENT_ONCE_PREFIX = "segment-once:";
 const SEGMENT_ONCE_RELAY_PREFIX = "segment-once:relay-";
 
