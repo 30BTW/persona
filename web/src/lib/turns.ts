@@ -130,6 +130,8 @@ export interface Segment {
   cut?: boolean;
   /** The turn is still running and a later segment owns its live activity. */
   turnContinues?: true;
+  /** The turn is still running and no later segment has work or a reply yet. */
+  turnWaiting?: true;
   /** A settled user turn without a visible response or an explicit closing notice. */
   emptyResponse?: boolean;
   /** The transcript recorded an assistant reply consisting of whitespace. */
@@ -1372,12 +1374,16 @@ function turnLines(t: Turn, live: boolean, results?: ReadonlyMap<string, Item>, 
   }
   // what a stopped turn's notice carries (a Codex turn's total) is its last exchange's
   if (end) for (const n of t.trailing) countUsage(end, n);
+  const lastActivity = segs.findLastIndex((seg) => seg.steps.length > 0 || seg.answer);
   segs.forEach((seg, k) => {
     const opening = k === 0 && !seg.user && woke;
     // the work a wake opened is known by the wake: its row keeps its key from before its first step to its last
     if (opening) Object.assign(seg, { id: `seg:${woke.id}`, start: woke.ts });
     const active = live && k === segs.length - 1;
-    if (live && !active) seg.turnContinues = true;
+    if (live && !active) {
+      seg.turnContinues = true;
+      if (k > lastActivity) seg.turnWaiting = true;
+    }
     out.push({ kind: "segment", id: opening ? `exchange-${woke.seq}` : segmentIdentity(seg), seg, live: active });
   });
   for (const n of t.trailing) out.push({ kind: "notice", id: n.id, item: n });

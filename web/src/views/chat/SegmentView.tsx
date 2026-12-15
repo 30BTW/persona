@@ -809,7 +809,7 @@ export const SegmentView = memo(function SegmentView({
           : seg.user.parts ? <MergedBubble msg={seg.user} mid={mid} sid={sid} lineId={resolvedLineId} />
           : seg.user.from ? <PeerMessage msg={seg.user} mid={mid} sid={sid} />
           : isLoopTick(seg.user) ? <LoopTick msg={seg.user} />
-          : <UserBubble msg={seg.user} mid={mid} sid={sid} lineId={resolvedLineId} turnLive={live && !seg.steps.length && !seg.answer} />))}
+          : <UserBubble msg={seg.user} mid={mid} sid={sid} lineId={resolvedLineId} turnLive={(live || seg.turnWaiting === true) && !seg.steps.length && !seg.answer} />))}
       {/* the reply below came from another model than the one before it (cindy: after the message that started it) */}
       {/* a Persona conversation's upstream refusal says why on this line, its notice drawing nothing (#23233) */}
       {seg.modelChange?.refusal && <ModelChangeDivider from={seg.modelChange.from} to={seg.modelChange.to} refusal={seg.modelChange.refusal} />}

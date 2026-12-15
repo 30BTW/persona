@@ -427,22 +427,30 @@ describe("rendered multi-interjection timeline visibility and Rule 2 collapse (#
       user(4, "Second follow-up", { queued: true, client_msg_id: "second-follow-up" }),
       toolUse(5, "newer-work", "check setup"),
     ];
-    const lines = chatLines(items, { live: true });
-    const ctx: ChatContextValue = { tasks: emptyTaskIndex(), subagents: [], scope: "consecutive:", lineStyle: "assistant" };
-    act(() => {
-      root.render(
-        <ChatContext.Provider value={ctx}>
-          {lines.map((line) => (
-            <ChatLineView key={line.id} line={line} mid="m1" sid="s1" assistant expandFold={async () => true} />
-          ))}
-        </ChatContext.Provider>,
-      );
-    });
+    const draw = (entries: Item[]) => {
+      const lines = chatLines(entries, { live: true });
+      const ctx: ChatContextValue = { tasks: emptyTaskIndex(), subagents: [], scope: "consecutive:", lineStyle: "assistant" };
+      act(() => {
+        root.render(
+          <ChatContext.Provider value={ctx}>
+            {lines.map((line) => (
+              <ChatLineView key={line.id} line={line} mid="m1" sid="s1" assistant expandFold={async () => true} />
+            ))}
+          </ChatContext.Provider>,
+        );
+      });
+    };
 
-    const sections = host.querySelectorAll<HTMLElement>("[data-segment]");
-    expect(sections).toHaveLength(3);
-    expect(sections[0].querySelector("[data-answer]")?.textContent).toContain("Open the settings page");
+    draw(items.slice(0, -1));
     const queuedLabel = t("chat-segmentview.queued");
+    let sections = host.querySelectorAll<HTMLElement>("[data-segment]");
+    expect(sections).toHaveLength(3);
+    expect(sections[1].querySelector("[data-user-bubble]")?.textContent).toContain(queuedLabel);
+    expect(sections[2].querySelector("[data-user-bubble]")?.textContent).toContain(queuedLabel);
+
+    draw(items);
+    sections = host.querySelectorAll<HTMLElement>("[data-segment]");
+    expect(sections[0].querySelector("[data-answer]")?.textContent).toContain("Open the settings page");
     expect(sections[1].querySelector("[data-user-bubble]")?.textContent).not.toContain(queuedLabel);
     expect(sections[2].querySelector("[data-user-bubble]")?.textContent).not.toContain(queuedLabel);
   });
