@@ -39,6 +39,9 @@ import apple_runtime
 import apple_result
 import apple_diagnostics
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 
 class AppleOfflineUnitSchemeTests(unittest.TestCase):
     def setUp(self):
@@ -175,7 +178,7 @@ class AppleCIPreparationTests(unittest.TestCase):
                 with self.subTest(status=status):
                     log.write_text('')
                     env['INITIALIZE_STATUS'] = status
-                    result = subprocess.run(['bash', '-c', '\n'.join(body)], cwd=ROOT, env=env,
+                    result = subprocess.run([host_bash.bash(), '-c', '\n'.join(body)], cwd=ROOT, env=env,
                                             text=True, capture_output=True, timeout=15)
                     self.assertEqual(result.returncode, int(status), result.stdout + result.stderr)
                     expected = [
@@ -218,7 +221,7 @@ ci_run() {
 """
         for failures, attempts, code in ((0, 1, 0), (1, 2, 0), (2, 2, 124)):
             with self.subTest(failures=failures):
-                result = subprocess.run(["bash", "-c", stub + f"failures={failures}\n" + install],
+                result = subprocess.run([host_bash.bash(), "-c", stub + f"failures={failures}\n" + install],
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertEqual(len(result.stdout.splitlines()), attempts)
@@ -256,7 +259,7 @@ ci_run() {
                 (source / (phase + '.png')).write_bytes(b'fixture frame')
             (source / 'hub.log').write_text('fixture log')
             dest = root / 'artifact'
-            command = ['bash', '-c', 'source "$1"; shift; publish_vision_frames "$@"', '--',
+            command = [host_bash.bash(), '-c', 'source "$1"; shift; publish_vision_frames "$@"', '--',
                        str(ROOT / 'scripts/ci/vision_pairing.sh'), str(source), str(dest), *phases]
             subprocess.run(command, check=True)
             self.assertEqual(sorted(path.stem for path in dest.iterdir()), sorted(phases))
@@ -806,7 +809,7 @@ ci_run() {
             for status in (0, 42):
                 with self.subTest(status=status):
                     env['SSH_STATUS'] = str(status)
-                    result = subprocess.run(['bash', '-c', shell], cwd=ROOT, env=env,
+                    result = subprocess.run([host_bash.bash(), '-c', shell], cwd=ROOT, env=env,
                                             text=True, capture_output=True, timeout=15)
                     self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                     # The complete native suite runs from the disposable snapshot, with no filters or skips.
@@ -1708,7 +1711,7 @@ class AppleCoreOnlySplitTests(unittest.TestCase):
                 "FAKE_XCODE_VERSION": xcode_version,
                 "CI_STEP_LOG": str(step_log),
             })
-            cmd = ["bash", str(SCRIPT)]
+            cmd = [host_bash.bash(), str(SCRIPT)]
             if lane is not None:
                 cmd.append(lane)
             result = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)

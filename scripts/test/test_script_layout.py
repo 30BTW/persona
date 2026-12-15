@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS / "mock"))
 import mock_process  # noqa: E402
+sys.path.insert(0, str(SCRIPTS))
+import host_bash  # noqa: E402
 ALIASES = {
     "sim.sh": "app/sim.sh", "android.sh": "app/android.sh", "ui-test.sh": "app/ui-test.sh",
     "deploy.sh": "deploy/deploy.sh", "publish.sh": "release/publish.sh",
@@ -29,7 +31,7 @@ class ScriptLayoutTests(unittest.TestCase):
     def test_top_level_contains_only_shared_tools_and_generic_relocation_entries(self):
         files = {p.name for p in SCRIPTS.iterdir() if p.is_file()}
         self.assertEqual(files, {"README.md", "persona_config.py", "persona_identity.py", "privacy_check.py",
-                                 "heavy_slot.py", "compatibility-identifiers.json", "jarvis_config.py",
+                                 "heavy_slot.py", "host_bash.py", "compatibility-identifiers.json", "jarvis_config.py",
                                  "spacepro-auto-pair.sh", *ALIASES})
         directories = {p.name for p in SCRIPTS.iterdir() if p.is_dir() and p.name != "__pycache__"}
         self.assertEqual(directories, {"app", "assets", "ci", "deploy", "diag", "gen", "hooks", "i18n", "migrate", "mock", "operations", "release", "test"})
@@ -67,9 +69,10 @@ class ScriptLayoutTests(unittest.TestCase):
                     ast.parse(path.read_text(), filename=str(path), feature_version=(3, 9))
                 elif path.suffix == ".sh" or path.parent.name == "hooks":
                     shell = "zsh" if path.read_text().splitlines()[0].endswith("zsh") else "bash"
-                    if not shutil.which(shell):
+                    program = shutil.which(shell) if shell == "zsh" else host_bash.available() and host_bash.bash()
+                    if not program:
                         continue
-                    result = subprocess.run([shell, "-n", str(path)], capture_output=True, text=True, timeout=10)
+                    result = subprocess.run([program, "-n", str(path)], capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_annotations_run_on_the_macs_own_python(self):

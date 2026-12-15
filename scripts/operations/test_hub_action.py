@@ -14,10 +14,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = Path(__file__).with_name("hub_action.py")
 WEB_SWAP = ROOT / "scripts/deploy/web-swap.sh"
-BASH = shutil.which("bash") or "/bin/bash"
+BASH = host_bash.bash_path() or "/bin/bash"
 spec = importlib.util.spec_from_file_location("hub_action", SCRIPT)
 action = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(action)

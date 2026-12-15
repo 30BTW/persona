@@ -41,6 +41,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 SERVER_MODULE = "github.com/nwverse/persona/server"
 SDK_MODULE = "github.com/nwverse/persona/sdk/go"
@@ -182,7 +185,7 @@ def check_fast_plan(changed, root=ROOT):
     """check-fast's dry-run plan for the paths: (its lines, the Go groups, guards wanted, build wanted, error). A dry
     run runs no check, so it takes no heavy-build slot (affected.sh runs the plan with PERSONA_HEAVY_SLOTS=0)."""
     try:
-        result = subprocess.run(["bash", "scripts/test/check-fast.sh", "--dry-run", "--changed-from", "-"],
+        result = subprocess.run([host_bash.bash(), "scripts/test/check-fast.sh", "--dry-run", "--changed-from", "-"],
                                 cwd=root, input="\n".join(changed) + "\n", capture_output=True, text=True, timeout=300)
     except subprocess.TimeoutExpired:
         return [], [], False, False, "check-fast could not plan the change (timeout after 300s)"

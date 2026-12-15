@@ -26,6 +26,9 @@ import web_font_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
 from ui_governance import native_host_guard as native, registry, slots, web_host_guard as web
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 GO = "server/internal/demo/demo_test.go"
 NEW_GO = "server/internal/demo/new_test.go"
 WEB = "web/src/views/Demo.tsx"
@@ -1474,7 +1477,7 @@ class CoreUIGovernanceTests(CommandCase):
                 env["PERSONA_UI_TYPESCRIPT"] = str(WEB_TS)
             else:
                 env["PERSONA_UI_FETCH_TYPESCRIPT"] = step["env"]["PERSONA_UI_FETCH_TYPESCRIPT"]
-            result = subprocess.run(["bash", "-c", step["run"]], cwd=checkout, env=env, capture_output=True,
+            result = subprocess.run([host_bash.bash(), "-c", step["run"]], cwd=checkout, env=env, capture_output=True,
                                     encoding="utf-8", timeout=30)
             self.assertFalse((checkout / "web").exists())
             self.assertFalse((checkout / slots.PATH).exists())

@@ -8,9 +8,13 @@ import plistlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 APPLE = ROOT / 'apple'
@@ -192,7 +196,7 @@ sys.exit(37)
         runner = 'ci_run() { shift 2; printf "%s\\n" "$@"; }\n'
         for lane in ('all', 'ios', 'ios18', 'ios-terminal', 'packages', 'ios-build', 'ios-core-only', 'vision'):
             with self.subTest(lane=lane):
-                result = subprocess.run(['bash', '-eu', '-c', runner + block],
+                result = subprocess.run([host_bash.bash(), '-eu', '-c', runner + block],
                                         env=dict(os.environ, LANE=lane, SOURCE='/fixture'),
                                         capture_output=True, text=True, timeout=30, check=True)
                 # Each native core the app links (PersonaCore, then the terminal VT parser since #27469), every slice
@@ -318,7 +322,7 @@ class LeanBuildNoteTests(unittest.TestCase):
         self.git('commit', '-q', '-m', message)
 
     def note(self):
-        run = subprocess.run(['bash', str(self.root / NOTE)], capture_output=True, text=True, timeout=30)
+        run = subprocess.run([host_bash.bash(), str(self.root / NOTE)], capture_output=True, text=True, timeout=30)
         self.assertEqual((run.returncode, run.stderr), (0, ''))
         self.assertLessEqual(len(run.stdout.splitlines()), 1)
         return run.stdout
@@ -376,7 +380,7 @@ class LeanBuildNoteTests(unittest.TestCase):
         command = out.rstrip().split('check them with ', 1)[1]
         self.assertTrue(command.startswith('(eval "$(python3 scripts/persona_config.py env)" && '
                                            'python3 scripts/heavy_slot.py run --kind xcode -- xcodebuild '), command)
-        self.assertEqual(subprocess.run(['bash', '-n', '-c', command], capture_output=True, timeout=30).returncode, 0)
+        self.assertEqual(subprocess.run([host_bash.bash(), '-n', '-c', command], capture_output=True, timeout=30).returncode, 0)
 
     def test_a_wire_package_change_names_the_whole_build(self):
         # The watch app, its widgets and the share extension link PersonaWire too (#11250).
@@ -430,7 +434,7 @@ class CommitStampTests(unittest.TestCase):
             env = {k: v for k, v in os.environ.items() if k != 'PERSONA_STAMP_COMMIT'}
             env.update(SRCROOT=str(root / 'apple'), TARGET_BUILD_DIR=str(root / 'build'),
                        INFOPLIST_PATH='Persona.app/Info.plist', CONFIGURATION=configuration, **settings)
-            run = subprocess.run(['bash', '-e', '-c', script], cwd=root / 'apple', env=env, capture_output=True,
+            run = subprocess.run([host_bash.bash(), '-e', '-c', script], cwd=root / 'apple', env=env, capture_output=True,
                                  text=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             return head, before, plist.read_bytes()

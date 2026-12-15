@@ -4,8 +4,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -217,7 +221,7 @@ class ShellLaneTests(unittest.TestCase):
     def run_lane(self, *args):
         self.log.unlink(missing_ok=True)
         self.hub_log.unlink(missing_ok=True)
-        return subprocess.run(["bash", str(self.root / "scripts/ci/android.sh"), *args],
+        return subprocess.run([host_bash.bash(), str(self.root / "scripts/ci/android.sh"), *args],
                               env=self.env, capture_output=True, text=True, timeout=30)
 
     def test_default_full_and_every_lane_use_expected_tasks(self):

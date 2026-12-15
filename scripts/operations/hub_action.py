@@ -16,6 +16,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from persona_identity import data_dir, service_environment  # noqa: E402
+import host_bash  # noqa: E402
 
 
 def state_root():
@@ -215,14 +216,14 @@ def main():
         if bundled_web_matches(receipt, args.commit, built_web, installed_web):
             print("web deployment SUCCESS commit=" + args.commit + " matching bundled artifact", flush=True)
             return 0
-        result = subprocess.call(["bash", "scripts/deploy/deploy.sh", "web"], cwd=args.worktree)
+        result = subprocess.call([host_bash.bash(), "scripts/deploy/deploy.sh", "web"], cwd=args.worktree)
         if result:
             return result
         if not installed_web_matches(built_web, installed_web):
             raise RuntimeError("installed web artifact does not match the built tree")
         print("web deployment SUCCESS commit=" + args.commit, flush=True)
         return 0
-    result = subprocess.call(["bash", "scripts/deploy/deploy.sh", args.machine], cwd=args.worktree)
+    result = subprocess.call([host_bash.bash(), "scripts/deploy/deploy.sh", args.machine], cwd=args.worktree)
     if result:
         return result
     evidence = verify(args.commit, args.worktree)

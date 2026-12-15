@@ -17,6 +17,9 @@ import paths
 import required
 import run
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 # scripts/test/go_trimpath.sh --test's addition for the steps that only build and run test binaries (#26136).
 DWARF_OFF = "-gcflags=github.com/nwverse/persona/server/internal/assistant=-dwarf=false -ldflags=-w"
 
@@ -40,13 +43,13 @@ class TrustedSourceRootTests(unittest.TestCase):
                 "#!/bin/bash\nsource \"$(dirname \"$0\")/common.sh\"\nci_run Target 10 ci_python scripts/test/target.py\n")
             (implementation / "scripts/ci/guards.sh").chmod(0o755)
             environment = dict(os.environ, PERSONA_CI_SOURCE_ROOT=str(target))
-            result = subprocess.run(["bash", str(implementation / "scripts/ci/guards.sh")],
+            result = subprocess.run([host_bash.bash(), str(implementation / "scripts/ci/guards.sh")],
                                     cwd=implementation, env=environment, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("implementation-target=target", result.stdout)
             self.assertNotIn("target=implementation", result.stdout)
             environment.pop("PERSONA_CI_SOURCE_ROOT")
-            result = subprocess.run(["bash", str(implementation / "scripts/ci/guards.sh")],
+            result = subprocess.run([host_bash.bash(), str(implementation / "scripts/ci/guards.sh")],
                                     cwd=implementation, env=environment, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("implementation-target=implementation", result.stdout)
@@ -272,12 +275,12 @@ class PullRequestBaseTests(unittest.TestCase):
             self.git("merge", "-q", "--no-ff", "-m", "synthetic merge", head)
             self.output_file.write_text("")
             env["PR_HEAD"] = head
-            subprocess.run(["bash", "-c", select], cwd=self.repo, env=env, check=True, capture_output=True)
+            subprocess.run([host_bash.bash(), "-c", select], cwd=self.repo, env=env, check=True, capture_output=True)
             self.assertEqual(["base=" + base, *expected], self.output_file.read_text().splitlines())
             for labels, body, valid in (([], None, False), ([{"name": "core-change"}], "TBD", False),
                                         ([{"name": "core-change"}], "## Why this must change the core\nShared rules", True)):
                 self.event_file.write_text(json.dumps({"pull_request": {"labels": labels, "body": body}}))
-                result = subprocess.run(["bash", "-e", "-c", metadata], cwd=self.repo, env=env, capture_output=True)
+                result = subprocess.run([host_bash.bash(), "-e", "-c", metadata], cwd=self.repo, env=env, capture_output=True)
                 self.assertEqual(result.returncode, 0 if valid or not core else 1, (path, result.stderr))
 
     def test_event_base_sha_is_only_a_fallback(self):
@@ -578,7 +581,7 @@ if args[:2] == ["release", "upload"]:
 raise SystemExit(2)
 ''')
                 gh.chmod(0o755)
-                result = subprocess.run(['bash', '-c', upload['run']], cwd=fixture,
+                result = subprocess.run([host_bash.bash(), '-c', upload['run']], cwd=fixture,
                                         env={'PATH': str(fake_bin) + ':/usr/bin:/bin', 'FIXTURE': str(fixture),
                                              'GH_REPO': 'example/project', 'RELEASE_TAG': 'v1.2.3', 'GH_TOKEN': 'fixture'},
                                         capture_output=True, text=True, timeout=20)
@@ -773,7 +776,7 @@ if [ "$1" = run ]; then exit "$FIXTURE_RUN_STATUS"; fi
                 environment = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
                                    TMPDIR=str(fixtures), FIXTURE_DOCKER_CALLS=str(log),
                                    FIXTURE_RUN_STATUS=str(run_status), FIXTURE_READY_STATUS=str(ready_status))
-                result = subprocess.run(["bash", str(root / "server.sh"), "managers"], cwd=root,
+                result = subprocess.run([host_bash.bash(), str(root / "server.sh"), "managers"], cwd=root,
                                         env=environment, capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, run_status or ready_status, result.stderr)
                 calls = [line.split() for line in log.read_text().splitlines()]
@@ -806,7 +809,7 @@ class ServerShardBudgetTests(unittest.TestCase):
                 environment = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
                                    TMPDIR=str(fixtures), FIXTURE_STEPS=str(log), GOFLAGS="-mod=readonly")
                 environment.pop("PERSONA_GO_TEST_DWARF", None)
-                result = subprocess.run(["bash", str(root / "server.sh"), lane], cwd=root,
+                result = subprocess.run([host_bash.bash(), str(root / "server.sh"), lane], cwd=root,
                                         env=environment, capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 label = f"Server {shard} tests with Postgres" + (", core only" if core else "")
@@ -836,7 +839,7 @@ ci_run_step() {
 }
 """)
             environment = dict(os.environ, GOFLAGS="-mod=readonly", FIXTURE_STEPS=str(log))
-            result = subprocess.run(["bash", str(root / "server.sh"), "build"], cwd=root, env=environment,
+            result = subprocess.run([host_bash.bash(), str(root / "server.sh"), "build"], cwd=root, env=environment,
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             steps = [line.split("|", 2) for line in log.read_text().splitlines()]
@@ -898,7 +901,7 @@ class ServerTestGoFlagsTests(unittest.TestCase):
 
     def trace(self, lane="all", **env):
         self.steps.write_text("")
-        result = subprocess.run(["bash", str(self.root / "server.sh"), lane], cwd=self.root,
+        result = subprocess.run([host_bash.bash(), str(self.root / "server.sh"), lane], cwd=self.root,
                                 env=dict(self.environment, **env), capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         return [line.split("|", 2) for line in self.steps.read_text().splitlines()]
@@ -980,7 +983,7 @@ ci_run_step() {
 
     def trace(self, *arguments):
         self.steps.write_text("")
-        result = subprocess.run(["bash", str(self.root / "server.sh"), *arguments], cwd=self.root,
+        result = subprocess.run([host_bash.bash(), str(self.root / "server.sh"), *arguments], cwd=self.root,
                                env=self.environment, capture_output=True, text=True, timeout=30)
         rows = [line.split("\t", 2) for line in self.steps.read_text().splitlines()]
         return result, rows
@@ -1009,7 +1012,7 @@ ci_run_step() {
     def test_unknown_lanes_and_extra_arguments_show_compile_in_usage(self):
         for arguments in (("complie",), ("compile", "extra")):
             with self.subTest(arguments=arguments):
-                result = subprocess.run(["bash", str(self.root / "server.sh"), *arguments], cwd=self.root,
+                result = subprocess.run([host_bash.bash(), str(self.root / "server.sh"), *arguments], cwd=self.root,
                                         env=self.environment, capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("Usage: scripts/ci/server.sh [all|compile|build|", result.stderr)

@@ -18,6 +18,9 @@ SCRIPT = ROOT / "scripts/release/release.sh"
 sys.path.insert(0, str(ROOT / "scripts/release"))
 import debug_switches as ds
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 # The runtime CLI's switches, its type and the accessibility hooks it turns on (docs/operations/runtime-cli.md).
 RUNTIME_NAMES = ("runtimeCLI", "RuntimeCLI", "showActionTray", "openNeedsRow", "openPushIntercepts",
                  "_AXSSetAutomationEnabled", "_AXSSetReduceMotionEnabled")
@@ -74,12 +77,12 @@ class ReleaseDebugGuardTest(unittest.TestCase):
             binary = Path(tmp, "Persona")
             env = {"APP": tmp, "PATH": "/usr/bin:/bin"}
             binary.write_bytes(b"\x00runtimeCLI\x00\x01" + FILLER.replace(b"\n", b"\x00"))
-            contaminated = subprocess.run(["bash", "-c", command], cwd=ROOT, env=env, capture_output=True, text=True,
+            contaminated = subprocess.run([host_bash.bash(), "-c", command], cwd=ROOT, env=env, capture_output=True, text=True,
                                           timeout=120)
             self.assertEqual(contaminated.returncode, 1, contaminated.stderr)
             self.assertEqual(contaminated.stderr.splitlines(), [ds.RUNTIME_MESSAGE, "  runtimeCLI"])
             binary.write_bytes(b"\x00an ordinary production executable\x00\x01" + FILLER.replace(b"\n", b"\x00"))
-            clean = subprocess.run(["bash", "-c", command], cwd=ROOT, env=env, capture_output=True, text=True,
+            clean = subprocess.run([host_bash.bash(), "-c", command], cwd=ROOT, env=env, capture_output=True, text=True,
                                    timeout=120)
             self.assertEqual((clean.returncode, clean.stderr), (0, ""))
 
@@ -223,7 +226,7 @@ class ReleaseHarness(unittest.TestCase):
         if extra_env:
             env.update(extra_env)
         return subprocess.run(
-            ["bash", str(SCRIPT), "202612020001"],
+            [host_bash.bash(), str(SCRIPT), "202612020001"],
             cwd=ROOT,
             env=env,
             capture_output=True,

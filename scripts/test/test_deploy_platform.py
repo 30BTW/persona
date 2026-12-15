@@ -8,12 +8,16 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 DEPLOY = ROOT / 'scripts/deploy/deploy.sh'
-BASH = shutil.which('bash') or '/bin/bash'
+BASH = host_bash.bash_path() or '/bin/bash'
 
 UNAME = '''#!%s
 printf '%%s\\n' "$*" >> "$CALLS"

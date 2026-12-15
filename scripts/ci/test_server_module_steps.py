@@ -4,8 +4,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,7 +45,7 @@ ci_run_step() {
 
             def trace(script, *args):
                 steps.write_text("")
-                subprocess.run(["bash", str(root / "scripts/ci" / script), *args], cwd=root, env=env,
+                subprocess.run([host_bash.bash(), str(root / "scripts/ci" / script), *args], cwd=root, env=env,
                                check=True, capture_output=True, text=True, timeout=30)
                 return [line.split("\t", 4) for line in steps.read_text().splitlines()]
 
@@ -126,7 +130,7 @@ ci_run_step() {
 
             def labels():
                 steps.write_text("")
-                subprocess.run(["bash", str(root / "scripts/ci/server.sh"), "managers"], cwd=root, env=env,
+                subprocess.run([host_bash.bash(), str(root / "scripts/ci/server.sh"), "managers"], cwd=root, env=env,
                                check=True, capture_output=True, text=True, timeout=30)
                 return [line.split("\t", 1)[0] for line in steps.read_text().splitlines()]
 

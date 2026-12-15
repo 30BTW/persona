@@ -13,6 +13,9 @@ import unittest
 from unittest import mock
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("server_test_env", ROOT / "scripts/test/server_test_env.py")
 ISOLATION = importlib.util.module_from_spec(SPEC)
@@ -341,7 +344,7 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                  "command=' '.join(sys.argv[2:])\n"
                  # Map the remote toolchain directory to the synthetic tool directory, not the host's real Go.
                  f"command=command.replace('/usr/local/go/bin', {str(tools)!r})\n"
-                 "sys.exit(subprocess.run(['bash','-c',command],env=env).returncode)\n")
+                 f"sys.exit(subprocess.run([{host_bash.bash()!r},'-c',command],env=env).returncode)\n")
             tool("rsync", "import json,os,pathlib,shutil,sys\n"
                  "args=sys.argv[1:]\n"
                  # operands are what is neither an option nor an --include / --exclude pattern
@@ -464,7 +467,7 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                 if index and remote_agy.is_dir():
                     (remote_agy / "stale.jsonl").write_text("{}\n")
                 with self.subTest(args=args, extra=extra):
-                    result = subprocess.run(["bash", str(checkout / "scripts/test/test-server.sh"), *args],
+                    result = subprocess.run([host_bash.bash(), str(checkout / "scripts/test/test-server.sh"), *args],
                                             env={**environment, **extra}, capture_output=True, text=True, timeout=30)
                     self.assertEqual(result.returncode, int(extra.get("FAKE_GO_EXIT", "0")),
                                      result.stdout + result.stderr)
@@ -536,7 +539,7 @@ class ServerTestEnvironmentTests(unittest.TestCase):
             environment["FAKE_GO_RUNS"] = str(blocked)
             # A missing local fixture must stop staging, even if the remote has an older copy.
             (checkout / "scripts/mock/inbox_events.json").unlink()
-            result = subprocess.run(["bash", str(checkout / "scripts/test/test-server.sh")], env=environment,
+            result = subprocess.run([host_bash.bash(), str(checkout / "scripts/test/test-server.sh")], env=environment,
                                     capture_output=True, text=True, timeout=30)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(any(blocked.iterdir()))
@@ -554,7 +557,7 @@ class ServerTestEnvironmentTests(unittest.TestCase):
             ):
                 with self.subTest(source=source):
                     (profile / "hub.json").write_text(json.dumps({"database_url": source}))
-                    result = subprocess.run(["bash", str(checkout / "scripts/test/test-server.sh")], env=environment,
+                    result = subprocess.run([host_bash.bash(), str(checkout / "scripts/test/test-server.sh")], env=environment,
                                             capture_output=True, text=True, timeout=30)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertFalse(any(blocked.iterdir()))
@@ -562,7 +565,7 @@ class ServerTestEnvironmentTests(unittest.TestCase):
                     self.assertNotIn("postgres://", result.stdout + result.stderr)
                     self.assertNotIn("synthetic-live-password", result.stdout + result.stderr)
             (profile / "hub.json").unlink()
-            result = subprocess.run(["bash", str(checkout / "scripts/test/test-server.sh")], env=environment,
+            result = subprocess.run([host_bash.bash(), str(checkout / "scripts/test/test-server.sh")], env=environment,
                                     capture_output=True, text=True, timeout=30)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(any(blocked.iterdir()))

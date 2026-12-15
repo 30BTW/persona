@@ -12,6 +12,9 @@ import types
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('config_under_test', ROOT / 'scripts/persona_config.py')
 config = importlib.util.module_from_spec(spec)
@@ -72,7 +75,7 @@ class PersonaConfigTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertNotIn('test-private-value', result.stdout)
             self.assertIn("export " + self.former_prefix + "HUB_URL=", result.stdout)
-            shell = subprocess.run(['bash', '-c', result.stdout + '\nprintf "%s|%s|%s" "$PERSONA_HUB_URL" "$' + self.former_prefix + 'HUB_URL" "$PERSONA_PRIVATE_TOKEN"'],
+            shell = subprocess.run([host_bash.bash(), '-c', result.stdout + '\nprintf "%s|%s|%s" "$PERSONA_HUB_URL" "$' + self.former_prefix + 'HUB_URL" "$PERSONA_PRIVATE_TOKEN"'],
                                    env=env, capture_output=True, text=True, timeout=10)
             self.assertEqual(shell.returncode, 0, shell.stderr)
             self.assertEqual(shell.stdout, 'http://hub.example.com|http://hub.example.com|test-private-value')
@@ -391,7 +394,7 @@ class ReleaseProjectGenerationTests(unittest.TestCase):
                        PERSONA_META_CLIENT_TOKEN='AR|token|value')
             for _ in range(2):
                 for script in target.get('postBuildScripts', []):
-                    run = subprocess.run(['bash', '-e', '-c', script['script']], cwd=root / 'apple', env=env,
+                    run = subprocess.run([host_bash.bash(), '-e', '-c', script['script']], cwd=root / 'apple', env=env,
                                          capture_output=True, text=True, timeout=30)
                     self.assertEqual(run.returncode, 0, '%s: %s' % (script['name'], run.stdout + run.stderr))
             with open(built, 'rb') as f:
@@ -604,7 +607,7 @@ class UpdateURLConfigTests(unittest.TestCase):
                     result = subprocess.run([sys.executable, str(ROOT / 'scripts/persona_config.py'), 'env'],
                                             env=env, capture_output=True, text=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    shell = subprocess.run(['bash', '-c', result.stdout +
+                    shell = subprocess.run([host_bash.bash(), '-c', result.stdout +
                                             '\nprintf "%s|%s" "$PERSONA_UPDATE_URL" "$' +
                                             PersonaConfigTests.former_prefix + 'UPDATE_URL"'],
                                            env=env, capture_output=True, text=True, timeout=10)

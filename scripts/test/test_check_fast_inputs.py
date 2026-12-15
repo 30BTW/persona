@@ -31,6 +31,9 @@ except ImportError:  # Windows
 # test_check_fast.py.
 from test_check_fast import GUARD_SUITES, PASSING, copy_check_fast
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -113,7 +116,7 @@ class CheckFastServerInputsTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
 
     def check_fast(self, code=0, env=None, args=()):
-        run = subprocess.run(["bash", "scripts/test/check-fast.sh", "--base", "base", *args], cwd=self.repo,
+        run = subprocess.run([host_bash.bash(), "scripts/test/check-fast.sh", "--base", "base", *args], cwd=self.repo,
                              env={**self.env, **(env or {})}, capture_output=True, text=True, timeout=300)
         out = run.stdout + run.stderr
         self.assertEqual(code, run.returncode, out)
@@ -216,7 +219,7 @@ class CheckFastServerInputsTests(unittest.TestCase):
         self.git("checkout", "-q", "--", "apple")
         self.write("android/core/contracts/src/Calls.kt", "class Calls(val id: Int)\n")
         # A plan only: the android checks it also queues need the real checkers.
-        run = subprocess.run(["bash", "scripts/test/check-fast.sh", "--dry-run", "--base", "base"], cwd=self.repo,
+        run = subprocess.run([host_bash.bash(), "scripts/test/check-fast.sh", "--dry-run", "--base", "base"], cwd=self.repo,
                              env=self.env, capture_output=True, text=True, timeout=300)
         self.assertEqual(0, run.returncode, run.stdout + run.stderr)
         self.assertIn("queued: server go test ./internal/contract/...", run.stdout)
@@ -224,7 +227,7 @@ class CheckFastServerInputsTests(unittest.TestCase):
 
     def plan(self, listed, env=None):
         """check-fast's plan for the listed paths: (exit code, output)."""
-        run = subprocess.run(["bash", "scripts/test/check-fast.sh", "--dry-run", "--changed-from", "-"], cwd=self.repo,
+        run = subprocess.run([host_bash.bash(), "scripts/test/check-fast.sh", "--dry-run", "--changed-from", "-"], cwd=self.repo,
                              env=env or self.env, input="".join(p + "\n" for p in listed), capture_output=True,
                              text=True, timeout=300)
         return run.returncode, run.stdout + run.stderr
@@ -435,7 +438,7 @@ class CheckFastServerInputsTests(unittest.TestCase):
     def test_all_vets_and_formats_the_whole_trees_as_ci_does(self):
         # --all vets the whole module on both platforms and runs gofmt over server/ and sdk/go/, as scripts/ci/server.sh
         # does. Other checks of --all have nothing to run on in this tree; only these calls matter here.
-        subprocess.run(["bash", "scripts/test/check-fast.sh", "--all"], cwd=self.repo, env=self.env,
+        subprocess.run([host_bash.bash(), "scripts/test/check-fast.sh", "--all"], cwd=self.repo, env=self.env,
                        capture_output=True, text=True, timeout=300)
         self.assertEqual(["server|vet -ldflags= ./...", "server|GOOS=windows vet -ldflags= ./..."], self.vet_calls())
         calls = self.gofmt_calls()
@@ -820,7 +823,7 @@ class CheckFastServerInputsTests(unittest.TestCase):
         env = {key: value for key, value in self.env.items() if not key.startswith("PERSONA_HEAVY_SLOT")}
         env.update(PERSONA_HEAVY_SLOT_DIR=str(slots), PERSONA_HEAVY_SLOTS_GO="1", PERSONA_HEAVY_SLOT_TIMEOUT="0")
         self.write("server/internal/foo/x.go", "package foo\n")
-        run = subprocess.run(["bash", "scripts/test/check-fast.sh", "--base", "base"], cwd=self.repo, env=env,
+        run = subprocess.run([host_bash.bash(), "scripts/test/check-fast.sh", "--base", "base"], cwd=self.repo, env=env,
                              capture_output=True, text=True, timeout=300)
         out = run.stdout + run.stderr
         self.assertEqual(124, run.returncode, out)
@@ -850,7 +853,7 @@ class CheckFastServerInputsTests(unittest.TestCase):
         output = Path(tempfile.mkdtemp(prefix="check-fast-out-"))
         self.addCleanup(shutil.rmtree, output)
         with (output / "out").open("w") as out, (output / "err").open("w") as err:
-            proc = subprocess.Popen(["bash", "scripts/test/check-fast.sh", "--base", "base"], cwd=self.repo, env=env,
+            proc = subprocess.Popen([host_bash.bash(), "scripts/test/check-fast.sh", "--base", "base"], cwd=self.repo, env=env,
                                     stdout=out, stderr=err, start_new_session=True)
         self.addCleanup(self.stop_group, proc)
         waiting = "check-fast: go test ./internal/foo/...: waiting for a go slot (1 busy, up to 2m)"
@@ -1013,7 +1016,7 @@ class CheckFastWebInputsTests(unittest.TestCase):
 
     def check_fast(self, *args, code=0):
         self.npm_log.unlink(missing_ok=True)
-        run = subprocess.run(["bash", "scripts/test/check-fast.sh", *(args or ("--base", "base"))], cwd=self.repo,
+        run = subprocess.run([host_bash.bash(), "scripts/test/check-fast.sh", *(args or ("--base", "base"))], cwd=self.repo,
                              env=self.env, capture_output=True, text=True, timeout=300)
         out = run.stdout + run.stderr
         if code is not None:
@@ -1210,7 +1213,7 @@ class CheckFastPlanTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
 
     def check_fast(self, *args, stdin=None, code=0, cwd=None):
-        run = subprocess.run(["bash", str(self.repo / "scripts/test/check-fast.sh"), *args], cwd=cwd or self.repo,
+        run = subprocess.run([host_bash.bash(), str(self.repo / "scripts/test/check-fast.sh"), *args], cwd=cwd or self.repo,
                              env=self.env, input=stdin, capture_output=True, text=True, timeout=300)
         out = run.stdout + run.stderr
         self.assertEqual(code, run.returncode, out)
@@ -1264,7 +1267,7 @@ class CheckFastPlanTests(unittest.TestCase):
                 grep.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{counter}"\nexec "{real_grep}" "$@"\n')
                 grep.chmod(0o755)
                 env = dict(self.env, PATH=f"{bin_dir}{os.pathsep}{self.env['PATH']}")
-                run = subprocess.run(["bash", str(self.repo / "scripts/test/check-fast.sh"), "--dry-run",
+                run = subprocess.run([host_bash.bash(), str(self.repo / "scripts/test/check-fast.sh"), "--dry-run",
                                       "--changed-from", "listed.txt", "--each"], cwd=self.repo, env=env,
                                      capture_output=True, text=True, timeout=300)
                 self.assertEqual(0, run.returncode, run.stdout + run.stderr)

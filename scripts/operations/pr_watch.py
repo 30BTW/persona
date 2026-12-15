@@ -32,6 +32,9 @@ import pr_watch_human
 from pr_watch_local_gate import require_local_gate, LocalGateError
 from pr_watch_verify import verify
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 FORMAT_VERSION = 1
 VERIFICATION_POLICY_VERSION = 3
 REVIEW_POLICY_VERSION = 3
@@ -680,7 +683,7 @@ class Watcher:
             # merge-pr.sh owns the shared lock for this path. Acquiring it in
             # another process while self.merging() holds it would deadlock.
             wrapper = str(Path(__file__).resolve().parents[2] / "scripts" / "hooks" / "merge-pr.sh")
-            result = run(["bash", wrapper, "--expect-head", pr["headRefOid"],
+            result = run([host_bash.bash(), wrapper, "--expect-head", pr["headRefOid"],
                           "--expect-base", pr["baseRefOid"], str(number)], cwd=root, timeout=600)
             if result.returncode:
                 raise WatchError("exact-head merge failed: " + bounded(result.stderr or result.stdout, 2000))

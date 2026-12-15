@@ -37,6 +37,9 @@ from fake_gh import FAKE_GH, rows  # noqa: E402
 sys.path.insert(0, str(SCRIPTS / "hooks"))
 import pr_text_check  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 RATCHET_SCRIPTS = ("changed_ratchets.py", "sleep_ratchet.py", "web_font_ratchet.py", "everyday_copy_ratchet.py",
                    "ui_placement_ratchet.py", "ui_placement_parity.py", "ui_placement_baseline.json",
                    "wire_types_ratchet.py", "merge_wire_types.py",
@@ -115,7 +118,7 @@ class MergePrTests(unittest.TestCase):
 
     def merge_pr(self, pr, at_merge=None, arg="7", extra_args=()):
         self.state.write_text(json.dumps({"pr": pr, "at_merge": at_merge}), encoding="utf-8")
-        result = subprocess.run(["bash", str(self.repo / "scripts/hooks/merge-pr.sh")] + list(extra_args) + [arg],
+        result = subprocess.run([host_bash.bash(), str(self.repo / "scripts/hooks/merge-pr.sh")] + list(extra_args) + [arg],
                                 cwd=self.repo, env=self.env, capture_output=True, encoding="utf-8", timeout=60)
         calls = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
         return result, calls
@@ -129,7 +132,7 @@ class MergePrTests(unittest.TestCase):
         head = self.open_pr(files={f: ("package x\n" if f.endswith(".go") else "x\n") for f in files})
         pr = self.view(head, body=body, labels=[{"name": n} for n in labels])
         self.state.write_text(json.dumps({"pr": pr, "files": rows(*(api_files or []))}), encoding="utf-8")
-        result = subprocess.run(["bash", str(self.repo / "scripts/hooks/merge-pr.sh"), "7"], cwd=self.repo, env=self.env,
+        result = subprocess.run([host_bash.bash(), str(self.repo / "scripts/hooks/merge-pr.sh"), "7"], cwd=self.repo, env=self.env,
                                 capture_output=True, encoding="utf-8", timeout=60)
         calls = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
         return result, calls
@@ -253,7 +256,7 @@ class MergePrTests(unittest.TestCase):
         self.assertEqual(merge["body"], "Adds notes.\n\nFixes #6")
         # Git Bash's / is its install folder, as Windows Python sees it.
         root = "/" if os.name != "nt" else os.path.normpath(
-            subprocess.run(["bash", "-c", "cd / && pwd -W"], capture_output=True, encoding="utf-8").stdout.strip())
+            subprocess.run([host_bash.bash(), "-c", "cd / && pwd -W"], capture_output=True, encoding="utf-8").stdout.strip())
         self.assertEqual(merge["cwd"], root)
         self.assertEqual(len([c for c in calls if c["argv"][:2] == ["pr", "view"]]), 1)  # one snapshot
         self.assertIn(["api", "-X", "DELETE", "repos/example/persona/git/refs/heads/fix/7-notes"],
@@ -534,7 +537,7 @@ class MergePrTests(unittest.TestCase):
                 self.state.write_text(json.dumps({"pr": self.view(self.open_pr()), "at_merge": None}), encoding="utf-8")
                 release = hold()
                 try:
-                    proc = subprocess.Popen(["bash", str(self.repo / "scripts/hooks/merge-pr.sh"), "7"],
+                    proc = subprocess.Popen([host_bash.bash(), str(self.repo / "scripts/hooks/merge-pr.sh"), "7"],
                                             cwd=self.repo, env=self.env, stdout=subprocess.PIPE,
                                             stderr=subprocess.PIPE, encoding="utf-8")
                     self.addCleanup(lambda p=proc: p.poll() is None and p.kill())
@@ -589,7 +592,7 @@ class MergePrTests(unittest.TestCase):
         no_node_env = dict(self.env, PATH=os.pathsep.join([str(Path(self.env["PATH"].split(os.pathsep)[0])),
                                                            str(Path(sys.executable).parent), "/usr/bin", "/bin"]))
         self.state.write_text(json.dumps({"pr": self.view(stale_head), "at_merge": None}), encoding="utf-8")
-        stale_res = subprocess.run(["bash", str(self.repo / "scripts/hooks/merge-pr.sh"), "7"],
+        stale_res = subprocess.run([host_bash.bash(), str(self.repo / "scripts/hooks/merge-pr.sh"), "7"],
                                    cwd=self.repo, env=no_node_env, capture_output=True, encoding="utf-8", timeout=60)
         stale_calls = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
         self.assertNotEqual(stale_res.returncode, 0)
@@ -600,7 +603,7 @@ class MergePrTests(unittest.TestCase):
         self.log.unlink(missing_ok=True)
         synced_head = self.open_pr(files={**stale_files, "integrations/antigravity/lib/mod.js": js})
         self.state.write_text(json.dumps({"pr": self.view(synced_head), "at_merge": None}), encoding="utf-8")
-        ok_res = subprocess.run(["bash", str(self.repo / "scripts/hooks/merge-pr.sh"), "7"],
+        ok_res = subprocess.run([host_bash.bash(), str(self.repo / "scripts/hooks/merge-pr.sh"), "7"],
                                 cwd=self.repo, env=no_node_env, capture_output=True, encoding="utf-8", timeout=60)
         ok_calls = [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
         self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)

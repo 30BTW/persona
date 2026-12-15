@@ -16,6 +16,9 @@ import unittest
 
 from test_check_fast import FAILING, PASSING, ROOT, ScriptsRepoTestCase
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
+
 
 def section_check_dirs():
     """The directories test_doc_sections.py scans besides the Markdown files."""
@@ -47,7 +50,7 @@ def go_guard_lists(script=ROOT / "scripts/test/check-fast.sh"):
         end += 1
     block = "\n".join(lines[start:end + 1])
     printed = 'printf "%s\\n" "${GO_GUARD_PKGS[*]}" "${GO_GUARD_TEST_PKGS[*]}" "$GO_GUARD_TESTS"'
-    out = subprocess.run(["bash", "-c", block + "\n" + printed], capture_output=True, text=True, check=True,
+    out = subprocess.run([host_bash.bash(), "-c", block + "\n" + printed], capture_output=True, text=True, check=True,
                          timeout=30).stdout.splitlines()
     return out[0].split(), out[1].split(), out[2]
 
@@ -75,7 +78,7 @@ def guard_test_misses(pattern, packages, server=ROOT / "server"):
     return misses
 
 
-@unittest.skipUnless(shutil.which("bash"), "check-fast.sh is a bash script")
+@unittest.skipUnless(host_bash.available(), "check-fast.sh is a bash script")
 class CheckFastGoGuardListTests(unittest.TestCase):
     """The server's repo-wide guard step (job_go_guards) runs what its lists name, on this repository's server/."""
 

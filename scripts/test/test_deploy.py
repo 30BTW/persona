@@ -3,8 +3,12 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
+import host_bash  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -67,7 +71,7 @@ install_bin() {
 }
 ''' + guard + check + hub_steps
                 result = subprocess.run(
-                    ["bash", "-c", sh], cwd=work, text=True, capture_output=True, timeout=10,
+                    [host_bash.bash(), "-c", sh], cwd=work, text=True, capture_output=True, timeout=10,
                     env=dict(os.environ, PERSONA_HOME=str(state), TRACE=str(trace), TMPDIR=temporary),
                 )
                 self.assertEqual(result.returncode, 1 if marker else code, result.stderr)
