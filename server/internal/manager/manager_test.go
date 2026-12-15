@@ -51,6 +51,9 @@ func isolate(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// os.UserHomeDir reads USERPROFILE on Windows: without it the service tests installed their launchd and systemd
+	// files under the real profile (#32462).
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("PERSONA_HOME", filepath.Join(home, ".persona"))
 	t.Setenv("PERSONA_HOME", filepath.Join(home, ".persona"))
 	t.Setenv("PERSONA_DATABASE_URL", "")
