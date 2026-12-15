@@ -1,10 +1,11 @@
-package timeline_test
+package history_test
 
 import (
 	"encoding/json"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/todo/timeline"
+	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/history"
+	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/timelinewire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -42,12 +43,12 @@ func TestRelayedAnswerWithStructuredFieldStaysHubRelay(t *testing.T) {
 			}
 		]
 	}`
-	var in timeline.Input
+	var in timelinewire.Input
 	if err := json.Unmarshal([]byte(raw), &in); err != nil {
 		t.Fatal(err)
 	}
 
-	derived := timeline.Derive(in)
+	derived := history.Derive(in)
 	byID := map[string]assistantwire.TodoTimelineEntry{}
 	for _, rd := range derived.Rounds {
 		if rd.Header != nil {

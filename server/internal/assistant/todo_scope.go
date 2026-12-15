@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/todo/timeline"
+	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/timelinewire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -342,7 +342,7 @@ func (s *Service) unshownConversationsFor(ctx context.Context, conversations []s
 // (every item of the kinds the timeline reads, not only the newest todoTimelineFeedCap): from the store in one query,
 // else from memory. An error when the store cannot tell.
 func (s *Service) todoFeedConversations(ctx context.Context, ids []string) (map[string][]string, error) {
-	kinds := timeline.FeedKinds()
+	kinds := timelinewire.FeedKinds()
 	if st := s.store(); st != nil {
 		fc, ok := st.(feedConversationStore)
 		if !ok {

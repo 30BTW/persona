@@ -487,6 +487,8 @@ go server/internal/assistant/todo/state/stateadapt core
 go server/internal/assistant/todo/statestore core
 go server/internal/assistant/todo/topology core
 go server/internal/assistant/todo/timeline core
+go server/internal/assistant/todo/timeline/history core
+go server/internal/assistant/todo/timeline/timelinewire core
 go server/internal/assistant/todo/visual core
 go server/internal/assistant/todo/visual/integration core
 go server/internal/assistant/todopush core

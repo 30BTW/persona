@@ -1,4 +1,4 @@
-package timeline
+package history
 
 import (
 	"cmp"
@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todo/timeline"
+	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/timelinewire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -43,18 +45,18 @@ func (r *reader) results() []assistantwire.TodoResult {
 	var out []assistantwire.TodoResult
 	t := r.in.Todo
 	urls := map[string]string{} // as first written, by normalized URL: the hub's look, then pr_url, then a receipt
-	status := map[string]PRStatus{}
+	status := map[string]timelinewire.PRStatus{}
 	for _, s := range append(slices.Clone(t.OtherPRs), deref(t.PRStatus)...) {
-		u := normalizePRURL(s.URL)
+		u := timeline.ParsePRURL(s.URL).Wire()
 		status[u] = s
 		urls[u] = cmp.Or(urls[u], s.URL)
 	}
-	if u := normalizePRURL(t.PRURL); u != "" {
+	if u := timeline.ParsePRURL(t.PRURL).Wire(); u != "" {
 		urls[u] = cmp.Or(urls[u], t.PRURL)
 	}
 	changes := map[string]change{}
 	for _, url := range slices.Sorted(maps.Keys(r.changes)) {
-		u, c := normalizePRURL(url), r.changes[url]
+		u, c := timeline.ParsePRURL(url).Wire(), r.changes[url]
 		if prev, ok := changes[u]; !ok || c.at.Before(prev.at) {
 			changes[u] = c
 		}
@@ -120,15 +122,6 @@ func (r *reader) changedAt() time.Time {
 	return out.UTC()
 }
 
-// normalizePRURL is a PR's URL as the projection compares them: no fragment or query, no trailing slash, lower case.
-func normalizePRURL(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if i := strings.IndexAny(raw, "#?"); i >= 0 {
-		raw = raw[:i]
-	}
-	return strings.ToLower(strings.TrimRight(raw, "/"))
-}
-
 func deref[T any](p *T) []T {
 	if p == nil {
 		return nil
@@ -140,18 +133,18 @@ func deref[T any](p *T) []T {
 // of a run counted, and the round of the first of them. The owner's own acts are no news to them, nor is what R1
 // folds under one (the hub's relay of their answer, the run their message started). nil when they never looked or
 // nothing else came since.
-func (r *reader) recap(roundOf map[*item]string) *assistantwire.TodoRecap {
+func (r *reader) recap(events []timeline.Event, rounds []timeline.RoundID) *assistantwire.TodoRecap {
 	seen := r.in.Todo.SeenAt
 	if seen == nil {
 		return nil
 	}
 	var out *assistantwire.TodoRecap
-	for _, it := range r.items { // in time order
-		if !it.e.At.After(*seen) || it.e.Actor.Kind == assistantwire.TodoActorKindOwner || it.join != "" {
+	for i, it := range r.items { // in time order
+		if !it.e.At.After(*seen) || it.e.Actor.Kind == assistantwire.TodoActorKindOwner || events[i].Paired() {
 			continue
 		}
 		if out == nil {
-			out = &assistantwire.TodoRecap{Since: seen.UTC(), Round: roundOf[it], Counts: map[string]int{}}
+			out = &assistantwire.TodoRecap{Since: seen.UTC(), Round: rounds[i].Wire(), Counts: map[string]int{}}
 		}
 		out.Counts[string(it.e.Type)]++
 	}

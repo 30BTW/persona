@@ -1,4 +1,4 @@
-package timeline
+package history
 
 import (
 	"encoding/json"
@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todo/timeline"
+	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/timelinewire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/jsonsubset"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -23,16 +25,16 @@ import (
 // The shared to-do rounds cases (spec/fixtures/todo-rounds, #10465): the timeline answers every one exactly, compared
 // as JSON values, and what it writes holds to schema/wire/todo-view.schema.json.
 
-const fixtures = "../../../../../spec/fixtures/"
+const fixtures = "../../../../../../spec/fixtures/"
 
 // caseInput is a case's input: the to-do as GET /api/v1/todos/{id} lists it, and its stores' rows.
 type caseInput struct {
-	Todo      json.RawMessage   `json:"todo"`
-	Feed      []FeedItem        `json:"feed"`
-	Decisions []Decision        `json:"decisions"`
-	Sessions  []proto.Session   `json:"sessions"`
-	Machines  map[string]string `json:"machines"`
-	Loc       string            `json:"loc"`
+	Todo      json.RawMessage         `json:"todo"`
+	Feed      []timelinewire.FeedItem `json:"feed"`
+	Decisions []timelinewire.Decision `json:"decisions"`
+	Sessions  []proto.Session         `json:"sessions"`
+	Machines  map[string]string       `json:"machines"`
+	Loc       string                  `json:"loc"`
 }
 
 type fixtureCase struct {
@@ -62,11 +64,11 @@ func readCases(t *testing.T) []fixtureCase {
 	return doc.Cases
 }
 
-// input is a case's Input: its to-do decoded as the manager's row decodes, refusing nothing (a row carries many fields
+// input is a case's input: its to-do decoded as the manager's row decodes, refusing nothing (a row carries many fields
 // the timeline does not read), in the case's zone.
-func input(t *testing.T, c caseInput) Input {
+func input(t *testing.T, c caseInput) timelinewire.Input {
 	t.Helper()
-	in := Input{Feed: c.Feed, Decisions: c.Decisions, Sessions: c.Sessions, Machines: c.Machines}
+	in := timelinewire.Input{Feed: c.Feed, Decisions: c.Decisions, Sessions: c.Sessions, Machines: c.Machines}
 	if err := json.Unmarshal(c.Todo, &in.Todo); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +84,7 @@ func input(t *testing.T, c caseInput) Input {
 
 // written is what a case derives, as the cases write it: the timeline, the results (absent when none) and the recap
 // (absent when none).
-func written(t *testing.T, d Derived) (timeline, results, recap []byte) {
+func written(t *testing.T, d timelinewire.Derived) (timeline, results, recap []byte) {
 	t.Helper()
 	var err error
 	if timeline, err = json.Marshal(assistantwire.TodoTimeline{Rounds: d.Rounds}); err != nil {
@@ -134,7 +136,7 @@ func compact(t *testing.T, raw json.RawMessage) []byte {
 
 // viewSchema is schema/wire/todo-view.schema.json, compiled once.
 var viewSchema = sync.OnceValues(func() (map[string]any, error) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "schema", "wire", "todo-view.schema.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "..", "schema", "wire", "todo-view.schema.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -159,18 +161,18 @@ func TestTimelineFollowsTheCases(t *testing.T) {
 	for _, c := range readCases(t) {
 		t.Run(c.Name, func(t *testing.T) {
 			d := Derive(input(t, c.Input))
-			timeline, results, recap := written(t, d)
-			sameJSON(t, "timeline", timeline, c.Expected.Timeline)
+			rounds, results, recap := written(t, d)
+			sameJSON(t, "timeline", rounds, c.Expected.Timeline)
 			sameJSON(t, "results", results, c.Expected.Results)
 			sameJSON(t, "recap", recap, c.Expected.Recap)
 			var latest []string
-			for _, rd := range Latest(d.Rounds, PaperRounds) {
+			for _, rd := range Latest(d.Rounds, timeline.PaperRounds) {
 				latest = append(latest, rd.ID)
 			}
 			if !slices.Equal(latest, c.Expected.Latest) {
 				t.Errorf("the paper's rounds %v, want %v", latest, c.Expected.Latest)
 			}
-			if p := holdsTo(t, "TodoTimeline", timeline); p != "" {
+			if p := holdsTo(t, "TodoTimeline", rounds); p != "" {
 				t.Errorf("the timeline does not hold to the schema: %s", p)
 			}
 			if recap != nil {
@@ -221,14 +223,14 @@ func TestTimelineReadsRowsInAnyOrder(t *testing.T) {
 // The manager reads only the feed items of FeedKinds (todo_timeline.go): every case derives the same bytes from those
 // alone, so no kind the timeline reads is left unread, and FeedKinds never asks for message cards.
 func TestTimelineFeedKindsAreWhatItReads(t *testing.T) {
-	kinds := FeedKinds()
+	kinds := timelinewire.FeedKinds()
 	if slices.Contains(kinds, "message") {
 		t.Fatalf("FeedKinds asks for message cards: %v", kinds)
 	}
 	for _, c := range readCases(t) {
 		in := input(t, c.Input)
 		a, b, d := written(t, Derive(in))
-		in.Feed = slices.DeleteFunc(slices.Clone(in.Feed), func(f FeedItem) bool { return !slices.Contains(kinds, f.Kind) })
+		in.Feed = slices.DeleteFunc(slices.Clone(in.Feed), func(f timelinewire.FeedItem) bool { return !slices.Contains(kinds, f.Kind) })
 		x, y, z := written(t, Derive(in))
 		if string(a) != string(x) || string(b) != string(y) || string(d) != string(z) {
 			t.Errorf("%s reads differently from the items of FeedKinds alone:\n %s %s %s\n %s %s %s", c.Name, a, b, d, x, y, z)

@@ -10,7 +10,8 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/todo/timeline"
+	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/history"
+	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/timelinewire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -19,10 +20,10 @@ import (
 )
 
 // A to-do's timeline (#10465, docs/assistant/todo-status-sop.md "The to-do's timeline"): its conversation grouped into
-// rounds, its results and what changed since the owner looked, worked out by the pure todo/timeline (its rules:
-// spec/fixtures/todo-rounds) from the stores the manager already keeps. This file is the adapter: once per read it
+// rounds, its results and what changed since the owner looked, derived by todo/timeline/history using the rules
+// of todo/timeline (spec/fixtures/todo-rounds). Once per read the manager
 // reads the to-do as GET /api/v1/todos/{id} lists it, the feed's items about it, its decisions, its runs' sessions and
-// the owner's zone, and hands them over as timeline.Input. GET /api/v1/todos/{id}/timeline pages through the rounds;
+// the owner's zone, and hands them over as timelinewire.Input. GET /api/v1/todos/{id}/timeline pages through the rounds;
 // GET /api/v1/todos/{id} carries the ones the paper shows (todo_view_routes.go). Neither has a push of its own:
 // {"type":"todos"} comes on a decision, a supervision or a scope change, and assistant_feed with every feed item,
 // which clients match to the to-do by its ref. The manager names CapabilityTodoTimeline in its hello.
@@ -157,7 +158,7 @@ func timelinePage(rounds []assistantwire.TodoRound, before string, limit int) (p
 }
 
 // todoItemDetail is what GET /api/v1/todos/{id} answers beside to-do t's row raw, whose active runs' sessions are
-// sessions (assistantwire.TodoItemDetail): the rounds the paper shows (timeline.Latest), how many there are in all, its
+// sessions (assistantwire.TodoItemDetail): the rounds the paper shows (history.Latest), how many there are in all, its
 // results and what changed since the owner looked; for an extension (ext) as todoTimelineOf reads it. Nothing when its
 // history cannot be read: the row still answers, and the paper draws what it has as from an older manager.
 func (s *Service) todoItemDetail(ctx context.Context, t Todo, raw json.RawMessage, sessions []proto.Session, ext bool) assistantwire.TodoItemDetail {
@@ -166,11 +167,7 @@ func (s *Service) todoItemDetail(ctx context.Context, t Todo, raw json.RawMessag
 		s.logf("todo %s: timeline: %v", t.ID, err)
 		return assistantwire.TodoItemDetail{}
 	}
-	total, rounds := len(d.Rounds), timeline.Latest(d.Rounds, timeline.PaperRounds)
-	if rounds == nil {
-		rounds = []assistantwire.TodoRound{} // a to-do with no rounds yet: [], told apart from an older manager's none
-	}
-	return assistantwire.TodoItemDetail{Rounds: rounds, RoundsTotal: &total, Recap: d.Recap, Results: d.Results}
+	return history.ItemDetail(d)
 }
 
 // todoTimelineOf works out the timeline of the to-do whose row is raw, as GET /api/v1/todos/{id} lists it (with its
@@ -179,15 +176,15 @@ func (s *Service) todoItemDetail(ctx context.Context, t Todo, raw json.RawMessag
 // (todoScoped). The row is read from its JSON, as the shared cases give it, so the timeline sees exactly what the apps
 // do: an open ask's id is formed from asked_at as listed, as the view forms it. An error when the feed's items about it
 // or its decisions cannot be read.
-func (s *Service) todoTimelineOf(ctx context.Context, raw json.RawMessage, sessions []proto.Session, ext bool) (timeline.Derived, error) {
+func (s *Service) todoTimelineOf(ctx context.Context, raw json.RawMessage, sessions []proto.Session, ext bool) (timelinewire.Derived, error) {
 	d, _, err := s.readTodoHistory(ctx, raw, sessions, ext)
 	return d, err
 }
 
-func (s *Service) readTodoHistory(ctx context.Context, raw json.RawMessage, sessions []proto.Session, ext bool) (timeline.Derived, []db.TodoDecisionRow, error) {
-	in := timeline.Input{Sessions: sessions, Loc: s.location(ctx)}
+func (s *Service) readTodoHistory(ctx context.Context, raw json.RawMessage, sessions []proto.Session, ext bool) (timelinewire.Derived, []db.TodoDecisionRow, error) {
+	in := timelinewire.Input{Sessions: sessions, Loc: s.location(ctx)}
 	if err := json.Unmarshal(raw, &in.Todo); err != nil {
-		return timeline.Derived{}, nil, err
+		return timelinewire.Derived{}, nil, err
 	}
 	if in.Todo.Brief != nil && len(in.Todo.Brief.Log) > 0 {
 		var meta struct {
@@ -214,18 +211,18 @@ func (s *Service) readTodoHistory(ctx context.Context, raw json.RawMessage, sess
 	}
 	var err error
 	if in.Feed, err = s.todoFeed(ctx, in.Todo.ID, ext); err != nil {
-		return timeline.Derived{}, nil, err
+		return timelinewire.Derived{}, nil, err
 	}
 	var decisions []db.TodoDecisionRow
 	if st := s.todoDB(); st != nil {
 		if decisions, err = st.ListTodoDecisions(ctx, in.Todo.ID, true); err != nil {
-			return timeline.Derived{}, nil, err
+			return timelinewire.Derived{}, nil, err
 		}
 	}
 	in.Decisions = todoTimelineDecisions(decisions)
 	in.Machines = s.todoMachineNames(ctx, in.Feed)
 	if len(in.Feed) < todoTimelineFeedCap {
-		return timeline.Derive(in), decisions, nil
+		return history.Derive(in), decisions, nil
 	}
 	return windowTimeline(in), decisions, nil
 }
@@ -235,21 +232,21 @@ func (s *Service) readTodoHistory(ctx context.Context, raw json.RawMessage, sess
 // ledger reviews are cut at the same time as its feed), so that every round served is whole and a round read again
 // after newer items is the same round. Earlier rounds are not served, so rounds_total and more count from there, and
 // a recap that began in a round left out starts at the first one served.
-func windowTimeline(in timeline.Input) timeline.Derived {
+func windowTimeline(in timelinewire.Input) timelinewire.Derived {
 	cut := in.Feed[0].At
 	for _, f := range in.Feed {
 		if f.At.Before(cut) {
 			cut = f.At
 		}
 	}
-	in.Decisions = slices.DeleteFunc(in.Decisions, func(d timeline.Decision) bool { return d.CreatedAt.Before(cut) })
+	in.Decisions = slices.DeleteFunc(in.Decisions, func(d timelinewire.Decision) bool { return d.CreatedAt.Before(cut) })
 	if b := in.Todo.Brief; b != nil {
-		b.Log = slices.DeleteFunc(b.Log, func(e timeline.BriefEvent) bool { return e.At.Before(cut) })
+		b.Log = slices.DeleteFunc(b.Log, func(e timelinewire.BriefEvent) bool { return e.At.Before(cut) })
 	}
 	if v := in.Todo.Supervision; v != nil {
-		v.Reviews = slices.DeleteFunc(v.Reviews, func(r timeline.Review) bool { return r.At.Before(cut) })
+		v.Reviews = slices.DeleteFunc(v.Reviews, func(r timelinewire.Review) bool { return r.At.Before(cut) })
 	}
-	d := timeline.Derive(in)
+	d := history.Derive(in)
 	d.Rounds = slices.DeleteFunc(d.Rounds, func(r assistantwire.TodoRound) bool { return r.At.Before(cut) })
 	if d.Recap != nil && !slices.ContainsFunc(d.Rounds, func(r assistantwire.TodoRound) bool { return r.ID == d.Recap.Round }) {
 		if len(d.Rounds) == 0 {
@@ -264,8 +261,8 @@ func windowTimeline(in timeline.Input) timeline.Derived {
 // todoFeed are the feed's items about to-do id of the kinds the timeline reads, in every conversation (the origin's,
 // a supervisor's, "" for a hand-written to-do's relays), the newest todoTimelineFeedCap of them, newest first: from
 // the store (FeedByRef), else from memory. For an extension (ext) without the answered cards.
-func (s *Service) todoFeed(ctx context.Context, id string, ext bool) ([]timeline.FeedItem, error) {
-	kinds := timeline.FeedKinds()
+func (s *Service) todoFeed(ctx context.Context, id string, ext bool) ([]timelinewire.FeedItem, error) {
+	kinds := timelinewire.FeedKinds()
 	if ext {
 		kinds = slices.DeleteFunc(kinds, func(k string) bool { return k == feedAnswered })
 	}
@@ -291,20 +288,20 @@ func (s *Service) todoFeed(ctx context.Context, id string, ext bool) ([]timeline
 		slices.SortFunc(items, func(a, b FeedItem) int { return cmp.Or(b.At.Compare(a.At), strings.Compare(b.ID, a.ID)) })
 		items = items[:min(len(items), todoTimelineFeedCap)]
 	}
-	out := make([]timeline.FeedItem, 0, len(items))
+	out := make([]timelinewire.FeedItem, 0, len(items))
 	for _, it := range items {
 		if readTaskNotice(it).Kind != feedNotice {
-			out = append(out, timeline.FeedItem{ID: it.ID, At: it.At, Kind: it.Kind, Body: it.Body})
+			out = append(out, timelinewire.FeedItem{ID: it.ID, At: it.At, Kind: it.Kind, Body: it.Body})
 		}
 	}
 	return out, nil
 }
 
 // todoTimelineDecisions adapts the stored decision history to the conversation rounds.
-func todoTimelineDecisions(rows []db.TodoDecisionRow) []timeline.Decision {
-	out := make([]timeline.Decision, len(rows))
+func todoTimelineDecisions(rows []db.TodoDecisionRow) []timelinewire.Decision {
+	out := make([]timelinewire.Decision, len(rows))
 	for i, d := range rows {
-		out[i] = timeline.Decision{ID: d.ID, Question: d.Question, Choice: d.Choice, Reason: d.Reason, Source: d.Source,
+		out[i] = timelinewire.Decision{ID: d.ID, Question: d.Question, Choice: d.Choice, Reason: d.Reason, Source: d.Source,
 			SourceMachine: d.SourceMachine, SourceSession: d.SourceSession, SourceMessage: d.SourceMessage,
 			SupersededBy: d.SupersededBy, CreatedAt: d.CreatedAt}
 	}
@@ -314,8 +311,8 @@ func todoTimelineDecisions(rows []db.TodoDecisionRow) []timeline.Decision {
 // todoMachineNames are the computers' names by id, which a run's receipt written before #10465 names its computer by
 // (as the hub names it, finishTurn); nil when every turn's receipt in feed names its run, as the timeline reads it
 // (both ids), so only an older history needs them. From the fleet this process carries, else asked of the hub.
-func (s *Service) todoMachineNames(ctx context.Context, feed []timeline.FeedItem) map[string]string {
-	older := slices.ContainsFunc(feed, func(f timeline.FeedItem) bool {
+func (s *Service) todoMachineNames(ctx context.Context, feed []timelinewire.FeedItem) map[string]string {
+	older := slices.ContainsFunc(feed, func(f timelinewire.FeedItem) bool {
 		var b struct {
 			State     string `json:"state"`
 			MachineID string `json:"machine_id"`

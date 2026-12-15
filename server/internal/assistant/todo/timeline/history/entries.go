@@ -1,4 +1,4 @@
-package timeline
+package history
 
 import (
 	"cmp"
@@ -8,19 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todo/timeline"
+	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/timelinewire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Values the stores write that the timeline reads, as the manager writes them.
 const (
-	feedRouted   = "routed"
-	feedReceipt  = "receipt"
-	feedAnswered = "answered"
-	feedTask     = "task"
-	feedReport   = "report"
-	feedReview   = "review"
-
 	routedFromAssistant = "assistant"
 	answeredByAssistant = "assistant"
 
@@ -36,11 +31,8 @@ const (
 	byJudge          = "judge"
 	byReviewer       = "reviewer"
 
-	sourceManual   = "manual"
-	sourceCard     = "card"
 	sourceOutcome  = "outcome"
 	sourceAgent    = "agent"
-	sourceThread   = "thread"
 	sourceReported = "reported"
 	// An extension's outcome names it as its machine; the hub's own outcome of a completion names that completion as
 	// its message (outcome:<to-do>:<done_at>#o for the outcome line, #d<n> and #p<n> for what it decided and hit).
@@ -94,12 +86,6 @@ const (
 
 // How far apart in time two rows of one act are, at most.
 const (
-	// pairWindow: the two rows one owner act leaves (R1): an answered card and its card decisions, a relayed choice and
-	// its decision. Both are written in one go.
-	pairWindow = 10 * time.Second
-	// relayWindow: a decision recorded before its relay (the owner's reply to its card in Lark) is relayed once its run
-	// took it, which the hub waits for up to 90 seconds, or 5 minutes for a run it resumes first.
-	relayWindow = 5 * time.Minute
 	// reviewWindow: a review's feed row is written after its ledger entry, once the review's other writes are done (R6).
 	reviewWindow = time.Minute
 	// wakeWindow: a task card that says how a run came to work for the task, and the run's link.
@@ -112,33 +98,17 @@ const (
 	askWindow = 10 * time.Minute
 )
 
-// What an item was read from, for the pairs of R1.
-const (
-	fromOther = iota
-	fromInstruction
-	fromAnswered
-	fromRelayAnswer
-	fromManual
-	fromCard
-	fromLink
-)
-
 // item is one entry as it is read, with what grouping it into rounds needs.
 type item struct {
-	e    assistantwire.TodoTimelineEntry
-	from int
-	head bool   // the owner's instruction or answer: it opens a round (R1)
-	bg   bool   // supervision nobody asked for: the day's Background round (R3)
-	join string // the id of the header it folds under, whatever its time (R1)
-	turn *turn  // a turn of a run, one line per run per round (R4)
-	// key is what R1 pairs it by: an instruction's feed id, a decision's source message, a link's run; started the run
-	// an instruction started (machine/session).
-	key, started string
-	needsUser    bool // a needs_user review: it may be the to-do's open ask
-	closes       bool // an accepting or cancelling review: it may be what closed the to-do
-	judge        bool // given by the done judge
-	failedStart  bool // a failed start: a receipt, or a run whose start failed
-	result       *assistantwire.TodoResult
+	e           assistantwire.TodoTimelineEntry
+	action      timeline.Action
+	bg          bool  // supervision nobody asked for: the day's Background round (R3)
+	turn        *turn // a turn of a run, one line per run per round (R4)
+	needsUser   bool  // a needs_user review: it may be the to-do's open ask
+	closes      bool  // an accepting or cancelling review: it may be what closed the to-do
+	judge       bool  // given by the done judge
+	failedStart bool  // a failed start: a receipt, or a run whose start failed
+	result      *assistantwire.TodoResult
 }
 
 // turn is a receipt as a turn of its run: which run ("" when none can be named), and whether it was cut off.
@@ -150,7 +120,7 @@ type turn struct {
 
 // reader reads one to-do's stores into items.
 type reader struct {
-	in      *Input
+	in      *timelinewire.Input
 	items   []*item
 	request *assistantwire.TodoTimelineEntry // the owner's request that started the work: the start round's header
 	changes map[string]change                // the PRs its receipts named, by URL
@@ -172,20 +142,20 @@ func (r *reader) add(id string, at time.Time, typ assistantwire.TodoEntryType, a
 // read reads every store, then marks what needs the others read first: wakes on links, the start error on its
 // receipt, the open ask on its review, the close.
 func (r *reader) read() {
-	var tasks, reviews []FeedItem
+	var tasks, reviews []timelinewire.FeedItem
 	for _, f := range r.in.Feed {
 		switch f.Kind {
-		case feedRouted:
+		case timelinewire.FeedRouted:
 			r.routed(f)
-		case feedReceipt:
+		case timelinewire.FeedReceipt:
 			r.receipt(f)
-		case feedAnswered:
+		case timelinewire.FeedAnswered:
 			r.answered(f)
-		case feedReport:
+		case timelinewire.FeedReport:
 			r.report(f)
-		case feedTask:
+		case timelinewire.FeedTask:
 			tasks = append(tasks, f)
-		case feedReview:
+		case timelinewire.FeedReview:
 			reviews = append(reviews, f)
 		}
 	}
@@ -207,7 +177,7 @@ func decode(raw json.RawMessage, v any) bool {
 	return len(raw) > 0 && json.Unmarshal(raw, v) == nil
 }
 
-func feedID(f FeedItem) string { return "feed:" + f.ID }
+func feedID(f timelinewire.FeedItem) string { return "feed:" + f.ID }
 
 // nano is a time in an id: UTC, to the nanosecond.
 func nano(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
@@ -232,7 +202,7 @@ func (r *reader) ref(machine, session string) *assistantwire.TodoRunRef {
 	out := assistantwire.TodoRunRefOf(machine, session)
 	if s := r.session(machine, session); s != nil && s.Title != "" {
 		out.Title = s.Title
-	} else if i := slices.IndexFunc(r.in.Todo.Agents, func(a Agent) bool {
+	} else if i := slices.IndexFunc(r.in.Todo.Agents, func(a timelinewire.Agent) bool {
 		return a.MachineID == machine && a.SessionID == session
 	}); i >= 0 {
 		out.Title = r.in.Todo.Agents[i].Title
@@ -274,7 +244,7 @@ func at(t time.Time) string {
 
 // routed: words that went to a run. The owner's own open a round and say delivered: the item is written only once its
 // run took them. Persona's and the hub's are relays.
-func (r *reader) routed(f FeedItem) {
+func (r *reader) routed(f timelinewire.FeedItem) {
 	var b routedBody
 	if !decode(f.Body, &b) {
 		return
@@ -288,18 +258,20 @@ func (r *reader) routed(f FeedItem) {
 	switch {
 	case b.From == routedFromAssistant:
 	case b.Relay != "":
-		it.e.Actor.Kind, it.from = assistantwire.TodoActorKindHub, fromRelayAnswer
+		it.e.Actor.Kind, it.action = assistantwire.TodoActorKindHub, timeline.ActionRelayAnswer()
 	default:
 		it.e.Type, it.e.Actor.Kind = assistantwire.TodoEntryTypeInstruction, assistantwire.TodoActorKindOwner
-		it.e.State, it.head, it.from, it.key = assistantwire.TodoMessageStateDelivered, true, fromInstruction, f.ID
+		it.e.State = assistantwire.TodoMessageStateDelivered
+		var started string
 		if b.NewAgent != "" {
-			it.started = runKey(b.NewAgentMachine, b.NewAgent)
+			started = runKey(b.NewAgentMachine, b.NewAgent)
 		}
+		it.action = timeline.ParseInstruction(f.ID, started)
 	}
 }
 
 // receipt: a turn of a run ended (one line per run per round, R4), or a start failed. A PR it names is a result.
-func (r *reader) receipt(f FeedItem) {
+func (r *reader) receipt(f timelinewire.FeedItem) {
 	var b receiptBody
 	if !decode(f.Body, &b) {
 		return
@@ -331,7 +303,7 @@ func (r *reader) receiptRun(b receiptBody, at time.Time) (string, *assistantwire
 	if b.MachineID != "" && b.SessionID != "" {
 		return runKey(b.MachineID, b.SessionID), r.ref(b.MachineID, b.SessionID)
 	}
-	var found *Agent
+	var found *timelinewire.Agent
 	for i := range r.in.Todo.Agents {
 		a := &r.in.Todo.Agents[i]
 		if b.Machine == "" || r.in.Machines[a.MachineID] != b.Machine || a.StartError != "" || a.LinkedAt.After(at) ||
@@ -352,7 +324,7 @@ func (r *reader) receiptRun(b receiptBody, at time.Time) (string, *assistantwire
 // answered: someone dealt with a run's card. The owner's answer opens a round; Persona's in their place is its call.
 // Each question's answer is the answer itself, whole; the summary line is clipped, and a card without questions (a
 // permission, a plan) has only that line, in the hub's words.
-func (r *reader) answered(f FeedItem) {
+func (r *reader) answered(f timelinewire.FeedItem) {
 	var b answeredBody
 	if !decode(f.Body, &b) {
 		return
@@ -367,7 +339,7 @@ func (r *reader) answered(f FeedItem) {
 	it.e.Question = b.Question
 	if b.By != answeredByAssistant {
 		it.e.Text, it.e.Via = cmp.Or(strings.Join(answers, "\n"), b.Answer), assistantwire.TodoEntryViaCard
-		it.head, it.from = true, fromAnswered
+		it.action = timeline.ActionAnswered()
 		return
 	}
 	// The summary line says "Persona answered" in the hub's words: the key says that, with the answers when there are.
@@ -377,7 +349,7 @@ func (r *reader) answered(f FeedItem) {
 }
 
 // report: a run reported to its supervisor (question, blocked, done): supervision nobody asked for (R3).
-func (r *reader) report(f FeedItem) {
+func (r *reader) report(f timelinewire.FeedItem) {
 	var b reportBody
 	if !decode(f.Body, &b) {
 		return
@@ -398,7 +370,7 @@ type review struct {
 // reviewWindow before it) are one review, under the feed row's id and time, with what the ledger alone keeps (who gave
 // it, a decision's question, a park's reason); the ledger adds the reviews no row has (a to-do no conversation follows,
 // one from before it had an origin).
-func (r *reader) reviews(feed []FeedItem) {
+func (r *reader) reviews(feed []timelinewire.FeedItem) {
 	var out []review
 	for _, f := range feed {
 		var b reviewBody
@@ -408,10 +380,10 @@ func (r *reader) reviews(feed []FeedItem) {
 		}
 	}
 	slices.SortFunc(out, func(a, b review) int { return cmp.Or(a.at.Compare(b.at), strings.Compare(a.id, b.id)) })
-	var ledger []Review
+	var ledger []timelinewire.Review
 	if v := r.in.Todo.Supervision; v != nil {
 		ledger = slices.Clone(v.Reviews)
-		slices.SortStableFunc(ledger, func(a, b Review) int { return a.At.Compare(b.At) })
+		slices.SortStableFunc(ledger, func(a, b timelinewire.Review) int { return a.At.Compare(b.At) })
 	}
 	used := make([]bool, len(ledger))
 	for i := range out {
@@ -488,17 +460,19 @@ func (r *reader) ownerResponse(rv review, question string) {
 	}
 	it := r.add("review:"+nano(rv.ledgerAt)+":response", rv.responseAt, assistantwire.TodoEntryTypeAnswer,
 		assistantwire.TodoActorKindOwner)
-	it.e.Question, it.e.Line, it.head = question, line(lineOwnerResponse, "response", rv.response), true
+	it.e.Question, it.e.Line = question, line(lineOwnerResponse, "response", rv.response)
+	it.action = timeline.ActionOwnerResponse()
 }
 
 // ---- decisions ----
 
 // decision: the owner's own (by hand or in a conversation, on a run's card, in the chat topic) open a round, unless
 // R1 pairs them; the others are calls Persona, a run, the hub or an extension made, or what the work came to.
-func (r *reader) decision(d Decision) {
+func (r *reader) decision(d timelinewire.Decision) {
 	it := r.add("dec:"+d.ID, d.CreatedAt, assistantwire.TodoEntryTypeAnswer, assistantwire.TodoActorKindOwner)
 	it.e.Text, it.e.Question, it.e.Reason = d.Choice, d.Question, d.Reason
-	it.e.Decision, it.e.SupersededBy, it.key = d.ID, d.SupersededBy, d.SourceMessage
+	it.e.Decision, it.e.SupersededBy = d.ID, d.SupersededBy
+	it.action = timeline.ParseDecision(d.Source, d.SourceMessage, d.ID != "")
 	run := r.ref(d.SourceMachine, d.SourceSession)
 	byRun := func() { // the run it names, else the hub
 		if run != nil {
@@ -507,20 +481,19 @@ func (r *reader) decision(d Decision) {
 			it.e.Actor.Kind = assistantwire.TodoActorKindHub
 		}
 	}
-	switch d.Source {
-	case sourceManual:
-		it.head, it.from = true, fromManual
+	switch {
+	case it.action.IsManual():
 		if d.SourceSession != "" { // recorded from the owner's words in a conversation (task_decided)
 			it.e.Via = assistantwire.TodoEntryViaChat
 			if d.Reason != "" { // which are its reason: the header says them, and the option they chose beside
 				it.e.Text, it.e.Choice, it.e.Reason = d.Reason, d.Choice, ""
 			}
 		}
-	case sourceCard:
-		it.head, it.from, it.e.Via = true, fromCard, assistantwire.TodoEntryViaCard
-	case sourceThread:
-		it.head, it.e.Via = true, assistantwire.TodoEntryViaThread
-	case sourceAgent:
+	case it.action.IsCard():
+		it.e.Via = assistantwire.TodoEntryViaCard
+	case it.action.IsThread():
+		it.e.Via = assistantwire.TodoEntryViaThread
+	case d.Source == sourceAgent:
 		it.e.Type, it.e.Actor.Kind = assistantwire.TodoEntryTypeDecision, assistantwire.TodoActorKindPersona
 		switch {
 		case d.SourceMachine == "" && d.SourceSession == "" && d.SourceMessage == "":
@@ -529,7 +502,7 @@ func (r *reader) decision(d Decision) {
 		case run != nil && d.SourceMessage == "": // a run noted its own call (todo_decision_add)
 			it.e.Actor = assistantwire.TodoActor{Kind: assistantwire.TodoActorKindRun, Run: run}
 		}
-	case sourceOutcome:
+	case d.Source == sourceOutcome:
 		it.e.Type = assistantwire.TodoEntryTypeResult
 		mark, ours := strings.CutPrefix(d.SourceMessage, outcomeMessage+r.in.Todo.ID+":")
 		_, part, _ := strings.Cut(mark, "#")
@@ -545,7 +518,7 @@ func (r *reader) decision(d Decision) {
 		if it.e.Type == assistantwire.TodoEntryTypeResult {
 			it.result = report(it.e)
 		}
-	case sourceReported: // what the main conversation told the owner of a concern, which closed it
+	case d.Source == sourceReported: // what the main conversation told the owner of a concern, which closed it
 		it.e.Type, it.e.Actor.Kind = assistantwire.TodoEntryTypeResult, assistantwire.TodoActorKindPersona
 		it.result = report(it.e)
 	default:
@@ -560,7 +533,7 @@ func (r *reader) decision(d Decision) {
 // that failed to start near one receipt take it in that order. A run the owner took off the to-do is not listed.
 func (r *reader) links() {
 	agents := slices.Clone(r.in.Todo.Agents)
-	slices.SortFunc(agents, func(a, b Agent) int {
+	slices.SortFunc(agents, func(a, b timelinewire.Agent) int {
 		return cmp.Or(a.LinkedAt.Compare(b.LinkedAt), strings.Compare(a.MachineID, b.MachineID),
 			strings.Compare(a.SessionID, b.SessionID))
 	})
@@ -578,7 +551,7 @@ func (r *reader) links() {
 		}
 		it := r.add(id+":linked", a.LinkedAt, assistantwire.TodoEntryTypeRunStarted, assistantwire.TodoActorKindRun)
 		it.e.Actor.Run, it.e.Run, it.e.Line = run, run, line(lineRunStarted, "run", title(run))
-		it.from, it.key = fromLink, key
+		it.action = timeline.ParseLink(key)
 		if end := a.ReleasedAt; end != nil {
 			it := r.add(id+":ended", *end, assistantwire.TodoEntryTypeRunEnded, assistantwire.TodoActorKindHub)
 			it.e.Run, it.e.Line = run, line(lineRunEnded, "run", title(run))
@@ -589,14 +562,14 @@ func (r *reader) links() {
 // wakes: a task card that says how a run the task did not start came to work for it (active, resumed) is not an entry
 // of its own; it says so on that run's start, the link nearest in time. A task that started its run says nothing more
 // than the link does.
-func (r *reader) wakes(tasks []FeedItem) {
-	slices.SortFunc(tasks, func(a, b FeedItem) int { return cmp.Or(a.At.Compare(b.At), strings.Compare(a.ID, b.ID)) })
+func (r *reader) wakes(tasks []timelinewire.FeedItem) {
+	slices.SortFunc(tasks, func(a, b timelinewire.FeedItem) int { return cmp.Or(a.At.Compare(b.At), strings.Compare(a.ID, b.ID)) })
 	for _, f := range tasks {
 		var b taskBody
 		if !decode(f.Body, &b) || b.Wake == "" {
 			continue
 		}
-		if it := r.nearest(f.At, wakeWindow, func(it *item) bool { return it.from == fromLink }); it != nil {
+		if it := r.nearest(f.At, wakeWindow, func(it *item) bool { return it.action.IsLink() }); it != nil {
 			it.e.Line.Args = line(lineRunStarted, "run", it.e.Line.Args["run"], "wake", b.Wake).Args
 		}
 	}
@@ -671,13 +644,13 @@ func (r *reader) brief() {
 // other's rounds stay on the other (stage 3's activity keeps them on one timeline).
 func (r *reader) continues() {
 	t := r.in.Todo
-	i := slices.IndexFunc(t.Lineage, func(s LineageStep) bool { return s.Current && s.Continues != "" })
+	i := slices.IndexFunc(t.Lineage, func(s timelinewire.LineageStep) bool { return s.Current && s.Continues != "" })
 	if i < 0 {
 		return
 	}
 	step := t.Lineage[i]
 	from := ""
-	if j := slices.IndexFunc(t.Lineage, func(s LineageStep) bool { return s.TodoID == step.Continues }); j >= 0 {
+	if j := slices.IndexFunc(t.Lineage, func(s timelinewire.LineageStep) bool { return s.TodoID == step.Continues }); j >= 0 {
 		from = t.Lineage[j].Title
 	}
 	it := r.add("lineage:"+step.Continues, cmp.Or(step.Started, t.CreatedAt), assistantwire.TodoEntryTypeRunStarted,
