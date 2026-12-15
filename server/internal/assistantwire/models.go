@@ -224,6 +224,8 @@ var modelRoutes = []string{
 	RouteModelDirectionPinDelete,
 	"GET /api/v1/model-config/health",
 	"PUT /api/v1/model-config/purpose-fallbacks",
+	"GET /api/v1/model-config/terminal-cooldown",
+	"PUT /api/v1/model-config/terminal-cooldown",
 	"GET /api/v1/model-config/purposes/{id}",
 	"GET /api/v1/model-config/providers/{id}/models",
 	"PATCH /api/v1/model-config/purposes/{id}",

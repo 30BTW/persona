@@ -145,6 +145,7 @@
   "err_provider_missing": "供应商不存在",
   "err_provider_unsupported": "供应商不支持这个用途",
   "err_effort_unsupported": "思考深度不支持",
+  "err_invalid_terminal_cooldown": "冷却时长必须是 1 分钟到 2 小时之间的 Go duration",
   "err_extension_effort": "扩展不支持思考深度",
   "err_extension_model": "扩展没有这个模型",
   "err_launcher_not_on_machine": "运行这个用途的电脑没有该启动器",

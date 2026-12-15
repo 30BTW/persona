@@ -30,6 +30,7 @@ type fakeHost struct {
 	floors  map[string][]string // registered track → its default categories
 	focus   map[string][]string // registered track → its tag_focus
 	store   *fakeStore
+	mc      *models.Component // optional real model component (terminal-cooldown tests)
 }
 
 var _ Host = (*fakeHost)(nil)
@@ -43,7 +44,12 @@ func (h *fakeHost) ConversationSpace(_ context.Context, sid string) (string, boo
 	return space, ok
 }
 
-func (h *fakeHost) Models() *models.Component { return models.New(nil) }
+func (h *fakeHost) Models() *models.Component {
+	if h.mc != nil {
+		return h.mc
+	}
+	return models.New(nil)
+}
 
 func (h *fakeHost) TrackFloor(_ context.Context, space string) ([]string, bool) {
 	floor, ok := h.floors[space]

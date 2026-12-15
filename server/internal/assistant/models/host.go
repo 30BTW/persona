@@ -188,6 +188,10 @@ type Component struct {
 	models             modelsState
 	gatewayModels      gatewayModelRefreshes
 	purposeHealth      PurposeHealthBook
+	terminalCooldown   terminalCooldownBook
+	terminalCfgMu      sync.Mutex
+	terminalCfgAt      time.Time
+	terminalCfgDur     time.Duration
 	poolPort           PurposePoolPort
 	refPrices          referencePrices
 	tierRank           tierRanker

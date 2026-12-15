@@ -563,6 +563,7 @@ machines.read        GET /api/v1/machines/{mid}/stat
 -                    GET /api/v1/model-config/providers/{id}/models
 -                    GET /api/v1/model-config/purposes/{id}
 -                    GET /api/v1/model-config/switch-sources
+-                    GET /api/v1/model-config/terminal-cooldown
 -                    GET /api/v1/model-profiles
 -                    GET /api/v1/model-profiles/{id}/candidates
 -                    GET /api/v1/model-roles
@@ -1401,6 +1402,7 @@ kb.write             PUT /api/v1/kb/{kind}/{id}
 -                    PUT /api/v1/model-config/direction-pins/{direction}
 -                    PUT /api/v1/model-config/purpose-fallbacks
 -                    PUT /api/v1/model-config/purposes/{id}
+-                    PUT /api/v1/model-config/terminal-cooldown
 -                    PUT /api/v1/model-profiles/{id}
 -                    PUT /api/v1/model-roles/{id}
 -                    PUT /api/v1/modules/personal-todos/items/{id}/restored

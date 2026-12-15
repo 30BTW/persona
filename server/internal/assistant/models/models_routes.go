@@ -585,4 +585,5 @@ func (c *Component) ModelConfigRoutes() {
 	c.host.Handle(assistantwire.RouteModelDirectionPins, c.serveDirectionPins)
 	c.host.Handle(assistantwire.RouteModelDirectionPinPut, c.serveDirectionPinPut)
 	c.host.Handle(assistantwire.RouteModelDirectionPinDelete, c.serveDirectionPinDelete)
+	c.registerTerminalCooldownRoutes()
 }

@@ -184,6 +184,14 @@ func (c *Component) Latest(machine, sid string, timeout time.Duration) func(cont
 			cats, err = c.tagResolved(ctx, text, focus, timeout, fp, capKey)
 		}
 		if err != nil && !ai.IsNotConfigured(err) {
+			// A proven terminal model-unavailable answer is in the shared (provider, model) cooldown: the call was
+			// not sent. Do not burn this conversation's failure streak on a global model condition (that would cap
+			// every sid independently and delay recovery); leave the turn waiting so the settle path retries once
+			// the cooldown's half-open probe clears. The resolve gate itself makes this a cheap local skip.
+			if models.IsTerminalModelCooldown(err) {
+				c.host.Logf("info tag %s: model cooldown skip: %v", sid, Failure(err))
+				return false
+			}
 			shortDeadline := errors.Is(err, context.DeadlineExceeded) && timeout < turnTimeout
 			if fpErr == nil && !shortDeadline {
 				record := answers.RecordFailure
