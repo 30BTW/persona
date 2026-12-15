@@ -592,7 +592,7 @@ fun TerminalCover(
 /** What drags the cover down ([drag]: its bar, and the not-running state) and what closes it. */
 internal class TerminalGrab(val drag: Modifier, val close: () -> Unit)
 
-/** DESIGN_SYSTEM.md 4.2, "Terminal cover drag": let go past this, it closes (iOS 140 pt). */
+/** Releasing a drag past this distance closes the terminal cover (DESIGN_SYSTEM.md 4.2 "Gestures", iOS 140 pt). */
 private val CoverCloseDistance = 140.dp
 
 /** How far a flick carries on, in seconds at its speed (UIKit's normal deceleration, iOS's predicted end). */

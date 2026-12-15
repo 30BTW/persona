@@ -4,8 +4,9 @@ Code and docs point at a part of a doc by name: `docs/protocol/protocol.md` ("Er
 docs/apple/mac.md「Main window」. Headings get renamed, merged and translated, and a name left behind sends the reader
 looking for a section that is not there. test_doc_paths.py checks that the file exists; this checks the name.
 
-A reference is a path ending in .md followed by "Name", “Name”, ("Name") or 「Name」; the path may be backticked or
-the target of a Markdown link. A quoted "Name" starts with a capital letter, a digit, a backtick or a Chinese
+A reference is a path ending in .md followed by one or more quoted names on the same line. The path may be backticked
+or the target of a Markdown link. The quote can touch the path or follow a section number, as in 4.2 "Name",
+§11 (“Name”) or section 5「Name」. A quoted "Name" starts with a capital letter, a digit, a backtick or a Chinese
 character: lower-case text in quotes is prose. The name resolves when it matches a heading, a **bold** label or an
 <a id> anchor of the doc, after dropping leading section numbers (3.2, 1b., IV ·, E.), backticks and a trailing
 parenthetical, and ignoring the kind of quotes and dashes, case and extra spaces. A shorter name may stand for a longer
@@ -47,11 +48,13 @@ NOT_SOURCES = re.compile(r"\.xcstrings$|/res/values[^/]*/|^server/internal/i18n/
                          r"|^scripts/test/fixtures/deployment/")
 READERS = 16  # threads opening sources ahead of the scan
 
-# What follows the path: "Name", ("Name") or “Name”, after a closing backtick or a Markdown link's target, or 「Name」.
+# Up to three levels or a single range. Keep years, ISO dates and IPv4 addresses out of the section number.
+NUMBER = r"(?:§[ \t]*|section[ \t]+)?\d{1,3}(?:-\d{1,3}|(?:\.\d{1,3}){1,2})?"
+SECTION = (rf"(?:{NUMBER}[,:]?[ \t]*)?(?:[(（][ \t]*)?"
+           r'(?:["“]([A-Z0-9`][^"”\n]{2,89}|[\u3400-\u9fff][^"”\n]{1,89})["”]|「([^」\n]{1,60})」)')
 # The regex starts at the literal .md so it skips most text quickly; the path is read backwards from there.
-REFERENCE = re.compile(r"\.md(?:(?:`|\]\([^)\s]*\))?\)?,? \(?[\"“]"
-                       r"([A-Z0-9`][^\"”\n]{2,89}|[\u3400-\u9fff][^\"”\n]{1,89})[\"”]"
-                       r"|`?[ \t]*[「（(]?[ \t]*「([^」\n]{1,60})」)")
+REFERENCE = re.compile(r"\.md\b(?:`|\]\([^)\s]*\))?\)?,?[ \t]*" + SECTION)
+NEXT_SECTION = re.compile(r"[ \t]*(?:[,/及和][ \t]*)?(?:and[ \t]*)?" + SECTION)
 PATH_CHAR = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-")
 
 HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$", re.M)
@@ -138,7 +141,9 @@ def references(text):
             continue
         line += text.count("\n", counted, start)
         counted = start
-        yield line, written, match.group(1) or match.group(2)
+        while match:
+            yield line, written, match.group(1) or match.group(2)
+            match = NEXT_SECTION.match(text, match.end())
 
 
 def mentioning_md(path):
@@ -221,6 +226,27 @@ def compare(misses, known, moves=None):
 
 
 class DocSectionTests(unittest.TestCase):
+    def test_numbered_sections_and_quotes_touching_the_path(self):
+        for suffix in (' 5 "Pairing"', ' 4.2 "Pairing"', ' 4.5.2「Pairing」', ' 11-21, “Pairing”',
+                       ' §11 ("Pairing")', ' section 4.7, "Pairing"', ' 4.4: "Pairing"', '"Pairing"'):
+            with self.subTest(suffix=suffix):
+                self.assertEqual([(1, "guide.md", "Pairing")], list(references("guide.md" + suffix)))
+
+    def test_each_quoted_name_belongs_to_the_same_path_and_line(self):
+        for joiner in ("", " ", ", ", " / ", " and ", ", and ", "及", "和"):
+            with self.subTest(joiner=joiner):
+                text = f'\n[guide](docs/guide.md)「First」{joiner}「Second」, "Third"\nother.md "Last"'
+                self.assertEqual([(2, "docs/guide.md", "First"), (2, "docs/guide.md", "Second"),
+                                  (2, "docs/guide.md", "Third"), (3, "other.md", "Last")],
+                                 list(references(text)))
+
+    def test_lookalikes_are_not_section_references(self):
+        for text in ('guide.md 4.2', 'guide.md 4.2 says "Pairing"', '["guide.md", "Pairing"]',
+                     'guide.md 2026-01-02 "Pairing"', 'guide.md 2026.01.02 "Pairing"', 'guide.md 192.0.2.1 "Pairing"',
+                     'guide.md 4.2\n"Pairing"', '(guide.md) "Pairing"', 'guide.md5 "Pairing"'):
+            with self.subTest(text=text):
+                self.assertEqual([], list(references(text)))
+
     def test_quoted_section_names_exist(self):
         misses = unresolved(ROOT, repository_sources(), git_files(ROOT, "*.md"))
         new, stale = compare(misses, read_known(KNOWN), test_doc_paths.DocMoves.read(ROOT))
@@ -247,6 +273,7 @@ class DocSectionTests(unittest.TestCase):
             ('docs/sample-guide.md, "Panel kept the old look"', False),  # a list item's opening phrase
             ('docs/sample-guide.md "Panel kept"', True),  # only the whole phrase of a list item counts
             ('docs/sample-guide.md "旧的配对"', True),  # a Chinese name in quotes is checked too
+            ('`docs/sample-guide.md` 2 ("Pairing and tokens", "Old name")', True),
         ]
         with tempfile.TemporaryDirectory(prefix="doc-sections-") as directory:
             root = Path(directory)
@@ -261,7 +288,8 @@ class DocSectionTests(unittest.TestCase):
             new, stale = compare(misses, known)
             self.assertEqual([("case6.go", 1, "docs/sample-guide.md", "Pair"),
                               ("case10.go", 1, "docs/sample-guide.md", "Panel kept"),
-                              ("case11.go", 1, "docs/sample-guide.md", "旧的配对")], new)
+                              ("case11.go", 1, "docs/sample-guide.md", "旧的配对"),
+                              ("case12.go", 1, "docs/sample-guide.md", "Old name")], new)
             self.assertEqual([("case0.go", "docs/sample-guide.md", "Gone")], stale)
 
     def test_names_resolve_in_the_docs_that_took_sections_out_of_a_doc(self):

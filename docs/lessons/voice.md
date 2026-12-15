@@ -298,6 +298,9 @@ To get a silence on purpose, the owner's notes told the model to say nothing and
 
 ## Recommended constants (`docs/assistant/voice.md` 4.5 / 4.9)
 
+**Suggested constants** in the voice design and `gate.go` refer to the Recommendation column. The Design column
+records the original values.
+
 | Constant | Design | Recommendation | Basis |
 | --- | --- | --- | --- |
 | Silence after the user's sentence before sending content that may speak | 1.2 s | **Keep 1.2 s**. Use PCM energy from the App, not user captions. | The model responds 0.9–1.0 s after the user finishes. By 1.2 s it is either already responding (wait for it to finish), or will not respond. Captions arrive as whole sentences 1.2–1.4 s after speech ends, with no increments (those require a negotiated extension), so waiting for them is too late. `say` sent during user speech is swallowed; this gate prevents lost content. |

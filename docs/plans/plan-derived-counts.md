@@ -771,9 +771,9 @@ Section 6.2 says what the decisions change in the steps, and 6.3 which docs chan
 Recording the decisions changes no rule. Where a written rule disagrees with a decision today, the PR that implements
 the decision changes it:
 
-- `docs/design/DESIGN_SYSTEM.md` 3.8, "App icon badge": the sum of the tab bar's badges, on the iPhone's Home Screen and
-  the Mac's Dock. Step 9 (or 12) writes the whole hub (D2); step 10 writes the desktop Dock, taskbar, tab title and
-  favicon (D17).
+- The app icon badge in `docs/design/DESIGN_SYSTEM.md` 3.8 "Chips, badges, avatars, marks" shows the sum of the tab
+  bar's badges on the iPhone's Home Screen and the Mac's Dock. Step 9 (or 12) covers the whole hub (D2). Step 10
+  covers the desktop Dock, taskbar, tab title and favicon (D17).
 - `docs/design/DESIGN_SYSTEM.md` 3.4, the web To-dos page's Up to you paragraph (`ownerBadge`): when the web draws the
   hub's phases, at step 12 (D8).
 - `docs/design/DESIGN_SYSTEM.md` 4.8: the uncounted Muted and Assistant is looking groups, in D6's client PRs, which
