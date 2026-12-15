@@ -15,7 +15,7 @@
   },
   {
     "name": "ask_user",
-    "description": "Ask multiple-choice questions. internal scope leaves execution choices to the supervisor; unanswered asks grant no authority. Owner decisions need why_owner or owner_action; personal_unlock is an in-app action. Never ask for credentials. Non-action owner decisions need prior_decision, new_context and recommend per question. wait=true (default) holds; new input withdraws and queued input may release after two minutes; wait=false returns now. Never default outward, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence; output-inspection asks are refused.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Multiple choice. The supervisor decides internal execution. Silence grants nothing. Owner decisions need why_owner or owner_action; personal_unlock is an in-app action. Never ask for credentials. Non-action owner decisions need prior_decision, new_context and recommend per question. wait=true (default) holds; new input withdraws and queued input may release after two minutes; wait=false returns now. Never default outward, spending, personal or irreversible actions. Task acceptance/visual checks use task_review(needs_user)+visual_evidence; output-inspection asks are refused.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -30,8 +30,7 @@
           "enum": [
             "internal",
             "owner"
-          ],
-          "description": "internal or owner"
+          ]
         },
         "why_owner": {
           "type": "string",
@@ -41,8 +40,7 @@
             "only_owner_knows",
             "visible_to_others",
             "irreversible"
-          ],
-          "description": "Why the owner decides."
+          ]
         },
         "owner_action": {
           "type": "string",
@@ -52,20 +50,18 @@
             "second_factor",
             "experience_check",
             "spending"
-          ],
-          "description": "Personal owner action; no credentials."
+          ]
         },
         "prior_decision": {
           "type": "string",
-          "description": "earlier owner position and date, or \"none\"."
+          "description": "owner decision and date or \"none\""
         },
         "new_context": {
           "type": "string",
-          "description": "what changed or why that decision does not cover this."
+          "description": "what changed or was not covered"
         },
         "wait": {
-          "type": "boolean",
-          "description": "False returns immediately."
+          "type": "boolean"
         },
         "deadline": {
           "type": "string",
@@ -142,7 +138,7 @@
                     },
                     "grants_execute": {
                       "type": "boolean",
-                      "description": "Set true only when the owner explicitly chooses to let a read-only task continue writably. It records an execute grant for the strict continuation gate; spending, personal unlocks, outward writes and irreversible choices still require the dedicated Start/approval flow."
+                      "description": "Only for explicit owner consent to continue a read-only task with writes. Spending, personal unlocks, outward writes and irreversible actions still need separate approval."
                     }
                   }
                 }
@@ -2486,26 +2482,25 @@
         },
         "grant_scope": {
           "type": "boolean",
-          "description": "ガイドモード専用。段階的な計画で初めて拡張機能をオン・オフするとき、この会話で同じ設定を 24 時間以内にさらに 8 回まで切り替える許可を求めます。以降は省略します。"
+          "description": "Guided staged plans only. On the first extension toggle, request up to 8 more switches of this key in this chat within 24h. Omit later."
         },
         "scope": {
           "type": "string",
           "enum": [
             "device"
           ],
-          "description": "ブラウザーやデスクトップアプリの設定。"
+          "description": "Browser or desktop app"
         },
         "target": {
-          "type": "string",
-          "description": "端末設定の一覧にある対象 ID。"
+          "type": "string"
         },
         "category": {
           "type": "string",
-          "description": "list のみ: 一覧に表示されたカテゴリ名。省略すると全カテゴリを検索します。"
+          "description": "list only. Default all."
         },
         "query": {
           "type": "string",
-          "description": "list のみ: 設定キーや名前、説明を検索するキーワード。結果が多いときはキーワードを追加してください。"
+          "description": "list only. Narrow by key, name or description."
         },
         "value": {
           "type": [

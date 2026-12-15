@@ -370,7 +370,7 @@
     },
     {
       "name": "mail_send",
-      "description": "Send email after phone approval with a clear subject and body. For replies, set in_reply_to to the original Message-ID and append it to the original References chain. Name issues, tickets, clusters, services, tasks, docs, or code changes by verified title/link without repeating linked IDs; render code/DB enums/fields in plain words unless needed for debugging/search. If unnamed, state role + ID once (never invent names); keep exact IDs for search, logs (`LogID`/`trace_id`), or user requests.",
+      "description": "Send with phone approval, a clear subject and plain text. Replies set in_reply_to to the original Message-ID and append it to space-separated references. Attach only same-account mail_read files. Confirm files and all recipients separately. Never retry uncertain sends. Use verified names/links, no repeated IDs. If unnamed, give role + ID once. Explain jargon. Keep exact IDs for logs, search or on request.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -378,26 +378,16 @@
             "type": "string"
           },
           "to": {
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/address"
-            }
+            "$ref": "#/$defs/list"
           },
           "cc": {
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/address"
-            }
+            "$ref": "#/$defs/list"
           },
           "bcc": {
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/address"
-            }
+            "$ref": "#/$defs/list"
           },
           "attachments": {
             "type": "array",
-            "description": "Files from mail_read on the sending account. Confirm the files and recipients separately. Never retry an uncertain send.",
             "items": {
               "type": "object",
               "properties": {
@@ -432,20 +422,16 @@
             "type": "string"
           },
           "text": {
-            "type": "string",
-            "description": "Plain-text body"
+            "type": "string"
           },
           "html": {
-            "type": "string",
-            "description": "Optional HTML body"
+            "type": "string"
           },
           "in_reply_to": {
-            "type": "string",
-            "description": "Message-ID being replied to"
+            "type": "string"
           },
           "references": {
-            "type": "string",
-            "description": "Space-separated Message-IDs from the original thread"
+            "type": "string"
           }
         },
         "required": [
@@ -455,19 +441,22 @@
           "text"
         ],
         "$defs": {
-          "address": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string"
+          "list": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": "string"
+                }
               },
-              "email": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "email"
-            ]
+              "required": [
+                "email"
+              ]
+            }
           }
         },
         "additionalProperties": false
