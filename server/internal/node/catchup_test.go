@@ -76,9 +76,11 @@ func withHub(t *testing.T, n *Node) *hubEnd {
 
 // shortTempDir is a temporary directory under /tmp, short enough for the Unix sockets a runner binds under it
 // (<home>/.persona/run/runners/<conversation id>.sock.boot, and the mirror under <HOME>/.cache when that is too long).
-// sun_path holds 108 bytes on Linux and 104 on macOS; t.TempDir() carries the test's name and sits under TMPDIR, which
-// is long on macOS and under the server test runner (/tmp/pst-…/tmp). Like t.TempDir(), its removal must succeed: a
-// process still writing there when the test ends is a failure, not a leftover.
+// sun_path holds 108 bytes on Linux and Windows and 104 on macOS; t.TempDir() carries the test's name and sits under
+// TMPDIR, which is long on macOS and under the server test runner (/tmp/pst-…/tmp). Windows has no /tmp: there it is
+// %TEMP%\pn<digits>, which leaves a socket a few levels down under 108 bytes with a default %TEMP% (C:\Users\<name>\
+// AppData\Local\Temp), where t.TempDir() with a long test name does not (#32723). Like t.TempDir(), its removal must
+// succeed: a process still writing there when the test ends is a failure, not a leftover.
 //
 // Like t.TempDir() too, every directory a test gets is removed by one cleanup, registered at the test's first call:
 // cleanups run last-registered first, and the node fixture calls it before it registers its stop, so the removal runs
@@ -87,10 +89,11 @@ func withHub(t *testing.T, n *Node) *hubEnd {
 // stopping in it was still writing its exit record there (TestAssistantNewPrivateProfileMustBeSignedIn).
 func shortTempDir(t testing.TB) string {
 	t.Helper()
+	root := "/tmp"
 	if runtime.GOOS == "windows" {
-		return t.TempDir()
+		root = "" // os.TempDir()
 	}
-	dir, err := os.MkdirTemp("/tmp", "pn")
+	dir, err := os.MkdirTemp(root, "pn")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,13 +109,34 @@ func shortTempDir(t testing.TB) string {
 			list := dirs.list
 			dirs.mu.Unlock()
 			for _, dir := range list {
-				if err := os.RemoveAll(dir); err != nil {
+				if err := removeShortTempDir(dir); err != nil {
 					t.Errorf("shortTempDir cleanup: %v", err)
 				}
 			}
 		})
 	}
 	return dir
+}
+
+// removeShortTempDir removes a shortTempDir directory. On Windows it retries for up to two seconds, as t.TempDir()'s
+// removal does there: a file that a process ending with the test still holds open can't be removed until it has gone.
+func removeShortTempDir(dir string) error {
+	err := os.RemoveAll(dir)
+	if err == nil || runtime.GOOS != "windows" {
+		return err
+	}
+	retry := time.NewTicker(50 * time.Millisecond)
+	defer retry.Stop()
+	deadline := time.After(2 * time.Second)
+	for err != nil {
+		select {
+		case <-deadline:
+			return err
+		case <-retry.C:
+			err = os.RemoveAll(dir)
+		}
+	}
+	return nil
 }
 
 // shortTempDirs holds each running test's shortTempDir directories (testing.TB → *shortDirs) until its cleanup.
