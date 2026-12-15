@@ -44,6 +44,13 @@ func (h *Manager) CapabilityExtensions(ctx context.Context) ([]assistantwire.Int
 	snapshots, dormant := h.extensions.reg.CatalogSnapshots()
 	out := make([]assistantwire.IntegrationExtensionRead, 0, len(snapshots)+len(dormant))
 	for _, p := range snapshots {
+		// The module's connector already represents its standard built-in in the catalog.
+		id := p.Record.ID
+		if builtinModuleConnector(id) && p.Record.Source == extension.SourceBuiltin && p.Record.UsesPublicRuntime() {
+			if owner := h.extensions.ownerOf(h.connectors.Get(id)); owner != nil && owner.id == id {
+				continue
+			}
+		}
 		view := h.extensions.summaryView(ctx, p)
 		item := integrationExtension(p, view)
 		item.Blocker = h.extensions.capabilityBlocker(p, view.NodeStatus)
@@ -294,18 +301,22 @@ func (h *Manager) integrationConnectors(ctx context.Context, catalog bool) ([]as
 	return out, nil
 }
 
-func identifyIntegrationConnector(c connector.Connector, row *assistantwire.IntegrationConnectorRead) {
-	// Preserve the historical connector address for the compiled module
-	// only when the host admitted its own GitHub program into this slot.
-	if c.ID() == mailID && row.OwnerExtension == mailID {
-		row.Module, row.OwnerExtension, row.Builtin = mailID, "", true
-		return
+// These modules keep their historical settings address when their own program holds the connector slot.
+func builtinModuleConnector(id string) bool {
+	switch id {
+	case mailID:
+		return true
+	case githubwire.ID:
+		_, compiled := builtinext.LookupProgram(id)
+		return compiled
 	}
-	if c.ID() == githubwire.ID && row.OwnerExtension == githubwire.ID {
-		if _, compiled := builtinext.LookupProgram(githubwire.ID); compiled {
-			row.Module, row.OwnerExtension, row.Builtin = githubwire.ID, "", true
-			return
-		}
+	return false
+}
+
+func identifyIntegrationConnector(c connector.Connector, row *assistantwire.IntegrationConnectorRead) {
+	if id := c.ID(); row.OwnerExtension.String() == id && builtinModuleConnector(id) {
+		row.Module, row.OwnerExtension, row.Builtin = assistantwire.CapabilityModuleID(id), "", true
+		return
 	}
 	if row.OwnerExtension == "" {
 		if registered, ok := c.(connector.IdentifiedConnector); ok {

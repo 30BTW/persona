@@ -325,6 +325,43 @@ func (identifiedCatalogConnector) ExtensionIdentity() (connector.ExtensionIdenti
 	return connector.ExtensionIdentity{Extension: "example-provider", Source: extension.SourceHubJSON}, true
 }
 
+func TestCapabilityCatalogStandardModuleConnectors(t *testing.T) {
+	h := newTestManagerWithModules(t, moduleswitch.Set{})
+	h.store = newExtensionStore()
+	startTestExtensions(t, h)
+	installForTest(t, h, notesPackage(t, "1.0.0"))
+	connectors, err := h.CapabilityConnectors(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	extensions, err := h.CapabilityExtensions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"github", mailID} {
+		if _, compiled := builtinext.LookupProgram(id); !compiled {
+			continue
+		}
+		var entries []string
+		for _, row := range connectors {
+			if row.ID.String() == id {
+				entries = append(entries, "connector")
+			}
+		}
+		for _, row := range extensions {
+			if row.ID.String() == id {
+				entries = append(entries, "extension")
+			}
+		}
+		if len(entries) != 1 || entries[0] != "connector" {
+			t.Errorf("%s catalog entries = %v, want one connector", id, entries)
+		}
+	}
+	if row := capabilityExtensionAt(t, h, "example-notes"); row.Origin != assistantwire.IntegrationOriginInstalledExtension {
+		t.Fatalf("ordinary connector extension lost its catalog entry: %+v", row)
+	}
+}
+
 func TestCapabilityCatalogGitHubProvenance(t *testing.T) {
 	h := newTestManagerWithModules(t, moduleswitch.Set{})
 	startTestExtensions(t, h)
@@ -342,7 +379,8 @@ func TestCapabilityCatalogGitHubProvenance(t *testing.T) {
 		t.Fatal("GitHub connector is absent")
 		return assistantwire.IntegrationConnectorRead{}
 	}
-	if _, compiled := builtinext.LookupProgram("github"); compiled {
+	_, compiled := builtinext.LookupProgram("github")
+	if compiled {
 		if row := readGitHub(); !row.Builtin || row.OwnerExtension != "" || row.Module != "github" {
 			t.Fatalf("built-in GitHub was not recognized: %+v", row)
 		}
@@ -352,5 +390,8 @@ func TestCapabilityCatalogGitHubProvenance(t *testing.T) {
 	}
 	if row := readGitHub(); row.OwnerExtension != "example-provider" || row.Module != "" || row.Builtin {
 		t.Fatalf("the live extension registration was mistaken for the built-in: %+v", row)
+	}
+	if compiled {
+		capabilityExtensionAt(t, h, "github")
 	}
 }

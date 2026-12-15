@@ -253,17 +253,20 @@ func checkHostedCapabilityLifecycle(t *testing.T, id, kind string, firstSaved, s
 		}
 		var catalog assistantwire.CapabilityCatalog
 		request(svc, manager, http.MethodGet, assistantwire.CapabilitiesCatalogPath, "", &catalog)
-		count := 0
+		var matches []assistantwire.CapabilityCatalogItem
 		for _, item := range catalog.Items {
-			if lifecycle := item.ModuleLifecycle; lifecycle != nil && lifecycle.ModuleID == got.ModuleID {
-				count++
-				if item.Ref != detail.Item.Ref || *lifecycle != *got || item.Availability.State != state {
-					t.Fatalf("catalog and detail disagree on %s: %+v, %+v", manager, item, detail.Item)
-				}
+			// A duplicate extension card has the same resource ID but no lifecycle.
+			if item.Ref.ID.String() == id || item.ModuleLifecycle != nil && item.ModuleLifecycle.ModuleID == got.ModuleID {
+				matches = append(matches, item)
 			}
 		}
-		if count != 1 {
-			t.Fatalf("catalog contains %d entries for %s on %s", count, id, manager)
+		if len(matches) != 1 {
+			t.Fatalf("catalog contains %d entries for %s on %s: %+v", len(matches), id, manager, matches)
+		}
+		item := matches[0]
+		if string(item.Ref.Kind) != kind || item.Ref != detail.Item.Ref || item.ModuleLifecycle == nil ||
+			*item.ModuleLifecycle != *got || item.Availability.State != state {
+			t.Fatalf("catalog and detail disagree on %s: %+v, %+v", manager, item, detail.Item)
 		}
 	}
 	assertLifecycle(a, first, true, onState)
