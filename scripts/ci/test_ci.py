@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -1152,10 +1153,16 @@ class RunnerTests(unittest.TestCase):
     def test_posix_termination_uses_process_group_and_grace(self):
         process = mock.Mock(pid=321)
         process.wait.return_value = 0
-        with mock.patch.object(run, "WINDOWS", False), mock.patch.object(run.os, "killpg") as killpg:
+        with mock.patch.object(run, "WINDOWS", False), mock.patch.object(run.os, "killpg", create=True) as killpg:
             run.terminate(process)
         killpg.assert_called_once_with(321, run.signal.SIGTERM)
         self.assertEqual(process.wait.call_args, mock.call(timeout=5))
+
+    def test_posix_termination_test_works_when_os_lacks_killpg(self):
+        fake_os = types.SimpleNamespace()
+        with mock.patch.object(run, "os", fake_os):
+            self.test_posix_termination_uses_process_group_and_grace()
+        self.assertFalse(hasattr(fake_os, "killpg"))
 
 
 if __name__ == "__main__":
