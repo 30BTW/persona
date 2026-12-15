@@ -21,6 +21,8 @@ vi.mock("../../lib/store", () => ({ useStore: (select: (s: typeof flags) => unkn
 vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), toast: vi.fn() }));
 import { initI18n, t } from "../../i18n";
 import type { ModelProvider, ModelPurpose } from "../../lib/model-config";
+import { COLLABORATION_ROLES_SETTINGS_ANCHOR } from "../../lib/settings-href";
+import { collaborationRolesSettingsHref } from "../../lib/labs-collaboration-workspace";
 import type { ModelRole, ModelRoles } from "../../lib/model-profiles";
 import { ModelConfiguration } from "./ModelConfiguration";
 
@@ -173,6 +175,8 @@ describe("the background supervisor's model purpose (#5082)", () => {
     mode = "listed";
     await render();
     const card = host.querySelector('[data-testid="collaboration-roles-card"]')!;
+    expect(card.id).toBe(COLLABORATION_ROLES_SETTINGS_ANCHOR);
+    expect(new URL(collaborationRolesSettingsHref("assistant"), "https://example.invalid").hash).toBe(`#${card.id}`);
     expect(card.previousElementSibling?.getAttribute("data-testid")).toBe("model-effective-overview");
     expect(card.nextElementSibling?.getAttribute("data-testid")).toBe("profiles");
     expect(card.nextElementSibling?.getAttribute("data-roles-enabled")).toBe("true");
