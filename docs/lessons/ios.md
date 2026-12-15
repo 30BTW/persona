@@ -3870,3 +3870,14 @@ An isolated WebKit content world can see the DOM event that page scripts see, wh
 handler private. Check the trusted click in that world during dispatch and spend it once. A Boolean in the guest
 message or a recent timestamp would let a scripted action claim the same tap. Exercise both sides with a real
 XCTest tap on the page and a scripted `button.click()` that must never reach the action endpoint.
+
+## iOS Settings has no Notifications switch until the app asks (2026-12-15)
+
+iOS Settings › Persona shows no Notifications row until the app has called `requestAuthorization` once. A page that
+treated `.notDetermined` like `.denied` said notifications were off and deep-linked to iOS Settings, where there was
+nothing to turn on; once the main screen's ask was closed, nothing could show the system's prompt any more. Treat never
+asked apart from denied everywhere: the page offers Turn On (`NotificationSettingsView.permissionCard`), Background Push
+says Not Turned On, and the main screen shows no outage notice (`PushHealth.status`). Read the push route only once the
+device has registered (`PushRegistrar.refreshRoute` waits for an APNs token and no registration on its way): a
+never-asked device has none, and the read records a missing route that shows as an outage the moment the user allows.
+The first Allow also forgets a missing route read before, which an older version's Settings page wrote.

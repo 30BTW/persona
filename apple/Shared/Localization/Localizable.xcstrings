@@ -160231,6 +160231,30 @@
         }
       }
     },
+    "Notifications aren't turned on yet": {
+      "comment": "Settings › Notifications: the system permission was never asked; Turn On shows the system's prompt",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications aren't turned on yet"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知はまだオンになっていません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有打开通知"
+          }
+        }
+      }
+    },
     "Notifications can't reach this device. Allow them in Settings.": {
       "extractionState": "manual",
       "localizations": {
@@ -160365,6 +160389,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "系统设置里关掉了 Persona 的通知。"
+          }
+        }
+      }
+    },
+    "Notifications for Persona aren't turned on yet.": {
+      "comment": "Background push: why there is none while notifications were never asked",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications for Persona aren't turned on yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona の通知はまだオンになっていません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona 的通知还没有打开。"
           }
         }
       }
@@ -297950,6 +297998,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "推送改动"
+          }
+        }
+      }
+    },
+    "push.notAsked": {
+      "comment": "Background push status: notifications were never turned on (the system permission was never asked)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Turned On"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンになっていません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未打开"
           }
         }
       }
