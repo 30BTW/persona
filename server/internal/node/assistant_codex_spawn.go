@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -38,36 +39,7 @@ func (n *Node) codexAppServerScript(name string) string {
 // codexShell runs the launcher with `codex` turned into `codex <its flags> app-server <ours>`: the launcher's
 // function sets what it sets (env, -c model_provider, -m …) exactly as when it starts the TUI.
 // Use alias-safe definitions and calls: zsh expands aliases while parsing the script.
-func codexShell(launcher string) string { return codexShellWith(launcher, "app-server") }
-
-// codexShellWith is codexShell for another subcommand of the launcher's codex (`debug models`,
-// assistant_fallback_window.go).
-func codexShellWith(launcher, sub string) string {
-	if runtime.GOOS == "windows" {
-		if sub != "" {
-			return powerShellCodexPrelude + launcher + " " + sub
-		}
-		return powerShellCodexPrelude + launcher
-	}
-	return `__persona_args=("$@")
-function __persona_codex {
-  if [[ -n "${PERSONA_MODEL_SOURCE_BIN-}" && -n "${PERSONA_MODEL_SOURCE_HOSTS-}" ]]; then
-    "${PERSONA_MODEL_SOURCE_BIN}" model-source codex "$@" ` + sub + ` "${__persona_args[@]}"
-  else
-    builtin command codex "$@" ` + sub + ` "${__persona_args[@]}"
-  fi
-}
-if [[ -n "${ZSH_VERSION-}" ]] && (( $+functions[codex] )); then
-  # Keep a user-defined codex() launcher intact while routing its final command through the app-server wrapper.
-  # Copy it through the functions table: functions -c needs zsh 5.8, and a subscript never expands aliases.
-  functions[__persona_user_codex]=$functions[codex]
-  function codex { __persona_user_codex "$@"; }
-else
-  function codex { __persona_codex "$@"; }
-fi
-function command { if [[ "$1" == codex ]]; then shift; __persona_codex "$@"; else builtin command "$@"; fi; }
-` + launcher
-}
+func codexShell(launcher string) string { return nodekit.CodexShell(launcher, "app-server") }
 
 func (n *Node) spawnCodex(id, cwd, launcher string, resume, spare bool, options ...modelExecution) (*assistantProc, error) {
 	return n.spawnCodexWithMode(id, cwd, launcher, resume, spare, "", options...)
@@ -363,3 +335,18 @@ func (n *Node) realDir(dir string) string {
 	}
 	return real
 }
+
+// codexSparePort is one send's access to the node primitives codexspare needs
+// to reconcile a fresh Codex cold start after a recycled adopted spare.
+type codexSparePort struct{ n *Node }
+
+func (p codexSparePort) AbandonFreshStart(id string) {
+	p.n.state.delete(id)
+	p.n.mu.Lock()
+	delete(p.n.paths, id)
+	delete(p.n.pathsAt, id)
+	delete(p.n.modes, id)
+	p.n.mu.Unlock()
+}
+
+func (p codexSparePort) Lock(id string) func() { return p.n.assistantLife.lock(id) }

@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -201,7 +202,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 	run := func(flag string) (string, error) {
 		line := script(name, dir, before+flag+after)
 		if agent == "codex" && os.Getenv(modelhttp.SourceHostsEnv) != "" {
-			line = codexShellWith(line, "")
+			line = nodekit.CodexShell(line, "")
 		}
 		cmd := loginShell(ctx, line)
 		cmd.Env = turn.env

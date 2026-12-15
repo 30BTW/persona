@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/codexspare"
 	"github.com/nwverse/persona/server/internal/node/subagentlife"
 	"github.com/nwverse/persona/server/internal/promptcontent"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -1343,7 +1344,8 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 
 	// One at a time with restoreModel and compactions on this conversation's process (model_restore.go): a restore
 	// either sees the process this send made busy, or this send starts a new one after the restore closed it.
-	defer n.assistantLife.lock(id)()
+	lockedID := id
+	defer n.assistantLife.lock(lockedID)()
 	timing.mark("lifecycle_locked", true)
 	n.mu.Lock()
 	p = n.procs[id]
@@ -1713,6 +1715,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if resume {
 			n.logf("assistant %s: starts its process (%s)", short(id), why)
 		}
+		id = codexspare.BeforeColdStart(codexSparePort{n}, resume, agent, id)
 		wantResume := resume && !forceFreshRewind && (agent == "codex" || agent == traexAgent || n.transcriptPath(id) != "")
 		if p, err = n.spawnAssistantWith(id, cwd, launcher, wantResume, false, round, execution); err != nil {
 			if errors.Is(err, errCodexAssistantThreadUnresolved) && st.SegmentOperation != "" && st.AwaitingFirstMessage {
@@ -1727,6 +1730,10 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			}
 			return "", assistantStartupRefusal(err)
 		}
+		if id == "" {
+			id = p.id
+		}
+		defer codexspare.LockFor(codexSparePort{n}, lockedID, id)()
 	}
 	if title, preparing := ctx.Value(segmentTitleKey{}).(string); preparing && p.cx != nil {
 		// Codex writes the empty rollout when named. The receipt must remain resumable after idle release.
