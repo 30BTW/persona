@@ -209,6 +209,32 @@ undeclared output is only safe where the task cannot be restored, so `--tests` r
 skip the build cache (`android/build-logic/convention/src/main/kotlin/persona/buildlogic/TestRuns.kt`), and a
 whole-suite capture adds `--rerun`.
 
+## Native libraries on a Windows host (#32355)
+
+Building `:core:rustcore-android` and `:core:terminal-vt-android` on Windows (`docs/android/android.md`, "Windows host")
+ran into these:
+
+- **The Windows NDK's per-target clang is a `.cmd` script** (`aarch64-linux-android30-clang.cmd`), which Rust cannot run
+  as its linker. Run `clang.exe` with the `--target=aarch64-linux-android30` the script adds: for cargo through
+  `CARGO_TARGET_<TRIPLE>_LINKER` plus `-Clink-arg=--target=…` in the target's RUSTFLAGS, with `cygpath -m` paths, since
+  cargo is not an MSYS program and does not get Git Bash's path conversion.
+- **Rust's default Windows host links with MSVC's `link.exe`**, which every build script and proc macro needs even in an
+  Android cross build. Without Visual Studio's C++ build tools, the self-contained `1.98.0-x86_64-pc-windows-gnu` links
+  them. The Android targets' standard library belongs to one toolchain, so `rustup target add --toolchain` names the one
+  in use, and Gradle's inputs read that toolchain's sysroot. Decide by linking an empty program (`RustHostToolchain`):
+  the `link.exe` Git Bash finds first is coreutils' `link`.
+- **Ghostty's header declares its API `__declspec(dllimport)` for a Windows target** unless `GHOSTTY_STATIC` is defined;
+  linking the static archive into the host DLL then fails with `undefined symbol: __declspec(dllimport) ghostty_…`. Zig
+  also names a Windows target's static library `ghostty-vt-static.lib`, not `libghostty-vt.a`.
+- **KSP refuses a processor argument with whitespace**, and `:core:data` passes `room.schemaLocation` as an absolute
+  path, so a checkout under `C:\Users\<first last>` fails while Gradle stores the configuration cache:
+  `Processor arguments not in the format \S+=\S+`. Other modules' KSP runs there fine. Build through a `subst` drive.
+- **The build scripts stay bash 3.2**: on macOS Gradle runs `/bin/bash`, which has no `mapfile`, `readarray` or
+  associative arrays. A function that runs the right compiler works in both.
+- **Check the other hosts with stubs**: a change made for Windows should leave the macOS and Linux commands as they were.
+  Running origin/main's script and the changed one with stub `cargo`, `rustup`, NDK tools and Python helpers that record
+  their arguments and environment, then diffing the two records, shows that without an NDK or Rust installed.
+
 ## Reusing an onboarding checklist for ordinary settings (#5233)
 
 Reusing the full phone-check list is not enough: an ordinary Notifications and background page must also suppress

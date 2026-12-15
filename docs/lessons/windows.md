@@ -32,6 +32,15 @@ Read this before changing the Windows node (#1090), or developing or testing `pe
   gate on Windows (#20658). Hand paths over as arguments (`python3 - "$dir" <<'PY'` and `sys.argv`), open JSON with
   `encoding="utf-8"` (Windows Python's default is the ANSI code page), and read a value a gate depends on in a step
   whose failure stops the script, never inside a test.
+- **Java and Gradle search System32 first too**: an `Exec` task's `commandLine("bash", …)` or `ProcessBuilder("bash")`
+  starts WSL's `bash.exe` for the same reason, and Python's `subprocess.run(["tar", …])` gets Windows' own `tar.exe`
+  (bsdtar). That one is right for a `C:\` path; Git Bash's GNU tar reads `C:/…` as a remote host (`Cannot connect to C:
+  resolve failed`) unless given `--force-local`. The Android build names Git Bash by its path (`NativeHost.bash()`, #32355).
+- **Python's `write_text` and `print` write CRLF on Windows**: text mode turns `\n` into `\r\n`, so a generated file
+  differs from the one macOS and Linux write; pass `newline="\n"` with `encoding="utf-8"` for anything packaged or
+  compared. Git Bash's `$(…)` drops only the last line's `\r`, so a script that reads several printed lines with `read`
+  keeps a `\r` on every other one (a path then names nothing). A helper whose output a script reads calls
+  `sys.stdout.reconfigure(newline="\n")` (#32355).
 
 ## Processes and shells
 

@@ -1026,7 +1026,7 @@ iOS app.
 ```
 
 - **Use `release` on the phone you actually use.** The debug package is debuggable, so ART never compiles it ahead of time, and it skips R8: it starts and scrolls noticeably worse ("Debug against release" below has the numbers). `release` runs `:app:assembleRelease`, checks the APK with `scripts/release/check_android_shrink.py`, then aligns and signs it with the newest build-tools. The key is `android.release_keystore` in `~/.config/persona/config.json` (with `android.release_key_alias` and `android.release_keystore_password_command`; [config.md](../operations/config.md)). With none configured it signs with the SDK's local debug keystore (`~/.android/debug.keystore`), which is what debug builds on the same computer are signed with, so the release installs over one of the same application id and keeps its pairing; the script says so when it does. That key is only for your own phone: its password is the same on every computer, so anyone can sign with a debug key; do not pass such a package on to someone else. A package signed on another computer does not update this one. Android refuses an update whose signature differs, so changing keys means uninstalling first, which removes the pairing. The published APKs are built and signed by the release worker ([release.md](../operations/release.md)), not by this command; a version tag's GitHub Release carries one too, `Persona-<version>-android.apk` with its `android.json` (release.md "Android on version tags"), so a phone running a debug-key build has to uninstall it once before it can take them.
-- Needs the Android SDK (`$ANDROID_HOME`, default `~/Library/Android/sdk`) with the API 37 platform and matching build-tools installed; needs JDK 21 (Android Studio's bundled JBR 21 works).
+- Needs the Android SDK (`$ANDROID_HOME`, default `~/Library/Android/sdk`) with the API 37 platform and matching build-tools installed; needs JDK 21 (Android Studio's bundled JBR 21 works). The native libraries also need NDK 29.0.14206865 and rustup; on Windows, see "Windows host" below.
 - The toolchain is Gradle 9.8.2, AGP 9.5.0, Kotlin 2.4.21, Compose BOM 2026.09.00. Versions are centralized in `android/gradle/libs.versions.toml`; the wrapper and daemon configuration are committed too.
 - AGP 9 uses built-in Kotlin and no longer applies `org.jetbrains.kotlin.android`. `build-logic/convention` provides `persona.android.application`, `persona.android.library`, `persona.jvm.library` and `persona.compose`, unifying SDK and JVM configuration; JVM bytecode is still 17.
 - Every Kotlin compilation of every module, tests included, runs with `-Xreturn-value-checker=check -Xwarning-level=RETURN_VALUE_NOT_USED:error -Xwarning-level=RETURN_VALUE_NOT_USED_COERCION:error`, set once for the application, library and JVM conventions in `android/build-logic/convention/src/main/kotlin/persona/buildlogic/ReturnValues.kt` (#13024): a call that drops a must-use result (the standard library's, or anything in a module compiled with `-Xreturn-value-checker=full`), as a statement or as the last expression of a lambda that returns Unit, fails the build with "Unused return value"; a result dropped on purpose is written `val _ = call()`. The modules in its `stillWarnings` list, each with the lines an open pull request still rewrites, keep the checker at warning level until those lines change; the list may only shrink (`scripts/test/test_android_return_values.py`).
@@ -1043,6 +1043,49 @@ iOS app.
   The status bar small icon `ic_stat` is a white silhouette of the mochi (two eyes cut out of the body, plus three waving lines; paths taken from the web's `MochiFace` / iOS `PersonaFace`, scaled from 1024 px coordinates to 24 dp), in `core/designsystem/src/main/res/drawable/`;
   every notification (ongoing, needs you, finished, phone tools, lock-screen test) and tile uses it. When iOS changes its icon, these two PNGs must be re-exported (as in #1136: `magick icon.png -resize 432x432 -virtual-pixel edge -set option:distort:viewport 648x648-108-108 -distort SRT 0`).
 - Installing on a device: turn on USB debugging, connect the phone to the computer and run `./scripts/app/android.sh`, or send the APK to the phone and install it directly.
+
+### Windows host
+
+The app also builds on a Windows x86-64 computer (#32355). The two modules with native libraries, `:core:rustcore-android`
+(the shared Rust core, `native/app-core`) and `:core:terminal-vt-android` (Ghostty's VT library, `native/terminal-vt`),
+run their build scripts in Git Bash with the NDK's `windows-x86_64` tools; macOS and Linux build exactly as before
+(`android/build-logic/convention/src/main/kotlin/persona/buildlogic/NativeHost.kt`). Besides JDK 21 and the SDK above,
+a Windows computer needs:
+
+- **Git for Windows** (Git Bash). Gradle runs Git's `bin\bash.exe` from the install that holds the `git.exe` on `PATH`, else
+  from `%ProgramFiles%\Git`; set `PERSONA_BASH` to use another. A bare `bash` would start WSL instead, since Windows looks
+  in its system directory before `PATH`.
+- **Android NDK 29.0.14206865** in the SDK (`sdkmanager "ndk;29.0.14206865"`); it ships `toolchains/llvm/prebuilt/windows-x86_64`.
+- **rustup with Rust 1.98.0** (`rustup toolchain install 1.98.0 --profile minimal`; the first build adds the two Android
+  targets). Cargo's build scripts and the host library the JVM tests load are linked for Windows: by the default MSVC
+  host when Visual Studio's C++ build tools are installed, otherwise by the self-contained GNU host, which you then install
+  too: `rustup toolchain install 1.98.0-x86_64-pc-windows-gnu --profile minimal`. The build tries to link an empty program
+  with the MSVC host and switches to the GNU one by itself (`RustHostToolchain`); it says what to install when neither
+  works. The Android libraries are always linked by the NDK's `clang.exe`.
+- **Python 3.11 or later as `python3`**, in PowerShell and in Git Bash (`python3 --version`). python.org's installer only
+  adds `python.exe` and `py.exe`, and the Microsoft Store's `python3` alias does nothing until Python is installed from the Store.
+- **curl and tar**, which Windows 10 and later ship. The first Terminal VT build downloads the pinned Zig (its
+  `x86_64-windows` zip), Ghostty's source and its dependencies into `%LOCALAPPDATA%\persona\terminal-vt` and checks
+  their SHA-256; the JVM tests' host library is a DLL that Zig's `zig cc` builds.
+- **A checkout path without spaces**: `:core:data` hands Room its schema directory as a KSP processor argument, and KSP
+  refuses an argument with whitespace in it (`Processor arguments not in the format \S+=\S+: room.schemaLocation=…`).
+  That holds on every host, but a Windows profile such as `C:\Users\<first last>` puts a space in every checkout's
+  path. Map the checkout to a free drive letter with `subst` and build from there.
+
+```powershell
+subst R: "<checkout>"                       # any free drive letter
+$env:JAVA_HOME = "<JDK 21>"
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+cd R:\android
+.\gradlew.bat :core:rustcore-android:buildAndroidCore   # the Rust core alone
+.\gradlew.bat :app:assembleDebug
+.\gradlew.bat --stop
+subst R: /D                                 # when done
+```
+
+`scripts/app/android.sh` is not tried on Windows; call `gradlew.bat` with the tasks it would run. The build scripts and
+the Ghostty patches stay LF in a Windows checkout (`.gitattributes`), whatever `core.autocrlf` says; the repository's
+other files still need the LF checkout described in [the Windows lessons](../lessons/windows.md) ("Development environment").
 
 ## Build commit
 
