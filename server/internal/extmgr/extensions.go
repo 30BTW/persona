@@ -664,7 +664,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	for _, m := range modapi.ExtensionModules() {
 		reg.HoldModule(string(m.ID), !h.modules().On(string(m.ID)))
 	}
-	// Also hold a retained GitHub installation when this build has no embedded copy.
+	// Hold retained connector rows on trimmed builds. Embedded connectors record their holds after registration.
 	if _, compiled := builtinext.LookupProgram(githubwire.ID); !compiled {
 		reg.HoldModule(githubwire.ID, !h.modules().On(githubwire.ID))
 	}

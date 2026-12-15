@@ -53,7 +53,8 @@ func (h *Manager) addStandardBuiltin(reg *extension.Registry, desc builtinext.St
 		return err
 	}
 	off := builtinext.ProgramOff(h.modules(), desc.Subcommand)
-	if off && manifest.ID != githubwire.ID && manifest.ID != mailID {
+	liveSwitch := manifest.ID == githubwire.ID || manifest.ID == mailID
+	if off && !liveSwitch {
 		reg.HoldModule(manifest.ID, true)
 		return nil
 	}
@@ -83,9 +84,10 @@ func (h *Manager) addStandardBuiltin(reg *extension.Registry, desc builtinext.St
 	if !desc.DisableBuiltinHandoff {
 		reg.AllowBuiltinHandoff(manifest.ID)
 	}
-	// The connector switch supports live enablement, even after starting off.
-	if off {
-		reg.HoldModule(manifest.ID, true)
+	// An off hold blocks registration. Record it afterward so a live enable can restore the built-in.
+	// An on hold lets loadHandoff distinguish the owner's existing install from a built-in handoff.
+	if liveSwitch {
+		reg.HoldModule(manifest.ID, off)
 	}
 	return nil
 }
