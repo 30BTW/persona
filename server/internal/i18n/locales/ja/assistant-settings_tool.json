@@ -503,5 +503,6 @@
   "discovered_opt_in_source_desktop_app": "デスクトップアプリ",
   "title_cross_space_borrow": "メイン会話がプライベートスペースを一時参照できるようにする",
   "change_cross_space_borrow": "メイン会話がプライベートスペースを一時参照できるようにする：{before} → {after}",
-  "title_rework_escalation": "差し戻し時にモデルを自動昇格"
+  "title_rework_escalation": "差し戻し時にモデルを自動昇格",
+  "change_rework_escalation": "差し戻し時のモデル自動昇格: {before} → {after}。ラダーは以降のタスクレビューから適用されます。"
 }

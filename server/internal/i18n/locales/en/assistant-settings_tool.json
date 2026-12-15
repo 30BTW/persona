@@ -503,5 +503,6 @@
   "discovered_opt_in_source_desktop_app": "desktop app",
   "title_cross_space_borrow": "Let the main conversation borrow from private spaces",
   "change_cross_space_borrow": "“Let the main conversation borrow from private spaces”: {before} → {after}",
-  "title_rework_escalation": "Escalate the model on rework"
+  "title_rework_escalation": "Escalate the model on rework",
+  "change_rework_escalation": "Rework-driven model escalation: {before} → {after}. The ladder applies to subsequent task reviews."
 }

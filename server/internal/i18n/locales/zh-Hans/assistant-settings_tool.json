@@ -503,5 +503,6 @@
   "discovered_opt_in_source_desktop_app": "桌面应用",
   "title_cross_space_borrow": "允许主对话临时借阅隐私空间",
   "change_cross_space_borrow": "允许主对话临时借阅隐私空间：{before} → {after}",
-  "title_rework_escalation": "打回时自动升级模型"
+  "title_rework_escalation": "打回时自动升级模型",
+  "change_rework_escalation": "打回时自动升级模型：{before} → {after}。梯子对后续任务评审生效。"
 }

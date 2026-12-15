@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -133,6 +134,33 @@ func validKind(k string) bool {
 // SettingStore is the narrow read the config needs; platform.Store satisfies it.
 type SettingStore interface {
 	Setting(ctx context.Context, key string, out any) (bool, error)
+}
+
+// Document reads the raw stored settings document, normalizing a missing/null/empty value to an empty object. The
+// settings tool and the Web route share this read shape so both report the same default-off document.
+func Document(ctx context.Context, st SettingStore) (json.RawMessage, error) {
+	if st == nil {
+		return json.RawMessage(`{}`), nil
+	}
+	var raw json.RawMessage
+	found, err := st.Setting(ctx, SettingKey, &raw)
+	if err != nil {
+		return nil, err
+	}
+	if !found || len(strings.TrimSpace(string(raw))) == 0 || string(raw) == "null" {
+		return json.RawMessage(`{}`), nil
+	}
+	return raw, nil
+}
+
+// Equal reports whether two validated configurations resolve to the same ladder. It lets a settings write skip
+// a redundant approval when the submitted document differs only in formatting or omitted default fields.
+func Equal(a, b Config) bool {
+	return a.enabled == b.enabled &&
+		a.idleFailure == b.idleFailure &&
+		a.topAction == b.topAction &&
+		slices.Equal(a.excludedKinds, b.excludedKinds) &&
+		maps.EqualFunc(a.ladders, b.ladders, func(x, y []string) bool { return slices.Equal(x, y) })
 }
 
 // Load reads and validates the stored document. A missing document or a nil store yields the off default; a
