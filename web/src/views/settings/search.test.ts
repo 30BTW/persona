@@ -327,13 +327,13 @@ describe("the settings search's index", () => {
     }));
   });
 
-  it.each(languages)("finds the worktree build cache switch in Labs in $lang", ({ t, searchSettings }) => {
-    const title = t("settings-labs.worktree_build_cache_title");
-    expect(searchSettings(title).groups).toContainEqual(expect.objectContaining({
-      tab: "labs",
-      anchor: "configuration-assistant-worktree-build-cache-worktree_build_cache",
-      group: `${t("settings-labs.area_agents")} › ${title}`,
-    }));
+  it.each(languages)("finds the combined orchestration card by any of its switches in $lang", ({ t, searchSettings }) => {
+    const group = `${t("settings-labs.work_area")} › ${t("settings-labs.collaboration_workspace_title")}`;
+    for (const key of ["collaboration_roles_title", "checkpoint_rewind_title", "worktree_build_cache_title"]) {
+      expect(searchSettings(t(`settings-labs.${key}`)).groups, key).toContainEqual(expect.objectContaining({
+        tab: "labs", anchor: "collaboration-workspace-lab", group,
+      }));
+    }
   });
 
   it.each(languages)("finds each task review trial at its own Labs card in $lang",({ t, searchSettings }) => {
@@ -445,7 +445,7 @@ describe("the settings search's index", () => {
       [/^triage-(.+)$/, 'anchor={`triage-${field.replaceAll("_", "-")}`}', (name) => triageFields.some((f) => f.replaceAll("_", "-") === name)],
       // Labs' card(id, source, field, group) draws its last argument as the card's data-settings-group (#24346)
       [/^(.+-lab)$/, "data-settings-group={group}", (group) => new RegExp(String.raw`\bcard\(.*, "${group}"\)\}`).test(sources)],
-      [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => id === `${TERMINAL_LABS_ID}-renderer` || `configuration-${id}` === terminalLocalOutputAnchor || id === "sidebar-derived-nav-derived_nav" || /^channel-routing-feishu-thread_(mode|idle_hours)$/.test(id) || id === "assistant-main-context-menu-main_context_menu" || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-collaboration-roles-collaboration_roles" || id === "assistant-agents-highlights-agents_highlights" || id === "kb-topic-tree-topic_tree" || id === "assistant-worktree-build-cache-worktree_build_cache" || id === "assistant-health-strength-atlas-health_strength_atlas"],
+      [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => id === `${TERMINAL_LABS_ID}-renderer` || `configuration-${id}` === terminalLocalOutputAnchor || id === "sidebar-derived-nav-derived_nav" || /^channel-routing-feishu-thread_(mode|idle_hours)$/.test(id) || id === "assistant-main-context-menu-main_context_menu" || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-agents-highlights-agents_highlights" || id === "kb-topic-tree-topic_tree" || id === "assistant-health-strength-atlas-health_strength_atlas"],
     ];
     const drawn = (anchor: string) =>
       literals.has(anchor) ||

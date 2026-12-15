@@ -36,7 +36,7 @@ type FieldExtra = (field: ConfigurationField, ctl: ConfigurationController, s: F
 type FieldBadge = { id: string; content: ReactNode };
 type TocTitleResolver = (doc: ConfigurationDocument, group: ConfigurationGroup) => string | undefined;
 
-export function ConfigurationForm({ source, guidance, fieldBadge, fieldExtra, afterFields, tocTitle }: { source: ConfigurationSource; fieldExtra?: FieldExtra; guidance?: ConfigurationGuidance; fieldBadge?: FieldBadge; afterFields?: ReactNode; tocTitle?: TocTitleResolver }) {
+export function ConfigurationForm({ source, guidance, fieldBadge, fieldExtra, beforeFields, afterFields, tocTitle }: { source: ConfigurationSource; fieldExtra?: FieldExtra; guidance?: ConfigurationGuidance; fieldBadge?: FieldBadge; beforeFields?: ReactNode; afterFields?: ReactNode; tocTitle?: TocTitleResolver }) {
   const [ctl, setCtl] = useState<ConfigurationController | null>(null);
   useEffect(() => {
     const c = new ConfigurationController(source, guidance);
@@ -48,7 +48,7 @@ export function ConfigurationForm({ source, guidance, fieldBadge, fieldExtra, af
   }, [source.key]);
   useLayoutEffect(() => ctl?.setGuidance(guidance), [ctl, guidance]);
   if (!ctl || ctl.source.key !== source.key) return <FormLoading />;
-  return <ConfigurationFormView ctl={ctl} fieldBadge={fieldBadge} fieldExtra={fieldExtra} afterFields={afterFields} tocTitle={tocTitle} />;
+  return <ConfigurationFormView ctl={ctl} fieldBadge={fieldBadge} fieldExtra={fieldExtra} beforeFields={beforeFields} afterFields={afterFields} tocTitle={tocTitle} />;
 }
 
 function FormLoading() {
@@ -65,6 +65,7 @@ export function ConfigurationFormView({
   ctl,
   fieldBadge,
   fieldExtra,
+  beforeFields,
   afterFields,
   tocTitle,
   embedded = false,
@@ -74,6 +75,8 @@ export function ConfigurationFormView({
   ctl: ConfigurationController;
   fieldBadge?: FieldBadge;
   fieldExtra?: FieldExtra;
+  /** A row at the top of the first group, inside its card (a themed card's summary and shortcuts). */
+  beforeFields?: ReactNode;
   afterFields?: ReactNode;
   tocTitle?: TocTitleResolver;
   embedded?: boolean;
@@ -137,6 +140,7 @@ export function ConfigurationFormView({
         {banners}
         {doc.groups.map((g, i) => (
           <div key={g.id} className="divide-y divide-line">
+            {i === 0 ? beforeFields : null}
             {g.fields.map((f) => (
               <FieldRow
                 key={f.id}
@@ -166,6 +170,7 @@ export function ConfigurationFormView({
       {banners}
       {doc.groups.map((g, i) => (
         <Group key={g.id} title={g.title || undefined} tocTitle={tocTitle?.(doc, g)} footer={g.description} anchor={`configuration-${doc.id}-${g.id}`}>
+          {i === 0 ? beforeFields : null}
           {g.fields.map((f) => (
             <FieldRow
               key={f.id}

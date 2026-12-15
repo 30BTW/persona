@@ -3,18 +3,19 @@
 // Link a tracking issue with a plan to graduate or remove the trial.
 // Put permanent module switches in General and other lasting preferences in their owning category. Keep irreversible
 // changes, internal debug controls and placeholder demos out of Labs. ConfigurationForm draws each trial's source.
-import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
+import { BASE } from "../../lib/base";
+import { navigate } from "../../lib/router";
 import type { ConfigurationDocument, ConfigurationGroup, ConfigurationSource } from "../../lib/configuration/contract";
-import { ConfigurationController } from "../../lib/configuration/controller";
+import { ConfigurationController, type FormState } from "../../lib/configuration/controller";
 import type { ConfigurationGuidance } from "../../lib/configuration/guidance";
 import { ASSISTANT_LABS, TERMINAL_LABS_ID, TERMINAL_LOCAL_OUTPUT_LABS_ID, unseenLabs, visibleLabs, type LabId } from "../../lib/labs-catalog";
 import { labsProfileMatches, useLabsInputs } from "../../lib/labs-seen";
 import { markLabsSeen } from "../../lib/labs-seen-write";
 import { agentsHighlightsLabsSource } from "../../lib/labs-agents-highlights";
 import { KB_TOPIC_TREE_ID, kbTopicTreeLabsSource } from "../../lib/labs-kb-topic-tree";
-import { collaborationRolesLabsSource } from "../../lib/labs-collaboration-roles";
-import { collaborationWorkspaceLabsSource } from "../../lib/labs-collaboration-workspace";
+import { collaborationRolesSettingsHref, collaborationWorkspaceLabsSource } from "../../lib/labs-collaboration-workspace";
 import { coveredByTaskLabsSource } from "../../lib/labs-covered-by-task";
 import { sidebarKeepPlaceLabsSource } from "../../lib/labs-sidebar-keep-place";
 import { codeProjectsLabsSource } from "../../lib/labs-code-projects";
@@ -30,15 +31,15 @@ import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights
 import { mainContextMenuLabsSource } from "../../lib/labs-main-context-menu";
 import { normalizeVisualAnswersDensity, visualAnswersLabsSource } from "../../lib/labs-visual-answers";
 import { healthStrengthAtlasLabsSource } from "../../lib/labs-health-strength-atlas";
-import { worktreeBuildCacheLabsSource } from "../../lib/labs-worktree-build-cache";
 import { useChosenManager, useKnownDefault, useShownManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { WORKSPACE_LABS_ID, workspaceLabsSource } from "../../lib/labs-workspace";
 import { SELECTION_MENU_LABS_ID, selectionMenuLabsSource } from "../../lib/labs-selection-menu";
 import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, terminalLocalOutputLabsSource } from "../../lib/labs-terminal";
 import { Icon } from "../../ui/icons";
-import { Dialog, Loading } from "../../ui/atoms";
+import { Button, Dialog, Loading } from "../../ui/atoms";
 import { ConfigurationForm, ConfigurationFormView } from "./configuration/ConfigurationForm";
+import { CollaborationWorkspacePreview, type CollaborationWorkspacePreviewField } from "./CollaborationWorkspacePreviews";
 import { VisualCardStylePreview, VisualDensityPreview } from "./VisualAnswerPreviews";
 import { HEALTH_DASHBOARD_ID, healthDashboardLabsSource } from "../../lib/labs-health-dashboard";
 import { HealthDashboardPreview } from "./HealthDashboardPreview";
@@ -60,9 +61,8 @@ const graphNarrow = graphNarrowLabsSource();
 const selectionMenu = selectionMenuLabsSource();
 const assistantSources = {
   timeline_highlights: timelineHighlightsLabsSource,
-  collaboration_roles: collaborationRolesLabsSource,
-  collaboration_workspace: collaborationWorkspaceLabsSource,
   agents_highlights: agentsHighlightsLabsSource,
+  collaboration_workspace: collaborationWorkspaceLabsSource,
 };
 
 function labTocTitle(doc: ConfigurationDocument, group: ConfigurationGroup): string | undefined {
@@ -190,6 +190,108 @@ function TaskTabsPreview({ on }: { on: boolean }) {
 
 const RoleIconOverridesPanel = lazy(() => import("./RoleIconOverridesPanel"));
 
+const WORKSPACE_FIELDS = ["collaboration_roles", "workspace_checkpoint_rewind", "worktree_build_cache"] as const;
+type WorkspaceField = (typeof WORKSPACE_FIELDS)[number];
+
+const NO_FORM_STATE: FormState = {
+  phase: "loading", doc: null, writable: false, readError: null, busy: null, confirmation: null,
+  refreshing: false, blocked: null, formError: null, fields: {},
+};
+const subscribeNothing = () => () => {};
+const snapshotNothing = () => NO_FORM_STATE;
+
+/** The one trial card for the concurrent orchestration plane: each switch keeps its own key, default and compare-and-swap
+ *  write, while a summary and two quiet shortcuts make the group easy to see and to switch together. */
+function CollaborationWorkspaceLab({ manager, fresh }: { manager: string; fresh: boolean }) {
+  const [ctl, setCtl] = useState<ConfigurationController | null>(null);
+  // A shortcut shows its target at once, before the one write answers; a failed write falls back to the document.
+  const [optimistic, setOptimistic] = useState<Partial<Record<WorkspaceField, boolean>> | null>(null);
+  useEffect(() => {
+    const controller = new ConfigurationController(collaborationWorkspaceLabsSource(manager));
+    setCtl(controller);
+    controller.start();
+    return () => controller.dispose();
+  }, [manager]);
+  const state = useSyncExternalStore(ctl?.subscribe ?? subscribeNothing, ctl?.snapshot ?? snapshotNothing, ctl?.snapshot ?? snapshotNothing);
+  useEffect(() => {
+    if (!state.busy && optimistic) setOptimistic(null);
+  }, [state.busy, optimistic]);
+  const doc = state.doc;
+  // A pending choice counts at once; a field an older manager omits is not offered and never enters a write.
+  const valueOf = (field: WorkspaceField): boolean | undefined => {
+    if (optimistic && field in optimistic) return optimistic[field];
+    if (!doc) return undefined;
+    const known = doc.groups.flatMap((group) => group.fields).find((f) => f.id === field && f.kind === "toggle");
+    if (!known) return undefined;
+    return (state.fields[field]?.pending ?? doc.values[field]) === true;
+  };
+  const on = WORKSPACE_FIELDS.filter((field) => valueOf(field) === true).length;
+  const turn = (value: boolean) => WORKSPACE_FIELDS.filter((field) => !!ctl?.canWrite(field) && valueOf(field) !== value);
+  const setAll = (value: boolean) => {
+    if (!ctl) return;
+    const changes: Record<string, boolean> = {};
+    for (const field of turn(value)) changes[field] = value;
+    if (!Object.keys(changes).length) return;
+    setOptimistic(changes);
+    ctl.chooseMany(changes);
+  };
+  const canEnable = turn(true);
+  const canDisable = turn(false);
+  const rolesOn = valueOf("collaboration_roles") === true;
+  const status = on === 0
+    ? t("settings-labs.collaboration_workspace_status_off")
+    : t("settings-labs.collaboration_workspace_status", { count: on });
+  if (!ctl) return <Group><div className="px-4 py-3"><Loading /></div></Group>;
+  return (
+    <ConfigurationFormView
+      ctl={ctl}
+      tocTitle={labTocTitle}
+      fieldBadge={fresh ? { id: "collaboration_roles", content: <Pill tone="accent">{t("settings-labs.new_badge")}</Pill> } : undefined}
+      fieldExtra={(field) => WORKSPACE_FIELDS.includes(field.id as WorkspaceField)
+        ? <CollaborationWorkspacePreview field={field.id as CollaborationWorkspacePreviewField} on={valueOf(field.id as WorkspaceField) === true} />
+        : undefined}
+      beforeFields={(
+        <div data-collaboration-workspace-summary className="px-4 py-2.5">
+          <p className="text-submeta leading-snug text-ink-3">{t("settings-labs.collaboration_workspace_intro")}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span data-collaboration-workspace-status className="text-submeta font-medium tabular-nums text-ink-2">{status}</span>
+            <Button size="sm" tone="quiet" className="pointer-coarse:min-h-11" disabled={!canEnable.length} data-collaboration-workspace-enable onClick={() => setAll(true)}>
+              {t("settings-labs.collaboration_workspace_enable_all")}
+            </Button>
+            <Button size="sm" tone="quiet" className="pointer-coarse:min-h-11" disabled={!canDisable.length} data-collaboration-workspace-disable onClick={() => setAll(false)}>
+              {t("settings-labs.collaboration_workspace_disable_all")}
+            </Button>
+          </div>
+        </div>
+      )}
+      afterFields={rolesOn ? <CollaborationRolesLink manager={manager} /> : null}
+    />
+  );
+}
+
+/** The standard way into the role catalog, which lives on Models & engines › By use. */
+function CollaborationRolesLink({ manager }: { manager: string }) {
+  const target = collaborationRolesSettingsHref(manager);
+  return (
+    <a
+      data-collaboration-roles-link
+      href={BASE + target}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        navigate(target);
+      }}
+      className="flex items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover pointer-coarse:min-h-11"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-meta text-ink">{t("settings-labs.collaboration_workspace_manage_roles")}</span>
+        <span className="mt-0.5 block text-submeta leading-snug text-ink-3">{t("settings-labs.collaboration_workspace_manage_roles_hint")}</span>
+      </span>
+      <Icon name="chevronRight" size={12} stroke={2} className="shrink-0 text-ink-3" />
+    </a>
+  );
+}
+
 function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly LabId[] }) {
   const healthManager = useKnownDefault();
   const card = (id: LabId, source: ConfigurationSource, field: string = id, group?: string) => (
@@ -208,7 +310,13 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
     <>
       {manager ? (
         <>
-          {ASSISTANT_LABS.map((id) => card(id, assistantSources[id](manager)))}
+          {ASSISTANT_LABS.map((id) => id === "collaboration_workspace"
+            ? (
+              <div key={`${id}:${manager}`} data-settings-group="collaboration-workspace-lab" className="mb-6">
+                <CollaborationWorkspaceLab manager={manager} fresh={newIds.includes(id)} />
+              </div>
+            )
+            : card(id, assistantSources[id](manager)))}
           <div key={`labs:covered-by-task:${manager}`} data-settings-group="covered-by-task-lab" className="mb-6">
             <ConfigurationForm source={coveredByTaskLabsSource(manager)} tocTitle={labTocTitle} />
           </div>
@@ -230,9 +338,6 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
           </div>
           <div key={`labs:assistant-visual-answers:${manager}`} className="mb-6">
             <VisualAnswersLab manager={manager} />
-          </div>
-          <div key={`labs:assistant-worktree-build-cache:${manager}`} className="mb-6">
-            <ConfigurationForm source={worktreeBuildCacheLabsSource(manager)} tocTitle={labTocTitle} />
           </div>
           <div key={`labs:assistant-main-context-menu:${manager}`} data-settings-group="main-context-menu-lab" className="mb-6">
             <ConfigurationForm source={mainContextMenuLabsSource(manager)} tocTitle={labTocTitle}

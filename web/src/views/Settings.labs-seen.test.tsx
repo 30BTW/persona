@@ -117,7 +117,7 @@ describe("the Labs read receipt", () => {
     expect(labs().getAttribute("aria-label")).toBe(`${t("settings-v2.cat_labs")}, New Labs experiments`);
 
     await act(async () => labs().click());
-    const newOnEntry = ["assistant-timeline-highlights", "assistant-collaboration-roles", "assistant-agents-highlights",
+    const newOnEntry = ["assistant-timeline-highlights", "assistant-agents-highlights", "assistant-collaboration-workspace",
       "focused_directions", "task_detail_tabs", "rpg_role_icons", "assistant-main-context-menu", "todo-detail-layout", "terminal", TERMINAL_LOCAL_OUTPUT_LABS_ID, "sidebar-keep-place", "code-projects", "verify-drawer", "review-report"];
     await vi.waitFor(() => expect(newCards()).toEqual(newOnEntry));
     await expectNoSettingsIndicator();
