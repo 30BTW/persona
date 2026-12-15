@@ -31,7 +31,8 @@ import (
 
 // Decision is the gate's verdict on one notify_user or phone_notify call: its class, the card source the notice
 // carries, its level after the track's push_cap, why it is held (empty when it may ring), the owner quote to use up
-// once it went out, and whether the phone shows it hushed.
+// once it went out, and whether the phone shows it hushed. Decay carries optional ignore-history advice or the audit
+// of an applied downgrade; its JSON exclusion keeps the established decision representation byte-for-byte stable.
 type Decision struct {
 	GateClass       assistantwire.PushGateClass
 	CardSource      string
@@ -39,6 +40,7 @@ type Decision struct {
 	HeldReason      string
 	ConsumeQuoteKey string
 	Hush            bool
+	Decay           *assistantwire.AttentionDecayPolicyResult `json:"-"`
 }
 
 // IsInternalScheduleCaller reports whether session is an internal non-owner conversation (Inbox AI twin or
@@ -265,9 +267,9 @@ func (c *Component) EvaluatePhoneNotify(ctx context.Context, machine, session, s
 	attn := c.host.AttentionNow(ctx)
 	if !hello.QuietPush && !attn.Active() {
 		if decision.GateClass == assistantwire.PushGateSilent {
-			return false, decision.HeldReason, decision
+			return c.applyAttentionDecay(ctx, rawLevel, now, false, decision.HeldReason, decision)
 		}
-		return true, "", decision
+		return c.applyAttentionDecay(ctx, rawLevel, now, true, "", decision)
 	}
 
 	cfg := assistantwire.DefaultPushGradingEffective()
@@ -284,7 +286,7 @@ func (c *Component) EvaluatePhoneNotify(ctx context.Context, machine, session, s
 		Track: space, MachineID: wireids.MachineID(machine), SessionID: wireids.SessionID(session), IsMain: c.host.IsMain(ctx, session),
 	})
 	decision.CappedLevel, decision.Hush = result.Level, result.Hush
-	return result.Allow, result.HeldReason, decision
+	return c.applyAttentionDecay(ctx, rawLevel, now, result.Allow, result.HeldReason, decision)
 }
 
 // HeldText is what a phone_notify the gate held answers the model, in language l, for the held reason: the phone
