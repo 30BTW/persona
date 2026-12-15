@@ -231,18 +231,34 @@ describe("diff", () => {
     expect(parseDiff(parts[path]).filter((line) => line.kind === "add")).toEqual([{ kind: "add", text: "after", new: 1 }]);
   });
 
-  it("maps an actual Git-produced quoted new-file header", () => {
+  /** What `git diff --no-index` prints for `path` as a new file. core.autocrlf is pinned: Git for Windows installs it
+   *  on, and it then warns on stderr that the new file's LF would become CRLF (#32592). */
+  const newFileDiff = (path: string, quotepath: "on" | "off") => {
     const dir = mkdtempSync(join(tmpdir(), "persona-quoted-diff-"));
     try {
-      const path = 'say"hello.ts';
       writeFileSync(join(dir, path), "new content\n");
-      const result = spawnSync("git", ["-c", "core.quotepath=off", "diff", "--no-index", "--", "/dev/null", path], { cwd: dir, encoding: "utf8", timeout: 10_000 });
+      const result = spawnSync("git", ["-c", `core.quotepath=${quotepath}`, "-c", "core.autocrlf=false", "diff", "--no-index", "--", "/dev/null", path], { cwd: dir, encoding: "utf8", timeout: 10_000 });
       expect(result.status).toBe(1); // git diff reports a difference
       expect(result.stderr).toBe("");
-      expect(splitDiff(result.stdout)[path]).toBe(result.stdout);
+      return result.stdout;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  };
+
+  // Windows refuses `"` in a file name, so no Git there writes this header (#32592); the case below runs everywhere.
+  it.skipIf(process.platform === "win32")("maps an actual Git-produced quoted new-file header", () => {
+    const path = 'say"hello.ts';
+    const diff = newFileDiff(path, "off");
+    expect(diff).toContain('+++ "b/say\\"hello.ts"');
+    expect(splitDiff(diff)[path]).toBe(diff);
+  });
+
+  it("maps an actual Git-produced quoted new-file header for a name every OS allows", () => {
+    const path = "café.ts"; // quoted as octal escapes with core.quotepath on
+    const diff = newFileDiff(path, "on");
+    expect(diff).toContain('+++ "b/caf\\303\\251.ts"');
+    expect(splitDiff(diff)[path]).toBe(diff);
   });
 
   it.each([
