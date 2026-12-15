@@ -839,9 +839,10 @@ export function createOpencodeCompanion(options = {}) {
     }
   }
 
-  function appendLiveItem(s, item) {
-    const seq = ++s.liveSeq
-    const full = { id: `${seq}#0`, seq, ts: new Date(now()).toISOString(), ...item }
+  function appendLiveItem(s, item, { seq, partIndex = 0 } = {}) {
+    const itemSeq = seq ?? ++s.liveSeq
+    if (itemSeq > s.liveSeq) s.liveSeq = itemSeq
+    const full = { id: `${itemSeq}#${partIndex}`, seq: itemSeq, ts: new Date(now()).toISOString(), ...item }
     s.liveItems.push(full)
     s.updatedAt = now()
     return full
@@ -1861,23 +1862,27 @@ export function createOpencodeCompanion(options = {}) {
 
         const shown = visibleUserText(rawText)
         s.userInputCount++
-        if (shown) {
-          if (params.client_msg_id) {
-            s.sentClientMsgIds.set(s.userInputCount, { text: shown, id: params.client_msg_id })
+        if (shown || images.length > 0) {
+          const userSeq = ++s.liveSeq
+          if (shown) {
+            if (params.client_msg_id) {
+              s.sentClientMsgIds.set(s.userInputCount, { text: shown, id: params.client_msg_id })
+            }
+            appendLiveItem(s, {
+              role: 'user',
+              kind: 'text',
+              text: shown,
+              ...(params.client_msg_id ? { client_msg_id: params.client_msg_id } : {}),
+            }, { seq: userSeq, partIndex: 0 })
           }
-          appendLiveItem(s, {
-            role: 'user',
-            kind: 'text',
-            text: shown,
-            ...(params.client_msg_id ? { client_msg_id: params.client_msg_id } : {}),
-          })
-        }
-        for (const img of images) {
-          appendLiveItem(s, {
-            role: 'user',
-            kind: 'image',
-            image: { mime: img.mime || img.media_type || 'image/png', data: img.data },
-          })
+          for (let i = 0; i < images.length; i++) {
+            const img = images[i]
+            appendLiveItem(s, {
+              role: 'user',
+              kind: 'image',
+              image: { mime: img.mime || img.media_type || 'image/png', data: img.data },
+            }, { seq: userSeq, partIndex: 1 + i })
+          }
         }
         pushLiveSnapshot(s)
         rt.sessionsChanged(0)

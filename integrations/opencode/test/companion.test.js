@@ -2279,3 +2279,219 @@ test('companion surfaces OpenCode 2.x background shells on live ACP sessions and
   assert.equal(offRow.background_ended[0].id, 'sh_off_done')
   assert.equal(offRow.background_ended[0].status, 'completed')
 })
+
+test('live user turns with images share a single seq across text and image parts', async (t) => {
+  const n = await startFakeNode(t)
+  const acp = new FakeAcpClient()
+  const companion = createTestCompanion({
+    socketPath: n.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    acpIdleMs: 0,
+    openDb: fakeV1Db().openDb,
+    acp,
+    discoverModels: async () => [],
+  })
+  t.after(() => companion.stop())
+
+  let promptEnteredResolve
+  let releasePrompt
+  const armPrompt = (replyText) => {
+    const entered = new Promise((r) => { promptEnteredResolve = r })
+    acp.onPrompt = async (sessionId, _blocks, client) => {
+      promptEnteredResolve()
+      await new Promise((r) => { releasePrompt = r })
+      client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: replyText } } })
+      return { stopReason: 'end_turn' }
+    }
+    return entered
+  }
+  t.after(() => releasePrompt?.())
+
+  await companion.start()
+  await n.ready
+
+  const started = await n.peer.call('session.start', { cwd: '/w/app' })
+  const sid = started.session.session_id
+  await n.peer.call('session.watch', { session_id: sid, since_seq: 0 })
+
+  const itemPushes = () => n.all('session.items').filter((p) => p.session_id === sid)
+
+  // 1) Text + single image: share seq 1 with ids 1#0 and 1#1, pushed together in one snapshot; assistant gets seq 2.
+  let entered = armPrompt('reply 1')
+  const pushesBefore1 = itemPushes().length
+  await n.peer.call('session.send', {
+    session_id: sid,
+    text: 'check this image',
+    images: [{ mime: 'image/png', data: 'QUFB' }],
+    client_msg_id: 'cm_img_1',
+  })
+  await entered
+  await until('text + single image snapshot pushed', () => itemPushes().length > pushesBefore1)
+  const push1 = itemPushes().at(-1)
+  assert.equal(push1.from_seq, 0)
+  assert.equal(push1.to_seq, 1)
+  assert.deepEqual(
+    push1.items.map((it) => ({ id: it.id, seq: it.seq, role: it.role, kind: it.kind })),
+    [
+      { id: '1#0', seq: 1, role: 'user', kind: 'text' },
+      { id: '1#1', seq: 1, role: 'user', kind: 'image' },
+    ],
+  )
+  assert.equal(push1.items[0].client_msg_id, 'cm_img_1')
+  assert.deepEqual(push1.items[1].image, { mime: 'image/png', data: '', lazy: true })
+  assert.deepEqual(
+    await n.peer.call('session.image', { session_id: sid, item_id: '1#1' }),
+    { mime: 'image/png', data: 'QUFB' },
+  )
+
+  const pushesBeforeReply1 = itemPushes().length
+  releasePrompt()
+  await until('assistant reply 1 pushed', () => itemPushes().length > pushesBeforeReply1)
+  const reply1 = itemPushes().at(-1)
+  assert.equal(reply1.from_seq, 1)
+  assert.equal(reply1.to_seq, 2)
+  assert.deepEqual(
+    reply1.items.map((it) => ({ id: it.id, seq: it.seq, role: it.role, kind: it.kind, text: it.text })),
+    [{ id: '2#0', seq: 2, role: 'assistant', kind: 'text', text: 'reply 1' }],
+  )
+  await until('turn 1 settled', () => !companion.live.get(sid).running)
+
+  // 2) Text + multiple images: share seq 3 with ids 3#0, 3#1, 3#2; assistant gets seq 4.
+  entered = armPrompt('reply 2')
+  const pushesBefore2 = itemPushes().length
+  await n.peer.call('session.send', {
+    session_id: sid,
+    text: 'compare both',
+    images: [
+      { mime: 'image/png', data: 'SU1HMQ==' },
+      { mime: 'image/jpeg', data: 'SU1HMg==' },
+    ],
+    client_msg_id: 'cm_img_2',
+  })
+  await entered
+  await until('text + multi image snapshot pushed', () => itemPushes().length > pushesBefore2)
+  const push2 = itemPushes().at(-1)
+  assert.equal(push2.from_seq, 2)
+  assert.equal(push2.to_seq, 3)
+  assert.deepEqual(
+    push2.items.map((it) => ({ id: it.id, seq: it.seq, role: it.role, kind: it.kind })),
+    [
+      { id: '3#0', seq: 3, role: 'user', kind: 'text' },
+      { id: '3#1', seq: 3, role: 'user', kind: 'image' },
+      { id: '3#2', seq: 3, role: 'user', kind: 'image' },
+    ],
+  )
+  assert.equal(push2.items[0].client_msg_id, 'cm_img_2')
+  assert.deepEqual(
+    await n.peer.call('session.image', { session_id: sid, item_id: '3#1' }),
+    { mime: 'image/png', data: 'SU1HMQ==' },
+  )
+  assert.deepEqual(
+    await n.peer.call('session.image', { session_id: sid, item_id: '3#2' }),
+    { mime: 'image/jpeg', data: 'SU1HMg==' },
+  )
+
+  const pushesBeforeReply2 = itemPushes().length
+  releasePrompt()
+  await until('assistant reply 2 pushed', () => itemPushes().length > pushesBeforeReply2)
+  const reply2 = itemPushes().at(-1)
+  assert.equal(reply2.from_seq, 3)
+  assert.equal(reply2.to_seq, 4)
+  assert.equal(reply2.items[0].id, '4#0')
+  assert.equal(reply2.items[0].seq, 4)
+  await until('turn 2 settled', () => !companion.live.get(sid).running)
+
+  // 3) Image-only (single image, no text): uses seq 5 and id 5#1 (aligned with map.js / imageOf); assistant gets seq 6.
+  entered = armPrompt('reply 3')
+  const pushesBefore3 = itemPushes().length
+  await n.peer.call('session.send', {
+    session_id: sid,
+    text: '',
+    images: [{ mime: 'image/webp', data: 'U09MTw==' }],
+  })
+  await entered
+  await until('image-only single snapshot pushed', () => itemPushes().length > pushesBefore3)
+  const push3 = itemPushes().at(-1)
+  assert.equal(push3.from_seq, 4)
+  assert.equal(push3.to_seq, 5)
+  assert.deepEqual(
+    push3.items.map((it) => ({ id: it.id, seq: it.seq, role: it.role, kind: it.kind })),
+    [{ id: '5#1', seq: 5, role: 'user', kind: 'image' }],
+  )
+  assert.deepEqual(
+    await n.peer.call('session.image', { session_id: sid, item_id: '5#1' }),
+    { mime: 'image/webp', data: 'U09MTw==' },
+  )
+
+  const pushesBeforeReply3 = itemPushes().length
+  releasePrompt()
+  await until('assistant reply 3 pushed', () => itemPushes().length > pushesBeforeReply3)
+  const reply3 = itemPushes().at(-1)
+  assert.equal(reply3.from_seq, 5)
+  assert.equal(reply3.to_seq, 6)
+  assert.equal(reply3.items[0].id, '6#0')
+  await until('turn 3 settled', () => !companion.live.get(sid).running)
+
+  // 4) Image-only (multiple images, omitted text): share seq 7 with ids 7#1 and 7#2; assistant gets seq 8.
+  entered = armPrompt('reply 4')
+  const pushesBefore4 = itemPushes().length
+  await n.peer.call('session.send', {
+    session_id: sid,
+    images: [
+      { mime: 'image/png', data: 'T05F' },
+      { mime: 'image/gif', data: 'VFdP' },
+    ],
+  })
+  await entered
+  await until('image-only multi snapshot pushed', () => itemPushes().length > pushesBefore4)
+  const push4 = itemPushes().at(-1)
+  assert.equal(push4.from_seq, 6)
+  assert.equal(push4.to_seq, 7)
+  assert.deepEqual(
+    push4.items.map((it) => ({ id: it.id, seq: it.seq, role: it.role, kind: it.kind })),
+    [
+      { id: '7#1', seq: 7, role: 'user', kind: 'image' },
+      { id: '7#2', seq: 7, role: 'user', kind: 'image' },
+    ],
+  )
+  assert.deepEqual(
+    await n.peer.call('session.image', { session_id: sid, item_id: '7#1' }),
+    { mime: 'image/png', data: 'T05F' },
+  )
+  assert.deepEqual(
+    await n.peer.call('session.image', { session_id: sid, item_id: '7#2' }),
+    { mime: 'image/gif', data: 'VFdP' },
+  )
+
+  const pushesBeforeReply4 = itemPushes().length
+  releasePrompt()
+  await until('assistant reply 4 pushed', () => itemPushes().length > pushesBeforeReply4)
+  const reply4 = itemPushes().at(-1)
+  assert.equal(reply4.from_seq, 7)
+  assert.equal(reply4.to_seq, 8)
+  assert.equal(reply4.items[0].id, '8#0')
+  await until('turn 4 settled', () => !companion.live.get(sid).running)
+
+  // Full session.items page preserves shared seqs, lazy placeholders, and exact to_seq.
+  const pg = await n.peer.call('session.items', { session_id: sid, limit: 30 })
+  assert.equal(pg.to_seq, 8)
+  assert.deepEqual(
+    pg.items.map((it) => [it.id, it.seq, it.role, it.kind]),
+    [
+      ['1#0', 1, 'user', 'text'],
+      ['1#1', 1, 'user', 'image'],
+      ['2#0', 2, 'assistant', 'text'],
+      ['3#0', 3, 'user', 'text'],
+      ['3#1', 3, 'user', 'image'],
+      ['3#2', 3, 'user', 'image'],
+      ['4#0', 4, 'assistant', 'text'],
+      ['5#1', 5, 'user', 'image'],
+      ['6#0', 6, 'assistant', 'text'],
+      ['7#1', 7, 'user', 'image'],
+      ['7#2', 7, 'user', 'image'],
+      ['8#0', 8, 'assistant', 'text'],
+    ],
+  )
+})
