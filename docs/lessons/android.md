@@ -278,6 +278,11 @@ written for a device may assume `/`:
   `C:\Users\<first last>`: graphics tests fail with "Unable to load Robolectric native runtime library", caused by a
   `NoSuchFileException` for the android-all jar under `…\<first>%20<last>\.m2\…`. Give the test JVM the same repository by
   its 8.3 short path, for example `JAVA_TOOL_OPTIONS=-Dmaven.repo.local=<short path of %USERPROFILE%\.m2\repository>`.
+- **Windows cannot delete a file that is open through `FileOutputStream`** (#33149), which opens it without
+  `FILE_SHARE_DELETE`; Linux and Android unlink it and the writer goes on. So `deleteRecursively()` of a folder holding a
+  download's `.part` file returns false there, and the folders above the file stay. `InboxMailAttachmentsTest` deletes a
+  pairing while a download writes: on a host that keeps the open file it checks that only that file and its folders are
+  left, and deletes the rest once the download has closed and removed it.
 - **A Glass page costs about a second per draw** (#32514): its floating bars use Haze's Liquid glass, a `RuntimeShader`
   that Robolectric's native graphics renders on the CPU. On a Windows host one capture of the export preview window took
   0.8–1.5 s (Frosted about 0.15 s, Solid 0.03 s, Brief 0.01 s); Linux CI runs the same tests 3–6 times faster, so it is
