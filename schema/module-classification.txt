@@ -367,6 +367,7 @@ go server/internal/assistant/placement/integration core
 go server/internal/assistant/platform core
 go server/internal/assistant/platform/platformtest core
 go server/internal/assistant/ports core
+go server/internal/assistant/prefscope core
 go server/internal/assistant/prfacts core
 go server/internal/assistant/privacy core
 go server/internal/assistant/matter/truth core
