@@ -1,10 +1,13 @@
 package extension
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -233,5 +236,117 @@ func TestBuiltinHandoffRejectsStaleOwnerSnapshot(t *testing.T) {
 	delete(store.rows, id)
 	if _, err = r.UpgradePlan(ctx, id, pv.ID, pv.Digest, nil, "test"); !errors.Is(err, ErrIdentity) {
 		t.Fatalf("resurrected removed ownership row: %v", err)
+	}
+}
+
+type handoffShellStore struct{ *identityStore }
+
+func (s *handoffShellStore) ReplaceExtensionWithBuiltin(_ context.Context, old Record, keep bool, shell Record) error {
+	if keep || old.ID != shell.ID || shell.Source != SourceBuiltin || shell.Enabled {
+		return errors.New("expected purge and stopped built-in replacement")
+	}
+	s.rows[old.ID] = shell
+	return nil
+}
+
+func loadStandardConflict(t *testing.T, edit func(*Record)) (*Registry, *identityStore, string, string) {
+	t.Helper()
+	r, store, builtin, preview := builtinHandoffFixture(t, true)
+	pv, err := preview()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := builtin.ID
+	if _, err := r.UpgradePlan(t.Context(), id, pv.ID, pv.Digest, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	row := store.rows[id]
+	row.BuiltinPredecessor = false
+	if edit != nil {
+		edit(&row)
+	}
+	store.rows[id] = row
+	next := NewRegistry(r.dir, &handoffShellStore{store}, rot13{}, r.build)
+	var logs strings.Builder
+	next.Logf = func(format string, args ...any) { fmt.Fprintf(&logs, format, args...) }
+	next.AllowBuiltinHandoff(id)
+	if err := next.AddStandardBuiltin(builtin, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Load(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return next, store, id, logs.String()
+}
+
+func TestLoadHandoffIdentityConflictErrorNotManagerJSON(t *testing.T) {
+	r, _, id, logs := loadStandardConflict(t, nil)
+	command := "personad extension uninstall " + id + " --purge"
+	if !strings.Contains(logs, "source=legacy_official_market") || !strings.Contains(logs, command) {
+		t.Fatal(logs)
+	}
+	for _, err := range []error{
+		r.SetEnabled(t.Context(), id, true, "test"),
+		r.SetConfig(t.Context(), id, []byte(`{}`), "test"),
+		r.CheckEnable(t.Context(), id, true),
+	} {
+		if !errors.Is(err, ErrIdentity) || strings.Contains(err.Error(), "manager.json") || !strings.Contains(err.Error(), command) {
+			t.Fatalf("unexpected conflict: %v", err)
+		}
+	}
+	if err := r.AddHubJSON(&Manifest{ID: "configured"}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetEnabled(t.Context(), "configured", false, "test"); err == nil || !strings.Contains(err.Error(), "manager.json") {
+		t.Fatalf("file-managed edit: %v", err)
+	}
+	p := r.Snapshot("configured")
+	p.bootstrapFailed = true
+	if code, err := p.ReadOnlyError(); code != "bootstrap_failed" || err == nil || strings.Contains(err.Error(), "manager.json") {
+		t.Fatalf("bootstrap failure: %s %v", code, err)
+	}
+}
+
+func TestStandardBuiltinConflictPurgeRestoresStoppedShellAndEnables(t *testing.T) {
+	r, store, id, _ := loadStandardConflict(t, nil)
+	if err := r.Uninstall(t.Context(), id, true, "test"); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("retention should be refused: %v", err)
+	}
+	if err := r.Uninstall(t.Context(), id, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	p := r.Snapshot(id)
+	if p.Record.Source != SourceBuiltin || p.Record.Enabled || p.ReadOnly() || store.rows[id].Source != SourceBuiltin || store.rows[id].Enabled {
+		t.Fatal("purge did not restore a stopped built-in")
+	}
+	if err := r.SetEnabled(t.Context(), id, true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.Snapshot(id).Record.Enabled || !store.rows[id].Enabled {
+		t.Fatal("built-in did not stay enabled")
+	}
+}
+
+func TestLoadHandoffSpoofedAndPrivateMarketRemainFailClosed(t *testing.T) {
+	for name, edit := range map[string]func(*Record){
+		"private": func(row *Record) {
+			row.Origin, row.MarketKey, row.BuiltinPredecessor = "market:private/"+row.ID, "private-key", true
+		},
+		"local":    func(row *Record) { row.Origin, row.BuiltinPredecessor = "file:sample", true },
+		"tampered": func(row *Record) { row.MarketKey, row.BuiltinPredecessor = "wrong-key", true },
+		"unsigned with extra grants": func(row *Record) {
+			row.MarketKey = ""
+			row.Granted.Network = append(row.Granted.Network, "extra.example.com")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _, id, logs := loadStandardConflict(t, edit)
+			p := r.Snapshot(id)
+			if p.Record.Enabled || p.Record.VerifiedBuiltinPredecessor() || p.Record.TrustedBuiltin() || r.ContributionProvider(t.Context(), p) ||
+				!p.ReadOnly() || !errors.Is(p.problemErr, ErrIdentity) ||
+				!strings.Contains(logs, "source=unofficial_or_unsigned") {
+				t.Fatalf("expected isolation: %s %s", p.Problem, logs)
+			}
+		})
 	}
 }

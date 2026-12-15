@@ -142,9 +142,21 @@ type Extension struct {
 // WebBundleSnapshot returns a verified page from the installed package, when present.
 func (p *Extension) WebBundleSnapshot(pageID string) *WebBundleSnapshot { return p.webBundles[pageID] }
 
-// ReadOnly: hub.json's, changed there only.
+// ReadOnly reports whether registry edits are blocked.
 func (p *Extension) ReadOnly() bool {
-	return p.bootstrapFailed || p.Record.Source == SourceHubJSON || errors.Is(p.problemErr, ErrIdentity)
+	return p.readOnlyCode() != ""
+}
+
+func (p *Extension) readOnlyCode() string {
+	switch {
+	case errors.Is(p.problemErr, ErrIdentity):
+		return "identity_conflict"
+	case p.bootstrapFailed:
+		return "bootstrap_failed"
+	case p.Record.Source == SourceHubJSON:
+		return "read_only"
+	}
+	return ""
 }
 
 // ProblemText is the compatibility problem in the client's language, when a translation is available.
@@ -925,6 +937,19 @@ func (r *Registry) loadHandoff(ctx context.Context, cur *Extension, row Record) 
 		next.Problem = ErrIdentity.Error()
 		next.problemErr = ErrIdentity
 		next.Record.Enabled = false
+		if r.Logf != nil {
+			// Stored provenance is diagnostic only. It cannot authorize a handoff.
+			source := "unofficial_or_unsigned"
+			market := FromMarket(row.Origin)
+			if market != "" && row.Origin == "market:"+market+"/"+row.ID && row.MarketKey != "" &&
+				(row.MarketKey == Official.SigningKey || slices.Contains(Official.PreviousSigningKeys, row.MarketKey)) {
+				source = "official_market"
+				if !row.BuiltinPredecessor {
+					source = "legacy_official_market"
+				}
+			}
+			r.Logf("extension identity_conflict id=%q source=%s disabled=true recovery=%q", row.ID, source, "personad extension uninstall "+row.ID+" --purge")
+		}
 	}
 	r.extensions[row.ID] = next
 }

@@ -265,8 +265,11 @@ func (h *Manager) switchExtensionCore(ctx context.Context, id string, on, cascad
 			}
 		}
 	}
+	if code, err := cur.ReadOnlyError(); err != nil {
+		return nil, &extensionSwitchError{status: http.StatusConflict, code: code, err: err, changeErr: true}
+	}
 	if !isPack {
-		if cur.ReadOnly() || cur.Record.Source == extension.SourceDev {
+		if cur.Record.Source == extension.SourceDev {
 			if err := h.setByUser(ctx, id, on, actor); err != nil {
 				return nil, &extensionSwitchError{status: http.StatusConflict, code: "read_only", err: err, changeErr: true}
 			}

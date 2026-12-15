@@ -13,29 +13,40 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// editable is a plugin the user may switch and configure (not hub.json's).
-func (r *Registry) editable(id string) (*Extension, error) {
-	p := r.Get(id)
-	if p == nil {
-		return nil, i18n.Err("extension-status.extension_missing", i18n.Args{"id": id})
+// Keep the localized message intact while preserving errors.Is(err, ErrIdentity).
+type identityConflictError struct{ error }
+
+func (e identityConflictError) Unwrap() []error { return []error{e.error, ErrIdentity} }
+
+// ReadOnlyError returns the conflict code and localized reason for refusing edits.
+func (p *Extension) ReadOnlyError() (string, error) {
+	code := p.readOnlyCode()
+	switch code {
+	case "identity_conflict":
+		return code, identityConflictError{i18n.Err("extension-status.identity_conflict", i18n.Args{"id": p.Record.ID})}
+	case "bootstrap_failed":
+		return code, i18n.Err("extension-status.bootstrap_failed", i18n.Args{"id": p.Record.ID})
+	case "read_only":
+		return code, i18n.Err("extension-status.read_only", i18n.Args{"id": p.Record.ID})
 	}
-	if p.ReadOnly() {
-		return nil, i18n.Err("extension-status.read_only", i18n.Args{"id": id})
-	}
-	if p.Record.Source == SourceDev {
-		return nil, i18n.Err("extension-status.dev_read_only", i18n.Args{"id": id})
-	}
-	return p, nil
+	return "", nil
 }
 
-// editableSnapshot is editable's stable record/configuration snapshot for preparation outside the operation lock.
+func (r *Registry) editable(id string) (*Extension, error) {
+	return checkEditable(id, r.Get(id))
+}
+
+// editableSnapshot checks a stable snapshot for preparation outside the operation lock.
 func (r *Registry) editableSnapshot(id string) (*Extension, error) {
-	p := r.Snapshot(id)
+	return checkEditable(id, r.Snapshot(id))
+}
+
+func checkEditable(id string, p *Extension) (*Extension, error) {
 	if p == nil {
 		return nil, i18n.Err("extension-status.extension_missing", i18n.Args{"id": id})
 	}
-	if p.ReadOnly() {
-		return nil, i18n.Err("extension-status.read_only", i18n.Args{"id": id})
+	if _, err := p.ReadOnlyError(); err != nil {
+		return nil, err
 	}
 	if p.Record.Source == SourceDev {
 		return nil, i18n.Err("extension-status.dev_read_only", i18n.Args{"id": id})
