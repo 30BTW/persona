@@ -101,12 +101,26 @@ func TestInitNodeKeyAddsHubsAndKeepsTheAddress(t *testing.T) {
 	}
 }
 
-// fakeBinary is a "personad" that runs here and says its version.
+// fakeBinary is a "personad" build that runs here and says it is fakeBuild(version) when run with "version": a shell
+// script, or on Windows, whose CreateProcess starts no #! script, a small real program (#32714).
 func fakeBinary(t *testing.T, dir, version string) string {
 	t.Helper()
 	p := filepath.Join(dir, "personad-"+version)
-	requireNoError(t, os.WriteFile(p, []byte("#!/bin/sh\necho "+version+"\n"), 0o755))
+	if runtime.GOOS == "windows" {
+		return writeProgram(t, p+".exe", fakeBuild(version))
+	}
+	requireNoError(t, os.WriteFile(p, []byte("#!/bin/sh\necho "+fakeBuild(version)+"\n"), 0o755))
 	return p
+}
+
+// fakeBuild is what fakeBinary's build of version says and holds. It names the build in full, so that a check finds
+// it in a compiled program, which holds many other short strings.
+func fakeBuild(version string) string { return "tunnel-test-build-" + version }
+
+// isBuild says whether the file at path is fakeBinary's build of version.
+func isBuild(path, version string) bool {
+	b, err := os.ReadFile(path)
+	return err == nil && bytes.Contains(b, []byte(fakeBuild(version)))
 }
 
 // uploadOver runs ServeUpload behind a local listener and uploads src: what the hub does over tailcat.
@@ -149,8 +163,8 @@ func TestUploadReplacesTheBinary(t *testing.T) {
 	requireNoError(t, os.WriteFile(exe+".new", []byte("another deployment"), 0o700))
 	err, restarted := uploadOver(t, exe, fakeBinary(t, t.TempDir(), "v2"))
 	requiref(t, err == nil && restarted, "upload: %v, restarted %v", err, restarted)
-	if b, _ := os.ReadFile(exe); !strings.Contains(string(b), "v2") {
-		t.Fatalf("exe is %q, want v2", b)
+	if !isBuild(exe, "v2") {
+		t.Fatal("exe is not the v2 build")
 	}
 	if staged, err := os.ReadFile(exe + ".new"); err != nil || string(staged) != "another deployment" {
 		t.Fatalf("successful upload disturbed another staged file: %q, %v", staged, err)
@@ -158,8 +172,20 @@ func TestUploadReplacesTheBinary(t *testing.T) {
 	if b, err := os.ReadFile(live.Name()); err != nil || string(b) != "still validating" {
 		t.Fatalf("active upload disturbed: %q, %v", b, err)
 	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 3 {
-		t.Fatalf("upload left staging files: %v, %v", entries, err)
+	entries, err := os.ReadDir(dir)
+	requireNoError(t, err)
+	var others []string
+	for _, e := range entries {
+		switch path := filepath.Join(dir, e.Name()); {
+		case path == exe, path == exe+".new", path == live.Name():
+		case runtime.GOOS == "windows" && isBuild(path, "v1"):
+			// Windows keeps the replaced build aside, under a retired name the node's next start deletes (#32712).
+		default:
+			others = append(others, e.Name())
+		}
+	}
+	if len(others) != 0 {
+		t.Fatalf("upload left staging files: %v", others)
 	}
 }
 
@@ -180,22 +206,28 @@ func TestUploadReplacesTheRunningNode(t *testing.T) {
 	}
 }
 
-// runnableNode is a real program at dir/personad (personad.exe on Windows, which runs no other name from a path): it
-// prints version when the upload's check runs it with "version", and otherwise stays up as a node does.
+// runnableNode is a real program at dir/personad (personad.exe on Windows, which runs no other name from a path), as
+// writeProgram makes it.
 func runnableNode(t *testing.T, dir, version string) string {
+	t.Helper()
+	name := "personad"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return writeProgram(t, filepath.Join(dir, name), version)
+}
+
+// writeProgram writes a real program at path: it prints version when the upload's check runs it with "version", and
+// otherwise stays up as a node does.
+func writeProgram(t *testing.T, path, version string) string {
 	t.Helper()
 	src := "package main\n\nimport (\n\t\"os\"\n\t\"time\"\n)\n\nfunc main() {\n" +
 		"\tif len(os.Args) > 1 && os.Args[1] == \"version\" {\n\t\tos.Stdout.WriteString(" + strconv.Quote(version+"\n") + ")\n\t\treturn\n\t}\n" +
 		"\ttime.Sleep(time.Minute)\n}\n"
 	b, err := os.ReadFile(updatetest.ProgramSource(t, "personad", "", "", src))
 	requireNoError(t, err)
-	name := "personad"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	exe := filepath.Join(dir, name)
-	requireNoError(t, os.WriteFile(exe, b, 0o755))
-	return exe
+	requireNoError(t, os.WriteFile(path, b, 0o755))
+	return path
 }
 
 // A binary that does not run here (another architecture, truncated) never replaces the working one.
@@ -206,8 +238,8 @@ func TestUploadRefusesABinaryThatDoesNotRun(t *testing.T) {
 	requireNoError(t, os.WriteFile(bad, []byte("\x7fELF not really"), 0o755))
 	err, restarted := uploadOver(t, exe, bad)
 	requiref(t, err != nil && strings.Contains(err.Error(), "does not run here") && !restarted, "upload of a broken binary: %v, restarted %v", err, restarted)
-	if b, _ := os.ReadFile(exe); !strings.Contains(string(b), "v1") {
-		t.Fatalf("exe is %q, want v1 kept", b)
+	if !isBuild(exe, "v1") {
+		t.Fatal("exe is not the v1 build it was")
 	}
 }
 
@@ -242,8 +274,8 @@ func TestUploadChecksTheHeader(t *testing.T) {
 	if got, err := os.ReadFile(staged); err != nil || string(got) != "another deployment" {
 		t.Fatalf("interrupted upload disturbed the staged deployment: %q, %v", got, err)
 	}
-	if b, _ := os.ReadFile(exe); !strings.Contains(string(b), "v1") {
-		t.Fatalf("exe is %q, want v1 kept", b)
+	if !isBuild(exe, "v1") {
+		t.Fatal("exe is not the v1 build it was")
 	}
 }
 
@@ -470,6 +502,8 @@ func TestUploadHearsAnEarlyRefusal(t *testing.T) {
 // The idle deadline frees a stalled upload so the next binary can install.
 func TestStalledUploadIsDropped(t *testing.T) {
 	exe := fakeBinary(t, t.TempDir(), "v1")
+	// Made before the connection: on Windows it is a build that takes longer than the idle deadline (#32714).
+	next := fakeBinary(t, t.TempDir(), "v2")
 	ln := listenLocal(t)
 	defer ln.Close()
 	go serveUpload(ln, exe, nil, 300*time.Millisecond)
@@ -481,11 +515,11 @@ func TestStalledUploadIsDropped(t *testing.T) {
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := Upload(ctx, c, fakeBinary(t, t.TempDir(), "v2")); err != nil {
+	if err := Upload(ctx, c, next); err != nil {
 		t.Fatalf("upload after a stalled one: %v", err)
 	}
-	if b, _ := os.ReadFile(exe); !strings.Contains(string(b), "v2") {
-		t.Fatalf("exe is %q, want v2", b)
+	if !isBuild(exe, "v2") {
+		t.Fatal("exe is not the v2 build")
 	}
 }
 
