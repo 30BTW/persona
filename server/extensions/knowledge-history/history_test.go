@@ -69,6 +69,10 @@ type fakeHistory struct {
 	inflight atomic.Int32
 	most     atomic.Int32
 
+	// pageCap limits the fake source before it adds its five context messages.
+	// This lets tests exercise multiple pages even on the fast local track.
+	pageCap int
+
 	// anchorHook, when set, answers history.anchors instead of the year's anchors (ok false: it does not).
 	anchorHook func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool)
 }
@@ -121,6 +125,9 @@ func (f *fakeHistory) Page(_ context.Context, _ string, q history.HistoryQuery) 
 		return history.HistoryPage{Unreadable: true}, nil
 	}
 	limit := max(q.Limit, 1)
+	if f.pageCap > 0 {
+		limit = min(limit, f.pageCap)
+	}
 	last := len(msgs) - 1
 	lo, hi := 0, -1
 	switch {

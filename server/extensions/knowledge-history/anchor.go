@@ -37,7 +37,11 @@ import (
 // maxAnchorCursorBytes is the hub's own guard before sending an opaque search cursor. A connector or its source may
 // reject a much smaller cursor than the transport allows, so an oversized next cursor is never persisted and paged
 // further: its window is split and the children start from their first page.
-const maxAnchorCursorBytes = 512 * 1024
+const (
+	maxAnchorCursorBytes  = 512 * 1024
+	softAnchorCursorBytes = maxAnchorCursorBytes / 2
+	anchorDenseSplitSpan  = 10 * 24 * time.Hour
+)
 
 // An anchor window wider than a day can be split again. A day or less is the floor: a rejection there makes the
 // period partial and the year falls back to reading the chats backwards, as a refused year did before periods.
@@ -49,12 +53,16 @@ const anchorMonthlySplitSpan = 45 * 24 * time.Hour
 // historyAnchorPeriod is one searched part of a year. The periods of a year cover [Since, Until] without overlap and
 // are newest first. Their cursors belong to that exact window and must never be reused for another window.
 type historyAnchorPeriod struct {
-	Since   time.Time `json:"since"`
-	Until   time.Time `json:"until"`
-	Cursor  string    `json:"cursor,omitempty"`
-	Done    bool      `json:"done,omitempty"`
-	Hits    int       `json:"hits"`
-	Partial bool      `json:"partial,omitempty"`
+	Since      time.Time `json:"since"`
+	Until      time.Time `json:"until"`
+	Cursor     string    `json:"cursor,omitempty"`
+	Done       bool      `json:"done,omitempty"`
+	Hits       int       `json:"hits"`
+	Partial    bool      `json:"partial,omitempty"`
+	CursorPeak int       `json:"cursor_peak,omitempty"`
+	Pages      int       `json:"pages,omitempty"`
+	MinSeenAt  time.Time `json:"min_seen_at,omitempty,omitzero"`
+	MaxSeenAt  time.Time `json:"max_seen_at,omitempty,omitzero"`
 }
 
 type historyAnchorYear struct {
@@ -67,6 +75,9 @@ type historyAnchorYear struct {
 	// Partial: the search of this year ended before its last page (a page refused, or More with no cursor to go
 	// on), so its hits are not all of the owner's messages that year: the year is not covered either.
 	Partial bool `json:"partial,omitempty"`
+	// A rejected window can be replaced even with a tiny cursor. Remember
+	// actual splits separately so preventive splits do not cascade forever.
+	Split bool `json:"split,omitempty"`
 	// Periods splits the year's search windows. Year, Since, Until, Done, Hits and Partial stay the year-level
 	// aggregate and the fallback unit; PositionState.Fallback is unchanged. An old file has no periods.
 	Periods []historyAnchorPeriod `json:"periods,omitempty"`
@@ -180,7 +191,8 @@ func sanitizeHistoryAnchor(a *history.HistoryAnchor) {
 	a.Message = &m
 }
 
-func mergeHistoryAnchor(dst *history.HistoryAnchor, src history.HistoryAnchor) {
+func mergeHistoryAnchor(dst *history.HistoryAnchor, src history.HistoryAnchor) bool {
+	before := *dst
 	dst.Mine = dst.Mine || src.Mine
 	dst.Mention = dst.Mention || src.Mention
 	if dst.At.IsZero() && !src.At.IsZero() {
@@ -190,10 +202,10 @@ func mergeHistoryAnchor(dst *history.HistoryAnchor, src history.HistoryAnchor) {
 		dst.Source = src.Source
 	}
 	if dst.Message == nil && src.Message != nil {
-		m := *src.Message
-		m.SenderHandles = nil
-		dst.Message = &m
+		sanitizeHistoryAnchor(&src)
+		dst.Message = src.Message
 	}
+	return *dst != before
 }
 
 // dedupeAnchors merges repeated keys in place, keeping the first record's order.
@@ -216,37 +228,33 @@ func (c *historyAnchorsCache) dedupeAnchors() {
 	c.Anchors = out
 }
 
-// addAnchor appends a new hit or merges its classes into the one already stored. It reports whether a new record
-// was added, which is the only case that raises hit counts. The incoming merge is also queued for the next delta;
-// replay applies the same merge, so both a new record and new classes on an existing one survive a restart.
-func (c *historyAnchorsCache) addAnchor(a history.HistoryAnchor) bool {
-	if a.Chat == "" || a.Position == "" {
-		return false
+// Only new keys raise hit counts. Queue the merged value once per changed
+// key so overlapping pages with identical results add no anchor payload.
+func (c *historyAnchorsCache) addAnchor(a history.HistoryAnchor) (added, upgraded bool) {
+	added, upgraded = c.mergeAnchor(a)
+	if added || upgraded {
+		k := historyAnchorKey{chat: a.Chat, position: a.Position}
+		c.queuePendingAnchor(c.Anchors[c.anchorIndex[k]])
 	}
-	sanitizeHistoryAnchor(&a)
-	if c.anchorIndex == nil {
-		c.dedupeAnchors()
-	}
-	c.queuePendingAnchor(a)
-	return c.mergeAnchor(a)
+	return added, upgraded
 }
 
-// mergeAnchor applies one incoming hit without queuing it for another write (journal replay and compaction setup).
-func (c *historyAnchorsCache) mergeAnchor(a history.HistoryAnchor) bool {
+// mergeAnchor also serves journal replay, which must not queue another write.
+func (c *historyAnchorsCache) mergeAnchor(a history.HistoryAnchor) (added, upgraded bool) {
 	if a.Chat == "" || a.Position == "" {
-		return false
+		return false, false
 	}
 	if c.anchorIndex == nil {
 		c.dedupeAnchors()
 	}
 	k := historyAnchorKey{chat: a.Chat, position: a.Position}
 	if i, ok := c.anchorIndex[k]; ok {
-		mergeHistoryAnchor(&c.Anchors[i], a)
-		return false
+		return false, mergeHistoryAnchor(&c.Anchors[i], a)
 	}
+	sanitizeHistoryAnchor(&a)
 	c.anchorIndex[k] = len(c.Anchors)
 	c.Anchors = append(c.Anchors, a)
-	return true
+	return true, false
 }
 
 func (c *historyAnchorsCache) queuePendingAnchor(a history.HistoryAnchor) {
@@ -255,7 +263,7 @@ func (c *historyAnchorsCache) queuePendingAnchor(a history.HistoryAnchor) {
 		c.pendingAnchorIndex = make(map[historyAnchorKey]int)
 	}
 	if i, ok := c.pendingAnchorIndex[k]; ok {
-		mergeHistoryAnchor(&c.pendingAnchors[i], a)
+		c.pendingAnchors[i] = a
 		return
 	}
 	c.pendingAnchorIndex[k] = len(c.pendingAnchors)
@@ -357,6 +365,63 @@ func canSplitHistoryAnchorWindow(p historyAnchorPeriod) bool {
 	return p.Until.Sub(p.Since) > minAnchorSplitWindow
 }
 
+// dense reports pressure observed in this year, including cursors from
+// checkpoints written before peak sizes were tracked.
+func (y *historyAnchorYear) dense(zone *time.Location) bool {
+	if y.Split {
+		return true
+	}
+	if zone == nil {
+		zone = time.UTC
+	}
+	for i := range y.Periods {
+		p := &y.Periods[i]
+		if max(p.CursorPeak, len(p.Cursor)) >= softAnchorCursorBytes {
+			return true
+		}
+		// Old checkpoints have no split flag or page counts. A completed
+		// search with a boundary inside a month proves a legacy split.
+		if p.Pages == 0 && p.Done && !p.Partial && i+1 < len(y.Periods) &&
+			p.Since.In(zone).Month() == y.Periods[i+1].Until.In(zone).Month() {
+			return true
+		}
+	}
+	return false
+}
+
+// splitDenseAnchorMonths replaces only unopened windows, newest first. Divide
+// the inclusive seconds evenly to avoid a tiny last request in 31-day months.
+// Keep the exact outer bounds, including any fractional retention cutoff.
+func splitDenseAnchorMonths(y *historyAnchorYear, span time.Duration) bool {
+	var out []historyAnchorPeriod
+	for i, p := range y.Periods {
+		if p.Done || p.Cursor != "" || p.Pages != 0 || p.Until.Sub(p.Since) <= span {
+			if out != nil {
+				out = append(out, p)
+			}
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(y.Periods[:i])
+		}
+		seconds := p.Until.Unix() - p.Since.Unix() + 1
+		width := int64(span / time.Second)
+		parts := (seconds + width - 1) / width
+		end := p.Until
+		for n := parts - 1; n > 0; n-- {
+			start := time.Unix(p.Since.Unix()+n*seconds/parts, 0).UTC()
+			out = append(out, historyAnchorPeriod{Since: start, Until: end})
+			end = start.Add(-time.Second)
+		}
+		out = append(out, historyAnchorPeriod{Since: p.Since, Until: end})
+	}
+	if out == nil {
+		return false
+	}
+	y.Periods = out
+	return true
+}
+
 // aggregateHistoryAnchorYear recomputes the year's old fields from its periods. The year-level cursor is never used
 // while periods exist: it belongs to a whole-year query and would be invalid for every child window.
 func aggregateHistoryAnchorYear(y *historyAnchorYear) {
@@ -455,6 +520,13 @@ func (c *historyAnchorsCache) prepareHistoryAnchorPeriods(y *historyAnchorYear, 
 	}
 	y.Cursor = ""
 	if !inherited {
+		if y.dense(zone) {
+			splitDenseAnchorMonths(y, anchorDenseSplitSpan)
+		} else if slices.ContainsFunc(c.Years, func(prev historyAnchorYear) bool {
+			return prev.Year == y.Year+1 && prev.dense(zone)
+		}) {
+			splitDenseAnchorMonths(y, 15*24*time.Hour)
+		}
 		// New, reset and already-periodized years derive their hit counts from the deduplicated anchor store;
 		// a repeated scan therefore cannot raise Hits without adding an anchor.
 		catchAll := len(c.Years) > 0 && &c.Years[0] == y
@@ -496,6 +568,47 @@ func (s *historyAnchorSearch) takeTouched() []string {
 	return out
 }
 
+// recordPage merges an accepted search response after the request timer
+// stops, before its log and status are written. Local seeds have no year.
+func (s *historyAnchorSearch) recordPage(ans history.HistoryAnchors, y *historyAnchorYear, idx int, line *logLine) {
+	line.CursorBytes = len(ans.Next)
+	var p *historyAnchorPeriod
+	if y != nil {
+		p = &y.Periods[idx]
+		p.Pages++
+		p.CursorPeak = max(p.CursorPeak, len(p.Cursor), line.CursorBytes)
+	}
+	for _, a := range ans.Anchors {
+		if a.Chat == "" || a.Position == "" {
+			continue
+		}
+		s.noteTouched(a.Chat)
+		added, upgraded := s.cache.addAnchor(a)
+		if added {
+			line.New++
+		} else if upgraded {
+			line.Upgraded++
+		}
+		if p == nil {
+			continue
+		}
+		at := historyAnchorAt(a)
+		if !at.IsZero() {
+			if p.MinSeenAt.IsZero() || at.Before(p.MinSeenAt) {
+				p.MinSeenAt = at
+			}
+			if p.MaxSeenAt.IsZero() || at.After(p.MaxSeenAt) {
+				p.MaxSeenAt = at
+			}
+		}
+		if added {
+			y.noteNewHit(a, idx)
+		} else if j := y.periodIndexAt(at); j >= 0 && y.Periods[j].Hits == 0 {
+			y.Periods[j].Hits = 1
+		}
+	}
+}
+
 // wantLocalAnchorSeed reports whether this run should advance the fast local-only anchor seed on localPacer.
 func (d *historyDriver) wantLocalAnchorSeed(cache *historyAnchorsCache) bool {
 	return cache != nil && !cache.Done &&
@@ -521,10 +634,15 @@ func (d *historyDriver) stepLocalAnchors(ctx context.Context, search *historyAnc
 	q := history.HistoryAnchorsQuery{
 		Fill:   "local",
 		Cursor: cursor,
-		Limit:  d.localPacer.pace.PageLimit,
 	}
 	var ans history.HistoryAnchors
-	c, callErr := d.call(ctx, d.localPacer, "history_anchors", d.source, "", false, func(cctx context.Context) (int, string, string, error) {
+	details := callDetails{record: func(line *logLine) {
+		if ans.Fill == "local" {
+			search.recordPage(ans, nil, 0, line)
+		}
+	}}
+	c, callErr := d.callWithDetails(ctx, d.localPacer, "history_anchors", d.source, "", false, details, func(cctx context.Context) (int, string, string, error) {
+		q.Limit = d.localPacer.pace.PageLimit
 		a, err := d.src.Anchors(cctx, d.source, q)
 		ans = a
 		if err == nil && a.Pace == nil && a.Fill != "local" {
@@ -578,12 +696,6 @@ func (d *historyDriver) stepLocalAnchors(ctx context.Context, search *historyAnc
 		// this run. Do not mark LocalSeed.Done or advance LocalSeed.Cursor.
 		d.localAnchorSeedDisabled = true
 		return d.after(ctx, c)
-	}
-	for _, a := range ans.Anchors {
-		if a.Chat != "" && a.Position != "" {
-			search.noteTouched(a.Chat)
-		}
-		cache.addAnchor(a)
 	}
 	if cache.LocalSeed == nil {
 		cache.LocalSeed = &historyLocalAnchorSeed{}
@@ -674,10 +786,14 @@ func (d *historyDriver) gatherAnchorPage(ctx context.Context, search *historyAnc
 	split := len(p.Cursor) > maxAnchorCursorBytes
 	var c Call
 	if !split {
-		q := history.HistoryAnchorsQuery{Since: p.Since, Until: p.Until, Cursor: p.Cursor, Limit: d.remotePacer.pace.PageLimit}
+		q := history.HistoryAnchorsQuery{Since: p.Since, Until: p.Until, Cursor: p.Cursor}
 		var ans history.HistoryAnchors
 		var callErr error
-		c, callErr = d.call(ctx, d.remotePacer, "history_anchors", d.source, "", false, func(cctx context.Context) (int, string, string, error) {
+		details := callDetails{record: func(line *logLine) {
+			search.recordPage(ans, y, idx, line)
+		}}
+		c, callErr = d.callWithDetails(ctx, d.remotePacer, "history_anchors", d.source, "", false, details, func(cctx context.Context) (int, string, string, error) {
+			q.Limit = d.remotePacer.pace.PageLimit
 			a, err := d.src.Anchors(cctx, d.source, q)
 			ans = a
 			res := "ok"
@@ -726,16 +842,6 @@ func (d *historyDriver) gatherAnchorPage(ctx context.Context, search *historyAnc
 			}
 			return d.pause(ctx, d.pauseWait(paceText(ans.Pace)), pauseFor(paceText(ans.Pace)))
 		default:
-			for _, a := range ans.Anchors {
-				if a.Chat != "" && a.Position != "" {
-					search.noteTouched(a.Chat)
-				}
-				if cache.addAnchor(a) {
-					y.noteNewHit(a, idx)
-				} else if j := y.periodIndexAt(historyAnchorAt(a)); j >= 0 && y.Periods[j].Hits == 0 {
-					y.Periods[j].Hits = 1
-				}
-			}
 			switch {
 			case ans.More && len(ans.Next) > maxAnchorCursorBytes && canSplitHistoryAnchorWindow(*p):
 				// The next cursor is already too large. Drop it and search both smaller windows from page one;
@@ -753,6 +859,7 @@ func (d *historyDriver) gatherAnchorPage(ctx context.Context, search *historyAnc
 			}
 		}
 	}
+	resized := false
 	if split {
 		var children []historyAnchorPeriod
 		if canSplitHistoryAnchorWindow(*p) {
@@ -762,10 +869,17 @@ func (d *historyDriver) gatherAnchorPage(ctx context.Context, search *historyAnc
 			p.Cursor, p.Done, p.Partial = "", true, true
 		} else {
 			y.Periods = slices.Replace(y.Periods, idx, idx+1, children...)
-			cache.recountYearHits(y, &cache.Years[0] == y)
+			y.Split, resized = true, true
 		}
 	}
-	aggregateHistoryAnchorYear(y)
+	if y.dense(zone) && splitDenseAnchorMonths(y, anchorDenseSplitSpan) {
+		resized = true
+	}
+	if resized {
+		cache.recountYearHits(y, &cache.Years[0] == y)
+	} else {
+		aggregateHistoryAnchorYear(y)
+	}
 	if err := d.saveAnchors(ctx, cache); err != nil {
 		return err
 	}
@@ -1475,9 +1589,10 @@ func (d *historyDriver) refreshAnchorHits(ctx context.Context, e Assets, w histo
 	if first.IsZero() {
 		return nil
 	}
-	q := history.HistoryAnchorsQuery{Chat: w.chat.ID, Since: first, Until: last.Add(time.Second), Limit: d.remotePacer.pace.PageLimit}
+	q := history.HistoryAnchorsQuery{Chat: w.chat.ID, Since: first, Until: last.Add(time.Second)}
 	var fresh history.HistoryAnchors
 	c, err := d.call(ctx, d.remotePacer, "history_anchors", w.chat.FiledAs, w.chat.ID, false, func(ctx context.Context) (int, string, string, error) {
+		q.Limit = d.remotePacer.pace.PageLimit
 		a, err := d.src.Anchors(ctx, d.source, q)
 		fresh = a
 		return len(a.Anchors), "refresh", paceText(a.Pace), err

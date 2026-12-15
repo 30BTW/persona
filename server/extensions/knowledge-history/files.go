@@ -193,15 +193,18 @@ func readLease(data string) (historyLease, bool) {
 // logLine is one line of log-YYYY-MM-DD.jsonl: a call (Method) or an event (Event). Never a message's text,
 // a chat's name or its id: Chat is a keyed hash of the id.
 type logLine struct {
-	At     time.Time `json:"at"`
-	Source string    `json:"source,omitempty"`
-	Method string    `json:"method,omitempty"`
-	Chat   string    `json:"chat,omitempty"`
-	MS     int64     `json:"ms,omitempty"`
-	Result string    `json:"result,omitempty"` // ok, paced, unreadable, or the error's code
-	N      int       `json:"n,omitempty"`      // messages (or anchors) it answered
-	Pace   string    `json:"pace,omitempty"`   // retry_after=<ms>, stop
-	Event  string    `json:"event,omitempty"`  // start, backup, takeover, slow, rest, pause, stop, done, end, resume
+	At          time.Time `json:"at"`
+	Source      string    `json:"source,omitempty"`
+	Method      string    `json:"method,omitempty"`
+	Chat        string    `json:"chat,omitempty"`
+	MS          int64     `json:"ms,omitempty"`
+	Result      string    `json:"result,omitempty"` // ok, paced, unreadable, or the error's code
+	N           int       `json:"n,omitempty"`      // messages (or anchors) it answered
+	New         int       `json:"new,omitempty"`
+	Upgraded    int       `json:"upgraded,omitempty"`
+	CursorBytes int       `json:"cursor_bytes,omitempty"`
+	Pace        string    `json:"pace,omitempty"`  // retry_after=<ms>, stop
+	Event       string    `json:"event,omitempty"` // start, backup, takeover, slow, rest, pause, stop, done, end, resume
 	// The event's reason: its code and arguments, never its text (historyReason.logged).
 	historyReason
 }

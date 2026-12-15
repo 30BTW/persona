@@ -61,7 +61,7 @@ func TestHistoryDualPacerLocalHistoryWithCarefulAnchors(t *testing.T) {
 
 	ht := newHistoryTest(t, src)
 	ht.cfg.Sources[0].Profile = historyProfileCareful
-	ht.cfg.Sources[0].PageLimit = 0 // use track defaults: 100 local, 50 remote
+	ht.cfg.Sources[0].PageLimit = 0 // use track defaults: 200 local, 50 remote
 	noQuiet := history.KBRange{0, 0}
 	ht.cfg.Sources[0].QuietPeriodsPerDay = &noQuiet
 	ht.selection(func(s *testSelection) {
@@ -229,6 +229,7 @@ func TestHistorySourcePauseBlocksLocalAcrossRestart(t *testing.T) {
 		}
 		return history.HistoryPage{}, nil, false
 	}
+	src.pageCap = 10
 	ht := newHistoryTest(t, src)
 	ht.cfg.Sources[0].Profile = historyProfileCareful
 	ht.plan(true, nil)
@@ -395,6 +396,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 			chats: []history.HistoryChat{{ID: "a", Kind: "dm"}},
 			convs: map[string][]history.SourceMessage{"a": historyConv("a", 60, recentStart(60, time.Hour), time.Hour)},
 		}
+		src.pageCap = 10
 		ht := newHistoryTest(t, src)
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		ht.plan(true, nil)
@@ -428,6 +430,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 			chats: []history.HistoryChat{{ID: "a", Kind: "dm"}},
 			convs: map[string][]history.SourceMessage{"a": historyConv("a", 45, recentStart(45, time.Hour), time.Hour)},
 		}
+		src.pageCap = 10
 		ht := newHistoryTest(t, src)
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		ht.plan(true, nil)
@@ -490,6 +493,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 			chats: []history.HistoryChat{{ID: "a", Kind: "dm"}},
 			convs: map[string][]history.SourceMessage{"a": historyConv("a", 120, recentStart(120, time.Hour), time.Hour)},
 		}
+		src.pageCap = 10
 		ht := newHistoryTest(t, src)
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		src.hook = func(n int, _ history.HistoryQuery) (history.HistoryPage, error, bool) {
@@ -576,6 +580,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 			}
 			return history.HistoryAnchors{}, nil, true
 		}
+		src.pageCap = 10
 		ht := newHistoryTest(t, src)
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		noQuiet := history.KBRange{0, 0}
@@ -639,6 +644,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 			}
 			return history.HistoryAnchors{}, nil, true
 		}
+		src.pageCap = 10
 		ht := newHistoryTest(t, src)
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		noQuiet := history.KBRange{0, 0}

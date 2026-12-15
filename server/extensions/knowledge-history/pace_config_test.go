@@ -211,3 +211,199 @@ func TestRemotePaceRecovery(t *testing.T) {
 		t.Fatalf("legacy multiplier %v", old.mult)
 	}
 }
+
+// Existing duration-only cases model ordinary calls without a large payload.
+func (pc *historyPacer) observe(method, result string, d time.Duration, now time.Time) historyVerdict {
+	return pc.observeCall(method, result, 0, false, d, now)
+}
+
+func TestSteadyProfile(t *testing.T) {
+	var cfg history.KBHistory
+	if err := json.Unmarshal([]byte(`{"sources":{"alpha":{"profile":"steady"}}}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	want := historyPace{
+		Profile: "steady", Interval: history.KBRange{1.5, 3.5}, Skew: 1.5,
+		LongInterval: history.KBRange{6, 12}, LongChance: 0.03,
+		Batch: history.KBRange{100, 200}, Rest: history.KBRange{1.5, 4.5},
+		SwitchPages: history.KBRange{20, 200}, ImageInterval: history.KBRange{3, 8}, PageLimit: 90,
+		NormalRun: 15, RecoverFactor: 0.8, IntervalCap: time.Minute,
+		SlowFloor: 4 * time.Second, VerySlow: 10 * time.Second, SlowRest: history.KBRange{300, 600},
+		VerySlowRest: 15 * time.Minute, VerySlowWatch: 30 * time.Minute,
+	}
+	if p := PaceFor(cfg.Sources[0]); p != want {
+		t.Fatalf("steady = %+v, want %+v", p, want)
+	}
+	for _, name := range []string{"", "careful", "standard", "steady", "unknown"} {
+		src := history.KBHistorySource{Profile: name, PageLimit: 23}
+		if localPaceFor(src).PageLimit != 200 || PaceFor(src).PageLimit != 23 {
+			t.Fatalf("page limit leaked across tracks for %q", name)
+		}
+	}
+	for _, limit := range []int{23, 250} {
+		if got := localPaceFor(history.KBHistorySource{Profile: "local", PageLimit: limit}).PageLimit; got != min(limit, 200) {
+			t.Fatalf("explicit local page limit = %d", got)
+		}
+	}
+}
+
+func TestHistoryPayloadThresholds(t *testing.T) {
+	ht := newHistoryTest(t, &fakeHistory{})
+	now := ht.d.now()
+	for _, tc := range []struct {
+		method, result     string
+		items              int
+		slowMS, verySlowMS int
+	}{
+		{"history", "ok", 0, 4000, 10000},
+		{"history", "ok", 50, 4000, 10000},
+		{"history", "ok", 51, 4080, 10200},
+		{"history", "ok", 90, 7200, 18000},
+		{"history", "ok", 200, 10000, 25000},
+		{"history", "deferred", 100, 4000, 10000},
+		{"history", "error", 100, 4000, 10000},
+		{"history", "paced", 100, 4000, 10000},
+		{"history", "timeout", 100, 4000, 10000},
+		{"history", "unreadable", 100, 4000, 10000},
+		{"history_anchors", "ok", 100, 4000, 10000},
+		{historyImageMethod, "ok", 100, 4000, 10000},
+	} {
+		for _, ms := range []int{tc.slowMS, tc.slowMS + 1, tc.verySlowMS, tc.verySlowMS + 1} {
+			pc := newHistoryPacer(historyProfile("steady"), ht.d.rng, time.UTC, now, time.Time{})
+			v := pc.observeCall(tc.method, tc.result, tc.items, false, time.Duration(ms)*time.Millisecond, now)
+			if v.slow != (ms > tc.slowMS) || v.verySlow != (ms > tc.verySlowMS) || (v.slow && pc.mult != 2) {
+				t.Fatalf("%+v at %d ms: %+v, multiplier %v", tc, ms, v, pc.mult)
+			}
+		}
+	}
+	pc := newHistoryPacer(historyProfile("steady"), ht.d.rng, time.UTC, now, time.Time{})
+	pc.pace.VerySlow = 20 * time.Second
+	if v := pc.observeCall("history", "ok", 100, false, 30*time.Second, now); v.verySlow {
+		t.Fatal("threshold must be exclusive")
+	}
+	if v := pc.observeCall("history", "ok", 100, false, 31*time.Second, now); !v.verySlow || v.rest != 15*time.Minute || v.note.Args["limit"] != "30000" {
+		t.Fatalf("scaled cap: %+v", v)
+	}
+	if v := pc.observeCall("history", "ok", 100, false, 31*time.Second, now.Add(44*time.Minute)); v.stop.Code != "very_slow_twice" {
+		t.Fatalf("watch lost: %+v", v)
+	}
+}
+
+func TestSteadyBaselineAndBackoff(t *testing.T) {
+	ht := newHistoryTest(t, &fakeHistory{})
+	now := ht.d.now()
+	pc := newHistoryPacer(historyProfile("steady"), ht.d.rng, time.UTC, now, time.Time{})
+	left := pc.batchLeft
+	for range historyBaselineCalls {
+		pc.observeCall("history", "ok", 1, true, time.Millisecond, now)
+		pc.observeCall("history", "ok", 100, false, 4*time.Second, now)
+	}
+	if pc.baseline["history"] != 2*time.Second || pc.batchLeft != left-2*historyBaselineCalls {
+		t.Fatalf("baseline %v, batch %d", pc.baseline, pc.batchLeft)
+	}
+	if v := pc.observeCall("history", "ok", 100, false, 12*time.Second, now); v.slow {
+		t.Fatal("learned baseline was not scaled")
+	}
+	for _, want := range []float64{2, 4, 8} {
+		v := pc.observeCall("history", "ok", 1, true, 7*time.Second, now)
+		if pc.mult != want || (want == 8 && (v.note.Code != "slow_repeated" || v.rest < 5*time.Minute || v.rest > 10*time.Minute)) {
+			t.Fatalf("multiplier %v, want %v: %+v", pc.mult, want, v)
+		}
+	}
+	for range 15 {
+		pc.observeCall("history", "ok", 50, false, time.Second, now)
+	}
+	if pc.mult != 6.4 {
+		t.Fatalf("recovery multiplier %v", pc.mult)
+	}
+}
+
+func TestSteadyPageLimitsAndReload(t *testing.T) {
+	ht, w, _ := proofFixture(t)
+	// Keep the entire sequence in one baseline day.
+	ht.clock.t = ht.clock.Now().Truncate(24 * time.Hour).Add(12 * time.Hour)
+	d := ht.d
+	src := &ht.cfg.Sources[0]
+	src.Profile, src.PageLimit = "steady", 0
+	d.remotePacer = newHistoryPacer(PaceFor(*src), d.rng, time.UTC, d.now(), time.Time{})
+	d.localPacer = newHistoryPacer(localPaceFor(*src), d.rng, time.UTC, d.now(), time.Time{})
+	ht.src.took = 6 * time.Second
+	ht.src.hook = func(_ int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
+		return history.HistoryPage{Messages: make([]history.SourceMessage, 100)}, nil, true
+	}
+	for _, tc := range []struct {
+		q        history.HistoryQuery
+		override int
+		fill     string
+		want     int
+	}{
+		{history.HistoryQuery{Around: "1", Limit: 1}, 0, "", 1},
+		{history.HistoryQuery{Around: "1", Limit: 60}, 0, "", 60},
+		{history.HistoryQuery{Around: "1"}, 0, "", 50},
+		{history.HistoryQuery{Before: "2"}, 0, "", 90},
+		{history.HistoryQuery{After: "2"}, 0, "", 90},
+		{history.HistoryQuery{}, 0, "", 90},
+		{history.HistoryQuery{Around: "1"}, 25, "", 25},
+		{history.HistoryQuery{}, 250, "", 200},
+		{history.HistoryQuery{}, 0, "", 90},
+		{history.HistoryQuery{Around: "1"}, 25, "local", 200},
+	} {
+		src.PageLimit, d.info.HistoryFill = tc.override, tc.fill
+		_, c, err := d.page(context.Background(), w, tc.q)
+		if err != nil || c.err != nil {
+			t.Fatalf("%+v: %v %v", tc, err, c.err)
+		}
+		if got := ht.src.queries[len(ht.src.queries)-1].Limit; got != tc.want {
+			t.Fatalf("%+v: limit %d", tc, got)
+		}
+		if tc.want == 1 && len(c.pacer.samples["history"]) != 0 {
+			t.Fatal("point read entered samples")
+		}
+		if c.pacer.mult != 1 {
+			t.Fatal("actual response size was ignored")
+		}
+	}
+	if got := d.remotePacer.samples["history"]; len(got) != 8 || got[0] != 3*time.Second {
+		t.Fatalf("remote samples %v", got)
+	}
+}
+
+func TestSteadySourceSignals(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pace *history.Pace
+		err  error
+		stop string
+	}{
+		{"429", nil, &testWireError{Code: "rate_limited"}, ""},
+		{"retry", &history.Pace{RetryAfterMS: 60000}, nil, ""},
+		{"stop", &history.Pace{Stop: true}, nil, "source_stop"},
+		{"timeout", nil, context.DeadlineExceeded, "call_timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ht, w, st := proofFixture(t)
+			d := ht.d
+			src := &ht.cfg.Sources[0]
+			src.Profile, src.PageLimit = "steady", 0
+			d.remotePacer = newHistoryPacer(PaceFor(*src), d.rng, time.UTC, d.now(), time.Time{})
+			ht.src.hook = func(_ int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
+				return history.HistoryPage{Messages: make([]history.SourceMessage, 100), Pace: tc.pace}, tc.err, true
+			}
+			ctx := context.Background()
+			page, c, err := d.page(ctx, w, history.HistoryQuery{})
+			start := d.now()
+			handled, _, err := d.answered(ctx, ht.e, w, st, page, c, err, nil)
+			if !handled || len(d.remotePacer.samples["history"]) != 0 || len(ht.src.queries) != 1 {
+				t.Fatal("response bypassed safety handling")
+			}
+			if tc.stop != "" {
+				h, ok := err.(*Halt)
+				if !ok || !h.stop || h.why.Code != tc.stop {
+					t.Fatalf("stop: %v", err)
+				}
+			} else if err != nil || !d.now().After(start) || (tc.pace != nil && d.now().Sub(start) < time.Minute) {
+				t.Fatalf("pause: %v %v", d.now().Sub(start), err)
+			}
+		})
+	}
+}

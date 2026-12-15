@@ -552,6 +552,7 @@ func TestInactivePersonalReadsDoNotExtendCompletedSearch(t *testing.T) {
 func TestHistoryLiveRequeueDuringRemoteAnchorRest(t *testing.T) {
 	ht := interleavedHistory(t)
 	ht.src.info.HistoryFill = "local"
+	ht.src.pageCap = 10 // Keep a second page to defer even with a 200-message local request.
 	end := ht.clock.Now().Add(10 * time.Minute)
 	ht.d.setStatus(testSource, func(st *sourceStatus) {
 		st.Pace = &historyPaceState{Waiting: "resting", NotBefore: end}

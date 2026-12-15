@@ -2,7 +2,10 @@ package kbhistory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -269,9 +272,10 @@ func TestHistoryAnchorsPoisonedLegacyCursorSelfHealsBeforeRequest(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.queries) != 12 {
-		t.Fatalf("%d requests for 12 months: %+v", len(rec.queries), rec.queries)
+	if len(rec.queries) <= 12 {
+		t.Fatalf("oversized year did not pre-split the months: %d requests", len(rec.queries))
 	}
+	checkAnchorCoverage(t, c.Years[0].Periods, since, until, anchorDenseSplitSpan)
 	for i, q := range rec.queries {
 		if q.Cursor != "" {
 			t.Fatalf("request %d carried the poisoned or reused cursor of %d bytes", i, len(q.Cursor))
@@ -281,7 +285,7 @@ func TestHistoryAnchorsPoisonedLegacyCursorSelfHealsBeforeRequest(t *testing.T) 
 		}
 	}
 	got := &c.Years[0]
-	if !got.Done || got.Partial || got.Cursor != "" || len(got.Periods) != 12 {
+	if !got.Done || got.Partial || got.Cursor != "" || len(got.Periods) != len(rec.queries) {
 		t.Fatalf("year did not finish in months: %+v", got)
 	}
 	for _, p := range got.Periods {
@@ -465,7 +469,7 @@ func TestHistoryAnchorDedupeAndYearAggregate(t *testing.T) {
 	if merged == nil || !merged.Mine || !merged.Mention || merged.Message == nil {
 		t.Fatalf("mine/mention information not merged: %+v", merged)
 	}
-	if added := c.addAnchor(history.HistoryAnchor{Chat: "g", Position: "42", At: at, Mention: true}); added {
+	if added, upgraded := c.addAnchor(history.HistoryAnchor{Chat: "g", Position: "42", At: at, Mention: true}); added || upgraded {
 		t.Fatal("duplicate anchor was appended")
 	}
 	if len(c.Anchors) != 2 {
@@ -529,4 +533,239 @@ func TestHistoryUnreadableChatWritesDuplicateSearchHitsOnce(t *testing.T) {
 	if st := ht.state("gone"); st.State != history.HistoryUnreadable {
 		t.Fatalf("state = %+v, want unreadable", st)
 	}
+}
+
+func checkAnchorCoverage(t *testing.T, periods []historyAnchorPeriod, since, until time.Time, span time.Duration) {
+	t.Helper()
+	end := until
+	for i, p := range periods {
+		if !p.Until.Equal(end) || p.Since.After(end) || p.Until.Sub(p.Since) > span ||
+			(i > 0 && p.Until.Nanosecond() != 0) || (i+1 < len(periods) && p.Since.Nanosecond() != 0) {
+			t.Fatalf("period %d [%s, %s], expected end %s and span <= %s", i, p.Since, p.Until, end, span)
+		}
+		end = p.Since.Add(-time.Second)
+	}
+	if !end.Add(time.Second).Equal(since) {
+		t.Fatalf("first covered second %s, want %s", end.Add(time.Second), since)
+	}
+}
+
+func TestAnchorCursorPressureAndResume(t *testing.T) {
+	zone := time.FixedZone("offset", 8*60*60)
+	now := time.Date(2024, 4, 29, 2, 0, 0, 0, zone)
+	cut := time.Date(2022, 1, 7, 1, 0, 0, 0, zone)
+	for _, tc := range []struct {
+		name          string
+		size          int
+		reject, dense bool
+	}{
+		{"below", 256*1024 - 1, false, false},
+		{"threshold", 256 * 1024, false, true},
+		{"rejected", 0, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := &historyAnchorsCache{Source: testSource, Years: historyYears(now, cut, zone)}
+			y := &cache.Years[0]
+			first := y.Periods[0]
+			if tc.reject {
+				y.Periods[0].Cursor = "resume"
+			}
+			next := strings.Repeat("x", tc.size)
+			d, _ := newAnchorPeriodDriver(t, func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error) {
+				if tc.reject {
+					return history.HistoryAnchors{}, &testWireError{Code: "cursor_expired"}
+				}
+				if q.Cursor != "" {
+					return history.HistoryAnchors{}, nil
+				}
+				return history.HistoryAnchors{More: true, Next: next}, nil
+			})
+			s := &historyAnchorSearch{cache: cache, zone: zone}
+			if err := d.stepAnchors(context.Background(), s); err != nil {
+				t.Fatal(err)
+			}
+			if (len(y.Periods) > 4) != tc.dense {
+				t.Fatalf("got %d windows, dense=%v", len(y.Periods), tc.dense)
+			}
+			if tc.reject {
+				checkAnchorCoverage(t, y.Periods, y.Since, y.Until, anchorDenseSplitSpan)
+			} else {
+				p := y.Periods[0]
+				if p.Cursor != next || p.CursorPeak != tc.size || p.Pages != 1 || p.Since != first.Since || p.Until != first.Until {
+					t.Fatal("the open window or its cursor changed")
+				}
+				if tc.dense {
+					checkAnchorCoverage(t, y.Periods[1:], y.Since, first.Since.Add(-time.Second), anchorDenseSplitSpan)
+				}
+				if err := d.stepAnchors(context.Background(), s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := loadHistoryAnchors(d.data, testSource)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.reject {
+				p := got.Years[0].Periods[0]
+				if !p.Done || p.Pages != 2 || p.CursorPeak != tc.size || p.Cursor != "" {
+					t.Fatal("peak or progress lost after completion and reload")
+				}
+			}
+			prev := &got.Years[1]
+			got.prepareHistoryAnchorPeriods(prev, zone)
+			if tc.dense {
+				checkAnchorCoverage(t, prev.Periods, prev.Since, prev.Until, 15*24*time.Hour)
+			} else if len(prev.Periods) != 12 {
+				t.Fatal("small cursor triggered a split")
+			}
+			got.prepareHistoryAnchorPeriods(&got.Years[2], zone)
+			if len(got.Years[2].Periods) != 12 {
+				t.Fatal("preventive splits propagated beyond the adjacent year")
+			}
+		})
+	}
+}
+
+func TestDenseAnchorMonthsProtectProgress(t *testing.T) {
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	y := historyAnchorYear{Periods: historyAnchorMonths(start, start.AddDate(0, 5, 0).Add(-time.Second), time.UTC)}
+	y.Periods[0].Done = true
+	y.Periods[1].Cursor = "continue"
+	y.Periods[2].Pages = 1
+	y.Periods[3].Since = y.Periods[3].Until.Add(-anchorDenseSplitSpan)
+	keep := append([]historyAnchorPeriod(nil), y.Periods[:4]...)
+	if !splitDenseAnchorMonths(&y, anchorDenseSplitSpan) || splitDenseAnchorMonths(&y, anchorDenseSplitSpan) {
+		t.Fatal("split should change the year exactly once")
+	}
+	for i, p := range keep {
+		if y.Periods[i] != p {
+			t.Fatalf("protected period %d changed", i)
+		}
+	}
+	checkAnchorCoverage(t, y.Periods[4:], start, start.AddDate(0, 1, 0).Add(-time.Second), anchorDenseSplitSpan)
+}
+
+func TestAnchorDeltaOnlyChanges(t *testing.T) {
+	data := t.TempDir()
+	c := &historyAnchorsCache{Source: testSource}
+	a := history.HistoryAnchor{Chat: "room", Position: "1"}
+	now := time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC)
+	save := func() {
+		t.Helper()
+		if err := saveHistoryAnchors(data, testSource, c, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if add, up := c.addAnchor(a); !add || up {
+		t.Fatal("new key")
+	}
+	save()
+	for _, update := range []history.HistoryAnchor{
+		{Mine: true}, {Mention: true}, {At: now}, {Source: "archive"}, {Message: &history.SourceMessage{At: now}},
+	} {
+		update.Chat, update.Position = a.Chat, a.Position
+		if add, up := c.addAnchor(update); add || !up {
+			t.Fatalf("missing upgrade: %+v", update)
+		}
+		if add, up := c.addAnchor(update); add || up {
+			t.Fatal("unchanged hit counted")
+		}
+	}
+	if len(c.pendingAnchors) != 1 || c.pendingAnchors[0] != c.Anchors[0] {
+		t.Fatal("pending upgrades were not merged")
+	}
+	save()
+	for range 250 {
+		if add, up := c.addAnchor(c.Anchors[0]); add || up {
+			t.Fatal("duplicate reported as changed")
+		}
+	}
+	if len(c.pendingAnchors) != 0 {
+		t.Fatal("repeated hits queued")
+	}
+	save()
+	raw, err := os.ReadFile(historyAnchorsPath(data, testSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if strings.Contains(lines[len(lines)-1], `"anchors"`) {
+		t.Fatal("unchanged anchors written to delta")
+	}
+	got, err := loadHistoryAnchors(data, testSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Anchors) != 1 || !got.Anchors[0].Mine || !got.Anchors[0].Mention || got.Anchors[0].Message == nil || got.Anchors[0].Source != "archive" || !got.Anchors[0].At.Equal(now) {
+		t.Fatal("upgrade lost on replay")
+	}
+}
+
+func TestAnchorPageDiagnostics(t *testing.T) {
+	start := time.Date(2024, 4, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24 * time.Hour)
+	a := history.HistoryAnchor{Chat: "private-room", Position: "1", Mine: true, At: start}
+	b := history.HistoryAnchor{Chat: a.Chat, Position: "2", Message: &history.SourceMessage{At: end, Text: "private-body"}}
+	up := a
+	up.Mention = true
+	const cursor = "opaque-cursor"
+	d, _ := newAnchorPeriodDriver(t, func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error) {
+		return history.HistoryAnchors{Anchors: []history.HistoryAnchor{a, b, up, up}, More: true, Next: cursor}, nil
+	})
+	cache := &historyAnchorsCache{Source: testSource, Years: historyYears(end, start, time.UTC)}
+	if err := d.stepAnchors(context.Background(), &historyAnchorSearch{cache: cache, zone: time.UTC}); err != nil {
+		t.Fatal(err)
+	}
+	p := cache.Years[0].Periods[0]
+	if p.Hits != 2 || p.Pages != 1 || p.CursorPeak != len(cursor) || !p.MinSeenAt.Equal(start) || !p.MaxSeenAt.Equal(end) {
+		t.Fatalf("period %+v", p)
+	}
+	path := filepath.Join(Dir(d.data), "log-"+d.now().UTC().Format("2006-01-02")+".jsonl")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var line logLine
+	if err := json.Unmarshal(raw, &line); err != nil {
+		t.Fatal(err)
+	}
+	if line.Method != "history_anchors" || line.N != 4 || line.New != 2 || line.Upgraded != 1 || line.CursorBytes != len(cursor) {
+		t.Fatalf("logged counts %+v", line)
+	}
+	for _, value := range []string{a.Chat, b.Message.Text, cursor} {
+		if strings.Contains(string(raw), value) {
+			t.Fatal("sensitive value in log")
+		}
+	}
+	empty, err := json.Marshal(struct {
+		P historyAnchorPeriod
+		L logLine
+	}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"new", "upgraded", "cursor_bytes", "cursor_peak", "pages", "min_seen_at", "max_seen_at"} {
+		if strings.Contains(string(empty), `"`+name+`"`) {
+			t.Fatalf("zero %s serialized", name)
+		}
+	}
+}
+
+func TestLegacySplitSignalsDenseYear(t *testing.T) {
+	zone := time.FixedZone("offset", 8*60*60)
+	end := time.Date(2024, 3, 31, 23, 59, 59, 0, zone)
+	c := historyAnchorsCache{Years: historyYears(end, end.AddDate(-1, 0, 0), zone)}
+	y := &c.Years[0]
+	y.Periods[0].Done = true
+	if y.dense(zone) {
+		t.Fatal("natural month boundary treated as a split")
+	}
+	children := splitHistoryAnchorWindow(y.Periods[0], zone)
+	children[0].Done = true
+	y.Periods = append(children, y.Periods[1:]...)
+	c.prepareHistoryAnchorPeriods(y, zone)
+	if !y.Periods[0].Done || y.Periods[0] != children[0] {
+		t.Fatal("completed legacy window changed")
+	}
+	checkAnchorCoverage(t, y.Periods[1:], y.Since, children[0].Since.Add(-time.Second), anchorDenseSplitSpan)
 }

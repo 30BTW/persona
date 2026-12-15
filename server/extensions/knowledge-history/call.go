@@ -36,14 +36,16 @@ func (d *historyDriver) gate(ctx context.Context) error {
 	if !ok {
 		return halt(false, "not_listed")
 	}
-	// Refresh only the thresholds. Keep the active profile, rest, watch window and samples.
+	// Refresh thresholds and page sizes. Keep the active profile, rest, watch window and samples.
 	if pc := d.remotePacer; pc != nil {
 		defaults := historyProfile(pc.pace.Profile)
+		pc.pace.PageLimit = historyLimit(src.PageLimit, defaults.PageLimit)
 		pc.pace.SlowFloor = historyThreshold(src.SlowFloorMS, defaults.SlowFloor)
 		pc.pace.VerySlow = historyThreshold(src.VerySlowMS, defaults.VerySlow)
 	}
 	if pc := d.localPacer; pc != nil {
 		local := localPaceFor(src)
+		pc.pace.PageLimit = local.PageLimit
 		pc.pace.SlowFloor, pc.pace.VerySlow = local.SlowFloor, local.VerySlow
 	}
 	p, ok, err := e.LoadPlan(d.source)
@@ -314,11 +316,24 @@ func (c Call) stopWhy(code string) historyReason {
 	return r
 }
 
+// query holds the final limit after the last gate. record runs after timing the
+// request so that merging a search page does not inflate the source latency.
+type callDetails struct {
+	query  *history.HistoryQuery
+	record func(*logLine)
+}
+
+type historyRequest func(context.Context) (n int, result, pace string, err error)
+
 // call makes one call of method for chat (its id, hashed in the log) after pc's wait: one in flight, never
 // cancelled by a stop (its context only ends on its own timeout), logged, timed and judged. f returns how many items
 // the answer had, its result and its pace for the log. An error from call itself means no call was made: the gate or
 // the pace's wait ended the run.
-func (d *historyDriver) call(ctx context.Context, pc *historyPacer, method, filing, chat string, image bool, f func(context.Context) (n int, result, pace string, err error)) (Call, error) {
+func (d *historyDriver) call(ctx context.Context, pc *historyPacer, method, filing, chat string, image bool, f historyRequest) (Call, error) {
+	return d.callWithDetails(ctx, pc, method, filing, chat, image, callDetails{}, f)
+}
+
+func (d *historyDriver) callWithDetails(ctx context.Context, pc *historyPacer, method, filing, chat string, image bool, details callDetails, f historyRequest) (Call, error) {
 	if pc == nil {
 		pc = d.remotePacer
 	}
@@ -360,6 +375,9 @@ func (d *historyDriver) call(ctx context.Context, pc *historyPacer, method, fili
 	}
 	hash := historyHash(d.key, filing, chat)
 	line := logLine{Method: method, Chat: hash, MS: took.Milliseconds(), Result: result, N: n, Pace: pace}
+	if err == nil && result == "ok" && details.record != nil {
+		details.record(&line)
+	}
 	d.log(line)
 	line.At, line.Source = d.now().UTC(), d.source
 	out := Call{err: err, pacer: pc, method: method, chat: hash, prevOK: d.lastOK}
@@ -376,7 +394,8 @@ func (d *historyDriver) call(ctx context.Context, pc *historyPacer, method, fili
 		pc.nextCall = time.Time{}
 		out.pacer = pc
 	}
-	v := pc.observe(method, result, took, d.now())
+	singlePoint := details.query != nil && details.query.Limit == 1
+	v := pc.observeCall(method, result, n, singlePoint, took, d.now())
 	out.rest = v.rest
 	if v.stop.Code != "" {
 		out.stop = HaltWhy(true, v.stop)

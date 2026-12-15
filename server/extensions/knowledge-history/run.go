@@ -257,14 +257,19 @@ func (d *historyDriver) pagePlan(ctx context.Context, w historyWork) (time.Time,
 func (d *historyDriver) page(ctx context.Context, w historyWork, q history.HistoryQuery) (history.HistoryPage, Call, error) {
 	pc := d.pagePacer()
 	q.Chat = w.chat.ID
-	if q.Limit == 0 {
-		q.Limit = pc.pace.PageLimit
-	}
 	var page history.HistoryPage
-	c, err := d.call(ctx, pc, "history", w.chat.FiledAs, w.chat.ID, false, func(cctx context.Context) (int, string, string, error) {
+	c, err := d.callWithDetails(ctx, pc, "history", w.chat.FiledAs, w.chat.ID, false, callDetails{query: &q}, func(cctx context.Context) (int, string, string, error) {
 		before, err := d.pagePlan(ctx, w)
 		if err != nil {
 			return 0, "", "", err
+		}
+		// Resolve defaults after pacing, when the gate has refreshed page_limit.
+		// Remote centered reads may fetch extra context on both sides.
+		if q.Limit <= 0 {
+			q.Limit = pc.pace.PageLimit
+			if pc == d.remotePacer && q.Around != "" {
+				q.Limit = min(q.Limit, historyPageLimit)
+			}
 		}
 		p, err := d.src.Page(cctx, d.source, q)
 		// Errors and pace hints never commit a page. In particular, a source

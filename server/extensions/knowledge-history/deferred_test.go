@@ -26,6 +26,7 @@ func TestHistoryDeferredKeepsCursorAndWaits(t *testing.T) {
 		}
 		return history.HistoryPage{}, nil, false
 	}
+	src.pageCap = 10
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	ht.run()
@@ -165,8 +166,7 @@ func TestHistoryLocalPaceProfile(t *testing.T) {
 		p.SlowRest != (history.KBRange{10, 30}) || p.VerySlowRest != 30*time.Second || p.VerySlowWatch != 0 {
 		t.Fatalf("local pace %+v", p)
 	}
-	// An explicit remote profile ("careful" / "standard") protects remote calls without throttling local history reads,
-	// while explicit page_limit and slow_factor still apply safely to the local track.
+	// The slow factor is shared, but a remote page limit must leave local reads at 200.
 	remoteInt := history.KBRange{5, 10}
 	remoteQuiet := history.KBRange{1, 2}
 	src := history.KBHistorySource{
@@ -178,7 +178,7 @@ func TestHistoryLocalPaceProfile(t *testing.T) {
 	}
 	lp := localPaceFor(src)
 	if lp.Profile != historyProfileLocal || lp.Interval != (history.KBRange{0.16, 0.44}) ||
-		lp.Rest != (history.KBRange{0.1, 0.3}) || lp.QuietPerDay[1] != 0 || lp.PageLimit != 40 ||
+		lp.Rest != (history.KBRange{0.1, 0.3}) || lp.QuietPerDay[1] != 0 || lp.PageLimit != historyLocalPageLimit ||
 		lp.IntervalCap != 2*time.Second || lp.SlowFloor != 5*time.Second || lp.VerySlow != 15*time.Second ||
 		lp.SlowRest != (history.KBRange{10, 30}) || lp.VerySlowRest != 30*time.Second || lp.VerySlowWatch != 0 {
 		t.Fatalf("local pace under careful remote config %+v", lp)
@@ -209,6 +209,7 @@ func deferredHistory(t *testing.T) (*historyTest, *fakeHistory) {
 		}
 		return history.HistoryPage{}, nil, false
 	}
+	src.pageCap = 10
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	ht.run()
