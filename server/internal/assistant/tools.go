@@ -1196,9 +1196,6 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if err := s.normalizeDispatchWorkspace(ctx, machine, self, &dispatch); err != nil {
 			return "", fmt.Errorf("%w; no agent was started", err)
 		}
-		if dispatch.spaceWorkspace() && a.Machine != "" && s.canonical(a.Machine) != s.canonical(dispatch.Machine) {
-			return "", i18n.Err("assistant-tasks_workspace.space_host_required")
-		}
 		if a.Machine == "" || dispatch.spaceWorkspace() {
 			a.Machine = dispatch.Machine
 		}

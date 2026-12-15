@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -18,21 +19,13 @@ import (
 )
 
 func TestTaskWorkspaceScratchJSONRoundTrip(t *testing.T) {
-	var ws TaskWorkspace
-	if err := json.Unmarshal([]byte(`"scratch"`), &ws); err != nil {
-		t.Fatalf("unmarshal scratch: %v", err)
-	}
-	if ws.Mode != workspaceScratch {
-		t.Fatalf("mode = %q, want %q", ws.Mode, workspaceScratch)
-	}
-	encoded, err := json.Marshal(ws)
-	if err != nil || string(encoded) != `"scratch"` {
-		t.Fatalf("marshal scratch = %s, %v", encoded, err)
-	}
-	for _, raw := range []string{`"new"`, `"none"`, `{"existing":"/code/app"}`, `{"existing":"/code/app","queue":true}`, `{"new":{"branch":"task/demo"}}`} {
+	for _, raw := range []string{`"scratch"`, `"new"`, `"none"`, `{"existing":"/code/app"}`, `{"existing":"/code/app","queue":true}`, `{"new":{"branch":"task/demo"}}`} {
 		var cur TaskWorkspace
 		if err := json.Unmarshal([]byte(raw), &cur); err != nil {
 			t.Fatalf("unmarshal %s: %v", raw, err)
+		}
+		if raw == `"scratch"` && cur.Mode != workspaceScratch {
+			t.Fatalf("mode = %q, want %q", cur.Mode, workspaceScratch)
 		}
 		out, err := json.Marshal(cur)
 		if err != nil || string(out) != raw {
@@ -116,12 +109,7 @@ func TestTaskWorkspaceScratchReuseForSameTodo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task := PlanTask{
-		TodoID:        todo.ID,
-		Machine:       "box",
-		MachinePolicy: machineFlexible,
-		Workspace:     &TaskWorkspace{Mode: workspaceScratch},
-	}
+	task := PlanTask{TodoID: todo.ID, Machine: "box", MachinePolicy: machineFlexible, Workspace: &TaskWorkspace{Mode: workspaceScratch}}
 	if err := s.admitTaskWorkspace(ctx, &task); err != nil {
 		t.Fatalf("first admit: %v", err)
 	}
@@ -129,13 +117,8 @@ func TestTaskWorkspaceScratchReuseForSameTodo(t *testing.T) {
 	if task.Cwd != wantPath || !task.WorkspaceResolved.Created || task.WorkspaceResolved.Reused || task.MachinePolicy != machineFixed {
 		t.Fatalf("first admit state = %+v (resolved=%+v)", task, task.WorkspaceResolved)
 	}
-	retryTask := PlanTask{
-		TodoID:            todo.ID,
-		Machine:           "box",
-		MachinePolicy:     machineFixed,
-		Workspace:         &TaskWorkspace{Mode: workspaceScratch},
-		WorkspaceResolved: task.WorkspaceResolved,
-	}
+	retryTask := PlanTask{TodoID: todo.ID, Machine: "box", MachinePolicy: machineFixed,
+		Workspace: &TaskWorkspace{Mode: workspaceScratch}, WorkspaceResolved: task.WorkspaceResolved}
 	if err := s.admitTaskWorkspace(ctx, &retryTask); err != nil {
 		t.Fatalf("second admit (reuse): %v", err)
 	}
@@ -191,102 +174,59 @@ func TestTaskWorkspaceScratchGuardrailsAndValidation(t *testing.T) {
 }
 func TestTaskWorkspaceScratchOldNodeCompatibility(t *testing.T) {
 	ctx := context.Background()
-	t.Run("capability_absent", func(t *testing.T) {
-		s, f, calls := scratchTaskService(t)
-		f.devices[0].ScratchWorkspace = false
-		args := `{"tasks":[{"title":"Research","prompt":"Investigate","role":"worker","machine":"box","workspace":"scratch","readonly":true,"user_requested":true,"why":"test","goal":"test"}]}`
-		_, err := s.toolTaskPlan(ctx, "old-node-chat", json.RawMessage(args))
-		var re *rpc.Error
-		if !errors.As(err, &re) || re.Code != "scratch_unsupported" {
-			t.Fatalf("old node plan err = %v, want rpc.Error code scratch_unsupported", err)
-		}
-		if len(*calls) != 0 || len(f.starts) != 0 {
-			t.Fatalf("old node should not invoke RPC or start: calls=%v starts=%v", *calls, f.starts)
-		}
-	})
-	t.Run("unknown_method_rpc", func(t *testing.T) {
-		s, f, _ := scratchTaskService(t)
-		f.nodes[nodeproto.MethodWorkspaceScratchPrepare] = func(string, json.RawMessage) (any, error) {
-			return nil, errors.New("unknown method workspace.scratch.prepare")
-		}
-		args := `{"tasks":[{"title":"Research","prompt":"Investigate","role":"worker","machine":"box","workspace":"scratch","readonly":true,"user_requested":true,"why":"test","goal":"test"}]}`
-		_, err := s.toolTaskPlan(ctx, "old-rpc-chat", json.RawMessage(args))
-		var re *rpc.Error
-		if !errors.As(err, &re) || re.Code != "scratch_unsupported" {
-			t.Fatalf("unknown method err = %v, want rpc.Error code scratch_unsupported", err)
-		}
-		if len(f.starts) != 0 {
-			t.Fatalf("starts = %v, want 0", f.starts)
-		}
-	})
+	for _, name := range []string{"capability_absent", "unknown_method_rpc"} {
+		t.Run(name, func(t *testing.T) {
+			s, f, calls := scratchTaskService(t)
+			if name == "capability_absent" {
+				f.devices[0].ScratchWorkspace = false
+			} else {
+				f.nodes[nodeproto.MethodWorkspaceScratchPrepare] = func(string, json.RawMessage) (any, error) {
+					return nil, errors.New("unknown method workspace.scratch.prepare")
+				}
+			}
+			args := `{"tasks":[{"title":"Research","prompt":"Investigate","role":"worker","machine":"box","workspace":"scratch","readonly":true,"user_requested":true,"why":"test","goal":"test"}]}`
+			_, err := s.toolTaskPlan(ctx, "old-node-chat", json.RawMessage(args))
+			var re *rpc.Error
+			if !errors.As(err, &re) || re.Code != "scratch_unsupported" || len(*calls) != 0 || len(f.starts) != 0 {
+				t.Fatalf("old node err=%v calls=%v starts=%v", err, *calls, f.starts)
+			}
+		})
+	}
 }
+
 func TestTaskWorkspaceScratchAutoPlacementAndOldNodeFiltering(t *testing.T) {
-	t.Run("skips_old_node_and_places_on_capable_node", func(t *testing.T) {
-		env := newPlacementTestEnv(t)
-		env.f.devices[0].ScratchWorkspace = false // hub-1
-		env.f.devices[1].ScratchWorkspace = true  // linux-heavy
-		env.f.devices[2].ScratchWorkspace = false // linux-idle
-		env.f.devices[3].ScratchWorkspace = false // mac-1
-		env.f.nodes = map[string]nodeAnswer{
-			nodeproto.MethodWorkspaceScratchPrepare: func(machine string, raw json.RawMessage) (any, error) {
-				var req nodeproto.ScratchWorkspaceRequest
-				_ = json.Unmarshal(raw, &req)
-				return nodeproto.ScratchWorkspaceResult{
-					Path:    "/home/linux/.persona/scratch/" + string(req.TodoID),
-					Created: !req.DryRun,
-				}, nil
-			},
-		}
-		ctx := context.Background()
-		args := `{"tasks":[{"title":"Ecosystem scan","prompt":"Read docs online","role":"worker","workspace":"scratch","readonly":true,"user_requested":true,"why":"No local checkout","goal":"Summarize docs"}]}`
-		if _, err := env.s.toolTaskPlanFrom(ctx, "hub-1", "conv_pub", json.RawMessage(args)); err != nil {
-			t.Fatalf("task_plan auto scratch: %v", err)
-		}
-		env.s.sweepPendingPlacement(ctx)
-		waitFor(t, "scratch auto-placed agent started", func() bool {
-			return env.s.taskStarting.Load() == 0 && len(onlyTodo(env.s).Agents) == 1
+	for _, tc := range []struct{ name, machine, home string }{
+		{"skips_old_node_and_places_on_capable_node", "linux-heavy", "/home/linux"},
+		{"hub_fallback_succeeds_for_scratch", "hub-1", "/home/hub"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newPlacementTestEnv(t)
+			for i, d := range env.f.devices {
+				env.f.devices[i].ScratchWorkspace = d.ID == tc.machine
+			}
+			prefix := tc.home + "/.persona/scratch/"
+			env.f.nodes = map[string]nodeAnswer{
+				nodeproto.MethodWorkspaceScratchPrepare: func(machine string, raw json.RawMessage) (any, error) {
+					var req nodeproto.ScratchWorkspaceRequest
+					_ = json.Unmarshal(raw, &req)
+					return nodeproto.ScratchWorkspaceResult{Path: prefix + string(req.TodoID), Created: !req.DryRun}, nil
+				},
+			}
+			ctx := context.Background()
+			args := `{"tasks":[{"title":"Ecosystem scan","prompt":"Read docs online","role":"worker","workspace":"scratch","readonly":true,"user_requested":true,"why":"No local checkout","goal":"Summarize docs"}]}`
+			if _, err := env.s.toolTaskPlanFrom(ctx, "hub-1", "conv_pub", json.RawMessage(args)); err != nil {
+				t.Fatalf("task_plan auto scratch: %v", err)
+			}
+			env.s.sweepPendingPlacement(ctx)
+			waitFor(t, "scratch auto-placed agent started", func() bool {
+				return env.s.taskStarting.Load() == 0 && len(onlyTodo(env.s).Agents) == 1
+			})
+			agent := onlyTodo(env.s).Agents[0]
+			if agent.MachineID != tc.machine || !strings.HasPrefix(agent.Cwd, prefix+"todo_") {
+				t.Fatalf("got %q on %q, want managed scratch on %q", agent.Cwd, agent.MachineID, tc.machine)
+			}
 		})
-		agent := onlyTodo(env.s).Agents[0]
-		if agent.MachineID != "linux-heavy" {
-			t.Fatalf("placed on %q, want linux-heavy (the only ScratchWorkspace-capable node)", agent.MachineID)
-		}
-		if !strings.HasPrefix(agent.Cwd, "/home/linux/.persona/scratch/todo_") {
-			t.Fatalf("started cwd = %q, want managed scratch path", agent.Cwd)
-		}
-	})
-	t.Run("hub_fallback_succeeds_for_scratch", func(t *testing.T) {
-		env := newPlacementTestEnv(t)
-		env.f.devices[0].ScratchWorkspace = true  // hub-1
-		env.f.devices[1].ScratchWorkspace = false // linux-heavy
-		env.f.devices[2].ScratchWorkspace = false // linux-idle
-		env.f.devices[3].ScratchWorkspace = false // mac-1
-		env.f.nodes = map[string]nodeAnswer{
-			nodeproto.MethodWorkspaceScratchPrepare: func(machine string, raw json.RawMessage) (any, error) {
-				var req nodeproto.ScratchWorkspaceRequest
-				_ = json.Unmarshal(raw, &req)
-				return nodeproto.ScratchWorkspaceResult{
-					Path:    "/home/hub/.persona/scratch/" + string(req.TodoID),
-					Created: !req.DryRun,
-				}, nil
-			},
-		}
-		ctx := context.Background()
-		args := `{"tasks":[{"title":"Hub scratch","prompt":"Read docs","role":"worker","workspace":"scratch","readonly":true,"user_requested":true,"why":"No local checkout","goal":"Summarize"}]}`
-		if _, err := env.s.toolTaskPlanFrom(ctx, "hub-1", "conv_pub", json.RawMessage(args)); err != nil {
-			t.Fatalf("task_plan hub scratch: %v", err)
-		}
-		env.s.sweepPendingPlacement(ctx)
-		waitFor(t, "hub scratch started", func() bool {
-			return env.s.taskStarting.Load() == 0 && len(onlyTodo(env.s).Agents) == 1
-		})
-		agent := onlyTodo(env.s).Agents[0]
-		if agent.MachineID != "hub-1" {
-			t.Fatalf("placed on %q, want hub-1", agent.MachineID)
-		}
-		if !strings.HasPrefix(agent.Cwd, "/home/hub/.persona/scratch/todo_") {
-			t.Fatalf("started cwd = %q, want managed scratch path", agent.Cwd)
-		}
-	})
+	}
 	t.Run("all_old_nodes_refused_and_directory_diagnostics_preserved", func(t *testing.T) {
 		env := newPlacementTestEnv(t)
 		ctx := context.Background()
@@ -414,4 +354,63 @@ func TestSpaceWorkspaceForgedSelectionRejectedWithoutCaller(t *testing.T) {
 	if err := s.normalizeDispatchWorkspace(context.Background(), "box", "unknown-conversation", &task); err == nil {
 		t.Fatal("accepted a forged Space selection from a conversation with no Space caller")
 	}
+}
+
+func TestSpaceWorkspaceMachineSelection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f, calls := scratchTaskService(t)
+		ctx := context.Background()
+		const host, remote, chat = "host-a", "remote-b", "space-chat"
+		f.devices = append(f.devices, f.devices[0])
+		f.devices[0].ID, f.devices[0].Name = host, host
+		f.devices[1].ID, f.devices[1].Name = remote, remote
+		f.sessions[host] = []proto.Session{{SessionID: chat, Assistant: true, Space: "example-space"}}
+		f.sessions[remote] = nil
+		s.trackReg.mu.Lock()
+		s.trackReg.list, s.trackReg.at = []trackEntry{{Slug: "example-space", DirName: "tracks/example-space"}}, time.Now()
+		s.trackReg.mu.Unlock()
+		plan := func(fields string) error {
+			args := `{"tasks":[{"title":"Research","prompt":"Read docs","role":"worker","why":"Research","goal":"Summarize",` + fields + `}]}`
+			_, err := s.toolTaskPlanFrom(ctx, host, chat, json.RawMessage(args))
+			return err
+		}
+		wantError := func(err error, key string) {
+			t.Helper()
+			var msg *i18n.Message
+			if !errors.As(err, &msg) || msg.Key != "assistant-tasks_workspace."+key {
+				t.Fatalf("got %v, want %s", err, key)
+			}
+		}
+		const target = `"machine":"remote-b","readonly":true,"user_requested":true`
+		wantError(plan(target+`,"workspace":{"none":true}`), "none_requires_cwd")
+		wantError(plan(target), "space_host_required")
+		wantError(plan(target+`,"machine_policy":"flexible","workspace":"none","cwd":"/home/me/.persona/tracks/example-space/trips"`), "space_host_required")
+		if err := plan(`"machine":"unknown","readonly":true,"user_requested":true`); err == nil || !strings.Contains(err.Error(), "unknown machine") {
+			t.Fatalf("unknown machine: %v", err)
+		}
+		if err := plan(target + `,"machine_policy":"invalid"`); err == nil || !strings.Contains(err.Error(), "unknown machine_policy") {
+			t.Fatalf("invalid policy: %v", err)
+		}
+		_, err := s.runTool(ctx, host, chat, "agent_start", json.RawMessage(`{"machine":"remote-b","prompt":"Read docs"}`))
+		wantError(err, "space_host_required")
+		if len(*calls) != 0 || len(f.starts) != 0 {
+			t.Fatal("rejected dispatch prepared or started a workspace")
+		}
+		if err := plan(`"readonly":false,"permission":"bypassPermissions","user_requested":false,"done_when":["Summary produced"]`); err != nil {
+			t.Fatal(err)
+		}
+		p := readonlyFeedPlan(t, s, chat)
+		if task := p.Tasks[0]; task.Machine != host || !task.spaceWorkspace() {
+			t.Fatalf("default placement = %+v", task)
+		}
+		_, err = s.startPlan(ctx, p.ID, []PlanTask{{Machine: remote}}, false)
+		wantError(err, "space_host_required")
+		if err := plan(target + `,"workspace":"scratch","capability":"readonly"`); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if agents := onlyTodo(s).Agents; len(agents) != 1 || agents[0].MachineID != remote || !strings.Contains(agents[0].Cwd, "/scratch/") {
+			t.Fatalf("expected remote scratch, got %+v", agents)
+		}
+	})
 }

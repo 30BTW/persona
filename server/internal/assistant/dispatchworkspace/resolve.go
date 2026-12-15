@@ -34,15 +34,23 @@ func NewCwd(path Path, foreign Slug, main Protection) Cwd {
 	return Cwd{path: path, slug: foreign, protection: main}
 }
 
+// cwdRequirement records whether the caller explicitly chose to work in place.
+type cwdRequirement struct{ explicitNone bool }
+
 // Selection is the requested workspace mode. The zero Selection is an omitted workspace, which means automatic.
-type Selection struct{ selection Mode }
+type Selection struct {
+	selection Mode
+	cwd       cwdRequirement
+}
 
 // ParseSelection parses the workspace spellings task_plan and agent_start accept. "space" is accepted as an explicit
 // request for the caller's own Space; the caller, not the model, supplies its slug.
 func ParseSelection(raw string) (out outcome.Of[Selection, Fail]) {
 	switch strings.TrimSpace(raw) {
-	case "", "none", "space":
+	case "", "space":
 		return out.Ok(Selection{selection: ModeAuto()})
+	case "none":
+		return out.Ok(Selection{selection: ModeAuto(), cwd: cwdRequirement{explicitNone: true}})
 	case "scratch":
 		return out.Ok(Selection{selection: ModeScratch()})
 	case "new", "existing", "backend", "container":
@@ -85,10 +93,9 @@ func (r Resolution) Accept(v ResolutionVisitor) {
 
 // Resolve applies the dispatch workspace truth table.
 //
-// A Space caller may omit cwd, name its Space root, or name a subdirectory of that Space. Those inputs become a space
-// resolution with a safe delivery subpath. Another Space and a main-assistant directory are refused. A non-Space
-// caller keeps the existing requirement and project behavior. Scratch never combines with cwd, and an empty scratch
-// request remains a scratch resolution. External project directories stay project resolutions.
+// Explicit "none" requires a cwd. A Space caller can omit both to use the default output directory.
+// Paths inside the caller's Space always use a safe delivery subpath, even for "none". Another Space and
+// main-assistant directories are refused. Scratch cannot take a cwd. External directories stay projects.
 func Resolve(caller opt.Option[Space], cwd Cwd, selection Selection) (out outcome.Of[Resolution, Fail]) {
 	if cwd.protection.IsMain() {
 		return out.Err(reject("dispatchworkspace.cwd.main_assistant", "cwd"))
@@ -101,19 +108,23 @@ func Resolve(caller opt.Option[Space], cwd Cwd, selection Selection) (out outcom
 		}
 	}
 	raw := cwd.path.path
+	empty := strings.TrimSpace(raw) == ""
+	if empty && selection.cwd.explicitNone {
+		return out.Err(reject("dispatchworkspace.none_requires_cwd", "cwd"))
+	}
 	if selection.selection == ModeScratch() {
-		if strings.TrimSpace(raw) != "" {
+		if !empty {
 			return out.Err(reject("dispatchworkspace.scratch_with_cwd", "cwd"))
 		}
 		return out.Ok(Resolution{mode: ModeScratch()})
 	}
 	if !inSpace {
-		if strings.TrimSpace(raw) == "" && selection.selection == ModeAuto() {
+		if empty && selection.selection == ModeAuto() {
 			return out.Err(reject("dispatchworkspace.cwd.required", "cwd"))
 		}
 		return out.Ok(Resolution{mode: ModeProject()})
 	}
-	if strings.TrimSpace(raw) == "" {
+	if empty {
 		if selection.selection != ModeAuto() {
 			return out.Ok(Resolution{mode: ModeProject()})
 		}

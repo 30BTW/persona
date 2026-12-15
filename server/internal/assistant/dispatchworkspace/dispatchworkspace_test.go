@@ -69,6 +69,22 @@ func TestWorkspaceTruthTable(t *testing.T) {
 	}{
 		{name: "space omits cwd and workspace", caller: testSpace, root: testRoot,
 			wantMode: "space", wantSpace: testSpace, wantTarget: "outputs"},
+		{name: "explicit space defaults to outputs", caller: testSpace, root: testRoot, workspace: "space",
+			wantMode: "space", wantSpace: testSpace, wantTarget: "outputs"},
+		{name: "none needs cwd in a space", caller: testSpace, root: testRoot, workspace: "none",
+			failure: "invalid dispatchworkspace.none_requires_cwd cwd"},
+		{name: "none needs cwd outside a space", workspace: "none",
+			failure: "invalid dispatchworkspace.none_requires_cwd cwd"},
+		{name: "none rejects blank cwd", caller: testSpace, root: testRoot, cwd: "  ", workspace: " none ",
+			failure: "invalid dispatchworkspace.none_requires_cwd cwd"},
+		{name: "none keeps external project in a space", caller: testSpace, root: testRoot, cwd: "/repo",
+			workspace: "none", wantMode: "project"},
+		{name: "none keeps external project outside a space", cwd: "/repo", workspace: "none", wantMode: "project"},
+		{name: "none protects space subdirectory", caller: testSpace, root: testRoot, cwd: testRoot + "/trips",
+			workspace: "none", foreign: testSpace, wantMode: "space", wantSpace: testSpace, wantTarget: "trips"},
+		{name: "scratch in a space stays scratch", caller: testSpace, root: testRoot, workspace: "scratch", wantMode: "scratch"},
+		{name: "scratch refuses space root", caller: testSpace, root: testRoot, cwd: testRoot, workspace: "scratch",
+			failure: "invalid dispatchworkspace.scratch_with_cwd cwd"},
 		{name: "space root normalizes", caller: testSpace, root: testRoot, cwd: testRoot,
 			workspace: "none", wantMode: "space", wantSpace: testSpace, wantTarget: "outputs"},
 		{name: "space subdirectory becomes target", caller: testSpace, root: testRoot, cwd: testRoot + "/trips",
@@ -131,9 +147,10 @@ func TestSpaceSubpathSafety(t *testing.T) {
 		testRoot + "/trips/../private",
 	} {
 		t.Run(cwd, func(t *testing.T) {
-			_, failure := resolve(t, testSpace, testRoot, cwd, "", "", false)
-			if failure == "" {
-				t.Fatalf("accepted unsafe cwd %q", cwd)
+			for _, mode := range []string{"", "space", "none"} {
+				if _, failure := resolve(t, testSpace, testRoot, cwd, mode, "", false); failure == "" {
+					t.Errorf("workspace %q accepted unsafe cwd %q", mode, cwd)
+				}
 			}
 		})
 	}

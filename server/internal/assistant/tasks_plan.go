@@ -282,6 +282,9 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		if err := s.normalizePlacementConstraints(ctx, t); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
+		if err := t.normalizeMachinePolicy(); err != nil {
+			return "", fmt.Errorf("task %d: %w", i+1, err)
+		}
 		if err := s.normalizeDispatchWorkspace(ctx, machine, dispatchSession, t); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
@@ -311,9 +314,6 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			t.Role = "worker"
 		}
 		if err := t.checkRole(scope != nil); err != nil {
-			return "", fmt.Errorf("task %d: %w", i+1, err)
-		}
-		if err := t.normalizeMachinePolicy(); err != nil {
 			return "", fmt.Errorf("task %d: %w", i+1, err)
 		}
 		if t.Machine == "" && (t.backendWorkspace() || t.containerWorkspace()) {

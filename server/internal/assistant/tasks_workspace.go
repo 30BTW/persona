@@ -135,13 +135,21 @@ func (s *Service) prepareScratchWorkspace(ctx context.Context, t *PlanTask, dryR
 }
 
 // normalizeDispatchWorkspace is the one entry shared by task_plan, task start admission and agent_start. A Space
-// caller's omitted cwd, Space root and Space subdirectories become a managed space selection; main-assistant and
+// caller's default cwd, Space root and Space subdirectories become a managed space selection; main-assistant and
 // foreign-Space paths are refused before the older directory guards run.
 func (s *Service) normalizeDispatchWorkspace(ctx context.Context, hintMachine, session string, t *PlanTask) error {
 	if t == nil {
 		return nil
 	}
-	caller, _ := s.selfSpace(ctx, session)
+	workspace := ""
+	if t.Workspace != nil {
+		workspace = t.Workspace.Mode
+	}
+	// An empty in-place request needs no Space lookup, even if its host is unavailable.
+	var caller string
+	if workspace != workspaceNone || strings.TrimSpace(t.Cwd) != "" {
+		caller, _ = s.selfSpace(ctx, session)
+	}
 	host := s.conversationMachine(ctx, session, hintMachine)
 	hostMachine, hasHost := s.machineByName(ctx, host)
 	spaceDir := ""
@@ -150,15 +158,26 @@ func (s *Service) normalizeDispatchWorkspace(ctx context.Context, hintMachine, s
 			spaceDir = spaceDirOn(hostMachine, track.DirName)
 		}
 	}
-	targetID := firstNonEmpty(t.Machine, host)
-	m, hasMachine := s.machineByName(ctx, targetID)
+	requested := strings.TrimSpace(t.Machine)
+	m, hasMachine := s.machineByName(ctx, firstNonEmpty(requested, host))
+	bindSpace := func(w *TaskWorkspace) error {
+		if host == "" || spaceDir == "" {
+			return i18n.Err("assistant-tasks_workspace.space_dir_unknown")
+		}
+		if requested != "" && !hasMachine {
+			return fmt.Errorf("unknown machine %q (machines: %s)", requested, s.machineIDs(ctx))
+		}
+		if requested != "" && !s.sameMachine(m.ID, hostMachine.ID) {
+			return i18n.Err("assistant-tasks_workspace.space_host_required")
+		}
+		w.SpaceDir = spaceDir
+		t.Cwd, t.Workspace = "", w
+		s.pinSpaceTaskToHost(ctx, hostMachine, t)
+		return nil
+	}
 	cwd := t.Cwd
 	if hasMachine {
 		cwd = proto.ExpandHome(cwd, m.Home)
-	}
-	workspace := ""
-	if t.Workspace != nil {
-		workspace = t.Workspace.Mode
 	}
 	if t.spaceWorkspace() {
 		if caller == "" {
@@ -176,23 +195,12 @@ func (s *Service) normalizeDispatchWorkspace(ctx context.Context, hintMachine, s
 				return i18n.Err("assistant-tasks_workspace.space_system_path")
 			}
 		}
-		if host == "" || spaceDir == "" {
+		return bindSpace(t.Workspace)
+	}
+	if caller != "" && spaceDir == "" {
+		if t.Cwd == "" || identity.SpaceAt(cwd) == caller || hasHost && s.spaceSlugAt(ctx, hostMachine, cwd) == caller {
 			return i18n.Err("assistant-tasks_workspace.space_dir_unknown")
 		}
-		t.Cwd = ""
-		t.Workspace.SpaceDir = spaceDir
-		t.Machine, t.MachinePolicy = host, machineFixed
-		if hasHost {
-			s.pinSpaceTaskToHost(ctx, hostMachine, t)
-		}
-		return nil
-	}
-	ownSpaceCwd := identity.SpaceAt(cwd) == caller
-	if hasHost {
-		ownSpaceCwd = ownSpaceCwd || s.spaceSlugAt(ctx, hostMachine, cwd) == caller
-	}
-	if caller != "" && spaceDir == "" && (t.Cwd == "" || ownSpaceCwd) {
-		return i18n.Err("assistant-tasks_workspace.space_dir_unknown")
 	}
 	foreignSpace := ""
 	if hasMachine {
@@ -207,6 +215,8 @@ func (s *Service) normalizeDispatchWorkspace(ctx context.Context, hintMachine, s
 	})
 	switch result.Failure {
 	case "":
+	case "dispatchworkspace.none_requires_cwd":
+		return i18n.Err("assistant-tasks_workspace.none_requires_cwd")
 	case "dispatchworkspace.cwd.required":
 		return nil // the existing title/prompt/cwd check keeps its message
 	case "dispatchworkspace.cwd.main_assistant":
@@ -225,15 +235,7 @@ func (s *Service) normalizeDispatchWorkspace(ctx context.Context, hintMachine, s
 	}
 	switch result.Mode {
 	case "space":
-		if host == "" || spaceDir == "" {
-			return i18n.Err("assistant-tasks_workspace.space_dir_unknown")
-		}
-		t.Cwd = ""
-		t.Workspace = &TaskWorkspace{Mode: workspaceSpace, Space: result.Space, TargetSubpath: result.TargetSubpath, SpaceDir: spaceDir}
-		t.Machine, t.MachinePolicy = host, machineFixed
-		if hasHost {
-			s.pinSpaceTaskToHost(ctx, hostMachine, t)
-		}
+		return bindSpace(&TaskWorkspace{Mode: workspaceSpace, Space: result.Space, TargetSubpath: result.TargetSubpath})
 	case "scratch":
 		if caller != "" && t.Machine == "" && t.MachinePolicy != machineFlexible && hasHost && hostMachine.ScratchWorkspace {
 			s.pinSpaceTaskToHost(ctx, hostMachine, t)
