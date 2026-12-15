@@ -864,10 +864,8 @@ func newBackgroundServiceOn(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 // permission for that task. Tests of legacy model, decision and review behavior use this rather than bypassing the gate.
 func tellLegacyBackground(t *testing.T, s *Service, f *fakeHub, todoID, background string) {
 	t.Helper()
-	s.signal(superviseSignal{Todo: todoID, Kind: sigStalled, Key: "legacy-notice", To: background, Minutes: 50, At: time.Now()})
-	waitFor(t, "the legacy background notification", func() bool {
-		return strings.Contains(strings.Join(f.noticesTo(background), "\n"), todoID)
-	})
+	s.signal(superviseSignal{Todo: todoID, Kind: sigInterrupted, Key: "legacy-notice", To: background, At: time.Now()})
+	waitFor(t, "the legacy background notification", func() bool { return strings.Contains(strings.Join(f.noticesTo(background), "\n"), todoID) })
 	// Visibility precedes deliverDigest's grant defer. Use the production read barrier before inspecting or restarting.
 	if !s.legacyBackgroundNotice(context.Background(), background, todoID) {
 		t.Fatal("the visible legacy notice did not publish its closeout grant")

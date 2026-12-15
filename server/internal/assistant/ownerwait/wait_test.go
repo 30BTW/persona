@@ -87,6 +87,32 @@ func TestLiveCardAwaitsAndSuppression(t *testing.T) {
 	}
 }
 
+func TestSuppressesRoutineSignalTruthTable(t *testing.T) {
+	// pending_review suppresses only stalled nudges (#32074); stronger waits mute all routine signals;
+	// active/open/accepted states mute none.
+	cases := []struct {
+		state            string
+		wantStalled      bool
+		wantOtherRoutine bool
+	}{
+		{StatePendingReview, true, false},
+		{StateUserCheck, true, true},
+		{VerdictParked, true, true},
+		{StateNeedsUser, true, true},
+		{"", false, false},
+		{"rework", false, false},
+		{"accepted", false, false},
+	}
+	for _, tc := range cases {
+		if got := SuppressesRoutineSignal(tc.state, true); got != tc.wantStalled {
+			t.Errorf("SuppressesRoutineSignal(%q, stalled=true) = %v, want %v", tc.state, got, tc.wantStalled)
+		}
+		if got := SuppressesRoutineSignal(tc.state, false); got != tc.wantOtherRoutine {
+			t.Errorf("SuppressesRoutineSignal(%q, stalled=false) = %v, want %v", tc.state, got, tc.wantOtherRoutine)
+		}
+	}
+}
+
 func TestFreshCheckFollowUpReminds(t *testing.T) {
 	quiet := proto.Session{} // no needs-you state and no pending interaction: the live-card predicate is false
 	carded := proto.Session{State: proto.StateNeedsYou}

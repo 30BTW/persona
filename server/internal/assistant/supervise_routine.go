@@ -50,7 +50,7 @@ func routineSupervisionSuppressed(t Todo, g superviseSignal, now time.Time) bool
 	if t.DoneAt != nil {
 		return true
 	}
-	if ownerwait.SuppressesRoutine(triageReviewState(t)) {
+	if ownerwait.SuppressesRoutineSignal(triageReviewState(t), g.Kind == sigStalled) {
 		return true
 	}
 	return t.Supervision != nil && t.Supervision.Waits != nil || recentOwnerInput(t, now)

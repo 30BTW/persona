@@ -404,12 +404,14 @@ func TestDigestBatches(t *testing.T) {
 	s.signal(superviseSignal{Todo: ids[0], Kind: sigReview, Key: "1", Detail: "做完了"})
 	s.signal(superviseSignal{Todo: ids[1], Kind: sigFailed, Key: "x", Detail: "box 离线"})
 	waitFor(t, "the message", func() bool { return len(f.notices()) == 1 })
-	n := f.notices()[0]
-	if !strings.Contains(n, "有 2 个要你处理") || strings.Index(n, "任务「乙」") > strings.Index(n, "任务「甲」") {
+	if n := f.notices()[0]; !strings.Contains(n, "有 2 个要你处理") || strings.Index(n, "任务「乙」") > strings.Index(n, "任务「甲」") {
 		t.Fatalf("message:\n%s", n)
 	}
 	busy := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking}
 	f.setSessions("server", busy)
+	if _, _, err := s.updateSupervision(ctx, ids[0], func(v *Supervision) bool { v.State = ""; return true }); err != nil {
+		t.Fatal(err)
+	}
 	s.signal(superviseSignal{Todo: ids[0], Kind: sigStalled, Key: "a", Minutes: 25})
 	waitFor(t, "the queued message", func() bool { return s.queuedFor("conv1") == 1 })
 	s.signal(superviseSignal{Todo: ids[1], Kind: sigIdle, Key: "b", Detail: "没做完"})
@@ -417,10 +419,9 @@ func TestDigestBatches(t *testing.T) {
 	if got := s.queuedFor("conv1"); got != 1 {
 		t.Fatalf("%d queued", got)
 	}
-	idle := busy
-	idle.Status = proto.StatusIdle
-	f.setSessions("server", idle)
-	s.drainRelays("server", []proto.Session{idle})
+	busy.Status = proto.StatusIdle
+	f.setSessions("server", busy)
+	s.drainRelays("server", []proto.Session{busy})
 	waitFor(t, "the merged message", func() bool { return len(f.notices()) == 2 })
 	if n := f.notices()[1]; !strings.Contains(n, "25 分钟没有进展") || !strings.Contains(n, "Agent 停下了，但没做完（没做完）") {
 		t.Fatalf("merged:\n%s", n)

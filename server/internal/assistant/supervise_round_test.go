@@ -160,7 +160,7 @@ func TestBackgroundReviewFromThePreviousRound(t *testing.T) {
 	bg := withBackgroundBG1(t, s, f)
 	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigReview, Key: "legacy-review"})
 	waitFor(t, "round 1", func() bool { return len(f.noticesTo(bg)) == 1 })
-	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "k2", Minutes: 40})
+	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigInterrupted, Key: "k2"})
 	waitFor(t, "round 2", func() bool { return len(f.noticesTo(bg)) == 2 })
 	for i, a := range assistantSendsTo(f, bg) {
 		if a[superviseRoundParam] != true {
@@ -307,6 +307,9 @@ func TestBackgroundWithoutAnchorMovesLegacyWorkToMain(t *testing.T) {
 
 	// Working: it stays, and the explicitly legacy wake queues for it.
 	listRound(f, old, proto.StatusWorking, false)
+	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = ""; return true }); err != nil {
+		t.Fatal(err)
+	}
 	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "k1", Minutes: 50})
 	if got := s.settings(ctx).BackgroundSupervisor; got != old || len(conversationStarts(f)) != 0 || s.queuedFor(old) != 1 {
 		t.Fatalf("retired while it works: %q, %d starts, %d queued", got, len(conversationStarts(f)), s.queuedFor(old))
@@ -320,9 +323,7 @@ func TestBackgroundWithoutAnchorMovesLegacyWorkToMain(t *testing.T) {
 	wakeRound(s, superviseSignal{Todo: todo.ID, Kind: sigInterrupted, Key: "k2"})
 	// The moved conversation message may go in first, leaving this digest queued behind its turn. Let that turn finish,
 	// as the node's next idle session list does on a hub, before requiring both parts of the moved work.
-	waitFor(t, "the moved conversation message in main", func() bool {
-		return strings.Contains(strings.Join(f.noticesTo("conv1"), "\n"), "顺便看看")
-	})
+	waitFor(t, "the moved conversation message in main", func() bool { return strings.Contains(strings.Join(f.noticesTo("conv1"), "\n"), "顺便看看") })
 	s.drainRelays("server", listRound(f, old, proto.StatusIdle, false))
 	waitFor(t, "the moved legacy work in main", func() bool {
 		got := strings.Join(f.noticesTo("conv1"), "\n")

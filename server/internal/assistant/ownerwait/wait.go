@@ -46,9 +46,9 @@ func LiveCardAwaits(c proto.Session) bool {
 	return c.State == proto.StateNeedsYou || c.PendingInteractions > 0
 }
 
-// SuppressesRoutine reports whether a review state already hands the outcome to the owner, so a queued routine
-// stalled/idle delivery is suppressed. pending_review is included: a signal queued while the state was briefly
-// reopened must stay suppressed once the task is back in pending review.
+// SuppressesRoutine reports whether a review state is an owner-wait state that can suppress queued routine delivery.
+// Callers gating individual routine signals should use SuppressesRoutineSignal: pending_review suppresses only stalled
+// nudges (#32074), while stronger waits (user_check, parked, needs_user) suppress every routine signal.
 func SuppressesRoutine(state string) bool {
 	switch state {
 	case StateUserCheck, StatePendingReview, VerdictParked, StateNeedsUser:
@@ -56,6 +56,16 @@ func SuppressesRoutine(state string) bool {
 	default:
 		return false
 	}
+}
+
+// SuppressesRoutineSignal reports whether a review state suppresses a queued routine signal. pending_review suppresses
+// only stalled nudges (#32074) so recovery and liveness signals still deliver; stronger owner-wait states (user_check,
+// parked, needs_user) suppress every routine signal.
+func SuppressesRoutineSignal(state string, stalled bool) bool {
+	if state == StatePendingReview {
+		return stalled
+	}
+	return SuppressesRoutine(state)
 }
 
 // FreshCheckWork reports the #22485 backstop states: once the owner is verifying an accepted result
