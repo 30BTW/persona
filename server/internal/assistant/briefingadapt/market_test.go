@@ -42,14 +42,12 @@ const briefingAdmin = "/api/v1/extensions/" + briefingadapt.ID + "/-/"
 
 func briefingPackage(test *testing.T) string {
 	test.Helper()
-	source, bundle := test.TempDir(), test.TempDir()
-	for _, dir := range []string{"extensions/briefing", "cmd/briefing"} {
-		check(test, os.CopyFS(filepath.Join(source, dir), os.DirFS(filepath.Join("../../..", dir))))
-	}
-	sdk, err := filepath.Abs("../../../../sdk/go")
-	check(test, err)
-	module := fmt.Sprintf("module github.com/nwverse/persona/server\n\ngo 1.27.1\nrequire github.com/nwverse/persona/sdk/go v0.0.0\nreplace github.com/nwverse/persona/sdk/go => %q\n", sdk)
-	check(test, os.WriteFile(filepath.Join(source, "go.mod"), []byte(module), 0600))
+	root, bundle := test.TempDir(), test.TempDir()
+	// Build the shipped module with just its command and the public SDK.
+	source := filepath.Join(root, "server/extensions/briefing")
+	check(test, os.CopyFS(source, os.DirFS("../../../extensions/briefing")))
+	check(test, os.CopyFS(filepath.Join(source, "cmd/briefing"), os.DirFS("../../../cmd/briefing")))
+	check(test, os.CopyFS(filepath.Join(root, "sdk/go"), os.DirFS("../../../../sdk/go")))
 	binary := filepath.Join(bundle, briefingadapt.ID)
 	args := []string{"build"}
 	if info, ok := debug.ReadBuildInfo(); ok {

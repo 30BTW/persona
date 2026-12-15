@@ -23,6 +23,7 @@ require (
 	github.com/mdp/qrterminal/v3 v3.2.1
 	github.com/nwaples/rardecode/v2 v2.4.6
 	github.com/nwverse/persona/sdk/go v0.0.0
+	github.com/nwverse/persona/server/extensions/briefing v0.0.0
 	github.com/nwverse/persona/server/extensions/engines-extra v0.0.0
 	github.com/nwverse/persona/server/extensions/github v0.0.0
 	github.com/nwverse/persona/server/extensions/imessage v0.0.0
@@ -185,6 +186,8 @@ require (
 )
 
 replace github.com/nwverse/persona/sdk/go => ../sdk/go
+
+replace github.com/nwverse/persona/server/extensions/briefing => ./extensions/briefing
 
 replace github.com/nwverse/persona/server/extensions/engines-extra => ./extensions/engines-extra
 
