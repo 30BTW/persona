@@ -242,7 +242,6 @@ internal fun MachinesScreen(
         state.failure?.let { failure -> item("failure") { JNotice(stringResource(failure.text)) } }
         if (state.sessionsFailure) item("sessions-failure") { JNotice(stringResource(R.string.machines_sessions_failure)) }
         if (machineId == null) {
-            usageWindows(subscriptionUsage, java.time.Instant.ofEpochSecond(state.now), hiddenUsage, showUsage)
             val tokenShares = entries.mapNotNull { entry ->
                 entry.metrics.usage?.let { (entry.machine?.displayName ?: entry.id) to it }
             }
@@ -267,7 +266,7 @@ internal fun MachinesScreen(
                     navigator.navigate(MachineDetailRoute(id))
                 }
             }
-            usageWindows(subscriptionUsage, java.time.Instant.ofEpochSecond(state.now))
+            usageWindows(subscriptionUsage, java.time.Instant.ofEpochSecond(state.now), hiddenUsage, showUsage)
             if (entries.any { entry ->
                 val cores = (entry.metrics.system ?: entry.machine?.system)?.cores
                 loadPerCore(entry.metrics.current(state.now)?.load, cores) != null
