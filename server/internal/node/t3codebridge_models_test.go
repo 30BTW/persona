@@ -17,13 +17,7 @@ import (
 // a model T3 Code offers, where it used to fail with T3 Code's "Pass modelSelection: the project has no default model".
 func TestT3CodeFirstMessageStartsWithAModelWhenTheProjectHasNone(t *testing.T) {
 	f := newFakeT3Code(t)
-	useFakeT3Code(t, f)
-	n, _ := runtimeNode(t)
-	if _, err := nodeCall(t, n, "engine.use", map[string]any{"engine": proto.EngineT3Code}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { n.runtimeHost.setT3CodeBridge(false) })
-	waitFor(t, "T3 Code threads listed", func() bool { return listed(t, n)["t3code-thr-1"].SessionID != "" })
+	n := startT3CodeTitles(t, f)
 
 	first := func(start map[string]any, text string) string {
 		t.Helper()
@@ -207,5 +201,27 @@ func TestT3CodeRefusesALauncherItHasNoProviderFor(t *testing.T) {
 	defer f.mu.Unlock()
 	if waiting != 0 || len(f.starts) != 0 || len(f.startModels) != 0 {
 		t.Errorf("waiting sessions = %d, starts = %q, started with %q: want none", waiting, f.starts, f.startModels)
+	}
+}
+
+// A thread seen in Persona is visited in T3 Code (node/t3codevisit): the bridge says it keeps a read mark (caps.seen),
+// so the node tells it, and it sends the visit with a session of its own, revoked when the bridge stops.
+func TestT3CodeThreadSeenInPersonaIsVisitedInT3Code(t *testing.T) {
+	f := newFakeT3Code(t)
+	f.threads = []map[string]any{{"threadId": "thr-1", "projectId": "proj-1", "title": "A thread", "status": "completed", "itemCount": 4},
+		{"threadId": "thr-gone", "projectId": "proj-1", "title": "Deleted in T3 Code since", "status": "completed", "itemCount": 4}}
+	n := startT3CodeTitles(t, f)
+	if _, err := nodeCall(t, n, "session.seen", map[string]any{"session_id": "t3code-thr-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nodeCall(t, n, "session.seen", map[string]any{"session_id": "t3code-thr-gone"}); err == nil {
+		t.Fatal("a visit T3 Code refused (the thread is gone there) was answered as done") // the manager logs the error
+	}
+	if got := f.seen.Threads(); !slices.Equal(got, []string{"thr-1"}) || f.seen.Live() != 1 {
+		t.Fatalf("visited in T3 Code: %q with %d sessions, want thr-1 with one", got, f.seen.Live())
+	}
+	n.runtimeHost.setT3CodeBridge(false)
+	if f.seen.Live() != 0 {
+		t.Fatal("the session the visit was sent with was not revoked when the bridge stopped")
 	}
 }

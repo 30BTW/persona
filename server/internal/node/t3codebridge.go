@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/node/t3codestatus"
+	"github.com/nwverse/persona/server/internal/node/t3codevisit"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -60,6 +61,8 @@ import (
 //     signed in for that answer or stop and revoked after (t3codebridge_questions.go).
 //   - It lists each thread's queued messages, held ones included, on its row, and sends them now from the phone: a
 //     running turn is interrupted without stop, a held queue is taken out and sent again in order (t3codebridge_queue.go).
+//   - A thread seen in Persona is visited in T3 Code, on the server's RPC socket as its own clients do, so it is not
+//     Done there either (node/t3codevisit).
 //   - A thread on a Claude provider runs Claude Code through its SDK, so its conversation is a Claude transcript on this
 //     machine: its row names that transcript, read from the server's state database beside its state, so the thread is
 //     listed once and a message to the transcript goes to the thread (t3codebridge_transcripts.go). Once no run is
@@ -318,18 +321,15 @@ func (rh *RuntimeHost) runT3CodeBridge(ctx context.Context, st t3codeServerState
 			return nil
 		}
 	}
-	sess, err := issueT3CodeSession(ctx)
+	sid, token, err := issueT3CodeSession(ctx)
 	if err != nil {
 		return err
 	}
-	// Revoked however the bridge ends, on a context of its own: ctx may be over already.
-	defer func() {
-		rctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if _, err := t3codeRun(rctx, "", "auth", "session", "revoke", sess.SessionID); err != nil {
-			rh.logger.Printf("t3code bridge: revoking its session: %v", err)
-		}
-	}()
+	// Revoked however the bridge ends, on a context of its own (ctx may be over already), as is the session the bridge
+	// tells T3 Code what was seen in Persona with.
+	defer t3codevisit.Revoke(t3codeRun, sid, rh.logger.Printf)
+	visitor := t3codevisit.New(st.mcpEndpoint, t3codeRun, rh.logger.Printf)
+	defer visitor.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	hostEnd, bridgeEnd := net.Pipe()
@@ -337,7 +337,8 @@ func (rh *RuntimeHost) runT3CodeBridge(ctx context.Context, st t3codeServerState
 		rh.serveConn(ctx, hostEnd, "")
 		cancel()
 	}()
-	b := newT3CodeBridge(newT3CodeMCP(st.mcpEndpoint, sess.Token), bridgeEnd, rh.logger.Printf)
+	b := newT3CodeBridge(newT3CodeMCP(st.mcpEndpoint, token), bridgeEnd, rh.logger.Printf)
+	b.seen = visitor
 	b.settings = st.settings
 	b.stateDB = st.stateDB
 	if rh.dataDir != "" { // the started waiting sessions an earlier bridge kept
@@ -349,28 +350,14 @@ func (rh *RuntimeHost) runT3CodeBridge(ctx context.Context, st t3codeServerState
 	return b.run(ctx, ver)
 }
 
-// t3codeSession is a session `t3 auth session issue --json` issued.
-type t3codeSession struct {
-	SessionID string `json:"sessionId"`
-	Token     string `json:"token"`
-	ExpiresAt string `json:"expiresAt"`
-}
-
 // issueT3CodeSession issues the bridge's MCP client session: subject mcp-client (the only one /mcp takes), reading and
 // operating orchestration, labelled so the user can tell it apart in T3 Code's Settings › Sharing & access.
-func issueT3CodeSession(ctx context.Context) (t3codeSession, error) {
-	out, err := t3codeRun(ctx, "", "auth", "session", "issue",
-		"--subject", "mcp-client",
-		"--scope", "orchestration:read", "--scope", "orchestration:operate",
-		"--label", "Persona", "--ttl", t3codeSessionTTL, "--json")
-	if err != nil {
-		return t3codeSession{}, err
+func issueT3CodeSession(ctx context.Context) (id, token string, err error) {
+	id, token, err = t3codevisit.Issue(ctx, t3codeRun, "mcp-client", "Persona", t3codeSessionTTL)
+	if errors.Is(err, t3codevisit.ErrNoSession) {
+		err = errors.New("t3 auth session issue 没有给出会话")
 	}
-	var s t3codeSession
-	if err := json.Unmarshal(out, &s); err != nil || s.Token == "" || s.SessionID == "" {
-		return t3codeSession{}, errors.New("t3 auth session issue 没有给出会话")
-	}
-	return s, nil
+	return id, token, err
 }
 
 // t3codeEngine is T3 Code as found on this machine: available when its bridge is connected, its server runs or the
@@ -413,6 +400,8 @@ type t3codeBridge struct {
 	peer *rpc.Peer
 	logf func(string, ...any)
 	wake chan struct{} // a refresh now (after a change Persona made)
+	// seen tells T3 Code which threads were seen in Persona (session.seen); set by runT3CodeBridge.
+	seen *t3codevisit.Visitor
 	// settings is the server's settings file, where T3 Code keeps its default model for all projects
 	// (t3codeAllProjectsDefault); "" when not known.
 	settings string
@@ -528,7 +517,8 @@ func (b *t3codeBridge) run(ctx context.Context, version string) error {
 		"version":  version,
 		"instance": newUUID(),
 		"caps": map[string]any{"send": true, "steer": true, "interrupt": true, "start": true, "close": true, "rename": true,
-			"queue_send_now": true}, // its threads' queued messages, sent now (t3codebridge_queue.go)
+			"queue_send_now": true,  // its threads' queued messages, sent now (t3codebridge_queue.go)
+			"seen":           true}, // it keeps a read mark of its own, moved when a thread is seen in Persona
 	}
 	if err := b.peer.Call(ctx, "runtime.hello", hello, nil); err != nil {
 		return fmt.Errorf("hello: %w", err)

@@ -17,13 +17,7 @@ import (
 func t3codeStartedWaiting(t *testing.T) (*fakeT3Code, *Node, string) {
 	t.Helper()
 	f := newFakeT3Code(t)
-	useFakeT3Code(t, f)
-	n, _ := runtimeNode(t)
-	if _, err := nodeCall(t, n, "engine.use", map[string]any{"engine": proto.EngineT3Code}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { n.runtimeHost.setT3CodeBridge(false) })
-	waitFor(t, "T3 Code threads listed", func() bool { return listed(t, n)["t3code-thr-1"].SessionID != "" })
+	n := startT3CodeTitles(t, f)
 
 	raw, err := nodeCall(t, n, "session.start", map[string]any{"cwd": "/code/demo/src", "launcher": "claude"})
 	if err != nil {

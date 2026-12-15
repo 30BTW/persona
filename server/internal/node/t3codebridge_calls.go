@@ -93,6 +93,8 @@ func (b *t3codeBridge) request(ctx context.Context, method string, params json.R
 		return ok, nil
 	case "session.queue.send_now":
 		return b.sendNow(ctx, threadID)
+	case "session.seen": // seen in Persona: T3 Code's own read mark follows, so the thread is not Done there either
+		return ok, b.seen.Visit(ctx, threadID)
 	case "session.interrupt":
 		// Stop keeps T3 Code's meaning: thread.stop ends the turn, stops the thread's delegated tasks and holds its
 		// queue, which stays listed on the row and goes with Send now (t3codebridge_queue.go).

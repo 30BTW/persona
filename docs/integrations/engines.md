@@ -658,7 +658,7 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   Persona's own record of what was seen decides. A visit changes nothing the list answers, so the watermarks are read again whenever a
   listed thread's latest run or status changed, and otherwise every 10 seconds. While the database cannot be read (no sqlite3, another
   schema) nothing new is read: the runs an earlier read found read stay read, every other is listed as before, and the node's log says
-  so once. The other way is not built: a thread seen in Persona is still Done in T3 Code.
+  so once. The other way is **Seen in Persona**, below.
 - **Waiting on the user**: a run that asks a question or wants an approval keeps running in T3 Code, and its thread's status says only
   `running`; T3 Code's `waiting` means background work the run still holds. So for each live thread the bridge reads `pendingRequestCount`
   (`t3_thread_read`, as T3 Code's own command line does), and a thread with one or more is Needs you; `waiting` with none is working. A server
@@ -683,6 +683,20 @@ all talk to that server. With T3 Code enabled, the node runs an in-process runti
   - A message typed instead of answering does not answer the question: T3 Code queues it behind the turn that waits on it (a busy thread
     gets a message as its next turn), and `t3 thread send` says so (`delivery: queued`), which the bridge passes on as `queued: true`
     ([runtimes.md](runtimes.md), `send`), as it does for any message to a busy thread.
+- **Seen in Persona** (`node/t3codevisit`): T3 Code keeps a read mark of its own, a watermark on each thread (`lastVisitedAt`), a thread
+  being Done there while its latest run ended after it. The bridge says so (`caps.seen`), so when its owner sees a thread's session in
+  Persona while the bridge lists it `done`, the manager tells the node (`session.seen`, [runtimes.md](runtimes.md)) and the bridge moves the
+  watermark to now: the thread is not Done in T3 Code either. The watermark moves with T3 Code's `thread.visit` command, which its own
+  clients send for a thread on screen and neither its MCP tools nor its command line do (T3 Code 0.1.11). So the bridge sends it where
+  those clients do, on the server's RPC socket (`/ws`), one request and its answer on a connection of its own. The socket refuses the MCP
+  client session the bridge reads with, so the visits go with a second session the bridge issues with `t3 auth session issue`: an
+  ordinary client's, reading and operating orchestration, listed as "Persona read marks" in T3 Code's Settings › Sharing & access. It is
+  issued with the first visit and lasts 15 minutes, is used for the visits of the next 10 (a list marked read sends many at once), is
+  replaced when it is old or T3 Code refuses it, and is revoked when it is replaced and when the bridge stops; a socket that refuses
+  the one issued in its place too gets no other for 10 minutes. A visit says only that the thread was seen now, not that it was opened
+  in T3 Code. Once visited the thread is read in T3 Code, so the bridge lists it `idle` (**Read in T3 Code**, above) and it is not told
+  again. Best effort: a visit that fails (an older or newer server whose socket speaks another protocol, a thread that is gone) is in
+  the manager's log, and the thread stays Done in T3 Code until it is seen there.
 - **Writing**: an ordinary message is `t3 thread send` (which sends with `mode: "queue"` on T3 Code) and a new thread `t3 thread start`
   (the message on standard input; pictures below), which run with the machine owner's authority as T3 Code's own clients do. A session
   the bridge issues has T3 Code's narrowest mode ceiling (approval-required), which would refuse sending to threads in T3 Code's default

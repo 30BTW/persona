@@ -679,6 +679,8 @@ go server/internal/node/sessionsearch core
 go server/internal/node/subagentlife core
 go server/internal/node/subagentlife/integration core
 go server/internal/node/t3codestatus core
+go server/internal/node/t3codevisit core
+go server/internal/node/t3codevisit/t3codevisittest core
 go server/internal/node/transcripttail core
 go server/internal/nodeclient core
 go server/internal/nodecmd core

@@ -298,8 +298,8 @@ List order (the same for all three groupings): Needs you → Unread → Awaiting
   the green dot in herdr's sidebar on the computer is still there.
 - Seen in T3 Code = one of T3 Code's clients had the thread on screen (on the computer, in a visible window that has the focus) at or
   after the end of its latest run: T3 Code's read watermark, which the bridge reads from its state database. The bridge lists such a
-  thread `idle`, not `done` (`docs/integrations/engines.md`, "T3 Code"). Seeing it in Persona does not move T3 Code's watermark, so
-  the thread is still Done there.
+  thread `idle`, not `done` (`docs/integrations/engines.md`, "T3 Code"). The other way, seeing it in Persona moves T3 Code's
+  watermark, so the thread is not Done there either (`caps.seen`, below).
 - Seen in the App: opening the chat page, watching it finish on the chat page, swiping left in the list to **Mark as Seen**, **Mark All as Seen**, opening the session on the watch. The App sends WS `{"type":"seen"}`
   (when the connection is stuck, or the hub hasn't recorded it 5 seconds after the WS send, it sends `POST /api/v1/sessions/{mid}/{sid}/seen` instead), and the hub stores it in Postgres `session_views`.
   WS messages have no acknowledgment and are silently dropped on a half-open connection (#1588), so the App keeps reads the hub hasn't recorded yet in `SeenOutbox`: it counts as recorded only when a list from the hub has this session's
@@ -308,6 +308,10 @@ List order (the same for all three groupings): Needs you → Unread → Awaiting
   Once a list shows it recorded, the mark settles for 15 seconds on the web and Apple clients. It holds only rows that still carry the pre-open `seen_at`, is not sent again (including when the chat returns to the front), and ends at once on a new turn, work or a question. Thus an independently paged list cannot turn its older row Unread again while that list catches up.
   When `sessions_page_counts` brings counts with rows, a held agent leaves Unread / Just finished only against the rows from that same answer; Unread moves to `idle`, Just finished leaves the Seen calculation (`state.idle` less `just_finished`), and `total` is unchanged. A separately read count stays the hub's unadjusted value, even when its rows are held Seen locally. Cursor continuations keep the first answer's counts and send `with_counts` only on first / initial `since` reads.
   Android's shipping Agents screen instead uses a complete per-hub collection, applies its seen override before deriving rows and counts together, and has no independently paged row/count split (`android/feature/agents`, #12770). It needs no settling window there.
+- Seen in the App reaches a runtime that keeps an unread mark of its own (`caps.seen`, #6299): while the runtime lists the session
+  `done`, the manager tells the node (`session.seen`) and the runtime clears its mark, so the session is not unread in the runtime's own
+  app either. Paseo clears `requiresAttention`; T3 Code's thread is visited, which moves its read watermark
+  (`docs/integrations/engines.md`, "T3 Code"). Best effort, in the background.
 - A parent and the side sessions folded into it (`docs/protocol/protocol.md` "Session hierarchy") are seen separately: the parent's row shows Unread while one of its sides is
   (`children.sides_unread`), and viewing the parent records only the parent. The web (`docs/web/web.md`
   "Side sessions live in their parent's chat", #13496), Android (`docs/android/android.md` "Aligning the Agents list and the Machines page (#3038)", #13524), and Apple clients (`docs/apple/ios.md` "Side sessions (#7944)", #13524) name that side on the parent's row and open it in one tap/click; a seen mark on the parent leaves the row Unread while a side is.
