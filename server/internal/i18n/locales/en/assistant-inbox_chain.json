@@ -67,6 +67,8 @@
   "auto_agent_stopped_closed": "Stopped auto-started Agent after item closed",
   "failed_agent": "The Agent couldn’t start",
   "failed_agent_reason": "The Agent couldn’t start: {reason}",
+  "failed_agent_readonly_launcher": "“{launcher}” cannot enforce read-only mode",
+  "failed_agent_readonly_launcher_alternatives": "“{launcher}” cannot enforce read-only mode (compatible launchers: {launchers})",
   "failed_agent_continue": "Couldn’t send follow-up to the existing Agent",
   "failed_agent_continue_reason": "Couldn’t send follow-up to the existing Agent: {reason}",
   "failed_handoff": "Couldn’t hand off to that conversation",

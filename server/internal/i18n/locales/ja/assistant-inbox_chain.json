@@ -63,6 +63,8 @@
   "auto_agent_stopped_closed": "処理済みになったため自動起動した Agent を停止しました",
   "failed_agent": "Agent を起動できませんでした",
   "failed_agent_reason": "Agent を起動できませんでした：{reason}",
+  "failed_agent_readonly_launcher": "「{launcher}」は読み取り専用モードを強制できません",
+  "failed_agent_readonly_launcher_alternatives": "「{launcher}」は読み取り専用モードを強制できません（対応ランチャー：{launchers}）",
   "failed_agent_continue": "既存の Agent に続行指示を送れませんでした",
   "failed_agent_continue_reason": "既存の Agent に続行指示を送れませんでした：{reason}",
   "failed_handoff": "その会話へ引き継げませんでした",

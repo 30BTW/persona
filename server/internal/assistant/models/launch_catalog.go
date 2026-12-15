@@ -268,6 +268,12 @@ func IsEffortRefusal(err error) bool {
 	return errors.As(err, &refusal) && refusal.Code == assistantwire.LaunchFailEffortUnsupported
 }
 
+// IsReadonlyRefusal reports that the resolved launch cannot enforce read-only mode.
+func IsReadonlyRefusal(err error) bool {
+	var refusal *rpc.Error
+	return errors.As(err, &refusal) && refusal.Code == "readonly_unsupported"
+}
+
 type LaunchResolveReq struct {
 	Draft         assistantwire.LaunchDraftInput
 	DraftFn       func(assistantwire.LaunchDraftInput) kitoutcome.Of[launch.LaunchDraft, launch.Fail]
@@ -637,18 +643,35 @@ func (c *Component) resolvedStartAgent(ctx context.Context, machine string, list
 
 // ResolveLaunch is the single unified server-side pipeline: draftFrom<entry> -> launch.Resolve -> ResolvedLaunchWire.
 func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (assistantwire.ResolvedLaunchWire, *TierPick, error) {
-	allowTierEffortFallback := req.TaskDispatch && strings.TrimSpace(req.Draft.Launcher) == "" &&
-		strings.TrimSpace(req.Draft.Runtime) == "" && strings.TrimSpace(req.Draft.Channel) == "" &&
+	noSelection := !hasLaunchSelection(req.Draft.Launcher, req.Draft.Runtime, req.Draft.Channel)
+	allowTierEffortFallback := req.TaskDispatch && noSelection &&
 		strings.TrimSpace(req.Draft.Model) == "" && strings.TrimSpace(req.Draft.Effort) == ""
+	allowTierReadonlyFallback := req.FailClosedReadonly && noSelection
 	var rejected map[int]string
 	var refusals []error
+	var readonlyErr error
+	effortRejectedCount := 0
 	for {
-		wire, pick, err := c.resolveLaunch(ctx, req, allowTierEffortFallback, rejected)
-		if err == nil || !allowTierEffortFallback {
+		wire, pick, err := c.resolveLaunch(ctx, req, allowTierEffortFallback, effortRejectedCount > 0, rejected)
+		if err == nil || (!allowTierEffortFallback && !allowTierReadonlyFallback) {
 			return wire, pick, err
 		}
-		if !IsEffortRefusal(err) || pick == nil || pick.Bypass {
-			if len(refusals) > 0 && pick == nil {
+		retryEffort := allowTierEffortFallback && IsEffortRefusal(err) && pick != nil && !pick.Bypass
+		retryReadonly := allowTierReadonlyFallback && IsReadonlyRefusal(err) && pick != nil && !pick.Bypass && pick.Of > 1
+		if !retryEffort && !retryReadonly {
+			if pick == nil {
+				if effortRejectedCount == 0 && readonlyErr != nil {
+					return wire, pick, readonlyErr
+				}
+				if len(refusals) > 0 {
+					return wire, pick, errors.Join(refusals...)
+				}
+			}
+			if len(refusals) > 0 && pick != nil &&
+				pick.Candidate >= 0 && pick.Candidate < len(pick.Checks) && !pick.Checks[pick.Candidate].Available {
+				if effortRejectedCount == 0 && readonlyErr != nil {
+					return wire, pick, readonlyErr
+				}
 				return wire, pick, errors.Join(refusals...)
 			}
 			return wire, pick, err
@@ -657,17 +680,28 @@ func (c *Component) ResolveLaunch(ctx context.Context, req LaunchResolveReq) (as
 			rejected = make(map[int]string, pick.Of)
 		}
 		if _, alreadyRejected := rejected[pick.Candidate]; alreadyRejected {
+			if effortRejectedCount == 0 && readonlyErr != nil {
+				return wire, pick, readonlyErr
+			}
 			return wire, pick, errors.Join(refusals...)
+		}
+		if retryEffort {
+			effortRejectedCount++
+		} else if readonlyErr == nil {
+			readonlyErr = err
 		}
 		refusals = append(refusals, err)
 		rejected[pick.Candidate] = err.Error()
 		if len(rejected) >= pick.Of {
+			if effortRejectedCount == 0 && readonlyErr != nil {
+				return wire, pick, readonlyErr
+			}
 			return wire, pick, errors.Join(refusals...)
 		}
 	}
 }
 
-func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, allowTierEffortFallback bool, rejected map[int]string) (assistantwire.ResolvedLaunchWire, *TierPick, error) {
+func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, allowTierEffortFallback, hadEffortRejection bool, rejected map[int]string) (assistantwire.ResolvedLaunchWire, *TierPick, error) {
 	lang, draftIn := cmp.Or(req.Lang, c.RequestCtxLang(ctx)), req.Draft
 	targetMachine, targetDev, hasTargetDev := strings.TrimSpace(draftIn.Machine), assistantwire.Device{}, false
 	if req.Target != nil && (targetMachine == "" || req.Target.ID == targetMachine || strings.EqualFold(req.Target.Name, targetMachine)) {
@@ -996,7 +1030,7 @@ func (c *Component) resolveLaunch(ctx context.Context, req LaunchResolveReq, all
 			}),
 		}
 	}
-	if pick != nil && (effortAdjusted || len(rejected) > 0 || allowTierEffortFallback && !pick.Bypass && wire.Effort == "none" && wire.WireEffort == "") {
+	if pick != nil && (effortAdjusted || hadEffortRejection || allowTierEffortFallback && !pick.Bypass && wire.Effort == "none" && wire.WireEffort == "") {
 		pick.Tier.Effort = wire.Effort
 		if pick.Args == nil {
 			pick.Args = make(map[string]any)

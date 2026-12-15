@@ -1,6 +1,7 @@
 package inboxreconcile
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -28,12 +29,13 @@ func AppendCwdFallbackNotice(reply string, fellBack bool) string {
 	return reply + " " + InboxSuggestCwdFallbackNotice
 }
 
-// ResolveNewInboxAgentSuggestion validates/normalizes an optional new-Agent cwd and resolves an
-// optional tier preset while the inbox lock is released.
+// ResolveNewInboxAgentSuggestion validates/normalizes an optional new-Agent cwd and runs tier /
+// read-only launch preflight while the inbox lock is released.
 func ResolveNewInboxAgentSuggestion(
 	rawCwd, tier string,
+	readonly bool,
 	guardCwd func() (string, bool, error),
-	pickTier func() (string, error),
+	preflightLaunch func() (string, error),
 ) (cwd string, cwdFallback bool, resolvedTier string, err error) {
 	cwd, resolvedTier = rawCwd, tier
 	if strings.TrimSpace(rawCwd) != "" && guardCwd != nil {
@@ -42,8 +44,8 @@ func ResolveNewInboxAgentSuggestion(
 			return "", false, "", err
 		}
 	}
-	if tier != "" && pickTier != nil {
-		picked, err := pickTier()
+	if (tier != "" || readonly) && preflightLaunch != nil {
+		picked, err := preflightLaunch()
 		if err != nil {
 			return "", false, "", err
 		}
@@ -289,13 +291,18 @@ func SafeAgentConfirmErrorDetail(lang i18n.Lang, err error) string {
 	switch {
 	case errors.Is(err, db.ErrConversationDeleted):
 		return clipDiagnosticDetail(i18n.T(lang, "http-status.gone"))
-	case errors.Is(err, apierr.ErrOffline), errors.Is(err, assistantwire.ErrNoDevice):
-		return clipDiagnosticDetail(i18n.T(lang, "rpc-errors.offline"))
 	case errors.Is(err, apierr.ErrReconnecting), errors.Is(err, rpc.ErrSuspended):
 		return clipDiagnosticDetail(i18n.T(lang, "rpc-errors.reconnecting"))
-	default:
-		return ""
+	case errors.Is(err, apierr.ErrOffline), errors.Is(err, assistantwire.ErrNoDevice):
+		return clipDiagnosticDetail(i18n.T(lang, "rpc-errors.offline"))
 	}
+	var lre *assistantwire.LaunchRefusalError
+	if errors.As(err, &lre) && lre != nil {
+		if detail := safeLaunchRefusalDetail(lang, lre); detail != "" {
+			return clipDiagnosticDetail(detail)
+		}
+	}
+	return ""
 }
 
 func clipDiagnosticDetail(text string) string {
@@ -404,7 +411,17 @@ func isSafeAgentConfirmMessageKey(key string) bool {
 		default:
 			return false
 		}
-	case key == "assistant-inbox.reply_policy_blocked",
+	case key == "assistant-tasks.launcher_not_on_machine",
+		key == "assistant-tasks.launcher_kind_missing",
+		key == "assistant-tasks.launcher_companion_none",
+		key == "assistant-tasks.launcher_companion_several",
+		key == "assistant-model_profiles.err_tier_not_found",
+		key == "assistant-model_profiles.err_live_role_not_found",
+		key == "assistant-model_profiles.err_no_active_profile",
+		key == "assistant-model_profiles.err_role_readonly_write",
+		key == "assistant-model_profiles.err_role_readonly_permission",
+		key == "apierr-apierr.launcher_missing",
+		key == "assistant-inbox.reply_policy_blocked",
 		key == "assistant-inbox_agent.disabled",
 		key == "assistant-inbox_agent.never",
 		key == "inbox-errors.cannot_reply",
@@ -417,9 +434,9 @@ func isSafeAgentConfirmMessageKey(key string) bool {
 
 func isSafeDiagnosticArgKey(key string) bool {
 	switch key {
-	case "machine", "engine", "program", "agent", "launcher", "model", "runtime", "channel",
-		"preset", "requested", "ceiling", "source", "speed", "effort", "tier", "from", "to",
-		"seconds", "available", "used", "limit", "count", "max":
+	case "machine", "engine", "program", "agent", "launcher", "launchers", "kind", "model", "runtime", "channel",
+		"preset", "requested", "request", "ceiling", "source", "speed", "effort", "tier", "tiers", "profile", "mode",
+		"from", "to", "seconds", "available", "used", "limit", "count", "max":
 		return true
 	default:
 		return false
@@ -427,19 +444,23 @@ func isSafeDiagnosticArgKey(key string) bool {
 }
 
 func isSafeDiagnosticArgValue(val string) bool {
+	if strings.ContainsAny(val, "\r\n\t/\\") || hasDisallowedDiagnosticRune(val) {
+		return false
+	}
 	val = strings.TrimSpace(val)
 	if len(val) > 120 {
 		return false
 	}
-	if strings.ContainsAny(val, "\r\n\t/\\") {
-		return false
-	}
-	for _, r := range val {
-		if unicode.IsControl(r) {
-			return false
+	return !containsSensitiveDiagnosticToken(val)
+}
+
+func hasDisallowedDiagnosticRune(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
+			return true
 		}
 	}
-	return !containsSensitiveDiagnosticToken(val)
+	return false
 }
 
 func safeRPCErrorDetail(lang i18n.Lang, re *rpc.Error) string {
@@ -454,8 +475,9 @@ func safeRPCErrorDetail(lang i18n.Lang, re *rpc.Error) string {
 		return i18n.T(lang, "http-status.gone")
 	case "agent_target_unavailable":
 		return sanitizeControlledRPCMessage(re.Message)
-	case "readonly_unsupported",
-		"launcher_kind_missing",
+	case "readonly_unsupported":
+		return safeReadonlyUnsupportedDetail(lang, re)
+	case "launcher_kind_missing",
 		"launcher_incompatible",
 		"inbox_launcher_unsupported",
 		"engine_none",
@@ -485,15 +507,141 @@ func safeRPCErrorDetail(lang i18n.Lang, re *rpc.Error) string {
 	}
 }
 
-func sanitizeControlledRPCMessage(msg string) string {
-	msg = strings.TrimSpace(msg)
-	if msg == "" || len(msg) > 200 || strings.ContainsAny(msg, "\r\n\t/\\") {
+func safeReadonlyUnsupportedDetail(lang i18n.Lang, re *rpc.Error) string {
+	if re != nil && len(re.Data) > 0 {
+		var data struct {
+			Launcher  string `json:"launcher"`
+			Launchers string `json:"launchers"`
+		}
+		if json.Unmarshal(re.Data, &data) == nil {
+			if !isSafeDiagnosticArgValue(data.Launcher) || !isSafeDiagnosticArgValue(data.Launchers) {
+				return i18n.T(lang, "rpc-errors.readonly_unsupported")
+			}
+			launcher := strings.TrimSpace(data.Launcher)
+			launchers := strings.TrimSpace(data.Launchers)
+			if launchers == "—" {
+				launchers = ""
+			}
+			if launcher != "" {
+				if launchers == "" {
+					return i18n.T(lang, "assistant-inbox_chain.failed_agent_readonly_launcher", i18n.Args{
+						"launcher": launcher,
+					})
+				}
+				return i18n.T(lang, "assistant-inbox_chain.failed_agent_readonly_launcher_alternatives", i18n.Args{
+					"launcher": launcher, "launchers": launchers,
+				})
+			}
+		}
+	}
+	return i18n.T(lang, "rpc-errors.readonly_unsupported")
+}
+
+func safeLaunchRefusalDetail(lang i18n.Lang, lre *assistantwire.LaunchRefusalError) string {
+	if lre == nil {
 		return ""
 	}
-	for _, r := range msg {
-		if unicode.IsControl(r) {
-			return ""
+	if lre.Cause != nil && lre.Cause != lre {
+		if detail := SafeAgentConfirmErrorDetail(lang, lre.Cause); detail != "" {
+			return detail
 		}
+	}
+	if !isSafeLaunchRefusalCode(lre.Code) {
+		return ""
+	}
+	return sanitizeControlledLaunchMessage(lre.Message)
+}
+
+func isSafeLaunchRefusalCode(code assistantwire.LaunchFailureCode) bool {
+	switch code {
+	case assistantwire.LaunchFailModelNotFound,
+		assistantwire.LaunchFailModelAmbiguous,
+		assistantwire.LaunchFailEffortConflict,
+		assistantwire.LaunchFailEffortUnsupported,
+		assistantwire.LaunchFailCapabilityExceeded,
+		assistantwire.LaunchFailSpeedUnsupported,
+		assistantwire.LaunchFailPresetUnknown,
+		assistantwire.LaunchFailLauncherUnknown,
+		assistantwire.LaunchFailRuntimeUnavailable,
+		assistantwire.LaunchFailChannelUnavailable,
+		assistantwire.LaunchFailMachineUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+func isDeterministicLaunchRefusalCode(code assistantwire.LaunchFailureCode) bool {
+	switch code {
+	case assistantwire.LaunchFailModelNotFound,
+		assistantwire.LaunchFailModelAmbiguous,
+		assistantwire.LaunchFailEffortConflict,
+		assistantwire.LaunchFailEffortUnsupported,
+		assistantwire.LaunchFailCapabilityExceeded,
+		assistantwire.LaunchFailSpeedUnsupported,
+		assistantwire.LaunchFailPresetUnknown,
+		assistantwire.LaunchFailLauncherUnknown,
+		assistantwire.LaunchFailRuntimeUnavailable,
+		assistantwire.LaunchFailChannelUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+func sanitizeControlledLaunchMessage(msg string) string {
+	if len(msg) > 2048 || strings.ContainsAny(msg, "\r\n\t\\") || hasDisallowedDiagnosticRune(msg) {
+		return ""
+	}
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return ""
+	}
+	if containsLocalPathMarker(msg) || containsSensitiveDiagnosticToken(msg) {
+		return ""
+	}
+	return clipDiagnosticDetail(msg)
+}
+
+func containsLocalPathMarker(text string) bool {
+	lower := strings.ToLower(text)
+	for _, marker := range []string{
+		"~/", "../", "/home/", "/users/", "/tmp/", "/var/", "/opt/", "/etc/",
+		"/private/", "/root/", "/usr/", "/proc/", "/sys/", "/volumes/",
+		"/library/", "/applications/", "/srv/", "/mnt/", "/media/", "/dev/", "/run/", "file://",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	for idx := 0; idx < len(lower); {
+		off := strings.Index(lower[idx:], "//")
+		if off < 0 {
+			break
+		}
+		pos := idx + off
+		if pos == 0 || lower[pos-1] != ':' {
+			return true
+		}
+		idx = pos + 2
+	}
+	for i := 0; i+2 < len(lower); i++ {
+		if 'a' <= lower[i] && lower[i] <= 'z' && lower[i+1] == ':' && lower[i+2] == '/' {
+			if i == 0 || !isASCIIAlphaNum(lower[i-1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sanitizeControlledRPCMessage(msg string) string {
+	if strings.ContainsAny(msg, "\r\n\t/\\") || hasDisallowedDiagnosticRune(msg) {
+		return ""
+	}
+	msg = strings.TrimSpace(msg)
+	if msg == "" || len(msg) > 200 {
+		return ""
 	}
 	if containsSensitiveDiagnosticToken(msg) {
 		return ""
@@ -501,18 +649,51 @@ func sanitizeControlledRPCMessage(msg string) string {
 	return msg
 }
 
+func isASCIIAlphaNum(b byte) bool {
+	return ('a' <= b && b <= 'z') || ('0' <= b && b <= '9')
+}
+
+func containsWordPrefixedToken(lower, prefix string) bool {
+	for idx := 0; idx < len(lower); {
+		off := strings.Index(lower[idx:], prefix)
+		if off < 0 {
+			return false
+		}
+		pos := idx + off
+		if pos == 0 || !isASCIIAlphaNum(lower[pos-1]) {
+			return true
+		}
+		idx = pos + 1
+	}
+	return false
+}
+
 func containsSensitiveDiagnosticToken(text string) bool {
 	lower := strings.ToLower(text)
+	for _, prefix := range []string{"sk-", "xox", "akia", "aiza"} {
+		if containsWordPrefixedToken(lower, prefix) {
+			return true
+		}
+	}
 	for _, marker := range []string{
-		"bearer ", "sk-", "ghp_", "github_pat_", "xox", "akia",
-		"token=", "password=", "passwd=", "secret=", "api_key=", "apikey=",
-		"authorization:", "-----begin", "stderr", "stack trace", "panic:",
+		"bearer ", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-",
+		"token=", "token:", "password=", "password:", "passwd=", "passwd:",
+		"secret=", "secret:", "api_key=", "api_key:", "apikey=", "apikey:",
+		"x-api-key", "cookie=", "cookie:", "authorization:", "authorization=",
+		"-----begin", "stderr", "stack trace", "panic:",
 	} {
 		if strings.Contains(lower, marker) {
 			return true
 		}
 	}
 	return false
+}
+
+func isTransportSentinelError(err error) bool {
+	return errors.Is(err, apierr.ErrOffline) ||
+		errors.Is(err, apierr.ErrReconnecting) ||
+		errors.Is(err, rpc.ErrSuspended) ||
+		errors.Is(err, assistantwire.ErrNoDevice)
 }
 
 // classifyDeterministicWorkspaceError maps deterministic workspace/directory refusal errors from
@@ -535,6 +716,10 @@ func classifyDeterministicWorkspaceError(err error) (status int, code, key strin
 	if errors.As(err, &re) && re != nil && re.Code == "agent_assistant_workspace" {
 		return http.StatusConflict, "agent_assistant_workspace", "rpc-errors.agent_assistant_workspace", true, true
 	}
+	var lre *assistantwire.LaunchRefusalError
+	if !isTransportSentinelError(err) && errors.As(err, &lre) && lre != nil && isDeterministicLaunchRefusalCode(lre.Code) {
+		return http.StatusConflict, string(lre.Code), "", true, true
+	}
 	return 0, "", "", false, false
 }
 
@@ -553,9 +738,16 @@ func WriteSuggestionRouteError(
 		apierr.Write(w, status, err)
 		return true
 	}
+	lang := i18n.OfWriter(w)
 	msg := err.Error()
+	var lre *assistantwire.LaunchRefusalError
 	if key != "" {
-		msg = i18n.T(i18n.OfWriter(w), key)
+		msg = i18n.T(lang, key)
+	} else if errors.As(err, &lre) && lre != nil {
+		msg = SafeAgentConfirmErrorDetail(lang, err)
+		if msg == "" {
+			msg = i18n.T(lang, "assistant-inbox_chain.failed_agent")
+		}
 	}
 	body := map[string]any{"code": code, "error": msg}
 	if structured {

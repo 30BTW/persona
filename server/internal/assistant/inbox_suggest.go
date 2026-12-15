@@ -15,7 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
@@ -419,20 +418,20 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			b.mu.Unlock()
 			return "", nil, nil, false, false, nil, errSuggestion{"the linked Agent is no longer on this inbox item: omit session to start a new Agent"}
 		}
-	} else if in.Kind == SuggestAgent && (in.Tier != "" || strings.TrimSpace(in.Cwd) != "") {
+	} else if in.Kind == SuggestAgent && (in.Tier != "" || strings.TrimSpace(in.Cwd) != "" || in.Readonly) {
 		itemID := it.ID
 		b.mu.Unlock()
 		var err error
-		in.Cwd, cwdFallback, resolvedTier, err = inboxreconcile.ResolveNewInboxAgentSuggestion(in.Cwd, in.Tier,
+		in.Cwd, cwdFallback, resolvedTier, err = inboxreconcile.ResolveNewInboxAgentSuggestion(in.Cwd, in.Tier, in.Readonly,
 			func() (string, bool, error) {
 				return guardInboxAgentCwd(ctx, s, sessionID, in.Machine, in.Cwd, "", true)
 			},
 			func() (string, error) {
-				m, _ := s.machineByName(ctx, in.Machine)
-				pick, err := s.models().PickTierCandidate(ctx, in.Tier, models.TierFacts{
-					Machine: m.ID, Model: in.Model, TaskDispatch: s.collaborationRolesEnabled(ctx),
-				})
-				return pick.Name, err
+				callerSpace := ""
+				if sessionID != "" && s.settings(ctx).Main != sessionID {
+					callerSpace, _ = s.selfSpace(ctx, sessionID)
+				}
+				return s.models().PreflightInboxAgent(ctx, in.Machine, in.Tier, in.Model, in.Readonly, callerSpace, s.callerDirection(ctx, sessionID))
 			})
 		if err != nil {
 			return "", nil, nil, false, false, nil, errSuggestion{err.Error()}
