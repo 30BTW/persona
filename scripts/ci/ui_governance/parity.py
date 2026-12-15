@@ -31,8 +31,6 @@ HARMONY_SECONDARY = HARMONY + "SecondaryPlacements.ts"
 SOURCES = {BEHAVIOR, WEB, WEB_LEGACY, WEB_SIDEBAR, NAV_PREFS,
            APPLE_HEADER, APPLE_ACTIONS, APPLE_PROCESS, APPLE_SECONDARY, *APPLE_READERS.values(),
            ANDROID_HEADER, ANDROID_ACTIONS, ANDROID_SECONDARY, HARMONY_CHAT, HARMONY_SECONDARY}
-HOSTS = ("web", "ios", "macos", "android", "harmony")
-SCOPES = tuple((host, size) for host in HOSTS for size in ("compact", "regular") if (host, size) != ("macos", "compact"))
 VISIBILITIES = ("hidden", "more", "pinned")
 STRING = r'''["']([^"']+)["']'''
 VALUE = r'''(?:["'][\w./-]+["']|\w+)'''
@@ -240,11 +238,18 @@ def server_projection(sources):
     """Scope.layers and combine overlay bindings and visibility independently, never union host lists."""
     bindings, defaults = defaultdict(dict), defaultdict(dict)
     pairs = set()
+    clients = {host for host, _ in SCOPES}
+    layers = {"global", *(size for _, size in SCOPES), *(f"{h}:{s}" for h, s in SCOPES)}
     for scope, region, entries in public_catalog(sources):
+        if scope not in layers:
+            raise PlacementError(f"{CATALOG}: no client reader for scope {scope}")
         for entry, hosts, default in entries:
             if region.startswith("core/") and entry.startswith("core/"):
                 pairs.add((region, entry))
                 if hosts is not None:
+                    unknown = set(hosts) - clients
+                    if unknown:
+                        raise PlacementError(f"{CATALOG}: no client reader for {sorted(unknown)}")
                     bindings[scope][region, entry] = hosts
                 if default is not None:
                     defaults[scope][region, entry] = default
@@ -576,17 +581,22 @@ def check_behavior(fixture, scopes):
             "missing independent sidebar mask, protected Settings or legacy write")
 
 
+# A device joins parity only with its own declaration reader. Static-only slots
+# (for instance a system menu) need no invented Go placement scope.
+SIZES = ("compact", "regular")
+SCOPES = {
+    **{("web", size): lambda files, host, size: web_runtime(files, size) for size in SIZES},
+    **{("ios", size): apple_registry for size in SIZES},
+    ("macos", "regular"): apple_registry,
+    **{("android", size): lambda files, host, size: android_registry(files) for size in SIZES},
+    **{("harmony", size): lambda files, host, size: harmony_registry(files, size) for size in SIZES},
+}
+
+
 def client_projection(sources, problems):
     clients = {}
-    for host, size in SCOPES:
-        if host == "web":
-            declarations = web_runtime(sources, size)
-        elif host in APPLE_READERS:
-            declarations = apple_registry(sources, host, size)
-        elif host == "android":
-            declarations = android_registry(sources)
-        else:
-            declarations = harmony_registry(sources, size)
+    for (host, size), reader in SCOPES.items():
+        declarations = reader(sources, host, size)
         for region, entry, default in declarations:
             if region.startswith("core/") and entry.startswith("core/"):
                 clients[Key(region, entry, host, size)] = default
@@ -610,7 +620,9 @@ def host_protections(sources, projection, problems):
     if not re.search(r"\baccess\s*:\s*['\"]host_protected['\"]", helper):
         problems.append(f"{WEB}: protected surfaces must retain host protection")
         surfaces = []
-    for size in ("compact", "regular"):
+    for host, size in SCOPES:
+        if host != "web":
+            continue
         projection[Key("core/navigation.sidebar", "settings", "web", size)] = Default(True, None, protected)
         for region in surfaces:
             projection[Key(region, "", "web", size)] = Default(True, None, True)

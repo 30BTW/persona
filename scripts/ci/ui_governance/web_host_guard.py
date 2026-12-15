@@ -24,7 +24,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import ui_placement_parity as parity
-from ui_governance import slots
+from ui_governance import discovery, slots
 from ui_governance.lexical import source_without_comments
 
 
@@ -44,6 +44,8 @@ class Entry:
     line: int = field(compare=False)
     registered: bool = field(default=False, compare=False)
     hint: str = field(default="", compare=False)
+    target: str = ""
+    condition: str = ""
 
 
 def violations(before, after):
@@ -54,12 +56,19 @@ def violations(before, after):
     failures = []
     for entry, count in (head - base).items():
         if entry.guarded:
-            count -= removed[replace(entry, guarded=False)]
+            for old in removed:
+                if not count:
+                    break
+                if (entry == replace(old, guarded=True, condition=entry.condition) and
+                        (not old.guarded or old.condition and set(old.condition.split(" && ")).issubset(entry.condition.split(" && ")))):
+                    used = min(count, removed[old])
+                    removed[old] -= used
+                    count -= used
         if entry.registered and entry.identity not in offered:
             count -= 1
             offered.add(entry.identity)
         if count > 0:
-            description = f"{entry.identity} {entry.hint}".strip()
+            description = f"{entry.identity} {entry.target} {entry.hint}".strip()
             failures.append(f"{entry.path}:{entry.line}: {entry.surface}: {count} new "
                             f"{'conditional' if entry.guarded else 'permanent'} {description}. "
                             "Use the registered placement for this slot.")
@@ -117,13 +126,13 @@ def locked_parser(change, config):
 @contextmanager
 def parser(compiler=TYPESCRIPT, version="", config=None):
     """One trusted TypeScript process for both trees; never execute code from either tree."""
-    config = config or slots.local().web
+    config = slots.local().web if config is None else config
     with subprocess.Popen(["node", str(PARSER), str(compiler), version], cwd=PARSER.parent,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as process:
         @lru_cache(maxsize=None)
-        def parse(path, text):
-            request = {"config": config, "files": {path: text}}
+        def parse(path, text, optional=False):
+            request = {"config": config, "files": {path: text}, "optional": optional}
             print(json.dumps(request), file=process.stdin, flush=True)
             response = process.stdout.readline()
             if not response:
@@ -189,9 +198,9 @@ def relevant(before, changed, config):
     return False
 
 
-def snapshot(read, parse, touched=(), config=None):
+def snapshot(read, parse, touched=(), config=None, optional=False):
     """Keep existing prop suppliers as roots for child-only edits and discover new callers in the diff."""
-    config = config or slots.local().web
+    config = slots.local().web if config is None else config
     host = config["container"]["path"]
     bindings = config["bindings"]
     callers = set(config["builders"]["callers"]) | {path for path in touched if caller_path(path)}
@@ -273,7 +282,10 @@ def snapshot(read, parse, touched=(), config=None):
                     surface += " from " + caller
                 if owner:
                     surface += " via " + owner
-                entries.append(Entry(surface, identity, guarded, path, mount["line"], bool(registered), mount.get("hint", "")))
+                target = mount.get("target", "")
+                if not discovery.atomic(target or name):
+                    entries.append(Entry(surface, identity, guarded, path, mount["line"], bool(registered),
+                                         mount.get("hint", ""), target, mount.get("condition", "") if name != bindings["menu"] else ""))
             if child:
                 child_path, child_module, symbol = child
                 edge = (child_path, symbol)
@@ -294,6 +306,8 @@ def snapshot(read, parse, touched=(), config=None):
         if renderer:
             for name in names:
                 components = renderer[1]["components"]
+                if optional and name not in components:
+                    continue
                 if name not in components:
                     raise ValueError(f"{path}: missing slot renderer {name}")
                 visit(*renderer, components[name], owner=name)
@@ -309,6 +323,92 @@ def snapshot(read, parse, touched=(), config=None):
     return entries
 
 
+# Avoid starting Node for copy, model-only files and plain layout changes. The
+# parser decides whether a signal is real and compares both complete blobs.
+JSX = re.compile(rb"<(?:[A-Z]|button\b|option\b|a\b|input\b)")
+SIGNAL = re.compile(rb"on(?:Click|Select|Press)|\b(?:click|role|action|run|command)\s*[:(]|"
+                    rb"contextMenus|addEventListener|createElement|\.concat\(|\.visibility\s*[!=]=|"
+                    rb"\b(?:clients|hosts|surfaces|positions|formFactors|platforms)\s*:\s*\[|"
+                    rb"\.\.\.(?:ordered|sorted)|\.(?:push|unshift)\(|"
+                    rb"(?i:actions?|tools?|buttons?|filters?|options?|tabs?|shortcuts?|menus?|commands?|categories|"
+                    rb"badges?|features?|toolbar|overflow|items|out)\s*(?:[=:]\s*\[|\.(?:push|concat|unshift|filter))")
+
+
+def signals(path, data):
+    return data and (SIGNAL.search(data) or path.endswith((".jsx", ".tsx")) and JSX.search(data))
+
+
+def page_entries(files, parse, owners, catalog, read=None, previous=None):
+    """Unregistered siblings still count when one slot in the file is registered."""
+    summaries = {path: parse(path, text) for path, text in files.items()}
+    entries, filters = [], Counter()
+    # Attribute a direct extraction to its sole caller, so moving a button
+    # across a file boundary cannot pay for a second mount or a different target.
+    mounts = {}
+    for path, module in summaries.items():
+        for item in module["entries"]:
+            local = item["local"]
+            if local in module["imports"]:
+                specifier, _ = module["imports"][local]
+                paths = candidates(path, specifier)
+                child = next((p for p in paths if p in summaries), None)
+                if child and child != path:
+                    mounts.setdefault(child, []).append((path, item))
+
+    extracted = {child: refs[0] for child, refs in mounts.items()
+                 if len(refs) == 1 and summaries[child]["entries"]}
+    for path, module in summaries.items():
+        existing = Counter()
+        if previous and path in previous:
+            prior = parse(path, previous[path])
+            existing.update((item["local"], tuple(prior["imports"].get(item["local"], ())), item["condition"])
+                            for item in prior["entries"] if item["kind"] == "mount")
+        filters.update((path, value) for value in module["filters"])
+        for item in module["entries"]:
+            kind, local, target = item["kind"], item["local"], item["target"]
+            if discovery.atomic(target or kind):
+                continue
+            if local in module["imports"]:
+                specifier, symbol = module["imports"][local]
+                paths = candidates(path, specifier)
+                if any(p in extracted and extracted[p][1] is item for p in paths):
+                    continue
+                if kind == "mount":
+                    if any(owners.internal(p) for p in paths):
+                        kind = "external " + local
+                    elif any(p in catalog.roles for p in paths):
+                        kind = "slot " + local
+                    elif read and paths:
+                        # Only follow newly mounted direct imports, never a project-wide graph.
+                        key = local, (specifier, symbol), item["condition"]
+                        if existing[key]:
+                            existing[key] -= 1
+                            continue
+                        child = next(iter(read(paths).items()), None)
+                        if not child:
+                            continue
+                        child_module = parse(*child)
+                        exported = child_module["exports"].get(symbol, (None, symbol))[1]
+                        if not any(e["owner"] == exported and e["kind"] != "mount" and
+                                   not discovery.atomic(e["target"] or e["kind"]) for e in child_module["entries"]):
+                            continue
+                        kind = "control " + local
+                    else:
+                        continue
+                if symbol == "default":
+                    kind = specifier
+            elif kind == "mount":
+                if not any(e["owner"] == local and e["kind"] != "mount" for e in module["entries"]):
+                    continue
+                kind = "control " + local
+            owner, mount = extracted.get(path, (path, {}))
+            condition = " && ".join(filter(None, [mount.get("condition"), item["condition"]]))
+            label = " ".join(filter(None, (kind, item["id"], target, item["position"])))
+            surface = catalog.location(path, item["owner"]) or "Core UI in " + owner
+            entries.append(Entry(surface, label, bool(condition), path, item["line"], condition=condition))
+    return entries, filters
+
+
 def compare(base, head):
     """Compare two in-memory path-to-source mappings."""
     with parser() as parse:
@@ -316,10 +416,10 @@ def compare(base, head):
         return violations(snapshot(lambda requested: base, parse, paths), snapshot(lambda requested: head, parse, paths))
 
 
-def check(change, config):
+def check(change, config, discover=(), owners=None, catalog=None, *, exact=True, extended=False):
     """Read just the two reachable graphs. A child-only edit can affect an unchanged host."""
     touched = set(change.touched)
-    if touched and not any(path.startswith("web/src/") and path.endswith(EXTENSIONS) for path in touched):
+    if not discover and not any(caller_path(path) or path.endswith(".ts") for path in touched):
         return []
 
     def read(paths, merged=False):
@@ -336,9 +436,20 @@ def check(change, config):
         return texts
 
     with locked_parser(change, config) as parse:
-        before = snapshot(read, parse, touched, config)
-        after = snapshot(lambda paths: read(paths, merged=True), parse, touched, config)
-        return violations(before, after)
+        failures = []
+        if exact:
+            original = (lambda p, t: parse(p, t, True)) if extended else parse
+            before = snapshot(read, original, touched, config, optional=extended)
+            after = snapshot(lambda paths: read(paths, merged=True), parse, touched, config)
+            failures.extend(violations(before, after))
+        if discover:
+            prior = read(discover)
+            old, filters = page_entries(prior, parse, owners, catalog)
+            new, kept = page_entries(read(discover, merged=True), parse, owners, catalog,
+                                     lambda paths: read(paths, merged=True), prior)
+            failures.extend(violations(old, new))
+            failures.extend(f"{path}: lost action visibility filter {value[:80]}" for path, value in filters - kept)
+        return failures
 
 
 def main():

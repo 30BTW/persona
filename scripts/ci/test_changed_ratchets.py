@@ -24,7 +24,7 @@ import sleep_ratchet  # noqa: E402
 import ui_placement_ratchet as placement
 import web_font_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
-from ui_governance import native_host_guard as native, registry, slots, web_host_guard as web
+from ui_governance import discovery, native_host_guard as native, registry, slots, web_host_guard as web
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
 import host_bash  # noqa: E402
@@ -52,7 +52,7 @@ def go(first, second=0, note=False):
 def tsx(sizes):
     """A web component with that many hard-coded px font sizes."""
     spans = "".join("    <span className=\"text-[13px]\">a</span>\n" for _ in range(sizes))
-    return "export function Demo() {\n  return (\n" + spans + "  );\n}\n"
+    return "export function Demo() {\n  return (<>\n" + spans + "  </>);\n}\n"
 
 
 class RepositoryCase(unittest.TestCase):
@@ -68,6 +68,8 @@ class RepositoryCase(unittest.TestCase):
         self.write(WEB, tsx(2))
         self.write(placement.BASELINE_REL, "{}")
         self.write(slots.PATH, (ROOT / slots.PATH).read_text(encoding="utf-8"))
+        for path in (discovery.CLASSIFICATION, web.LOCK):
+            self.write(path, (ROOT / path).read_text(encoding="utf-8"))
         self.baselines(sleeps={GO: 1}, fonts={WEB: 2})
         self.commit("main")
         self.git("checkout", "-q", "-b", "change")
@@ -949,13 +951,92 @@ class CoreUIGovernanceTests(CommandCase):
         self.write(HEADER_PATH, source)
         self.write(web.LOCK, (ROOT / web.LOCK).read_text(encoding="utf-8"))
 
-    def test_unrelated_components_need_neither_host_guard_nor_typescript(self):
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_client_specific_and_unregistered_entries_in_a_sparse_merge(self):
+        paths = {
+            "desktop/src/tray-menu.ts": 'const menu = [{label: name, click: run.details}]',
+            "browser-extension/background.js": 'chrome.contextMenus.create({id: "export", title: label})',
+            "browser-extension/popup.html": '<button id="export">Export</button>',
+            "browser-extension/manifest.json": '{"commands":{"export":{}}}',
+            "apple/PersonaWatch/WatchView.swift": 'Button(action: export) { Text(label) }',
+            "apple/Vision/Panel.swift": 'Toggle("Monitor", isOn: $monitor)',
+            "apple/PersonaWidgets/Quick.swift": 'Link(destination: dashboard) { Text(label) }',
+            "apple/PersonaLink/App/Menu.swift": 'Button(intent: ShareIntent()) {}',
+            "android/spacepro/src/main/kotlin/Panel.kt": 'Switch(checked, onCheckedChange = setMode)',
+            "web/src/views/extensions/New.tsx": 'export const More = () => <FeatureBadge />',
+            "web/src/views/chat/Extra.tsx": 'export const Extra = () => <button onClick={run} />',
+            "web/src/views/chat/UnregisteredToggle.tsx": (ROOT / "web/src/views/chat/FollowUpModeToggle.tsx").read_text(),
+            "web/src/views/chat/Tools.tsx": 'import {Panel} from "../settings/Panel"; const View = () => <Panel />',
+            "web/src/views/chat/Side.tsx": 'import {Panel} from "../../modules/voice/Panel"; const View = () => <Panel />',
+        }
+        for path, text in paths.items():
+            self.write(path, text)
+        self.write(discovery.CLASSIFICATION, "module voice\nweb web/src/views/extensions voice\n")
+        self.commit("Introduce unregistered entries and attempt a same-change reclassification")
+        self.git("sparse-checkout", "set", "--no-cone", "/scripts/ci/")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertIn(path, error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_importing_an_existing_button_into_a_new_surface(self):
+        self.on_main(lambda: self.write(NEW_WEB, "export function Tools() { return <button onClick={launch} /> }"))
+        self.git("merge", "-q", "main")
+        self.write(WEB, 'import {Tools as Panel} from "./DemoPart"; export const Page = () => <Panel />')
+        self.commit("Mount an existing control under a local alias")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn("Panel", error)
+
+    def test_ownership_and_test_sources_are_not_blanket_core(self):
+        modules = sorted(p.name for p in (ROOT / "web/src/modules").iterdir() if p.is_dir())
+        self.assertGreaterEqual(len(modules), 11)
+        for name in modules:
+            self.write(f"web/src/modules/{name}/pages/Panel.tsx", "<FeatureButton />")
+        for directory in ("Views/Knowledge", "Glasses", "Recording", "Voice"):
+            self.write(f"apple/Persona/{directory}/Detail/View.swift", 'Button(action: inspect) {}')
+        for path in ("web/src/views/settings/General.tsx", "web/src/views/settings-v2/AutomationPage.tsx",
+                     "web/src/views/settings/Labs.tsx", "web/src/views/chat/Composer.test.tsx"):
+            self.write(path, "<FeatureButton />")
+        self.write("apple/PersonaTests/Test.swift", 'Button(action: inspect) {}')
+        self.write("android/module/voice/src/main/kotlin/Controls.kt", 'IconButton(onClick = inspect) {}')
+        self.commit("Keep module and settings internals private to their owners")
+        self.assertEqual(self.ui()[0], 0)
+
+    def test_candidate_only_native_slot_is_checked_on_its_first_merge(self):
+        path = "apple/Persona/Voice/Toolbar.swift"
+        data = json.loads((ROOT / slots.PATH).read_text())
+        data["slots"] = [dict(client="watchos", surface="share", adapter="swift",
+                              binding={path: {"builders": ["shareMenu"]}})]
+        self.write(slots.PATH, json.dumps(data))
+        self.write(path, "func shareMenu() { Button(action: share) {} }")
+        self.commit("Register and mount a shared action from an optional module")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn("shareMenu", error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_candidate_only_web_builder_uses_both_trees(self):
+        self.on_main(self.seed_header)
+        self.git("merge", "-q", "main")
+        path = "web/src/modules/voice/Tools.tsx"
+        data = json.loads((ROOT / slots.PATH).read_text())
+        data["web"]["builders"]["arrays"][path] = {"tools": "rows"}
+        self.write(slots.PATH, json.dumps(data))
+        self.write(path, 'function tools() { const rows = [{key:"extra", onSelect: launch}]; return rows; }')
+        self.commit("Add a new public action builder and register it together")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn("extra", error)
+
+    def test_unrelated_components_need_no_typescript(self):
         self.write("web/src/views/chat/Preview.tsx", 'export const Preview = () => <span>ChatView</span>;')
         self.write("docs/example.md", "A guide")
         self.write("android/feature/example/Example.kt", "fun example() {}")
         self.commit("Unrelated files")
         with mock.patch.object(web, "check", side_effect=AssertionError("Web host")), \
-                mock.patch.object(native, "check", side_effect=AssertionError("native host")), \
                 mock.patch.dict(os.environ, PERSONA_UI_TYPESCRIPT="/missing", PERSONA_UI_FETCH_TYPESCRIPT="1"):
             started = time.monotonic()
             self.assertEqual(self.ui()[0], 0)
@@ -1044,7 +1125,7 @@ class CoreUIGovernanceTests(CommandCase):
         self.assertIn("NewAction", error)
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
-    def test_header_edits_and_contextual_jump_31265_pass_but_a_lost_anchor_does_not(self):
+    def test_contextual_jump_outside_header_and_lost_anchor_are_detected(self):
         source = (ROOT / HEADER_PATH).read_text(encoding="utf-8")
         self.on_main(lambda: self.seed_header(source))
         self.git("merge", "-q", "main")
@@ -1054,7 +1135,8 @@ class CoreUIGovernanceTests(CommandCase):
                        'onClick={readNow}', 'onClick={() => { log(); readNow(); }}'))
         self.commit("Reformat and edit an action, add a contextual jump outside the header")
         code, _, error = self.ui()
-        self.assertEqual(code, 0, error)
+        self.assertEqual(code, 1, error)
+        self.assertIn("onOpen", error)
         self.write(HEADER_PATH, 'function Header() { return null; }')
         self.commit("Drop the header anchor")
         code, _, error = self.ui()
@@ -1086,7 +1168,9 @@ class CoreUIGovernanceTests(CommandCase):
                    '\n@Builder approval() { if (this.canClarify()) Button(label).onClick(ask) }')
         self.commit("Reformat callbacks and add contextual actions outside native headers")
         code, _, error = self.ui()
-        self.assertEqual(code, 0, error)
+        self.assertEqual(code, 1, error)
+        self.assertIn("check", error)
+        self.assertIn("ask", error)
         for path, (wrapper, action, _) in hosts.items():
             self.write(path, wrapper % (action + '\n' + action))
         self.commit("Duplicate an unregistered button on each platform")
@@ -1171,7 +1255,7 @@ class CoreUIGovernanceTests(CommandCase):
             source = (ROOT / path).read_text(encoding="utf-8")
             self.assertIn(old, source)
             self.write(path, source.replace(old, new, 1))
-        self.write(WEB, "const view = <><button /><IconButton /></>;")
+        self.write(WEB, "const view = <span>Edited</span>;")
         self.commit("Edit page content and experiment declarations")
         for result in (self.ui(), self.run_main("--head", "change")):
             self.assertEqual(result[0], 0, result)
@@ -1463,14 +1547,16 @@ class CoreUIGovernanceTests(CommandCase):
             self.write(web.LOCK, '{"candidate": "not trusted"}')
             self.edit("web/package.json", '"scripts": {', '"scripts": {"preinstall": "exit 72",')
             self.write(HEADER_PATH, HEADER.replace(ANCHOR, ANCHOR + '<Suspense><ChatWidthToggle /></Suspense>'))
+            self.write(NEW_WEB, "<IconButton />;\n")
+            self.write(WEB, "const view = <button />;\n")
         self.edit(registry.COMPAT, 'preferences: [', 'preferences: ["unregistered", ')
-        self.write(NEW_WEB, "<IconButton />;\n")
-        self.write(WEB, "const view = <button />;\n")
         self.commit("Try to approve a new control with the candidate checker")
         self.git("checkout", "-q", "main")
         self.git("merge", "-q", "--no-ff", "-m", "Synthetic merge", "change")
         unrelated = [self.git("rev-parse", "HEAD:" + path) for path in
-                     ("unrelated.bin", "web/src/untouched.ts", "web/index.html", "web/src/views/CompareRuns.tsx", web.LOCK)]
+                     ("unrelated.bin", "web/src/untouched.ts", "web/index.html", "web/src/views/CompareRuns.tsx")]
+        if not web_mount:
+            unrelated.append(self.git("rev-parse", "HEAD:" + web.LOCK))
         result = self.run_sparse_workflow(self.git("rev-parse", "change"), web_mount, unrelated)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertNotIn("raw/<button>", result.stderr)
@@ -1478,6 +1564,8 @@ class CoreUIGovernanceTests(CommandCase):
         self.assertIn(native.INDEX, result.stderr)
         if web_mount:
             self.assertIn("ChatWidthToggle", result.stderr)
+            self.assertIn(NEW_WEB, result.stderr)
+            self.assertIn(WEB, result.stderr)
 
     def run_sparse_workflow(self, pr_head, web_mount=False, unrelated=()):
         import yaml

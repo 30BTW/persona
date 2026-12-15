@@ -26,11 +26,27 @@ for a missing main verifier. Other repositories retain their configured verifica
 
 ## Persona Core UI review
 
-Use `docs/architecture/core-ui-governance.md` from the trusted checkout. Compare what users can reach through
-each shared shell container, its action builders and the final bindings, including More and older-hub fallbacks.
-Exclude page content, dialogs, forms and the internal views of optional modules, plugins and extensions. Check
-their launchers in shared slots. New optional entries start `hidden` in every supported scope. Preserve existing
-choices and protected paths. Cite a new effect on a changed line. Copy edits and equivalent refactors are safe.
+Use `docs/architecture/core-ui-governance.md` from the trusted checkout. Name the audience and compare what
+the same person can reach after upgrading. Review every new Core entry, including page, card, conditional,
+system and single-client actions. Apply only these exclusions.
+
+- Ordinary Settings rows and Labs internals. Top-level Settings categories remain governed.
+- Plugin, extension and optional module business internals as established by `schema/module-classification.txt`.
+  The Web extensions view is Core. Check all launchers supplied to Core shells and attachments.
+- Atomic confirm, cancel, close, form input, expand or collapse, plain copy, Back and Retry.
+- Pure copy, color, icon or accessibility edits and equivalent refactors.
+- Required Send, Stop, approval, pairing, recovery and Settings access. Verify they remain reachable.
+
+Check both layers. Follow client, surface, adapter and binding in the base and candidate `slots.json` through
+containers, builders and final renderers. Then inspect unregistered additions, including new components,
+imports, menu arrays, conditional pushes, filters, badges and changes to visibility or target. Check More,
+post-sort additions and old-hub paths. Use zero historical control exemptions. Preserve existing choices
+and require hidden defaults or explicit opt-in for new optional entries in every applicable scope. Verify
+the existing Go projections and native or host authorities. Reject parallel configuration state.
+
+Require source mutations for a new entry and a bypass plus a harmless control. Verify the trusted
+`changed_ratchets.py --ui-only` result for the reviewed base and head. Cite an actual new effect on a
+changed line and describe any runtime path the static check cannot establish.
 
 ## Default behavior
 

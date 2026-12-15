@@ -71,7 +71,7 @@ import everyday_copy_ratchet  # noqa: E402
 import docs_english_ratchet  # noqa: E402
 import wire_types_ratchet  # noqa: E402
 import ui_placement_ratchet as placement
-from ui_governance import native_host_guard, policy, registry, slots, web_host_guard
+from ui_governance import discovery, native_host_guard, policy, registry, slots, web_host_guard
 
 GIT_TIMEOUT = 120  # seconds for one git command; a large change lists and reads its files in a few
 LS_TREE_CHUNK = 500  # paths per git ls-tree call, well under any command-line limit
@@ -80,7 +80,7 @@ UI_GUARDS = {"scripts/ci/changed_ratchets.py", "scripts/ci/ui_placement_ratchet.
              "scripts/ci/ratchet_base.py", "scripts/ci/guards.sh", "scripts/hooks/merge-pr.sh",
              "scripts/operations/pr_watch_verify.py", ".github/workflows/ui-governance.yml"}
 UI_GUARDS.update("scripts/ci/ui_governance/" + name for name in (
-    "lexical.py", "native_host_guard.py", "parity.py", "policy.py", "ratchet.py", "registry.py", "slots.py",
+    "discovery.py", "lexical.py", "native_host_guard.py", "parity.py", "policy.py", "ratchet.py", "registry.py", "slots.py",
     "web_ast.mjs", "web_host_guard.py"))
 
 
@@ -413,34 +413,57 @@ def ui_registry_failures(change, before, changed):
 def ui_governance_failures(change):
     failures, notes = ui_placement_failures(change)
     web = {path for path in change.touched if path.startswith("web/src/")}
-    changed = ui_merged(change, web) if web else {}
-    before = change.repo.blobs(change.base, web) if web else {}
-    failures.extend(ui_registry_failures(change, before, changed))
-    if not (web or slots.PATH in change.touched or
-            any(p.startswith(("apple/", "android/", "harmony/")) for p in change.touched)):
+    clients = {path for path in change.touched if discovery.production(path)}
+    paths = web | clients
+    changed = ui_merged(change, paths) if paths else {}
+    before = change.repo.blobs(change.base, paths) if paths else {}
+    failures.extend(ui_registry_failures(change, before, {p: changed[p] for p in web}))
+    if not clients and slots.PATH not in change.touched:
         return failures, notes
     try:
-        # The trusted checkout may contain only scripts/ci. Read the catalog from the same Git base.
-        original = change.repo.blobs(change.base, [slots.PATH]).get(slots.PATH)
+        # The workflow checks a sparse merge tree. Read policy data from the
+        # trusted Git base so changing ownership cannot exempt the same diff.
+        inputs = change.repo.blobs(change.base, [slots.PATH, discovery.CLASSIFICATION])
+        owners = discovery.Ownership(inputs.get(discovery.CLASSIFICATION, b"").decode())
+        original = inputs.get(slots.PATH)
+        candidate = ui_merged(change, [slots.PATH])[slots.PATH] if slots.PATH in change.touched else None
+        catalogs = []
+        if original:
+            catalogs.append(slots.Catalog(original))
         if slots.PATH in change.touched:
-            candidate = ui_merged(change, [slots.PATH])[slots.PATH]
             if candidate is None:
                 failures.append(f"{slots.PATH}: cannot remove the shared slot catalog")
             else:
-                # Only the change introducing the catalog has no prior declarations.
-                if original is None:
-                    original = candidate
-                failures.extend(slots.Catalog(original).losses(slots.Catalog(candidate)))
-        if not original:
+                catalogs.append(slots.Catalog(candidate))
+                if original:
+                    failures.extend(catalogs[0].losses(catalogs[1]))
+        if not catalogs:
             raise CheckError(f"{slots.PATH}: missing base catalog; restore it and retry")
-        catalog = slots.Catalog(original)
-        if catalog.native_paths.intersection(change.touched):
-            failures.extend(native_host_guard.check(change, catalog))
-        if changed and web_host_guard.relevant(before, changed, catalog.web):
-            failures.extend(web_host_guard.check(change, catalog.web))
+
+        # Check both graphs against the same pair of snapshots. A PR cannot
+        # erase a boundary or defer enforcement of a new one to the next PR.
+        core = {path for path in clients if not owners.internal(path)}
+        for i, catalog in enumerate(catalogs):
+            covered = catalog.roles.keys() & set(change.touched)
+            targets = covered | (core if i == len(catalogs) - 1 else set())
+            native = {p for p in targets if slots.native_source(p)}
+            if native or catalog.native_paths.intersection(change.touched):
+                failures.extend(native_host_guard.check(change, catalog, native))
+            scripts = {p for p in targets if p.endswith(discovery.SCRIPTS) and not slots.native_source(p) and
+                       p not in (registry.COMPAT, registry.SETTINGS) and
+                       (p in covered or web_host_guard.signals(p, before.get(p)) or web_host_guard.signals(p, changed.get(p)))}
+            exact = catalog.web and web_host_guard.relevant(before, changed, catalog.web)
+            if scripts or exact:
+                failures.extend(web_host_guard.check(change, catalog.web or {}, scripts, owners, catalog,
+                                                     exact=exact, extended=bool(i)))
+        for path in sorted(core):
+            if path.endswith((".html", ".xml", ".json")):
+                old = discovery.system_entries(path, before.get(path, b"").decode())
+                new = discovery.system_entries(path, (changed[path] or b"").decode())
+                failures.extend(f"{path}: new system entry {entry}" for entry in new - old)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise CheckError(f"Core UI Governance: cannot verify hosts ({error}); correct the inputs and retry") from error
-    return failures, notes
+    return list(dict.fromkeys(failures)), notes
 
 
 def ui_parity_failures(change):

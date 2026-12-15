@@ -9,7 +9,7 @@ from collections import Counter
 from functools import lru_cache
 import re
 
-from . import parity, slots
+from . import discovery, parity, slots
 from .lexical import closing_tokens, literal
 
 
@@ -220,7 +220,10 @@ def control(source, index):
     if words[start:start + 2] == ['(', '{']:
         fields.update(source.fields(start + 1))
     name = identity(fields.get('identity') or fields.get('id') or fields.get('value') or [])
-    target = fields.get('onClick') or fields.get('action') or []
+    target = (fields.get('onClick') or fields.get('action') or fields.get('onCheckedChange') or
+              fields.get('isOn') or fields.get('destination') or fields.get('intent') or [])
+    if not target and words[index] in ('Button', 'onTapGesture', 'clickable') and words[after:after + 1] == ['{']:
+        target = words[after + 1:source.ends[after]]
     if words[index] in ('NavItem', 'JIconButton', 'IconButton', 'onClick') and after != start:
         args = [words[left:right] for left, right in source.arguments(start)]
         if words[index] == 'NavItem':
@@ -231,21 +234,23 @@ def control(source, index):
                 target = args[position]
     if words[index] == 'onClick' and words[index - 6:index - 3] == ['.', 'id', '(']:
         name = literal(words[index - 3:index - 2]) or name
-    if not name and (modifier := fields.get('modifier')):
-        if 'testTag' in modifier:
-            tag = modifier.index('testTag')
-            name = literal(modifier[tag + 2:tag + 3]) or name
     after = source.after(after, '{')
     if words[after:after + 2] == ['label', ':']:
         after = source.after(after + 2, '{')
     while words[after:after + 1] == ['.'] and words[after + 2:after + 3] == ['(']:
         end = source.ends[after + 2]
-        if words[after + 1] in ('id', 'accessibilityIdentifier', 'testTag'):
+        if words[after + 1] == 'id':
             name = name or identity(words[after + 3:end])
         if words[after + 1] == 'onClick':
             target = words[after + 3:end]
         after = end + 1
-    return after, name or identity(target)
+    action = operation(target)
+    if words[index] == 'Button' and not action and words[start:start + 1] == ['(']:
+        if 'role' in fields and identity(fields['role']) == '.cancel':
+            return after, None
+    if discovery.atomic(action or words[index]):
+        return after, None
+    return after, ' '.join(filter(None, (name, action)))
 
 
 CONTROLS = {
@@ -268,7 +273,9 @@ def actions(path, source, start, end, scope, binding=''):
             fields = source.fields(index)
             if 'action' in fields and fields.keys() & {'identity', 'title', 'value'}:
                 name = identity(fields.get('identity', []))
-                yield scope, 'action', name or identity(fields['action']), name if scope in FILTERED else ''
+                target = operation(fields['action'])
+                if not discovery.atomic(target):
+                    yield scope, 'action', (name + ' ' + target).strip(), name if scope in FILTERED else ''
                 index = source.ends[index] + 1
                 continue
         if words[index + 1:index + 2] not in (['('], ['{']):
@@ -283,7 +290,7 @@ def actions(path, source, start, end, scope, binding=''):
             body = source.after(index + 1, '(')
             fields = source.fields(index + 1) if body != index + 1 else {}
             slot = identity(fields.get('placement', []))
-            if slot in ('.confirmationAction', '.cancellationAction', '.destructiveAction', '.keyboard'):
+            if slot in ('.confirmationAction', '.cancellationAction', '.keyboard'):
                 index = source.after(body, '{')
                 continue
             if word != 'DropdownMenu':
@@ -322,7 +329,9 @@ def actions(path, source, start, end, scope, binding=''):
         elif path.endswith('.swift') and word in ('Action', 'AgentActionItem', 'init'):
             fields = source.fields(index + 1)
             if word != 'init' or 'placement' in fields or 'id' in fields:
-                yield scope, 'action', identity(fields.get('placement') or fields.get('id') or []), binding
+                target = operation(fields.get('perform', []))
+                name = identity(fields.get('placement') or fields.get('id') or [])
+                yield scope, 'action', (name + ' ' + target).strip(), binding
         elif scope == 'sideButtons' and word == 'append' and words[index + 2] == '.':
             yield scope, 'pane', words[index + 3], binding
         elif path == AGENT_MENU and word == 'add' and words[index + 2] == '.':
@@ -334,20 +343,131 @@ def actions(path, source, start, end, scope, binding=''):
             continue
         elif word in CONTROLS:
             index, name = control(source, index)
-            yield scope, word, name, binding
+            if name is not None:
+                yield scope, word, name, binding
             continue
         index += 1
 
 
-def snapshot(files, catalog, parse):
+# Inspect only display operations, never arbitrary callback bodies or labels.
+def operation(words):
+    if direct := identity(words):
+        return direct
+    if 'selector' in words and '#' in words:
+        return ''.join(words)
+    calls = [words[i - 1] for i, token in enumerate(words) if i and token == '(' and
+             re.fullmatch(r'[\w$]+', words[i - 1]) and words[i - 1] not in ('log', 'if')]
+    return calls[0] if len(calls) == 1 else ''
+
+
+def display_edges(source):
+    """Inputs to visibility, ordering and direct-pass branches, including helpers outside the named slots."""
+    w = source.words
+    starts = {end: start for start, end in source.ends.items()}
+    for i, word in enumerate(w[:-1]):
+        following = w[i + 1]
+        if word == 'selector' and following == '(' and i and w[i - 1] == '#':
+            yield 'selector', ''.join(w[i + 2:source.ends[i + 1]])
+        if word == 'target' and following == '=' and w[i - 1] == '.':
+            yield 'target', ''.join(w[i - 2:i + 3])
+        if word == 'to' and following == 'JAction' and w[i + 2:i + 3] == ['(']:
+            yield 'binding', w[i - 1] + ' to JAction ' + operation(source.fields(i + 2).get('onClick', []))
+        if word in ('push', 'append', 'add') and following == '(' and i >= 2 and w[i - 1] == '.':
+            owner = w[i - 2]
+            if re.search('(?:actions|filters|tools|menuItems|shortcuts|options|buttons|tabs|ids)$', owner, re.I):
+                for first, end in source.arguments(i + 1):
+                    if w[first] == '{':
+                        fields = source.fields(first)
+                        key = identity(fields.get('identity') or fields.get('id') or [])
+                        name = (key + ' ' + operation(fields.get('action', []))).strip()
+                    else:
+                        name = identity(w[first:end])
+                    if name and not discovery.atomic(name):
+                        yield owner, name
+        if word == 'if' and following == '(' and ('id' in w[i + 2:source.ends[i + 1]] or
+                                                  'identity' in w[i + 2:source.ends[i + 1]]):
+            end = source.ends[i + 1]
+            if w[end + 1:end + 3] == ['return', 'true'] or w[end + 1:end + 4] == ['{', 'return', 'true']:
+                for token in w[i + 2:end]:
+                    if literal([token]):
+                        yield 'direct pass', token
+        if word in ('+', 'concat', 'append', 'push') and i:
+            prior = i - 2 if w[i - 1] == '.' else i - 1
+            while prior in starts:
+                prior = starts[prior] - 1
+                if w[prior] in ('compactMap', 'map', 'filter', 'sortedBy'):
+                    prior -= 2
+            if re.fullmatch(r'(?:nativeActionOrder|ordered|arranged|sorted\w*|pinnedDeviceEntries|order)', w[prior]):
+                yield 'after ordering', ''.join(w[i:i + 3])
+        if following == '=' and re.search(r'(?:actions|menuItems|filters|options|tabs|shortcuts|tools)$', word, re.I):
+            start = i + 2
+            if w[start:start + 1] in (['listOf'], ['arrayOf']):
+                start += 1
+            if w[start:start + 1] in (['['], ['(']):
+                for first, end in source.arguments(start):
+                    if name := identity(w[first:end]):
+                        yield word, name
+
+
+def projections(source):
+    """Keep the provenance of a display filter even when its action count stays constant."""
+    w = source.words
+    for i, word in enumerate(w[:-1]):
+        if word in ('shows', 'headerVisibility', 'deviceVisibility', 'messageMore', 'choice', 'nativeActionOrder',
+                    'pinnedDeviceEntries', 'placedChatMenuActions', 'guardConversationLayoutActions') or (
+                word in ('order', 'menu', 'visibility', 'pinned', 'more') and i >= 2 and
+                re.search('placement|layout', w[i - 2], re.I)):
+            value = w[i + 2:source.ends[i + 1]] if w[i + 1] == '(' else []
+            yield word, identity(value)
+        if word in ('filter', 'filterNot', 'takeIf', 'sortedBy', 'sorted') and w[i + 1] in ('(', '{'):
+            predicate = w[i + 2:source.ends[i + 1]]
+            if any(re.search(r'placement|visibility|pinned|hidden|messageMore|choice|visible', t, re.I)
+                   for t in predicate + w[max(0, i - 2):i]):
+                yield word, ''.join(predicate)
+
+
+EXTRA_CONTROLS = {'Link', 'Toggle', 'Switch', 'Badge', 'Picker', 'SegmentedButton', 'RadioButton',
+                  'MenuButton', 'AppShortcut', 'OpenURLIntent', 'StaticConfiguration', 'AppIntentConfiguration',
+                  'NSMenuItem', 'clickable', 'onTapGesture', 'widgetURL', 'ActionButton', 'FilterChip'}
+
+
+def page_actions(source, covered):
+    """Continue through the rest of a registered file. Exact slots own controls they already inspected."""
+    w = source.words
+    guards = []
+    for i, word in enumerate(w[:-1]):
+        while guards and guards[-1][0] <= i:
+            guards.pop()
+        if word == 'if':
+            body = source.after(i + 1, '(')
+            if body == i + 1 and w[body:body + 2] and w[body + 1:body + 2] == ['{']:
+                body += 1
+            if w[body:body + 1] == ['{']:
+                guards.append((source.ends[body], ''.join(w[i + 1:body])))
+        if w[i + 1] not in ('(', '{') or w[i - 1] in ('fun', 'func', 'class', 'struct'):
+            continue
+        if word in CONTROLS:
+            if i in covered:
+                continue
+        elif word not in EXTRA_CONTROLS and not re.fullmatch(r'[A-Z]\w*(?:Button|Toggle|Shortcut|MenuItem|Badge|Widget|LiveActivity|Control)', word):
+            continue
+        _, name = control(source, i)
+        if name is not None:
+            yield 'page', word, name, ' && '.join(g for _, g in guards)
+
+
+def snapshot(files, catalog, parse, discover):
     entries = Counter()
     hidden = set()
     offered = set()
-    for path in sorted(catalog.native_paths.intersection(files), key=lambda path: (path in catalog.builders, path)):
-        platform = path.split('/')[0]
+    builders = catalog.builders
+    paths = (catalog.native_paths | discover).intersection(files)
+    for path in sorted(paths, key=lambda path: (path not in catalog.placements.values(), path)):
+        platform = next((client for client, placement in catalog.placements.items()
+                         if path == placement or path in catalog.consumers(client)), None)
         try:
             source = parse(files[path], path.rsplit('.', 1)[1])
-            if path not in catalog.builders:
+            if path in catalog.placements.values():
                 for name, wire, is_hidden in placements(path, source):
                     if not name or not wire:
                         raise ValueError('missing header ID or binding')
@@ -356,41 +476,73 @@ def snapshot(files, catalog, parse):
                     else:
                         entries[path, 'default must be hidden', name, wire, ''] += 1
                 continue
+            for kind, name in display_edges(source):
+                entries[path, 'display', kind, name, ''] += 1
             covered = 0
-            for start, end, scope in regions(path, source, catalog.builders[path]):
+            inspected = set()
+            for start, end, scope in regions(path, source, builders.get(path, set())):
                 if start < covered:
                     continue
                 covered = end
+                inspected.update(range(start, end))
                 for surface, kind, name, binding in actions(path, source, start, end, scope):
                     offer = ('harmony', 'overflow', binding) if surface in FILTERED else (path, surface, binding)
                     if (platform, binding) in hidden and offer not in offered:
                         offered.add(offer)
                         continue
+                    location = catalog.location(path, scope)
+                    entries[path, f'{location} {surface}', kind, name, binding] += 1
+            if path in discover:
+                for surface, kind, name, binding in page_actions(source, inspected):
                     entries[path, surface, kind, name, binding] += 1
         except (IndexError, KeyError, ValueError, StopIteration) as error:
             raise ValueError(f'{path}: cannot verify native host: {error}') from error
     return entries
 
 
-def compare(base, head, catalog=None):
+def compare(base, head, catalog=None, discover=None):
     catalog = catalog or slots.local()
     # A binding-only change compares unchanged consumers with two different sets of defaults.
     parse = lru_cache(maxsize=None)(Source)
-    added = snapshot(head, catalog, parse) - snapshot(base, catalog, parse)
+    if discover is None:
+        discover = {p for p in base.keys() | head.keys() if slots.native_source(p)}
+    if base == head:
+        # Validate the catalog anchors once even when the trees are identical.
+        snapshot(base, catalog, parse, discover)
+        return []
+    after_entries = snapshot(head, catalog, parse, discover)
+    before_entries = snapshot(base, catalog, parse, discover)
+    added = after_entries - before_entries
+    removed = before_entries - after_entries
     failures = []
+    for path in sorted((base.keys() & head.keys()) & (catalog.native_paths | discover)):
+        if base[path] == head[path]:
+            continue
+        lang = path.rsplit('.', 1)[1]
+        before = Counter(projections(parse(base[path], lang)))
+        after = Counter(projections(parse(head[path], lang)))
+        for name, key in before - after:
+            failures.append(f'{path}: lost visibility or ordering source {name} {key[:80]}')
     for (path, scope, kind, name, binding), count in sorted(added.items()):
+        if scope == 'page' and binding:
+            old = path, scope, kind, name, ''
+            used = min(count, removed[old])
+            removed[old] -= used
+            count -= used
+            if not count:
+                continue
         entry = ' '.join(dict.fromkeys(filter(None, (kind, name, binding))))
         failures.append(f'{path}: {scope}: {count} new {entry}. Check the native placement binding.')
     return failures
 
 
-def check(change, catalog):
-    touched = catalog.native_paths.intersection(change.touched)
+def check(change, catalog, discover=()):
+    touched = catalog.native_paths.intersection(change.touched) | set(discover)
     if not touched:
         return []
     paths = set(touched)
     for platform, placement in catalog.placements.items():
-        consumers = {path for path in catalog.builders if path.startswith(platform + '/')}
+        consumers = catalog.consumers(platform)
         if placement in touched:
             paths.update(consumers)
         elif touched & consumers:
@@ -404,4 +556,4 @@ def check(change, catalog):
                 raise ValueError(f'{path}: resolve the merge conflict before checking native hosts')
         return {path: data.decode('utf-8') for path, data in blobs.items() if data is not None}
 
-    return compare(decode(before), decode(after), catalog)
+    return compare(decode(before), decode(after), catalog, set(discover))

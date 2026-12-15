@@ -85,13 +85,15 @@ class GuardTests(unittest.TestCase):
         path, = [path for path, text in catalog_sources(self.root).items() if before in text]
         self.replace(path, before, after)
 
-    def test_page_controls_do_not_affect_either_gate(self):
+    @unittest.skipUnless((ROOT / "web/node_modules/typescript/lib/typescript.js").exists(), "requires trusted TypeScript")
+    def test_page_controls_are_incremental_only(self):
+        self.write("web/package-lock.json", (ROOT / "web/package-lock.json").read_text())
         self.git("init", "-qb", "main")
         base = self.commit("Register the current placements")
         self.write(HOST, "export const view = <><button /><IconButton /></>;")
         self.assertEqual(self.run_guard("--base", base)[0], 0)
         head = self.commit("Add page-local controls")
-        self.assertEqual(changed_ratchets.check(self.root, base, head)[0], [])
+        self.assertIn("IconButton", str(changed_ratchets.check(self.root, base, head)[0]))
 
     def test_fixture_only_change_checks_the_candidate_not_the_checkout(self):
         self.git("init", "-qb", "main")
@@ -371,6 +373,42 @@ class GuardTests(unittest.TestCase):
 
 
 class InventoryTests(unittest.TestCase):
+    def test_migration_preserves_roles_and_all_existing_adapters(self):
+        original = json.loads((ROOT / slots.PATH).read_text())
+        rows = [dict(client=client, surface="shell", adapter=client, binding=bindings)
+                for client, bindings in original.items()]
+        path = "apple/PersonaWatch/Actions.swift"
+        rows.append(dict(client="watchos", surface="quick", adapter="swift",
+                         binding={path: {"containers": ["Bar"], "builders": ["items"], "bindings": ["Draw"]}}))
+        catalog = slots.Catalog(json.dumps({"slots": rows}))
+        self.assertFalse(slots.local().losses(catalog))
+        self.assertEqual(catalog.web, original["web"])
+        self.assertEqual(catalog.roles[path]["bindings"], {"Draw"})
+        rows[-1]["binding"][path] = {"builders": ["Bar", "items", "Draw"]}
+        self.assertIn("bindings / Draw", str(catalog.losses(slots.Catalog(json.dumps({"slots": rows})))))
+        with self.assertRaises(ValueError):
+            slots.Catalog('{"slots":[{"client":"watchos","surface":"quick","binding":{}}]}')
+
+    def test_unknown_client_never_reads_harmony_declarations(self):
+        from unittest.mock import patch
+        from ui_governance import parity as impl
+        files = {path: (ROOT / path).read_text() for path in ratchet.parity_paths(ROOT)}
+        files.update(catalog_sources(ROOT))
+        path = CATALOG + "recommendation_chat.go"
+        files[path] = files[path].replace('"harmony"', '"watchos"')
+        with self.assertRaisesRegex(parity.PlacementError, 'watchos'):
+            parity.snapshot(files)
+        key = parity.Key("core/watch", "core/watch.shortcuts", "watchos", "compact")
+
+        def watch(sources, host, size):
+            yield key.region, sources["watch"], parity.Default(True, "hidden")
+
+        with patch.dict(impl.SCOPES, {("watchos", "compact"): watch}):
+            files["watch"] = key.entry_id
+            clients = impl.client_projection(files, [])
+            self.assertEqual([k for k in clients if k.host == "watchos"], [key])
+            self.assertTrue(any(k.host == "watchos" and v.supported for k, v in impl.server_projection(files).items()))
+
     def test_public_catalog_matches_go_projection_in_every_scope(self):
         expected = {}
         for line in (ROOT / CATALOG / "testdata/public_projections.golden").read_text(encoding="utf-8").splitlines():
@@ -381,7 +419,7 @@ class InventoryTests(unittest.TestCase):
                     expected[parity.Key(region, entry, *scope.split(":"))] = visibility
         actual = parity.server_projection(catalog_sources(ROOT))
         self.assertEqual({key: value.default_visibility for key, value in actual.items() if value.supported}, expected)
-        self.assertEqual(len({key[2:] for key in expected}), 9)
+        self.assertEqual({key[2:] for key in expected}, set(parity.SCOPES))
         triples = {(key.host, key.region, key.entry_id) for key in expected}
         self.assertIn(("web", "core/conversation.header", "core/conversation.chat-width"), triples)
         self.assertEqual(len({region for _, region, _ in triples}), 39)

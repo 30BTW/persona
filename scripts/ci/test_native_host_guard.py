@@ -62,14 +62,14 @@ class NativeHosts(unittest.TestCase):
                 found = {scope for _, _, scope in guard.regions(path, source, scopes)}
                 self.assertLessEqual(scopes, found)
 
-    def test_outer_chat_and_assistant_top_bars_exclude_page_content(self):
+    def test_outer_chat_and_assistant_top_bars_and_page_content(self):
         for path in (SCREEN, 'android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt'):
             button = 'IconButton(onClick = onExtra) {} '
             self.mutate(path, 'topBar = { ', button, 'JPage.topBar')
             before = read(path)
             after = before.replace('JPage(', button + 'JPage(')
             self.assertNotEqual(before, after)
-            self.assertEqual(guard.compare({path: before}, {path: after}), [])
+            self.blocked(path, before, after, "onExtra")
 
     def test_apple_action_collections_and_mac_menu(self):
         path = guard.VIEWS + 'Chat/MessageMenu.swift'
@@ -112,8 +112,8 @@ class NativeHosts(unittest.TestCase):
         self.blocked(SCREEN, app_bar(''), app_bar(button), 'IconButton')
         menu = 'DropdownMenu(expanded, dismiss) { DropdownMenuItem(text = { Text(name) }, onClick = ::open) }'
         self.blocked(SCREEN, app_bar(button), app_bar(button + menu), 'DropdownMenuItem')
-        self.blocked(SCREEN, app_bar(menu), app_bar(menu.replace('::open', '::close')), 'close')
-        self.assertEqual(guard.compare({}, {SCREEN: 'Body { ' + button + menu + ' }'}), [])
+        self.blocked(SCREEN, app_bar(menu), app_bar(menu.replace('::open', '::export')), 'export')
+        self.blocked(SCREEN, '', 'Body { ' + button + menu + ' }', 'IconButton')
 
     def test_message_bars_and_task_toolbars(self):
         button = 'IconButton(onClick = onExtra) { Icon(image) }\n'
@@ -124,10 +124,10 @@ class NativeHosts(unittest.TestCase):
             self.mutate(TASKS + name, 'actions = {', button, 'IconButton')
         self.mutate(TASKS + 'CoreTaskDetailScreen.kt', 'val actions = placement.menu(buildList {',
                     '\nadd(null to JAction(label, onClick = onExtra))', 'JAction')
-        self.assertEqual(guard.compare({}, {
+        self.assertEqual(len(guard.compare({}, {
             FOOTER: 'fun ReplyFooterMetadata() { ' + button + ' }',
             TASKS + 'CoreTasksScreen.kt': 'JListPage(actions = {}) { item { ' + button + ' } }',
-        }), [])
+        })), 2)
 
     def test_apple_and_harmony_message_and_task_actions(self):
         swift = ' Button(action: extra) { Text(name) }'
@@ -141,7 +141,7 @@ class NativeHosts(unittest.TestCase):
         self.mutate(tasks, "if (this.boardPlacement.visibility.get('core/tasks.board-find') === 'more') {",
                     button, 'Button')
         self.mutate(tasks, 'ForEach(this.topTaskActions()', button, 'Button', before=True)
-        self.assertEqual(guard.compare({}, {tasks: '@Builder detailBody() { Row() { ' + button + ' } }'}), [])
+        self.blocked(tasks, '', '@Builder detailBody() { Row() { ' + button + ' } }', 'Button')
 
     def test_android_new_enum_cases_must_explicitly_hide(self):
         path = parity.ANDROID_HEADER
@@ -257,7 +257,7 @@ class NativeHosts(unittest.TestCase):
             with self.subTest(path=path):
                 original = wrap(button)
                 updated = original.replace('Old', 'New').replace('icon', 'other').replace('color', 'newColor')
-                updated = updated.replace('old()', 'if (ready) { log(); run(nested()) }').replace('{', '{\n    ')
+                updated = updated.replace('old()', 'log(); old()').replace('{', '{\n    ')
                 self.assertEqual(guard.compare({path: original}, {path: '\n' * 50 + updated}), [])
                 self.assertEqual(guard.compare({path: original}, {path: wrap('')}), [])
 
@@ -281,11 +281,37 @@ class NativeHosts(unittest.TestCase):
         tray = parity.ANDROID_CHAT + 'AssistantParkedTray.kt'
         self.assertIn('this.canClarify()', read(form))
         self.assertIn('wait.watch', read(tray))
-        self.assertEqual(guard.compare({}, {form: read(form), tray: read(tray),
-                                            INDEX: '@Builder approval() { if (this.canClarify()) Button(label).onClick(ask) }',
-                                            SCREEN: 'fun Tray() { wait.watch?.let { IconButton(onClick = check) {} } }',
-                                            CHAT: 'var card: some View { Button(action: inspect) { Text(label) } }'}), [])
+        for path, source in {
+            form: read(form), tray: read(tray),
+            INDEX: '@Builder approval() { if (this.canClarify()) Button(label).onClick(ask) }',
+            SCREEN: 'fun Tray() { wait.watch?.let { IconButton(onClick = check) {} } }',
+            CHAT: 'var card: some View { Button(action: inspect) { Text(label) } }',
+        }.items():
+            self.blocked(path, '', source, 'Button')
         self.assertEqual(guard.compare({}, {CHAT: '.toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") {} } }'}), [])
+
+    def test_real_equal_count_rebinding_and_filter_bypasses(self):
+        for path, old, new in [
+            (TASKS + 'CoreTaskDetailScreen.kt', 'TaskQuiet to JAction', 'null to JAction'),
+            (TASKS + 'CoreTaskDetailScreen.kt', '.filter(placement::pinned)', ''),
+            (guard.VIEWS + 'Chat/MessageMenu.swift', 'if shows(.quote)', 'if true'),
+            (guard.VIEWS + 'Chat/MessageMenu.swift', 'compactMap { byID[$0] }', 'compactMap { byID[$0] } + all'),
+            ('apple/Mac/Sources/PersonaMac/StatusMenu.swift', '#selector(showCompatibilityGuide)', '#selector(showWindow)'),
+            (ETS + 'components/Conversation.ets', "id === 'read-aloud') return true",
+             "id === 'read-aloud' || id === 'core/message.translate') return true"),
+            (SHORTCUTS, "visibility !== 'hidden'", 'true'),
+        ]:
+            with self.subTest(path=path, old=old):
+                source = read(path)
+                self.assertIn(old, source)
+                self.blocked(path, source, source.replace(old, new, 1), path)
+
+    def test_body_controls_and_essential_paths(self):
+        for operation in ('onConfirm', 'cancel', 'dismiss', 'onRetry', 'onCopy', 'sendMessage', 'onApprove', 'pairDevice'):
+            self.assertFalse(guard.compare({}, {SCREEN: app_bar('Button(onClick = ' + operation + ') {}')}))
+        self.blocked(CHAT, toolbar('Button { open() }'), toolbar('Button { export() }'), 'export')
+        self.blocked(SCREEN, 'if (enabled) { Switch(checked, onCheckedChange = setMode) }',
+                     'Switch(checked, onCheckedChange = setMode)', 'Switch')
 
 
 if __name__ == '__main__':

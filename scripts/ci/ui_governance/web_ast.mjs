@@ -22,6 +22,8 @@ function ref(node) {
   node = unwrap(node);
   if (!node) return "";
   if (ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node)) return node.text;
+  if ([ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(node.kind))
+    return node.getText();
   if (ts.isPropertyAccessExpression(node)) return `${ref(node.expression)}.${node.name.text}`;
   return "";
 }
@@ -29,7 +31,7 @@ function ref(node) {
 function props(node) {
   const fields = ts.isObjectLiteralExpression(node) ? node.properties : opening(node).attributes.properties;
   return Object.fromEntries(fields.filter(field => field.name).map(field =>
-    [field.name.text, unwrap(field.initializer ?? field.name)]));
+    [field.name.text, unwrap(ts.isMethodDeclaration(field) ? field : field.initializer ?? field.name)]));
 }
 
 function key(fields, names) {
@@ -147,8 +149,141 @@ function headerBinding(source) {
   return {};
 }
 
-function analyze(path, text, config) {
-  const { container, builders, bindings: display } = config;
+// The operation and its dispatch argument survive copy, icon, and test selector edits.
+function target(node) {
+  node = unwrap(node);
+  if (!node) return "";
+  if (functionNode(node) || ts.isMethodDeclaration(node)) return target(node.body);
+  if (ts.isBlock(node)) return node.statements.map(target).filter(Boolean).join("+");
+  if (ts.isExpressionStatement(node) || ts.isReturnStatement(node) || ts.isVoidExpression(node) ||
+      ts.isAwaitExpression(node)) return target(node.expression);
+  if (ts.isCallExpression(node)) {
+    const name = ref(node.expression);
+    if (/^(console\.)?(log|debug|trace)$/.test(name)) return "";
+    if (/(?:^|\.)(?:copy|copyText|copyToClipboard|writeText)$/.test(name)) return name;
+    const arg = unwrap(node.arguments[0]);
+    return arg && ts.isStringLiteralLike(arg) ? name + "(" + arg.text + ")" : name;
+  }
+  return ref(node);
+}
+
+function operation(fields) {
+  return target(fields.onClick ?? fields.onSelect ?? fields.onPress ?? fields.click ?? fields.run ??
+                fields.action ?? fields.onToggle ?? fields.onChange ?? fields.href ?? fields.to);
+}
+
+const compact = node => node.getText().replace(/\s+/g, "");
+function visibility(node) {
+  const conditions = [];
+  for (let parent = node.parent; parent && !functionNode(parent); node = parent, parent = parent.parent) {
+    if (branch(parent) && node === parent.right)
+      conditions.push(compact(parent.left) + parent.operatorToken.getText());
+    if (ts.isConditionalExpression(parent) && node !== parent.condition)
+      conditions.push((node === parent.whenFalse ? "!" : "") + compact(parent.condition));
+    if (ts.isIfStatement(parent))
+      conditions.push((node === parent.elseStatement ? "!" : "") + compact(parent.expression));
+    if (ts.isBlock(parent)) {
+      for (const statement of parent.statements) {
+        if (statement === node) break;
+        if (ts.isIfStatement(statement) && ts.isReturnStatement(statement.thenStatement))
+          conditions.push("!" + compact(statement.expression));
+      }
+    }
+  }
+  return conditions.join(" && ");
+}
+
+function discover(source, imports, line, offers) {
+  const entries = [], filters = [];
+  const lists = /(?:actions?|tools?|buttons?|filters?|options?|tabs?|shortcuts?|menus?|menuItems|commands?|categories|badges?|features?|toolbar|overflow)$/i;
+  const component = /(?:Button|Toggle|Switch|Shortcut|MenuItem|Action|Link|Badge|FilterChip|Launcher)$/;
+  function add(node, kind, fields = {}, value = "", local = "") {
+    const id = key(fields, ["data-ui-placement", "placementId", "id", "key", "value", "command", "role"]);
+    const owner = ts.findAncestor(node, p => ts.isFunctionDeclaration(p) || ts.isVariableDeclaration(p));
+    const slot = ts.findAncestor(node, p => jsx(p) && /^(?:Menu|Toolbar|header|footer|nav)$/.test(ref(opening(p).tagName)));
+    const position = key(fields, ["slot", "placement", "region", "position", "surface"]) ||
+      (slot ? ref(opening(slot).tagName) : "");
+    const guard = ["visible", "hidden", "when", "show"].find(name => fields[name]);
+    const condition = [visibility(node), guard && guard + "=" + compact(fields[guard])].filter(Boolean).join(" && ");
+    entries.push({ kind, id: id || value, owner: ref(owner?.name), position, condition,
+      target: operation(fields), local, line: line(node) });
+  }
+  function collection(node) {
+    for (let p = node.parent; p; p = p.parent) {
+      if (ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p) || ts.isJsxAttribute(p)) return ref(p.name);
+      if (ts.isCallExpression(p) && /^(push|unshift|concat)$/.test(p.expression.name?.text))
+        return ref(p.expression.expression);
+      if (functionNode(p)) return ref(p.name);
+    }
+    return "";
+  }
+  function visit(node) {
+    if (jsx(node)) {
+      const local = ref(opening(node).tagName), fields = props(node);
+      const imported = imports[local]?.[1];
+      const name = imported && imported !== "default" ? imported : local;
+      const input = name === "input" && /^(checkbox|radio|button|submit)$/.test(ref(fields.type));
+      const control = controls.has(name) || component.test(name) || input || name === "a" || name === "option" ||
+        fields.onClick || fields.onPress || fields.onSelect || /^(button|switch|link|menuitem)$/.test(ref(fields.role));
+      if (control || /^[A-Z]/.test(local)) add(node, control ? name : "mount", fields, "", local);
+      for (const prop of ["items", "actions", "more", "toolbar", "overflow"]) {
+        const feed = fields[prop];
+        if (feed && ref(feed)) add(node, "feed " + prop, {}, ref(feed));
+      }
+    } else if (ts.isObjectLiteralExpression(node) && !offers.has(node)) {
+      const fields = props(node), list = collection(node);
+      if (fields.click || fields.onSelect || fields.onClick || fields.onPress ||
+          fields.role && /Menu|quit|close|reload|toggleDevTools/.test(ref(fields.role)) ||
+          (fields.label || fields.title) && (fields.action || fields.run || fields.href || fields.role) ||
+          lists.test(list) && (fields.key || fields.id || fields.value || fields.action || fields.run) ||
+          fields.id && (fields.clients || fields.hosts || fields.surfaces || fields.positions)) {
+        add(node, "item " + list, fields);
+        for (const prop of ["clients", "hosts", "surfaces", "positions", "platforms", "formFactors"]) {
+          const values = fields[prop];
+          if (values && ts.isArrayLiteralExpression(values))
+            for (const item of values.elements) add(item, prop + " " + key(fields, ["id", "key"]), {}, ref(item));
+        }
+      }
+    } else if (ts.isArrayLiteralExpression(node) || ts.isCallExpression(node) &&
+               /^(push|unshift|concat)$/.test(node.expression.name?.text)) {
+      const list = ts.isCallExpression(node) ? ref(node.expression.expression) : collection(node);
+      if (lists.test(list) || list === "items" || list === "out") {
+        for (const item of node.elements ?? node.arguments) {
+          if (ts.isStringLiteralLike(item) || ts.isIdentifier(item) || ts.isPropertyAccessExpression(item) ||
+              ts.isCallExpression(item) || ts.isSpreadElement(item))
+            add(item, "item " + list, {}, target(ts.isSpreadElement(item) ? item.expression : item));
+        }
+      }
+    }
+    if (ts.isSpreadElement(node) && ts.isArrayLiteralExpression(node.parent) &&
+        node.parent.elements.length > 1 && /ordered|sorted|\.sort\(/i.test(compact(node.expression))) {
+      for (const item of node.parent.elements)
+        if (item !== node) add(item, "after ordering", {}, target(ts.isSpreadElement(item) ? item.expression : item));
+    }
+    if (ts.isIfStatement(node) && /\.visibility\s*[!=]==?\s*["'](?:hidden|pinned|more)["']/.test(node.expression.getText()))
+      filters.push(compact(node.expression));
+    if (ts.isCallExpression(node)) {
+      const name = ref(node.expression), arg = ref(node.arguments[0]);
+      if (/\.contextMenus\.create$/.test(name) && node.arguments[0] && ts.isObjectLiteralExpression(node.arguments[0]))
+        add(node, "context menu", props(node.arguments[0]));
+      if (name.endsWith(".addEventListener") && arg === "click")
+        add(node, "click", { click: node.arguments[1] }, name);
+      if (name.endsWith(".createElement") && /^(button|a|option)$/.test(arg)) add(node, arg);
+      if (/\.(?:filter|sort|toSorted)$/.test(name) && /action|menu|toolbar|placement|visible|hidden|pinned/i.test(compact(node)))
+        filters.push(name + ":" + node.arguments.map(compact).join(","));
+      if (name === "resolveConversationHeaderPlacements") filters.push(name + ":" + ref(node.arguments[1]));
+      if (name.endsWith(".concat") && /ordered|sorted|\.sort\(|placement/i.test(compact(node.expression)))
+        for (const item of node.arguments) add(item, "after ordering", {}, target(item));
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return { entries, filters };
+}
+
+function analyze(path, text, config, optional) {
+  const offers = new Set();
+  const { container = { shellHeaders: {} }, builders = { menu: [], arrays: {} }, bindings: display = {} } = config;
   const host = path === container.path;
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const error = source.parseDiagnostics[0];
@@ -203,9 +338,11 @@ function analyze(path, text, config) {
           walk(fields.items, guarded, "overflow");
           return;
         }
-        const id = key(fields, ["id", "key", "icon", "onSelect", "onClick"]);
+        const id = key(fields, ["id", "key", "placementId"]);
         const offer = projected && surface === "offers" && fields.id && ts.isIdentifier(fields.id) ? imports[fields.id.text] : null;
-        if (id || fields.onSelect || fields.onClick) entries.push({ surface, name: "action", id, offer, guarded, line: line(node) });
+        if (offer) offers.add(node);
+        if (id || fields.onSelect || fields.onClick) entries.push({ surface, name: "action", id, offer, guarded,
+          target: operation(fields), condition: visibility(node), line: line(node) });
       } else if (ts.isJsxFragment(node)) {
         node.children.forEach(child => next(child));
       } else if (jsx(node)) {
@@ -227,9 +364,9 @@ function analyze(path, text, config) {
         const children = node.children ?? [];
         let mount;
         if (!transparent(name) && (interactive || /^[A-Z]/.test(name))) {
-          const id = key(fields, ["data-ui-placement", "placementId", "id", "key", "icon", "onClick", "onSelect"]);
+          const id = key(fields, ["data-ui-placement", "placementId", "id", "key"]);
           const primitive = controls.has(name) || [display.menu, display.toolbar, display.shell].includes(name);
-          mount = { name, local, id, hint: key(fields, ["testId", "data-testid"]), interactive, primitive, guarded, bucket: surface || "toolbar", line: line(node) };
+          mount = { name, local, id, target: operation(fields), condition: visibility(node), hint: key(fields, ["testId", "data-testid"]), interactive, primitive, guarded, bucket: surface || "toolbar", line: line(node) };
           entries.push(mount);
         }
         if (name === display.shell) next(fields.end);
@@ -288,26 +425,27 @@ function analyze(path, text, config) {
       ts.forEachChild(node, find);
     }
     if (owner) find(owner.body);
-    if (!bound) throw new Error(`${path}: header action slot not found in ${headerOwner}`);
-    slot = collect(owner.body, headers);
+    if (!bound && !optional) throw new Error(`${path}: header action slot not found in ${headerOwner}`);
+    slot = owner ? collect(owner.body, headers) : [];
   }
   for (const [name, component] of functions) {
     if ((name === "default" || /^[A-Z]/.test(name)) && component.body) components[name] = collect(component.body);
   }
   for (const [name, array] of Object.entries(builders.arrays[path] ?? {})) {
     const builder = functions.get(name);
+    if (!builder && optional) continue;
     if (!builder) throw new Error(`${path}: missing action builder ${name}`);
     components[name] = collect(builder.body, null, array);
   }
   const registered = path === display.placements ? headerBinding(source) : undefined;
-  return { imports, exports, stars, components, slot, supplied, registered };
+  return { imports, exports, stars, components, slot, supplied, registered, ...discover(source, imports, line, offers) };
 }
 
 for await (const line of createInterface({ input: process.stdin })) {
   try {
     if (version && ts.version !== version) throw new Error(`Expected TypeScript ${version}, found ${ts.version}; reinstall in the trusted web directory`);
-    const { config, files } = JSON.parse(line);
-    const summaries = Object.entries(files).map(([path, text]) => [path, analyze(path, text, config)]);
+    const { config, files, optional } = JSON.parse(line);
+    const summaries = Object.entries(files).map(([path, text]) => [path, analyze(path, text, config, optional)]);
     console.log(JSON.stringify({ files: Object.fromEntries(summaries) }));
   } catch (error) {
     console.log(JSON.stringify({ error: error.message }));
