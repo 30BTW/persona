@@ -202,6 +202,19 @@ describe("Settings › Hub controlled upgrade status UI", () => {
     expect(button("Update Persona server")?.disabled).toBe(false);
   });
 
+  it("blocks an unknown upgrade risk even when the Hub allows updates and sends no checks", async () => {
+    await mount(baseStatus({
+      upgrade: { epoch: EPOCH, revision: 1, risk: "future_database_lock" as HubUpgradeStatus["risk"] },
+    }));
+
+    const update = button("Update Persona server")!;
+    const reason = updateCard().querySelector("[data-upgrade-gate-reason]")!;
+    expect(update.disabled).toBe(true);
+    expect(reason.textContent).toBe("This update is blocked by a safety check and cannot be skipped.");
+    expect(update.getAttribute("aria-describedby")).toBe(reason.id);
+    expect(button("Check for updates")?.disabled).toBe(false);
+  });
+
   it("renders tiered blocking, warning, and info checks across all five categories and gates Update hub", async () => {
     const upgrade: HubUpgradeStatus = {
       epoch: EPOCH,

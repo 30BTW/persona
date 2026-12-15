@@ -152,11 +152,14 @@ export function mergeRedactedHubUpdate(previous: HubUpdateStatus | undefined, up
   };
 }
 
-/** Normalized two-tier risk decision from the server's upgrade snapshot (N-1 tolerant when `risk` is absent). */
+/** Only a known client warning can be confirmed. Older Hubs may send checks without a risk. */
 export function upgradeRiskOf(upgrade?: HubUpgradeStatus): HubUpgradeRisk | null {
   if (!upgrade) return null;
   if (upgrade.attempt?.phase === "recovery_blocked") return "hard_block";
-  if (upgrade.risk === "hard_block" || upgrade.risk === "client_compat_warning") return upgrade.risk;
+  const { risk } = upgrade;
+  if (typeof risk === "string" && risk.trim() !== "") {
+    return risk === "client_compat_warning" ? risk : "hard_block";
+  }
   if ((upgrade.checks ?? []).some((check) => check.severity === "blocking")) return "hard_block";
   return null;
 }
