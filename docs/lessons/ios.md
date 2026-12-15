@@ -167,8 +167,8 @@ launch writes the end). Find what spun from the system's CPU report: symbolicate
 and when the UUID differs (other build paths), check that every return address follows a `bl` to the next frame's
 function before trusting it.
 
-- Work the screen alone needs doesn't run in the background (`RowMemo.prewarms(in:)`): a recording may be what keeps the
-  app alive there.
+- Start row prewarming with `tabActiveTask` so hiding a retained tab or leaving the active scene cancels the work.
+  A recording can keep the process alive after both events.
 - `NSRegularExpression` has no time limit and a cancelled task doesn't stop a running match; text from messages goes
   through `BoundedRegex`, whose `.reportProgress` enumeration stops at a deadline.
 - A killed app can't end its Live Activity, so a running recording's activity has to be told it is still running.
@@ -963,6 +963,14 @@ A frozen transcript can reveal its withheld rows during Jump to Latest and move 
 A shell can keep a chat mounted after switching tabs: `onDisappear` alone does not release its transcript subscription or visible/read owner. Use paired `onTabVisibility` edges on iPhone as well as Mac, keep the store and scroll state, and resume with `since_seq` on return. This pauses client display traffic, not the Agent's work on the hub. Test hidden initial mounts, duplicate visibility notifications, shared subscription owners and returning after missed items. Linux source checks cannot establish SwiftUI frame times; compile, profile both directions and inspect light/dark simulator screenshots on a Mac before publishing the Apple build.
 
 Releasing the socket subscription is not enough if a background prefetch then applies HTTP items into the same hidden store (#1159). Keep disk prefetch for unseen recent chats, but defer retained stores to their next visible subscription. Recheck queued work and fence responses that outlive their last visible owner or store identity. Validate the actual HTTP journal and covered-sequence replay as well as zero delta deliveries: an empty replay after a hidden HTTP update does not prove that visibility owns transcript synchronization.
+
+A reading checkpoint needs the order of the rows the user saw. Index eligible IDs when the transcript commits and
+select the first of the visible IDs as the viewport changes. Hiding earlier history drops its items before the new
+blocks are ready. Check the published window's history and first sequence before saving a line across a clear (#32105).
+Keep the measured viewport even if it arrives before scene activation. SwiftUI can keep the same frame on activation,
+so dropping that measurement leaves visible replies outside the recorded viewport in `StreamingScrollTests`.
+Read tab visibility in the lifecycle callback. Observing the selected tab in the transcript doubled its body evaluations
+per regular-width tab round in `RenderBudgetTests`.
 
 ## Cached Agent-list projections (#1231)
 

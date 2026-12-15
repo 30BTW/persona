@@ -62,17 +62,19 @@ final class ChatFollowTests: XCTestCase {
 
     /// The probe's numbers: bottom, follows, frozen, arrow, newestShown, behind (lines below the lowest one on screen),
     /// withheld (items not shown because the list holds still).
-    @MainActor private func state(_ app: XCUIApplication) -> [String: Int] {
+    @MainActor private func fields(_ app: XCUIApplication) -> [String: String] {
         let probes = app.staticTexts.matching(identifier: "chat.scrollState")
         let probe = opened.map { probes.matching(NSPredicate(format: "label ENDSWITH %@", $0)).firstMatch } ?? probes.firstMatch
         guard probe.exists else { return [:] }
-        var out: [String: Int] = [:]
+        var out: [String: String] = [:]
         for pair in probe.label.split(separator: " ") {
             let kv = pair.split(separator: "=")
-            if kv.count == 2, let v = Int(kv[1]) { out[String(kv[0])] = v }
+            if kv.count == 2 { out[String(kv[0])] = String(kv[1]) }
         }
         return out
     }
+
+    @MainActor private func state(_ app: XCUIApplication) -> [String: Int] { fields(app).compactMapValues(Int.init) }
 
     /// Waits until `ok` holds for the probe; fails with what it last said.
     @MainActor private func expect(_ app: XCUIApplication, _ why: String, timeout: TimeInterval = 10,
@@ -282,12 +284,16 @@ final class ChatFollowTests: XCTestCase {
         XCTAssertEqual(settled["newestShown"], 0)
         let before = try XCTUnwrap(settled["behind"])
         XCTAssertGreaterThan(before, 0)
+        let anchor = try XCTUnwrap(fields(first)["top"])
+        XCTAssertNotEqual(anchor, "-")
         let saved = try XCTUnwrap(settled["saved"])
         try checkLongDraft(first)
         backgroundAndReturn(first)
         expect(first, "reading checkpoint persisted a visible line") {
             ($0["saved"] ?? 0) > saved && $0["bottom"] == 0 && $0["newestShown"] == 0
         }
+        XCTAssertEqual(fields(first)["checkpoint"], anchor)
+        XCTAssertEqual(state(first)["projections"], 0)
         XCUIDevice.shared.press(.home) // the app goes to the background: the place is saved
         XCTAssertTrue(first.wait(for: .runningBackground, timeout: 5) || first.state == .runningBackgroundSuspended,
                       "controlled termination requires a background process (state \(first.state.rawValue))")
@@ -302,9 +308,29 @@ final class ChatFollowTests: XCTestCase {
         let restored = ProcessInfo.processInfo.systemUptime
         print("Lifecycle driver: controlled_terminate_ms=\(Int((launching - terminating) * 1000)) relaunch_to_anchor_ms=\(Int((restored - launching) * 1000))")
         sleep(2)
+        XCTAssertEqual(fields(app)["restored"], anchor)
+        XCTAssertEqual(state(app)["restoredVisible"], 1)
         let after = try XCTUnwrap(state(app)["behind"])
         print("Reading checkpoint: behind before=\(before) reopened=\(after)")
         XCTAssertLessThanOrEqual(abs(after - before), 2, "persona-reopen: \(before) lines below before, \(after) after")
+        try checkLongDraft(app)
+    }
+
+    @MainActor func testHiddenTabKeepsTheSameReadingAnchor() throws {
+        let app = launch(["-tab", "assistant", "-openAssistant", persona, "-composerBaseline", "YES", "-probes", "NO"])
+        expect(app, "opened at latest", timeout: 30) { $0["newestShown"] == 1 }
+        readOlder(app, times: 4)
+        expect(app, "settled reader") { $0["bottom"] == 0 && ($0["behind"] ?? 0) > 0 }
+        let anchor = try XCTUnwrap(fields(app)["top"])
+        XCTAssertNotEqual(anchor, "-")
+        app.buttons["shell-agents"].firstMatch.tap()
+        let back = app.buttons["shell-assistant"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        backgroundAndReturn(app)
+        back.tap()
+        expect(app, "retained reader visible") { $0["bottom"] == 0 && $0["projections"] == 0 }
+        XCTAssertEqual(fields(app)["checkpoint"], anchor)
+        XCTAssertEqual(fields(app)["top"], anchor)
         try checkLongDraft(app)
     }
 

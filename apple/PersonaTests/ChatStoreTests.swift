@@ -1095,7 +1095,7 @@ struct TurnTests {
                                       loadedOnce: cold.blocksWindow.loadedOnce || cold.blocksWindow.anchored) == .loading)
         for _ in 0..<50 where cold.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
         #expect(cold.blocksWindow == ChatStore.BlocksWindowSnapshot(
-            hasItems: true, earliestTimestamp: morningLate, hasMore: true, loadedOnce: true, anchored: true, partial: false
+            history: "h1", firstSequence: 80, hasItems: true, earliestTimestamp: morningLate, hasMore: true, loadedOnce: true, anchored: true, partial: false
         ))
         #expect(feedWindow(for: cold) == ChatLines.FeedWindow(holdUnanchored: false, earliest: morningLate))
         #expect(!ChatLines.mergeFeed(ChatLines(openWork: []).build(cold.blocks, live: nil), [todayCard], earliest: feedWindow(for: cold).earliest)
@@ -1114,7 +1114,7 @@ struct TurnTests {
         #expect(feedWindow(for: cold) == ChatLines.FeedWindow(holdUnanchored: false, earliest: morningLate))
         for _ in 0..<50 where cold.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
         #expect(cold.blocksWindow == ChatStore.BlocksWindowSnapshot(
-            hasItems: true, earliestTimestamp: morningEarly, hasMore: false, loadedOnce: true, anchored: true, partial: false
+            history: "h2", firstSequence: 10, hasItems: true, earliestTimestamp: morningEarly, hasMore: false, loadedOnce: true, anchored: true, partial: false
         ))
         #expect(feedWindow(for: cold) == ChatLines.FeedWindow(holdUnanchored: false, earliest: nil))
         let gen2Merged = ChatLines.mergeFeed(ChatLines(openWork: []).build(cold.blocks, live: nil), [todayCard], earliest: feedWindow(for: cold).earliest)
@@ -1131,7 +1131,7 @@ struct TurnTests {
         cold.replace(with: winner, hasMore: false, span: ItemSpan(history: "h4", from: nil, to: 201))
         for _ in 0..<50 where cold.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
         #expect(cold.blocksWindow == ChatStore.BlocksWindowSnapshot(
-            hasItems: true, earliestTimestamp: morningLate, hasMore: false, loadedOnce: true, anchored: true, partial: false
+            history: "h4", firstSequence: 200, hasItems: true, earliestTimestamp: morningLate, hasMore: false, loadedOnce: true, anchored: true, partial: false
         ))
         #expect(cold.rows.map(\.id) == ["200#0", "201#0"])
 

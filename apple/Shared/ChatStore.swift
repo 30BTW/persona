@@ -494,6 +494,8 @@ final class ChatStore {
     /// against the exact transcript generation currently rendered rather than live `items` / `hasMore` mutated ahead
     /// of an asynchronous rebuild.
     nonisolated struct BlocksWindowSnapshot: Equatable, Sendable {
+        var history: String?
+        var firstSequence: Int?
         var hasItems: Bool = false
         var earliestTimestamp: Date? = nil
         var hasMore: Bool = false
@@ -531,7 +533,7 @@ final class ChatStore {
         return pageErrorKind != nil || historyNotFound || blocksWindow.partial
     }
 
-    private static func makeBlocksWindow(
+    private func makeBlocksWindow(
         items: [Item],
         hasMore: Bool,
         loadedOnce: Bool,
@@ -539,6 +541,7 @@ final class ChatStore {
         partial: Bool
     ) -> BlocksWindowSnapshot {
         BlocksWindowSnapshot(
+            history: history, firstSequence: items.first?.seq,
             hasItems: !items.isEmpty,
             earliestTimestamp: items.lazy.compactMap(\.ts).first(where: \.isMeaningful),
             hasMore: hasMore,
@@ -728,7 +731,7 @@ final class ChatStore {
             covered = cached.covered ?? (cached.items.last?.seq ?? 0)
             rows = ChatStore.buildRows(items)
             blocks = ChatBlock.build(rows)
-            blocksWindow = Self.makeBlocksWindow(items: items, hasMore: hasMore, loadedOnce: loadedOnce, anchored: anchored, partial: partial)
+            blocksWindow = makeBlocksWindow(items: items, hasMore: hasMore, loadedOnce: loadedOnce, anchored: anchored, partial: partial)
             tasks = TaskIndex.build(items)
             syncPromptMarkers()
             version += 1
@@ -1200,7 +1203,7 @@ final class ChatStore {
         guard changed else {
             if backlog, !fallback, !rebuildScheduled, !backlogBuilt { backlogBuilt = true } // nothing new: the built lines have it all
             if publishUnchangedWindow, !rebuildScheduled {
-                blocksWindow = Self.makeBlocksWindow(
+                blocksWindow = makeBlocksWindow(
                     items: self.items,
                     hasMore: self.hasMore,
                     loadedOnce: self.loadedOnce,
@@ -1615,7 +1618,7 @@ final class ChatStore {
                 }
                 // No item changed since the snapshot (same revision): these blocks hold everything loaded so far.
                 if self.backlogBuilt != self.loadedOnce { self.backlogBuilt = self.loadedOnce }
-                self.blocksWindow = Self.makeBlocksWindow(items: items, hasMore: self.hasMore, loadedOnce: self.loadedOnce, anchored: self.anchored, partial: self.partial)
+                self.blocksWindow = self.makeBlocksWindow(items: items, hasMore: self.hasMore, loadedOnce: self.loadedOnce, anchored: self.anchored, partial: self.partial)
                 self.settled = built.settled
                 if images.map(\.identity) != self.images.map(\.identity) { self.images = images }
                 if tasks != self.tasks { self.tasks = tasks }
