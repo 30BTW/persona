@@ -139,6 +139,7 @@
   "criterion_dropped": "除外",
   "brief_rounds": "見積もり・レビュー回数（{count}）",
   "round_label": "ラウンド {round}",
+  "round_verdict_rework": "差し戻し",
   "section_decisions": "決定事項",
   "decision_add": "決定を記録",
   "decision_question_placeholder": "決めた項目",

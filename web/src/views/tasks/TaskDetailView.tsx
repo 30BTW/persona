@@ -119,6 +119,11 @@ import {
   tokenizeDecisionText,
 } from "./task-decisions";
 import {
+  deriveTaskReviewRounds,
+  formatReviewRoundMeta,
+  taskExpectedMinutes,
+} from "./task-review-rounds";
+import {
   isRedundantBriefGoal,
   parseExternalSourceUrl,
   parseQuickRepoItemUrl,
@@ -1813,7 +1818,8 @@ export function TaskDetailView({
   const repeatedWait = tabbed && showProgressTimeline && progress?.latest.trim() === waitReasonText;
   const decisions = detail.decisions ?? [];
   const criteria = detail.criteria ?? [];
-  const rounds = detail.rounds ?? [];
+  const expectedMinutes = taskExpectedMinutes(task);
+  const reviewRounds = deriveTaskReviewRounds(task, detail.rounds);
   const events = timeline?.events ?? [];
   const showBriefGoal = Boolean(task.brief?.goal && !isRedundantBriefGoal(task.brief.goal, task.title));
   const outOfBounds = task.brief?.out_of_bounds ?? [];
@@ -1821,9 +1827,14 @@ export function TaskDetailView({
     showBriefGoal ||
       outOfBounds.length > 0 ||
       criteria.length > 0 ||
-      rounds.length > 0 ||
-      (!tabbed && task.brief?.expect_minutes),
+      reviewRounds.length > 0 ||
+      expectedMinutes > 0,
   );
+  const expectedTimeMeta = expectedMinutes > 0 ? (
+    <span className="text-label font-normal text-ink-3 tabular-nums" data-testid="task-brief-expect">
+      {t("tasks-core.brief_expect")}: {t("tasks-core.brief_expect_minutes", { minutes: expectedMinutes })}
+    </span>
+  ) : null;
   const criteriaMetCount = criteria.filter((c) => c.state === "met").length;
   const criteriaActiveTotal = criteria.filter((c) => c.state !== "dropped").length || criteria.length;
 
@@ -3076,16 +3087,21 @@ export function TaskDetailView({
                         </span>
                       )}
                     </span>
-                    {task.brief?.expect_minutes ? (
-                      <span className="font-normal text-ink-3">
-                        {t("tasks-core.brief_expect")}: {t("tasks-core.brief_expect_minutes", { minutes: task.brief.expect_minutes })}
-                      </span>
-                    ) : null}
+                    {expectedTimeMeta}
+                  </div>
+                )}
+                {tabbed && criteria.length === 0 && !showBriefGoal && expectedTimeMeta && (
+                  <div className="tasks-core-section-heading">
+                    <span>{t("tasks-core.section_brief")}</span>
+                    {expectedTimeMeta}
                   </div>
                 )}
                 {showBriefGoal && task.brief?.goal && (
                   <div className="flex flex-col gap-0.5" data-testid="task-brief-goal">
-                    <span className={tabbed ? "tasks-core-section-heading" : "text-submeta font-medium text-ink-3"}>{t("tasks-core.brief_goal")}</span>
+                    <div className={tabbed ? "tasks-core-section-heading" : "text-submeta font-medium text-ink-3"}>
+                      <span>{t("tasks-core.brief_goal")}</span>
+                      {tabbed && criteria.length === 0 && expectedTimeMeta}
+                    </div>
                     <p className="text-meta text-ink whitespace-pre-wrap [overflow-wrap:anywhere]">{task.brief.goal}</p>
                   </div>
                 )}
@@ -3103,7 +3119,10 @@ export function TaskDetailView({
 
                 {criteria.length > 0 && (
                   <div className="flex flex-col gap-1.5">
-                    <span className={tabbed ? "tasks-core-section-heading" : "text-submeta font-medium text-ink-3"}>{t("tasks-core.brief_criteria")}</span>
+                    <div className={tabbed ? "tasks-core-section-heading" : "text-submeta font-medium text-ink-3"}>
+                      <span>{t("tasks-core.brief_criteria")}</span>
+                      {tabbed && expectedTimeMeta}
+                    </div>
                     <ul className="tasks-core-criteria-list" data-testid="task-criteria-list">
                       {criteria.map((c, idx) => (
                         <li key={idx} className="tasks-core-criteria-item">
@@ -3123,25 +3142,46 @@ export function TaskDetailView({
                   </div>
                 )}
 
-                {rounds.length > 0 && (
-                  <DisclosureSection className="rounded-control border border-line bg-inset/70 px-3 py-2"
-                    headerClassName="flex w-full min-w-0 items-center gap-1.5 text-tree-row font-medium text-ink-2" header={t("tasks-core.brief_rounds", { count: rounds.length })}>
+                {reviewRounds.length > 0 && (
+                  <DisclosureSection
+                    testId="task-review-rounds"
+                    className="task-review-rounds rounded-control border border-line bg-inset/70 px-3 py-2"
+                    headerClassName="flex w-full min-w-0 items-center gap-1.5 text-tree-row font-medium text-ink-2"
+                    header={t("tasks-core.brief_rounds", { count: reviewRounds.length })}
+                  >
                     <ul className="mt-2 flex flex-col gap-1.5">
-                      {rounds.map((r, idx) => (
-                        <li key={idx} className="flex flex-wrap items-baseline justify-between gap-2 border-t border-line pt-1.5 text-label text-ink-2">
-                          <span className="font-medium text-ink">
-                            {t("tasks-core.round_label", { round: r.round ?? idx + 1 })}
-                            {r.verdict ? ` · ${r.verdict}` : r.status ? ` · ${r.status}` : ""}
-                          </span>
-                          <span className="text-ink-3 tabular-nums">
-                            {r.estimate_minutes ? t("tasks-core.brief_expect_minutes", { minutes: r.estimate_minutes }) : ""}
-                            {r.at ? ` · ${formatDate(r.at)}` : ""}
-                          </span>
-                          {(r.summary || r.note) && (
-                            <p className="w-full text-ink-2 [overflow-wrap:anywhere]">{r.summary || r.note}</p>
-                          )}
-                        </li>
-                      ))}
+                      {reviewRounds.map((r) => {
+                        const meta = formatReviewRoundMeta(r);
+                        return (
+                          <li
+                            key={r.key}
+                            className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 border-t border-line pt-1.5 text-label text-ink-2"
+                          >
+                            <span className="inline-flex min-w-0 flex-wrap items-baseline gap-2">
+                              <span className="font-medium text-ink tabular-nums">
+                                {t("tasks-core.round_label", { round: r.round })}
+                              </span>
+                              {r.verdictLabel && (
+                                <span
+                                  className="tasks-core-pill"
+                                  data-tone={r.verdictTone}
+                                  data-testid="task-review-verdict"
+                                >
+                                  {r.verdictLabel}
+                                </span>
+                              )}
+                            </span>
+                            {meta && (
+                              <span className="text-ink-3 tabular-nums" data-testid="task-review-meta">
+                                {meta}
+                              </span>
+                            )}
+                            {r.note && (
+                              <p className="w-full text-ink-2 [overflow-wrap:anywhere]">{r.note}</p>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </DisclosureSection>
                 )}

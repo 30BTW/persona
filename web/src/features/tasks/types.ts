@@ -3,7 +3,7 @@
 // server/internal/assistant/task_read_detail.go, task_reads.go, task_writes.go,
 // and server/internal/assistantwire/task_{reads,writes,timeline}.go.
 
-import type { TodoStillRunning } from "../../lib/todo-view-wire";
+import type { TodoRound, TodoStillRunning } from "../../lib/todo-view-wire";
 import type { BriefCriterion, TaskBrief } from "../../lib/brief";
 import type { Supervision } from "../../lib/supervision";
 import type { ExternalBinding, ExternalPolicy, ExternalRef } from "../external-sources/api";
@@ -296,6 +296,13 @@ export interface TaskDecisionInput {
   source?: string;
 }
 
+export type { TodoRound };
+
+/**
+ * Legacy estimate/review round shape retained for compatibility with older fixtures.
+ * Note: `GET /api/v1/tasks/{id}` returns conversation history rounds (`TodoRound[]`) in
+ * `TaskDetailsResponse.rounds`, while real supervision reviews live on `task.supervision.reviews`.
+ */
 export interface TaskRound {
   round: number;
   at?: string;
@@ -309,6 +316,13 @@ export interface TaskRound {
   note?: string;
   [key: string]: unknown;
 }
+
+/**
+ * Wire entries of `TaskDetailsResponse.rounds`: live hubs return conversation timeline rounds
+ * (`TodoRound[]`, from `server/internal/assistant/task_read_detail.go`), while legacy tests may
+ * still pass explicit `TaskRound` fixtures.
+ */
+export type TaskDetailRound = TodoRound | TaskRound;
 
 export interface TaskResult {
   id?: string;
@@ -401,7 +415,8 @@ export interface TaskDetailRow extends TaskSummary {
 export interface TaskDetailsResponse {
   task: TaskDetailRow;
   criteria: BriefCriterion[];
-  rounds: TaskRound[];
+  /** Conversation timeline rounds (`TodoRound[]` on wire); legacy `TaskRound` kept for fixture compatibility. */
+  rounds: TaskDetailRound[];
   results?: TaskResult[];
   recap?: TaskRecap | null;
   decisions: TaskDecisionRow[];

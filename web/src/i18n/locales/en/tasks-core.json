@@ -140,6 +140,7 @@
   "criterion_dropped": "Dropped",
   "brief_rounds": "Estimate & review rounds ({count})",
   "round_label": "Round {round}",
+  "round_verdict_rework": "Needs rework",
   "section_decisions": "Decisions",
   "decision_add": "Record decision",
   "decision_question_placeholder": "What was decided?",

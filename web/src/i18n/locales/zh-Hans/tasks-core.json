@@ -139,6 +139,7 @@
   "criterion_dropped": "已移除",
   "brief_rounds": "估算与评审轮次（{count}）",
   "round_label": "第 {round} 轮",
+  "round_verdict_rework": "需返工",
   "section_decisions": "已定决策",
   "decision_add": "记录决策",
   "decision_question_placeholder": "决策事项",

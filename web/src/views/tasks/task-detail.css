@@ -947,6 +947,9 @@
   padding: 0;
   font-size: var(--text-meta);
 }
+.task-detail-tabs .task-review-rounds .tasks-core-pill {
+  font-size: var(--text-label);
+}
 
 .task-detail-tabs .task-detail-spec,
 .task-overview-panel,
