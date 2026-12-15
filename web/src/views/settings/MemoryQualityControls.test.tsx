@@ -425,6 +425,7 @@ describe("MemoryQualityControls", () => {
     const enabledSettings: MemoryQualitySettings = {
       ...DEFAULT_MEMORY_QUALITY_SETTINGS,
       quality_report: true,
+      task_outcome_evidence: true,
     };
     let reportMode: "error" | "forbidden" | "empty" | "unused" = "error";
 
@@ -507,6 +508,79 @@ describe("MemoryQualityControls", () => {
     expect(host.querySelector('[data-testid="memory-quality-report"]')?.textContent).toContain(
       "read-only access",
     );
+  });
+
+  it("shows recall rates as unavailable when no recalled entries have labels", async () => {
+    const settings: MemoryQualitySettings = {
+      ...DEFAULT_MEMORY_QUALITY_SETTINGS,
+      quality_report: true,
+      task_outcome_evidence: true,
+    };
+    const report = {
+      ...SAMPLE_REPORT.report!,
+      total_injections: 4,
+      labeled_injections: 0,
+      unlabeled_injections: 4,
+      useful: 0,
+      unused: 0,
+      wrong: 0,
+      contradictory: 0,
+      total_injection_bytes: 4096,
+      label_coverage: 0,
+      hit_rate: 0,
+      unused_rate: 0,
+      pollution_rate: 0,
+      bytes_per_useful: 0,
+      outcome_tasks: 2,
+      outcome_successful: 1,
+      outcome_proxy: 0.5,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(SETTINGS_PATH)) return json(settings);
+      if (url.endsWith(REPORT_PATH)) return json({ enabled: true, report });
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+
+    await act(async () =>
+      root.render(<MemoryQualityControls manager="primary" owner={credentialOwner()} readOnly={false} />),
+    );
+    await flush();
+
+    const panel = host.querySelector('[data-testid="memory-quality-report"]')!;
+    const cards = [...panel.querySelectorAll<HTMLDivElement>(".grid > div")];
+    expect(cards.map((card) => card.textContent)).toEqual([
+      "Useful recall rate—",
+      "Unused share—",
+      "Wrong or conflicting—",
+      "Successful tasks50%",
+    ]);
+    expect(panel.textContent).toContain("0% checked");
+  });
+
+  it.each([
+    { recording: false, expected: "Turn on “Verify lessons with task results”" },
+    { recording: true, expected: "Metrics will appear after Persona uses memories in tasks." },
+  ])("keeps empty report guidance honest when recording is $recording", async ({ recording, expected }) => {
+    const settings: MemoryQualitySettings = {
+      ...DEFAULT_MEMORY_QUALITY_SETTINGS,
+      quality_report: true,
+      task_outcome_evidence: recording,
+    };
+    const report = { ...SAMPLE_REPORT.report!, total_injections: 0, outcome_tasks: 0 };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(SETTINGS_PATH)) return json(settings);
+      if (url.endsWith(REPORT_PATH)) return json({ enabled: true, report });
+      throw new Error(`Unexpected request: ${url}`);
+    }));
+
+    await act(async () =>
+      root.render(<MemoryQualityControls manager="primary" owner={credentialOwner()} readOnly={false} />),
+    );
+    await flush();
+
+    expect(host.querySelector('[data-testid="memory-quality-report"]')?.textContent).toContain(expected);
   });
 
   it("keeps settings-memory-quality lazy in all three locales and off startup catalogs", async () => {

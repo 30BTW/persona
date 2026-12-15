@@ -34,6 +34,7 @@
   "report_privacy_note": "Aggregate counts only — no message text, memory body, or task IDs are included.",
   "report_disabled": "Turn on the replay summary switch to generate live metrics.",
   "report_empty": "No recalled memories have been observed yet. Metrics will appear after Persona uses memories in tasks.",
+  "report_empty_recording_off": "No memory use has been recorded yet. Turn on “Verify lessons with task results” so Persona can record the memory use and task results needed for this summary.",
   "report_load_failed": "Couldn’t load the memory replay summary.",
   "report_read_only": "This device has read-only access and cannot view the memory replay summary.",
   "metric_useful_rate": "Useful recall rate",

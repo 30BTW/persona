@@ -34,6 +34,7 @@
   "report_privacy_note": "仅包含汇总统计，不含任何聊天原文、记忆正文或任务标识。",
   "report_disabled": "开启「展示记忆效果回放摘要」后即可查看汇总数据。",
   "report_empty": "目前还没有可统计的记忆召回记录，待 Persona 在任务中使用记忆后将自动显示。",
+  "report_empty_recording_off": "还没有记录到记忆使用情况。开启「经验总结需结合任务结果」后，Persona 才会记录此摘要需要的记忆使用和任务结果。",
   "report_load_failed": "暂时无法加载记忆效果回放摘要。",
   "report_read_only": "当前设备为只读权限，无法查看记忆效果回放摘要。",
   "metric_useful_rate": "有效命中率",

@@ -339,6 +339,7 @@ export function MemoryQualityControls({
         {settings.quality_report && reportState.kind !== "unsupported" && (
           <MemoryQualityReportPanel
             state={reportState}
+            recordingEnabled={settings.task_outcome_evidence}
             onRefresh={() => void loadReport()}
           />
         )}
@@ -362,9 +363,11 @@ export function MemoryQualityControls({
 
 function MemoryQualityReportPanel({
   state,
+  recordingEnabled,
   onRefresh,
 }: {
   state: ReportState;
+  recordingEnabled: boolean;
   onRefresh: () => void;
 }) {
   const busy = state.kind === "loading";
@@ -407,7 +410,7 @@ function MemoryQualityReportPanel({
       )}
 
       {state.kind === "ready" && (
-        <MemoryQualityReportMetrics report={state.report} />
+        <MemoryQualityReportMetrics report={state.report} recordingEnabled={recordingEnabled} />
       )}
 
       <p className="text-submeta leading-snug text-ink-3">{word("report_privacy_note")}</p>
@@ -415,18 +418,37 @@ function MemoryQualityReportPanel({
   );
 }
 
-function MemoryQualityReportMetrics({ report }: { report: MemoryQualityReport }) {
+function MemoryQualityReportMetrics({
+  report,
+  recordingEnabled,
+}: {
+  report: MemoryQualityReport;
+  recordingEnabled: boolean;
+}) {
   if (report.total_injections === 0 && report.outcome_tasks === 0) {
-    return <p className="text-meta text-ink-3">{word("report_empty")}</p>;
+    return (
+      <p className="text-meta text-ink-3">
+        {word(recordingEnabled ? "report_empty" : "report_empty_recording_off")}
+      </p>
+    );
   }
   const issues = report.wrong + report.contradictory;
+  const hasLabeledRecalls = report.labeled_injections > 0;
   const metrics = [
-    { label: word("metric_useful_rate"), value: formatMemoryRate(report.hit_rate), tone: "normal" as const },
-    { label: word("metric_unused_rate"), value: formatMemoryRate(report.unused_rate), tone: "normal" as const },
+    {
+      label: word("metric_useful_rate"),
+      value: hasLabeledRecalls ? formatMemoryRate(report.hit_rate) : "—",
+      tone: "normal" as const,
+    },
+    {
+      label: word("metric_unused_rate"),
+      value: hasLabeledRecalls ? formatMemoryRate(report.unused_rate) : "—",
+      tone: "normal" as const,
+    },
     {
       label: word("metric_pollution_rate"),
-      value: formatMemoryRate(report.pollution_rate),
-      tone: report.pollution_rate > 0 ? ("danger" as const) : ("normal" as const),
+      value: hasLabeledRecalls ? formatMemoryRate(report.pollution_rate) : "—",
+      tone: hasLabeledRecalls && report.pollution_rate > 0 ? ("danger" as const) : ("normal" as const),
     },
     {
       label: word("metric_outcome_rate"),
