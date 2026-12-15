@@ -179,12 +179,16 @@ fun CoreTaskDetailScreen(
     val acceptedToast = stringResource(R.string.agents_tasks_kernel_accepted_toast)
     val askPendingToast = stringResource(R.string.agents_tasks_kernel_ask_pending_toast)
     val askRecordedToast = stringResource(R.string.agents_tasks_kernel_ask_recorded_toast)
+    val askRefusedToast = stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_refused)
     val askDeclinedToast = stringResource(R.string.agents_tasks_kernel_ask_declined_toast)
     val askUndoneToast = stringResource(R.string.agents_tasks_kernel_ask_undone_toast)
     val askDismissedToast = stringResource(R.string.agents_tasks_kernel_ask_dismissed_toast)
     val undoActionLabel = stringResource(R.string.agents_tasks_kernel_undo_action)
     val blockerDoneToast = stringResource(R.string.agents_tasks_kernel_blocker_done_toast)
     val blockerRemovedToast = stringResource(R.string.agents_tasks_kernel_blocker_removed_toast)
+    val trackedDeliveries by controller.todoAnswerDeliveries.collectAsStateWithLifecycle()
+    val latestTaskDelivery = trackedDeliveries.values.lastOrNull { it.todoId == address.id.raw }
+    CoreTaskAnswerSettlementEffect(controller = controller, taskId = address.id)
     val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.TaskDetail)
     val onToggleQuiet: (Boolean) -> Unit = { quiet ->
         runAction(if (quiet) mutedToast else unmutedToast) { controller.setQuiet(address, quiet) }
@@ -222,12 +226,19 @@ fun CoreTaskDetailScreen(
                 feedback?.notice(askUndoneToast, FeedbackStyle.Success)
             }
             else -> {
-                val message = when (reply.delivered) {
-                    "pending" -> askPendingToast
-                    "none" -> askRecordedToast
-                    else -> acceptedToast
+                val effectiveRound = reviewAt?.trim()?.takeIf(String::isNotEmpty) ?: askId.substringAfter('@', "").trim()
+                val effective = controller.effectiveDeliveryFor(
+                    address.id,
+                    effectiveRound,
+                    persona.core.contracts.api.TaskAnswerDelivery.fromWire(reply.delivered),
+                )
+                val (message, style) = when (effective) {
+                    persona.core.contracts.api.TaskAnswerDelivery.Pending -> askPendingToast to FeedbackStyle.Info
+                    persona.core.contracts.api.TaskAnswerDelivery.RecordedForSupervisor -> askRecordedToast to FeedbackStyle.Info
+                    persona.core.contracts.api.TaskAnswerDelivery.RecordedRefused -> askRefusedToast to FeedbackStyle.Info
+                    persona.core.contracts.api.TaskAnswerDelivery.Delivered -> acceptedToast to FeedbackStyle.Success
                 }
-                feedback?.notice(message, FeedbackStyle.Success)
+                feedback?.notice(message, style)
             }
         }
     }
@@ -394,14 +405,15 @@ fun CoreTaskDetailScreen(
                 )
             }
         } else {
-            content.ask?.let { ask ->
-                val reviewAt = CoreTaskDetailFormat.effectiveReviewAt(content.decisionReview, ask)
+            val openAsk = content.ask
+            if (openAsk != null) {
+                val reviewAt = CoreTaskDetailFormat.effectiveReviewAt(content.decisionReview, openAsk)
                 item(key = "core-detail-ask") {
                     Spacer(Modifier.height(Tokens.Space.m))
                     CoreTaskAskCardHost(
                         address = address,
                         controller = controller,
-                        ask = ask,
+                        ask = openAsk,
                         agents = content.agents,
                         reviewAt = reviewAt,
                         isDecisionAsk = isDecisionAsk,
@@ -413,6 +425,22 @@ fun CoreTaskDetailScreen(
                         onActionError = { actionError = it },
                         onAnsweredFeedback = ::showAnsweredFeedback,
                         onDismissDecision = { reviewAt?.let(::runDismissDecision) },
+                        onOpenTerminal = onOpenTerminal,
+                    )
+                }
+            } else if (latestTaskDelivery != null) {
+                item(key = "core-detail-recorded-delivery") {
+                    Spacer(Modifier.height(Tokens.Space.m))
+                    CoreTaskRecordedDeliveryCard(
+                        address = address,
+                        controller = controller,
+                        record = latestTaskDelivery,
+                        agents = content.agents,
+                        canWrite = canWrite,
+                        busy = busy,
+                        acceptedToast = acceptedToast,
+                        fallbackError = fallbackError,
+                        onActionError = { actionError = it },
                         onOpenTerminal = onOpenTerminal,
                     )
                 }

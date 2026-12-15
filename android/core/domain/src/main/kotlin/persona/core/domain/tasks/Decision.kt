@@ -96,10 +96,10 @@ fun isAnswerRecordedConflict(error: Throwable): Boolean {
     return coded.status == 409 && coded.code == CODE_ANSWER_RECORDED
 }
 
-/** True when [error] is a 409 meaning the round was already answered elsewhere (never `answer_recorded`). */
+/** True when [error] is a 409 meaning the round was already answered elsewhere (never `answer_recorded` or `recorded: true`). */
 fun isStaleAskConflict(error: Throwable): Boolean {
     val coded = hubCodedFailure(error) ?: return false
-    if (coded.status != 409) return false
+    if (coded.status != 409 || coded.recorded) return false
     return coded.code == "ask_stale" || coded.code.isNullOrBlank() || coded.code == "conflict"
 }
 
@@ -107,6 +107,26 @@ fun isStaleAskConflict(error: Throwable): Boolean {
 fun isRecordedDeliveryRefusal(error: Throwable): Boolean {
     val coded = hubCodedFailure(error) ?: return false
     return coded.recorded && coded.delivered == "none"
+}
+
+/** Readable refusal reason from a `recorded: true` refusal when no terminal dialog title is provided. */
+fun recordedDeliveryRefusalReason(error: Throwable): String? {
+    val coded = hubCodedFailure(error) ?: return null
+    if (!coded.recorded || coded.delivered != "none") return null
+    val dialog = coded.dialog?.trim()?.takeIf(String::isNotEmpty)
+    if (dialog != null) return null
+    val msg = error.message?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("HTTP ") }
+    return msg ?: coded.code?.trim()?.takeIf(String::isNotEmpty)
+}
+
+/** True when an older manager lacks `POST /api/v1/todos/{id}/asks/{ask}/answer` (405, or 404 without route codes). */
+fun isAskRouteMissing(error: Throwable): Boolean {
+    val coded = hubCodedFailure(error) ?: return false
+    if (coded.status == 405) return true
+    if (coded.status == 404) {
+        return coded.code != "todo_not_found" && coded.code != "ask_not_found"
+    }
+    return false
 }
 
 /**

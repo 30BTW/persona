@@ -2,13 +2,17 @@ package persona.feature.agents
 
 import persona.core.contracts.api.AskAnswer
 import persona.core.contracts.api.TaskAnswerDelivery
+import persona.core.contracts.api.TodoAnswerDeliveryRecord
+import persona.core.contracts.api.TodoAnswerDeliveryStatus
 import persona.core.contracts.api.hubCodedFailure
+import persona.core.designsystem.RecordedAnswerDeliveryBanner
 import persona.core.domain.tasks.asked
 import persona.core.domain.tasks.blockedDecisionChoice
 import persona.core.domain.tasks.blockedDecisionRound
 import persona.core.domain.tasks.blockedDecisionTerminal
 import persona.core.domain.tasks.blockedViewAsk
 import persona.core.domain.tasks.isRecordedDeliveryRefusal
+import persona.core.domain.tasks.recordedDeliveryRefusalReason
 import persona.core.domain.tasks.acceptedAtRest
 import persona.core.domain.tasks.deliveredAwaitingReview
 import persona.core.domain.tasks.restStatus
@@ -788,15 +792,35 @@ private fun TodoDetailBlockedRoundCard(
     val round = todo.blockedDecisionRound().orEmpty()
     val res = agentResources()
     val busy by (tasks?.busy ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptySet<String>()) }).collectAsState()
+    val deliveries by (tasks?.todoAnswerDeliveries ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, TodoAnswerDeliveryRecord>()) }).collectAsState()
+    val trackedDelivery = deliveries[TodoAnswerDeliveryRecord.roundKeyOf(todo.id, round)]
     val sending = "accept:${todo.id}" in busy
     var declining by remember(todo.id, round) { mutableStateOf(false) }
     var dialog by remember(todo.id, round) { mutableStateOf<String?>(null) }
+    var reason by remember(todo.id, round) { mutableStateOf<String?>(null) }
     var errorText by remember(todo.id, round) { mutableStateOf<String?>(null) }
-    var settledText by remember(todo.id, round) { mutableStateOf<String?>(null) }
+    var settledStatus by remember(todo.id, round) { mutableStateOf<TodoAnswerDeliveryStatus?>(null) }
     var refusalTerminal by remember(todo.id, round) { mutableStateOf<SessionKey?>(null) }
+    LaunchedEffect(trackedDelivery?.status, trackedDelivery?.updatedAt, settledStatus) {
+        val settled = trackedDelivery ?: return@LaunchedEffect
+        if (settledStatus == TodoAnswerDeliveryStatus.Pending) {
+            when (settled.status) {
+                TodoAnswerDeliveryStatus.Delivered -> settledStatus = TodoAnswerDeliveryStatus.Delivered
+                TodoAnswerDeliveryStatus.RecordedForSupervisor -> settledStatus = TodoAnswerDeliveryStatus.RecordedForSupervisor
+                TodoAnswerDeliveryStatus.RecordedRefused -> {
+                    settledStatus = null
+                    dialog = settled.dialog
+                    reason = settled.reason
+                    if (settled.terminal != null) refusalTerminal = settled.terminal
+                }
+                TodoAnswerDeliveryStatus.Pending -> Unit
+            }
+        }
+    }
     val prompt = todo.ask?.asked?.takeIf(String::isNotBlank)
         ?: todo.blockedViewAsk()?.text?.takeIf(String::isNotBlank)
     val terminalTarget = refusalTerminal
+        ?: trackedDelivery?.terminal
         ?: todo.blockedDecisionTerminal()
         ?: todo.currentAgents.firstOrNull()?.key
     JCard(
@@ -818,17 +842,18 @@ private fun TodoDetailBlockedRoundCard(
                     color = PersonaTheme.palette.danger.text,
                 )
             }
-            if (settledText != null) {
-                Text(
-                    settledText.orEmpty(),
+            if (settledStatus != null && settledStatus != TodoAnswerDeliveryStatus.RecordedRefused) {
+                RecordedAnswerDeliveryBanner(
+                    status = settledStatus!!,
+                    chosen = chosen,
                     modifier = Modifier.testTag("todo-detail-blocked-settled"),
-                    style = PersonaTheme.type.callout,
-                    color = PersonaTheme.palette.ink2,
+                    testTagPrefix = "todo-detail-blocked-delivery",
                 )
             } else {
                 BlockedRoundSection(
                     chosen = chosen,
-                    dialog = dialog,
+                    dialog = dialog ?: trackedDelivery?.dialog,
+                    reason = reason ?: trackedDelivery?.reason,
                     enabled = tasks != null,
                     sendingAgain = sending && !declining,
                     declining = sending && declining,
@@ -843,6 +868,7 @@ private fun TodoDetailBlockedRoundCard(
                                     if (isRecordedDeliveryRefusal(err)) {
                                         val coded = hubCodedFailure(err)
                                         dialog = coded?.dialog
+                                        reason = recordedDeliveryRefusalReason(err)
                                         if (!coded?.machineId.isNullOrBlank() && !coded?.sessionId.isNullOrBlank()) {
                                             refusalTerminal = SessionKey(coded!!.machineId!!, coded.sessionId!!)
                                         }
@@ -851,16 +877,22 @@ private fun TodoDetailBlockedRoundCard(
                                     }
                                 },
                                 onChanged = {
-                                    settledText = res.getString(R.string.agents_tasks_kernel_accepted_toast)
+                                    settledStatus = TodoAnswerDeliveryStatus.Delivered
                                 },
                                 onDone = { taken, delivery ->
-                                    settledText = when {
-                                        !taken -> res.getString(R.string.agents_tasks_kernel_accepted_toast)
-                                        delivery == TaskAnswerDelivery.Pending ->
-                                            res.getString(persona.core.designsystem.R.string.designsystem_blocked_round_pending_delivery)
-                                        delivery == TaskAnswerDelivery.RecordedForSupervisor ->
-                                            res.getString(persona.core.designsystem.R.string.designsystem_blocked_round_handed_to_supervisor)
-                                        else -> res.getString(R.string.agents_tasks_kernel_accepted_toast)
+                                    if (taken && delivery == TaskAnswerDelivery.RecordedRefused) {
+                                        val rec = store.answerDeliveryFor(todo.id, round)
+                                        settledStatus = null
+                                        dialog = rec?.dialog
+                                        reason = rec?.reason
+                                        if (rec?.terminal != null) refusalTerminal = rec.terminal
+                                    } else {
+                                        settledStatus = when {
+                                            !taken -> TodoAnswerDeliveryStatus.Delivered
+                                            delivery == TaskAnswerDelivery.Pending -> TodoAnswerDeliveryStatus.Pending
+                                            delivery == TaskAnswerDelivery.RecordedForSupervisor -> TodoAnswerDeliveryStatus.RecordedForSupervisor
+                                            else -> TodoAnswerDeliveryStatus.Delivered
+                                        }
                                     }
                                 },
                             )
@@ -881,11 +913,11 @@ private fun TodoDetailBlockedRoundCard(
                                 },
                                 onChanged = {
                                     declining = false
-                                    settledText = res.getString(persona.core.designsystem.R.string.designsystem_blocked_round_handed_to_supervisor)
+                                    settledStatus = TodoAnswerDeliveryStatus.RecordedForSupervisor
                                 },
                                 onDone = { _, _ ->
                                     declining = false
-                                    settledText = res.getString(persona.core.designsystem.R.string.designsystem_blocked_round_handed_to_supervisor)
+                                    settledStatus = TodoAnswerDeliveryStatus.RecordedForSupervisor
                                 },
                             )
                         }

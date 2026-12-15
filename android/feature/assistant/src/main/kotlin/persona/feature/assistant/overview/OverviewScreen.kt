@@ -41,6 +41,7 @@ import persona.core.contracts.api.OverviewCardSpan
 import persona.core.contracts.api.OverviewEntry
 import persona.core.contracts.api.OverviewNavigationState
 import persona.core.contracts.api.OverviewNavigationStore
+import persona.core.contracts.api.TodoSendReceiptSource
 import persona.core.designsystem.Ambience
 import persona.core.designsystem.FeedbackStyle
 import persona.core.designsystem.GroupPosition
@@ -95,6 +96,7 @@ data class OverviewActions(
     val onAnswerDecision: OverviewDecisionSubmitter? = null,
     val onDeclineBlockedDecision: OverviewBlockedDecliner? = null,
     val onOpenTerminal: ((SessionKey) -> Unit)? = null,
+    val sendReceipts: TodoSendReceiptSource? = null,
 )
 
 /**

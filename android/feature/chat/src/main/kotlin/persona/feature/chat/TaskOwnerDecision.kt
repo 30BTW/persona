@@ -17,6 +17,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAsk
+import persona.core.contracts.api.TaskAnswerDelivery
+import persona.core.contracts.api.TodoAnswerDeliveryRecord
+import persona.core.contracts.api.TodoAnswerDeliveryStatus
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.domain.tasks.AssistantExtra
@@ -24,6 +27,7 @@ import persona.core.domain.tasks.AssistantTaskCards
 import persona.core.domain.tasks.blockedViewAsk
 import persona.core.domain.tasks.decisionOptions
 import persona.core.domain.tasks.isBlockedDecision
+import persona.core.domain.tasks.isRecordedDeliveryRefusal
 import persona.core.domain.tasks.reviewState
 import persona.core.domain.tasks.todoRuleCard
 
@@ -221,11 +225,22 @@ internal fun ForBriefingMark(modifier: Modifier = Modifier) {
 @Composable
 private fun TaskDecisionRecommendation(todo: Todo, ask: TodoAsk, host: AssistantTaskHost, enabled: Boolean, onOpen: (() -> Unit)?) {
     val busy by host.tasks.busy.collectAsStateWithLifecycle()
+    val deliveries by host.tasks.todoAnswerDeliveries.collectAsStateWithLifecycle()
+    val trackedDelivery = deliveries[TodoAnswerDeliveryRecord.roundKeyOf(todo.id, ask.askedAt)]
     val sending = "accept:${todo.id}" in busy
     var failed by remember(todo.id, ask) { mutableStateOf(false) }
     var changed by remember(todo.id, ask) { mutableStateOf(false) }
     val onChanged = { changed = true }
     val parsed = remember(ask.verdict) { parseTaskVerdict(ask.verdict) }
+    fun submitRecommendation() {
+        failed = false; changed = false
+        host.tasks.acceptTaskWithDelivery(
+            todo = todo,
+            onError = { err -> if (!isRecordedDeliveryRefusal(err)) host.onError(err) },
+            onChanged = onChanged,
+            onDone = { _: TaskAnswerDelivery -> Unit },
+        )
+    }
     JCard(Modifier.fillMaxWidth().testTag("assistant-task-decision-${todo.id}"), padding = Tokens.Space.l) {
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
             if (onOpen != null) Text(todo.title, style = PersonaTheme.type.bodyStrong, color = PersonaTheme.palette.ink)
@@ -237,26 +252,40 @@ private fun TaskDecisionRecommendation(todo: Todo, ask: TodoAsk, host: Assistant
             if (ask.forBriefing) ForBriefingMark()
             if (failed) Text(stringResource(R.string.chat_tray_finish_failed), style = PersonaTheme.type.caption, color = PersonaTheme.palette.danger.text)
             if (changed) Text(stringResource(R.string.chat_tray_accept_changed), style = PersonaTheme.type.caption, color = PersonaTheme.palette.cautionText)
-            val finish = JAction(stringResource(R.string.chat_tray_finish_now), enabled = enabled) {
-                failed = false; changed = false
-                host.tasks.finishTaskNow(todo, { failed = true }, onChanged)
+            if (trackedDelivery != null) {
+                RecordedAnswerDeliveryBanner(
+                    status = trackedDelivery.status,
+                    chosen = trackedDelivery.chosen ?: ask.recommend,
+                    dialog = trackedDelivery.dialog,
+                    reason = trackedDelivery.reason,
+                    enabled = enabled && !sending,
+                    sendingAgain = sending,
+                    onSendAgain = if (trackedDelivery.status == TodoAnswerDeliveryStatus.RecordedRefused) {
+                        ::submitRecommendation
+                    } else null,
+                    testTagPrefix = "decision-rec-delivery-${todo.id}",
+                )
+            } else {
+                val finish = JAction(stringResource(R.string.chat_tray_finish_now), enabled = enabled) {
+                    failed = false; changed = false
+                    host.tasks.finishTaskNow(todo, { failed = true }, onChanged)
+                }
+                val follow = if (ask.askedAt.isNotBlank() && !ask.recommend.isNullOrBlank()) JAction(
+                    stringResource(R.string.chat_tray_follow_recommendation), enabled = enabled) {
+                    submitRecommendation()
+                } else null
+                DecisionActions(follow, listOfNotNull(onOpen?.let { open -> JAction(stringResource(R.string.chat_link_open), enabled = enabled, onClick = open) }) + finish,
+                    stringResource(R.string.chat_task_detail_more), busy = sending)
+                DecisionSecondOpinionSection(
+                    todoId = todo.id,
+                    title = todo.title,
+                    ask = ask,
+                    manager = todo.manager ?: host.manager,
+                    reviewApi = host.review,
+                    enabled = enabled && !sending,
+                )
+                if (sending) JSpinner()
             }
-            val follow = if (ask.askedAt.isNotBlank() && !ask.recommend.isNullOrBlank()) JAction(
-                stringResource(R.string.chat_tray_follow_recommendation), enabled = enabled) {
-                failed = false; changed = false
-                host.tasks.acceptTask(todo, host.onError, onChanged)
-            } else null
-            DecisionActions(follow, listOfNotNull(onOpen?.let { open -> JAction(stringResource(R.string.chat_link_open), enabled = enabled, onClick = open) }) + finish,
-                stringResource(R.string.chat_task_detail_more), busy = sending)
-            DecisionSecondOpinionSection(
-                todoId = todo.id,
-                title = todo.title,
-                ask = ask,
-                manager = todo.manager ?: host.manager,
-                reviewApi = host.review,
-                enabled = enabled && !sending,
-            )
-            if (sending) JSpinner()
         }
     }
 }

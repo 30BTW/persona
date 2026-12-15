@@ -849,7 +849,15 @@ class HttpTasksApi internal constructor(
     }
 
     override suspend fun acceptTask(todoId: String, askedAt: String) {
-        call(path("todos", todoId, "accept"), "POST", buildJsonObject { put("asked_at", askedAt) })
+        acceptTaskWithDelivery(todoId, askedAt)
+    }
+
+    override suspend fun acceptTaskWithDelivery(
+        todoId: String,
+        askedAt: String,
+    ): persona.core.contracts.api.TaskAnswerOutcome {
+        val response = call(path("todos", todoId, "accept"), "POST", buildJsonObject { put("asked_at", askedAt) })
+        return parseAnswerOutcome(response)
     }
 
     override suspend fun acceptVerifications(
@@ -890,7 +898,14 @@ class HttpTasksApi internal constructor(
         todoId: String,
         askedAt: String,
         answer: persona.core.contracts.api.AskAnswer,
-    ): persona.core.contracts.api.TaskAnswerDelivery {
+    ): persona.core.contracts.api.TaskAnswerDelivery =
+        answerTaskWithOutcome(todoId, askedAt, answer).delivery
+
+    override suspend fun answerTaskWithOutcome(
+        todoId: String,
+        askedAt: String,
+        answer: persona.core.contracts.api.AskAnswer,
+    ): persona.core.contracts.api.TaskAnswerOutcome {
         val response = call(path("todos", todoId, "accept"), "POST", buildJsonObject {
             put("asked_at", askedAt)
             when (answer) {
@@ -898,8 +913,16 @@ class HttpTasksApi internal constructor(
                 is persona.core.contracts.api.AskAnswer.Response -> put("response", answer.code)
             }
         })
+        return parseAnswerOutcome(response)
+    }
+
+    private fun parseAnswerOutcome(response: JsonObject): persona.core.contracts.api.TaskAnswerOutcome {
         val delivered = (response["delivered"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        return persona.core.contracts.api.TaskAnswerDelivery.fromWire(delivered)
+        val deliveryRef = (response["delivery_ref"] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+        return persona.core.contracts.api.TaskAnswerOutcome(
+            delivery = persona.core.contracts.api.TaskAnswerDelivery.fromWire(delivered),
+            deliveryRef = deliveryRef,
+        )
     }
 
     override suspend fun answerAsk(
@@ -935,8 +958,35 @@ class HttpTasksApi internal constructor(
     }
 
     override suspend fun route(conversation: String, todoId: String, text: String): FeedItem =
-        item(call(path("assistant", "conversations", conversation, "route"), "POST",
-            buildJsonObject { put("todo_id", todoId); put("text", text) }))
+        routeWithDelivery(conversation, todoId, text).item
+
+    override suspend fun routeWithDelivery(
+        conversation: String,
+        todoId: String,
+        text: String,
+        askedAt: String?,
+        operationId: String?,
+    ): persona.core.contracts.api.RoutedAnswerResult {
+        val headers = buildMap {
+            operationId?.trim()?.takeIf(String::isNotEmpty)?.let { put(OP_ID_HEADER, it) }
+        }
+        val response = call(
+            path = path("assistant", "conversations", conversation, "route"),
+            method = "POST",
+            body = buildJsonObject {
+                put("todo_id", todoId)
+                put("text", text)
+                askedAt?.trim()?.takeIf(String::isNotEmpty)?.let { put("asked_at", it) }
+            },
+            headers = headers,
+        )
+        val outcome = parseAnswerOutcome(response)
+        return persona.core.contracts.api.RoutedAnswerResult(
+            item = item(response),
+            delivery = outcome.delivery,
+            deliveryRef = outcome.deliveryRef,
+        )
+    }
 
     override suspend fun today(conversation: String): FeedItem =
         item(call(path("assistant", "conversations", conversation, "today"), "POST", JsonObject(emptyMap())))

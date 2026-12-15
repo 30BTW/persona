@@ -185,8 +185,9 @@ data class CoreTaskAccept(
 
 @Serializable
 data class CoreTaskAcceptance(
-    val ok: Boolean,
+    val ok: Boolean = true,
     @SerialName("delivered") private val deliveredWire: String? = null,
+    @SerialName("delivery_ref") val deliveryRef: String? = null,
     val reason: String? = null,
     @SerialName("still_running") val stillRunning: TodoStillRunning? = null,
 ) {
@@ -198,6 +199,9 @@ data class CoreTaskAcceptance(
         "pending" -> Delivery.Pending
         else -> Delivery.Unknown
     }
+
+    /** Maps this acceptance payload's wire delivery field to the shared [TaskAnswerDelivery] contract. */
+    fun toTaskAnswerDelivery(): TaskAnswerDelivery = TaskAnswerDelivery.fromWire(deliveredWire)
 }
 
 @Serializable

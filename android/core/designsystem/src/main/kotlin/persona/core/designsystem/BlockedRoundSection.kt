@@ -30,6 +30,7 @@ fun BlockedRoundSection(
     chosen: String,
     modifier: Modifier = Modifier,
     dialog: String? = null,
+    reason: String? = null,
     enabled: Boolean = true,
     sendingAgain: Boolean = false,
     declining: Boolean = false,
@@ -81,12 +82,21 @@ fun BlockedRoundSection(
                     color = needsTone.text,
                     modifier = Modifier.testTag("$testTagPrefix-chosen"),
                 )
-                dialog?.trim()?.takeIf(String::isNotEmpty)?.let { dialogTitle ->
+                val trimmedDialog = dialog?.trim()?.takeIf(String::isNotEmpty)
+                val trimmedReason = reason?.trim()?.takeIf(String::isNotEmpty)
+                if (trimmedDialog != null) {
                     Text(
-                        text = stringResource(R.string.designsystem_blocked_round_dialog_open, dialogTitle),
+                        text = stringResource(R.string.designsystem_blocked_round_dialog_open, trimmedDialog),
                         style = type.caption,
                         color = palette.ink2,
                         modifier = Modifier.testTag("$testTagPrefix-dialog"),
+                    )
+                } else if (trimmedReason != null) {
+                    Text(
+                        text = stringResource(R.string.designsystem_recorded_answer_refused_reason, trimmedReason),
+                        style = type.caption,
+                        color = palette.ink2,
+                        modifier = Modifier.testTag("$testTagPrefix-reason"),
                     )
                 }
             }
@@ -98,7 +108,7 @@ fun BlockedRoundSection(
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
                 verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
             ) {
-                if (onSendAgain != null && chosen.isNotBlank()) {
+                if (onSendAgain != null) {
                     JButton(
                         text = stringResource(R.string.designsystem_blocked_round_send_again),
                         onClick = onSendAgain,

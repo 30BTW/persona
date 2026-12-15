@@ -3,6 +3,7 @@ package persona.feature.chat
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -258,5 +259,70 @@ class BlockedRoundDecisionUiTest {
         rule.onNodeWithTag("decision-failure").assertIsDisplayed()
         rule.onNodeWithText(hubMsg, substring = true).assertIsDisplayed()
         rule.onNodeWithTag("decision-done").assertDoesNotExist()
+    }
+
+    @Test fun fixedResponseRecordedRefusalShowsBlockedSectionAndResendsExactResponse() {
+        val todo = Todo(
+            id = "todo-resp-refused",
+            title = "Pick deployment strategy",
+            ask = TodoAsk(
+                outcome = "decide",
+                verdict = "Which strategy should we use?",
+                askedAt = askedAt,
+                options = listOf(TodoDecisionOption(label = "Canary"), TodoDecisionOption(label = "Blue-green")),
+                responses = listOf("decide_yourself", "explain_first"),
+            ),
+        )
+        var attempts = 0
+        val api = FakeBlockedTasksApi(
+            rows = listOf(todo),
+            onAnswer = { _, _, _ ->
+                attempts++
+                if (attempts == 1) {
+                    throw HubFailure(
+                        kind = HubError.Server,
+                        message = "Unsent draft in input box",
+                        status = 409,
+                        code = "input_draft",
+                        retryable = false,
+                        delivered = "none",
+                        recorded = true,
+                    )
+                } else {
+                    TaskAnswerDelivery.Delivered
+                }
+            },
+        )
+        val store = TasksStore(api, connection, scope).apply { reloadTodos() }
+
+        rule.setContent {
+            PersonaTheme {
+                TaskOwnerDecision(todo = todo, host = host(store))
+            }
+        }
+        rule.waitForIdle()
+
+        // Open overflow menu ("More answers") and choose fixed response "You decide".
+        rule.onNodeWithContentDescription("More answers", substring = true).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("You decide", substring = true).performClick()
+        rule.waitForIdle()
+
+        // Must render recorded-refused BlockedRoundSection (never red decision-failure!).
+        rule.onNodeWithTag("decision-failure").assertDoesNotExist()
+        rule.onNodeWithTag("decision-blocked-section").assertIsDisplayed()
+        rule.onNodeWithTag("decision-blocked-reason").assertTextContains("Unsent draft in input box", substring = true)
+
+        // Tap Send again -> resends exact AskAnswer.Response("decide_yourself") and settles.
+        rule.onNodeWithTag("decision-blocked-send-again").assertIsDisplayed().performClick()
+        rule.waitForIdle()
+        assertEquals(
+            listOf(
+                Triple("todo-resp-refused", askedAt, AskAnswer.Response("decide_yourself")),
+                Triple("todo-resp-refused", askedAt, AskAnswer.Response("decide_yourself")),
+            ),
+            api.sentAnswers,
+        )
+        rule.onNodeWithTag("decision-done").assertIsDisplayed()
     }
 }

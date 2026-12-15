@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dagger.hilt.android.EntryPointAccessors
@@ -17,6 +18,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.Todo
 import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.CoreTasksApi
+import persona.core.contracts.api.HubConnection
 import persona.core.contracts.api.PersonalTodosApi
 import persona.core.contracts.api.StandingAuthorizationsSource
 import persona.core.contracts.api.TaskAddress
@@ -44,9 +46,11 @@ internal class TasksKernelControllersViewModel : ViewModel() {
     private val coreControllers = mutableMapOf<Pair<TaskManagerID, Int>, CoreTasksController>()
     private val personalControllers = mutableMapOf<Pair<TaskManagerID, Int>, PersonalTodosController>()
 
-    fun core(manager: TaskManagerID, api: CoreTasksApi): CoreTasksController {
+    fun core(manager: TaskManagerID, api: CoreTasksApi, connection: HubConnection? = null): CoreTasksController {
         val key = manager to System.identityHashCode(api)
-        return coreControllers.getOrPut(key) { CoreTasksController(manager, api) }
+        return coreControllers.getOrPut(key) {
+            CoreTasksController(manager, api, connection = connection, scope = viewModelScope)
+        }
     }
 
     fun personal(manager: TaskManagerID, api: PersonalTodosApi): PersonalTodosController {
@@ -64,11 +68,15 @@ private fun rememberAgentsDependencies(dependenciesOverride: AgentsDependencies?
 }
 
 @Composable
-private fun rememberCoreController(manager: TaskManagerID, api: CoreTasksApi): CoreTasksController {
+private fun rememberCoreController(
+    manager: TaskManagerID,
+    api: CoreTasksApi,
+    connection: HubConnection? = null,
+): CoreTasksController {
     val owner = LocalViewModelStoreOwner.current
     return if (owner != null) {
         val holder = viewModel<TasksKernelControllersViewModel>(viewModelStoreOwner = owner)
-        remember(holder, manager, api) { holder.core(manager, api) }
+        remember(holder, manager, api, connection) { holder.core(manager, api, connection) }
     } else {
         remember(manager, api) { CoreTasksController(manager, api) }
     }
@@ -168,7 +176,7 @@ fun TasksKernelCoreListHost(
         TasksUnavailableHost(mode = routeState.mode, onBack = { navigator.back() })
         return
     }
-    val controller = rememberCoreController(routeState.managerId, coreApi)
+    val controller = rememberCoreController(routeState.managerId, coreApi, dependencies.connection())
     val env = rememberCoreTasksPaneEnvironment(dependencies, routeState.managerId, managerGroup)
     CoreTasksWorkspace(
         controller = controller,
@@ -245,7 +253,7 @@ fun TasksKernelCoreDetailHost(
         return
     }
     val address = remember(routeState.managerId, taskId) { TaskAddress(routeState.managerId, TaskID(taskId)) }
-    val controller = rememberCoreController(routeState.managerId, coreApi)
+    val controller = rememberCoreController(routeState.managerId, coreApi, dependencies.connection())
     val env = rememberCoreTasksPaneEnvironment(dependencies, routeState.managerId, managerGroup)
     CoreTaskDetailWithSessionPane(
         address = address,
@@ -299,7 +307,7 @@ fun TasksKernelPersonalListHost(
     }
     if (!routeState.personalTodosAvailable || personalApi == null) {
         val managerGroup = LocalManagerGroup.current
-        val coreController = rememberCoreController(routeState.managerId, coreApi)
+        val coreController = rememberCoreController(routeState.managerId, coreApi, dependencies.connection())
         val env = rememberCoreTasksPaneEnvironment(dependencies, routeState.managerId, managerGroup)
         CoreTasksWorkspace(
             controller = coreController,
@@ -369,7 +377,7 @@ fun TasksKernelPersonalDetailHost(
     }
     if (!routeState.personalTodosAvailable || personalApi == null) {
         val address = remember(routeState.managerId, todoId) { TaskAddress(routeState.managerId, TaskID(todoId)) }
-        val coreController = rememberCoreController(routeState.managerId, coreApi)
+        val coreController = rememberCoreController(routeState.managerId, coreApi, dependencies.connection())
         val env = rememberCoreTasksPaneEnvironment(dependencies, routeState.managerId, managerGroup)
         CoreTaskDetailWithSessionPane(
             address = address,

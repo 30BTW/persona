@@ -7,6 +7,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -15,6 +17,9 @@ import org.robolectric.annotation.Config
 import persona.core.contracts.SessionKey
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAsk
+import persona.core.contracts.api.TodoAnswerDeliveryRecord
+import persona.core.contracts.api.TodoAnswerDeliveryStatus
+import persona.core.contracts.api.TodoSendReceiptSource
 import persona.core.contracts.generated.MachineID
 import persona.core.contracts.generated.SessionID
 import persona.core.contracts.generated.TodoDecisionOption
@@ -90,5 +95,96 @@ class OverviewBlockedRoundUiTest {
         assertEquals(listOf(chosen), resent)
         rule.onNodeWithText("Delivering it to the Agent", substring = true).assertIsDisplayed()
         assertEquals(0, declinedCount)
+    }
+
+    @Test fun overviewDecisionCardSettlesPendingFromSendReceiptsAndPreservesRefusalDetails() {
+        val askedAt = "2026-12-10T09:00:00Z"
+        val todo = Todo(
+            id = "todo-ov-live",
+            title = "Deploy release",
+            ask = TodoAsk(
+                outcome = "decide",
+                verdict = "Ship now?",
+                askedAt = askedAt,
+                recommend = "Ship",
+                options = listOf(TodoDecisionOption(label = "Ship"), TodoDecisionOption(label = "Wait")),
+            ),
+        )
+        val item = OverviewDecisionItem(
+            todo = todo,
+            directionName = "Release",
+            detail = "Ship now?",
+            options = todo.ask!!.options!!,
+            recommend = "Ship",
+            canQuickPick = true,
+            askedAt = askedAt,
+            waitingSinceMs = 1L,
+        )
+        val deliveries = MutableStateFlow<Map<String, TodoAnswerDeliveryRecord>>(emptyMap())
+        val receipts = object : TodoSendReceiptSource {
+            override val todoAnswerDeliveries = deliveries
+        }
+        var openedTerminal: SessionKey? = null
+        var submitCount = 0
+
+        rule.setContent {
+            PersonaTheme {
+                OverviewDecisionCard(
+                    decision = item,
+                    onOpenTodo = {},
+                    onSubmitOption = { _, _, onDone, _ ->
+                        submitCount++
+                        if (submitCount == 1) {
+                            onDone(OverviewDecisionAnswerResult.Pending)
+                        } else {
+                            onDone(
+                                OverviewDecisionAnswerResult.RecordedRefused(
+                                    dialog = "Confirm trust?",
+                                    reason = "Terminal dialog open",
+                                    terminal = SessionKey("m-ref", "s-ref"),
+                                ),
+                            )
+                        }
+                    },
+                    onOpenTerminal = { openedTerminal = it },
+                    sendReceipts = receipts,
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        // 1. Tap Ship -> Pending state shown.
+        rule.onNodeWithTag("overview-decision-opt-todo-ov-live-Ship").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Delivering it to the Agent", substring = true).assertIsDisplayed()
+
+        // 2. todo_send_state settles to RecordedRefused -> updates live to BlockedRoundSection with reason & Send again!
+        val key = TodoAnswerDeliveryRecord.roundKeyOf("todo-ov-live", askedAt)
+        rule.runOnIdle {
+            deliveries.value = mapOf(
+                key to TodoAnswerDeliveryRecord(
+                    todoId = "todo-ov-live",
+                    round = askedAt,
+                    operationId = "op-1",
+                    status = TodoAnswerDeliveryStatus.RecordedRefused,
+                    chosen = "Ship",
+                    reason = "Agent busy",
+                    terminal = SessionKey("m-live", "s-live"),
+                    updatedAt = Instant.parse("2026-12-10T09:00:05Z"),
+                ),
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("overview-decision-blocked-todo-ov-live-section").assertIsDisplayed()
+        rule.onNodeWithTag("overview-decision-blocked-todo-ov-live-reason")
+            .assertTextContains("Agent busy", substring = true)
+
+        // 3. Tap Send again -> synchronous RecordedRefused carries dialog + terminal!
+        rule.onNodeWithTag("overview-decision-blocked-todo-ov-live-send-again").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("overview-decision-blocked-todo-ov-live-dialog")
+            .assertTextContains("Confirm trust?", substring = true)
+        rule.onNodeWithTag("overview-decision-blocked-todo-ov-live-open-terminal").performClick()
+        assertEquals(SessionKey("m-ref", "s-ref"), openedTerminal)
     }
 }

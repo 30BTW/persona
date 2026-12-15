@@ -133,8 +133,15 @@ internal suspend fun createChatWiring(
         usage = usage,
         // Recent targets of Forward live in the pairing's own preferences, erased with it (#3901).
         forwardMemory = PreferencesForwardMemory(data.listPreferences),
-        tasks = persona.core.domain.tasks.TasksStore(persona.core.hub.HttpTasksApi(connection), group, data.coroutineScope,
-            repositories.snapshots.todoCache(), quickResults = quickResults),
+        tasks = persona.core.domain.tasks.TasksStore(
+            persona.core.hub.HttpTasksApi(connection),
+            group,
+            data.coroutineScope,
+            repositories.snapshots.todoCache(),
+            quickResults = quickResults,
+            answerDeliveryTracker = repositories.todoSendReceipts.tracker,
+            externalTodoSendSettlements = repositories.todoSendReceipts.settlements,
+        ),
         execution = persona.core.hub.HttpExecutionConfig(connection),
         review = persona.core.hub.HttpReviewApi(connection, ::current),
         uiPlacements = persona.core.hub.UIPlacementsReader(data.coroutineScope, connection),

@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
@@ -41,6 +42,9 @@ import persona.core.contracts.api.CoreTaskLinkInput
 import persona.core.contracts.api.CoreTaskLinkRole
 import persona.core.contracts.api.HandoffDeliveryStatus
 import persona.core.contracts.api.TaskAddress
+import persona.core.contracts.api.TaskAnswerDelivery
+import persona.core.contracts.api.TodoAnswerDeliveryRecord
+import persona.core.contracts.api.TodoAnswerDeliveryStatus
 import persona.core.contracts.api.hubCodedFailure
 import persona.core.contracts.generated.TaskID
 import persona.core.contracts.generated.TodoAskAnswer
@@ -50,9 +54,11 @@ import persona.core.designsystem.BlockedRoundSection
 import persona.core.designsystem.FeedbackStyle
 import persona.core.designsystem.GroupPosition
 import persona.core.designsystem.InlineTone
+import persona.core.designsystem.RecordedAnswerDeliveryBanner
 import persona.core.domain.tasks.ASK_DELIVERY_BLOCKED
 import persona.core.domain.tasks.blockedChoice
 import persona.core.domain.tasks.isRecordedDeliveryRefusal
+import persona.core.domain.tasks.recordedDeliveryRefusalReason
 import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
 import persona.core.designsystem.JButtonSize
@@ -87,6 +93,7 @@ internal data class CoreTaskBlockedRefusal(
     val askedAt: String,
     val choice: String,
     val dialog: String? = null,
+    val reason: String? = null,
     val terminal: SessionKey? = null,
 )
 
@@ -129,18 +136,27 @@ internal fun CoreTaskAskCardHost(
 ) {
     val scope = rememberCoroutineScope()
     val feedback = LocalAppFeedback.current
+    val deliveries by controller.todoAnswerDeliveries.collectAsStateWithLifecycle()
+    val deliveryRecord = deliveries[TodoAnswerDeliveryRecord.roundKeyOf(address.id.raw, ask.askedAt)]
+    val pendingToast = stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_pending)
+    val supervisorToast = stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_supervisor)
+    val refusedToast = stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_refused)
     val refusal = overlays.blockedRefusal?.takeIf { it.askedAt == ask.askedAt }
-    val effectiveAsk = if (ask.blockedChoice == null && refusal != null) {
+    val effectiveAsk = if (ask.blockedChoice == null && refusal != null && refusal.choice.isNotBlank()) {
         ask.copy(delivery = ASK_DELIVERY_BLOCKED, chosen = refusal.choice)
     } else ask
     val terminalTarget = refusal?.terminal
+        ?: deliveryRecord?.terminal
         ?: ask.resumeTerminal
             ?.takeIf { it.machineId.raw.isNotBlank() && it.sessionId.raw.isNotBlank() }
             ?.let { SessionKey(it.machineId.raw, it.sessionId.raw) }
         ?: agents.firstOrNull { it.releasedAt.isNullOrBlank() && it.dismissedAt.isNullOrBlank() }?.key
-    fun captureRefusal(err: Throwable, submittedChoice: String?): Boolean {
+    fun captureRefusal(err: Throwable, submittedChoice: String?, fallbackToRecommend: Boolean = false): Boolean {
         if (!isRecordedDeliveryRefusal(err)) return false
-        val choice = submittedChoice?.takeIf(String::isNotBlank) ?: effectiveAsk.blockedChoice ?: return false
+        val choice = submittedChoice?.takeIf(String::isNotBlank)
+            ?: effectiveAsk.blockedChoice
+            ?: ask.recommend?.takeIf { fallbackToRecommend && it.isNotBlank() }
+            ?: ""
         val coded = hubCodedFailure(err)
         val term = if (!coded?.machineId.isNullOrBlank() && !coded?.sessionId.isNullOrBlank()) {
             SessionKey(coded!!.machineId!!, coded.sessionId!!)
@@ -149,6 +165,7 @@ internal fun CoreTaskAskCardHost(
             askedAt = ask.askedAt,
             choice = choice,
             dialog = coded?.dialog?.takeIf(String::isNotBlank),
+            reason = recordedDeliveryRefusalReason(err),
             terminal = term,
         )
         return true
@@ -161,11 +178,17 @@ internal fun CoreTaskAskCardHost(
         onAccept = { input ->
             onActionError(null)
             scope.launch {
-                controller.accept(address, input).onSuccess {
+                val chosenLabel = input.option ?: ask.recommend
+                controller.accept(address, input, chosenLabel = chosenLabel).onSuccess { acceptance ->
                     overlays.blockedRefusal = null
-                    feedback?.notice(acceptedToast, FeedbackStyle.Success)
+                    when (controller.effectiveDeliveryFor(address.id, input.askedAt, acceptance.toTaskAnswerDelivery())) {
+                        TaskAnswerDelivery.Pending -> feedback?.notice(pendingToast, FeedbackStyle.Info)
+                        TaskAnswerDelivery.RecordedForSupervisor -> feedback?.notice(supervisorToast, FeedbackStyle.Info)
+                        TaskAnswerDelivery.RecordedRefused -> feedback?.notice(refusedToast, FeedbackStyle.Info)
+                        TaskAnswerDelivery.Delivered -> feedback?.notice(acceptedToast, FeedbackStyle.Success)
+                    }
                 }.onFailure { err ->
-                    if (!captureRefusal(err, input.option)) {
+                    if (!captureRefusal(err, chosenLabel, fallbackToRecommend = true)) {
                         onActionError(err.message?.takeIf(String::isNotBlank) ?: fallbackError)
                     }
                 }
@@ -174,7 +197,7 @@ internal fun CoreTaskAskCardHost(
         onAnswerAsk = { askId, input ->
             onActionError(null)
             scope.launch {
-                controller.answerAsk(address, askId, input).onSuccess { reply ->
+                controller.answerAsk(address, askId, input, round = ask.askedAt).onSuccess { reply ->
                     overlays.blockedRefusal = null
                     onAnsweredFeedback(reply, askId, reviewAt)
                 }.onFailure { err ->
@@ -186,7 +209,7 @@ internal fun CoreTaskAskCardHost(
         },
         onAnswerAskText = { askId, text ->
             onActionError(null)
-            val result = controller.answerAsk(address, askId, TodoAskAnswer(text = text))
+            val result = controller.answerAsk(address, askId, TodoAskAnswer(text = text), round = ask.askedAt)
             result.onSuccess { reply ->
                 overlays.blockedRefusal = null
                 onAnsweredFeedback(reply, askId, reviewAt)
@@ -201,8 +224,130 @@ internal fun CoreTaskAskCardHost(
         onOpenTerminal = if (terminalTarget != null && onOpenTerminal != null) {
             { onOpenTerminal(terminalTarget) }
         } else null,
-        blockedDialog = refusal?.dialog,
+        onResendRecorded = if (canWrite && controller.canResendRecordedDelivery(address.id, ask.askedAt)) {
+            {
+                onActionError(null)
+                scope.launch {
+                    val result = controller.resendRecordedDelivery(address, ask.askedAt) ?: return@launch
+                    result.onSuccess { delivery ->
+                        overlays.blockedRefusal = null
+                        when (delivery) {
+                            TaskAnswerDelivery.Pending -> feedback?.notice(pendingToast, FeedbackStyle.Info)
+                            TaskAnswerDelivery.RecordedForSupervisor -> feedback?.notice(supervisorToast, FeedbackStyle.Info)
+                            TaskAnswerDelivery.RecordedRefused -> feedback?.notice(refusedToast, FeedbackStyle.Info)
+                            TaskAnswerDelivery.Delivered -> feedback?.notice(acceptedToast, FeedbackStyle.Success)
+                        }
+                    }.onFailure { err ->
+                        if (!captureRefusal(err, deliveryRecord?.chosen ?: refusal?.choice)) {
+                            onActionError(err.message?.takeIf(String::isNotBlank) ?: fallbackError)
+                        }
+                    }
+                }
+            }
+        } else null,
+        blockedDialog = refusal?.dialog ?: deliveryRecord?.dialog,
+        blockedReason = refusal?.reason ?: deliveryRecord?.reason,
+        deliveryRecord = deliveryRecord,
+        hasLocalRefusal = refusal != null,
     )
+}
+
+/** Emits toast feedback when a pending recorded answer settles via `todo_send_state` (`Delivered` or `RecordedRefused`). */
+@Composable
+internal fun CoreTaskAnswerSettlementEffect(
+    controller: CoreTasksController,
+    taskId: TaskID,
+) {
+    val feedback = LocalAppFeedback.current
+    val deliveredToast = stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_delivered)
+    val deliveredChoiceTemplate = stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_delivered_choice)
+    val refusedToast = stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_refused)
+    val refusedChoiceTemplate = stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_refused_choice)
+    LaunchedEffect(controller, taskId) {
+        controller.answerDeliverySettlements.collect { settled ->
+            if (settled.todoId != taskId.raw) return@collect
+            val choice = settled.chosen?.trim()?.takeIf(String::isNotEmpty)
+            when (settled.status) {
+                TodoAnswerDeliveryStatus.Delivered -> {
+                    val text = if (choice != null) String.format(deliveredChoiceTemplate, choice) else deliveredToast
+                    feedback?.notice(text, FeedbackStyle.Success)
+                }
+                TodoAnswerDeliveryStatus.RecordedRefused -> {
+                    val text = if (choice != null) String.format(refusedChoiceTemplate, choice) else refusedToast
+                    feedback?.notice(text, FeedbackStyle.Info)
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
+/**
+ * Displays a tracked recorded-answer delivery status card when the open ask has left `detail.ask`
+ * (e.g. `delivered: "pending"` waiting for `todo_send_state` settlement, or settled `Delivered` / `RecordedRefused`).
+ */
+@Composable
+internal fun CoreTaskRecordedDeliveryCard(
+    address: TaskAddress,
+    controller: CoreTasksController,
+    record: TodoAnswerDeliveryRecord,
+    agents: List<TodoAgent>,
+    canWrite: Boolean,
+    busy: Boolean,
+    acceptedToast: String,
+    fallbackError: String,
+    onActionError: (String?) -> Unit,
+    onOpenTerminal: ((SessionKey) -> Unit)?,
+) {
+    val scope = rememberCoroutineScope()
+    val feedback = LocalAppFeedback.current
+    val pendingToast = stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_pending)
+    val supervisorToast = stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_supervisor)
+    val refusedToast = stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_refused)
+    val terminalTarget = record.terminal
+        ?: agents.firstOrNull { it.releasedAt.isNullOrBlank() && it.dismissedAt.isNullOrBlank() }?.key
+    val round = record.round.trim()
+    val chosen = record.chosen?.trim()?.takeIf(String::isNotEmpty)
+    val canResend = canWrite &&
+        record.status == TodoAnswerDeliveryStatus.RecordedRefused &&
+        controller.canResendRecordedDelivery(address.id, round)
+    JCard(
+        status = if (record.status == TodoAnswerDeliveryStatus.RecordedRefused) Status.NeedsYou else null,
+        modifier = Modifier.fillMaxWidth().testTag("core-detail-recorded-delivery-card"),
+    ) {
+        RecordedAnswerDeliveryBanner(
+            status = record.status,
+            chosen = chosen,
+            dialog = record.dialog,
+            reason = record.reason,
+            enabled = canWrite && !busy,
+            sendingAgain = busy,
+            onSendAgain = if (canResend) {
+                {
+                    onActionError(null)
+                    scope.launch {
+                        val result = controller.resendRecordedDelivery(address, round) ?: return@launch
+                        result.onSuccess { delivery ->
+                            when (delivery) {
+                                TaskAnswerDelivery.Pending -> feedback?.notice(pendingToast, FeedbackStyle.Info)
+                                TaskAnswerDelivery.RecordedForSupervisor -> feedback?.notice(supervisorToast, FeedbackStyle.Info)
+                                TaskAnswerDelivery.RecordedRefused -> feedback?.notice(refusedToast, FeedbackStyle.Info)
+                                TaskAnswerDelivery.Delivered -> feedback?.notice(acceptedToast, FeedbackStyle.Success)
+                            }
+                        }.onFailure { err ->
+                            if (!isRecordedDeliveryRefusal(err)) {
+                                onActionError(err.message?.takeIf(String::isNotBlank) ?: fallbackError)
+                            }
+                        }
+                    }
+                }
+            } else null,
+            onOpenTerminal = if (terminalTarget != null && onOpenTerminal != null) {
+                { onOpenTerminal(terminalTarget) }
+            } else null,
+            testTagPrefix = "core-detail-delivery",
+        )
+    }
 }
 
 /**
@@ -221,12 +366,18 @@ internal fun CoreTaskAskCard(
     onAnswerAskText: suspend (String, String) -> Boolean,
     onDismissDecision: () -> Unit,
     onOpenTerminal: (() -> Unit)? = null,
+    onResendRecorded: (() -> Unit)? = null,
     blockedDialog: String? = null,
+    blockedReason: String? = null,
+    deliveryRecord: TodoAnswerDeliveryRecord? = null,
+    hasLocalRefusal: Boolean = false,
 ) {
     val askedAt = ask.askedAt.takeIf(String::isNotBlank) ?: return
     val decisionAskId = CoreTaskDetailFormat.decisionAskId(ask)
     val isDecisionAsk = ask.outcome == "decide" && decisionAskId != null
-    val blockedChoice = ask.blockedChoice
+    val blockedChoice = ask.blockedChoice ?: deliveryRecord?.takeIf { it.status == TodoAnswerDeliveryStatus.RecordedRefused }?.chosen
+    val isBlockedOrRefused = blockedChoice != null || hasLocalRefusal || deliveryRecord?.status == TodoAnswerDeliveryStatus.RecordedRefused
+    val isPendingOrSettled = deliveryRecord != null && deliveryRecord.status != TodoAnswerDeliveryStatus.RecordedRefused
     val prompt = ask.headline?.takeIf(String::isNotBlank)
         ?: ask.question?.takeIf(String::isNotBlank)
         ?: ask.verdict.takeIf(String::isNotBlank)
@@ -249,20 +400,37 @@ internal fun CoreTaskAskCard(
             ask.detail?.takeIf(String::isNotBlank)?.let { detail ->
                 Text(text = detail, style = PersonaTheme.type.callout, color = PersonaTheme.palette.ink2)
             }
-            if (blockedChoice != null) {
+            if (isPendingOrSettled && deliveryRecord != null) {
+                RecordedAnswerDeliveryBanner(
+                    status = deliveryRecord.status,
+                    chosen = deliveryRecord.chosen,
+                    testTagPrefix = "core-detail-ask-delivery",
+                )
+            } else if (isBlockedOrRefused) {
+                val chosenValue = blockedChoice.orEmpty()
+                val matchesOption = chosenValue.isNotBlank() &&
+                    ask.options.orEmpty().any { it.label == chosenValue }
                 BlockedRoundSection(
-                    chosen = blockedChoice,
+                    chosen = chosenValue,
                     dialog = blockedDialog,
+                    reason = blockedReason,
                     enabled = canWrite && !busy,
                     sendingAgain = busy && blockedAction == CoreTaskBlockedAction.Resending,
                     declining = busy && blockedAction == CoreTaskBlockedAction.Declining,
                     onSendAgain = if (canWrite) {
                         {
                             blockedAction = CoreTaskBlockedAction.Resending
-                            if (isDecisionAsk && decisionAskId != null) {
-                                onAnswerAsk(decisionAskId, TodoAskAnswer(option = blockedChoice))
+                            if (onResendRecorded != null) {
+                                onResendRecorded()
+                            } else if (isDecisionAsk && decisionAskId != null && chosenValue.isNotBlank()) {
+                                val answer = if (matchesOption || ask.options.isNullOrEmpty()) {
+                                    TodoAskAnswer(option = chosenValue)
+                                } else {
+                                    TodoAskAnswer(text = chosenValue)
+                                }
+                                onAnswerAsk(decisionAskId, answer)
                             } else {
-                                onAccept(CoreTaskAccept(askedAt = askedAt, option = blockedChoice))
+                                onAccept(CoreTaskAccept(askedAt = askedAt, option = chosenValue.takeIf(String::isNotBlank)))
                             }
                         }
                     } else null,

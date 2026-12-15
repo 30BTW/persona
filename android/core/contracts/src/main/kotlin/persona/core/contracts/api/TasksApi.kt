@@ -180,6 +180,15 @@ interface TasksApi {
     suspend fun removeTask(todoId: String)
     /** Accept only the owner's displayed round, never a newer ask under the same todo id. */
     suspend fun acceptTask(todoId: String, askedAt: String): Unit = error("Task acceptance unavailable")
+    /**
+     * Same accept route as [acceptTask] (`POST /api/v1/todos/{id}/accept`), preserving `delivered`
+     * (`202` `delivered: "pending"` with `delivery_ref`, or `200` `delivered: "none"`).
+     * Defaults to calling [acceptTask] and reporting [TaskAnswerDelivery.Delivered] so existing fakes stay compatible.
+     */
+    suspend fun acceptTaskWithDelivery(todoId: String, askedAt: String): TaskAnswerOutcome {
+        acceptTask(todoId, askedAt)
+        return TaskAnswerOutcome(TaskAnswerDelivery.Delivered)
+    }
     /** Accept displayed plain verification rounds in the main conversation (`POST /api/v1/todos/accept-verifications`). */
     suspend fun acceptVerifications(
         conversation: String,
@@ -198,6 +207,12 @@ interface TasksApi {
         answerTask(todoId, askedAt, answer)
         return TaskAnswerDelivery.Delivered
     }
+    /**
+     * Same accept route as [answerTaskWithDelivery], also returning the optional `delivery_ref` carried on
+     * `202 delivered: "pending"` responses.
+     */
+    suspend fun answerTaskWithOutcome(todoId: String, askedAt: String, answer: AskAnswer): TaskAnswerOutcome =
+        TaskAnswerOutcome(answerTaskWithDelivery(todoId, askedAt, answer))
     /**
      * Answer one of a to-do's own asks (`POST /api/v1/todos/{id}/asks/{ask}/answer`, #10465 / #25534), including
      * `outcome: "decline"` on a blocked round (`200 answered`, `delivered: "none"`) and resending `chosen`.
@@ -220,6 +235,19 @@ interface TasksApi {
     suspend fun ruleNotNow(suggestionId: String): Unit = error("Rule suggestions unavailable")
     /** Sends text straight to a task's agent; the answer is the conversation's new `routed` item. */
     suspend fun route(conversation: String, todoId: String, text: String): FeedItem
+    /**
+     * Sends text to a task's Agent on `POST /api/v1/assistant/conversations/{id}/route`, optionally targeting a
+     * decision round via [askedAt] and tracking `X-Persona-Op-Id` via [operationId] (#10465 / #25289).
+     * Parses `delivered` (`"pending"` / `"none"` / absent) and optional `delivery_ref` without dropping `recorded: true`
+     * on `409` refusals. Defaults to [route] with [TaskAnswerDelivery.Delivered] for backward compatibility with fakes.
+     */
+    suspend fun routeWithDelivery(
+        conversation: String,
+        todoId: String,
+        text: String,
+        askedAt: String? = null,
+        operationId: String? = null,
+    ): RoutedAnswerResult = RoutedAnswerResult(route(conversation, todoId, text))
     /** The conversation's "Today" card for the user's day (made on the first call of the day). */
     suspend fun today(conversation: String): FeedItem
     /** The main assistant conversation's id (GET /api/v1/assistant `main`), null when there is none. */
@@ -268,6 +296,8 @@ enum class TaskAnswerDelivery {
     Pending,
     /** Recorded and handed to the supervisor because no Agent could take it (`delivered: "none"`). */
     RecordedForSupervisor,
+    /** Recorded on the hub, but delivery to the Agent was refused or settled as `failed` (`todo_send_state`). */
+    RecordedRefused,
     ;
 
     companion object {
