@@ -269,9 +269,10 @@ export function QuickStartSetupSection({ manager, linkedManager, onIntegrations 
   const allLoading = view.presets.status === "loading" && view.matrix.status === "loading" && view.onboarding.status === "loading";
   const anyReady = view.presets.status === "ready" || view.matrix.status === "ready" || view.onboarding.status === "ready";
   const anyForbidden = view.presets.status === "forbidden" || view.matrix.status === "forbidden" || view.onboarding.status === "forbidden";
-  if (allLoading || (!anyReady && !anyForbidden)) return null;
+  const anyError = view.presets.status === "error" || view.matrix.status === "error" || view.onboarding.status === "error";
+  if (allLoading || (!anyReady && !anyForbidden && !anyError)) return null;
 
-  if (!anyReady && anyForbidden) {
+  if (!anyReady && !anyError && anyForbidden) {
     return (
       <Group anchor="quick-start" title={t("settings-quickstart.title")} right={<Pill data-quickstart-readonly="true">{t("settings-quickstart.read_only_badge")}</Pill>}>
         <div className="flex items-start gap-2.5 px-4 py-3 text-meta text-ink-2" data-quickstart-section="readonly">

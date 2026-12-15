@@ -86,6 +86,51 @@ describe("QuickStartSetupSection", () => {
     expect(host.innerHTML).toBe("");
   });
 
+  it("shows a first-load preset error with retry when it is the only available slice", async () => {
+    let failPresets = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      if (p.endsWith("/onboard-presets")) return failPresets ? json({ error: "s1" }, 500) : json(CATALOG);
+      return json({ error: "s2" }, 404);
+    }));
+
+    await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+    await flush();
+    expect(host.querySelector('[data-quickstart-section="active"]')).not.toBeNull();
+    expect(host.querySelector("[data-presets-error]")).not.toBeNull();
+
+    failPresets = false;
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-presets-error] button")!.click());
+    await flush();
+    expect(host.querySelector("[data-presets-error]")).toBeNull();
+    expect(host.querySelectorAll("[data-preset-card]")).toHaveLength(4);
+  });
+
+  it("keeps the only ready matrix visible with retry after a refresh error", async () => {
+    let failMatrix = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const p = new URL(String(input), "http://localhost").pathname;
+      if (p.endsWith("/capability-matrix")) return failMatrix ? json({ error: "s1" }, 500) : json(MATRIX_MIXED);
+      return json({ error: "s2" }, 404);
+    }));
+
+    await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
+    await flush();
+    expect(host.querySelector('[data-matrix-overall="blocked"]')).not.toBeNull();
+
+    failMatrix = true;
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="quickstart-refresh"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-quickstart-section="active"]')).not.toBeNull();
+    expect(host.querySelector("[data-matrix-error]")).not.toBeNull();
+
+    failMatrix = false;
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-matrix-error] button")!.click());
+    await flush();
+    expect(host.querySelector("[data-matrix-error]")).toBeNull();
+    expect(host.querySelector('[data-matrix-overall="blocked"]')).not.toBeNull();
+  });
+
   it("renders honest read-only state on 403 answer-only access", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ error: "answer only" }, 403)));
     await act(async () => root.render(<QuickStartSetupSection manager="assistant-a" onIntegrations={() => {}} />));
