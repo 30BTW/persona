@@ -90,6 +90,7 @@ go server/cmd/persona-carrier core
 go server/cmd/persona-hub core
 go server/cmd/persona-link core
 go server/cmd/persona-manager core
+go server/cmd/persona-memory-eval core
 go server/cmd/persona-node core
 go server/cmd/persona-projects core
 go server/cmd/personad core
@@ -316,6 +317,7 @@ go server/internal/assistant/mcpwaitreport core
 go server/internal/assistant/meetingtools core
 go server/internal/assistant/memoryapp core
 go server/internal/assistant/memorydream core
+go server/internal/assistant/memorylab core
 go server/internal/assistant/memorymerge core
 go server/internal/assistant/memoryread core
 go server/internal/assistant/memrecall core
