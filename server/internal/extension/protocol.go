@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/nwverse/persona/server/internal/extension/negotiation"
 )
 
 // Protocol is the version of the process plugin protocol: the hub sends it with initialize, the program answers with
@@ -210,6 +212,9 @@ type InitializeResult struct {
 	ID          string                     `json:"id"`
 	Version     string                     `json:"version"`
 	Contributes map[string]json.RawMessage `json:"contributes,omitempty"`
+	// HostCapabilities is the extension's explicit declaration of host features it supports. Nil means an older peer
+	// with no declaration; a non-nil empty list opts into negotiation without claiming any capability.
+	HostCapabilities negotiation.Set `json:"host_capabilities,omitempty"`
 	// UIPageCancellation negotiates request-ID scoped rpc.cancel for page lifecycle calls only.
 	UIPageCancellation int `json:"ui_page_cancellation,omitempty"`
 }

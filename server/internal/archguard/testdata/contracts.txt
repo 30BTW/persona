@@ -21,6 +21,7 @@ internal/connectorwire
 internal/devicewire
 internal/dialogwire
 internal/extension/hostmodule
+internal/extension/negotiation
 internal/extwire
 internal/githubwire
 internal/imessagewire

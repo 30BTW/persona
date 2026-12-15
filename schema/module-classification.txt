@@ -590,6 +590,7 @@ go server/internal/extension/egress core
 go server/internal/extension/host core
 go server/internal/extension/hostmodule core
 go server/internal/extension/hubrelay core
+go server/internal/extension/negotiation core
 go server/internal/extension/sandbox core
 go server/internal/extension/serve core
 go server/internal/extension/sourcevalidate core

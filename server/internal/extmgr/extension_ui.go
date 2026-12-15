@@ -487,7 +487,8 @@ func (h *Manager) uiCall(ctx context.Context, id, uiID string, in uiRequest) (ex
 		}
 		budget := uiTimeout
 		if in.Action != "" {
-			budget = uiActionCallBudget(p.Record.ID, item.ID, in.Action)
+			initialized, _ := hp.proc.Result()
+			budget = uiActionCallBudget(p.Record.ID, item.ID, in.Action, initialized.HostCapabilities)
 		}
 		cctx, cancel := context.WithTimeout(ctx, budget)
 		defer cancel()
