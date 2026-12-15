@@ -1242,6 +1242,13 @@ buttons' `getUnclippedBoundsInRoot()`, in every style and with a one-button stat
 draw `main` for a side-by-side, run a shots test that does not name the new token in a worktree of `main`: the same file draws both
 sides, and `android_shots_diff.py` shows a phone's pictures identical and the difference on a wide one only inside the bar.
 
+## Preserve menu visibility on the first reorder (#28869)
+
+Adopting a binding with no previous visibility copies the recommendation into the saved layout. For
+an existing Android menu tool whose new binding recommends hidden, a reorder can therefore remove
+the tool or a visible neighbor. Include the native visibility in the same edit for newly adopted,
+visible peers only. Test both window sizes and a menu with an unranked navigation action between tools.
+
 ## PICO Space Pro: engine classes are on the headset, optional hardware stays optional, and API 37 builds (#21529)
 
 - **PICO ECS code runs only on a headset.** The Spatial SDK jars (`com.pico.spatial:core` and `ui-foundation` 6.3.4) reference

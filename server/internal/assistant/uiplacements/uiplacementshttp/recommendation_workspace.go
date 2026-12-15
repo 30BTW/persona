@@ -16,6 +16,7 @@ func globalFilePreviewBuckets() []assistantwire.UIPlacementBucket {
 				hostedPlacement("core/files.preview-port", pinned, "web", "harmony", "ios"),
 				hostedPlacement("core/files.archive-entry-download", pinned, "web", "harmony", "ios"),
 				hostedPlacement("core/files.archive-filter", pinned, "web", "harmony", "ios"),
+				hostedPlacement("core/files.preview-share", hidden, "android"),
 			},
 		},
 	}
@@ -38,6 +39,10 @@ func globalWorkspaceBuckets() []assistantwire.UIPlacementBucket {
 				hostedPlacement("core/files.copy-to", more, "web", "harmony", "ios"),
 				hostedPlacement("core/files.copy-path", pinned, "web", "android", "harmony", "ios"),
 				hostedPlacement("core/files.delete", more, "web", "android", "harmony", "ios"),
+				hostedPlacement("core/files.open-terminal-here", hidden, "android"),
+				hostedPlacement("core/files.download-folder-zip", hidden, "android"),
+				hostedPlacement("core/files.compress", hidden, "android"),
+				hostedPlacement("core/files.browser-share", hidden, "android"),
 			},
 		},
 		{
@@ -86,6 +91,8 @@ func globalLinkPreviewBuckets() []assistantwire.UIPlacementBucket {
 			Entries: []assistantwire.UIPlacementEntry{
 				hostedPlacement("core/web-and-document-preview.copy-link", more, "web", "android", "ios"),
 				hostedPlacement("core/web-and-document-preview.open-tab", pinned, "web", "android", "ios"),
+				hostedPlacement("core/web-and-document-preview.open-app", hidden, "android"),
+				hostedPlacement("core/web-and-document-preview.share", hidden, "android"),
 			},
 		},
 	}

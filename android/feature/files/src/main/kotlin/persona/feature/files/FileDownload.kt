@@ -1138,7 +1138,7 @@ internal fun FilePreviewDownloadAction(
     busy: Boolean,
     onSaveDefault: (FileDownloadTarget) -> Unit,
     onSaveAs: (FileDownloadTarget) -> Unit,
-    onShare: (FileDownloadTarget) -> Unit,
+    onShare: ((FileDownloadTarget) -> Unit)?,
 ) {
     var menuOpen by remember(target?.path) { mutableStateOf(false) }
     val enabled = target != null && !busy
@@ -1157,7 +1157,7 @@ internal fun FilePreviewDownloadAction(
             JMenu(
                 expanded = menuOpen,
                 onDismiss = { menuOpen = false },
-                actions = listOf(
+                actions = listOfNotNull(
                     JAction(
                         label = stringResource(if (gallery) R.string.files_save_to_photos else R.string.files_save_to_downloads),
                         icon = if (gallery) PersonaIcons.photo else PersonaIcons.down,
@@ -1166,10 +1166,12 @@ internal fun FilePreviewDownloadAction(
                         label = stringResource(R.string.files_save_as),
                         icon = PersonaIcons.folder,
                     ) { onSaveAs(target) },
-                    JAction(
-                        label = stringResource(R.string.files_share),
-                        icon = PersonaIcons.share,
-                    ) { onShare(target) },
+                    onShare?.let {
+                        JAction(
+                            label = stringResource(R.string.files_share),
+                            icon = PersonaIcons.share,
+                        ) { onShare(target) }
+                    },
                 ),
             )
         }

@@ -61,7 +61,7 @@ fun DetachedAgentWindow(
         )
     }
     val session = targetKey?.let { key -> state.sessions.firstOrNull { it.key == key } }
-    val machine = session?.let { s -> state.machines.firstOrNull { it.id == s.machineId } }
+    val computer = session?.let { s -> state.machines.firstOrNull { it.id == s.machineId } }
 
     DisposableEffect(targetKey) {
         if (targetKey != null) {
@@ -88,7 +88,7 @@ fun DetachedAgentWindow(
                         maxLines = 1,
                     )
                     val meta = listOfNotNull(
-                        machine?.displayName,
+                        computer?.displayName,
                         session?.agentLabel?.takeIf(String::isNotBlank),
                         session?.branch?.takeIf(String::isNotBlank),
                     ).joinToString(" · ")
@@ -123,6 +123,7 @@ fun DetachedAgentWindow(
                                 maxLines = 1,
                             )
                         }
+                        val machine = computer?.takeIf { AgentToolbar.Detached.remoteScreen }
                         if (machine != null && machine.online) {
                             SpatialSecondaryIconButton(
                                 onClick = { controller.openRemoteScreenWindow(context, machine) },
@@ -136,6 +137,7 @@ fun DetachedAgentWindow(
                             }
                         }
                         SpatialSessionReviewHeaderAction(
+                            toolbar = AgentToolbar.Detached,
                             state = state,
                             session = s,
                             onTogglePicker = { controller.toggleSessionReviewPicker(s.key) },

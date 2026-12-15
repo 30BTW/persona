@@ -38,7 +38,10 @@ enum class SecondaryPlacementRegion(private val surface: String) {
 
     val namespace = surface.substringBefore('.')
     val actions by lazy { SecondaryAction.entries.filter { it.surface == this } }
-    val region by lazy { UIPlacementRegion(UIPlacementRegionID("core/$surface"), actions.mapTo(linkedSetOf()) { it.id }) }
+    val region by lazy {
+        val defaults = actions.associate { it.id to it.nativeVisibility }
+        UIPlacementRegion(UIPlacementRegionID("core/$surface"), defaults.keys, nativeVisibility = defaults)
+    }
 }
 
 /** A native action and its visibility before the Hub accepts a layout. */
@@ -52,7 +55,7 @@ interface PlacementAction {
 enum class SecondaryAction(
     val surface: SecondaryPlacementRegion,
     name: String,
-    override val defaultVisibility: UIPlacementVisibility = More,
+    override val defaultVisibility: UIPlacementVisibility = Hidden,
 ) : PlacementAction {
     InboxFilters(SecondaryPlacementRegion.InboxList, "filters", Pinned),
     InboxSearch(SecondaryPlacementRegion.InboxList, "search", Pinned),
@@ -67,59 +70,59 @@ enum class SecondaryAction(
     TaskFind(SecondaryPlacementRegion.TasksBoard, "board-find", Pinned),
     TaskOpen(SecondaryPlacementRegion.TasksBoard, "open-detail", Pinned),
     TaskDoneCheck(SecondaryPlacementRegion.TaskDetail, "done-check", Pinned),
-    TaskQuiet(SecondaryPlacementRegion.TaskDetail, "quiet"),
-    TaskDelete(SecondaryPlacementRegion.TaskDetail, "delete"),
-    DirectorySearch(SecondaryPlacementRegion.AgentsDirectory, "directory-search"),
+    TaskQuiet(SecondaryPlacementRegion.TaskDetail, "quiet", More),
+    TaskDelete(SecondaryPlacementRegion.TaskDetail, "delete", More),
+    DirectorySearch(SecondaryPlacementRegion.AgentsDirectory, "directory-search", More),
     DirectoryFilters(SecondaryPlacementRegion.AgentsDirectory, "directory-filters", Pinned),
     DirectoryGrouping(SecondaryPlacementRegion.AgentsDirectory, "directory-grouping", Pinned),
-    DirectorySort(SecondaryPlacementRegion.AgentsDirectory, "directory-sort"),
-    DirectoryStyle(SecondaryPlacementRegion.AgentsDirectory, "directory-style"),
+    DirectorySort(SecondaryPlacementRegion.AgentsDirectory, "directory-sort", More),
+    DirectoryStyle(SecondaryPlacementRegion.AgentsDirectory, "directory-style", More),
     DirectoryNew(SecondaryPlacementRegion.AgentsDirectory, "directory-new-agent", Pinned),
-    DirectoryTerminalHistory(SecondaryPlacementRegion.AgentsDirectory, "directory-terminal-history"),
+    DirectoryTerminalHistory(SecondaryPlacementRegion.AgentsDirectory, "directory-terminal-history", More),
     DirectoryNewInGroup(SecondaryPlacementRegion.AgentsDirectory, "directory-new-in-group", Pinned),
-    DirectoryGroupActions(SecondaryPlacementRegion.AgentsDirectory, "directory-group-actions"),
-    AgentPin(SecondaryPlacementRegion.AgentRow, "row-pin"),
-    AgentMute(SecondaryPlacementRegion.AgentRow, "row-mute"),
-    AgentLinkTodo(SecondaryPlacementRegion.AgentRow, "row-link-todo"),
-    AgentUnlinkTodo(SecondaryPlacementRegion.AgentRow, "row-unlink-todo"),
-    AgentAttach(SecondaryPlacementRegion.AgentRow, "row-attach"),
-    AgentRename(SecondaryPlacementRegion.AgentRow, "row-rename"),
-    AgentHandOff(SecondaryPlacementRegion.AgentRow, "row-hand-off"),
-    AgentSeen(SecondaryPlacementRegion.AgentRow, "row-seen"),
-    AgentCopyResume(SecondaryPlacementRegion.AgentRow, "row-copy-resume"),
-    AgentCopyFolder(SecondaryPlacementRegion.AgentRow, "row-copy-folder"),
-    AgentClose(SecondaryPlacementRegion.AgentRow, "row-close"),
-    AgentDelete(SecondaryPlacementRegion.AgentRow, "row-delete"),
-    AgentArchive(SecondaryPlacementRegion.AgentRow, "row-archive"),
-    WorktreeNewChild(SecondaryPlacementRegion.AgentWorktree, "worktree-new-child"),
-    WorktreeRename(SecondaryPlacementRegion.AgentWorktree, "worktree-rename"),
-    WorktreeCopyName(SecondaryPlacementRegion.AgentWorktree, "worktree-copy-name"),
-    WorktreeCopyPath(SecondaryPlacementRegion.AgentWorktree, "worktree-copy-path"),
-    WorktreeDelete(SecondaryPlacementRegion.AgentWorktree, "worktree-delete"),
+    DirectoryGroupActions(SecondaryPlacementRegion.AgentsDirectory, "directory-group-actions", More),
+    AgentPin(SecondaryPlacementRegion.AgentRow, "row-pin", More),
+    AgentMute(SecondaryPlacementRegion.AgentRow, "row-mute", More),
+    AgentLinkTodo(SecondaryPlacementRegion.AgentRow, "row-link-todo", More),
+    AgentUnlinkTodo(SecondaryPlacementRegion.AgentRow, "row-unlink-todo", More),
+    AgentAttach(SecondaryPlacementRegion.AgentRow, "row-attach", More),
+    AgentRename(SecondaryPlacementRegion.AgentRow, "row-rename", More),
+    AgentHandOff(SecondaryPlacementRegion.AgentRow, "row-hand-off", More),
+    AgentSeen(SecondaryPlacementRegion.AgentRow, "row-seen", More),
+    AgentCopyResume(SecondaryPlacementRegion.AgentRow, "row-copy-resume", More),
+    AgentCopyFolder(SecondaryPlacementRegion.AgentRow, "row-copy-folder", More),
+    AgentClose(SecondaryPlacementRegion.AgentRow, "row-close", More),
+    AgentDelete(SecondaryPlacementRegion.AgentRow, "row-delete", More),
+    AgentArchive(SecondaryPlacementRegion.AgentRow, "row-archive", More),
+    WorktreeNewChild(SecondaryPlacementRegion.AgentWorktree, "worktree-new-child", More),
+    WorktreeRename(SecondaryPlacementRegion.AgentWorktree, "worktree-rename", More),
+    WorktreeCopyName(SecondaryPlacementRegion.AgentWorktree, "worktree-copy-name", More),
+    WorktreeCopyPath(SecondaryPlacementRegion.AgentWorktree, "worktree-copy-path", More),
+    WorktreeDelete(SecondaryPlacementRegion.AgentWorktree, "worktree-delete", More),
     HistoryFilter(SecondaryPlacementRegion.AgentHistory, "history-filter", Pinned),
     HistoryResume(SecondaryPlacementRegion.AgentHistory, "history-resume", Pinned),
     HistoryRefresh(SecondaryPlacementRegion.AgentHistory, "history-refresh", Pinned),
     HistoryRestore(SecondaryPlacementRegion.AgentHistory, "history-restore", Pinned),
-    HistoryCompare(SecondaryPlacementRegion.AgentHistory, "history-compare-runs"),
+    HistoryCompare(SecondaryPlacementRegion.AgentHistory, "history-compare-runs", More),
     BoardSelect(SecondaryPlacementRegion.AgentsBoard, "board-select", Pinned),
-    BoardRename(SecondaryPlacementRegion.AgentsBoard, "board-rename"),
-    BoardPin(SecondaryPlacementRegion.AgentsBoard, "board-pin"),
-    BoardReorder(SecondaryPlacementRegion.AgentsBoard, "board-reorder"),
-    BoardMove(SecondaryPlacementRegion.AgentsBoard, "board-move"),
+    BoardRename(SecondaryPlacementRegion.AgentsBoard, "board-rename", More),
+    BoardPin(SecondaryPlacementRegion.AgentsBoard, "board-pin", More),
+    BoardReorder(SecondaryPlacementRegion.AgentsBoard, "board-reorder", More),
+    BoardMove(SecondaryPlacementRegion.AgentsBoard, "board-move", More),
     TerminalNew(SecondaryPlacementRegion.Terminal, "new", Pinned),
     TerminalSettings(SecondaryPlacementRegion.Terminal, "settings", Pinned),
-    TerminalWrap(SecondaryPlacementRegion.Terminal, "wrap"),
+    TerminalWrap(SecondaryPlacementRegion.Terminal, "wrap", More),
     TerminalFind(SecondaryPlacementRegion.Terminal, "find", Hidden),
     TerminalLineInput(SecondaryPlacementRegion.Terminal, "line-input", Hidden),
     TerminalShortcuts(SecondaryPlacementRegion.Terminal, "shortcuts", Hidden),
-    FileViewMode(SecondaryPlacementRegion.FilePreview, "view-mode"),
-    FileReload(SecondaryPlacementRegion.FilePreview, "preview-reload"),
-    FileHidden(SecondaryPlacementRegion.FileBrowser, "hidden-files"),
-    FileCopyPath(SecondaryPlacementRegion.FileBrowser, "copy-path"),
-    FileDownload(SecondaryPlacementRegion.FileBrowser, "download"),
-    FileRename(SecondaryPlacementRegion.FileBrowser, "rename"),
-    FileMove(SecondaryPlacementRegion.FileBrowser, "move"),
-    FileDelete(SecondaryPlacementRegion.FileBrowser, "delete"),
+    FileViewMode(SecondaryPlacementRegion.FilePreview, "view-mode", More),
+    FileReload(SecondaryPlacementRegion.FilePreview, "preview-reload", More),
+    FileHidden(SecondaryPlacementRegion.FileBrowser, "hidden-files", More),
+    FileCopyPath(SecondaryPlacementRegion.FileBrowser, "copy-path", More),
+    FileDownload(SecondaryPlacementRegion.FileBrowser, "download", More),
+    FileRename(SecondaryPlacementRegion.FileBrowser, "rename", More),
+    FileMove(SecondaryPlacementRegion.FileBrowser, "move", More),
+    FileDelete(SecondaryPlacementRegion.FileBrowser, "delete", More),
     WorkspaceBrowser(SecondaryPlacementRegion.FileWorkspace, "workspace-browser", Pinned),
     WorkspaceGit(SecondaryPlacementRegion.FileWorkspace, "workspace-git", Pinned),
     GitRefresh(SecondaryPlacementRegion.FileWorkspace, "git-refresh", Pinned),
@@ -129,8 +132,8 @@ enum class SecondaryAction(
     GitStashes(SecondaryPlacementRegion.FileWorkspace, "git-stashes", Hidden),
     GitPush(SecondaryPlacementRegion.FileWorkspace, "git-push", Hidden),
     GitStageAll(SecondaryPlacementRegion.FileWorkspace, "git-stage-all", Hidden),
-    LinkCopy(SecondaryPlacementRegion.LinkPreview, "copy-link"),
-    LinkOpen(SecondaryPlacementRegion.LinkPreview, "open-tab"),
+    LinkCopy(SecondaryPlacementRegion.LinkPreview, "copy-link", More),
+    LinkOpen(SecondaryPlacementRegion.LinkPreview, "open-tab", More),
     SelectMessages(SecondaryPlacementRegion.MessageFooter, "select-messages", Hidden),
     ExportImage(SecondaryPlacementRegion.MessageFooter, "export-image", Hidden),
     TaskWorkspace(SecondaryPlacementRegion.TasksBoard, "open-workspace", Hidden),
@@ -138,21 +141,44 @@ enum class SecondaryAction(
     CalendarDeviceEvents(SecondaryPlacementRegion.TodoCalendar, "device-events", Hidden),
     PageData(SecondaryPlacementRegion.PublishedCard, "manage-data", Hidden),
     PageDelete(SecondaryPlacementRegion.PublishedCard, "permanent-delete", Hidden),
-    StopBackgroundAndSend(SecondaryPlacementRegion.Delivery, "stop-background-and-send", Hidden);
+    StopBackgroundAndSend(SecondaryPlacementRegion.Delivery, "stop-background-and-send", Hidden),
+    AgentShare(SecondaryPlacementRegion.AgentRow, "row-share", Hidden),
+    AgentFork(SecondaryPlacementRegion.AgentRow, "row-fork", Hidden),
+    FileTerminalHere(SecondaryPlacementRegion.FileBrowser, "open-terminal-here", Hidden),
+    FileFolderZip(SecondaryPlacementRegion.FileBrowser, "download-folder-zip", Hidden),
+    FileCompress(SecondaryPlacementRegion.FileBrowser, "compress", Hidden),
+    FileBrowserShare(SecondaryPlacementRegion.FileBrowser, "browser-share", Hidden),
+    FilePreviewShare(SecondaryPlacementRegion.FilePreview, "preview-share", Hidden),
+    LinkOpenApp(SecondaryPlacementRegion.LinkPreview, "open-app", Hidden),
+    LinkShare(SecondaryPlacementRegion.LinkPreview, "share", Hidden);
 
     override val id = UIPlacementID("core/${surface.namespace}.$name")
+
+    // The Hub recommends new bindings hidden. These menus shipped before their bindings existed.
+    // Preserve only those original native positions while the window has no accepted binding.
+    internal val nativeVisibility: UIPlacementVisibility get() = when (this) {
+        AgentShare, AgentFork, FileTerminalHere, FileFolderZip, FileCompress, FileBrowserShare,
+        FilePreviewShare, LinkOpenApp, LinkShare -> More
+        else -> defaultVisibility
+    }
 }
 
-class SecondaryPlacement(snapshot: UIPlacementSnapshot?, form: UIPlacementFormFactor, surface: SecondaryPlacementRegion) {
+class SecondaryPlacement(snapshot: UIPlacementSnapshot?, form: UIPlacementFormFactor, private val surface: SecondaryPlacementRegion) {
     private val projection = snapshot?.project(surface.region, form)
     private val choices = projection?.entries.orEmpty().associate { it.id to it.visibility }
 
-    fun choice(action: SecondaryAction): UIPlacementVisibility = choices[action.id] ?: action.defaultVisibility
+    fun choice(action: SecondaryAction): UIPlacementVisibility = choices[action.id] ?: action.nativeVisibility
     fun pinned(action: SecondaryAction) = choice(action) == Pinned
     fun more(action: SecondaryAction) = choice(action) == More
     fun shown(action: SecondaryAction) = choice(action) != Hidden
 
     fun order(actions: List<SecondaryAction>) = projection?.order(actions) { it.id } ?: actions
+
+    /** A tool bound to another region would silently ignore this menu's user choices. */
+    fun <T> bind(action: SecondaryAction, item: T): Pair<SecondaryAction, T> {
+        require(action.surface == surface)
+        return action to item
+    }
 
     /** A native contextual menu has one surface for both visible buckets. A null key is owned by the host. */
     fun <T> menu(actions: List<Pair<SecondaryAction?, T>>): List<T> =

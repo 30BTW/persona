@@ -149,14 +149,7 @@ object SpatialQuickSwitcherModel {
             )
         }
 
-        listOf(
-            HubWebDestination.Inbox,
-            HubWebDestination.Todos,
-            HubWebDestination.Machines,
-            HubWebDestination.TokenUsage,
-            HubWebDestination.Knowledge,
-            HubWebDestination.Extensions,
-        ).forEach { dest ->
+        SpatialEntries.workbenches.forEach { dest ->
             val count = when (dest) {
                 HubWebDestination.Inbox -> state.hubParity.openInboxCount
                 HubWebDestination.Todos -> state.hubParity.openTodosCount

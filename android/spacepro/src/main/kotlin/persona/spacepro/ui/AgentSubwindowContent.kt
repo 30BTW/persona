@@ -148,6 +148,7 @@ fun CompanionSubwindowContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapMin)) {
                         if (onToggleSessionReviewPicker != null) {
                             SpatialSessionReviewHeaderAction(
+                                toolbar = AgentToolbar.Inspector,
                                 state = state,
                                 session = inspectedSession,
                                 onTogglePicker = { onToggleSessionReviewPicker(mode.sessionKey) },
@@ -167,7 +168,7 @@ fun CompanionSubwindowContent(
                             }
                         }
                         val inspectedMachine = inspectedSession?.let { s ->
-                            state.machines.firstOrNull { it.id == s.machineId && it.online }
+                            state.machines.firstOrNull { it.id == s.machineId && it.online && AgentToolbar.Inspector.remoteScreen }
                         }
                         if (inspectedMachine != null && onOpenRemoteScreen != null) {
                             SpatialSecondaryIconButton(
@@ -181,7 +182,7 @@ fun CompanionSubwindowContent(
                                 )
                             }
                         }
-                        SpatialSecondaryIconButton(onClick = { onPopOutAgent(mode.sessionKey) }, modifier = Modifier.spatialIconTarget()) {
+                        if (AgentToolbar.Inspector.popOut) SpatialSecondaryIconButton(onClick = { onPopOutAgent(mode.sessionKey) }, modifier = Modifier.spatialIconTarget()) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_spacepro_popout),
                                 contentDescription = stringResource(R.string.spacepro_popout_window),
@@ -643,8 +644,6 @@ private fun ApprovalCard(
         return
     }
     val palette = LocalSpatialPalette.current
-    val summarizeDiffText = stringResource(R.string.spacepro_quick_chip_summarize_diff)
-    val runTestsText = stringResource(R.string.spacepro_quick_chip_run_tests)
 
     Column(
         modifier = Modifier
@@ -710,21 +709,16 @@ private fun ApprovalCard(
                 horizontalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
                 verticalArrangement = Arrangement.spacedBy(SpatialTokens.GapCozy),
             ) {
-                Button(
-                    onClick = { onQuickReply(summarizeDiffText) },
-                    size = ButtonDefaults.Regular,
-                    modifier = Modifier.spatialCompactHitTarget(),
-                    colors = secondaryColors,
-                ) {
-                    Text(text = summarizeDiffText, style = spatialMetaStyle(), maxLines = 1)
-                }
-                Button(
-                    onClick = { onQuickReply(runTestsText) },
-                    size = ButtonDefaults.Regular,
-                    modifier = Modifier.spatialCompactHitTarget(),
-                    colors = secondaryColors,
-                ) {
-                    Text(text = runTestsText, style = spatialMetaStyle(), maxLines = 1)
+                for (label in SpatialEntries.reviewPrompts) {
+                    val text = stringResource(label)
+                    Button(
+                        onClick = { onQuickReply(text) },
+                        size = ButtonDefaults.Regular,
+                        modifier = Modifier.spatialCompactHitTarget(),
+                        colors = secondaryColors,
+                    ) {
+                        Text(text = text, style = spatialMetaStyle(), maxLines = 1)
+                    }
                 }
             }
         }

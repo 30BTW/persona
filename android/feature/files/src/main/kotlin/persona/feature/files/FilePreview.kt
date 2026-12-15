@@ -19,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import persona.core.moduleapi.SecondaryAction.FilePreviewShare
 import persona.core.moduleapi.SecondaryAction.FileReload
 import persona.core.moduleapi.SecondaryAction.FileViewMode
 import persona.core.moduleapi.SecondaryPlacementRegion
@@ -141,11 +142,11 @@ internal fun FilePreview(
                 enabled = !downloadBusy,
             ) { downloads.saveAs(downloadTarget) })
             if (file != null && FileShare.canShare(file)) {
-                add(null to JAction(
+                add(placement.bind(FilePreviewShare, JAction(
                     stringResource(R.string.files_share),
                     PersonaIcons.share,
                     enabled = !downloadBusy,
-                ) { downloads.share(downloadTarget) })
+                ) { downloads.share(downloadTarget) }))
             }
         }
         add(FileReload to JAction(stringResource(R.string.files_refresh), PhIcons.ArrowClockwise, separatorBefore = true) { controller.reload() })
@@ -170,7 +171,7 @@ internal fun FilePreview(
                     busy = downloadBusy,
                     onSaveDefault = downloads.saveDefault,
                     onSaveAs = downloads.saveAs,
-                    onShare = downloads.share,
+                    onShare = downloads.share.takeIf { placement.shown(FilePreviewShare) },
                 )
             }
             if (options.isNotEmpty()) JIconButton(PhIcons.DotsThree, stringResource(R.string.files_preview_options), { menu = true })

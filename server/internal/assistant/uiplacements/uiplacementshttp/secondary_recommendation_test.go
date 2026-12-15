@@ -193,7 +193,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 			android: `
 				row-seen=more row-attach=more row-pin=more row-rename=more row-mute=more row-hand-off=more
 				row-link-todo=more row-unlink-todo=more row-copy-folder=more row-copy-resume=more row-archive=more
-				row-close=more row-delete=more`,
+				row-close=more row-delete=more row-share=hidden row-fork=hidden`,
 			harmony: "row-seen=more row-pin=more row-rename=more row-mute=more row-close=more row-delete=more",
 			ios: `
 				row-seen=more row-attach=more row-pin=more row-rename=more row-mute=more row-hand-off=more
@@ -235,7 +235,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 		},
 		{
 			region:  "core/files.preview-toolbar",
-			android: "view-mode=more preview-reload=more",
+			android: "view-mode=more preview-reload=more preview-share=hidden",
 			harmony: `
 				view-mode=pinned edit=pinned preview-port=pinned archive-entry-download=pinned
 				archive-filter=pinned`,
@@ -245,7 +245,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 		},
 		{
 			region:  "core/files.browser-toolbar",
-			android: "hidden-files=more download=more rename=more move=more copy-path=more delete=more",
+			android: "hidden-files=more download=more rename=more move=more copy-path=more delete=more open-terminal-here=hidden download-folder-zip=hidden compress=hidden browser-share=hidden",
 			harmony: `
 				hidden-files=more new-folder=more new-text=more upload=more open=more download=more rename=more
 				move=more copy-to=more copy-path=more delete=more`,
@@ -266,7 +266,7 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 		},
 		{
 			region:  "core/web-and-document-preview.toolbar",
-			android: "copy-link=more open-tab=more",
+			android: "copy-link=more open-tab=more open-app=hidden share=hidden",
 			ios:     "copy-link=more open-tab=more",
 		},
 

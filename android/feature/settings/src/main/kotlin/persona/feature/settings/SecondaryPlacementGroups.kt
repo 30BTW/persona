@@ -133,4 +133,13 @@ val SecondaryAction.layoutLabel: Int get() = when (this) {
     SecondaryAction.PageData -> R.string.settings_layout_action_page_data
     SecondaryAction.PageDelete -> R.string.settings_layout_action_page_delete
     SecondaryAction.StopBackgroundAndSend -> R.string.settings_layout_action_stop_background
+    SecondaryAction.AgentShare -> R.string.settings_layout_action_chat_agent_share_title
+    SecondaryAction.AgentFork -> R.string.settings_layout_action_chat_menu_fork
+    SecondaryAction.FileTerminalHere -> R.string.settings_layout_action_files_open_terminal_here
+    SecondaryAction.FileFolderZip -> R.string.settings_layout_action_files_download_folder_zip
+    SecondaryAction.FileCompress -> R.string.settings_layout_action_files_compress
+    SecondaryAction.FileBrowserShare -> R.string.settings_layout_action_files_share
+    SecondaryAction.FilePreviewShare -> R.string.settings_layout_action_files_share
+    SecondaryAction.LinkOpenApp -> R.string.settings_layout_action_chat_link_lark_app
+    SecondaryAction.LinkShare -> R.string.settings_layout_action_chat_link_share
 }

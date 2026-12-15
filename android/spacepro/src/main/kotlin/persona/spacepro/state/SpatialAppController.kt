@@ -419,8 +419,7 @@ class SpatialAppController(
     }
 
     fun openQuickSwitcher() {
-        if (_state.value.workspaceMode == WorkspaceMode.Unpaired) return
-        _state.update { it.copy(quickSwitcherOpen = true) }
+        _state.update { if (it.quickSwitcherAvailable) it.copy(quickSwitcherOpen = true) else it }
     }
 
     fun closeQuickSwitcher() {
@@ -428,8 +427,7 @@ class SpatialAppController(
     }
 
     fun toggleQuickSwitcher() {
-        if (_state.value.workspaceMode == WorkspaceMode.Unpaired) return
-        _state.update { it.copy(quickSwitcherOpen = !it.quickSwitcherOpen) }
+        _state.update { if (it.quickSwitcherAvailable) it.copy(quickSwitcherOpen = !it.quickSwitcherOpen) else it }
     }
 
     /** Switches the main cockpit to Agents filtered for [machineId] (e.g., from a Remote Screen window). */

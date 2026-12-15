@@ -109,4 +109,12 @@
     <string name="settings_layout_action_page_data">ページデータを管理</string>
     <string name="settings_layout_action_page_delete">ページを完全に削除</string>
     <string name="settings_layout_action_stop_background">バックグラウンドタスクを停止して送信</string>
+    <string name="settings_layout_action_chat_agent_share_title">会話を共有</string>
+    <string name="settings_layout_action_chat_menu_fork">新しいチャットに分岐</string>
+    <string name="settings_layout_action_files_open_terminal_here">ここでターミナルを開く</string>
+    <string name="settings_layout_action_files_download_folder_zip">このフォルダを ZIP でダウンロード</string>
+    <string name="settings_layout_action_files_compress">圧縮</string>
+    <string name="settings_layout_action_files_share">共有</string>
+    <string name="settings_layout_action_chat_link_lark_app">Larkで開く</string>
+    <string name="settings_layout_action_chat_link_share">共有</string>
 </resources>

@@ -27,7 +27,9 @@ enum class PrimaryDestination { Assistant, Agents }
 
 enum class SettingsSection { Connection, Language, SpatialHooks, About }
 
-enum class AgentQuickFilter { All, NeedsYou, Working }
+enum class AgentQuickFilter(val shownByDefault: Boolean = false) {
+    All(true), NeedsYou(true), Working(true)
+}
 
 enum class SubwindowTab { Terminal, Chat, Approvals }
 
@@ -394,6 +396,8 @@ data class SpatialUiState(
         photoNotice != null -> copy(photoNotice = null)
         else -> copy(approvalReceipt = null)
     }
+
+    val quickSwitcherAvailable: Boolean get() = workspaceMode != WorkspaceMode.Unpaired
 
     val remoteScreenTarget: RemoteScreenTarget?
         get() = RemoteScreenTargets.resolveUnbound(this)

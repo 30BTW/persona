@@ -342,9 +342,9 @@ private fun FilesBrowser(
     val awayFromSession = resolvedSession != null && FilesPaths.normalize(shown) != resolvedSession
     val folderActions = placement.menu(buildList {
         openTerminal?.let { launchTerminal ->
-            add(null to JAction(stringResource(R.string.files_open_terminal_here), PersonaIcons.terminal, enabled = !openingTerminal) {
+            add(placement.bind(FileTerminalHere, JAction(stringResource(R.string.files_open_terminal_here), PersonaIcons.terminal, enabled = !openingTerminal) {
                 launchTerminal(shown)
-            })
+            }))
         }
         add(null to JAction(stringResource(R.string.files_info), PersonaIcons.info) {
             infoTarget = FileInfoTarget(shown)
@@ -360,14 +360,14 @@ private fun FilesBrowser(
         }
         if (canZipDownload) {
             add(
-                null to JAction(
+                placement.bind(FileFolderZip, JAction(
                     stringResource(R.string.files_download_folder_zip),
                     PersonaIcons.down,
                     enabled = activeDownload == null,
                 ) {
                     val zipName = FilesPaths.ensureZipExtension(FilesPaths.name(shown).takeIf { it != "/" } ?: archiveDefaultName)
                     downloads.saveDefault(FileDownloadTarget.forZip(listOf(shown), zipName))
-                },
+                }),
             )
         }
         add(FileHidden to JAction(stringResource(R.string.files_show_hidden), PersonaIcons.view, checked = hidden, separatorBefore = true) { hidden = !hidden })
@@ -417,7 +417,7 @@ private fun FilesBrowser(
                         canDownload = selectionCanDownload,
                         canCopy = controller.copiesFiles && writable,
                         canMove = controller.editsFiles && writable,
-                        canCompress = controller.zipsFiles && writable,
+                        canCompress = controller.zipsFiles && writable && placement.shown(FileCompress),
                         canTrash = controller.editsFiles && writable,
                         busy = opBusy,
                         onDownload = {
@@ -866,7 +866,7 @@ private fun FileRow(
     }
     val subtitleColor = if (entry.linkBroken) palette.danger.text else palette.ink2
     val actions = placement.menu(buildList {
-        openTerminal?.let { add(null to JAction(stringResource(R.string.files_open_terminal_here), PersonaIcons.terminal, onClick = it)) }
+        openTerminal?.let { add(placement.bind(FileTerminalHere, JAction(stringResource(R.string.files_open_terminal_here), PersonaIcons.terminal, onClick = it))) }
         info?.let { add(null to JAction(stringResource(R.string.files_info), PersonaIcons.info, onClick = it)) }
         permissions?.let { add(null to JAction(stringResource(R.string.files_perm_menu), PersonaIcons.protection, onClick = it)) }
         add(null to JAction(stringResource(R.string.files_insert_path), PersonaIcons.insert, separatorBefore = openTerminal != null || info != null || permissions != null, onClick = insert))
@@ -877,7 +877,7 @@ private fun FileRow(
             add(DownloadPlacement to JAction(label, PersonaIcons.down, enabled = !downloadBusy, separatorBefore = true, onClick = it))
         }
         saveAs?.let { add(null to JAction(stringResource(R.string.files_save_as), PersonaIcons.folder, enabled = !downloadBusy, separatorBefore = download == null, onClick = it)) }
-        share?.let { add(null to JAction(stringResource(R.string.files_share), PersonaIcons.share, enabled = !downloadBusy, separatorBefore = download == null && saveAs == null, onClick = it)) }
+        share?.let { add(placement.bind(FileBrowserShare, JAction(stringResource(R.string.files_share), PersonaIcons.share, enabled = !downloadBusy, separatorBefore = download == null && saveAs == null, onClick = it))) }
         var editSeparated = false
         rename?.let {
             add(FileRename to JAction(stringResource(R.string.files_rename), PersonaIcons.edit, separatorBefore = !editSeparated, onClick = it))
@@ -896,7 +896,7 @@ private fun FileRow(
             editSeparated = true
         }
         compress?.let {
-            add(null to JAction(stringResource(R.string.files_compress), PersonaIcons.archive, separatorBefore = !editSeparated, onClick = it))
+            add(placement.bind(FileCompress, JAction(stringResource(R.string.files_compress), PersonaIcons.archive, separatorBefore = !editSeparated, onClick = it)))
             editSeparated = true
         }
         trash?.let {

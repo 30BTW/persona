@@ -20,6 +20,7 @@ import persona.core.contracts.generated.UIPlacementMoveBefore
 import persona.core.contracts.generated.UIPlacementRegionID
 import persona.core.contracts.generated.UIPlacementScope
 import persona.core.contracts.generated.UIPlacementSetEntryVariant
+import persona.core.contracts.generated.UIPlacementSetVisibility
 import persona.core.contracts.generated.UIPlacementTarget
 import persona.core.contracts.generated.UIPlacementVariantID
 import persona.core.contracts.generated.UIPlacementVisibility
@@ -30,6 +31,7 @@ data class UIPlacementRegion(
     val entries: Set<UIPlacementID>,
     val variants: Set<UIPlacementVariantID> = emptySet(),
     val entryVariants: Map<UIPlacementID, Set<UIPlacementEntryVariantID>> = emptyMap(),
+    val nativeVisibility: Map<UIPlacementID, UIPlacementVisibility> = emptyMap(),
 )
 
 enum class UIPlacementFormFactor(form: String) {
@@ -169,6 +171,17 @@ fun UIPlacementSnapshot.moveBefore(
         if (confirmed.isNotEmpty()) add(UIPlacementAdoptRecommendation(
             revision = layout.revision, recommendationDigest = recommendation.digest, confirmed = confirmed,
         ))
+        // First adoption copies the recommended visibility. Moving a visible native peer must not hide it.
+        val recommended = recommendation.baseline.layers(region, form)
+        for (confirmation in confirmed) {
+            if (confirmation.leaf != UIPlacementLeaf.Binding) continue
+            val target = confirmation.target
+            val entryId = target.id ?: continue
+            val native = region.nativeVisibility[entryId] ?: continue
+            if (native != UIPlacementVisibility.Hidden && recommended.visibilityOf(entryId) == UIPlacementVisibility.Hidden) {
+                add(UIPlacementSetVisibility(target = target, visibility = native))
+            }
+        }
         for ((first, second) in peers.zipWithNext().asReversed()) {
             add(UIPlacementMoveBefore(target = moving.target.copy(id = first), beforeId = second))
         }

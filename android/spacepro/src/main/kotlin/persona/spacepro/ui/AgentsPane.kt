@@ -83,7 +83,7 @@ fun AgentsPane(
                     .adaptiveGlassSurface(fill = palette.controlFill, rim = palette.rimLight, radius = SpatialTokens.PillRadius)
                     .padding(3.dp),
             ) {
-                AgentQuickFilter.entries.forEach { filter ->
+                SpatialEntries.agentFilters.forEach { filter ->
                     val title = when (filter) {
                         AgentQuickFilter.All -> R.string.spacepro_filter_all
                         AgentQuickFilter.NeedsYou -> R.string.spacepro_filter_needs_you
@@ -204,7 +204,7 @@ fun AgentsPane(
                         machine = machine,
                         onOpen = { onInspectSession(session.key) },
                         onPopOut = { onPopOutSession(session.key) },
-                        onOpenRemoteScreen = machine?.takeIf { it.online }?.let { m -> { onOpenRemoteScreen(m) } },
+                        onOpenRemoteScreen = machine?.takeIf { it.online && AgentToolbar.Row.remoteScreen }?.let { m -> { onOpenRemoteScreen(m) } },
                     )
                 }
             }
@@ -264,7 +264,7 @@ private fun AgentSessionRow(
                 maxLines = 1,
             )
         }
-        SpatialSecondaryIconButton(
+        if (AgentToolbar.Row.popOut) SpatialSecondaryIconButton(
             onClick = onPopOut,
             modifier = Modifier.spatialCompactHitTarget(),
         ) {

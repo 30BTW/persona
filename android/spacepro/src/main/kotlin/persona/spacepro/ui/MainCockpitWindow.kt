@@ -154,7 +154,7 @@ private fun CockpitContent(
 
     // Keep the cockpit mounted, but exclude every spatial root until the switcher finishes fading out.
     val switcher = remember { MutableTransitionState(false) }
-    switcher.targetState = state.quickSwitcherOpen
+    switcher.targetState = state.quickSwitcherAvailable && state.quickSwitcherOpen
     val cockpitSemantics = if (switcher.currentState || !switcher.isIdle) {
         Modifier.clearAndSetSemantics { hideFromAccessibility() }
     } else {
@@ -572,17 +572,6 @@ private fun CockpitContextPane(
 ) {
     val palette = LocalSpatialPalette.current
     var workspaceExpanded by rememberSaveable { mutableStateOf(false) }
-    val workspaceItems = remember {
-        listOf(
-            HubWebDestination.Inbox,
-            HubWebDestination.Todos,
-            HubWebDestination.Knowledge,
-            HubWebDestination.TokenUsage,
-            HubWebDestination.Machines,
-            HubWebDestination.Extensions,
-        )
-    }
-
     Column(
         modifier = Modifier
             .fillMaxHeight()
@@ -697,7 +686,7 @@ private fun CockpitContextPane(
                     )
                 }
 
-                if (workspaceExpanded) items(workspaceItems, key = { "ws-${it.name}" }) { dest ->
+                if (workspaceExpanded) items(SpatialEntries.workbenches, key = { "ws-${it.name}" }) { dest ->
                     val badgeMeta = workspaceBadgeMeta(state, dest)
                     val isSelected = !state.settingsOpen && state.activeWebDestination == dest
                     ContextPaneRow(

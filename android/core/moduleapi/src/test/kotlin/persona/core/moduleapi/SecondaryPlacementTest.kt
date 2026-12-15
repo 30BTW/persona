@@ -19,6 +19,7 @@ import persona.core.contracts.generated.UIPlacementMoveBefore
 import persona.core.contracts.generated.UIPlacementRecommendation
 import persona.core.contracts.generated.UIPlacementRevision
 import persona.core.contracts.generated.UIPlacementScope
+import persona.core.contracts.generated.UIPlacementSetVisibility
 import persona.core.contracts.generated.UIPlacementVisibility.Hidden
 import persona.core.contracts.generated.UIPlacementVisibility.More
 import persona.core.contracts.generated.UIPlacementVisibility.Pinned
@@ -37,16 +38,16 @@ class SecondaryPlacementTest {
         """,
         "agents.row-menu" to """
             | row-seen row-attach row-pin row-rename row-mute row-hand-off row-link-todo row-unlink-todo
-            row-copy-folder row-copy-resume row-archive row-close row-delete
+            row-copy-folder row-copy-resume row-archive row-close row-delete | row-share row-fork
         """,
         "agents.worktree-actions" to "| worktree-new-child worktree-rename worktree-copy-name worktree-copy-path worktree-delete",
         "agents.history-actions" to "history-filter history-resume history-refresh history-restore | history-compare-runs",
         "agents.workspace-board-toolbar" to "board-select | board-move board-pin board-rename board-reorder",
         "terminal.history-and-pane-actions" to "new settings | wrap | find line-input shortcuts",
-        "files.preview-toolbar" to "| view-mode preview-reload",
-        "files.browser-toolbar" to "| hidden-files download rename move copy-path delete",
+        "files.preview-toolbar" to "| view-mode preview-reload | preview-share",
+        "files.browser-toolbar" to "| hidden-files download rename move copy-path delete | open-terminal-here download-folder-zip compress browser-share",
         "files.workspace-tabs" to "workspace-browser workspace-git git-refresh git-history || workspace-review git-branches git-stashes git-push git-stage-all",
-        "web-and-document-preview.toolbar" to "| copy-link open-tab",
+        "web-and-document-preview.toolbar" to "| copy-link open-tab | open-app share",
         "message.footer" to "|| select-messages export-image",
         "todos.calendar-options" to "|| device-events",
         "published.card-actions" to "|| manage-data permanent-delete",
@@ -74,6 +75,41 @@ class SecondaryPlacementTest {
         UIPlacementRecommendation("recommendation", catalog),
     )
 
+    private val existingMenuActions = setOf(
+        SecondaryAction.AgentShare, SecondaryAction.AgentFork,
+        SecondaryAction.FileTerminalHere, SecondaryAction.FileFolderZip, SecondaryAction.FileCompress,
+        SecondaryAction.FileBrowserShare, SecondaryAction.FilePreviewShare,
+        SecondaryAction.LinkOpenApp, SecondaryAction.LinkShare,
+    )
+
+    @Test fun existingMenusKeepNativeOrderUntilTheUserChoosesTheirNewBindings() {
+        for (action in existingMenuActions) for (form in UIPlacementFormFactor.entries) {
+            val surface = action.surface
+            val region = surface.region
+            val peer = surface.actions.first()
+            val legacy = snapshot(baseline = emptyList())
+            val native = SecondaryPlacement(legacy, form, surface)
+            val menu = listOf(native.bind(action, "tool"), null to "back", peer to "peer")
+            assertEquals(Hidden, action.defaultVisibility)
+            assertEquals(listOf("tool", "back", "peer"), native.menu(menu))
+            val move = requireNotNull(legacy.moveBefore(region, form, peer.id, action.id)).patch(legacy)
+            val keep = move.operations.filterIsInstance<UIPlacementSetVisibility>().single()
+            assertEquals(action.id, keep.target.id)
+            assertEquals(form.clientScope, keep.target.scope)
+            assertEquals(More, keep.visibility)
+            val selected = snapshot(overrides = listOf(UIPlacementBucket(form.clientScope, region.id,
+                entries = listOf(UIPlacementEntry(action.id, visibility = More)), order = listOf(peer.id, action.id))))
+            assertEquals(listOf("peer", "back", "tool"), SecondaryPlacement(selected, form, surface).menu(menu))
+            assertEquals(listOf("back", "peer"), SecondaryPlacement(snapshot(), form, surface).menu(menu))
+        }
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun previewCannotBindTheBrowserShareAction() {
+        val preview = SecondaryPlacement(snapshot(), UIPlacementFormFactor.Compact, SecondaryPlacementRegion.FilePreview)
+        preview.bind(SecondaryAction.FileBrowserShare, "share")
+    }
+
     @Test fun everyRegionKeepsNativeChoicesWithAndWithoutAnAcceptedRecommendation() {
         assertEquals(defaults.size, SecondaryPlacementRegion.entries.size)
         for ((surface, bucket) in SecondaryPlacementRegion.entries.zip(catalog)) {
@@ -82,7 +118,9 @@ class SecondaryPlacementTest {
             for (form in UIPlacementFormFactor.entries) {
                 for (input in listOf(null, snapshot(baseline = emptyList()), snapshot())) {
                     val layout = SecondaryPlacement(input, form, surface)
-                    assertEquals(surface.region.id.raw, expected, surface.actions.associate { it.id to layout.choice(it) })
+                    val choices = if (input?.layout?.baseline.isNullOrEmpty()) expected + existingMenuActions
+                        .filter { it.surface == surface }.associate { it.id to More } else expected
+                    assertEquals(surface.region.id.raw, choices, surface.actions.associate { it.id to layout.choice(it) })
                     assertEquals(surface.actions, layout.order(surface.actions))
                 }
             }

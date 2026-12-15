@@ -1110,18 +1110,23 @@ internal fun agentStoppedSessionMenuItems(
     showDelete: Boolean,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
-): List<JAction> = buildList {
-    shareAction?.let { add(agentShareAction(enabled = !busy && hubOnline, onClick = it)) }
-    add(JAction(stringResource(R.string.agents_action_open_read_only), onClick = onOpen))
-    addAll(takeoverActions)
-    forkAction?.let {
-        add(JAction(stringResource(persona.feature.chat.R.string.chat_menu_fork), PersonaIcons.forkChat,
-            enabled = !busy && forkOnline, onClick = it))
-    }
-    archiveAction?.let(::add)
-    if (showDelete && row.session.canDelete) {
-        add(JAction(stringResource(R.string.agents_action_delete_chat), destructive = true, enabled = !busy, onClick = onDelete))
-    }
+): List<JAction> {
+    val placement = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentRow)
+    // A stopped session must still open even when every optional tool is hidden.
+    val openReadOnly = JAction(stringResource(R.string.agents_action_open_read_only), onClick = onOpen)
+    return placement.menu(buildList {
+        shareAction?.let { add(placement.bind(AgentShare, agentShareAction(enabled = !busy && hubOnline, onClick = it))) }
+        add(null to openReadOnly)
+        takeoverActions.forEach { add(null to it) }
+        forkAction?.let {
+            add(placement.bind(AgentFork, JAction(stringResource(persona.feature.chat.R.string.chat_menu_fork), PersonaIcons.forkChat,
+                enabled = !busy && forkOnline, onClick = it)))
+        }
+        archiveAction?.let { add(placement.bind(AgentArchive, it)) }
+        if (showDelete && row.session.canDelete) {
+            add(placement.bind(AgentDelete, JAction(stringResource(R.string.agents_action_delete_chat), destructive = true, onClick = onDelete)))
+        }
+    })
 }
 
 @Composable
@@ -1844,12 +1849,7 @@ internal fun AgentSessionMenuItems(
     val history = rememberSecondaryPlacement(SecondaryPlacementRegion.AgentHistory)
     return placement.menu(buildList {
         onShare?.let {
-            add(null to JAction(
-                stringResource(persona.feature.chat.R.string.chat_agent_share_title),
-                PersonaIcons.share,
-                enabled = !busy && shareOnline,
-                onClick = it,
-            ))
+            add(placement.bind(AgentShare, agentShareAction(enabled = !busy && shareOnline, onClick = it)))
         }
         if (pinned || !nested) add(AgentPin to JAction(stringResource(if (pinned) R.string.agents_action_unpin else R.string.agents_action_pin), PhIcons.PushPin, enabled = !busy, onClick = onPin))
         if (onInterrupt != null && (row.state == AgentState.Working || row.state == AgentState.NeedsYou) && session.canInterrupt)
@@ -1865,13 +1865,13 @@ internal fun AgentSessionMenuItems(
         onAttach?.let { add(AgentAttach to JAction(stringResource(R.string.agents_action_attach), PhIcons.PlugsConnected, enabled = !busy, onClick = it)) }
         if (onFork != null) {
             val turnRunning = forkBlockedByTurn(session)
-            add(null to JAction(
+            add(placement.bind(AgentFork, JAction(
                 stringResource(persona.feature.chat.R.string.chat_menu_fork),
                 PersonaIcons.forkChat,
                 enabled = !busy && forkOnline && !turnRunning,
                 subtitle = if (turnRunning) stringResource(persona.feature.chat.R.string.chat_menu_fork_wait_turn) else null,
                 onClick = onFork,
-            ))
+            )))
         }
         // Renaming changes the terminal tab and Claude's /rename; a session without a terminal renames where its node says it
         // can (a runtime's title, #6294).
