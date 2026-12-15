@@ -307,17 +307,6 @@
       "exit": "Verify the original task detail exposes the same records and actions."
     },
     {
-      "id": "lab:tasks_kernel",
-      "classification": "experiment",
-      "owner": "labs",
-      "hosts": [
-        "harmony"
-      ],
-      "stage": "retiring",
-      "requiresTriState": true,
-      "exit": "Retire obsolete native switches after older hubs and binary rollback no longer need the preference."
-    },
-    {
       "id": "lab:terminal",
       "classification": "experiment",
       "owner": "labs",

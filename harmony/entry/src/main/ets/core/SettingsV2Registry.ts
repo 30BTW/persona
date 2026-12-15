@@ -99,7 +99,6 @@ export interface SettingsV2AssistantSnapshot {
   memory_dreaming?: boolean;
   agents_highlights?: boolean;
   timeline_highlights?: boolean;
-  tasks_kernel?: boolean;
   intelligent_ui_v1?: boolean;
   owner_words_triage_enabled?: boolean;
   owner_reply_approval?: boolean;
@@ -384,7 +383,6 @@ export function assistantSnapshotFromRecord(raw?: Record<string, Object> | null)
     memory_dreaming: readRecordBool(raw, 'memory_dreaming'),
     agents_highlights: readRecordBool(raw, 'agents_highlights'),
     timeline_highlights: readRecordBool(raw, 'timeline_highlights'),
-    tasks_kernel: readRecordBool(raw, 'tasks_kernel'),
     intelligent_ui_v1: readRecordBool(raw, 'intelligent_ui_v1'),
     owner_words_triage_enabled: readRecordBool(raw, 'owner_words_triage_enabled'),
     owner_reply_approval: readRecordBool(raw, 'owner_reply_approval'),
@@ -681,8 +679,7 @@ export function modifiedSettingsV2Categories(
   if (ast.visual_answers_density && ast.visual_answers_density !== 'auto') {
     result.add('appearance');
   }
-  if (ast.tasks_kernel === false ||
-      ast.agents_highlights === true ||
+  if (ast.agents_highlights === true ||
       ast.timeline_highlights === true ||
       ast.intelligent_ui_v1 === true ||
       ast.owner_words_triage_enabled === true) {

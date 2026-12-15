@@ -70,22 +70,26 @@ import type {
 } from '../core/InboxSuggestionErrors';
 import type { CoreTasksSplitTab, TasksKernelManagerEntry } from '../core/TasksKernel';
 
+export function taskManagerEntries(client: ClientModel): TasksKernelManagerEntry[] {
+  return client.managers.map((row: ResourceRow): TasksKernelManagerEntry => {
+    const data = row.data();
+    return {
+      id: row.id,
+      online: Wire.bool(data, 'online', row.state === 'online'),
+      tasks_contracts_v1: Wire.bool(data, 'tasks_contracts_v1'),
+      tasks_write_routes_v1: Wire.bool(data, 'tasks_write_routes_v1'),
+      tasks_search_v1: Wire.bool(data, 'tasks_search_v1'),
+      module_features: Wire.has(data, 'module_features') ? Wire.strings(data, 'module_features') : undefined
+    };
+  });
+}
+
 export function todoWorkspaceSource(client: ClientModel, manager: string = ''): PersonalTodosSource {
-  if (client.tasksKernel !== true) return 'legacy';
   return resolvePersonalTodosSource({
     features: client.features,
-    assistantTasksKernel: client.tasksKernel,
     defaultManager: client.rosterDefaultId,
     targetManager: manager || client.profile.manager || client.rosterDefaultId,
-    roster: client.managers.map((row: ResourceRow): TasksKernelManagerEntry => {
-      const data = row.data();
-      return {
-        id: row.id,
-        online: row.state === 'online' || Wire.bool(data, 'online', true),
-        tasks_contracts_v1: Wire.has(data, 'tasks_contracts_v1') ? Wire.bool(data, 'tasks_contracts_v1') : undefined,
-        module_features: Wire.has(data, 'module_features') ? Wire.strings(data, 'module_features') : undefined
-      };
-    })
+    roster: taskManagerEntries(client)
   });
 }
 

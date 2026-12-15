@@ -166,6 +166,7 @@ function makeWorkspaceHarness(options = {}) {
     knowledge: [],
     todos: [],
     profile: { id: state.group, manager: state.manager },
+    managers: [],
     features: options.features || ['todo_view', 'todo_seen'],
     scope: () => state.scope,
     connectionGeneration: () => state.generation,

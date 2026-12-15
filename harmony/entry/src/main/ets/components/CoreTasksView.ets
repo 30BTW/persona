@@ -63,7 +63,6 @@ import type {
   CoreTasksTabFilter,
   TasksKernelAgentRef,
   TasksKernelAskOption,
-  TasksKernelCapability,
   TasksKernelCounts,
   TasksKernelCriterionItem,
   TasksKernelDecisionItem,
@@ -73,7 +72,6 @@ import type {
   TasksKernelGateKind,
   TasksKernelItemSummary,
   TasksKernelLinkItem,
-  TasksKernelManagerEntry,
   TasksKernelWaitPrerequisite
 } from '../core/TasksKernel';
 import { clientLocale } from '../core/ClientLocale';
@@ -89,7 +87,7 @@ import { tr, trError } from '../design/Strings';
 import { Symbols } from '../design/Symbols';
 import { Tokens } from '../design/Tokens';
 import { ClientModel } from '../models/ClientModel';
-import { TodoWorkspaceItem } from '../models/TodoWorkspace';
+import { taskManagerEntries, TodoWorkspaceItem } from '../models/TodoWorkspace';
 import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
 import { Haptics } from '../platform/Haptics';
@@ -336,6 +334,7 @@ export struct CoreTasksView {
   }
 
   private launchNewAgentForTask(d: TasksKernelDetailResponse): void {
+    if (!this.canWriteTasks(d.task.manager)) return;
     this.setTextFieldFocused('handoff_instructions', false);
     const row = new ResourceRow(d.task.id, d.task.title, 'todo');
     const handOffNotes = combineNewAgentHandOffNotes(d.task.notes, this.handOffInstruction);
@@ -350,6 +349,7 @@ export struct CoreTasksView {
   }
 
   private async submitExistingAgentHandOff(d: TasksKernelDetailResponse): Promise<void> {
+    if (!this.canWriteTasks(d.task.manager)) return;
     if (this.handOffBusy || !this.handOffSessionKey) return;
     const target = this.liveAgentSessions(d.task.manager).find((s: ResourceRow) => s.key() === this.handOffSessionKey);
     if (!target) {
@@ -536,7 +536,7 @@ export struct CoreTasksView {
     this.blockerSearchSeq++;
   }
 
-  @Monitor('model.connected', 'model.profile', 'model.tasksKernel', 'visible')
+  @Monitor('model.connected', 'model.profile', 'visible')
   onContextChanged(): void {
     if (!this.mounted || !this.visible) return;
     const currentScope = this.model.scope();
@@ -559,8 +559,7 @@ export struct CoreTasksView {
   @Monitor('createRevision')
   onCreateRequested(): void {
     if (!this.mounted || !this.visible) return;
-    const cap = this.listCapability();
-    if (cap.known && !cap.canWrite) return;
+    if (!this.canWriteTasks()) return;
     Haptics.impactMedium();
     this.composerOpen = true;
   }
@@ -573,48 +572,20 @@ export struct CoreTasksView {
     return this.paneWidth >= 680;
   }
 
-  private rosterEntries(): TasksKernelManagerEntry[] {
-    return this.model.managers.map((m: ResourceRow): TasksKernelManagerEntry => {
-      const data = m.data();
-      return {
-        id: m.id,
-        online: m.state === 'online' || Wire.bool(data, 'online', true),
-        tasks_contracts_v1: Wire.has(data, 'tasks_contracts_v1') ? Wire.bool(data, 'tasks_contracts_v1') : undefined,
-        tasks_write_routes_v1: Wire.has(data, 'tasks_write_routes_v1') ? Wire.bool(data, 'tasks_write_routes_v1') : undefined,
-        tasks_inbox_v1: Wire.has(data, 'tasks_inbox_v1') ? Wire.bool(data, 'tasks_inbox_v1') : undefined,
-        tasks_search_v1: Wire.has(data, 'tasks_search_v1') ? Wire.bool(data, 'tasks_search_v1') : undefined,
-        module_features: Wire.has(data, 'module_features') ? Wire.strings(data, 'module_features') : undefined
-      };
-    });
-  }
-
   private activeManagerId(): string {
     return (this.model.profile.manager || this.model.rosterDefaultId || '').trim();
   }
 
-  private listCapability(): TasksKernelCapability {
+  private canWriteTasks(managerId: string = ''): boolean {
     return resolveTasksCapability({
-      features: this.model.features,
-      assistantTasksKernel: this.model.tasksKernel,
-      roster: this.rosterEntries(),
-      defaultManager: this.model.rosterDefaultId,
-      targetManager: this.activeManagerId()
-    });
-  }
-
-  private detailCapability(managerId: string): TasksKernelCapability {
-    return resolveTasksCapability({
-      features: this.model.features,
-      assistantTasksKernel: this.model.tasksKernel,
-      roster: this.rosterEntries(),
-      defaultManager: this.model.rosterDefaultId,
+      roster: taskManagerEntries(this.model),
       targetManager: managerId || this.activeManagerId()
-    });
+    }).canWrite;
   }
 
   private searchOnHub(): boolean {
     return supportsCoreTasksSearch({
-      roster: this.rosterEntries(),
+      roster: taskManagerEntries(this.model),
       targetManager: this.activeManagerId()
     });
   }
@@ -960,8 +931,7 @@ export struct CoreTasksView {
   ): Promise<void> {
     const cleanTarget = (target || '').trim();
     if (!cleanTarget || this.blockerSubmitting || (!this.model.connected && !this.model.demo)) return;
-    const cap = this.detailCapability(d.task.manager);
-    if (cap.known && !cap.canWrite) return;
+    if (!this.canWriteTasks(d.task.manager)) return;
     const owner = this.model;
     const gen = owner.connectionGeneration();
     const scope = owner.scope();
@@ -1003,8 +973,6 @@ export struct CoreTasksView {
     if (gate.kind !== 'manual_wait') return;
     const t = d.task;
     if (this.actionBusy || (!this.model.connected && !this.model.demo)) return;
-    const cap = this.detailCapability(t.manager);
-    if (cap.known && !cap.canWrite) return;
     const req = buildCoreTaskSatisfyGateRequest(t.id, gate.id, t.manager);
     await this.runTaskMutation(req.path, req.method, {}, req.headers, t.id, t.manager, 'core_tasks_blocker_marked_done');
   }
@@ -1012,8 +980,6 @@ export struct CoreTasksView {
   private async removeBlocker(d: TasksKernelDetailResponse, gate: TasksKernelGateItem): Promise<void> {
     const t = d.task;
     if (this.actionBusy || (!this.model.connected && !this.model.demo)) return;
-    const cap = this.detailCapability(t.manager);
-    if (cap.known && !cap.canWrite) return;
     const req = buildCoreTaskRemoveGateRequest(t.id, gate.id, t.manager);
     await this.runTaskMutation(req.path, req.method, {}, req.headers, t.id, t.manager, 'core_tasks_blocker_removed');
   }
@@ -1068,8 +1034,7 @@ export struct CoreTasksView {
   private async createNewTask(): Promise<void> {
     const title = this.newTitle.trim();
     if (!title || this.creating || (!this.model.connected && !this.model.demo)) return;
-    const cap = this.listCapability();
-    if (cap.known && !cap.canWrite) return;
+    if (!this.canWriteTasks()) return;
     const owner = this.model;
     const gen = owner.connectionGeneration();
     const scope = owner.scope();
@@ -1108,8 +1073,6 @@ export struct CoreTasksView {
   private async toggleDone(detail: TasksKernelDetailResponse): Promise<void> {
     const t = detail.task;
     if (this.actionBusy || (!this.model.connected && !this.model.demo)) return;
-    const cap = this.detailCapability(t.manager);
-    if (cap.known && !cap.canWrite) return;
     const nextDone = !isTerminalCoreTaskPhase(t.phase);
     const req = buildCoreTaskEditRequest(t.id, { done: nextDone }, t.manager);
     await this.runTaskMutation(req.path, req.method, req.body || {}, req.headers, t.id, t.manager);
@@ -1172,6 +1135,7 @@ export struct CoreTasksView {
   }
 
   private async performDeleteTask(taskId: string, manager: string): Promise<void> {
+    if (!this.canWriteTasks(manager)) return;
     if (this.actionBusy || (!this.model.connected && !this.model.demo)) return;
     const owner = this.model;
     const gen = owner.connectionGeneration();
@@ -1207,6 +1171,7 @@ export struct CoreTasksView {
     manager: string,
     successToastKey: string = ''
   ): Promise<void> {
+    if (!this.canWriteTasks(manager)) return;
     const owner = this.model;
     const gen = owner.connectionGeneration();
     const scope = owner.scope();
@@ -1309,6 +1274,7 @@ export struct CoreTasksView {
   }
 
   private taskActions(d: TasksKernelDetailResponse, placement: 'pinned' | 'more'): SecondaryAction[] {
+    if (!this.canWriteTasks(d.task.manager)) return [];
     const identity = this.taskActionTarget(d.task.id, d.task.manager);
     const items: SecondaryAction[] = [];
     if (this.canHandOff(d)) items.push(secondaryAction('core/tasks.handoff', tr('core_tasks_hand_to_agent'),
@@ -1324,8 +1290,7 @@ export struct CoreTasksView {
   private runTaskAction(item: SecondaryAction, placement: 'pinned' | 'more'): void {
     const d = this.detail;
     if (!d || !this.visible || this.taskActionTarget(d.task.id, d.task.manager) !== item.identity) return;
-    const cap = this.detailCapability(d.task.manager);
-    if ((cap.known && !cap.canWrite) || !this.taskActions(d, placement).some((current: SecondaryAction) =>
+    if (!this.taskActions(d, placement).some((current: SecondaryAction) =>
       current.enabled && secondaryActionKey(current) === secondaryActionKey(item))) return;
     switch (item.id) {
       case 'core/tasks.handoff': this.openHandOffSheet(); break;
@@ -1529,7 +1494,7 @@ export struct CoreTasksView {
         })
         .id('core_tasks.refresh')
 
-        if (!this.listCapability().known || this.listCapability().canWrite) {
+        if (this.canWriteTasks()) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph(Symbols.plus).fontSize(Tokens.symbolFont).fontColor([Colors.link])
           }
@@ -1952,7 +1917,7 @@ export struct CoreTasksView {
                   .constraintSize({ minHeight: Tokens.controlBar })
                   .backgroundColor(opt.label === d.task.ask?.recommend ? Colors.selection : Colors.surface)
                   .borderRadius(Tokens.radiusControl)
-                  .enabled(!this.actionBusy && (!this.detailCapability(d.task.manager).known || this.detailCapability(d.task.manager).canWrite))
+                  .enabled(!this.actionBusy && this.canWriteTasks(d.task.manager))
                   .onClick(() => { void this.acceptRecommendation(d, opt.label); })
                   .id('core_tasks.detail.ask_option.' + opt.label)
                 }, (opt: TasksKernelAskOption) => opt.label + '|' + opt.leads_to)
@@ -1971,7 +1936,7 @@ export struct CoreTasksView {
               })
             }
 
-            if (!this.detailCapability(d.task.manager).known || this.detailCapability(d.task.manager).canWrite) {
+            if (this.canWriteTasks(d.task.manager)) {
               Flex({
                 wrap: FlexWrap.Wrap,
                 alignItems: ItemAlign.Center,
@@ -2068,7 +2033,7 @@ export struct CoreTasksView {
         TodoDecisionsSection({
           model: this.model,
           todo: this.coreTaskAsTodoItem(d),
-          editable: !this.detailCapability(d.task.manager).known || this.detailCapability(d.task.manager).canWrite,
+          editable: this.canWriteTasks(d.task.manager),
           titleKey: 'core_tasks_decisions_made',
           preloaded: this.coreTaskDecisionsForSection(d),
           onChanged: () => { void this.loadTaskDetail(d.task.id, d.task.manager); },
@@ -2145,7 +2110,7 @@ export struct CoreTasksView {
           .borderRadius(PhoneStyle.cardRadius)
         }
 
-        if (!this.detailCapability(d.task.manager).known || this.detailCapability(d.task.manager).canWrite) {
+        if (this.canWriteTasks(d.task.manager)) {
           Flex({
             wrap: FlexWrap.Wrap,
             alignItems: ItemAlign.Center,
@@ -2437,7 +2402,7 @@ export struct CoreTasksView {
         .layoutWeight(1)
         .alignItems(VerticalAlign.Center)
 
-        if ((!this.detailCapability(d.task.manager).known || this.detailCapability(d.task.manager).canWrite) &&
+        if (this.canWriteTasks(d.task.manager) &&
             !isTerminalCoreTaskPhase(d.task.phase)) {
           Button(tr('core_tasks_blocker_add'), { type: ButtonType.Capsule })
             .constraintSize({ minHeight: Tokens.controlBar })
@@ -2459,7 +2424,7 @@ export struct CoreTasksView {
         this.blockerRow(
           gate,
           d,
-          !this.detailCapability(d.task.manager).known || this.detailCapability(d.task.manager).canWrite
+          this.canWriteTasks(d.task.manager)
         )
       }, (gate: TasksKernelGateItem) => gate.id + '|' + gate.kind + '|' + gate.state + '|' + (gate.target_title || '') + '|' + (gate.target_status || ''))
     }

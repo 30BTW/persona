@@ -103,7 +103,8 @@ const { HubProfile, ResourceRow, Decision, ChatMessage } = await import('../entr
 const { HttpFailure } = await import('client-boundary:../platform/HubTransport');
 const { InboxWorkspace } = await import('../entry/src/main/ets/models/InboxWorkspace.ets');
 const createInboxWorkspace = testFixture(InboxWorkspace, workspace => workspace.close());
-const { TodoWorkspace } = await import('../entry/src/main/ets/models/TodoWorkspace.ets');
+const { TodoWorkspace, taskManagerEntries, todoWorkspaceSource } = await import('../entry/src/main/ets/models/TodoWorkspace.ets');
+const { resolveTasksCapability } = await import('../entry/src/main/ets/core/TasksKernel.ts');
 const createTodoWorkspace = testFixture(TodoWorkspace, workspace => workspace.close());
 
 const {clientLocale,setClientLanguage}=await import('../entry/src/main/ets/core/ClientLocale.ts');
@@ -2106,8 +2107,20 @@ test('demo answer and stop acknowledgements refresh the selected roster and reta
  assert.equal(model.sessions.find(row=>row.id===review.id).data().status,'interrupted');assert.equal(model.draft,'Keep this draft');assert.equal(model.sourceContext,'Keep this source');
 });
 
-test('the demo todo workspace projects its waiting agent and opens the linked plan',async()=>{
- const model=createClient();model.useDemo();const workspace=createTodoWorkspace();await workspace.open(model);
+test('the demo advertises Core Tasks alongside Personal To-dos and serves the waiting task', async () => {
+  const model = createClient();
+  model.useDemo();
+  assert.equal(todoWorkspaceSource(model), 'personal_todos');
+  assert.equal(resolveTasksCapability({ roster: taskManagerEntries(model), targetManager: 'demo' }).canWrite, true);
+  const detail = await model.repo().call('/api/v1/tasks/demo-todo-release');
+  assert.equal(detail.task.phase, 'needs_you');
+  assert.equal(detail.task.agents[0].session_id, 'demo-agent-review');
+});
+
+test('the legacy todo workspace projects its waiting agent and opens the linked plan',async()=>{
+ const model=createClient();model.useDemo();
+ model.managers = [ResourceRow.from({ id: 'demo', online: true }, 'manager')];
+ const workspace=createTodoWorkspace();await workspace.open(model);
  const waiting=workspace.items.find(todo=>todo.id==='demo-todo-release');assert.ok(waiting);assert.equal(workspace.state(waiting),'needs_you');
  await workspace.openRow(waiting);
  const agent=waiting.activeAgents()[0];assert.ok(agent);assert.equal(agent.sessionId,'demo-agent-review');
@@ -3369,6 +3382,32 @@ test('chat export keeps tool names and arguments for both tool wire shapes', asy
   assert.equal(workExportText({ tool: 'Read', input: { path: 'a.txt' } }, results, 'Work'), 'Read\n{\n  "path": "a.txt"\n}\nok');
   assert.equal(workExportText({ tool_name: 'Grep', tool_input: {}, text: 'pattern' }, [], 'Work'), 'Grep\npattern');
   assert.equal(workExportText({ text: 'raw' }, [], 'Work'), 'Work\nraw');
+});
+
+test('GA assistant snapshots never expose a Core Tasks switch or send a disable request', async () => {
+  const model = createClient();
+  model.connected = true;
+  model.profile.manager = 'work';
+  model.rosterDefaultId = 'work';
+  model.managers = [ResourceRow.from({ id: 'work', online: true, tasks_contracts_v1: true }, 'manager')];
+  const calls = [];
+  model.repository = {
+    async call(path, method, body) {
+      calls.push({ path, method, body });
+      return { manager: 'work', tasks_kernel: true, labs_seen: body.labs_seen || [] };
+    }
+  };
+  const assistant = await model.refreshAssistantSettings();
+  assert.equal(assistant.tasks_kernel, true);
+  assert.equal(typeof model.setTasksKernel, 'undefined');
+  assert.equal(todoWorkspaceSource(model), 'core_tasks');
+  assert.equal(resolveTasksCapability({ roster: taskManagerEntries(model), targetManager: 'work' }).canWrite, false);
+  model.event(JSON.stringify({ type: 'assistant_settings', manager: 'work', settings: { tasks_kernel: false } }));
+  assert.equal(todoWorkspaceSource(model), 'core_tasks');
+  await model.markLabsSeen(['timeline_highlights']);
+  assert.deepEqual(calls.filter(call => call.method !== 'GET'), [
+    { path: '/api/v1/assistant?manager=work', method: 'PUT', body: { labs_seen: ['timeline_highlights'] } }
+  ]);
 });
 
 test('ClientModel saves scoped preferences independently of legacy workspace grouping and handles live updates', async () => {

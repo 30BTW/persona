@@ -206,6 +206,7 @@ function makeWorkspaceHarness(todos = [], opts = {}) {
     conversations: [],
     knowledge: [],
     todosV2: opts.todosV2 ?? false,
+    managers: [],
     features: opts.features || [],
     profile: { id: state.group, manager: state.manager },
     repo: () => repo,

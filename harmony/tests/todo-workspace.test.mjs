@@ -150,7 +150,7 @@ function makeHarness(options = {}) {
     todos: (options.todos || []).map((item) => structuredClone(item)),
     sessions: options.sessions || [], machines: options.machines || [machine()], conversations: options.conversations || [],
     calls: [], views: new Map(), blocked: new Set(), request: options.request, viewLoad: options.viewLoad,
-    tasksKernel: options.tasksKernel, managers: options.managers || [], features: options.features || []
+    managers: options.managers || [], features: options.features || []
   };
   const repo = {
     callPersonalTodo(request, admit) {
@@ -211,7 +211,6 @@ function makeHarness(options = {}) {
       return state.otherClient;
     },
     todos: [],
-    get tasksKernel() { return state.tasksKernel; },
     get managers() { return state.managers; },
     get features() { return state.features; },
     rosterDefaultId: state.manager
@@ -229,7 +228,8 @@ async function opened(options = {}) {
 function pathOnly(path) { return path.split('?')[0]; }
 
 const personalItemsPath = '/api/v1/modules/personal-todos/items';
-const personalFeatures = ['tasks_contracts_v1', 'modules', 'module.personal-todos'];
+const coreManager = ResourceRow.from({ id: 'work', online: true, tasks_contracts_v1: true }, 'manager');
+const personalFeatures = ['modules', 'module.personal-todos'];
 
 function personalTodo(id, fields = {}) {
   return { id, title: 'Personal ' + id, notes: '', created_at: '2026-12-08T10:00:00Z',
@@ -240,7 +240,7 @@ test('Personal workspace serves list buckets, creation, batch deletion and deleg
   const original = personalTodo('todo_personal');
   let items = [original];
   const { workspace, state } = await opened({
-    tasksKernel: true, features: personalFeatures,
+    managers: [coreManager], features: personalFeatures,
     request({ path, method, body }) {
       if (path === personalItemsPath && method === 'GET') {
         return { items, due: { groups: [{ key: 'later', total_count: items.length,
@@ -284,7 +284,7 @@ test('Personal detail cold-reads the item and applies edits, completion, marks a
   let item = personalTodo('todo_detail');
   const path = personalItemsPath + '/todo_detail';
   const { client, state } = makeHarness({
-    tasksKernel: true, features: personalFeatures,
+    managers: [coreManager], features: personalFeatures,
     request(call) {
       if (call.path === path) {
         if (call.method === 'PATCH') {
@@ -335,7 +335,7 @@ test('Personal calendar keeps the server day, admits schedule edits on mixed ite
   const entry = { id: item.id, title: item.title, day: '2026-12-10', due_at: item.due_at,
     all_day: false, done: false, reminding: false, schedule_only: true };
   const { workspace, state } = await opened({
-    tasksKernel: true, features: personalFeatures,
+    managers: [coreManager], features: personalFeatures,
     request({ path, method, body }) {
       if (path === personalItemsPath && method === 'GET') return { items: null };
       if (path.includes('from=2026-12-09')) return pending.promise;
@@ -364,30 +364,29 @@ test('Personal calendar keeps the server day, admits schedule edits on mixed ite
   assert.ok(state.calls.every(call => call.headers?.['X-Persona-Manager'] === 'work'));
 });
 
-test('Workspace leaves Core as the single home with the module off and only falls back on an opt-out or an older hub', async () => {
+test('Workspace follows the selected Manager when the task contract changes', async () => {
   const { workspace, client, state } = await opened({
-    tasksKernel: true, features: ['tasks_contracts_v1', 'modules'],
+    managers: [coreManager], features: ['tasks_contracts_v1', 'modules'],
     todos: [todo('todo_old')]
   });
   assert.equal(workspace.source, 'core_tasks');
   assert.deepEqual(state.calls, []);
 
-  state.tasksKernel = false;
+  state.managers = [ResourceRow.from({ id: 'work', online: true }, 'manager')];
   await workspace.open(client);
   assert.equal(workspace.source, 'legacy');
   assert.equal(workspace.items[0].id, 'todo_old');
   assert.equal(state.calls.at(-1).path, '/api/v1/todos?manager=work');
 
-  state.tasksKernel = true;
+  state.managers = [coreManager];
   state.features = [];
   await workspace.open(client);
-  assert.equal(workspace.source, 'legacy');
-  assert.equal(state.calls.at(-1).path, '/api/v1/todos?manager=work');
+  assert.equal(workspace.source, 'core_tasks');
 });
 
 test('Workspace keeps a module failure on that source and refuses a captured deletion after capability loss', async () => {
   const { workspace, state } = await opened({
-    tasksKernel: true, features: personalFeatures,
+    managers: [coreManager], features: personalFeatures,
     request() { throw new HttpFailure(404, 'not_found'); }
   });
   assert.equal(workspace.source, 'personal_todos');

@@ -425,7 +425,6 @@ export class DemoRepository extends HubRepository {
   private todoDecisionsData: Map<string, DemoRecord[]> = new Map();
   private nextSuggestionsEnabled: boolean = true;
   private timelineHighlightsFlag: boolean = false;
-  private tasksKernelFlag: boolean = false;
   private intelligentUIV1Flag: boolean = false;
   private visualAnswersDensityMode: string = 'auto';
   private demoChannelsData: Map<string, DemoRecord> = new Map();
@@ -557,7 +556,6 @@ export class DemoRepository extends HubRepository {
     this.defaultChatPermission='default';this.inboxModelBinding={};this.inboxModelRevision=0;
     this.nextSuggestionsEnabled = true; this.settledRuleSuggestions = new Set(); this.todoDecisionsData = new Map();
     this.timelineHighlightsFlag = false;
-    this.tasksKernelFlag = false;
     this.intelligentUIV1Flag = false;
     this.visualAnswersDensityMode = 'auto';
     this.demoInboxFoldersEnabled = true;
@@ -1727,7 +1725,6 @@ export class DemoRepository extends HubRepository {
     const roster = new DemoRoster(); roster.features = this.features.slice(); roster.mainId = this.mainId; roster.leaders = this.leaderIds.slice();
     roster.pinnedConversations = cloneRecords(this.pinnedConversationsData);
     roster.conversationPinsSupported = true;
-    if (this.tasksKernelFlag) roster.features.push('modules', 'module.personal-todos');
     roster.machines = copyRows([this.machineData()], 'machine'); roster.sessions = copyRows(this.activeSessions(), 'session');
     roster.conversations = copyRows(this.conversationsData.filter((c: DemoRecord) => !Wire.text(c, 'space')), 'conversation'); roster.todos = copyRows(this.todosData, 'todo');
     roster.knowledge = copyRows(this.knowledgeData.filter((item: DemoRecord) => Wire.text(item, 'kind') === 'projects'), 'knowledge');
@@ -1813,7 +1810,6 @@ export class DemoRepository extends HubRepository {
   }
 
   timelineHighlightsEnabled(): boolean { return this.timelineHighlightsFlag; }
-  tasksKernelEnabled(): boolean { return this.tasksKernelFlag; }
   intelligentUIV1Enabled(): boolean { return this.intelligentUIV1Flag; }
   visualAnswersDensity(): string { return this.visualAnswersDensityMode; }
   todosV2PrefsSnapshot(): DemoTodosV2AttentionPrefs {
@@ -2218,8 +2214,6 @@ export class DemoRepository extends HubRepository {
         'owner_reply_approval_phrases',
         'timeline_highlights',
         'expected_timeline_highlights',
-        'tasks_kernel',
-        'expected_tasks_kernel',
         'intelligent_ui_v1',
         'expected_intelligent_ui_v1',
         'visual_answers_density',
@@ -2247,14 +2241,6 @@ export class DemoRepository extends HubRepository {
       if (Wire.has(body, 'timeline_highlights')) {
         if (typeof body['timeline_highlights'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
         this.timelineHighlightsFlag = body['timeline_highlights'] === true;
-      }
-      if (Wire.has(body, 'expected_tasks_kernel')) {
-        if (typeof body['expected_tasks_kernel'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
-        if (body['expected_tasks_kernel'] !== this.tasksKernelFlag) throw new HttpFailure(409, 'configuration_conflict');
-      }
-      if (Wire.has(body, 'tasks_kernel')) {
-        if (typeof body['tasks_kernel'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
-        this.tasksKernelFlag = body['tasks_kernel'] === true;
       }
       if (Wire.has(body, 'expected_intelligent_ui_v1')) {
         if (typeof body['expected_intelligent_ui_v1'] !== 'boolean') throw new HttpFailure(400, 'demo_invalid_input');
@@ -2428,7 +2414,7 @@ export class DemoRepository extends HubRepository {
           this.ownerReplyApprovalPhrases.slice(),
           true,
           this.timelineHighlightsFlag,
-          this.tasksKernelFlag,
+          true,
           this.intelligentUIV1Flag,
           this.visualAnswersDensityMode,
           this.todosV2AutoSeenMode,
@@ -3968,7 +3954,7 @@ export class DemoRepository extends HubRepository {
   }
 
   private modulesRoute(parts: string[], query: Record<string, string>, method: string, body: DemoRecord): DemoRecord {
-    if (parts[1] === 'personal-todos' && this.tasksKernelFlag) {
+    if (parts[1] === 'personal-todos') {
       return this.personalTodosRoute(parts.slice(2), query, method, body);
     }
     if (parts.length === 3 && parts[1] === 'task-workspace' && parts[2] === 'board' && method === 'GET') {
@@ -4335,6 +4321,13 @@ export class DemoRepository extends HubRepository {
     return demoRecord(['workspaces'], [rows]);
   }
 
+  managerRecord(name: string): DemoRecord {
+    return demoRecord(
+      ['id', 'name', 'default', 'online', 'capabilities_catalog_v1', 'tasks_contracts_v1', 'tasks_write_routes_v1', 'module_features'],
+      [DEMO_MANAGER, name, true, true, true, true, true, ['modules', 'module.personal-todos']]
+    );
+  }
+
   private managers(parts: string[], method: string): DemoRecord {
     if (parts.length === 3 && parts[2] === 'restart' && method === 'POST') {
       const targetId = parts[1];
@@ -4346,11 +4339,7 @@ export class DemoRepository extends HubRepository {
       return demoRecord(['ok', 'manager', 'mode'], [true, DEMO_MANAGER, 'demo']);
     }
     if (parts.length !== 1 || method !== 'GET') throw new HttpFailure(404, 'demo_unsupported');
-    const rows: DemoRecord[] = [demoRecord(
-      ['id', 'name', 'default', 'online', 'capabilities_catalog_v1'],
-      [DEMO_MANAGER, 'Local demo', true, true, true]
-    )];
-    return demoRecord(['default', 'managers'], [DEMO_MANAGER, rows]);
+    return demoRecord(['default', 'managers'], [DEMO_MANAGER, [this.managerRecord('Local demo')]]);
   }
 
   private machinesRoute(parts: string[], query: Record<string, string>, method: string, body: DemoRecord, multiPaths: string[] = []): DemoRecord {
@@ -7182,9 +7171,6 @@ export class DemoRepository extends HubRepository {
   }
 
   private tasksRoute(parts: string[], query: Record<string, string>, method: string, body: DemoRecord): DemoRecord {
-    if (!this.tasksKernelFlag) {
-      throw new HttpFailure(409, 'tasks_contracts_unavailable');
-    }
     if (parts.length === 2 && parts[1] === 'revision' && method === 'GET') {
       return demoRecord(['revision'], ['demo-tasks-rev-' + String(this.todosData.length) + '-' + String(this.counter)]);
     }
