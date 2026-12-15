@@ -102,8 +102,11 @@ export function compactNumber(v: number): string {
 /** A point's value as the chart writes it: a gap is a dash, else the extension's display or a short number with the unit. */
 export const pointText = (p: ChartPoint, unit?: string) => p.missing ? "—" : p.display || `${compactNumber(p.value)}${unit ? ` ${unit}` : ""}`;
 
-/** A linear scale from a domain to a range. */
-export const linear = (d0: number, d1: number, r0: number, r1: number) => (v: number) => (d1 === d0 ? (r0 + r1) / 2 : r0 + ((v - d0) / (d1 - d0)) * (r1 - r0));
+/** A linear scale from a domain to a range, clamped to the range so extreme fallback values stay finite in SVG. */
+export const linear = (d0: number, d1: number, r0: number, r1: number) => (v: number) => {
+  const t = d1 === d0 ? 0.5 : (v - d0) / (d1 - d0);
+  return Number.isFinite(t) ? r0 + Math.min(1, Math.max(0, t)) * (r1 - r0) : (r0 + r1) / 2;
+};
 
 /**
  * Round ticks around the values, zero always in (bars grow from it): the axis's bottom, top and its ticks. `zero`
@@ -119,6 +122,8 @@ export function niceTicks(min: number, max: number, count = 4, zero = true): { l
   const step = ([1, 2, 2.5, 5, 10].find((m) => m * mag >= raw - 1e-12) ?? 10) * mag;
   lo = Math.floor(lo / step + 1e-9) * step;
   hi = Math.ceil(hi / step - 1e-9) * step;
+  // fall back when the step overflows/underflows, rounding overflows, or step falls below the ulp at lo/hi
+  if (!(step > 0 && Number.isFinite(lo) && Number.isFinite(hi + step / 2) && lo + step > lo && hi + step > hi)) return { lo: 0, hi: 1, ticks: [0, 1] };
   const ticks: number[] = [];
   for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Number(v.toPrecision(12)));
   return { lo, hi, ticks };
@@ -140,6 +145,7 @@ export function valueAxis(min: number, max: number, kind: string, count = 4): { 
   const pad = span > 0 ? span * 0.15 : Math.abs(max) * 0.05;
   const lo = min > 0 ? Math.max(0, min - pad) : min - pad;
   const hi = max < 0 ? Math.min(0, max + pad) : max + pad;
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return { lo: 0, hi: 1, ticks: [0, 1] };
   // Rounding the ends out to a coarse step can carry them back to zero (1.1–2.1 in steps of 1 is 0–3): take finer
   // steps until the axis stays on the values' side of zero.
   const away = (a: { lo: number; hi: number }) => (min > 0 ? a.lo > 0 : a.hi < 0);

@@ -57,19 +57,19 @@ export function ChartFrame({ item, compact, colors, children }: { item: UIItem; 
         <div className="mb-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           {title && <h4 className={cx("min-w-0 truncate font-medium text-ink-2", compact ? "text-submeta" : "text-tree-row")}>{title}</h4>}
           {/* the axis' numbers are in the unit: say it once */}
-          {item.unit && !compact && <span className="-ml-1.5 shrink-0 truncate text-submeta text-ink-3">{title ? `· ${item.unit}` : item.unit}</span>}
-          {right && item.right_unit && !compact && <span data-right-unit className="-ml-1.5 shrink-0 truncate text-submeta text-ink-3">{title || item.unit ? `· ${item.right_unit}` : item.right_unit}</span>}
+          {item.unit && !compact && <span className="-ml-1.5 min-w-0 truncate text-submeta text-ink-3">{title ? `· ${item.unit}` : item.unit}</span>}
+          {right && item.right_unit && !compact && <span data-right-unit className="-ml-1.5 min-w-0 truncate text-submeta text-ink-3">{title || item.unit ? `· ${item.right_unit}` : item.right_unit}</span>}
           <span className="flex-1" />
           {series.length > 1 && (
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
               {series.map((s, i) => (
-                <span key={i} className="flex items-center gap-1.5 whitespace-nowrap text-[11px] text-ink-2">
+                <span key={i} className="flex min-w-0 items-center gap-1.5 text-[11px] text-ink-2">
                   {(s.kind ?? kind) === "bar" || (s.kind ?? kind) === "area" ? (
-                    <span aria-hidden className="inline-block size-2 rounded-[2px]" style={{ background: swatches[i] }} />
+                    <span aria-hidden className="inline-block size-2 shrink-0 rounded-[2px]" style={{ background: swatches[i] }} />
                   ) : (
-                    <span aria-hidden className="inline-block h-[2px] w-3 rounded-full" style={{ background: swatches[i] }} />
+                    <span aria-hidden className="inline-block h-[2px] w-3 shrink-0 rounded-full" style={{ background: swatches[i] }} />
                   )}
-                  {s.name}
+                  <span className="min-w-0 truncate">{s.name}</span>
                 </span>
               ))}
             </span>

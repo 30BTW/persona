@@ -95,4 +95,13 @@ describe("UI 17: chart contract reading and version reporting", () => {
     const raw = { type: "chart", kind: "line", title: "Weight", unit: "kg", series: [{ name: "Weight", points: [{ label: "Mon", value: 68.2 }, { label: "Tue", value: 67.9 }] }] };
     expect(itemOf(raw)).toEqual(raw);
   });
+
+  it("reads a chart without mutating the payload it was given", () => {
+    const raw = { type: "chart", kind: "line", series: [{ points: [{ label: "a", value: 1, missing: true }, { label: "b", value: 2 }] }] };
+    const before = JSON.parse(JSON.stringify(raw));
+    const item = itemOf(raw);
+    expect(raw).toEqual(before);
+    expect(item.series?.[0].points[0]).toMatchObject({ value: 1, missing: true });
+    expect(item.series?.[0].points[1].missing).toBeUndefined();
+  });
 });

@@ -1189,16 +1189,17 @@ function readThumbnail(raw: unknown): UIItem["thumbnail"] {
 function readChart17(out: UIItem, raw: Record<string, unknown>): void {
   const supported = out.kind === "bar" || out.kind === "line" || out.kind === "area";
   out.series = (out.series ?? []).map((series) => {
-    const copy = { ...series, points: series.points.map((point) => ({ ...point })) };
+    const copy = { ...series };
     if (supported && (series.kind === "bar" || series.kind === "line" || series.kind === "area")) copy.kind = series.kind;
     else delete copy.kind;
     if (supported && (series.axis === "left" || series.axis === "right")) copy.axis = series.axis;
     else delete copy.axis;
-    copy.points = copy.points.map((point) => {
-      if (supported && point.missing === true && point.value === undefined) point.value = 0;
-      if (supported && typeof point.missing === "boolean") return point;
-      delete point.missing;
-      return point;
+    copy.points = series.points.map((point) => {
+      const p = { ...point };
+      if (supported && p.missing === true && p.value === undefined) p.value = 0;
+      if (supported && typeof p.missing === "boolean") return p;
+      delete p.missing;
+      return p;
     });
     return copy;
   });

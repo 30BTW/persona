@@ -318,12 +318,13 @@ export function ExtensionChartV17({ item, compact }: { item: UIItem; compact?: b
             </g>}
 
             {shown.map((i) => {
-              const w = labelWidth(labels[i], FONT);
+              const text = annotationText(labels[i], plotW - 12, FONT);
+              const w = labelWidth(text, FONT);
               const local = xs[i] - plotX;
               const anchor = local - w / 2 < 0 ? "start" : local + w / 2 > plotW ? "end" : "middle";
               const tx = anchor === "start" ? plotX : anchor === "end" ? plotRight : xs[i];
               const dim = hover !== null && hover !== i;
-              return <text key={i} x={tx} y={full + 13} textAnchor={anchor} fontSize={FONT} fill="var(--ink-3)" opacity={dim ? 0.55 : 1} className="tabular-nums">{labels[i]}</text>;
+              return <text key={i} x={tx} y={full + 13} textAnchor={anchor} fontSize={FONT} fill="var(--ink-3)" opacity={dim ? 0.55 : 1} className="tabular-nums">{text}</text>;
             })}
             <rect ref={hitRef} data-chart-hit x={plotX} y={0} width={plotW} height={totalH} fill="transparent" onPointerMove={move} onPointerDown={down} onPointerLeave={leave} onPointerCancel={cancel} style={{ touchAction: "pan-y" }} />
           </svg>

@@ -22,7 +22,7 @@ import { ChartFrame, ChartSeriesTable, LABEL_H, plotHeight } from "./ChartFrame"
 import { useTween } from "../../ui/motion";
 import { useWidth } from "../../lib/use-width";
 import { dragAxis } from "../../lib/drawer";
-import { isV17Chart } from "../../lib/extension-chart-v17";
+import { annotationText, isV17Chart } from "../../lib/extension-chart-v17";
 import { ExtensionChartV17 } from "./ExtensionChartV17";
 
 const FONT = 10.5; // axis text, px
@@ -401,13 +401,14 @@ function XYChart({ item, compact }: { item: UIItem; compact?: boolean }) {
 
             {/* labels under the plot: thinned so none overlap; the first and last flush with the edges */}
             {shown.map((i) => {
-              const w = labelWidth(labels[i], FONT);
+              const text = annotationText(labels[i], plotW - 12, FONT);
+              const w = labelWidth(text, FONT);
               const anchor = xs[i] - w / 2 < 0 ? "start" : xs[i] + w / 2 > plotW ? "end" : "middle";
               const tx = anchor === "start" ? 0 : anchor === "end" ? plotW : xs[i];
               const dim = hover !== null && hover !== i;
               return (
                 <text key={i} x={tx} y={full + 13} textAnchor={anchor} fontSize={FONT} fill="var(--ink-3)" opacity={dim ? 0.55 : 1} className="tabular-nums">
-                  {labels[i]}
+                  {text}
                 </text>
               );
             })}
