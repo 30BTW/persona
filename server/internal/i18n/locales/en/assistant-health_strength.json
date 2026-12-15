@@ -1,4 +1,12 @@
 {
+  "training_plan": "Training plan",
+  "confirm_in_chat": "Confirm or discard these sets on the card in your Health chat.",
+  "adjust_plan": "Adjust plan",
+  "all_sets": "All sets",
+  "warmup_sets": "Warm-up sets",
+  "warmups_only": "Warm-up sets only",
+  "best_working_set": "Best working set · {set}",
+  "new_record": "New record",
   "more": "More",
   "first": "First page",
   "metric_e1rm": "Est. max",

@@ -61,8 +61,8 @@ func TestHealthOfflineLibraryFitsOlderApps(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	s.Routes(func(pattern string, fn http.HandlerFunc) { mux.HandleFunc(pattern, fn) })
-	page := func(version int, action string) string {
-		body, err := json.Marshal(wire.UIRequest{State: `{"page":"strength.exercise","exercise":"` + id + `"}`, Action: action,
+	readPage := func(version int, state, action string) string {
+		body, err := json.Marshal(wire.UIRequest{State: state, Action: action,
 			Context: &wire.UIContext{Locale: "en", UIVersion: version}})
 		if err != nil {
 			t.Fatal(err)
@@ -76,6 +76,9 @@ func TestHealthOfflineLibraryFitsOlderApps(t *testing.T) {
 			t.Fatalf("v%d %q did not fit: %d %s", version, action, w.Code, w.Body)
 		}
 		return w.Body.String()
+	}
+	page := func(version int, action string) string {
+		return readPage(version, `{"page":"strength.exercise","exercise":"`+id+`"}`, action)
 	}
 	for _, version := range []int{5, 13, 14, 15} {
 		got := page(version, "")
@@ -93,6 +96,30 @@ func TestHealthOfflineLibraryFitsOlderApps(t *testing.T) {
 			t.Fatalf("v15 has %d frames, want the two local images and the steps behind their control: %s", frames, got)
 		}
 	}
+	t.Run("strength home navigation", func(t *testing.T) {
+		const home = `{"page":"strength.home"}`
+		const dashboard = `{"page":"strength.home","home_layout":"dashboard"}`
+		legacy := readPage(1, home, "")
+		if got := readPage(1, dashboard, ""); got != legacy {
+			t.Fatalf("old app opted into the dashboard: %s", got)
+		}
+		oldOverview := readPage(1, home, "overview")
+		if !strings.Contains(oldOverview, `"id":"exercise:`+id+`"`) || strings.Contains(oldOverview, `"push"`) {
+			t.Fatalf("old app lost the server action for exercise details: %s", oldOverview)
+		}
+		for _, state := range []string{home, `{"page":"strength.overview"}`} {
+			if got := readPage(1, state, "exercise:"+id); !strings.Contains(got, "40 kg × 8") {
+				t.Fatalf("old app could not open exercise history: %s", got)
+			}
+		}
+		for _, version := range []int{7, 13, 14, extension.UIVersion} {
+			got := readPage(version, dashboard, "")
+			if !strings.Contains(got, `"key":"recent_session"`) || !strings.Contains(got, `"type":"stat_grid"`) ||
+				!strings.Contains(got, `"id":"exercise:`+id+`","push"`) || strings.Contains(got, `"type":"diagram"`) {
+				t.Fatalf("v%d lost the dashboard contract: %s", version, got)
+			}
+		}
+	})
 }
 
 // writeOfflineLibrary lays out an installed library the way the module keeps one: active.json naming the version, and

@@ -1,4 +1,12 @@
 {
+  "training_plan": "トレーニングプラン",
+  "confirm_in_chat": "ヘルスチャットのカードで、これらのセットを確認するか、保存しないかを選べます。",
+  "adjust_plan": "プランを調整",
+  "all_sets": "全セット",
+  "warmup_sets": "ウォームアップセット",
+  "warmups_only": "ウォームアップセットのみ",
+  "best_working_set": "ベストメインセット · {set}",
+  "new_record": "新記録",
   "more": "もっと見る",
   "first": "最初のページ",
   "metric_e1rm": "推定最大",

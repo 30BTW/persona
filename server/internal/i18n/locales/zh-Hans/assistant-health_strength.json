@@ -1,4 +1,12 @@
 {
+  "training_plan": "训练计划",
+  "confirm_in_chat": "请在健康对话的卡片里确认这些组，或选择不保存。",
+  "adjust_plan": "调整计划",
+  "all_sets": "全部组",
+  "warmup_sets": "热身组",
+  "warmups_only": "仅有热身组",
+  "best_working_set": "最佳正式组 · {set}",
+  "new_record": "新纪录",
   "more": "更多",
   "first": "第一页",
   "metric_e1rm": "估算极限",
