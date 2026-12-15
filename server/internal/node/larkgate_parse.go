@@ -167,7 +167,7 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 		v.deny = "不要读或改 lark-cli 的配置和凭据（~/.lark-cli）：飞书用 lark-cli 命令，它自己带登录。"
 		return v
 	}
-	if commands, ok := literalLarkLoopCommands(cmd, gates); ok {
+	if commands, ok := literalLarkLoopCommands(cmd, gates, dlOpts.safeProjectionPath); ok {
 		v.unknown, v.other = false, true
 		for _, command := range commands {
 			child := classifyLarkAt(command, gates, cwd, risk, extraPATH, depth+1, remote, relax, dlOpts)
@@ -307,6 +307,15 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			assignmentWords = assignmentWords[1:]
 		}
 		resultAssignment := len(assignmentWords) == 1 && isAssignment(assignmentWords[0])
+		// A printed result may read a saved response. Keep file operands out of
+		// local status queries and out of arguments passed to other programs.
+		var projectFile func([]string) bool
+		if len(s.Nested) > 0 && len(assignmentWords) > 0 && (assignmentWords[0] == "echo" || assignmentWords[0] == "printf") &&
+			len(v.calls) > 0 && !slices.ContainsFunc(v.calls, func(c larkCall) bool { return c.localQuery || !larkCallRead(gates, c) }) {
+			projectFile = func(words []string) bool {
+				return larkgateport.FileProjection(words, segs[:position], dlOpts.safeProjectionPath)
+			}
+		}
 		nestedUnsure := false
 		// fileReads: every substitution that is no filter only reads files (larkFileReadSubstitution).
 		fileReads := true
@@ -328,10 +337,11 @@ func classifyLarkAt(cmd string, gates []proto.CommandGate, cwd string, risk lark
 			if len(child.calls) > 0 || child.unknown || child.unparsed {
 				v.other = true
 			}
-			formatting := larkFilterSubstitution(nested) || resultAssignment && larkAssignmentFormattingSubstitution(nested)
+			filter := larkFilterSubstitution(nested)
+			formatting := filter || (resultAssignment || projectFile != nil) && larkSubstitutionFilter(nested, resultAssignment, projectFile)
 			readResult := resultAssignment && larkClassifiedReadSubstitution(gates, child)
 			nestedUnsure = nestedUnsure || !formatting && !readResult || child.unknown || child.unparsed || child.unsure
-			fileReads = fileReads && (larkFilterSubstitution(nested) || larkFileReadSubstitution(nested)) &&
+			fileReads = fileReads && (filter || larkFileReadSubstitution(nested)) &&
 				len(child.calls) == 0 && !child.unknown && !child.unparsed && !child.unsure
 			merge(child)
 		}
@@ -752,8 +762,6 @@ func codeBuiltinRuns(name string, words []string) bool {
 	return false
 }
 
-// larkFilterSubstitution reports whether a command substitution only formats
-// or prints data. Other programs keep the enclosing gated call conservative.
 // larkClassifiedReadSubstitution is a command substitution made solely of calls already proven to be reads. Its
 // output can be stored or formatted as data; the enclosing executable and any eval/shell use are checked separately.
 func larkClassifiedReadSubstitution(gates []proto.CommandGate, v larkVerdict) bool {
@@ -762,62 +770,41 @@ func larkClassifiedReadSubstitution(gates []proto.CommandGate, v larkVerdict) bo
 }
 
 func larkFilterSubstitution(cmd string) bool {
-	return larkSubstitutionFilter(cmd, false)
+	return larkSubstitutionFilter(cmd, false, nil)
 }
 
-// larkAssignmentFormattingSubstitution also permits self-contained inline formatters. It is used only when a result
-// is saved in a variable; command arguments keep the stricter filter rule above.
-func larkAssignmentFormattingSubstitution(cmd string) bool {
-	return larkSubstitutionFilter(cmd, true)
-}
-
-func larkSubstitutionFilter(cmd string, inlineCode bool) bool {
+// Only assignments may use self-contained inline code. Only a printed
+// pipeline may start with a file projection, with no redirects or nested calls.
+func larkSubstitutionFilter(cmd string, inlineCode bool, projectFile func([]string) bool) bool {
 	segs, ok := shellcmd.Split(cmd)
 	if !ok || len(segs) == 0 {
 		return false
 	}
-	for _, s := range segs {
-		if s.Subst || len(s.Words) == 0 {
+	for i, s := range segs {
+		if s.Subst || len(s.Words) == 0 || projectFile != nil && s.Redirect != "" {
 			return false
 		}
 		words, ok := unwrapCommand(s.Words)
-		if !ok || len(words) == 0 || len(words) != len(s.Words) || !isLarkFilter(words) && (!inlineCode || !selfContainedSegment(words, s.Words, s.Text)) {
+		if !ok || len(words) == 0 || len(words) != len(s.Words) {
+			return false
+		}
+		if i == 0 && projectFile != nil && projectFile(words) {
+			continue
+		}
+		if !isLarkFilter(words) && (!inlineCode || !selfContainedSegment(words, s.Words, s.Text)) {
 			return false
 		}
 	}
 	return true
 }
 
-// Only a CLI read argument can use a plain file read, a bounded head
-// invocation or a single input redirection (#9101).
+func (opts larkDownloadOpts) safeProjectionPath(path string) bool {
+	return !opts.remote && isSafeReadOnlyPath(path) && !isVirtualFSPath(path) && !inboxHasCredentialSegment(path) &&
+		(opts.secretCheck == nil || !opts.secretCheck(path, opts.cwd))
+}
+
 func larkFileReadSubstitution(cmd string) bool {
-	segs, ok := shellcmd.Split(cmd)
-	if !ok || len(segs) != 1 || segs[0].Subst {
-		return false
-	}
-	s := segs[0]
-	if len(s.Words) == 0 {
-		return larkReadsFileOnly(s.Redirect)
-	}
-	if s.Redirect == "" && len(s.Words) == 4 && s.Words[0] == "head" {
-		return (s.Words[1] == "-c" || s.Words[1] == "-n") && gwDigitsRe.MatchString(s.Words[2]) &&
-			!strings.HasPrefix(s.Words[3], "-") && isSafeReadOnlyPath(s.Words[3])
-	}
-	if s.Redirect != "" || s.Words[0] != "cat" || len(s.Words) < 2 {
-		return false
-	}
-	for _, w := range s.Words[1:] {
-		if strings.HasPrefix(w, "-") || strings.ContainsAny(w, "$`") {
-			return false
-		}
-	}
-	return true
-}
-
-// larkReadsFileOnly: redirect is one input redirection from a file ("<ids.txt"), nothing written, no descriptor moved.
-func larkReadsFileOnly(redirect string) bool {
-	file, ok := strings.CutPrefix(redirect, "<")
-	return ok && file != "" && !strings.ContainsAny(file, "<>&| ")
+	return larkgateport.FileReadSubstitution(cmd, isSafeReadOnlyPath)
 }
 
 // larkSegmentCLI: a segment's command, past loop keywords, assignments and wrappers (timeout N…), is lark-cli.
@@ -1905,13 +1892,18 @@ func hasCurlDataFile(val string) bool {
 // isLarkFilter reports whether words invokes a pure output-only filter from larkFilters, rejecting
 // flags that write files, execute programs, or mutate system state (#8413).
 func isLarkFilter(words []string) bool {
-	if len(words) > 0 && slices.Contains([]string{"sed", "awk", "rg", "cat", "jq", "head", "grep"}, words[0]) {
-		return shellread.StreamFilter(words)
-	}
-	if len(words) == 0 || !larkFilters[words[0]] {
+	if len(words) == 0 {
 		return false
 	}
-	return isSafeFilterInvocation(words[0], words[1:])
+	switch words[0] {
+	case "head":
+		return proveStdinHeadTailArgs(words[1:], false)
+	case "sed", "awk", "cat", "jq", "grep":
+		return shellread.StreamFilter(words)
+	}
+	// rg can search the working tree without a file operand. Leave it to the
+	// local read policy, which also checks the command supplying its input.
+	return larkFilters[words[0]] && isSafeFilterInvocation(words[0], words[1:])
 }
 
 func isSafeFilterInvocation(base string, args []string) bool {

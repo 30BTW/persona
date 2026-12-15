@@ -99,10 +99,7 @@ func TestLarkGate(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(cwd, "msg.json"), []byte(`{"text":"来自文件"}`), 0o600)
 	const host = "api.example.test:8443"
 	skill := "/home/me/.persona/assistant/.claude/skills/example/scripts/ex.sh"
-	for _, tc := range []struct {
-		cmd  string
-		want string // allow | confirm | deny | other
-	}{
+	for _, tc := range []struct{ cmd, want string }{
 		// Reads.
 		{`ex GET /health`, "allow"},
 		{`ex GET '/conversations?scope=unread&limit=20'`, "allow"},
@@ -118,6 +115,9 @@ func TestLarkGate(t *testing.T) {
 		{`ex POST /search/page '{"query":"周报","tab":"messages"}'`, "allow"},
 		{`ex GET /media/abc -o /tmp/a.png`, "allow"},
 		{`ex GET /me > /tmp/me.json`, "allow"},
+		{`ex GET /me; echo "$(jq -r .title doc.json)"`, "allow"},
+		{`ex GET /me; echo "$(jq -r .title auth.json)"`, "other"},
+		{`ex GET /me; echo "$(head -c 1 "$file")"`, "other"},
 		{`F=7123; ex GET "/conversations/$F/messages"`, "allow"},
 		// Only the user sees these.
 		{`ex POST /conversations/7123/read-position '{"maxPosition":42}'`, "allow"},
@@ -385,13 +385,13 @@ func TestLarkCallHasVoiceHardBlocksRespectsGateMode(t *testing.T) {
 func TestLarkGateLocalQueries(t *testing.T) {
 	gates := olGate("example.com")
 	gates[0].Command = "ol"
-	for _, line := range []string{"ol status", "ol help", "ol --version", "ol events list | jq .", "ol status | head -n 1", "ol status | grep ok"} {
+	for _, line := range []string{"ol status", "ol help", "ol --version", "ol events list | jq .", "ol status | head -n 1", "ol status | head -c 128", "ol status | grep ok"} {
 		v := classifyLark(line, gates, "", nil)
 		if len(v.calls) != 1 || v.other || !larkCallRead(gates, v.calls[0]) || larkDecision(proto.AssistantLark{Gates: gates}, v.calls[0]) != "allow" || wholeCommandOutwardWrite(gates, v, false, "query") {
 			t.Errorf("%s: %+v", line, v)
 		}
 	}
-	for _, line := range []string{"ol events delete", "ol POST /messages", "ol status | sh", "ol status | sed -i x f", "ol status | awk 'system(1)'", "ol status | rg --pre=sh x", "ol status | python3"} {
+	for _, line := range []string{"ol events delete", "ol POST /messages", "ol status | sh", "ol status | sed -i x f", "ol status | awk 'system(1)'", "ol status | rg --pre=sh x", "ol status | python3", "ol status | head -c 128 doc.json", "ol status | jq . doc.json", "ol status | jq env"} {
 		v := classifyLark(line, gates, "", nil)
 		if !v.other && !v.unknown && len(v.calls) == 1 && larkCallRead(gates, v.calls[0]) {
 			t.Errorf("unsafe: %s", line)
