@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"reflect"
 	"sync"
 	"time"
 
@@ -32,47 +31,14 @@ type todoListSourceStore interface {
 	TodoListSourceVersion(context.Context) (string, error)
 }
 
-type todoListVersion struct {
-	revision todoListRevision
-	view     uint64
-	store    string
-}
-
-type todoListInputsKey struct{}
-
-type todoListInputs struct {
-	checks      []func(context.Context) bool
-	incomplete  bool
-	validating  bool
-	at, expires time.Time
-}
-
 func observeTodoListInput[Value any](ctx context.Context, observed Value, read func(context.Context) Value) {
-	if inputs, ok := ctx.Value(todoListInputsKey{}).(*todoListInputs); ok && !inputs.validating {
-		inputs.checks = append(inputs.checks, func(ctx context.Context) bool {
-			return reflect.DeepEqual(observed, read(ctx))
-		})
-	}
+	todolist.ObserveInput(ctx, observed, read)
 }
 
-func rejectTodoListCache(ctx context.Context) {
-	if inputs, ok := ctx.Value(todoListInputsKey{}).(*todoListInputs); ok {
-		inputs.incomplete = true
-	}
-}
-
-func (inputs *todoListInputs) currentAt(now time.Time) bool {
-	return !now.Before(inputs.at) && (inputs.expires.IsZero() || now.Before(inputs.expires))
-}
-
-func (inputs *todoListInputs) deadline(at time.Time) {
-	if at.After(inputs.at) && (inputs.expires.IsZero() || at.Before(inputs.expires)) {
-		inputs.expires = at
-	}
-}
+func rejectTodoListCache(ctx context.Context) { todolist.RejectInput(ctx) }
 
 func (s *Service) observeTodoDirectionAliases(ctx context.Context, rows []listedTodo) {
-	if _, ok := ctx.Value(todoListInputsKey{}).(*todoListInputs); !ok {
+	if _, ok := todolist.InputsFromContext(ctx); !ok {
 		return
 	}
 	aliases := make(map[string]string)
@@ -96,8 +62,8 @@ func (s *Service) observeTodoDirectionAliases(ctx context.Context, rows []listed
 }
 
 type todoListReply struct {
-	version todoListVersion
-	inputs  *todoListInputs
+	version todolist.Version
+	inputs  *todolist.Inputs
 	status  int
 	header  http.Header
 	body    []byte
@@ -123,6 +89,7 @@ type todoListResponseCache struct {
 	order   []todoListQuery
 	size    int
 	active  map[todoListQuery]chan struct{}
+	stats   todolist.CacheStats
 }
 
 func (cache *todoListResponseCache) begin(ctx context.Context, key todoListQuery) (*todoListReply, func(*todoListReply)) {
@@ -176,6 +143,7 @@ func (cache *todoListResponseCache) replace(key todoListQuery, reply *todoListRe
 		cache.order = cache.order[1:]
 		cache.size -= len(cache.entries[oldest].body)
 		delete(cache.entries, oldest)
+		cache.stats.Evict()
 	}
 	if cache.entries == nil {
 		cache.entries = make(map[todoListQuery]*todoListReply)
@@ -185,28 +153,45 @@ func (cache *todoListResponseCache) replace(key todoListQuery, reply *todoListRe
 	cache.size += len(reply.body)
 }
 
-func (s *Service) todoListVersion(ctx context.Context, store todoListSourceStore) (todoListVersion, error) {
-	version := todoListVersion{revision: s.trevision.listRevision(), view: s.todoViewGen()}
+func (s *Service) todoListVersion(ctx context.Context, store todoListSourceStore) (todolist.Version, error) {
+	revision := s.trevision.listRevision()
+	view := s.todoViewGen()
 	storeVersion, err := store.TodoListSourceVersion(ctx)
-	version.store = storeVersion
-	return version, err
+	return todolist.NewVersion(revision.rows, revision.categories, view, storeVersion), err
 }
 
-func (s *Service) cachedTodoListCurrent(ctx context.Context, store todoListSourceStore, cached *todoListReply) bool {
-	if cached == nil || cached.version.revision != s.trevision.listRevision() || cached.version.view != s.todoViewGen() ||
-		!cached.inputs.currentAt(s.todoViewNow()) {
-		return false
+// cachedTodoListCurrent returns the first guard that prevents reuse. Its order is the
+// original cache decision order: absence and the cheap in-process versions, the projection
+// deadline and checks, then the source-version read and its final stability checks.
+//
+// The result is a fixed todolist label, never the version, query or error. In particular,
+// cold means no entry at lookup: the cache keeps no evicted query tombstone, so evictions
+// are counted separately instead of being attributed to a later request whose key is gone.
+
+func (s *Service) cachedTodoListCurrent(ctx context.Context, store todoListSourceStore, cached *todoListReply) string {
+	var cachedVersion todolist.Version
+	if cached != nil {
+		cachedVersion = cached.version
 	}
-	validation := &todoListInputs{validating: true}
-	checkCtx := context.WithValue(ctx, todoListInputsKey{}, validation)
-	for _, check := range cached.inputs.checks {
-		if !check(checkCtx) || validation.incomplete {
-			return false
-		}
+	revision := s.trevision.listRevision()
+	latest := todolist.NewVersion(revision.rows, revision.categories, s.todoViewGen(), "")
+	if reason := todolist.CheapVersionReason(cached != nil, cachedVersion, latest); reason != "" {
+		return reason
+	}
+	if !cached.inputs.CurrentAt(s.todoViewNow()) {
+		return todolist.LookupDeadline
+	}
+	if reason := cached.inputs.InvalidReason(ctx); reason != "" {
+		return reason
 	}
 	current, err := s.todoListVersion(ctx, store)
-	return err == nil && cached.version == current && ctx.Err() == nil && cached.inputs.currentAt(s.todoViewNow()) &&
-		current.revision == s.trevision.listRevision() && current.view == s.todoViewGen()
+	revision = s.trevision.listRevision()
+	latest = todolist.NewVersion(revision.rows, revision.categories, s.todoViewGen(), "")
+	if reason := todolist.CurrentLookupReason(err != nil, cached.version, current, latest, ctx.Err() == nil,
+		cached.inputs.CurrentAt(s.todoViewNow())); reason != "" {
+		return reason
+	}
+	return todolist.LookupHit
 }
 
 func (s *Service) serveCachedTodoList(w http.ResponseWriter, r *http.Request, key todoListQuery, build func(http.ResponseWriter, context.Context)) {
@@ -217,42 +202,55 @@ func (s *Service) serveCachedTodoList(w http.ResponseWriter, r *http.Request, ke
 		return
 	}
 	key.language = i18n.From(ctx)
-	cached, finish := s.todoListResponses.begin(ctx, key)
+	cache := &s.todoListResponses
+	cached, finish := cache.begin(ctx, key)
 	if finish == nil {
 		return
 	}
+	var lookupReason, storeReason string
 	var keep, response *todoListReply
 	defer func() {
 		if finish != nil {
 			finish(keep)
 		}
+		cache.mu.Lock()
+		line := cache.stats.Record(time.Now(), lookupReason, storeReason)
+		cache.mu.Unlock()
+		if line != "" {
+			s.logf("%s", line)
+		}
 		if response != nil {
 			todolist.WriteResponse(w, r, response.header, response.status, response.body)
 		}
 	}()
-	if s.cachedTodoListCurrent(ctx, store, cached) {
+	lookupReason = s.cachedTodoListCurrent(ctx, store, cached)
+	if lookupReason == todolist.LookupHit {
+		storeReason = todolist.StoreReused
 		keep, response = cached, cached
 		return
 	}
 	version, err := s.todoListVersion(ctx, store)
 	if err != nil {
+		storeReason = todolist.StoreError
 		finish(nil)
 		finish = nil
 		build(w, ctx)
 		return
 	}
-	inputs := &todoListInputs{}
+	inputs := todolist.NewInputs(false)
 	capture := &todoListCapture{parent: w, header: make(http.Header)}
-	build(capture, context.WithValue(ctx, todoListInputsKey{}, inputs))
+	build(capture, todolist.WithInputs(ctx, inputs))
 	reply := &todoListReply{version: version, inputs: inputs, status: capture.status, header: capture.header, body: capture.body.Bytes()}
-	if (reply.status == 0 || reply.status == http.StatusOK) && len(reply.body) != 0 && len(reply.body) <= todoListCacheBytes &&
-		!inputs.incomplete && ctx.Err() == nil {
-		if after, err := s.todoListVersion(ctx, store); err == nil && version == after && inputs.currentAt(s.todoViewNow()) {
-			if !key.paged {
-				reply.header.Set("ETag", todolist.ETag(reply.body))
-			}
-			keep = reply
+	storeReason = todolist.ReplyStoreReason(reply.status, len(reply.body), todoListCacheBytes, inputs.Incomplete(), ctx.Err() != nil)
+	if storeReason == "" {
+		after, afterErr := s.todoListVersion(ctx, store)
+		storeReason = todolist.BuildStoreReason(afterErr != nil, afterErr == nil && version == after, inputs.CurrentAt(s.todoViewNow()))
+	}
+	if storeReason == todolist.StoreKept {
+		if !key.paged {
+			reply.header.Set("ETag", todolist.ETag(reply.body))
 		}
+		keep = reply
 	}
 	response = reply
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/todo/queuedplans"
 	"github.com/nwverse/persona/server/internal/assistant/todo/roundread"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -64,9 +65,9 @@ func (s *Service) projectTodoRows(ctx context.Context, list []listedTodo, now ti
 // the flat summaries for Core reads and their revision.
 func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now time.Time, superseded map[string][2]string, cfg Settings, bounded, legacy bool) todoProjection {
 	ctx = roundread.With(ctx)
-	inputs, _ := ctx.Value(todoListInputsKey{}).(*todoListInputs)
+	inputs, _ := todolist.InputsFromContext(ctx)
 	if inputs != nil {
-		inputs.at = now
+		inputs.MarkRead(now)
 	}
 	states, err := s.readTodoDisplays(ctx, list, now)
 	if err != nil {
@@ -127,8 +128,8 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 	projection.VisitReadRows(facts, now, legacy, func(i int, view assistantwire.TodoSummary, wait *assistantwire.TodoWait, section string, blocker assistantwire.TodoBlockerID) {
 		p.views[i], p.waits[i], p.sections[i] = view, wait, section
 		if inputs != nil {
-			inputs.deadline(view.NextChangeAt)
-			inputs.deadline(projection.NextReadBoundary(&facts[i], now))
+			inputs.Deadline(view.NextChangeAt)
+			inputs.Deadline(projection.NextReadBoundary(&facts[i], now))
 		}
 		p.primaryWaits[i] = boardview.PrimaryWait(wait, blocker, reposByTodo[list[i].ID])
 	}, visitTask)
@@ -212,10 +213,10 @@ func (s *Service) readTodoDisplays(ctx context.Context, list []listedTodo, now t
 	if err != nil {
 		return nil, err
 	}
-	inputs, _ := ctx.Value(todoListInputsKey{}).(*todoListInputs)
+	inputs, _ := todolist.InputsFromContext(ctx)
 	return statestore.DisplayStates(states, now, func(row db.TodoStateRow) {
 		if inputs != nil && row.Legacy.SomedayUntil != nil {
-			inputs.deadline(*row.Legacy.SomedayUntil)
+			inputs.Deadline(*row.Legacy.SomedayUntil)
 		}
 	})
 }

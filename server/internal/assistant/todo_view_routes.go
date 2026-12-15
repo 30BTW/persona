@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -124,7 +125,7 @@ func (s *Service) hydrateTodoReadRows(ctx context.Context, list []listedTodo, br
 	if err != nil {
 		return nil, err
 	}
-	_, cacheBuild := ctx.Value(todoListInputsKey{}).(*todoListInputs)
+	_, cacheBuild := todolist.InputsFromContext(ctx)
 	var reportIDs []string
 	var reports []*taskResultReport
 	for i := range list {

@@ -529,6 +529,9 @@ Supervision, decisions, blockers, settings, labels, and live Agent state can cha
 without a to-do edit, and time alone can change a row's placement. The manager checks these dependencies
 before reuse and does not keep an incomplete read. When changing the list projection, account for any new
 input or time boundary in `server/internal/assistant/todo_list_cache.go`, or do not cache the affected response.
+The manager aggregates lookup and retention outcomes under fixed labels such as `revision`, `view`, `deadline`,
+`input`, `store`, `incomplete`, `size` and `changed`, counts evictions, and logs at most one `todo list cache`
+summary per minute. The labels and numeric counts never contain query values, to-do ids, version hashes or errors.
 
 Dependency readiness uses to-do completion, required acceptance, bound PR observations, and explicit blocker resolution.
 Legacy `unlock_stage`, `unlock_contracts`, and stage-blocker conditions remain readable as context. An approved `after`
