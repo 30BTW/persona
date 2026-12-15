@@ -21,7 +21,7 @@ var exactFeatures = []string{extwire.TranscriptionLive, extwire.TranscriptionRep
 func (h *hubFixture) finalTries(id string) {
 	h.t.Helper()
 	waitFor(h.t, "final", func() bool {
-		h.s.finalLook(context.Background(), h.engine(), id, time.Now().Add(2*h.s.tmNow().finalGapWait))
+		h.s.finalLook(context.Background(), transcriptionOf(h.engine()), id, time.Now().Add(2*h.s.tmNow().finalGapWait))
 		return h.transcription(id)["state"] == "final"
 	})
 }
@@ -221,7 +221,7 @@ func TestFinalPassSpeakersClearedDuringThePass(t *testing.T) {
 		f.replay = jobScript{features: speakerFeatures, endGate: gate, voices: map[string]string{"Replay one.": "0:1"},
 			windows: []fakeWindow{{0, 6, false, []fakeLine{{0.5, 1.5, "Replay one."}}}}}
 	})
-	h.s.finalLook(context.Background(), h.engine(), meetingRec, time.Now().Add(2*h.s.tmNow().finalGapWait))
+	h.s.finalLook(context.Background(), transcriptionOf(h.engine()), meetingRec, time.Now().Add(2*h.s.tmNow().finalGapWait))
 	waitFor(t, "the replay's end", func() bool {
 		jobs := h.tr.jobsOf(extwire.TranscriptionReplay)
 		if len(jobs) != 1 {

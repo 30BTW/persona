@@ -505,7 +505,7 @@ func (s *Recordings) answerMeetingAsk(ctx context.Context, e *kb.Engine, id stri
 	question := a.Question
 	var heard []recordingwire.LiveSegment
 	if a.QuestionSource == askHeard {
-		l, err := s.awaitHeard(ctx, e, id, a)
+		l, err := s.awaitHeard(ctx, writersOf(e), id, a)
 		if err != nil {
 			return failed(askModelError)
 		}
@@ -556,8 +556,8 @@ func (s *Recordings) answerMeetingAsk(ctx context.Context, e *kb.Engine, id stri
 }
 
 // awaitLive is recording id's live log once it holds next positions, waiting at most askLiveWait; without next at once.
-func awaitLive(ctx context.Context, tm timings, e *kb.Engine, id string, next *int) (recordingwire.Live, error) {
-	l, _, err := writersOf(e).LiveRead(id)
+func awaitLive(ctx context.Context, tm timings, reader liveReader, id string, next *int) (recordingwire.Live, error) {
+	l, _, err := reader.LiveRead(id)
 	if err != nil || next == nil {
 		return l, err
 	}
@@ -568,7 +568,7 @@ func awaitLive(ctx context.Context, tm timings, e *kb.Engine, id string, next *i
 			return l, ctx.Err()
 		case <-time.After(tm.askLivePoll):
 		}
-		if l, _, err = writersOf(e).LiveRead(id); err != nil {
+		if l, _, err = reader.LiveRead(id); err != nil {
 			return l, err
 		}
 	}

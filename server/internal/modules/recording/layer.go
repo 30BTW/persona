@@ -61,6 +61,11 @@ func writersOf(e *kb.Engine) *writers.Writers {
 	return writers.New(kb.RecordingCore(e), nil)
 }
 
+// Bind the transcript read and writes to the same knowledge base for a live or final pass.
+func transcriptionOf(e *kb.Engine) transcriptionStore {
+	return transcriptionStore{read: kb.RecordingCore(e), writers: writersOf(e), hubTranscript: e.HubTranscript}
+}
+
 func (s *Recordings) FinalPasses(ctx context.Context) { s.finalPasses(ctx) }
 
 // TranscriptionChanged: the meeting transcription the owner chose, or whether it is ready, changed: the live jobs of

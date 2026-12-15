@@ -12,6 +12,43 @@ import (
 	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
+// A disconnected recorder can resume from the durable audio even after the hub has
+// reopened the meeting read-only. A refused stop must leave that audio available.
+func TestAudioResumeAfterReadOnlyStop(t *testing.T) {
+	h := newHubFixture(t)
+	h.hubUpload(meetingRec, 1, nil)
+	p, _ := h.open(meetingRec, 0, nil)
+	p.audio(1)
+	waitFor(t, "one second acknowledged", func() bool {
+		acks := p.of("ack")
+		return len(acks) > 0 && acks[len(acks)-1]["at"] == 1.0
+	})
+	h.stopRuns()
+
+	h.f.mu.Lock()
+	h.f.hello.KB = &KBSettings{ReadOnly: true}
+	h.f.mu.Unlock()
+	wantCode(t, h.do("POST", stopPath(meetingOther), "", nil, http.StatusNotFound), codeRecordingNotFound)
+	wantCode(t, h.do("POST", stopPath(meetingRec), "", nil, http.StatusForbidden), "kb_read_only")
+
+	h.f.mu.Lock()
+	h.f.hello.KB = &KBSettings{}
+	h.f.mu.Unlock()
+	again, ready := h.open(meetingRec, 0, nil)
+	if ready["from"] != 1.0 || len(ready["gaps"].([]any)) != 0 {
+		t.Fatalf("resumed audio: %v", ready)
+	}
+	again.audio(1)
+	again.send(map[string]any{"type": "end", "at": 2.0})
+	if got := again.waitClosed(); got != websocket.StatusNormalClosure {
+		t.Fatalf("end after reconnect: %v", got)
+	}
+	held, err := writersOf(h.engine()).AudioHeld(meetingRec)
+	if err != nil || len(held) != 1 || held[0] != [2]float64{0, 2} {
+		t.Fatalf("held after reconnect: %v, %v", held, err)
+	}
+}
+
 // The upload's 200 says the mode in effect: hub when asked and ready, device with unavailable when the contribution
 // is not ready, device on a meeting naming none, not_meeting for hub asked of a note; the mode never changes after.
 func TestTranscriptionModeOnUpload(t *testing.T) {
@@ -73,7 +110,7 @@ func TestTranscriptionModeOnUpload(t *testing.T) {
 	assertHubDetail()
 	// No audio socket connects in this test. Its normal fallback clock may have
 	// elapsed already; fallback adds metadata without changing the chosen mode.
-	run := h.s.hubRunFor(h.engine(), meetingRec)
+	run := h.s.hubRunFor(transcriptionOf(h.engine()), meetingRec)
 	if run == nil {
 		t.Fatal("missing hub transcription run")
 	}

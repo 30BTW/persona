@@ -286,7 +286,7 @@ func (s *Recordings) roomAskMessage(ctx context.Context, e *kb.Engine, id string
 	if a.QuestionSource != askHeard {
 		return a.Question, nil, ""
 	}
-	l, err := s.awaitHeard(ctx, e, id, *a)
+	l, err := s.awaitHeard(ctx, writersOf(e), id, *a)
 	if err != nil {
 		return "", nil, askModelError
 	}

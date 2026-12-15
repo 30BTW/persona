@@ -5,9 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/kbwire"
-	"github.com/nwverse/persona/server/internal/modules/recording/writers"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"io"
 	"math"
 	"slices"
@@ -17,7 +14,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/extwire"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/modules/recording/writers"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/transcribejob"
 )
 
@@ -104,17 +103,21 @@ func (s *Recordings) finalRound(ctx context.Context) {
 		return
 	}
 	e, err := s.kbGet(ctx)
-	if err != nil || e.Store.ReadOnly() || s.kbReadOnly(ctx) {
+	if err != nil {
 		return
 	}
-	s.HubSweep(kb.RecordingCore(e))
-	ids, err := writersOf(e).HubRecordings()
+	store := transcriptionOf(e)
+	if store.read.ReadOnly() || s.kbReadOnly(ctx) {
+		return
+	}
+	s.HubSweep(store.read)
+	ids, err := store.writers.HubRecordings()
 	if err != nil {
 		return
 	}
 	now := time.Now()
 	for _, id := range ids {
-		s.finalLook(ctx, e, id, now)
+		s.finalLook(ctx, store, id, now)
 	}
 	s.hubTr.mu.Lock()
 	for id, st := range s.hubTr.passes { // a recording gone, or done: nothing left of its pass
@@ -126,8 +129,9 @@ func (s *Recordings) finalRound(ctx context.Context) {
 }
 
 // finalLook starts recording id's final pass when it is due.
-func (s *Recordings) finalLook(ctx context.Context, e *kb.Engine, id string, now time.Time) {
-	_, rec, err := writersOf(e).MeetingRead(id)
+func (s *Recordings) finalLook(ctx context.Context, store transcriptionStore, id string, now time.Time) {
+	wr := store.writers
+	_, rec, err := wr.MeetingRead(id)
 	if err != nil || !rec.HubTranscribed() || rec.Trimmed() {
 		return
 	}
@@ -156,7 +160,7 @@ func (s *Recordings) finalLook(ctx context.Context, e *kb.Engine, id string, now
 	}
 	if t.FinalFrom.IsZero() {
 		if t.State == recordingwire.TranscriptionLive {
-			if _, err := writersOf(e).TranscriptionUpdate(string(rec.ID), func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
+			if _, err := wr.TranscriptionUpdate(string(rec.ID), func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
 				if t.State == recordingwire.TranscriptionLive {
 					t.State = recordingwire.TranscriptionFinishing
 				}
@@ -169,7 +173,7 @@ func (s *Recordings) finalLook(ctx context.Context, e *kb.Engine, id string, now
 		run := s.hubRunOf(string(rec.ID))
 		open := run != nil && run.socketOpen()
 		waited := complete && now.Sub(t.CompleteAt) >= s.tm().finalGapWait
-		held, heldErr := writersOf(e).AudioHeld(string(rec.ID))
+		held, heldErr := wr.AudioHeld(string(rec.ID))
 		noAudio := heldErr == nil && len(held) == 0
 		waitForGaps := len(t.Gaps) > 0 && !noAudio && !isBotRecording(rec)
 		if !stale && !waited && (open || waitForGaps) {
@@ -193,7 +197,7 @@ func (s *Recordings) finalLook(ctx context.Context, e *kb.Engine, id string, now
 			st.running, st.cancel = false, nil
 			s.hubTr.mu.Unlock()
 		}()
-		if err := s.finalPass(pctx, e, string(rec.ID), st); err != nil {
+		if err := s.finalPass(pctx, store, string(rec.ID), st); err != nil {
 			s.logf("recording %s: final pass: %v", rec.ID, err)
 		}
 	}()
@@ -218,12 +222,13 @@ func (s *Recordings) finalCancel(id string) {
 }
 
 // finalPass is one try of recording id's final pass.
-func (s *Recordings) finalPass(ctx context.Context, e *kb.Engine, id string, st *finalPassState) error {
+func (s *Recordings) finalPass(ctx context.Context, store transcriptionStore, id string, st *finalPassState) error {
+	wr := store.writers
 	now := time.Now()
 	s.hubTr.mu.Lock()
 	doneTo := st.doneTo
 	s.hubTr.mu.Unlock()
-	t, err := writersOf(e).TranscriptionUpdate(id, func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
+	t, err := wr.TranscriptionUpdate(id, func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
 		if t.State == recordingwire.TranscriptionFinal || t.State == recordingwire.TranscriptionFailed {
 			return errFinalDone
 		}
@@ -245,7 +250,7 @@ func (s *Recordings) finalPass(ctx context.Context, e *kb.Engine, id string, st 
 	st.billed = false
 	s.hubTr.mu.Unlock()
 	s.hubStop(id, codeTranscriptionFinal) // the live pass's last sentences are written first
-	h, err := e.HubTranscript(id)
+	h, err := store.hubTranscript(id)
 	if err != nil {
 		return err
 	}
@@ -256,22 +261,22 @@ func (s *Recordings) finalPass(ctx context.Context, e *kb.Engine, id string, st 
 	live, liveTiming := h.Segments, h.EffectiveTiming()
 	if h.Pass == recordingwire.HubPassFinal { // stored before a crash, before the state: as it was, its timing too
 		st.windows = []finalWindow{{from: 0, to: math.Inf(1), exact: liveTiming == recordingwire.TimingExact, sentences: h.Segments}}
-		return s.finalEnd(e, id, st, nil, liveTiming, tl)
+		return s.finalEnd(wr, id, st, nil, liveTiming, tl)
 	}
-	held, err := writersOf(e).AudioHeld(id)
+	held, err := wr.AudioHeld(id)
 	if err != nil {
 		return err
 	}
 	if len(held) == 0 { // no audio at all
-		if len(live) == 0 && s.sourceTextOnly(e, id) {
-			return s.finalEndFrom(e, id, st, nil, liveTiming, tl, true)
+		if len(live) == 0 && s.sourceTextOnly(wr, id) {
+			return s.finalEndFrom(wr, id, st, nil, liveTiming, tl, true)
 		}
-		return s.finalEnd(e, id, st, live, liveTiming, tl)
+		return s.finalEnd(wr, id, st, live, liveTiming, tl)
 	}
-	err = s.replay(ctx, e, id, held, tl, st)
+	err = s.replay(ctx, wr, id, held, tl, st)
 	switch {
 	case err == nil, errors.Is(err, errNoReplay):
-		return s.finalEnd(e, id, st, live, liveTiming, tl)
+		return s.finalEnd(wr, id, st, live, liveTiming, tl)
 	case ctx.Err() != nil:
 		return err // the manager stops (resumed after the restart), or the recording went (finalCancel)
 	}
@@ -283,7 +288,7 @@ func (s *Recordings) finalPass(ctx context.Context, e *kb.Engine, id string, st 
 	// A busy service (#13446) that billed nothing was never reached either, as when busy was upstream_unavailable.
 	unreachable := errors.As(err, &je) && (je.Code == extwire.TEUpstreamUnavailable || je.Code == extwire.TEUpstreamBusy) && !billed
 	if unreachable {
-		u, uerr := writersOf(e).TranscriptionUpdate(id, func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
+		u, uerr := wr.TranscriptionUpdate(id, func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
 			t.FinalUnreachable++
 			return nil
 		})
@@ -298,7 +303,7 @@ func (s *Recordings) finalPass(ctx context.Context, e *kb.Engine, id string, st 
 		s.hubTr.mu.Unlock()
 		return nil
 	}
-	return s.finalEnd(e, id, st, live, liveTiming, tl)
+	return s.finalEnd(wr, id, st, live, liveTiming, tl)
 }
 
 // finalRetryAfter is how long after a failed try of the final pass the next one starts, false when none is left. A try
@@ -319,14 +324,14 @@ func finalRetryAfter(tm timings, t recordingwire.MeetingTranscription, unreachab
 // liveTiming) with its timing, Persona's echo in it marked by timeline tl (the live sentences judged before a late
 // timeline repaired a span too), and its state: final, or failed when the hub has no sentence of its own; then the
 // minutes are told.
-func (s *Recordings) finalEnd(e *kb.Engine, id string, st *finalPassState, live []kbwire.RecordingSegment, liveTiming recordingwire.TranscriptTiming,
+func (s *Recordings) finalEnd(wr *writers.Writers, id string, st *finalPassState, live []kbwire.RecordingSegment, liveTiming recordingwire.TranscriptTiming,
 	tl recordingwire.Timeline) error {
-	return s.finalEndFrom(e, id, st, live, liveTiming, tl, false)
+	return s.finalEndFrom(wr, id, st, live, liveTiming, tl, false)
 }
 
 // finalEndFrom is finalEnd; sourceText says the recording's own text is its whole transcript (sourceTextOnly): then
 // the state is final with no sentence of the hub's, and the gaps go, since that text covers the meeting.
-func (s *Recordings) finalEndFrom(e *kb.Engine, id string, st *finalPassState, live []kbwire.RecordingSegment, liveTiming recordingwire.TranscriptTiming,
+func (s *Recordings) finalEndFrom(wr *writers.Writers, id string, st *finalPassState, live []kbwire.RecordingSegment, liveTiming recordingwire.TranscriptTiming,
 	tl recordingwire.Timeline, sourceText bool) error {
 	merged := mergeFinal(st.windows, live)
 	timing := finalTiming(st.windows, live, liveTiming)
@@ -340,16 +345,16 @@ func (s *Recordings) finalEndFrom(e *kb.Engine, id string, st *finalPassState, l
 		state = recordingwire.TranscriptionFailed
 	}
 	if len(merged) > 0 || len(live) > 0 {
-		if _, err := writersOf(e).HubTranscriptPutWithTiming(id, recordingwire.HubPassFinal, timing, merged); err != nil {
+		if _, err := wr.HubTranscriptPutWithTiming(id, recordingwire.HubPassFinal, timing, merged); err != nil {
 			if errors.Is(err, kbwire.ErrNotFound) || errors.Is(err, recordingwire.ErrRecordingDeleted) {
 				return nil
 			}
 			return err
 		}
-		s.finalSpeakers(e, id, st, timing, tl)
+		s.finalSpeakers(wr, id, st, timing, tl)
 	}
 	now := time.Now().UTC()
-	if _, err := writersOf(e).TranscriptionUpdate(id, func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
+	if _, err := wr.TranscriptionUpdate(id, func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
 		t.State, t.FinalAt, t.Problem, t.Fallback = state, now, "", false
 		if sourceText {
 			t.Gaps = nil
@@ -362,7 +367,7 @@ func (s *Recordings) finalEndFrom(e *kb.Engine, id string, st *finalPassState, l
 	delete(s.hubTr.passes, id)
 	s.hubTr.mu.Unlock()
 	s.logf("recording %s: final pass %s: %d sentence(s), %d window(s), timing %s", id, state, len(merged), len(st.windows), timing)
-	if err := writersOf(e).FinalTranscriptStored(id); err != nil {
+	if err := wr.FinalTranscriptStored(id); err != nil {
 		s.logf("recording %s: final transcript stored: %v", id, err)
 	}
 	s.kbWake() // the minutes, from the final transcript
@@ -373,12 +378,12 @@ func (s *Recordings) finalEndFrom(e *kb.Engine, id string, st *finalPassState, l
 // service's captions, holds speech: with no audio at all on the hub (its live audio refused, #28501, or never sent)
 // that text is its final transcript, not a failed one with a gap over the whole meeting. A phone's recording is not:
 // its text is the fallback for a hub that failed it.
-func (s *Recordings) sourceTextOnly(e *kb.Engine, id string) bool {
-	_, rec, err := writersOf(e).MeetingRead(id)
+func (s *Recordings) sourceTextOnly(wr *writers.Writers, id string) bool {
+	_, rec, err := wr.MeetingRead(id)
 	if err != nil || !isBotRecording(rec) {
 		return false
 	}
-	segs, err := writersOf(e).RecordOf(id)
+	segs, err := wr.RecordOf(id)
 	if err != nil {
 		return false
 	}
@@ -395,7 +400,7 @@ func (s *Recordings) sourceTextOnly(e *kb.Engine, id string) bool {
 // one turn per labelled sentence of a window the pass did not keep (Persona's echo by timeline tl left out), covered
 // where the pass told speakers apart, within the audio held. Only an exact transcript gets one: alignment labels no
 // hub line of a spread one. A failure costs only the speakers (logged), never the transcript or the minutes.
-func (s *Recordings) finalSpeakers(e *kb.Engine, id string, st *finalPassState, timing recordingwire.TranscriptTiming, tl recordingwire.Timeline) {
+func (s *Recordings) finalSpeakers(wr *writers.Writers, id string, st *finalPassState, timing recordingwire.TranscriptTiming, tl recordingwire.Timeline) {
 	if timing != recordingwire.TimingExact || st.voiced == "" {
 		return
 	}
@@ -419,7 +424,7 @@ func (s *Recordings) finalSpeakers(e *kb.Engine, id string, st *finalPassState, 
 	if len(turns) == 0 {
 		return
 	}
-	held, err := writersOf(e).AudioHeld(id)
+	held, err := wr.AudioHeld(id)
 	if err != nil {
 		s.logf("recording %s: speakers: %v", id, err)
 		return
@@ -433,7 +438,7 @@ func (s *Recordings) finalSpeakers(e *kb.Engine, id string, st *finalPassState, 
 		Source:  recordingwire.SpeakerSourceHub,
 		Signals: map[string]recordingwire.SpeakerSignal{"voices": {Number: float64(len(voices))}},
 	}
-	if _, err := writersOf(e).ImportSpeakerTurns(id, req, now); err != nil {
+	if _, err := wr.ImportSpeakerTurns(id, req, now); err != nil {
 		s.logf("recording %s: speakers: %v", id, err)
 		return
 	}
@@ -513,7 +518,7 @@ func finalTiming(windows []finalWindow, live []kbwire.RecordingSegment, liveTimi
 // replay runs a replay job over recording id's audio held from the first window not done: the transcript of record
 // as reference frames first, then the audio, at most replayAhead ahead of the job's ack, with seek over holes. The
 // windows it finishes join st (also when it fails later).
-func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [][2]float64, tl recordingwire.Timeline, st *finalPassState) error {
+func (s *Recordings) replay(ctx context.Context, wr *writers.Writers, id string, held [][2]float64, tl recordingwire.Timeline, st *finalPassState) error {
 	ref, _, err := s.transcriptionTarget(ctx)
 	if err != nil {
 		return err
@@ -540,11 +545,11 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 	if pos < 0 {
 		return nil // every window done
 	}
-	record, err := writersOf(e).RecordOf(id)
+	record, err := wr.RecordOf(id)
 	if err != nil {
 		return err
 	}
-	m, rec, err := writersOf(e).MeetingRead(id)
+	m, rec, err := wr.MeetingRead(id)
 	if err != nil {
 		return err
 	}
@@ -668,7 +673,7 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 					st.doneTo = max(st.doneTo, w.to)
 					doneTo := st.doneTo
 					s.hubTr.mu.Unlock()
-					s.finalProgress(e, id, doneTo)
+					s.finalProgress(wr, id, doneTo)
 				}
 			case extwire.TFAck:
 				if f.At != nil {
@@ -687,7 +692,7 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 					st.billed = true // a failure from here is not "unreachable"
 					s.hubTr.mu.Unlock()
 					s.logf("recording %s: transcription usage %.1f s billed (replay job: %.1f s, %d session(s))", id, add, f.Seconds, f.Sessions)
-					s.addUsage(e, id, add)
+					s.addUsage(wr, id, add)
 				}
 			case extwire.TFWarning:
 				s.logf("recording %s: transcription warning %s", id, f.Code)
@@ -744,7 +749,7 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 			}
 			t.Stop()
 		}
-		n, err := writersOf(e).AudioRead(id, float64(pos)/recordingwire.AudioRate, buf)
+		n, err := wr.AudioRead(id, float64(pos)/recordingwire.AudioRate, buf)
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -785,8 +790,8 @@ func (s *Recordings) replay(ctx context.Context, e *kb.Engine, id string, held [
 
 // finalProgress tells the apps how far recording id's final pass is (#13461): the end of the last window it finished,
 // once per window. A failure to write it costs only the progress shown.
-func (s *Recordings) finalProgress(e *kb.Engine, id string, doneTo float64) {
-	if _, err := writersOf(e).TranscriptionUpdate(id, func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
+func (s *Recordings) finalProgress(wr *writers.Writers, id string, doneTo float64) {
+	if _, err := wr.TranscriptionUpdate(id, func(t *recordingwire.MeetingTranscription, _ recordingwire.Recording) error {
 		if t.State == recordingwire.TranscriptionFinishing {
 			t.FinalDone = max(t.FinalDone, doneTo)
 		}

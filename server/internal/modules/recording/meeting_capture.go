@@ -45,7 +45,7 @@ func (s *Recordings) putKBRecording(e *kb.Engine, id string, u recordingwire.Rec
 		s.kbWake()
 	}
 	if put.Status == recordingwire.RecordingStored && put.Transcription == recordingwire.TranscriptionHub {
-		s.hubUploaded(e, rid, put.Segments, u.Complete) // the timeline, the recorder's text (as stored), the fallback
+		s.hubUploaded(transcriptionOf(e), rid, put.Segments, u.Complete) // the timeline, the recorder's text (as stored), the fallback
 	}
 	return put, nil
 }
@@ -74,7 +74,7 @@ func (c capturePort) OpenFeed(ctx context.Context, id string, cb recordingwire.C
 		return nil, err
 	}
 	aw, err := writersOf(e).AudioOpen(id)
-	if code := c.s.audioRefusal(ctx, e, err); code != "" {
+	if code := c.s.audioRefusal(c.s.meetingWritable(ctx, e), err); code != "" {
 		if aw != nil {
 			_ = aw.Close()
 		}
@@ -85,7 +85,7 @@ func (c capturePort) OpenFeed(ctx context.Context, id string, cb recordingwire.C
 		_ = aw.Close()
 		return nil, &recordingwire.CaptureFeedError{Code: codeRecordingStopped, Err: recordingwire.ErrRecordingStopped}
 	}
-	run := c.s.hubRunFor(e, rid)
+	run := c.s.hubRunFor(transcriptionOf(e), rid)
 	if run == nil {
 		_ = aw.Close()
 		return nil, &recordingwire.CaptureFeedError{Code: codeTranscriptionFinal, Err: recordingwire.ErrTranscriptionFinal}
@@ -114,7 +114,7 @@ func (c capturePort) Stop(ctx context.Context, id string) (recordingwire.Capture
 	if err != nil {
 		return "", err
 	}
-	return c.s.stopMeeting(ctx, e, id)
+	return c.s.stopMeeting(ctx, transcriptionOf(e), id)
 }
 
 func (c capturePort) SetAttendance(ctx context.Context, id, attendance string) error {
@@ -985,7 +985,7 @@ func (f *captureFeed) End(at float64) error {
 	if ackDone != nil {
 		<-ackDone
 	}
-	f.s.audioEnd(f.e, f.run, f.peer, f.aw, f.rid, at)
+	f.s.audioEnd(writersOf(f.e), f.run, f.peer, f.aw, f.rid, at)
 	f.detach(true)
 	<-f.peer.done
 	if code := f.peer.errorCode(); code != "" {
