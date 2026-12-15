@@ -30,8 +30,14 @@ func builtinOrigin(id string) string { return "builtin:" + id }
 // VerifiedBuiltinPredecessor identifies an installed package that may retain the
 // compiled provider's stored references across the handoff.
 func (row Record) VerifiedBuiltinPredecessor() bool {
+	return row.BuiltinPredecessor && row.hasOfficialMarketKey()
+}
+
+// Stored provenance alone cannot authorize a new handoff. The host also
+// checks the identity and signature of the market before superseding a package.
+func (row Record) hasOfficialMarketKey() bool {
 	market := FromMarket(row.Origin)
-	return row.Source == SourceInstalled && row.BuiltinPredecessor && market != "" && row.Origin == "market:"+market+"/"+row.ID &&
+	return row.Source == SourceInstalled && market != "" && row.Origin == MarketOrigin(market, row.ID) &&
 		row.MarketKey != "" && (row.MarketKey == Official.SigningKey || slices.Contains(Official.PreviousSigningKeys, row.MarketKey))
 }
 
@@ -68,17 +74,30 @@ func (r *Registry) guardHandoff(ctx context.Context, old *Extension, row *Record
 	if err != nil {
 		return err
 	}
-	want := old.Record
+	// A first signed successor can also replace a built-in serving a
+	// retained package. Pin the actual row and its revision in that case.
+	want := old.Record.settingsRow()
 	for _, saved := range rows {
 		if saved.StorageKey() != want.StorageKey() {
 			continue
 		}
-		if saved.Source != want.Source || saved.ID != want.ID ||
-			(want.Source == SourceInstalled && (saved.Version != want.Version || saved.MarketKey != want.MarketKey || saved.Origin != want.Origin || !saved.VerifiedBuiltinPredecessor())) {
+		if saved.Source != want.Source || saved.ID != want.ID {
 			return ErrIdentity
 		}
-		if want.Source == SourceInstalled && (saved.GrantedDigest != want.GrantedDigest || !reflect.DeepEqual(saved.Granted, want.Granted)) {
-			return ErrSettingsMoved
+		if want.Source == SourceInstalled {
+			if saved.Version != want.Version || saved.MarketKey != want.MarketKey || saved.Origin != want.Origin {
+				return ErrIdentity
+			}
+			if old.Record.SupersedesPackage() {
+				if saved.BuiltinPredecessor || !saved.hasOfficialMarketKey() || !saved.UpdatedAt.Equal(want.UpdatedAt) {
+					return ErrSettingsMoved
+				}
+			} else if !saved.VerifiedBuiltinPredecessor() {
+				return ErrIdentity
+			}
+			if saved.GrantedDigest != want.GrantedDigest || !reflect.DeepEqual(saved.Granted, want.Granted) {
+				return ErrSettingsMoved
+			}
 		}
 		if !sameJSON(compactConfig(saved.Config), compactConfig(want.Config)) || saved.Enabled != want.Enabled ||
 			!slices.Equal(saved.DisabledContributions, want.DisabledContributions) || !slices.Equal(saved.PackOff, want.PackOff) {

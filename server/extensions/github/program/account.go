@@ -30,6 +30,8 @@ type connector struct {
 	client         *http.Client
 	messages       map[string]string
 	granted        bool
+	filter         inboxFilter
+	triageRules    string
 	machineName    string
 	life           context.Context
 	once           sync.Once
@@ -53,11 +55,16 @@ type connector struct {
 }
 
 func (c *connector) initialize(ctx context.Context, in *ext.Init) error {
-	var cfg struct{ Host, Proxy string }
+	var cfg struct {
+		Host, Proxy string
+		Inbox       inboxFilter
+		TriageRules string `json:"triage_rules"`
+	}
 	if err := in.Config(&cfg); err != nil {
 		return err
 	}
 	c.life, c.granted = ctx, in.Granted.GhLogin
+	c.filter, c.triageRules = cfg.Inbox, cfg.TriageRules
 	c.messages = translations[in.Hub.Locale]
 	if c.messages == nil {
 		c.messages = translations["zh-Hans"]

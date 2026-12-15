@@ -350,3 +350,55 @@ func TestLoadHandoffSpoofedAndPrivateMarketRemainFailClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestStandardBuiltinSupersedesDormantPackage(t *testing.T) {
+	ctx := t.Context()
+	const id = "old-example"
+	before, store, preview := identityFixture(t, true, true)
+	pv, err := preview(id, "", "example-market")
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed, err := before.UpgradePlan(ctx, id, pv.ID, pv.Digest, nil, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := before.SetEnabled(ctx, id, false, "test"); err != nil {
+		t.Fatal(err)
+	}
+	old := store.rows[id]
+	r := NewRegistry(before.dir, store, rot13{}, before.build)
+	m := *installed.Full
+	m.Version = "3.0.0"
+	if err := r.AddStandardBuiltin(&m, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.AllowBuiltinHandoff(id)
+	r.HoldModule(id, true)
+	r.CheckPreexisting = func(p *Extension) (bool, error) {
+		if p.Record.MarketKey != Official.SigningKey || p.Record.Origin != MarketOrigin("example-market", id) {
+			return false, ErrIdentity
+		}
+		return true, nil
+	}
+	if err := r.Load(ctx); err != nil || r.SnapshotExact(id) != nil {
+		t.Fatalf("dormant load: %v", err)
+	}
+	r.HoldModule(id, false)
+	p := r.SnapshotExact(id)
+	if p == nil || p.Record.Source != SourceBuiltin || p.Record.Enabled || p.Record.Version != m.Version ||
+		!p.Record.SupersedesPackage() || p.Problem != "" || !store.rows[id].UpdatedAt.Equal(old.UpdatedAt) {
+		t.Fatal("live enable did not preserve the owner's disabled installation")
+	}
+	if err := r.SetEnabled(ctx, id, true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	saved := store.rows[id]
+	if !saved.Enabled || saved.Source != SourceInstalled || saved.Version != old.Version || saved.MarketKey != old.MarketKey ||
+		saved.BuiltinPredecessor || !saved.ExpectedUpdatedAt.Equal(old.UpdatedAt) || !r.SnapshotExact(id).Record.SupersedesPackage() {
+		t.Fatal("reload changed the rollback package or lost the switch")
+	}
+}

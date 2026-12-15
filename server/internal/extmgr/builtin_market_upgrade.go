@@ -207,6 +207,10 @@ func (h *Manager) trustedGitHub(rec extension.Record, m *extension.Manifest) boo
 	if rec.Source == extension.SourceBuiltin {
 		return rec.UsesPublicRuntime()
 	}
+	return h.signedOfficialPackage(rec)
+}
+
+func (h *Manager) signedOfficialPackage(rec extension.Record) bool {
 	return officialPackage(rec, func(id string) (string, bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), moduleMarketWait)
 		defer cancel()

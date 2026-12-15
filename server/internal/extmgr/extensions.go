@@ -444,10 +444,10 @@ func (ps *extensions) summaryView(ctx context.Context, p *extension.Extension) E
 	hp := ps.byID[p.Record.ID]
 	ps.mu.Unlock()
 	switch {
+	case p.Problem != "":
+		v.Status, v.Error = extensionIncompatible, p.ProblemText(l)
 	case !p.Record.Enabled:
 		v.Status = extensionDisabled
-	case p.Problem != "":
-		v.Status, v.Error = extensionIncompatible, p.ProblemText(ps.h.contextLang(ctx))
 	case hp == nil:
 		v.Status = host.StateStarting
 	case hp.proc == nil:
@@ -455,7 +455,7 @@ func (ps *extensions) summaryView(ctx context.Context, p *extension.Extension) E
 	default:
 		v.Status, v.Error = hp.proc.Status()
 	}
-	if v.Status == extensionNeedsSetup || (hp == nil && p.Record.Enabled) {
+	if v.Status == extensionNeedsSetup || (hp == nil && p.Record.Enabled && p.Problem == "") {
 		v.NeedsSetup = ps.reg.Missing(ctx, p)
 		if len(v.NeedsSetup) > 0 {
 			v.Status = extensionNeedsSetup
@@ -486,7 +486,7 @@ func (ps *extensions) summaryView(ctx context.Context, p *extension.Extension) E
 			}
 		}
 	}
-	if p.Record.Enabled && ps.h != nil && ps.h.hubJSONWaitsForTriageModel(ctx, p) { // runs, but its inbox waits
+	if p.Problem == "" && p.Record.Enabled && ps.h != nil && ps.h.hubJSONWaitsForTriageModel(ctx, p) { // runs, but its inbox waits
 		v.Status, v.NeedsSetup = extensionNeedsSetup, append(v.NeedsSetup, needsTriageModelSetup(ps.h.contextLang(ctx)))
 	}
 	if ps.h != nil {
@@ -1103,10 +1103,10 @@ func (ps *extensions) applyRuntime(ctx context.Context, id string, rollbackFrom 
 	}
 	var published chan struct{}
 	switch missing := ps.reg.Missing(ctx, p); {
-	case !p.Record.Enabled:
-		hp.status = extensionDisabled
 	case p.Problem != "":
 		hp.status, hp.err = extensionIncompatible, p.Problem
+	case !p.Record.Enabled:
+		hp.status = extensionDisabled
 	case needsMac:
 		hp.status = extensionNeedsSetup
 	case len(missing) > 0:

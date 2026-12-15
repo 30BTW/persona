@@ -325,9 +325,10 @@ func (h *Manager) ghTokenFor(ctx context.Context, machine, host string) (string,
 const githubMigratedKey = "github.migrated_to_extension"
 
 // githubInstall names one install of an extension: its id and when it was installed, in Unix seconds as the database
-// keeps it. A built-in extension cannot be uninstalled: its id is enough.
+// keeps it. Keep that marker when a built-in serves the same installation.
 func githubInstall(p *extension.Extension) string {
-	if p.Record.Source == extension.SourceBuiltin || p.Record.VerifiedBuiltinPredecessor() || p.Record.InstalledAt.IsZero() {
+	builtin := p.Record.Source == extension.SourceBuiltin && !p.Record.SupersedesPackage()
+	if builtin || p.Record.VerifiedBuiltinPredecessor() || p.Record.InstalledAt.IsZero() {
 		return p.Record.ID
 	}
 	return fmt.Sprintf("%s@%d", p.Record.ID, p.Record.InstalledAt.Unix())

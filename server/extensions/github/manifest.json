@@ -35,6 +35,15 @@
   "configuration": {
     "type": "object",
     "properties": {
+      "triage_rules": {"type": "string", "maxLength": 4000},
+      "inbox": {
+        "type": "object",
+        "properties": {
+          "repos": {"type": "array", "maxItems": 200, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_.*?-]+/[A-Za-z0-9_.*?-]+$", "maxLength": 200}},
+          "exclude_repos": {"type": "array", "maxItems": 200, "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Za-z0-9_.*?-]+/[A-Za-z0-9_.*?-]+$", "maxLength": 200}},
+          "skip_kinds": {"type": "array", "uniqueItems": true, "items": {"type": "string", "enum": ["review_requested", "mention", "team_mention", "assign", "author", "ci_failed"]}}
+        }
+      },
       "host": {"type": "string"},
       "proxy": {"type": "string"}
     }

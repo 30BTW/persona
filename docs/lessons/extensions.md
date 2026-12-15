@@ -12,6 +12,10 @@
   before its first poll. Drain the old watcher before starting the replacement. Restoring the legacy
   connector in that interval starts a second producer with access to the same sealed checkpoint.
 
+- Test upgrades with the old market manifest (#32363). Giving the new manifest an old version number
+  misses the case where the registry accepts an installation but the runtime refuses its connector.
+  After a settings write, reopen the same store without the built-in and check the package and its grants.
+
 - A Messages ROWID belongs to one Mac (#31852). Bind a legacy cursor to its original Mac before the
   first selection change, even if syncing has yet to start. Keep each Mac's position in the same
   checkpoint as the archived page. Test a switch with an outstanding read and an admitted commit.

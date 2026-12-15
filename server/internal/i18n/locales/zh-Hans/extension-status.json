@@ -90,6 +90,7 @@
   "socket_not_answering": "{path} 没有响应",
   "install_no_database": "没有数据库：装不了扩展",
   "extension_missing": "没有扩展 {id}",
+  "builtin_replaced_package": "内置版 {name} 已接替旧版扩展 {version}。你的设置和旧版扩展均已保留，可供回退。",
   "identity_conflict": "{id} 与内建扩展的身份冲突，已禁用。要删除已安装的扩展及其数据并恢复内建版本，请执行 personad extension uninstall {id} --purge",
   "bootstrap_failed": "{id} 初始化失败。请检查启动日志后重试。",
   "read_only": "{id} 写在 manager.json 里：去 manager.json 或管理界面改",

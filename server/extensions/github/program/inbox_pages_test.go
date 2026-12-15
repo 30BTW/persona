@@ -282,3 +282,11 @@ func TestNotificationPageFailureRetriesWithUnchangedValidator(t *testing.T) {
 		t.Fatalf("pages=%v validators=%q", f.pages, f.since)
 	}
 }
+
+func TestPackageInboxFilter(t *testing.T) {
+	filter := inboxFilter{Repos: []string{"Example/*"}, ExcludeRepos: []string{"example/other"}, SkipKinds: []string{"assign"}}
+	if !filter.includes("example/repo", "mention") || filter.includes("outside/repo", "mention") ||
+		filter.includes("example/OTHER", "mention") || filter.includes("example/repo", "assign") {
+		t.Fatal("repository or notification filter changed")
+	}
+}

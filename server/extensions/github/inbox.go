@@ -279,6 +279,9 @@ func (c *Poller) ApplyNotifications(ctx context.Context, ns []Notification, comp
 		}
 		// Unread on GitHub, whatever the inbox makes of it below (a reason it leaves out, a muted repository).
 		unread[thread] = true
+		if c.io.Include != nil && !c.io.Include(n.Repository.FullName, string(kind)) {
+			continue
+		}
 		if kind == "" || o.Muted(n.Repository.FullName) || kind == wire.InboxCIFailed && (!parsed || o.BranchExclusion(run.Branch()) != Included) {
 			continue
 		}

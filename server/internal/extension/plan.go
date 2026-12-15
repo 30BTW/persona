@@ -356,7 +356,12 @@ func (r *Registry) commitPlan(ctx context.Context, id, previewID, digest string,
 		plan.next = r.fromRow(plan.row)
 		plan.next.webBundles = plan.preview.webBundles
 		if plan.preview.builtinHandoff || r.yielding(r.extensions[plan.row.ID]) {
-			r.yielded[plan.row.ID] = r.extensions[plan.row.ID]
+			back := r.extensions[plan.row.ID]
+			if back.Record.SupersedesPackage() {
+				back = snapshotExtension(back)
+				back.Record.superseded = nil // the approved package now owns the row
+			}
+			r.yielded[plan.row.ID] = back
 		}
 		if plan.old != nil && plan.old.Record.ID != plan.row.ID {
 			delete(r.extensions, plan.old.Record.ID)
@@ -518,7 +523,7 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 			row.Origin = pv.source.String()
 			row.Granted, row.GrantedDigest = m.Permissions, pv.Digest
 			if pv.builtinHandoff {
-				row.Source, row.BuiltinPredecessor = SourceInstalled, true
+				row.Source, row.BuiltinPredecessor, row.superseded = SourceInstalled, true, nil
 				row.PreviousOrigin = builtinOrigin(m.ID)
 			}
 			if pv.builtinHandoff && old.Record.freshBuiltinShell() {

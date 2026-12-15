@@ -385,6 +385,14 @@ func TestSwitchExtensionIdentityConflictReturnsClearCode(t *testing.T) {
 	if err := reg.Load(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	for _, failed := range []string{id, "sample-bootstrap"} {
+		p := reg.SnapshotExact(failed)
+		for _, view := range []ExtensionView{h.extensions.summaryView(t.Context(), p), h.extensions.view(t.Context(), p)} {
+			if view.Enabled || view.Status != extensionIncompatible || view.Error == "" {
+				t.Errorf("%s: got %s with error %q", failed, view.Status, view.Error)
+			}
+		}
+	}
 	mux := h.routes()
 	for _, suffix := range []string{"enabled", "contributions/providers/sample"} {
 		status, out := call(t, mux, "PUT", "/api/v1/extensions/"+id+"/-/"+suffix, phone, `{"enabled":true}`)

@@ -7,6 +7,7 @@ import (
 
 // InboxIO binds a poll to the same account, cache and cursor store as the other reads.
 type InboxIO struct {
+	Include      func(repo, kind string) bool
 	Account      func(context.Context) string
 	RatesLow     func() bool
 	PauseLeft    func() time.Duration

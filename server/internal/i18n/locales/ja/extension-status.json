@@ -90,6 +90,7 @@
   "socket_not_answering": "{path}が応答しません",
   "install_no_database": "データベースがないため拡張機能をインストールできません",
   "extension_missing": "拡張機能{id}が見つかりません",
+  "builtin_replaced_package": "{name} の内蔵版がパッケージ {version} に代わりました。以前のバージョンに戻せるよう、設定と旧パッケージを保存しています。",
   "identity_conflict": "{id} は組み込み拡張機能と ID が重複しているため無効になりました。インストールした拡張機能とそのデータを削除して組み込み版に戻すには、personad extension uninstall {id} --purge を実行してください。",
   "bootstrap_failed": "{id} の初期化に失敗しました。起動ログを確認してから再試行してください。",
   "read_only": "{id}はmanager.jsonで定義されています。manager.jsonまたは管理ページで変更してください",
