@@ -47,6 +47,12 @@
   "errorSessionExpired": {
     "message": "サインインが失効または取り消されました。Persona拡張アイコンから再度サインインしてください。"
   },
+  "errorUpdateExtension": {
+    "message": "Persona のブラウザ拡張機能を更新してください。"
+  },
+  "errorUpdateServer": {
+    "message": "Persona サーバーを更新してください。"
+  },
   "errorSendFailed": {
     "message": "送信できませんでした：$REASON$",
     "placeholders": {
@@ -162,6 +168,14 @@
   },
   "popupSignOutAnyway": {
     "message": "ローカルのみ解除"
+  },
+  "popupSignOutUpgrade": {
+    "message": "$UPDATE$ローカルでサインアウトした後、「設定 › デバイス」からこのサインインを取り消せます。",
+    "placeholders": {
+      "update": {
+        "content": "$1"
+      }
+    }
   },
   "popupSignOutRevokeFailed": {
     "message": "Personaに接続できず認証を取り消せませんでした（$REASON$）。ローカルで解除した後、「設定 › デバイス」から取り消せます。",

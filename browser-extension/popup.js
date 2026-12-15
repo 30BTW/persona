@@ -105,6 +105,17 @@ function stopPolling() {
   pollTimer = null;
 }
 
+function stopLoginForUpgrade(messageKey) {
+  // A poll and a confirmation can be in flight together. Ignore the other reply
+  // and prevent the popup from resuming this challenge when it reopens.
+  flowSeq++;
+  stopPolling();
+  activeChallenge = null;
+  showView("setup");
+  showSetupError(msg(messageKey));
+  return clearPendingPairing();
+}
+
 function showView(name) {
   if (name !== "connected") {
     destinationPicker?.dispose();
@@ -383,6 +394,7 @@ async function pollOnce(seq) {
     schedulePoll(seq);
   } catch (err) {
     if (seq !== flowSeq) return;
+    if (err.upgradeMessageKey) return stopLoginForUpgrade(err.upgradeMessageKey);
     if (err instanceof HubRequestError && err.status === 410) {
       await clearPendingPairing();
       qrBox.hidden = true;
@@ -457,6 +469,7 @@ async function beginAuthFlow(rawUrl, { openWebAuth = false } = {}) {
   } catch (err) {
     if (seq !== flowSeq) return;
     setSetupBusy(false);
+    if (err.upgradeMessageKey) return stopLoginForUpgrade(err.upgradeMessageKey);
     showSetupError(err?.message || "Connection failed");
   }
 }
@@ -515,6 +528,7 @@ confirmForm.addEventListener("submit", async (e) => {
     confirmBtn.textContent = msg("popupQrConfirm");
   } catch (err) {
     if (seq !== flowSeq) return;
+    if (err.upgradeMessageKey) return stopLoginForUpgrade(err.upgradeMessageKey);
     confirmBtn.disabled = false;
     confirmBtn.textContent = msg("popupQrConfirm");
     if (err instanceof HubRequestError && err.state === "voided") {
@@ -769,7 +783,9 @@ signOutYesBtn.addEventListener("click", async () => {
     return;
   }
   forceLocalSignOut = true;
-  signOutMessage.textContent = msg("popupSignOutRevokeFailed", [revoke.error || "Network error"]);
+  signOutMessage.textContent = revoke.upgradeMessageKey
+    ? msg("popupSignOutUpgrade", [msg(revoke.upgradeMessageKey)])
+    : msg("popupSignOutRevokeFailed", [revoke.error || "Network error"]);
   signOutYesBtn.textContent = msg("popupSignOutAnyway");
 });
 

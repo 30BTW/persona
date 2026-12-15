@@ -47,6 +47,12 @@
   "errorSessionExpired": {
     "message": "登录已失效或被撤销，请点击浏览器工具栏中的 Persona 扩展图标重新扫码登录。"
   },
+  "errorUpdateExtension": {
+    "message": "请更新 Persona 浏览器扩展。"
+  },
+  "errorUpdateServer": {
+    "message": "请更新 Persona 服务端。"
+  },
   "errorSendFailed": {
     "message": "发送失败：$REASON$",
     "placeholders": {
@@ -162,6 +168,14 @@
   },
   "popupSignOutAnyway": {
     "message": "仅本地退出"
+  },
+  "popupSignOutUpgrade": {
+    "message": "$UPDATE$你可以先在本地退出，之后在「设置 › 设备」中撤销此次登录。",
+    "placeholders": {
+      "update": {
+        "content": "$1"
+      }
+    }
   },
   "popupSignOutRevokeFailed": {
     "message": "无法连接 Persona 撤销此次登录（$REASON$）。可先仅在本地退出，之后在「设置 › 设备」中撤销。",

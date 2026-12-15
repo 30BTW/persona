@@ -117,6 +117,7 @@ function paired(state) {
 }
 
 function sendError(err, retry = false) {
+  if (err?.upgradeMessageKey) return { ok: false, preserveOpId: false, error: msg(err.upgradeMessageKey) };
   const preserveOpId = retry || Boolean(err?.preserveOpId);
   const key = preserveOpId ? "errorSendUncertain" :
     err?.needsAuth ? "errorSessionExpired" :

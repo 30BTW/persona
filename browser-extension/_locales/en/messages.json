@@ -47,6 +47,12 @@
   "errorSessionExpired": {
     "message": "Your sign-in expired or was revoked. Click the Persona extension icon to sign in again."
   },
+  "errorUpdateExtension": {
+    "message": "Please update the Persona browser extension."
+  },
+  "errorUpdateServer": {
+    "message": "Please update the Persona server."
+  },
   "errorSendFailed": {
     "message": "Couldn't send: $REASON$",
     "placeholders": {
@@ -162,6 +168,14 @@
   },
   "popupSignOutAnyway": {
     "message": "Sign out locally"
+  },
+  "popupSignOutUpgrade": {
+    "message": "$UPDATE$ You can sign out locally and revoke this sign-in later in Settings › Devices.",
+    "placeholders": {
+      "update": {
+        "content": "$1"
+      }
+    }
   },
   "popupSignOutRevokeFailed": {
     "message": "Could not reach Persona to revoke this sign-in ($REASON$). You can sign out locally and remove it later in Settings › Devices.",

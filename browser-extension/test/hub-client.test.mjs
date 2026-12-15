@@ -22,6 +22,36 @@ function jsonResponse(body, status = 200) {
   });
 }
 
+for (const [code, upgradeMessageKey] of [["app_too_old", "errorUpdateExtension"], ["hub_too_old", "errorUpdateServer"]]) {
+  test(`HTTP 409 ${code} takes precedence over uncertain delivery and survives credential revocation`, async () => {
+    const url = "https://hub.example.com";
+    const fetchFn = async (path) => path.endsWith("/assistant")
+      ? jsonResponse({ machine_id: "box", main: "chat" })
+      : jsonResponse({ code, state: "unknown" }, 409);
+    await assert.rejects(sendToMainConversation({ hubUrl: url, token: "tok", text: "a note", fetchFn }), {
+      name: "HubRequestError", status: 409, code, upgradeMessageKey, preserveOpId: false, needsAuth: false,
+    });
+    assert.deepEqual(await revokeDeviceCredential(url, "tok", "dev", { fetchFn }), { ok: false, upgradeMessageKey });
+  });
+
+  test(`optional destination metadata cannot hide ${code}`, async () => {
+    const fetchFn = async (url) => url.endsWith("/pins") ? jsonResponse({ code }, 409) : jsonResponse({});
+    await assert.rejects(listAnnotationDestinations({ hubUrl: "https://hub.example.com", token: "tok", fetchFn }),
+      { code, upgradeMessageKey, preserveOpId: false });
+  });
+}
+
+test("other conflicts and matching codes outside HTTP 409 keep their existing handling", async () => {
+  for (const [status, code, preserveOpId] of [
+    [409, "annotation_target_unavailable", false], [401, "app_too_old", false], [503, "hub_too_old", true],
+  ]) {
+    await assert.rejects(sendToMainConversation({
+      hubUrl: "https://hub.example.com", token: "tok", text: "a note",
+      fetchFn: async () => jsonResponse({ code }, status),
+    }), { status, code, upgradeMessageKey: "", preserveOpId, needsAuth: status === 401 });
+  }
+});
+
 test("annotation destinations use Hub directions, pins, machine names and activity to order sendable rows", async () => {
   const row = (session_id, day, extra = {}) => ({
     machine_id: "computer", session_id, title: session_id, status: "idle",
