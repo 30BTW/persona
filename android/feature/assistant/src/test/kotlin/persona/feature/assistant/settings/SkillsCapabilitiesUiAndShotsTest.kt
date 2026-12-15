@@ -411,7 +411,7 @@ class SkillsCapabilitiesUiAndShotsTest {
         capture("skills-zh-root", "skills-zh-360dp-glass-light")
         rule.runOnIdle { dark = true }
         capture("skills-zh-root", "skills-zh-360dp-glass-dark")
-        rule.onNodeWithText("受管 MCP", substring = true).performClick()
+        rule.onNodeWithText("外部 MCP", substring = true).performClick()
         capture("skills-zh-root", "skills-zh-360dp-mcp-tab-dark")
         rule.runOnIdle {
             capState = sampleCapState().copy(
@@ -420,8 +420,8 @@ class SkillsCapabilitiesUiAndShotsTest {
                 usageUnsupported = false,
             )
         }
-        rule.onNodeWithText("受管 MCP").assertIsDisplayed()
-        rule.onNodeWithText("受管 MCP 0").assertDoesNotExist()
+        rule.onNodeWithText("外部 MCP").assertIsDisplayed()
+        rule.onNodeWithText("外部 MCP 0").assertDoesNotExist()
         rule.onNodeWithTag("cap-mcp-unsupported-notice").assertIsDisplayed()
         rule.onNodeWithTag("cap-mcp-add-button").assertDoesNotExist()
         capture("skills-zh-root", "skills-partial-mcp-unsupported-zh-360dp-dark")

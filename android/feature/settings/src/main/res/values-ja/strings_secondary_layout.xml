@@ -48,8 +48,8 @@
     <string name="settings_layout_action_agent_rename">Agent の名前を変更</string>
     <string name="settings_layout_action_agent_mute">Agent をミュートまたは解除</string>
     <string name="settings_layout_action_agent_hand_off">Persona に引き継ぐ</string>
-    <string name="settings_layout_action_agent_link_todo">やることをリンクまたは変更</string>
-    <string name="settings_layout_action_agent_unlink_todo">やることのリンクを解除</string>
+    <string name="settings_layout_action_agent_link_todo">ToDoをリンクまたは変更</string>
+    <string name="settings_layout_action_agent_unlink_todo">ToDoのリンクを解除</string>
     <string name="settings_layout_action_agent_copy_folder">フォルダーのパスをコピー</string>
     <string name="settings_layout_action_agent_copy_resume">再開コマンドをコピー</string>
     <string name="settings_layout_action_agent_archive">セッションをアーカイブ</string>

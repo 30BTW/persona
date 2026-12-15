@@ -315,7 +315,7 @@
     <string name="assistant_usage_project_worktree">Linked worktree</string>
     <string name="assistant_usage_project_folder">Folder</string>
     <string name="assistant_sidebar_pages">Pages</string>
-    <string name="assistant_sidebar_chats">Persona Chats</string>
+    <string name="assistant_sidebar_chats">Persona chats</string>
     <string name="assistant_sidebar_search">Search</string>
     <string name="assistant_sidebar_search_chats">Chats</string>
     <string name="assistant_sidebar_search_agents">Agents</string>

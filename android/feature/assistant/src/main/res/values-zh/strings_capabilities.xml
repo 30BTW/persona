@@ -24,13 +24,13 @@
     <string name="assistant_cap_aggregate_hint">全场景视图仅作只读概览。请选择具体场景以查看预算并调整固定或可见性。</string>
     <string name="assistant_cap_aggregate_edit_main">编辑主对话</string>
 
-    <string name="assistant_cap_surface_title">紧凑工具加载</string>
+    <string name="assistant_cap_surface_title">助手精简工具</string>
     <string name="assistant_cap_surface_hint">优先常驻常用工具，进阶工具按需搜索加载。</string>
     <string name="assistant_cap_surface_scope_main">作用于主对话。</string>
     <string name="assistant_cap_surface_scope_directions">作用于主对话和方向对话。</string>
     <string name="assistant_cap_surface_active">当前生效：%1$s。</string>
-    <string name="assistant_cap_surface_compact">紧凑模式</string>
-    <string name="assistant_cap_surface_legacy">传统模式</string>
+    <string name="assistant_cap_surface_compact">精简工具加载</string>
+    <string name="assistant_cap_surface_legacy">标准工具加载</string>
     <string name="assistant_cap_surface_paused">已开启全量加载工具，紧凑模式暂时停用。</string>
     <string name="assistant_cap_surface_file">此设置由服务端配置文件锁定管理。</string>
     <string name="assistant_cap_surface_confirm_title">切换助手工具加载模式？</string>
@@ -48,15 +48,15 @@
     <string name="assistant_cap_scene_space">空间</string>
     <string name="assistant_cap_scene_all">全部场景</string>
 
-    <string name="assistant_cap_reset_defaults">重置固定</string>
-    <string name="assistant_cap_reset_defaults_count">重置固定（%1$d）</string>
+    <string name="assistant_cap_reset_defaults">恢复默认</string>
+    <string name="assistant_cap_reset_defaults_count">恢复默认（%1$d）</string>
     <string name="assistant_cap_reset_title">重置全部固定覆盖？</string>
     <string name="assistant_cap_reset_text">将清除所有场景下手动设置的固定与折叠覆写，恢复系统默认加载策略。</string>
     <string name="assistant_cap_reset_confirm">确认重置</string>
     <string name="assistant_cap_reset_done">已恢复默认加载策略。</string>
 
     <string name="assistant_cap_tab_tools">Persona 工具</string>
-    <string name="assistant_cap_tab_mcp">受管 MCP</string>
+    <string name="assistant_cap_tab_mcp">外部 MCP</string>
     <string name="assistant_cap_tools_search_placeholder">筛选工具</string>
     <string name="assistant_cap_tools_empty">当前视图下没有匹配的工具。</string>
     <string name="assistant_cap_tools_unsupported">当前 Persona 服务器暂不支持能力调用统计与常驻管控，升级后即可启用。</string>
@@ -67,17 +67,17 @@
     <string name="assistant_cap_source_extension">扩展</string>
     <string name="assistant_cap_source_phone">手机</string>
     <string name="assistant_cap_source_external_mcp">MCP</string>
-    <string name="assistant_cap_source_skill">Skill</string>
+    <string name="assistant_cap_source_skill">技能</string>
     <string name="assistant_cap_source_cli">CLI</string>
     <string name="assistant_cap_source_unknown">其他</string>
 
     <string name="assistant_cap_state_eager">常驻</string>
-    <string name="assistant_cap_state_folded">按需</string>
-    <string name="assistant_cap_state_excluded">未加载</string>
+    <string name="assistant_cap_state_folded">折叠</string>
+    <string name="assistant_cap_state_excluded">场景排除</string>
     <string name="assistant_cap_state_aggregate">跨场景</string>
     <string name="assistant_cap_state_unknown">其他</string>
 
-    <string name="assistant_cap_recommend_pin">建议固定</string>
+    <string name="assistant_cap_recommend_pin">建议常驻</string>
     <string name="assistant_cap_recommend_fold">建议折叠</string>
     <string name="assistant_cap_disabled_badge">已禁用</string>
     <string name="assistant_cap_sensitive_locked_hint">高敏感工具：受安全策略锁定，仅按需加载，不可固定。</string>
@@ -87,7 +87,7 @@
     <string name="assistant_cap_metric_error_rate">错误率 %1$s</string>
     <string name="assistant_cap_tool_enabled_label">在此场景启用</string>
     <string name="assistant_cap_pin_default">默认</string>
-    <string name="assistant_cap_pin_pinned">固定</string>
+    <string name="assistant_cap_pin_pinned">常驻</string>
     <string name="assistant_cap_pin_folded">折叠</string>
     <string name="assistant_cap_detail_default_policy">默认策略：%1$s</string>
     <string name="assistant_cap_detail_avg_duration">平均耗时：%1$s</string>

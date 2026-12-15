@@ -24,7 +24,7 @@
     <string name="settings_bundle_action">%1$s wants to run “%2$s”.</string>
     <string name="settings_bundle_continue">Allow once</string>
     <string name="settings_bundle_failed">The interactive page couldn’t open safely.</string>
-    <string name="settings_bundle_revoke_failed">The page stopped on this device, but the hub couldn’t revoke access. Try again.</string>
+    <string name="settings_bundle_revoke_failed">The page stopped on this device, but the Persona server couldn’t revoke access. Try again.</string>
     <string name="settings_ext_copy_failed">Couldn’t copy to the clipboard</string>
     <string name="settings_ext_section">Section</string>
     <string name="settings_ext_dep_ok">Met</string>

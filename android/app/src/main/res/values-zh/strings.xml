@@ -161,7 +161,7 @@
     <string name="app_assist_conversation_section_title">目标对话</string>
     <string name="app_assist_model_section_title">模型</string>
     <string name="app_assist_conversation_main">主对话</string>
-    <string name="app_assist_conversation_new">新建对话</string>
+    <string name="app_assist_conversation_new">新对话</string>
     <string name="app_assist_conversation_new_short">新建</string>
     <string name="app_assist_conversation_untitled">未命名对话</string>
     <string name="app_assist_model_follow_default_title">跟随默认</string>

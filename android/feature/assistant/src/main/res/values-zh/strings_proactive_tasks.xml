@@ -136,7 +136,7 @@
     <string name="assistant_proactive_skip_done">已设置跳过下次运行</string>
     <string name="assistant_proactive_cancel_skip_done">已取消跳过，将按计划运行</string>
     <string name="assistant_proactive_skip_conflict">计划已变更。请查看下次运行时间后再试。</string>
-    <string name="assistant_proactive_skip_unsupported">当前中枢尚不支持跳过下次运行。请升级中枢后再试。</string>
+    <string name="assistant_proactive_skip_unsupported">当前 Persona 服务器尚不支持跳过下次运行。请更新 Persona 服务器后再试。</string>
     <string name="assistant_proactive_skip_failed">无法更新跳过设置：%1$s</string>
     <string name="assistant_proactive_continuity">跨轮运行</string>
     <string name="assistant_proactive_continuity_summary">沿用同一对话 · 无状态笔记</string>

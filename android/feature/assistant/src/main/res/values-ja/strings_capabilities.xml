@@ -24,13 +24,13 @@
     <string name="assistant_cap_aggregate_hint">全シーン概要は読み取り専用です。予算の確認や固定・表示設定の変更は個別のシーンを選択してください。</string>
     <string name="assistant_cap_aggregate_edit_main">メインチャットを編集</string>
 
-    <string name="assistant_cap_surface_title">コンパクトツール読込</string>
+    <string name="assistant_cap_surface_title">アシスタントのツールを絞る</string>
     <string name="assistant_cap_surface_hint">よく使うツールを優先読込し、高度なツールは必要に応じて検索します。</string>
     <string name="assistant_cap_surface_scope_main">メインチャットに適用されます。</string>
     <string name="assistant_cap_surface_scope_directions">メインチャットとディレクション会話に適用されます。</string>
     <string name="assistant_cap_surface_active">%1$sが有効です。</string>
-    <string name="assistant_cap_surface_compact">コンパクト読込</string>
-    <string name="assistant_cap_surface_legacy">標準読込</string>
+    <string name="assistant_cap_surface_compact">ツールを絞った読み込み</string>
+    <string name="assistant_cap_surface_legacy">標準のツール読み込み</string>
     <string name="assistant_cap_surface_paused">全ツール読込がオンのため、コンパクト読込は一時停止中です。</string>
     <string name="assistant_cap_surface_file">サーバー設定ファイルで管理されています。</string>
     <string name="assistant_cap_surface_confirm_title">ツールの読込モードを変更しますか？</string>
@@ -48,8 +48,8 @@
     <string name="assistant_cap_scene_space">スペース</string>
     <string name="assistant_cap_scene_all">全シーン</string>
 
-    <string name="assistant_cap_reset_defaults">デフォルトに戻す</string>
-    <string name="assistant_cap_reset_defaults_count">デフォルトに戻す（%1$d）</string>
+    <string name="assistant_cap_reset_defaults">既定に戻す</string>
+    <string name="assistant_cap_reset_defaults_count">既定に戻す（%1$d）</string>
     <string name="assistant_cap_reset_title">すべての固定設定をリセットしますか？</string>
     <string name="assistant_cap_reset_text">すべてのシーンにおける手動の固定・折りたたみ設定を解除し、既定の読込ポリシーに戻します。</string>
     <string name="assistant_cap_reset_confirm">すべてリセット</string>
@@ -72,12 +72,12 @@
     <string name="assistant_cap_source_unknown">その他</string>
 
     <string name="assistant_cap_state_eager">常駐</string>
-    <string name="assistant_cap_state_folded">オンデマンド</string>
-    <string name="assistant_cap_state_excluded">除外</string>
+    <string name="assistant_cap_state_folded">折りたたみ</string>
+    <string name="assistant_cap_state_excluded">シーン除外</string>
     <string name="assistant_cap_state_aggregate">全シーン</string>
     <string name="assistant_cap_state_unknown">その他</string>
 
-    <string name="assistant_cap_recommend_pin">固定を推奨</string>
+    <string name="assistant_cap_recommend_pin">常駐を推奨</string>
     <string name="assistant_cap_recommend_fold">折りたたみを推奨</string>
     <string name="assistant_cap_disabled_badge">無効</string>
     <string name="assistant_cap_sensitive_locked_hint">高機密ツールのためオンデマンド読込に固定されており、常駐できません。</string>
@@ -86,9 +86,9 @@
     <string name="assistant_cap_metric_calls_short">%1$d 回</string>
     <string name="assistant_cap_metric_error_rate">エラー率 %1$s</string>
     <string name="assistant_cap_tool_enabled_label">このシーンで有効</string>
-    <string name="assistant_cap_pin_default">標準</string>
-    <string name="assistant_cap_pin_pinned">固定</string>
-    <string name="assistant_cap_pin_folded">折畳</string>
+    <string name="assistant_cap_pin_default">既定</string>
+    <string name="assistant_cap_pin_pinned">常駐</string>
+    <string name="assistant_cap_pin_folded">折りたたみ</string>
     <string name="assistant_cap_detail_default_policy">既定ポリシー：%1$s</string>
     <string name="assistant_cap_detail_avg_duration">平均所要時間：%1$s</string>
     <string name="assistant_cap_reason_default">この会話の既定ポリシーに従います。</string>

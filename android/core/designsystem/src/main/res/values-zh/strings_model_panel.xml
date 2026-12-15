@@ -8,10 +8,10 @@
     <string name="designsystem_modelpanel_recent_empty">还没有最近使用。选一个模型后，它会出现在这里。</string>
     <string name="designsystem_modelpanel_favorites_empty">还没有收藏。点模型的星标，把它存到这里。</string>
     <string name="designsystem_modelpanel_no_match">没有匹配的模型</string>
-    <string name="designsystem_modelpanel_loading">正在读取模型…</string>
+    <string name="designsystem_modelpanel_loading">正在加载模型…</string>
     <string name="designsystem_modelpanel_empty">没有可用的模型</string>
     <string name="designsystem_modelpanel_retry">重试</string>
-    <string name="designsystem_modelpanel_save_favorite">存为收藏</string>
+    <string name="designsystem_modelpanel_save_favorite">加入收藏</string>
     <string name="designsystem_modelpanel_remove_favorite">取消收藏</string>
     <string name="designsystem_modelpanel_customize">自定义</string>
     <string name="designsystem_modelpanel_setup_of">%1$s 的配置</string>
@@ -23,7 +23,7 @@
     <string name="designsystem_modelpanel_faster">更高效</string>
     <string name="designsystem_modelpanel_smarter">更智能</string>
     <string name="designsystem_modelpanel_use_typed">使用「%1$s」</string>
-    <string name="designsystem_modelpanel_use_typed_note">列表里没有，按输入的 ID 使用</string>
+    <string name="designsystem_modelpanel_use_typed_note">未在列表中，将直接按输入的 ID 使用</string>
     <string name="designsystem_modelpanel_configure">配置模型</string>
     <string name="designsystem_modelpanel_speed">速度</string>
     <string name="designsystem_modelpanel_speed_standard">标准</string>

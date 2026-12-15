@@ -16,8 +16,8 @@
     <string name="designsystem_core_fleet_plan_waiting">计划等你审批</string>
     <string name="designsystem_core_fleet_plan_detail">计划：%1$s</string>
     <string name="designsystem_core_fleet_question_waiting">在问你</string>
-    <string name="designsystem_core_fleet_item_working">工作中</string>
-    <string name="designsystem_core_fleet_item_done">做完了</string>
+    <string name="designsystem_core_fleet_item_working">进行中</string>
+    <string name="designsystem_core_fleet_item_done">已完成</string>
     <string name="designsystem_core_fleet_screen_waiting">终端等你处理</string>
     <string name="designsystem_core_parenthesized">%1$s（%2$s）</string>
     <string name="designsystem_core_fleet_one_permission">有个授权等你</string>
@@ -79,13 +79,13 @@
     <string name="designsystem_core_api_bad_request">请求被拒绝：参数或上下文有问题</string>
     <string name="designsystem_core_api_unavailable">模型服务暂时不可用</string>
     <string name="designsystem_core_api_failed">模型请求失败</string>
-    <string name="designsystem_core_task_needs_you">等你</string>
+    <string name="designsystem_core_task_needs_you">需要你</string>
     <string name="designsystem_core_task_interrupted">中断了</string>
-    <string name="designsystem_core_task_working">在做</string>
+    <string name="designsystem_core_task_working">进行中</string>
     <string name="designsystem_core_task_starting">正在开</string>
-    <string name="designsystem_core_task_unread">做完了</string>
+    <string name="designsystem_core_task_unread">已完成</string>
     <string name="designsystem_core_task_stopped">停着</string>
-    <string name="designsystem_core_task_done">完成</string>
+    <string name="designsystem_core_task_done">已完成</string>
     <string name="designsystem_core_task_failed">没开起来</string>
     <string name="designsystem_core_subtask">子任务</string>
     <string name="designsystem_core_draft_placeholder_left">草稿里还有没填的「%1$s」</string>
@@ -93,10 +93,10 @@
     <string name="designsystem_core_state_needs_you">需要你</string>
     <string name="designsystem_core_state_unread">完成未看</string>
     <string name="designsystem_core_state_awaiting_reply">待你回复</string>
-    <string name="designsystem_core_state_working">工作中</string>
+    <string name="designsystem_core_state_working">进行中</string>
     <string name="designsystem_core_state_background_waiting">后台等待中</string>
     <string name="designsystem_core_state_just_finished">刚做完待看</string>
-    <string name="designsystem_core_state_working_background">工作中（后台）</string>
+    <string name="designsystem_core_state_working_background">进行中（后台）</string>
     <string name="designsystem_core_state_waiting">待唤醒</string>
     <string name="designsystem_core_state_muted">已屏蔽</string>
     <string name="designsystem_core_state_idle">已看</string>
@@ -129,14 +129,14 @@
     </plurals>
     <string name="designsystem_core_list_separator">，</string>
     <string name="designsystem_core_repo_other">其他</string>
-    <string name="designsystem_core_direction_doing">在做</string>
-    <string name="designsystem_core_direction_needs_you">等你</string>
+    <string name="designsystem_core_direction_doing">进行中</string>
+    <string name="designsystem_core_direction_needs_you">需要你</string>
     <string name="designsystem_core_direction_stuck">卡住</string>
     <string name="designsystem_core_direction_review">待验收</string>
     <string name="designsystem_core_direction_planned">未开始</string>
     <string name="designsystem_core_direction_secretary">书记官</string>
     <string name="designsystem_core_direction_untitled">对话</string>
-    <string name="designsystem_core_direction_count_needs_you">等你 %1$d</string>
+    <string name="designsystem_core_direction_count_needs_you">待处理 %1$d</string>
     <string name="designsystem_core_inbox_action">需要你</string>
     <string name="designsystem_core_inbox_fyi">知悉即可</string>
     <string name="designsystem_core_inbox_noise">已折叠</string>
@@ -395,7 +395,7 @@
     <plurals name="designsystem_core_context_many">
         <item quantity="other">上下文 · %1$d 项</item>
     </plurals>
-    <string name="designsystem_core_triage_unsupported">这台 hub 还不支持会话分诊，先更新 hub</string>
+    <string name="designsystem_core_triage_unsupported">更新 Persona 服务器后即可使用 Agent 自动跟进。</string>
     <string name="designsystem_core_channels_unsupported">这台 hub 还不支持渠道，请先更新 hub</string>
     <string name="designsystem_core_channel_not_found">这台 hub 上没有这个渠道了</string>
     <string name="designsystem_core_interaction_gone">请求已在别处处理</string>

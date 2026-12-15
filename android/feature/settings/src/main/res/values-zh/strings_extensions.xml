@@ -23,7 +23,7 @@
     <string name="settings_bundle_action">“%1$s”请求执行“%2$s”。</string>
     <string name="settings_bundle_continue">仅允许这一次</string>
     <string name="settings_bundle_failed">无法安全打开此互动页面。</string>
-    <string name="settings_bundle_revoke_failed">此设备已停用页面，但中枢未能撤销授权。请重试。</string>
+    <string name="settings_bundle_revoke_failed">此设备已停用页面，但 Persona 服务器未能撤销授权。请重试。</string>
     <string name="settings_ext_copy_failed">无法复制到剪贴板</string>
     <string name="settings_ext_section">分区</string>
     <string name="settings_ext_dep_ok">已满足</string>

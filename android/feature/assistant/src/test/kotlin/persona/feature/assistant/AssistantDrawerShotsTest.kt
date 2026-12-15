@@ -311,9 +311,9 @@ class AssistantDrawerShotsTest {
         rule.onNodeWithText("全部对话").performClick()
         // In the narrow drawer, long-pressing the header main button opens the main conversation's action sheet.
         rule.onNodeWithTag("sidebar-header-main").performTouchInput { longClick() }
-        rule.onNodeWithText("拷贝会话 ID").assertExists()
+        rule.onNodeWithText("复制会话 ID").assertExists()
         rule.onAllNodesWithText("归档").assertCountEquals(0)
-        rule.onNodeWithText("拷贝会话 ID").performClick()
+        rule.onNodeWithText("复制会话 ID").performClick()
         rule.onAllNodesWithContentDescription("对话操作")[0].performClick()
         rule.onNodeWithText("归档").performClick()
         assertEquals(recent.first(), archived)
@@ -356,7 +356,7 @@ class AssistantDrawerShotsTest {
                 }
             }
         }
-        rule.onNodeWithText("在做", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("进行中", substring = true).assertDoesNotExist()
         for (s in AppStyle.entries) {
             style = s
             androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
@@ -388,9 +388,9 @@ class AssistantDrawerShotsTest {
         rule.onNodeWithText("方向").assertExists()
         rule.onNodeWithText("增长").assertExists()
         // what waits on you in words, never 「在做 N」 (#6626: what runs is the spinner)
-        rule.onNodeWithText("等你 1").assertExists()
-        rule.onNodeWithText("等你 3").assertExists()
-        rule.onNodeWithText("在做", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("待处理 1").assertExists()
+        rule.onNodeWithText("待处理 3").assertExists()
+        rule.onNodeWithText("进行中", substring = true).assertDoesNotExist()
         for (s in AppStyle.entries) for (d in listOf(false, true)) {
             style = s; dark = d
             androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
@@ -434,9 +434,9 @@ class AssistantDrawerShotsTest {
         assertEquals(listOf(outsideTarget), openedAgents)
         assertTrue(openedChats.isEmpty())
         rule.onNodeWithText(boundDirectionName).performTouchInput { longClick() }
-        rule.onNodeWithText("拷贝会话 ID").assertDoesNotExist()
+        rule.onNodeWithText("复制会话 ID").assertDoesNotExist()
         rule.onNodeWithText(targetlessDirectionName).performTouchInput { longClick() }
-        rule.onNodeWithText("拷贝会话 ID").assertDoesNotExist()
+        rule.onNodeWithText("复制会话 ID").assertDoesNotExist()
 
         active = outsideTarget
         androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
@@ -459,7 +459,7 @@ class AssistantDrawerShotsTest {
         assertEquals(listOf(outsideTarget), openedAgents)
         rule.onNodeWithText(targetlessDirectionName).performTouchInput { click(); longClick() }
         assertTrue(openedChats.isEmpty())
-        rule.onNodeWithText("拷贝会话 ID").assertDoesNotExist()
+        rule.onNodeWithText("复制会话 ID").assertDoesNotExist()
 
         // Manager-backed inline search uses the same outside-row rules and never opens an Assistant conversation.
         compact = true
@@ -474,7 +474,7 @@ class AssistantDrawerShotsTest {
         assertTrue(openedChats.isEmpty())
         rule.onNodeWithText(targetlessDirectionName).performTouchInput { click(); longClick() }
         assertTrue(openedChats.isEmpty())
-        rule.onNodeWithText("拷贝会话 ID").assertDoesNotExist()
+        rule.onNodeWithText("复制会话 ID").assertDoesNotExist()
 
         // Main's Arrange mode is a separate direction-row path: outside rows keep the same routing and no-menu contract.
         found = null
@@ -489,7 +489,7 @@ class AssistantDrawerShotsTest {
         rule.onNodeWithText(targetlessDirectionName).performTouchInput { click(); longClick() }
         assertTrue(openedChats.isEmpty())
         assertTrue(openedAgents.isEmpty())
-        rule.onNodeWithText("拷贝会话 ID").assertDoesNotExist()
+        rule.onNodeWithText("复制会话 ID").assertDoesNotExist()
         rule.onNodeWithText(boundDirectionName).performTouchInput { click() }
         assertEquals(listOf(outsideTarget), openedAgents)
         assertTrue(openedChats.isEmpty())
@@ -552,9 +552,9 @@ class AssistantDrawerShotsTest {
         rule.onNodeWithText(conversationDirectionName).assertExists()
         rule.onNodeWithText(boundDirectionName).assertExists()
         rule.onNodeWithText(targetlessDirectionName).assertExists()
-        rule.onNodeWithText("等你 1").assertExists()
-        rule.onNodeWithText("等你 2").assertExists()
-        rule.onNodeWithText("等你 3").assertExists()
+        rule.onNodeWithText("待处理 1").assertExists()
+        rule.onNodeWithText("待处理 2").assertExists()
+        rule.onNodeWithText("待处理 3").assertExists()
         rule.onNodeWithContentDescription("加载中").assertExists()
         rule.onNodeWithText("dir-unknown", substring = true).assertDoesNotExist()
         rule.onNodeWithText(outsideTarget.machineId, substring = true).assertDoesNotExist()
@@ -622,8 +622,8 @@ class AssistantDrawerShotsTest {
         rule.onNodeWithText("核对账单").assertExists()
         rule.onNodeWithText("平板两栏布局").assertExists()
         // Every open task says its state; the piece nobody started reads Not started, in the quiet tone.
-        rule.onNodeWithText("在做").assertExists()
-        rule.onNodeWithText("等你").assertExists()
+        rule.onNodeWithText("进行中").assertExists()
+        rule.onNodeWithText("需要你").assertExists()
         rule.onNodeWithText("未开始").assertExists()
         rule.onNodeWithContentDescription("上线支付 的 Agent").performClick()
         rule.onNodeWithText("Agent 甲").assertExists()
@@ -854,12 +854,12 @@ class AssistantDrawerShotsTest {
         // The rows with a menu, top to bottom: the two recent chats, then All chats newest first, where the
         // background supervisor (3 minutes ago) is first (main conversation's menu lives on the header home icon).
         rule.onAllNodesWithContentDescription("对话操作")[2].performClick()
-        rule.onNodeWithText("拷贝会话 ID").assertExists()
+        rule.onNodeWithText("复制会话 ID").assertExists()
         rule.onAllNodesWithText("设为方向…").assertCountEquals(0)
         rule.onAllNodesWithText("置顶").assertCountEquals(0)
         rule.onAllNodesWithText("归档").assertCountEquals(0)
         rule.onAllNodesWithText("结束…").assertCountEquals(0)
-        rule.onNodeWithText("拷贝会话 ID").performClick()
+        rule.onNodeWithText("复制会话 ID").performClick()
         // any other chat there keeps its whole menu
         rule.onAllNodesWithContentDescription("对话操作")[3].performClick()
         rule.onNodeWithText("设为方向…").assertExists()
@@ -893,14 +893,14 @@ class AssistantDrawerShotsTest {
     @Test fun recentBackgroundSupervisorOmitsManagementActions() {
         showRecentBackgroundSupervisor()
         rule.onAllNodesWithContentDescription("对话操作")[0].performClick()
-        rule.onNodeWithText("拷贝会话 ID").assertExists()
+        rule.onNodeWithText("复制会话 ID").assertExists()
         rule.onAllNodesWithText("设为方向…").assertCountEquals(0)
         rule.onAllNodesWithText("置顶").assertCountEquals(0)
         rule.onAllNodesWithText("归档").assertCountEquals(0)
         rule.onAllNodesWithText("重命名…").assertCountEquals(0)
         rule.onAllNodesWithText("编辑标签…").assertCountEquals(0)
         rule.onAllNodesWithText("结束…").assertCountEquals(0)
-        rule.onNodeWithText("拷贝会话 ID").performClick()
+        rule.onNodeWithText("复制会话 ID").performClick()
         // An ordinary Recent row keeps the same management actions.
         rule.onAllNodesWithContentDescription("对话操作")[1].performClick()
         rule.onNodeWithText("设为方向…").assertExists()

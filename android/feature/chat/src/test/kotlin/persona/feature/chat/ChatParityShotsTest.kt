@@ -151,7 +151,7 @@ class ChatParityShotsTest {
         rule.onNodeWithTag("ask-user-detail", useUnmergedTree = true).assertExists()
         // …and not the result again in the model's words (iOS hides an answered ask_user's result).
         rule.onNodeWithText("The user answered", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        rule.onNodeWithText("Step 2/3", substring = true, useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("第 2/3 步", substring = true, useUnmergedTree = true).assertExists()
         for (s in AppStyle.entries) for (d in listOf(false, true)) {
             style = s; dark = d
             rule.waitForIdle()

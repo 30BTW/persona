@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_tab_assistant">アシスタント</string>
-    <string name="app_tab_agents">Agents</string>
-    <string name="app_machines">コンピュータ</string>
+    <string name="app_tab_agents">エージェント</string>
+    <string name="app_machines">コンピューター</string>
     <string name="app_sidebar">サイドバー</string>
     <string name="app_show_list">一覧を表示</string>
     <string name="app_tab_settings">設定</string>

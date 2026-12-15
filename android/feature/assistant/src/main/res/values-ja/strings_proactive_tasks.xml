@@ -136,7 +136,7 @@
     <string name="assistant_proactive_skip_done">次回の実行をスキップします</string>
     <string name="assistant_proactive_cancel_skip_done">スキップを取り消しました</string>
     <string name="assistant_proactive_skip_conflict">スケジュールが変更されました。次回の予定を確認してから再試行してください。</string>
-    <string name="assistant_proactive_skip_unsupported">このハブでは次回の実行スキップにまだ対応していません。ハブを更新してから再試行してください。</string>
+    <string name="assistant_proactive_skip_unsupported">この Persona サーバーでは次回の実行スキップにまだ対応していません。Persona サーバーを更新してから再試行してください。</string>
     <string name="assistant_proactive_skip_failed">スキップの設定を更新できませんでした：%1$s</string>
     <string name="assistant_proactive_continuity">実行の引き継ぎ</string>
     <string name="assistant_proactive_continuity_summary">同じチャットを継続 · 状態メモなし</string>

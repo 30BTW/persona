@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="assistant_copied_session_id">已拷贝会话 ID</string>
+    <string name="assistant_copied_session_id">已复制会话 ID</string>
     <string name="assistant_new_conversation_failed">暂时无法新建对话，输入已保留</string>
     <string name="assistant_conversation_list">对话列表</string>
     <string name="assistant_new_conversation">新对话</string>
@@ -39,7 +39,7 @@
     <string name="assistant_clear_context_failed">没能清理上下文：%1$s</string>
     <string name="assistant_archive">归档</string>
     <string name="assistant_archived">已归档</string>
-    <string name="assistant_copy_session_id">拷贝会话 ID</string>
+    <string name="assistant_copy_session_id">复制会话 ID</string>
     <string name="assistant_new_main_title">新建主对话？</string>
     <string name="assistant_new_main_text">当前的主对话会归档，改名为「旧主对话 · 至 %1$s」，以后仍能找到。发出的下一条消息会开始新的主对话。</string>
     <string name="assistant_carry_summary">带上旧对话的摘要</string>
@@ -142,11 +142,11 @@
     <string name="assistant_converted_to_pin_notice">已转为普通置顶</string>
     <string name="assistant_archive_leader_title">归档这个方向？</string>
     <string name="assistant_archive_leader_text">归档「%1$s」也会同时结束这个方向。进行中的任务将尝试交回主对话跟进，不会关闭或删除；后续取消归档不会自动恢复为方向。</string>
-    <string name="assistant_leader_needs_you">等你 %1$d</string>
+    <string name="assistant_leader_needs_you">待处理 %1$d</string>
     <string name="assistant_direction_todos_of">%1$s 的待办</string>
     <string name="assistant_sidebar_tree_stuck_count">%1$d 项停滞</string>
     <string name="assistant_sidebar_tree_review_count">%1$d 项审核中</string>
-    <string name="assistant_sidebar_tree_verify_count">%1$d 项待核验</string>
+    <string name="assistant_sidebar_tree_verify_count">%1$d 项待验收</string>
     <string name="assistant_sidebar_tree_open_task">打开任务 %1$s</string>
     <string name="assistant_direction_agents_of">%1$s 的 Agent</string>
     <string name="assistant_conversation_actions">对话操作</string>
@@ -234,8 +234,8 @@
     <string name="assistant_tag_filters_done">完成</string>
     <string name="assistant_tag_filters_count_limit">最多添加 %1$d 个标签筛选。</string>
     <string name="assistant_tags_saved">已保存「%1$s」的标签</string>
-    <string name="assistant_copy_diagnostics">拷贝诊断</string>
-    <string name="assistant_diagnostics_copied">已拷贝诊断</string>
+    <string name="assistant_copy_diagnostics">复制诊断信息</string>
+    <string name="assistant_diagnostics_copied">已复制诊断信息</string>
     <string name="assistant_end_menu">结束…</string>
     <string name="assistant_archived_count">已归档（%1$d）</string>
     <string name="assistant_archived_empty">没有归档的对话</string>
@@ -311,10 +311,10 @@
     <string name="assistant_sidebar_chats">Persona 对话</string>
     <string name="assistant_sidebar_search">搜索</string>
     <string name="assistant_sidebar_search_chats">对话</string>
-    <string name="assistant_sidebar_search_agents">智能体</string>
-    <string name="assistant_sidebar_search_no_agents">没有匹配的智能体</string>
+    <string name="assistant_sidebar_search_agents">Agents</string>
+    <string name="assistant_sidebar_search_no_agents">没有匹配的 Agent</string>
     <string name="assistant_sidebar_search_no_agents_detail">试试其他搜索词。</string>
-    <string name="assistant_sidebar_search_agent_field">搜索智能体</string>
+    <string name="assistant_sidebar_search_agent_field">搜索 Agent</string>
     <string name="assistant_starred_title">收藏</string>
     <string name="assistant_starred_search">搜索收藏的消息</string>
     <string name="assistant_starred_empty_title">还没有收藏的消息</string>

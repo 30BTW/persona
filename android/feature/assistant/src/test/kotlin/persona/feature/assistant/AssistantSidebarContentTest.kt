@@ -399,7 +399,7 @@ class AssistantSidebarContentTest {
         rule.onAllNodesWithContentDescription("对话操作")[0].performClick()
         rule.onNodeWithText("重命名…").assertExists()
         rule.onNodeWithText("归档").assertExists()
-        rule.onNodeWithText("拷贝会话 ID").assertExists()
+        rule.onNodeWithText("复制会话 ID").assertExists()
     }
 
     @Test fun selectedConversationExposesSingleSelectedSemanticsAcrossStyles() {

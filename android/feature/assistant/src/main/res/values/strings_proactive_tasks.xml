@@ -140,7 +140,7 @@
     <string name="assistant_proactive_skip_done">Next run will be skipped</string>
     <string name="assistant_proactive_cancel_skip_done">Next run restored</string>
     <string name="assistant_proactive_skip_conflict">The schedule changed. Review the next run and try again.</string>
-    <string name="assistant_proactive_skip_unsupported">This hub does not support skipping the next run yet. Update your hub and try again.</string>
+    <string name="assistant_proactive_skip_unsupported">This Persona server does not support skipping the next run yet. Update your Persona server and try again.</string>
     <string name="assistant_proactive_skip_failed">Couldn\'t update skip: %1$s</string>
     <string name="assistant_proactive_continuity">Run continuity</string>
     <string name="assistant_proactive_continuity_summary">Reuse chat · no state note</string>

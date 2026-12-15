@@ -23,7 +23,7 @@
     <string name="settings_bundle_action">「%1$s」が「%2$s」の実行を求めています。</string>
     <string name="settings_bundle_continue">今回のみ許可</string>
     <string name="settings_bundle_failed">ページを安全に開けませんでした。</string>
-    <string name="settings_bundle_revoke_failed">この端末ではページを停止しましたが、ハブで許可を取り消せませんでした。もう一度お試しください。</string>
+    <string name="settings_bundle_revoke_failed">この端末ではページを停止しましたが、Persona サーバーで許可を取り消せませんでした。もう一度お試しください。</string>
     <string name="settings_ext_copy_failed">クリップボードにコピーできませんでした</string>
     <string name="settings_ext_section">セクション</string>
     <string name="settings_ext_dep_ok">満たしています</string>

@@ -22,7 +22,7 @@
     <string name="settings_sidebar_conversation_preview_task">规划行程</string>
     <string name="settings_sidebar_conversation_preview_recent">周末计划</string>
     <string name="settings_sidebar_conversation_preview_agent">旅行 Agent</string>
-    <string name="settings_needs_you_auto_open">进入主对话时自动展开「要你处理」</string>
+    <string name="settings_needs_you_auto_open">进入主对话时自动展开「需要你」</string>
     <string name="settings_needs_you_auto_open_hint">进入主对话且有待处理事项时自动展开。底部数量胶囊始终保留，可随时手动展开或收起。</string>
     <string name="settings_return_key_sends">按回车发送</string>
     <string name="settings_return_key_sends_hint">回车直接发送，Shift + 回车换行</string>

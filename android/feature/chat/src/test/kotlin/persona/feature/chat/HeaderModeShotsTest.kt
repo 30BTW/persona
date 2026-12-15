@@ -132,7 +132,7 @@ class HeaderModeShotsTest {
                 }
                 assertTrue("$scene: mode button", described(if (scene == "after-bypass") "权限模式：完全访问" else "权限模式：允许编辑"))
                 // the state is said once, in the header's title line; the line above the composer keeps only its facts
-                assertTrue(has("工作中"))
+                assertTrue(has("进行中"))
                 assertFalse("$scene: state said twice", has("正在工作"))
                 assertEquals(scene == "after-facts", has("排队 2"))
                 save(scene, style, dark)
