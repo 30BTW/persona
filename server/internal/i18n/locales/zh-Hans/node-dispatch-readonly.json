@@ -1,3 +1,7 @@
 {
-  "write_denied": "本次派发为只读任务。Persona 在工具执行前拒绝了该调用，因为无法证明它是只读操作。请只使用读取、搜索和汇报工具；不要写文件、重定向输出、修改配置或执行会改变状态的命令。"
+  "write_denied": "本次派发为只读任务，Persona 已在执行前拦截「{subject}」（原因：该工具会修改状态）。请改用 Read、Grep、Glob 或只读命令完成排查；若确需修改文件或执行写操作，请停止重试并通过 report_to_supervisor 说明原因，申请改派可写任务。",
+  "deny_shell_syntax": "本次派发为只读任务，Persona 已拦截该命令（原因：包含无法证明只读的 Shell 语法，如重定向、命令替换、变量展开或后台执行）。请拆分为不带重定向与变量展开的纯只读命令，或改用 Read/Grep 工具；若确需执行复杂脚本，请通过 report_to_supervisor 向主管说明并申请可写任务。",
+  "deny_command_unproven": "本次派发为只读任务，Persona 已拦截命令「{subject}」（原因：命令或其参数/子命令无法证明为只读）。请确认仅使用只读子命令或 --help/--version，或改用 Read/Grep 工具；若确需执行该非只读 CLI，请通过 report_to_supervisor 说明具体命令与用途，向主管申请改派可写任务。",
+  "deny_protected_path": "本次派发为只读任务，Persona 已拦截命令「{subject}」（原因：访问路径落入受保护的凭据、系统、运行时状态或其他空间范围，或外部目录扫描超限）。请将查询限定在当前工作区内的普通文件，或改用专用 Read/Grep 工具；若确需访问受限位置，请通过 report_to_supervisor 向主管申请改派可写任务。",
+  "deny_gate_not_readonly": "本次派发为只读任务，Persona 已拦截受控命令「{subject}」（原因：该操作属于写入、本地下载、切换配置档或被策略禁止）。请仅调用其只读查询子命令或 --help；若确需执行外发或写操作，请通过 report_to_supervisor 向主管说明并申请可写任务。"
 }

@@ -788,8 +788,8 @@ func larkSubstitutionFilter(cmd string, inlineCode bool) bool {
 	return true
 }
 
-// larkFileReadSubstitution: a command substitution that only reads files, `cat <file>…` with plain file words or
-// `< file` (#9101). Kept only in a lark-cli read's argument (larkSegmentCLI), as $(head …) is anywhere.
+// Only a CLI read argument can use a plain file read, a bounded head
+// invocation or a single input redirection (#9101).
 func larkFileReadSubstitution(cmd string) bool {
 	segs, ok := shellcmd.Split(cmd)
 	if !ok || len(segs) != 1 || segs[0].Subst {
@@ -798,6 +798,10 @@ func larkFileReadSubstitution(cmd string) bool {
 	s := segs[0]
 	if len(s.Words) == 0 {
 		return larkReadsFileOnly(s.Redirect)
+	}
+	if s.Redirect == "" && len(s.Words) == 4 && s.Words[0] == "head" {
+		return (s.Words[1] == "-c" || s.Words[1] == "-n") && gwDigitsRe.MatchString(s.Words[2]) &&
+			!strings.HasPrefix(s.Words[3], "-") && isSafeReadOnlyPath(s.Words[3])
 	}
 	if s.Redirect != "" || s.Words[0] != "cat" || len(s.Words) < 2 {
 		return false

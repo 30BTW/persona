@@ -213,7 +213,7 @@ func TestSafeClassifier(t *testing.T) {
 		{"gh run view -w still blocked", `gh run view 123 -w`},
 		{"gh run list --web still blocked", `gh run list --web`},
 		{"gh issue create", `gh issue create --title hi`},
-		{"gh api", `gh api repos/nwverse/persona`},
+		{"gh api write", `gh api -X POST repos/nwverse/persona`},
 		{"rm", `rm -rf build`},
 		{"sed inplace", `sed -i 's/a/b/' file.go`},
 		{"awk", `awk '{print}' file.go`},

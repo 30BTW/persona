@@ -142,6 +142,7 @@ go server/internal/assistant/approvalexplain core
 go server/internal/assistant/agentview core
 go server/internal/assistant/agentwait core
 go server/internal/assistant/agentcomm core
+go server/internal/assistant/agentpick core
 go server/internal/assistant/aisearch core
 go server/internal/assistant/archiveread core
 go server/internal/assistant/archiverecovery core
@@ -387,6 +388,7 @@ go server/internal/assistant/reqbody core
 go server/internal/assistant/requestrole core
 go server/internal/assistant/reviewgate core
 go server/internal/assistant/reviews core
+go server/internal/assistant/reworkescalation core
 go server/internal/assistant/routinecheck core
 go server/internal/assistant/rulebooks core
 go server/internal/assistant/runtimebusy core
@@ -441,6 +443,8 @@ go server/internal/assistant/task/events/eventsadapt core
 go server/internal/assistant/task/gates core
 go server/internal/assistant/task/links core
 go server/internal/assistant/task/links/linksadapt core
+go server/internal/assistant/task/planproposal core
+go server/internal/assistant/task/planproposal/integration core
 go server/internal/assistant/task/projection core
 go server/internal/assistant/task/projection/integration core
 go server/internal/assistant/task/records core
@@ -603,6 +607,7 @@ go server/internal/hub/reviewshares/reviewtest core
 go server/internal/hub/rewind core
 go server/internal/hub/storeguard core
 go server/internal/hub/todocreate core
+go server/internal/hub/todoids core
 go server/internal/hub/transcripttext core
 go server/internal/hubcli core
 go server/internal/hubclient core
@@ -666,10 +671,13 @@ go server/internal/node/mcpcatalog core
 go server/internal/node/nodekit core
 go server/internal/node/orcahost core
 go server/internal/node/orcahost/orcaisotest core
+go server/internal/node/peerrelaytest core
 go server/internal/node/readonlyguard core
 go server/internal/node/runtimeextras core
 go server/internal/node/screenport core
 go server/internal/node/sessionsearch core
+go server/internal/node/subagentlife core
+go server/internal/node/subagentlife/integration core
 go server/internal/node/t3codestatus core
 go server/internal/node/transcripttail core
 go server/internal/nodeclient core
@@ -706,6 +714,7 @@ go server/internal/pushcrypto core
 go server/internal/quota core
 go server/internal/quotacli core
 go server/internal/readonlycmd core
+go server/internal/readonlycmd/readonlywire core
 go server/internal/recordingcli core
 go server/internal/recordingwire core
 go server/internal/recordinghost core

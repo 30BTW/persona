@@ -10,8 +10,9 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/shellcmd"
+	"github.com/nwverse/persona/server/internal/readonlycmd/readonlywire"
 	"github.com/nwverse/persona/server/internal/shellread"
+	"slices"
 )
 
 // Safe reports whether a Bash permission request is a
@@ -19,115 +20,50 @@ import (
 // within the task workspace). It fails closed on any unparseable syntax, command substitution,
 // output redirection, inline environment override, mutating subcommand, dangerous flag, or credential path.
 func Safe(raw json.RawMessage, cwd string) bool {
-	return scope{}.safe(raw, cwd)
+	return Evaluate(raw, cwd, nil).Allowed
 }
 
-func (policy scope) safe(raw json.RawMessage, cwd string) bool {
-	if len(raw) == 0 {
-		return false
-	}
+// Verdict is the shared result of an inspection.
+type Verdict = readonlywire.Verdict
+
+// ExternalClassifier reports whether a configured tool owns the decision.
+// A handled denial must never fall through to generic metadata queries.
+type ExternalClassifier func(cmd string, args []string, cwd string) (handled, allowed bool)
+
+func Evaluate(raw json.RawMessage, cwd string, external ExternalClassifier) Verdict {
+	return scope{rootHint: cwd}.evaluate(raw, cwd, external)
+}
+func (policy scope) evaluate(raw json.RawMessage, cwd string, external ExternalClassifier) Verdict {
 	value, ok := shellread.InputCommand(raw, false)
-	var command string
-	if !ok || json.Unmarshal(value, &command) != nil {
-		return false
+	var line string
+	syntax := Verdict{Code: "deny_shell_syntax", Subject: "Bash"}
+	if !ok || json.Unmarshal(value, &line) != nil {
+		return syntax
 	}
-	cmd := strings.Trim(command, " \t\n")
-	if cmd == "" || !shellread.Static(cmd) {
-		return false
+	segments, ok := shellread.SplitPipeline(line, stdinStage)
+	if !ok {
+		return syntax
 	}
-	segs, ok := shellcmd.Split(cmd)
-	if !ok || len(segs) == 0 {
-		return false
-	}
-	for _, seg := range segs {
-		if len(seg.Words) == 0 || seg.Subst || seg.ArgSubst || len(seg.Nested) > 0 {
-			return false
-		}
-		if hasUnsafeReadonlyShellExpansion(seg.Text) {
-			return false
-		}
-		if !safeReadonlyRedirect(seg.Redirect) {
-			return false
-		}
-		// Reject inline VAR=val overrides (GIT_PAGER, GIT_EXTERNAL_DIFF, etc.) and wrappers (env/exec/command).
-		if shellcmd.CommandIndex(seg.Words, map[string]string{}) != 0 {
-			return false
-		}
-		if !policy.safeReadonlySegment(seg.Words, cwd) {
-			return false
-		}
-	}
-	return true
-}
-
-func safeReadonlyRedirect(redirect string) bool {
-	if redirect == "" {
-		return true
-	}
-	for _, tok := range strings.Split(redirect, " ") {
-		switch tok {
-		case "2>&1", "1>&2", ">&2", ">/dev/null", "1>/dev/null", "2>/dev/null", "&>/dev/null":
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// hasUnsafeReadonlyShellExpansion reports whether text contains shell expansions or line
-// continuations that Bash evaluates before executing parsed words: unquoted/double-quoted
-// parameter expansion ($VAR, ${VAR}, $'...'), line continuations (\<newline>), unquoted
-// brace expansion ({...}), or unquoted pathname globs (*, ?, [).
-func hasUnsafeReadonlyShellExpansion(text string) bool {
-	r := []rune(text)
-	const (
-		quoteNone = iota
-		quoteSingle
-		quoteDouble
-	)
-	mode := quoteNone
-	for i := 0; i < len(r); i++ {
-		c := r[i]
-		switch mode {
-		case quoteSingle:
-			if c == '\'' {
-				mode = quoteNone
-			}
-		case quoteDouble:
-			switch c {
-			case '\\':
-				if i+1 < len(r) {
-					if r[i+1] == '\n' || r[i+1] == '\r' {
-						return true
-					}
-					if strings.ContainsRune("\"\\$`", r[i+1]) {
-						i++
-					}
+	for _, w := range segments {
+		if external != nil {
+			if handled, allowed := external(w[0], w[1:], cwd); handled {
+				if !allowed {
+					return Verdict{Code: "deny_gate_not_readonly", Subject: w[0]}
 				}
-			case '"':
-				mode = quoteNone
-			case '$':
-				return true
-			}
-		default:
-			switch c {
-			case '\\':
-				if i+1 < len(r) {
-					if r[i+1] == '\n' || r[i+1] == '\r' {
-						return true
-					}
-					i++
-				}
-			case '\'':
-				mode = quoteSingle
-			case '"':
-				mode = quoteDouble
-			case '$', '{', '}', '*', '?', '[':
-				return true
+				continue
 			}
 		}
+		denied := false
+		policy.denied = &denied
+		if !policy.safeReadonlySegment(w, cwd) {
+			code := "deny_command_unproven"
+			if denied {
+				code = "deny_protected_path"
+			}
+			return Verdict{Code: code, Subject: w[0]}
+		}
 	}
-	return false
+	return Verdict{Allowed: true}
 }
 
 // matchesLongFlagPrefix reports whether flag (without any =value suffix) is an unambiguous
@@ -137,22 +73,48 @@ func matchesLongFlagPrefix(flag, blocked string, minLen int) bool {
 }
 
 func (policy scope) safeReadonlySegment(words []string, cwd string) bool {
-	if metadataOnly(words) && (policy.local() || words[0] != "find") {
-		return true
-	}
 	if words[0] == "find" {
-		return policy.safeFind(words[1:], cwd)
+		return policy.safeFind(words[1:], cwd) || len(words) == 2 && (words[1] == "--help" || words[1] == "--version")
 	}
 	switch words[0] {
-	case "ps", "docker":
+	case "docker":
+		return shellread.ContainerQuery(words) || shellread.TopicHelp(words)
+	case "kubectl":
+		return shellread.KubeQuery(words) || shellread.TopicHelp(words)
+	case "lsof":
+		return shellread.LsofQuery(words)
+	case "tree":
+		if !shellread.TreeReads(words) {
+			return false
+		}
+		found := false
+		for i := 1; i < len(words); i++ {
+			if words[i] == "-L" {
+				i++
+				continue
+			}
+			if !strings.HasPrefix(words[i], "-") {
+				found = true
+				if !policy.readPath(words[i], cwd, true) {
+					return false
+				}
+			}
+		}
+		return found || policy.readPath(".", cwd, true)
+	case "ps":
 		return shellread.ProcessQuery(words)
-	case "jq":
-		if shellread.StreamFilter(words) {
+	case "jq", "yq", "sed", "awk":
+		query := shellread.StreamFilter
+		if words[0] == "yq" {
+			query = shellread.YqQuery
+		}
+		if query(words) {
 			return true
 		}
-		return len(words) >= 3 && shellread.StreamFilter(words[:len(words)-1]) && !strings.HasPrefix(words[len(words)-1], "-") && policy.readPath(words[len(words)-1], cwd, false)
-	case "which":
-		return len(words) == 2 && !strings.HasPrefix(words[1], "-") && !strings.ContainsAny(words[1], "/.")
+		last := words[len(words)-1]
+		return len(words) >= 3 && query(words[:len(words)-1]) && !strings.HasPrefix(last, "-") && !strings.Contains(last, "=") && policy.readPath(last, cwd, false)
+	case "which", "type", "command":
+		return shellread.CommandLookup(words)
 	case "df", "du", "readlink", "realpath":
 		for _, arg := range words[1:] {
 			if (words[0] == "du" || words[0] == "df") && (arg == "-h" || arg == "-s" || arg == "-sh") {
@@ -166,9 +128,9 @@ func (policy scope) safeReadonlySegment(words []string, cwd string) bool {
 	case "git":
 		return policy.safeReadonlyGit(words[1:], cwd)
 	case "gh":
-		return shellread.GitHubQuery(words[1:])
+		return shellread.GitHubQuery(words[1:]) || shellread.TopicHelp(words)
 	case "personad":
-		return policy.safeReadonlyPersonaTool(words[1:], cwd)
+		return policy.safeReadonlyPersonaTool(words[1:], cwd) || shellread.TopicHelp(words)
 	case "rg":
 		return policy.safeReadonlySearch(words[1:], cwd, true)
 	case "grep", "egrep", "fgrep":
@@ -255,12 +217,18 @@ func (policy scope) safeReadonlySegment(words []string, cwd string) bool {
 		}
 		return true
 	default:
-		return false
+		return shellread.MetadataQuery(words)
 	}
 }
 
 func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
-	if readonlyGuardedDir(cwd) {
+	if readonlyGuardedDir(policy.mask(cwd)) {
+		return false
+	}
+	if shellread.GitMetadata(args) {
+		return true
+	}
+	if slices.Contains(args, "--help") {
 		return false
 	}
 	curCwd := cwd
@@ -280,12 +248,15 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 			if filepath.IsAbs(next) {
 				base = cwd
 			}
-			if !validPathSyntax(next, base, false) {
+			if !policy.readPath(next, base, false) {
 				return false
 			}
 			if policy.local() {
 				resolved, ok := policy.resolve(next, base)
-				if !ok || !within(resolved, base) {
+				if !ok {
+					return false
+				}
+				if policy.protectedAncestor(resolved) {
 					return false
 				}
 				curCwd = resolved
@@ -315,6 +286,37 @@ func (policy scope) safeReadonlyGit(args []string, cwd string) bool {
 		return false
 	}
 	switch sub {
+	case "ls-remote":
+		for _, a := range args[i+1:] {
+			switch a {
+			case "--heads", "--tags", "--refs", "--exit-code", "--symref":
+				continue
+			}
+			if !shellread.BareName(a) && !strings.HasPrefix(a, "refs/") {
+				return false
+			}
+			if strings.ContainsAny(a, ":\\") || strings.Contains(a, "..") {
+				return false
+			}
+		}
+		return true
+	case "config":
+		a := args[i+1:]
+		if len(a) >= 2 && a[0] == "--file" {
+			if !policy.workspacePath(a[1], curCwd) || !policy.readPath(a[1], curCwd, false) {
+				return false
+			}
+			a = a[2:]
+		}
+		if len(a) != 2 || a[0] != "--get" {
+			return false
+		}
+		switch strings.ToLower(a[1]) {
+		case "user.name", "user.email", "core.bare", "core.autocrlf", "core.ignorecase", "init.defaultbranch":
+			return true
+		}
+		return false
+
 	case "branch":
 		return policy.safeReadonlyGitBranch(args[i+1:], curCwd)
 	case "tag":
@@ -846,10 +848,10 @@ func (policy scope) safeReadonlyGitArg(arg, cwd string) bool {
 	if arg == "" || strings.ContainsRune(arg, '\x00') || strings.HasPrefix(arg, "~") || strings.ContainsRune(arg, '$') {
 		return false
 	}
-	if strings.ContainsRune(arg, '\\') || isUnsafeCrossOSOrUNCPath(arg) || hasWindowsDrivePrefix(arg) || readonlyGuardedTarget(arg, cwd) {
+	if strings.ContainsRune(arg, '\\') || isUnsafeCrossOSOrUNCPath(arg) || hasWindowsDrivePrefix(arg) || readonlyGuardedTarget(policy.mask(arg), policy.mask(cwd)) {
 		return false
 	}
-	for _, seg := range strings.Split(normalizeReadonlySlash(arg), "/") {
+	for _, seg := range strings.Split(normalizeReadonlySlash(policy.mask(arg)), "/") {
 		if seg == ".." || readonlyCredentialSegment(seg) {
 			return false
 		}
@@ -858,10 +860,10 @@ func (policy scope) safeReadonlyGitArg(arg, cwd string) bool {
 		if policy.local() && !policy.inWorkspace(sub, cwd) {
 			return false
 		}
-		if strings.HasPrefix(sub, "~") || strings.ContainsRune(sub, '\\') || isUnsafeCrossOSOrUNCPath(sub) || hasWindowsDrivePrefix(sub) || readonlyGuardedTarget(sub, cwd) {
+		if strings.HasPrefix(sub, "~") || strings.ContainsRune(sub, '\\') || isUnsafeCrossOSOrUNCPath(sub) || hasWindowsDrivePrefix(sub) || readonlyGuardedTarget(policy.mask(sub), policy.mask(cwd)) {
 			return false
 		}
-		for _, seg := range strings.Split(normalizeReadonlySlash(sub), "/") {
+		for _, seg := range strings.Split(normalizeReadonlySlash(policy.mask(sub)), "/") {
 			if seg == ".." || readonlyCredentialSegment(seg) {
 				return false
 			}
@@ -871,7 +873,7 @@ func (policy scope) safeReadonlyGitArg(arg, cwd string) bool {
 }
 
 func (policy scope) safeReadonlySearch(args []string, cwd string, isRG bool) bool {
-	if readonlyGuardedDir(cwd) {
+	if readonlyGuardedDir(policy.mask(cwd)) {
 		return false
 	}
 	valueFlags := map[string]bool{
@@ -947,7 +949,7 @@ func (policy scope) safeReadonlySearch(args []string, cwd string, isRG bool) boo
 					return false
 				}
 				if !isRG && (matchesLongFlagPrefix(flag, "--file", len("--fi")) ||
-					matchesLongFlagPrefix(flag, "--dereference-recursive", len("--der"))) {
+					strings.HasPrefix(flag, "--dereference") || matchesLongFlagPrefix(flag, "--dereference-recursive", len("--der"))) {
 					return false
 				}
 				if !isRG && flag != "--regexp" && matchesLongFlagPrefix(flag, "--regexp", 3) {
@@ -992,7 +994,7 @@ func (policy scope) safeReadonlySearch(args []string, cwd string, isRG bool) boo
 				bundle := a[1:]
 				for j := 0; j < len(bundle); j++ {
 					ch := bundle[j]
-					if ch == 'f' || (isRG && (ch == 'z' || ch == 'L' || ch == 'u' || ch == '.')) || (!isRG && ch == 'R') {
+					if ch == 'f' || (isRG && (ch == 'z' || ch == 'L' || ch == 'u' || ch == '.')) || (!isRG && strings.ContainsRune("RSOp", rune(ch))) {
 						return false
 					}
 					if ch == 'e' {
@@ -1020,6 +1022,9 @@ func (policy scope) safeReadonlySearch(args []string, cwd string, isRG bool) boo
 		}
 		pos = append(pos, a)
 	}
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "--version") {
+		return true
+	}
 	if !filesMode && !typeListMode && !hasPatternFlag {
 		if len(pos) == 0 {
 			return false
@@ -1038,7 +1043,7 @@ func (policy scope) safeReadonlySearch(args []string, cwd string, isRG bool) boo
 }
 
 func (policy scope) safeReadonlyFileTool(args []string, cwd string, noFollow, rejectFiles0, noDeref bool, valueFlags map[string]bool) bool {
-	if readonlyGuardedDir(cwd) {
+	if readonlyGuardedDir(policy.mask(cwd)) {
 		return false
 	}
 	// GNU ls accepts recursive flags after paths. Collect all operands
@@ -1110,7 +1115,7 @@ func (policy scope) safeReadonlyFileTool(args []string, cwd string, noFollow, re
 }
 
 func (policy scope) safeReadonlyStrictFileTool(args []string, cwd, shortBool, shortVal string, longFlags, longInlineOK map[string]bool, maxFiles int) bool {
-	if readonlyGuardedDir(cwd) {
+	if readonlyGuardedDir(policy.mask(cwd)) {
 		return false
 	}
 	type fileOperand struct {
@@ -1175,7 +1180,7 @@ func (policy scope) safeReadonlyStrictFileTool(args []string, cwd, shortBool, sh
 		seenOperand = true
 		files = append(files, fileOperand{val: arg, afterEnd: afterEnd})
 	}
-	if maxFiles >= 0 && len(files) > maxFiles {
+	if policy.stdinOnly && len(files) > 0 || maxFiles >= 0 && len(files) > maxFiles {
 		return false
 	}
 	for _, f := range files {
@@ -1779,17 +1784,17 @@ func readonlyGuardedTarget(arg, cwd string) bool {
 	return false
 }
 
-func validPathSyntax(arg, cwd string, allowParent bool) bool {
+func (policy scope) validPathSyntax(arg, cwd string, allowParent bool) bool {
 	if arg == "" || strings.ContainsRune(arg, '\x00') {
 		return false
 	}
 	if strings.HasPrefix(arg, "~") || strings.ContainsAny(arg, "*?[]{}$") || hasWindowsDrivePrefix(arg) || isUnsafeCrossOSOrUNCPath(arg) {
 		return false
 	}
-	if readonlyGuardedDir(cwd) || readonlyGuardedTarget(arg, cwd) {
+	if readonlyGuardedDir(policy.mask(cwd)) || readonlyGuardedTarget(policy.mask(arg), policy.mask(cwd)) {
 		return false
 	}
-	for _, seg := range strings.Split(normalizeReadonlySlash(arg), "/") {
+	for _, seg := range strings.Split(normalizeReadonlySlash(policy.mask(arg)), "/") {
 		if (!allowParent && seg == "..") || readonlyCredentialSegment(seg) {
 			return false
 		}
@@ -1798,7 +1803,7 @@ func validPathSyntax(arg, cwd string, allowParent bool) bool {
 }
 
 func (policy scope) workspacePath(arg, cwd string) bool {
-	return validPathSyntax(arg, cwd, false) && policy.inWorkspace(arg, cwd)
+	return policy.validPathSyntax(arg, cwd, false) && policy.inWorkspace(arg, cwd)
 }
 
 func readonlyGuardedDir(dir string) bool {
@@ -1839,4 +1844,20 @@ func readonlyCredentialSegment(seg string) bool {
 		return true
 	}
 	return false
+}
+
+// Additional stdin consumers still pass through the full argument checks.
+func stdinStage(w []string) bool {
+	a := w[1:]
+	switch w[0] {
+	case "personad":
+		return len(a) == 3 && a[0] == "tool" && isReadonlyPersonaTool(a[1]) && a[2] == "-"
+	case "rev", "tr":
+		return w[0] == "tr" || len(a) == 0
+	case "paste":
+		return len(a) == 3 && a[0] == "-sd" && a[2] == "-"
+	case "expand", "unexpand", "sort", "uniq", "cut", "nl":
+		return scope{stdinOnly: true}.safeReadonlySegment(w, "")
+	}
+	return shellread.StreamFilter(w)
 }

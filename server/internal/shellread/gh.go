@@ -1,6 +1,9 @@
 package shellread
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 func ghShortValueFlags(cmd, sub string) string {
 	switch cmd + " " + sub {
@@ -63,6 +66,9 @@ func safeReadonlyGHStatus(args []string) bool {
 func GitHubQuery(args []string) bool {
 	if len(args) == 0 {
 		return false
+	}
+	if args[0] == "api" {
+		return apiRead(args[1:])
 	}
 	if args[0] == "status" {
 		return safeReadonlyGHStatus(args[1:])
@@ -144,4 +150,54 @@ func GitHubQuery(args []string) bool {
 		}
 	}
 	return true
+}
+
+func apiRead(args []string) bool {
+	endpoint := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			if endpoint || a == "" || strings.HasPrefix(a, "//") || strings.ContainsAny(a, "\\ \r\n") {
+				return false
+			}
+			u, err := url.Parse(a)
+			if err != nil || u.User != nil || u.IsAbs() && (u.Scheme != "https" || u.Host != "api.github.com" && u.Host != "github.com") {
+				return false
+			}
+			endpoint = true
+			continue
+		}
+		key, v, inline := strings.Cut(a, "=")
+		switch key {
+		case "--paginate", "--include", "-i", "--silent", "--slurp":
+			if inline {
+				return false
+			}
+			continue
+		case "-X", "--method", "--jq", "-q", "--preview", "-p":
+		default:
+			return false
+		}
+		if !inline {
+			i++
+			if i == len(args) {
+				return false
+			}
+			v = args[i]
+		}
+		if v == "" || strings.HasPrefix(v, "-") {
+			return false
+		}
+		switch key {
+		case "-X", "--method":
+			if v != "GET" && v != "HEAD" {
+				return false
+			}
+		case "--jq", "-q":
+			if !isSafeJqFilterExpr(v) {
+				return false
+			}
+		}
+	}
+	return endpoint
 }

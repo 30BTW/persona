@@ -155,7 +155,9 @@ const (
 // literal is w after quote removal and where it has an unquoted pattern character. It fails on anything the shell
 // would expand or evaluate: parameters, command and process substitution, arithmetic, extended globs, brace expansion
 // (unquoted `{` or `}`), and ANSI-C or locale quoting.
-func literal(w *syntax.Word) (value string, pattern int, ok bool) {
+func literal(w *syntax.Word) (string, int, bool) { return wordLiteral(w, true) }
+
+func wordLiteral(w *syntax.Word, allowHome bool) (value string, pattern int, ok bool) {
 	if w == nil {
 		return "", noPattern, false
 	}
@@ -180,6 +182,9 @@ func literal(w *syntax.Word) (value string, pattern int, ok bool) {
 					// home directory and expands to an absolute path.
 					switch {
 					case c == '~' && b.Len() == 0:
+						if !allowHome {
+							return "", noPattern, false
+						}
 					case b.Len() == 0:
 						pattern = leadingPattern
 					case pattern == noPattern:
@@ -273,4 +278,99 @@ func InputCommand(raw json.RawMessage, allowCmd bool) (json.RawMessage, bool) {
 		}
 	}
 	return command, command != nil
+}
+
+// Static requires literal arguments throughout the complete command list.
+func Static(line string) bool { _, ok := SplitStatic(line); return ok }
+
+func SplitStatic(line string) ([][]string, bool) { return SplitPipeline(line, StreamFilter) }
+
+// SplitPipeline applies the caller's stdin policy to each downstream stage.
+func SplitPipeline(line string, filter func([]string) bool) ([][]string, bool) {
+	if len(line) > maxCommandBytes || strings.ContainsAny(line, "\x00\r") || strings.Contains(line, "\\\n") {
+		return nil, false
+	}
+	file, err := syntax.NewParser().Parse(strings.NewReader(line), "")
+	if err != nil {
+		return nil, false
+	}
+	var out [][]string
+	var visit func(*syntax.Stmt) bool
+	visit = func(st *syntax.Stmt) bool {
+		if st.Background || st.Coprocess {
+			return false
+		}
+		for _, r := range st.Redirs {
+			if !redirectReads(r) {
+				return false
+			}
+			fd := ""
+			if r.N != nil {
+				fd = r.N.Value
+			}
+			switch r.Op {
+			case syntax.RdrOut, syntax.RdrAll:
+				if fd != "" && fd != "1" && fd != "2" {
+					return false
+				}
+			case syntax.DplOut:
+				target, _, _ := literal(r.Word)
+				if !(fd == "2" && target == "1" || (fd == "" || fd == "1") && target == "2") {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		switch c := st.Cmd.(type) {
+		case *syntax.BinaryCmd:
+			switch c.Op {
+			case syntax.AndStmt, syntax.OrStmt:
+				return visit(c.X) && visit(c.Y)
+			case syntax.Pipe, syntax.PipeAll:
+				if !visit(c.X) {
+					return false
+				}
+				start := len(out)
+				return visit(c.Y) && filter(out[start])
+			}
+		case *syntax.CallExpr:
+			for _, a := range c.Assigns {
+				if a.Name == nil || a.Append || a.Index != nil || a.Array != nil || a.Naked {
+					return false
+				}
+				k := a.Name.Value
+				if !readOnlyEnv[k] && !strings.HasPrefix(k, "LC_") && k != "NO_COLOR" && k != "CLICOLOR" {
+					return false
+				}
+				if a.Value != nil {
+					v, p, ok := wordLiteral(a.Value, false)
+					if !ok || p != noPattern || strings.ContainsAny(v, "/~") {
+						return false
+					}
+				}
+			}
+			var words []string
+			for _, w := range c.Args {
+				v, p, ok := wordLiteral(w, false)
+				// Git ancestry notation is literal in Bash.
+				if !ok || p != noPattern && !(len(words) > 0 && words[0] == "git" && p == innerPattern && strings.Contains(v, "~") && !strings.ContainsAny(v, "*?[#^")) {
+					return false
+				}
+				words = append(words, v)
+			}
+			if len(words) == 0 || !BareName(words[0]) {
+				return false
+			}
+			out = append(out, words)
+			return true
+		}
+		return false
+	}
+	for _, st := range file.Stmts {
+		if !visit(st) {
+			return nil, false
+		}
+	}
+	return out, len(out) > 0
 }

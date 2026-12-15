@@ -10,24 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 )
 
-// Only exact, standalone queries on known tools. Git topic help can launch
-// an external viewer, so it is deliberately outside this grammar.
-func metadataOnly(words []string) bool {
-	if len(words) != 2 {
-		return false
-	}
-	switch words[0] {
-	case "git":
-		if words[1] == "version" {
-			return true
-		}
-	case "gh", "rg", "grep", "egrep", "fgrep", "find", "ls", "cat", "head", "tail", "wc":
-	default:
-		return false
-	}
-	return words[1] == "--version" || words[1] == "--help"
-}
-
 func isReadonlyPersonaTool(name string) bool {
 	switch name {
 	case "report_to_supervisor", "a2a_report", "a2a_get", "expand_event":
@@ -40,6 +22,9 @@ func isReadonlyPersonaTool(name string) bool {
 // safeReadonlyPersonaTool allows CLI-form invocations of internal Persona reporting tools that
 // capabilityadapt classifies as InteractionReport(), keeping CLI and MCP read-only rules aligned (#32217).
 func (policy scope) safeReadonlyPersonaTool(args []string, cwd string) bool {
+	if len(args) == 1 && args[0] == "version" || len(args) == 2 && args[0] == "node" && args[1] == "doctor" {
+		return true
+	}
 	if len(args) < 2 || args[0] != "tool" {
 		return false
 	}
@@ -122,8 +107,10 @@ func (policy scope) safeFind(args []string, cwd string) bool {
 // The zero scope is a permission card. Only the executing node can
 // interpret symlinks, home and state directories on its own filesystem.
 type scope struct {
-	root, home, space string
-	state             []string
+	stdinOnly                   bool
+	root, home, space, rootHint string
+	denied                      *bool
+	state                       []string
 }
 
 func (policy scope) local() bool { return policy.root != "" }
@@ -131,20 +118,41 @@ func (policy scope) local() bool { return policy.root != "" }
 // SafeForDispatch checks a read-only invocation against the node's local
 // filesystem. Callers can supply additional runtime state directories.
 func SafeForDispatch(raw json.RawMessage, cwd string, stateDirs ...string) bool {
-	if !filepath.IsAbs(cwd) || protected(cwd) {
-		return false
+	return EvaluateForDispatch(raw, cwd, nil, stateDirs...).Allowed
+}
+
+// Only the worktree ancestor of the actual root is exempt. Check every
+// other component, including the worktree name and nested credential dirs.
+func (policy scope) mask(name string) string {
+	root := policy.root
+	if root == "" {
+		root = policy.rootHint
+	}
+	if !filepath.IsAbs(root) || !filepath.IsAbs(name) || !within(name, root) {
+		return name
+	}
+	prefix, tail, ok := strings.Cut(filepath.ToSlash(filepath.Clean(root)), "/.claude/worktrees/")
+	if !ok || tail == "" {
+		return name
+	}
+	return strings.Replace(filepath.ToSlash(name), prefix+"/.claude/worktrees/", prefix+"/worktrees/", 1)
+}
+func EvaluateForDispatch(raw json.RawMessage, cwd string, external ExternalClassifier, stateDirs ...string) Verdict {
+	denied := Verdict{Code: "deny_protected_path", Subject: "Bash"}
+	if !filepath.IsAbs(cwd) || protected(scope{root: cwd}.mask(cwd)) {
+		return denied
 	}
 	root, ok := physicalPath(cwd)
-	if !ok || protected(root) {
-		return false
+	if !ok || protected(scope{root: root}.mask(root)) {
+		return denied
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return false
+		return denied
 	}
 	h, ok := physicalPath(home)
 	if !ok {
-		return false
+		return denied
 	}
 	policy := scope{root: root, home: h, space: identity.SpaceAt(root)}
 	if len(stateDirs) == 0 {
@@ -156,11 +164,11 @@ func SafeForDispatch(raw json.RawMessage, cwd string, stateDirs ...string) bool 
 		}
 		resolved, ok := physicalPath(dir)
 		if !ok || within(root, resolved) {
-			return false
+			return denied
 		}
 		policy.state = append(policy.state, resolved)
 	}
-	return policy.safe(raw, root)
+	return policy.evaluate(raw, root, external)
 }
 
 // Resolve before cleaning: link/.. is relative to the link's destination.
@@ -226,11 +234,11 @@ func (policy scope) resolve(arg, cwd string) (string, bool) {
 	if !filepath.IsAbs(arg) {
 		target = cwd + string(filepath.Separator) + arg
 	}
-	if protected(target) {
+	if protected(policy.mask(target)) {
 		return "", false
 	}
 	physical, ok := physicalPath(target)
-	if !ok || protected(physical) {
+	if !ok || protected(policy.mask(physical)) {
 		return "", false
 	}
 	if sp := identity.SpaceAt(physical); sp != "" && sp != policy.space {
@@ -261,24 +269,36 @@ func (policy scope) inWorkspace(arg, cwd string) bool {
 	return ok && within(target, cwd)
 }
 
-func (policy scope) readPath(arg, cwd string, recursive bool) bool {
+func (policy scope) protectedAncestor(target string) bool {
+	if filepath.Dir(target) == target || within(policy.home, target) {
+		return true
+	}
+	for _, dir := range policy.state {
+		if within(dir, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func (policy scope) readPath(arg, cwd string, recursive bool) (allowed bool) {
+	defer func() {
+		if !allowed && policy.denied != nil {
+			*policy.denied = true
+		}
+	}()
 	if !policy.local() {
 		return policy.workspacePath(arg, cwd)
 	}
-	if !validPathSyntax(arg, cwd, true) {
+	if !policy.validPathSyntax(arg, cwd, true) {
 		return false
 	}
 	target, ok := policy.resolve(arg, cwd)
 	if !ok || !recursive {
 		return ok
 	}
-	if within(policy.home, target) || within(filepath.Join(policy.home, ".config", "gh"), target) || within(filepath.Join(policy.home, "Library", "Keychains"), target) || filepath.Dir(target) == target {
+	if policy.protectedAncestor(target) || within(filepath.Join(policy.home, ".config", "gh"), target) || within(filepath.Join(policy.home, "Library", "Keychains"), target) {
 		return false
-	}
-	for _, dir := range policy.state {
-		if within(dir, target) {
-			return false
-		}
 	}
 	if within(target, policy.root) {
 		// A custom space may be nested under an otherwise ordinary workspace.
@@ -296,13 +316,13 @@ func (policy scope) readPath(arg, cwd string, recursive bool) bool {
 	if !info.IsDir() {
 		return true
 	}
-	remaining := 5000
-	return inspectTree(target, policy.space, &remaining, 0)
+	remaining := 100000
+	return policy.inspectTree(target, target, &remaining, 0)
 }
 
 // Limit both directory fan-out and depth. Never treat a partial scan,
-// a special file or a symlink inside an external tree as proof of safety.
-func inspectTree(dir, ownSpace string, remaining *int, depth int) bool {
+// a special file inside an external tree as proof of safety.
+func (policy scope) inspectTree(dir, treeRoot string, remaining *int, depth int) bool {
 	if depth > 64 {
 		return false
 	}
@@ -328,11 +348,20 @@ func inspectTree(dir, ownSpace string, remaining *int, depth int) bool {
 			if protected(name) {
 				return false
 			}
-			if sp := identity.SpaceOf(name); sp != "" && sp != ownSpace {
+			if sp := identity.SpaceOf(name); sp != "" && sp != policy.space {
 				return false
 			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				// A link is safe only if its resolved target is in this same
+				// fully inspected tree and passes all normal node path checks.
+				target, ok := policy.resolve(name, dir)
+				if !ok || !within(target, treeRoot) {
+					return false
+				}
+				continue
+			}
 			if entry.IsDir() {
-				if !inspectTree(name, ownSpace, remaining, depth+1) {
+				if !policy.inspectTree(name, treeRoot, remaining, depth+1) {
 					return false
 				}
 			} else if !entry.Type().IsRegular() {

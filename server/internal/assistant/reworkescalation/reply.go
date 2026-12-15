@@ -4,6 +4,7 @@ import "fmt"
 
 // ReviewAgainNote ends every rework reply: the supervisor is told where its next look comes from. It is moved out of
 // the assistant root package so the root's OnlyShrinks line budget stays neutral while the ladder wiring lands.
+// i18n-ignore: Preserve the supervision message label in the model-facing reply contract.
 const ReviewAgainNote = "When the agent stops again you get a 督办 message to review it again."
 
 // Reply renders the supervisor's tool result after a rework round was delivered (or escalated). It is a pure move of
