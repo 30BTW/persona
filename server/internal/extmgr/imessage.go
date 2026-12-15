@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/imessagewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,84 +17,6 @@ import (
 
 // The owner can read all conversations on the selected Mac. Only the
 // contact-scoped extension reads may reach the Inbox, knowledge base or tools.
-
-// imessageAIKey is the settings key of "Hand to Persona": absent means on.
-const imessageAIKey = "imessage.ai"
-
-func (h *Manager) configureIMessageReader(reader *providerReader) {
-	h.rememberIMessageMac(reader.Machine())
-	on, err := h.imessageAI(context.Background())
-	if err != nil {
-		on = false
-		h.imessageAIPending.Store(true)
-	}
-	h.imessageArchive.init(on, h.store)
-	reader.SetAI(on)
-}
-
-// imessageAI is the user's "Hand to Persona" choice: on unless they turned it off.
-func (h *Manager) imessageAI(ctx context.Context) (bool, error) {
-	if h.inboxVisibilityBlocksSource(imessagewire.ID) {
-		return false, nil
-	}
-	return h.savedIMessageAI(ctx)
-}
-
-func (h *Manager) savedIMessageAI(ctx context.Context) (bool, error) {
-	if h.store == nil {
-		return true, nil
-	}
-	var on bool
-	ok, err := h.store.Setting(ctx, imessageAIKey, &on)
-	if err != nil {
-		return false, err
-	}
-	return !ok || on, nil
-}
-
-// A failed startup read or an uncertain settings write stays off until the
-// persisted choice can be read again. Serialize recovery with a user's PUT.
-func (h *Manager) reconcileIMessageAI(ctx context.Context) {
-	if !h.imessageAIPending.Load() {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if err := h.imessageSettingsMu.lock(ctx); err != nil {
-		return
-	}
-	defer h.imessageSettingsMu.unlock()
-	if !h.imessageAIPending.Load() {
-		return
-	}
-	s := h.imessageSurfaceLocked()
-	if s == nil {
-		return
-	}
-	on, err := h.imessageAI(ctx)
-	if err != nil {
-		return
-	}
-	if on {
-		if err := h.imessageArchive.enable(ctx); err != nil {
-			return
-		}
-		h.setIMessageAI(ctx, s, true)
-	} else {
-		// Fail closed: flip the surface and reconcile the package registry hold before the fallible fence disable
-		// so a fence error returns with the package already stopped (the lock order imessageSettingsMu ->
-		// connectorChange.mu holds).
-		h.setIMessageAI(ctx, s, false)
-		if err := h.imessageArchive.disable(ctx); err != nil {
-			return
-		}
-	}
-	h.imessageAIPending.Store(false)
-	if on {
-		h.kbKick(imessagewire.ID, connector.ScopeChats)
-		h.kickInbox()
-	}
-}
 
 var errNotAMachine = errors.New("「信息」所在的 Mac 不在这台 Persona 服务器的电脑列表里")
 
@@ -167,9 +88,8 @@ func (h *Manager) imessageRoutes(api *http.ServeMux) {
 	// GET /api/v1/imessage: the status with the steps to fix it (Settings › Connectors › Messages), asked of the Mac
 	// now: the page is opened (or "Check again" is tapped) right after the permission was given.
 	api.HandleFunc("GET /api/v1/imessage", func(w http.ResponseWriter, r *http.Request) {
-		h.reconcileIMessageAI(r.Context())
 		lang := h.requestLang(r)
-		s := h.imessageSurface()
+		s := h.imessageStatusReader(r.Context())
 		if s == nil {
 			writeCode(w, http.StatusNotFound, "not_configured", i18n.Localize(errNoIMessageMac, lang), nil)
 			return
@@ -223,11 +143,10 @@ func (h *Manager) imessageRoutes(api *http.ServeMux) {
 				writeErr(w, http.StatusInternalServerError, err)
 				return
 			}
-			if err := h.imessageArchive.enable(ctx); err != nil {
+			if err := h.applySavedIMessageAI(ctx, s, true); err != nil {
 				writeErr(w, http.StatusServiceUnavailable, errors.New(http.StatusText(http.StatusServiceUnavailable)))
 				return
 			}
-			h.setIMessageAI(ctx, s, true)
 		} else {
 			// Flip the surface and reconcile the package hold immediately, before the fallible archive retire, the
 			// settings write and the drain wait: any failure below must leave the package stopped (fail-closed).
@@ -246,13 +165,9 @@ func (h *Manager) imessageRoutes(api *http.ServeMux) {
 				writeErrCode(w, http.StatusServiceUnavailable, "imessage_archive_pending", i18n.Err("hub-imessage.archive_pending"))
 				return
 			}
+			h.imessageAIPending.Store(false)
 		}
-		h.imessageAIPending.Store(false)
 		h.logf("imessage: 交给 Persona %v", *in.AI)
-		if *in.AI {
-			h.kbKick(imessagewire.ID, connector.ScopeChats)
-			h.kickInbox()
-		}
 		writeJSON(w, s.Detail(r.Context(), lang))
 	})
 	// DELETE /api/v1/imessage/data: what the hub kept of iMessage (the knowledge base's chats and people, inbox items),
@@ -317,15 +232,11 @@ func (h *Manager) deleteIMessage(w http.ResponseWriter, r *http.Request, archive
 		writeCode(w, http.StatusConflict, "ai_on", i18n.T(lang, "hub-imessage.ai_on"), nil)
 		return
 	}
-	// The stored choice is off; flip the surface and reconcile the package hold before the fallible fence disable
-	// so a fence failure returns 503 with the package already stopped (fail-closed).
-	h.setIMessageAI(ctx, s, false)
-	if err := h.imessageArchive.disable(ctx); err != nil {
+	if err := h.applySavedIMessageAI(ctx, s, false); err != nil {
 		h.logf("imessage: archive disable did not finish: %v", err)
 		writeErrCode(w, http.StatusServiceUnavailable, "imessage_archive_pending", i18n.Err("hub-imessage.archive_pending"))
 		return
 	}
-	h.imessageAIPending.Store(false)
 	if archiveOnly {
 		h.deleteConnectorArchive(w, r.Context(), imessagewire.ID)
 		return

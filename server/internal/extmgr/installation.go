@@ -89,13 +89,18 @@ func (slot Installation) currentRuntime() *hubExtension {
 	}
 	row, programs := slot.provider.Record, slot.host.extensions
 	runtime := programs.runtimeAt(row.ID)
-	if runtime == nil || runtime.proc == nil ||
-		!runtime.recallNotBefore.Equal(row.InstalledAt) || !runtime.recordUpdatedAt.Equal(row.UpdatedAt) ||
+	if runtime == nil || runtime.proc == nil || !runtime.recallNotBefore.Equal(row.InstalledAt) ||
 		runtime.settingsEpoch != nil && *runtime.settingsEpoch != slot.epoch ||
-		programs.reg.SettingsMoved(row.ID, slot.epoch) {
+		!runtime.matchesSettings(programs.reg, slot.provider, slot.epoch) {
 		return nil
 	}
 	return runtime
+}
+
+// Check the committed revision and reject an in-progress or superseded
+// snapshot. An installation binding also pins the epoch at process start.
+func (runtime *hubExtension) matchesSettings(reg *extension.Registry, provider *extension.Extension, epoch uint64) bool {
+	return runtime.recordUpdatedAt.Equal(provider.Record.UpdatedAt) && !reg.SettingsMoved(provider.Record.ID, epoch)
 }
 
 func (slot Installation) activeRuntime() *hubExtension {

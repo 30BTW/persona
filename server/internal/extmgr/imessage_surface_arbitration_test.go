@@ -40,6 +40,53 @@ func imessageRoutesWantNotConfigured(t *testing.T, h *Manager) {
 	}
 }
 
+type imessageSwitchStore struct {
+	*extensionStore
+	beforeDisable func()
+}
+
+func (s *imessageSwitchStore) PutExtension(ctx context.Context, row extension.Record) error {
+	if row.ID == imessagewire.ID && !row.Enabled && s.beforeDisable != nil {
+		s.beforeDisable()
+	}
+	return s.extensionStore.PutExtension(ctx, row)
+}
+
+func TestIMessageSurfaceDuringSettingsWrite(t *testing.T) {
+	needsIMessageModule(t)
+	h := newTestManager(t)
+	store := &imessageSwitchStore{extensionStore: newExtensionStore()}
+	h.store = store
+	imessageNode(t, h, imessageConnectorAnswer)
+	h.cfg.IMessage = &imessagewire.Config{Machine: "mac"}
+	startTestExtensions(t, h)
+	stopIMessageProviderOnCleanup(t, h)
+	c := requireOneIMessage(t, h)
+	if imessageMacOf(h) != "mac" || !h.imessageSharingAllowed(c) {
+		t.Fatal("expected the selected Mac to serve owner and shared reads")
+	}
+
+	// The old row still matches the running program until the write returns.
+	checked := false
+	store.beforeDisable = func() {
+		checked = true
+		h.applyIMessageHold(t.Context())
+		if h.imessageSurface() != nil || h.imessageSharingAllowed(c) || h.connectors.Enabled(imessagewire.ID) {
+			t.Error("the previous reader remained available during disable")
+		}
+	}
+	reg := h.extensions.reg
+	if err := reg.SetEnabled(t.Context(), imessagewire.ID, false, "test"); err != nil || !checked {
+		t.Fatalf("disable reached store = %t, err = %v", checked, err)
+	}
+	if err := reg.SetEnabled(t.Context(), imessagewire.ID, true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if imessageMacOf(h) != "mac" || !h.imessageSharingAllowed(requireOneIMessage(t, h)) || h.imessageSharingAllowed(c) {
+		t.Fatal("only the new revision should serve reads on the same Mac")
+	}
+}
+
 // A staged row whose replacement failed owns no connector. The previous
 // program may still occupy the slot but can no longer serve owner requests.
 func TestIMessageSurfaceArbitrationRejectedRegistration(t *testing.T) {

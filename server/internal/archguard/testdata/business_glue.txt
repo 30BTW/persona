@@ -48,7 +48,6 @@ server/internal/extmgr/imessage.go import:server/internal/imessagewire
 server/internal/extmgr/imessage_archive_fence.go import:server/internal/imessagewire
 server/internal/extmgr/imessage_extension.go import:server/internal/imessagewire
 server/internal/extmgr/imessage_provider.go import:server/internal/imessagewire
-server/internal/extmgr/imessage_surface.go import:server/internal/imessagewire
 server/internal/extmgr/inbox.go import:server/internal/imessagewire
 server/internal/extmgr/inbox_calls.go Manager.MailAttachment import:server/internal/mailwire
 server/internal/extmgr/inbox_github_mutes.go import:server/internal/githubwire
