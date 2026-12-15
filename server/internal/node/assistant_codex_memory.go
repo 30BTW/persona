@@ -58,7 +58,9 @@ func readsOnlyMemory(command, cwd, dir string) bool {
 	return touched
 }
 
-// allUnder: there are paths, and each (relative ones from cwd) is inside dir.
+// allUnder: there are paths, and each (relative ones from cwd) is inside dir. filepath.Rel answers in the system's
+// own separator: on Windows a path outside dir comes back as ..\x, which a "../" test took for one inside it and so
+// accepted Codex's edits anywhere on the memory's drive unasked (#32626).
 func allUnder(paths []string, cwd, dir string) bool {
 	if dir == "" || len(paths) == 0 {
 		return false
@@ -69,7 +71,7 @@ func allUnder(paths []string, cwd, dir string) bool {
 			p = filepath.Join(cwd, p)
 		}
 		rel, err := filepath.Rel(dir, realPath(filepath.Clean(p)))
-		if err != nil || rel == ".." || strings.HasPrefix(rel, "../") || rel == "." {
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 			return false
 		}
 	}
