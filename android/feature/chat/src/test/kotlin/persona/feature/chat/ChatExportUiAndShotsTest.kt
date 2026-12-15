@@ -254,15 +254,20 @@ class ChatExportUiAndShotsTest {
     private fun awaitExportReady() {
         rule.mainClock.advanceTimeBy(100)
         rule.waitForIdle()
+        // Robolectric only runs View.draw (and thus GraphicsLayer.record) when something draws the window, so each
+        // staging layout needs one capture, and one records all of its layers. Draw each new stage once (#32514): a
+        // Glass window draw (Liquid glass refraction rendered on the CPU) takes about 1 s under Robolectric on a
+        // Windows host, and drawing on every one of the 3-12 polls an export takes used up most of this wait.
+        val drawnStages = HashSet<Int>()
         rule.waitUntil(15_000) {
-            // Robolectric only runs View.draw (and thus GraphicsLayer.record) when a draw pass runs.
-            val stageNodes = rule.onAllNodes(
+            val stage = rule.onAllNodes(
                 androidx.compose.ui.test.hasTestTag("export-stage"),
                 useUnmergedTree = true,
-            ).fetchSemanticsNodes()
-            if (stageNodes.isNotEmpty()) {
+            ).fetchSemanticsNodes().firstOrNull()
+            if (stage != null && stage.id !in drawnStages) {
                 try {
                     rule.onNodeWithTag("chat-export-page", useUnmergedTree = true).captureToImage()
+                    drawnStages += stage.id
                 } catch (_: Throwable) {
                     // Stage unmounted or Haze skipped an intermediate Robolectric frame; retry on next tick.
                 }
