@@ -822,16 +822,28 @@ export struct AdminWorkspacePage {
           Toggle({ type: ToggleType.Switch, isOn: this.workspace.formBool('inbox_signals') })
             .enabled(!this.workspace.saving).onChange((value: boolean) => { Haptics.selection(); this.workspace.setForm('inbox_signals', value); }).id('admin.assistant.inbox_signals')
         }.width('100%').constraintSize({ minHeight: Tokens.touch })
-        Row({ space: Tokens.gap }) {
-          Text(tr('admin_interject_background')).layoutWeight(1)
-            .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
-            .minFontScale(Tokens.typeMinScale('bodyUi'))
-            .maxFontScale(Tokens.typeMaxScale('bodyUi'))
-            .lineHeight(Tokens.typeLineHeightVp('bodyUi', this.env.fontScale, this.env.isCompactSlab))
-            .fontColor(Colors.ink)
-          Toggle({ type: ToggleType.Switch, isOn: this.workspace.formBool('interject_background') })
-            .enabled(!this.workspace.saving).onChange((value: boolean) => { Haptics.selection(); this.workspace.setForm('interject_background', value); }).id('admin.assistant.interject_background')
-        }.width('100%').constraintSize({ minHeight: Tokens.touch })
+        if (Wire.has(this.workspace.assistantData, 'interject_background')) {
+          Row({ space: Tokens.gap }) {
+            Column({ space: Tokens.fine }) {
+              Text(tr('admin_interject_background'))
+                .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('bodyUi'))
+                .maxFontScale(Tokens.typeMaxScale('bodyUi'))
+                .lineHeight(Tokens.typeLineHeightVp('bodyUi', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor(Colors.ink)
+                .width('100%')
+              Text(tr('follow_up_behavior_note'))
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor(Colors.secondary)
+                .width('100%')
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+            Toggle({ type: ToggleType.Switch, isOn: this.workspace.formBool('interject_background') })
+              .enabled(!this.workspace.saving).onChange((value: boolean) => { Haptics.selection(); this.workspace.setForm('interject_background', value); }).id('admin.assistant.interject_background')
+          }.width('100%').constraintSize({ minHeight: Tokens.touch })
+        }
         Row({ space: Tokens.gap }) {
           Text(tr('admin_knowledge_topics')).layoutWeight(1)
             .fontSize(Tokens.typeSize('bodyUi', this.env.isCompactSlab))

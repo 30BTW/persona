@@ -4191,6 +4191,47 @@ export struct SettingsPage {
                 .id('appearance.next-suggestions')
             }.width('100%').constraintSize({ minHeight: Tokens.touch }).padding({ left: Tokens.page, right: Tokens.page, top: Tokens.inset, bottom: Tokens.inset })
           }
+          if (this.model.interjectBackgroundSupported) {
+            Divider().strokeWidth(Tokens.divider).color(Colors.divider).margin({ left: Tokens.page })
+            Row({ space: Tokens.inset }) {
+              Column({ space: Tokens.fine }) {
+                Text(tr('follow_up_behavior_title'))
+                  .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('cardTitle'))
+                  .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                  .fontColor(Colors.ink)
+                  .width('100%')
+                Text(tr('follow_up_behavior_note'))
+                  .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                  .minFontScale(Tokens.typeMinScale('caption'))
+                  .maxFontScale(Tokens.typeMaxScale('caption'))
+                  .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
+                  .fontColor(Colors.secondary)
+                  .width('100%')
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Select([{ value: tr('follow_up_behavior_queue') }, { value: tr('follow_up_behavior_steer') }])
+                .attributeModifier(SelectStyles.inline)
+                .selected(this.model.interjectBackground ? 1 : 0)
+                .value(tr(this.model.interjectBackground ? 'follow_up_behavior_steer' : 'follow_up_behavior_queue'))
+                .flexShrink(0)
+                .enabled(!this.model.interjectBackgroundSaving && (this.model.connected || this.model.demo))
+                .onSelect((index: number) => {
+                  const next = index === 1;
+                  if (next !== this.model.interjectBackground) {
+                    Haptics.selection();
+                    this.model.setInterjectBackground(next).then((ok: boolean) => {
+                      if (!ok && this.model.interjectBackgroundError) {
+                        toastCenter.error(this.model.interjectBackgroundError === 'follow_up_toggle_unconfirmed'
+                          ? tr('follow_up_toggle_unconfirmed')
+                          : tr('follow_up_toggle_failed').replace('{error}', this.model.interjectBackgroundError));
+                      }
+                    }).catch(() => undefined);
+                  }
+                })
+                .accessibilityText(tr('follow_up_behavior_title'))
+                .id('appearance.follow-up-behavior')
+            }.width('100%').constraintSize({ minHeight: Tokens.touch }).padding({ left: Tokens.page, right: Tokens.page, top: Tokens.inset, bottom: Tokens.inset })
+          }
           if (this.model.agentsDisplaySupported) {
             this.agentsDisplayToggle('agents_use_herdr_tab_name', 'agents_use_herdr_tab_name_hint', this.model.useHerdrTabName, this.model.agentsDisplaySaving, true, (v: boolean) => { this.model.setUseHerdrTabName(v); })
           }

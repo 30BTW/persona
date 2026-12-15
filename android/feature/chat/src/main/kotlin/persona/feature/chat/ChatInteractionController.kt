@@ -223,6 +223,7 @@ internal class ChatInteractionController(
         onFailed: () -> Unit = {},
         onCleared: (List<ChatLinkContext>) -> Unit,
         routeConflictAllowed: Boolean = false,
+        steer: Boolean? = null,
     ): Boolean {
         if (readOnly.value || !canSend.value) return false
         if (sending.value || submittedDraft.value != null) return false
@@ -243,7 +244,7 @@ internal class ChatInteractionController(
                     routeAttachmentPrompt.value = null
                     store.setRoute(key.sessionId, null)
                     send(command, draft, contexts, hasContent, ready, wireText, paneId, conversationLauncher, conversationModel,
-                        agentChat, onFailed, onCleared, routeConflictAllowed = true)
+                        agentChat, onFailed, onCleared, routeConflictAllowed = true, steer = steer)
                 }
                 return false
             }
@@ -287,7 +288,7 @@ internal class ChatInteractionController(
                         sender.sendApplyingSwitch(key, wireText, id)
                         drawerSwitch.value = null
                     } else {
-                        sender.send(key, wireText, id, null, conversationLauncher, conversationModel)
+                        sender.send(key, wireText, id, null, conversationLauncher, conversationModel, null, emptyList(), steer)
                     }
                 }
                 if (command == null) {

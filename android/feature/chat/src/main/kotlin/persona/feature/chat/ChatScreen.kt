@@ -68,6 +68,7 @@ import persona.core.domain.sort.canConfigureStoppedClaudeModes
 import persona.core.domain.sort.canContinueCodex
 import persona.core.domain.sort.canSwitchListedModes
 import persona.core.domain.sort.canInterrupt
+import persona.core.domain.sort.isBackgroundOnly
 import persona.core.domain.sort.isForegroundWorking
 import persona.core.domain.sort.canSend
 import persona.core.domain.sort.isStoppedAgent
@@ -486,6 +487,7 @@ private class ChatPageContext(
     val replyUsage: Map<String, ReplyUsageView>,
     val starredChat: StarredChatContext,
     val onQuestionReadJump: (String) -> Unit,
+    val followUpState: FollowUpModeState,
 ) {
     val key: SessionKey get() = inputs.key
     val session: Session? get() = pageSession.session
@@ -616,9 +618,39 @@ private class ChatPageContext(
         }
     }
 
+    fun followUpOptions(): persona.core.domain.FollowUpDeliveryOptions {
+        val currentSession = session
+        val backgroundEnded = pageAwait.withdrawnTail || currentSession?.isBackgroundOnly() == true ||
+            (agentChat && pageRequests.machine?.online == false)
+        val heldBackground = keptMessages.any { it.isBackgroundBlocked } ||
+            (currentSession?.undelivered?.any { it.isBackgroundBlocked } == true)
+        val cardWaits = decisionIds.isNotEmpty() ||
+            pageRequests.requests.any { it.sessionKey == key } ||
+            (currentSession?.pendingInteractions ?: 0) > 0
+        val launcher = saveables.conversationLauncher.value.takeUnless { persistModelPick }
+        val model = saveables.conversationModel.value.takeUnless { persistModelPick }
+        val next = if (!agentChat && (launcher != null || model != null)) {
+            persona.core.domain.FollowUpTurnOptions(launcher = launcher, model = model)
+        } else null
+        return persona.core.domain.FollowUpDeliveryOptions(
+            assistant = pageRequests.assistantChat,
+            interject = followUpState.steer,
+            interjectAvailable = followUpState.available,
+            backgroundEnded = backgroundEnded,
+            heldBackground = heldBackground,
+            cardWaits = cardWaits,
+            next = next,
+        )
+    }
+
     fun send(command: String? = null, onFailed: () -> Unit = {}): Boolean {
         val composer = inputs.composer
         val contexts = saveables.linkContexts.value
+        val plan = persona.core.domain.FollowUpDelivery.sendPlan(
+            session = session,
+            options = followUpOptions(),
+            controlOrEdit = command != null,
+        )
         return interactionController.send(
             command,
             draft = composer.draft, contexts = contexts, hasContent = composer.hasContent, ready = composer.ready,
@@ -630,6 +662,7 @@ private class ChatPageContext(
             onCleared = { refs ->
                 saveables.linkContexts.value = saveables.linkContexts.value.filterNot { ref -> refs.any { it.id == ref.id } }
             },
+            steer = plan.steer,
         )
     }
 
@@ -1070,6 +1103,11 @@ private fun ChatPage(inputs: ChatPageInputs) {
         persona = renderStyle == ChatRenderStyle.Assistant, hideAnswerId = liveAnswerId, catalog = chrome.actions,
     )
     val starredChat = rememberStarredChat(key, renderStyle, session, personaName, viewSnapshot.canonicalItemIds)
+    val followUpState = rememberFollowUpModeState(
+        assistantManagement = chrome.assistantManagement,
+        connection = connection,
+        managerId = session?.manager ?: pageSources.managerChoice.value.shown,
+    )
     val questionReadsActive = lifecycle == Lifecycle.State.RESUMED && !pageCovered && !readOnly && !rewindEdit.branchView.viewingHistory
     val onQuestionReadJump = rememberChatQuestionReadsEffect(
         key = key,
@@ -1111,6 +1149,7 @@ private fun ChatPage(inputs: ChatPageInputs) {
         modelActions = modelActions, pageCovered = pageCovered, pageListKeys = pageListKeys, virtualReplies = virtualReplies,
         replacement = replacement, pageLinks = pageLinks, liveAnswerId = liveAnswerId,
         replyUsage = replyUsage, starredChat = starredChat, onQuestionReadJump = onQuestionReadJump,
+        followUpState = followUpState,
     )
     actions.current = ctx
     flags.timelineFollow.value = actions.onFollowEnd
@@ -2019,8 +2058,11 @@ private fun ChatPageActiveFooter(
     val onWorkflows = remember(ctx.openBackground) {
         ctx.openBackground?.let { open -> { open(BackgroundDestination.LatestWorkflow) } }
     }
+    val composerWorking = !ctx.pageAwait.withdrawnTail && session?.isForegroundWorking == true && !(ctx.agentChat && ctx.pageRequests.machine?.online == false)
+    val followUpOpts = ctx.followUpOptions()
+    val followUpDeliveryMode = persona.core.domain.FollowUpDelivery.deliveryMode(session, followUpOpts)
     LargeWindowComposer(
-        ctx.key, composer, !ctx.pageAwait.withdrawnTail && session?.isForegroundWorking == true && !(ctx.agentChat && ctx.pageRequests.machine?.online == false),
+        ctx.key, composer, composerWorking,
         ctx.interactionController.sending.value || ctx.interactionController.submittedDraft.value != null,
         canClear = saveables.clearingPane.value == null && session?.canTypeClaudeCommands == true,
         service = inputs.composerService,
@@ -2118,6 +2160,7 @@ private fun ChatPageActiveFooter(
         onMention = { ref -> linkContexts = withMention(linkContexts, ref) },
         onMentionTask = { id -> ctx.pageRequests.tasks?.setRoute(ctx.key.sessionId, id) },
         onModel = if (claudeCommands && session.canChangeModes) ({ flags.openModes.value = true }) else null,
+        willQueue = composerWorking && followUpDeliveryMode == persona.core.domain.FollowUpDeliveryMode.Queue,
         onPermissions = if (SessionModes.offersPermissions(session)) ({ flags.openPermissions.value = true }) else null,
         loop = claudeCommands,
         imageLimits = ctx.imageLimits,

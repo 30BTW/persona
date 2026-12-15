@@ -479,6 +479,7 @@ export class AdminWorkspace {
     this.assistantData = result;
     this.syncDreamingFromAssistant(result);
     this.root?.syncNextSuggestions?.(result);
+    this.root?.syncInterjectBackground?.(result);
     if (this.page === 'conversation_options') return;
     this.setRemoteForm(Wire.payload(['machine_id', 'launcher', 'timezone', 'notes', 'main_tasks_quiet', 'agent_tasks', 'inbox_signals',
       'interject_background', 'kb_topics', 'idle_close_hours', 'archive_closed_days', 'recording_days', 'minutes_days'], [
@@ -720,6 +721,7 @@ export class AdminWorkspace {
       'kb_topics', 'idle_close_hours', 'archive_closed_days', 'recording_days', 'minutes_days'];
     for (const key of editable) {
       if (!Object.keys(form).includes(key)) continue;
+      if (key === 'interject_background' && !Wire.has(this.assistantData, 'interject_background')) continue;
       let value: Object = form[key];
       if (['idle_close_hours', 'archive_closed_days', 'recording_days', 'minutes_days'].includes(key)) {
         const number = Number(value); if (!Number.isInteger(number)) { this.error = 'admin_invalid_number'; return false; }
@@ -736,6 +738,7 @@ export class AdminWorkspace {
     if (!result) return false;
     if (!this.admits(snapshot)) return true;
     this.assistantData = result;
+    this.root?.syncInterjectBackground?.(result);
     if (sentRevision !== this.draftRevision) return true;
     this.draftDirty = false; this.setRemoteForm(Wire.payload(['machine_id', 'launcher', 'timezone', 'notes', 'main_tasks_quiet', 'agent_tasks',
       'inbox_signals', 'interject_background', 'kb_topics', 'idle_close_hours', 'archive_closed_days', 'recording_days', 'minutes_days'], [

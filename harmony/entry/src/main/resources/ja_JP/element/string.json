@@ -3446,7 +3446,7 @@
     },
     {
       "name": "admin_interject_background",
-      "value": "バックグラウンドでの割り込みを許可"
+      "value": "返信中のフォローアップメッセージ"
     },
     {
       "name": "admin_knowledge_topics",
@@ -13755,6 +13755,30 @@
     {
       "name": "personal_agent_image_load",
       "value": "{host} から画像を読み込む"
+    },
+    {
+      "name": "follow_up_behavior_title",
+      "value": "返信中のフォローアップメッセージ"
+    },
+    {
+      "name": "follow_up_behavior_queue",
+      "value": "順番待ち（既定）"
+    },
+    {
+      "name": "follow_up_behavior_steer",
+      "value": "すぐ送信（即時介入）"
+    },
+    {
+      "name": "follow_up_behavior_note",
+      "value": "アシスタントとエージェントの両方に適用され、返信中に追加のメッセージを送ったときの動作を決めます。「順番待ち」は現在の返信が終わるまで待機します（いつでも「今すぐ送信」できます）。「すぐ送信」は対応していれば返信中にそのまま届け、非対応の場合は現在の返信を止めて送信します。確認待ちのカードがあるときは常に順番待ちになります。"
+    },
+    {
+      "name": "follow_up_toggle_failed",
+      "value": "返信中の送信設定を更新できませんでした：{error}"
+    },
+    {
+      "name": "follow_up_toggle_unconfirmed",
+      "value": "サーバーで変更を確認できませんでした。"
     }
   ]
 }

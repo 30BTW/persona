@@ -123,6 +123,8 @@ fun ChatComposer(
     covered: Boolean = false,
     /** Optional module-contributed trailing action (e.g. voice call on the new-conversation composer). */
     trailingAction: persona.core.moduleapi.ComposerStarterAction? = null,
+    /** Whether sending right now will queue behind an active turn (controls queue placeholder and caption). */
+    willQueue: Boolean = working,
 ) {
     val context = LocalContext.current
     val currentImageLimits by rememberUpdatedState(imageLimits)
@@ -621,7 +623,7 @@ fun ChatComposer(
                 modeHint = modeHint,
                 onPermissions = onPermissions,
                 accessory = accessory,
-                working = working,
+                working = willQueue,
                 hasContent = hasContent,
                 slashItems = slashItems,
                 slashSkills = autocomplete.slashSkills,
@@ -647,7 +649,7 @@ fun ChatComposer(
                 blocked = blockedLabel != null,
                 offersExpand = tools.expandInField,
                 growLines = growLines,
-                placeholder = if (working && enabled && !homeAssistant) stringResource(R.string.chat_composer_placeholder_working) else composerPlaceholder,
+                placeholder = if (willQueue && enabled && !homeAssistant) stringResource(R.string.chat_composer_placeholder_working) else composerPlaceholder,
                 placeholderMaxLines = if (wrapPlaceholder) growLines else if (compactShell) 1 else 2,
                 adaptiveProbePage = adaptiveProbePage,
                 focusRequester = focusRequester,

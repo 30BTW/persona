@@ -3446,7 +3446,7 @@
     },
     {
       "name": "admin_interject_background",
-      "value": "允许在后台主动介入"
+      "value": "回复时的后续消息"
     },
     {
       "name": "admin_knowledge_topics",
@@ -13755,6 +13755,30 @@
     {
       "name": "personal_agent_image_load",
       "value": "从 {host} 加载图片"
+    },
+    {
+      "name": "follow_up_behavior_title",
+      "value": "回复时的后续消息"
+    },
+    {
+      "name": "follow_up_behavior_queue",
+      "value": "排队等待（默认）"
+    },
+    {
+      "name": "follow_up_behavior_steer",
+      "value": "立即发送（强制介入）"
+    },
+    {
+      "name": "follow_up_behavior_note",
+      "value": "同时适用于助手与 Agent，决定在回复过程中发送后续消息的处理方式。选择「排队等待」会等当前回复完成后再处理（仍可随时点「立即发送」）；选择「立即发送」会在支持时直接切入当前回复，否则先停止当前回复再发送新消息。等待你确认的卡片消息始终保持排队。"
+    },
+    {
+      "name": "follow_up_toggle_failed",
+      "value": "无法更新回复时发送方式：{error}"
+    },
+    {
+      "name": "follow_up_toggle_unconfirmed",
+      "value": "服务器未能确认该更改。"
     }
   ]
 }

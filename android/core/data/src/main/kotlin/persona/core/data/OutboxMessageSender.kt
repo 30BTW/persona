@@ -237,11 +237,16 @@ class OutboxMessageSender(
     override suspend fun send(
         session: SessionKey, text: String, clientMessageId: String, clearDraft: String?, launcher: String?, model: String?,
         via: String?, images: List<ImagePayload>,
+    ) = send(session, text, clientMessageId, clearDraft, launcher, model, via, images, null)
+
+    override suspend fun send(
+        session: SessionKey, text: String, clientMessageId: String, clearDraft: String?, launcher: String?, model: String?,
+        via: String?, images: List<ImagePayload>, steer: Boolean?,
     ) {
         val normalizedImages = images.map { ImagePayload(mime = it.mime.ifBlank { "image/png" }, data = it.data) }
         if (normalizedImages.isNotEmpty()) inlineImages[clientMessageId] = normalizedImages
         try {
-            enqueue(OutboxEntry(clientMessageId, session, text, clearDraft, createdAt = now(), launcher = launcher, model = model, via = via))
+            enqueue(OutboxEntry(clientMessageId, session, text, clearDraft, createdAt = now(), launcher = launcher, model = model, via = via, steer = steer))
         } catch (error: Throwable) {
             inlineImages.remove(clientMessageId)
             throw error
@@ -944,7 +949,9 @@ class OutboxMessageSender(
             receiptState.preparing(entry.session, id, entry.mainTarget, entry.operationId)
             scheduleSendGrace(graceRemaining)
         }
-        if (moved && (state in settled || state in hidden)) inlineImages.remove(id)
+        if (moved && (state in settled || state in hidden)) {
+            inlineImages.remove(id)
+        }
         if (moved && state == OutboxState.WaitingForNetwork) stall(id, error) else unstall(id)
         return Settlement(state, publish, moved)
     }
@@ -1043,6 +1050,7 @@ class OutboxMessageSender(
         hubScope, entry.session, entry.text, entry.clientMessageId, entry.clearDraft,
         opId = entry.operationId, launcher = entry.launcher, model = entry.model, applySwitch = entry.applySwitch, via = entry.via,
         images = inlineImages[entry.clientMessageId].orEmpty(),
+        steer = entry.steer,
     )
 
     private sealed interface MainTarget {

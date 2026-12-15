@@ -3446,7 +3446,7 @@
     },
     {
       "name": "admin_interject_background",
-      "value": "Allow background interjections"
+      "value": "Follow-up messages while replying"
     },
     {
       "name": "admin_knowledge_topics",
@@ -13755,6 +13755,30 @@
     {
       "name": "personal_agent_image_load",
       "value": "Load image from {host}"
+    },
+    {
+      "name": "follow_up_behavior_title",
+      "value": "Follow-up messages while replying"
+    },
+    {
+      "name": "follow_up_behavior_queue",
+      "value": "Queue (default)"
+    },
+    {
+      "name": "follow_up_behavior_steer",
+      "value": "Steer (send immediately)"
+    },
+    {
+      "name": "follow_up_behavior_note",
+      "value": "Applies to both Assistant and Agents when you send a follow-up while a reply is in progress. Queue waits until the current reply finishes (you can still choose Send now). Steer guides the active reply right away when supported, or stops the current reply and sends your new message. Messages waiting on your approval always stay queued."
+    },
+    {
+      "name": "follow_up_toggle_failed",
+      "value": "Could not update follow-up mode: {error}"
+    },
+    {
+      "name": "follow_up_toggle_unconfirmed",
+      "value": "Server did not confirm the change."
     }
   ]
 }
