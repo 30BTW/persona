@@ -1,7 +1,10 @@
 package persona.module.knowledge.recording
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -12,9 +15,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import persona.core.contracts.api.KnowledgeRepository
 import persona.core.moduleapi.AudioBroker
 import persona.core.moduleapi.AudioUse
 import java.io.File
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MeetingRecorderControllerTest {
@@ -145,6 +150,61 @@ class MeetingRecorderControllerTest {
         assertTrue(repoHub2.audioCalls.isEmpty())
         assertTrue(repoHub2.deleteCalls.isEmpty())
         assertEquals("hub-1", storage.read(offlineId)!!.hubId)
+    }
+
+    @Test fun sameScopeConnectionUpdateResumesSyncImmediatelyAfterTransientFailure() = runTest {
+        var nowMs = 1_765_800_200_000L
+        val storage = RecordingStorage(temp.newFolder("ctrl-same-scope-reconnect"), nowMillis = { nowMs })
+        val capture = FakeCaptureEngine()
+        val recId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+        val repo1 = FakeRecordingRepository(hubId = "hub-1").apply {
+            putErrorForId[recId] = IOException("stale route")
+        }
+        val connectionFlow = MutableStateFlow<KnowledgeRepository?>(repo1)
+        val ioDisp = StandardTestDispatcher(testScheduler)
+
+        val controller = MeetingRecorderController(
+            storage = storage,
+            captureEngine = capture,
+            scope = backgroundScope,
+            repositoryProvider = { connectionFlow.value },
+            audioFocusProvider = { null },
+            assistantIdProvider = { "assistant-a" },
+            ioDispatcher = ioDisp,
+            nowMillis = { nowMs },
+            uuidProvider = { recId },
+        )
+
+        val collectorJob = backgroundScope.launch {
+            connectionFlow.collect { repo ->
+                val nextScope = repo?.let { RecordingScope(it.scope.hubId, "assistant-a") }
+                controller.onConnectionUpdated(nextScope)
+            }
+        }
+        runCurrent()
+
+        assertTrue(controller.startRecording(languageTag = "en-US"))
+        nowMs += 10_000L
+        capture.emitSegment(index = 0, startSeconds = 0.0, durationSeconds = 10.0)
+        controller.stopRecording()
+        runCurrent()
+
+        assertEquals(MeetingRecordingPhase.Completed, controller.state.value.phase)
+        assertFalse(controller.state.value.completedSynced)
+        assertEquals(RecordingSyncStatus.WaitingRetry, controller.state.value.syncStatus)
+
+        // Emit a new repository instance for the same (hub-1, assistant-a) scope before the 5 s backoff expires.
+        advanceTimeBy(500L)
+        val repo2 = FakeRecordingRepository(hubId = "hub-1")
+        connectionFlow.value = repo2
+        runCurrent()
+
+        assertTrue(controller.state.value.completedSynced)
+        assertEquals(RecordingSyncStatus.Synced, controller.state.value.syncStatus)
+        assertTrue(controller.state.value.localPending.isEmpty())
+        assertTrue(repo2.putCalls.any { it.first == recId && it.second.complete })
+        assertEquals(listOf(0.0), repo2.audioCalls.map { it.second })
+        collectorJob.cancel()
     }
 
     @Test fun audioFocusCollisionRefusesStartAndPreemptionStopsCleanly() = runTest {

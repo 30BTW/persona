@@ -77,24 +77,49 @@ internal class RecordingSyncEngine(
 
     /** Called whenever paired hub or selected assistant changes: resets per-scope transient state and cancels old-scope work. */
     fun onScopeChanged(newScope: RecordingScope?) {
+        applyScopeUpdate(newScope, retriggerOnSameScope = false)
+    }
+
+    /**
+     * Called when [persona.core.contracts.api.KnowledgeConnection] emits a repository update, including same-scope
+     * reconnects or route switches that construct a new [KnowledgeRepository] instance for the same `(hubId, assistantId)`.
+     */
+    fun onConnectionUpdated(newScope: RecordingScope?) {
+        applyScopeUpdate(newScope, retriggerOnSameScope = true)
+    }
+
+    private fun applyScopeUpdate(newScope: RecordingScope?, retriggerOnSameScope: Boolean) {
         val oldWorker: Job?
         val wake: CompletableDeferred<Unit>?
+        var shouldRetriggerSameScope = false
         synchronized(stateLock) {
-            if (activeScope == newScope) return
-            activeScope = newScope
-            lastReconcileAtMs = null
-            automaticRetryPaused = false
-            failures = 0
-            rerunRequested = false
-            forceReconcileNext = false
-            wake = backoffWake
-            backoffWake = null
-            oldWorker = worker
-            worker = null
+            if (activeScope == newScope) {
+                if (!retriggerOnSameScope || newScope == null) return
+                failures = 0
+                shouldRetriggerSameScope = true
+                oldWorker = null
+                wake = null
+            } else {
+                activeScope = newScope
+                lastReconcileAtMs = null
+                automaticRetryPaused = false
+                failures = 0
+                rerunRequested = false
+                forceReconcileNext = false
+                wake = backoffWake
+                backoffWake = null
+                oldWorker = worker
+                worker = null
+            }
+        }
+        if (shouldRetriggerSameScope) {
+            scheduleSync(manual = false)
+            return
         }
         wake?.complete(Unit)
         oldWorker?.cancel()
         if (newScope != null && newScope.hubId.isNotBlank()) {
+            storage.migrateLegacySyncState(newScope)
             storage.claimUnscopedRecordings(newScope)
         }
         val store = newScope?.let { storage.readSyncState(it) } ?: RecordingSyncStoreState()
@@ -229,6 +254,7 @@ internal class RecordingSyncEngine(
 
         if (!isSameContext(repository, targetScope)) return@withLock false
         if (targetScope.hubId.isNotBlank()) {
+            storage.migrateLegacySyncState(targetScope)
             storage.claimUnscopedRecordings(targetScope)
         }
 
@@ -318,23 +344,29 @@ internal class RecordingSyncEngine(
                     if (!runAgain) break
                     continue
                 }
-                val shouldBreak = synchronized(stateLock) {
-                    automaticRetryPaused || repositoryProvider() == null
+                var shouldBreak = false
+                var rerunNow = false
+                var backoff = 0L
+                var wake: CompletableDeferred<Unit>? = null
+                synchronized(stateLock) {
+                    when {
+                        automaticRetryPaused || repositoryProvider() == null -> shouldBreak = true
+                        rerunRequested -> rerunNow = true
+                        else -> {
+                            failures += 1
+                            backoff = computeBackoffMillis(failures)
+                            wake = CompletableDeferred<Unit>().also { backoffWake = it }
+                        }
+                    }
                 }
                 if (shouldBreak) break
-
-                val (backoff, wake) = synchronized(stateLock) {
-                    failures += 1
-                    val ms = computeBackoffMillis(failures)
-                    val deferred = CompletableDeferred<Unit>()
-                    backoffWake = deferred
-                    ms to deferred
-                }
+                if (rerunNow) continue
+                val wakeSignal = wake ?: continue
                 _snapshot.update { it.copy(status = RecordingSyncStatus.WaitingRetry, uploadingId = null) }
-                // Wakes immediately if scheduleSync() / onForeground() / onScopeChanged() completes `wake`.
-                withTimeoutOrNull(backoff) { wake.await() }
+                // Wakes immediately if scheduleSync() / onForeground() / onScopeChanged() / onConnectionUpdated() completes `wakeSignal`.
+                withTimeoutOrNull(backoff) { wakeSignal.await() }
                 synchronized(stateLock) {
-                    if (backoffWake === wake) backoffWake = null
+                    if (backoffWake === wakeSignal) backoffWake = null
                 }
             }
         } finally {
@@ -363,6 +395,7 @@ internal class RecordingSyncEngine(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                if (!isSameContext(repository, targetScope)) return false
                 val failure = error as? HubCodedFailure
                 if (failure?.status == 404) {
                     // Per docs/apple/recording.md: DELETE 404 does not confirm deletion; keep pending.
@@ -385,6 +418,7 @@ internal class RecordingSyncEngine(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            if (!isSameContext(repository, targetScope)) return false
             val pause = classifyPause(error)
             if (pause != null) {
                 enterPause(pause)
@@ -528,6 +562,7 @@ internal class RecordingSyncEngine(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
+                        if (!isSameContext(repository, targetScope)) return SyncRecordResult.TransientFailure
                         val failure = error as? HubCodedFailure
                         when {
                             failure?.status == 410 || failure?.code == "recording_deleted" -> {
@@ -639,6 +674,7 @@ internal class RecordingSyncEngine(
         )
         return try {
             val response = repository.putRecording(record.id, request)
+            if (!isSameContext(repository, targetScope)) return PutOutcome.Transient
             when (response.status) {
                 RecordingPutStatus.Expired -> {
                     markExpired(targetScope, record.id)
@@ -696,6 +732,7 @@ internal class RecordingSyncEngine(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            if (!isSameContext(repository, targetScope)) return PutOutcome.Transient
             val failure = error as? HubCodedFailure
             when {
                 failure?.status == 410 || failure?.code == "recording_deleted" -> {

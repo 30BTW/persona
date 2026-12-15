@@ -30,6 +30,8 @@ internal class RecordingStorage(
     private fun syncFileFor(scope: RecordingScope): File =
         File(File(File(rootDir, SCOPES_DIR), scope.storageKey), SYNC_FILE)
 
+    private fun legacySyncFile(): File = File(rootDir, SYNC_FILE)
+
     fun recordingDir(id: String): File {
         require(isSafeRecordingId(id)) { "Unsafe recording id: $id" }
         return File(rootDir, id).also { it.mkdirs() }
@@ -100,14 +102,55 @@ internal class RecordingStorage(
         if (file.exists()) file.delete()
     }
 
+    /**
+     * One-time idempotent migration of `pendingDeletes` from the pre-scope global `recordings/sync.json`
+     * into [targetScope]'s scoped `sync.json`. Merges without overwriting existing scoped state, removes
+     * the legacy file once persisted (or cleans it up if corrupt), and never migrates onto a blank hubId.
+     */
+    fun migrateLegacySyncState(targetScope: RecordingScope): Boolean = synchronized(lock) {
+        migrateLegacySyncStateLocked(targetScope)
+    }
+
     fun readSyncState(scope: RecordingScope): RecordingSyncStoreState = synchronized(lock) {
-        val file = syncFileFor(scope)
-        if (!file.exists()) return@synchronized RecordingSyncStoreState()
-        runCatching { JsonCodec.decodeFromString(RecordingSyncStoreState.serializer(), file.readText()) }
-            .getOrElse { RecordingSyncStoreState() }
+        if (scope.hubId.isNotBlank()) {
+            migrateLegacySyncStateLocked(scope)
+        }
+        readSyncStateRawLocked(scope)
     }
 
     fun saveSyncState(scope: RecordingScope, state: RecordingSyncStoreState) = synchronized(lock) {
+        saveSyncStateLocked(scope, state)
+    }
+
+    private fun migrateLegacySyncStateLocked(targetScope: RecordingScope): Boolean {
+        if (targetScope.hubId.isBlank()) return false
+        val legacyFile = legacySyncFile()
+        if (!legacyFile.exists()) return false
+        val legacyState = try {
+            JsonCodec.decodeFromString(RecordingSyncStoreState.serializer(), legacyFile.readText())
+        } catch (_: Exception) {
+            // Corrupt or unreadable legacy sync.json: delete safely so subsequent reads do not fail repeatedly.
+            legacyFile.delete()
+            return false
+        }
+        val legacyDeletes = legacyState.pendingDeletes.filter { it.isNotBlank() }.toSet()
+        if (legacyDeletes.isNotEmpty()) {
+            val current = readSyncStateRawLocked(targetScope)
+            val merged = current.copy(pendingDeletes = current.pendingDeletes + legacyDeletes)
+            saveSyncStateLocked(targetScope, merged)
+        }
+        legacyFile.delete()
+        return legacyDeletes.isNotEmpty()
+    }
+
+    private fun readSyncStateRawLocked(scope: RecordingScope): RecordingSyncStoreState {
+        val file = syncFileFor(scope)
+        if (!file.exists()) return RecordingSyncStoreState()
+        return runCatching { JsonCodec.decodeFromString(RecordingSyncStoreState.serializer(), file.readText()) }
+            .getOrElse { RecordingSyncStoreState() }
+    }
+
+    private fun saveSyncStateLocked(scope: RecordingScope, state: RecordingSyncStoreState) {
         val file = syncFileFor(scope)
         file.parentFile?.mkdirs()
         writeAtomically(file, JsonCodec.encodeToString(RecordingSyncStoreState.serializer(), state))

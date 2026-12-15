@@ -136,6 +136,22 @@ internal class MeetingRecorderController(
             lastKnownHubId = newScope.hubId
         }
         syncEngine.onScopeChanged(newScope)
+        refreshScopeState(newScope)
+    }
+
+    /**
+     * Notifies controller & sync engine that [KnowledgeConnection] emitted a repository update
+     * (either switching scope or rebuilding [KnowledgeRepository] for the same scope after reconnect/route switch).
+     */
+    fun onConnectionUpdated(newScope: RecordingScope?) {
+        if (newScope != null && newScope.hubId.isNotBlank()) {
+            lastKnownHubId = newScope.hubId
+        }
+        syncEngine.onConnectionUpdated(newScope)
+        refreshScopeState(newScope)
+    }
+
+    private fun refreshScopeState(newScope: RecordingScope?) {
         // Clear completed banner if it belonged to another hub/assistant scope.
         _state.update { current ->
             val completedRec = current.completedRecordingId?.let { storage.read(it) }
@@ -608,7 +624,7 @@ internal object MeetingRecorderRuntime {
             connectionObserverJob = scope.launch {
                 connection.current.collect { repo ->
                     val nextScope = repo?.let { RecordingScope(it.scope.hubId, currentAssistantId) }
-                    ctrl.onScopeChanged(nextScope)
+                    ctrl.onConnectionUpdated(nextScope)
                 }
             }
         }

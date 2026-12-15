@@ -1,5 +1,6 @@
 package persona.module.knowledge.recording
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -13,6 +14,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import persona.core.contracts.HubScope
+import persona.core.contracts.JsonCodec
 import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.KnowledgeDetail
 import persona.core.contracts.api.KnowledgeHit
@@ -449,6 +451,203 @@ class RecordingStorageAndSyncTest {
         assertEquals(600_000L, engine.computeBackoffMillis(10))
     }
 
+    @Test fun sameScopeReconnectWakesBackoffAndRespectsManualPauseSemantics() = runTest {
+        val storage = RecordingStorage(temp.newFolder("sync-same-scope-backoff"))
+        val id = "91919191-9191-4919-8919-919191919191"
+        val scopeA = RecordingScope("hub-a", "a1")
+        storage.save(
+            LocalRecordingRecord(
+                id = id,
+                hubId = "hub-a",
+                assistantId = "a1",
+                startedAtIso = "2026-12-15T10:00:00Z",
+                durationSeconds = 20.0,
+                revision = 10L,
+                active = false,
+                complete = true,
+            ),
+        )
+
+        val repo1 = FakeRecordingRepository(hubId = "hub-a").apply {
+            putErrorForId[id] = IOException("route down")
+        }
+        val repo2 = FakeRecordingRepository(hubId = "hub-a")
+        var activeRepo: KnowledgeRepository = repo1
+
+        val engine = RecordingSyncEngine(
+            storage = storage,
+            scope = backgroundScope,
+            repositoryProvider = { activeRepo },
+            assistantIdProvider = { "a1" },
+            baseBackoffMillis = 60_000L,
+            maxBackoffMillis = 600_000L,
+        )
+
+        engine.onConnectionUpdated(scopeA)
+        runCurrent()
+        assertEquals(RecordingSyncStatus.WaitingRetry, engine.snapshot.value.status)
+        assertTrue(repo1.putCalls.isEmpty())
+
+        // Only 1 second later (far earlier than the 60 s backoff), connection rebuilds a fresh repo for the same scope.
+        advanceTimeBy(1_000L)
+        activeRepo = repo2
+        engine.onConnectionUpdated(scopeA)
+        runCurrent()
+        assertEquals(RecordingSyncStatus.Synced, engine.snapshot.value.status)
+        assertTrue(repo2.putCalls.any { it.first == id && it.second.complete })
+
+        // Same-scope non-manual reconnect must keep automaticRetryPaused intact when paused for a persistent reason.
+        val pausedId = "92929292-9292-4929-8929-929292929292"
+        storage.save(
+            LocalRecordingRecord(
+                id = pausedId,
+                hubId = "hub-a",
+                assistantId = "a1",
+                startedAtIso = "2026-12-15T10:05:00Z",
+                durationSeconds = 10.0,
+                revision = 10L,
+                active = false,
+                complete = true,
+            ),
+        )
+        repo2.putErrorForId[pausedId] = codedFailure(403, "kb_read_only")
+        engine.scheduleSync(manual = true)
+        runCurrent()
+        assertEquals(RecordingSyncStatus.Paused, engine.snapshot.value.status)
+        assertEquals(RecordingSyncPauseReason.KbReadOnly, engine.snapshot.value.pauseReason)
+
+        val repo3 = FakeRecordingRepository(hubId = "hub-a")
+        activeRepo = repo3
+        engine.onConnectionUpdated(scopeA)
+        runCurrent()
+        assertEquals(RecordingSyncStatus.Paused, engine.snapshot.value.status)
+        assertTrue(repo3.putCalls.isEmpty())
+    }
+
+    @Test fun sameScopeReconnectDuringInFlightPassRetriesImmediatelyWithoutBackoff() = runTest {
+        val storage = RecordingStorage(temp.newFolder("sync-inflight-abort"))
+        val id = "93939393-9393-4939-8939-939393939393"
+        val scopeA = RecordingScope("hub-a", "a1")
+        storage.save(
+            LocalRecordingRecord(
+                id = id,
+                hubId = "hub-a",
+                assistantId = "a1",
+                startedAtIso = "2026-12-15T10:00:00Z",
+                durationSeconds = 15.0,
+                revision = 10L,
+                active = false,
+                complete = true,
+            ),
+        )
+
+        val putEntered = CompletableDeferred<Unit>()
+        val putRelease = CompletableDeferred<Unit>()
+        val repo1 = FakeRecordingRepository(hubId = "hub-a").apply {
+            onPutEnter = {
+                putEntered.complete(Unit)
+                putRelease.await()
+            }
+        }
+        val repo2 = FakeRecordingRepository(hubId = "hub-a")
+        var activeRepo: KnowledgeRepository = repo1
+
+        val engine = RecordingSyncEngine(
+            storage = storage,
+            scope = backgroundScope,
+            repositoryProvider = { activeRepo },
+            assistantIdProvider = { "a1" },
+            baseBackoffMillis = 60_000L,
+            maxBackoffMillis = 600_000L,
+        )
+
+        engine.onConnectionUpdated(scopeA)
+        runCurrent()
+        assertTrue("repo1 putRecording should be suspended in flight", putEntered.isCompleted)
+
+        // Replace repo1 with a new repo2 for the same scope while repo1 is still suspended in flight.
+        activeRepo = repo2
+        engine.onConnectionUpdated(scopeA)
+
+        // Release repo1 -> isSameContext aborts the stale pass, and runLoop immediately retries on repo2 with zero backoff.
+        putRelease.complete(Unit)
+        runCurrent()
+        assertEquals(0L, testScheduler.currentTime)
+        assertEquals(RecordingSyncStatus.Synced, engine.snapshot.value.status)
+        assertTrue(repo2.putCalls.any { it.first == id && it.second.complete })
+    }
+
+    @Test fun legacyGlobalSyncJsonMigratesPendingDeletesOnceIdempotentlyAndHandlesCorruptJson() = runTest {
+        val rootDir = temp.newFolder("sync-legacy-migration")
+        val storage = RecordingStorage(rootDir)
+        val scopeA = RecordingScope("hub-a", "a1")
+        val scopeB = RecordingScope("hub-b", "a1")
+        val legacyFile = File(rootDir, "sync.json")
+
+        // Pre-seed scoped state on scopeA to verify migration merges without overwriting existing fields.
+        storage.saveSyncState(
+            scopeA,
+            RecordingSyncStoreState(
+                syncedRevisions = mapOf("rec-existing" to 42L),
+                syncedCompleteIds = setOf("rec-existing"),
+                pendingDeletes = setOf("rec-existing-del"),
+            ),
+        )
+        // Pre-seed legacy global recordings/sync.json with pendingDeletes.
+        legacyFile.writeText(
+            JsonCodec.encodeToString(
+                RecordingSyncStoreState.serializer(),
+                RecordingSyncStoreState(
+                    syncedRevisions = mapOf("rec-legacy-stale" to 99L),
+                    pendingDeletes = setOf("rec-legacy-1", "rec-existing-del"),
+                ),
+            ),
+        )
+
+        // Reading a blank hubId scope must NOT migrate or remove the legacy file.
+        assertTrue(storage.readSyncState(RecordingScope("", "")).pendingDeletes.isEmpty())
+        assertTrue(legacyFile.exists())
+
+        val repoA = FakeRecordingRepository(hubId = "hub-a")
+        val repoB = FakeRecordingRepository(hubId = "hub-b")
+        var activeRepo: KnowledgeRepository = repoA
+
+        val engine = RecordingSyncEngine(
+            storage = storage,
+            scope = backgroundScope,
+            repositoryProvider = { activeRepo },
+            assistantIdProvider = { "a1" },
+        )
+
+        // First valid scope migrates pendingDeletes, deletes legacy sync.json, preserves existing state, and issues DELETE.
+        engine.onConnectionUpdated(scopeA)
+        runCurrent()
+        assertFalse("Legacy sync.json must be deleted after migration", legacyFile.exists())
+        assertTrue(repoA.deleteCalls.containsAll(listOf("rec-legacy-1", "rec-existing-del")))
+        assertEquals(2, repoA.deleteCalls.size)
+
+        val afterA = storage.readSyncState(scopeA)
+        assertEquals(42L, afterA.syncedRevisions["rec-existing"])
+        assertTrue("rec-existing" in afterA.syncedCompleteIds)
+        assertNull(afterA.syncedRevisions["rec-legacy-stale"])
+        assertTrue(afterA.pendingDeletes.isEmpty())
+
+        // Switching to a second scope must NOT re-migrate or send any legacy delete to hub-b.
+        activeRepo = repoB
+        engine.onConnectionUpdated(scopeB)
+        runCurrent()
+        assertTrue(repoB.deleteCalls.isEmpty())
+        assertTrue(storage.readSyncState(scopeB).pendingDeletes.isEmpty())
+
+        // Corrupt legacy sync.json must be cleaned up safely without crashing or clobbering existing scoped state.
+        legacyFile.writeText("{not-valid-json")
+        assertFalse(storage.migrateLegacySyncState(scopeA))
+        assertFalse("Corrupt legacy sync.json should be removed", legacyFile.exists())
+        val afterCorrupt = storage.readSyncState(scopeA)
+        assertEquals(42L, afterCorrupt.syncedRevisions["rec-existing"])
+        assertTrue("rec-existing" in afterCorrupt.syncedCompleteIds)
+    }
+
     private fun codedFailure(statusCode: Int, errorCode: String): IOException =
         object : IOException("HTTP $statusCode $errorCode"), HubCodedFailure {
             override val status: Int = statusCode
@@ -467,12 +666,14 @@ internal class FakeRecordingRepository(hubId: String = "test") : KnowledgeReposi
     var hubStopNext: Boolean = false
     var failAudioAttemptsRemaining: Int = 0
     var reconcileResponse = RecordingSyncStateResponse()
+    var onPutEnter: (suspend () -> Unit)? = null
 
     override suspend fun list(kind: KnowledgeKind, tag: String?) = KnowledgeList()
     override suspend fun detail(kind: KnowledgeKind, id: String) = KnowledgeDetail(kind.wire, id, "data/$id")
     override suspend fun search(query: String): List<KnowledgeHit> = emptyList()
 
     override suspend fun putRecording(id: String, upload: RecordingUploadRequest): RecordingPutResponse {
+        onPutEnter?.invoke()
         putErrorForId[id]?.let { throw it }
         putCalls += id to upload
         return RecordingPutResponse(
