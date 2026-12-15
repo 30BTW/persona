@@ -141,9 +141,22 @@ func (s *Component) recordTerminalOutcome(key terminalCooldownKey, isProbe bool,
 	if ai.IsModelUnavailable(err) {
 		if isProbe {
 			s.terminalCooldown.RecordProbe(key, token, false)
-		} else {
-			s.terminalCooldown.Trip(key)
-			s.host.Logf("terminal_cooldown trip provider=%q model=%q cooldown=%s", key.Provider, key.Model, s.terminalCooldown.term())
+			return
+		}
+		cfg := s.terminalCooldownSnapshot(context.Background())
+		if !cfg.Enabled || !terminalCooldownTriggerAllowed(err, cfg.Match) {
+			// The switch is off or the wording is below the strict bar: keep the classifier result for every
+			// other caller but do not open the model-wide cooldown.
+			s.host.Logf("terminal_cooldown skip trigger provider=%q model=%q match=%s enabled=%t reason=%q",
+				key.Provider, key.Model, cfg.Match, cfg.Enabled, terminalCooldownReason(err))
+			return
+		}
+		startedPeriod := s.terminalCooldown.Trip(key)
+		s.host.Logf("terminal_cooldown trip provider=%q model=%q cooldown=%s match=%s", key.Provider, key.Model, cfg.Duration, cfg.Match)
+		if startedPeriod && cfg.Notify {
+			// The call-result hook has no request context; notifications are detached best-effort delivery and
+			// must not depend on the finished call's lifetime.
+			s.notifyTerminalCooldown(context.Background(), key, cfg.Duration, err)
 		}
 		return
 	}

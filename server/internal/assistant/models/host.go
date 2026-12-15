@@ -191,7 +191,7 @@ type Component struct {
 	terminalCooldown   terminalCooldownBook
 	terminalCfgMu      sync.Mutex
 	terminalCfgAt      time.Time
-	terminalCfgDur     time.Duration
+	terminalCfg        terminalCooldownConfig
 	poolPort           PurposePoolPort
 	refPrices          referencePrices
 	tierRank           tierRanker

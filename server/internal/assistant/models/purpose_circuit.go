@@ -767,6 +767,9 @@ func (e *terminalCooldownError) Unwrap() []error {
 func (b *terminalCooldownBook) CooldownError(key terminalCooldownKey) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.disabled {
+		return nil
+	}
 	e := b.entries[key]
 	if e == nil {
 		return nil

@@ -31,6 +31,9 @@ func (h *infoCoolModelsHost) Store() platform.Store                         { re
 func (h *infoCoolModelsHost) Hello(ctx context.Context) assistantwire.Hello { return h.base.Hello(ctx) }
 func (h *infoCoolModelsHost) Lang(ctx context.Context) i18n.Lang            { return h.base.Lang(ctx) }
 func (h *infoCoolModelsHost) Logf(format string, args ...any)               { h.base.Logf(format, args...) }
+func (h *infoCoolModelsHost) Push(ctx context.Context, n assistantwire.Notification) {
+	h.base.Push(ctx, n)
+}
 func (h *infoCoolModelsHost) Settings(context.Context) models.SettingsView {
 	return models.SettingsView{} // no configured fallback candidates: the cooldown must fail fast
 }

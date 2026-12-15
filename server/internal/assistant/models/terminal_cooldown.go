@@ -60,6 +60,10 @@ type terminalCooldownBook struct {
 	Cooldown time.Duration
 	// ProbeTimeout bounds an in-flight half-open probe before another may be admitted.
 	ProbeTimeout time.Duration
+	// disabled gates both new trips and the routing decision. The zero value means enabled so a bare book keeps
+	// the shipped behavior; SetEnabled(false) drops open entries so turning the switch off releases cooling pairs at
+	// once.
+	disabled bool
 }
 
 func (b *terminalCooldownBook) clock() time.Time {
@@ -81,6 +85,37 @@ func (b *terminalCooldownBook) SetCooldown(d time.Duration) {
 	b.mu.Lock()
 	b.Cooldown = d
 	b.mu.Unlock()
+}
+
+// Configure applies the resolved term and gate in one critical section. Disabling drops every open entry so pairs
+// already cooling down are served again immediately rather than waiting for their term; enabling starts with an
+// empty book.
+func (b *terminalCooldownBook) Configure(d time.Duration, enabled bool) {
+	b.mu.Lock()
+	b.Cooldown = d
+	b.disabled = !enabled
+	if !enabled {
+		b.entries = nil
+	}
+	b.mu.Unlock()
+}
+
+// SetEnabled switches the gate. Disabling drops every open entry so pairs already cooling down are served again
+// immediately rather than waiting for their term; enabling starts with an empty book.
+func (b *terminalCooldownBook) SetEnabled(on bool) {
+	b.mu.Lock()
+	b.disabled = !on
+	if !on {
+		b.entries = nil
+	}
+	b.mu.Unlock()
+}
+
+// Enabled reports whether trips and routing gates are active.
+func (b *terminalCooldownBook) Enabled() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.disabled
 }
 
 func (b *terminalCooldownBook) probeLimit() time.Duration {
@@ -110,6 +145,9 @@ func (b *terminalCooldownBook) Acquire(key terminalCooldownKey) (int, uint64) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.disabled {
+		return purposeRoutePrimary, 0
+	}
 	e := b.entryLocked(key)
 	now := b.clock()
 	switch e.state {
@@ -136,15 +174,21 @@ func (b *terminalCooldownBook) Acquire(key terminalCooldownKey) (int, uint64) {
 }
 
 // Trip opens the cooldown for key from a deterministic model-unavailable failure. A repeated terminal failure
-// while already open extends the term from now; a half-open probe failure re-opens for another term.
-func (b *terminalCooldownBook) Trip(key terminalCooldownKey) {
+// while already open extends the term from now; a half-open probe failure re-opens for another term. It reports
+// whether this trip starts a new cooldown period (a closed/half-open entry transitioning to open), which is the one
+// moment that owes the owner a reminder; repeated trips inside the same open period return false.
+func (b *terminalCooldownBook) Trip(key terminalCooldownKey) bool {
 	if key.Provider == "" || key.Model == "" {
-		return
+		return false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.disabled {
+		return false
+	}
 	e := b.entryLocked(key)
 	now := b.clock()
+	newPeriod := e.state != assistantwire.PurposeCircuitOpen
 	e.failures++
 	e.lastFailedAt = now
 	e.state = assistantwire.PurposeCircuitOpen
@@ -152,6 +196,7 @@ func (b *terminalCooldownBook) Trip(key terminalCooldownKey) {
 	e.openUntil = now.Add(b.term())
 	e.probing = false
 	e.probeStarted = time.Time{}
+	return newPeriod
 }
 
 // RecordProbe observes the single half-open probe: success closes the book and resets the streak; failure re-opens.
@@ -220,6 +265,9 @@ func (b *terminalCooldownBook) DeferProbeUntil(key terminalCooldownKey, token ui
 func (b *terminalCooldownBook) CoolingDown(key terminalCooldownKey) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.disabled {
+		return false
+	}
 	e := b.entries[key]
 	if e == nil || e.state == assistantwire.PurposeCircuitClosed {
 		return false

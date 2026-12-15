@@ -139,7 +139,7 @@ func TestTerminalCooldownHostFailedProbeReopens(t *testing.T) {
 	// Pin the resolved setting cache so config refresh does not replace the injected term with the 15m default.
 	s.terminalCfgMu.Lock()
 	s.terminalCfgAt = now
-	s.terminalCfgDur = time.Minute
+	s.terminalCfg = terminalCooldownConfig{Duration: time.Minute, Enabled: true, Match: terminalCooldownMatchStrict, Notify: true}
 	s.terminalCfgMu.Unlock()
 
 	var hits atomic.Int32
