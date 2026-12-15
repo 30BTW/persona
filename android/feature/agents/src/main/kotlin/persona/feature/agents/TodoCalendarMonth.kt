@@ -106,6 +106,11 @@ import java.util.Locale
 private const val MonthScrollRadius = 12
 private const val StackedCompactFontScaleCutoff = 1.5f
 
+private sealed interface MonthStackedItem {
+    data class TodoItem(val entry: CalendarEntry) : MonthStackedItem
+    data class EventItem(val event: DeviceCalendarEvent) : MonthStackedItem
+}
+
 /**
  * Vertically continuous scrolling Month view (#19237, iOS `TodoCalendarMonth.swift`).
  *
@@ -134,6 +139,9 @@ internal fun TodoCalendarMonth(
     onMove: ((String, TodoDue) -> Unit)?,
     onReschedule: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
+    stepNonce: Int = 0,
+    deviceEventsByDay: Map<LocalDate, List<DeviceCalendarEvent>> = emptyMap(),
+    onOpenDeviceEvent: (DeviceCalendarEvent) -> Unit = {},
 ) {
     val zone = ZoneId.systemDefault()
     val locale = LocalConfiguration.current.locales[0]
@@ -152,19 +160,24 @@ internal fun TodoCalendarMonth(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     var lastScrolledAnchorMonth by remember { mutableStateOf(anchorMonth) }
     var pendingAnchorMonth by remember { mutableStateOf<YearMonth?>(null) }
+    var handledStepNonce by remember { mutableIntStateOf(stepNonce) }
     var handledRefocus by remember { mutableIntStateOf(0) }
     var recenteredForRefocus by remember { mutableStateOf(false) }
 
-    // Scroll whenever anchorMonth changes from outside (including List cross-month stepping) or after recentering;
-    // tapping a different day inside the same month under List style keeps the current scroll position.
-    LaunchedEffect(anchorMonth, months) {
+    // Scroll whenever anchorMonth changes from outside (including List cross-month stepping),
+    // after recentering, or when an explicit Month step button (< / >) increments stepNonce;
+    // tapping a different day inside the same month under List style leaves stepNonce unchanged
+    // and keeps the current scroll position.
+    LaunchedEffect(anchorMonth, stepNonce, months) {
+        val stepped = stepNonce > handledStepNonce
         val target = pendingAnchorMonth ?: anchorMonth
-        if (pendingAnchorMonth == null && target == lastScrolledAnchorMonth) return@LaunchedEffect
+        if (!stepped && pendingAnchorMonth == null && target == lastScrolledAnchorMonth) return@LaunchedEffect
         val idx = months.indexOf(target)
         if (idx < 0) {
             pendingAnchorMonth = target
             centerMonth = target
         } else {
+            handledStepNonce = stepNonce
             pendingAnchorMonth = null
             lastScrolledAnchorMonth = target
             listState.scrollToItem(idx)
@@ -296,10 +309,12 @@ internal fun TodoCalendarMonth(
                         wide = wide,
                         cellHeight = cellHeight,
                         entriesByDay = entriesByDay,
+                        deviceEventsByDay = deviceEventsByDay,
                         liftedId = drag?.entry?.todoId,
                         dropTargetDay = target,
                         moves = if (drawnStyle == CalendarMonthStyle.Stacked) moves else null,
                         onReschedule = onReschedule,
+                        onOpenDeviceEvent = onOpenDeviceEvent,
                         onDayBounds = { day, rect -> dayBounds[day] = rect },
                         onDayDisposed = { day -> dayBounds.remove(day) },
                         onPickDay = { day, pivot ->
@@ -316,9 +331,11 @@ internal fun TodoCalendarMonth(
             MonthListStylePanel(
                 day = anchor,
                 entries = entriesByDay[anchor].orEmpty(),
+                deviceEvents = deviceEventsByDay[anchor].orEmpty(),
                 locale = locale,
                 zone = zone,
                 onOpenTodo = onOpenTodo,
+                onOpenDeviceEvent = onOpenDeviceEvent,
                 onToggleDone = onToggleDone,
                 onShowDay = { onShowDay(anchor) },
                 onReschedule = onReschedule,
@@ -364,10 +381,12 @@ private fun MonthBlock(
     wide: Boolean,
     cellHeight: Dp,
     entriesByDay: Map<LocalDate, List<CalendarEntry>>,
+    deviceEventsByDay: Map<LocalDate, List<DeviceCalendarEvent>>,
     liftedId: String?,
     dropTargetDay: LocalDate?,
     moves: EntryMoves?,
     onReschedule: ((String) -> Unit)?,
+    onOpenDeviceEvent: (DeviceCalendarEvent) -> Unit,
     onDayBounds: (LocalDate, Rect) -> Unit,
     onDayDisposed: (LocalDate) -> Unit,
     onPickDay: (LocalDate, TransformOrigin) -> Unit,
@@ -430,12 +449,14 @@ private fun MonthBlock(
                             drawnStyle = drawnStyle,
                             wide = wide,
                             entries = entriesByDay[day].orEmpty(),
+                            deviceEvents = deviceEventsByDay[day].orEmpty(),
                             locale = locale,
                             zone = zone,
                             liftedId = liftedId,
                             dropTarget = dropTargetDay == day,
                             moves = moves,
                             onReschedule = onReschedule,
+                            onOpenDeviceEvent = onOpenDeviceEvent,
                             onBounds = { onDayBounds(day, it) },
                             onDisposed = { onDayDisposed(day) },
                             onPick = { onPickDay(day, pivot) },
@@ -462,12 +483,14 @@ private fun MonthDayCell(
     drawnStyle: CalendarMonthStyle,
     wide: Boolean,
     entries: List<CalendarEntry>,
+    deviceEvents: List<DeviceCalendarEvent>,
     locale: Locale,
     zone: ZoneId,
     liftedId: String?,
     dropTarget: Boolean,
     moves: EntryMoves?,
     onReschedule: ((String) -> Unit)?,
+    onOpenDeviceEvent: (DeviceCalendarEvent) -> Unit,
     onBounds: (Rect) -> Unit,
     onDisposed: () -> Unit,
     onPick: () -> Unit,
@@ -475,11 +498,14 @@ private fun MonthDayCell(
 ) {
     val palette = PersonaTheme.palette
     val res = agentResources()
-    val fit = fitDay(entries, CalendarTokens.monthLines)
+    val stackedItems = remember(entries, deviceEvents) {
+        entries.map { MonthStackedItem.TodoItem(it) } + deviceEvents.map { MonthStackedItem.EventItem(it) }
+    }
+    val fit = fitDay(stackedItems, CalendarTokens.monthLines)
     val lunar = remember(day, locale, zone) { TodoCalendarLunar.dayLabel(day, locale, zone) }
-    val spoken = remember(day, entries, locale, lunar) {
+    val spoken = remember(day, entries, deviceEvents, locale, lunar) {
         val dateText = DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "yMMMMdEEEE"), locale).format(day)
-        (listOfNotNull(dateText, lunar) + entries.map { it.title }).joinToString(", ")
+        (listOfNotNull(dateText, lunar) + entries.map { it.title } + deviceEvents.map { it.title.ifBlank { res.getString(R.string.agents_todo_calendar_event_untitled) } }).joinToString(", ")
     }
     val actions = if (onReschedule == null) emptyList() else entries.map { e ->
         CustomAccessibilityAction(res.getString(R.string.agents_todo_calendar_change_due_of, e.title)) {
@@ -520,15 +546,24 @@ private fun MonthDayCell(
             lunar = lunar,
         )
         if (drawnStyle == CalendarMonthStyle.Stacked) {
-            for (e in fit.shown) {
-                MonthStackedLine(
-                    entry = e,
-                    lifted = e.todoId == liftedId,
-                    moves = moves,
-                )
+            for (item in fit.shown) {
+                when (item) {
+                    is MonthStackedItem.TodoItem -> MonthStackedLine(
+                        entry = item.entry,
+                        lifted = item.entry.todoId == liftedId,
+                        moves = moves,
+                    )
+                    is MonthStackedItem.EventItem -> MonthStackedDeviceEventLine(
+                        event = item.event,
+                        onOpen = if (wide) {
+                            { onOpenDeviceEvent(item.event) }
+                        } else null,
+                    )
+                }
             }
             if (fit.more > 0) {
-                val overdueHidden = entries.drop(fit.shown.size).any { it.overdue && !it.done }
+                val overdueHidden = stackedItems.drop(fit.shown.size)
+                    .any { it is MonthStackedItem.TodoItem && it.entry.overdue && !it.entry.done }
                 Text(
                     text = stringResource(R.string.agents_todo_calendar_more, fit.more),
                     style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.Medium),
@@ -542,7 +577,7 @@ private fun MonthDayCell(
                 )
             }
         } else {
-            CalendarEntryDots(entries = entries.filter { !it.done })
+            CalendarEntryDots(entries = entries.filter { !it.done }, deviceEvents = deviceEvents)
         }
     }
 }
@@ -609,17 +644,32 @@ internal fun CalendarDayFigure(
     }
 }
 
-/** Up to [CalendarTokens.stripDots] colored dots representing open to-dos on a day. */
+/** Up to [CalendarTokens.stripDots] indicators: circular dots for open to-dos and thin color bars for device events. */
 @Composable
-internal fun CalendarEntryDots(entries: List<CalendarEntry>, modifier: Modifier = Modifier) {
+internal fun CalendarEntryDots(
+    entries: List<CalendarEntry>,
+    deviceEvents: List<DeviceCalendarEvent> = emptyList(),
+    modifier: Modifier = Modifier,
+) {
     val palette = PersonaTheme.palette
+    val shownTodos = entries.take(CalendarTokens.stripDots)
+    val remaining = (CalendarTokens.stripDots - shownTodos.size).coerceAtLeast(0)
+    val shownEvents = deviceEvents.take(remaining)
     Row(
         modifier.height(CalendarTokens.stripDot),
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        for (e in entries.take(CalendarTokens.stripDots)) {
+        for (e in shownTodos) {
             Box(Modifier.size(CalendarTokens.stripDot).clip(CircleShape).background(palette.entryColors(e).dot))
+        }
+        for (ev in shownEvents) {
+            Box(
+                Modifier
+                    .size(width = CalendarTokens.edge, height = CalendarTokens.stripDot)
+                    .clip(CircleShape)
+                    .background(ev.resolvedColor(palette.accent)),
+            )
         }
     }
 }
@@ -706,9 +756,11 @@ private fun MonthStackedLine(
 private fun MonthListStylePanel(
     day: LocalDate,
     entries: List<CalendarEntry>,
+    deviceEvents: List<DeviceCalendarEvent> = emptyList(),
     locale: Locale,
     zone: ZoneId,
     onOpenTodo: (String) -> Unit,
+    onOpenDeviceEvent: (DeviceCalendarEvent) -> Unit = {},
     onToggleDone: ((String, Boolean) -> Unit)?,
     onShowDay: () -> Unit,
     onReschedule: ((String) -> Unit)?,
@@ -744,7 +796,7 @@ private fun MonthListStylePanel(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.xs),
         ) {
-            if (ordered.isEmpty()) {
+            if (ordered.isEmpty() && deviceEvents.isEmpty()) {
                 Text(
                     text = stringResource(R.string.agents_todo_calendar_nothing_due),
                     style = PersonaTheme.type.caption,
@@ -759,6 +811,14 @@ private fun MonthListStylePanel(
                         onToggleDone = onToggleDone?.let { toggle -> { toggle(e.todoId, !e.done) } },
                         onReschedule = onReschedule?.let { resched -> { resched(e.todoId) } },
                         onOpen = { onOpenTodo(e.todoId) },
+                    )
+                }
+                for (ev in deviceEvents) {
+                    DeviceEventListRow(
+                        event = ev,
+                        locale = locale,
+                        zone = zone,
+                        onOpen = { onOpenDeviceEvent(ev) },
                     )
                 }
             }

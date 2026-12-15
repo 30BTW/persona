@@ -1,8 +1,13 @@
 package persona.feature.agents
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.database.ContentObserver
 import android.icu.text.DateIntervalFormat
 import android.icu.util.DateInterval
+import android.os.Handler
+import android.os.Looper
+import android.provider.CalendarContract
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -38,6 +44,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +61,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -142,7 +152,8 @@ internal enum class TodosView { List, Calendar, Board }
  * view, hierarchy level, phone day-level preference, month style, pinched hour height, and Show Done.
  */
 internal class TodoCalendarPrefs(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("todos_calendar", Context.MODE_PRIVATE)
+    internal val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(TodoCalendarPrefsName, Context.MODE_PRIVATE)
 
     var view: TodosView
         get() = when (prefs.getString("view", null)) {
@@ -196,14 +207,21 @@ internal class TodoCalendarPrefs(context: Context) {
     var showDone: Boolean
         get() = prefs.getBoolean("show_done", true)
         set(value) = prefs.edit().putBoolean("show_done", value).apply()
+
+    /** Opt-in read-only local device calendar event overlay (#19237 Part 2, default off). */
+    var showDeviceEvents: Boolean
+        get() = prefs.getBoolean(TodoCalendarShowDeviceEventsKey, false)
+        set(value) = prefs.edit().putBoolean(TodoCalendarShowDeviceEventsKey, value).apply()
 }
 
 /** Reactive holder over [TodoCalendarPrefs] so callers keep one remember slot for all calendar preferences. */
 @Stable
-internal class TodoCalendarState(private val prefs: TodoCalendarPrefs) {
+internal class TodoCalendarState(internal val prefs: TodoCalendarPrefs) {
     var view by mutableStateOf(prefs.view)
         private set
     var showDone by mutableStateOf(prefs.showDone)
+        private set
+    var showDeviceEvents by mutableStateOf(prefs.showDeviceEvents)
         private set
     var level by mutableStateOf(prefs.level)
         private set
@@ -222,6 +240,17 @@ internal class TodoCalendarState(private val prefs: TodoCalendarPrefs) {
     fun selectShowDone(next: Boolean) {
         showDone = next
         prefs.showDone = next
+    }
+
+    fun selectShowDeviceEvents(next: Boolean) {
+        showDeviceEvents = next
+        prefs.showDeviceEvents = next
+    }
+
+    /** Syncs external preference changes (e.g. from Settings > Phone data) into state. */
+    fun refreshDeviceEventsPreference() {
+        val stored = prefs.showDeviceEvents
+        if (showDeviceEvents != stored) showDeviceEvents = stored
     }
 
     fun selectLevel(next: CalendarLevel) {
@@ -246,8 +275,17 @@ internal class TodoCalendarState(private val prefs: TodoCalendarPrefs) {
 }
 
 @Composable
-internal fun rememberTodoCalendarState(context: Context): TodoCalendarState =
-    remember(context) { TodoCalendarState(TodoCalendarPrefs(context)) }
+internal fun rememberTodoCalendarState(context: Context): TodoCalendarState {
+    val state = remember(context) { TodoCalendarState(TodoCalendarPrefs(context)) }
+    DisposableEffect(state) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == TodoCalendarShowDeviceEventsKey) state.refreshDeviceEventsPreference()
+        }
+        state.prefs.prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { state.prefs.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return state
+}
 
 /** Calendar tab content hosted inside [TodosScreen] so the screen composable stays within the Compose budget. */
 @Composable
@@ -283,6 +321,7 @@ internal fun TodosCalendarPane(
             todos = todos,
             sessionLookup = sessionLookup,
             showDone = calendarState.showDone,
+            showDeviceEvents = calendarState.showDeviceEvents,
             now = now,
             onOpenTodo = onOpenTodo,
             bottomPadding = padding.calculateBottomPadding(),
@@ -313,6 +352,8 @@ internal fun TodosViewBar(
     onLevel: (CalendarLevel) -> Unit = {},
     monthStyle: CalendarMonthStyle = CalendarMonthStyle.Stacked,
     onMonthStyle: (CalendarMonthStyle) -> Unit = {},
+    showDeviceEvents: Boolean = false,
+    onShowDeviceEvents: ((Boolean) -> Unit)? = null,
     listControls: (@Composable () -> Unit)? = null,
 ) {
     val views = @Composable {
@@ -374,7 +415,12 @@ internal fun TodosViewBar(
                         )
                     }
                 }
-                CalendarOptionsButton(showDone = showDone, onShowDone = onShowDone)
+                CalendarOptionsButton(
+                    showDone = showDone,
+                    onShowDone = onShowDone,
+                    showDeviceEvents = showDeviceEvents,
+                    onShowDeviceEvents = onShowDeviceEvents,
+                )
             },
             modifier = Modifier.fillMaxWidth(),
         ) { measurables, constraints ->
@@ -490,8 +536,29 @@ private fun MonthStyleMenuButton(style: CalendarMonthStyle, onSelect: (CalendarM
 }
 
 @Composable
-private fun CalendarOptionsButton(showDone: Boolean, onShowDone: (Boolean) -> Unit) {
+private fun CalendarOptionsButton(
+    showDone: Boolean,
+    onShowDone: (Boolean) -> Unit,
+    showDeviceEvents: Boolean = false,
+    onShowDeviceEvents: ((Boolean) -> Unit)? = null,
+) {
     var open by remember { mutableStateOf(false) }
+    val actions = buildList {
+        add(
+            JAction(stringResource(R.string.agents_todo_calendar_show_done), checked = showDone) {
+                open = false
+                onShowDone(!showDone)
+            },
+        )
+        if (onShowDeviceEvents != null) {
+            add(
+                JAction(stringResource(R.string.agents_todo_calendar_show_device_events), checked = showDeviceEvents) {
+                    open = false
+                    onShowDeviceEvents(!showDeviceEvents)
+                },
+            )
+        }
+    }
     Box {
         JIconButton(
             icon = PersonaIcons.more,
@@ -502,12 +569,7 @@ private fun CalendarOptionsButton(showDone: Boolean, onShowDone: (Boolean) -> Un
         JMenu(
             expanded = open,
             onDismiss = { open = false },
-            actions = listOf(
-                JAction(stringResource(R.string.agents_todo_calendar_show_done), checked = showDone) {
-                    open = false
-                    onShowDone(!showDone)
-                },
-            ),
+            actions = actions,
         )
     }
 }
@@ -548,10 +610,12 @@ internal fun TodoCalendar(
     onOpenTodo: (String) -> Unit,
     bottomPadding: Dp,
     modifier: Modifier = Modifier,
+    showDeviceEvents: Boolean = false,
     onToggleDone: ((String, Boolean) -> Unit)? = null,
     onMove: ((String, TodoDue) -> Unit)? = null,
     onAdd: ((CalendarSlot) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val zone = ZoneId.systemDefault()
     val locale = LocalConfiguration.current.locales[0]
     val first = remember(locale) { weekStart(locale) }
@@ -560,11 +624,55 @@ internal fun TodoCalendar(
 
     var monthInSight by remember(anchor) { mutableStateOf(YearMonth.from(anchor)) }
     var refocus by remember { mutableIntStateOf(0) }
+    var stepNonce by remember { mutableIntStateOf(0) }
     var pageHeld by remember { mutableStateOf(false) }
     var sharedScrollMinutes by remember { mutableStateOf<Float?>(null) }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     var rescheduling by rememberSaveable { mutableStateOf<String?>(null) }
+    var shownDeviceEvent by remember { mutableStateOf<DeviceCalendarEvent?>(null) }
+    var deviceEvents by remember { mutableStateOf<List<DeviceCalendarEvent>>(emptyList()) }
+    var deviceEventsRevision by remember { mutableIntStateOf(0) }
     val reschedule: ((String) -> Unit)? = if (onMove != null) { id -> rescheduling = id } else null
+
+    val injectedSource = LocalDeviceCalendarEventSource.current
+    val eventSource = injectedSource ?: remember(context) { AndroidDeviceCalendarEventSource(context) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, showDeviceEvents) {
+        if (!showDeviceEvents) return@DisposableEffect onDispose {}
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) deviceEventsRevision++
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    DisposableEffect(context, showDeviceEvents, level, injectedSource) {
+        if (!showDeviceEvents || level == CalendarLevel.Year || injectedSource != null || !hasReadCalendarPermission(context)) {
+            return@DisposableEffect onDispose {}
+        }
+        val resolver = context.applicationContext.contentResolver
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                deviceEventsRevision++
+            }
+        }
+        val registered = try {
+            resolver.registerContentObserver(CalendarContract.Events.CONTENT_URI, true, observer)
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
+        onDispose {
+            if (registered) {
+                try {
+                    resolver.unregisterContentObserver(observer)
+                } catch (_: RuntimeException) {
+                    // Best-effort cleanup.
+                }
+            }
+        }
+    }
 
     val rangeStart: LocalDate
     val rangeUntil: LocalDate
@@ -585,6 +693,16 @@ internal fun TodoCalendar(
     }
     val entries = remember(todos, sessionLookup, showDone, rangeStart, rangeUntil, now) {
         calendarEntries(todos, sessionLookup, showDone, rangeStart, rangeUntil, now, zone)
+    }
+    LaunchedEffect(showDeviceEvents, level, rangeStart, rangeUntil, deviceEventsRevision, eventSource, zone) {
+        if (!showDeviceEvents || level == CalendarLevel.Year) {
+            deviceEvents = emptyList()
+            return@LaunchedEffect
+        }
+        deviceEvents = eventSource.loadEvents(rangeStart, rangeUntil, zone)
+    }
+    val deviceEventsByDay = remember(deviceEvents, rangeStart, rangeUntil, zone) {
+        indexDeviceEventsByDay(deviceEvents, rangeStart, rangeUntil, zone)
     }
 
     LaunchedEffect(level) {
@@ -632,7 +750,12 @@ internal fun TodoCalendar(
                     } else {
                         anchor
                     }
-                    onAnchor(stepLevelAnchor(stepBase, level, delta, compact = compact))
+                    val nextAnchor = stepLevelAnchor(stepBase, level, delta, compact = compact)
+                    onAnchor(nextAnchor)
+                    if (level == CalendarLevel.Month) {
+                        monthInSight = YearMonth.from(nextAnchor)
+                        stepNonce++
+                    }
                 },
             )
             Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -659,7 +782,9 @@ internal fun TodoCalendar(
                             style = monthStyle,
                             wide = wide,
                             refocus = refocus,
+                            stepNonce = stepNonce,
                             entriesByDay = entries,
+                            deviceEventsByDay = deviceEventsByDay,
                             onMonthInSight = { monthInSight = it },
                             onPickDay = { day, pivot ->
                                 if (wide) {
@@ -673,6 +798,7 @@ internal fun TodoCalendar(
                                 monthInSight = YearMonth.from(day)
                             },
                             onOpenTodo = onOpenTodo,
+                            onOpenDeviceEvent = { shownDeviceEvent = it },
                             onToggleDone = onToggleDone,
                             onShowDay = { day ->
                                 zoomDown(dayLevel, day, TransformOrigin.Center)
@@ -688,6 +814,7 @@ internal fun TodoCalendar(
                                 shownDays = listOf(anchor),
                                 today = today,
                                 entries = entries,
+                                deviceEvents = deviceEventsByDay,
                                 onPick = onAnchor,
                                 onTurnWeek = { delta -> onAnchor(anchor.plusWeeks(delta.toLong())) },
                             )
@@ -709,6 +836,7 @@ internal fun TodoCalendar(
                                     TodoCalendarTimeline(
                                         days = listOf(pageDay),
                                         entries = entries,
+                                        deviceEvents = deviceEventsByDay,
                                         narrow = false,
                                         showsDayHeader = false,
                                         today = today,
@@ -716,6 +844,7 @@ internal fun TodoCalendar(
                                         baseHourHeightDp = hourHeightDp,
                                         onBaseHourHeightChange = onHourHeightChange,
                                         onOpen = onOpenTodo,
+                                        onOpenDeviceEvent = { shownDeviceEvent = it },
                                         onPickDay = onAnchor,
                                         onToggleDone = onToggleDone,
                                         onAdd = onAdd,
@@ -741,6 +870,7 @@ internal fun TodoCalendar(
                                     shownDays = calendarLevelDays(CalendarLevel.Week, anchor, first, compact = true),
                                     today = today,
                                     entries = entries,
+                                    deviceEvents = deviceEventsByDay,
                                     onPick = onAnchor,
                                     onTurnWeek = { delta -> onAnchor(anchor.plusWeeks(delta.toLong())) },
                                 )
@@ -757,6 +887,7 @@ internal fun TodoCalendar(
                                     TodoCalendarTimeline(
                                         days = pageDays,
                                         entries = entries,
+                                        deviceEvents = deviceEventsByDay,
                                         narrow = pageDays.size > 1,
                                         showsDayHeader = true,
                                         today = today,
@@ -764,6 +895,7 @@ internal fun TodoCalendar(
                                         baseHourHeightDp = hourHeightDp,
                                         onBaseHourHeightChange = onHourHeightChange,
                                         onOpen = onOpenTodo,
+                                        onOpenDeviceEvent = { shownDeviceEvent = it },
                                         onPickDay = { day ->
                                             zoom.fade()
                                             onAnchor(day)
@@ -795,11 +927,17 @@ internal fun TodoCalendar(
         TodoCalendarDaySheet(
             day = day,
             entries = entries[day].orEmpty(),
+            deviceEvents = deviceEventsByDay[day].orEmpty(),
             locale = locale,
+            zone = zone,
             onDismiss = { picked = null },
             onOpen = { id ->
                 picked = null
                 onOpenTodo(id)
+            },
+            onOpenDeviceEvent = { event ->
+                picked = null
+                shownDeviceEvent = event
             },
             onToggleDone = onToggleDone,
             onReschedule = if (onMove != null) { id -> picked = null; rescheduling = id } else null,
@@ -807,6 +945,14 @@ internal fun TodoCalendar(
                 picked = null
                 zoomDown(dayLevel, day, TransformOrigin.Center)
             },
+        )
+    }
+    shownDeviceEvent?.let { event ->
+        DeviceCalendarEventSheet(
+            event = event,
+            locale = locale,
+            zone = zone,
+            onDismiss = { shownDeviceEvent = null },
         )
     }
     rescheduling?.let { id -> todos.firstOrNull { it.id == id } }?.let { todo ->
@@ -1148,9 +1294,12 @@ internal fun TodoCalendarUndatedBar(todos: List<Todo>, onShowList: () -> Unit, m
 private fun TodoCalendarDaySheet(
     day: LocalDate,
     entries: List<CalendarEntry>,
+    deviceEvents: List<DeviceCalendarEvent> = emptyList(),
     locale: Locale,
+    zone: ZoneId = ZoneId.systemDefault(),
     onDismiss: () -> Unit,
     onOpen: (String) -> Unit,
+    onOpenDeviceEvent: (DeviceCalendarEvent) -> Unit = {},
     onToggleDone: ((String, Boolean) -> Unit)? = null,
     onReschedule: ((String) -> Unit)? = null,
     onShowDay: (() -> Unit)? = null,
@@ -1167,7 +1316,7 @@ private fun TodoCalendarDaySheet(
                     Modifier.align(Alignment.End).testTag("todo-calendar-show-day"),
                 )
             }
-            if (entries.isEmpty()) {
+            if (entries.isEmpty() && deviceEvents.isEmpty()) {
                 Text(
                     stringResource(R.string.agents_todo_calendar_nothing_due),
                     style = PersonaTheme.type.body,
@@ -1183,6 +1332,14 @@ private fun TodoCalendarDaySheet(
                     onToggleDone = onToggleDone?.let { toggle -> { toggle(e.todoId, !e.done) } },
                     onReschedule = onReschedule?.let { { it(e.todoId) } },
                     onOpen = { onOpen(e.todoId) },
+                )
+            }
+            for (ev in deviceEvents) {
+                DeviceEventListRow(
+                    event = ev,
+                    locale = locale,
+                    zone = zone,
+                    onOpen = { onOpenDeviceEvent(ev) },
                 )
             }
         }

@@ -92,8 +92,8 @@ import persona.core.domain.tasks.AxisFoldedGroup
 import persona.core.domain.tasks.AxisTarget
 import persona.core.domain.tasks.CalendarDaySheetOrder
 import persona.core.domain.tasks.CalendarEntry
+import persona.core.domain.tasks.DayFit
 import persona.core.domain.tasks.NowLabelRoom
-import persona.core.domain.tasks.allDayFit
 import persona.core.domain.tasks.axisColumn
 import persona.core.domain.tasks.axisDropTarget
 import persona.core.domain.tasks.axisTotalHeightDp
@@ -101,6 +101,7 @@ import persona.core.domain.tasks.clampBaseHourHeightDp
 import persona.core.domain.tasks.dropOn
 import persona.core.domain.tasks.edgeScroll
 import persona.core.domain.tasks.firstHour
+import persona.core.domain.tasks.fitDay
 import persona.core.domain.tasks.foldOverlappingTimedEntries
 import persona.core.domain.tasks.holdAddSlotTime
 import persona.core.domain.tasks.minutes
@@ -121,6 +122,16 @@ private const val SingleDayAllDayCap = 4
 private const val MultiDayAllDayCap = 2
 private const val FaintNowAlpha = 0.35f
 
+private sealed interface AllDayItem {
+    val key: String
+    data class TodoItem(val entry: CalendarEntry) : AllDayItem {
+        override val key: String get() = "todo:${entry.todoId}"
+    }
+    data class EventItem(val event: DeviceCalendarEvent) : AllDayItem {
+        override val key: String get() = "event:${event.id}"
+    }
+}
+
 /**
  * The day / multi-day view's week strip (#19237): finger-following horizontal pager with system edge-back safety,
  * today in a red disc (or red text when another day is picked), weekend figures quieter, Simplified Chinese lunar
@@ -136,6 +147,7 @@ internal fun TodoCalendarWeekStrip(
     onPick: (LocalDate) -> Unit,
     onTurnWeek: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    deviceEvents: Map<LocalDate, List<DeviceCalendarEvent>> = emptyMap(),
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val zone = ZoneId.systemDefault()
@@ -157,6 +169,7 @@ internal fun TodoCalendarWeekStrip(
             shownDays = shownDays,
             today = today,
             entries = entries,
+            deviceEvents = deviceEvents,
             locale = locale,
             zone = zone,
             onPick = onPick,
@@ -170,6 +183,7 @@ private fun WeekStripPage(
     shownDays: List<LocalDate>,
     today: LocalDate,
     entries: Map<LocalDate, List<CalendarEntry>>,
+    deviceEvents: Map<LocalDate, List<DeviceCalendarEvent>>,
     locale: Locale,
     zone: ZoneId,
     onPick: (LocalDate) -> Unit,
@@ -221,7 +235,7 @@ private fun WeekStripPage(
                     picked = inShown && !isMulti,
                     lunar = lunar,
                 )
-                CalendarEntryDots(entries = open)
+                CalendarEntryDots(entries = open, deviceEvents = deviceEvents[day].orEmpty())
             }
         }
     }
@@ -250,6 +264,8 @@ internal fun TodoCalendarTimeline(
     onOpen: (String) -> Unit,
     onPickDay: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
+    deviceEvents: Map<LocalDate, List<DeviceCalendarEvent>> = emptyMap(),
+    onOpenDeviceEvent: (DeviceCalendarEvent) -> Unit = {},
     onToggleDone: ((String, Boolean) -> Unit)? = null,
     onAdd: ((CalendarSlot) -> Unit)? = null,
     onMove: ((String, TodoDue) -> Unit)? = null,
@@ -282,10 +298,23 @@ internal fun TodoCalendarTimeline(
     val gutter = (if (narrow) CalendarTokens.gutterNarrow else CalendarTokens.gutter) * fontScale
 
     val allDay = remember(days, entries) { days.associateWith { d -> entries[d].orEmpty().filter { it.allDay } } }
+    val allDayEvents = remember(days, deviceEvents) { days.associateWith { d -> deviceEvents[d].orEmpty().filter { it.allDay } } }
     val timed = remember(days, entries) { days.associateWith { d -> entries[d].orEmpty().filter { !it.allDay } } }
+    val timedEvents = remember(days, deviceEvents) { days.associateWith { d -> deviceEvents[d].orEmpty().filter { !it.allDay } } }
     val overlapMinutes = (lineHeightDp / hourHeightDp) * 60f
     val folded = remember(timed, overlapMinutes) {
         timed.mapValues { (_, dayEntries) -> foldOverlappingTimedEntries(dayEntries, overlapMinutes) }
+    }
+    val placedByDay = remember(days, folded, timedEvents, overlapMinutes, zone) {
+        days.associateWith { d ->
+            layoutTimelineDay(
+                foldedTodos = folded[d].orEmpty(),
+                timedEvents = timedEvents[d].orEmpty(),
+                day = d,
+                zone = zone,
+                todoSpanMinutes = overlapMinutes,
+            )
+        }
     }
     val nowHere = now.atZone(zone)
     val nowMinutes = if (nowHere.toLocalDate() == today && today in days) {
@@ -296,7 +325,16 @@ internal fun TodoCalendarTimeline(
     var allDayExpanded by remember(days.firstOrNull()) { mutableStateOf(false) }
     var overlapSheet by remember { mutableStateOf<Pair<LocalDate, Set<String>>?>(null) }
 
-    val anyTimed = timed.values.any { it.isNotEmpty() }
+    val anyTimed = timed.values.any { it.isNotEmpty() } || timedEvents.values.any { it.isNotEmpty() }
+    fun initialScrollHour(): Int {
+        val todoList = timed.values.flatten()
+        if (today in days || todoList.isNotEmpty()) return firstHour(days, todoList, now, zone)
+        val earliestEventMin = days.flatMap { d ->
+            timedEvents[d].orEmpty().map { it.clippedMinutesOnDay(d, zone).first }
+        }.minOrNull()
+        return if (earliestEventMin != null) ((earliestEventMin / 60f).toInt() - 1).coerceAtLeast(0)
+        else firstHour(days, todoList, now, zone)
+    }
     var aimedAtTodos by remember { mutableStateOf(false) }
     LaunchedEffect(anyTimed) {
         if (aimedAtTodos) return@LaunchedEffect
@@ -304,7 +342,7 @@ internal fun TodoCalendarTimeline(
         val targetY = if (sharedScrollMinutes != null) {
             (sharedScrollMinutes / 60f * hourPx).roundToInt().coerceAtLeast(0)
         } else {
-            ((firstHour(days, timed.values.flatten(), now, zone) - 0.25f) * hourPx).roundToInt().coerceAtLeast(0)
+            ((initialScrollHour() - 0.25f) * hourPx).roundToInt().coerceAtLeast(0)
         }
         scroll.scrollTo(targetY)
     }
@@ -316,7 +354,7 @@ internal fun TodoCalendarTimeline(
     }
     LaunchedEffect(refocus) {
         if (refocus > 0 && isCurrentPage) {
-            val targetY = ((firstHour(days, timed.values.flatten(), now, zone) - 0.25f) * hourPx).roundToInt().coerceAtLeast(0)
+            val targetY = ((initialScrollHour() - 0.25f) * hourPx).roundToInt().coerceAtLeast(0)
             scroll.animateScrollTo(targetY)
         }
     }
@@ -459,6 +497,7 @@ internal fun TodoCalendarTimeline(
             AllDayRow(
                 days = days,
                 allDay = allDay,
+                allDayEvents = allDayEvents,
                 narrow = narrow,
                 gutter = gutter,
                 expanded = allDayExpanded,
@@ -468,6 +507,7 @@ internal fun TodoCalendarTimeline(
                 lifted = lifted,
                 moves = moves,
                 onOpen = onOpen,
+                onOpenDeviceEvent = onOpenDeviceEvent,
                 onToggleDone = onToggleDone,
                 onReschedule = onReschedule,
                 onHoldStart = onAdd?.let {
@@ -557,6 +597,7 @@ internal fun TodoCalendarTimeline(
                     days = days,
                     today = today,
                     locale = locale,
+                    zone = zone,
                     narrow = narrow,
                     gutter = gutter,
                     hourDp = hourDp,
@@ -565,7 +606,7 @@ internal fun TodoCalendarTimeline(
                     totalAxisDp = totalAxisDp,
                     nowMinutes = nowMinutes,
                     gutterAccentTime = gutterAccentTime,
-                    folded = folded,
+                    placedByDay = placedByDay,
                     targetAt = target as? AxisTarget.At,
                     makingSlot = makingSlot,
                     lifted = lifted,
@@ -596,6 +637,7 @@ internal fun TodoCalendarTimeline(
                     onQuickAddAction = { slot -> currentOnAdd?.invoke(slot) },
                     onToggleDone = onToggleDone,
                     onOpen = onOpen,
+                    onOpenDeviceEvent = onOpenDeviceEvent,
                     onExpandOverlap = { day, groupEntries ->
                         overlapSheet = day to groupEntries.mapTo(linkedSetOf()) { it.todoId }
                     },
@@ -632,6 +674,7 @@ private fun TimelineAxisGrid(
     days: List<LocalDate>,
     today: LocalDate,
     locale: Locale,
+    zone: ZoneId,
     narrow: Boolean,
     gutter: Dp,
     hourDp: Dp,
@@ -640,7 +683,7 @@ private fun TimelineAxisGrid(
     totalAxisDp: Dp,
     nowMinutes: Float?,
     gutterAccentTime: LocalTime?,
-    folded: Map<LocalDate, List<AxisFoldedGroup>>,
+    placedByDay: Map<LocalDate, List<PlacedTimedAxisItem>>,
     targetAt: AxisTarget.At?,
     makingSlot: CalendarSlot?,
     lifted: String?,
@@ -655,6 +698,7 @@ private fun TimelineAxisGrid(
     onQuickAddAction: (CalendarSlot) -> Unit,
     onToggleDone: ((String, Boolean) -> Unit)?,
     onOpen: (String) -> Unit,
+    onOpenDeviceEvent: (DeviceCalendarEvent) -> Unit,
     onExpandOverlap: (LocalDate, List<CalendarEntry>) -> Unit,
     onReschedule: ((String) -> Unit)?,
 ) {
@@ -786,13 +830,45 @@ private fun TimelineAxisGrid(
                 }
             }
             for ((i, day) in days.withIndex()) {
-                for (group in folded[day].orEmpty()) {
+                val usableWidth = (column - inset * 2).coerceAtLeast(Tokens.Space.l)
+                val dayItems = placedByDay[day].orEmpty()
+                // Draw read-only device calendar event blocks underneath to-do rows, sharing horizontal lanes on overlap.
+                for (placed in dayItems) {
+                    val eventItem = placed.item as? TimedAxisItem.DeviceEvent ?: continue
+                    key(eventItem.key) {
+                        val laneGap = if (placed.lanes > 1) Tokens.Space.xxs else Tokens.Space.flush
+                        val laneWidth = (usableWidth - laneGap * (placed.lanes - 1)) / placed.lanes
+                        val blockHeight = maxOf(
+                            hourDp * ((eventItem.trueEndMinutes - eventItem.startMinutes) / 60f),
+                            lineDp,
+                        )
+                        val xOffset = column * i + inset + (laneWidth + laneGap) * placed.lane
+                        val yOffset = hourDp * (eventItem.startMinutes / 60f)
+                        AxisDeviceEventBlock(
+                            event = eventItem.event,
+                            narrow = narrow || placed.lanes > 2,
+                            showTime = blockHeight >= lineDp * 1.45f && !narrow && placed.lanes <= 2,
+                            locale = locale,
+                            zone = zone,
+                            onOpen = { onOpenDeviceEvent(eventItem.event) },
+                            modifier = Modifier
+                                .offset(x = xOffset, y = yOffset)
+                                .size(laneWidth.coerceAtLeast(Tokens.Space.l), blockHeight),
+                        )
+                    }
+                }
+                for (placed in dayItems) {
+                    val todoItem = placed.item as? TimedAxisItem.TodoGroup ?: continue
+                    val group = todoItem.group
                     key(group.primary.todoId) {
                         val id = group.primary.todoId
+                        val laneGap = if (placed.lanes > 1) Tokens.Space.xxs else Tokens.Space.flush
+                        val laneWidth = (usableWidth - laneGap * (placed.lanes - 1)) / placed.lanes
+                        val xOffset = column * i + inset + (laneWidth + laneGap) * placed.lane
                         AxisTimedLine(
                             group = group,
-                            narrow = narrow,
-                            compactMoreBadge = columns > 2,
+                            narrow = narrow || placed.lanes > 2,
+                            compactMoreBadge = columns > 2 || placed.lanes > 1,
                             lifted = id == lifted,
                             moves = moves,
                             onToggleDone = onToggleDone?.let { toggle -> { toggle(id, !group.primary.done) } },
@@ -800,8 +876,8 @@ private fun TimelineAxisGrid(
                             onExpandOverlap = { onExpandOverlap(day, group.entries) },
                             onReschedule = onReschedule?.let { { it(id) } },
                             modifier = Modifier
-                                .offset(x = column * i + inset, y = hourDp * (group.primary.minutes / 60f))
-                                .size(column - inset * 2, lineDp),
+                                .offset(x = xOffset, y = hourDp * (group.primary.minutes / 60f))
+                                .size(laneWidth.coerceAtLeast(Tokens.Space.l), lineDp),
                         )
                     }
                 }
@@ -888,6 +964,7 @@ private fun DayHeader(
 private fun AllDayRow(
     days: List<LocalDate>,
     allDay: Map<LocalDate, List<CalendarEntry>>,
+    allDayEvents: Map<LocalDate, List<DeviceCalendarEvent>>,
     narrow: Boolean,
     gutter: Dp,
     expanded: Boolean,
@@ -897,6 +974,7 @@ private fun AllDayRow(
     lifted: String?,
     moves: EntryMoves?,
     onOpen: (String) -> Unit,
+    onOpenDeviceEvent: (DeviceCalendarEvent) -> Unit,
     onToggleDone: ((String, Boolean) -> Unit)?,
     onReschedule: ((String) -> Unit)?,
     onHoldStart: ((androidx.compose.ui.layout.LayoutCoordinates, Offset) -> Unit)?,
@@ -918,9 +996,10 @@ private fun AllDayRow(
         )
         for (day in days) {
             val ring = RoundedCornerShape(CalendarTokens.chipRadius)
-            val all = allDay[day].orEmpty()
+            val all: List<AllDayItem> = allDay[day].orEmpty().map { AllDayItem.TodoItem(it) } +
+                allDayEvents[day].orEmpty().map { AllDayItem.EventItem(it) }
             val cap = if (isSingleDay) SingleDayAllDayCap else MultiDayAllDayCap
-            val fit = allDayFit(all, maxVisible = cap, expanded = expanded)
+            val fit = if (expanded) DayFit(all, 0) else fitDay(all, cap)
             val cellPlaced = remember(day) { Placed() }
             val currentHoldStart by rememberUpdatedState(onHoldStart)
             val currentHoldMove by rememberUpdatedState(onHoldMove)
@@ -987,39 +1066,54 @@ private fun AllDayRow(
                     val rows = fit.shown.chunked(2)
                     for (pair in rows) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
-                            for (e in pair) {
-                                key(e.todoId) {
-                                    AllDayEntryItem(
-                                        entry = e,
-                                        lifted = e.todoId == lifted,
-                                        moves = moves,
-                                        onToggleDone = onToggleDone?.let { t -> { t(e.todoId, !e.done) } },
-                                        onOpen = { onOpen(e.todoId) },
-                                        onReschedule = onReschedule?.let { { it(e.todoId) } },
-                                        modifier = Modifier.weight(1f),
-                                    )
+                            for (item in pair) {
+                                key(item.key) {
+                                    when (item) {
+                                        is AllDayItem.TodoItem -> AllDayEntryItem(
+                                            entry = item.entry,
+                                            lifted = item.entry.todoId == lifted,
+                                            moves = moves,
+                                            onToggleDone = onToggleDone?.let { t -> { t(item.entry.todoId, !item.entry.done) } },
+                                            onOpen = { onOpen(item.entry.todoId) },
+                                            onReschedule = onReschedule?.let { { it(item.entry.todoId) } },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        is AllDayItem.EventItem -> AllDayDeviceEventChip(
+                                            event = item.event,
+                                            onOpen = { onOpenDeviceEvent(item.event) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
                                 }
                             }
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 } else {
-                    for (e in fit.shown) {
-                        key(e.todoId) {
-                            AllDayEntryItem(
-                                entry = e,
-                                lifted = e.todoId == lifted,
-                                moves = moves,
-                                onToggleDone = if (isSingleDay) onToggleDone?.let { t -> { t(e.todoId, !e.done) } } else null,
-                                onOpen = { onOpen(e.todoId) },
-                                onReschedule = onReschedule?.let { { it(e.todoId) } },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                    for (item in fit.shown) {
+                        key(item.key) {
+                            when (item) {
+                                is AllDayItem.TodoItem -> AllDayEntryItem(
+                                    entry = item.entry,
+                                    lifted = item.entry.todoId == lifted,
+                                    moves = moves,
+                                    onToggleDone = if (isSingleDay) onToggleDone?.let { t -> { t(item.entry.todoId, !item.entry.done) } } else null,
+                                    onOpen = { onOpen(item.entry.todoId) },
+                                    onReschedule = onReschedule?.let { { it(item.entry.todoId) } },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                is AllDayItem.EventItem -> AllDayDeviceEventChip(
+                                    event = item.event,
+                                    onOpen = { onOpenDeviceEvent(item.event) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }
                 if (fit.more > 0) {
-                    val overdueHidden = all.drop(fit.shown.size).any { it.overdue && !it.done }
+                    val overdueHidden = all.drop(fit.shown.size)
+                        .any { it is AllDayItem.TodoItem && it.entry.overdue && !it.entry.done }
                     Text(
                         text = stringResource(R.string.agents_todo_calendar_n_more, fit.more),
                         style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.Medium),

@@ -252,6 +252,7 @@ fun TodosScreen(
     val filtered = remember(searched, listFilter, now, firstDay) { searched.filter { it.matches(listFilter, now, zone, firstDay) } }
     // what each filter would show, under it in the menu
     val counts = remember(searched, now, firstDay) { filterCounts(searched, now, zone, firstDay) }
+    val toggleDeviceEvents = rememberDeviceEventsToggle(calendarState)
     val viewBar: @Composable (Modifier) -> Unit = { modifier ->
         TodosViewBar(
             view = view,
@@ -263,6 +264,8 @@ fun TodosScreen(
             onLevel = calendarState::selectLevel,
             monthStyle = calendarState.monthStyle,
             onMonthStyle = calendarState::selectMonthStyle,
+            showDeviceEvents = calendarState.showDeviceEvents,
+            onShowDeviceEvents = toggleDeviceEvents,
             listControls = {
                 TodoListControls(
                     filter = listFilter,
