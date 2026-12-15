@@ -135,11 +135,11 @@ func TestInboxMailBaselineRenumbered(t *testing.T) {
 	}
 }
 
-// A model that answers an error (here 404, a model that was removed) leaves the item in its rule tier with TriagedAt
+// A model that answers a transient error (here HTTP 500) leaves the item in its rule tier with TriagedAt
 // behind; the passes while it keeps failing don't ask again before the backoff, and once it answers the item gets
 // the model's tier.
 func TestInboxRuleTierIsRetriedAfterAModelError(t *testing.T) {
-	model, client := newTriageModel(t, "gone", `{"tier":"action","summary":"示例","reason":"示例"}`)
+	model, client := newTriageModel(t, "fail", `{"tier":"action","summary":"示例","reason":"示例"}`)
 	h, _ := admitHub(t, client)
 	h.in.mail = &fakeMail{accounts: []assistantwire.InboxMailAccount{{ID: "a1", Email: "me@example.com", Messages: []assistantwire.InboxMailSummary{
 		seenMail(1, "Invitation to App Store Connect", false, time.Minute, "someone-else@example.com"),
@@ -156,7 +156,7 @@ func TestInboxRuleTierIsRetriedAfterAModelError(t *testing.T) {
 		return it.Tier, it.Reason, it.TriagedAt == it.Last, it.RuleOf
 	}
 	if tier, reason, triaged, ruleOf := state(); tier != TierNoise || reason != "按规则" || triaged || ruleOf != "1" || len(model.asked()) != 1 {
-		t.Fatalf("after the 404: tier %q reason %q triaged %v rule_of %q, %d call(s)", tier, reason, triaged, ruleOf, len(model.asked()))
+		t.Fatalf("after the 500: tier %q reason %q triaged %v rule_of %q, %d call(s)", tier, reason, triaged, ruleOf, len(model.asked()))
 	}
 
 	// Still failing: the next rounds don't ask about it before the backoff is over.

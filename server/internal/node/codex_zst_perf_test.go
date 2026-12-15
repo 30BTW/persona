@@ -356,7 +356,7 @@ func TestListedCodexSourceAndRolloutPathScaleCompressed(t *testing.T) {
 	oldDay := now.AddDate(0, 0, -30)
 	oldDir := filepath.Join(codexHome, "sessions", oldDay.Format("2006"), oldDay.Format("01"), oldDay.Format("02"))
 	recentDir := filepath.Join(codexHome, "sessions", now.Format("2006"), now.Format("01"), now.Format("02"))
-	for _, dir := range []string{oldDir, recentDir} {
+	for _, dir := range []string{oldDir, recentDir, filepath.Join(codexHome, "archived_sessions")} { // archived_sessions: steady-state glob (#32326) must not ENOENT
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}

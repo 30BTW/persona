@@ -1055,8 +1055,6 @@ func TestInvestigationFindingsClosedFollowUpAllowsOwnerPassAndSupervisorAccept(t
 	t.Run("supervisor_accept_succeeds_after_followup_closed", func(t *testing.T) {
 		s, todo, follow, _, _ := setupInvestigationWithFollowUp(t, investigateLogs)
 		closeFollowUpByOwnerPass(t, s, follow.ID)
-		s.supervisedWorking(ctx, todoNow(s, todo.ID))
-
 		if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "Follow-up completed."}); err != nil {
 			t.Fatalf("supervisor accept after follow-up closed failed: %v", err)
 		}

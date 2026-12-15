@@ -960,8 +960,8 @@ func assertOwnerResultClosed(t *testing.T, s *Service, id string, phase assistan
 
 func assertOwnerResultRefused(t *testing.T, s *Service, id string, err error) {
 	t.Helper()
-	if !errors.Is(err, errOwnerResultNeedsReview) {
-		t.Fatalf("expected owner-result refusal, got %v", err)
+	if !errors.Is(err, errOwnerResultNeedsReview) && (err == nil || !strings.Contains(err.Error(), "new round of work")) { // #32112 stale-round earlier refusal
+		t.Fatalf("expected owner-result or stale-round refusal, got %v", err)
 	}
 	if cur := todoNow(s, id); cur.DoneAt != nil || len(cur.Supervision.Reviews) != 0 {
 		t.Fatalf("refusal wrote a review or closed the task: %+v", cur.Supervision)
