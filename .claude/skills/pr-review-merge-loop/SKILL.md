@@ -26,12 +26,11 @@ for a missing main verifier. Other repositories retain their configured verifica
 
 ## Persona Core UI review
 
-Use `docs/architecture/core-ui-governance.md` from the trusted checkout. Compare what users can reach before and
-after the change, not how many controls were edited. Exclude pages maintained by plugins or extensions, not Core
-launchers for them. Distinguish genuine contextual links from independent commands disguised as local controls.
-Check registration, `hidden` defaults (never More), ordinary settings without behavior changes or promotion, and
-Labs graduation without automatic migration on upgrade or rollout. Require opt-in and lossless rollback for major
-interaction changes. Cite a new effect on a changed line, never unchanged legacy debt or a refactor alone.
+Use `docs/architecture/core-ui-governance.md` from the trusted checkout. Compare what users can reach through
+each shared shell container, its action builders and the final bindings, including More and older-hub fallbacks.
+Exclude page content, dialogs, forms and the internal views of optional modules, plugins and extensions. Check
+their launchers in shared slots. New optional entries start `hidden` in every supported scope. Preserve existing
+choices and protected paths. Cite a new effect on a changed line. Copy edits and equivalent refactors are safe.
 
 ## Default behavior
 

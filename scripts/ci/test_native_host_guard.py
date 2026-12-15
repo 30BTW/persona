@@ -1,5 +1,4 @@
 """Incremental checks for native conversation, task and navigation hosts (#28869)."""
-import json
 from pathlib import Path
 import sys
 import time
@@ -7,9 +6,10 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ui_governance import native_host_guard as guard, parity, ratchet
+from ui_governance import native_host_guard as guard, parity, slots
 
 
+CATALOG = slots.local()
 ROOT = Path(__file__).resolve().parents[2]
 CHAT = 'apple/Persona/Views/Chat/ChatView.swift'
 SCREEN = parity.ANDROID_CHAT + 'ChatScreen.kt'
@@ -51,24 +51,39 @@ class NativeHosts(unittest.TestCase):
 
     def test_real_native_baseline(self):
         started = time.perf_counter()
-        sources = {path: read(path) for path in guard.PATHS}
+        sources = {path: read(path) for path in CATALOG.native_paths}
         self.assertEqual(guard.compare(sources, dict(sources)), [])
         self.assertLess(time.perf_counter() - started, 2)
-        for platform, root in [('apple', CHAT), ('android', SCREEN), ('harmony', INDEX)]:
-            bindings = json.loads(read(f'spec/ui-governance/hosts/{platform}.json'))['bindings']
-            for region in ('conversation.header-actions', 'conversation.header-overflow', 'navigation.mobile-tab-bar'):
-                files = {path for binding in bindings if binding['region'] == region for path in binding['files']}
-                self.assertTrue(files & guard.PATHS, region)
-                if region.startswith('conversation.'):
-                    self.assertIn(root, files)
 
-    def test_registered_native_builders_resolve_to_live_action_regions(self):
-        regions = ratchet.parse_regions(read(ratchet.REGIONS_REL))
-        for path, scopes in ratchet.native_action_builders(regions).items():
+    def test_all_native_slot_declarations_are_live(self):
+        for path, scopes in CATALOG.builders.items():
             with self.subTest(path=path):
                 source = guard.Source(read(path), Path(path).suffix[1:])
-                found = {scope for _, _, scope in guard.regions(path, source)}
+                found = {scope for _, _, scope in guard.regions(path, source, scopes)}
                 self.assertLessEqual(scopes, found)
+
+    def test_outer_chat_and_assistant_top_bars_exclude_page_content(self):
+        for path in (SCREEN, 'android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt'):
+            button = 'IconButton(onClick = onExtra) {} '
+            self.mutate(path, 'topBar = { ', button, 'JPage.topBar')
+            before = read(path)
+            after = before.replace('JPage(', button + 'JPage(')
+            self.assertNotEqual(before, after)
+            self.assertEqual(guard.compare({path: before}, {path: after}), [])
+
+    def test_apple_action_collections_and_mac_menu(self):
+        path = guard.VIEWS + 'Chat/MessageMenu.swift'
+        self.mutate(path, 'var all: [Action] = []', '\n all.append(Action(placement: .extra, title: title, symbol: icon) {})', '.extra')
+        self.mutate(path, 'var all: [Action] = []', '\n all.append(Action(title: title, symbol: icon) {})', 'action')
+        self.mutate(CHAT, 'all.append(.terminal)', '\n all.append(.extra)', 'extra')
+        self.mutate('apple/Mac/Sources/PersonaMac/StatusMenu.swift', 'menu.addItem(row)',
+                    '\n menu.addItem(withTitle: title, action: #selector(open), keyEquivalent: "")', 'addItem')
+        self.mutate('apple/Mac/Sources/PersonaMacKit/Shortcuts.swift', 'let all: [Shortcut] = [',
+                    '\n Shortcut("j", [.command], .action(.jump), title: "Jump"),', 'jump')
+        before = read(path)
+        after = before.replace('placement: .quote, title: String(localized: "Quote")', 'placement: .quote, title: name')
+        self.assertNotEqual(before, after)
+        self.assertEqual(guard.compare({path: before}, {path: after}), [])
 
     def test_real_apple_toolbar_menu_and_action_factory(self):
         self.mutate(CHAT, 'ToolbarItemGroup(placement: .topBarTrailing) {', ' Button(action: extra) { Text(name) }', 'Button')
@@ -202,7 +217,7 @@ class NativeHosts(unittest.TestCase):
 
     def test_changed_blobs_use_merged_sources_and_recheck_unchanged_consumers(self):
         change = Mock(touched=['unrelated.kt'])
-        self.assertEqual(guard.check(change), [])
+        self.assertEqual(guard.check(change, CATALOG), [])
         change.repo.blobs.assert_not_called()
         placement = parity.HARMONY_CHAT
         change.touched = [placement]
@@ -211,12 +226,12 @@ class NativeHosts(unittest.TestCase):
             INDEX: collection("sheets.push({title: label, identity: 'extra', action: run})").encode(),
         }
         change.as_merged.return_value = {placement: b'const HEADER_ACTIONS = []'}
-        self.assertIn(INDEX, '\n'.join(guard.check(change)))
+        self.assertIn(INDEX, '\n'.join(guard.check(change, CATALOG)))
         self.assertIn(INDEX, change.repo.blobs.call_args.args[1])
         self.assertNotIn(CHAT, change.repo.blobs.call_args.args[1])
         change.as_merged.return_value = {placement: object()}
         with self.assertRaisesRegex(ValueError, 'conflict'):
-            guard.check(change)
+            guard.check(change, CATALOG)
 
     def test_stable_identity_in_existing_clickable_and_positional_controls(self):
         self.blocked(CHROME, app_bar('JIconButton(icon, label, onOld)'),

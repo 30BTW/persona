@@ -1,4 +1,4 @@
-"""Cross-client parity, migrated-host and legacy-default guards for issue #28869."""
+"""Cross-client parity, slot and legacy-default guards for issue #28869."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import changed_ratchets
 import ui_placement_parity as parity
 import ui_placement_ratchet as ratchet
-from ui_governance import policy
+from ui_governance import policy, registry, slots
 
 ROOT = Path(__file__).resolve().parents[2]
 HOST = "web/src/views/ConversationActions.tsx"
@@ -20,16 +20,6 @@ PUBLISHER = "server/internal/extmgr/builtin_ui.go"
 MANIFEST = "integrations/example/persona-extension.json"
 CACHE_MONITOR = "server/extensions/cache-monitor/manifest.json"
 CATALOG = parity.CATALOG
-FROZEN = "spec/ui-governance/legacy_exemptions.json"
-CLASSIFICATION = "schema/module-classification.txt"
-TOGGLE = "web/src/views/chat/ChatWidthToggle.tsx"
-CONTROL = '''export function Actions() {
-  const count = 1;
-  return <>
-    {/* ui-placement-ok: host-owned */}
-    <IconButton label="Back" onClick={goBack} />
-  </>;
-}'''
 
 
 def catalog_sources(root):
@@ -37,97 +27,13 @@ def catalog_sources(root):
             for path in ratchet.parity_paths(root) if path.startswith(CATALOG)}
 
 
-class RawActionsTests(unittest.TestCase):
-    def test_conditional_status_navigation_is_local_but_other_actions_still_count(self):
-        banner = '''function TaskCoveredByBanner({ onOpen }) {
-          const targetId = todo?.covered_by;
-          if (!targetId) return null;
-          return <div className="task-detail-wait-banner" data-tone="info">
-            <span>{title}</span>
-            <button type="button" onClick={() => onOpen(targetId)}>Open</button>
-          </div>;
-        }'''
-        for status in (banner, banner.replace('className="task-detail-wait-banner"', 'role="status"'),
-                       banner.replace("=> onOpen(targetId)", "=> { onOpen(targetId); }")):
-            self.assertFalse(ratchet.raw_actions(status))
-        for nonlocal_action in (banner.replace("-banner", "-toolbar"), banner.replace("onOpen(targetId)", "remove(targetId)"),
-                                banner.replace('data-tone="info"', 'role="toolbar"'),
-                                banner.replace("if (!targetId) return null;", ""),
-                                banner.replace("onOpen(targetId)", "onOpen(otherId)"),
-                                banner.replace("</div>", "</div><button>Outside</button>"),
-                                banner.replace("<button", '<header><button').replace("</button>", "</button></header>")):
-            with self.subTest(source=nonlocal_action):
-                self.assertEqual(ratchet.counts(ratchet.raw_actions(nonlocal_action)), {"raw/<button>": 1})
-
-    def test_literal_controls_roles_and_menu_rows_are_findings(self):
-        text = """
-        const rows: MenuItem[] = [{ key: "copy", label: t("copy"), onSelect: () => copy() }];
-        return <>
-          <IconButton icon="copy" onClick={() => n > 1 && copy()} />
-          <button>Copy</button><Button>Export</Button>
-          <div role={"menuitemradio"}>Choice</div>
-          <DropdownMenu.Item />
-          <Menu items={rows} />
-        </>;
-        """
-        self.assertEqual(ratchet.counts(ratchet.raw_actions(text)), {
-            "raw/MenuItem row": 1, "raw/<IconButton>": 1, "raw/<button>": 1,
-            "raw/<Button>": 1, "raw/menuitemradio": 1, "raw/<DropdownMenu.Item>": 1, "raw/<Menu>": 1,
-        })
-
-    def test_forms_registrations_and_code_examples_pass(self):
-        text = """
-        const sample = '<button>an example</button>';
-        const typed: ReadonlyArray<MenuItem> = [];
-        // <IconButton />
-        return <>
-          <PlacementActions ids={ids} />
-          <form onSubmit={(e) => n > 2 && submit(e)}>
-            <fieldset>
-              <button type="submit">Save</button>
-              <Button type="reset">Reset</Button>
-              <IconButton label="Clear" />
-              <Menu items={[{ key: "choice", label: "One", onSelect: pick }]} />
-              <div role="menuitemcheckbox" />
-            </fieldset>
-          </form>
-          <div title={'role="menuitem"'} />
-        </>;
-        """
-        self.assertFalse(ratchet.raw_actions(text))
-        after_form = text.replace("</form>", "</form><button>Outside the form</button>")
-        self.assertEqual(ratchet.counts(ratchet.raw_actions(after_form)), {"raw/<button>": 1})
-
-    def test_exemption_applies_to_one_control_and_requires_a_reason(self):
-        text = """
-        // ui-placement-ok: back is always reachable
-        const back = <button>Back</button>;
-        const returnHome = (
-          // ui-placement-ok: the only route back to the shell
-          <IconButton label="Return" />
-        );
-        return <>
-          {/* ui-placement-ok: stopping an active turn is host-owned */}
-          <Button>Stop</Button>
-          <Button>Optional</Button>
-          {/* ui-placement-ok: */}
-          <button>Unexplained</button>
-        </>;
-        """
-        # The comment on the declaration is separated from its button by code.
-        findings = ratchet.raw_actions(text)
-        self.assertEqual(ratchet.counts(findings), {"raw/<button>": 2, "raw/<Button>": 1})
-        line, = findings["raw/<Button>"]
-        self.assertIn(">Optional<", text.splitlines()[line - 1])
-
-
 class GuardTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="ui-placement-ratchet-")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.write(FROZEN, "{}\n")
-        self.write(CLASSIFICATION, (ROOT / CLASSIFICATION).read_text(encoding="utf-8"))
+        for path in (slots.PATH, registry.PROJECTIONS):
+            self.write(path, (ROOT / path).read_text(encoding="utf-8"))
         for path in ratchet.parity_paths(ROOT):
             self.write(path, (ROOT / path).read_text(encoding="utf-8"))
         self.write(HOST, "export const view = <PlacementActions ids={ids} />;\n")
@@ -139,7 +45,6 @@ class GuardTests(unittest.TestCase):
             self.write(path, f'const {name} = "original";\n')
         self.write(CACHE_MONITOR, (ROOT / CACHE_MONITOR).read_text(encoding="utf-8"))
         self.write(PUBLISHER, 'var entries = []UIPlace{{ID: "original", Placement: "overview_card"}}\n')
-        self.regions("pending")
         self.baseline = {
             ratchet.SIDEBAR: {"TOP_PAGES/home": 1, "TOP_PAGES/inbox": 1},
             ratchet.OVERVIEW: {"SECTIONS/computers": 1},
@@ -153,9 +58,6 @@ class GuardTests(unittest.TestCase):
         file = self.root / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text, encoding="utf-8")
-
-    def regions(self, status):
-        self.write(ratchet.REGIONS_REL, json.dumps({"conversation.header": {"status": status, "hosts": {"web": [HOST]}}}))
 
     def save_baseline(self):
         self.write(ratchet.BASELINE_REL, json.dumps(self.baseline))
@@ -183,157 +85,13 @@ class GuardTests(unittest.TestCase):
         path, = [path for path, text in catalog_sources(self.root).items() if before in text]
         self.replace(path, before, after)
 
-    def freeze(self, text=CONTROL):
-        self.write(HOST, text)
-        self.write(FROZEN, json.dumps({HOST: ratchet.counts(ratchet.web_findings(text))}))
-
-    def test_new_self_signed_control_fails_in_all_core_files_and_both_gates(self):
+    def test_page_controls_do_not_affect_either_gate(self):
         self.git("init", "-qb", "main")
-        base = self.commit("Freeze a clean tree")
-        self.write(TOGGLE, CONTROL.replace("Actions", "ChatWidthToggle"))
-        self.write(HOST, CONTROL)
-        self.write("web/src/new/rows.ts", '// ui-placement-ok: new\nconst extra = {};')
-        head = self.commit("Add self-signed controls in pending and unregistered sources")
-        failures, _, _ = changed_ratchets.check(self.root, base, head)
-        for status in ("pending", "migrated"):
-            self.regions(status)
-            code, output = self.run_guard("--update")
-            self.assertEqual(code, 1, output)
-            for path in (TOGGLE, HOST, "web/src/new/rows.ts"):
-                for result in (output, "\n".join(failures)):
-                    self.assertIn(path, result)
-                    self.assertIn("ui-placement-ok:", result)
-            self.assertEqual(json.loads((self.root / FROZEN).read_text(encoding="utf-8")), {})
-
-    def test_legacy_targets_survive_formatting_comment_order_and_unrelated_edits(self):
-        self.regions("migrated")
-        self.freeze()
-        self.git("init", "-qb", "main")
-        base = self.commit("Keep the host control")
-        revised = CONTROL.replace("const count = 1;", "const count = readCount();\n  log(count);")
-        revised = revised.replace("host-owned */}", "kept here */}\n    {/* explanatory note */}\n")
-        revised = revised.replace('label="Back" onClick={goBack}', "onClick = { goBack }\n disabled={busy} label={'Back'}")
-        self.write(HOST, "\n" * 50 + revised)
-        head = self.commit("Restyle the original component")
+        base = self.commit("Register the current placements")
+        self.write(HOST, "export const view = <><button /><IconButton /></>;")
         self.assertEqual(self.run_guard("--base", base)[0], 0)
+        head = self.commit("Add page-local controls")
         self.assertEqual(changed_ratchets.check(self.root, base, head)[0], [])
-        self.write(HOST, revised.replace("{ goBack }", "{() => { log(count); goBack(); }}"))
-        self.assertEqual(self.run_guard("--base", base)[0], 0)
-
-    def test_copy_or_transfer_to_another_file_owner_handler_or_component_fails(self):
-        self.freeze()
-        for replacement in (CONTROL * 2, CONTROL.replace("goBack", "remove"), CONTROL.replace("Actions", "Other"),
-                            CONTROL.replace("IconButton", "Button"), CONTROL.replace('"Back"', '"New"'),
-                            CONTROL.replace("<IconButton", "{/* ui-placement-ok: duplicate */}<IconButton")):
-            with self.subTest(source=replacement):
-                self.write(HOST, replacement)
-                self.assertEqual(self.run_guard()[0], 1)
-        self.write(HOST, "")
-        self.write(TOGGLE, CONTROL)
-        self.assertIn(TOGGLE, self.run_guard()[1])
-
-    def test_moving_the_same_comment_between_sibling_buttons_fails_both_gates(self):
-        comment = "{/* ui-placement-ok: host-owned */}"
-        first = '<button onClick={choose}>First</button>'
-        second = '<button onClick={choose}>Second</button>'
-        self.git("init", "-qb", "main")
-        self.freeze(f"const choices = <>{comment}{first}{second}</>;")
-        base = self.commit("Protect only the first choice")
-        self.write(HOST, f"const choices = <>{first}{comment}{second}</>;")
-        head = self.commit("Move the old comment to the second choice")
-        self.assertEqual(self.run_guard()[0], 1)
-        self.assertIn("ui-placement-ok:", "\n".join(changed_ratchets.check(self.root, base, head)[0]))
-
-    def test_concise_arrow_scope_and_dynamic_labels_are_stable_across_formatting(self):
-        body = '<>{/* ui-placement-ok: go back */}<button onClick={choose}>{backLabel}</button></>'
-        self.freeze(f"const First = () => ({body});")
-        self.write(HOST, f"const First = () => {body};")
-        self.assertEqual(self.run_guard()[0], 0)
-        self.write(HOST, f"const Second = () => {body};")
-        self.assertEqual(self.run_guard()[0], 1)
-        self.write(HOST, f"const First = () => ({body.replace('backLabel', 'deleteLabel')});")
-        self.assertEqual(self.run_guard()[0], 1)
-
-    def test_plain_comments_inside_a_button_do_not_change_its_label(self):
-        source = 'const view = <>{/* ui-placement-ok: host */}<button>Back</button></>;'
-        self.freeze(source)
-        self.write(HOST, source.replace(">Back", ">{/* label */}Back"))
-        self.assertEqual(self.run_guard()[0], 0)
-
-    def test_initial_freeze_uses_only_the_base_not_proposed_exemptions(self):
-        self.git("init", "-qb", "main")
-        self.write(HOST, CONTROL)
-        (self.root / FROZEN).unlink()
-        base = self.commit("Before the exemption freeze")
-        self.freeze()
-        head = self.commit("Freeze the existing control")
-        self.assertEqual(self.run_guard("--base", base)[0], 0)
-        self.assertEqual(changed_ratchets.check(self.root, base, head)[0], [])
-        self.freeze(CONTROL.replace("goBack", "goSomewhereElse"))
-        head = self.commit("Attempt to freeze a different control")
-        self.assertEqual(self.run_guard("--base", base)[0], 1)
-        self.assertTrue(changed_ratchets.check(self.root, base, head)[0])
-
-    def test_unreadable_merged_core_source_is_a_failure_not_a_note(self):
-        self.git("init", "-qb", "main")
-        original = self.commit("A pending host")
-        self.write(HOST, CONTROL)
-        head = self.commit("Add a marker")
-        self.git("switch", "-qc", "other", original)
-        self.write(HOST, "const view = <Other />;\n")
-        base = self.commit("Change the same line")
-        with self.assertRaisesRegex(changed_ratchets.CheckError, "conflicts with the base"):
-            changed_ratchets.check(self.root, base, head)
-
-    def test_menu_row_identity_uses_its_key_not_its_implementation(self):
-        row = '''const rows = [// ui-placement-ok: host menu
-            { key: "back", label: name, onSelect: () => close() }];'''
-        self.freeze(row)
-        self.write(HOST, row.replace('key: "back", label: name', "label: title, key: 'back'").replace("close()", "go()"))
-        self.assertEqual(self.run_guard()[0], 0)
-        self.write(HOST, row.replace('"back"', '"delete"'))
-        self.assertEqual(self.run_guard()[0], 1)
-
-    def test_removing_a_marker_does_not_create_a_raw_action_or_leave_reusable_credit(self):
-        self.regions("migrated")
-        self.freeze()
-        self.git("init", "-qb", "main")
-        original = self.commit("Record the original control")
-        self.write(HOST, CONTROL.replace("{/* ui-placement-ok: host-owned */}", ""))
-        removed = self.commit("Remove only the marker")
-        self.assertEqual(self.run_guard("--base", original)[0], 0)
-        self.assertEqual(changed_ratchets.check(self.root, original, removed)[0], [])
-        self.write(HOST, CONTROL)
-        restored = self.commit("Try to reuse stale permission")
-        self.assertEqual(self.run_guard("--base", removed)[0], 1)
-        self.assertTrue(changed_ratchets.check(self.root, removed, restored)[0])
-        self.git("restore", "--source", removed, "--", HOST)
-        self.assertEqual(self.run_guard("--update")[0], 0)
-        self.assertEqual(self.run_guard()[0], 0)
-        self.write(HOST, CONTROL)
-        self.assertEqual(self.run_guard()[0], 1)
-        self.write(HOST, "")
-        self.assertEqual(self.run_guard("--update")[0], 0)
-        self.assertEqual(json.loads((self.root / FROZEN).read_text(encoding="utf-8")), {})
-
-    def test_baseline_edits_cannot_authorize_new_markers(self):
-        self.git("init", "-qb", "main")
-        base = self.commit("Freeze an empty inventory")
-        self.freeze()
-        head = self.commit("Add an exemption and edit the inventory")
-        self.assertIn("baseline grows", self.run_guard("--base", base)[1])
-        self.assertIn("baseline grows", "\n".join(changed_ratchets.check(self.root, base, head)[0]))
-        (self.root / FROZEN).unlink()
-        self.assertEqual(self.run_guard()[0], 2)
-        self.assertTrue(changed_ratchets.check(self.root, base, self.commit("Remove the inventory"))[0])
-
-    def test_modules_extensions_tests_and_string_examples_are_not_core_controls(self):
-        for file in ("modules/mail/Page.tsx", "plugins/panel/Page.tsx", "extensions/feature/Page.tsx",
-                     "views/knowledge/Page.tsx", "views/knowledge/sub/Page.tsx", "views/Chat.test.tsx",
-                     "views/Chat.spec.ts", "test/fixture.tsx", "views/__tests__/Demo.tsx", "lib/testdata/Demo.tsx"):
-            self.write("web/src/" + file, CONTROL)
-        self.write(HOST, 'const sample = "// ui-placement-ok: not a comment";')
-        self.assertEqual(self.run_guard()[0], 0)
 
     def test_fixture_only_change_checks_the_candidate_not_the_checkout(self):
         self.git("init", "-qb", "main")
@@ -434,7 +192,8 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.run_guard()[0], 1)
         self.git("restore", "--source", base, "--", CATALOG)
         failures, _, _ = changed_ratchets.check(self.root, base, head)
-        self.assertEqual(len(failures), 3, failures)
+        self.assertEqual(len(failures), 4, failures)
+        self.assertIn("scoped Core defaults vs Go projections", "\n".join(failures))
         self.assertIn("macos:regular core/conversation.header: core/conversation.tasks is newly supported", "\n".join(failures))
         self.assertIn("harmony: no server binding for core/conversation.header: core/conversation.files", "\n".join(failures))
         self.assertIn("macos: missing registration for core/conversation.header: core/conversation.tasks", "\n".join(failures))
@@ -502,27 +261,6 @@ class GuardTests(unittest.TestCase):
                     for client, size in parity.SCOPES:
                         if client == host:
                             self.assertIn(f"{host}: {finding} ({client}:{size})", failures)
-
-    def test_pending_region_can_activate_without_an_allowance(self):
-        self.write(HOST, "const actions = <><button /><IconButton /></>;")
-        self.assertEqual(self.run_guard()[0], 0)
-        self.regions("migrated")
-        code, out = self.run_guard()
-        self.assertEqual(code, 1)
-        self.assertIn(f"{HOST}:1: raw/<button>", out)
-        self.assertIn("raw/<IconButton>", out)
-
-    def test_baselined_control_passes_and_new_same_kind_fails(self):
-        self.regions("migrated")
-        self.baseline[HOST] = {"raw/<button>": 1}
-        self.save_baseline()
-        self.write(HOST, "const view = <button>Existing</button>;")
-        self.assertEqual(self.run_guard()[0], 0)
-        self.write(HOST, "const view = <><button>Existing</button>\n<button>New</button></>;")
-        code, out = self.run_guard("--update")
-        self.assertEqual(code, 1)
-        self.assertIn(f"{HOST}:2: raw/<button>", out)
-        self.assertEqual(json.loads((self.root / ratchet.BASELINE_REL).read_text(encoding="utf-8")), self.baseline)
 
     def test_legacy_sidebar_blocks_a_same_size_substitution_and_dynamic_lists(self):
         self.write(ratchet.SIDEBAR, 'const TOP_PAGES = new Set([/* old */ "home",\n "surprise",]);\n')
@@ -622,22 +360,6 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(any("baseline grows for TOP_PAGES/surprise" in line for line in failures))
         self.assertTrue(any("TOP_PAGES/surprise exceeds" in line for line in failures))
         self.assertEqual(self.run_guard("--base", base)[0], 1)
-
-    def test_merge_gate_checks_new_migrations_and_disallows_demotion(self):
-        self.git("init", "-qb", "main")
-        self.write(HOST, "const view = <button>Existing</button>;")
-        base = self.commit("Add a pending host with a raw button")
-        self.regions("migrated")
-        head = self.commit("Start guarding the host")
-        failures, _, _ = changed_ratchets.check(self.root, base, head)
-        self.assertTrue(any("raw/<button>" in line for line in failures))
-        self.write(HOST, "const view = <PlacementActions ids={ids} />;")
-        migrated = self.commit("Render registered actions")
-        self.assertEqual(changed_ratchets.check(self.root, base, migrated)[0], [])
-        self.regions("pending")
-        head = self.commit("Turn off the host guard")
-        failures, _, _ = changed_ratchets.check(self.root, migrated, head)
-        self.assertTrue(any(f"{HOST} loses its migrated guard" in line for line in failures))
 
     def test_merge_gate_checks_new_hub_producer_files(self):
         self.git("init", "-qb", "main")
@@ -804,16 +526,7 @@ class InventoryTests(unittest.TestCase):
         self.assertNotIn(copy, scopes["harmony:regular"])
         self.assertNotIn(copy, scopes["harmony:compact"])
 
-    def test_every_recorded_region_has_live_host_sources_and_this_tree_passes(self):
-        regions = ratchet.parse_regions((ROOT / ratchet.REGIONS_REL).read_text(encoding="utf-8"))
-        for name, region in regions.items():
-            with self.subTest(region=name):
-                self.assertTrue(region["hosts"])
-                for hosts in region["hosts"].values():
-                    self.assertTrue(hosts)
-                    self.assertEqual(len(hosts), len(set(hosts)))
-                    for path in hosts:
-                        self.assertTrue((ROOT / path).is_file(), path)
+    def test_real_tree_passes(self):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(ratchet.check(ROOT), [])
 

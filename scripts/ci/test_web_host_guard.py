@@ -9,12 +9,14 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import changed_ratchets
-from ui_governance import web_host_guard as guard
+from ui_governance import slots, web_host_guard as guard
 
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAT = "web/src/views/chat/"
 HOST = CHAT + "ChatView.tsx"
+WEB = slots.local().web
+BINDING = WEB["bindings"]["placements"]
 ANCHOR = '<ChatHeaderActions actions={toolbar} />'
 CHILD = CHAT + "Shell.tsx"
 TYPESCRIPT = ROOT / "web/node_modules/typescript/lib/typescript.js"
@@ -63,6 +65,48 @@ class WebHostTests(unittest.TestCase):
             CHAT + "ChatWidthToggle.tsx": 'export function ChatWidthToggle() { return <span />; }',
         }, "ChatWidthToggle")
 
+    def test_real_public_header_and_final_menu(self):
+        source = (ROOT / HOST).read_text(encoding="utf-8")
+        for marker in ('headerSlot(Boolean(topCenter), "start")}>', '<EyebrowStack eyebrow={chrome?.eyebrow}>',
+                       ANCHOR, '{chrome?.openPage}', '</header>'):
+            with self.subTest(marker=marker):
+                self.assertEqual(source.count(marker), 1)
+                self.check({HOST: source}, {HOST: source.replace(marker, '<button id="extra" />' + marker)
+                           if marker == '</header>' else source.replace(marker, marker + '<button id="extra" />')}, 'extra')
+        for prop in ("actions={toolbar}", "items={items}"):
+            self.check({HOST: source}, {HOST: source.replace(prop, prop.split("=")[0] + "={offeredHeaderActions}")},
+                       "unfiltered offers")
+        row = '{key: "new-row", onSelect: launch}'
+        for edit in (source.replace('items={items}', 'items={items.concat([' + row + '])}'),
+                     source.replace('const showMore =', 'items.push(' + row + '); const showMore =')):
+            self.check({HOST: source}, {HOST: edit}, 'new-row')
+
+    def test_real_header_copy_identifiers_and_local_controls(self):
+        source = (ROOT / HOST).read_text(encoding="utf-8")
+        changed = source.replace('testId="chat-mark-read"', 'testId="renamed"')
+        self.assertNotEqual(source, changed)
+        changed = changed.replace('key: "info", label:', 'key: "info", testId: "new", label:')
+        changed = changed.replace('items={items}', 'items={items.concat([])}')
+        changed = changed.replace('</header>', '<EditDialog><button /></EditDialog><form><button /></form></header>')
+        changed = changed.replace('<header ref={headerRef}', '<button /><header ref={headerRef}')
+        self.check({HOST: source}, {HOST: changed})
+        stable = '<Button id="fixed" testId="old" onClick={run}>Copy</Button>'
+        self.check({HOST: header(stable)}, {HOST: header('<Button id="fixed" testId="new" onClick={save}>Save</Button>')})
+
+    def test_shell_header_suppliers_and_message_action_builders(self):
+        path = "web/src/views/AgentsPage.tsx"
+        page = (ROOT / path).read_text(encoding="utf-8")
+        before = {HOST: header(), path: page}
+        for marker in ("end={<>", "</header>"):
+            with self.subTest(marker=marker):
+                changed = page.replace(marker, marker + "<Button />" if marker.startswith("end") else "<Button />" + marker)
+                self.check(before, {path: changed}, "Button")
+        self.check(before, {path: page.replace("{Directory &&", "<Button />{Directory &&")})
+        path = CHAT + "MessageActions.tsx"
+        source = (ROOT / path).read_text(encoding="utf-8")
+        extra = 'out.push({key: "extra", onSelect: open});'
+        self.check({HOST: header(), path: source}, {path: source.replace("return out;", extra + "return out;")}, "extra")
+
     def test_incremental_paths_cover_the_real_header_graph(self):
         loaded = set()
 
@@ -72,7 +116,9 @@ class WebHostTests(unittest.TestCase):
             return files
 
         guard.snapshot(read, self.parse)
-        self.assertEqual(loaded - guard.CALLERS - {HOST, guard.BINDING, guard.parity.WEB}, guard.CHILDREN)
+        self.assertEqual(loaded - set(WEB["builders"]["callers"]) - {HOST, BINDING, guard.parity.WEB},
+                         WEB["bindings"]["renderers"].keys() | set(WEB["bindings"]["children"]) |
+                         (WEB["container"]["shellHeaders"].keys() - set(WEB["builders"]["callers"])))
 
     def test_fragments_conditions_and_duplicate_mounts(self):
         before = {HOST: header('<FooToggle />')}
@@ -136,20 +182,22 @@ class WebHostTests(unittest.TestCase):
 
     def test_second_header_branch_and_nested_conditional_shell(self):
         source = '''function Header() { return compact
-            ? <div><ChatHeaderActions actions={toolbar} /></div>
-            : <div><ChatHeaderActions actions={toolbar} /><Shell /></div>; }'''
+            ? <header><ChatHeaderActions actions={toolbar} /></header>
+            : <header><ChatHeaderActions actions={toolbar} /><Shell /></header>; }'''
         self.check({HOST: source}, {HOST: source.replace('<Shell />', '<Shell /><Another />')}, 'Another')
         shell = '''export function Shell() { return <>{ready && <Leaf />}</>; }
             function Leaf() { return <Button testId="launch" />; }'''
         before = {HOST: header('<Shell />', imports='import {Shell} from "./Shell";'), CHILD: shell}
         self.check(before, {CHILD: shell.replace('ready && ', '')}, 'launch')
 
-    def test_menu_jsx_is_not_toolbar_credit_and_renderer_is_a_boundary(self):
+    def test_menu_jsx_is_not_toolbar_credit_and_renderer_has_its_own_slot(self):
         source = header('<MenuItem testId="move" />', imports='import {ChatHeaderActions} from "./ChatHeaderActions";')
         after = source.replace('<MenuItem testId="move" />', '').replace('items={items} />',
             'items={items}><MenuItem testId="move" /></Menu>')
         self.check({HOST: source}, {HOST: after}, 'overflow')
-        self.check({HOST: source}, {CHAT + 'ChatHeaderActions.tsx': 'export const ChatHeaderActions = () => <Button />;'})
+        path = CHAT + "ChatHeaderActions.tsx"
+        renderer = (ROOT / path).read_text(encoding="utf-8")
+        self.check({HOST: source, path: renderer}, {path: renderer.replace("{list.map", "<Button />{list.map")}, "Button")
 
     def test_secondary_header_menu_survives_anchor_rename_and_ignores_other_surfaces(self):
         source = header('', 'const spaceRows = [{key: "space", onSelect: go}];').replace(
@@ -239,7 +287,7 @@ class WebHostTests(unittest.TestCase):
         offer = 'if (visible) offeredHeaderActions.push({ id: WIDTH, onSelect: toggle });'
         registry = 'web/src/lib/ui-placements-registry.ts'
         before = {HOST: header('', declarations, imports),
-                  guard.BINDING: (ROOT / guard.BINDING).read_text(encoding='utf-8'),
+                  BINDING: (ROOT / BINDING).read_text(encoding='utf-8'),
                   registry: (ROOT / registry).read_text(encoding='utf-8')}
         self.check(before, {HOST: header('', declarations + offer, imports)})
         self.check(before, {HOST: header('<Toggle />', declarations + offer, imports)}, 'Toggle')
@@ -300,7 +348,7 @@ class WebHostTests(unittest.TestCase):
             head = commit(CHILD, 'export default () => <IconButton icon="more" />;')
             (root / CHILD).unlink()
             change = changed_ratchets.Change(changed_ratchets.Repository(root), base, head)
-            failures = guard.check(change)
+            failures = guard.check(change, WEB)
             self.assertEqual(len(failures), 1, failures)
             self.assertIn(CHILD, failures[0])
             self.assertFalse((root / CHILD).exists())

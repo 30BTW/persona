@@ -1,8 +1,8 @@
-"""Compare conversation header entries in Git objects, without loading the Web application.
+"""Compare shared Web actions in Git objects, without loading the Web application.
 
 Run with --base <commit> --head <commit> after npm ci --ignore-scripts in the trusted checkout's web/.
 The head can be a topic branch or a precomputed merge commit. Exit 1 means new entries,
-2 means the snapshots could not be verified. The incremental runner can call check(change).
+2 means the snapshots could not be verified. The incremental runner can call check(change, config).
 """
 import argparse
 from collections import Counter
@@ -24,27 +24,10 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import ui_placement_parity as parity
+from ui_governance import slots
 from ui_governance.lexical import source_without_comments
 
 
-HOST = "web/src/views/chat/ChatView.tsx"
-BINDING = "web/src/views/chat/conversation-header-placements.ts"
-CALLERS = {
-    "web/src/views/PersonaAssistant.tsx",
-    "web/src/views/assistant/TaskPanel.tsx",
-    "web/src/views/spaces/Space.tsx",
-    "web/src/views/tasks/TaskSessionPane.tsx",
-    "web/src/modules/health/Health.tsx",
-    "web/src/modules/health/HealthWorkspace.tsx",
-}
-CHILDREN = {
-    "web/src/ui/icon-library/Icon.tsx",
-    "web/src/ui/icons.tsx",
-    "web/src/views/StartSessionButton.tsx",
-    "web/src/views/chat/ClaudeTakeoverAction.tsx",
-    "web/src/views/chat/TakeoverAction.tsx",
-    "web/src/views/spaces/ConversationCategories.tsx",
-}
 PARSER = Path(__file__).with_name("web_ast.mjs")
 LOCK = "web/package-lock.json"
 TYPESCRIPT = PARSER.resolve().parents[3] / "web/node_modules/typescript/lib/typescript.js"
@@ -60,6 +43,7 @@ class Entry:
     path: str = field(compare=False)
     line: int = field(compare=False)
     registered: bool = field(default=False, compare=False)
+    hint: str = field(default="", compare=False)
 
 
 def violations(before, after):
@@ -75,9 +59,10 @@ def violations(before, after):
             count -= 1
             offered.add(entry.identity)
         if count > 0:
-            failures.append(f"{entry.path}:{entry.line}: conversation.header {entry.surface}: {count} new "
-                            f"{'conditional' if entry.guarded else 'permanent'} {entry.identity}. "
-                            "Use the registered conversation header placement.")
+            description = f"{entry.identity} {entry.hint}".strip()
+            failures.append(f"{entry.path}:{entry.line}: {entry.surface}: {count} new "
+                            f"{'conditional' if entry.guarded else 'permanent'} {description}. "
+                            "Use the registered placement for this slot.")
     return failures
 
 
@@ -107,7 +92,7 @@ def fetch_typescript(package, target):
 
 
 @contextmanager
-def locked_parser(change):
+def locked_parser(change, config):
     if not shutil.which("node"):
         raise ValueError("Web host requires Node.js for TypeScript; install node on PATH")
     try:
@@ -125,19 +110,20 @@ def locked_parser(change):
             fetch_typescript(package, compiler)
         if not compiler.is_absolute() or not compiler.is_file():
             raise ValueError(f"Missing TypeScript {version}; run npm ci --ignore-scripts in the trusted web directory")
-        with parser(compiler, version) as parse:
+        with parser(compiler, version, config) as parse:
             yield parse
 
 
 @contextmanager
-def parser(compiler=TYPESCRIPT, version=""):
+def parser(compiler=TYPESCRIPT, version="", config=None):
     """One trusted TypeScript process for both trees; never execute code from either tree."""
+    config = config or slots.local().web
     with subprocess.Popen(["node", str(PARSER), str(compiler), version], cwd=PARSER.parent,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as process:
         @lru_cache(maxsize=None)
         def parse(path, text):
-            request = {"host": HOST, "files": {path: text}}
+            request = {"config": config, "files": {path: text}}
             print(json.dumps(request), file=process.stdin, flush=True)
             response = process.stdout.readline()
             if not response:
@@ -180,9 +166,12 @@ def header_ids(text):
     return {entry for region, entry in parity.web_registry(source_without_comments(text), {header}) if region == header}
 
 
-def relevant(before, changed):
+def relevant(before, changed, config):
     """Route existing roots and their local dependencies by path; discover new JSX callers in edited blobs."""
-    if (CALLERS | CHILDREN | {HOST, BINDING}).intersection(changed):
+    host, bindings = config["container"]["path"], config["bindings"]
+    paths = {host, bindings["placements"], *bindings["children"], *bindings["renderers"],
+             *config["container"]["shellHeaders"], *config["builders"]["arrays"], *config["builders"]["callers"]}
+    if paths.intersection(changed):
         return True
     if parity.WEB in changed:
         original, merged = before.get(parity.WEB), changed[parity.WEB]
@@ -195,15 +184,18 @@ def relevant(before, changed):
             source = source_without_comments(data.decode("utf-8"))
             if re.search(r"\b(?:headerActions|panel|actions)\s*=", source):
                 imports = re.findall(r'''["'](\.[^"'\n]*ChatView(?:\.[jt]sx?)?)["']''', source)
-                if any(HOST in candidates(path, specifier) for specifier in imports):
+                if any(host in candidates(path, specifier) for specifier in imports):
                     return True
     return False
 
 
-def snapshot(read, parse, touched=()):
+def snapshot(read, parse, touched=(), config=None):
     """Keep existing prop suppliers as roots for child-only edits and discover new callers in the diff."""
-    callers = CALLERS | {path for path in touched if caller_path(path)}
-    roots = callers | {HOST, BINDING, parity.WEB}
+    config = config or slots.local().web
+    host = config["container"]["path"]
+    bindings = config["bindings"]
+    callers = set(config["builders"]["callers"]) | {path for path in touched if caller_path(path)}
+    roots = callers | {host, bindings["placements"], parity.WEB}
     sources = read(sorted(roots))
     modules = {path: sources.get(path) for path in roots}
 
@@ -242,7 +234,7 @@ def snapshot(read, parse, touched=()):
 
     @lru_cache(maxsize=1)
     def registered_offers():
-        binding = load([BINDING])
+        binding = load([bindings["placements"]])
         registry = modules[parity.WEB]
         if not binding or not registry:
             return {}
@@ -268,6 +260,8 @@ def snapshot(read, parse, touched=()):
                             name = Path(child[0]).parent.name
             if row or mount["interactive"] or (not owner and (primitive or not mount.get("wrapper"))):
                 identity = (name + " " + mount["id"]).strip()
+                if mount["id"].startswith(("id=", "key=", "data-ui-placement=", "placementId=")):
+                    identity = "action " + mount["id"]
                 offer = mount.get("offer")
                 registered = None
                 if offer and offer[0] == "./conversation-header-placements":
@@ -279,7 +273,7 @@ def snapshot(read, parse, touched=()):
                     surface += " from " + caller
                 if owner:
                     surface += " via " + owner
-                entries.append(Entry(surface, identity, guarded, path, mount["line"], bool(registered)))
+                entries.append(Entry(surface, identity, guarded, path, mount["line"], bool(registered), mount.get("hint", "")))
             if child:
                 child_path, child_module, symbol = child
                 edge = (child_path, symbol)
@@ -287,18 +281,30 @@ def snapshot(read, parse, touched=()):
                     visit(child_path, child_module, child_module["components"][symbol], owner or name,
                           (*seen, edge), bool(owner) and guarded, caller)
 
-    host = load([HOST])
-    if not host:
-        raise ValueError(f"{HOST}: missing conversation header host")
-    visit(*host, host[1]["slot"])
-    for path in sorted(callers | {HOST}):
+    header = load([host])
+    if not header:
+        raise ValueError(f"{host}: missing conversation header host")
+    visit(*header, header[1]["slot"])
+    for path in config["container"]["shellHeaders"]:
+        shell = load([path])
+        if shell:
+            visit(*shell, shell[1]["slot"], caller=path)
+    for path, names in (*bindings["renderers"].items(), *config["builders"]["arrays"].items()):
+        renderer = load([path])
+        if renderer:
+            for name in names:
+                components = renderer[1]["components"]
+                if name not in components:
+                    raise ValueError(f"{path}: missing slot renderer {name}")
+                visit(*renderer, components[name], owner=name)
+    for path in sorted(callers | {host}):
         text = modules[path]
-        if not text or (path != HOST and "ChatView" not in text):
+        if not text or (path != host and "ChatView" not in text):
             continue
         module = parse(path, text)
         for supplied in module["supplied"]:
             binding = module["imports"].get(supplied["local"])
-            if path == HOST or (binding and HOST in candidates(path, binding[0])):
+            if path == host or (binding and host in candidates(path, binding[0])):
                 visit(path, module, supplied["mounts"], caller=path)
     return entries
 
@@ -310,7 +316,7 @@ def compare(base, head):
         return violations(snapshot(lambda requested: base, parse, paths), snapshot(lambda requested: head, parse, paths))
 
 
-def check(change):
+def check(change, config):
     """Read just the two reachable graphs. A child-only edit can affect an unchanged host."""
     touched = set(change.touched)
     if touched and not any(path.startswith("web/src/") and path.endswith(EXTENSIONS) for path in touched):
@@ -329,9 +335,9 @@ def check(change):
                 texts[path] = data.decode("utf-8")
         return texts
 
-    with locked_parser(change) as parse:
-        before = snapshot(read, parse, touched)
-        after = snapshot(lambda paths: read(paths, merged=True), parse, touched)
+    with locked_parser(change, config) as parse:
+        before = snapshot(read, parse, touched, config)
+        after = snapshot(lambda paths: read(paths, merged=True), parse, touched, config)
         return violations(before, after)
 
 
@@ -345,14 +351,15 @@ def main():
     args = arguments.parse_args()
     try:
         repo = changed_ratchets.Repository(args.root.resolve())
-        failures = check(changed_ratchets.Change(repo, args.base, args.head))
+        change = changed_ratchets.Change(repo, args.base, args.head)
+        failures = check(change, slots.Catalog(repo.blobs(change.base, [slots.PATH])[slots.PATH]).web)
     except (OSError, ValueError, changed_ratchets.CheckError) as error:
         print(f"Cannot verify Web host: {error}", file=sys.stderr)
         return 2
     if failures:
         print(*failures, sep="\n", file=sys.stderr)
         return 1
-    print("Web host guard: no new conversation header entries")
+    print("Web host guard: no new shared actions")
     return 0
 
 

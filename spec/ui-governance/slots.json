@@ -1,0 +1,229 @@
+{
+  "web": {
+    "container": {
+      "path": "web/src/views/chat/ChatView.tsx",
+      "component": "Header",
+      "element": "header",
+      "shellHeaders": {
+        "web/src/views/AgentsPage.tsx": "AgentsPage",
+        "web/src/views/PersonaAssistant.tsx": "Starter",
+        "web/src/views/assistant/AssistantLoadFailed.tsx": "AssistantLoadFailed",
+        "web/src/views/terminal/TerminalPage.tsx": "TerminalPage"
+      }
+    },
+    "builders": {
+      "offers": "offeredHeaderActions",
+      "menu": ["own", "overflow", "overflowMenuItems"],
+      "arrays": {
+        "web/src/views/chat/MessageActions.tsx": {
+          "messageActions": "out",
+          "messageContextActions": "out"
+        }
+      },
+      "callers": [
+        "web/src/modules/health/Health.tsx",
+        "web/src/modules/health/HealthWorkspace.tsx",
+        "web/src/views/PersonaAssistant.tsx",
+        "web/src/views/assistant/TaskPanel.tsx",
+        "web/src/views/spaces/Space.tsx",
+        "web/src/views/tasks/TaskSessionPane.tsx"
+      ]
+    },
+    "bindings": {
+      "toolbar": "ChatHeaderActions",
+      "shell": "ShellHeaderSlots",
+      "menu": "Menu",
+      "placements": "web/src/views/chat/conversation-header-placements.ts",
+      "children": [
+        "web/src/ui/AgentMark.tsx",
+        "web/src/ui/BackgroundStallHint.tsx",
+        "web/src/ui/CodingAgentAvatar.tsx",
+        "web/src/ui/SignedImg.tsx",
+        "web/src/ui/StatusMark.tsx",
+        "web/src/ui/icon-library/Icon.tsx",
+        "web/src/ui/icons.tsx",
+        "web/src/views/SectionAdd.tsx",
+        "web/src/views/StartSessionButton.tsx",
+        "web/src/views/agents/AgentsAdd.tsx",
+        "web/src/views/assistant/AssistantChat.tsx",
+        "web/src/views/assistant/MochiFace.tsx",
+        "web/src/views/assistant/Persona.tsx",
+        "web/src/views/assistant/PersonaFaces.tsx",
+        "web/src/views/chat/ClaudeTakeoverAction.tsx",
+        "web/src/views/chat/ReplyTranslationButton.tsx",
+        "web/src/views/chat/TakeoverAction.tsx",
+        "web/src/views/chat/TurnUsage.tsx",
+        "web/src/views/spaces/ConversationCategories.tsx",
+        "web/src/views/tasks/TasksRailToggle.tsx"
+      ],
+      "renderers": {
+        "web/src/views/ShellSwitch.tsx": ["ShellHeaderSlots", "ShellHeaderSlotsView", "ShellSwitchView"],
+        "web/src/views/chat/ChatHeaderActions.tsx": ["ChatHeaderActions", "ChatHeaderActionItem"],
+        "web/src/views/chat/ComposerPinnedTool.tsx": ["ComposerPinnedTool"],
+        "web/src/views/chat/MessageActions.tsx": ["MessageActions"],
+        "web/src/views/chat/ReplyBar.tsx": ["MessageMenu", "ReplyBar", "TouchReplyBar"]
+      }
+    }
+  },
+  "apple": {
+    "apple/Persona/DesignSystem/ShellTabBar.swift": {
+      "containers": ["ShellSystemTabs"]
+    },
+    "apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift": {
+      "containers": ["quickActionsBar", "toolbar"],
+      "bindings": ["toolbarContent"]
+    },
+    "apple/Persona/Features/TasksKernel/CoreTasksListView.swift": {
+      "containers": ["pageToolbar", "toolbar"]
+    },
+    "apple/Persona/Views/Assistant/AssistantSidebar.swift": {
+      "containers": ["topBar", "unifiedHeader"]
+    },
+    "apple/Persona/Views/Assistant/AssistantTopBar.swift": {
+      "containers": ["bar", "body", "classicBar", "drawerRow", "shellBar", "shellRow"],
+      "builders": ["menuItems", "sessionActions"],
+      "bindings": ["knowledgeShortcut", "menu", "namePill", "newChatShortcut", "sidebarFace"]
+    },
+    "apple/Persona/Views/Chat/ChatView.swift": {
+      "containers": ["devChrome", "headerRowOne", "sideHeader", "sideHeaderRows", "toolbar"],
+      "builders": ["hostedMenuActions", "legacyMoreMenuItems", "moreMenuItems", "sideButtons"],
+      "bindings": [
+        "headerBack",
+        "headerBackButton",
+        "hostedMenuItems",
+        "infoTitleButton",
+        "moreMenu",
+        "pinnedAgentShortcut",
+        "sessionTitleControl",
+        "sideBarItems",
+        "workspaceShortcuts"
+      ]
+    },
+    "apple/Persona/Views/Chat/MessageMenu.swift": {
+      "containers": ["MessageActionBar"],
+      "builders": ["actions"],
+      "bindings": ["MessagePinnedActions", "row"]
+    },
+    "apple/Persona/Views/Chats/AgentActionMenu.swift": {
+      "containers": ["AgentActionMenu"],
+      "builders": ["items"]
+    },
+    "apple/Persona/Views/Shell/UnifiedSidebar.swift": {
+      "containers": ["UnifiedSidebarColumn"],
+      "bindings": ["SidebarUsageStrip"]
+    },
+    "apple/Persona/Views/Todos/TodoDetailView.swift": {
+      "containers": ["pageToolbar", "toolbar"],
+      "bindings": ["bottomButtons"]
+    },
+    "apple/Packages/PersonaModuleAPI/Sources/PersonaModuleAPI/ConversationHeaderPlacement.swift": {
+      "bindings": ["headerPlacements"]
+    }
+  },
+  "android": {
+    "android/app/src/main/java/persona/android/ui/Root.kt": {
+      "containers": ["ShellTopNavigationPages"],
+      "builders": ["navigationItems"]
+    },
+    "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTaskDetailScreen.kt": {
+      "containers": ["JListPage.actions"],
+      "builders": ["CoreTaskDetailMenu"],
+      "bindings": ["CoreTaskDetailHeaderCard"]
+    },
+    "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksPanes.kt": {
+      "containers": ["CoreTaskDetailScreen.trailingHeaderActions"]
+    },
+    "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt": {
+      "containers": ["JListPage.actions"]
+    },
+    "android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantScreen.kt": {
+      "containers": ["JPage.topBar"],
+      "builders": ["AssistantTopBar", "assistantHeaderActions"],
+      "bindings": ["JTopBar.actions"]
+    },
+    "android/feature/assistant/src/main/kotlin/persona/feature/assistant/SidebarDrawerHeader.kt": {
+      "containers": ["SidebarDrawerTopBar"],
+      "bindings": ["NarrowSidebarHead", "NarrowSidebarHeaderTrailing", "WideSidebarHead"]
+    },
+    "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatChrome.kt": {
+      "containers": ["ChatSlimHeader"],
+      "builders": ["optional"],
+      "bindings": ["ChatActionsSheet.actions", "ChatTopBar.actions"]
+    },
+    "android/feature/chat/src/main/kotlin/persona/feature/chat/ChatScreen.kt": {
+      "containers": ["JPage.topBar"],
+      "builders": ["ChatPageTopBar"]
+    },
+    "android/feature/chat/src/main/kotlin/persona/feature/chat/MessageActionBar.kt": {
+      "containers": ["PendingMessageFooter", "ReplyActionFooter", "UserBubbleActionBar"],
+      "bindings": ["QuickActionRow"]
+    },
+    "android/feature/chat/src/main/kotlin/persona/feature/chat/ConversationHeaderPlacement.kt": {
+      "bindings": ["headerPlacements"]
+    }
+  },
+  "harmony": {
+    "harmony/entry/src/main/ets/components/ConversationHeaderShortcuts.ets": {
+      "containers": ["build"],
+      "builders": ["guardConversationLayoutActions", "overflowConversationActions", "pinnedConversationActions"],
+      "bindings": ["topicsBadge"]
+    },
+    "harmony/entry/src/main/ets/components/ConversationMessageFooter.ets": {
+      "containers": ["build"],
+      "bindings": ["messageShortcut"]
+    },
+    "harmony/entry/src/main/ets/components/CoreTasksView.ets": {
+      "containers": ["detailBody", "listPane"],
+      "builders": ["taskActions"],
+      "bindings": ["filterBar", "taskPlacementButton"]
+    },
+    "harmony/entry/src/main/ets/components/PhoneMessageLift.ets": {
+      "containers": ["build"],
+      "bindings": ["barButton"]
+    },
+    "harmony/entry/src/main/ets/components/PhoneSessionHeading.ets": {
+      "containers": ["build"],
+      "bindings": ["compactTitle"]
+    },
+    "harmony/entry/src/main/ets/components/RemovalActions.ets": {
+      "builders": ["buildWave40ChatActions"]
+    },
+    "harmony/entry/src/main/ets/components/SessionReviewMenu.ets": {
+      "bindings": ["TitleSessionActionsMenu"]
+    },
+    "harmony/entry/src/main/ets/components/ShellHoverDeck.ets": {
+      "containers": ["build"]
+    },
+    "harmony/entry/src/main/ets/pages/Index.ets": {
+      "containers": ["personaRail", "phoneHeader", "slimSessionHeader"],
+      "builders": ["collectChatActions", "destinationMenuItems", "menus", "pinnedChatActions", "placedChatMenuActions"],
+      "bindings": [
+        "chatActionsMenu",
+        "compactPlaces",
+        "destinationMenus",
+        "destinationTitle",
+        "navigationMenus",
+        "placedChatTitleActions",
+        "quickPaletteButton",
+        "sessionMoreButton",
+        "shellMenu"
+      ]
+    },
+    "harmony/entry/src/main/ets/core/ConversationPlacements.ts": {
+      "bindings": ["headerPlacements"]
+    }
+  },
+  "macos": {
+    "apple/Mac/Sources/PersonaMac/MainMenu.swift": {
+      "containers": ["make"],
+      "bindings": ["add"]
+    },
+    "apple/Mac/Sources/PersonaMac/StatusMenu.swift": {
+      "containers": ["update"],
+      "bindings": ["add"]
+    },
+    "apple/Mac/Sources/PersonaMacKit/Shortcuts.swift": {
+      "builders": ["Shortcuts"]
+    }
+  }
+}

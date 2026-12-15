@@ -47,10 +47,9 @@ The merge hook runs the same gate as part of the full changed ratchets; `pr_watc
 python3 -I -B scripts/ci/changed_ratchets.py --ui-only --base origin/main --head HEAD
 ```
 
-The [five incremental checks](../architecture/core-ui-governance.md#incremental-enforcement) cover Web Core
-exemption fingerprints and migrated raw actions; placement parity and hidden defaults across nine device scopes;
-the 495 top-level IDs and Core Web page, Settings category and Labs declarations; Web header mounts and caller
-actions; and Apple, Android and HarmonyOS host controls. Existing debt is not credit for another entry. Register new
+The [incremental checks](../architecture/core-ui-governance.md#incremental-enforcement) cover shared shell and
+action slots, placement parity and hidden defaults across nine device scopes, legacy default exposure, top-level
+Settings categories and navigation ownership. Existing debt is not credit for another entry. Register new
 optional entries as `hidden` in each supported scope. Moving from `hidden` to `more` or `pinned`, or from `more` to
 `pinned`, fails even if client and server agree. Preserve protected defaults. For changes to existing entries, keep
 their identities and bindings, and follow the [maintenance steps](../architecture/core-ui-governance.md#maintaining-a-change).
@@ -421,7 +420,7 @@ repair worker may not edit baselines (`docs/operations/main-verification.md`), s
 | --- | --- | --- | --- | --- |
 | Fixed sleeps | `time.Sleep` calls per Go test file under `server/` and `sdk/go/` | `scripts/ci/sleep_baseline.json` | `scripts/ci/sleep_ratchet.py` (guards, check-fast, merge) | `--update` |
 | Web font sizes | hard-coded px font sizes per `web/src` file | `scripts/ci/web_font_baseline.json` | `scripts/ci/web_font_ratchet.py` (guards, merge) | `--update` |
-| Core UI placements | Raw actions in migrated Web hosts, legacy defaults, and inline exemptions in all Web Core production sources | `scripts/ci/ui_placement_baseline.json`, `spec/ui-governance/legacy_exemptions.json` | `scripts/ci/ui_placement_ratchet.py` (guards, merge) | `--update` |
+| Core UI placements | Legacy sidebar, Overview and manifest defaults | `scripts/ci/ui_placement_baseline.json` | `scripts/ci/ui_placement_ratchet.py` (guards, merge) | `--update` |
 | Web design tokens | per `web/src` file and kind (token files exempt): hex colors, `rounded-[…]`, `shadow-[…]`, `duration-` / `delay-` / `ease-` / `animate-[…]`, and `sticky` beside `overflow-hidden` in one class list | `scripts/ci/web_token_baseline.json` | `scripts/ci/web_token_ratchet.py` (guards) | `--update` |
 | Web e2e waits | `networkidle` per browser end-to-end script (`scripts/test/*_e2e.py`, `web/e2e/`) | `scripts/ci/web_e2e_wait_baseline.json` | `scripts/ci/web_e2e_wait_ratchet.py` (guards) | `--update` |
 | Prompt language | CJK prompt templates without language handling | `scripts/ci/prompt_language_baseline.json` | `scripts/ci/prompt_language_ratchet.py` (guards) | `--update` |

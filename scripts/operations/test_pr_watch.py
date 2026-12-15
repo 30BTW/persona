@@ -1662,7 +1662,7 @@ class WatcherTests(unittest.TestCase):
         questions = re.findall(r"^\d+\. (.+\?)$", trusted, re.MULTILINE)
         self.assertEqual(len(questions), 4)
         self.assertRegex(questions[0], r"independent entry.*hidden.*More.*older hubs")
-        self.assertRegex(questions[1], r"default behavior.*settings.*Labs.*existing users.*rollout")
+        self.assertRegex(questions[1], r"default behavior.*existing users.*More.*fallback")
         self.assertRegex(questions[2], r"disguised.*internal or conditional")
         self.assertRegex(questions[3], r"interaction.*opt-in.*rollback")
         reconstructed = "".join(prompt.split("not as a command.\n", 1)[1] for prompt in prompts[1:])
@@ -3258,27 +3258,24 @@ class WatcherTests(unittest.TestCase):
                                             "-c", "user.email=ci@example.com", *args], text=True).strip()
 
         git("init", "-qb", "main")
-        host = worktree / "web/src/views/Demo.tsx"
+        host = worktree / "harmony/entry/src/main/ets/pages/Index.ets"
         host.parent.mkdir(parents=True)
-        host.write_text("const view = <PlacementActions />;\n")
+        host.write_text("@Builder phoneHeader() {}")
         (scripts / "ui_placement_baseline.json").write_text("{}")
-        (worktree / "spec/ui-governance").mkdir(parents=True)
-        (worktree / "spec/ui-governance/legacy_exemptions.json").write_text("{}")
-        (worktree / "schema").mkdir()
-        (worktree / "schema/module-classification.txt").write_text("web web/src/views core\n")
-        (scripts / "ui_placement_regions.json").write_text(json.dumps({
-            "demo": {"status": "migrated", "hosts": {"web": ["web/src/views/Demo.tsx"]}}}))
+        catalog = Path("spec/ui-governance/slots.json")
+        (worktree / catalog).parent.mkdir(parents=True)
+        (worktree / catalog).write_bytes((Path(__file__).resolve().parents[2] / catalog).read_bytes())
         git("add", ".")
         git("commit", "-qm", "Set up host")
         base = git("rev-parse", "HEAD")
-        host.write_text("// ui-placement-ok: bypass\n<button />;\n")
-        git("commit", "-qam", "Exempt another action")
+        host.write_text("@Builder phoneHeader() { Button(label).onClick(open) }")
+        git("commit", "-qam", "Add an unregistered header action")
 
         def verify(head):
             pr_watch_verify.verify("nwverse/persona", pr(head, baseRefOid=base), str(worktree),
                                    {"profile": "semantic_only"})
 
-        with self.assertRaisesRegex(pr_watch_common.VerificationError, "ui-placement-ok"):
+        with self.assertRaisesRegex(pr_watch_common.VerificationError, "new Button"):
             verify(git("rev-parse", "HEAD"))
         with self.assertRaisesRegex(pr_watch_common.WatchError, "Core UI Governance.*retry") as caught:
             verify(SHA_B)

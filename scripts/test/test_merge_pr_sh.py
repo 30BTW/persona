@@ -39,7 +39,7 @@ import pr_text_check  # noqa: E402
 
 RATCHET_SCRIPTS = ("changed_ratchets.py", "sleep_ratchet.py", "web_font_ratchet.py", "everyday_copy_ratchet.py",
                    "ui_placement_ratchet.py", "ui_placement_parity.py", "ui_placement_baseline.json",
-                   "ui_placement_regions.json", "wire_types_ratchet.py", "merge_wire_types.py",
+                   "wire_types_ratchet.py", "merge_wire_types.py",
                    "merge_assistant_root.py", "docs_english_ratchet.py", "merge_docs_checks.py", "merge_gofmt.py",
                    "voice_package_record.py", "ratchet_base.py")  # scripts/ci
 GO_TEST = "server/internal/demo/demo_test.go"
@@ -79,7 +79,8 @@ class MergePrTests(unittest.TestCase):
         shutil.copytree(SCRIPTS / "ci/ui_governance", self.repo / "scripts/ci/ui_governance",
                         ignore=shutil.ignore_patterns("__pycache__"))
         (self.repo / "spec/ui-governance").mkdir(parents=True)
-        (self.repo / "spec/ui-governance/legacy_exemptions.json").write_text("{}\n", encoding="utf-8")
+        catalog = "spec/ui-governance/slots.json"
+        shutil.copy2(SCRIPTS.parent / catalog, self.repo / catalog)
         for rel in ("scripts/test/core_paths.py", "scripts/test/module_classification.py", "scripts/ci/android-shards.py",
                     "schema/core-paths.txt", "schema/module-classification.txt", "android/settings.gradle.kts"):
             (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -308,18 +309,12 @@ class MergePrTests(unittest.TestCase):
                 self.assertIn(diagnostic, result.stderr)
                 self.assertEqual(self.merges(calls), [])
 
-    def test_a_new_component_cannot_sign_its_own_placement_exemption(self):
-        (self.repo / "scripts/ci/ui_placement_baseline.json").write_text("{}\n", encoding="utf-8")
-        (self.repo / "scripts/ci/ui_placement_regions.json").write_text(
-            json.dumps({"header": {"status": "pending", "hosts": {"web": []}}}), encoding="utf-8")
-        self.git("add", "scripts/ci")
-        self.git("commit", "-q", "-m", "Freeze placement exemptions")
-        self.git("push", "-q", "origin", "main")
-        source = "export const Toggle = () => <>{/* ui-placement-ok: self-signed */}<IconButton /></>;"
-        head = self.open_pr(files={"web/src/views/chat/ChatWidthToggle.tsx": source})
+    def test_a_new_shell_action_blocks_the_merge(self):
+        source = "@Builder phoneHeader() { Button(label).onClick(open) }"
+        head = self.open_pr(files={"harmony/entry/src/main/ets/pages/Index.ets": source})
         result, calls = self.merge_pr(self.view(head))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("New or reassigned inline exemptions", result.stderr)
+        self.assertIn("new Button", result.stderr)
         self.assertEqual(self.merges(calls), [])
 
     def test_an_unformatted_go_file_blocks_the_merge(self):

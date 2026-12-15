@@ -91,7 +91,7 @@ function bindings(source) {
   return { imports, exports, stars, functions };
 }
 
-function scope(body) {
+function scope(body, offers) {
   const values = new Map(), writes = new Map(), returns = [];
   let projected = false;
   function visit(node, guarded) {
@@ -115,7 +115,9 @@ function scope(body) {
     }
     if (branch(node)) { visit(node.right, true); return; }
     if (ts.isCallExpression(node) && ref(node.expression) === "resolveConversationHeaderPlacements" &&
-        ref(node.arguments[1]) === "offeredHeaderActions") projected = true;
+        ref(node.arguments[1]) === offers) projected = true;
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isIdentifier(node.left)) values.set(node.left.text, node.right);
     if (ts.isCallExpression(node) && ["push", "unshift"].includes(node.expression.name?.text)) {
       const name = ref(node.expression.expression);
       if (!writes.has(name)) writes.set(name, []);
@@ -145,7 +147,9 @@ function headerBinding(source) {
   return {};
 }
 
-function analyze(path, text, host) {
+function analyze(path, text, config) {
+  const { container, builders, bindings: display } = config;
+  const host = path === container.path;
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const error = source.parseDiagnostics[0];
   const line = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
@@ -159,10 +163,10 @@ function analyze(path, text, host) {
   }
   const transparent = name => /^(React\.)?(Suspense|Fragment)$/.test(name);
 
-  function collect(body, slots) {
-    const { values, writes, returns, projected } = scope(body);
+  function collect(body, slots, array) {
+    const { values, writes, returns, projected } = scope(body, builders.offers);
     const entries = [], resolving = new Set();
-    const roots = new Set(["own", "overflow", "overflowMenuItems", "offeredHeaderActions"]);
+    const roots = new Set([...builders.menu, builders.offers]);
     function walk(node, guarded = false, surface = "") {
       node = unwrap(node);
       if (!node) return;
@@ -173,11 +177,16 @@ function analyze(path, text, host) {
       } else if (branch(node)) {
         next(node.right, true);
       } else if (ts.isIdentifier(node)) {
-        if (!slots || !surface || !roots.has(node.text)) variable(node.text, guarded, surface);
+        if (slots && surface && node.text === builders.offers) {
+          entries.push({ surface, name: "action", id: "unfiltered offers", guarded, line: line(node) });
+        } else if (!slots || !surface || !roots.has(node.text)) variable(node.text, guarded, surface);
       } else if (ts.isArrayLiteralExpression(node)) {
         node.elements.forEach(item => next(item));
       } else if (ts.isSpreadElement(node)) {
         next(node.expression);
+      } else if (surface && ts.isCallExpression(node) && node.expression.name?.text === "concat") {
+        next(node.expression.expression);
+        node.arguments.forEach(item => next(item));
       } else if (ts.isCallExpression(node) && ["map", "flatMap"].includes(node.expression.name?.text)) {
         const callback = node.arguments[0];
         if (callback && functionNode(callback)) {
@@ -190,10 +199,11 @@ function analyze(path, text, host) {
         const fields = props(node);
         if (surface === "panel") {
           walk(fields.openPage, guarded, "panel launcher");
+          for (const field of ["lead", "beside", "eyebrow"]) walk(fields[field], guarded, "toolbar");
           walk(fields.items, guarded, "overflow");
           return;
         }
-        const id = key(fields, ["id", "key", "testId", "icon", "onSelect", "onClick"]);
+        const id = key(fields, ["id", "key", "icon", "onSelect", "onClick"]);
         const offer = projected && surface === "offers" && fields.id && ts.isIdentifier(fields.id) ? imports[fields.id.text] : null;
         if (id || fields.onSelect || fields.onClick) entries.push({ surface, name: "action", id, offer, guarded, line: line(node) });
       } else if (ts.isJsxFragment(node)) {
@@ -212,24 +222,26 @@ function analyze(path, text, host) {
           if (entries.length > start) supplied.push({ local, mounts: entries.splice(start) });
           return;
         }
+        if (independent(name) && surface !== "panel launcher") return;
         const interactive = controls.has(name) || /^(a|input|select|textarea)$/.test(name) || !!fields.onClick;
         const children = node.children ?? [];
         let mount;
         if (!transparent(name) && (interactive || /^[A-Z]/.test(name))) {
-          const id = key(fields, ["testId", "data-testid", "id", "key", "icon", "onClick", "onSelect"]);
-          const primitive = controls.has(name) || name === "Menu" || name === "ChatHeaderActions";
-          mount = { name, local, id, interactive, primitive, guarded, bucket: surface || "toolbar", line: line(node) };
+          const id = key(fields, ["data-ui-placement", "placementId", "id", "key", "icon", "onClick", "onSelect"]);
+          const primitive = controls.has(name) || [display.menu, display.toolbar, display.shell].includes(name);
+          mount = { name, local, id, hint: key(fields, ["testId", "data-testid"]), interactive, primitive, guarded, bucket: surface || "toolbar", line: line(node) };
           entries.push(mount);
         }
-        if (name === "ChatHeaderActions") {
+        if (name === display.shell) next(fields.end);
+        if (name === display.toolbar) {
           walk(fields.actions ?? fields.action, guarded, "toolbar actions");
           return;
         }
         if (independent(name)) return;
-        if (name === "Menu") walk(fields.items, guarded, "overflow");
+        if (name === display.menu) walk(fields.items, guarded, "overflow");
         if (transparent(name)) next(fields.fallback, true);
         const start = entries.length;
-        if (name === "Menu") children.forEach(child => walk(child, guarded, "overflow"));
+        if (name === display.menu) children.forEach(child => walk(child, guarded, "overflow"));
         else if (!controls.has(name)) children.forEach(child => next(child));
         if (mount) mount.wrapper = entries.length > start;
       }
@@ -241,32 +253,20 @@ function analyze(path, text, host) {
       for (const [arg, conditional] of writes.get(name) ?? []) walk(arg, guarded || conditional, surface);
       resolving.delete(name);
     }
-    if (slots) {
-      const headers = new Set();
-      for (const container of slots) {
-        headers.add(ts.findAncestor(container, parent => ts.isJsxElement(parent) && tag(parent) === "header") ?? body);
+    if (array) {
+      variable(array, false, "actions");
+    } else if (slots) {
+      for (const root of slots) {
         let guarded = returns.some(([result, condition]) => condition && result &&
-          result.pos <= container.pos && container.end <= result.end);
-        for (let parent = container.parent; parent && parent !== body; parent = parent.parent) {
+          result.pos <= root.pos && root.end <= result.end);
+        for (let parent = root.parent; parent && parent !== body; parent = parent.parent) {
           if (branch(parent) || ts.isConditionalExpression(parent)) guarded = true;
         }
-        walk(container, guarded);
+        walk(root, guarded);
       }
-      for (const name of roots) variable(name, false, name === "offeredHeaderActions" ? "offers" : "overflow");
-      function menus(node) {
-        if (slots.has(node) || functionNode(node)) return;
-        if (jsx(node)) {
-          const name = tag(node);
-          if (independent(name)) return;
-          if (name === "Menu") {
-            walk(props(node).items, false, "overflow");
-            node.children?.forEach(child => walk(child, false, "overflow"));
-            return;
-          }
-        }
-        ts.forEachChild(node, menus);
+      if (host) {
+        for (const name of roots) variable(name, false, name === builders.offers ? "offers" : "overflow");
       }
-      headers.forEach(menus);
     } else {
       for (const [result, guarded] of returns) walk(result, guarded);
     }
@@ -274,40 +274,40 @@ function analyze(path, text, host) {
   }
 
   let slot;
-  if (host) {
-    const containers = new Set();
-    let owner = functions.get("Header");
+  const headerOwner = host ? container.component : container.shellHeaders[path];
+  if (headerOwner) {
+    const owner = functions.get(headerOwner);
+    const headers = new Set();
+    let bound = false;
     function find(node) {
       if (jsx(node) && independent(tag(node))) return;
-      if (jsx(node) && tag(node) === "ChatHeaderActions" && !props(node).action) {
-        owner ??= ts.findAncestor(node, functionNode);
-        let container = ts.findAncestor(node, parent => ts.isJsxElement(parent) && !transparent(tag(parent)));
-        const end = ts.findAncestor(node, parent => {
-          if (!ts.isJsxElement(parent)) return false;
-          const layout = props(parent).className;
-          return layout && ts.isCallExpression(layout) && ref(layout.expression) === "headerSlot" && ref(layout.arguments[1]) === "end";
-        });
-        container = end ?? container ?? ts.findAncestor(node, parent => ts.isJsxFragment(parent) || ts.isJsxElement(parent));
-        if (container) containers.add(container);
+      if (jsx(node) && tag(node) === container.element) headers.add(node);
+      if (jsx(node) && (host ? tag(node) === display.toolbar && props(node).actions : tag(node) === display.shell)) {
+        bound = !!ts.findAncestor(node, parent => headers.has(parent)) || bound;
       }
       ts.forEachChild(node, find);
     }
-    find(owner?.body ?? source);
-    if (!owner || !containers.size) throw new Error(`${path}: conversation header action slot not found`);
-    slot = collect(owner.body, containers);
+    if (owner) find(owner.body);
+    if (!bound) throw new Error(`${path}: header action slot not found in ${headerOwner}`);
+    slot = collect(owner.body, headers);
   }
   for (const [name, component] of functions) {
     if ((name === "default" || /^[A-Z]/.test(name)) && component.body) components[name] = collect(component.body);
   }
-  const registered = path.endsWith("/conversation-header-placements.ts") ? headerBinding(source) : undefined;
+  for (const [name, array] of Object.entries(builders.arrays[path] ?? {})) {
+    const builder = functions.get(name);
+    if (!builder) throw new Error(`${path}: missing action builder ${name}`);
+    components[name] = collect(builder.body, null, array);
+  }
+  const registered = path === display.placements ? headerBinding(source) : undefined;
   return { imports, exports, stars, components, slot, supplied, registered };
 }
 
 for await (const line of createInterface({ input: process.stdin })) {
   try {
     if (version && ts.version !== version) throw new Error(`Expected TypeScript ${version}, found ${ts.version}; reinstall in the trusted web directory`);
-    const { host, files } = JSON.parse(line);
-    const summaries = Object.entries(files).map(([path, text]) => [path, analyze(path, text, path === host)]);
+    const { config, files } = JSON.parse(line);
+    const summaries = Object.entries(files).map(([path, text]) => [path, analyze(path, text, config)]);
     console.log(JSON.stringify({ files: Object.fromEntries(summaries) }));
   } catch (error) {
     console.log(JSON.stringify({ error: error.message }));
