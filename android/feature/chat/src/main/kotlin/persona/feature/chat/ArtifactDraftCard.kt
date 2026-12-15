@@ -1,22 +1,38 @@
 package persona.feature.chat
 
+import android.content.Context
 import android.content.Intent
+import android.net.http.SslError
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,7 +48,9 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import persona.core.contracts.ARTIFACT_EXPIRY_CHOICES
 import persona.core.contracts.Artifact
@@ -51,6 +69,7 @@ import persona.core.designsystem.JButtonSize
 import persona.core.designsystem.JCheckbox
 import persona.core.designsystem.JChip
 import persona.core.designsystem.JIcon
+import persona.core.designsystem.JLoading
 import persona.core.designsystem.JNotice
 import persona.core.designsystem.JTag
 import persona.core.designsystem.LocalAppFeedback
@@ -91,6 +110,40 @@ data class ArtifactsChatHost(
 /** Ambient Web Publishing host provided by the active Hub group's chat and shell scopes. */
 val LocalArtifactsChatHost = staticCompositionLocalOf<ArtifactsChatHost?> { null }
 
+/** Loading lifecycle of an embedded isolated page preview. */
+enum class ArtifactPreviewState {
+    Loading,
+    Ready,
+    Error,
+}
+
+private const val PREVIEW_LOAD_TIMEOUT_MS = 10_000L
+
+/**
+ * Formats a Hub Web Publishing failure into a localized, hub-role-agnostic message.
+ */
+fun artifactApiErrorMessage(
+    context: Context,
+    error: Throwable,
+    fallback: String? = null,
+): String = when {
+    error is ArtifactsApiException && error.isNotActive ->
+        context.getString(DesignR.string.designsystem_web_publishing_error_not_active)
+    error is ArtifactsApiException && error.isNotFound ->
+        context.getString(DesignR.string.designsystem_web_publishing_error_not_found)
+    error is ArtifactsApiException && error.isLinkKeyUnavailable ->
+        context.getString(DesignR.string.designsystem_web_publishing_link_key_unavailable)
+    error is ArtifactsApiException ->
+        error.serverMessage?.takeIf(String::isNotBlank)
+            ?: error.message?.takeIf(String::isNotBlank)
+            ?: fallback
+            ?: error::class.simpleName.orEmpty()
+    else ->
+        error.message?.takeIf(String::isNotBlank)
+            ?: fallback
+            ?: error::class.simpleName.orEmpty()
+}
+
 /**
  * Rich native confirmation card for `web_publish` interactions in chat, mirroring
  * `web/src/views/artifacts/ArtifactDraftCard.tsx`.
@@ -110,6 +163,14 @@ fun ArtifactDraftCard(
     full: Boolean = false,
     modifier: Modifier = Modifier,
     hostOverride: ArtifactsChatHost? = null,
+    initialPreviewState: ArtifactPreviewState = ArtifactPreviewState.Loading,
+    previewRenderer: (@Composable (
+        url: String,
+        attempt: Int,
+        onLoaded: () -> Unit,
+        onFailed: () -> Unit,
+        modifier: Modifier,
+    ) -> Unit)? = null,
     onPublished: ((Artifact) -> Unit)? = null,
     onDeclined: (() -> Unit)? = null,
 ) {
@@ -221,6 +282,7 @@ fun ArtifactDraftCard(
     if (published != null) {
         ArtifactDraftPublishedBody(
             artifact = published,
+            isUpdate = draft.isUpdate,
             onCopyLink = { url ->
                 copy(url, linkCopiedText)
             },
@@ -311,12 +373,6 @@ fun ArtifactDraftCard(
             ArtifactWarningsBox(warnings = draft.warnings)
         }
 
-        ArtifactPreviewBar(
-            previewUrl = draft.previewUrl,
-            enabled = busyAction == null,
-            onOpenPreview = { openSafeUrl(draft.previewUrl) },
-        )
-
         ArtifactExpirySelector(
             isUpdate = draft.isUpdate,
             selected = expiryChoice,
@@ -334,6 +390,22 @@ fun ArtifactDraftCard(
                 onCheckedChange = { autoUpdate = it },
             )
         }
+
+        val canEmbedPreview = publishingOriginResolved && ArtifactOriginSecurity.isSafePreviewUrl(
+            rawUrl = draft.previewUrl,
+            hubOrigins = host?.currentHubOrigins().orEmpty(),
+            allowedPublishingOrigin = resolvedPublishingOrigin,
+        )
+        ArtifactPreviewFrame(
+            previewUrl = draft.previewUrl,
+            title = draft.title,
+            safeToEmbed = canEmbedPreview,
+            enabled = busyAction == null,
+            onOpenInBrowser = { openSafeUrl(draft.previewUrl) },
+            compact = true,
+            initialState = initialPreviewState,
+            embeddedContent = previewRenderer,
+        )
 
         errorMessage?.takeIf(String::isNotBlank)?.let { err ->
             Text(
@@ -367,7 +439,7 @@ fun ArtifactDraftCard(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
-                            errorMessage = error.message ?: draftUnavailableText
+                            errorMessage = artifactApiErrorMessage(context, error, draftUnavailableText)
                         } finally {
                             busyAction = null
                         }
@@ -402,7 +474,15 @@ fun ArtifactDraftCard(
                                 ),
                             )
                             publishedArtifact = result
-                            feedback?.notice(publishedToastText, FeedbackStyle.Success)
+                            val toastText = if (draft.isUpdate) {
+                                context.getString(
+                                    DesignR.string.designsystem_web_publishing_version_published_toast,
+                                    result.currentVersion,
+                                )
+                            } else {
+                                publishedToastText
+                            }
+                            feedback?.notice(toastText, FeedbackStyle.Success)
                             onPublished?.invoke(result)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -417,13 +497,13 @@ fun ArtifactDraftCard(
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (reloadErr: Exception) {
-                                    errorMessage = reloadErr.message ?: error.message
+                                    errorMessage = artifactApiErrorMessage(context, reloadErr, error.message)
                                 }
                             } else {
-                                errorMessage = error.serverMessage ?: error.message
+                                errorMessage = artifactApiErrorMessage(context, error, draftUnavailableText)
                             }
                         } catch (error: Exception) {
-                            errorMessage = error.message ?: draftUnavailableText
+                            errorMessage = artifactApiErrorMessage(context, error, draftUnavailableText)
                         } finally {
                             busyAction = null
                         }
@@ -444,6 +524,7 @@ fun ArtifactDraftCard(
 @Composable
 private fun ArtifactDraftPublishedBody(
     artifact: Artifact,
+    isUpdate: Boolean,
     onCopyLink: (String) -> Unit,
     onShareLink: (String) -> Unit,
     onOpenPage: (String) -> Unit,
@@ -465,7 +546,11 @@ private fun ArtifactDraftPublishedBody(
         ) {
             JIcon(PersonaIcons.success, null, size = Tokens.Size.markS, tint = palette.positive)
             Text(
-                text = stringResource(DesignR.string.designsystem_web_publishing_published_success),
+                text = if (isUpdate) {
+                    stringResource(DesignR.string.designsystem_web_publishing_version_published_success, artifact.currentVersion)
+                } else {
+                    stringResource(DesignR.string.designsystem_web_publishing_published_success)
+                },
                 style = PersonaTheme.type.bodyStrong,
                 color = palette.positive,
             )
@@ -595,6 +680,298 @@ fun ArtifactNetworkTag(level: ArtifactNetworkLevel, modifier: Modifier = Modifie
     JTag(text = artifactNetworkLabel(level), tone = tone, modifier = modifier)
 }
 
+/**
+ * Isolated embedded preview frame with a clear failure fallback ("Preview couldn't load" with
+ * Open in browser and Retry actions) and non-blocking loading, mirroring Web `ArtifactPreviewFrame`.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ArtifactPreviewFrame(
+    previewUrl: String,
+    title: String,
+    safeToEmbed: Boolean,
+    enabled: Boolean,
+    onOpenInBrowser: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = true,
+    initialState: ArtifactPreviewState = ArtifactPreviewState.Loading,
+    embeddedContent: (@Composable (
+        url: String,
+        attempt: Int,
+        onLoaded: () -> Unit,
+        onFailed: () -> Unit,
+        modifier: Modifier,
+    ) -> Unit)? = null,
+) {
+    val palette = PersonaTheme.palette
+    var previewState by remember(previewUrl, initialState) { mutableStateOf(initialState) }
+    var attempt by remember(previewUrl) { mutableIntStateOf(0) }
+
+    LaunchedEffect(previewUrl, attempt, previewState, safeToEmbed) {
+        if (safeToEmbed && previewState == ArtifactPreviewState.Loading) {
+            delay(PREVIEW_LOAD_TIMEOUT_MS)
+            if (previewState == ArtifactPreviewState.Loading) {
+                previewState = ArtifactPreviewState.Error
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(PersonaTheme.shapes.controlShape)
+            .background(palette.sunken)
+            .border(Tokens.Size.line, palette.line, PersonaTheme.shapes.controlShape),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.surface)
+                .padding(horizontal = Tokens.Space.m, vertical = Tokens.Space.s),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+        ) {
+            JIcon(PersonaIcons.servedPage, null, size = Tokens.Size.iconXS, tint = palette.ink2)
+            val originLabel = previewUrl.takeIf(String::isNotBlank)?.let {
+                ArtifactOriginSecurity.normalizeOrigin(it) ?: it
+            }.orEmpty()
+            Text(
+                text = originLabel.ifBlank {
+                    stringResource(DesignR.string.designsystem_web_publishing_preview_isolated_hint)
+                },
+                style = PersonaTheme.type.caption,
+                color = palette.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            JButton(
+                text = stringResource(DesignR.string.designsystem_web_publishing_preview_action),
+                onClick = onOpenInBrowser,
+                modifier = Modifier.testTag("artifact-draft-preview"),
+                kind = JButtonKind.Secondary,
+                size = JButtonSize.Small,
+                icon = PersonaIcons.openExternal,
+                enabled = enabled,
+            )
+        }
+
+        if (safeToEmbed) {
+            when (previewState) {
+                ArtifactPreviewState.Error -> {
+                    ArtifactPreviewErrorFallback(
+                        enabled = enabled,
+                        onOpenInBrowser = onOpenInBrowser,
+                        onRetry = {
+                            attempt += 1
+                            previewState = ArtifactPreviewState.Loading
+                        },
+                    )
+                }
+                ArtifactPreviewState.Loading, ArtifactPreviewState.Ready -> {
+                    val frameHeight = if (compact) Tokens.Size.box150 else Tokens.Size.box280
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(frameHeight)
+                            .testTag("artifact-preview-frame"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (embeddedContent != null) {
+                            embeddedContent(
+                                previewUrl,
+                                attempt,
+                                { previewState = ArtifactPreviewState.Ready },
+                                { previewState = ArtifactPreviewState.Error },
+                                Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            EmbeddedArtifactWebView(
+                                previewUrl = previewUrl,
+                                title = title,
+                                attempt = attempt,
+                                onLoaded = { previewState = ArtifactPreviewState.Ready },
+                                onFailed = { previewState = ArtifactPreviewState.Error },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        if (previewState == ArtifactPreviewState.Loading) {
+                            JLoading()
+                        }
+                    }
+                }
+            }
+        } else if (previewUrl.isNotBlank()) {
+            Text(
+                text = stringResource(DesignR.string.designsystem_web_publishing_preview_isolated_hint),
+                style = PersonaTheme.type.caption,
+                color = palette.ink3,
+                modifier = Modifier.padding(horizontal = Tokens.Space.m, vertical = Tokens.Space.s),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ArtifactPreviewErrorFallback(
+    enabled: Boolean,
+    onOpenInBrowser: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val palette = PersonaTheme.palette
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(Tokens.Space.m)
+            .testTag("artifact-preview-error"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+    ) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+        ) {
+            JIcon(PersonaIcons.servedPage, null, size = Tokens.Size.iconXS, tint = palette.ink3)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs),
+            ) {
+                Text(
+                    text = stringResource(DesignR.string.designsystem_web_publishing_preview_load_failed_title),
+                    style = PersonaTheme.type.bodyStrong,
+                    color = palette.ink,
+                )
+                Text(
+                    text = stringResource(DesignR.string.designsystem_web_publishing_preview_load_failed_hint),
+                    style = PersonaTheme.type.caption,
+                    color = palette.ink2,
+                )
+            }
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+        ) {
+            JButton(
+                text = stringResource(DesignR.string.designsystem_web_publishing_open_in_browser),
+                onClick = onOpenInBrowser,
+                modifier = Modifier.testTag("artifact-preview-open-browser"),
+                kind = JButtonKind.Primary,
+                size = JButtonSize.Small,
+                icon = PersonaIcons.openExternal,
+                enabled = enabled,
+            )
+            JButton(
+                text = stringResource(DesignR.string.designsystem_web_publishing_retry),
+                onClick = onRetry,
+                modifier = Modifier.testTag("artifact-preview-retry"),
+                kind = JButtonKind.Secondary,
+                size = JButtonSize.Small,
+                icon = PersonaIcons.retry,
+                enabled = enabled,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmbeddedArtifactWebView(
+    previewUrl: String,
+    title: String,
+    attempt: Int,
+    onLoaded: () -> Unit,
+    onFailed: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val allowedOrigin = remember(previewUrl) { ArtifactOriginSecurity.normalizeOrigin(previewUrl).orEmpty() }
+    key(previewUrl, attempt) {
+        var webViewRef by remember { mutableStateOf<WebView?>(null) }
+        DisposableEffect(Unit) {
+            onDispose {
+                webViewRef?.let { view ->
+                    view.stopLoading()
+                    view.destroy()
+                }
+                webViewRef = null
+            }
+        }
+        AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                var mainFrameFailed = false
+                WebView(ctx).apply {
+                    contentDescription = title
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                            val target = request?.url?.toString() ?: return true
+                            val targetOrigin = ArtifactOriginSecurity.normalizeOrigin(target)
+                            return allowedOrigin.isEmpty() || targetOrigin != allowedOrigin
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            if (!mainFrameFailed) {
+                                val loadedOrigin = ArtifactOriginSecurity.normalizeOrigin(url)
+                                if (allowedOrigin.isNotEmpty() && loadedOrigin == allowedOrigin) {
+                                    onLoaded()
+                                }
+                            }
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?,
+                        ) {
+                            if (request?.isForMainFrame == true) {
+                                mainFrameFailed = true
+                                onFailed()
+                            }
+                        }
+
+                        override fun onReceivedHttpError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            errorResponse: WebResourceResponse?,
+                        ) {
+                            if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
+                                mainFrameFailed = true
+                                onFailed()
+                            }
+                        }
+
+                        override fun onReceivedSslError(
+                            view: WebView?,
+                            handler: SslErrorHandler?,
+                            error: SslError?,
+                        ) {
+                            handler?.cancel()
+                            mainFrameFailed = true
+                            onFailed()
+                        }
+
+                        override fun onRenderProcessGone(
+                            view: WebView?,
+                            detail: RenderProcessGoneDetail?,
+                        ): Boolean {
+                            mainFrameFailed = true
+                            onFailed()
+                            return true
+                        }
+                    }
+                    webViewRef = this
+                    loadUrl(previewUrl)
+                }
+            },
+        )
+    }
+}
+
 @Composable
 fun ArtifactPreviewBar(
     previewUrl: String,
@@ -715,6 +1092,7 @@ private fun ArtifactExpiryUpdateNote(
     currentExpiresAt: String?,
     currentExpiryLongTerm: Boolean,
 ) {
+    val palette = PersonaTheme.palette
     val currentText = when {
         currentExpiryLongTerm -> stringResource(DesignR.string.designsystem_web_publishing_expiry_long_term)
         !currentExpiresAt.isNullOrBlank() -> formatArtifactTimestamp(currentExpiresAt)
@@ -729,19 +1107,35 @@ private fun ArtifactExpiryUpdateNote(
                 stringResource(DesignR.string.designsystem_web_publishing_expiry_keeps_current_generic)
             },
             style = PersonaTheme.type.caption,
-            color = PersonaTheme.palette.ink3,
+            color = palette.ink3,
+            modifier = Modifier.testTag("artifact-expiry-note-keep"),
         )
     } else {
         val target = artifactExpiryLabel(selected)
-        Text(
-            text = if (currentText.isNotEmpty()) {
-                stringResource(DesignR.string.designsystem_web_publishing_expiry_changes_from_to, currentText, target)
-            } else {
-                stringResource(DesignR.string.designsystem_web_publishing_expiry_changes_to, target)
-            },
-            style = PersonaTheme.type.caption,
-            color = PersonaTheme.palette.cautionText,
-        )
+        val message = if (currentText.isNotEmpty()) {
+            stringResource(DesignR.string.designsystem_web_publishing_expiry_changes_from_to, currentText, target)
+        } else {
+            stringResource(DesignR.string.designsystem_web_publishing_expiry_changes_to, target)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(PersonaTheme.shapes.controlShape)
+                .background(palette.surface)
+                .border(Tokens.Size.line, palette.caution, PersonaTheme.shapes.controlShape)
+                .padding(horizontal = Tokens.Space.s, vertical = Tokens.Space.xs)
+                .testTag("artifact-expiry-note-change"),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+        ) {
+            JIcon(PersonaIcons.info, null, size = Tokens.Size.markS, tint = palette.cautionText)
+            Text(
+                text = message,
+                style = PersonaTheme.type.caption,
+                color = palette.cautionText,
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }
 

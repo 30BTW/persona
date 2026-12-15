@@ -125,6 +125,26 @@
     <string name="designsystem_web_publishing_create_draft_action">创建草稿并预览</string>
     <string name="designsystem_web_publishing_untitled_page">未命名网页</string>
     <string name="designsystem_web_publishing_draft_unavailable">当前 Persona 服务器未启用网页发布。</string>
+    <string name="designsystem_web_publishing_upload_new_version_action">上传新版本</string>
+    <string name="designsystem_web_publishing_upload_new_version_title">上传新版本</string>
+    <string name="designsystem_web_publishing_upload_new_version_hint">将使用原公开链接发布新版本，历史版本仍可随时回滚。</string>
+    <string name="designsystem_web_publishing_version_published_success">新版本 v%1$d 已发布，公开链接保持不变。</string>
+    <string name="designsystem_web_publishing_version_published_toast">已发布新版本 v%1$d</string>
+    <string name="designsystem_web_publishing_error_not_active">该已发布网页已撤销或已过期，当前无法执行此操作。</string>
+    <string name="designsystem_web_publishing_error_not_found">找不到该已发布网页。</string>
+    <string name="designsystem_web_publishing_field_file">HTML 文件或静态站点 ZIP</string>
+    <string name="designsystem_web_publishing_field_file_hint">支持单个 .html 文件，或包含 index.html 与静态资源的 .zip 压缩包。</string>
+    <string name="designsystem_web_publishing_dropzone_prompt">选择 HTML 文件或站点 ZIP 包</string>
+    <string name="designsystem_web_publishing_dropzone_remove">移除</string>
+    <string name="designsystem_web_publishing_field_html">或直接粘贴 HTML</string>
+    <string name="designsystem_web_publishing_field_html_placeholder">&lt;!doctype html&gt;&lt;html&gt;...&lt;/html&gt;</string>
+    <string name="designsystem_web_publishing_upload_missing_content_hint">请先选择 HTML/ZIP 文件或粘贴 HTML 内容。</string>
+    <string name="designsystem_web_publishing_back">返回</string>
+    <string name="designsystem_web_publishing_done">完成</string>
+    <string name="designsystem_web_publishing_restore_hint">回滚会创建新版本并自动关闭自动更新，不会回退已保存的数据。</string>
+    <string name="designsystem_web_publishing_preview_load_failed_title">预览无法加载</string>
+    <string name="designsystem_web_publishing_preview_load_failed_hint">内嵌预览无法加载，可能被拦截或暂时无法连接。可以在浏览器中打开，或点击重试。</string>
+    <string name="designsystem_web_publishing_open_in_browser">在浏览器中打开</string>
     <plurals name="designsystem_web_publishing_files_and_size">
         <item quantity="other">%1$d 个文件 · %2$s</item>
     </plurals>

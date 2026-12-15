@@ -13,10 +13,12 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
+import persona.core.contracts.ArtifactDraftJsonRequest
 import persona.core.contracts.ArtifactDraftPublishRequest
 import persona.core.contracts.ArtifactNetworkLevel
 import persona.core.contracts.ArtifactStatus
@@ -226,6 +228,107 @@ class HttpArtifactsApiTest {
             fail("Expected HubFailure(PairingExpired)")
         } catch (ex: HubFailure) {
             assertEquals(HubError.PairingExpired, ex.kind)
+        }
+    }
+
+    @Test
+    fun supportsInPlaceNewVersionUploadsJsonDraftReuseAnd409NotActive() = runBlocking {
+        // Binary upload targeting an existing artifact with draft reuse and keep-current expiry (omits expires_in_days).
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"draft":{"draft_id":"drf_upd_1","target_artifact_id":"art_live","title":"Live Page","summary":"Inherited summary","status":"pending","revision":2,"content_sha256":"sha_zip","network_level":"standard","suggested_expiry_days":-1,"current_expires_at":"2026-12-25T00:00:00Z","file_count":3,"total_bytes":512},"preview_url":"https://pages.example.com/p/p2/"}""",
+            ),
+        )
+        // JSON pasted HTML targeting an existing artifact with draft reuse.
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"draft":{"draft_id":"drf_upd_1","target_artifact_id":"art_live","title":"Live Page","summary":"","status":"pending","revision":3,"content_sha256":"sha_html","network_level":"offline","suggested_expiry_days":-1,"current_expiry_long_term":true,"file_count":1,"total_bytes":32},"preview_url":"https://pages.example.com/p/p3/"}""",
+            ),
+        )
+        // Publish keeping current expiry omits expires_in_days in JSON payload.
+        server.enqueue(
+            MockResponse().setBody(
+                """{"artifact":{"artifact_id":"art_live","title":"Live Page","status":"active","current_version":2,"revision":4,"url":"https://pages.example.com/s/same_link/"}}""",
+            ),
+        )
+        // 409 not_active when target is revoked or expired.
+        server.enqueue(
+            MockResponse().setResponseCode(409).setBody("""{"code":"not_active","error":"Target is not active"}"""),
+        )
+
+        val zipDraft = api.createDraftUpload(
+            bytes = byteArrayOf(0x50, 0x4b, 0x03, 0x04),
+            contentType = "application/zip",
+            title = "Live Page",
+            summary = "Inherited summary",
+            networkLevel = ArtifactNetworkLevel.Standard,
+            allowDownloads = false,
+            expiresInDays = null,
+            targetArtifactId = "art_live",
+            draftId = "drf_upd_1",
+        )
+        assertEquals("drf_upd_1", zipDraft.draft.draftId)
+        assertEquals("art_live", zipDraft.draft.targetArtifactId)
+        assertEquals(-1, zipDraft.draft.suggestedExpiryDays)
+        assertEquals("2026-12-25T00:00:00Z", zipDraft.draft.currentExpiresAt)
+        val zipReq = server.takeRequest()
+        assertEquals("POST", zipReq.method)
+        assertTrue(zipReq.path!!.contains("target_artifact_id=art_live"))
+        assertTrue(zipReq.path!!.contains("draft_id=drf_upd_1"))
+        assertFalse(zipReq.path!!.contains("expires_in_days="))
+        assertTrue(zipReq.getHeader("Content-Type")!!.startsWith("application/zip"))
+
+        val jsonDraft = api.createDraftJson(
+            ArtifactDraftJsonRequest(
+                draftId = "drf_upd_1",
+                title = "Live Page",
+                summary = "",
+                networkLevel = ArtifactNetworkLevel.Offline,
+                allowDownloads = false,
+                targetArtifactId = "art_live",
+                suggestedExpiryDays = null,
+                html = "<h1>Updated</h1>",
+            ),
+        )
+        assertEquals(3L, jsonDraft.draft.revision)
+        assertTrue(jsonDraft.draft.currentExpiryLongTerm)
+        val jsonReq = server.takeRequest()
+        assertEquals("POST", jsonReq.method)
+        assertEquals("/api/v1/artifact-drafts", jsonReq.path)
+        val jsonBody = Json.parseToJsonElement(jsonReq.body.readUtf8()).jsonObject
+        assertEquals("drf_upd_1", jsonBody["draft_id"]!!.jsonPrimitive.content)
+        assertEquals("art_live", jsonBody["target_artifact_id"]!!.jsonPrimitive.content)
+        assertEquals("<h1>Updated</h1>", jsonBody["html"]!!.jsonPrimitive.content)
+        assertFalse(jsonBody.containsKey("suggested_expiry_days"))
+
+        val published = api.publishDraft(
+            draftId = "drf_upd_1",
+            request = ArtifactDraftPublishRequest(
+                expectedRevision = 3,
+                contentSha256 = "sha_html",
+                confirmed = true,
+                expiresInDays = null,
+                autoUpdate = false,
+            ),
+        )
+        assertEquals(2, published.currentVersion)
+        assertEquals("https://pages.example.com/s/same_link/", published.url)
+        val pubReq = server.takeRequest()
+        val pubBody = Json.parseToJsonElement(pubReq.body.readUtf8()).jsonObject
+        assertFalse(pubBody.containsKey("expires_in_days"))
+
+        try {
+            api.createDraftJson(
+                ArtifactDraftJsonRequest(
+                    title = "Revoked Page",
+                    targetArtifactId = "art_revoked",
+                    html = "<h1>v2</h1>",
+                ),
+            )
+            fail("Expected 409 not_active")
+        } catch (ex: ArtifactsApiException) {
+            assertEquals(409, ex.httpStatus)
+            assertTrue(ex.isNotActive)
         }
     }
 }

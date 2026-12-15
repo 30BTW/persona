@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -55,6 +56,7 @@ import persona.core.contracts.ArtifactVersion
 import persona.core.contracts.ArtifactWarning
 import persona.core.contracts.ArtifactsApiException
 import persona.core.contracts.Interaction
+import persona.core.contracts.Question
 import persona.core.contracts.WEB_PUBLISH_TOOL
 import persona.core.contracts.api.ArtifactsApi
 import persona.core.designsystem.AppStyle
@@ -283,6 +285,268 @@ class ArtifactDraftCardTest {
         rule.waitForIdle()
         assertEquals(1, openedUrls.size)
         rule.onNodeWithTag("artifact-draft-error").assertIsDisplayed()
+    }
+
+    @Test
+    fun updateCardPreservesExpiryShowsChangeNoteAndInheritedSummary() {
+        val fakeApi = FakeChatArtifactsApi()
+        val payload = ArtifactConfirmCardPayload(
+            draftId = "drf_upd_card",
+            revision = 3,
+            contentSha256 = "sha_v3",
+            previewUrl = "https://pages.example.com/p/upd_tok/",
+            title = "Release Notes",
+            summary = "Inherited live page summary",
+            targetArtifactId = "art_live_9",
+            networkLevel = ArtifactNetworkLevel.Standard,
+            allowDownloads = false,
+            suggestedExpiryDays = -1,
+            currentExpiresAt = "2026-12-25T12:00:00Z",
+            currentExpiryLongTerm = false,
+            fileCount = 2,
+            totalBytes = 4_096L,
+        )
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                ArtifactDraftCard(
+                    interactionId = "ix_upd_card",
+                    initialPayload = payload,
+                    hostOverride = ArtifactsChatHost(
+                        api = fakeApi,
+                        hubOrigin = "https://hub.example.com",
+                        publishingOrigin = "https://pages.example.com",
+                    ),
+                    previewRenderer = { _, _, onLoaded, _, mod ->
+                        androidx.compose.runtime.LaunchedEffect(Unit) { onLoaded() }
+                        Box(mod)
+                    },
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        // Inherited summary and Keep current note are shown by default.
+        rule.onNodeWithText("Inherited live page summary").assertIsDisplayed()
+        rule.onNodeWithTag("artifact-expiry-keep").assertIsDisplayed()
+        rule.onNodeWithTag("artifact-expiry-note-keep").assertIsDisplayed()
+
+        // Selecting 30 days displays the explicit "Expiry changes from X to Y" notice.
+        rule.onNodeWithTag("artifact-expiry-30").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("artifact-expiry-note-change").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Expiry changes from", substring = true).assertIsDisplayed()
+
+        // Switching back to Keep current omits expires_in_days (null) on publish.
+        rule.onNodeWithTag("artifact-expiry-keep").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("artifact-expiry-note-keep").assertIsDisplayed()
+
+        rule.onNodeWithTag("artifact-draft-publish").performClick()
+        rule.waitForIdle()
+        assertEquals(1, fakeApi.publishRequests.size)
+        assertNull(fakeApi.publishRequests.single().expiresInDays)
+        rule.onNodeWithTag("artifact-draft-published").assertIsDisplayed()
+    }
+
+    @Test
+    fun previewLoadFailureFallbackOffersOpenInBrowserAndRetry() {
+        val fakeApi = FakeChatArtifactsApi()
+        val openedUrls = mutableListOf<String>()
+        val attemptsSeen = mutableListOf<Int>()
+        val payload = ArtifactConfirmCardPayload(
+            draftId = "drf_prev_err",
+            revision = 1,
+            contentSha256 = "sha_1",
+            previewUrl = "https://pages.example.com/p/err_tok/",
+            title = "Preview Fallback Page",
+        )
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                ArtifactDraftCard(
+                    interactionId = "ix_prev_err",
+                    initialPayload = payload,
+                    hostOverride = ArtifactsChatHost(
+                        api = fakeApi,
+                        hubOrigin = "https://hub.example.com",
+                        publishingOrigin = "https://pages.example.com",
+                        onOpenExternalUrl = { openedUrls += it },
+                    ),
+                    previewRenderer = { _, attempt, onLoaded, onFailed, mod ->
+                        androidx.compose.runtime.LaunchedEffect(attempt) {
+                            attemptsSeen += attempt
+                            if (attempt == 0) onFailed() else onLoaded()
+                        }
+                        Box(mod)
+                    },
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        // Fallback panel renders with Open in browser and Retry actions; Publish remains clickable.
+        rule.onNodeWithTag("artifact-preview-error").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Preview couldn't load").assertIsDisplayed()
+        rule.onNodeWithTag("artifact-preview-open-browser").performScrollTo().performClick()
+        assertEquals(listOf("https://pages.example.com/p/err_tok/"), openedUrls)
+
+        // Retry increments attempt and recovers cleanly when the second load succeeds.
+        rule.onNodeWithTag("artifact-preview-retry").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(0, 1), attemptsSeen)
+        rule.onNodeWithTag("artifact-preview-error").assertDoesNotExist()
+        rule.onNodeWithTag("artifact-preview-frame").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun chatWebPublishCardNeverDuplicatesRawMarkdownMetadataExpandedOrFolded() {
+        val fakeApi = FakeChatArtifactsApi()
+        val rawMarkdownSentinel = "RAW_MARKDOWN_METADATA_LINE"
+        val interaction = Interaction(
+            id = "ix_dedupe_1",
+            kind = "question",
+            toolName = WEB_PUBLISH_TOOL,
+            questions = listOf(
+                Question(
+                    question = "**Publish web page**\n- Network: standard\n- $rawMarkdownSentinel",
+                ),
+            ),
+            toolInput = Json.parseToJsonElement(
+                """
+                {
+                  "draft_id": "drf_dedupe",
+                  "revision": 1,
+                  "content_sha256": "sha_dedupe",
+                  "preview_url": "https://pages.example.com/p/dedupe/",
+                  "title": "Clean Card Title",
+                  "summary": "Concise structured summary",
+                  "network_level": "standard",
+                  "allow_downloads": false,
+                  "suggested_expiry_days": 7,
+                  "file_count": 1,
+                  "total_bytes": 1024
+                }
+                """.trimIndent(),
+            ),
+        )
+        val folds = RequestFolds()
+        val host = ArtifactsChatHost(
+            api = fakeApi,
+            hubOrigin = "https://hub.example.com",
+            publishingOrigin = "https://pages.example.com",
+        )
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                CompositionLocalProvider(LocalArtifactsChatHost provides host) {
+                    InteractionPanel(
+                        requests = listOf(interaction),
+                        machine = null,
+                        maxHeight = 640.dp,
+                        busyId = null,
+                        uncertainIds = emptySet(),
+                        onResolve = { _, _ -> },
+                        onTerminal = null,
+                        onOverlay = {},
+                        folds = folds,
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Expanded card shows structured fields and never duplicates raw markdown question lines.
+        rule.onNodeWithText("Clean Card Title").assertIsDisplayed()
+        rule.onNodeWithText("Concise structured summary").assertIsDisplayed()
+        rule.onNodeWithText(rawMarkdownSentinel, substring = true).assertDoesNotExist()
+
+        // Folded card uses the structured summary preview instead of raw markdown lines.
+        rule.runOnIdle { folds.set("ix_dedupe_1", true) }
+        rule.waitForIdle()
+        rule.onNodeWithText(rawMarkdownSentinel, substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Concise structured summary", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun captureUpdateCardAndPreviewFallback360dpShotsWhenRequested() {
+        val outDirPath = (System.getenv("PERSONA_26443_SHOTS_DIR") ?: System.getProperty("PERSONA_26443_SHOTS_DIR"))
+            ?.takeIf(String::isNotBlank) ?: return
+        val outDir = File(outDirPath).apply { mkdirs() }
+        val payload = ArtifactConfirmCardPayload(
+            draftId = "drf_upd_shot",
+            revision = 4,
+            contentSha256 = "sha_upd_shot",
+            previewUrl = "https://pages.example.com/p/upd_shot/",
+            title = "Q4 Product Roadmap v2",
+            summary = "Updated milestone timeline keeping the same public link.",
+            targetArtifactId = "art_live_1",
+            networkLevel = ArtifactNetworkLevel.Standard,
+            allowDownloads = false,
+            suggestedExpiryDays = 30,
+            currentExpiresAt = "2026-12-22T18:00:00Z",
+            currentExpiryLongTerm = false,
+            allowAutoUpdateOptIn = false,
+            fileCount = 6,
+            totalBytes = 58_400L,
+        )
+        val fakeApi = FakeChatArtifactsApi()
+        val configs = listOf(
+            Triple("en", Locale.ENGLISH, false),
+            Triple("en", Locale.ENGLISH, true),
+            Triple("zh", Locale.SIMPLIFIED_CHINESE, false),
+            Triple("zh", Locale.SIMPLIFIED_CHINESE, true),
+            Triple("ja", Locale.JAPANESE, false),
+            Triple("ja", Locale.JAPANESE, true),
+        )
+        var active by mutableStateOf(configs.first())
+        rule.setContent {
+            val (tag, locale, dark) = active
+            val suffix = if (dark) "dark" else "light"
+            val baseCtx = LocalContext.current
+            val cfg = Configuration(baseCtx.resources.configuration).apply { setLocale(locale) }
+            val localizedCtx = baseCtx.createConfigurationContext(cfg)
+            key(tag, dark) {
+                CompositionLocalProvider(
+                    LocalContext provides localizedCtx,
+                    LocalConfiguration provides cfg,
+                    LocalResources provides localizedCtx.resources,
+                ) {
+                    PersonaTheme(darkTheme = dark, style = AppStyle.Glass) {
+                        Box(
+                            Modifier
+                                .width(360.dp)
+                                .background(PersonaTheme.palette.background)
+                                .padding(Tokens.Space.m)
+                                .testTag("shot-update-card"),
+                        ) {
+                            JCard(modifier = Modifier.fillMaxWidth()) {
+                                ArtifactDraftCard(
+                                    interactionId = "ix_upd_$tag-$suffix",
+                                    initialPayload = payload,
+                                    hostOverride = ArtifactsChatHost(
+                                        api = fakeApi,
+                                        hubOrigin = "https://hub.example.com",
+                                        publishingOrigin = "https://pages.example.com",
+                                    ),
+                                    initialPreviewState = ArtifactPreviewState.Error,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (entry in configs) {
+            val (tag, _, dark) = entry
+            val suffix = if (dark) "dark" else "light"
+            rule.runOnIdle { active = entry }
+            rule.waitForIdle()
+            val bitmap = rule.onNodeWithTag("shot-update-card").captureToImage().asAndroidBitmap()
+            val file = File(outDir, "update_confirm_card_360dp_${tag}_$suffix.png")
+            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            assertTrue(file.length() > 0L)
+        }
     }
 
     @Test

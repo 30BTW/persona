@@ -197,6 +197,12 @@ internal fun InteractionPanel(
                     else persona.core.designsystem.R.string.designsystem_web_publishing_card_kicker,
                 )
             }
+            val foldPreview = if (webPublishPayload != null) {
+                webPublishPayload.summary?.takeIf(String::isNotBlank)
+                    ?: request.summary?.takeIf(String::isNotBlank)
+            } else {
+                request.foldPreview()?.text()
+            }?.takeUnless { headline.contains(it) }
             // A card with its line is at most the stack's height; its form scrolls inside it.
             Column(Modifier.heightIn(max = cardMaxHeight).testTag("pending-card-${request.id}"), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
                 labels[request.id]?.let { StackLabelLine(it) }
@@ -205,7 +211,7 @@ internal fun InteractionPanel(
                     headline = headline, expires = RequestExpiry.label(request.expiresAt, now)?.text(),
                     modifier = Modifier.weight(1f, fill = false),
                     collapsed = folded, onCollapsedChange = { fold -> folds.set(request.id, fold); onFold(request, fold) },
-                    preview = request.foldPreview()?.text()?.takeUnless { headline.contains(it) }, onExpand = { full = request.id },
+                    preview = foldPreview, onExpand = { full = request.id },
                     headerActions = { closeCard(request) },
                     // an approval says it waits for the user, in the chat as on the web and iOS (#4883)
                     kicker = when {

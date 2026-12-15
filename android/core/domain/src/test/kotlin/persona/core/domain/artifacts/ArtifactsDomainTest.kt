@@ -268,6 +268,122 @@ class ArtifactsDomainTest {
         )
     }
 
+    @Test
+    fun loadDegradesNon401TransientListDraftsFailuresButPropagates401() = runBlocking {
+        val sampleArtifact = Artifact(artifactId = "art_live", title = "Live Page", status = ArtifactStatus.Active)
+
+        // Network IOException on listDrafts() degrades to empty drafts without failing published pages load.
+        val ioFailureApi = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            artifacts = mutableListOf(sampleArtifact),
+            listDraftsFailure = java.io.IOException("socket timeout"),
+        )
+        val ioStore = PublishedPagesStore(ioFailureApi)
+        ioStore.load()
+        assertNull(ioStore.state.value.error)
+        assertEquals(listOf(sampleArtifact), ioStore.state.value.artifacts)
+        assertTrue(ioStore.state.value.pendingDrafts.isEmpty())
+
+        // Serialization / parsing failure on listDrafts() also degrades cleanly.
+        val parseFailureApi = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            artifacts = mutableListOf(sampleArtifact),
+            listDraftsFailure = IllegalArgumentException("unexpected draft payload"),
+        )
+        val parseStore = PublishedPagesStore(parseFailureApi)
+        parseStore.load()
+        assertNull(parseStore.state.value.error)
+        assertEquals(listOf(sampleArtifact), parseStore.state.value.artifacts)
+        assertTrue(parseStore.state.value.pendingDrafts.isEmpty())
+
+        // 401 HubCodedFailure on listDrafts() must NOT be swallowed into emptyList().
+        val expiredDraftsFailure = object : java.io.IOException("PairingExpired"), HubCodedFailure {
+            override val status: Int = 401
+            override val code: String = "unauthorized"
+        }
+        val unauthorizedApi = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            artifacts = mutableListOf(sampleArtifact),
+            listDraftsFailure = expiredDraftsFailure,
+        )
+        val unauthorizedStore = PublishedPagesStore(unauthorizedApi)
+        unauthorizedStore.load()
+        assertEquals("PairingExpired", unauthorizedStore.state.value.error)
+        assertTrue(unauthorizedStore.state.value.artifacts.isEmpty())
+    }
+
+    @Test
+    fun reusesDraftIdsFallsBackOnStaleDraftAndDiscardsUncommittedOwnerDrafts() = runBlocking {
+        val fake = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            artifacts = mutableListOf(
+                Artifact(artifactId = "art_live", title = "Guide", status = ArtifactStatus.Active, currentVersion = 1, revision = 1),
+            ),
+        )
+        val store = PublishedPagesStore(fake)
+        store.load()
+
+        // First JSON draft targeting an existing page preserves empty summary and keeps current expiry (null).
+        val first = store.createJsonDraft(
+            html = "<h1>v2</h1>",
+            title = "Guide",
+            summary = "",
+            networkLevel = ArtifactNetworkLevel.Standard,
+            allowDownloads = false,
+            suggestedExpiryDays = null,
+            targetArtifactId = "art_live",
+            draftId = null,
+        )
+        assertEquals("drf_created_1", first.draft.draftId)
+        assertEquals("art_live", fake.jsonRequests.last().targetArtifactId)
+        assertEquals("", fake.jsonRequests.last().summary)
+        assertNull(fake.jsonRequests.last().suggestedExpiryDays)
+
+        // Reuse the same draft_id when revisiting the form.
+        val reused = store.createJsonDraft(
+            html = "<h1>v2 revised</h1>",
+            title = "Guide",
+            summary = "Updated note",
+            networkLevel = ArtifactNetworkLevel.Offline,
+            allowDownloads = false,
+            suggestedExpiryDays = 30,
+            targetArtifactId = "art_live",
+            draftId = first.draft.draftId,
+        )
+        assertEquals("drf_created_1", reused.draft.draftId)
+        assertEquals("drf_created_1", fake.jsonRequests.last().draftId)
+
+        // When reuse returns 404 not_found, transparently falls back to creating a fresh draft without draft_id.
+        fake.failNextReuseWithNotFound = true
+        val recreated = store.createUploadDraft(
+            bytes = "<h1>binary</h1>".toByteArray(),
+            contentType = "text/html",
+            title = "Guide",
+            summary = "",
+            networkLevel = ArtifactNetworkLevel.Standard,
+            allowDownloads = false,
+            expiresInDays = null,
+            targetArtifactId = "art_live",
+            draftId = "drf_stale",
+        )
+        assertEquals("drf_created_2", recreated.draft.draftId)
+        assertEquals(listOf("drf_stale", null), fake.uploadDraftIds)
+
+        // Discarding an uncommitted owner draft calls declineDraft and removes it from pendingDrafts.
+        store.discardOwnerDraft(recreated.draft.draftId, recreated.draft.revision)
+        assertEquals(listOf("drf_created_2" to recreated.draft.revision), fake.declinedDrafts)
+        assertTrue(store.state.value.pendingDrafts.none { it.draftId == "drf_created_2" })
+
+        // CancellationException must never be swallowed during discardOwnerDraft.
+        fake.declineFailure = CancellationException("cancelled decline")
+        try {
+            store.discardOwnerDraft("drf_created_1", 2L)
+            fail("Expected CancellationException to propagate")
+        } catch (_: CancellationException) {
+            // Expected structured cancellation propagation.
+        }
+    }
+
     private class FakeConnection : HubConnection {
         override val state = MutableStateFlow(ConnectionState.Online)
         override val events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 4)
@@ -284,6 +400,12 @@ class ArtifactsDomainTest {
         private val drafts: MutableList<ArtifactDraft> = mutableListOf(),
         private var failFirstPublishWithDraftChanged: Boolean = false,
     ) : ArtifactsApi {
+        val jsonRequests = mutableListOf<ArtifactDraftJsonRequest>()
+        val uploadDraftIds = mutableListOf<String?>()
+        val declinedDrafts = mutableListOf<Pair<String, Long>>()
+        var failNextReuseWithNotFound: Boolean = false
+        var declineFailure: Throwable? = null
+        private var nextDraftSeq = 0
         override suspend fun getConfig(): ArtifactConfig {
             configFailure?.let { throw it }
             return config
@@ -346,8 +468,27 @@ class ArtifactsDomainTest {
             return ArtifactDraftDetailResponse(updated, "https://pages.example.com/p/new_prev/")
         }
 
-        override suspend fun createDraftJson(request: ArtifactDraftJsonRequest): ArtifactDraftDetailResponse =
-            throw UnsupportedOperationException()
+        override suspend fun createDraftJson(request: ArtifactDraftJsonRequest): ArtifactDraftDetailResponse {
+            jsonRequests += request
+            val id = request.draftId ?: "drf_created_${++nextDraftSeq}"
+            val existing = drafts.firstOrNull { it.draftId == id }
+            val nextRev = (existing?.revision ?: 0L) + 1L
+            val created = ArtifactDraft(
+                draftId = id,
+                title = request.title,
+                summary = request.summary,
+                targetArtifactId = request.targetArtifactId,
+                status = ArtifactDraftStatus.Pending,
+                revision = nextRev,
+                contentSha256 = "sha_$nextRev",
+                networkLevel = request.networkLevel ?: ArtifactNetworkLevel.Standard,
+                allowDownloads = request.allowDownloads == true,
+                suggestedExpiryDays = request.suggestedExpiryDays ?: -1,
+            )
+            drafts.removeAll { it.draftId == id }
+            drafts.add(created)
+            return ArtifactDraftDetailResponse(created, "https://pages.example.com/p/$id/")
+        }
 
         override suspend fun createDraftUpload(
             bytes: ByteArray,
@@ -359,7 +500,31 @@ class ArtifactsDomainTest {
             expiresInDays: Int?,
             targetArtifactId: String?,
             draftId: String?,
-        ): ArtifactDraftDetailResponse = throw UnsupportedOperationException()
+        ): ArtifactDraftDetailResponse {
+            uploadDraftIds += draftId
+            if (draftId != null && failNextReuseWithNotFound) {
+                failNextReuseWithNotFound = false
+                throw ArtifactsApiException("not_found", "Draft expired", 404)
+            }
+            val id = draftId ?: "drf_created_${++nextDraftSeq}"
+            val existing = drafts.firstOrNull { it.draftId == id }
+            val nextRev = (existing?.revision ?: 0L) + 1L
+            val created = ArtifactDraft(
+                draftId = id,
+                title = title,
+                summary = summary,
+                targetArtifactId = targetArtifactId,
+                status = ArtifactDraftStatus.Pending,
+                revision = nextRev,
+                contentSha256 = "sha_up_$nextRev",
+                networkLevel = networkLevel ?: ArtifactNetworkLevel.Standard,
+                allowDownloads = allowDownloads == true,
+                suggestedExpiryDays = expiresInDays ?: -1,
+            )
+            drafts.removeAll { it.draftId == id }
+            drafts.add(created)
+            return ArtifactDraftDetailResponse(created, "https://pages.example.com/p/$id/")
+        }
 
         override suspend fun publishDraft(draftId: String, request: ArtifactDraftPublishRequest): Artifact {
             if (failFirstPublishWithDraftChanged) {
@@ -379,7 +544,10 @@ class ArtifactsDomainTest {
         }
 
         override suspend fun declineDraft(draftId: String, expectedRevision: Long): ArtifactDraft {
-            val d = drafts.first { it.draftId == draftId }.copy(status = ArtifactDraftStatus.Declined)
+            declineFailure?.let { throw it }
+            declinedDrafts += draftId to expectedRevision
+            val existing = drafts.firstOrNull { it.draftId == draftId }
+            val d = (existing ?: ArtifactDraft(draftId = draftId)).copy(status = ArtifactDraftStatus.Declined)
             drafts.removeAll { it.draftId == draftId }
             return d
         }

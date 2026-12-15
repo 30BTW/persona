@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,7 +29,6 @@ import kotlinx.coroutines.launch
 import persona.core.contracts.Artifact
 import persona.core.contracts.ArtifactDraft
 import persona.core.contracts.ArtifactDraftDetailResponse
-import persona.core.contracts.ArtifactsApiException
 import persona.core.contracts.api.ArtifactsApi
 import persona.core.designsystem.FeedbackStyle
 import persona.core.designsystem.JButton
@@ -58,6 +58,7 @@ import persona.core.domain.artifacts.PublishedPagesStore
 import persona.core.domain.artifacts.formatArtifactBytes
 import persona.feature.chat.ArtifactNetworkTag
 import persona.feature.chat.ArtifactOriginLine
+import persona.feature.chat.artifactApiErrorMessage
 import persona.core.designsystem.R as DesignR
 
 /**
@@ -121,26 +122,31 @@ internal fun PublishedPagesScreenContent(
     var versionsArtifact by remember { mutableStateOf<Artifact?>(null) }
     var revokingArtifact by remember { mutableStateOf<Artifact?>(null) }
     var uploadOpen by remember { mutableStateOf(false) }
+    var updatingArtifact by remember { mutableStateOf<Artifact?>(null) }
+    var previewTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var reviewDraft by remember { mutableStateOf<ArtifactDraftDetailResponse?>(null) }
 
     val linkCopiedText = stringResource(DesignR.string.designsystem_web_publishing_link_copied)
-    val linkKeyUnavailableText = stringResource(DesignR.string.designsystem_web_publishing_link_key_unavailable)
     val unsafeOriginText = stringResource(DesignR.string.designsystem_web_publishing_preview_unsafe_origin)
     val previewUnavailableText = stringResource(DesignR.string.designsystem_web_publishing_preview_unavailable)
-    val expiryUpdatedText = stringResource(DesignR.string.designsystem_web_publishing_expiry_updated)
     val autoUpdateOffText = stringResource(DesignR.string.designsystem_web_publishing_auto_update_disabled_toast)
-    val revokedToastText = stringResource(DesignR.string.designsystem_web_publishing_revoked_toast)
     val republishedToastText = stringResource(DesignR.string.designsystem_web_publishing_republished_toast)
-    val publishedToastText = stringResource(DesignR.string.designsystem_web_publishing_published_toast)
     val draftDeclinedText = stringResource(DesignR.string.designsystem_web_publishing_draft_declined)
 
     fun reportFailure(error: Throwable) {
-        val message = when {
-            error is ArtifactsApiException && error.isLinkKeyUnavailable -> linkKeyUnavailableText
-            else -> error.message ?: error::class.simpleName.orEmpty()
-        }
+        val message = artifactApiErrorMessage(context, error)
         actionError = message
         feedback?.notice(message, FeedbackStyle.Error)
+    }
+
+    fun isSafePreviewUrl(rawUrl: String): Boolean {
+        if (rawUrl.isBlank()) return false
+        return ArtifactOriginSecurity.isSafePreviewUrl(
+            rawUrl,
+            hubOrigin = hubOrigin,
+            allowedPublishingOrigin = state.config?.publicOrigin.orEmpty(),
+            hubOrigins = hubOrigins(),
+        )
     }
 
     fun launchAction(block: suspend () -> Unit) {
@@ -222,8 +228,20 @@ internal fun PublishedPagesScreenContent(
             onOpenPreview = { artifact ->
                 launchAction {
                     val url = store.fetchPreviewUrl(artifact.artifactId)
-                    openSafeUrl(url, allowClaim = false)
+                    if (url.isBlank()) {
+                        actionError = previewUnavailableText
+                    } else if (!isSafePreviewUrl(url)) {
+                        actionError = unsafeOriginText
+                        feedback?.notice(unsafeOriginText, FeedbackStyle.Error)
+                    } else {
+                        actionError = null
+                        previewTarget = artifact.title to url
+                    }
                 }
+            },
+            onUploadNewVersion = { artifact ->
+                actionError = null
+                updatingArtifact = artifact
             },
             onExtendExpiry = { artifact -> extendingArtifact = artifact },
             onDisableAutoUpdate = { artifact ->
@@ -393,18 +411,76 @@ internal fun PublishedPagesScreenContent(
         }
     }
 
+    PublishedPagesOverlays(
+        store = store,
+        state = state,
+        extendingArtifact = extendingArtifact,
+        versionsArtifact = versionsArtifact,
+        revokingArtifact = revokingArtifact,
+        previewTarget = previewTarget,
+        uploadOpen = uploadOpen,
+        updatingArtifact = updatingArtifact,
+        reviewDraft = reviewDraft,
+        isSafePreviewUrl = ::isSafePreviewUrl,
+        onOpenSafeUrl = ::openSafeUrl,
+        onCopyUrl = { url -> copy(url, linkCopiedText) },
+        onShareUrl = ::shareUrl,
+        onLaunchAction = ::launchAction,
+        onDismissExtend = { extendingArtifact = null },
+        onDismissVersions = { versionsArtifact = null },
+        onDismissRevoke = { revokingArtifact = null },
+        onDismissPreview = { previewTarget = null },
+        onDismissUpload = {
+            uploadOpen = false
+            updatingArtifact = null
+        },
+        onDismissReview = { reviewDraft = null },
+    )
+}
+
+@Composable
+private fun PublishedPagesOverlays(
+    store: PublishedPagesStore,
+    state: PublishedPagesState,
+    extendingArtifact: Artifact?,
+    versionsArtifact: Artifact?,
+    revokingArtifact: Artifact?,
+    previewTarget: Pair<String, String>?,
+    uploadOpen: Boolean,
+    updatingArtifact: Artifact?,
+    reviewDraft: ArtifactDraftDetailResponse?,
+    isSafePreviewUrl: (String) -> Boolean,
+    onOpenSafeUrl: (String, Boolean) -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onShareUrl: (String, String) -> Unit,
+    onLaunchAction: (suspend () -> Unit) -> Unit,
+    onDismissExtend: () -> Unit,
+    onDismissVersions: () -> Unit,
+    onDismissRevoke: () -> Unit,
+    onDismissPreview: () -> Unit,
+    onDismissUpload: () -> Unit,
+    onDismissReview: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val feedback = LocalAppFeedback.current
+    val expiryUpdatedText = stringResource(DesignR.string.designsystem_web_publishing_expiry_updated)
+    val revokedToastText = stringResource(DesignR.string.designsystem_web_publishing_revoked_toast)
+    val publishedToastText = stringResource(DesignR.string.designsystem_web_publishing_published_toast)
+    val draftDeclinedText = stringResource(DesignR.string.designsystem_web_publishing_draft_declined)
+
     extendingArtifact?.let { target ->
         ArtifactExpirySheet(
             artifact = target,
             busy = state.busyArtifactId == target.artifactId,
             onSelectDays = { days ->
-                launchAction {
+                onLaunchAction {
                     store.extendExpiry(target, days)
-                    extendingArtifact = null
+                    onDismissExtend()
                     feedback?.notice(expiryUpdatedText, FeedbackStyle.Success)
                 }
             },
-            onDismiss = { extendingArtifact = null },
+            onDismiss = onDismissExtend,
         )
     }
 
@@ -417,7 +493,7 @@ internal fun PublishedPagesScreenContent(
                 val restoredText = context.getString(DesignR.string.designsystem_web_publishing_restored_toast, version)
                 feedback?.notice(restoredText, FeedbackStyle.Success)
             },
-            onDismiss = { versionsArtifact = null },
+            onDismiss = onDismissVersions,
         )
     }
 
@@ -426,58 +502,113 @@ internal fun PublishedPagesScreenContent(
             artifact = target,
             busy = state.busyArtifactId == target.artifactId,
             onConfirm = {
-                launchAction {
+                onLaunchAction {
                     store.revoke(target)
-                    revokingArtifact = null
+                    onDismissRevoke()
                     feedback?.notice(revokedToastText, FeedbackStyle.Success)
                 }
             },
-            onDismiss = { revokingArtifact = null },
+            onDismiss = onDismissRevoke,
+        )
+    }
+
+    previewTarget?.let { (previewTitle, previewUrl) ->
+        ArtifactPreviewSheet(
+            title = previewTitle,
+            previewUrl = previewUrl,
+            safeToEmbed = isSafePreviewUrl(previewUrl),
+            onOpenInBrowser = { url -> onOpenSafeUrl(url, false) },
+            onDismiss = onDismissPreview,
         )
     }
 
     val uploadConfig = state.config
-    if (uploadOpen && uploadConfig != null) {
-        ArtifactUploadSheet(
-            config = uploadConfig,
-            onCreateDraft = { bytes, contentType, title, summary, network, allowDownloads, expiresInDays ->
-                store.createUploadDraft(
-                    bytes = bytes,
-                    contentType = contentType,
-                    title = title,
-                    summary = summary,
-                    networkLevel = network,
-                    allowDownloads = allowDownloads,
-                    expiresInDays = expiresInDays,
-                )
-            },
-            onDraftCreated = { detail ->
-                uploadOpen = false
-                reviewDraft = detail
-            },
-            onDismiss = { uploadOpen = false },
-        )
+    if ((uploadOpen || updatingArtifact != null) && uploadConfig != null) {
+        val target = updatingArtifact
+        key(target?.artifactId ?: "new-page") {
+            ArtifactUploadSheet(
+                config = uploadConfig,
+                targetArtifact = target,
+                isPreviewUrlSafe = isSafePreviewUrl,
+                onCreateFileDraft = { bytes, contentType, title, summary, network, allowDownloads, expiresInDays, targetId, draftId ->
+                    store.createUploadDraft(
+                        bytes = bytes,
+                        contentType = contentType,
+                        title = title,
+                        summary = summary,
+                        networkLevel = network,
+                        allowDownloads = allowDownloads,
+                        expiresInDays = expiresInDays,
+                        targetArtifactId = targetId,
+                        draftId = draftId,
+                    )
+                },
+                onCreateJsonDraft = { html, title, summary, network, allowDownloads, suggestedExpiryDays, targetId, draftId ->
+                    store.createJsonDraft(
+                        html = html,
+                        title = title,
+                        summary = summary,
+                        networkLevel = network,
+                        allowDownloads = allowDownloads,
+                        suggestedExpiryDays = suggestedExpiryDays,
+                        targetArtifactId = targetId,
+                        draftId = draftId,
+                    )
+                },
+                onPublishDraft = { detail, expiryChoice ->
+                    store.publishDraft(detail.draft, expiryChoice, autoUpdate = false)
+                },
+                onDiscardDraft = { draftId, revision ->
+                    scope.launch { store.discardOwnerDraft(draftId, revision) }
+                },
+                onOpenUrl = { url -> onOpenSafeUrl(url, false) },
+                onCopyUrl = onCopyUrl,
+                onShareUrl = onShareUrl,
+                onPublished = { published ->
+                    val toastText = if (target != null) {
+                        context.getString(
+                            DesignR.string.designsystem_web_publishing_version_published_toast,
+                            published.currentVersion,
+                        )
+                    } else {
+                        publishedToastText
+                    }
+                    feedback?.notice(toastText, FeedbackStyle.Success)
+                },
+                onDismiss = onDismissUpload,
+            )
+        }
     }
 
     reviewDraft?.let { detail ->
         PendingDraftReviewSheet(
             initialDetail = detail,
-            onOpenPreview = { url -> openSafeUrl(url, allowClaim = false) },
+            isPreviewUrlSafe = isSafePreviewUrl,
+            onOpenPreview = { url -> onOpenSafeUrl(url, false) },
             onPublish = { current, choice, autoUpdate ->
                 store.publishDraft(current.draft, choice, autoUpdate = autoUpdate)
             },
             onDecline = { current ->
                 store.declineDraft(current.draft)
             },
-            onPublished = {
-                reviewDraft = null
-                feedback?.notice(publishedToastText, FeedbackStyle.Success)
+            onPublished = { published ->
+                val wasUpdate = !detail.draft.targetArtifactId.isNullOrBlank()
+                onDismissReview()
+                val toastText = if (wasUpdate) {
+                    context.getString(
+                        DesignR.string.designsystem_web_publishing_version_published_toast,
+                        published.currentVersion,
+                    )
+                } else {
+                    publishedToastText
+                }
+                feedback?.notice(toastText, FeedbackStyle.Success)
             },
             onDeclined = {
-                reviewDraft = null
+                onDismissReview()
                 feedback?.notice(draftDeclinedText, FeedbackStyle.Info)
             },
-            onDismiss = { reviewDraft = null },
+            onDismiss = onDismissReview,
         )
     }
 }

@@ -125,6 +125,26 @@
     <string name="designsystem_web_publishing_create_draft_action">下書きを作成してプレビュー</string>
     <string name="designsystem_web_publishing_untitled_page">無題のページ</string>
     <string name="designsystem_web_publishing_draft_unavailable">この Persona サーバーではWeb公開を利用できません。</string>
+    <string name="designsystem_web_publishing_upload_new_version_action">新しいバージョンをアップロード</string>
+    <string name="designsystem_web_publishing_upload_new_version_title">新しいバージョンをアップロード</string>
+    <string name="designsystem_web_publishing_upload_new_version_hint">同じ公開リンクのまま新しいバージョンを公開します。以前のバージョンへいつでも復元できます。</string>
+    <string name="designsystem_web_publishing_version_published_success">バージョン v%1$d を同じ公開リンクで公開しました。</string>
+    <string name="designsystem_web_publishing_version_published_toast">バージョン v%1$d を公開しました</string>
+    <string name="designsystem_web_publishing_error_not_active">この公開ページは取り消し済み、または期限切れのため操作できません。</string>
+    <string name="designsystem_web_publishing_error_not_found">この公開ページが見つかりませんでした。</string>
+    <string name="designsystem_web_publishing_field_file">HTMLファイルまたは静的サイトZIP</string>
+    <string name="designsystem_web_publishing_field_file_hint">単一の .html ファイル、または index.html と静的アセットを含む .zip をアップロードしてください。</string>
+    <string name="designsystem_web_publishing_dropzone_prompt">HTMLファイルまたはサイトZIPを選択</string>
+    <string name="designsystem_web_publishing_dropzone_remove">削除</string>
+    <string name="designsystem_web_publishing_field_html">またはHTMLを貼り付け</string>
+    <string name="designsystem_web_publishing_field_html_placeholder">&lt;!doctype html&gt;&lt;html&gt;...&lt;/html&gt;</string>
+    <string name="designsystem_web_publishing_upload_missing_content_hint">続けるには HTML/ZIP ファイルを追加するか HTML を貼り付けてください。</string>
+    <string name="designsystem_web_publishing_back">戻る</string>
+    <string name="designsystem_web_publishing_done">完了</string>
+    <string name="designsystem_web_publishing_restore_hint">復元すると新しいバージョンが作成され、自動更新はオフになります。保存済みデータは元に戻りません。</string>
+    <string name="designsystem_web_publishing_preview_load_failed_title">プレビューを読み込めませんでした</string>
+    <string name="designsystem_web_publishing_preview_load_failed_hint">埋め込みプレビューがブロックされたか、接続できませんでした。ブラウザーで開くか、再試行してください。</string>
+    <string name="designsystem_web_publishing_open_in_browser">ブラウザーで開く</string>
     <plurals name="designsystem_web_publishing_files_and_size">
         <item quantity="other">%1$dファイル・%2$s</item>
     </plurals>

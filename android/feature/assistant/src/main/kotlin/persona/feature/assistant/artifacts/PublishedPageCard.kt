@@ -45,6 +45,7 @@ data class PublishedPageCardActions(
     val onCopyLink: (Artifact) -> Unit,
     val onShareLink: (Artifact) -> Unit,
     val onOpenPreview: (Artifact) -> Unit,
+    val onUploadNewVersion: (Artifact) -> Unit = {},
     val onExtendExpiry: (Artifact) -> Unit,
     val onDisableAutoUpdate: (Artifact) -> Unit,
     val onOpenVersions: (Artifact) -> Unit,
@@ -195,6 +196,15 @@ internal fun PublishedPageCard(
                 )
 
                 if (isActive) {
+                    JButton(
+                        text = stringResource(DesignR.string.designsystem_web_publishing_upload_new_version_action),
+                        onClick = { actions.onUploadNewVersion(artifact) },
+                        modifier = Modifier.testTag("artifact-upload-new-version-${artifact.artifactId}"),
+                        kind = JButtonKind.Secondary,
+                        size = JButtonSize.Small,
+                        icon = PersonaIcons.submit,
+                        enabled = !busy,
+                    )
                     JButton(
                         text = stringResource(DesignR.string.designsystem_web_publishing_extend_action),
                         onClick = { actions.onExtendExpiry(artifact) },

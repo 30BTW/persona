@@ -609,12 +609,19 @@ class ArtifactsApiException(
     val isLinkKeyUnavailable: Boolean
         get() = code == CODE_LINK_KEY_UNAVAILABLE
 
+    val isNotActive: Boolean
+        get() = code == CODE_NOT_ACTIVE
+
+    val isNotFound: Boolean
+        get() = code == CODE_NOT_FOUND || httpStatus == 404
+
     companion object {
         const val CODE_DRAFT_CHANGED = "draft_changed"
         const val CODE_REVISION_CONFLICT = "revision_conflict"
         const val CODE_OWNER_ENROLLMENT_REQUIRED = "owner_enrollment_required"
         const val CODE_LINK_KEY_UNAVAILABLE = "link_key_unavailable"
         const val CODE_NOT_ACTIVE = "not_active"
+        const val CODE_NOT_FOUND = "not_found"
         const val CODE_DISABLED = "disabled"
     }
 }

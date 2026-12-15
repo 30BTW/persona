@@ -159,5 +159,48 @@ class ArtifactsContractTest {
 
         val linkKey = ArtifactsApiException("link_key_unavailable", "Key gone", 409)
         assertTrue(linkKey.isLinkKeyUnavailable)
+
+        val notActive = ArtifactsApiException("not_active", "Page not active", 409)
+        assertTrue(notActive.isNotActive)
+        assertFalse(notActive.isNotFound)
+
+        val notFound = ArtifactsApiException("not_found", "Page missing", 404)
+        assertTrue(notFound.isNotFound)
+        assertFalse(notFound.isNotActive)
+    }
+
+    @Test
+    fun omitsExpiresInDaysOnKeepCurrentPublishAndEncodesDraftReuseFields() {
+        val keepCurrentPublish = JsonCodec.encodeToString(
+            ArtifactDraftPublishRequest.serializer(),
+            ArtifactDraftPublishRequest(
+                expectedRevision = 3,
+                contentSha256 = "sha_v3",
+                confirmed = true,
+                expiresInDays = null,
+                autoUpdate = false,
+            ),
+        )
+        assertFalse("expires_in_days should be omitted when keeping current expiry", keepCurrentPublish.contains("expires_in_days"))
+        assertTrue(keepCurrentPublish.contains("\"confirmed\":true"))
+        assertTrue(keepCurrentPublish.contains("\"auto_update\":false"))
+
+        val jsonDraft = JsonCodec.encodeToString(
+            ArtifactDraftJsonRequest.serializer(),
+            ArtifactDraftJsonRequest(
+                draftId = "drf_reuse",
+                title = "Updated Guide",
+                summary = "",
+                networkLevel = ArtifactNetworkLevel.Standard,
+                allowDownloads = false,
+                targetArtifactId = "art_live",
+                suggestedExpiryDays = null,
+                html = "<h1>v2</h1>",
+            ),
+        )
+        assertTrue(jsonDraft.contains("\"draft_id\":\"drf_reuse\""))
+        assertTrue(jsonDraft.contains("\"target_artifact_id\":\"art_live\""))
+        assertTrue(jsonDraft.contains("\"summary\":\"\""))
+        assertFalse(jsonDraft.contains("suggested_expiry_days"))
     }
 }
