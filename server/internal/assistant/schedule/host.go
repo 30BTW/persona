@@ -168,8 +168,8 @@ type Host interface {
 	TaskKnowledge(ctx context.Context) (dir string, enabled bool)
 	// TaskOwnOrigin is Service.taskOwnOrigin (1 uses).
 	TaskOwnOrigin(ctx context.Context, t Task) bool
-	// TitleFixed is Service.titleFixed (1 uses).
-	TitleFixed(machine string, id string, started time.Time, kind string, topic string)
+	// TitleFixed names a new scheduled conversation after its task.
+	TitleFixed(machine, id string, started time.Time, topic string)
 	// TrainingChat is Tell Health's TrainingChat (assistant/healthtell).
 	TrainingChat(ctx context.Context, day string) (assistantwire.SessionRef, bool)
 	// TransientTriageOn is Service.transientTriageOn (1 uses).
@@ -207,8 +207,6 @@ type Host interface {
 	WithTaskViewMemo(ctx context.Context) context.Context
 	// SettingCardWait is how long a settings card waits for the owner (settings_tool.go).
 	SettingCardWait() time.Duration
-	// TitleTask is the title kind of a scheduled run's conversation (titles.go).
-	TitleTask() string
 	// ErrNotReady is why a run whose inputs were not ready was skipped (schedule_ready.go).
 	ErrNotReady() error
 }

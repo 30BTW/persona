@@ -322,8 +322,8 @@ func (h scheduleHost) TaskOwnOrigin(ctx context.Context, t schedule.Task) bool {
 	return h.s.taskOwnOrigin(ctx, t)
 }
 
-func (h scheduleHost) TitleFixed(machine string, id string, started time.Time, kind string, topic string) {
-	h.s.titleFixed(machine, id, started, kind, topic)
+func (h scheduleHost) TitleFixed(machine, id string, started time.Time, topic string) {
+	h.s.titleFixed(machine, id, started, titleTask, topic)
 }
 
 func (h scheduleHost) TrainingChat(ctx context.Context, day string) (SessionRef, bool) {
@@ -376,7 +376,6 @@ func (scheduleHost) WithTaskViewMemo(ctx context.Context) context.Context {
 	return withTaskViewMemo(ctx)
 }
 func (scheduleHost) SettingCardWait() time.Duration { return settingCardWait }
-func (scheduleHost) TitleTask() string              { return titleTask }
 func (scheduleHost) ErrNotReady() error             { return errNotReady }
 
 // managerCardsOf is how many cards the fleet holds for machine's session id; only is false when one of them is not a

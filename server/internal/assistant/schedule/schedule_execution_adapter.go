@@ -367,7 +367,7 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 	if trainingDay != "" {
 		c.host.KeepTrainingChat(ctx, trainingDay, assistantwire.SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}, run.ConversationReason == "source_unavailable")
 	}
-	c.host.TitleFixed(sess.MachineID, sess.SessionID, time.Now(), c.host.TitleTask(), t.Label()) // "MMDD | scheduled | task name", the same for every run in it
+	c.host.TitleFixed(sess.MachineID, sess.SessionID, time.Now(), t.Label()) // "MMDD | scheduled | task name", the same for every run in it
 	var m *assistantwire.Device
 	if d, ok := c.host.Device(ctx, sess.MachineID); ok {
 		m = &d

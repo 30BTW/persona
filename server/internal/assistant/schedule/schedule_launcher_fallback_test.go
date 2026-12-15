@@ -83,9 +83,8 @@ func (h *fallbackHost) MachineFallbackScheduleMachine(_ context.Context, def str
 func (h *fallbackHost) MissingAssistantMachine(context.Context) error {
 	return errors.New("no machine")
 }
-func (h *fallbackHost) TaskOwnOrigin(context.Context, Task) bool             { return true }
-func (h *fallbackHost) TitleFixed(string, string, time.Time, string, string) {}
-func (h *fallbackHost) TitleTask() string                                    { return "scheduled" }
+func (h *fallbackHost) TaskOwnOrigin(context.Context, Task) bool     { return true }
+func (h *fallbackHost) TitleFixed(string, string, time.Time, string) {}
 func (h *fallbackHost) TrainingChat(context.Context, string) (assistantwire.SessionRef, bool) {
 	return assistantwire.SessionRef{}, false
 }
