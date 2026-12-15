@@ -5,6 +5,7 @@
 # protocol's schema, another module) are named by their full import path.
 extensions/github/internal/wire
 extensions/imessage/reader/internal/wire
+extensions/lark/botcodec/internal/wire
 extensions/mail/internal/wire
 internal/agentviewwire
 internal/aiwire

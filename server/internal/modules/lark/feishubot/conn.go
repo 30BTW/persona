@@ -270,7 +270,7 @@ func (c *Conn) once(ctx context.Context) error {
 	}
 	go func() {
 		for {
-			ping := &Frame{Service: int32(service), Method: frameControl, Headers: []Header{{"type", "ping"}}}
+			ping := &Frame{Service: int32(service), Method: frameControl, Headers: []Header{{Key: "type", Value: "ping"}}}
 			if err := write(ping); err != nil {
 				stop()
 				return
@@ -347,12 +347,12 @@ func (c *Conn) data(ctx context.Context, f *Frame, write func(*Frame) error) {
 	}
 	payload := f.Payload
 	if f.Header("sum") != "" {
-		sum, ok := f.headerInt("sum")
+		sum, ok := f.HeaderInt("sum")
 		if !ok || sum < 1 {
 			return
 		}
 		if sum > 1 {
-			seq, ok := f.headerInt("seq")
+			seq, ok := f.HeaderInt("seq")
 			if !ok {
 				return
 			}
@@ -389,7 +389,7 @@ func (c *Conn) data(ctx context.Context, f *Frame, write func(*Frame) error) {
 		Data    []byte            `json:"data"`
 	}{code, nil, body})
 	out := *f
-	out.Headers = append(append([]Header{}, f.Headers...), Header{"biz_rt", strconv.FormatInt(time.Since(start).Milliseconds(), 10)})
+	out.Headers = append(append([]Header{}, f.Headers...), Header{Key: "biz_rt", Value: strconv.FormatInt(time.Since(start).Milliseconds(), 10)})
 	out.Payload = resp
 	if err := write(&out); err != nil {
 		c.logf("feishu bot: answer an event: %v", err)
