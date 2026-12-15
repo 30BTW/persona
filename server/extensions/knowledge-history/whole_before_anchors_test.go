@@ -20,6 +20,8 @@ func interleavedHistory(t *testing.T) *historyTest {
 	src.convs["g"] = historyConv("g", 11, recentStart(11, time.Minute), time.Minute)
 	src.convs["g"][5].Mentioned = true
 	ht := newHistoryTest(t, src)
+	// Exercise checkpoint and selection changes immediately after the first page.
+	ht.cfg.Sources[0].SwitchChatPages = &history.KBRange{1, 1}
 	ht.selection(func(s *testSelection) {
 		days := 3
 		s.History = map[string]testHistorySelection{testSource: {BackDays: &days}}
@@ -420,6 +422,7 @@ func TestWholeCursorClearedWithoutBufferedContext(t *testing.T) {
 func TestWholeNarrowedStartsSearch(t *testing.T) {
 	src := directChat(45)
 	ht := newHistoryTest(t, src)
+	ht.cfg.Sources[0].SwitchChatPages = &history.KBRange{1, 1}
 	src.info.HistoryAnchors = true
 	setDays := func(days int) {
 		ht.selection(func(s *testSelection) {
@@ -463,6 +466,7 @@ func TestWholeNarrowedStartsSearch(t *testing.T) {
 func TestWholeWritesBeforeResumingJournalMonth(t *testing.T) {
 	src := directChat(45)
 	ht := newHistoryTest(t, src)
+	ht.cfg.Sources[0].SwitchChatPages = &history.KBRange{1, 1}
 	src.info.HistoryAnchors = true
 	ht.plan(true, nil)
 	now := ht.clock.Now()
@@ -582,5 +586,23 @@ func TestHistoryLiveRequeueDuringRemoteAnchorRest(t *testing.T) {
 	ht.run()
 	if !resumed || ht.src.count("anchors") != 3 || ht.src.most.Load() != 1 || ht.d.status(testSource).State != "done" || !slices.Equal(ht.kept("a"), span(0, 44)) {
 		t.Fatalf("unexpected import %v", ht.src.calls)
+	}
+}
+
+func TestReadyHistoryYieldsToAnchorSearch(t *testing.T) {
+	ht := interleavedHistory(t)
+	ht.cfg.Sources[0].SwitchChatPages = nil
+	ht.src.convs["a"] = historyConv("a", 165, recentStart(165, time.Minute), time.Minute)
+	answer := ht.src.anchorHook
+	var pagesAtSearch []int
+	ht.src.anchorHook = func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
+		pagesAtSearch = append(pagesAtSearch, ht.src.pages)
+		page, err, ok := answer(q)
+		page.Anchors = nil
+		return page, err, ok
+	}
+	ht.run()
+	if !slices.Equal(pagesAtSearch, []int{3, 6, 9}) || !slices.Equal(ht.kept("a"), span(0, 164)) || ht.d.status(testSource).State != "done" {
+		t.Fatalf("search checkpoints %v, calls %v", pagesAtSearch, ht.src.calls)
 	}
 }

@@ -362,3 +362,56 @@ func TestHistoryNonemptyAroundProof(t *testing.T) {
 		})
 	}
 }
+
+func TestPositionalGapLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		have                  [][2]int64
+		around, after, before string
+		limit                 int
+	}{
+		{"window", nil, "100", "", "", 10},
+		{"after", [][2]int64{{50, 149}}, "", "149", "", 10},
+		{"before", [][2]int64{{51, 150}}, "", "", "51", 10},
+		{"center", [][2]int64{{50, 99}, {101, 150}}, "100", "", "", 1},
+		{"proof", [][2]int64{{50, 99}, {101, 150}}, "100", "", "", 1},
+		{"unproved", [][2]int64{{50, 99}, {101, 150}}, "100", "", "", 1},
+		{"visibility", [][2]int64{{50, 150}}, "100", "", "", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ht, w, st := proofFixture(t)
+			st.Positions.Have = slices.Clone(tc.have)
+			ht.src.hook = func(_ int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
+				if q.Limit != tc.limit || q.Around != tc.around || q.After != tc.after || q.Before != tc.before {
+					t.Fatalf("unexpected query %+v", q)
+				}
+				switch tc.name {
+				case "center":
+					return history.HistoryPage{Messages: ht.src.convs["g"][100:101]}, nil, true
+				case "proof":
+					return history.HistoryPage{Deferred: true, DeferredReason: "history_around_incomplete",
+						ProvenLo: proofBound(0), ProvenHi: proofBound(200)}, nil, true
+				case "unproved", "visibility":
+					return history.HistoryPage{}, nil, true
+				}
+				return history.HistoryPage{}, nil, false
+			}
+			if _, err := ht.d.stepPositional(context.Background(), ht.e, w, st); err != nil {
+				t.Fatal(err)
+			}
+			if ht.src.pages != 1 {
+				t.Fatalf("expected one read, got %d", ht.src.pages)
+			}
+			switch tc.name {
+			case "proof", "center":
+				if st.State != history.HistoryRunning || !slices.Equal(st.Positions.Have, [][2]int64{{50, 150}}) {
+					t.Fatalf("center not covered correctly: %+v, %+v", st, st.Positions)
+				}
+			case "unproved", "visibility":
+				if st.State != history.HistoryDeferred || st.DeferredReason != "history_around_incomplete" || !slices.Equal(st.Positions.Have, tc.have) || st.Positions.WindowsDone {
+					t.Fatalf("empty response changed coverage or completed the window: %+v, %+v", st, st.Positions)
+				}
+			}
+		})
+	}
+}

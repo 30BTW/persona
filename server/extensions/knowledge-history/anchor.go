@@ -1186,6 +1186,10 @@ func (d *historyDriver) stepPositionalMode(ctx context.Context, e Assets, w hist
 	for i := len(ps.Anchors) - 1; i >= 0; i-- {
 		if p := ps.Anchors[i].Pos; p >= a && p <= b && !historyCovered(ps.Have, p) {
 			q.Around = strconv.FormatInt(p, 10)
+			if a == b {
+				// Only the center is missing. Unlike a visibility probe, this read still needs coverage.
+				q.Limit = 1
+			}
 			break
 		}
 	}

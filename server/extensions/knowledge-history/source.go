@@ -619,10 +619,11 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 		}
 		i = next
 		w := &work[i]
-		pages := 1
-		if search == nil {
-			pages = d.pagePacer().switchPages()
-		} else {
+		pages := d.pagePacer().switchPages()
+		if search != nil {
+			// Give discovery a turn after at most three ready pages, even on long chats.
+			const maxPagesDuringSearch = 3
+			pages = min(pages, maxPagesDuringSearch)
 			anchorTurn = true
 		}
 		gone := false
