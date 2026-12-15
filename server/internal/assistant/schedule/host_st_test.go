@@ -132,13 +132,16 @@ func launcherAgent(name string) string {
 	return "claude"
 }
 
-// appCall is the root fake's AppCall for what these tests' code asks of the hub's apps: the extensions' voice plugins,
-// none (the root fake's voice, which no test here sets). Any other app method panics rather than take an answer the
+// appCall is the root fake's AppCall for what these tests' code asks of the hub's apps: the extensions' voice plugins
+// and the plugins' launcher presets (read when a task's model is checked against the runtime's catalog), none (the root
+// fake's voice and presets, which no test here sets). Any other app method panics rather than take an answer the
 // root's would not give.
 func (f *hubST) appCall(_ context.Context, app, method string, _ any) (any, error) {
 	switch app + " " + method {
 	case assistantwire.AppPlugins + " " + assistantwire.PluginsVoice:
 		return map[string]any{"plugins": nil}, nil
+	case assistantwire.AppPlugins + " " + assistantwire.PluginsPresets:
+		return map[string]any{"presets": nil}, nil
 	}
 	panic("hubST: no answer for app " + app + " " + method + " (the root fake's AppCall)")
 }
