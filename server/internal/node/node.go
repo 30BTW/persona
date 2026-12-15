@@ -656,7 +656,7 @@ func New(version string) (*Node, error) {
 	extra := []string{filepath.Join(home, ".local/bin"), filepath.Join(home, "bin"), filepath.Join(home, "go/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/local/go/bin"}
 	path, resident := withoutExtraPath(os.Getenv("PATH"))
 	if !resident {
-		path = strings.Join(append(extra, path), string(os.PathListSeparator))
+		path = withDirsBefore(path, extra)
 	}
 	path = withDirsAfter(path, versionManagerShims(home, os.Getenv))
 	os.Setenv("PATH", path)
