@@ -37,7 +37,7 @@ export interface PanelModel {
   unavailable?: string;
   /** What a pick sends (Claude Code's aliases too: opus, sonnet…). */
   id: string;
-  /** Display name (lib/launcher-models.ts modelName). */
+  /** Display name (lib/launcher-model-reads.ts modelName). */
   name: string;
   description?: string;
   /** The concrete model an alias stands for under this provider. */

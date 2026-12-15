@@ -3360,7 +3360,7 @@ Who it serves: everyone in a Persona chat, who picks and reads models by name, a
 upstream name one step away. The shared rules and the server side are in `docs/assistant/model-config.md` ("Model names").
 
 - **Names for people**: every model the web names goes through `lib/model-display.ts` (`modelDisplayName`, the hub's
-  `modelname.Display`, pinned by `spec/fixtures/model-names`): `lib/launcher-models.ts` `modelName` for a list's row whose
+  `modelname.Display`, pinned by `spec/fixtures/model-names`): `lib/launcher-model-reads.ts` `modelName` for a list's row whose
   name is its id, `lib/session-models.ts` `modelLabel` for an id no list names, the conversation rows
   (`lib/context-usage.ts` `sessionModelName`) and the Agents list's model filter. No gateway route, no `[1m]`.
 - **Composer button**: a Persona chat's pill names the model asked for (`lib/assistant-models.ts` `assistantPillView`:

@@ -209,7 +209,6 @@
   "lib-inbox-events.stale",
   "lib-inbox-events.todo_added",
   "lib-injected",
-  "lib-launcher-models",
   "lib-links",
   "lib-loop-command",
   "lib-mesh",

@@ -10,7 +10,8 @@ import { executionProviderId, isExecutionProviderId, parseExecutionProviderId } 
 import { agentId, isMarked, providerAgent, sessionAgent } from "./agent-kind";
 import { explicitLauncherModel } from "./compatibility";
 import { conversationKey, NEW_CONVERSATION, pickedExecutionRoute, pickedEffort, pickedLauncher, pickedModel, pickedServiceTier, type AssistantLauncher } from "./assistant-chat";
-import { effortOfModel, LAUNCHER_DEFAULT_MODEL_ID, type LauncherDefault } from "./launcher-models";
+import { effortOfModel, LAUNCHER_DEFAULT_MODEL_ID } from "./launcher-model-reads";
+import type { LauncherDefault } from "./launcher-models";
 import { resolveAgyEffortVariant } from "./model-variant-groups";
 import { providerTitle } from "./provider-names";
 import { AUTO_EFFORT, currentModelRow, defaultRunsName, pillModel, sessionModelHost, type AssistantLaunchers, type ModelList, type PillView } from "./session-models";

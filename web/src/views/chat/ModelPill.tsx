@@ -16,7 +16,7 @@ import { ComposerLayout } from "./composer-layout/host";
 import { catalogSnapshot, subscribeCatalogs, t } from "../../i18n";
 import { agentName } from "../../lib/agent-kind";
 import { onModelPicker, requestModelPicker, sessionLauncher } from "../../lib/model-switch";
-import { effortVariantBase, withoutEffortQualifier } from "../../lib/launcher-models";
+import { effortVariantBase, withoutEffortQualifier } from "../../lib/launcher-model-reads";
 import { effortTitle } from "../../lib/session-actions";
 import { dropPick, launcherOffered, pickServiceTier, usePickedEffort, usePickedLauncher, usePickedModel, usePickedServiceTier, usePickedStartMachine } from "../../lib/assistant-chat";
 import { isBackgroundSupervisor } from "../../lib/background-supervisor";

@@ -1619,7 +1619,7 @@ Claude Code (2.1.318 tested, see issue) has two outcomes when safeguards block a
 
 | Outcome | Transcript | Current Persona |
 | --- | --- | --- |
-| Automatic fallback (default) | `system/model_refusal_fallback` row: original model, new model, category, scope; `scope: "session"` makes all later session turns use new model | `transcript.go` system branch recognizes only some subtypes; `default: return nil` drops it. Later assistant rows carry new model, `Meta.Model` → `Session.model` silently changes, and composer model button (`SessionModes.modelName`, web `launcher-models.ts` `modelName`, #2200 / #2201) displays it without explanation |
+| Automatic fallback (default) | `system/model_refusal_fallback` row: original model, new model, category, scope; `scope: "session"` makes all later session turns use new model | `transcript.go` system branch recognizes only some subtypes; `default: return nil` drops it. Later assistant rows carry new model, `Meta.Model` → `Session.model` silently changes, and composer model button (`SessionModes.modelName`, web `launcher-model-reads.ts` `modelName`, #2200 / #2201) displays it without explanation |
 | Block without fallback | `system/model_refusal_no_fallback` row plus synthetic reply with `stop_reason: "refusal"`, model `<synthetic>`, “`API Error:` …safeguards flagged this message…” | System row dropped; synthetic reply treated as ordinary assistant text, `entry.Message` ignores stop_reason. `API Error:` prefix causes #1516 model-service-error handling below |
 
 Blocked-without-fallback wording currently follows the model-service-error path everywhere:
