@@ -20,6 +20,8 @@ import debug_switches as ds
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
 import host_bash  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "test"))
+import fake_exe  # noqa: E402
 
 # The runtime CLI's switches, its type and the accessibility hooks it turns on (docs/operations/runtime-cli.md).
 RUNTIME_NAMES = ("runtimeCLI", "RuntimeCLI", "showActionTray", "openNeedsRow", "openPushIntercepts",
@@ -160,7 +162,7 @@ class ReleaseHarness(unittest.TestCase):
         )
         self._write_tool(
             "xcodebuild",
-            f"#!{sys.executable}\n"
+            fake_exe.PYTHON +
             "import json, os, plistlib, stat, sys\n"
             "from pathlib import Path\n"
             "args = sys.argv[1:]\n"
@@ -205,9 +207,7 @@ class ReleaseHarness(unittest.TestCase):
         )
 
     def _write_tool(self, name, content):
-        path = self.tools / name
-        path.write_text(content, encoding="utf-8")
-        path.chmod(0o755)
+        fake_exe.write(self.tools / name, content)
 
     def run_release(self, extra_env=None):
         env = {

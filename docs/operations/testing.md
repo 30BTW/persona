@@ -271,6 +271,7 @@ TypeScript SDK. Android needs JDK 21 and SDK `platforms;android-37.0` / `build-t
 Both Apple lanes need XcodeGen and rsync. The regular lane needs macOS 26 and Xcode 26.0.1. For the iOS 18.6 lane use
 Xcode 26.3 on macOS 15, or set `DEVELOPER_DIR` to a newer local Xcode with the same 18.6 simulator image.
 Local scripts fail on missing required tools rather than claim success. They do not deploy or publish.
+Python suites write a fake tool with `scripts/test/fake_exe.py`'s `write()`, not as a `#!` file and a chmod: on Windows it makes a program that Python and Git Bash both start (a launcher built once with the .NET Framework's `csc.exe`, part of Windows), elsewhere the same script as before (#32687).
 Android also needs NDK `29.0.14206865` and the pinned Rust `aarch64-linux-android` / `x86_64-linux-android` targets to package
 `:core:rustcore-android` (its setup, ABI/size report and owned-device fixture replay: `android/core/rustcore-android/README.md`).
 The retired native-Mac offline-test entitlement preparation was removed with that target. iOS keeps its shipping entitlements and local ad-hoc test signing; no legacy profile-stripping helper is run.

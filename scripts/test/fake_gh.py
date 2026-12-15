@@ -1,7 +1,7 @@
 """A fake `gh` for the tests of scripts/hooks/merge-pr.sh and scripts/hooks/core-change-check.py (#14916).
 
-The fake is a script text (FAKE_GH): a test writes it to `<bin>/gh` behind a `#!<python>` line and puts the directory first
-on PATH, so the real gh never runs. State comes from the JSON file named by FAKE_GH_STATE, every call is appended to the
+The fake is a script text (FAKE_GH) in the Python running the tests: write(<bin>) makes it `<bin>/gh` (fake_exe, a program
+on Windows too, #32687), and the test puts the directory first on PATH, so the real gh never runs. State comes from the JSON file named by FAKE_GH_STATE, every call is appended to the
 file named by FAKE_GH_LOG:
 
     pr          {title, body, labels: [{name}], ...}  what `pr view --json a,b` prints (only the asked fields)
@@ -12,6 +12,12 @@ Like the real CLI, `gh api` of the files endpoint serves ONE page of `per_page` 
 walks every page only with --paginate; `--jq` runs once per page, on that page's JSON array. The fake knows the jq programs
 the scripts use (JQ below) and refuses any other, so a changed expression fails the test instead of passing silently.
 """
+
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fake_exe  # noqa: E402
 
 FAKE_GH = r'''
 import json, os, re, sys
@@ -87,3 +93,8 @@ def rows(*names):
         old, _, new = n.partition(" -> ")
         out.append({"filename": new, "previous_filename": old} if new else {"filename": n})
     return out
+
+
+def write(bin_dir):
+    """FAKE_GH as the program `gh` in bin_dir: the path that starts it."""
+    return fake_exe.write(Path(bin_dir) / "gh", fake_exe.PYTHON + FAKE_GH)

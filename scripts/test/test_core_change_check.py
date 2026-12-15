@@ -11,7 +11,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "test"))
-from fake_gh import FAKE_GH, rows  # noqa: E402
+import fake_gh  # noqa: E402
+from fake_gh import rows  # noqa: E402
 spec = importlib.util.spec_from_file_location("core_change_check", ROOT / "scripts/hooks/core-change-check.py")
 ccc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ccc)
@@ -121,9 +122,7 @@ class RuleTests(unittest.TestCase):
 class CliTests(unittest.TestCase):
     def run_cli(self, state, *args):
         with tempfile.TemporaryDirectory() as d:
-            gh = Path(d) / "gh"
-            gh.write_text("#!" + sys.executable + "\n" + FAKE_GH, encoding="utf-8")
-            gh.chmod(0o755)
+            fake_gh.write(d)
             (Path(d) / "state.json").write_text(json.dumps(dict(state, pr=state.get("pr", {"labels": state["labels"], "body": state["body"]}))), encoding="utf-8")
             env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], FAKE_GH_STATE=str(Path(d) / "state.json"),
                        FAKE_GH_LOG=str(Path(d) / "log"))
@@ -155,12 +154,11 @@ class CliTests(unittest.TestCase):
     def test_the_fake_serves_one_page_without_paginate(self):
         # The fake itself: no --paginate means one page, like the real CLI (so a script that forgets it fails above).
         with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "gh").write_text("#!" + sys.executable + "\n" + FAKE_GH, encoding="utf-8")
-            (Path(d) / "gh").chmod(0o755)
+            gh = fake_gh.write(d)
             (Path(d) / "state.json").write_text(json.dumps({"files": rows(*[f"f{i:03d}" for i in range(250)])}), encoding="utf-8")
             env = dict(os.environ, FAKE_GH_STATE=str(Path(d) / "state.json"), FAKE_GH_LOG=str(Path(d) / "log"))
             def call(*a):
-                return subprocess.run([str(Path(d) / "gh"), "api", *a], env=env, capture_output=True, encoding="utf-8")
+                return subprocess.run([str(gh), "api", *a], env=env, capture_output=True, encoding="utf-8")
             jq = ["--jq", '.[] | [.filename, (.previous_filename // "")] | @tsv']
             url = "repos/o/r/pulls/9/files?per_page=100"
             self.assertEqual(len(call(url, *jq).stdout.split()), 100)

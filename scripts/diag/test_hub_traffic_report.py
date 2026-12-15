@@ -11,6 +11,8 @@ import unittest
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "test"))
+import fake_exe  # noqa: E402
 spec = importlib.util.spec_from_file_location("traffic_report", HERE / "hub_traffic_report.py")
 report = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(report)
@@ -173,9 +175,7 @@ class TrafficReportTests(unittest.TestCase):
                 self.assertEqual(totals["unknown_platform_requests"], expected[0])
 
             # Exercise the same bytes through the live command, including the broken line.
-            journalctl = root / "journalctl"
-            journalctl.write_text('#!/bin/sh\ncat "$JOURNAL"\nexit "$STATUS"\n')
-            journalctl.chmod(0o700)
+            fake_exe.write(root / "journalctl", '#!/bin/sh\ncat "$JOURNAL"\nexit "$STATUS"\n', mode=0o700)
             env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"], JOURNAL=str(root / "journal.jsonl"))
             index = command.index("--journal-file")
             command[index:index + 2] = ["--unit", "test.service"]

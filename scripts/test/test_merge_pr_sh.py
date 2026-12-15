@@ -33,7 +33,9 @@ CONFIG_ENV = set(_privacy_check.CONFIG_ENV)
 sys.path.insert(0, str(SCRIPTS / "operations"))
 import pr_watch_merge  # noqa: E402
 sys.path.insert(0, str(SCRIPTS / "test"))
-from fake_gh import FAKE_GH, rows  # noqa: E402
+import fake_exe  # noqa: E402
+import fake_gh  # noqa: E402
+from fake_gh import rows  # noqa: E402
 sys.path.insert(0, str(SCRIPTS / "hooks"))
 import pr_text_check  # noqa: E402
 
@@ -55,8 +57,7 @@ class MergePrTests(unittest.TestCase):
         self.repo, self.home, self.origin, bin_dir = root / "repo", root / "home", root / "origin.git", root / "bin"
         for d in (self.repo, self.home, bin_dir):
             d.mkdir()
-        (bin_dir / "gh").write_text("#!" + sys.executable + "\n" + FAKE_GH, encoding="utf-8")
-        (bin_dir / "gh").chmod(0o755)
+        fake_gh.write(bin_dir)
         self.state, self.log = root / "state.json", root / "gh.log"
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith(("GIT_", "GH_", "PYTHON")) and k not in CONFIG_ENV}
@@ -489,12 +490,11 @@ class MergePrTests(unittest.TestCase):
         head = self.open_pr()
         base = self.git("rev-parse", "main")
         real_git = shutil.which("git")
-        wrapper = Path(self.env["PATH"].split(os.pathsep)[0]) / "git"
-        wrapper.write_text("#!/bin/sh\n\"%s\" \"$@\"\nstatus=$?\n"
-                           "case \" $* \" in\n"
-                           "  (*\" fetch \"*\" refs/heads/main\"*) \"%s\" -C \"%s\" fetch -q origin pull/7/head ;;\n"
-                           "esac\nexit $status\n" % (real_git, real_git, self.repo), encoding="utf-8")
-        wrapper.chmod(0o755)
+        wrapper = fake_exe.write(Path(self.env["PATH"].split(os.pathsep)[0]) / "git",
+                                 "#!/bin/sh\n\"%s\" \"$@\"\nstatus=$?\n"
+                                 "case \" $* \" in\n"
+                                 "  (*\" fetch \"*\" refs/heads/main\"*) \"%s\" -C \"%s\" fetch -q origin pull/7/head ;;\n"
+                                 "esac\nexit $status\n" % (real_git, real_git, self.repo))
         try:
             result, calls = self.merge_pr(self.view(head), extra_args=["--expect-head", head, "--expect-base", base])
         finally:
