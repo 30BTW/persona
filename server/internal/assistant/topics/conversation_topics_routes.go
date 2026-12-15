@@ -522,21 +522,13 @@ func (c *Component) ItemsChanged(machine string, raw json.RawMessage) {
 	c.applyConversationTopicsItemsSnapshot(ctx, resolved, snapshot)
 }
 
-// applyConversationTopicsItemsSnapshot reacts to a new runtime item for a resolved conversation. It clears the
-// topic backoff and wakes a running organization; a board with real content is marked stale so the next pass covers
-// the new item. A never-successful empty error board is a failed cold start: its error state is kept and only the
-// worker is woken, so the empty failure is not relabeled as a stale board.
+// applyConversationTopicsItemsSnapshot marks a board with content stale after an item notification. A failed cold
+// start keeps its error visible. The worker compares the history watermark before retrying a failed model pass.
 func (c *Component) applyConversationTopicsItemsSnapshot(ctx context.Context, resolved ConversationTopicResolved,
 	snapshot *db.AssistantConversationTopicSnapshot) {
-	if conversationTopicsEmptyFailedBoard(snapshot) {
-		// A never-successful empty error board is a failed cold start. Keep freshness="error" and its last_error so
-		// the failure stays visible; atomically clear backoff and force-wake any running pass under one lock so an
-		// exiting attempt cannot slip a new backoff in between. Do not relabel it stale, which would hide the failure.
-		c.conversationTopicsClearBackoffAndDirtyForce(resolved.Key)
-		return
-	}
-	c.conversationTopicsClearBackoff(resolved.Key)
-	if snapshot == nil || (snapshot.Board.Freshness == "stale" && snapshot.Board.LastError == "") {
+	coldStart := conversationTopicsEmptyFailedBoard(snapshot)
+	c.conversationTopicsItemsArrived(resolved.Key, coldStart)
+	if coldStart || snapshot == nil || (snapshot.Board.Freshness == "stale" && snapshot.Board.LastError == "") {
 		return
 	}
 	updated, err := resolved.Store.MarkAssistantConversationTopicsStale(ctx, resolved.Key, snapshot.Board.Version, time.Now().UTC())

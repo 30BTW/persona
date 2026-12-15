@@ -85,6 +85,10 @@ func (f *conversationTopics22454Store) ApplyAssistantConversationTopicsAutomatic
 		return nil, db.ErrAssistantConversationTopicVersion
 	}
 	board.Version = expected + 1
+	if f.snap != nil && len(topics) == 0 && board.Freshness == "error" {
+		// A real failure-board write leaves the existing topic rows intact.
+		topics = f.snap.Topics
+	}
 	f.snap = &db.AssistantConversationTopicSnapshot{
 		Board:  board,
 		Topics: append([]db.AssistantConversationTopicRow(nil), topics...),
@@ -139,6 +143,7 @@ type conversationTopics22454Harness struct {
 	key           db.AssistantConversationTopicKey
 	logical       *db.LogicalConversation
 	capturedDelay time.Duration
+	runtime       *historyRuntimeTP1
 }
 
 func newConversationTopics22454Harness(t *testing.T) *conversationTopics22454Harness {
@@ -166,7 +171,7 @@ func newConversationTopics22454Harness(t *testing.T) *conversationTopics22454Har
 	}
 	store := &conversationTopics22454Store{logical: &logical}
 	key := db.AssistantConversationTopicKey{MachineID: "server", Space: "", LogicalConversationID: "side-chat"}
-	h := &conversationTopics22454Harness{s: s, store: store, model: model, key: key, logical: &logical}
+	h := &conversationTopics22454Harness{s: s, store: store, model: model, key: key, logical: &logical, runtime: runtime}
 	// Capture the scheduled delay without running a real timer or enqueuing another job.
 	s.conversationTopicWorkers.After = func(d time.Duration, _ func()) *time.Timer {
 		h.capturedDelay = d

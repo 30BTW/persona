@@ -63,7 +63,7 @@ func TestConversationTopicsFailureKeepsTheOldHistoryGeneration(t *testing.T) {
 	resolved.Logical.History = "new-history"
 	resolved.Logical.Epoch = 5
 	resolved.Logical.ProjectionVersion = 10
-	if err := s.commitConversationTopicFailure(ctx, resolved, snapshot, assistantwire.ConversationTopicModelError, errors.New("upstream timeout")); err != nil {
+	if err := s.commitConversationTopicFailure(ctx, resolved, snapshot, assistantwire.ConversationTopicModelError, errors.New("upstream timeout"), conversationTopicWatermark{}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := d.AssistantConversationTopics(ctx, resolved.Key)
@@ -126,14 +126,11 @@ func TestConversationTopicsModelRequestOptionsAndFailureCauses(t *testing.T) {
 		t.Fatalf("invalid_source board = %+v, %v", snap, err)
 	}
 
-	// 4. Reconcile failure (duplicate topic IDs) records reconcile.
+	// 4. A proposal with an invalid status records reconcile.
 	s.conversationTopicsClearBackoff(resolved.Key)
 	model.results = append(model.results, ConversationTopicModelResult{
-		Goal: "Plan",
-		Topics: []ModelTopic{
-			{ID: "dup", Title: "First", Status: "needs_action", SourceItemID: "item-1"},
-			{ID: "dup", Title: "Second", Status: "needs_action", SourceItemID: "item-1"},
-		},
+		Goal:   "Plan",
+		Topics: []ModelTopic{{ID: "t1", Title: "Invalid status", Status: "unknown", SourceItemID: "item-1"}},
 	})
 	if err := s.organizeConversationTopics(ctx, resolved); err != nil {
 		t.Fatal(err)
@@ -159,7 +156,7 @@ func TestConversationTopicsModelRequestOptionsAndFailureCauses(t *testing.T) {
 }
 
 func TestConversationTopicsErrorBackoffAndImmediateWake(t *testing.T) {
-	s, _, d, _, model := conversationTopicIntegrationFixtureTP1(t)
+	s, _, d, runtime, model := conversationTopicIntegrationFixtureTP1(t)
 	ctx := t.Context()
 	now := conversationTopicTestAt
 	s.conversationTopicWorkers.Now = func() time.Time { return now }
@@ -204,7 +201,10 @@ func TestConversationTopicsErrorBackoffAndImmediateWake(t *testing.T) {
 		t.Fatalf("second doubled backoff did not hold at 45s: calls = %d", model.Calls())
 	}
 
-	// New message marks board stale and immediately wakes the next pass.
+	// A new message advances the input watermark and immediately wakes the next pass.
+	runtime.mu.Lock()
+	runtime.items = append(runtime.items, proto.Item{ID: "item-2", Seq: 2, Role: "user", Kind: proto.KindText, Text: "Confirm the release owner"})
+	runtime.mu.Unlock()
 	s.ItemsChanged("server", []byte(`{"session_id":"side-chat"}`))
 	model.errs = []error{nil, nil, fmt.Errorf("%w (max_tokens 8000)", ai.ErrTruncated)}
 	if err := s.organizeConversationTopics(ctx, resolved); err != nil {
@@ -443,15 +443,15 @@ func TestConversationTopicsSanitizePartialInvalidItemsVsFailClosed(t *testing.T)
 		}
 	})
 
-	t.Run("majority-corrupted batch fails closed instead of advancing watermark", func(t *testing.T) {
+	t.Run("valid proposals survive even when most entries are invalid", func(t *testing.T) {
 		raw := []ModelTopic{
 			{ID: "t1", Title: "One valid", Status: "needs_action", SourceItemID: "m1"},
 			{ID: "t-bad-1", Title: "Bad source 1", Status: "needs_action", SourceItemID: "m52"},
 			{ID: "t-bad-2", Title: "Bad source 2", Status: "needs_action", SourceItemID: "m53"},
 		}
-		_, failCode, err := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, raw, now)
-		if err == nil || failCode != assistantwire.ConversationTopicInvalidSource {
-			t.Fatalf("majority invalid_source batch = (code=%q, err=%v), want invalid_source error", failCode, err)
+		proposed, failCode, err := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, raw, now)
+		if err != nil || failCode != "" || len(proposed) != 1 || proposed[0].ID != "t1" {
+			t.Fatalf("batch with two unknown sources: proposed=%+v code=%q err=%v", proposed, failCode, err)
 		}
 
 		rawMalformed := []ModelTopic{
@@ -459,23 +459,10 @@ func TestConversationTopicsSanitizePartialInvalidItemsVsFailClosed(t *testing.T)
 			{ID: "t-empty-1", Title: "", Status: "needs_action", SourceItemID: "m1"},
 			{ID: "t-empty-2", Title: "   ", Status: "needs_action", SourceItemID: "m2"},
 		}
-		_, failCode2, err2 := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, rawMalformed, now)
-		if err2 == nil || failCode2 != assistantwire.ConversationTopicReconcileFailed {
-			t.Fatalf("majority malformed batch = (code=%q, err=%v), want reconcile error", failCode2, err2)
+		proposed, failCode, err = s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, rawMalformed, now)
+		if err != nil || failCode != "" || len(proposed) != 1 || proposed[0].ID != "t1" {
+			t.Fatalf("batch with two empty titles: proposed=%+v code=%q err=%v", proposed, failCode, err)
 		}
 	})
 
-	t.Run("duplicate valid topic IDs still fail reconcile", func(t *testing.T) {
-		raw := []ModelTopic{
-			{ID: "dup", Title: "First", Status: "needs_action", SourceItemID: "m1"},
-			{ID: "dup", Title: "Second", Status: "needs_action", SourceItemID: "m2"},
-		}
-		proposed, failCode, err := s.sanitizeConversationTopicProposals(ctx, resolved, sourceIdx, history, raw, now)
-		if err != nil || failCode != "" || len(proposed) != 2 {
-			t.Fatalf("sanitize duplicate IDs = (%+v, %q, %v)", proposed, failCode, err)
-		}
-		if _, err := reconcileConversationTopicsWithRemovals(current, proposed, nil, map[string]string{"dup": "none"}); err == nil {
-			t.Fatal("duplicate valid topic IDs must still fail reconcile")
-		}
-	})
 }

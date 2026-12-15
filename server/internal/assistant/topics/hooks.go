@@ -52,13 +52,14 @@ func (c *Component) ProofFromItems(ctx context.Context, resolved ConversationTop
 // TopicsBackoffActive reports whether the board's backoff holds off a pass now; force clears it instead.
 func (c *Component) TopicsBackoffActive(key db.AssistantConversationTopicKey, signature string,
 	snapshot *db.AssistantConversationTopicSnapshot, force bool) bool {
-	return c.conversationTopicsBackoffActive(key, signature, snapshot, force)
+	return c.conversationTopicsBackoffActive(key, signature, snapshot, force, nil)
 }
 
 // RecordError records a failed pass in the board's backoff and returns the delay before the next.
 func (c *Component) RecordError(key db.AssistantConversationTopicKey, signature string, minDelay time.Duration,
 	pinnedLimit bool) time.Duration {
-	return c.conversationTopicsRecordError(key, signature, minDelay, pinnedLimit)
+	_, delay := c.conversationTopicsRecordError(key, signature, minDelay, pinnedLimit, conversationTopicWatermark{})
+	return delay
 }
 
 // ClearBackoff forgets the board's backoff.
