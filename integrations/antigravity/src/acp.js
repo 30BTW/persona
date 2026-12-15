@@ -1,3 +1,4 @@
+import { hash, randomUUID } from "node:crypto";
 import { acpErrorLog, acpModelId, acpResourceError, isAuthenticationRequired, nativeAuthError } from "./errors.js";
 import { NativeOAuthRecovery, isNativeOAuthChannel, profileIdOf } from "./pool.js";
 import { fileSignInEnv } from "./sign-in.js";
@@ -133,6 +134,7 @@ async _start(startupSignal) {
   const launchDirectory = isAbsolute(directory) ? directory : parent + sep + directory;
   const nativeLog = join(launchDirectory, "native.log");
   const paths = { directory: launchDirectory, file: nativeLog, id: launchDirId(launchDirectory) };
+  if (this.verifyPersonaMcp) childEnv.PERSONA_AGY_RECEIPT_DIR = launchDirectory;
   trackLaunchDir(paths);
   let child, startedAt = 0;
   try {
@@ -411,13 +413,22 @@ _prepareMcp(params, child, probe) {
   let { args, env } = persona;
   if (this.verifyPersonaMcp) {
     const paths = this.nativeLogs.get(child);
-    const receipt = join(paths.directory, `mcp-${this.nextId}`);
+    // agy hashes args and env into the tool server name. Only the basename belongs
+    // in the ACP entry. The proxy inherits its worker's private directory separately.
+    const id = params.sessionId;
+    probe.key ??= this.newReceiptKeys?.get(id) ?? (id ? hash("sha256", id) : randomUUID());
+    const name = "mcp-" + probe.key;
+    const receipt = join(paths.directory, name);
     // A lost start directory is used again only once this client has recreated it: never write into what replaced it.
-    if (this.launchDirLost(child) && !ownsLaunchDir(paths) && !this._restoreLaunchDir(paths, child) || !createReceipt(receipt)) {
+    if (this.launchDirLost(child) && !ownsLaunchDir(paths) && !this._restoreLaunchDir(paths, child)) {
+      throw this._mcpUnavailable("mcp.setup", "receipt_unavailable");
+    }
+    this.invalidateMcp(id);
+    if (!createReceipt(receipt)) {
       throw this._mcpUnavailable("mcp.setup", "receipt_unavailable");
     }
     probe.receipt = receipt;
-    args = [args[0], "--receipt", receipt, ...args.slice(1)];
+    args = [args[0], "--receipt", name, ...args.slice(1)];
   }
   // mcp-proxy.mjs passes a folded tool list through whole for agy 1.5.26 and later, which reports its version here.
   if (this.agentVersion) env = [...env || [], { name: "PERSONA_AGY_VERSION", value: this.agentVersion }];
@@ -464,6 +475,12 @@ async _recoverMcpPreload({ sessionId, params, originMethod, probe, seq, signal, 
     // A resume retried at once meets the same unreachable Google. Wait for agy's next successful settings fetch, or
     // for this attempt's even share of what is left of the budget, keeping one share for the last resume itself.
     if (reason === "google_unreachable") await this._awaitNativeLog(child, GOOGLE_REACHED_MARKER, (deadline - Date.now()) / (maxRetries - attempt + 2), signal);
+    // A cached proxy may still be shutting down after its receipt was removed.
+    // Give agy time to observe EOF before it reuses that connection again.
+    if (reason === "discovery_unconfirmed") {
+      const backoff = Math.min(50 * attempt, deadline - Date.now());
+      if (backoff > 0) await awaitSignal(new Promise(resolve => setTimeout(resolve, backoff)), signal);
+    }
     if (!this._sessionSeqValid(sessionId, child, seq)) {
       reason = "session_changed";
       break;
@@ -533,6 +550,8 @@ async newSession({ cwd, mcpServers = [], additionalDirectories = [] }, { timeout
     if (id) {
       let configured = res;
       if (servers.length && !this._sessionSeqValid(id, probe.child, seq)) throw this._mcpUnavailable("session/new", "session_changed");
+      // A session created with tools attached gets its id only after the first probe.
+      if (probe.key) (this.newReceiptKeys ??= new Map()).set(id, probe.key);
       const reason = this._mcpPreloadIssue(probe);
       if (reason) {
         configured = await this._recoverMcpPreload({ sessionId: id, params, originMethod: "session/new", probe, seq, signal, timeoutMs, reason });
@@ -559,7 +578,15 @@ async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories
   if (this.inbox || this.guest) this._assertInboxAttested();
   const seq = this._beginSessionOp(sessionId);
   const probe = {};
+  let lock;
   try {
+    // Two overlapping resumes must never use the same discovery confirmation.
+    if (this.verifyPersonaMcp && !this.guest) {
+      const locks = this.mcpLoads ??= new Map();
+      while (locks.has(sessionId)) await awaitSignal(locks.get(sessionId), signal);
+      lock = Promise.withResolvers();
+      locks.set(sessionId, lock.promise);
+    }
     await this.ensureStarted(0, opts);
     if (signal?.aborted) throw abortError(signal);
     if (this.inbox || this.guest) this._assertInboxAttested();
@@ -600,6 +627,10 @@ async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories
     throw error;
   } finally {
     if (this.loadedSessions.get(sessionId)?.mcpReceipt !== probe.receipt) removeMcpReceipt(probe.receipt);
+    if (lock) {
+      this.mcpLoads.delete(sessionId);
+      lock.resolve();
+    }
     this._endSessionOp(sessionId);
   }
 }

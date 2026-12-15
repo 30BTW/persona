@@ -195,6 +195,7 @@ describe('required Persona MCP discovery', () => {
     await client.prompt('s-blip', [{ type: 'text', text: 'First input' }])
     const resumes = calls().filter((call) => call.method === 'session/resume')
     assert.equal(resumes.length, 2)
+    assert.deepEqual(resumes[1].params.mcpServers, resumes[0].params.mcpServers)
     const waited = resumes[1].at - resumes[0].at
     assert.ok(waited >= 350 && waited < 4_000, `retried ${waited} ms after the unreachable resume`)
     assert.deepEqual(preloadLogs(logs).map(({ outcome, reason }) => [outcome, reason]), [
@@ -227,6 +228,29 @@ describe('required Persona MCP discovery', () => {
     assert.equal(preloadLogs(logs).at(-1)?.reason, 'google_unreachable')
   })
 
+  it('keeps the server entry stable across reloads and reconnects but requires fresh discovery', TIMEOUT, async (t) => {
+    const { dir, client, calls, setCfg } = makeHarness(t, { preload: true }, { verifyPersonaMcp: true, mcpPreloadRetryLimit: 0 })
+    const servers = proxiedMcp(dir, [{ name: 'task_get', inputSchema: { type: 'object' } }])
+    const load = (id) => client.ensureSessionLoaded(id, dir, servers)
+    const entries = () => calls().filter(({ method }) => method === 'session/resume').map(({ params }) => params.mcpServers)
+    await Promise.all([load('one'), load('two')])
+    const initial = calls().find(({ params }) => params.sessionId === 'one').params.mcpServers
+    assert.notDeepEqual(entries()[0], entries()[1])
+    client.invalidateMcp('one')
+    await Promise.all([load('one'), load('one')])
+    assert.equal(entries().length, 3)
+    assert.deepEqual(entries().at(-1), initial)
+    assert.equal(client.mcpPromptIssue('two'), undefined)
+    setCfg({})
+    await assert.rejects(client.ensureSessionLoaded('one', dir, servers, [dir]), { code: 'agy_mcp_unavailable' })
+    assert.deepEqual(entries().at(-1), initial)
+    setCfg({ preload: true })
+    await client.recycle('capacity')
+    await load('one')
+    assert.deepEqual(entries().at(-1), initial)
+    assert.equal(client.mcpPromptIssue('one'), undefined)
+  })
+
   it('confirms Persona MCP inside the write sandbox before prompting',{ ...TIMEOUT, skip: process.platform !== 'darwin' }, async (t) => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-sandbox-mcp-')))
     const runtimeTmp = join(dir, 'runtime-tmp')
@@ -246,7 +270,7 @@ describe('required Persona MCP discovery', () => {
     await client.ensureSessionLoaded(sessionId, dir, servers)
     const attached = calls().find(({ method }) => method === 'session/resume')
     const args = attached.params.mcpServers[0].args
-    const receipt = args[args.indexOf('--receipt') + 1]
+    const receipt = join(client.nativeLogs.get(client.proc).directory, args[args.indexOf('--receipt') + 1])
     assert.ok(receipt.startsWith(runtimeTmp + sep))
     assert.match(readFileSync(receipt, 'utf8'), /^\d+\n$/)
     await client.prompt(sessionId, [{ type: 'text', text: 'First input' }])
@@ -263,6 +287,8 @@ describe('required Persona MCP discovery', () => {
     await client.recycle('capacity')
     await assert.rejects(client.prompt(sessionId, [{ type: 'text', text: 'Second input' }]), { code: 'agy_mcp_unavailable' })
     await client.ensureSessionLoaded(sessionId, dir, servers)
+    const [created, resumed] = calls().filter(({ method }) => ['session/new', 'session/resume'].includes(method))
+    assert.deepEqual(resumed.params.mcpServers, created.params.mcpServers)
     await client.prompt(sessionId, [{ type: 'text', text: 'Retry input' }])
     assert.deepEqual(calls().filter((call) => call.method.startsWith('session/')).map((call) => call.method), [
       'session/new', 'session/prompt', 'session/resume', 'session/prompt',

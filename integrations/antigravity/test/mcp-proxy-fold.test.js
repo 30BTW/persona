@@ -7,9 +7,7 @@ import { createInterface } from 'node:readline';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-// Folded upstream (#23568): the Antigravity proxy must go pure passthrough once the upstream `personad mcp` already advertises
-// persona_tool_call (server-side folding), while keeping the legacy byte-budget + persona_call dispatch for an
-// unfolder upstream (older manager / folding off).
+// Folded upstream (#23568) and legacy byte-budget + persona_call dispatch.
 
 const PROXY = fileURLToPath(new URL('../mcp-proxy.mjs', import.meta.url));
 const FAKE = fileURLToPath(new URL('./fake-mcp-server.mjs', import.meta.url));
@@ -736,9 +734,9 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
         assert.deepEqual(tools.map((tool) => tool.name), catalog.map((tool) => tool.name));
         assert.ok(tools.every((tool) => tool._meta?.['antigravity/alwaysLoad'] === undefined), 'agy still chooses what to load eagerly');
 
-        // Nothing is proxy-hidden: meta calls and searches reach the server unchanged.
+        // agy can wrap a lazy core tool even though the upstream requires a direct call.
         const viaMeta = await call('tools/call', { name: 'persona_tool_call', arguments: { name: 'ask_user', arguments: { question: 'q' } } });
-        assert.match(viaMeta.result.content[0].text, /call ask_user directly/);
+        assert.deepEqual(JSON.parse(viaMeta.result.content[0].text), { direct: true, name: 'ask_user', args: { question: 'q' } });
         const direct = await call('tools/call', { name: 'kb_search', arguments: { query: 'x' } });
         assert.deepEqual(JSON.parse(direct.result.content[0].text), { direct: true, name: 'kb_search', args: { query: 'x' } });
         const index = JSON.parse((await call('tools/call', { name: 'persona_tools_search', arguments: {} })).result.content[0].text);
@@ -752,6 +750,30 @@ describe('MCP proxy folded-upstream budget enforcement and proxy-hidden routing 
       const { result: { tools } } = await call('tools/list', {});
       assert.deepEqual(tools.map((tool) => tool.name), catalog.map((tool) => tool.name));
     });
+  });
+
+  it('unwraps only current lazy core tools and validates both dispatch envelopes', async (t) => {
+    const meta = ['persona_tool_call', 'persona_tools_search', 'persona_call', 'work_tools_search'];
+    const tools = [...meta, 'task_get'].map((name) => bigTool(name));
+    const { call } = proxied(t, tools, { env: { PERSONA_AGY_VERSION: '1.5.26' } });
+    await call('tools/list', {});
+    for (const name of ['persona_tool_call', 'persona_call']) {
+      const invoke = (args) => call('tools/call', { name, arguments: args });
+      const direct = await invoke({ name: ' task_get ' });
+      assert.deepEqual(JSON.parse(direct.result.content[0].text), { name: 'task_get', args: {} });
+      const bad = await invoke({ name: 'task_get', task_id: 'misplaced' });
+      assert.equal(bad.error.code, -32602);
+      assert.match(bad.error.message, /unexpected top-level keys .*task_id/);
+      for (const inner of [...meta, 'mail_search']) {
+        const args = { name: inner, arguments: { query: 'x' } };
+        const reply = await invoke(args);
+        assert.deepEqual(JSON.parse(reply.result.content[0].text), { name, args });
+      }
+    }
+    await call('tools/list', { fixtureList: { tools: tools.slice(0, -1), _meta: { 'persona/toolBudgetApplied': true } } });
+    const args = { name: 'task_get' };
+    const reply = await call('tools/call', { name: 'persona_tool_call', arguments: args });
+    assert.deepEqual(JSON.parse(reply.result.content[0].text), { name: 'persona_tool_call', args });
   });
 
   it('keeps trimming a folded list for agy before 1.5.26 or an unknown version', async (t) => {

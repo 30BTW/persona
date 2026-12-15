@@ -20,6 +20,7 @@ const BACKGROUND_BUSY = { code: 'busy', data: { delivered: 'none', reason: 'back
 
 const FAKE_ACP_SOURCE = `
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 
 if (process.argv.includes('models')) { console.log('test-model\\tTest Model'); process.exit(0) }
@@ -70,7 +71,7 @@ setInterval(() => {
 const input = createInterface({ input: process.stdin })
 input.on('line', (line) => {
   const req = JSON.parse(line)
-  appendFileSync(\`\${dir}/calls.jsonl\`, JSON.stringify({ ...req, worker_pid: process.pid }) + '\\n')
+  appendFileSync(\`\${dir}/calls.jsonl\`, JSON.stringify({ ...req, worker_pid: process.pid, receiptDir: process.env.PERSONA_AGY_RECEIPT_DIR }) + '\\n')
   const ctrl = readControl()
   if (req.method === 'initialize') {
     send({ id: req.id, result: { agentCapabilities: { sessionCapabilities: { additionalDirectories: true } } } })
@@ -86,7 +87,7 @@ input.on('line', (line) => {
         const args = server?.args || []
         const receiptAt = args.indexOf('--receipt')
         if (receiptAt >= 0 && args[receiptAt + 1]) {
-          writeFileSync(args[receiptAt + 1], ctrl.badMcp ? 'proxy_exited' : String(process.pid))
+          writeFileSync(join(process.env.PERSONA_AGY_RECEIPT_DIR, args[receiptAt + 1]), ctrl.badMcp ? 'proxy_exited' : String(process.pid))
         }
       }
     }
@@ -233,7 +234,7 @@ function receiptPaths(fx) {
     return (call.params?.mcpServers || []).flatMap((server) => {
       const args = server?.args || []
       const at = args.indexOf('--receipt')
-      return at >= 0 && args[at + 1] ? [args[at + 1]] : []
+      return at >= 0 && args[at + 1] ? [join(call.receiptDir, args[at + 1])] : []
     })
   })
 }
