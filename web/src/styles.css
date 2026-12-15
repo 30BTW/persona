@@ -891,6 +891,39 @@ body {
 .sidebar-direction:has(> [data-sidebar-trailing="plain"], > [data-direction-drag-handle] > [data-sidebar-trailing="plain"]) { --sidebar-direction-end: --spacing(3); }
 .sidebar-direction:has(> [data-sidebar-trailing="menu"], > [data-direction-drag-handle] > [data-sidebar-trailing="menu"]) { --sidebar-direction-end: calc(--spacing(2.5) + var(--sidebar-inline-menu-size)); }
 @utility sidebar-direction-end { padding-inline-end: var(--sidebar-direction-end, --spacing(2)); }
+/* A reorderable pinned direction's grip: it floats in the indent gutter rather than taking a column, so the title,
+   disclosure chevron and ⋯ keep their exact places. The handle's negative margin and matching padding put its own box
+   under the grip, so pressing the decorative, click-through glyph still starts the header's drag. The header stays the
+   drag surface (grab cursor on it, grabbing while a drag is in flight). Precise pointers see the grip only while
+   hovering or focusing the row; touch screens (no hover) always show it so the gesture is findable. Keyboard reordering
+   is the row menu's labeled Move up / Move down, so the grip stays hidden from assistive tech. */
+[data-direction-drag-handle] {
+  position: relative;
+  margin-inline-start: calc(var(--sidebar-indent) * -1);
+  padding-inline-start: var(--sidebar-indent);
+  cursor: grab;
+}
+[data-direction-dragging] [data-direction-drag-handle] { cursor: grabbing; }
+.direction-drag-grip {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  width: var(--sidebar-indent);
+  height: var(--sidebar-indent);
+  transform: translateY(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-ink-3);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+[data-direction-drag-handle]:is(:hover, :focus-within) .direction-drag-grip { opacity: 1; }
+[data-direction-dragging] .direction-drag-grip { opacity: 1; }
+@media (hover: none) { .direction-drag-grip { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .direction-drag-grip { transition: none; } }
 :root { --sidebar-disclosure: 20px; --sidebar-persona-orbit: 22px; }
 .sidebar-conversation-disclosure { inline-size: var(--sidebar-disclosure); }
 .sidebar-conversation-children {

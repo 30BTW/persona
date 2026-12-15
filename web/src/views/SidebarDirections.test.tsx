@@ -791,3 +791,43 @@ describe("ordinary conversation disclosure", () => {
     expect(extBadge.className).not.toContain("text-orange");
   });
 });
+
+describe("pinned direction drag grip styles", () => {
+  const stylesCss = readFileSync(join(__dirname, "../styles.css"), "utf8");
+  const ruleBody = (selector: string) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(stylesCss);
+    expect(match, `missing CSS rule ${selector}`).not.toBeNull();
+    return match![1]!;
+  };
+
+  it("makes the whole header a grab surface and switches to grabbing while a drag is in flight", () => {
+    const handle = ruleBody("[data-direction-drag-handle]");
+    expect(handle).toContain("cursor: grab");
+    expect(handle).toContain("position: relative");
+    // The handle's own padding sits under the click-through grip; the row content keeps its original inset.
+    expect(handle).toContain("margin-inline-start: calc(var(--sidebar-indent) * -1)");
+    expect(handle).toContain("padding-inline-start: var(--sidebar-indent)");
+    expect(ruleBody('[data-direction-dragging] [data-direction-drag-handle]')).toContain("cursor: grabbing");
+  });
+
+  it("floats a decorative grip in the indent gutter without intercepting clicks", () => {
+    const body = ruleBody(".direction-drag-grip");
+    expect(body).toContain("position: absolute");
+    expect(body).toContain("inset-inline-start: 0");
+    expect(body).toContain("pointer-events: none");
+    expect(body).toContain("opacity: 0");
+    expect(body).toContain("color: var(--color-ink-3)");
+  });
+
+  it("reveals the grip on row hover/focus and dragging, always on touch screens, and skips its fade under reduced motion", () => {
+    expect(ruleBody("[data-direction-drag-handle]:is(:hover, :focus-within) .direction-drag-grip")).toContain("opacity: 1");
+    expect(ruleBody("[data-direction-dragging] .direction-drag-grip")).toContain("opacity: 1");
+    const touchBlock = /@media\s*\(hover:\s*none\)\s*\{([^}]*\.direction-drag-grip\s*\{[^}]*\}[^}]*)\}/.exec(stylesCss);
+    expect(touchBlock, "missing the hover:none touch rule").not.toBeNull();
+    expect(touchBlock![1]).toContain("opacity: 1");
+    const reducedBlock = /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([^}]*\.direction-drag-grip\s*\{[^}]*\}[^}]*)\}/.exec(stylesCss);
+    expect(reducedBlock, "missing the reduced-motion rule").not.toBeNull();
+    expect(reducedBlock![1]).toContain("transition: none");
+  });
+});

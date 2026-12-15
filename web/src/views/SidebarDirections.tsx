@@ -51,6 +51,13 @@ type DragHeaderProps = {
   onDragEnd: () => void;
 };
 
+/** The grip that makes a reorderable pinned direction's whole-header drag discoverable. Decorative on purpose: the
+ *  header itself is the drag surface and its ⋯ menu carries labeled Move up / Move down actions for keyboards and
+ *  screen readers; styles.css floats this in the indent gutter, hidden until hover/focus on precise pointers. */
+function DirectionDragGrip() {
+  return <span aria-hidden className="direction-drag-grip"><Icon name="grip" size={12} /></span>;
+}
+
 function reorderDirectionIds(ids: readonly string[], fromId: string, targetId: string, after: boolean): string[] {
   const next = [...ids];
   const fromIndex = next.indexOf(fromId);
@@ -100,7 +107,7 @@ function SidebarDirectionRowInner({ id, row, directionTree, agentSessions, dragH
   const node = useMemo(() => directionTree?.directions.find((d) => d.id === id && !d.secretary), [directionTree, id]);
   if (!node) {
     const content = typeof row === "function" ? row(null) : row;
-    return dragHeaderProps ? <div data-direction-drag-handle={id} {...dragHeaderProps}>{content}</div> : <>{content}</>;
+    return dragHeaderProps ? <div data-direction-drag-handle={id} {...dragHeaderProps}><DirectionDragGrip />{content}</div> : <>{content}</>;
   }
   return <DirectionTasks key={id} id={id} row={row} node={node} agentSessions={agentSessions} dragHeaderProps={dragHeaderProps} {...p} />;
 }
@@ -424,7 +431,7 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
   const header = drawRow(row, disclosure);
   return (
     <div data-direction={id} className="sidebar-direction">
-      {dragHeaderProps ? <div data-direction-drag-handle={id} {...dragHeaderProps}>{header}</div> : unified ? <div onKeyDown={onKeyDown}>{header}</div> : header}
+      {dragHeaderProps ? <div data-direction-drag-handle={id} {...dragHeaderProps}><DirectionDragGrip />{header}</div> : unified ? <div onKeyDown={onKeyDown}>{header}</div> : header}
       {hasDisclosure && (
         <Collapse open={!folded} sidebarFold>
           <div id={unified ? panelId : undefined} data-ui-placement={NAV_CONVERSATION_DIRECTION_TODOS} data-conversation-children={unified || undefined} className={cx("flex flex-col gap-px", unified ? "sidebar-conversation-children" : "sidebar-indent")} inert={folded || undefined}>
