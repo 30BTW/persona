@@ -111,7 +111,11 @@ func drawStrengthPage(p strengthPageState, es []assistantwire.StrengthExercise, 
 		if p.ExercisesOffset > 0 {
 			items = append(items, button("first", "first_exercises"))
 		}
-		page.Sections = append(page.Sections, section("exercises", items))
+		exercises := section("exercises", items)
+		if p.dashboard(version) {
+			exercises.Key = "exercises"
+		}
+		page.Sections = append(page.Sections, exercises)
 		if p.Manage && p.Field != "" {
 			value := ""
 			for _, e := range es {

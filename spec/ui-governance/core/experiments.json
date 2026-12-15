@@ -96,6 +96,17 @@
       "exit": "Compare narrow and full-screen graph legibility before retiring either layout."
     },
     {
+      "id": "lab:health-dashboard",
+      "classification": "experiment",
+      "owner": "labs",
+      "hosts": [
+        "web"
+      ],
+      "stage": "trial",
+      "requiresTriState": true,
+      "exit": "Verify today's actions, detail return and lossless rollback on desktop and mobile before changing the default."
+    },
+    {
       "id": "lab:health-workspace",
       "classification": "experiment",
       "owner": "labs",

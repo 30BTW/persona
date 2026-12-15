@@ -76,6 +76,20 @@ in the confirmation; each saved set has Undo on its exercise page. The home card
 for working sets over the last seven owner-local days including today, excluding warm-ups and undone sets; empty
 days remain zero bars, with no future days. No new visual token or client component is added.
 
+### Web health dashboard trial
+
+Audience: people using Health to plan a workout or review a recent session. The trial in Settings › Labs
+requires the Web Health workspace trial and a hub that returns the keyed strength dashboard sections.
+Turning it off restores the existing dashboard and health item order. On desktop the dashboard can grow
+between 24 and 30 rem around a 36% target, with at least 560 CSS pixels left for chat. Tablet and
+phone use the existing overlay and full-screen presentations.
+
+The dashboard draws the hub's plan, session metrics, chart and exercise rows with Persona View. The
+header holds Manage and Close, with a Back button while a detail is open. Detail return restores the
+panel scroll and the focused action. The chart and records retain the hub's counting rules. The phone
+summary uses the hub's pending, plan or latest-session title. The layout switch and the paired Labs
+miniatures update immediately, including with Reduce Motion.
+
 ## 1. Purpose, scope and sources of truth
 
 This is the project-level design specification. It describes what the code uses today. Apple (iOS first, then watchOS, macOS, visionOS) is the reference implementation. Web and Android are checked against it. Where the code and an older doc disagree, the code wins and the disagreement is listed in section 8.

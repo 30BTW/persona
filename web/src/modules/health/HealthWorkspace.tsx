@@ -3,6 +3,7 @@ import { t } from "../../i18n";
 import { api, errorText } from "../../lib/api";
 import { dropPick, NEW_CONVERSATION, pickedEffort, pickedExecutionRoute, pickedLauncher, pickedModel, pickedServiceTier } from "../../lib/assistant-chat";
 import { ASSISTANT_START_SERVICE_TIER_FEATURE } from "../../lib/assistant-models";
+import { COMPOSER_INPUT } from "../../lib/dock-focus";
 import { ago } from "../../lib/format";
 import { chosenManager, defaultManager, noteConversation, onDefaultManager } from "../../lib/manager-choice";
 import { noteSent } from "../../lib/outbox";
@@ -15,8 +16,10 @@ import { Icon } from "../../ui/icons";
 import { useEscapeClose, useModalFocus } from "../../ui/overlay";
 import { conversationTitle, newestFirst } from "../../views/assistant/conversations";
 import { ChatView } from "../../views/chat/ChatView";
+import { EXPAND_COMPOSER_EVENT, type ExpandComposerEventDetail } from "../../views/chat/CollapsibleComposer";
 import { Composer, type Outgoing } from "../../views/chat/Composer";
 import { AssistantModelPill } from "../../views/chat/ModelPill";
+import { useHealthDashboardLab } from "../../lib/labs-health-dashboard";
 import { healthRoute } from "./health-route";
 import { HealthDashboard } from "./HealthDashboard";
 import { HealthSummary } from "./HealthToday";
@@ -169,11 +172,45 @@ export function HealthWorkspace({ sid, fresh, at, onToggleSidebar, starterDraftK
     return () => observer.disconnect();
   }, []);
   const phone = width < 768;
+  const trial = useHealthDashboardLab();
+  const [strengthSummary, setStrengthSummary] = useState<string | null>(null);
+  const showTrial = trial && intake.enabled && items.shown?.includes("strength") === true;
+  const enhanced = showTrial && strengthSummary !== null;
+  const focusAfterOverlay = useRef(false);
   const dashboardOpen = dashboard ?? (width >= 1024);
   const overlay = dashboardOpen && width < 1024;
   const panel = useRef<HTMLElement>(null);
   useModalFocus(panel, overlay);
   useEscapeClose(overlay, () => setDashboardOpen(false));
+  const focusComposer = useCallback(() => {
+    const targetContainer = workspace.current;
+    if (!targetContainer) return;
+    if (targetContainer.querySelector('[data-composer-collapsed="true"]')) {
+      window.dispatchEvent(new CustomEvent<ExpandComposerEventDetail>(EXPAND_COMPOSER_EVENT, { detail: { targetContainer } }));
+    } else {
+      targetContainer.querySelector<HTMLElement>(COMPOSER_INPUT)?.focus({ preventScroll: true });
+    }
+  }, []);
+  useEffect(() => {
+    if (overlay || !focusAfterOverlay.current) return;
+    // Hand off focus after the overlay returns it to its opener and releases the chat.
+    focusAfterOverlay.current = false;
+    focusComposer();
+  }, [overlay, focusComposer]);
+
+  function focusCoach() {
+    if (overlay) {
+      focusAfterOverlay.current = true;
+      setDashboardOpen(false);
+    } else {
+      focusComposer();
+    }
+  }
+
+  function closeDashboard() {
+    if (enhanced && !overlay && panel.current?.contains(document.activeElement)) focusComposer();
+    setDashboardOpen(false);
+  }
 
   const inFlight = useRef(false);
   const [starting, setStarting] = useState(false);
@@ -270,10 +307,10 @@ export function HealthWorkspace({ sid, fresh, at, onToggleSidebar, starterDraftK
   };
 
   return (
-    <div ref={workspace} className="health-workspace" data-dashboard={dashboard === null ? "default" : dashboard ? "open" : "closed"}>
+    <div ref={workspace} className="health-workspace" data-enhanced={enhanced || undefined} data-dashboard={dashboard === null ? "default" : dashboard ? "open" : "closed"}>
       <div className="health-workspace-layout">
         <div className="health-chat" inert={overlay || undefined}>
-          <HealthSummary intake={intake} items={items} open={dashboardOpen} onOpen={() => setDashboardOpen(true)} />
+          <HealthSummary intake={intake} items={items} strength={enhanced ? strengthSummary : null} open={dashboardOpen} onOpen={() => setDashboardOpen(true)} />
           <div className="health-chat-content">
             {showChat ? (
               <ChatView key={JSON.stringify([mid, sid])} mid={mid} sid={sid} assistant placeholder={t("health.ask_placeholder")} onToggleSidebar={onToggleSidebar} headerActions={actions} landAt={at} />
@@ -331,7 +368,11 @@ export function HealthWorkspace({ sid, fresh, at, onToggleSidebar, starterDraftK
           key={scope}
           panel={panel}
           overlay={overlay}
-          onClose={() => setDashboardOpen(false)}
+          onClose={closeDashboard}
+          trial={showTrial}
+          enhanced={enhanced}
+          onSummary={setStrengthSummary}
+          onCoach={focusCoach}
           items={items}
           intake={intake}
           mid={mid}

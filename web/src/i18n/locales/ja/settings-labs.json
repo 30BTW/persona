@@ -271,5 +271,16 @@
   "collaboration_roles_preview_pool": "設定済みロール",
   "collaboration_roles_preview_note": "プレビューのみ · ロールは「モデルとエンジン」でカスタマイズできます。各タスクがステージを動的に構成します。",
   "collaboration_roles_example_research": "調査:",
-  "collaboration_roles_example_fix": "修正:"
+  "collaboration_roles_example_fix": "修正:",
+  "health_dashboard_title": "新しい健康ダッシュボード",
+  "health_dashboard_hint": "今日のトレーニングと最近の結果を確認し、チャットの隣で種目の詳細を開けます。オフにすると現在のダッシュボードを使います。",
+  "health_dashboard_requires_workspace": "先に上の「健康チャットとダッシュボード」をオンにしてください。",
+  "health_dashboard_activation": "筋力トレーニングを記録していて、サーバーが新しいレイアウトに対応している場合、次に健康を開くと適用されます。",
+  "health_dashboard_rollback": "オフにすると現在のダッシュボードに戻ります。健康項目、並び順、チャットは保持されます。",
+  "health_dashboard_sample_plan": "今日の計画",
+  "health_dashboard_sample_exercise": "レッグプレス",
+  "health_dashboard_sample_recent": "前回のトレーニング",
+  "health_dashboard_sample_sets": "本番12セット",
+  "health_dashboard_sample_report": "健康診断レポート",
+  "health_dashboard_sample_manage": "管理"
 }

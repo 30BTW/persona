@@ -40,6 +40,8 @@ import { Icon } from "../../ui/icons";
 import { Dialog, Loading } from "../../ui/atoms";
 import { ConfigurationForm, ConfigurationFormView } from "./configuration/ConfigurationForm";
 import { VisualCardStylePreview, VisualDensityPreview } from "./VisualAnswerPreviews";
+import { HEALTH_DASHBOARD_ID, healthDashboardLabsSource } from "../../lib/labs-health-dashboard";
+import { HealthDashboardPreview } from "./HealthDashboardPreview";
 import { HealthWorkspaceLab } from "./HealthWorkspaceLab";
 import { GraphNarrowPreview } from "./GraphNarrowPreview";
 import { Group, Pill, SettingsHint } from "./SettingsParts";
@@ -249,6 +251,15 @@ function LabCards({ manager, newIds = [] }: { manager: string; newIds?: readonly
       )}
       {card("todo_detail_layout", todoDetailLayoutLabsSource(manager), "layout", "todo-detail-layout-lab")}
       <div data-settings-group="health-workspace-lab" className="mb-6"><HealthWorkspaceLab /></div>
+      <div data-settings-group="health-dashboard-lab" className="mb-6 ml-3">
+        <ConfigurationForm
+          source={healthDashboardLabsSource}
+          tocTitle={() => t("settings-labs.health_dashboard_title")}
+          fieldExtra={(field, _ctl, state) => field.id === HEALTH_DASHBOARD_ID && (
+            <HealthDashboardPreview on={(state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true} />
+          )}
+        />
+      </div>
       {card(TERMINAL_LABS_ID, terminal, TERMINAL_LABS_FIELD)}
       {card(TERMINAL_LOCAL_OUTPUT_LABS_ID, terminalLocalOutput, TERMINAL_LOCAL_OUTPUT_FIELD)}
       {card("sidebar_keep_place", sidebarKeepPlaceLabsSource(manager), "keep_place")}

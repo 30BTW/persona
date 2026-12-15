@@ -123,5 +123,14 @@
   "restoring_chat": "ヘルスチャットを開いています…",
   "conversation_unavailable": "このヘルスチャットは利用できなくなりました。",
   "workspace_empty_title": "今日は何を記録しますか？",
-  "workspace_empty_body": "食事やトレーニングの内容を伝えたり、写真を送ったりできます。"
+  "workspace_empty_body": "食事やトレーニングの内容を伝えたり、写真を送ったりできます。",
+  "dashboard_back": "健康ダッシュボードに戻る",
+  "dashboard_no_plan": "今日のトレーニング計画はまだありません",
+  "dashboard_ask_coach": "コーチに相談",
+  "dashboard_session_details": "トレーニングの詳細",
+  "dashboard_plan_exercises": "計画のほかの種目",
+  "dashboard_history": "トレーニング履歴",
+  "dashboard_library": "種目ライブラリ",
+  "dashboard_overview": "筋力トレーニングの概要",
+  "dashboard_intake_amount": "{amount} / {goal} {unit}"
 }

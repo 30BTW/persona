@@ -271,5 +271,16 @@
   "collaboration_roles_preview_pool": "已配置角色",
   "collaboration_roles_preview_note": "仅预览 · 在“模型与引擎”中自定义角色；每个任务动态组合阶段。",
   "collaboration_roles_example_research": "调研：",
-  "collaboration_roles_example_fix": "修复："
+  "collaboration_roles_example_fix": "修复：",
+  "health_dashboard_title": "新版健康仪表盘",
+  "health_dashboard_hint": "先看今天要做什么，快速查看最近训练，并在对话旁查看动作详情。关闭后使用原仪表盘。",
+  "health_dashboard_requires_workspace": "请先开启上方的「健康对话与仪表盘」。",
+  "health_dashboard_activation": "跟踪力量训练且服务器支持新版布局时，下次打开健康页面即可使用。",
+  "health_dashboard_rollback": "关闭后恢复原仪表盘，你的健康项目、排序和对话都会保留。",
+  "health_dashboard_sample_plan": "今日计划",
+  "health_dashboard_sample_exercise": "腿举",
+  "health_dashboard_sample_recent": "上次训练",
+  "health_dashboard_sample_sets": "12 个正式组",
+  "health_dashboard_sample_report": "体检报告",
+  "health_dashboard_sample_manage": "管理"
 }

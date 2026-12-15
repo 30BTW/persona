@@ -179,6 +179,14 @@ func TestStrengthDashboardHTTPNavigationAndSettlement(t *testing.T) {
 	if strengthState(t, overview).HomeLayout != strengthDashboardLayout {
 		t.Fatal("server overview action lost the opt-in")
 	}
+	exercises := dashboardSection(t, overview.View, "exercises").Items
+	if len(exercises) != 1 || exercises[0].Action == nil || exercises[0].Action.Push == nil {
+		t.Fatal("exercise library shortcut lost its exercise link", exercises)
+	}
+	legacyOverview := request(`{"page":"strength.overview"}`, "", nil, 11)
+	if slices.ContainsFunc(legacyOverview.View.Sections, func(sec wire.Section) bool { return sec.Key == "exercises" }) {
+		t.Fatal("the original overview gained a dashboard-only section key")
+	}
 	for _, v := range []int{1, 5} {
 		res := request(home.View.State, "draft:"+plan.Draft, nil, v)
 		for _, sec := range res.View.Sections {

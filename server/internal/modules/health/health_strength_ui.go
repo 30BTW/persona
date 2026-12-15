@@ -502,7 +502,11 @@ func (s *Service) healthStrengthUI(w http.ResponseWriter, r *http.Request, req w
 			var phase string
 			var lowDisk bool
 			pack, phase, lowDisk = s.catalog.state()
-			view.Sections = append(view.Sections, s.catalog.controls(l, pack, phase, lowDisk))
+			library := s.catalog.controls(l, pack, phase, lowDisk)
+			if p.dashboard(version) {
+				library.Key = "offline_library"
+			}
+			view.Sections = append(view.Sections, library)
 		case "strength.exercise":
 			if i := findExercise(p.Exercise); i >= 0 {
 				pack, _, _ = s.catalog.state()

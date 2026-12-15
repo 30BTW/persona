@@ -400,6 +400,10 @@ func TestOfflineCatalogPageAndMedia(t *testing.T) {
 		t.Fatal("disabled lab could start a download")
 	}
 	host.on.Store(true)
+	dashboardOverview := catalogPage(t, s, `{"page":"strength.overview","home_layout":"dashboard"}`, "", "en", 15, true)
+	if dashboardOverview.Code != 200 || !strings.Contains(dashboardOverview.Body.String(), `"key":"offline_library"`) {
+		t.Fatal("the dashboard's exercise library could not find the offline controls", dashboardOverview.Body.String())
+	}
 	if w := catalogPage(t, s, overview, "offline_install", "en", 15, false); w.Code != 400 {
 		t.Fatal("older hub or another manager could start a download")
 	}

@@ -12,6 +12,7 @@ import { allTypes } from "../../lib/configuration/fixtures/shared";
 import type { ConfigurationUpdate } from "../../lib/configuration/contract";
 import { TERMINAL_LOCAL_OUTPUT_KEY, terminalLocalOutputEnabled } from "../../lib/labs";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
+import { HEALTH_DASHBOARD_KEY } from "../../lib/labs-health-dashboard";
 import { HEALTH_WORKSPACE_KEY } from "../../lib/labs-health-workspace";
 import { resetRoster } from "../../lib/managers";
 import { reset as resetStore } from "../../lib/store";
@@ -109,6 +110,31 @@ describe("Settings › Labs", () => {
     expect(localStorage.getItem(HEALTH_WORKSPACE_KEY)).toBeNull();
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     expect(preview().querySelector('[aria-current="true"]')?.textContent).toContain(t("settings-labs.graph_preview_before"));
+  });
+
+  it("previews the new Health dashboard and saves its choice independently of the workspace", async () => {
+    registerModule({ id: "health", title: () => "Health", description: () => "Health", load: async () => ({}) });
+    await render();
+    const lab = host.querySelector('[data-settings-group="health-dashboard-lab"]')!;
+    const toggle = () => lab.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    const preview = () => lab.querySelector('[data-settings-preview="health-dashboard"]')!;
+    expect(toggle().disabled).toBe(true);
+    expect(lab.textContent).toContain(t("settings-labs.health_dashboard_requires_workspace"));
+    expect(localStorage.getItem(HEALTH_DASHBOARD_KEY)).toBeNull();
+    const workspace = host.querySelector<HTMLButtonElement>('[data-settings-group="health-workspace-lab"] [role="switch"]')!;
+    await click(workspace);
+    expect(toggle().disabled).toBe(false);
+    expect(preview().getAttribute("data-preview-value")).toBe("off");
+    expect(preview().textContent?.split(t("settings-labs.health_dashboard_sample_sets"))).toHaveLength(3);
+    await click(toggle());
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(preview().getAttribute("data-preview-value")).toBe("on");
+    expect(localStorage.getItem(HEALTH_DASHBOARD_KEY)).toBe("1");
+    await click(toggle());
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(preview().getAttribute("data-preview-value")).toBe("off");
+    expect(localStorage.getItem(HEALTH_DASHBOARD_KEY)).toBe("0");
+    expect(localStorage.getItem(HEALTH_WORKSPACE_KEY)).toBe("1");
   });
 
   it("explains where Health has to be enabled when its layout trial is unavailable", async () => {
