@@ -2068,7 +2068,7 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		s.publish(ctx) // the receiver shows it waiting above its composer
 		if running {
 			s.drainIfIdle(ctx, c.MachineID, c.SessionID)
-			return fmt.Sprintf("%q is running: the message is queued (%d waiting) and goes in when its current turn ends.%s", name, n, back), nil
+			return fmt.Sprintf("%q is running: the message is queued (%d waiting) for a tool result or delivery after the turn.%s", name, n, back), nil
 		}
 		s.drainRelays(c.MachineID, []proto.Session{c}) // deliver eligible messages after the current turn
 		return fmt.Sprintf("%q has messages waiting: the message is queued (%d waiting) and goes in after them.%s", name, n, back), nil

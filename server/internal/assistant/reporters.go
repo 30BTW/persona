@@ -478,21 +478,25 @@ func (s *Service) dropQueuedTool(conversation, tool string) int {
 // dropQueued takes the queued messages drop picks off conversation's relay queue (one going in right now stays) and
 // says how many went.
 func (s *Service) dropQueued(conversation string, drop func(relayMsg) bool) int {
-	return len(s.takeQueued(conversation, drop))
+	return len(s.takeQueued(conversation, false, drop))
 }
 
-func (s *Service) takeQueued(conversation string, drop func(relayMsg) bool) []relayMsg {
+func (s *Service) takeQueued(conversation string, durable bool, drop func(relayMsg) bool) []relayMsg {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !s.relayLocked(context.Background()) {
 		return nil
 	}
+	// A durable batch cannot overtake a head owned by the turn-end drain.
+	if durable && b.draining[conversation] {
+		return nil
+	}
 	q := b.st.Queue[conversation]
 	kept := make([]relayMsg, 0, len(q))
 	var taken []relayMsg
 	for i, m := range q {
-		if !drop(m) || i == 0 && b.draining[conversation] {
+		if i == 0 && b.draining[conversation] || !drop(m) {
 			kept = append(kept, m)
 		} else {
 			taken = append(taken, m)
@@ -506,7 +510,12 @@ func (s *Service) takeQueued(conversation string, drop func(relayMsg) bool) []re
 	} else {
 		b.st.Queue[conversation] = kept
 	}
-	s.saveRelayBestEffortLocked()
+	if !durable {
+		s.saveRelayBestEffortLocked()
+	} else if s.saveRelayLocked() != nil {
+		b.st.Queue[conversation] = q
+		return nil
+	}
 	return taken
 }
 

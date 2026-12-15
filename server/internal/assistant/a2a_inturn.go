@@ -45,16 +45,13 @@ func (s *Service) a2aHoldInTurn(ctx context.Context, t *a2aTask, i int, to, from
 		text: a2aPrompt(t, &event, from, string(s.lang(ctx)), "")})
 }
 
-// holdConversationInTurn holds a queued conversation_send relay for the receiver's next in-turn tool block;
-// showing the note claims the durable queue entry and renders the same text as end-of-turn delivery.
+// Only verified quotes need a book entry to suppress their separate owner notice.
 func (s *Service) holdConversationInTurn(ctx context.Context, to string, msg relayMsg) {
-	if to == "" || msg.Tool != "conversation_send" {
+	if msg.Quote == nil || to == "" || msg.Tool != "conversation_send" {
 		return
 	}
-	once := relayMsgID(to, msg)
-	m := msg
-	w := s.quoteWords(ctx, msg.Quote)
-	s.a2aInTurn.Hold(to, convinturn.Key(once), msg.At, inTurnNote{at: msg.At, text: relayText(msg, w), conv: &m})
+	text := relayText(msg, s.quoteWords(ctx, msg.Quote))
+	s.a2aInTurn.Hold(to, convinturn.Key(relayMsgID(to, msg)), msg.At, inTurnNote{at: msg.At, text: text, conv: &msg})
 }
 
 // a2aAttachInTurn adds to res, the result of a tool call by assistant conversation session, what is kept for it that it
@@ -81,7 +78,8 @@ func (s *Service) inTurnBlock(ctx context.Context, session string, includeConv b
 		return ""
 	}
 	var texts []string
-	notes := s.a2aInTurn.TakeFitting(session, time.Now(), func(n inTurnNote) bool {
+	now := time.Now()
+	notes := s.a2aInTurn.TakeFitting(session, now, func(n inTurnNote) bool {
 		return includeConv || n.conv == nil
 	}, func(n inTurnNote) string { return n.text }, maxBytes)
 	for _, n := range notes {
@@ -113,6 +111,26 @@ func (s *Service) inTurnBlock(ctx context.Context, session string, includeConv b
 			} else if claimed {
 				texts = append(texts, n.text)
 			}
+		}
+	}
+	// Reports, cards and verified quotes have priority. Ordinary relays use the remaining
+	// budget in queue order, directly from durable state so they survive a restart.
+	if includeConv && s.queuedFor(session) > 0 {
+		words := s.quoteWords(ctx, nil)
+		prefix := inturn.NewPrefix(texts, maxBytes)
+		claimed := s.takeQueued(session, true, func(m relayMsg) bool {
+			if prefix.Blocked() || m.Tool != "conversation_send" || m.Quote != nil || m.Due.After(now) || !m.TriedAt.IsZero() ||
+				m.DeliveryQueued || m.NoWake || m.DeferredWake || m.Withdrawn || !m.DoubtedAt.IsZero() {
+				return false
+			}
+			return prefix.Add(relayText(m, words))
+		})
+		if len(claimed) > 0 {
+			texts = prefix.Texts()
+			for _, m := range claimed {
+				s.relayDelivered(ctx, session, m)
+			}
+			s.publish(ctx)
 		}
 	}
 	return inturn.Merge(texts)
@@ -161,7 +179,7 @@ func (s *Service) takeInTurnForWake(ctx context.Context, st a2aStore, session st
 			var dropped []relayMsg
 			queued := !n.relayed
 			if n.relayed {
-				dropped = s.takeQueued(session, func(m relayMsg) bool {
+				dropped = s.takeQueued(session, false, func(m relayMsg) bool {
 					return m.CardRouted && m.Card == n.card && m.At.Equal(n.at)
 				})
 				queued = len(dropped) > 0

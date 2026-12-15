@@ -170,3 +170,28 @@ func TestNewestByTimeOwnerNoticeReorder(t *testing.T) {
 		t.Fatalf("equal At must tie-break to the later slice element: %+v", tie)
 	}
 }
+
+func TestFreshQuotes(t *testing.T) {
+	key := func(session, id string) string { return session + "/" + id }
+	var marks map[string]struct{}
+	ids := []string{"one", "two"}
+	if FreshQuotes(nil, "a", ids, key) != nil || FreshQuotes(&marks, "a", ids, nil) != nil || marks != nil {
+		t.Fatal("invalid arguments must not announce or mutate state")
+	}
+	check := func(session string, quotes []string, want string) {
+		t.Helper()
+		if got := strings.Join(FreshQuotes(&marks, session, quotes, key), ","); got != want {
+			t.Fatalf("%s: got %q, want %q", session, got, want)
+		}
+	}
+	check("a", ids, "one,two")
+	check("ab", ids, "one,two")
+	check("a", []string{"two", "one"}, "")
+	check("a", []string{"two", "three", "three"}, "three")
+	check("a", ids, "one")
+	check("a", nil, "")
+	check("ab", ids, "")
+	if len(marks) != 2 {
+		t.Fatalf("clearing one session left stale marks: %v", marks)
+	}
+}

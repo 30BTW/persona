@@ -27,12 +27,7 @@ func (s *Service) ownerNoticeText(sessionID string) string {
 // ownerNoticeText returns the notice for the calling conversation's currently-unannounced verified owner quotes.
 // It must be called without holding b.mu; the lock is taken inside.
 func (b *relayBook) ownerNoticeText(sessionID string, now time.Time) string {
-	if b == nil {
-		return ""
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.ownerNoticeTextLocked(sessionID, now, nil)
+	return b.ownerNoticeTextFiltered(sessionID, now, nil)
 }
 
 // ownerNoticeTextFiltered is ownerNoticeText with an exclusion predicate evaluated under the relay lock; the predicate
@@ -57,7 +52,6 @@ func ownerNoticeKey(sessionID string, msg relayMsg) string {
 // drops quotes the same tool call's in-turn block already shows in full. The caller holds b.mu.
 func (b *relayBook) ownerNoticeTextLocked(sessionID string, now time.Time, exclude func(relayMsg) bool) string {
 	quotes := make([]relayMsg, 0)
-	current := make(map[string]struct{})
 	for _, msg := range b.st.Queue[sessionID] {
 		if msg.Quote == nil {
 			continue // plain conversation_send / supervision notices are not owner corrections
@@ -66,35 +60,11 @@ func (b *relayBook) ownerNoticeTextLocked(sessionID string, now time.Time, exclu
 			continue // the in-turn block shows this full message with the same tool result
 		}
 		quotes = append(quotes, msg)
-		current[ownerNoticeKey(sessionID, msg)] = struct{}{}
 	}
 
-	if b.ownerNoticeAnnounced == nil {
-		b.ownerNoticeAnnounced = make(map[string]struct{})
-	}
-	// Prune marks for messages that have left this session's queue (dequeued/delivered or dropped). Prefix-scoped
-	// to this session; other sessions' marks are untouched.
-	prefix := sessionID + "/"
-	for key := range b.ownerNoticeAnnounced {
-		if strings.HasPrefix(key, prefix) {
-			if _, ok := current[key]; !ok {
-				delete(b.ownerNoticeAnnounced, key)
-			}
-		}
-	}
-
-	fresh := make([]relayMsg, 0, len(quotes))
-	for _, msg := range quotes {
-		key := ownerNoticeKey(sessionID, msg)
-		if _, announced := b.ownerNoticeAnnounced[key]; !announced {
-			fresh = append(fresh, msg)
-		}
-	}
+	fresh := inturn.FreshQuotes(&b.ownerNoticeAnnounced, sessionID, quotes, ownerNoticeKey)
 	if len(fresh) == 0 {
-		return "" // nothing new: the tool result must be byte-for-byte the unannotated one
-	}
-	for _, msg := range fresh {
-		b.ownerNoticeAnnounced[ownerNoticeKey(sessionID, msg)] = struct{}{}
+		return ""
 	}
 
 	// Summarize the timestamp-newest arrival. The queue slice is a delivery ordering, not an arrival log:
