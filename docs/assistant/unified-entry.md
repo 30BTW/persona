@@ -1431,7 +1431,7 @@ to-do with an origin, a piece nothing touches for 48 h is shelved by the To-dos 
 started is never reported stuck (it has nothing to be stuck on) unless it waits on the owner.
 The main chat and other conversations still create the owner's own to-dos.
 
-**Ordinary pins and directions (#31269).** Pinning keeps a chat easy to find across devices. Making it a direction
+**Ordinary pins and directions (#31269, #32533).** Pinning keeps a chat easy to find across devices. Making it a direction
 lets it supervise work. Filing a chat under a direction or in a tag group is independent of both choices.
 Show a pinned chat once in the sidebar, but keep it in direction details and tag filters. Unpinning returns
 it to its current place under the usual grouping, ordering and visibility rules, not necessarily to Recent.
@@ -1443,13 +1443,13 @@ make and end a direction (#4331); upgrading leaves those directions and their su
 | Owner action | Endpoint | Result |
 | --- | --- | --- |
 | Pin or unpin | `POST` or `DELETE /api/v1/assistant/conversations/{id}/pin` | Changes navigation and explicit node retention only. Tasks, tags, conversation order and direction filings do not move. |
-| Make a direction | `POST /api/v1/assistant/directions/{id}/make` | Makes an eligible side conversation a leader and removes its pin. Accepts an optional `project` and `title`. |
-| End a direction | `POST /api/v1/assistant/directions/{id}/end` | Removes the leader and starts the usual handback of open tasks. The chat is not pinned. |
-| End and pin | `POST /api/v1/assistant/directions/{id}/end-and-pin` | Replaces a conversation-backed direction with an ordinary pin. A full list leaves the direction and its tasks intact. |
+| Make a direction | `POST /api/v1/assistant/directions/{id}/make` | Makes an eligible side conversation a leader. With `conversation_pins_orthogonal`, it keeps an existing pin or adds one if space permits. Accepts an optional `project` and `title`. |
+| End a direction | `POST /api/v1/assistant/directions/{id}/end` | Removes the leader and starts the usual handback of open tasks. The chat keeps its pin state. |
+| End and pin | `POST /api/v1/assistant/directions/{id}/end-and-pin` | Ends supervision and ensures a pin for older clients. A full list blocks conversion only when the chat needs a new pin. |
 
 The last action commits both identities before preserving the title and handing back tasks. These follow-up
 steps are not part of the identity transaction. If a transfer fails, that task keeps its supervisor and can be
-moved separately. Repeating the action on an already pinned chat does not run the handback again.
+moved separately. Repeating the action on a pinned former direction leaves tasks alone.
 
 The direction records the owner's choice as `by: "user"`. The owner's filing stays in effect and changes emit
 `leader.changed`. A direction created without a project stays that way until the owner chooses one.

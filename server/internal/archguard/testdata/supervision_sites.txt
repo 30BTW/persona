@@ -82,7 +82,6 @@ internal/assistant/convpins/integration/service_test.go|TestDirectionTransitions
 internal/assistant/convpins/integration/service_test.go|TestDirectionTransitions|Leaders|20523c4155ed3234|2 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/convpins/integration/service_test.go|TestManagerProjectionAndSnapshotReplay|Leaders|4211016606cfac26|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/convpins/integration/service_test.go|TestManagerProjectionAndSnapshotReplay|Leaders|4211016606cfac26|2 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
-internal/assistant/convpins/integration/service_test.go|TestOlderManagerPreservesUnknownPinsAndPromotionWins|Leaders|31aa0f5f62a45f49|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/custody_ledger.go|(*Service).supervisors|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/decision_supervisor_reply_test.go|TestAgentChatReplyOnLeaderTaskKeepsLegacyRouting|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/decision_supervisor_reply_test.go|TestLeaderDirectionExactChoiceDeliversToWorker|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
@@ -320,16 +319,10 @@ internal/assistant/profile.go|(*Service).updateProfile|Leaders|6c16390e37873fcd|
 internal/assistant/profile.go|(*Service).updateProfile|Leaders|6c16390e37873fcd|2 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/profile.go|(*Service).updateProfile|Leaders|6c16390e37873fcd|3 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/profile.go|(*Service).updateProfile|Leaders|6c16390e37873fcd|4 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
-internal/assistant/profile.go|(*Service).updateProfile|Leaders|6c16390e37873fcd|5 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
-internal/assistant/profile.go|(*Service).updateProfile|Leaders|6c16390e37873fcd|6 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/profile.go|(*Service).updateProfile|Leaders|80f38141de0ba37a|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
-internal/assistant/profile.go|(*Service).updateProfile|Leaders|80f38141de0ba37a|2 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
-internal/assistant/profile.go|(*Service).updateProfile|Leaders|80f38141de0ba37a|3 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
-internal/assistant/profile.go|(*Service).updateProfile|Leaders|80f38141de0ba37a|4 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/profile.go|(*Service).viewWithSettingsAndTopics|Leaders|6c16390e37873fcd|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/profile.go|(*Service).viewWithSettingsAndTopics|Leaders|6c16390e37873fcd|2 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/profile.go|(Settings).hasTaskWorkspaceSettings|Leaders|6c16390e37873fcd|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
-internal/assistant/profile.go|(Settings).ordinaryPins|Leaders|6c16390e37873fcd|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/profile_write.go|(*Service).putSettings|Leaders|6c16390e37873fcd|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/profile_write.go|(*Service).putSettings|Leaders|6c16390e37873fcd|2 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/profile_write.go|(*Service).putSettings|Leaders|6c16390e37873fcd|3 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
@@ -345,9 +338,6 @@ internal/assistant/route.go|(*Service).editPin|Leaders|31aa0f5f62a45f49|1 existi
 internal/assistant/route.go|(*Service).endDirection|Leaders|6c16390e37873fcd|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/route.go|(*Service).handBackDirectionTasks|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/route.go|(*Service).makeDirection|Leaders|6c16390e37873fcd|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
-internal/assistant/route.go|(*Service).makeDirection|Leaders|6c16390e37873fcd|2 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
-internal/assistant/route.go|(*Service).makeDirection|Leaders|6c16390e37873fcd|3 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
-internal/assistant/route.go|(*Service).makeDirection|Leaders|6c16390e37873fcd|4 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/route.go|(*Service).routeLeaders|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/route_test.go|TestDirectionEndpoints|Leaders|418e49ea548eaa88|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/route_test.go|TestDirectionEndpoints|Leaders|9621e248903a9261|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles

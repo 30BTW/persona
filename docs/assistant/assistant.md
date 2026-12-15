@@ -3080,19 +3080,27 @@ Each assistant chat records origin (`assistant/origins.go`, settings `assistant.
 
 ## Managing its own conversations
 
-**Ordinary pins (#31269).** People can keep up to 50 ordinary chats handy without giving them supervision
-responsibilities. Each manager stores `pinned_conversations` in its profile, newest pin first. These references
-are independent of Agent session pins (`preferences.pins.sessions`), model choices and `conversation_order`.
-The main chat, background supervisor, direction leads, outside directions and private working sessions cannot
-be pinned. Promotion through any profile writer removes a conflicting pin.
-`conversation_new(pin=true)` still requests approval to make a direction after the first turn. Neither that
-tool nor `persona_settings` edits ordinary pins.
+**Conversation pins (#31269, #32533).** People can keep a chat handy or move it out of Pinned without
+changing who supervises their tasks. Each manager stores navigation in `pinned_conversations` and supervision in
+`leaders`. A chat can belong to both. The main chat, background supervisor, outside directions and private
+working sessions cannot be pinned. Agent session pins, model choices, tags and `conversation_order` stay separate.
 
-The manager checks the profile, archive ledger and deletion ledger revisions together. Archiving removes a pin
-in that transaction; restoring does not recreate it. Deletion hides the reference at tombstone commit and drops
-it during retryable cleanup. Ordinary pins enter the explicit Keep set before logical-to-physical resolution,
-outside the allowance of 64 extra chats. If the underlying evidence cannot be read, the manager omits Keep
-rather than telling nodes to clear it. A pin does not grant access, change task ownership or rebuild the direction tree.
+The first profile edit or load of an existing direction list appends active conversation-backed leads in
+leader order after the user's pins. The manager includes offline leads using their recorded computers and
+excludes archived and deleted chats. It saves `pinned_directions_migrated` in the same profile commit, so
+unpinning survives restarts. The upgrade preserves every eligible pin even above the manual limit of 50.
+New pins go first. Making a direction pins its chat when there is room and keeps an existing pin in place.
+Repeating the request respects an unpin. Ending a direction preserves the chat's current placement.
+
+`conversation_new(pin=true)` still requests approval to make a direction after the first turn.
+Neither that tool nor `persona_settings` edits the navigation list directly. Older clients can still use
+`end-and-pin` to end supervision and ensure a pin in a single profile edit.
+
+The manager checks profile, archive and deletion revisions together. Archiving removes the pin in that
+transaction. Restoring leaves the chat unpinned. Deletion hides the reference at tombstone commit and drops
+it during retryable cleanup. Active leads and pinned chats enter the explicit Keep list once per session
+before logical-to-physical resolution, outside the allowance of 64 extra chats. If the underlying evidence
+cannot be read, the manager omits Keep so nodes retain their previous lists.
 
 Requested: "Can the Persona assistant manage its own chat history—rename title, delete (archive), new, send messages to sessions / threads?"
 Assistant MCP tools (`assistant/conversations.go`, descriptions `prompts/mcp/assistant/conversation*.md`), identical for Claude / Codex:

@@ -191,17 +191,10 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 		if id == v.Main || id == v.BackgroundSupervisor {
 			return convpins.ErrRole
 		}
-		if err := convpins.CheckLeaders(ctx, write, []string{id}, s.sameMachine, func(string) string { return machine }); err != nil {
-			return err
-		}
-		if added = !slices.Contains(v.Leaders, id); added {
-			if len(v.Leaders) >= leadersMost {
-				return fmt.Errorf("at most %d directions: end one first", leadersMost)
-			}
-			v.Leaders = append(slices.Clone(v.Leaders), id)
-		}
-		return nil
-	}, profileEditOptions{save: convpins.Save[storedSettings](&added)}); err != nil {
+		var err error
+		added, err = convpins.Promote(ctx, write, &v.PinnedConversations, &v.Leaders, id, machine, leadersMost, s.sameMachine)
+		return err
+	}, profileEditOptions{changed: &added}); err != nil {
 		return nil, err
 	}
 	if added {
@@ -271,10 +264,10 @@ func (s *Service) makeDirection(ctx context.Context, id, project, newProject, ti
 // leader is a no-op.
 func (s *Service) endDirection(ctx context.Context, id string) (bool, error) {
 	var ended bool
-	if _, err := s.updateSettingsSave(ctx, func(v *Settings) error {
+	if _, err := s.updateSettingsSaveChecked(ctx, func(v *Settings) error {
 		ended = convpins.End(&v.Leaders, id)
 		return nil
-	}, convpins.Save[storedSettings](&ended)); err != nil {
+	}, profileEditOptions{changed: &ended}); err != nil {
 		return false, err
 	}
 	if ended {
@@ -356,12 +349,12 @@ func (s *Service) preserveDirectionTitleLockedCopy(ctx context.Context, cfg Sett
 	s.titleSet(machine, id, shown, by)
 }
 
-// handBackDirectionTasks gives the main conversation the open tasks of id, a direction that just ended (Unpin, or an
-// approved assistant.leaders without it), as the Unpin confirmation tells the owner: its open tasks go back to the main
-// chat's supervision. That one action of the owner's is the explicit transfer, so each task moves as agent_transfer
-// moves one (transferTaskLocked): an explicit assignment kept across restarts, with its supervisor-held cards and
-// queued signals; owner-escalated cards keep their state. Pinning id again does not take them back. It says how many
-// moved.
+// handBackDirectionTasks returns the number of open tasks transferred to main when a direction ends.
+// Ending the direction or approving its removal from assistant.leaders authorizes the transfer.
+// Each task moves as it would through agent_transfer (transferTaskLocked). Its new assignment survives restarts,
+// its supervisor-held cards and queued signals follow it, and owner-escalated cards keep their state.
+// Making the same chat a direction again leaves those tasks with main.
+// Pinning and unpinning the chat never trigger a transfer.
 //
 // Its open tasks are the ones whose ledger names id (planned by it, transferred to it, or assigned to it by hand) and
 // that are not closed for good: a failed start still waits on the owner (the To-dos SOP keeps it open). The ledger's
@@ -374,8 +367,8 @@ func (s *Service) preserveDirectionTitleLockedCopy(ctx context.Context, cfg Sett
 // The target, main, is checked as a Move to's is (transferTarget: main passes; it refuses a lead whose runtime
 // cannot take supervision policy), and delivery keeps digestTarget's runtime boundary as after any transfer. A task
 // that cannot be moved (its ledger or the card checkpoint not writable) is logged and keeps its supervisor, and the
-// direction stays ended: the owner's Unpin is saved already, undoing it for one task would leave the others moved
-// under a direction pinned again, and Move to still moves that task.
+// direction stays ended. Restoring the direction would leave the other tasks with main despite the restored role.
+// The owner can still move the remaining task with Move to.
 func (s *Service) handBackDirectionTasks(ctx context.Context, id string) int {
 	cfg := s.settings(ctx)
 	main := cfg.Main
@@ -485,7 +478,7 @@ func (s *Service) routeRoutes() {
 
 func (s *Service) editPin(ctx context.Context, command convpins.Command) (receipt assistantwire.ConversationPinReceipt, err error) {
 	_, err = s.updateProfile(ctx, func(value *Settings, write settings.ProfileEdit) error {
-		value.PinnedConversations = value.ordinaryPins()
+		value.PinnedConversations = value.normalizedPins()
 		receipt, err = command.Apply(ctx, write, &value.PinnedConversations, &value.Leaders, value.Main, value.BackgroundSupervisor, s.sameMachine, func(id string) (string, error) {
 			direction, _, loaded := s.directionSnapshot(ctx, id)
 			if !loaded {
@@ -531,7 +524,7 @@ func (s *Service) editPin(ctx context.Context, command convpins.Command) (receip
 			return s.canonical(machine), nil
 		})
 		return err
-	}, profileEditOptions{save: convpins.Save[storedSettings](&receipt.Changed)})
+	}, profileEditOptions{changed: &receipt.Changed})
 	if err == nil {
 		ctx = context.WithoutCancel(ctx)
 		command.Finish(receipt, func(id string) { s.afterDirectionEnd(ctx, id) }, func() { s.publishSnapshot(ctx, false) })
@@ -640,6 +633,7 @@ func (h directionHandoffHost) CommitSwap(ctx context.Context, oldID, oldMachine,
 		if nextArchives = maps.Clone(rows); nextArchives == nil {
 			nextArchives = map[string]*convArchived{}
 		}
+		convpins.DropPin(&v.PinnedConversations, oldID)
 		nextArchives[oldID] = &convArchived{MachineID: oldMachine, At: now, By: titleByUser}
 		return nil
 	}, profileEditOptions{

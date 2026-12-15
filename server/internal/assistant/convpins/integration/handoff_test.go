@@ -738,6 +738,7 @@ func TestDirectionHandoffContextMetadataAndSlotAtomicity(t *testing.T) {
 		if ok, _ := store.Setting(ctx, convpins.ArchiveKey, &archived); ok && archived["dir-a"] != nil {
 			t.Fatalf("dir-a should not be archived when old_conversation=keep: %+v", archived)
 		}
+		wantPins(t, profile(t, store), "dir-a")
 		hn.mu.Lock()
 		cleared := slices.Clone(hn.cacheCleared)
 		hn.mu.Unlock()
@@ -1198,7 +1199,9 @@ func TestDirectionHandoffPostgresAtomicity(t *testing.T) {
 	}
 
 	svc, _ := newHandoffService(t, store, idleAssistant("main-0001"), idleAssistant("dir-a"), idleAssistant("dir-b"), idleAssistant("dir-c"))
+	wantPins(t, view(t, svc, "full", true, true), "dir-a", "dir-c")
 	postHandoff(t, svc, "dir-a", w.DirectionHandoffRequest{TargetConversationID: "dir-b"}, http.StatusOK)
+	wantPins(t, profile(t, store), "dir-c")
 
 	if got := readLeaderIDs(t, store); !slices.Equal(got, []string{"dir-b", "dir-c"}) {
 		t.Fatalf("postgres leaders = %v, want [dir-b dir-c]", got)

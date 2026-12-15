@@ -498,7 +498,7 @@ func (s *Service) leadersChange(ctx context.Context, cfg Settings, in []string) 
 		}, profileEditOptions{}); err != nil {
 			return "", err
 		}
-		// A lead taken out ends its direction as Unpin does: its open tasks go to main's supervision.
+		// Removing a lead ends its direction: its open tasks go to main's supervision.
 		handed := 0
 		for _, id := range before {
 			if !slices.Contains(list, id) {

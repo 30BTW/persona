@@ -1117,7 +1117,7 @@ func (tb *treeBuild) tree(names, conversations map[string]string) directionTree 
 }
 
 func (tb *treeBuild) taskKeepsConversation(t Todo, origin string) bool {
-	// Unpinning hands the direction's existing work back to main. A new task from the same chat can still live there.
+	// Ending a direction hands its existing work back to main. A new task from the same chat can still live there.
 	for _, id := range [...]string{origin, t.Origin, tb.effectiveDirs[t.ID]} {
 		if id == "" || id == tb.main || slices.Contains(tb.leads, id) {
 			continue

@@ -179,7 +179,7 @@ func (s *Service) setArchived(ctx context.Context, machine, id string, on bool, 
 			convpins.End(&v.Leaders, id)
 		}
 		return nil
-	}, profileEditOptions{save: func(ctx context.Context, w settings.ProfileEdit, profile storedSettings) error {
+	}, profileEditOptions{sideRowOnly: func(Settings) bool { return !ended && !pinChanged }, save: func(ctx context.Context, w settings.ProfileEdit, profile storedSettings) error {
 		err := convpins.SaveArchive(ctx, w, profile, next, changed, ended || pinChanged)
 		s.archived.mu.Lock()
 		if err == nil {

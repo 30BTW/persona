@@ -547,25 +547,23 @@ on a new transport, through the same relays:
 
 Nothing is stored: tokens live in each process's memory, so a restarted manager or node connects anew.
 
-### Ordinary conversation pins (#31269)
+### Conversation pins (#31269, #32533)
 
-The hub removes any client-supplied `X-Persona-Conversation-Pins` and sets it to `1` on full-device profile
-requests it proxies when it routes all three operations. A new manager advertises `conversation_pins_supported`
-only with that trusted signal and a revision-aware store. A previous hub supplies no signal; a previous manager
-omits the capability. In either case, web, Apple, Android and HarmonyOS hide ordinary Pin, Unpin and conversion
-actions but keep existing direction management. Only `true` in the selected manager's current profile enables
-the new actions. Neither a cached list nor another manager's support authorizes writes. There is no Labs switch
-or route probe.
+The hub removes client-supplied `X-Persona-Conversation-Pins` and sets it to `1` on full-device profile
+requests when it routes all three operations. Both capabilities use this same trusted signal. A manager
+with a revision-aware store advertises `conversation_pins_supported` for the routes it implements and
+`conversation_pins_orthogonal` when it allows direction leads in the pin list.
 
-On rollback, a stale `end-and-pin` request fails without ending the direction. Never retry it as `end` with a
-body flag (older managers ignore the body) or as separate end and pin calls.
+- Without route support, clients disable pin writes. Cached pins and another manager's profile grant no access.
+- With route support alone, clients keep Directions, Pinned and Recent separate and offer pins only on ordinary chats.
+- With both flags, clients can pin or unpin a lead without ending the direction. Older clients still list leads in
+  Directions and omit duplicates from Pinned. Their `end-and-pin` request also works on an already pinned lead.
+- On rollback, never retry a failed conversion as `end` with a body flag or as separate end and pin calls.
 
-Older clients retain their existing direction actions. Promotion removes an ordinary pin; ending a direction
-does not restore it. An ordinary chat remains available under the older client's normal filters, not necessarily
-in Recent. Upgrades do not convert existing leaders or import client-local IDs. Older preserving writers can
-round-trip unknown fields, but cannot enforce new lifecycle rules. After re-upgrade, confirmed archived, deleted
-and role-conflicting references are hidden. An archive followed by a restore entirely during rollback cannot
-be reconstructed from the final state. There is no second history ledger.
+The first upgrade appends active lead chats without importing client-local IDs. Preserving writers carry the
+migration marker through unrelated edits. A manager that enforces mutual exclusion can still remove a lead's pin
+on a profile write during rollback. Re-upgrade respects the saved marker and never reapplies defaults to those
+directions. Archive and deletion records continue to hide inactive references.
 
 ### Direction session filings (#11463, #11490)
 

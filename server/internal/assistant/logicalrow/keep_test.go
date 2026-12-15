@@ -2,6 +2,7 @@ package logicalrow
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -25,6 +26,17 @@ func makeSeg(id string, ordinal int, machine, session, state string) conversatio
 	s.SessionID = session
 	s.State = state
 	return s
+}
+
+func TestExplicitKeepPinningALeaderDoesNotReorderSessions(t *testing.T) {
+	leads := []assistantwire.SessionRef{makeRef("mac", "first"), makeRef("mac", "second")}
+	pins := []assistantwire.ConversationPin{{MachineID: "mac", ConversationID: "second"}, {MachineID: "mac", ConversationID: "chat"}}
+	want := append(slices.Clone(leads), makeRef("mac", "chat"))
+	for _, list := range [][]assistantwire.ConversationPin{pins, pins[1:]} {
+		if got := ExplicitKeep(nil, nil, nil, assistantwire.SessionRef{}, list, leads); !slices.Equal(got, want) {
+			t.Fatalf("explicit keep %v, want %v", got, want)
+		}
+	}
 }
 
 func TestResolveKeepPreservesPlainRefsWithoutLogicalRows(t *testing.T) {

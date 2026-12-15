@@ -1,7 +1,7 @@
 {
   "inactive_direction": "Restore this chat from the archive first.",
-  "pin_role": "Only ordinary chats can be pinned.",
-  "pin_limit": "You can pin up to 50 chats. Unpin one first.",
+  "pin_role": "This chat cannot be pinned.",
+  "pin_limit": "To pin another chat, reduce your pinned chats to fewer than 50.",
   "pin_stale": "This chat is no longer a direction.",
   "reporting_direction_supervisor": "This direction is for progress reports. Choose a Persona conversation to supervise the task.",
   "archive_main": "The main chat can’t be archived",

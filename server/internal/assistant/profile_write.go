@@ -37,7 +37,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	response := func() assistantView {
 		out := s.view(ctx, false)
-		out.ConversationPinsSupported = convpins.Supported(r, settings.Conditional(s.store()))
+		out.ConversationPinCapabilities = convpins.Capabilities(r, settings.Conditional(s.store()))
 		return out
 	}
 	var in struct {
@@ -96,6 +96,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.PinnedConversations = nil
+	in.PinnedDirectionsMigrated = false
 	if jsonHasKey(raw, "conversation_groups") && settings.Conditional(s.store()) {
 		if s.tagEditor().PutLegacyGroupList(w, r, raw, s.prefs.profile.Expire) {
 			apierr.WriteJSON(w, response())

@@ -11,14 +11,11 @@ import (
 
 const Limit = 50
 
-func Ordinary(pins []assistantwire.ConversationPin, main, background string, leaders []string, valid func(string) bool) []assistantwire.ConversationPin {
+func Normalize(pins []assistantwire.ConversationPin, main, background string, valid func(string) bool) []assistantwire.ConversationPin {
 	if len(pins) == 0 {
 		return nil
 	}
 	excluded := map[string]bool{main: true, background: true}
-	for _, leader := range leaders {
-		excluded[leader] = true
-	}
 	var result []assistantwire.ConversationPin
 	for _, pin := range pins {
 		id := strings.TrimSpace(string(pin.ConversationID))
@@ -30,6 +27,10 @@ func Ordinary(pins []assistantwire.ConversationPin, main, background string, lea
 		result = append(result, assistantwire.ConversationPin{ConversationID: wireids.ConversationID(id), MachineID: wireids.MachineID(machine)})
 	}
 	return result
+}
+
+func contains(pins []assistantwire.ConversationPin, id string) bool {
+	return slices.ContainsFunc(pins, func(pin assistantwire.ConversationPin) bool { return string(pin.ConversationID) == id })
 }
 
 func DropPin(pins *[]assistantwire.ConversationPin, id string) bool {

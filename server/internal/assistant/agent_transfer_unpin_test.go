@@ -7,17 +7,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// An ended direction's open tasks go to the main chat's supervision, as the Unpin confirmation says (#11394). Both ways
-// a direction ends hand them over with #13346's transfer: the owner's Unpin and an approved assistant.leaders.
+// Both ways of ending a direction hand open tasks back to Main (#11394, #13346).
 
-func TestUnpinHandsTheDirectionsOpenTasksToMain(t *testing.T) {
+func TestEndDirectionHandsOpenTasksToMain(t *testing.T) {
 	e := newUnpinEnv(t)
 	e.conversations(proto.StatusIdle) // main and lead1 can take messages: nothing waits for a turn
 	if w := serve(e.s, "POST", "/api/v1/assistant/directions/lead1/end", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"ended":true`) {
-		t.Fatalf("unpin: %d %s", w.Code, w.Body)
+		t.Fatalf("end direction: %d %s", w.Code, w.Body)
 	}
 	if e.s.isLeader(t.Context(), "lead1") {
 		t.Fatal("lead1 is still a lead")
@@ -34,7 +34,7 @@ func TestApprovedLeadersChangeHandsTheRemovedDirectionsOpenTasksToMain(t *testin
 	raw, _ := json.Marshal(map[string]any{"action": "set", "key": "assistant.leaders", "value": []string{"lead2"}})
 	out := make(chan string, 1)
 	go func() {
-		r := e.s.Tool(ctx, ToolCall{Name: "persona_settings", Arguments: raw, MachineID: "server", SessionID: "conv1"})
+		r := e.s.Tool(autonomy.WithExternalDataTurnContext(ctx), ToolCall{Name: "persona_settings", Arguments: raw, MachineID: "server", SessionID: "conv1"})
 		out <- r.Content[0].Text
 	}()
 	q, ok := awaitCard(e.s)
@@ -52,7 +52,7 @@ func TestApprovedLeadersChangeHandsTheRemovedDirectionsOpenTasksToMain(t *testin
 	}
 	e.handedBack(e.s)
 	e.delivered()
-	// The assistant is told what moved, and that pinning again does not move it back.
+	// Making the chat a direction again leaves the transferred tasks with Main.
 	if !strings.HasPrefix(got, "assistant.leaders is") || !strings.Contains(got, "The 3 open tasks of the leads taken out") ||
 		!strings.Contains(got, "does not take them back") {
 		t.Errorf("approved: %s", got)
