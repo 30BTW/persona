@@ -7,7 +7,7 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { hubLabel } from "../lib/mesh";
 import { api, ApiError, credentialOwner, enc, errorText, getToken, isAbort, subscribeCredentialOwner } from "../lib/api";
-import { defaultManager, otherManager, useKnownDefault } from "../lib/manager-choice";
+import { defaultManager, otherManager, stampedHeaders, useKnownDefault } from "../lib/manager-choice";
 import { base64File, pickAttachment, releaseAttachments, type LocalAttachment } from "../lib/attachments";
 import { MAX_PICTURE_SOURCE } from "../lib/image-limits";
 import { safeDraftRemove, safeDraftWrite, type DraftImage } from "../lib/drafts";
@@ -53,9 +53,18 @@ import { startingWith, typedFolder } from "../lib/typed-folder";
 import { addAgentWorktree, agentBranch, agentNameHint, suggestedPath, worktreeStatus, type WorktreeStatus } from "../lib/worktree";
 import { getState, useStore } from "../lib/store";
 import type { Launcher, Machine } from "../lib/types";
-import { Button, cx, Dialog, IconButton, Menu, Spinner, Switch, toast, useMenu } from "../ui/atoms";
+import { AUTO_MACHINE } from "../lib/plan-edits";
+import type { MachineResources } from "../lib/machine-resources";
+import {
+  formatRecommendationSummary,
+  parsePlacementRecommendResponse,
+  rankMachinesByRecommendation,
+  resolveAutoMachineName,
+  type PlacementLoadState,
+  type PlacementLoadStatus,
+} from "../lib/placement-recommend";
+import { Button, cx, Dialog, IconButton, Menu, Pill, Spinner, Switch, toast, useMenu } from "../ui/atoms";
 import { onSegmentKey, SegmentedTrack } from "../ui/Segmented";
-import { Pill } from "./settings/SettingsParts";
 import { startBlocked, ultracodeStartOffered } from "../lib/ultracode";
 import { UltracodeStartRow } from "./chat/UltracodeControls";
 import { DisclosureBody, DisclosureHeader } from "../ui/DisclosureSection";
@@ -117,6 +126,101 @@ interface DriveRoot { path: string; label: string }
 
 type NewAgentProps = { open: boolean; onClose: () => void; preset?: NewAgentPreset | null };
 
+/** Dispatch-consistent machine resource snapshot used only by the NewAgent computer picker. */
+interface DispatchMachineResources extends MachineResources {
+  auto_machine_id: string;
+  hub_fallback: boolean;
+}
+
+/** Validates a dispatch resource answer; older hubs without its identifying fields stay unsupported. */
+function parseDispatchMachineResources(raw: unknown): DispatchMachineResources | null {
+  if (!raw || typeof raw !== "object") return null;
+  const rec = raw as Record<string, unknown>;
+  if (!Array.isArray(rec.machines)) return null;
+  const hasDispatchFields = typeof rec.auto_machine_id === "string" || Array.isArray(rec.recommendations);
+  if (!hasDispatchFields) return null;
+  const parsed = parsePlacementRecommendResponse({
+    recommendations: Array.isArray(rec.recommendations) ? rec.recommendations : [],
+  });
+  return {
+    complete: typeof rec.complete === "boolean" ? rec.complete : undefined,
+    excluded_count: typeof rec.excluded_count === "number" ? rec.excluded_count : undefined,
+    machines: rec.machines,
+    recommendations: parsed?.recommendations ?? [],
+    auto_machine_id: typeof rec.auto_machine_id === "string" ? rec.auto_machine_id : "",
+    hub_fallback: rec.hub_fallback === true,
+  };
+}
+
+async function fetchDispatchMachineResources(
+  opts: { headers?: Record<string, string>; signal?: AbortSignal } = {},
+): Promise<DispatchMachineResources | null> {
+  const raw = await api<unknown>("/assistant/machine-resources?for_dispatch=1", {
+    headers: opts.headers,
+    signal: opts.signal,
+  });
+  return parseDispatchMachineResources(raw);
+}
+
+function dispatchHeadersKey(headers?: Record<string, string>): string {
+  if (!headers) return "";
+  return JSON.stringify(Object.entries(headers).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/** Dispatch-aligned machine resources with credential/sequence fencing and graceful fallback. */
+function useDispatchMachineResources(
+  opts: { enabled?: boolean; headers?: Record<string, string> } = {},
+): PlacementLoadState<DispatchMachineResources> {
+  const credential = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const enabled = opts.enabled !== false;
+  const hKey = dispatchHeadersKey(opts.headers);
+  const [reload, setReload] = useState(0);
+  const activeKey = enabled ? `${hKey}|${credential}#${reload}` : "";
+  const [state, setState] = useState<{ key: string; status: PlacementLoadStatus; data: DispatchMachineResources | null; error: string }>({
+    key: "",
+    status: "idle",
+    data: null,
+    error: "",
+  });
+  const seqRef = useRef(0);
+  const headersRef = useRef(opts.headers);
+  headersRef.current = opts.headers;
+
+  const retry = useCallback(() => setReload((n) => n + 1), []);
+
+  useEffect(() => {
+    if (!activeKey) return;
+    const seq = ++seqRef.current;
+    const owner = credentialOwner();
+    const controller = new AbortController();
+    const headers = headersRef.current;
+
+    void fetchDispatchMachineResources({ headers, signal: controller.signal })
+      .then((parsed) => {
+        if (controller.signal.aborted || seq !== seqRef.current || owner !== credentialOwner()) return;
+        if (!parsed) {
+          setState({ key: activeKey, status: "unavailable", data: null, error: "" });
+          return;
+        }
+        setState({ key: activeKey, status: "ready", data: parsed, error: "" });
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || isAbort(err) || seq !== seqRef.current || owner !== credentialOwner()) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+          setState({ key: activeKey, status: "unavailable", data: null, error: "" });
+          return;
+        }
+        setState({ key: activeKey, status: "error", data: null, error: errorText(err) });
+      });
+
+    return () => controller.abort();
+  }, [activeKey]);
+
+  if (!activeKey) return { status: "idle", data: null, error: "", retry };
+  if (state.key !== activeKey) return { status: "loading", data: null, error: "", retry };
+  return { status: state.status, data: state.data, error: state.error, retry };
+}
+
 export function NewAgent(props: NewAgentProps) {
   if (props.preset?.workSession) return <WorkSessionForm open={props.open} onClose={props.onClose} />;
   return <AgentForm {...props} />;
@@ -134,7 +238,10 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const loaded = useStore((s) => s.loaded);
   const none = loaded && machines.length === 0;
   const adding = useAddComputer();
-  const [mid, setMid] = useState(() => localStorage.getItem("new.machine") ?? "");
+  const [mid, setRawMid] = useState(() => localStorage.getItem("new.machine") ?? "");
+  const [autoMachine, setAutoMachine] = useState(() => !preset?.machineId && !preset?.workspace);
+  const autoMachineRef = useRef(autoMachine);
+  autoMachineRef.current = autoMachine;
   const picked = online.find((m) => m.id === mid);
   const windowsMachine = picked?.os?.toLowerCase() === "windows";
   const [cwd, setCwd] = useState("");
@@ -319,6 +426,25 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const continuationTodo = preset?.continuation?.todo;
   const manager = pickedMachine?.manager || knownDefault || defaultManager();
   const purposeManager = otherManager(pickedMachine?.manager);
+  const dispatchHeaders = useMemo(() => stampedHeaders(purposeManager), [purposeManager]);
+  const dispatchState = useDispatchMachineResources({ enabled: open && !none, headers: dispatchHeaders });
+  const dispatchData = dispatchState.data;
+  const dispatchRecs = dispatchData?.recommendations;
+  const autoTargetId = dispatchData?.auto_machine_id && online.some((m) => m.id === dispatchData.auto_machine_id)
+    ? dispatchData.auto_machine_id
+    : "";
+  const setMid = (next: string) => {
+    if (next === AUTO_MACHINE) {
+      autoMachineRef.current = true;
+      setAutoMachine(true);
+      if (autoTargetId) setRawMid(autoTargetId);
+      return;
+    }
+    autoMachineRef.current = false;
+    setAutoMachine(false);
+    localStorage.setItem("new.machine", next);
+    setRawMid(next);
+  };
   const targetOnline = online.some((m) => m.id === mid);
   const workspaceCurrent = !workspace || (workspace.owner === credential && workspace.manager === manager
     && workspace.machineId === mid && workspace.cwd === cwd && Boolean(workspace.host.trim() && workspace.workspaceId.trim()));
@@ -472,8 +598,14 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     presetCwd.current = null;
     setWorkspacePicked(false);
     if (!preset) {
+      autoMachineRef.current = true;
+      setAutoMachine(true);
       setWorkspace(null);
       return;
+    }
+    if (!preset.workspace && !preset.machineId) {
+      autoMachineRef.current = true;
+      setAutoMachine(true);
     }
     if (preset.prompt) {
       promptRevision.current++;
@@ -524,8 +656,16 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
 
   useEffect(() => {
     // Keep an explicit target if it disconnects. Starting elsewhere requires a new computer selection.
-    if (open && !workspace && !preset?.workspace && !preset?.machineId && !presetCwd.current && !online.some(m => m.id === mid) && online[0]) setMid(online[0].id);
+    if (open && !workspace && !preset?.workspace && !preset?.machineId && !presetCwd.current && !online.some(m => m.id === mid) && online[0]) setRawMid(online[0].id);
   }, [open, online, mid, workspace, preset]);
+
+  // Commit an automatic target and its concrete machine together before paint. Otherwise a quick Start can combine the
+  // fresh recommendation with the previous computer's folder and model state.
+  useLayoutEffect(() => {
+    if (open && autoMachine && autoTargetId && !workspace && !preset?.workspace && !preset?.machineId && !presetCwd.current && autoTargetId !== mid) {
+      setRawMid(autoTargetId);
+    }
+  }, [open, autoMachine, autoTargetId, mid, workspace, preset]);
 
   // The launcher a computer's pick puts in once its launchers are read, and the model that goes with it (#2134): a card's own
   // when its launcher is still there; else the choice made on the computer shown before when this one can run it (#5104);
@@ -558,7 +698,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   useEffect(() => { if (open) hostLists.current.clear(); }, [open]);
   useEffect(() => {
     if (!open || !mid) return;
-    localStorage.setItem("new.machine", mid);
+    if (!autoMachineRef.current) localStorage.setItem("new.machine", mid);
     // another computer picked while the sheet is open: the choice made on the one before goes along if this one can run it
     const before = shownMid.current;
     shownMid.current = mid;
@@ -1410,6 +1550,42 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     advancedEffort ? effortTitle(advancedEffort) : "",
   ].filter(Boolean).join(" · ");
 
+  const rankedMachines = useMemo(
+    () => rankMachinesByRecommendation(machines, dispatchRecs),
+    [machines, dispatchRecs],
+  );
+  const autoTargetName = resolveAutoMachineName(autoTargetId, undefined, dispatchRecs, machines);
+  const showAutoChoice = Boolean(autoTargetId && !(workspace && !workspacePicked) && !preset?.machineId && !preset?.workspace);
+  const machineChips: (Machine & { isAutoChoice?: boolean; headroom?: string; eligible?: boolean })[] = [
+    ...(showAutoChoice
+      ? [{
+          id: AUTO_MACHINE,
+          name: autoTargetName ? t("newagent.machine_auto_recommended", { name: autoTargetName }) : t("newagent.machine_auto"),
+          online: true,
+          isAutoChoice: true,
+          eligible: true,
+          headroom: formatRecommendationSummary(dispatchRecs?.find((r) => r.machine_id === autoTargetId)),
+        } as Machine & { isAutoChoice?: boolean; headroom?: string; eligible?: boolean }]
+      : []),
+    ...rankedMachines.map((m) => {
+      const rec = dispatchRecs?.find((r) => r.machine_id === m.id);
+      return {
+        ...m,
+        headroom: formatRecommendationSummary(rec),
+        eligible: rec ? rec.eligible : m.online,
+      };
+    }),
+  ];
+  const activeAutoRec = autoTargetId ? dispatchRecs?.find((r) => r.machine_id === autoTargetId) : undefined;
+  const activeAutoSummary = formatRecommendationSummary(activeAutoRec);
+  const selectedRec = dispatchRecs?.find((r) => r.machine_id === mid);
+  const selectedRecSummary = formatRecommendationSummary(selectedRec);
+  const retry = dispatchState.retry;
+  const showMachineRecommendation = Boolean(
+    !(workspace && !workspacePicked)
+    && (dispatchState.status === "loading" || dispatchState.status === "error" || dispatchData !== null),
+  );
+
   return (
     <ProjectDocumentContext value={{
       open, scope: displayedDocumentScope, busy: wtBusy, attached: projectDocument?.snapshot ?? null, blocked: documentBlocked,
@@ -1654,30 +1830,99 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
           )}
           <Field label={t("newagent.computer")}>
             <div className="flex flex-wrap gap-1.5">
-              {machines.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  aria-pressed={mid === m.id}
-                  disabled={(Boolean(workspace) && !workspacePicked) || !m.online}
-                  onClick={() => {
-                    if (m.id === mid) return;
-                    if (workspacePicked) clearWorkspace();
-                    resetDriveChoices();
-                    setMid(m.id);
-                  }}
-                  className={cx(
-                    "flex h-8 items-center gap-1.5 rounded-control px-2.5 text-[12.5px] whitespace-nowrap transition-[background-color,box-shadow,color]",
-                    workspace && !workspacePicked && mid === m.id ? "disabled:opacity-100" : "disabled:opacity-40",
-                    mid === m.id ? "bg-ink font-medium text-surface" : "bg-surface text-ink-2 shadow-btn enabled:hover:bg-hover enabled:hover:text-ink",
-                  )}
-                >
-                  <span className={cx("size-1.5 rounded-full", m.online ? "bg-green" : "bg-ink-3")} />
-                  {m.name}
-                  {hubLabel(m, machines) && <span className={mid === m.id ? "opacity-70" : "text-ink-3"}>{hubLabel(m, machines)}</span>}
-                </button>
-              ))}
+              {machineChips.map((m) => {
+                const pressed = m.isAutoChoice ? autoMachine : (showAutoChoice ? (!autoMachine && mid === m.id) : mid === m.id);
+                const dotClass = m.isAutoChoice
+                  ? (dispatchData?.hub_fallback ? "bg-orange" : "bg-accent")
+                  : !m.online
+                    ? "bg-ink-3"
+                    : m.eligible === false
+                      ? "bg-orange"
+                      : "bg-green";
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    aria-pressed={pressed}
+                    title={m.headroom || undefined}
+                    data-machine-chip={m.id}
+                    disabled={(Boolean(workspace) && !workspacePicked) || !m.online}
+                    onClick={() => {
+                      if (m.isAutoChoice ? autoMachine : (showAutoChoice ? (!autoMachine && m.id === mid) : m.id === mid)) return;
+                      if (workspacePicked) clearWorkspace();
+                      resetDriveChoices();
+                      setMid(m.id);
+                    }}
+                    className={cx(
+                      "flex h-8 items-center gap-1.5 rounded-control px-2.5 text-[12.5px] whitespace-nowrap transition-[background-color,box-shadow,color]",
+                      workspace && !workspacePicked && mid === m.id ? "disabled:opacity-100" : "disabled:opacity-40",
+                      pressed ? "bg-ink font-medium text-surface" : "bg-surface text-ink-2 shadow-btn enabled:hover:bg-hover enabled:hover:text-ink",
+                    )}
+                  >
+                    <span className={cx("size-1.5 rounded-full", dotClass)} />
+                    {m.name}
+                    {!m.isAutoChoice && hubLabel(m, machines) && <span className={pressed ? "opacity-70" : "text-ink-3"}>{hubLabel(m, machines)}</span>}
+                  </button>
+                );
+              })}
             </div>
+            {showMachineRecommendation && (
+              <div
+                data-testid="new-agent-machine-recommendation"
+                aria-live="polite"
+                className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-control bg-inset px-3 py-2 text-submeta shadow-hairline"
+              >
+                {dispatchState.status === "loading" && (
+                  <span className="flex items-center gap-1.5 text-ink-3" role="status">
+                    <Spinner size={12} />
+                    <span>{t("newagent.machine_rec_checking")}</span>
+                  </span>
+                )}
+                {dispatchState.status === "ready" && dispatchData && showAutoChoice && autoMachine && (
+                  <>
+                    <Pill tone={dispatchData.hub_fallback ? "orange" : "accent"} size="sm">
+                      {t("newagent.machine_auto")}
+                    </Pill>
+                    <span className={cx("min-w-0 flex-1 leading-snug [overflow-wrap:anywhere]", dispatchData.hub_fallback ? "text-orange" : "text-ink-2")}>
+                      {dispatchData.hub_fallback
+                        ? (activeAutoSummary
+                            ? t("newagent.machine_rec_hub_fallback_detail", { name: autoTargetName, summary: activeAutoSummary })
+                            : t("newagent.machine_rec_hub_fallback", { name: autoTargetName }))
+                        : (activeAutoSummary
+                            ? t("newagent.machine_rec_auto_detail", { name: autoTargetName, summary: activeAutoSummary })
+                            : t("newagent.machine_rec_auto_bare", { name: autoTargetName }))}
+                    </span>
+                  </>
+                )}
+                {dispatchState.status === "ready" && dispatchData && !autoTargetId && (
+                  <span role="status" className="leading-snug text-orange [overflow-wrap:anywhere]">
+                    {t("newagent.machine_rec_no_match")}
+                  </span>
+                )}
+                {dispatchState.status === "ready" && dispatchData && (!showAutoChoice || !autoMachine) && autoTargetId && (
+                  <>
+                    {selectedRecSummary && (
+                      <span className={cx("min-w-0 leading-snug [overflow-wrap:anywhere]", selectedRec && !selectedRec.eligible ? "text-orange" : "text-ink-2")}>
+                        {selectedRecSummary}
+                      </span>
+                    )}
+                    {autoTargetId !== mid && (
+                      <span className="text-ink-3">
+                        {t("newagent.machine_rec_manual_hint", { name: autoTargetName })}
+                      </span>
+                    )}
+                  </>
+                )}
+                {dispatchState.status === "error" && (
+                  <span className="flex w-full items-center justify-between gap-2 text-ink-3" role="status">
+                    <span className="min-w-0 flex-1 leading-snug">{t("newagent.machine_rec_unavailable")}</span>
+                    <Button size="sm" tone="quiet" onClick={retry} className="shrink-0 whitespace-nowrap">
+                      {t("newagent.retry")}
+                    </Button>
+                  </span>
+                )}
+              </div>
+            )}
           </Field>
 
           {catalogFailed && <p role="alert" className="text-submeta text-red">{t("newagent.workspace_load_failed")}</p>}
