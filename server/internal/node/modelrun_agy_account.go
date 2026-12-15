@@ -42,17 +42,41 @@ const (
 
 // agyFileSignInEnv is the agy setting that keeps its sign-in in the token file of its data directory, never the OS
 // keyring.
-const agyFileSignInEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+const (
+	agyFileSignInEnv      = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+	agyLegacyTokenFile    = "antigravity-oauth-token"
+	agyUnifiedTokenFile   = "antigravity-oauth-token-unified"
+	agyUnifiedSessionFile = "antigravity-oauth-token-unified-session"
+)
 
-// agyKeepsFileSignIn reports whether an agy using dataDir must stay on its token file (#19904). agy keeps its sign-in
-// in the OS keyring, or in antigravity-oauth-token where it can't use the keyring (an SSH session, say). After saving a
-// token to the keyring it deletes that file as a leftover copy, so an agy the node starts from the login session would
-// sign out every agy that uses the file. A value env already sets wins.
+// agyActiveTokenPath returns the OAuth token file agy reads from dataDir under file token storage:
+// agy 1.5.31+ reads antigravity-oauth-token-unified when antigravity-oauth-token-unified-session exists,
+// and antigravity-oauth-token otherwise (#32446).
+func agyActiveTokenPath(dataDir string) string {
+	if _, err := os.Stat(filepath.Join(dataDir, agyUnifiedSessionFile)); err == nil {
+		return filepath.Join(dataDir, agyUnifiedTokenFile)
+	}
+	return filepath.Join(dataDir, agyLegacyTokenFile)
+}
+
+func agyResolvedTokenPath(path string) string {
+	if filepath.Base(path) == agyLegacyTokenFile {
+		return agyActiveTokenPath(filepath.Dir(path))
+	}
+	return path
+}
+
+// agyKeepsFileSignIn reports whether an agy using dataDir must stay on its token file (#19904, #32446). agy keeps its
+// sign-in in the OS keyring, or in its data directory's token file (antigravity-oauth-token, or
+// antigravity-oauth-token-unified paired with antigravity-oauth-token-unified-session on agy 1.5.31+) where it can't
+// use the keyring (an SSH session, say). After saving a token to the keyring it deletes that file as a leftover copy,
+// and without AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy 1.5.31 outside SSH falls back only to the legacy filename. A value
+// env already sets wins.
 func agyKeepsFileSignIn(env []string, dataDir string) bool {
 	if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, agyFileSignInEnv+"=") }) {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(dataDir, "antigravity-oauth-token"))
+	_, err := os.Stat(agyActiveTokenPath(dataDir))
 	return err == nil
 }
 
@@ -203,6 +227,7 @@ func canonicalAgyKeychainStamp(item string) string {
 }
 
 func readAgyTokenFileState(path string) (identity string, valid bool, exists bool) {
+	path = agyResolvedTokenPath(path)
 	data, err := os.ReadFile(path)
 	switch {
 	case err == nil:

@@ -136,6 +136,23 @@ echo "OK"
 	if !res.OK || res.NotLoggedIn {
 		t.Fatalf("linux with token file: got %+v, want OK", res)
 	}
+
+	// 5. macOS with keychain:none BUT unified token pair -> proceeds to probe.
+	if err := os.Remove(filepath.Join(agyCfgDir, "antigravity-oauth-token")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agyCfgDir, agyUnifiedTokenFile), []byte("unified-oauth-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agyCfgDir, agyUnifiedSessionFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agyRuntimeGOOS = "darwin"
+	agyKeychainStampFn = func() string { return "keychain:none" }
+	res = n.launcherCheck(context.Background(), "agy")
+	if !res.OK || res.NotLoggedIn {
+		t.Fatalf("darwin with unified token file + keychain:none: got %+v, want OK", res)
+	}
 }
 
 func TestManagedLauncherNeverHitsNativeLoginPrecheck(t *testing.T) {

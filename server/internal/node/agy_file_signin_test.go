@@ -181,3 +181,77 @@ func TestAgyLauncherModelsKeepsFileSignIn(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyUnifiedTokenFileSupport(t *testing.T) {
+	home, dataDir := agyTokenHome(t, false)
+	unifiedPath := filepath.Join(dataDir, agyUnifiedTokenFile)
+	sessionPath := filepath.Join(dataDir, agyUnifiedSessionFile)
+	legacyPath := filepath.Join(dataDir, agyLegacyTokenFile)
+
+	unifiedJSON := `{"id_token_email":"unified@example.com","unified":true,"token":{"access_token":"at-u","refresh_token":"rt-u"}}`
+	legacyJSON := `{"id_token_email":"legacy@example.com","token":{"access_token":"at-l","refresh_token":"rt-l"}}`
+
+	// Unified token without session marker is inactive in agy 1.5.31.
+	if err := os.WriteFile(unifiedPath, []byte(unifiedJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if agyKeepsFileSignIn(nil, dataDir) {
+		t.Fatal("unified token without session marker must not activate file sign-in")
+	}
+	if _, _, exists := readAgyTokenFileState(legacyPath); exists {
+		t.Fatal("unified token without session marker must not resolve as active")
+	}
+
+	// Adding the session marker activates antigravity-oauth-token-unified.
+	if err := os.WriteFile(sessionPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !agyKeepsFileSignIn(nil, dataDir) {
+		t.Fatal("unified token + session marker must keep agy on file storage")
+	}
+	wantUnified := agySignInIdentity(unifiedJSON)
+	if id, valid, exists := readAgyTokenFileState(legacyPath); !exists || !valid || id != wantUnified {
+		t.Fatalf("readAgyTokenFileState(unified) = (%q, %v, %v), want (%q, true, true)", id, valid, exists, wantUnified)
+	}
+
+	// Unified + session takes precedence over legacy when both exist.
+	if err := os.WriteFile(legacyPath, []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if id, valid, exists := readAgyTokenFileState(legacyPath); !exists || !valid || id != wantUnified {
+		t.Fatalf("readAgyTokenFileState(both) = (%q, %v, %v), want (%q, true, true)", id, valid, exists, wantUnified)
+	}
+
+	// Isolated model.run home links/copies both unified files so agy 1.5.31 reads them.
+	n := &Node{home: home}
+	for _, copyToken := range []bool{false, true} {
+		isoHome, err := n.prepareAgyIsolatedHomeFrom(t.TempDir(), dataDir, home, copyToken)
+		if err != nil {
+			t.Fatalf("prepareAgyIsolatedHomeFrom(copy=%v): %v", copyToken, err)
+		}
+		isoData := filepath.Join(isoHome, ".gemini", "antigravity-cli")
+		for _, name := range []string{agyUnifiedTokenFile, agyUnifiedSessionFile} {
+			if _, err := os.Stat(filepath.Join(isoData, name)); err != nil {
+				t.Errorf("copy=%v: missing %s in isolated home: %v", copyToken, name, err)
+			}
+		}
+	}
+
+	// Secret and path guards protect unified token files just like the legacy file.
+	for _, name := range []string{agyUnifiedTokenFile, agyUnifiedSessionFile} {
+		p := filepath.Join(dataDir, name)
+		if !n.agentSecret(p) {
+			t.Errorf("agentSecret(%s) = false, want true", name)
+		}
+		if err := n.offLimits(p); err == nil {
+			t.Errorf("offLimits(%s) = nil, want error", name)
+		}
+	}
+	denyEntries := n.inboxSecretDenyEntries(true)
+	for _, name := range []string{agyUnifiedTokenFile, agyUnifiedSessionFile} {
+		want := filepath.Join(dataDir, name)
+		if !slices.ContainsFunc(denyEntries, func(e inboxSecretEntry) bool { return e.path == want }) {
+			t.Errorf("inboxSecretDenyEntries missing %s", want)
+		}
+	}
+}

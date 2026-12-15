@@ -22,7 +22,7 @@ var claudeSecretNames = []string{".credentials.json", "settings.json", "settings
 var codexSecretNames = []string{"auth.json"}
 
 // agyCredentialNames are the files of an Antigravity CLI data directory that hold credentials or settings.
-var agyCredentialNames = []string{"antigravity-oauth-token", "settings.json"}
+var agyCredentialNames = []string{agyLegacyTokenFile, agyUnifiedTokenFile, agyUnifiedSessionFile, "settings.json"}
 
 // agentSecret says whether path (absolute, clean) is a credential of an agent config directory the node knows. It
 // reads only what is already known (no process scan) and compares by name as written and by the directories' real

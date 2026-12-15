@@ -67,14 +67,23 @@ func readAgyProfileSignIn(home, id string) (string, bool, error) {
 		return "", false, err
 	}
 	defer data.Close()
-	info, err := data.Lstat(agyProfileToken)
+	tokenName := agyProfileToken
+	if sessionInfo, sessionErr := data.Lstat(agyUnifiedSessionFile); sessionErr == nil {
+		if !sessionInfo.Mode().IsRegular() {
+			return "", false, errors.New("agy-profile: unable to read private sign-in")
+		}
+		tokenName = agyUnifiedTokenFile
+	} else if !errors.Is(sessionErr, os.ErrNotExist) {
+		return "", false, errors.New("agy-profile: unable to read private sign-in")
+	}
+	info, err := data.Lstat(tokenName)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
 	}
 	if err != nil || !info.Mode().IsRegular() {
 		return "", false, errors.New("agy-profile: unable to read private sign-in")
 	}
-	file, err := openNoBlockInRoot(data, agyProfileToken)
+	file, err := openNoBlockInRoot(data, tokenName)
 	if err != nil {
 		return "", false, errors.New("agy-profile: unable to read private sign-in")
 	}

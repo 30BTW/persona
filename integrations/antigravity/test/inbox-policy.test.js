@@ -361,6 +361,8 @@ test('lib/inbox-policy builds minimal 0600 settings, blocks symlinks, and matche
   const guestBuilt = buildGuestSettings({ agyDir, guestPolicy: { kind: 'review', tools: ['kb_get'] }, home: dir })
   assert.deepEqual(guestBuilt.settings.permissions.allow, [])
   assert.ok(settings.permissions.deny.some((rule) => rule.startsWith('read_file(') && rule.includes('antigravity-oauth-token')))
+  assert.ok(settings.permissions.deny.some((rule) => rule.startsWith('read_file(') && rule.includes('antigravity-oauth-token-unified')))
+  assert.ok(settings.permissions.deny.some((rule) => rule.startsWith('read_file(') && rule.includes('antigravity-oauth-token-unified-session')))
   assert.ok(settings.permissions.deny.some((rule) => rule.startsWith('write_file(') && rule.includes('settings.json')))
   assert.ok(settings.permissions.deny.some((rule) => rule.startsWith('read_file(') && rule.includes('mcp_config.json')))
   assert.ok(settings.permissions.deny.some((rule) => rule.startsWith('read_file(') && rule.includes('hooks.json')))
@@ -391,6 +393,8 @@ test('lib/inbox-policy builds minimal 0600 settings, blocks symlinks, and matche
   assert.equal(isInboxSecretPathDenied('secrets/secret.key', dir, dir, policy.denyPaths), true, 'relative path must be denied')
   assert.equal(isInboxSecretPathDenied('~/.ssh/id_ed25519', dir, dir, policy.denyPaths), true, 'tilde dir glob must be denied')
   assert.equal(isInboxSecretPathDenied(join(agyDir, 'antigravity-oauth-token'), dir, dir, policy.denyPaths), true)
+  assert.equal(isInboxSecretPathDenied(join(agyDir, 'antigravity-oauth-token-unified'), dir, dir, policy.denyPaths), true)
+  assert.equal(isInboxSecretPathDenied(join(agyDir, 'antigravity-oauth-token-unified-session'), dir, dir, policy.denyPaths), true)
   assert.equal(isInboxSecretPathDenied(join(dir, 'public.txt'), dir, dir, policy.denyPaths), false)
 
   assert.deepEqual(
@@ -5806,6 +5810,8 @@ test('4b-1 & 4b-2: isolated mcp/persona schema read policy (Inbox) + Layer 2 set
       'gemini/antigravity-cli/hooks.json',
       'gemini/antigravity-cli/conversations',
       'gemini/antigravity-cli/antigravity-oauth-token',
+      'gemini/antigravity-cli/antigravity-oauth-token-unified',
+      'gemini/antigravity-cli/antigravity-oauth-token-unified-session',
       'gemini/antigravity-cli/installation_id',
       'gemini/antigravity-cli/bin',
       'gemini/antigravity-cli/builtin',

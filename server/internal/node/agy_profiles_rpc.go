@@ -93,7 +93,7 @@ func clearAgyProfileSignInAndIndex(root *os.Root, id string) error {
 		return err
 	}
 	defer data.Close()
-	for _, name := range []string{agyProfileToken, "conversations", "conversation_summaries.db", "conversation_summaries.db-shm", "conversation_summaries.db-wal", "conversation_summaries.db-journal"} {
+	for _, name := range []string{agyProfileToken, agyUnifiedTokenFile, agyUnifiedSessionFile, "conversations", "conversation_summaries.db", "conversation_summaries.db-shm", "conversation_summaries.db-wal", "conversation_summaries.db-journal"} {
 		if err := data.RemoveAll(name); err != nil {
 			return err
 		}

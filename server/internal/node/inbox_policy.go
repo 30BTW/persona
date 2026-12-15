@@ -151,7 +151,9 @@ type inboxSecretEntry struct {
 // agySecretNames are the credential/configuration files inside an Antigravity CLI data directory that must never be
 // read or modified by an Inbox conversation.
 var agySecretNames = []string{
-	"antigravity-oauth-token",
+	agyLegacyTokenFile,
+	agyUnifiedTokenFile,
+	agyUnifiedSessionFile,
 	"settings.json",
 	"mcp_config.json",
 	"hooks.json",

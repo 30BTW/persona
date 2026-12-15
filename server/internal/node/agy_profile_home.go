@@ -15,7 +15,7 @@ import (
 var agyProfileSharedHome = []string{".ssh", ".gitconfig", ".config", ".local", ".agents", ".claude"}
 var agyProfileSharedData = []string{"mcp", "persona-supervision", "builtin", "bin", "plugin_data", "plugin_cli_shims", "settings.json", "brain"}
 var agyProfilePrivateData = []string{
-	"antigravity-oauth-token", "cache", "jetski_state.pbtxt", "installation_id", "conversations",
+	agyLegacyTokenFile, agyUnifiedTokenFile, agyUnifiedSessionFile, "cache", "jetski_state.pbtxt", "installation_id", "conversations",
 	"annotations", "daemon", "presence", "log", "crashes", "updater",
 }
 

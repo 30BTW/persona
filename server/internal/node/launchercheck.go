@@ -459,7 +459,7 @@ func (n *Node) agyNativeNotLoggedIn() bool {
 		}
 		agyDir = filepath.Join(n.home, ".gemini", "antigravity-cli")
 	}
-	info, err := os.Stat(filepath.Join(agyDir, "antigravity-oauth-token"))
+	info, err := os.Stat(agyActiveTokenPath(agyDir))
 	if err == nil && info.Size() > 0 {
 		return false
 	}
