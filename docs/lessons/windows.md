@@ -48,6 +48,11 @@ Read this before changing the Windows node (#1090), or developing or testing `pe
   `git show <rev>:<path>` finds nothing. Keep the host path for opening the file; name it with
   `p.relative_to(root).as_posix()` or `PurePath(os.path.relpath(path, root)).as_posix()`, and sort paths by that
   string, not as `Path` objects, which compare case-insensitively on Windows (#9841, #32455).
+- **The first open of a freshly checked-out file costs about 8 ms**: the virus scanner looks at each new file once, so
+  a check that opens every tracked file of a worktree just made (`merge_docs_checks.py` makes one per merge) spends
+  minutes where an old checkout takes seconds: `test_doc_sections.py` took 345 s, 333 s of it in `open()`, against a
+  300 s limit. Ask git first: `git grep --cached` reads the staged text from the object store and opens no checked-out
+  file, and `git ls-files -m` names what the checkout changed; open only the rest, on a few threads (#32633).
 
 ## Processes and shells
 

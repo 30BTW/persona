@@ -14,15 +14,17 @@ or the end of the first sentence: the lessons files name each entry that way. Fi
 scanned but stay valid targets.
 
 The sources are the docs test_doc_paths.py checks plus the tracked files under SOURCE_DIRS, except translation
-catalogs (their text follows the UI strings it translates) and the released files pinned by hash. Names that drifted
-in lines other open work was editing, or inside UI strings, are listed in doc_sections_known.txt (source, doc, name).
-The list only shrinks: a new miss fails, and so does an entry that no longer misses.
+catalogs (their text follows the UI strings it translates) and the released files pinned by hash. A source without
+".md" in it holds no reference, so the tracked files git vouches lack it are not opened at all (without_reference).
+Names that drifted in lines other open work was editing, or inside UI strings, are listed in doc_sections_known.txt
+(source, doc, name). The list only shrinks: a new miss fails, and so does an entry that no longer misses.
 
 Sections move out of the largest docs into domain docs (test_doc_paths.py, DocMoves). A name quoted after the old doc
 also resolves in the docs that took sections out of it, so the citations need not all change in the move. A known
 entry's source also stands for those docs, since the lines with its miss may have moved too.
 """
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
 import re
@@ -30,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_doc_paths  # noqa: E402
@@ -42,6 +45,7 @@ SOURCE_DIRS = ("server", "web/src", "web/e2e", "scripts", "sdk", "apple", "andro
 # Translation catalogs, and copies of released files that test_deployment_rolling_compat.py pins by hash.
 NOT_SOURCES = re.compile(r"\.xcstrings$|/res/values[^/]*/|^server/internal/i18n/locales/"
                          r"|^scripts/test/fixtures/deployment/")
+READERS = 16  # threads opening sources ahead of the scan
 
 # What follows the path: "Name", ("Name") or “Name”, after a closing backtick or a Markdown link's target, or 「Name」.
 # The regex starts at the literal .md so it skips most text quickly; the path is read backwards from there.
@@ -137,18 +141,26 @@ def references(text):
         yield line, written, match.group(1) or match.group(2)
 
 
+def mentioning_md(path):
+    """The file's bytes when ".md" is in them, else None."""
+    with open(path, "rb") as file:
+        data = file.read()
+    return data if b".md" in data else None
+
+
 def unresolved(root, sources, markdown):
     """(source, line, written path, name) for each reference to an existing doc that names none of its sections."""
     docs, misses = Docs(root, markdown), []
-    for source in sources:
-        with open(os.path.join(root, source), "rb") as file:
-            data = file.read()
-        if b".md" not in data:
-            continue
-        for line, written, name in references(data.decode("utf-8", errors="replace")):
-            key = normalize(name)
-            if key and docs.has(written, key) is False:
-                misses.append((source, line, written, name))
+    # Threads open the files ahead of the scan: an open waiting on the disk or a virus scanner does not hold the GIL.
+    with ThreadPoolExecutor(max_workers=READERS) as pool:
+        texts = pool.map(mentioning_md, [os.path.join(root, source) for source in sources])
+        for source, data in zip(sources, texts):
+            if data is None:
+                continue
+            for line, written, name in references(data.decode("utf-8", errors="replace")):
+                key = normalize(name)
+                if key and docs.has(written, key) is False:
+                    misses.append((source, line, written, name))
     return misses
 
 
@@ -158,10 +170,37 @@ def git_files(root, *pathspecs):
     return [name for name in listed.split("\0") if name]
 
 
+def git_names(root, *args, found=(0,)):
+    """The NUL-separated names a git command prints; found lists the exit codes that are not a failure."""
+    run = subprocess.run(["git", *args], cwd=root, capture_output=True, encoding="utf-8")
+    if run.returncode not in found:
+        raise subprocess.CalledProcessError(run.returncode, run.args, run.stdout, run.stderr)
+    return {name for name in run.stdout.split("\0") if name}
+
+
+def without_reference(root):
+    """The tracked files git vouches hold no ".md", and so no reference, found without opening any of them.
+
+    That is a regular file git sees unchanged in the checkout, with neither assume-unchanged nor skip-worktree set,
+    whose staged text lacks ".md": git grep reads that text from the object store. On Windows the first open of a
+    freshly checked-out file takes about 8 ms (virus scanning), and merge_docs_checks.py runs this test in a worktree it
+    has just made: opening all 41,000 sources there took 333 of 345 s, past its 300 s limit (#32633). Four in five
+    sources lack ".md"."""
+    clean = set()
+    for entry in git_names(root, "ls-files", "-s", "-v", "-z"):
+        meta, name = entry.split("\t", 1)
+        tag, mode, _, stage = meta.split(" ")
+        # Tag H: cached, no bit that hides a change. git grep skips symlinks, so their text is never vouched for.
+        if tag == "H" and mode in ("100644", "100755") and stage == "0":
+            clean.add(name)
+    clean -= git_names(root, "ls-files", "-m", "-z")  # changed or deleted in the checkout
+    return clean - git_names(root, "grep", "--cached", "--no-color", "-l", "-z", "-F", "-e", ".md", found=(0, 1))
+
+
 def repository_sources():
     docs = {doc.relative_to(ROOT).as_posix() for doc in test_doc_paths.doc_files()}
     # A symlink's target is scanned under its own name.
-    return sorted(name for name in docs.union(git_files(ROOT, *SOURCE_DIRS))
+    return sorted(name for name in docs.union(git_files(ROOT, *SOURCE_DIRS)) - without_reference(ROOT)
                   if not NOT_SOURCES.search(name) and os.path.isfile(ROOT / name) and not os.path.islink(ROOT / name))
 
 
@@ -280,6 +319,38 @@ class DocSectionTests(unittest.TestCase):
                          "````md", "```", "# still inside the longer fence", "````", "## After the long fence",
                          "~~~", "# inside tildes", "~~~", "## Last", "```", "# an unclosed fence runs to the end", ""])
         self.assertEqual({"guide", "after the span", "after the long fence", "last"}, targets(doc)[0])
+
+    def test_only_files_git_vouches_lack_md_go_unread(self):
+        with tempfile.TemporaryDirectory(prefix="doc-sections-git-") as directory:
+            root = Path(directory)
+            test_doc_paths.write_tree(root, {
+                "plain.go": "// no doc named\n",  # not opened: staged without .md and unchanged
+                "cites.go": '// docs/sample-guide.md "Name"\n',
+                "edited.go": "// no doc named\n",  # the checkout adds a reference below
+                "hidden.go": "// no doc named\n",  # likewise, behind assume-unchanged
+                "gone.go": "// no doc named\n",
+                "run.sh": "#!/bin/sh\n",
+            })
+            (root / "run.sh").chmod(0o755)
+            test_doc_paths.git_repository(root)
+            env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+            def git(*args, text=None):
+                return subprocess.run(["git", *args], cwd=root, env=env, input=text, check=True, capture_output=True,
+                                      encoding="utf-8").stdout.strip()
+
+            git("update-index", "--chmod=+x", "run.sh")  # where git ignores the file mode (Windows)
+            git("update-index", "--assume-unchanged", "hidden.go")
+            for name in ("edited.go", "hidden.go"):
+                (root / name).write_text('// docs/sample-guide.md "Other name"\n', encoding="utf-8")
+            (root / "gone.go").unlink()
+            # A symlink as Git for Windows checks one out without symlink support: a file holding the target.
+            git("update-index", "--add", "--cacheinfo",
+                "120000,{0},link.go".format(git("hash-object", "-w", "--stdin", text="a.go")))
+            (root / "link.go").write_text("a.go", encoding="utf-8")
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual({"plain.go", "run.sh"}, without_reference(root))
 
     def test_known_list_is_sorted_and_unique(self):
         lines = [line for line in KNOWN.read_text(encoding="utf-8").splitlines() if not line.startswith("#")]
