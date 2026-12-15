@@ -4,6 +4,7 @@ declare module "*/map.js" {
   export function cleanUserText(value: unknown): string;
   export function isCompactCommand(value: string): boolean;
   export function modelWork(step: TurnStep): unknown;
+  export function readTranscriptAsync(brainDir: string, full?: boolean): Promise<{ steps: readonly TurnStep[]; compact: boolean }>;
 }
 
 declare module "*/media-guard.js" {

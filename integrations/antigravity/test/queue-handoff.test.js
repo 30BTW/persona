@@ -372,6 +372,46 @@ test('native image receipts require the cursor, caption and every image in order
   assert.equal(q.lookup(SESSION, input.clientMsgId), 'confirmed')
 })
 
+function nativeQueue(t, text) {
+  const dir = mkdtempSync(join(tmpdir(), 'queue-text-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const q = createQueuedInputs(dir, { runtime: 'agy', launcher: 'agy', prefix: 'agy-' })
+  const input = { text, images: [], clientMsgId: 'relay' }
+  q.replace(SESSION, [], [input])
+  q.dispatch(SESSION, input, 1, 10)
+  const step = { type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', content: text,
+    step_index: 11, created_at: new Date(Math.floor(input.dispatch.at / 1000) * 1000).toISOString() }
+  const logs = join(dir, 'brain', SESSION, '.system_generated', 'logs')
+  mkdirSync(logs, { recursive: true })
+  return { q, input, step, logs, check: steps => q.reconcile(SESSION, steps, () => false) }
+}
+
+test('a native echo without an ID confirms delivery despite an injected compaction recovery block', async t => {
+  const { q, input, step, check } = nativeQueue(t, 'Check progress on the release')
+  const recovery = '<persona-context kind="compaction-recovery" checkpoint="cp-1">\nEarlier work, summarized\n</persona-context>'
+  assert.equal(await check([{ ...step, content: `Check progress on the release, then stop\n\n${recovery}` }]), undefined)
+  assert.equal(await check([{ ...step, content: recovery }]), undefined)
+  assert.equal(q.lookup(SESSION, input.clientMsgId), 'uncertain')
+  assert.deepEqual(await check([{ ...step, content: `${input.text}\n\n${recovery}` }]), [])
+  assert.equal(q.lookup(SESSION, input.clientMsgId), 'confirmed')
+})
+
+test('a truncated compact echo confirms a long prompt only from the matching full export step', async t => {
+  const text = 'Plan the trip. ' + 'Compare every option in detail. '.repeat(400)
+  const { q, input, step, logs, check } = nativeQueue(t, text)
+  const compact = { ...step, content: `${text.slice(0, 200)}<truncated ${Buffer.byteLength(text) - 400} bytes>${text.slice(-200)}`,
+    truncated_fields: ['content'] }
+  const full = join(logs, 'transcript_full.jsonl')
+  writeFileSync(full, JSON.stringify({ ...step, content: text.replace('Plan the trip.', 'Plan the move, too.') }) + '\n')
+  assert.equal(await check([compact]), undefined)
+  writeFileSync(full, JSON.stringify({ ...step, step_index: 112, content: text }) + '\n')
+  assert.equal(await check([compact]), undefined)
+  assert.equal(q.lookup(SESSION, input.clientMsgId), 'uncertain')
+  writeFileSync(full, JSON.stringify({ ...step, content: text }) + '\n')
+  assert.deepEqual(await check([compact]), [])
+  assert.equal(q.lookup(SESSION, input.clientMsgId), 'confirmed')
+})
+
 test('cold queue reconciles supervision and native JPEG echoes without IDs and preserves the unsent photo', async t => {
   const { fx, history, call, queue, journal } = await heldQueue(t)
   const path = join(fx.agyDir, 'brain', SESSION, 'photo one.jpg')

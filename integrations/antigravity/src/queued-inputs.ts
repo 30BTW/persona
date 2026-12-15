@@ -2,7 +2,7 @@ import { createQueueJournal, type Input, type QueueState, type Receipt } from ".
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { isImageReference, readMediaImage } from "./media.js";
-import { cleanUserText } from "./map.js";
+import { cleanUserText, readTranscriptAsync } from "./map.js";
 import { atOrAfter, comparableInput } from "./prompt-session.js";
 import { sessionFile, type SessionIdentity } from "./session-state.js";
 import { explicitInput, type TurnStep } from "./turn-lifecycle.js";
@@ -32,15 +32,31 @@ function echoDigest(index: number | undefined, text: string, createdAt?: string)
   return digest(JSON.stringify([index, comparableInput(text), createdAt]));
 }
 
+// The hub can append a recovery record after compaction. The saved queue text never has it.
+const RECOVERY_RE = /<persona-context\b[^>]*\bkind="compaction-recovery"[^>]*>[\s\S]*?<\/persona-context>/g;
+
+function queuedText(text: unknown) {
+  return comparableInput(cleanUserText(text).replace(RECOVERY_RE, ""));
+}
+
 function matchesCursor(input: QueuedInput, step: NativeStep): boolean {
   // agy normally omits the client ID. A previous identical prompt, a synthetic echo or a
   // photo placeholder cannot establish delivery. Only use the native export at the captured cursor.
   const d = input.dispatch!;
   if (step.status !== "DONE" || !Number.isSafeInteger(step.step_index) ||
       !(step.step_index! > d.after) || !atOrAfter(Date.parse(step.created_at!), d.at)) return false;
-  const text = comparableInput(cleanUserText(input.text));
-  return (!!text || !!input.images.length) && comparableInput(cleanUserText(step.content)) === text &&
+  const text = queuedText(input.text);
+  return (!!text || !!input.images.length) && queuedText(step.content) === text &&
     (step.media == null ? !input.images.length : Array.isArray(step.media) && step.media.length === input.images.length);
+}
+
+async function fullContent(step: NativeStep, brain: string): Promise<NativeStep> {
+  if (!step.truncated_fields?.includes("content")) return step;
+  // The compact export truncates a long prompt. Only the same step in the full export can prove its text.
+  const full = await readTranscriptAsync(brain, true);
+  const match = full.compact ? undefined : full.steps.find(s => s.step_index === step.step_index && s.created_at === step.created_at);
+  return match && typeof match.content === "string" && !match.truncated_fields?.includes("content")
+    ? { ...step, content: match.content } : step;
 }
 
 async function matchesImages(input: QueuedInput, step: NativeStep, brain: string) {
@@ -82,13 +98,14 @@ export function createQueuedInputs(agyDir: string, identity: SessionIdentity) {
     if (!byOrdinal.size) return;
     const confirmed = new Map<QueuedInput, Echo>();
     let ordinal = 0, missingMedia = false;
+    const brain = join(agyDir, "brain", rawId);
     for (const step of steps) {
       if (!explicitInput(step)) continue;
       ordinal++;
       const input = step.client_msg_id ? byId.get(step.client_msg_id) : byOrdinal.get(ordinal);
-      if (!input || confirmed.has(input) || !step.client_msg_id && !matchesCursor(input, step)) continue;
+      if (!input || confirmed.has(input) || !step.client_msg_id && !matchesCursor(input, await fullContent(step, brain))) continue;
       if (!step.client_msg_id && input.images.length) {
-        const match = await matchesImages(input, step, join(agyDir, "brain", rawId));
+        const match = await matchesImages(input, step, brain);
         // The transcript can arrive before the media file. Allow a later read of the same steps.
         if (match === undefined) missingMedia = true;
         if (!match) continue;
