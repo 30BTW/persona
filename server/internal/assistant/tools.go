@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	"github.com/nwverse/persona/server/internal/assistant/checkpointfork"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
@@ -87,7 +88,7 @@ func (s *Service) Tools(ctx context.Context) []proto.Tool {
 	if s.storeFn.Load() != nil {
 		cfg = s.settings(ctx)
 	}
-	tools := prompts.WireTools(toolNames, cfg.collaborationRolesOn())
+	tools := prompts.WireToolsWithWorkspaceFork(toolNames, cfg.collaborationRolesOn(), cfg.workspaceCheckpointRewindOn())
 	for i := range tools {
 		switch {
 		case tools[i].Name == "task_plan" && s.poolsOn():
@@ -247,6 +248,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		return s.knowledge.HistoryTool(ctx, name, args)
 	}
 	switch name {
+	case checkpointfork.ToolName:
+		return s.checkpointFork().Tool(ctx, machine, self, args)
 	case "decision_record", "decisions_query":
 		return s.toolEntries(ctx, machine, self, name, args)
 	case "rulebook_read":

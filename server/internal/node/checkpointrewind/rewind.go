@@ -51,6 +51,8 @@ type Port interface {
 	SessionCwd(session string) string
 	Lock(commonDir string) func()
 	Backup(ctx context.Context, cwd, session, ref string) (string, string, error)
+	// WorktreeBase is the managed directory holding repository root's checkpoint fork worktrees.
+	WorktreeBase(root string) string
 }
 
 func fail(code, format string, args ...any) error {

@@ -124,6 +124,35 @@ files that differ and removes the untracked files created after the turn. It use
 branches, the real index, commit history and unrelated repositories are never modified. The answer carries the restored
 files, their counts and the backup ref; the rewound prompt goes back into the composer.
 
+### Checkpoint worktree forks
+
+The same hidden checkpoint is also a generic fork primitive rather than a fixed Best-of-N flow. On the node,
+`ForkToWorktree` proves the turn's `refs/persona/checkpoints/<session>/<turn>` commit exists, creates an isolated managed
+worktree under the repository's worktrees directory (`forks/fork-<token>`) on its own branch, and materializes the
+checkpoint snapshot through a private `GIT_INDEX_FILE`; the source worktree, HEAD, index and branches are never
+touched. `DiscardWorktree` accepts only a path proved to be a Persona-managed fork worktree, removes it with
+`git worktree remove` and deletes its temporary branch; it is idempotent and refuses the main worktree, unmanaged
+directories and mismatched branches.
+
+The manager component `server/internal/assistant/checkpointfork` records each candidate in `checkpoint_forks` with its
+source session and turn, candidate session, worktree path, branch, optional parent to-do and closed state (`active`,
+`adopted`, `discarded`), so candidates survive restarts. All routes require the `workspace_checkpoint_rewind` switch and
+a full-access device:
+
+| Route | Meaning |
+| --- | --- |
+| `POST /api/v1/sessions/{mid}/{sid}/checkpoints/fork` | Fork a turn (default: the latest checkpoint) into a managed worktree and start a candidate session. Optional `role` resolves through the unified `/model-roles` catalog when `collaboration_roles` is on, so its launcher, runtime, channel, model, effort and read-only boundary apply; optional `prompt`, `branch`, `title`, `parent_todo_id` and `idempotency_key` are accepted. The candidate receives a compact handoff naming the source, turn, checkpoint hash, worktree and branch. |
+| `POST /api/v1/sessions/{mid}/{sid}/checkpoints/fork/resolve` | `action: "adopt"` marks the candidate adopted and links its parent task when present; `discard_siblings: true` stops and cleans the other active candidates of the same source checkpoint. `action: "discard"` stops the candidate and removes its managed worktree and branch. |
+| `GET /api/v1/sessions/{mid}/{sid}/checkpoints/fork` | The candidate record when the session is a fork candidate. |
+
+The SuperAgent tool `workspace_fork` exposes the same generic primitive (`fork`, `adopt`, `discard`) to Main and
+Direction conversations. Its description and schema are injected only while `workspace_checkpoint_rewind` is on; with
+the switch off the tool is absent and default prompt bytes are unchanged. The web client adds **Fork from checkpoint**
+to the checkpoint action menu (an isolated worktree is created and the new candidate session opens), with an optional
+role selector read from the enabled `/model-roles` catalog and an optional first instruction, and shows a minimal
+adopt / discard bar at the top of a candidate session whose discard asks for confirmation. When the switch is off none
+of these requests are made and the menu and bundle stay unchanged.
+
 When the switch is off, no checkpoint read is made, the menu shows its existing two choices, and the first screen
 bundle is unchanged: both the checkpoint loader and the role pipeline UI are loaded on demand.
 

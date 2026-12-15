@@ -2924,7 +2924,7 @@ counted, as on the topic page today; nothing new is read from the hub. Off, the 
 (`web/src/lib/kb-map-export.ts`): the topic tree as it is drawn, topics and subtopics as headings, each point as a
 bullet with its kind, reason, sources and day. It is read only and reads nothing more from the hub.
 
-**Collaboration roles** (#26447, `web/src/lib/labs-collaboration-roles.ts`) is an opt-in trial for the selected Assistant.
+**Collaboration roles** (#26447, `web/src/lib/labs-collaboration-workspace.ts`) is an opt-in trial for the selected Assistant.
 It defaults to off. `GET /api/v1/assistant` reports the boolean `collaboration_roles`. Settings saves it for that
 explicit manager with `PUT /api/v1/assistant` and checks `expected_collaboration_roles` to avoid overwriting another
 save. An older manager that omits the boolean shows a read-only switch. The `assistant_settings` event updates open

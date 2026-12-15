@@ -634,6 +634,7 @@ agents.read          GET /api/v1/sessions/archived
 -                    GET /api/v1/sessions/content-search
 -                    GET /api/v1/sessions/{mid}/{sid}/agent-messages
 -                    GET /api/v1/sessions/{mid}/{sid}/checkpoints
+-                    GET /api/v1/sessions/{mid}/{sid}/checkpoints/fork
 agents.read          GET /api/v1/sessions/{mid}/{sid}/info
 agents.read          GET /api/v1/sessions/{mid}/{sid}/items
 agents.read          GET /api/v1/sessions/{mid}/{sid}/items/{iid}/full
@@ -1178,6 +1179,8 @@ agents.control       POST /api/v1/sessions
 agents.archive_idle  POST /api/v1/sessions/{mid}/{sid}/archive-idle
 -                    POST /api/v1/sessions/{mid}/{sid}/attach
 -                    POST /api/v1/sessions/{mid}/{sid}/autoname
+-                    POST /api/v1/sessions/{mid}/{sid}/checkpoints/fork
+-                    POST /api/v1/sessions/{mid}/{sid}/checkpoints/fork/resolve
 -                    POST /api/v1/sessions/{mid}/{sid}/clear
 -                    POST /api/v1/sessions/{mid}/{sid}/close
 -                    POST /api/v1/sessions/{mid}/{sid}/continue-in-new-chat

@@ -197,6 +197,7 @@ export function rewindActions(
     /** This chat's checkpoint for the message, when the Labs switch is on and the node has one. */
     checkpoint?: { turn: number; changed: number } | null;
     checkpointKey?: string;
+    checkpointFork?: (turn: number) => void;
     run: Rewind["run"];
   } | undefined,
 ): Action[] {
@@ -227,6 +228,22 @@ export function rewindActions(
       return rewind.run(messageId, text, "code_and_conversation");
     },
   };
+  const confirm = () => {
+    if (checkpoint && rewind.checkpointFork) void rewind.checkpointFork(checkpoint.turn);
+  };
+  const forkChoice =
+    // forks the checkpoint into an isolated worktree and starts a candidate session
+    checkpoint && rewind.checkpointFork
+      ? {
+        key: "rewind-fork",
+        label: t("rewind.fork_from_checkpoint"),
+        ...(checkpoint.changed
+          ? { detail: t("rewind.checkpoint_detail", { turn: checkpoint.turn, files: checkpoint.changed }) }
+          : { detail: t("rewind.checkpoint_detail_empty", { turn: checkpoint.turn }) }),
+        inline: true,
+        onSelect: confirm,
+      }
+      : null;
   return [
     // rewind submenu for the current message
     {
@@ -246,6 +263,7 @@ export function rewindActions(
           onSelect: go("conversation"),
         },
         ...(canCode ? [codeChoice] : []),
+        ...(forkChoice ? [forkChoice] : []),
       ],
     },
   ];
@@ -547,7 +565,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
         assistant: rewind.assistant ?? chat?.assistant,
         allowImageOnly: Boolean(imageOnly && rewind.editInPlace),
         checkpoint: messageId && chat?.draftKey ? checkpointInSession(chat.draftKey, messageId) : null,
-        checkpointKey: chat?.draftKey, run: rewind.run,
+        checkpointKey: chat?.draftKey, checkpointFork: rewind.checkpointFork, run: rewind.run,
       },
     )[0];
     const rewindChildPlacement = (key: string): MessageFooterEntryID | undefined =>
@@ -560,12 +578,19 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
         return Boolean(pid && orderIndex.has(pid));
       })
       .sort((a, b) => (orderIndex.get(rewindChildPlacement(a.key)!) ?? 0) - (orderIndex.get(rewindChildPlacement(b.key)!) ?? 0));
-    const rewindSubmenu: Action | undefined = rewindBase && rewindChildren.length > 0
-      ? { ...rewindBase, children: rewindChildren }
+    const forkChild = (Array.isArray(rewindBase?.children) ? rewindBase.children : []).find((child) => child.key === "rewind-fork");
+    const shownRewindChildren = forkChild ? [...rewindChildren, forkChild] : rewindChildren;
+    const rewindSubmenu: Action | undefined = rewindBase && shownRewindChildren.length > 0
+      ? { ...rewindBase, children: shownRewindChildren }
       : undefined;
     const selectAdopted = placements.adopted.has("core/message.select-text");
     const managedOrdered: Action[] = [];
     let rewindEmitted = false;
+    const hasRewindPlacement = orderIds.some((id) => id === "core/message.rewind-conversation" || id === "core/message.rewind-code");
+    if (rewindSubmenu && !hasRewindPlacement) {
+      managedOrdered.push(rewindSubmenu);
+      rewindEmitted = true;
+    }
     for (const id of orderIds) {
       if (id === "core/message.rewind-conversation" || id === "core/message.rewind-code") {
         if (rewindSubmenu && !rewindEmitted) {
@@ -600,7 +625,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
       ...forkActions,
       ...replyActions,
       ...rewindActions(messageId, rewindText, rewind && { block: rewindBlock, code: rewind.code, assistant: rewind.assistant ?? chat?.assistant, allowImageOnly: Boolean(imageOnly && rewind.editInPlace),
-        checkpoint: messageId && chat?.draftKey ? checkpointInSession(chat.draftKey, messageId) : null, checkpointKey: chat?.draftKey, run: rewind.run }),
+        checkpoint: messageId && chat?.draftKey ? checkpointInSession(chat.draftKey, messageId) : null, checkpointKey: chat?.draftKey, checkpointFork: rewind.checkpointFork, run: rewind.run }),
       ...saveActions,
       ...delActions,
     ];
