@@ -954,6 +954,39 @@ describe("foreground Stop and Esc are hidden when only background work remains",
     expect(stopBtn()?.disabled).toBe(false);
   });
 
+  it("unlocks Stop as soon as the hub settles the interrupt, even while the row still says working", async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith("/interrupt") && init?.method === "POST") {
+        return new Response(JSON.stringify({ ok: true, settled: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    captured.session = {
+      machine_id: "hub",
+      session_id: "c1",
+      title: "Agent",
+      agent: "agy",
+      source_kind: "runtime",
+      capabilities: { send: true, interrupt: true },
+      cwd: "/code",
+      status: "working",
+      state: "working",
+      state_since: "2026-11-13T01:00:01Z",
+      background_working: false,
+    } as Session;
+    act(() => root.render(<ChatView mid="hub" sid="c1" />));
+    await flush();
+    expect(stopBtn()?.disabled).toBe(false);
+
+    act(() => { stopBtn()!.click(); });
+    await flush();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/interrupt"))).toBe(true);
+    // No status push yet: the settled answer alone ends the stopping lock.
+    expect(stopBtn()?.getAttribute("aria-label")).toBe(t("chat-composer.interrupt"));
+    expect(stopBtn()?.disabled).toBe(false);
+  });
+
   it("does not route new sends into QueuePanel while only background work runs", async () => {
     let resolveSend!: (r: Response) => void;
     const fetchMock = vi.fn(() => new Promise<Response>((res) => { resolveSend = res; }));

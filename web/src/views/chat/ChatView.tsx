@@ -461,8 +461,9 @@ const pendingSent = (p: Pending): Sent => ({ id: p.id, text: p.msg.text, images:
 
 /** How many times a message held back for an ultracode change goes again before it is taken as not sent. */
 const ULTRACODE_SEND_TRIES = 4;
-/** How long after the hub took a stop the button stays blocked if the agent keeps working: it may have ignored it. */
-const STOP_SETTLE_MS = 15_000;
+/** How long after the hub took a stop the button stays blocked if the agent keeps working and sends no status: it may
+ *  have ignored it. A settled answer ends the block at once and a status change ends it sooner. */
+const STOP_SETTLE_MS = 5_000;
 /** Brief settle window after a working turn goes idle so a final assistant reply arriving shortly after the status push does not flash "No response returned". */
 const EMPTY_TURN_SETTLE_MS = 1000;
 /** Per chat: the messages whose turn this page saw open (`open`) or already showed as "No response returned"
@@ -2653,11 +2654,13 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const cancelledQueuedIds = pendingRef.current.filter((p) => p.queueAccepted).map((p) => p.id);
     for (const qid of cancelledQueuedIds) queuedRemoving(qid, true);
     try {
-      await interruptAgent(mid, sid);
+      const ack = await interruptAgent(mid, sid);
       if (cancelledQueuedIds.length) queuedRemoved(cancelledQueuedIds);
       toast(t("chat-chatview.interrupted"));
       if (waited) setStoppedInput({ chat: `${mid}/${sid}`, id: waited });
-      stopTimer.current = window.setTimeout(stopDone, STOP_SETTLE_MS);
+      // The hub confirmed the turn ended: unlock now, even before its status push draws the idle row.
+      if (ack?.settled === true) stopDone();
+      else stopTimer.current = window.setTimeout(stopDone, STOP_SETTLE_MS);
     } catch (e) {
       for (const qid of cancelledQueuedIds) queuedRemoving(qid, false);
       toast(t("chat-chatview.interrupt_failed", { error: errorText(e) }), "error");
@@ -2709,7 +2712,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     activityAt: session?.activity_at,
   }), [foregroundWorking, canStopForeground, offlineLine, interrupt, session?.activity_summary, session?.activity_at]);
 
-  // The turn can also settle on its own while a stop is in flight.
+  // The turn can also settle on its own while a stop is in flight: a status that already reads idle or unread ends
+  // the wait even before the row's foreground state catches up.
+  useEffect(() => {
+    if (stopping && (state === "idle" || state === "unread")) stopDone();
+  }, [state, stopping, stopDone]);
   useEffect(() => {
     if (!foregroundWorking && !canStopBackgroundRound) stopDone();
   }, [foregroundWorking, canStopBackgroundRound, stopDone]);

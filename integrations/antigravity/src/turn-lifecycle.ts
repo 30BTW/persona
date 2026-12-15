@@ -281,7 +281,10 @@ function countGenericAfter(steps: readonly TurnStep[], floor: number): number {
 }
 
 type SettledTurn = CompletionCursor & { persistedKey: string } &
-  ({ kind: "idle"; toolResults: number } | { kind: "done"; replyText: string; index?: number });
+  ({ kind: "idle"; toolResults: number } | { kind: "done"; replyText: string; index?: number } |
+  // A turn the person stopped: it left no reply to prove, but its cursor is still the boundary that says the turn
+  // whose summary lags behind is over rather than unknown.
+  { kind: "cancelled" });
 type CompletionStatus = "done" | "idle" | "";
 
 interface MarkerAccess {
@@ -354,6 +357,21 @@ export function createTurnCompletions(markers: MarkerAccess) {
     settledTurns.set(rawId, { ...cursor, kind: "done", index, replyText, persistedKey: `${history}|${index}` });
   }
 
+  function rememberCancelledTurn(rawId: string, turn: {
+    base: ExportedTurn;
+    exportBranch?: string;
+    exportedBaseMax: number;
+    inputCount: number;
+  }, exported: ExportedTurn | null) {
+    settledTurns.set(rawId, {
+      baseMaxIndex: turn.exportedBaseMax,
+      inputCount: turn.inputCount,
+      branch: turn.exportBranch || exported?.branch || turn.base.branch || "",
+      persistedKey: "",
+      kind: "cancelled",
+    });
+  }
+
   function matchesSettledTurn(rawId: string, transcript: ExportedTurn): CompletionStatus {
     const settled = settledTurns.get(rawId);
     if (!settled) {
@@ -362,6 +380,7 @@ export function createTurnCompletions(markers: MarkerAccess) {
     const last = lastRelevantStep(transcript.steps);
     if (alignedStep(last, transcript, settled)) {
       const key = `${transcript.history}|${last.step_index}`;
+      if (settled.kind === "cancelled") return "idle";
       if (settled.kind === "done" && (settled.index === undefined || settled.index === last.step_index) &&
           completedReply(last) && replyMatchesStep(last, settled.replyText)) {
         if (settled.persistedKey !== key) {
@@ -383,5 +402,5 @@ export function createTurnCompletions(markers: MarkerAccess) {
     return readTurnCompletion(rawId, () => turnCompletionEvidence(transcript.history, last));
   }
 
-  return { settledTurns, readTurnCompletion, rememberSettledTurn, rememberForeground, matchesSettledTurn };
+  return { settledTurns, readTurnCompletion, rememberSettledTurn, rememberForeground, rememberCancelledTurn, matchesSettledTurn };
 }

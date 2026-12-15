@@ -1151,7 +1151,7 @@ func (n *Node) assistantInterruptRuntime(ctx context.Context, id string) error {
 	if h == nil {
 		return errRuntimeAway(label)
 	}
-	_, err := n.interruptRuntimeTurn(ctx, h, id)
+	_, err := n.interruptRuntimeTurn(ctx, h, id, false)
 	if err == nil {
 		n.runtimes.revokeOriginStartsForSession(h, id)
 		n.runtimes.revokeGuestStartsForSession(h, id)
@@ -1160,15 +1160,21 @@ func (n *Node) assistantInterruptRuntime(ctx context.Context, id string) error {
 }
 
 // interruptRuntimeTurn asks the current owner to stop just the turn. Only
-// an explicit Stop revokes the conversation's startup authorizations.
-func (n *Node) interruptRuntimeTurn(ctx context.Context, h *runtimeConn, id string) (bool, error) {
+// an explicit Stop revokes the conversation's startup authorizations. A
+// person's Stop (interactive) lets the runtime acknowledge the cancel before
+// the turn ends; programmatic callers keep the full settle wait.
+func (n *Node) interruptRuntimeTurn(ctx context.Context, h *runtimeConn, id string, interactive bool) (bool, error) {
 	cctx, cancel := context.WithTimeout(ctx, runtimeCallTimeout)
 	defer cancel()
 	var out json.RawMessage
 	n.invalidateRuntimeReadFlights(id)
 	defer n.invalidateRuntimeReadFlights(id)
 	finishAgy := n.runtimes.agyWorkBegin(h, "session.interrupt", id)
-	err := h.peer.Call(cctx, "session.interrupt", map[string]any{"session_id": id}, &out)
+	params := map[string]any{"session_id": id}
+	if interactive {
+		params["interactive"] = true
+	}
+	err := h.peer.Call(cctx, "session.interrupt", params, &out)
 	settled := runtimeAnswerFlag(out, "settled")
 	finishAgy(err, settled)
 	return settled, err

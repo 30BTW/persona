@@ -384,6 +384,53 @@ func TestAgyCompanionRowRefusedWhileATerminalHoldsIt(t *testing.T) {
 	})
 }
 
+// An acknowledged async cancel ends the companion's active turn on the first non-working status it pushes, even when
+// StatusWorking was never seen and the export settle window has not passed: otherwise the row stayed working until a new
+// message arrived. A working status still belongs to the unwinding turn.
+func TestAgyAsyncCancelClearsActiveOnNonWorkingStatus(t *testing.T) {
+	n, _, _ := herdrNode(t)
+	n.runtimes = newRuntimeRegistry()
+	companion := n.runtimes.add(nil)
+	companion.ready = true
+	companion.hello.Runtime, companion.hello.Agent = agyAgent, agyAgent
+	const id = "agy-" + agyTestID
+	push := func(status string) {
+		t.Helper()
+		n.runtimes.setSessions(companion, []proto.Session{{SessionID: id, Agent: agyAgent, Status: status}})
+	}
+
+	// A fast send whose listing never said working: the companion's own turn is active but unconfirmed.
+	push(proto.StatusIdle)
+	send := n.runtimes.agyWorkBegin(companion, "session.send", id)
+	send(nil, false)
+	if !n.runtimes.agyTurnActive(companion, id) {
+		t.Fatal("a sent turn is not active before it is observed")
+	}
+	interrupt := n.runtimes.agyWorkBegin(companion, "session.interrupt", id)
+	interrupt(nil, false) // the runtime acknowledged the cancel while the turn unwinds
+	if !n.runtimes.agyTurnActive(companion, id) {
+		t.Fatal("an acknowledged cancel ended the turn before the companion reported it")
+	}
+	push(proto.StatusWorking)
+	if !n.runtimes.agyTurnActive(companion, id) {
+		t.Fatal("a working status during the cancel ended the turn too early")
+	}
+	push(proto.StatusIdle)
+	if n.runtimes.agyTurnActive(companion, id) {
+		t.Fatal("a non-working status after the acknowledged cancel left the turn active")
+	}
+
+	// A synchronous settled interrupt still clears at once.
+	send = n.runtimes.agyWorkBegin(companion, "session.send", id)
+	push(proto.StatusWorking)
+	send(nil, false)
+	interrupt = n.runtimes.agyWorkBegin(companion, "session.interrupt", id)
+	interrupt(nil, true)
+	if n.runtimes.agyTurnActive(companion, id) {
+		t.Fatal("a settled interrupt left the turn active")
+	}
+}
+
 // Where no lock table can be read, the companion's own turns and settling transcript exports must not be mistaken for
 // another process writing the transcript, while writes by an external terminal agy after the settle window are refused.
 func TestAgyPresenceFallbackAllowsCompanionOwnWork(t *testing.T) {

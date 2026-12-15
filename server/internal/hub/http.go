@@ -974,14 +974,14 @@ func (h *Hub) proxyBodyFor(method string, timeout time.Duration, mutate ...func(
 	})
 }
 
-// interruptSession also retires pending follow-ups through the manager.
+// interruptSession also retires pending follow-ups through the manager; this is the apps' Stop, so the node may answer first.
 func (h *Hub) interruptSession(w http.ResponseWriter, r *http.Request, m *Machine) {
 	p, ok := optionalObject(w, r, 32<<20)
 	if !ok {
 		return
 	}
 	sid := r.PathValue("sid")
-	p["session_id"] = sid
+	p["session_id"], p["interactive"] = sid, true
 	r = h.captureHumanSubmission(r, "")
 	out, ok := h.callNode(w, r, m, "session.interrupt", p, 90*time.Second, "", nil)
 	if !ok {

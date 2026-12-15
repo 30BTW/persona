@@ -271,6 +271,7 @@ type runtimeCallParams struct {
 	MessageSource     *proto.MessageSource      `json:"message_source"`
 	A2AWakeOnSend     bool                      `json:"a2a_wake_on_send"`
 	Force             bool                      `json:"force"`
+	Interactive       bool                      `json:"interactive"` // a person pressed Stop: the runtime may acknowledge before the turn ends
 	SessionID         string                    `json:"session_id"`
 	Text              string                    `json:"text"`
 	Images            []proto.Image             `json:"images,omitempty"`
@@ -556,12 +557,16 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if !caps.Interrupt {
 			return nil, errRuntimeUnsupported(label, "中断"), true
 		}
-		// A runtime that waited for the turn to end says so (settled); one that only asked it to stop does not.
-		settled, err := n.interruptRuntimeTurn(ctx, h, p.SessionID)
-		if err == nil && settled {
+		// A runtime that waited for the turn to end says so (settled); one that only asked it to stop does not, and a
+		// person's Stop may have been acknowledged while the turn unwinds (state "cancelling") so the app can unlock.
+		settled, err := n.interruptRuntimeTurn(ctx, h, p.SessionID, p.Interactive)
+		if err != nil {
+			return okResult(err), err, true
+		}
+		if settled {
 			return map[string]any{"ok": true, "settled": true}, nil, true
 		}
-		return okResult(err), err, true
+		return map[string]any{"ok": true, "state": "cancelling"}, nil, true
 	case "session.close":
 		if !caps.Close {
 			return nil, errRuntimeUnsupported(label, "从手机关闭"), true

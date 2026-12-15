@@ -1682,9 +1682,10 @@ test('send_and_interrupt_say_queued_and_settled_as_the_driver_does', async (t) =
   const n = await startFakeNode(t)
   let queue = false
   let settle = false
+  let cancelling = false
   const rt = createRuntime(minimal({
     send: async () => (queue ? { queued: true } : undefined),
-    interrupt: async () => (settle ? { settled: true } : undefined),
+    interrupt: async () => (settle ? { settled: true } : cancelling ? { settled: false, state: 'cancelling' } : undefined),
   }), { runtime: 'toy', socketPath: n.path, retryMs: 20, pushDelayMs: 5 })
   t.after(() => rt.stop())
   rt.start()
@@ -1693,6 +1694,9 @@ test('send_and_interrupt_say_queued_and_settled_as_the_driver_does', async (t) =
   queue = true
   assert.deepEqual(await n.peer.call('session.send', { session_id: 's1', text: 'b' }), { ok: true, queued: true })
   assert.deepEqual(await n.peer.call('session.interrupt', { session_id: 's1' }), { ok: true }, 'a stop not confirmed says nothing more')
+  cancelling = true
+  assert.deepEqual(await n.peer.call('session.interrupt', { session_id: 's1' }), { ok: true, state: 'cancelling' }, 'an acknowledged cancel reaches the node')
+  cancelling = false
   settle = true
   assert.deepEqual(await n.peer.call('session.interrupt', { session_id: 's1' }), { ok: true, settled: true })
 })

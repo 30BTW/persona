@@ -97,7 +97,9 @@ export class PromptSession {
           if (!pending.size) resolve({ result });
           return;
         }
-        if (latest === request) result = reply;
+        // A cancel applies to the whole session: whichever sibling answers it first is the turn's outcome, even when
+        // the latest prompt has not returned yet.
+        if (latest === request || reply?.stopReason === "cancelled") result = reply;
         if (failure || reply?.stopReason === "cancelled" || !pending.size) resolve({ result, failure });
       };
       request.done = this.acp.prompt(this.#sessionId, blocks, {
@@ -132,7 +134,11 @@ export class PromptSession {
     } finally {
       this.#settle = undefined;
       options.stopSteering();
-      if (pending.size && (!outcome || !(await options.drain(Promise.all([...pending].map(request => request.done)), outcome.failure)))) {
+      // A cancelled turn owes its remaining prompts nothing: they belong to the turn that is over. Abort them at once
+      // instead of draining them, which used to hold a Stop for up to 2 s after the reply had already ended.
+      const cancelledOutcome = outcome?.result?.stopReason === "cancelled" || options.cancelled();
+      if (pending.size && (!outcome || cancelledOutcome ||
+          !(await options.drain(Promise.all([...pending].map(request => request.done)), outcome.failure)))) {
         for (const request of pending) request.controller.abort();
       }
     }
