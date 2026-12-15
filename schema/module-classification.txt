@@ -335,6 +335,7 @@ go server/internal/assistant/nodeupdate core
 go server/internal/assistant/northstar core
 go server/internal/assistant/notifygate core
 go server/internal/assistant/notifylog core
+go server/internal/assistant/onboardpreset core
 go server/internal/assistant/outboundonce core
 go server/internal/assistant/outboundreceipt core
 go server/internal/assistant/overviewdigest core
