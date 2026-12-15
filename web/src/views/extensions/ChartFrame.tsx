@@ -55,7 +55,7 @@ export function ChartFrame({ item, compact, colors, children }: { item: UIItem; 
     <div className={cx(compact ? "px-4 py-2" : "px-4 pt-3 pb-2.5")}>
       {(title || series.length > 1 || (item.unit && !compact) || (right && item.right_unit && !compact)) && (
         <div className="mb-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          {title && <h4 className={cx("min-w-0 truncate font-medium text-ink-2", compact ? "text-[11.5px]" : "text-[12.5px]")}>{title}</h4>}
+          {title && <h4 className={cx("min-w-0 truncate font-medium text-ink-2", compact ? "text-submeta" : "text-tree-row")}>{title}</h4>}
           {/* the axis' numbers are in the unit: say it once */}
           {item.unit && !compact && <span className="-ml-1.5 shrink-0 truncate text-submeta text-ink-3">{title ? `· ${item.unit}` : item.unit}</span>}
           {right && item.right_unit && !compact && <span data-right-unit className="-ml-1.5 shrink-0 truncate text-submeta text-ink-3">{title || item.unit ? `· ${item.right_unit}` : item.right_unit}</span>}
@@ -77,7 +77,7 @@ export function ChartFrame({ item, compact, colors, children }: { item: UIItem; 
         </div>
       )}
       {children}
-      {item.detail && <p className={cx("mt-1 text-ink-3", compact ? "text-[11px]" : "text-[11.5px]")}>{item.detail}</p>}
+      {item.detail && <p className={cx("mt-1 text-ink-3", compact ? "text-[11px]" : "text-submeta")}>{item.detail}</p>}
     </div>
   );
 }

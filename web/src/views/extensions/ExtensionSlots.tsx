@@ -163,7 +163,7 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
         ) : (
           heading
         )}
-        {name && <span className="hidden min-w-0 truncate text-[12px] text-ink-3 sm:inline">{name}</span>}
+        {name && <span className="hidden min-w-0 truncate text-label text-ink-3 sm:inline">{name}</span>}
         <span className="flex-1" />
         {sidePanel && (
           <IconButton
