@@ -63,6 +63,12 @@ Read this before changing the Windows node (#1090), or developing or testing `pe
   minutes where an old checkout takes seconds: `test_doc_sections.py` took 345 s, 333 s of it in `open()`, against a
   300 s limit. Ask git first: `git grep --cached` reads the staged text from the object store and opens no checked-out
   file, and `git ls-files -m` names what the checkout changed; open only the rest, on a few threads (#32633).
+- **A test node has no generated Claude settings unless its fixture writes them** (#32725): a running node writes
+  `claude-settings.json` and `assistant-settings.json` at startup (`writeGeneratedConfig`), and on Windows a Claude
+  start reads the one its `--settings` names to add the PowerShell policy, and stops when it can't
+  (`claudePowerShellSettings`: "cannot read Claude session settings for the PowerShell policy"). `testNode`,
+  `herdrNode` and the assistant fixture write the two files on Windows (`writeNodeClaudeSettings` in `catchup_test.go`); a test that moves
+  its node to another directory (`n.dir = …`) calls it again.
 
 ## Processes and shells
 
