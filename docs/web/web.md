@@ -357,7 +357,9 @@ The browser check opens Overview, permission/plan cards, green/orange/AI workflo
 (below) and each `vite` step through `web/scripts/heap.mjs`; both raise Node's old-space heap cap to 8192 MB unless `NODE_OPTIONS` already sets a cap; then
 that one wins, so a machine with less memory or a job that needs more sets its own. The release workflows pass the same
 8192 MB (#24594). It is a launcher rather than `export NODE_OPTIONS=…` in `package.json` because npm runs scripts
-through cmd.exe on Windows, where the desktop release builds the bundle.
+through cmd.exe on Windows, where the desktop release builds the bundle. There `heap.mjs` starts an `.exe` directly and
+npm's `.cmd` bin shims through `cmd.exe` with every argument quoted and escaped, so paths and arguments with spaces pass
+through unchanged (#32435; `docs/lessons/windows.md`, "Processes and shells").
 
 Why: until #24682 `tsc -b` checked all of `src/`, tests included, as one program, and that program outgrew Node's default cap of
 about 4 GB (4,144 MB under Node 22 and 4,288 MB under Node 24 on the Linux test machine; GitHub-hosted runners die at
