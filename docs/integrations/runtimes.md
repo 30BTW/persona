@@ -1316,6 +1316,9 @@ a stable path. This keeps the process workspace entry in Antigravity's prompt st
 session still receives its own workspace directory, and a fresh `persona-agy-*/native.log` stays discoverable by the
 node's usage probe. The launch path is released with the worker. Session creation, shared Agent workers, Inbox and
 Guest workers, and launches that cannot safely reserve the stable path use a fresh temporary launch directory.
+If that temporary directory is deleted or replaced while its `agy` keeps running, the worker is stale: the runtime
+replaces it as soon as no turn or background work runs on it, and until then the client recreates the directory (only as a
+new directory of its own) so Persona MCP receipts still work; the native log does not come back (#32251).
 
 Before any cold ACP start, or native CLI model discovery, the companion waits for other recently started active turns
 and native RUNNING conversations in its data directory to settle (idle pending permission prompts never block cold

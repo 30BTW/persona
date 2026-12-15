@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -254,4 +254,30 @@ test('a call that arrives while agy acp is being replaced waits for the old proc
   assert.equal((await renewed).session.model, CARBON)
   assert.equal(f.processes().length, 2)
   assert.equal(existsSync(join(f.home, 'overlaps')), false)
+})
+
+test('an agy acp process whose start directory was deleted is replaced at the next start once no turn runs on it (#32251)', async (t) => {
+  const f = await fixture(t, FULL)
+  const launchDir = (pid) => dirname(readFileSync(join(f.home, 'log-files'), 'utf8').trim().split('\n')
+    .map((line) => line.split('\t')).find(([p]) => Number(p) === pid)[1])
+  await runningTurn(f)
+  const [first] = f.processes()
+  rmSync(launchDir(first), { recursive: true, force: true })
+
+  // The running turn keeps the process: this start runs on it too, and nothing is cancelled.
+  const { session } = await f.n.peer.call('session.start', { cwd: f.home })
+  assert.deepEqual(f.processes(), [first])
+  f.hold(false)
+  const rows = () => f.n.last('runtime.sessions')?.sessions || []
+  await until('both turns to end', () => rows().some((row) => row.session_id === session.session_id) &&
+    rows().every((row) => row.status !== 'working'))
+  assert.deepEqual(f.calls().filter((call) => call.method === 'session/cancel'), [])
+  assert.deepEqual(f.logs.filter((line) => /prompt error/.test(line)), [])
+
+  await f.n.peer.call('session.start', { cwd: f.home })
+  assert.equal(f.processes().length, 2)
+  const fresh = f.processes()[1]
+  assert.equal(f.calls().filter((call) => call.method === 'session/new').at(-1).pid, fresh)
+  assert.ok(existsSync(launchDir(fresh)))
+  assert.ok(f.logs.some((line) => /replacing the process \(its temporary start directory was deleted\)/.test(line)))
 })

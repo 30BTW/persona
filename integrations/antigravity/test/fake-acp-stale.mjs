@@ -5,6 +5,7 @@
 //   <directory>/calls.jsonl   every request an acp process receives, with its pid
 //   <directory>/models-hold   while it exists, `agy models` does not answer; each run adds a line to discoveries
 //   <directory>/native.json   the steps the native service returns; native-hold holds its answers, native.jsonl logs them
+//   <directory>/log-files     each acp process's pid and --log-file path, one line each
 //   <directory>/overlaps      an acp process that starts while an earlier one is still running says so here
 // With slowExit in the account it started with, an acp process takes 500 ms to exit once told to.
 // With an id in the account it started with, an acp process replies "OK (<id>)"; with quota "exhausted" it answers every
@@ -59,6 +60,7 @@ const service = createServer(async (req, res) => {
 await new Promise((resolve) => service.listen(0, '127.0.0.1', resolve))
 const logFile = process.argv[process.argv.indexOf('--log-file') + 1]
 writeFileSync(logFile, `Language server listening on random port at ${service.address().port} for HTTP\n`)
+appendFileSync(join(directory, 'log-files'), `${process.pid}\t${logFile}\n`)
 
 const started = account()
 const models = started.models || []

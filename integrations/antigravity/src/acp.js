@@ -128,7 +128,7 @@ async _start(startupSignal) {
   const directory = mkdtempSync(join(sandboxTmp || tmpdir(), LAUNCH_PREFIX));
   const launchDirectory = isAbsolute(directory) ? directory : parent + sep + directory;
   const nativeLog = join(launchDirectory, "native.log");
-  const paths = { directory: launchDirectory, file: nativeLog };
+  const paths = { directory: launchDirectory, file: nativeLog, id: launchDirId(launchDirectory) };
   trackLaunchDir(paths);
   let child, startedAt = 0;
   try {
@@ -265,6 +265,26 @@ _onMessage(msg,child){if(child===this.proc&&msg&&typeof msg=="object"&&!Array.is
 _removeLaunchPaths(paths) {
   return removeLaunchPathsSync(paths, this.log);
 }
+// True once the running process's temporary start directory was found deleted or replaced (#32251). Its native log
+// went with it, so the runtime replaces the process once nothing runs on it (staleReason); until then receipts go to a
+// recreated directory.
+launchDirLost(child = this.proc) {
+  const paths = child && this.nativeLogs.get(child);
+  if (!paths?.directory) return false;
+  if (!paths.lost && !ownsLaunchDir(paths)) {
+    paths.lost = true;
+    this.log(JSON.stringify({ event: "agy_launch_dir", outcome: "missing" }));
+  }
+  return !!paths.lost;
+}
+// Recreates only a directory this call makes itself (never one someone else put at the path), with its owner file.
+_restoreLaunchDir(paths, child) {
+  try { mkdirSync(paths.directory, { mode: 0o700 }); } catch { return false; }
+  paths.id = launchDirId(paths.directory);
+  try { writeOwnerFile(paths.directory, process.pid, child.pid); } catch {}
+  this.log(JSON.stringify({ event: "agy_launch_dir", outcome: "recreated" }));
+  return true;
+}
 nativeLog(child=this.proc){const file=this.nativeLogs.get(child)?.file;try{return file?readFileSync(file,"utf8"):""}catch{return""}}startNative(child=this.proc){const state=this.nativeLogs.get(child);if(!(!state||this.nativePort(child)))return state.ready??=this.call("session/list",{},2e4).catch(error=>{throw delete state.ready,error})}nativePort(child=this.proc){const state=this.nativeLogs.get(child);if(!state?.port&&state?.file){const port=nativePortOf(this.nativeLog(child));port&&(state.port=port)}return state?.port}async nativeRequest(method,params){(this.inbox||this.guest)&&this._assertInboxAttested(),await this.ensureStarted(),(this.inbox||this.guest)&&this._assertInboxAttested();const child=this.proc,state=this.nativeLogs.get(child),portOf=()=>this.nativePort(child);if(!portOf()){if(!state)throw new Error("Antigravity did not expose its native conversation service");await this.startNative(child)}if(child!==this.proc)throw new Error("Antigravity process changed during the conversation operation");const port=portOf();if(!port||port>65535)throw new Error("Antigravity did not expose its native conversation service");const body=JSON.stringify(params);return new Promise((resolve,reject)=>{const req=request({hostname:"127.0.0.1",port,path:`/exa.language_server_pb.LanguageServerService/${method}`,method:"POST",headers:{"Content-Type":"application/json","Connect-Protocol-Version":"1","Content-Length":Buffer.byteLength(body)}},res=>{const chunks=[];res.on("data",chunk=>chunks.push(chunk)),res.on("error",reject),res.on("end",()=>{if(child!==this.proc)return reject(new Error("Antigravity process changed during the conversation operation"));let value;try{value=JSON.parse(Buffer.concat(chunks).toString("utf8"))}catch(error){return reject(res.statusCode===404?nativeMethodMissing(this.agentVersion,method,404):res.statusCode===200?error:new Error(`Antigravity conversation service returned ${res.statusCode}`))}const obj=value&&typeof value=="object"&&!Array.isArray(value)?value:null;if(res.statusCode!==200)return reject(obj?.code==="unimplemented"?nativeMethodMissing(this.agentVersion,method,res.statusCode):Object.assign(new Error(obj?.message||`Antigravity conversation service returned ${res.statusCode}`),{code:obj?.code}));if(!obj)return reject(new Error("Antigravity conversation service returned a non-object JSON payload"));resolve(obj)})});req.setTimeout(15e3,()=>req.destroy(new Error("Antigravity conversation operation timed out"))),req.on("error",reject),req.end(body)})}_nativeLogOffset(child = this.proc) {
   const file = this.nativeLogs.get(child)?.file;
   if (!file) return -1;
@@ -356,10 +376,10 @@ _prepareMcp(params, child, probe) {
   if (!persona || !this.verifyPersonaMcp && !this.agentVersion) return params;
   let { args, env } = persona;
   if (this.verifyPersonaMcp) {
-    const receipt = join(this.nativeLogs.get(child).directory, `mcp-${this.nextId}`);
-    try {
-      writeFileSync(receipt, "", { flag: "wx", mode: 0o600 });
-    } catch {
+    const paths = this.nativeLogs.get(child);
+    const receipt = join(paths.directory, `mcp-${this.nextId}`);
+    // A lost start directory is used again only once this client has recreated it: never write into what replaced it.
+    if (this.launchDirLost(child) && !ownsLaunchDir(paths) && !this._restoreLaunchDir(paths, child) || !createReceipt(receipt)) {
       throw this._mcpUnavailable("mcp.setup", "receipt_unavailable");
     }
     probe.receipt = receipt;
@@ -562,6 +582,20 @@ async cancel(sessionId,path="cancel"){this.notify("session/cancel",{sessionId},p
 const LAUNCH_PREFIX = "persona-agy-", OWNER_FILE = ".persona-owner", LEGACY_ORPHAN_MAX_AGE_MS = 7 * 864e5, DEFAULT_ORPHAN_SCAN_LIMIT = 256;
 const activeLaunchDirs = new Map, activeLaunchIds = new Set;
 let exitHookRegistered = false;
+
+function launchDirId(directory) {
+  try { const st = lstatSync(directory, { bigint: true }); return st.isDirectory() ? `${st.dev}:${st.ino}` : ""; } catch { return ""; }
+}
+
+// Whether the start directory path still holds the directory this client made there.
+function ownsLaunchDir(paths) {
+  const id = launchDirId(paths.directory);
+  return !!id && (!paths.id || id === paths.id);
+}
+
+function createReceipt(path) {
+  try { writeFileSync(path, "", { flag: "wx", mode: 0o600 }); return true; } catch { return false; }
+}
 
 function removeMcpReceipt(path) {
   if (path) try { rmSync(path, { force: true }); } catch {}
