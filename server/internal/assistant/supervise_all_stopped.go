@@ -242,7 +242,7 @@ func allStoppedBackground(c proto.Session, now time.Time) (latest time.Time, wai
 	if c.ActivityAt != nil {
 		advance(*c.ActivityAt)
 	}
-	for _, b := range c.Background {
+	for b := range c.BlockingBackground() {
 		if b.Kind == "monitor" && b.ExpiresAt != nil && b.ExpiresAt.After(now) {
 			return latest, true
 		}

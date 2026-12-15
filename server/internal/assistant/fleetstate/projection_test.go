@@ -36,6 +36,25 @@ func TestAgentState(t *testing.T) {
 // A turn that ended with background commands or subagents still running is working (#2228), including for assistant
 // conversations so they do not appear plainly idle while background work runs; needs-you and offline keep their state,
 // and a subagent that finished is no background work.
+func TestBackgroundDaemons(t *testing.T) {
+	s := proto.Session{Background: []proto.BackgroundTask{{Kind: "monitor", Daemon: true}, {Kind: "shell", Daemon: true}}}
+	for _, host := range []string{proto.StateIdle, proto.StateUnread} {
+		if state, bg := fleetstate.StateWithBackground(host, s); state != host || bg {
+			t.Fatalf("daemon changed %s to %s (background %v)", host, state, bg)
+		}
+	}
+	s.Background = append(s.Background, proto.BackgroundTask{Kind: "shell"})
+	s.State, s.BackgroundWorking = fleetstate.StateWithBackground(proto.StateIdle, s)
+	s.BackgroundWaiting = true
+	if s.State != proto.StateWorking || !fleetstate.BackgroundWaiting(s) {
+		t.Fatal("daemon hid a waiting command")
+	}
+	s.BackgroundWaiting, s.BackgroundStalledSince = false, 1
+	if state, bg := fleetstate.StateWithBackground(proto.StateUnread, s); state != proto.StateUnread || bg {
+		t.Fatal("daemon kept a stalled command working")
+	}
+}
+
 func TestBackgroundState(t *testing.T) {
 	shell := []proto.BackgroundTask{{ID: "b1", Kind: "shell"}}
 	running := []proto.Subagent{{ID: "a1", Running: true}}

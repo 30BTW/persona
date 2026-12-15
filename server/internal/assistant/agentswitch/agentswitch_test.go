@@ -824,3 +824,14 @@ func TestTheUsageLimitQuestionAloneLetsTheSwitchGo(t *testing.T) {
 		})
 	}
 }
+
+func TestSwitchWaitsOnlyForBlockingBackground(t *testing.T) {
+	s := proto.Session{Status: proto.StatusIdle, Background: []proto.BackgroundTask{{Kind: "shell", Daemon: true}}}
+	if switchWaits(s) {
+		t.Fatal("daemon delayed switch")
+	}
+	s.Background = append(s.Background, proto.BackgroundTask{Kind: "monitor"})
+	if !switchWaits(s) {
+		t.Fatal("switch ignored active monitor")
+	}
+}

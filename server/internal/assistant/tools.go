@@ -2761,7 +2761,7 @@ func (s *Service) describeAgentsPage(ctx context.Context, callerMachine, self, s
 		if c.Loop != nil {
 			b.WriteString(" · /loop")
 		}
-		if n := len(c.Background); n > 0 {
+		if n := c.BlockingBackgroundCount(); n > 0 {
 			fmt.Fprintf(&b, " · 后台任务 %d", n)
 		}
 		if state == "done" {

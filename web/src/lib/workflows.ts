@@ -6,6 +6,7 @@
 import { t } from "../i18n";
 import { backgroundWaiting, stateOf } from "./format";
 import { took } from "./tasks";
+import { isBlockingBackground } from "./types";
 import type { AgentState, Session, Workflow, WorkflowAgent, WorkflowPhaseStats } from "./types";
 import type { AgentStatus } from "./work-groups";
 
@@ -31,7 +32,7 @@ export function otherBackground(s: Session | undefined) {
   return (s?.background ?? []).filter((b) => b.kind !== "workflow" || !runs);
 }
 
-/** Complete details count workflow runs once. Summary background_count is raw and may already include workflows,
+/** Complete details count workflow runs once. The panel retains services too. Summary background_count excludes services and can include workflows,
  * so their separate scalar must not be added to it. */
 export function backgroundCount(s: Session | undefined): number {
   if (typeof s?.waiting === "boolean") return s.background_count ?? 0;
@@ -427,8 +428,11 @@ export interface WaitLine {
   stalled?: string;
 }
 
-function backgroundCommands(s: Session): NonNullable<Session["background"]> {
-  return (s.background ?? []).filter((b) => b.kind === "shell" || b.kind === "monitor");
+function backgroundCommands(s: Session) {
+  const tasks = s.background?.filter(isBlockingBackground) ?? [];
+  // Keep the label-only line for peers that supply the flag without a task list.
+  if (s.background?.length && !tasks.length) return null;
+  return tasks.filter((b) => b.kind === "shell" || b.kind === "monitor");
 }
 
 function commandLine(tasks: NonNullable<Session["background"]>, since?: string): WaitLine {
@@ -443,7 +447,8 @@ function commandLine(tasks: NonNullable<Session["background"]>, since?: string):
 
 export function backgroundWaitLine(s: Session | undefined): WaitLine | null {
   if (!s || !backgroundWaiting(s)) return null;
-  return commandLine(backgroundCommands(s), s.state_since);
+  const tasks = backgroundCommands(s);
+  return tasks && commandLine(tasks, s.state_since);
 }
 
 /** A real background command after the turn (#7341): the same first command and count as the wait line, but timed from
@@ -451,6 +456,7 @@ export function backgroundWaitLine(s: Session | undefined): WaitLine | null {
 export function backgroundCommandLine(s: Session | undefined): WaitLine | null {
   if (s?.background_working !== true) return null;
   const tasks = backgroundCommands(s);
+  if (!tasks) return null;
   const line = commandLine(tasks, tasks[0]?.started_at);
   return s.background_stalled_since && !s.background_waiting ? { ...line, stalled: s.background_stalled_since } : line;
 }
@@ -469,7 +475,7 @@ export interface HeldBackgroundInput {
 /** Running shell/monitor background commands still open (no terminal status or ended_at). */
 export function activeBackgroundCommands(s: Session | undefined): NonNullable<Session["background"]> {
   if (!s) return [];
-  return backgroundCommands(s).filter((b) => (!b.status || !TERMINAL_TASK_STATUSES.has(b.status)) && !b.ended_at);
+  return (backgroundCommands(s) ?? []).filter((b) => (!b.status || !TERMINAL_TASK_STATUSES.has(b.status)) && !b.ended_at);
 }
 
 /** Running shell/monitor background commands still holding an open foreground turn after the reply is written. */

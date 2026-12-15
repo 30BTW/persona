@@ -20,7 +20,7 @@ import { parseAPIError, retryable, unrecoverableError } from "./api-errors";
 import { activityOf, stateOf } from "./format";
 import { foldedState } from "./child-sessions";
 import { foldRows, homeKey } from "./folded-rows";
-import { splitAgentSessions, type AgentGroup, type AgentMutes } from "./agent-groups";
+import { todoSessionOrder, splitAgentSessions, type AgentGroup, type AgentMutes } from "./agent-groups";
 import { supervisorHeld } from "./supervisor-held";
 import type { AgentState, Interaction, Machine, Question, Session } from "./types";
 import type { Route } from "./router";
@@ -1006,25 +1006,6 @@ export function mostUrgentAgent(
   return best;
 }
 
-function byDate(a: Session, b: Session): number {
-  const at = (s: Session) => (stateOf(s) === "working" ? s.state_since || s.updated_at : s.updated_at) ?? "";
-  const diff = byTime(at(b), at(a));
-  if (diff !== 0) return diff;
-  return a.session_id.localeCompare(b.session_id) || a.machine_id.localeCompare(b.machine_id);
-}
-
-function sessionRank(s: Session, mutes: AgentMutes): number {
-  const state = activityOf(s);
-  const waiting = ["idle", "unknown"].includes(state) && Boolean(s.loop || s.background?.length || s.subagents?.some((a) => a.running));
-  const isMuted = mutes.sessions.includes(`${s.machine_id}/${s.session_id}`) || Boolean(s.space_name && mutes.spaces.includes(`${s.machine_id}/${s.space_name}`));
-  if (state === "needs_you") return 0;
-  if (isMuted && (state === "working" || state === "unread" || waiting)) return 4;
-  if (state === "unread") return 1;
-  if (state === "working") return 2;
-  if (waiting) return 3;
-  return 5;
-}
-
 /**
  * Pure function for the Agents sidebar's "By to-do" grouping:
  * - one segment per unfinished todo with attached agents; the header is the todo's title and status, clicking it opens the todo
@@ -1064,12 +1045,7 @@ export function buildTodoAgentGroups(
   }
   const assignedSessionKeys = new Set(homeOf.keys());
   const groups: AgentGroup[] = [];
-  const byRank = compareSessions ?? ((a: Session, b: Session) => {
-    const rA = sessionRank(a, mutes);
-    const rB = sessionRank(b, mutes);
-    if (rA !== rB) return rA - rB;
-    return byDate(a, b);
-  });
+  const byRank = compareSessions ?? todoSessionOrder(mutes);
 
   for (const todo of openTodos) {
     // in the todo's agents order, then the sessions on it by their own todo only

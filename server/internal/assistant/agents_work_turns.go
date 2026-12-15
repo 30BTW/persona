@@ -625,7 +625,7 @@ func backgroundRule(c proto.Session) bool {
 }
 
 func runningInBackground(c proto.Session) int {
-	n := len(c.Background)
+	n := c.BlockingBackgroundCount()
 	for _, a := range c.Subagents {
 		if a.Running {
 			n++

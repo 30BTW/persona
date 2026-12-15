@@ -250,8 +250,8 @@ func TestAgentSessionArchiveValidation(t *testing.T) {
 		}
 	}
 	// A finished turn awaiting the user's reply is idle: archiving it is the user's answer ("Delete chat" took it too).
-	if agentArchiveBusy(proto.Session{AwaitsReply: true, Status: proto.StatusIdle}) {
-		t.Fatal("an idle agent awaiting a reply counted as busy")
+	if agentArchiveBusy(proto.Session{AwaitsReply: true, Status: proto.StatusIdle, Background: []proto.BackgroundTask{{Kind: "shell", Daemon: true}}}) {
+		t.Fatal("an idle agent awaiting a reply with only a daemon counted as busy")
 	}
 	for _, variant := range []struct {
 		row  proto.Session

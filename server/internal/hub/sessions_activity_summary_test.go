@@ -1,28 +1,28 @@
 package hub
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
-	"encoding/json"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestRuntimeSummaryBackgroundProgress(t *testing.T) {
 	at := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
 	s := proto.Session{MachineID: "fixture-device", SessionID: "worker", State: "working", BackgroundWorking: true,
-		Background: []proto.BackgroundTask{{ID: "command", Kind: "shell", Command: "private command"}, {ID: "monitor", Kind: "monitor"}, {ID: "flow", Kind: "workflow"}, {ID: "sub", Kind: "agent"}},
+		Background: []proto.BackgroundTask{{ID: "command", Kind: "shell", Command: "private command"}, {ID: "monitor", Kind: "monitor"}, {ID: "flow", Kind: "workflow"}, {ID: "sub", Kind: "agent"}, {ID: "service", Kind: "shell", Daemon: true}},
 		Subagents:  []proto.Subagent{{Running: true}},
 		Workflows: []proto.Workflow{{TaskID: "ended", Status: "completed"}, {TaskID: "flow", Running: true, Status: "running", Name: strings.Repeat("n", 300), Phase: "Adversarial review", Phases: []string{"Review", "Adversarial review"}, PhaseIndex: 2,
 			AgentsStarted: 6, AgentsDone: 5, AgentsRunning: 1, StartedAt: at, Agents: []proto.WorkflowAgent{{ID: "private-agent"}}, Error: "private error"}},
 	}
 	s.SetBackgroundEnded([]proto.BackgroundTask{{ID: "ended", Kind: "shell", Command: "private ended command"}})
 	got := runtimeSummary(s)
-	if len(got.BackgroundEnded()) != 0 || len(s.BackgroundEnded()) != 1 {
-		t.Fatalf("summary retained or mutated ended details: got %+v source %+v", got.BackgroundEnded(), s.BackgroundEnded())
+	if len(got.BackgroundEnded()) != 0 || len(s.BackgroundEnded()) != 1 || len(s.Background) != 5 || !s.Background[4].Daemon {
+		t.Fatalf("summary retained outcomes or mutated details: got %+v source %+v", got.BackgroundEnded(), s.Background)
 	}
-	if got.BackgroundTasksCount != 2 || got.RunningSubagents != 1 || got.RunningWorkflows != 1 || got.BackgroundCount != 4 || !got.Waiting {
+	if got.BackgroundTasksCount != 2 || got.RunningSubagents != 1 || got.RunningWorkflows != 1 || got.BackgroundCount != 4 || agentStateOf(&s).background != 4 || !got.Waiting {
 		t.Fatalf("wrong independent counts: %+v", got)
 	}
 	flow := got.WorkflowProgress
@@ -44,10 +44,10 @@ func TestRuntimeSummaryBackgroundProgress(t *testing.T) {
 			t.Fatalf("summary includes detail %s: %s", private, text)
 		}
 	}
-	s.Background, s.Workflows, s.Subagents, s.BackgroundWorking = nil, nil, nil, false
-	ended := runtimeSummary(s)
+	ended := runtimeSummary(proto.Session{Background: s.Background[4:]}) // Only the service remains.
 	b, _ = json.Marshal(ended)
-	if ended.WorkflowProgress != nil || ended.BackgroundTasksCount != 0 || strings.Contains(string(b), `"workflow_progress"`) || !strings.Contains(string(b), `"background_tasks_count":0`) {
+	if ended.Waiting || ended.BackgroundCount != 0 || ended.BackgroundTasksCount != 0 ||
+		ended.WorkflowProgress != nil || strings.Contains(string(b), `"workflow_progress"`) || !strings.Contains(string(b), `"background_tasks_count":0`) {
 		t.Fatalf("finished work did not clear: %s", b)
 	}
 }

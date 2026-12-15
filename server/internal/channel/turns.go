@@ -601,7 +601,7 @@ func Working(s proto.Session) bool {
 
 // Background is how much background work a conversation still runs (commands, Monitors, subagents).
 func Background(s proto.Session) int {
-	n := len(s.Background)
+	n := s.BlockingBackgroundCount()
 	for _, a := range s.Subagents {
 		if a.Running {
 			n++

@@ -233,22 +233,18 @@ func readOnlyCodexWait(s proto.Session) bool {
 }
 
 func agentArchiveBusy(s proto.Session) bool {
-	for _, child := range s.Subagents {
-		if child.Running {
-			return true
-		}
+	if s.Starting || s.Status == proto.StatusWorking || s.State == proto.StateWorking || s.PendingInteractions > 0 {
+		return true
 	}
-	for _, workflow := range s.Workflows {
-		if workflow.Running {
-			return true
-		}
+	if s.BackgroundWorking || s.BackgroundWaiting || backgroundRunning(s) {
+		return true
 	}
 	// Awaiting the user's reply (a finished turn that ends with a question, #5096) is not busy: the agent is idle,
 	// and the user archiving it is the reply. "Delete chat" took those too, and archive replaces it.
-	unanswerable := s.IsUnanswerableClaudeBg() || readOnlyCodexWait(s)
-	return s.Starting || s.Status == proto.StatusWorking || s.State == proto.StateWorking ||
-		(!unanswerable && (s.Status == proto.StatusBlocked || s.State == proto.StateNeedsYou)) || s.BackgroundWorking ||
-		s.BackgroundWaiting || s.PendingInteractions > 0 || len(s.Background) > 0
+	if s.Status == proto.StatusBlocked || s.State == proto.StateNeedsYou {
+		return !s.IsUnanswerableClaudeBg() && !readOnlyCodexWait(s)
+	}
+	return false
 }
 
 // archiveSnapshot contains identity and display metadata, not stale runtime

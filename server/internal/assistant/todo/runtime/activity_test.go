@@ -21,6 +21,7 @@ func TestSessionActiveRequiresCurrentWork(t *testing.T) {
 		{name: "working status fallback", session: proto.Session{Status: proto.StatusWorking}, want: true},
 		{name: "starting", session: proto.Session{State: proto.StateIdle, Starting: true}, want: true},
 		{name: "background task", session: proto.Session{State: proto.StateIdle, Background: []proto.BackgroundTask{{}}}, want: true},
+		{name: "finished with a daemon", session: proto.Session{Status: proto.StatusDone, Background: []proto.BackgroundTask{{Kind: "shell", Daemon: true}}}},
 		{name: "idle link", session: proto.Session{State: proto.StateIdle, Status: proto.StatusIdle}},
 		{name: "unread finished turn", session: proto.Session{State: proto.StateUnread, Status: proto.StatusDone}},
 		{name: "external wait is not work", session: proto.Session{State: proto.StateIdle, Work: &proto.WorkState{Phase: proto.WorkBlocked}}},

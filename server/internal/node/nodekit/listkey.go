@@ -165,6 +165,7 @@ func ListKey(list []proto.Session, size int) string {
 		w.str(s.CodexRouteNote, '\n')
 		for _, t := range s.Background {
 			w.str(string(t.ID), ',')
+			w.str(strconv.FormatBool(t.Daemon), ',')
 		}
 		w.str(strconv.FormatBool(s.BackgroundWaiting), ',')
 		w.str(strconv.FormatUint(uint64(s.BackgroundStalledSince), 10), '\n') // a stall that begins or ends changes the row; its time is fixed while it lasts

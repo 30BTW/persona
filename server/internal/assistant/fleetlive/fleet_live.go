@@ -604,7 +604,7 @@ func backgroundDetail(l i18n.Lang, sess *proto.Session) string {
 		counts := fmt.Sprintf(" · %d/%d", w.AgentsDone, w.AgentsStarted)
 		return textfmt.Clip(strings.Join(parts, " · "), max(fleetDetailMax-utf8.RuneCountInString(counts), 0)) + counts
 	}
-	n := len(sess.Background)
+	n := sess.BlockingBackgroundCount()
 	for _, a := range sess.Subagents {
 		if a.Running {
 			n++

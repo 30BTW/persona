@@ -714,6 +714,8 @@ export interface LoopInfo {
 export interface BackgroundTask {
   id: string;
   kind: string;
+  /** A service that can outlive the turn and stays in the background panel. */
+  daemon?: boolean;
   description?: string;
   command?: string;
   output_file?: string;
@@ -726,6 +728,10 @@ export interface BackgroundTask {
   expires_at?: string;
   /** A workflow: its run in Session.workflows. */
   run_id?: string;
+}
+
+export function isBlockingBackground(task: BackgroundTask): boolean {
+  return !task.daemon;
 }
 
 /** A Claude Code workflow run (the Workflow tool, proto.Workflow; docs/protocol/protocol.md "workflows"). */

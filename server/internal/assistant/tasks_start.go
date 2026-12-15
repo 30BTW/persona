@@ -1186,7 +1186,7 @@ func runtimeSessionBusy(c proto.Session) bool {
 		c.State == proto.StateWorking ||
 		c.State == proto.StateNeedsYou ||
 		c.BackgroundWorking ||
-		len(c.Background) > 0 ||
+		c.BlockingBackgroundCount() > 0 ||
 		len(c.Queued) > 0
 }
 

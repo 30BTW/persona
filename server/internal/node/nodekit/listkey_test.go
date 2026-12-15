@@ -67,7 +67,7 @@ func listKeyFmt(list []proto.Session) string {
 		}
 		fmt.Fprintf(&b, "source:%s/%s/%s/%s/%v/%v/%s/%s\n", s.SourceKind, s.SourceThreadID, s.SourceInstanceID, s.ReadOnlyReason, capsFmt(s.Capabilities), s.Attached, s.CodexRoute, s.CodexRouteNote)
 		for _, t := range s.Background {
-			b.WriteString(string(t.ID) + ",")
+			fmt.Fprintf(&b, "%s,%t,", t.ID, t.Daemon)
 		}
 		b.WriteString(fmt.Sprint(s.BackgroundWaiting) + ",")
 		b.WriteString(fmt.Sprint(uint32(s.BackgroundStalledSince)) + "\n")
@@ -296,6 +296,7 @@ func listKeyVariants() (proto.Session, map[string]proto.Session) {
 		"codex_route":             func(s *proto.Session) { s.CodexRoute = "terminal" },
 		"route_note":              func(s *proto.Session) { s.CodexRouteNote = "" },
 		"background":              func(s *proto.Session) { s.Background = append(s.Background, proto.BackgroundTask{ID: "b2"}) },
+		"background_daemon":       func(s *proto.Session) { s.Background[0].Daemon = true },
 		"background_ended": func(s *proto.Session) {
 			s.SetBackgroundEnded([]proto.BackgroundTask{{ID: "done", Status: "completed", EndedAt: &act}})
 		},

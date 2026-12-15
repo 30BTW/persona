@@ -382,7 +382,7 @@ func hasBackgroundWork(s *proto.Session) bool {
 		}
 	}
 	if s.Workflows == nil {
-		for _, t := range s.Background {
+		for t := range s.BlockingBackground() {
 			if t.Kind == "workflow" {
 				return true
 			}
@@ -394,13 +394,13 @@ func hasBackgroundWork(s *proto.Session) bool {
 		}
 	}
 	if s.Subagents == nil {
-		for _, t := range s.Background {
+		for t := range s.BlockingBackground() {
 			if t.Kind == "agent" {
 				return true
 			}
 		}
 	}
-	for _, t := range s.Background {
+	for t := range s.BlockingBackground() {
 		if t.Kind != "workflow" && t.Kind != "agent" {
 			return true
 		}

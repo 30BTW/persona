@@ -268,7 +268,7 @@ func (s *Component) limitQuestionOnly(c proto.Session) bool {
 // work its quit would end): its switch is queued for the end of its turn.
 func switchWaits(c proto.Session) bool {
 	return c.Status == proto.StatusWorking || c.Starting || c.State == proto.StateWorking || c.State == proto.StateNeedsYou ||
-		c.PendingInteractions > 0 || c.BackgroundWorking || len(c.Background) > 0 || c.Loop != nil
+		c.PendingInteractions > 0 || c.BackgroundWorking || c.BlockingBackgroundCount() > 0 || c.Loop != nil
 }
 
 // switchNowOrQueue switches it now (with the continuation when its usage limit stopped it); one the node finds busy

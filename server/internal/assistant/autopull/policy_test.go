@@ -11,6 +11,13 @@ import (
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
+func TestDaemonDoesNotHoldLeader(t *testing.T) {
+	s := proto.Session{Assistant: true, Status: proto.StatusIdle, Background: []proto.BackgroundTask{{Kind: "monitor", Daemon: true}}}
+	if SessionInFlight(s) || !SessionIdle(s) || !SessionWakeable(s) {
+		t.Fatal("daemon prevented a leader wake")
+	}
+}
+
 func TestSessionInFlight(t *testing.T) {
 	deleted := proto.Session{Status: proto.StatusWorking}
 	deleted.SetDeleted(true)

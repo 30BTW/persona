@@ -138,12 +138,19 @@ func backgroundProgressSnapshot(c proto.Session) bgProgressSnap {
 			snap.subagents[key] = subagentProgressSnap{running: a.Running, steps: a.Steps, updatedAt: a.UpdatedAt}
 		}
 	}
-	if len(c.Background) > 0 {
-		snap.tasks = make(map[string]time.Time, len(c.Background))
-		for i, t := range c.Background {
-			key := cmp.Or(string(t.ID), string(t.RunID), fmt.Sprintf("%s:%s:%s:%d", t.Kind, t.Command, t.Description, i))
-			snap.tasks[key] = t.StartedAt
+	i := 0
+	for t := range c.BlockingBackground() {
+		if snap.tasks == nil {
+			snap.tasks = make(map[string]time.Time)
 		}
+		key := cmp.Or(string(t.ID), string(t.RunID))
+		if key == "" {
+			// Index only the blocking tasks so starting or stopping a daemon
+			// cannot make an anonymous command look new.
+			key = fmt.Sprintf("%s:%s:%s:%d", t.Kind, t.Command, t.Description, i)
+		}
+		snap.tasks[key] = t.StartedAt
+		i++
 	}
 	return snap
 }

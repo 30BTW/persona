@@ -494,7 +494,7 @@ func sessionNeedsFreeze(c proto.Session) bool {
 		return false
 	}
 	return c.Status == proto.StatusWorking || c.State == proto.StateWorking ||
-		c.BackgroundWorking || c.BackgroundWaiting || len(c.Background) > 0
+		c.BackgroundWorking || c.BackgroundWaiting || c.BlockingBackgroundCount() > 0
 }
 
 // classifyRecoveryCoverage determines whether work on the returning node was
@@ -712,7 +712,7 @@ func waitingOnNodeStep(c proto.Session, tokens []string) (string, bool) {
 	if len(tokens) == 0 {
 		return "", false
 	}
-	for _, bg := range c.Background {
+	for bg := range c.BlockingBackground() {
 		if matchesNodeTokens(bg.Command, tokens) || matchesNodeTokens(bg.Description, tokens) {
 			label := cmp.Or(strings.TrimSpace(bg.Description), strings.TrimSpace(bg.Command), string(bg.Kind))
 			return fmt.Sprintf("background %s %q", cmp.Or(string(bg.Kind), "task"), clip(oneLine(label), 120)), true
@@ -731,8 +731,7 @@ func waitingOnNodeStep(c proto.Session, tokens []string) (string, bool) {
 }
 
 func affectedStepSummary(t Todo, c proto.Session, machineName string, isWaiter bool) string {
-	if len(c.Background) > 0 {
-		bg := c.Background[0]
+	for bg := range c.BlockingBackground() {
 		label := cmp.Or(strings.TrimSpace(bg.Description), strings.TrimSpace(bg.Command), string(bg.Kind))
 		return fmt.Sprintf("background %s %q", cmp.Or(string(bg.Kind), "task"), clip(oneLine(label), 120))
 	}

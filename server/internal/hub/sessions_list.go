@@ -769,14 +769,25 @@ func runtimeSummary(s proto.Session) runtimeRowSummary {
 		out.Loop = &cp
 	}
 	out.Host = s.Host
-	row := runtimeRowSummary{Session: out, PaneSource: sessionorigin.Of(s), BackgroundCount: len(s.Background)}
+	row := runtimeRowSummary{Session: out, PaneSource: sessionorigin.Of(s)}
 	for _, sub := range s.Subagents {
 		if sub.Running {
 			row.RunningSubagents++
 		}
 	}
-	for _, task := range s.Background {
-		if task.Kind != proto.BackgroundTaskKindWorkflow && task.Kind != proto.BackgroundTaskKindAgent {
+	for task := range s.BlockingBackground() {
+		row.BackgroundCount++
+		// Legacy runtimes can report only a background entry for a workflow or subagent.
+		switch task.Kind {
+		case proto.BackgroundTaskKindWorkflow:
+			if len(s.Workflows) == 0 {
+				row.RunningWorkflows++
+			}
+		case proto.BackgroundTaskKindAgent:
+			if len(s.Subagents) == 0 {
+				row.RunningSubagents++
+			}
+		default:
 			row.BackgroundTasksCount++
 		}
 	}
@@ -795,21 +806,6 @@ func runtimeSummary(s proto.Session) runtimeRowSummary {
 				if row.WorkflowProgress.PhaseCount == 0 {
 					row.WorkflowProgress.PhaseCount = len(flow.Phases)
 				}
-			}
-		}
-	}
-	// Legacy runtimes can report only a background entry for a workflow or subagent.
-	if len(s.Workflows) == 0 {
-		for _, task := range s.Background {
-			if task.Kind == proto.BackgroundTaskKindWorkflow {
-				row.RunningWorkflows++
-			}
-		}
-	}
-	if len(s.Subagents) == 0 {
-		for _, task := range s.Background {
-			if task.Kind == proto.BackgroundTaskKindAgent {
-				row.RunningSubagents++
 			}
 		}
 	}

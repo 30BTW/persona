@@ -54,7 +54,7 @@ func (s *Service) taskCloseWorkSnapshot(t Todo, now time.Time) *taskCloseWork {
 			items, kinds = append(items, "loop ("+c.Loop.Kind+")"), append(kinds, assistantwire.TodoStillRunningKindLoop)
 		}
 		background, monitor := false, false
-		for _, bg := range c.Background {
+		for bg := range c.BlockingBackground() {
 			if bg.EndedAt != nil || bg.ExpiresAt != nil && !bg.ExpiresAt.After(now) {
 				continue
 			}

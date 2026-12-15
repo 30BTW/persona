@@ -13,7 +13,7 @@ type SessionReader func(context.Context, string, map[string]bool) ([]proto.Sessi
 
 // BackgroundRunning reports actual background work, matching the manager's existing triage predicate.
 func BackgroundRunning(session proto.Session) bool {
-	if len(session.Background) > 0 {
+	for range session.BlockingBackground() {
 		return true
 	}
 	for _, agent := range session.Subagents {

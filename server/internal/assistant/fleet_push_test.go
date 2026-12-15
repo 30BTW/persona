@@ -274,10 +274,9 @@ func TestTurnTrackerSeenBackgroundReply(t *testing.T) {
 	hold := fleetTimings{}.backgroundHold()
 	busy := proto.Session{Status: proto.StatusDone, Background: []proto.BackgroundTask{{ID: "b1", Kind: "shell"}}}
 	for _, tc := range []struct {
-		name       string
-		wokeByTask bool
-		finalSeen  bool
-		want       finishVerdict
+		name                  string
+		wokeByTask, finalSeen bool
+		want                  finishVerdict
 	}{
 		{"short follow-up", false, false, finishPush},
 		{"task wake", true, false, finishPush},
@@ -296,7 +295,7 @@ func TestTurnTrackerSeenBackgroundReply(t *testing.T) {
 			// Only the full turn clears the default one-minute threshold.
 			tr.working("k", start.Add(2*time.Minute))
 			gen = tr.ended("k", start.Add(140*time.Second), false)
-			done := proto.Session{Status: proto.StatusDone, WokeByTask: tc.wokeByTask}
+			done := proto.Session{Status: proto.StatusDone, WokeByTask: tc.wokeByTask, Background: []proto.BackgroundTask{{Kind: "shell", Daemon: true}}}
 			v, took := tr.settle("k", gen, done, tc.finalSeen, false, false, start.Add(200*time.Second), hold)
 			if v != tc.want || took != 140*time.Second || !tr.startOf("k").IsZero() {
 				t.Fatalf("final verdict %v, duration %v, remaining start %v", v, took, tr.startOf("k"))

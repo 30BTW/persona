@@ -596,7 +596,7 @@ func SessionInFlight(sess proto.Session) bool {
 	return sess.Status == proto.StatusWorking ||
 		sess.Starting ||
 		sess.BackgroundWorking ||
-		len(sess.Background) > 0
+		sess.BlockingBackgroundCount() > 0
 }
 
 // SessionIdle reports whether a leader session is cleanly idle and eligible for wake.
@@ -604,7 +604,7 @@ func SessionIdle(c proto.Session) bool {
 	if !c.Assistant || c.Archived || c.IsDeleted() {
 		return false
 	}
-	if c.Starting || c.BackgroundWorking || len(c.Background) > 0 || c.PendingInteractions > 0 || c.AwaitsReply {
+	if c.Starting || c.BackgroundWorking || c.BlockingBackgroundCount() > 0 || c.PendingInteractions > 0 || c.AwaitsReply {
 		return false
 	}
 	if c.Status == proto.StatusWorking || c.Status == proto.StatusBlocked || c.Status == proto.StatusOffline {
@@ -643,7 +643,7 @@ func SessionWakeable(c proto.Session) bool {
 	if !c.Assistant || c.Archived || c.IsDeleted() || c.Status != proto.StatusOffline {
 		return false
 	}
-	if c.Starting || len(c.Queued) != 0 || c.BackgroundWorking || len(c.Background) > 0 || c.PendingInteractions > 0 || c.AwaitsReply {
+	if c.Starting || len(c.Queued) != 0 || c.BackgroundWorking || c.BlockingBackgroundCount() > 0 || c.PendingInteractions > 0 || c.AwaitsReply {
 		return false
 	}
 	if c.State == proto.StateWorking || c.State == proto.StateNeedsYou {

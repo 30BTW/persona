@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -861,19 +862,24 @@ func agyScheduleConfig(description string, call *agyToolCall, conversation strin
 // setAgyTaskKind reports whether this is a finite shell with a verified tool call.
 func setAgyTaskKind(task *proto.BackgroundTask, tool string, raw json.RawMessage) bool {
 	switch tool {
-	case "schedule":
-		task.Kind = proto.BackgroundTaskKindMonitor
+	case "schedule", "run_command":
+		if tool == "schedule" {
+			task.Kind = proto.BackgroundTaskKindMonitor
+		}
+		var args map[string]json.RawMessage
+		if json.Unmarshal(raw, &args) != nil {
+			return false
+		}
+		daemon := args["IsDaemon"]
+		task.Daemon = strings.EqualFold(strings.TrimSpace(firstNonEmpty(agyToolString(daemon), string(daemon))), "true")
+		if tool == "run_command" {
+			task.Command = firstNonEmpty(agyToolString(args["CommandLine"]), agyToolString(args["command"]))
+			return task.Command != "" && !task.Daemon
+		}
 	case "run_workflow":
 		task.Kind = proto.BackgroundTaskKindWorkflow
 	case "invoke_subagent":
 		task.Kind = proto.BackgroundTaskKindAgent
-	case "run_command":
-		var args map[string]json.RawMessage
-		if json.Unmarshal(raw, &args) == nil {
-			task.Command = firstNonEmpty(agyToolString(args["CommandLine"]), agyToolString(args["command"]))
-			daemon := args["IsDaemon"]
-			return task.Command != "" && !strings.EqualFold(strings.TrimSpace(firstNonEmpty(agyToolString(daemon), string(daemon))), "true")
-		}
 	}
 	return false
 }
@@ -975,8 +981,8 @@ func (b *runtimeRegistry) agyPaneRuntimeRow(id string) (proto.Session, agyPrevie
 	return row, h.agyPreviews[id], ok
 }
 
-// Runtime task metadata cannot grant access to node-local files. Join the log
-// paths independently confirmed by the local conversation's transcript.
+// Runtime metadata cannot grant access to node-local files. Use the local transcript
+// for log paths and identify daemons before judging the remaining commands.
 func (n *Node) agyRuntimeTaskLogs(s *proto.Session, conversation string, pass *codexListPass) {
 	if len(s.Background) == 0 && len(s.BackgroundEnded()) == 0 {
 		return
@@ -985,25 +991,6 @@ func (n *Node) agyRuntimeTaskLogs(s *proto.Session, conversation string, pass *c
 	if !ok {
 		return
 	}
+	nodekit.AttachBackgroundMetadata(s, meta.background.running, meta.background.ended)
 	n.setAgyBackgroundWait(s, conversation, meta.background, time.Now())
-	logs := make(map[proto.BackgroundTaskID]string)
-	for _, tasks := range [][]proto.BackgroundTask{meta.background.running, meta.background.ended} {
-		for _, task := range tasks {
-			if task.OutputFile != "" {
-				logs[task.ID] = task.OutputFile
-			}
-		}
-	}
-	if len(logs) == 0 {
-		return
-	}
-	attach := func(tasks []proto.BackgroundTask) []proto.BackgroundTask {
-		tasks = slices.Clone(tasks)
-		for i := range tasks {
-			tasks[i].OutputFile = logs[tasks[i].ID]
-		}
-		return tasks
-	}
-	s.Background = attach(s.Background)
-	s.SetBackgroundEnded(attach(s.BackgroundEnded()))
 }

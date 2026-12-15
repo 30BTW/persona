@@ -74,7 +74,7 @@ func decorateFacts(sessions []proto.Session, now time.Time, facts []todoFact, de
 				totals = totals.Add(b)
 			}
 		}
-		for _, task := range s.Background {
+		for task := range s.BlockingBackground() {
 			if b, ok := backgroundBucket(task, s); ok {
 				totals = totals.Add(b)
 			}

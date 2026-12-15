@@ -61,7 +61,7 @@ func TestCheckChannelRunQueuedWhileCompactingWaitsThenAnswers(t *testing.T) {
 	h.items = append(h.items,
 		proto.Item{ID: "u3", Seq: 3, Role: "user", Kind: proto.KindText, Text: "全新的排队问题", ClientMsgID: "wechat-9"},
 		proto.Item{ID: "a4", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "answer after compaction"})
-	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, Compaction: &proto.Compaction{State: proto.CompactionDone}})
+	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, Compaction: &proto.Compaction{State: proto.CompactionDone}, Background: []proto.BackgroundTask{{Kind: "shell", Daemon: true}}})
 	s.checkChannelRun(r.ID)
 	if len(*sent) != 1 || (*sent)[0]["text"] != "answer after compaction" || (*sent)[0]["reply_to"] != "m9" || len(s.channelRuns("examplechat")) != 0 {
 		t.Fatalf("answer after compaction = %v, runs %+v", *sent, s.channelRuns("examplechat"))

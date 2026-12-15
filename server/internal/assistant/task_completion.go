@@ -243,10 +243,11 @@ func (s *Service) withPersonWait(agents []proto.Session) []proto.Session {
 	return agents
 }
 
-// backgroundLeftOver (#16418): c's turn is over and all it still has running are background commands nothing waits
-// for: the node found them stalled (backgroundStalledShellOnly), or, after a done report (reportedDone at reportAt),
-// each started no later than reportAt and only waits, was moved from the foreground by the timeout, or stalled. Never
-// while its own turn is working (state working without background_working), nor with a subagent, a workflow or a Monitor.
+// backgroundLeftOver reports whether a finished turn left only shells that
+// no longer hold up the task (#16418). The node can establish a stall directly.
+// After a done report, each remaining shell must have started by then or have
+// an unknown start, and must be waiting, stalled or moved by a foreground timeout.
+// Daemons never count as leftover shells and can run alongside them.
 func backgroundLeftOver(c proto.Session, reportedDone bool, reportAt time.Time) bool {
 	if c.State == proto.StateWorking && !c.BackgroundWorking {
 		return false
@@ -254,18 +255,23 @@ func backgroundLeftOver(c proto.Session, reportedDone bool, reportAt time.Time) 
 	if backgroundStalledShellOnly(c) {
 		return true
 	}
-	if !reportedDone || len(c.Background) == 0 || backgroundIsWork(c) {
+	if !reportedDone || backgroundIsWork(c) {
 		return false
 	}
-	return !slices.ContainsFunc(c.Background, func(b proto.BackgroundTask) bool {
+	leftOver := false
+	for b := range c.BlockingBackground() {
 		if b.Kind != proto.BackgroundTaskKindShell {
-			return true
+			return false
 		}
 		if !reportAt.IsZero() && !b.StartedAt.IsZero() && b.StartedAt.After(reportAt) {
-			return true
+			return false
 		}
-		return !b.MovedFromForeground && !c.BackgroundWaiting && c.BackgroundStalledSince == 0
-	})
+		if !b.MovedFromForeground && !c.BackgroundWaiting && c.BackgroundStalledSince == 0 {
+			return false
+		}
+		leftOver = true
+	}
+	return leftOver
 }
 
 // taskReportedDone: agent c reported task t done (report_to_supervisor kind done) in the round under way, after the

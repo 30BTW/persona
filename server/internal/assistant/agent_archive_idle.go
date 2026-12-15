@@ -199,7 +199,7 @@ func liveIdleFingerprintOf(connected time.Time, s proto.Session) liveIdleFingerp
 		actAt:     actAt,
 		pendingIx: s.PendingInteractions,
 		queuedLen: len(s.Queued),
-		bgLen:     len(s.Background),
+		bgLen:     s.BlockingBackgroundCount(),
 		subRun:    subRun,
 		wfRun:     wfRun,
 		hasLoop:   s.Loop != nil,
