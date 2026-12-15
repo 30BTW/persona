@@ -8,7 +8,10 @@ func RenderCompactInstructions(language string) string {
 // RecoveryEntry keeps a source reference and its exact text together under one byte budget.
 type RecoveryEntry struct{ Source, Text string }
 type CompactRecovery struct {
-	Language, ID                  string
+	WaitCount                     int // Before fitting entries, so truncation never implies an empty ledger.
+	Language, ID, About, Unknown  string
+	Waits, Active, Legacy         []RecoveryEntry
+	More                          [7]int
 	State, Rules, Decisions, Pins []RecoveryEntry
 }
 

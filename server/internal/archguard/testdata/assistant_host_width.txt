@@ -114,3 +114,4 @@ questionreads         1    # embeds platform.Base, platform.Routes
 askround              0    # embeds platform.Base
 savedplaces           0    # embeds platform.Base, platform.Routes
 settings              0    # embeds labsHost, tierHost, toolHost, approvalHost
+matter/truth          1    # embeds nothing

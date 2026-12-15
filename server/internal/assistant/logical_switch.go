@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
+	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistant/undeliveredbg"
@@ -886,7 +887,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 				if err != nil {
 					return err
 				}
-				h.OpenTodos = s.handoffOpenTodos(ctx, c.SessionID)
+				h.OpenTodos = s.segmentTodos(ctx, c.SessionID, c.MachineID, h.Summary)
 				if s.settings(ctx).workGuideOn() {
 					h.WorkflowProtocols = segmentrotate.FormatWorkflowProtocols([]string{segmentrotate.DefaultWorkGuideProtocolSummary(string(s.lang(ctx)))})
 				}
@@ -1549,42 +1550,47 @@ func logicalHandoffTurn(item proto.Item) (prompts.HandoffTurn, bool, bool) {
 }
 
 func (s *Service) handoffOpenTodos(ctx context.Context, sid string) string {
+	return s.segmentTodos(ctx, sid, s.settings(ctx).MachineID, "")
+}
+
+func (s *Service) segmentTodos(ctx context.Context, sid, machine, summary string) string {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	if sid == "" || s.ensureTodosLoaded(ctx) != nil {
 		return ""
 	}
-	var ptrs []segmentrotate.OpenTodoPointer
+	var todos []Todo
+	hidden := s.privateSeats(ctx, sid)
 	s.todos.mu.RLock()
 	for _, t := range s.todos.todos {
-		if t.DoneAt != nil || t.CancelledAt != nil {
-			continue
-		}
 		sup := ""
 		if t.Supervision != nil {
 			sup = t.Supervision.Supervisor
 		}
-		if sid != sup && sid != t.Origin && sid != t.DirectionID && sid != t.ConversationID {
-			continue
+		if !hidden[sup] && !hidden[t.Origin] && !hidden[t.DirectionID] && !hidden[t.ConversationID] && truth.InScope(sid, sup, t.Origin, t.DirectionID, t.ConversationID) {
+			todos = append(todos, copyTodoLocked(t))
 		}
-		status := string(t.Phase)
-		if status == "" && t.Supervision != nil {
-			status = t.Supervision.State
-		}
-		blocker := ""
-		switch {
-		case t.WaitState != nil:
-			blocker = cmp.Or(t.WaitState.Reason, t.WaitState.Target.Summary, t.WaitState.Target.Ref, string(t.WaitState.WaitingOn))
-		case t.Supervision != nil && t.Supervision.Parked != nil:
-			blocker = cmp.Or(t.Supervision.Parked.Reason, t.Supervision.Parked.WaitingOn)
-		case t.WaitingOn != "" || t.WaitingKind != "":
-			blocker = cmp.Or(t.WaitingOn, t.WaitingKind)
-		}
-		at := t.UpdatedAt
-		if at.IsZero() {
-			at = t.CreatedAt
-		}
-		ptrs = append(ptrs, segmentrotate.NewOpenTodoPointer(t.ID, t.Title, cmp.Or(status, t.Stage, "open"), blocker, at))
 	}
 	s.todos.mu.RUnlock()
+	waits := truth.Read(ctx, waitHost{s, todos, machine, sid, nil, hidden})
+	waits.AuditSummary(summary, s.logf)
+	var ptrs []segmentrotate.OpenTodoPointer
+	for _, t := range todos {
+		if t.DoneAt != nil || t.CancelledAt != nil {
+			continue
+		}
+		phase := string(t.Phase)
+		if phase == "" && t.Supervision != nil {
+			phase = t.Supervision.State
+		}
+		item := truth.NewHandoff(t.ID, t.Title, phase, t.Stage, t.UpdatedAt, t.CreatedAt)
+		item.Wait(cmp.Or(t.WaitingOn, t.WaitingKind), "")
+		if v := t.Supervision; v != nil && v.Parked != nil {
+			item.Wait(v.Parked.WaitingOn, v.Parked.Reason)
+		}
+		item.Runtime(t.WaitState)
+		ptrs = append(ptrs, truth.Pointer(waits, item, segmentrotate.NewOpenTodoPointer))
+	}
 	return segmentrotate.FormatOpenTodoPointers(string(s.lang(ctx)), ptrs)
 }
 
