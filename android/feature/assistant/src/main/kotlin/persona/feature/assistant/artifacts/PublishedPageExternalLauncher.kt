@@ -138,3 +138,14 @@ internal fun publishedPageErrorMessage(context: Context, error: Throwable): Stri
         context.getString(DesignR.string.designsystem_web_publishing_error_not_revoked)
     else -> artifactApiErrorMessage(context, error)
 }
+
+/**
+ * Maps JSON export failures consistently across the Page Data sheet and the permanent-delete dialog:
+ * Hub/API failures use localized [publishedPageErrorMessage], while local document write failures fall
+ * back to the localized export-failed message instead of leaking raw English IOException text.
+ */
+internal fun publishedPageExportErrorMessage(context: Context, error: Throwable): String = when (error) {
+    is ArtifactsApiException,
+    is persona.core.contracts.api.HubCodedFailure -> publishedPageErrorMessage(context, error)
+    else -> context.getString(DesignR.string.designsystem_web_publishing_state_export_failed)
+}

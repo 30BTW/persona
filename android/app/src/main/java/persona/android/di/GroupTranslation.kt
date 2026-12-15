@@ -243,6 +243,40 @@ internal fun ArtifactsApi.inGroup(names: GroupNames): ArtifactsApi {
         override suspend fun declineDraft(draftId: String, expectedRevision: Long) =
             translateDraft(source.declineDraft(draftId, expectedRevision))
         override suspend fun mintOwnerSession(artifactId: String) = source.mintOwnerSession(artifactId)
+        override suspend fun revokeAllOwnerSessions(): ArtifactOwnerSessionsRevokeAllResponse =
+            source.revokeAllOwnerSessions()
+        override suspend fun permanentDeleteArtifact(
+            id: String,
+            expectedRevision: Long,
+        ): ArtifactPermanentDeleteResponse = source.permanentDeleteArtifact(id, expectedRevision)
+        override suspend fun listArtifactState(
+            id: String,
+            scope: ArtifactStateScope,
+            prefix: String?,
+            limit: Int?,
+            cursor: String?,
+            includeValues: Boolean,
+        ): ArtifactStateListResponse =
+            source.listArtifactState(id, scope, prefix, limit, cursor, includeValues)
+        override suspend fun getArtifactStateItem(
+            id: String,
+            scope: ArtifactStateScope,
+            key: String,
+        ): ArtifactStateItem = source.getArtifactStateItem(id, scope, key)
+        override suspend fun deleteArtifactStateItem(
+            id: String,
+            scope: ArtifactStateScope,
+            key: String,
+            ifMatchRevision: Long?,
+        ): Boolean = source.deleteArtifactStateItem(id, scope, key, ifMatchRevision)
+        override suspend fun clearArtifactState(
+            id: String,
+            scope: ArtifactStateScopeTarget,
+        ): Int = source.clearArtifactState(id, scope)
+        override suspend fun exportArtifactState(
+            id: String,
+            scope: ArtifactStateScopeTarget,
+        ): ArtifactStateExportResult = source.exportArtifactState(id, scope)
     }
 }
 

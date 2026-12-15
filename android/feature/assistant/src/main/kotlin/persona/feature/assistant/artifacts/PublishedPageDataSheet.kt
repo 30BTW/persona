@@ -91,6 +91,7 @@ internal fun PublishedPageDataSheet(
     artifact: Artifact,
     onArtifactUpdated: (Artifact) -> Unit,
     onUsageChanged: (artifactId: String, stateBytes: Long, stateKeyCount: Int, locked: Boolean) -> Unit,
+    onRefreshArtifacts: suspend () -> Unit = {},
     onExportJson: suspend (ArtifactStateExportResult) -> Boolean,
     onDismiss: () -> Unit,
 ) {
@@ -100,6 +101,7 @@ internal fun PublishedPageDataSheet(
             initialArtifact = artifact,
             onArtifactUpdated = onArtifactUpdated,
             onUsageChanged = onUsageChanged,
+            onRevisionConflict = onRefreshArtifacts,
         )
     }
     LaunchedEffect(artifact) {
@@ -125,6 +127,7 @@ internal fun PublishedPageDataSheet(
         },
         onLoadMore = { store.load(append = true) },
         onInspectItem = { item -> store.inspectItem(item) },
+        onRetryInspect = { store.retryInspect() },
         onDismissInspector = store::dismissInspector,
         onDeleteItem = { item ->
             val _ = store.deleteItem(item)
@@ -148,6 +151,7 @@ internal fun PublishedPageDataSheetContent(
     onPrefixChange: (String) -> Unit,
     onLoadMore: suspend () -> Unit,
     onInspectItem: suspend (ArtifactStateItem) -> Unit,
+    onRetryInspect: suspend () -> Unit = {},
     onDismissInspector: () -> Unit,
     onDeleteItem: suspend (ArtifactStateItem) -> Unit,
     onToggleLock: suspend (Boolean) -> Artifact,
@@ -171,7 +175,6 @@ internal fun PublishedPageDataSheetContent(
     val keyDeletedToast = stringResource(DesignR.string.designsystem_web_publishing_state_key_deleted_toast)
     val clearedToast = stringResource(DesignR.string.designsystem_web_publishing_state_cleared_toast)
     val exportedToast = stringResource(DesignR.string.designsystem_web_publishing_state_exported_toast)
-    val exportFailedText = stringResource(DesignR.string.designsystem_web_publishing_state_export_failed)
     val jsonCopiedToast = stringResource(DesignR.string.designsystem_web_publishing_state_json_copied)
     val pageTitle = state.artifact.title.ifBlank {
         stringResource(DesignR.string.designsystem_web_publishing_untitled_page)
@@ -250,7 +253,7 @@ internal fun PublishedPageDataSheetContent(
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Exception) {
-                                val message = error.message?.takeIf(String::isNotBlank) ?: exportFailedText
+                                val message = publishedPageExportErrorMessage(context, error)
                                 actionError = message
                                 feedback?.notice(message, FeedbackStyle.Error)
                             }
@@ -285,21 +288,31 @@ internal fun PublishedPageDataSheetContent(
                 onPrefixChange = onPrefixChange,
             )
 
-            val visibleError = actionError ?: state.error
+            val localizedLoadError = state.loadError?.let { publishedPageErrorMessage(context, it) } ?: state.error
+            val visibleError = actionError ?: localizedLoadError
             visibleError?.let { message ->
                 JNotice(
                     text = message,
                     status = Status.Offline,
                     icon = PersonaIcons.error,
-                    actionLabel = if (state.error != null) stringResource(DesignR.string.designsystem_web_publishing_retry) else null,
-                    onAction = if (state.error != null) ({ scope.launch { onRetry() } }) else null,
+                    actionLabel = if (localizedLoadError != null) stringResource(DesignR.string.designsystem_web_publishing_retry) else null,
+                    onAction = if (localizedLoadError != null) {
+                        {
+                            scope.launch {
+                                actionError = null
+                                onRetry()
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     modifier = Modifier.testTag("page-data-error"),
                 )
             }
 
             when {
                 state.loading -> JLoading()
-                state.items.isEmpty() -> {
+                state.items.isEmpty() && localizedLoadError == null -> {
                     val hasPrefix = state.appliedPrefix.isNotEmpty()
                     JEmptyState(
                         title = stringResource(
@@ -311,7 +324,7 @@ internal fun PublishedPageDataSheetContent(
                         modifier = Modifier.testTag("page-data-empty"),
                     )
                 }
-                else -> {
+                state.items.isNotEmpty() -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -358,12 +371,15 @@ internal fun PublishedPageDataSheetContent(
         val item = state.selectedItemDetail
             ?: state.items.firstOrNull { it.key == state.selectedItemKey }
         if (item != null) {
+            val localizedDetailError = state.detailLoadError?.let { publishedPageErrorMessage(context, it) }
+                ?: state.detailError
             ArtifactStateValueSheet(
                 item = item,
                 loading = state.detailLoading,
-                error = state.detailError,
+                error = localizedDetailError,
                 deleting = state.deletingKey == item.key,
                 onCopyJson = { formatted -> copy(formatted, jsonCopiedToast) },
+                onRetry = { scope.launch { onRetryInspect() } },
                 onRequestDelete = { confirmingDeleteItem = item },
                 onDismiss = onDismissInspector,
             )
@@ -669,6 +685,7 @@ internal fun ArtifactStateValueSheet(
     error: String?,
     deleting: Boolean,
     onCopyJson: (String) -> Unit,
+    onRetry: () -> Unit = {},
     onRequestDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -716,7 +733,14 @@ internal fun ArtifactStateValueSheet(
 
             when {
                 loading -> JLoading()
-                error != null -> JNotice(text = error, status = Status.Offline, icon = PersonaIcons.error)
+                error != null -> JNotice(
+                    text = error,
+                    status = Status.Offline,
+                    icon = PersonaIcons.error,
+                    actionLabel = stringResource(DesignR.string.designsystem_web_publishing_retry),
+                    onAction = onRetry,
+                    modifier = Modifier.testTag("page-data-viewer-error"),
+                )
                 else -> {
                     Column(
                         modifier = Modifier

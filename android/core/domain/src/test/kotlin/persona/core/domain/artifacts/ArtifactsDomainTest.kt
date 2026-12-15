@@ -1,12 +1,14 @@
 package persona.core.domain.artifacts
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -582,6 +584,120 @@ class ArtifactsDomainTest {
     }
 
     @Test
+    fun pageDataStoreRetriesFailedInspectAndNotifiesOnLockRevisionConflict() = runBlocking {
+        val art = Artifact(
+            artifactId = "art_retry",
+            title = "Notes",
+            status = ArtifactStatus.Active,
+            revision = 2,
+            stateBytes = 20,
+            stateKeyCount = 1,
+        )
+        val fake = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            artifacts = mutableListOf(art),
+        )
+        fake.stateByScope[ArtifactStateScope.Mine] = mutableListOf(
+            ArtifactStateItem(
+                key = "k/1",
+                scope = ArtifactStateScope.Mine,
+                value = Json.parseToJsonElement("""{"ok":true}"""),
+                rev = 1,
+                bytes = 11,
+                updatedBy = ArtifactStateWriter.OwnerPage,
+            ),
+        )
+        fake.failNextGetStateItem = java.io.IOException("transient timeout")
+        var revisionConflictNotified = 0
+        val store = ArtifactPageDataStore(
+            api = fake,
+            initialArtifact = art,
+            onRevisionConflict = { revisionConflictNotified++ },
+        )
+        store.load()
+
+        // First inspect fails and preserves loadError; retryInspect succeeds and clears error.
+        store.inspectItem(store.state.value.items.single())
+        assertTrue(store.state.value.detailLoadError is java.io.IOException)
+        assertNull(store.state.value.selectedItemDetail?.value)
+
+        store.retryInspect()
+        assertNull(store.state.value.detailLoadError)
+        assertNull(store.state.value.detailError)
+        assertEquals("{\"ok\":true}", store.state.value.selectedItemDetail?.value.toString())
+
+        // Lock revision conflict notifies parent callback so stale Artifact.revision refreshes.
+        fake.failNextUpdateWithRevisionConflict = true
+        try {
+            store.toggleLock(true)
+            fail("Expected revision_conflict")
+        } catch (ex: ArtifactsApiException) {
+            assertTrue(ex.isRevisionConflict)
+        }
+        assertEquals(1, revisionConflictNotified)
+    }
+
+    @Test
+    fun staleDetailFetchCannotOverwriteNewerCachedSelection() = runBlocking {
+        val art = Artifact(artifactId = "art_race", title = "Race Test", status = ArtifactStatus.Active, revision = 1)
+        val itemA = ArtifactStateItem(
+            key = "key/a",
+            scope = ArtifactStateScope.Mine,
+            value = Json.parseToJsonElement("""{"from":"A"}"""),
+            rev = 1,
+            bytes = 12,
+            updatedBy = ArtifactStateWriter.OwnerPage,
+        )
+        val itemB = ArtifactStateItem(
+            key = "key/b",
+            scope = ArtifactStateScope.Mine,
+            value = Json.parseToJsonElement("""{"from":"B"}"""),
+            rev = 1,
+            bytes = 12,
+            updatedBy = ArtifactStateWriter.Assistant,
+        )
+        val fake = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            artifacts = mutableListOf(art),
+        )
+        fake.stateByScope[ArtifactStateScope.Mine] = mutableListOf(itemA, itemB)
+        val store = ArtifactPageDataStore(api = fake, initialArtifact = art)
+        store.load()
+
+        // Prime cache for key/b first, then dismiss.
+        store.inspectItem(store.state.value.items.first { it.key == "key/b" })
+        assertEquals("{\"from\":\"B\"}", store.state.value.selectedItemDetail?.value.toString())
+        store.dismissInspector()
+
+        // Start a slow fetch for key/a, then immediately select the cached key/b before key/a returns.
+        val gateA = CompletableDeferred<Unit>()
+        val startedA = CompletableDeferred<Unit>()
+        fake.onBeforeGetStateItem = { key ->
+            if (key == "key/a") {
+                val _ = startedA.complete(Unit)
+                gateA.await()
+            }
+        }
+        val jobA = launch {
+            store.inspectItem(store.state.value.items.first { it.key == "key/a" })
+        }
+        startedA.await()
+
+        // Select cached key/b while key/a is still in flight.
+        store.inspectItem(store.state.value.items.first { it.key == "key/b" })
+        assertEquals("key/b", store.state.value.selectedItemKey)
+        assertEquals("{\"from\":\"B\"}", store.state.value.selectedItemDetail?.value.toString())
+
+        // Complete the stale key/a fetch and verify key/b stays displayed.
+        val _ = gateA.complete(Unit)
+        jobA.join()
+        assertEquals("key/b", store.state.value.selectedItemKey)
+        assertEquals("key/b", store.state.value.selectedItemDetail?.key)
+        assertEquals("{\"from\":\"B\"}", store.state.value.selectedItemDetail?.value.toString())
+        assertFalse(store.state.value.detailLoading)
+    }
+
+    @Test
     fun presentationHelpersFormatJsonQuotasAndGuestSummaries() {
         assertTrue(isValidArtifactStatePrefix(""))
         assertTrue(isValidArtifactStatePrefix("notes/2026:a_b-c.d"))
@@ -645,6 +761,9 @@ class ArtifactsDomainTest {
         var ownerSessionCalls: Int = 0
         var revokeAllCalls: Int = 0
         var getStateItemCalls: Int = 0
+        var failNextGetStateItem: Throwable? = null
+        var onBeforeGetStateItem: (suspend (String) -> Unit)? = null
+        var failNextUpdateWithRevisionConflict: Boolean = false
         var failNextReuseWithNotFound: Boolean = false
         var declineFailure: Throwable? = null
         private var nextDraftSeq = 0
@@ -662,6 +781,10 @@ class ArtifactsDomainTest {
             ArtifactPreviewTokenResponse("https://pages.example.com/p/$id/")
 
         override suspend fun updateArtifact(id: String, patch: ArtifactUpdateRequest): Artifact {
+            if (failNextUpdateWithRevisionConflict) {
+                failNextUpdateWithRevisionConflict = false
+                throw ArtifactsApiException("revision_conflict", "Stale revision", 409)
+            }
             val current = artifacts.first { it.artifactId == id }
             val updated = current.copy(
                 revision = current.revision + 1,
@@ -863,6 +986,11 @@ class ArtifactsDomainTest {
             key: String,
         ): ArtifactStateItem {
             getStateItemCalls++
+            onBeforeGetStateItem?.invoke(key)
+            failNextGetStateItem?.let {
+                failNextGetStateItem = null
+                throw it
+            }
             return stateByScope[scope].orEmpty().first { it.key == key }
         }
 

@@ -230,19 +230,33 @@ internal fun PublishedPagesScreenContent(
                 shareExportedJsonViaFileProvider(context, export)
             }
         }
+        val previous = pendingExportDeferred
+        if (previous != null && !previous.isCompleted) {
+            val _ = previous.complete(false)
+        }
         val deferred = CompletableDeferred<Boolean>()
         pendingExportPayload = export
         pendingExportDeferred = deferred
-        try {
-            launcher.launch(sanitizeExportFileName(export.filename))
-        } catch (_: ActivityNotFoundException) {
-            pendingExportPayload = null
-            pendingExportDeferred = null
-            return withContext(Dispatchers.IO) {
-                shareExportedJsonViaFileProvider(context, export)
+        return try {
+            try {
+                launcher.launch(sanitizeExportFileName(export.filename))
+            } catch (_: ActivityNotFoundException) {
+                if (pendingExportDeferred === deferred) {
+                    pendingExportPayload = null
+                    pendingExportDeferred = null
+                }
+                val _ = deferred.complete(false)
+                return withContext(Dispatchers.IO) {
+                    shareExportedJsonViaFileProvider(context, export)
+                }
+            }
+            deferred.await()
+        } finally {
+            if (pendingExportDeferred === deferred) {
+                pendingExportPayload = null
+                pendingExportDeferred = null
             }
         }
-        return deferred.await()
     }
 
     fun launchAction(block: suspend () -> Unit) {
@@ -596,7 +610,7 @@ internal fun PublishedPagesScreenContent(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        deleteError = publishedPageErrorMessage(context, error)
+                        deleteError = publishedPageExportErrorMessage(context, error)
                     } finally {
                         deleteExportBusy = false
                     }
@@ -765,6 +779,7 @@ private fun PublishedPagesOverlays(
             artifact = target,
             onArtifactUpdated = store::syncArtifact,
             onUsageChanged = store::updateArtifactStateSummary,
+            onRefreshArtifacts = { store.load(isRefresh = true) },
             onExportJson = onExportJson,
             onDismiss = onDismissData,
         )

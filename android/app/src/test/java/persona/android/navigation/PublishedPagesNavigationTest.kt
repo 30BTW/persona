@@ -16,7 +16,14 @@ import persona.core.contracts.ArtifactLinkResponse
 import persona.core.contracts.ArtifactListResponse
 import persona.core.contracts.ArtifactNetworkLevel
 import persona.core.contracts.ArtifactOwnerSessionResponse
+import persona.core.contracts.ArtifactOwnerSessionsRevokeAllResponse
+import persona.core.contracts.ArtifactPermanentDeleteResponse
 import persona.core.contracts.ArtifactPreviewTokenResponse
+import persona.core.contracts.ArtifactStateExportResult
+import persona.core.contracts.ArtifactStateItem
+import persona.core.contracts.ArtifactStateListResponse
+import persona.core.contracts.ArtifactStateScope
+import persona.core.contracts.ArtifactStateScopeTarget
 import persona.core.contracts.ArtifactUpdateRequest
 import persona.core.contracts.ArtifactVersion
 import persona.core.contracts.api.ArtifactsApi
@@ -78,6 +85,36 @@ class PublishedPagesNavigationTest {
             override suspend fun declineDraft(draftId: String, expectedRevision: Long) =
                 ArtifactDraft(draftId = draftId, sourceMachineId = "mac_1")
             override suspend fun mintOwnerSession(artifactId: String) = ArtifactOwnerSessionResponse()
+            override suspend fun revokeAllOwnerSessions() = ArtifactOwnerSessionsRevokeAllResponse(revoked = 3L)
+            override suspend fun permanentDeleteArtifact(id: String, expectedRevision: Long) =
+                ArtifactPermanentDeleteResponse(artifactId = id, deleted = true, auditId = "aud_$expectedRevision")
+            override suspend fun listArtifactState(
+                id: String,
+                scope: ArtifactStateScope,
+                prefix: String?,
+                limit: Int?,
+                cursor: String?,
+                includeValues: Boolean,
+            ) = ArtifactStateListResponse(
+                items = listOf(ArtifactStateItem(key = "${prefix.orEmpty()}k1", scope = scope, rev = 2L)),
+                nextCursor = if (includeValues) "cur_vals" else cursor,
+                locked = true,
+            )
+            override suspend fun getArtifactStateItem(id: String, scope: ArtifactStateScope, key: String) =
+                ArtifactStateItem(key = key, scope = scope, rev = 4L)
+            override suspend fun deleteArtifactStateItem(
+                id: String,
+                scope: ArtifactStateScope,
+                key: String,
+                ifMatchRevision: Long?,
+            ) = id == "art_1" && scope == ArtifactStateScope.PublicRead && key == "k1" && ifMatchRevision == 4L
+            override suspend fun clearArtifactState(id: String, scope: ArtifactStateScopeTarget) =
+                if (id == "art_1" && scope == ArtifactStateScopeTarget.Mine) 5 else 0
+            override suspend fun exportArtifactState(id: String, scope: ArtifactStateScopeTarget) =
+                ArtifactStateExportResult(
+                    bytes = """{"id":"$id","scope":"${scope.wire}"}""".encodeToByteArray(),
+                    filename = "page-data-$id.json",
+                )
         }
 
         val grouped = raw.inGroup(GroupNames("grp2"))
@@ -85,5 +122,33 @@ class PublishedPagesNavigationTest {
         assertEquals("mac_1~grp2", art.sourceMachineId)
         assertEquals("mac_1~grp2", art.autoUpdateMachineId)
         assertEquals("mac_1~grp2", grouped.listDrafts().single().sourceMachineId)
+
+        // All 7 owner-session / permanent-delete / page-data endpoints forward transparently through inGroup(names).
+        assertEquals(3L, grouped.revokeAllOwnerSessions().revoked)
+        val deleted = grouped.permanentDeleteArtifact("art_1", expectedRevision = 7L)
+        assertTrue(deleted.deleted)
+        assertEquals("aud_7", deleted.auditId)
+
+        val listed = grouped.listArtifactState(
+            id = "art_1",
+            scope = ArtifactStateScope.GuestAppend,
+            prefix = "msg/",
+            limit = 20,
+            cursor = "c0",
+            includeValues = true,
+        )
+        assertTrue(listed.locked)
+        assertEquals("msg/k1", listed.items.single().key)
+        assertEquals(ArtifactStateScope.GuestAppend, listed.items.single().scope)
+        assertEquals("cur_vals", listed.nextCursor)
+
+        val item = grouped.getArtifactStateItem("art_1", ArtifactStateScope.PublicRead, "k1")
+        assertEquals(4L, item.rev)
+        assertTrue(grouped.deleteArtifactStateItem("art_1", ArtifactStateScope.PublicRead, "k1", ifMatchRevision = 4L))
+        assertEquals(5, grouped.clearArtifactState("art_1", ArtifactStateScopeTarget.Mine))
+
+        val exported = grouped.exportArtifactState("art_1", ArtifactStateScopeTarget.All)
+        assertEquals("page-data-art_1.json", exported.filename)
+        assertEquals("""{"id":"art_1","scope":"all"}""", exported.bytes.decodeToString())
     }
 }

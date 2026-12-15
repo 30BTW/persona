@@ -1116,6 +1116,76 @@ class PublishedPagesScreenTest {
     }
 
     @Test
+    fun pageDataViewerRetriesOnDetailErrorAndLocalizesExportErrorsAndHidesEmptyOnLoadError() {
+        val art = Artifact(
+            artifactId = "art_err",
+            title = "Tracker",
+            status = ArtifactStatus.Active,
+            revision = 1,
+            stateBytes = 32L,
+            stateKeyCount = 1,
+        )
+        val fakeApi = FakeAssistantArtifactsApi(artifacts = mutableListOf(art))
+        fakeApi.stateByArtifact["art_err"] = mutableMapOf(
+            ArtifactStateScope.Mine to mutableListOf(
+                ArtifactStateItem(
+                    key = "prefs/mode",
+                    scope = ArtifactStateScope.Mine,
+                    value = Json.parseToJsonElement("""{"theme":"dark"}"""),
+                    rev = 1,
+                    bytes = 16,
+                    updatedBy = ArtifactStateWriter.OwnerPage,
+                ),
+            ),
+        )
+        fakeApi.failNextListState = java.io.IOException("network dropped")
+        fakeApi.failNextGetStateItem = java.io.IOException("detail timeout")
+
+        rule.setContent {
+            val baseCtx = LocalContext.current
+            val zhCfg = Configuration(baseCtx.resources.configuration).apply { setLocale(Locale.SIMPLIFIED_CHINESE) }
+            val zhCtx = baseCtx.createConfigurationContext(zhCfg)
+            CompositionLocalProvider(
+                LocalContext provides zhCtx,
+                LocalConfiguration provides zhCfg,
+                LocalResources provides zhCtx.resources,
+            ) {
+                PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                    PublishedPageDataSheet(
+                        api = fakeApi,
+                        artifact = art,
+                        onArtifactUpdated = {},
+                        onUsageChanged = { _, _, _, _ -> },
+                        onExportJson = { throw java.io.IOException("raw english io message") },
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Initial load error shows retry notice without misleading empty state.
+        rule.onNodeWithTag("page-data-error").assertIsDisplayed()
+        rule.onNodeWithTag("page-data-empty").assertDoesNotExist()
+        rule.onNodeWithText("重试").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("page-data-key-row-prefs/mode").assertIsDisplayed()
+
+        // Local IO export error renders localized Chinese fallback instead of raw English IOException message.
+        rule.onNodeWithTag("page-data-export").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("未能保存导出的 JSON 文件。").assertIsDisplayed()
+
+        // Detail load failure offers Retry inside JSON viewer and succeeds on retry.
+        rule.onNodeWithTag("page-data-key-row-prefs/mode").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("page-data-viewer-error").assertIsDisplayed()
+        rule.onNode(hasText("重试") and hasAnyAncestor(hasTestTag("page-data-viewer-error"))).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("page-data-json-content").assertIsDisplayed()
+    }
+
+    @Test
     fun captureOwnerSignInAndPageData360dpShotsWhenRequested() {
         val outDirPath = (System.getenv("PERSONA_26634_SHOTS_DIR") ?: System.getProperty("PERSONA_26634_SHOTS_DIR"))
             ?.takeIf(String::isNotBlank) ?: return
@@ -1349,6 +1419,8 @@ class PublishedPagesScreenTest {
         var revokeAllCalls: Int = 0
         var statePageSize: Int = 50
         var overrideClaimUrl: String? = null
+        var failNextListState: Throwable? = null
+        var failNextGetStateItem: Throwable? = null
         private val mutableVersions = versions.toMutableList()
         private val pendingDrafts = mutableMapOf<String, ArtifactDraft>()
 
@@ -1519,6 +1591,10 @@ class PublishedPagesScreenTest {
             cursor: String?,
             includeValues: Boolean,
         ): ArtifactStateListResponse {
+            failNextListState?.let {
+                failNextListState = null
+                throw it
+            }
             val scopesMap = stateByArtifact[id].orEmpty()
             val allInScope = scopesMap[scope].orEmpty()
                 .sortedBy { it.key }
@@ -1555,7 +1631,13 @@ class PublishedPagesScreenTest {
             id: String,
             scope: ArtifactStateScope,
             key: String,
-        ): ArtifactStateItem = stateByArtifact[id].orEmpty()[scope].orEmpty().first { it.key == key }
+        ): ArtifactStateItem {
+            failNextGetStateItem?.let {
+                failNextGetStateItem = null
+                throw it
+            }
+            return stateByArtifact[id].orEmpty()[scope].orEmpty().first { it.key == key }
+        }
 
         override suspend fun deleteArtifactStateItem(
             id: String,
