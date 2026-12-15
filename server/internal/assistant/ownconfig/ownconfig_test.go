@@ -3,6 +3,7 @@ package ownconfig
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -153,6 +154,36 @@ func TestOwnConfigSupervisionBatchRange(t *testing.T) {
 		if err != nil || c.Assistant == nil || c.Assistant.SupervisionBatchMinutes == nil ||
 			*c.Assistant.SupervisionBatchMinutes != test.want {
 			t.Fatalf("valid supervision batch %s: %+v, %v", test.value, c.Assistant, err)
+		}
+	}
+}
+
+// assistant.info_tag_exit_timeout_seconds is parsed, range-checked and carried onto the hello placement.
+func TestOwnConfigInfoTagExitTimeout(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "manager.json")
+	write := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(`{"assistant":{"info_tag_exit_timeout_seconds":`+value+`}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, value := range []string{"0", "-1", "31", "100"} {
+		write(value)
+		if _, err := Read(file, maxBatch); err == nil {
+			t.Fatalf("accepted out-of-range info_tag_exit_timeout_seconds %s", value)
+		}
+	}
+	for _, value := range []string{"1", "8", "30"} {
+		write(value)
+		want, _ := strconv.Atoi(value)
+		c, err := Read(file, maxBatch)
+		if err != nil || c.Assistant == nil || c.Assistant.InfoTagExitTimeoutSeconds == nil ||
+			*c.Assistant.InfoTagExitTimeoutSeconds != want {
+			t.Fatalf("valid info_tag_exit_timeout_seconds %s: %+v, %v", value, c.Assistant, err)
+		}
+		h := c.Over(assistantwire.Hello{})
+		if h.Assistant.InfoTagExitTimeoutSeconds == nil || *h.Assistant.InfoTagExitTimeoutSeconds != want {
+			t.Fatalf("Over dropped info_tag_exit_timeout_seconds %s: %+v", value, h.Assistant.InfoTagExitTimeoutSeconds)
 		}
 	}
 }

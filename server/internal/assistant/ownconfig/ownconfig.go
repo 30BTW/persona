@@ -25,6 +25,16 @@ import (
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
 
+// InfoTagExitTimeoutMinSeconds/MaxSeconds bound assistant.info_tag_exit_timeout_seconds. The minimum is one second:
+// zero would make the synchronous outbound tag a no-budget call, which cannot be the intended pin. The maximum stays
+// below the background turn budget (infotag.turnTimeout, 60s), so Latest still treats an exit budget as the short
+// attempt; it may nevertheless cross ai.MinNormalTimeoutBudget (10s), in which case a deadline is counted as a normal
+// failure rather than timeout_fallback (documented on the wire field).
+const (
+	InfoTagExitTimeoutMinSeconds = 1
+	InfoTagExitTimeoutMaxSeconds = 30
+)
+
 // defaultTrueBool decodes an optional JSON boolean that defaults to true when omitted or null.
 type defaultTrueBool struct {
 	set bool
@@ -64,6 +74,7 @@ type Config struct {
 		TaskExecutionWaitSeconds      *int                        `json:"task_execution_wait_seconds"`
 		TaskExecutionLegacyFallback   *bool                       `json:"task_execution_legacy_fallback"`
 		NodeUpdateHandoffGraceSeconds *int                        `json:"node_update_handoff_grace_seconds"`
+		InfoTagExitTimeoutSeconds     *int                        `json:"info_tag_exit_timeout_seconds"`
 		ClosedWorktreeTTLHours        *int                        `json:"closed_worktree_ttl_hours"`
 		AssistantRewindEnabled        defaultTrueBool             `json:"assistant_rewind_enabled"`
 		AutoMemory                    defaultTrueBool             `json:"auto_memory"`
@@ -154,7 +165,8 @@ func Read(file string, maxSupervisionBatchMinutes int) (Config, error) {
 		return c, nil
 	}
 	b, err := managerconf.Sections(file, "project_review", "assistant.assistant_rewind_enabled", "assistant.auto_memory", "assistant.command_gate", "assistant.auto_fresh_segment",
-		"assistant.closed_worktree_ttl_hours", "assistant.internal_fleet_autonomy", "assistant.sota_tool_surface", "assistant.write_boundary")
+		"assistant.closed_worktree_ttl_hours", "assistant.internal_fleet_autonomy", "assistant.sota_tool_surface", "assistant.write_boundary",
+		"assistant.info_tag_exit_timeout_seconds")
 	if err != nil {
 		if os.IsNotExist(err) {
 			return c, nil
@@ -182,6 +194,9 @@ func Read(file string, maxSupervisionBatchMinutes int) (Config, error) {
 		}
 		if a.NodeUpdateHandoffGraceSeconds != nil && (*a.NodeUpdateHandoffGraceSeconds < 0 || *a.NodeUpdateHandoffGraceSeconds > proto.MaxNodeUpdateHandoffGraceSeconds) {
 			return c, fmt.Errorf("assistant.node_update_handoff_grace_seconds must be between 0 and %d", proto.MaxNodeUpdateHandoffGraceSeconds)
+		}
+		if a.InfoTagExitTimeoutSeconds != nil && (*a.InfoTagExitTimeoutSeconds < InfoTagExitTimeoutMinSeconds || *a.InfoTagExitTimeoutSeconds > InfoTagExitTimeoutMaxSeconds) {
+			return c, fmt.Errorf("assistant.info_tag_exit_timeout_seconds must be between %d and %d", InfoTagExitTimeoutMinSeconds, InfoTagExitTimeoutMaxSeconds)
 		}
 		if a.ClosedWorktreeTTLHours != nil && (*a.ClosedWorktreeTTLHours < 0 || *a.ClosedWorktreeTTLHours > taskworkspace.MaxRetentionHours) {
 			return c, fmt.Errorf("assistant.closed_worktree_ttl_hours must be between 0 and %d", taskworkspace.MaxRetentionHours)
@@ -219,6 +234,9 @@ func (c Config) Over(h assistantwire.Hello) assistantwire.Hello {
 		}
 		if a.NodeUpdateHandoffGraceSeconds != nil {
 			h.Assistant.NodeUpdateHandoffGraceSeconds = a.NodeUpdateHandoffGraceSeconds
+		}
+		if a.InfoTagExitTimeoutSeconds != nil {
+			h.Assistant.InfoTagExitTimeoutSeconds = a.InfoTagExitTimeoutSeconds
 		}
 		if a.ClosedWorktreeTTLHours != nil {
 			h.Assistant.ClosedWorktreeTTLHours = a.ClosedWorktreeTTLHours

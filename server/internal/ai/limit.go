@@ -443,9 +443,9 @@ func (p *probeAnswer) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // MinNormalTimeoutBudget is the smallest remaining call deadline whose timeout counts as a
-// capacity or reliability failure rather than a best-effort fallback timeout (e.g.
-// three-second exit tagging). Ten seconds leaves room for setup on normal callers with
-// deadlines of thirty seconds or more.
+// capacity or reliability failure rather than a best-effort fallback timeout (e.g. the
+// short outbound info-tag budget, three seconds by default). Ten seconds leaves room for
+// setup on normal callers with deadlines of thirty seconds or more.
 const MinNormalTimeoutBudget = 10 * time.Second
 
 // ShortTimeoutBudget reports whether ctx carries a remaining deadline shorter than
