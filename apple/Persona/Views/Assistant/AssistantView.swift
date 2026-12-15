@@ -1940,7 +1940,21 @@ struct StarterComposer: View {
     /// The @ list's hardware keys, and the @word it was put away for (Escape, a swipe down; `MentionMenuKeys`).
     @State private var mentionKeys = MentionMenuKeys()
     @State private var selection: TextSelection?
-    @FocusState private var focused: Bool
+    @FocusState private var fieldFocused: Bool
+    #if os(iOS)
+    @State private var shellFocused = false
+    private var focused: Bool {
+        get { shell != nil ? shellFocused : fieldFocused }
+        nonmutating set {
+            if shell != nil { shellFocused = newValue } else { fieldFocused = newValue }
+        }
+    }
+    #else
+    private var focused: Bool {
+        get { fieldFocused }
+        nonmutating set { fieldFocused = newValue }
+    }
+    #endif
     @Environment(\.scenePhase) private var phase
     /// What it holds for the next message, kept by the app for the new conversation as a chat's draft is (#2626): the
     /// composer is built again with the whole tree when iOS snapshots the app in another width on its way to the
@@ -2084,7 +2098,7 @@ struct StarterComposer: View {
     /// The iPhone's tap on + in the shell's composer; nil on the iPad (its + is the menu) and for the input line.
     private var attachOpener: ((CGRect) -> Void)? {
         #if os(iOS)
-        shell == nil ? nil : attachPanel.opener(focused: $focused)
+        shell == nil ? nil : attachPanel.opener(focused: Binding(get: { focused }, set: { focused = $0 }))
         #else
         nil
         #endif
@@ -2250,7 +2264,14 @@ struct StarterComposer: View {
                 dialing
                     .transition(.opacity)
             } else if let shell {
-                ShellComposerBar(placeholder: placeholder ?? String(localized: "Ask \(model.assistantShownName)"), text: textBinding, selection: $selection, focused: $focused,
+                ShellComposerBar(placeholder: placeholder ?? String(localized: "Ask \(model.assistantShownName)"), text: textBinding, selection: $selection,
+                                 focused: {
+                                     #if os(iOS)
+                                     $shellFocused
+                                     #else
+                                     $fieldFocused
+                                     #endif
+                                 }(),
                                  canSend: canSend, hasAttachments: !images.isEmpty || !videos.items.isEmpty || !files.items.isEmpty || !quotes.isEmpty,
                                  voice: voiceEntry, voiceLabel: call.flatMap { model.voice?.starterIconLabel(group: $0.group) }, sendPaused: disabled,
                                  modesTitle: StarterModesMenu.title(modes: shell, launchers: starterModels.launchers, mainDefault: starterModels.mainDefault, model: model),
@@ -2299,7 +2320,7 @@ struct StarterComposer: View {
                     await starterModels.loadLists(machine, manager: starterManager, revision: model.assistantLauncherRequestRevision)
                 }
             } else {
-                ComposerRow(placeholder: placeholder ?? String(localized: "Ask \(model.assistantShownName)…"), text: textBinding, selection: $selection, focused: $focused, canSend: canSend,
+                ComposerRow(placeholder: placeholder ?? String(localized: "Ask \(model.assistantShownName)…"), text: textBinding, selection: $selection, focused: $fieldFocused, canSend: canSend,
                             send: submit, gate: gate, pasteImage: { add($0) }) {
                     attachments
                 }
@@ -2315,7 +2336,7 @@ struct StarterComposer: View {
         .onChange(of: mentionToken != nil) { _, open in
             if !open { mentionFilter = nil }
         }
-        .starterComposerKeyboard(model, request: uploadDest == nil && space == nil ? model.starterComposerFocus : nil, focused: $focused)
+        .starterComposerKeyboard(model, request: uploadDest == nil && space == nil ? model.starterComposerFocus : nil, focused: Binding(get: { focused }, set: { focused = $0 }))
         // The Photos library warmed off the main thread, as a conversation's composer does (#4250).
         .task { if attachOpener != nil { AttachLibrary.prewarm() } }
         .modifier(ComposerCaptureSheets(camera: $showCamera, module: $moduleSheet, scan: $showScan, pages: { addScan($0) }) { add($0) })
@@ -2513,7 +2534,7 @@ struct BeautifulStarterComposer: View {
             upload(urls)
         }
         #if os(iOS)
-        .starterComposerKeyboard(model, request: uploadDest == nil && space == nil ? model.starterComposerFocus : nil, focused: $focused)
+        .starterComposerKeyboard(model, request: uploadDest == nil && space == nil ? model.starterComposerFocus : nil, focused: Binding(get: { focused }, set: { focused = $0 }))
         #endif
         .onChange(of: picks) { _, items in
             Task {
@@ -2537,6 +2558,10 @@ struct BeautifulStarterComposer: View {
 private extension View {
     /// A widget may open the app before the field can become first responder. Keep the request through a tree swap.
     func starterComposerKeyboard(_ model: AppModel, request: UUID?, focused: FocusState<Bool>.Binding) -> some View {
+        starterComposerKeyboard(model, request: request, focused: Binding(get: { focused.wrappedValue }, set: { focused.wrappedValue = $0 }))
+    }
+
+    func starterComposerKeyboard(_ model: AppModel, request: UUID?, focused: Binding<Bool>) -> some View {
         tabActiveTask(id: request) {
             guard let request, model.assistantCurrent == nil, model.starterComposerFocus == request else { return }
             for _ in 0..<10 {

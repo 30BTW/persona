@@ -7815,7 +7815,21 @@ struct Composer: View, Equatable {
     /// sheet is gone (the page's confirmation is an alert, which can't show over it).
     @State private var showPermissions = false
     @State private var permissionsPick: String?
-    @FocusState private var focused: Bool
+    @FocusState private var fieldFocused: Bool
+    #if os(iOS)
+    @State private var shellFocused = false
+    private var focused: Bool {
+        get { usesShellComposer ? shellFocused : fieldFocused }
+        nonmutating set {
+            if usesShellComposer { shellFocused = newValue } else { fieldFocused = newValue }
+        }
+    }
+    #else
+    private var focused: Bool {
+        get { fieldFocused }
+        nonmutating set { fieldFocused = newValue }
+    }
+    #endif
     /// The model menu's "Other Model…" (#1644): a model ID typed by hand, through POST …/modes.
     @State private var typingModel = false
     #if canImport(PersonaAgentSwitch)
@@ -8494,7 +8508,14 @@ struct Composer: View, Equatable {
                 // The shell's composer (docs/apple/ios.md「New shell」), whatever the style: the assistant's and an agent's (#1091).
                 ShellComposerBar(placeholder: status.isActive ? String(localized: "Add a note (queued)")
                                      : (suggestion ?? (shellChat ? String(localized: "Ask \(model.assistantShownName)") : placeholder ?? String(localized: "Message Claude"))),
-                                 text: textBinding, selection: $selection, focused: $focused, canSend: canSend,
+                                 text: textBinding, selection: $selection,
+                                 focused: {
+                                     #if os(iOS)
+                                     $shellFocused
+                                     #else
+                                     $fieldFocused
+                                     #endif
+                                 }(), canSend: canSend,
                                  hasAttachments: hasAttachments,
                                  stop: status.isActive && session?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
                                  voice: voiceEntry,
@@ -8566,7 +8587,7 @@ struct Composer: View, Equatable {
                 // The BeautifulUI style's prompt bar; every other style keeps the original input line. Its direct
                 // model action opens the main chat's Change Model sheet, including on macOS (#6542).
                 PromptComposer(placeholder: status.isActive ? String(localized: "Add a note (queued)") : (suggestion ?? placeholder ?? String(localized: "Message Claude")),
-                               text: textBinding, selection: $selection, focused: $focused,
+                               text: textBinding, selection: $selection, focused: $fieldFocused,
                                hasAttachments: hasAttachments,
                                stop: status.isActive && model.session(key)?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
                                attach: PromptItems.attachments(camera: CameraPicker.isAvailable, modules: Modules.registry.composerActions)
@@ -8653,7 +8674,7 @@ struct Composer: View, Equatable {
                                })
             } else {
                 ComposerRow(placeholder: status.isActive ? String(localized: "Add a note (queued)") : (suggestion ?? placeholder ?? String(localized: "Message Claude")),
-                            text: textBinding, selection: $selection, focused: $focused, canSend: canSend,
+                            text: textBinding, selection: $selection, focused: $fieldFocused, canSend: canSend,
                             stop: status.isActive && model.session(key)?.canInterrupt == true ? { Task { await model.interrupt(key) } } : nil,
                             send: { deliverOrGate() }, quotes: contexts,
                             gate: gate, pasteImage: { add($0) }) {
@@ -8880,7 +8901,7 @@ struct Composer: View, Equatable {
     /// The iPhone's 「+」 opens the panel (iPad and Vision Pro keep the menu); the keyboard goes down as the sheet comes up.
     private var attachOpener: ((CGRect) -> Void)? {
         #if os(iOS)
-        attachPanel.opener(focused: $focused)
+        attachPanel.opener(focused: Binding(get: { focused }, set: { focused = $0 }))
         #else
         nil
         #endif

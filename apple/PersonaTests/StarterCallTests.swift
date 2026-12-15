@@ -542,7 +542,7 @@ struct StarterCallTests {
         var sent = 0
         func bar(paused: Bool) -> ShellComposerBar<EmptyView, NoModes, EmptyView> {
             ShellComposerBar(placeholder: "", text: .constant("Hi"), selection: .constant(nil),
-                             focused: FocusState<Bool>().projectedValue, canSend: true, sendPaused: paused,
+                             focused: .constant(false), canSend: true, sendPaused: paused,
                              send: { sent += 1 }, attach: { EmptyView() }, modes: { NoModes() }, top: { EmptyView() })
         }
         #expect(!bar(paused: true).sendDictated() && sent == 0, "held: nothing goes, the words stay")

@@ -1638,6 +1638,10 @@ extension AttachPanel {
     /// What the iPhone's 「+」 does on a tap (`ShellComposerBar.openAttach`), in a conversation and a new one alike; nil on
     /// the iPad, whose + is the menu. The composer's keyboard goes down as the sheet comes up.
     func opener(focused: FocusState<Bool>.Binding) -> ((CGRect) -> Void)? {
+        opener(focused: Binding(get: { focused.wrappedValue }, set: { focused.wrappedValue = $0 }))
+    }
+
+    func opener(focused: Binding<Bool>) -> ((CGRect) -> Void)? {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return nil }
         return { _ in
             focused.wrappedValue = false
