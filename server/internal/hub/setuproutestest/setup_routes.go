@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/onboarding"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/prefscope"
@@ -155,11 +156,95 @@ func CheckRoutes(t *testing.T, fixture Fixture) {
 	})
 
 	t.Run("capability matrix", func(t *testing.T) {
-		got := call(http.MethodGet, "/api/v1/assistant/capability-matrix", full, "")
-		var matrix assistantwire.CapabilityMatrix
-		if got.status != http.StatusOK || json.Unmarshal(got.body, &matrix) != nil || matrix.Version != assistantwire.CapabilityMatrixVersion ||
-			len(matrix.Capabilities) != 5 || got.header.Get("Cache-Control") != "no-store" {
-			t.Fatalf("matrix = %d %s, headers=%v", got.status, got.body, got.header)
+		readMatrix := func() assistantwire.CapabilityMatrix {
+			t.Helper()
+			got := call(http.MethodGet, "/api/v1/assistant/capability-matrix", full, "")
+			var matrix assistantwire.CapabilityMatrix
+			if got.status != http.StatusOK || json.Unmarshal(got.body, &matrix) != nil || matrix.Version != assistantwire.CapabilityMatrixVersion ||
+				len(matrix.Capabilities) != 5 || got.header.Get("Cache-Control") != "no-store" {
+				t.Fatalf("matrix = %d %s, headers=%v", got.status, got.body, got.header)
+			}
+			return matrix
+		}
+		rowOf := func(matrix assistantwire.CapabilityMatrix, id assistantwire.CapabilityMatrixID) assistantwire.CapabilityMatrixEntry {
+			t.Helper()
+			for _, entry := range matrix.Capabilities {
+				if entry.ID == id {
+					return entry
+				}
+			}
+			t.Fatalf("missing capability row %q in %+v", id, matrix.Capabilities)
+			return assistantwire.CapabilityMatrixEntry{}
+		}
+
+		initial := readMatrix()
+		if push := rowOf(initial, assistantwire.CapabilityMatrixPush); push.State != assistantwire.CapabilityMatrixDegraded ||
+			push.Code != assistantwire.CapabilityMatrixPushDisabled || push.Next != assistantwire.CapabilityMatrixEnablePush {
+			t.Fatalf("fresh hub push row = %+v, want degraded push_disabled/enable_push", push)
+		}
+		if model := rowOf(initial, assistantwire.CapabilityMatrixModel); model.State != assistantwire.CapabilityMatrixBlocked ||
+			model.Code != assistantwire.CapabilityMatrixNoModel {
+			t.Fatalf("unconfigured model row = %+v, want blocked no_model", model)
+		}
+
+		parentKey := models.ModelRecordKey(models.ModelCategoryID(models.PurposeMain))
+		if err := store.PutSetting(t.Context(), parentKey, models.ModelRecord{
+			Binding: assistantwire.ModelBinding{Provider: "launcher.codex"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if model := rowOf(readMatrix(), assistantwire.CapabilityMatrixModel); model.State != assistantwire.CapabilityMatrixOK {
+			t.Fatalf("inherited parent assistant model row = %+v, want ok", model)
+		}
+
+		type registration struct {
+			DeviceID   string `json:"device_id"`
+			Name       string `json:"name"`
+			Kind       string `json:"kind"`
+			APNSToken  string `json:"apns_token,omitempty"`
+			Topic      string `json:"topic,omitempty"`
+			PushKey    string `json:"push_key,omitempty"`
+			RelayURL   string `json:"relay_url,omitempty"`
+			RelayGrant string `json:"relay_grant,omitempty"`
+			RelayError string `json:"relay_error,omitempty"`
+		}
+		registrationBody := func(reg registration) string {
+			t.Helper()
+			raw, err := json.Marshal(reg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(raw)
+		}
+		phone := registration{DeviceID: "phone-setup", Name: "Phone", Kind: "iphone", Topic: "app.example"}
+		noRelay := phone
+		noRelay.APNSToken = "aa"
+		relayFailed := noRelay
+		relayFailed.RelayError = "403 topic not served"
+		for _, reg := range []struct {
+			name string
+			body registration
+		}{
+			{"no_token", phone},
+			{"no_relay", noRelay},
+			{"relay_failed", relayFailed},
+		} {
+			if res := call(http.MethodPost, "/api/v1/devices", full, registrationBody(reg.body)); res.status != http.StatusOK {
+				t.Fatalf("register %s = %d %s", reg.name, res.status, res.body)
+			}
+			if push := rowOf(readMatrix(), assistantwire.CapabilityMatrixPush); push.State != assistantwire.CapabilityMatrixDegraded ||
+				push.Code != assistantwire.CapabilityMatrixPushDisabled || push.Next != assistantwire.CapabilityMatrixEnablePush {
+				t.Fatalf("push row after %s = %+v, want degraded push_disabled/enable_push", reg.name, push)
+			}
+		}
+
+		relayed := noRelay
+		relayed.PushKey, relayed.RelayURL, relayed.RelayGrant = "pk", "https://relay.example/relay", "grant"
+		if res := call(http.MethodPost, "/api/v1/devices", full, registrationBody(relayed)); res.status != http.StatusOK {
+			t.Fatalf("register relayed = %d %s", res.status, res.body)
+		}
+		if push := rowOf(readMatrix(), assistantwire.CapabilityMatrixPush); push.State != assistantwire.CapabilityMatrixOK {
+			t.Fatalf("push row after valid relay = %+v, want ok", push)
 		}
 	})
 

@@ -43,9 +43,12 @@ func serveRoute(t *testing.T, handler http.HandlerFunc, method, pattern, body st
 func TestRoutesAreBoundAndSwitchesAreReversible(t *testing.T) {
 	base := platformtest.NewBase(t)
 	var appCalls atomic.Int32
-	base.HandleAppCalls(func(_ context.Context, _, _ string, _ any) (any, error) {
+	base.HandleAppCalls(func(_ context.Context, app, method string, _ any) (any, error) {
 		appCalls.Add(1)
-		return map[string]any{"channels": []any{}}, nil
+		if app == assistantwire.AppNotify && method == assistantwire.NotifyPushReady {
+			return assistantwire.NotifyPushReadyResult{Enabled: false}, nil
+		}
+		return testChannelList{}, nil
 	})
 	Routes(base, assistantwire.AssistantID, nil)
 	wantPatterns := []string{
@@ -102,7 +105,7 @@ func TestRoutesAreBoundAndSwitchesAreReversible(t *testing.T) {
 	if got := serveRoute(t, base.Route(assistantwire.RouteSettingsPrefScopeResolve), http.MethodPost, assistantwire.RouteSettingsPrefScopeResolve, prefBody, "full"); got.Code != http.StatusOK {
 		t.Fatalf("enabled preference scope = %d %s", got.Code, got.Body)
 	}
-	if got := serveRoute(t, base.Route(assistantwire.RouteCapabilityMatrix), http.MethodGet, assistantwire.RouteCapabilityMatrix, "", "full"); got.Code != http.StatusOK || appCalls.Load() != 1 {
+	if got := serveRoute(t, base.Route(assistantwire.RouteCapabilityMatrix), http.MethodGet, assistantwire.RouteCapabilityMatrix, "", "full"); got.Code != http.StatusOK || appCalls.Load() != 2 {
 		t.Fatalf("enabled matrix = %d %s, app calls = %d", got.Code, got.Body, appCalls.Load())
 	}
 	startBody := `{"device_id":"device-test","receipt_id":"receipt-start"}`
@@ -121,7 +124,7 @@ func TestRoutesAreBoundAndSwitchesAreReversible(t *testing.T) {
 	if got := serveRoute(t, base.Route(assistantwire.RouteSettingsPrefScopeResolve), http.MethodPost, assistantwire.RouteSettingsPrefScopeResolve, prefBody, "full"); got.Code != http.StatusNotFound {
 		t.Fatalf("re-disabled preference scope = %d", got.Code)
 	}
-	if got := serveRoute(t, base.Route(assistantwire.RouteCapabilityMatrix), http.MethodGet, assistantwire.RouteCapabilityMatrix, "", "full"); got.Code != http.StatusNotFound || appCalls.Load() != 1 {
+	if got := serveRoute(t, base.Route(assistantwire.RouteCapabilityMatrix), http.MethodGet, assistantwire.RouteCapabilityMatrix, "", "full"); got.Code != http.StatusNotFound || appCalls.Load() != 2 {
 		t.Fatalf("re-disabled matrix = %d, app calls = %d", got.Code, appCalls.Load())
 	}
 	if err := store.PutSetting(t.Context(), onboarding.FeatureSetting, false); err != nil {
