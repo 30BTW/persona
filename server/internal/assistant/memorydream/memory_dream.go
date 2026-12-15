@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols"
+	"github.com/nwverse/persona/server/internal/assistant/memoryquality"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -260,6 +262,8 @@ func (c *Component) memoryDreamOutcome(ctx context.Context, run Run) (memoryDrea
 // Routes registers the memory dreaming's review routes: the runs' status and undo, and the proposals' list, approval
 // and rejection.
 func (c *Component) Routes() {
+	memorycontrols.Serve(c.host)
+	memoryquality.Serve(c.host.Handle)
 	Serve(c.host.Handle, requestrole.Full, c.writeMemoryDreamStatus, func(ctx context.Context, id string) (assistantwire.MemoryDreamUndo, error) {
 		if c.host.Hello(ctx).Assistant.Standby {
 			return "", ErrUnavailable

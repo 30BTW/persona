@@ -297,6 +297,8 @@ machines.read        GET /api/v1/assistant/machine-resources
 -                    GET /api/v1/assistant/memory
 -                    GET /api/v1/assistant/memory/dreams
 -                    GET /api/v1/assistant/memory/dreams/proposals
+-                    GET /api/v1/assistant/memory/quality-report
+-                    GET /api/v1/assistant/memory/settings
 -                    GET /api/v1/assistant/modules
 -                    GET /api/v1/assistant/north-star
 -                    GET /api/v1/assistant/notifications
@@ -1325,6 +1327,7 @@ assistant.dispatch_policy PUT /api/v1/assistant/dispatch-policy
 -                    PUT /api/v1/assistant/health/items
 -                    PUT /api/v1/assistant/history
 -                    PUT /api/v1/assistant/live-calls/{id}
+-                    PUT /api/v1/assistant/memory/settings
 -                    PUT /api/v1/assistant/memory/{name}
 -                    PUT /api/v1/assistant/modules
 tasks.schedule       PUT /api/v1/assistant/placement/machine-verdicts

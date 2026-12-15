@@ -3,23 +3,23 @@ package memrecall
 import (
 	"os"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols"
 )
 
 // envMemoryLab is declared once in cache_policy.go and shared by the
 // memory-lab gates.
 const envMemoryLabProjectAlias = "PERSONA_MEMORYLAB_PROJECT_ALIAS"
 
-// projectAliasResolutionEnabled keeps exact alias resolution behind two explicit
-// opt-ins. Every other value preserves the original project resolution path.
+// projectAliasResolutionEnabled resolves the saved owner control, or both legacy opt-ins when none is saved.
+// Every other legacy value preserves the original project resolution path.
 func projectAliasResolutionEnabled() bool {
 	return projectAliasEnabled(os.Getenv)
 }
 
 func projectAliasEnabled(getenv func(string) string) bool {
-	if getenv == nil {
-		return false
-	}
-	return getenv(envMemoryLab) == "1" && getenv(envMemoryLabProjectAlias) == "1"
+	legacy := getenv != nil && getenv(envMemoryLab) == "1" && getenv(envMemoryLabProjectAlias) == "1"
+	return memorycontrols.UniqueProjectAliasEnabled(legacy)
 }
 
 // resolveExactProjectAlias resolves only complete query/tag equality. Exact slugs

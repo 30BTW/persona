@@ -121,23 +121,3 @@ func (w replayBundleJSON) bundle() ReplayBundle {
 	}
 	return bundle
 }
-
-type evalReportJSON struct {
-	SchemaVersion       int     `json:"schema_version"`
-	TotalInjections     int     `json:"total_injections"`
-	LabeledInjections   int     `json:"labeled_injections"`
-	UnlabeledInjections int     `json:"unlabeled_injections"`
-	Useful              int     `json:"useful"`
-	Unused              int     `json:"unused"`
-	Wrong               int     `json:"wrong"`
-	Contradictory       int     `json:"contradictory"`
-	TotalInjectionBytes int64   `json:"total_injection_bytes"`
-	LabelCoverage       float64 `json:"label_coverage"`
-	HitRate             float64 `json:"hit_rate"`
-	UnusedRate          float64 `json:"unused_rate"`
-	PollutionRate       float64 `json:"pollution_rate"`
-	BytesPerUseful      float64 `json:"bytes_per_useful"`
-	OutcomeTasks        int     `json:"outcome_tasks"`
-	OutcomeSuccessful   int     `json:"outcome_successful"`
-	OutcomeProxy        float64 `json:"outcome_proxy"`
-}

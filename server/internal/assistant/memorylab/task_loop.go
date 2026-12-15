@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -18,10 +19,11 @@ const (
 	OutcomeNeedsUser = "needs-user"
 )
 
-// TaskLoopEnabled reports whether live outcome correlation may write state.
-// Both switches must be exactly "1"; a nil reader disables the experiment.
+// TaskLoopEnabled reports whether live outcome correlation may write state. A saved owner control decides directly;
+// otherwise both legacy switches must be exactly "1" and a nil reader disables the experiment.
 func TaskLoopEnabled(getenv func(string) string) bool {
-	return getenv != nil && ConfigFromEnv(getenv).memoryLab && getenv(EnvMemoryLabTaskLoop) == "1"
+	legacy := getenv != nil && ConfigFromEnv(getenv).memoryLab && getenv(EnvMemoryLabTaskLoop) == "1"
+	return memorycontrols.TaskOutcomeEvidenceEnabled(legacy)
 }
 
 // LessonCheck is the evidence-bearing part of one acceptance check.

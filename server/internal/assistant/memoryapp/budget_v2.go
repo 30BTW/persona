@@ -4,15 +4,16 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
-// memoryBudgetV2On reports whether both the memory lab and this experiment are
-// enabled. Either switch being unset or different from "1" keeps legacy behavior.
+// memoryBudgetV2On resolves the saved owner control, or both legacy switches when no control document is saved.
+// Either legacy switch being unset or different from "1" keeps legacy behavior.
 func memoryBudgetV2On() bool {
-	return memoryLabOn() && os.Getenv("PERSONA_MEMORYLAB_BUDGET_V2") == "1"
+	return memorycontrols.BudgetFairnessEnabled(memoryLabOn() && os.Getenv("PERSONA_MEMORYLAB_BUDGET_V2") == "1")
 }
 
 // budgetV2Format describes an additive rendered block. body returns exactly the

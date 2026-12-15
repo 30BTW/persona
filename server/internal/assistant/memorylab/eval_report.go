@@ -5,12 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-// MarshalEvalReport returns stable, indented JSON followed by one newline.
-// Struct field order, rather than map iteration, determines the byte stream.
-func MarshalEvalReport(report EvalReport) ([]byte, error) {
-	wire := evalReportJSON{
+// ProjectEvalReport exposes the stable wire DTO without memory text or task identifiers.
+func ProjectEvalReport(report EvalReport) assistantwire.MemoryQualityReport {
+	return assistantwire.MemoryQualityReport{
 		SchemaVersion:       report.schemaVersion,
 		TotalInjections:     report.totalInjections,
 		LabeledInjections:   report.labeledInjections,
@@ -29,6 +30,12 @@ func MarshalEvalReport(report EvalReport) ([]byte, error) {
 		OutcomeSuccessful:   report.outcomeSuccessful,
 		OutcomeProxy:        report.outcomeProxy,
 	}
+}
+
+// MarshalEvalReport returns stable, indented JSON followed by one newline.
+// Struct field order, rather than map iteration, determines the byte stream.
+func MarshalEvalReport(report EvalReport) ([]byte, error) {
+	wire := ProjectEvalReport(report)
 	encoded, err := json.MarshalIndent(wire, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("memorylab: encode report: %w", err)

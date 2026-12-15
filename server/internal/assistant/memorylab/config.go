@@ -1,5 +1,7 @@
 package memorylab
 
+import "github.com/nwverse/persona/server/internal/assistant/memorycontrols"
+
 const (
 	// EnvMemoryLab is the master switch for all memorylab experiments.
 	EnvMemoryLab = "PERSONA_MEMORYLAB"
@@ -25,7 +27,7 @@ func ConfigFromEnv(getenv func(string) string) Config {
 	}
 }
 
-// EvalEnabled reports whether both the master and replay-report gates are on.
+// EvalEnabled resolves the saved owner control, or both legacy gates when no control document is saved.
 func (c Config) EvalEnabled() bool {
-	return c.memoryLab && c.eval
+	return memorycontrols.QualityReportEnabled(c.memoryLab && c.eval)
 }

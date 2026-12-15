@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/assistant/memorycontrols"
 )
 
 // preferenceEvidenceHost is the opt-in generation contract. Implementations make the same single JSON model call as
@@ -44,7 +46,8 @@ type preferenceMessageBatch struct {
 }
 
 func preferenceEvidenceEnabled() bool {
-	return os.Getenv("PERSONA_MEMORYLAB") == "1" && os.Getenv("PERSONA_MEMORYLAB_PREFERENCE_EVIDENCE") == "1"
+	legacy := os.Getenv("PERSONA_MEMORYLAB") == "1" && os.Getenv("PERSONA_MEMORYLAB_PREFERENCE_EVIDENCE") == "1"
+	return memorycontrols.PreferenceSourceEvidenceEnabled(legacy)
 }
 
 func preferencesWithEvidenceGate(store Store, host PreferencesHost) Preferences {

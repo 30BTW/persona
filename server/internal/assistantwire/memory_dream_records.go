@@ -40,6 +40,7 @@ type MemoryDreamChangeIntent struct {
 	StyleCutoff                   time.Time
 	BoundaryPattern               MemoryDreamBoundaryPattern
 	ProposalID                    MemoryDreamProposalID
+	PreferenceEvidence            *MemoryDreamPreferenceEvidenceSummary `json:"preference_evidence,omitempty"`
 }
 
 type MemoryDreamRunIntent struct {

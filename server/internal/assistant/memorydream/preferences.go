@@ -150,6 +150,17 @@ func (p Preferences) Run(ctx context.Context, machine, session, cwd, assistant s
 	}
 	progress.Seq = seq
 	change := Change{Progress: &progress, Cwd: target.cwd, Revision: snapshot.Revision}
+	if p.evidence {
+		evidence := assistantwire.MemoryDreamPreferenceEvidenceSummary{
+			Status: assistantwire.MemoryDreamPreferenceEvidenceStatusUnavailable,
+			RunID:  run.ID,
+		}
+		if body != "" && len(evidenceIDs) > 0 {
+			evidence.Status = assistantwire.MemoryDreamPreferenceEvidenceStatusVerified
+			evidence.SourceMessageCount = len(evidenceIDs)
+		}
+		change.PreferenceEvidence = &evidence
+	}
 	if body != "" {
 		change.Before, change.After = snapshot.Body, body
 		change.Summary = Summary(change.Before, change.After)
