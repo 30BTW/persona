@@ -998,6 +998,141 @@ class HttpAssistantManagement private constructor(
         )
     }
 
+    private fun explicitCapabilityManager(): String =
+        pinnedManager?.trim()?.takeIf(String::isNotEmpty) ?: ManagerRoster.ASSISTANT_MANAGER
+
+    private suspend inline fun <T> capabilityCall(
+        onSensitiveLocked: Boolean = false,
+        onToolSurfaceConflict: Boolean = false,
+        block: () -> T,
+    ): T = try {
+        block()
+    } catch (failure: HubFailure) {
+        when {
+            failure.status == 404 || failure.status == 405 || failure.status == 501 ->
+                throw CapabilityUnsupportedException(failure.message)
+            failure.status == 403 ->
+                throw CapabilityForbiddenException(failure.message)
+            onSensitiveLocked && failure.status == 422 ->
+                throw CapabilitySensitiveLockedException(failure.message)
+            onToolSurfaceConflict && failure.status == 409 ->
+                throw ToolSurfaceConflictException(failure.code, failure.message)
+            else -> throw failure
+        }
+    }
+
+    override suspend fun capabilityUsage(
+        window: CapabilityWindow,
+        scene: CapabilityScene,
+    ): CapabilityUsage {
+        require(window != CapabilityWindow.UNKNOWN) { "Capability window must be known" }
+        require(scene != CapabilityScene.UNKNOWN) { "Capability scene must be known" }
+        return capabilityCall {
+            decodeCapabilityUsage(
+                request(
+                    method = "GET",
+                    segments = listOf("api", "v1", "assistant", "capabilities", "usage"),
+                    query = mapOf("window" to window.wire, "scene" to scene.wire),
+                    manager = explicitCapabilityManager(),
+                ),
+            )
+        }
+    }
+
+    override suspend fun capabilityPinning(): CapabilityPinning = capabilityCall {
+        decodeCapabilityPinning(
+            request(
+                method = "GET",
+                segments = listOf("api", "v1", "assistant", "capabilities", "pinning"),
+                manager = explicitCapabilityManager(),
+            ),
+        )
+    }
+
+    override suspend fun updateCapabilityPinning(update: CapabilityPinUpdate): CapabilityPinning =
+        capabilityCall(onSensitiveLocked = true) {
+            decodeCapabilityPinning(
+                request(
+                    method = "PUT",
+                    segments = listOf("api", "v1", "assistant", "capabilities", "pinning"),
+                    body = update.toJson(),
+                    manager = explicitCapabilityManager(),
+                ),
+            )
+        }
+
+    override suspend fun toolVisibility(): ToolVisibilityPolicies = capabilityCall {
+        decodeToolVisibilityEnvelope(
+            request(
+                method = "GET",
+                segments = listOf("api", "v1", "assistant", "tool-visibility"),
+                manager = explicitCapabilityManager(),
+            ),
+        )
+    }
+
+    override suspend fun updateToolVisibility(policies: ToolVisibilityPolicies): ToolVisibilityPolicies =
+        capabilityCall {
+            decodeToolVisibilityEnvelope(
+                request(
+                    method = "PUT",
+                    segments = listOf("api", "v1", "assistant", "tool-visibility"),
+                    body = encodeToolVisibilityEnvelope(policies),
+                    manager = explicitCapabilityManager(),
+                ),
+            )
+        }
+
+    override suspend fun toolSurface(): ToolSurfaceStatus = capabilityCall {
+        decodeToolSurfaceStatus(
+            request(
+                method = "GET",
+                segments = listOf("api", "v1", "assistant", "capabilities", "tool-surface"),
+                manager = explicitCapabilityManager(),
+            ),
+        )
+    }
+
+    override suspend fun updateToolSurface(
+        mode: ToolSurfaceMode,
+        expectedMode: ToolSurfaceMode,
+    ): ToolSurfaceStatus {
+        require(mode != ToolSurfaceMode.UNKNOWN) { "Tool surface mode must be known" }
+        require(expectedMode != ToolSurfaceMode.UNKNOWN) { "Expected tool surface mode must be known" }
+        return capabilityCall(onToolSurfaceConflict = true) {
+            decodeToolSurfaceStatus(
+                request(
+                    method = "PUT",
+                    segments = listOf("api", "v1", "assistant", "capabilities", "tool-surface"),
+                    body = ToolSurfaceUpdate(mode = mode, expectedMode = expectedMode).toJson(),
+                    manager = explicitCapabilityManager(),
+                ),
+            )
+        }
+    }
+
+    override suspend fun managedMcpServers(): ManagedMcpServers = capabilityCall {
+        decodeManagedMcpServers(
+            request(
+                method = "GET",
+                segments = listOf("api", "v1", "assistant", "capabilities", "mcp-servers"),
+                manager = explicitCapabilityManager(),
+            ),
+        )
+    }
+
+    override suspend fun updateManagedMcpServer(update: McpServerUpdate): ManagedMcpServers =
+        capabilityCall {
+            decodeManagedMcpServers(
+                request(
+                    method = "PUT",
+                    segments = listOf("api", "v1", "assistant", "capabilities", "mcp-servers"),
+                    body = update.toJson(),
+                    manager = explicitCapabilityManager(),
+                ),
+            )
+        }
+
     companion object {
         internal const val MODEL_PICK_TIMEOUT_SECONDS = 40L
         internal const val MODELS_TIMEOUT_SECONDS = 75L

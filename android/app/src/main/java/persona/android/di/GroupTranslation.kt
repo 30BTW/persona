@@ -680,6 +680,20 @@ internal fun AssistantManagement.inGroup(names: GroupNames): AssistantManagement
             source.updateRepository(id, input)
         override suspend fun deleteRepository(id: String) = source.deleteRepository(id)
         override suspend fun restoreRepository(id: String, receipt: String) = source.restoreRepository(id, receipt)
+        override suspend fun capabilityUsage(window: CapabilityWindow, scene: CapabilityScene) =
+            source.capabilityUsage(window, scene)
+        override suspend fun capabilityPinning() = source.capabilityPinning()
+        override suspend fun updateCapabilityPinning(update: CapabilityPinUpdate) =
+            source.updateCapabilityPinning(update)
+        override suspend fun toolVisibility() = source.toolVisibility()
+        override suspend fun updateToolVisibility(policies: ToolVisibilityPolicies) =
+            source.updateToolVisibility(policies)
+        override suspend fun toolSurface() = source.toolSurface()
+        override suspend fun updateToolSurface(mode: ToolSurfaceMode, expectedMode: ToolSurfaceMode) =
+            source.updateToolSurface(mode, expectedMode)
+        override suspend fun managedMcpServers() = source.managedMcpServers()
+        override suspend fun updateManagedMcpServer(update: McpServerUpdate) =
+            source.updateManagedMcpServer(update)
     }
 }
 
