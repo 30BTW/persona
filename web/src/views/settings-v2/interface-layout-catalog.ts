@@ -976,6 +976,13 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
         defaultVisibility: "more",
       },
       {
+        id: "core/conversation.direction-handoff",
+        titleKey: "settings-ui-layout.item_header_direction_handoff",
+        descKey: "settings-ui-layout.item_header_direction_handoff_desc",
+        icon: "compose",
+        defaultVisibility: "hidden",
+      },
+      {
         id: "core/conversation.chat-width",
         titleKey: "settings-ui-layout.item_header_chat_width",
         descKey: "settings-ui-layout.item_header_chat_width_desc",

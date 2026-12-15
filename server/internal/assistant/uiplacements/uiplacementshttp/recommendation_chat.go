@@ -63,6 +63,7 @@ func globalChatBuckets() []assistantwire.UIPlacementBucket {
 				web("core/conversation.delete", more),
 				web("core/conversation.move-direction", more),
 				web("core/conversation.background-activity", more),
+				web("core/conversation.direction-handoff", hidden),
 			},
 		},
 		{

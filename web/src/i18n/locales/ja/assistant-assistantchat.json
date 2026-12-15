@@ -29,6 +29,7 @@
   "direction_clear_pending": "クリアする前に、保留中の質問や権限リクエストに回答してください。",
   "direction_clear_check": "クリアの結果をまだ確認できません。もう一度「コンテキストをクリア」を選んで確認してください。",
   "direction_show_earlier": "以前の履歴を表示",
+  "direction_handoff_ellipsis": "新しい方向チャット…",
   "close": "閉じる",
   "new_main_done_carried": "新しいメインチャットを作成しました。以前のチャットの要約を引き継ぎます",
   "new_main_done": "新しいメインチャットを作成しました",

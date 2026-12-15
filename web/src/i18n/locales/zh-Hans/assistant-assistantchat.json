@@ -29,6 +29,7 @@
   "direction_clear_pending": "请先回答待处理的问题或权限请求，再清理上下文。",
   "direction_clear_check": "暂时无法确认清理结果。请再次选择「清理上下文」查看进度。",
   "direction_show_earlier": "查看更早的历史",
+  "direction_handoff_ellipsis": "新建方向对话…",
   "close": "关闭",
   "new_main_done_carried": "已新建主对话，并附带旧对话摘要",
   "new_main_done": "已新建主对话",

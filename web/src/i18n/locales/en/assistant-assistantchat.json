@@ -29,6 +29,7 @@
   "direction_clear_pending": "Answer the waiting question or permission request before clearing.",
   "direction_clear_check": "The clear could not be confirmed yet. Use Clear context to check again.",
   "direction_show_earlier": "Show earlier history",
+  "direction_handoff_ellipsis": "New direction chat…",
   "close": "Close",
   "new_main_done_carried": "Started a new main chat with a summary of the old one",
   "new_main_done": "Started a new main chat",

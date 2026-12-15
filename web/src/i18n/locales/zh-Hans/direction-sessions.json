@@ -41,5 +41,14 @@
   "assign_make_action": "设为方向",
   "assign_active_title": "当前为独立方向",
   "assign_active_desc": "正在独立跟进其下属任务与关联会话。置顶或取消置顶不会影响方向状态。",
-  "assign_end_confirm_detail": "结束方向后，进行中的任务会尝试交回主对话跟进，对话与任务不会被关闭或删除，当前的置顶状态也会保持不变。"
+  "assign_end_confirm_detail": "结束方向后，进行中的任务会尝试交回主对话跟进，对话与任务不会被关闭或删除，当前的置顶状态也会保持不变。",
+  "handoff_title": "新建这个方向的对话？",
+  "handoff_body": "会为当前方向开启一个全新的对话，自动带入近期上下文摘要，将进行中的任务与运行中的智能体移交给新对话，并归档当前对话。",
+  "handoff_confirm": "开启新对话",
+  "handoff_done_carried": "已为方向开启新对话，并带入原对话摘要",
+  "handoff_done": "已为方向开启新对话",
+  "handoff_busy": "当前对话仍在处理中，请等它完成后再新建方向对话。",
+  "handoff_not_found": "这个对话已不再是活跃方向。",
+  "handoff_failed": "未能新建方向对话：{error}",
+  "handoff_refresh_failed": "新方向对话已创建，但刷新状态时遇到问题：{error}"
 }

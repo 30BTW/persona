@@ -376,6 +376,8 @@
   "item_header_copy_session_id_desc": "この会話の識別子をクリップボードにコピーします。",
   "item_header_delete": "会話を削除",
   "item_header_delete_desc": "この会話と履歴を完全に削除します。",
+  "item_header_direction_handoff": "新しい方向チャット",
+  "item_header_direction_handoff_desc": "要約と進行中のタスクを引き継ぎながら、現在の方向を新しい会話へ切り替えます。",
   "item_header_export": "会話を書き出し",
   "item_header_export_desc": "会話全体を Markdown として保存。",
   "item_header_files": "ファイル",

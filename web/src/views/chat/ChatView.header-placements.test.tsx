@@ -30,6 +30,7 @@ import {
   CONVERSATION_COMPACT,
   CONVERSATION_COPY_SESSION_ID,
   CONVERSATION_DELETE,
+  CONVERSATION_DIRECTION_HANDOFF,
   CONVERSATION_EXPORT,
   CONVERSATION_FILES,
   CONVERSATION_FIND,
@@ -133,6 +134,7 @@ const SERVER_GLOBAL_ENTRIES: readonly [PlacementID, UIPlacementVisibility][] = [
   [CONVERSATION_REVIEW_CHANGES, "more"],
   [CONVERSATION_COPY_SESSION_ID, "more"],
   [CONVERSATION_DELETE, "more"],
+  [CONVERSATION_DIRECTION_HANDOFF, "hidden"],
 ];
 
 function makeServerRecommendationBaseline(): UIPlacementBucket[] {
@@ -916,5 +918,87 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     expect(resolved.toolbar.map((a) => a.key)).toEqual(["core/conversation.move-direction"]);
     expect(resolved.overflow).toHaveLength(0);
     expect(resolved.hiddenIds.has("core/conversation.background-activity")).toBe(true);
+  });
+
+  it("keeps direction-handoff hidden by default and opens DirectionHandoffDialog when enabled on an active direction (#32597)", async () => {
+    const offered = [{ id: CONVERSATION_DIRECTION_HANDOFF, onSelect: () => {} } as const];
+    const unadoptedRegular = resolveConversationHeaderPlacements(900, offered);
+    expect(unadoptedRegular.toolbar).toHaveLength(0);
+    expect(unadoptedRegular.overflow).toHaveLength(0);
+    expect(unadoptedRegular.hiddenIds.has(CONVERSATION_DIRECTION_HANDOFF)).toBe(true);
+
+    const unadoptedCompact = resolveConversationHeaderPlacements(500, offered);
+    expect(unadoptedCompact.toolbar).toHaveLength(0);
+    expect(unadoptedCompact.overflow).toHaveLength(0);
+    expect(unadoptedCompact.hiddenIds.has(CONVERSATION_DIRECTION_HANDOFF)).toBe(true);
+
+    const directionSession: Session = {
+      ...assistantSession,
+      session_id: "dir-leader-1",
+      title: "Release Rollout",
+    };
+    applyCompleteSessions([directionSession], [], {
+      assistant: { machine_id: "hub", main: "main-1", leaders: ["dir-leader-1"], conversations: [directionSession] },
+    });
+
+    // Default hidden: not shown on toolbar even for an active direction.
+    act(() => {
+      managed.value = makeSnapshot();
+      root.render(
+        <Header
+          session={directionSession}
+          title="Release Rollout"
+          machineName="Hub"
+          siblings={[]}
+          assistant
+          direction
+          onInterrupt={() => {}}
+        />,
+      );
+    });
+    await flush();
+    expect(toolbarButtonByLabel(t("assistant-assistantchat.direction_handoff_ellipsis"))).toBeUndefined();
+
+    // Promoted to pinned via Interface Layout (ahead of the 4-item toolbar limit): appears on active direction toolbar and opens DirectionHandoffDialog.
+    act(() => {
+      managed.value = makeSnapshot([
+        {
+          scope: uIPlacementScope("web:regular"),
+          region_id: REGION,
+          order: [
+            uIPlacementID(CONVERSATION_DIRECTION_HANDOFF),
+            uIPlacementID(CONVERSATION_LOCATE_IN_SIDEBAR),
+            uIPlacementID(CONVERSATION_NEW_CHAT),
+          ],
+          entries: [{ id: uIPlacementID(CONVERSATION_DIRECTION_HANDOFF), visibility: "pinned" }],
+        },
+      ]);
+    });
+    await flush();
+
+    const btn = toolbarButtonByLabel(t("assistant-assistantchat.direction_handoff_ellipsis"));
+    expect(btn).toBeDefined();
+    act(() => btn!.click());
+    await flush();
+    // Wait for lazy DirectionHandoffDialog chunk.
+    for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(document.querySelector("[data-direction-handoff-dialog]")).not.toBeNull();
+
+    // Non-direction ordinary assistant chat never offers direction-handoff even when pinned.
+    act(() => {
+      root.render(
+        <Header
+          session={{ ...assistantSession, session_id: "ordinary-1" }}
+          title="Ordinary Chat"
+          machineName="Hub"
+          siblings={[]}
+          assistant
+          direction={false}
+          onInterrupt={() => {}}
+        />,
+      );
+    });
+    await flush();
+    expect(toolbarButtonByLabel(t("assistant-assistantchat.direction_handoff_ellipsis"))).toBeUndefined();
   });
 });

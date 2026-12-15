@@ -379,6 +379,8 @@
   "item_header_copy_session_id_desc": "Copy the conversation identifier to the clipboard.",
   "item_header_delete": "Delete Chat",
   "item_header_delete_desc": "Permanently remove this conversation and its local history.",
+  "item_header_direction_handoff": "New Direction Chat",
+  "item_header_direction_handoff_desc": "Hand off an active direction to a fresh conversation while carrying over its summary and open tasks.",
   "item_header_export": "Export Chat",
   "item_header_export_desc": "Download the full conversation as Markdown.",
   "item_header_files": "Workspace Files",

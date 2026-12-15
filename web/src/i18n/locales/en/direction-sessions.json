@@ -41,5 +41,14 @@
   "assign_make_action": "Make direction",
   "assign_active_title": "Active direction",
   "assign_active_desc": "Supervises its own tasks and filed sessions. Pinning or unpinning never affects this direction.",
-  "assign_end_confirm_detail": "This chat stops being a direction. Open tasks will try to return to the main chat's supervision; nothing is closed or deleted, and its current pin state stays unchanged."
+  "assign_end_confirm_detail": "This chat stops being a direction. Open tasks will try to return to the main chat's supervision; nothing is closed or deleted, and its current pin state stays unchanged.",
+  "handoff_title": "Start a new direction chat?",
+  "handoff_body": "Starts a fresh conversation for this direction, brings over a summary of recent context, moves open tasks and running Agents to it, and archives the current chat.",
+  "handoff_confirm": "Start new chat",
+  "handoff_done_carried": "Started a new direction chat with a summary of the previous one",
+  "handoff_done": "Started a new direction chat",
+  "handoff_busy": "Wait for this chat to finish its current work before starting a new direction chat.",
+  "handoff_not_found": "This chat is no longer an active direction.",
+  "handoff_failed": "Couldn't start a new direction chat: {error}",
+  "handoff_refresh_failed": "The new direction chat is ready, but refreshing failed: {error}"
 }
