@@ -12,8 +12,15 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -21,15 +28,25 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import persona.core.contracts.FeedItem
+import persona.core.contracts.FeedResponse
+import persona.core.contracts.Hello
+import persona.core.contracts.ServerEvent
 import persona.core.contracts.SessionKey
+import persona.core.contracts.TaskPlan
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAsk
 import persona.core.contracts.TodoDecision
 import persona.core.contracts.TodoDecisionBatchItem
 import persona.core.contracts.TodoDecisionBatchResponse
+import persona.core.contracts.TodoSendStateEvent
+import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.CoreTasksApi
+import persona.core.contracts.api.HubConnection
+import persona.core.contracts.api.SocketHello
 import persona.core.contracts.api.TaskAddress
 import persona.core.contracts.api.TaskAnswerDelivery
+import persona.core.contracts.api.TasksApi
 import persona.core.contracts.generated.MachineID
 import persona.core.contracts.generated.OwnerAsk
 import persona.core.contracts.generated.SessionID
@@ -46,6 +63,8 @@ import persona.core.contracts.generated.TodoLineArg
 import persona.core.contracts.generated.TodoLineKey
 import persona.core.designsystem.PersonaTheme
 import persona.core.domain.tasks.PendingDecisionItem
+import persona.core.domain.tasks.TasksStore
+import persona.core.domain.tasks.TodoAnswerDeliveryTracker
 import persona.core.domain.tasks.TodoDecisionsSource
 import persona.core.domain.tasks.pendingDecisionItems
 import persona.core.hub.HubError
@@ -397,5 +416,166 @@ class BlockedRoundAgentsUiTest {
         rule.onNodeWithTag("core-detail-ask-option-0").assertDoesNotExist()
         rule.onNodeWithTag("core-detail-ask-blocked-open-terminal").assertIsDisplayed().performClick()
         assertEquals(SessionKey("m-ref", "s-ref"), openedTerminal)
+    }
+
+    @Test fun todoDetailBlockedRoundHydratesPreexistingPendingDeliveryAndSettlesToRefused() {
+        val chosen = "Ryokan Hanami"
+        val askedAt = "2026-12-10T09:00:00Z"
+        val todo = Todo(
+            id = "todo-detail-remount-fail",
+            title = "Book Kyoto ryokan",
+            ask = TodoAsk(
+                outcome = "decide",
+                verdict = "Which ryokan?",
+                askedAt = askedAt,
+                delivery = "blocked",
+                chosen = chosen,
+            ),
+        )
+        val events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 16)
+        val connection = object : HubConnection {
+            override val state = MutableStateFlow<ConnectionState>(ConnectionState.WaitingForNetwork)
+            override val currentHello = MutableStateFlow<SocketHello?>(SocketHello(1L, Hello(hubId = "hub", todoSendState = 1)))
+            override val events = events
+            override fun reconnect() = Unit
+            override fun send(message: JsonObject) = true
+        }
+        val api = object : TasksApi {
+            override suspend fun todos() = listOf(todo)
+            override suspend fun feed(conversation: String, since: String?) = FeedResponse(emptyList())
+            override suspend fun startPlan(id: String, remember: Boolean): TaskPlan = error("unused")
+            override suspend fun dismissPlan(id: String): TaskPlan = error("unused")
+            override suspend fun retryTask(todoId: String): Todo = error("unused")
+            override suspend fun removeTask(todoId: String) = Unit
+            override suspend fun route(conversation: String, todoId: String, text: String): FeedItem = error("unused")
+            override suspend fun today(conversation: String): FeedItem = error("unused")
+            override suspend fun mainConversation(): String? = null
+            override suspend fun inboxReply(itemId: String, text: String, card: String?) = Unit
+        }
+        val tracker = TodoAnswerDeliveryTracker()
+        // Pre-seed Pending BEFORE TodoDetailScreen mounts (simulates leaving & re-entering the screen).
+        tracker.trackPending(todo.id, askedAt, operationId = "op-remount-fail", chosen = chosen)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val store = TasksStore(api, connection, scope, answerDeliveryTracker = tracker)
+        try {
+            rule.setContent {
+                PersonaTheme {
+                    TodoDetailScreen(
+                        todoId = todo.id,
+                        todos = listOf(todo),
+                        machines = emptyList(),
+                        sessions = emptyList(),
+                        tasks = store,
+                        onBack = {},
+                        onOpenSession = {},
+                        onHandOff = {},
+                        decisions = null,
+                    )
+                }
+            }
+            rule.waitForIdle()
+
+            // Must immediately show pending banner and NOT show clickable Send again button.
+            rule.onNodeWithTag("todo-detail-blocked-delivery-pending").assertIsDisplayed()
+            rule.onNodeWithTag("todo-detail-blocked-send-again").assertDoesNotExist()
+
+            // todo_send_state failed -> transitions live back to retryable BlockedRoundSection with Send again.
+            rule.runOnIdle {
+                events.tryEmit(
+                    TodoSendStateEvent(
+                        todoId = todo.id,
+                        clientOpId = "op-remount-fail",
+                        state = "failed",
+                        at = "2026-12-10T09:00:05Z",
+                        socketGeneration = 1L,
+                    ),
+                )
+            }
+            rule.waitForIdle()
+            rule.onNodeWithTag("todo-detail-blocked-delivery-pending").assertDoesNotExist()
+            rule.onNodeWithTag("todo-detail-blocked-section").assertIsDisplayed()
+            rule.onNodeWithTag("todo-detail-blocked-send-again").assertIsDisplayed()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun todoDetailBlockedRoundHydratesPreexistingPendingDeliveryAndSettlesToDelivered() {
+        val chosen = "Ryokan Hanami"
+        val askedAt = "2026-12-10T09:00:00Z"
+        val todo = Todo(
+            id = "todo-detail-remount-ok",
+            title = "Book Kyoto ryokan",
+            ask = TodoAsk(
+                outcome = "decide",
+                verdict = "Which ryokan?",
+                askedAt = askedAt,
+                delivery = "blocked",
+                chosen = chosen,
+            ),
+        )
+        val events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 16)
+        val connection = object : HubConnection {
+            override val state = MutableStateFlow<ConnectionState>(ConnectionState.WaitingForNetwork)
+            override val currentHello = MutableStateFlow<SocketHello?>(SocketHello(1L, Hello(hubId = "hub", todoSendState = 1)))
+            override val events = events
+            override fun reconnect() = Unit
+            override fun send(message: JsonObject) = true
+        }
+        val api = object : TasksApi {
+            override suspend fun todos() = listOf(todo)
+            override suspend fun feed(conversation: String, since: String?) = FeedResponse(emptyList())
+            override suspend fun startPlan(id: String, remember: Boolean): TaskPlan = error("unused")
+            override suspend fun dismissPlan(id: String): TaskPlan = error("unused")
+            override suspend fun retryTask(todoId: String): Todo = error("unused")
+            override suspend fun removeTask(todoId: String) = Unit
+            override suspend fun route(conversation: String, todoId: String, text: String): FeedItem = error("unused")
+            override suspend fun today(conversation: String): FeedItem = error("unused")
+            override suspend fun mainConversation(): String? = null
+            override suspend fun inboxReply(itemId: String, text: String, card: String?) = Unit
+        }
+        val tracker = TodoAnswerDeliveryTracker()
+        tracker.trackPending(todo.id, askedAt, operationId = "op-remount-ok", chosen = chosen)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val store = TasksStore(api, connection, scope, answerDeliveryTracker = tracker)
+        try {
+            rule.setContent {
+                PersonaTheme {
+                    TodoDetailScreen(
+                        todoId = todo.id,
+                        todos = listOf(todo),
+                        machines = emptyList(),
+                        sessions = emptyList(),
+                        tasks = store,
+                        onBack = {},
+                        onOpenSession = {},
+                        onHandOff = {},
+                        decisions = null,
+                    )
+                }
+            }
+            rule.waitForIdle()
+
+            rule.onNodeWithTag("todo-detail-blocked-delivery-pending").assertIsDisplayed()
+            rule.onNodeWithTag("todo-detail-blocked-send-again").assertDoesNotExist()
+
+            // todo_send_state delivered -> transitions live to Delivered banner, keeping Send again hidden.
+            rule.runOnIdle {
+                events.tryEmit(
+                    TodoSendStateEvent(
+                        todoId = todo.id,
+                        clientOpId = "op-remount-ok",
+                        state = "delivered",
+                        at = "2026-12-10T09:00:05Z",
+                        socketGeneration = 1L,
+                    ),
+                )
+            }
+            rule.waitForIdle()
+            rule.onNodeWithTag("todo-detail-blocked-delivery-delivered").assertIsDisplayed()
+            rule.onNodeWithTag("todo-detail-blocked-send-again").assertDoesNotExist()
+        } finally {
+            scope.cancel()
+        }
     }
 }

@@ -3,6 +3,7 @@ package persona.feature.chat
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -24,15 +25,18 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import persona.core.contracts.FeedItem
 import persona.core.contracts.FeedResponse
+import persona.core.contracts.Hello
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.TaskPlan
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAsk
+import persona.core.contracts.TodoSendStateEvent
 import persona.core.contracts.api.AskAnswer
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.HubConnection
+import persona.core.contracts.api.SocketHello
 import persona.core.contracts.api.TaskAnswerDelivery
 import persona.core.contracts.api.TasksApi
 import persona.core.contracts.generated.MachineID
@@ -48,6 +52,7 @@ import persona.core.contracts.generated.TodoRunRef
 import persona.core.contracts.generated.TodoSummary
 import persona.core.designsystem.PersonaTheme
 import persona.core.domain.tasks.TasksStore
+import persona.core.domain.tasks.TodoAnswerDeliveryTracker
 import persona.core.hub.HubError
 import persona.core.hub.HubFailure
 
@@ -324,5 +329,97 @@ class BlockedRoundDecisionUiTest {
             api.sentAnswers,
         )
         rule.onNodeWithTag("decision-done").assertIsDisplayed()
+    }
+
+    @Test fun taskDecisionAnswersHydratesPreexistingPendingOnMountAndSettlesToRefusedAndDelivered() {
+        val todoFail = Todo(
+            id = "todo-chat-remount-fail",
+            title = "Book Kyoto ryokan",
+            ask = TodoAsk(
+                outcome = "decide",
+                verdict = "Which ryokan?",
+                question = "Which ryokan should we book?",
+                askedAt = askedAt,
+                options = listOf(
+                    TodoDecisionOption(label = "Ryokan Hanami"),
+                    TodoDecisionOption(label = "Kaede"),
+                ),
+            ),
+        )
+        val todoOk = Todo(
+            id = "todo-chat-remount-ok",
+            title = "Pick cluster",
+            ask = TodoAsk(
+                outcome = "decide",
+                verdict = "Which cluster?",
+                question = "Which cluster should we deploy to?",
+                askedAt = askedAt,
+                options = listOf(
+                    TodoDecisionOption(label = "Staging"),
+                    TodoDecisionOption(label = "Prod"),
+                ),
+            ),
+        )
+        val events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 16)
+        val liveConnection = object : HubConnection {
+            override val state = MutableStateFlow<ConnectionState>(ConnectionState.WaitingForNetwork)
+            override val currentHello = MutableStateFlow<SocketHello?>(SocketHello(1L, Hello(hubId = "hub", todoSendState = 1)))
+            override val events = events
+            override fun reconnect() = Unit
+            override fun send(message: JsonObject) = true
+        }
+        val tracker = TodoAnswerDeliveryTracker()
+        tracker.trackPending(todoFail.id, askedAt, operationId = "op-chat-fail", chosen = "Ryokan Hanami")
+        tracker.trackPending(todoOk.id, askedAt, operationId = "op-chat-ok", chosen = "Staging")
+        val api = FakeBlockedTasksApi(listOf(todoFail, todoOk))
+        val store = TasksStore(api, liveConnection, scope, answerDeliveryTracker = tracker)
+
+        rule.setContent {
+            PersonaTheme {
+                androidx.compose.foundation.layout.Column {
+                    TaskOwnerDecision(todo = todoFail, host = host(store))
+                    TaskOwnerDecision(todo = todoOk, host = host(store))
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Immediately after mount, neither card shows answer buttons or Send again; both show pending delivery.
+        assertEquals(2, rule.onAllNodesWithText("Delivering it to the Agent", substring = true).fetchSemanticsNodes().size)
+        rule.onNodeWithTag("decision-answers").assertDoesNotExist()
+        rule.onNodeWithTag("decision-blocked-send-again").assertDoesNotExist()
+        rule.onNodeWithText("Answered: Staging", substring = true).assertDoesNotExist()
+
+        // Settle first card to failed -> switches live to retryable BlockedRoundSection with Send again.
+        rule.runOnIdle {
+            events.tryEmit(
+                TodoSendStateEvent(
+                    todoId = todoFail.id,
+                    clientOpId = "op-chat-fail",
+                    state = "failed",
+                    at = "2026-12-10T09:00:05Z",
+                    socketGeneration = 1L,
+                ),
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("decision-blocked-section").assertIsDisplayed()
+        rule.onNodeWithTag("decision-blocked-send-again").assertIsDisplayed()
+
+        // Settle second card to delivered -> switches live to chosen confirmation without re-enabling options.
+        rule.runOnIdle {
+            events.tryEmit(
+                TodoSendStateEvent(
+                    todoId = todoOk.id,
+                    clientOpId = "op-chat-ok",
+                    state = "delivered",
+                    at = "2026-12-10T09:00:06Z",
+                    socketGeneration = 1L,
+                ),
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Answered: Staging", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("decision-answers").assertDoesNotExist()
     }
 }

@@ -3,6 +3,7 @@ package persona.feature.assistant.overview
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -186,5 +187,132 @@ class OverviewBlockedRoundUiTest {
             .assertTextContains("Confirm trust?", substring = true)
         rule.onNodeWithTag("overview-decision-blocked-todo-ov-live-open-terminal").performClick()
         assertEquals(SessionKey("m-ref", "s-ref"), openedTerminal)
+    }
+
+    @Test fun overviewDecisionCardHydratesPreexistingPendingOnMountAndSettlesLive() {
+        val askedAt = "2026-12-10T09:00:00Z"
+        val todoFail = Todo(
+            id = "todo-ov-remount-fail",
+            title = "Deploy release",
+            ask = TodoAsk(
+                outcome = "decide",
+                verdict = "Ship now?",
+                askedAt = askedAt,
+                recommend = "Ship",
+                options = listOf(TodoDecisionOption(label = "Ship"), TodoDecisionOption(label = "Wait")),
+            ),
+        )
+        val todoOk = Todo(
+            id = "todo-ov-remount-ok",
+            title = "Book ryokan",
+            ask = TodoAsk(
+                outcome = "decide",
+                verdict = "Which ryokan?",
+                askedAt = askedAt,
+                recommend = "Hanami",
+                options = listOf(TodoDecisionOption(label = "Hanami"), TodoDecisionOption(label = "Kaede")),
+            ),
+        )
+        val itemFail = OverviewDecisionItem(
+            todo = todoFail,
+            directionName = "Release",
+            detail = "Ship now?",
+            options = todoFail.ask!!.options!!,
+            recommend = "Ship",
+            canQuickPick = true,
+            askedAt = askedAt,
+            waitingSinceMs = 1L,
+        )
+        val itemOk = OverviewDecisionItem(
+            todo = todoOk,
+            directionName = "Kyoto",
+            detail = "Which ryokan?",
+            options = todoOk.ask!!.options!!,
+            recommend = "Hanami",
+            canQuickPick = true,
+            askedAt = askedAt,
+            waitingSinceMs = 2L,
+        )
+        val failKey = TodoAnswerDeliveryRecord.roundKeyOf(todoFail.id, askedAt)
+        val okKey = TodoAnswerDeliveryRecord.roundKeyOf(todoOk.id, askedAt)
+        // Pre-seed Pending records BEFORE OverviewDecisionCard mounts (remount scenario).
+        val deliveries = MutableStateFlow(
+            mapOf(
+                failKey to TodoAnswerDeliveryRecord(
+                    todoId = todoFail.id,
+                    round = askedAt,
+                    operationId = "op-ov-fail",
+                    status = TodoAnswerDeliveryStatus.Pending,
+                    chosen = "Ship",
+                    updatedAt = Instant.parse("2026-12-10T09:00:01Z"),
+                ),
+                okKey to TodoAnswerDeliveryRecord(
+                    todoId = todoOk.id,
+                    round = askedAt,
+                    operationId = "op-ov-ok",
+                    status = TodoAnswerDeliveryStatus.Pending,
+                    chosen = "Hanami",
+                    updatedAt = Instant.parse("2026-12-10T09:00:01Z"),
+                ),
+            ),
+        )
+        val receipts = object : TodoSendReceiptSource {
+            override val todoAnswerDeliveries = deliveries
+        }
+
+        rule.setContent {
+            PersonaTheme {
+                androidx.compose.foundation.layout.Column {
+                    OverviewDecisionCard(
+                        decision = itemFail,
+                        onOpenTodo = {},
+                        onSubmitOption = { _, _, _, _ -> },
+                        sendReceipts = receipts,
+                    )
+                    OverviewDecisionCard(
+                        decision = itemOk,
+                        onOpenTodo = {},
+                        onSubmitOption = { _, _, _, _ -> },
+                        sendReceipts = receipts,
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        // Immediately after mount, both cards display pending delivery and hide quick-pick / Send again controls.
+        assertEquals(2, rule.onAllNodesWithText("Delivering it to the Agent", substring = true).fetchSemanticsNodes().size)
+        rule.onNodeWithTag("overview-decision-opt-todo-ov-remount-fail-Ship").assertDoesNotExist()
+        rule.onNodeWithTag("overview-decision-opt-todo-ov-remount-ok-Hanami").assertDoesNotExist()
+        rule.onNodeWithTag("overview-decision-blocked-todo-ov-remount-fail-send-again").assertDoesNotExist()
+
+        // Transition fail -> RecordedRefused and ok -> Delivered.
+        rule.runOnIdle {
+            deliveries.value = mapOf(
+                failKey to TodoAnswerDeliveryRecord(
+                    todoId = todoFail.id,
+                    round = askedAt,
+                    operationId = "op-ov-fail",
+                    status = TodoAnswerDeliveryStatus.RecordedRefused,
+                    chosen = "Ship",
+                    reason = "Terminal dialog open",
+                    updatedAt = Instant.parse("2026-12-10T09:00:05Z"),
+                ),
+                okKey to TodoAnswerDeliveryRecord(
+                    todoId = todoOk.id,
+                    round = askedAt,
+                    operationId = "op-ov-ok",
+                    status = TodoAnswerDeliveryStatus.Delivered,
+                    chosen = "Hanami",
+                    updatedAt = Instant.parse("2026-12-10T09:00:06Z"),
+                ),
+            )
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("overview-decision-blocked-todo-ov-remount-fail-section").assertIsDisplayed()
+        rule.onNodeWithTag("overview-decision-blocked-todo-ov-remount-fail-send-again").assertIsDisplayed()
+        rule.onNodeWithText("Chosen: Hanami", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("overview-decision-opt-todo-ov-remount-ok-Hanami").assertDoesNotExist()
     }
 }

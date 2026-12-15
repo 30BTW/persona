@@ -159,11 +159,11 @@ fun OverviewDecisionCard(
     }
     var settledResult by remember(decision.todo.id, round) { mutableStateOf<OverviewDecisionAnswerResult?>(null) }
 
-    LaunchedEffect(trackedDelivery?.status, trackedDelivery?.updatedAt, settledResult) {
+    LaunchedEffect(trackedDelivery?.status, trackedDelivery?.updatedAt) {
         val settled = trackedDelivery ?: return@LaunchedEffect
-        if (settledResult == OverviewDecisionAnswerResult.Pending) {
-            when (settled.status) {
-                TodoAnswerDeliveryStatus.Delivered -> {
+        when (settled.status) {
+            TodoAnswerDeliveryStatus.Delivered -> {
+                if (settledResult == OverviewDecisionAnswerResult.Pending || refusalDetails != null) {
                     refusedChoice = null
                     refusalDetails = null
                     answeredLabel = settled.chosen?.takeIf(String::isNotBlank)
@@ -171,12 +171,19 @@ fun OverviewDecisionCard(
                         ?: decision.recommend
                     settledResult = OverviewDecisionAnswerResult.Taken
                 }
-                TodoAnswerDeliveryStatus.RecordedForSupervisor -> {
+            }
+            TodoAnswerDeliveryStatus.RecordedForSupervisor -> {
+                if (settledResult == OverviewDecisionAnswerResult.Pending || refusalDetails != null) {
                     refusedChoice = null
                     refusalDetails = null
                     settledResult = OverviewDecisionAnswerResult.RecordedForSupervisor
                 }
-                TodoAnswerDeliveryStatus.RecordedRefused -> {
+            }
+            TodoAnswerDeliveryStatus.RecordedRefused -> {
+                if (settledResult == OverviewDecisionAnswerResult.Pending) {
+                    settledResult = null
+                }
+                if (settledResult == null || settledResult is OverviewDecisionAnswerResult.RecordedRefused) {
                     val details = OverviewDecisionAnswerResult.RecordedRefused(
                         dialog = settled.dialog,
                         reason = settled.reason,
@@ -185,12 +192,19 @@ fun OverviewDecisionCard(
                     answeredLabel = null
                     refusedChoice = settled.chosen?.takeIf(String::isNotBlank)
                         ?: lastSubmittedOption
+                        ?: refusedChoice
                         ?: decision.recommend
                         ?: ""
                     refusalDetails = details
                     settledResult = details
                 }
-                TodoAnswerDeliveryStatus.Pending -> Unit
+            }
+            TodoAnswerDeliveryStatus.Pending -> {
+                refusedChoice = null
+                refusalDetails = null
+                if (settledResult is OverviewDecisionAnswerResult.RecordedRefused) {
+                    settledResult = null
+                }
             }
         }
     }
@@ -205,8 +219,15 @@ fun OverviewDecisionCard(
         ?: decision.todo.blockedDecisionTerminal()
         ?: decision.todo.currentAgents.firstOrNull()?.key
 
-    val answered = answeredLabel != null ||
-        (settledResult != null && settledResult !is OverviewDecisionAnswerResult.RecordedRefused)
+    val trackedResult: OverviewDecisionAnswerResult? = when (trackedDelivery?.status) {
+        TodoAnswerDeliveryStatus.Pending -> OverviewDecisionAnswerResult.Pending
+        TodoAnswerDeliveryStatus.Delivered -> OverviewDecisionAnswerResult.Taken
+        TodoAnswerDeliveryStatus.RecordedForSupervisor -> OverviewDecisionAnswerResult.RecordedForSupervisor
+        TodoAnswerDeliveryStatus.RecordedRefused, null -> null
+    }
+    val effectiveResult: OverviewDecisionAnswerResult? =
+        settledResult?.takeIf { it !is OverviewDecisionAnswerResult.RecordedRefused } ?: trackedResult
+    val answered = answeredLabel != null || effectiveResult != null
     val status = if (answered) Status.Idle else Status.NeedsYou
 
     JCard(
@@ -256,14 +277,19 @@ fun OverviewDecisionCard(
             }
 
             if (answered) {
-                val (confirmation, color) = when (settledResult) {
+                val chosenConfirmationLabel = answeredLabel
+                    ?: trackedDelivery?.chosen?.takeIf(String::isNotBlank)
+                    ?: lastSubmittedOption
+                    ?: decision.recommend
+                    ?: ""
+                val (confirmation, color) = when (effectiveResult) {
                     OverviewDecisionAnswerResult.AlreadyHandled ->
                         stringResource(R.string.assistant_overview_decision_handled) to palette.ink2
                     OverviewDecisionAnswerResult.Pending ->
                         stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_pending) to palette.working.text
                     OverviewDecisionAnswerResult.RecordedForSupervisor ->
                         stringResource(persona.core.designsystem.R.string.designsystem_recorded_answer_supervisor) to palette.done.text
-                    else -> stringResource(R.string.assistant_overview_decision_chosen, answeredLabel.orEmpty()) to palette.done.text
+                    else -> stringResource(R.string.assistant_overview_decision_chosen, chosenConfirmationLabel) to palette.done.text
                 }
                 Text(confirmation, style = type.caption, color = color)
             } else if (blockedChoice != null || refusalDetails != null || trackedDelivery?.status == TodoAnswerDeliveryStatus.RecordedRefused) {

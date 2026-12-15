@@ -87,7 +87,9 @@ internal fun TaskDecisionAnswers(
     val options = ask.decisionOptions
     val busy by host.tasks.busy.collectAsStateWithLifecycle()
     val answerDeliveries by host.tasks.todoAnswerDeliveries.collectAsStateWithLifecycle()
-    val trackedDelivery = answerDeliveries[TodoAnswerDeliveryRecord.roundKeyOf(todo.id, ask.askedAt)]
+    val trackedDelivery = if (ask.askedAt.isNotBlank()) {
+        answerDeliveries[TodoAnswerDeliveryRecord.roundKeyOf(todo.id, ask.askedAt)]
+    } else null
     val sending = "accept:${todo.id}" in busy
     val resources = LocalResources.current
     val locale = LocalizedFormats.locale(LocalContext.current)
@@ -115,44 +117,65 @@ internal fun TaskDecisionAnswers(
         ?: trackedDelivery?.terminal
         ?: todo.blockedDecisionTerminal()
         ?: host.tasks.lead(todo, host.sessions)?.key
-    LaunchedEffect(trackedDelivery?.status, trackedDelivery?.updatedAt, answered) {
+    LaunchedEffect(trackedDelivery?.status, trackedDelivery?.updatedAt) {
         val settled = trackedDelivery ?: return@LaunchedEffect
-        if (answered == DecisionAnswered.Pending) {
-            when (settled.status) {
-                TodoAnswerDeliveryStatus.Delivered -> {
+        when (settled.status) {
+            TodoAnswerDeliveryStatus.Delivered -> {
+                if (answered == DecisionAnswered.Pending || refusal != null) {
                     refusal = null
                     answered = lastSubmitted?.second
                         ?: settled.chosen?.takeIf(String::isNotBlank)?.let(DecisionAnswered::Chosen)
                         ?: DecisionAnswered.Responded
                 }
-                TodoAnswerDeliveryStatus.RecordedForSupervisor -> {
+            }
+            TodoAnswerDeliveryStatus.RecordedForSupervisor -> {
+                if (answered == DecisionAnswered.Pending || refusal != null) {
                     refusal = null
                     answered = DecisionAnswered.RecordedForSupervisor
                 }
-                TodoAnswerDeliveryStatus.RecordedRefused -> {
+            }
+            TodoAnswerDeliveryStatus.RecordedRefused -> {
+                if (answered == DecisionAnswered.Pending) {
                     answered = null
+                }
+                if (answered == null) {
                     refusal = BlockedRefusalState(
-                        choice = settled.chosen?.takeIf(String::isNotBlank) ?: lastSubmittedLabel.orEmpty(),
-                        retryAnswer = lastSubmitted?.first,
-                        retryDone = lastSubmitted?.second,
+                        choice = settled.chosen?.takeIf(String::isNotBlank)
+                            ?: lastSubmittedLabel
+                            ?: refusal?.choice
+                            ?: "",
+                        retryAnswer = lastSubmitted?.first ?: refusal?.retryAnswer,
+                        retryDone = lastSubmitted?.second ?: refusal?.retryDone,
                         dialog = settled.dialog,
                         reason = settled.reason,
                         terminal = settled.terminal,
                     )
                 }
-                TodoAnswerDeliveryStatus.Pending -> Unit
+            }
+            TodoAnswerDeliveryStatus.Pending -> {
+                refusal = null
             }
         }
     }
+    val trackedAnswered = when (trackedDelivery?.status) {
+        TodoAnswerDeliveryStatus.Pending -> DecisionAnswered.Pending
+        TodoAnswerDeliveryStatus.Delivered ->
+            lastSubmitted?.second
+                ?: trackedDelivery.chosen?.takeIf(String::isNotBlank)?.let(DecisionAnswered::Chosen)
+                ?: DecisionAnswered.Responded
+        TodoAnswerDeliveryStatus.RecordedForSupervisor -> DecisionAnswered.RecordedForSupervisor
+        TodoAnswerDeliveryStatus.RecordedRefused, null -> null
+    }
+    val effectiveAnswered = answered ?: trackedAnswered
     val latestOnExpandedChange by rememberUpdatedState(onExpandedChange)
     LaunchedEffect(expanded) { latestOnExpandedChange?.invoke(expanded) }
     DisposableEffect(todo.id, ask.askedAt) { onDispose { latestOnExpandedChange?.invoke(false) } }
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type
-    val rowInteractive = enabled && !sending && answered == null
+    val rowInteractive = enabled && !sending && effectiveAnswered == null
     val rowAlpha = when {
         !enabled || sending -> 0.45f
-        answered != null -> 0.65f
+        effectiveAnswered != null -> 0.65f
         else -> 1f
     }
     val rowShape = PersonaTheme.shapes.controlShape
@@ -281,7 +304,7 @@ internal fun TaskDecisionAnswers(
             if (!isBlockedOrRefused) {
                 Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.sm)) {
                     options.forEachIndexed { index, option ->
-                        val isArmed = ask.confirmsOptions && armed == index && answered == null
+                        val isArmed = ask.confirmsOptions && armed == index && effectiveAnswered == null
                         val rowFill = if (isArmed) palette.accentSoft else wellFill
                         val rowBorder = if (isArmed) palette.accent else palette.line
                         val rowBorderWidth = if (isArmed) Tokens.Size.lineMedium else Tokens.Size.line
@@ -373,7 +396,7 @@ internal fun TaskDecisionAnswers(
                 )
             }
             if (changed) Text(stringResource(R.string.chat_tray_accept_changed), style = type.caption, color = palette.cautionText)
-            when (val done = answered) {
+            when (val done = effectiveAnswered) {
                 null -> {
                     if (isBlockedOrRefused) {
                         val chosenText = kept.orEmpty()

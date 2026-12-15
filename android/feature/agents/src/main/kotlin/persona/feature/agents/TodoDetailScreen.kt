@@ -793,7 +793,9 @@ private fun TodoDetailBlockedRoundCard(
     val res = agentResources()
     val busy by (tasks?.busy ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptySet<String>()) }).collectAsState()
     val deliveries by (tasks?.todoAnswerDeliveries ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap<String, TodoAnswerDeliveryRecord>()) }).collectAsState()
-    val trackedDelivery = deliveries[TodoAnswerDeliveryRecord.roundKeyOf(todo.id, round)]
+    val trackedDelivery = if (round.isNotBlank()) {
+        deliveries[TodoAnswerDeliveryRecord.roundKeyOf(todo.id, round)]
+    } else null
     val sending = "accept:${todo.id}" in busy
     var declining by remember(todo.id, round) { mutableStateOf(false) }
     var dialog by remember(todo.id, round) { mutableStateOf<String?>(null) }
@@ -801,22 +803,34 @@ private fun TodoDetailBlockedRoundCard(
     var errorText by remember(todo.id, round) { mutableStateOf<String?>(null) }
     var settledStatus by remember(todo.id, round) { mutableStateOf<TodoAnswerDeliveryStatus?>(null) }
     var refusalTerminal by remember(todo.id, round) { mutableStateOf<SessionKey?>(null) }
-    LaunchedEffect(trackedDelivery?.status, trackedDelivery?.updatedAt, settledStatus) {
+    LaunchedEffect(trackedDelivery?.status, trackedDelivery?.updatedAt) {
         val settled = trackedDelivery ?: return@LaunchedEffect
-        if (settledStatus == TodoAnswerDeliveryStatus.Pending) {
-            when (settled.status) {
-                TodoAnswerDeliveryStatus.Delivered -> settledStatus = TodoAnswerDeliveryStatus.Delivered
-                TodoAnswerDeliveryStatus.RecordedForSupervisor -> settledStatus = TodoAnswerDeliveryStatus.RecordedForSupervisor
-                TodoAnswerDeliveryStatus.RecordedRefused -> {
+        when (settled.status) {
+            TodoAnswerDeliveryStatus.Delivered -> {
+                if (settledStatus == TodoAnswerDeliveryStatus.Pending) {
+                    settledStatus = TodoAnswerDeliveryStatus.Delivered
+                }
+            }
+            TodoAnswerDeliveryStatus.RecordedForSupervisor -> {
+                if (settledStatus == TodoAnswerDeliveryStatus.Pending) {
+                    settledStatus = TodoAnswerDeliveryStatus.RecordedForSupervisor
+                }
+            }
+            TodoAnswerDeliveryStatus.RecordedRefused -> {
+                if (settledStatus == TodoAnswerDeliveryStatus.Pending) {
                     settledStatus = null
+                }
+                if (settledStatus == null) {
                     dialog = settled.dialog
                     reason = settled.reason
                     if (settled.terminal != null) refusalTerminal = settled.terminal
                 }
-                TodoAnswerDeliveryStatus.Pending -> Unit
             }
+            TodoAnswerDeliveryStatus.Pending -> Unit
         }
     }
+    val effectiveStatus = settledStatus?.takeIf { it != TodoAnswerDeliveryStatus.RecordedRefused }
+        ?: trackedDelivery?.status?.takeIf { it != TodoAnswerDeliveryStatus.RecordedRefused }
     val prompt = todo.ask?.asked?.takeIf(String::isNotBlank)
         ?: todo.blockedViewAsk()?.text?.takeIf(String::isNotBlank)
     val terminalTarget = refusalTerminal
@@ -842,11 +856,10 @@ private fun TodoDetailBlockedRoundCard(
                     color = PersonaTheme.palette.danger.text,
                 )
             }
-            if (settledStatus != null && settledStatus != TodoAnswerDeliveryStatus.RecordedRefused) {
+            if (effectiveStatus != null) {
                 RecordedAnswerDeliveryBanner(
-                    status = settledStatus!!,
+                    status = effectiveStatus,
                     chosen = chosen,
-                    modifier = Modifier.testTag("todo-detail-blocked-settled"),
                     testTagPrefix = "todo-detail-blocked-delivery",
                 )
             } else {
