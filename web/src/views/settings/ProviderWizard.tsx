@@ -168,7 +168,7 @@ const CLEARED_CLAUDE_TIERS: Pick<ProviderForm, "opus_model" | "sonnet_model" | "
 };
 
 /** Switch custom provider kind/agent while clearing untouched engine starter seeds and preserving user models. */
-function switchProviderKind(x: ProviderForm, v: ProviderKindChoice): ProviderForm {
+export function switchProviderKind(x: ProviderForm, v: ProviderKindChoice): ProviderForm {
   if (v === providerKindChoice(x)) return x;
   const seeded = isUntouchedEngineSeed(x);
   const models = seeded ? [] : x.models;
@@ -182,7 +182,11 @@ function switchProviderKind(x: ProviderForm, v: ProviderKindChoice): ProviderFor
       ...CLEARED_CLAUDE_TIERS,
       kind: "launcher",
       agent: v,
-      api: "messages",
+      // Codex speaks OpenAI Responses; omp speaks Anthropic Messages. The
+      // protocol selector is hidden for engine launchers, so the kind default
+      // has to carry the right wire protocol or execution reports no common
+      // protocol.
+      api: v === "codex" ? "responses" : "messages",
       ...(models.length ? { models, model } : { models: [formModel(seed)], model: seed.id }),
     };
   }
