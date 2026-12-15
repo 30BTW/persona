@@ -33,6 +33,8 @@
   "accept_lines": "**改了什么**：{changed}\n**去哪看**：{link}\n**怎么验**：{how}",
   "accept_no_link": "（没有可直接打开的页面，见任务页）",
   "accept_how_default": "打开链接，看上面说的变化在不在",
+  "accept_how_report_only": "通过仅确认本报告；独立的修复决策仍保持打开",
+  "conclusion_repair_decision_open": "独立的修复决策仍待拍板：{task}",
   "accept_pass": "通过",
   "accept_open": "去看看",
   "accept_reply_hint": "回复这条：「通过」标为已验证；写别的会记进待办的决策，交给原来的 Agent 改",

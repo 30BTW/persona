@@ -161,9 +161,10 @@ type TaskReview struct {
 	DeliveryVerification *assistantwire.DeliveryVerification `json:"delivery_verification,omitempty"`
 	// UnconfirmedOwnerInstructions records the number of linked sessions with an owner instruction outside the last assignment.
 	UnconfirmedOwnerInstructions int `json:"unconfirmed_owner_instructions,omitempty"`
-	// DeferredScope and FollowUpTodoID record what an accepted review handed back or assigned separately.
+	// DeferredScope, FollowUpTodoID, and FollowUpMode record what an accepted review handed back or disposed of separately.
 	DeferredScope  string `json:"deferred_scope,omitempty"`
 	FollowUpTodoID string `json:"follow_up_todo_id,omitempty"`
+	FollowUpMode   string `json:"follow_up_mode,omitempty"`
 	// A needs_user review's decision (#3804, decision.go): why only the owner can decide, what is to be decided, the
 	// option recommended, the options (the recommended first) and what waiting costs.
 	WhyOwner       string           `json:"why_owner,omitempty"`

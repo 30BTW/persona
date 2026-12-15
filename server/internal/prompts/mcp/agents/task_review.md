@@ -124,11 +124,11 @@ Review criteria/findings/scope; evidence.wake_on for replies. Park external wait
     },
     "prior_decision": {
       "type": "string",
-      "description": "needs_user: earlier owner decision and date, or \"none\""
+      "description": "prior owner decision/date or none"
     },
     "new_context": {
       "type": "string",
-      "description": "needs_user: what changed or why the prior decision does not cover this"
+      "description": "what changed since prior decision"
     },
     "why_owner": {
       "type": "string",
@@ -183,7 +183,7 @@ Review criteria/findings/scope; evidence.wake_on for replies. Park external wait
       "type": "boolean",
       "description": "close silently"
     },
-    "delivery_review_key": { "type":"string", "description":"latest changed-delivery key; keeps Pass" },
+    "delivery_review_key": { "type":"string", "description":"changed-delivery key" },
     "user_check": {
       "type": "boolean",
       "description": "owner Pass"
@@ -191,9 +191,13 @@ Review criteria/findings/scope; evidence.wake_on for replies. Park external wait
     "deferred_scope": {
       "type": "string",
       "maxLength": 600,
-      "description": "Accepted only; no follow-up unless user_check."
+      "description": "accepted only"
     },
     "follow_up_todo_id": { "type": "string" },
+    "follow_up_mode": {
+      "type": "string",
+      "enum": ["done", "fix_now", "decide", "scheduled", "dropped"]
+    },
     {{if .CoveredByTask}}"covered_by_todo_id": {
       "type": "string",
       "description": "Optional: the id of another open task that is already actively carrying the remaining work. Use with accepted (name the target in note) or parked. The source is recorded as covered by that task, no postponement card is sent, and you are woken for a look-back when the covering task closes or is cancelled. The target must exist, be open and differ from this task."
