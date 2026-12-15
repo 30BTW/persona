@@ -20,6 +20,8 @@ import run
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
 import host_bash  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'test'))  # scripts/test/, for fake_exe
+import fake_exe  # noqa: E402
 
 # scripts/test/go_trimpath.sh --test's addition for the steps that only build and run test binaries (#26136).
 DWARF_OFF = "-gcflags=github.com/nwverse/persona/server/internal/assistant=-dwarf=false -ldflags=-w"
@@ -631,6 +633,18 @@ class ManualWorkflowTests(unittest.TestCase):
         release = yaml.load((root / '.github/workflows/release.yml').read_text(), Loader=yaml.BaseLoader)
         upload = next(step for step in release['jobs']['darwin-cli-sign']['steps']
                       if step.get('name') == 'Upload signed Darwin downloads')
+        # The step hashes with shasum, so its PATH keeps the directory the host's shasum is in (#33078): /usr/bin on
+        # macOS and Linux, /usr/bin/core_perl in Git for Windows. Only a login shell puts that one on PATH
+        # (/etc/profile.d), and shutil.which can't match a file without a PATHEXT extension, so Git Bash is asked, with
+        # an empty HOME so that none of the user's profile files run.
+        if host_bash.WINDOWS:
+            with tempfile.TemporaryDirectory() as home:
+                shasum = subprocess.run([host_bash.bash(), '-lc', 'command -v shasum'], env=dict(os.environ, HOME=home),
+                                        capture_output=True, text=True, timeout=20).stdout.strip()
+        else:
+            shasum = shutil.which('shasum')
+        self.assertTrue(shasum, 'the step hashes with shasum, which this computer does not have')
+        host_path = os.path.dirname(shasum) + ':/usr/bin:/bin'
 
         def exercise(existing):
             with tempfile.TemporaryDirectory() as directory:
@@ -644,9 +658,9 @@ class ManualWorkflowTests(unittest.TestCase):
                 remote.write_text(json.dumps(existing))
                 fake_bin = fixture / 'bin'
                 fake_bin.mkdir()
-                gh = fake_bin / 'gh'
-                # Absolute interpreter path: the step's PATH may omit python3.
-                gh.write_text('#!' + sys.executable + '''
+                # In this Python (fake_exe.PYTHON names it whole): the step's PATH may omit python3. fake_exe makes it a
+                # program Windows starts too (#32687).
+                fake_exe.write(fake_bin / 'gh', fake_exe.PYTHON + '''\
 import hashlib, json, os, re, sys
 from pathlib import Path
 root = Path(os.environ["FIXTURE"])
@@ -672,9 +686,8 @@ if args[:2] == ["release", "upload"]:
     raise SystemExit(0)
 raise SystemExit(2)
 ''')
-                gh.chmod(0o755)
                 result = subprocess.run([host_bash.bash(), '-c', upload['run']], cwd=fixture,
-                                        env={'PATH': str(fake_bin) + ':/usr/bin:/bin', 'FIXTURE': str(fixture),
+                                        env={'PATH': str(fake_bin) + ':' + host_path, 'FIXTURE': str(fixture),
                                              'GH_REPO': 'example/project', 'RELEASE_TAG': 'v1.2.3', 'GH_TOKEN': 'fixture'},
                                         capture_output=True, text=True, timeout=20)
                 attempts = (fixture / 'uploads.log').read_text().splitlines() if (fixture / 'uploads.log').exists() else []
