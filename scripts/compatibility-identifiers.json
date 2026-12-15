@@ -679,6 +679,24 @@
       "path_tokens": [],
       "external_refs": []
     },
+    "integrations/kiro/lib/assistant.js": {
+      "reason": "Legacy daemon binary and home directory fallback in personadBinary discovery.",
+      "tokens": [
+        ".jarvis",
+        "jarvisd"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
+    "integrations/kiro/test/assistant.test.js": {
+      "reason": "Exact regression fixture asserting legacy assistant environment keys are passed to personad mcp.",
+      "tokens": [
+        "JARVIS_ASSISTANT",
+        "JARVIS_SESSION_ID"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
     "integrations/paseo/lib/mcp.js": {
       "reason": "Read-only fallback for the legacy MCP server key in an existing generated configuration; the A2A server always uses the Persona name.",
       "tokens": [
