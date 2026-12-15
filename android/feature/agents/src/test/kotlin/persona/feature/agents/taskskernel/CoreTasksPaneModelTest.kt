@@ -52,53 +52,80 @@ class CoreTasksPaneModelTest {
     }
 
     @Test
-    fun `900dp medium window auto-folds detail first without mutating user preferences`() {
-        val prefs = CoreTasksPanePrefs(detailFolded = false, sessionFolded = false)
-        val medium = resolveCoreTasksPaneLayout(
-            availableWidthDp = 900f,
-            hasListPane = true,
-            prefs = prefs,
-        )
-        assertTrue(medium.wide)
-        assertTrue(medium.showList)
-        assertFalse(medium.showDetail)
-        assertTrue(medium.showSession)
-        assertTrue(medium.detailAutoFolded)
-        assertFalse(prefs.detailFolded)
-        assertFalse(prefs.sessionFolded)
-
-        // Widening back restores all three panes because prefs were never overwritten.
-        val widened = resolveCoreTasksPaneLayout(
-            availableWidthDp = 1280f,
-            hasListPane = true,
-            prefs = prefs,
-        )
-        assertTrue(widened.showDetail)
-        assertTrue(widened.showSession)
-        assertFalse(widened.detailAutoFolded)
+    fun `679dp keeps only the list even with a saved session choice`() {
+        val prefs = CoreTasksPanePrefs().withSessionFolded(false)
+        val layout = resolveCoreTasksPaneLayout(679f, hasListPane = true, prefs = prefs)
+        assertFalse(layout.wide)
+        assertTrue(layout.showList)
+        assertFalse(layout.showDetail)
+        assertFalse(layout.showSession)
+        assertEquals(679f, layout.listWidthDp, 0f)
     }
 
     @Test
-    fun `toggling detail while auto-folded at 900dp swaps to detail by folding session and never leaves both closed`() {
-        val initialPrefs = CoreTasksPanePrefs()
-        val autoFolded = resolveCoreTasksPaneLayout(900f, hasListPane = true, prefs = initialPrefs)
-        assertTrue(autoFolded.detailAutoFolded)
+    fun `680 through 1099dp keep detail for untouched and restored default folds`() {
+        val restored = CoreTasksPanePrefs(detailFolded = false, sessionFolded = false)
+        for (width in listOf(680f, 900f, 1099f)) {
+            val layout = resolveCoreTasksPaneLayout(width, hasListPane = true, prefs = CoreTasksPanePrefs())
+            assertEquals(layout, resolveCoreTasksPaneLayout(width, hasListPane = true, prefs = restored))
+            assertTrue(layout.wide)
+            assertTrue(layout.showList)
+            assertTrue(layout.showDetail)
+            assertFalse(layout.showSession)
+            assertFalse(layout.detailAutoFolded)
+            assertEquals(320f, layout.listWidthDp, 0f)
+            assertEquals(width - 320f, layout.detailWidthDp, 0f)
+            assertEquals(0f, layout.sessionWidthDp, 0f)
+        }
+    }
 
-        val afterOpenDetail = toggleDetailPane(autoFolded, initialPrefs)
-        assertFalse(afterOpenDetail.detailFolded)
-        assertTrue(afterOpenDetail.sessionFolded)
+    @Test
+    fun `opening the session swaps panes only while space is limited and detail can be restored`() {
+        val prefs = CoreTasksPanePrefs()
+        for (width in listOf(680f, 900f, 1099f)) {
+            val initial = resolveCoreTasksPaneLayout(width, hasListPane = true, prefs = prefs)
+            val opened = toggleSessionPane(initial, prefs)
+            assertFalse(opened.detailFolded)
+            assertFalse(opened.sessionFolded)
+            val session = resolveCoreTasksPaneLayout(width, hasListPane = true, prefs = opened)
+            assertTrue(session.showList)
+            assertFalse(session.showDetail)
+            assertTrue(session.showSession)
+            assertTrue(session.detailAutoFolded)
+            assertEquals(0f, session.detailWidthDp, 0f)
+            assertEquals(width - 320f, session.sessionWidthDp, 0f)
 
-        val detailOnly = resolveCoreTasksPaneLayout(900f, hasListPane = true, prefs = afterOpenDetail)
-        assertTrue(detailOnly.showDetail)
-        assertFalse(detailOnly.showSession)
+            val wide = resolveCoreTasksPaneLayout(1100f, hasListPane = true, prefs = opened)
+            assertTrue(wide.showDetail)
+            assertTrue(wide.showSession)
+            val restored = toggleDetailPane(session, opened)
+            assertTrue(restored.sessionFolded)
+            assertEquals(initial, resolveCoreTasksPaneLayout(width, hasListPane = true, prefs = restored))
+        }
+    }
 
-        // Toggling session back re-opens session (auto-folding detail again at 900dp).
-        val afterShowSession = toggleSessionPane(detailOnly, afterOpenDetail)
-        assertFalse(afterShowSession.sessionFolded)
-        val restored = resolveCoreTasksPaneLayout(900f, hasListPane = true, prefs = afterShowSession)
-        assertFalse(restored.showDetail)
-        assertTrue(restored.showSession)
-        assertTrue(restored.detailAutoFolded)
+    @Test
+    fun `saved folds win at medium and three-pane widths and either pane can reopen`() {
+        for (width in listOf(680f, 900f, 1099f, 1100f, 1280f)) {
+            val detailFolded = CoreTasksPanePrefs(detailFolded = true, sessionFolded = false)
+            val session = resolveCoreTasksPaneLayout(width, hasListPane = true, prefs = detailFolded)
+            assertTrue(session.showSession)
+            assertFalse(session.showDetail)
+            assertFalse(session.detailAutoFolded)
+            val reopenDetail = toggleDetailPane(session, detailFolded)
+            val restored = resolveCoreTasksPaneLayout(width, hasListPane = true, prefs = reopenDetail)
+            assertTrue(restored.showDetail)
+            assertEquals(width >= 1100f, restored.showSession)
+
+            val sessionFolded = CoreTasksPanePrefs(detailFolded = false, sessionFolded = true)
+            val detail = resolveCoreTasksPaneLayout(width, hasListPane = true, prefs = sessionFolded)
+            assertTrue(detail.showDetail)
+            assertFalse(detail.showSession)
+            val reopenSession = toggleSessionPane(detail, sessionFolded)
+            val reopened = resolveCoreTasksPaneLayout(width, hasListPane = true, prefs = reopenSession)
+            assertTrue(reopened.showSession)
+            assertEquals(width >= 1100f, reopened.showDetail)
+        }
     }
 
     @Test
@@ -144,14 +171,6 @@ class CoreTasksPaneModelTest {
 
     @Test
     fun `three-pane threshold matches web 420dp detail min and caps session width at room minus 420dp`() {
-        // room = 1099 - 320 = 779 < 420 + 360 (780): auto-folds detail first.
-        val justBelow = resolveCoreTasksPaneLayout(1099f, hasListPane = true, prefs = CoreTasksPanePrefs())
-        assertTrue(justBelow.wide)
-        assertTrue(justBelow.showList)
-        assertFalse(justBelow.showDetail)
-        assertTrue(justBelow.showSession)
-        assertTrue(justBelow.detailAutoFolded)
-
         // room = 1100 - 320 = 780 == 420 + 360: opens all three panes with 420dp detail and 360dp session.
         val atThreshold = resolveCoreTasksPaneLayout(1100f, hasListPane = true, prefs = CoreTasksPanePrefs())
         assertTrue(atThreshold.wide)

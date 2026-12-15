@@ -28,17 +28,21 @@ object CoreTasksPaneMetrics {
 data class CoreTasksPanePrefs(
     val detailFolded: Boolean = false,
     val sessionFolded: Boolean = false,
+    /** When both panes are enabled but only one fits, prefer the session only after an explicit request. */
+    val preferSession: Boolean = false,
 ) {
     /** Folds or unfolds the detail pane while guaranteeing at least one of detail/session remains open. */
     fun withDetailFolded(folded: Boolean): CoreTasksPanePrefs = copy(
         detailFolded = folded,
         sessionFolded = if (folded) false else sessionFolded,
+        preferSession = false,
     )
 
     /** Folds or unfolds the session pane while guaranteeing at least one of detail/session remains open. */
     fun withSessionFolded(folded: Boolean): CoreTasksPanePrefs = copy(
         sessionFolded = folded,
         detailFolded = if (folded) false else detailFolded,
+        preferSession = !folded,
     )
 }
 
@@ -61,7 +65,7 @@ data class CoreTasksPaneLayout(
  *
  * - When [hasListPane] is true (Tasks page): widths below `LIST_PANE_WIDTH_DP + SESSION_MIN_DP` (680 dp)
  *   stay single-column (phone flow). Wider windows show list + detail + session when `room >= DETAIL_MIN_DP + SESSION_MIN_DP`,
- *   otherwise auto-fold detail first to keep list + session visible without overwriting [prefs].
+ *   otherwise keep detail beside the list until the user opens the session or folds detail.
  * - When [hasListPane] is false (direct task detail entry): widths below `DETAIL_MIN_DP + SESSION_MIN_DP` (780 dp)
  *   keep detail alone; wider windows show detail beside session.
  */
@@ -72,11 +76,8 @@ fun resolveCoreTasksPaneLayout(
 ): CoreTasksPaneLayout {
     val listWidth = if (hasListPane) CoreTasksPaneMetrics.LIST_PANE_WIDTH_DP else 0f
     val room = (availableWidthDp - listWidth).coerceAtLeast(0f)
-    val minWideRoom = if (hasListPane) {
-        CoreTasksPaneMetrics.SESSION_MIN_DP
-    } else {
-        CoreTasksPaneMetrics.DETAIL_MIN_DP + CoreTasksPaneMetrics.SESSION_MIN_DP
-    }
+    val bothThreshold = CoreTasksPaneMetrics.DETAIL_MIN_DP + CoreTasksPaneMetrics.SESSION_MIN_DP
+    val minWideRoom = if (hasListPane) CoreTasksPaneMetrics.SESSION_MIN_DP else bothThreshold
     if (availableWidthDp <= 0f || room < minWideRoom) {
         return CoreTasksPaneLayout(
             wide = false,
@@ -90,47 +91,23 @@ fun resolveCoreTasksPaneLayout(
         )
     }
 
-    val bothThreshold = CoreTasksPaneMetrics.DETAIL_MIN_DP + CoreTasksPaneMetrics.SESSION_MIN_DP
-    val maxSessionBesideDetail = (room - CoreTasksPaneMetrics.DETAIL_MIN_DP).coerceAtLeast(CoreTasksPaneMetrics.SESSION_MIN_DP)
-    val sessionBesideDetail = CoreTasksPaneMetrics.SESSION_DEFAULT_DP.coerceIn(
-        CoreTasksPaneMetrics.SESSION_MIN_DP,
-        maxSessionBesideDetail,
-    )
-
-    if (prefs.sessionFolded) {
-        return CoreTasksPaneLayout(
-            wide = true,
-            showList = hasListPane,
-            showDetail = true,
-            showSession = false,
-            detailAutoFolded = false,
-            listWidthDp = listWidth,
-            detailWidthDp = room,
-            sessionWidthDp = 0f,
-        )
-    }
-    if (prefs.detailFolded) {
-        return CoreTasksPaneLayout(
-            wide = true,
-            showList = hasListPane,
-            showDetail = false,
-            showSession = true,
-            detailAutoFolded = false,
-            listWidthDp = listWidth,
-            detailWidthDp = 0f,
-            sessionWidthDp = room,
-        )
-    }
     val fitsBoth = room >= bothThreshold
+    val showSession = !prefs.sessionFolded && (fitsBoth || prefs.detailFolded || prefs.preferSession)
+    val showDetail = !showSession || (fitsBoth && !prefs.detailFolded)
+    val sessionWidth = when {
+        !showSession -> 0f
+        !showDetail -> room
+        else -> minOf(CoreTasksPaneMetrics.SESSION_DEFAULT_DP, room - CoreTasksPaneMetrics.DETAIL_MIN_DP)
+    }
     return CoreTasksPaneLayout(
         wide = true,
         showList = hasListPane,
-        showDetail = fitsBoth,
-        showSession = true,
-        detailAutoFolded = !fitsBoth,
+        showDetail = showDetail,
+        showSession = showSession,
+        detailAutoFolded = !fitsBoth && showSession && !prefs.detailFolded,
         listWidthDp = listWidth,
-        detailWidthDp = if (fitsBoth) (room - sessionBesideDetail).coerceAtLeast(CoreTasksPaneMetrics.DETAIL_MIN_DP) else 0f,
-        sessionWidthDp = if (fitsBoth) sessionBesideDetail else room,
+        detailWidthDp = room - sessionWidth,
+        sessionWidthDp = sessionWidth,
     )
 }
 

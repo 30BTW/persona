@@ -1,5 +1,12 @@
 # Lessons: Android
 
+## A pane that fits has no priority on a smaller screen (#32644)
+
+The Tasks workspace saved both fold flags as false on first use and after reopening a conversation. Those flags
+alone cannot tell which pane the user wants beside the list when only one fits. Keep detail visible for that old
+default. Remember a request to show the conversation when the user makes it, and never write a choice on resize.
+Test both directions across the width boundary and restore the saved state after each explicit choice.
+
 ## A responsive widget knows its page size at the point of the tap
 
 The launcher picks a RemoteViews variant from the size map. Passing the widget ID alone makes it easy to advance
