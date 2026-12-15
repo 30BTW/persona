@@ -964,3 +964,63 @@ test('session.send succeeds when the first resume fails to read the session and 
   assert.equal(calls().filter((call) => call.method === 'session/resume').length, 2)
   assert.equal(calls().filter((call) => call.method === 'session/prompt').length, 1)
 })
+
+const MEDIA_BUDGET_TEXT = 'resolving message[261] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824'
+
+test('inline media budget exceeded errors classify as non-transient user media_budget_exceeded and preserve completed tool outputs (#32515)', () => {
+  // Native error step without HTTP 400 still classifies as user / media_budget_exceeded.
+  const nativeStep = nativeErrorStep({
+    type: 'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+    status: 'CORTEX_STEP_STATUS_DONE',
+    metadata: { createdAt: AT },
+    errorMessage: { error: { userErrorMessage: MEDIA_BUDGET_TEXT } },
+  }, 4)
+  assert.deepEqual(nativeStep?.turn_error, {
+    turn_error: MEDIA_BUDGET_TEXT,
+    turn_error_kind: 'user',
+    turn_error_code: 'media_budget_exceeded',
+  })
+
+  // Streamed banner without HTTP 400 also classifies cleanly.
+  assert.deepEqual(streamedErrorInfo(`\n⚠ ${MEDIA_BUDGET_TEXT}\n`), {
+    turn_error: MEDIA_BUDGET_TEXT,
+    turn_error_kind: 'user',
+    turn_error_code: 'media_budget_exceeded',
+  })
+
+  // Exported transcript with completed tool call + result before ERROR_MESSAGE preserves tool_use & tool_result
+  // and marks turn_error_after_work: true.
+  const exported = stepsToItems([
+    input,
+    { step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: AT, tool_calls: [{ name: 'run_command', args: { CommandLine: 'ffprobe clip.mov' } }] },
+    { step_index: 2, type: 'GENERIC', status: 'DONE', created_at: AT, content: 'duration=12.4s codec=h264' },
+    { step_index: 3, type: 'ERROR_MESSAGE', source: 'SYSTEM', status: 'DONE', created_at: AT, error: MEDIA_BUDGET_TEXT },
+  ])
+  assert.deepEqual(exported.turnError, {
+    turn_error: MEDIA_BUDGET_TEXT,
+    turn_error_kind: 'user',
+    turn_error_code: 'media_budget_exceeded',
+    turn_error_after_work: true,
+  })
+  assert.equal(exported.items.some((item) => item.kind === 'tool_use' && item.tool_name === 'Bash'), true)
+  assert.equal(exported.items.some((item) => item.kind === 'tool_result' && item.text.includes('duration=12.4s')), true)
+  assert.equal(exported.items.at(-1).text, `API Error: ${MEDIA_BUDGET_TEXT}`)
+})
+
+test('runtime preserves completed live tool outputs when session/prompt fails with inline media budget exceeded (#32515)', async (t) => {
+  const { node, row, items, idle } = await fixture(t, {
+    initialCount: 1,
+    promptPlan: [{ toolStart: true, error: MEDIA_BUDGET_TEXT }],
+  })
+  await node.peer.call('session.send', { session_id: SESSION, text: 'Inspect the video metadata.' })
+  await until('media budget turn error published', () => row()?.turn_error_code === 'media_budget_exceeded' && idle())
+  assert.equal(row().turn_error, MEDIA_BUDGET_TEXT)
+  assert.equal(row().turn_error_kind, 'user')
+  assert.equal(row().turn_error_code, 'media_budget_exceeded')
+  assert.equal(row().turn_error_after_work, true)
+
+  const page = await items()
+  assert.equal(page.items.some((item) => item.role === 'user' && item.text === 'Inspect the video metadata.'), true)
+  assert.equal(page.items.some((item) => item.kind === 'tool_use' && item.tool_name === 'Bash'), true)
+  assert.equal(page.items.some((item) => item.kind === 'tool_result'), true)
+})

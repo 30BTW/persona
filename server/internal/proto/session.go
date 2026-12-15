@@ -602,6 +602,11 @@ const (
 	// TurnErrorImagesTooLarge: accumulated pictures in the conversation exceed the model API's size, count or dimension
 	// limit (#13045). Compacting the conversation clears older pictures so the failed turn can be sent again.
 	TurnErrorImagesTooLarge = "images_too_large"
+	// TurnErrorMediaBudgetExceeded: accumulated inline media (mixed video, image, audio or PDF history) exceeded the
+	// runtime's request inline media budget (for example Antigravity's 24 MiB mediaresolve limit, #32515). Retries and
+	// in-place /compact context summarization fail with the same budget error; recovery moves to a clean context with a
+	// text-only handoff without mutating the original native transcript.
+	TurnErrorMediaBudgetExceeded = "media_budget_exceeded"
 	// TurnErrorContextTooLong: the conversation's input (prompt, messages or tool history) exceeds the model or
 	// gateway's context-length ceiling, including gateway forms such as "prompt length <N> exceeds max length <M>"
 	// (#24951). Compacting the conversation or starting a new one is the recovery; the node also heals a trailing

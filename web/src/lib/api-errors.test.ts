@@ -5,8 +5,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CONTEXT_TOO_LONG_CODE,
+  MEDIA_BUDGET_CODE,
   compactResendKind,
   contextTooLongError,
+  inlineMediaBudgetError,
   isBareContextTooLongLine,
   outputBudgetRejection,
   agyQuotaLimit,
@@ -225,10 +227,37 @@ describe("compactResendKind", () => {
   });
 
   it("keeps images_too_large and returns null for other codes", () => {
+    expect(compactResendKind(MEDIA_BUDGET_CODE, undefined)).toBe(MEDIA_BUDGET_CODE);
+    expect(compactResendKind(undefined, MEDIA_BUDGET_CODE)).toBe(MEDIA_BUDGET_CODE);
+    expect(compactResendKind(MEDIA_BUDGET_CODE, CONTEXT_TOO_LONG_CODE)).toBe(MEDIA_BUDGET_CODE);
     expect(compactResendKind("images_too_large", undefined)).toBe("images_too_large");
     expect(compactResendKind(undefined, "images_too_large")).toBe("images_too_large");
     expect(compactResendKind("auth_failed", "bad_request")).toBeNull();
     expect(compactResendKind(undefined, undefined)).toBeNull();
+  });
+});
+
+describe("media_budget_exceeded wiring through parseAPIError (#32515)", () => {
+  const RAW = "resolving message[261] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824";
+  const COMPACT_HOOK = "pre-invocation hook: context summarization: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824";
+
+  it("classifies bare, prefixed, and compaction-hook mediaresolve errors as non-transient media_budget_exceeded", () => {
+    for (const text of [RAW, `API Error: ${RAW}`, COMPACT_HOOK]) {
+      expect(inlineMediaBudgetError(text)).toBe(true);
+      const info = parseAPIError(text);
+      expect(info).not.toBeNull();
+      expect(info!.code).toBe(MEDIA_BUDGET_CODE);
+      expect(info!.transient).toBe(false);
+      expect(retryable(info!)).toBe(false);
+      expect(info!.reason).toBe(t("lib-api-errors.media_budget_exceeded"));
+    }
+    const retryInfo = parseRetryAPIError(RAW);
+    expect(retryInfo?.code).toBe(MEDIA_BUDGET_CODE);
+    expect(retryInfo?.transient).toBe(false);
+  });
+
+  it("does not turn ordinary prose mentioning mediaresolve into an error card", () => {
+    expect(parseAPIError("I inspected the mediaresolve: request inline media budget exceeded log entry.")).toBeNull();
   });
 });
 

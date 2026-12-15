@@ -476,6 +476,8 @@ export interface Session {
    *  model_route / rate_limited / model_fallback_unavailable (the model Claude Code fell back to after a refusal can't
    *  be used: no "Continue"). */
   turn_error_code?: string;
+  /** Whether the failed turn had already run tool calls or produced work before the error. */
+  turn_error_after_work?: boolean;
   /** The refusal fallback still active in this session, as Claude Code recorded it (#2289). */
   model_fallback?: ModelRefusal;
   /** "Back to the configured model" was asked and no newer reply has come yet (#2528): the next start asks for `to`. Not

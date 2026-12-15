@@ -8,6 +8,12 @@ const VERIFICATION_REQUIRED_TEXT_RE = /^(?:⚠\uFE0F?\s*)?Verification Required\
 const CANCELLED_STATUSES = ["CORTEX_STEP_STATUS_CANCELLED", "CORTEX_STEP_STATUS_CANCELED"] as const;
 const AUTH_REQUIRED_RE = /\bauth(?:entication)?[ _-]required\b/i;
 const CAPACITY_UNAVAILABLE_RE = /\b(?:no capacity(?:\s+available)?|at capacity|capacity\s+(?:is\s+)?(?:temporarily\s+)?unavailable)\b/i;
+// Antigravity's mediaresolve pre-request inline media budget error (24 MiB / 25,165,824 B hard limit across mixed
+// video/image/media history). Non-transient: retries and in-place /compact context summarization hit the same limit.
+const INLINE_MEDIA_BUDGET_RE =
+  /mediaresolve:[^\n]*(?:inline media budget exceeded|request media exceeds limit)|request inline media budget exceeded|request media exceeds limit\s+\d+/i;
+const STREAMED_INLINE_MEDIA_BUDGET_RE =
+  /^(?:⚠\uFE0F?\s+)?((?:(?:pre-invocation hook:[^\n]*:\s*)?resolving message\[\d+\]\s+media:\s*)?mediaresolve:[^\n]*(?:inline media budget exceeded|request media exceeds limit)[^\n]*)$/i;
 // The model service's bare HTTP 400: its whole generic message and nothing that names a cause (no ErrorInfo reason, no
 // BadRequest field violation, no other words). Seen ending a turn that planned tool calls none of which ran; the same
 // conversation usually goes on when asked again, so it is not the user's to fix like a 400 that names its cause.
@@ -16,7 +22,12 @@ const BARE_INVALID_ARGUMENT_RE = /^(?:INVALID_ARGUMENT \(code 400\): )?Request c
 export interface TurnErrorInfo {
   turn_error: string;
   turn_error_kind?: "usage_limit" | "transient" | "user";
-  turn_error_code?: "rate_limited" | "runtime_step_desync" | "capacity_unavailable" | "upstream_invalid_argument";
+  turn_error_code?:
+    | "rate_limited"
+    | "runtime_step_desync"
+    | "capacity_unavailable"
+    | "upstream_invalid_argument"
+    | "media_budget_exceeded";
   turn_error_resets_at?: string;
 }
 
@@ -132,6 +143,10 @@ function isInterruptedErrorStep(step: { type?: unknown; error?: unknown; content
   return step?.type === "ERROR_MESSAGE" && isInterruptedErrorText(step.error || step.content);
 }
 
+function isInlineMediaBudgetError(text: unknown): boolean {
+  return typeof text === "string" && INLINE_MEDIA_BUDGET_RE.test(text);
+}
+
 // bareInvalidArgument: the words are the service's generic 400 and nothing more. Any detail that names a cause (a
 // reason, a field violation, an entry that is not an object), or a provider message other than the generic one, keeps
 // the error the user's to fix.
@@ -154,6 +169,11 @@ function applyHttpErrorClassification(
   details: readonly ErrorDetailEntry[] = [],
   providerMessage?: unknown,
 ): void {
+  if (isInlineMediaBudgetError(out.turn_error)) {
+    out.turn_error_kind = "user";
+    out.turn_error_code = "media_budget_exceeded";
+    return;
+  }
   if (errorCode === 400 && !out.turn_error_kind && !out.turn_error_code && bareInvalidArgument(out.turn_error, details, providerMessage)) {
     out.turn_error_kind = "transient";
     out.turn_error_code = "upstream_invalid_argument";
@@ -259,6 +279,14 @@ function streamedErrorInfo(text: unknown): TurnErrorInfo | null {
       turn_error_kind: "user",
     };
   }
+  const mediaMatch = trimmed ? STREAMED_INLINE_MEDIA_BUDGET_RE.exec(trimmed) : null;
+  if (mediaMatch?.[1]) {
+    return {
+      turn_error: mediaMatch[1].trim(),
+      turn_error_kind: "user",
+      turn_error_code: "media_budget_exceeded",
+    };
+  }
   return null;
 }
 
@@ -307,6 +335,7 @@ export {
   acpModelId,
   acpResourceError,
   isAuthenticationRequired,
+  isInlineMediaBudgetError,
   isInterruptedErrorStep,
   isInterruptedErrorText,
   nativeAuthError,

@@ -394,7 +394,7 @@ func ClassifyLookingTurnError(sess proto.Session) SweepAction {
 		sess.TurnErrorResumes || (sess.TurnErrorResetsAt != nil && !sess.TurnErrorResetsAt.IsZero()) ||
 		code == proto.TurnErrorUpstreamInvalidArgument || isPermanentTurnErrorCode(code, text) ||
 		safetyrefusal.Text(text) ||
-		assistantwire.ImageLimitErrorText(text) || assistantwire.ContextTooLongErrorText(text) || assistantwire.ToolSearchRefused(text) {
+		assistantwire.InlineMediaBudgetErrorText(text) || assistantwire.ImageLimitErrorText(text) || assistantwire.ContextTooLongErrorText(text) || assistantwire.ToolSearchRefused(text) {
 		return SweepTurnFailed()
 	}
 	if code == proto.TurnErrorRuntimeStepDesync {
@@ -429,6 +429,7 @@ func isPermanentTurnErrorCode(code, text string) bool {
 		proto.TurnErrorAuthFailed,
 		proto.TurnErrorModelFallbackUnavailable,
 		proto.TurnErrorImagesTooLarge,
+		proto.TurnErrorMediaBudgetExceeded,
 		proto.TurnErrorContextTooLong,
 		proto.TurnErrorToolSearchUnsupported,
 		proto.TurnErrorCompactionSealed:

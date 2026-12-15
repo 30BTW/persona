@@ -63,8 +63,7 @@ func (n *Node) recordAssistantExitError(id string, p *assistantProc, waitErr err
 	case len(tail) > 0:
 		rawTail := redactCheck(strings.Join(tail, " | "))
 		text = "Assistant process exited unexpectedly: " + rawTail
-		if assistantwire.AuthErrorText(rawTail) || assistantwire.ImageLimitErrorText(rawTail) ||
-			assistantwire.ContextTooLongErrorText(rawTail) {
+		if assistantwire.UserTurnErrorText(rawTail) {
 			kind = proto.TurnErrorUser
 		}
 	case waitErr != nil:
@@ -179,7 +178,7 @@ func claudeTurnFailure(isError bool, result string, kinds []string) (text, kind 
 	if len(kinds) > 0 && kinds[0] != "" {
 		return text, kinds[0]
 	}
-	if assistantwire.AuthErrorText(r) || assistantwire.ImageLimitErrorText(r) || assistantwire.ContextTooLongErrorText(r) {
+	if assistantwire.UserTurnErrorText(r) {
 		return text, proto.TurnErrorUser
 	}
 	return text, ""

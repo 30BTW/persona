@@ -260,6 +260,7 @@ func ClassifyTransientErrorText(text string) string {
 		return ""
 	}
 	if proto.UnrecoverableTurnErrorCode(t) != "" ||
+		assistantwire.InlineMediaBudgetErrorText(t) ||
 		assistantwire.ImageLimitErrorText(t) ||
 		assistantwire.ContextTooLongErrorText(t) ||
 		assistantwire.ToolSearchRefused(t) ||
@@ -294,7 +295,8 @@ func permanentPreDeliveryRefusal(err error) bool {
 		return false
 	}
 	text := err.Error()
-	return proto.UnrecoverableTurnErrorCode(text) != "" || assistantwire.ContextTooLongErrorText(text) ||
+	return proto.UnrecoverableTurnErrorCode(text) != "" || assistantwire.InlineMediaBudgetErrorText(text) ||
+		assistantwire.ContextTooLongErrorText(text) ||
 		assistantwire.ImageLimitErrorText(text) || modelretry.Permanent(text) ||
 		containsAnyFold(text, []string{"invalid argument", "invalid_argument", "invalid media", "invalid_media"})
 }
@@ -323,6 +325,7 @@ func isPermanentTurnCode(code string) bool {
 		proto.TurnErrorModelRoute,
 		proto.TurnErrorModelFallbackUnavailable,
 		proto.TurnErrorImagesTooLarge,
+		proto.TurnErrorMediaBudgetExceeded,
 		proto.TurnErrorContextTooLong,
 		proto.TurnErrorToolSearchUnsupported:
 		return true
@@ -372,6 +375,7 @@ func isNonRetryableTurnFailure(sess proto.Session, sessionCode, textCode, text s
 		return true
 	}
 	return proto.UnrecoverableTurnErrorCode(text) != "" ||
+		assistantwire.InlineMediaBudgetErrorText(text) ||
 		assistantwire.ImageLimitErrorText(text) ||
 		assistantwire.ContextTooLongErrorText(text) ||
 		assistantwire.ToolSearchRefused(text) ||

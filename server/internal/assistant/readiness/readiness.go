@@ -473,6 +473,7 @@ func Blocks(st ReadinessStep) bool {
 		return st.Code != proto.TurnErrorRateLimited && st.Code != proto.TurnErrorModelFallbackUnavailable &&
 			st.Code != proto.TurnErrorToolSearchUnsupported && // the node already loads every tool there: a retry works
 			st.Code != proto.TurnErrorImagesTooLarge && // conversation pictures are over the limit, not a model-setup issue
+			st.Code != proto.TurnErrorMediaBudgetExceeded && // conversation inline media exceeded the runtime limit, not a model-setup issue
 			st.Code != proto.TurnErrorContextTooLong && // the conversation is over the context limit; compact in the chat, not setup
 			st.Code != proto.TurnErrorUpstreamUnavailable && // temporary upstream outage: never lock the composer (#13372)
 			st.Code != proto.TurnErrorCapacityUnavailable // temporary capacity shortage: never lock the composer (#26409)
@@ -611,6 +612,8 @@ func (c *Component) readinessModel(ctx context.Context, lang i18n.Lang, d assist
 				action = "test_assistant" // nothing to set up: try again (toolSearchWords)
 			case proto.TurnErrorImagesTooLarge:
 				action = "" // conversation pictures are over the limit; compact in the chat, not a model-settings action
+			case proto.TurnErrorMediaBudgetExceeded:
+				action = "" // conversation inline media exceeded the runtime limit; recover in the chat, not a model-settings action
 			case proto.TurnErrorContextTooLong:
 				action = "" // the conversation is over the context limit; compact or start a new chat, not a model-settings action
 			case proto.TurnErrorUpstreamUnavailable, proto.TurnErrorCapacityUnavailable:
@@ -755,7 +758,7 @@ func (c *Component) readinessFirst(ctx context.Context, lang i18n.Lang, d assist
 	if hasMain && main.TurnErrorCode != "" {
 		action := "test_assistant"
 		if main.TurnErrorCode == proto.TurnErrorModelFallbackUnavailable || main.TurnErrorCode == proto.TurnErrorImagesTooLarge ||
-			main.TurnErrorCode == proto.TurnErrorContextTooLong {
+			main.TurnErrorCode == proto.TurnErrorMediaBudgetExceeded || main.TurnErrorCode == proto.TurnErrorContextTooLong {
 			action = ""
 		}
 		return c.toolSearchWords(lang, d, c.readinessStep(lang, StepFirstMessage, StepProblem, main.TurnErrorCode, d.Name, "", action))

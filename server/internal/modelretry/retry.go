@@ -217,7 +217,8 @@ func GatewayOrUpstreamFailure(text string) bool {
 
 // Permanent recognizes explicit evidence that continuation cannot fix.
 func Permanent(text string) bool {
-	return hasStatusCode(text, permanentStatusCodes) || containsMarker(text, assistantwire.AuthErrorWords) || containsMarker(text, permanentWords)
+	return hasStatusCode(text, permanentStatusCodes) || containsMarker(text, assistantwire.AuthErrorWords) ||
+		assistantwire.InlineMediaBudgetErrorText(text) || containsMarker(text, permanentWords)
 }
 
 const MaxDelay = 30 * time.Minute

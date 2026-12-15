@@ -14,14 +14,22 @@ export interface ConversationSwitchRequest {
   operation_id: string;
   expected_epoch: number;
   source_machine_id: string;
-  machine_id: string;
+  machine_id?: string;
   /** The four dimensions' runtime and channel; the hub accepts them next to the launcher (logicalSwitchRequest). */
   runtime?: string;
   channel?: string;
-  launcher: string;
+  launcher?: string;
   model?: string;
   effort?: string;
   permission_mode?: string;
+  /** Rotate to a fresh clean physical segment with a text-only handoff while keeping the current execution. */
+  fresh_segment?: boolean;
+}
+export interface ConversationSwitchOperationStatus {
+  operation_id: string;
+  phase: string;
+  expected_epoch: number;
+  error?: string;
 }
 export const conversationAPIPath = (session: Pick<Session, "session_id">) => `/assistant/conversations/${encodeURIComponent(session.session_id)}`;
 export interface ConversationSwitchState {
@@ -56,8 +64,67 @@ export async function prepareConversationSwitch(session: Session, pick: ModelPic
   if (session.permission_mode) request.permission_mode = session.permission_mode;
   return request;
 }
-export async function submitConversationSwitch(session: Session, request: ConversationSwitchRequest): Promise<void> {
-  await api(`${conversationAPIPath(session)}/switch`, { method: "POST", json: request });
+export async function submitConversationSwitch(session: Session, request: ConversationSwitchRequest, signal?: AbortSignal): Promise<void> {
+  await api(`${conversationAPIPath(session)}/switch`, { method: "POST", json: request, signal });
+}
+
+const FRESH_SEGMENT_POLL_MS = 250;
+const FRESH_SEGMENT_TIMEOUT_MS = 60_000;
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Polls a logical switch operation until the fresh physical segment is active or the switch is rejected. */
+export async function waitForConversationSwitch(
+  session: Pick<Session, "machine_id" | "session_id">,
+  operationId: string,
+  signal?: AbortSignal,
+  opts?: { pollMs?: number; timeoutMs?: number },
+): Promise<void> {
+  const pollMs = opts?.pollMs ?? FRESH_SEGMENT_POLL_MS;
+  const deadline = Date.now() + (opts?.timeoutMs ?? FRESH_SEGMENT_TIMEOUT_MS);
+  const path = `${conversationAPIPath(session)}/switch/${encodeURIComponent(operationId)}?machine_id=${encodeURIComponent(session.machine_id)}`;
+  while (Date.now() < deadline) {
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const status = await api<ConversationSwitchOperationStatus>(path, { signal, dedupe: false });
+    if (status.phase === "active" || status.phase === "accepted") return;
+    if (status.phase === "rejected") {
+      throw new Error(status.error || t("chat-modelpanel.switch_unavailable"));
+    }
+    await sleepAbortable(pollMs, signal);
+  }
+  throw new Error(t("chat-modelpanel.switch_unavailable"));
+}
+
+/** Rotates an assistant conversation to a fresh clean physical segment with a text-only handoff without mutating the old transcript. */
+export async function startFreshSegmentRecovery(session: Session, signal?: AbortSignal): Promise<void> {
+  const state = await conversationSwitchState(session, signal);
+  if (!state.enabled || !Number.isSafeInteger(state.epoch) || state.epoch < 1) {
+    throw new Error(t("chat-modelpanel.switch_unavailable"));
+  }
+  const request: ConversationSwitchRequest = {
+    operation_id: uuid(),
+    expected_epoch: state.epoch,
+    source_machine_id: session.machine_id,
+    fresh_segment: true,
+  };
+  await submitConversationSwitch(session, request, signal);
+  await waitForConversationSwitch(session, request.operation_id, signal);
 }
 
 /** Explicit-switch check for both concrete launchers and spec/passthrough picks where `pick.launcher` is empty. */

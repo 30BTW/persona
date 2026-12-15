@@ -370,7 +370,8 @@ func CutOff(answer string) bool {
 		return true
 	}
 	return startsWithAny(answer, APIErrorMarkers) || startsWithAny(answer, refusalMarkers) ||
-		UsageLimitText(answer) || ContextTooLongCanonicalLine(answer) || unsupportedAccountModel().MatchString(answer)
+		UsageLimitText(answer) || ContextTooLongCanonicalLine(answer) || InlineMediaBudgetCanonicalLine(answer) ||
+		unsupportedAccountModel().MatchString(answer)
 }
 
 func startsWithAny(s string, prefixes []string) bool {

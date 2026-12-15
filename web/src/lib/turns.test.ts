@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONTEXT_TOO_LONG_CODE } from "./api-errors";
+import { CONTEXT_TOO_LONG_CODE, MEDIA_BUDGET_CODE } from "./api-errors";
 import { PERSONA_SERVERS } from "./compatibility";
 import { readPersonaToolCall } from "./persona-tool-call";
 import { chatLines, foldAPIErrors, freshWords, humanizeTool, insideFold, isLoopTick, mcpServerName, mergeItems, withoutFolded, withoutTrailingEmptyResponse, emptyResponseKey, unconfirmedEmptyResponses, withoutEmptyResponses, parseUserText, pickSubject, segments, openRecap, personaToolVerb, supervisionVisible, toolChip, toolDisplayName, toolLabel, formatDuration, withSessionTurnError } from "./turns";
@@ -913,6 +913,30 @@ describe("foldAPIErrors with the bare context-too-long line", () => {
         expect(card.info.code).toBe(CONTEXT_TOO_LONG_CODE);
         expect(card.info.transient).toBe(false);
       }
+    }
+  });
+
+  it("preserves completed tool calls/results before a media_budget_exceeded error and keeps it non-transient (#32515)", () => {
+    const raw = "resolving message[261] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824";
+    const base = chatLines([
+      u(1, "检查这两段视频的参数"),
+      { id: "tu-1", seq: 2, role: "assistant", kind: "tool_use", tool_name: "Bash", tool_use_id: "call-1", tool_input: { command: "ffprobe clip.mov" } } as Item,
+      { id: "tr-1", seq: 3, role: "assistant", kind: "tool_result", tool_name: "Bash", tool_use_id: "call-1", text: "duration=14.2s" } as Item,
+    ]);
+    const out = withSessionTurnError(base, {
+      turn_error: raw,
+      turn_error_kind: "user",
+      turn_error_code: MEDIA_BUDGET_CODE,
+    });
+    expect(out).toHaveLength(2);
+    expect(out[0].kind).toBe("segment");
+    if (out[0].kind === "segment") {
+      expect(out[0].seg.steps).toHaveLength(1);
+    }
+    expect(out[1].kind).toBe("apiError");
+    if (out[1].kind === "apiError") {
+      expect(out[1].info.code).toBe(MEDIA_BUDGET_CODE);
+      expect(out[1].info.transient).toBe(false);
     }
   });
 });

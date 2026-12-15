@@ -129,7 +129,7 @@ func ProviderRecoveryEligible(sess proto.Session, text string) bool {
 		return false
 	}
 	if code := sessionTurnErrorCode(sess); safetyrefusal.BlocksAutoRetry(sess, code) || safetyrefusal.Text(text) ||
-		code == proto.TurnErrorImagesTooLarge || code == proto.TurnErrorContextTooLong ||
+		code == proto.TurnErrorImagesTooLarge || code == proto.TurnErrorMediaBudgetExceeded || code == proto.TurnErrorContextTooLong ||
 		(userTurnError(code) && !models.TransientError(text)) {
 		return false
 	}

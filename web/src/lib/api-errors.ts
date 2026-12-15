@@ -38,6 +38,23 @@ const IMAGE_LIMIT_MARKERS = ["request too large", "request_too_large", "could no
 
 export const IMAGE_LIMIT_CODE = "images_too_large";
 
+/** Antigravity inline media budget failures (mediaresolve: request inline media budget exceeded) caused by
+ *  accumulated media files (video, audio, PDF, or images) in a conversation exceeding the 24 MiB inline payload limit. */
+export const MEDIA_BUDGET_CODE = "media_budget_exceeded";
+
+const INLINE_MEDIA_BUDGET_RE =
+  /mediaresolve[^.\n]{0,120}(?:inline media budget exceeded|media exceeds limit)|request inline media budget exceeded|inline media budget exceeded/i;
+
+const BARE_INLINE_MEDIA_BUDGET_PREFIX_RE =
+  /^(?:resolving message\[\d+\]\s*media:\s*|mediaresolve:\s*|pre-invocation hook:\s*context summarization:\s*)/i;
+
+/** Whether the failed turn's text or error code describes an inline media budget exhaustion error. */
+export function inlineMediaBudgetError(text?: string | null): boolean {
+  const s = (text ?? "").toLowerCase().trim();
+  if (!s) return false;
+  return s.includes(MEDIA_BUDGET_CODE) || INLINE_MEDIA_BUDGET_RE.test(s);
+}
+
 /** Whether the failed turn's text describes an image-limit failure (#13045). */
 export function imageLimitError(text?: string): boolean {
   const s = (text ?? "").toLowerCase();
@@ -142,11 +159,13 @@ export function contextTooLongError(text?: string | null): boolean {
   return CONTEXT_LENGTH_EXCEEDS_MAX_RE.test(s) && !OUTPUT_TOKEN_LIMIT_RE.test(s);
 }
 
-/** The compact-and-resend kind named by the chat line's parsed code or the session's `turn_error_code`, if either
- *  names one: image limits (#13045) or context too long (#24951). The capture → compact → resend flow is identical
- *  for both, and the card picks its localized copy from the returned kind. The context check wins if both codes are
- *  ever present; the two codes never collide in practice. */
-export function compactResendKind(lineCode?: string | null, sessionCode?: string | null): typeof IMAGE_LIMIT_CODE | typeof CONTEXT_TOO_LONG_CODE | null {
+/** The recovery kind named by the chat line's parsed code or the session's `turn_error_code`, if either names one:
+ *  inline media budget exceeded, context too long (#24951), or image limits (#13045). */
+export function compactResendKind(
+  lineCode?: string | null,
+  sessionCode?: string | null,
+): typeof MEDIA_BUDGET_CODE | typeof IMAGE_LIMIT_CODE | typeof CONTEXT_TOO_LONG_CODE | null {
+  if (lineCode === MEDIA_BUDGET_CODE || sessionCode === MEDIA_BUDGET_CODE) return MEDIA_BUDGET_CODE;
   if (lineCode === CONTEXT_TOO_LONG_CODE || sessionCode === CONTEXT_TOO_LONG_CODE) return CONTEXT_TOO_LONG_CODE;
   if (lineCode === IMAGE_LIMIT_CODE || sessionCode === IMAGE_LIMIT_CODE) return IMAGE_LIMIT_CODE;
   return null;
@@ -172,6 +191,7 @@ export function agyQuotaLimit(text?: string): { resetsInMs?: number } | undefine
 function fixCode(s: string): string | undefined {
   if (s.includes("safeguards flagged this message") || s.includes("[frontier_llm]")) return "safeguards";
   if ((STATUS_400.test(s) || s.includes("not representable")) && TOOL_SEARCH.some((m) => s.includes(m))) return "tool_search_unsupported";
+  if (inlineMediaBudgetError(s)) return MEDIA_BUDGET_CODE;
   if (imageLimitError(s)) return IMAGE_LIMIT_CODE;
   if (contextTooLongError(s)) return CONTEXT_TOO_LONG_CODE;
   if (s.trimStart().startsWith("not logged in")) return "not_logged_in";
@@ -202,6 +222,7 @@ export function parseAPIError(text?: string): APIErrorInfo | null {
   // historical answer/notice from an older hub that forwards no "API Error:" prefix (#24951). The anchored
   // whole-line matcher keeps ordinary sentences discussing the phrase out of the error card.
   else if (isBareContextTooLongLine(t)) body = t;
+  else if (inlineMediaBudgetError(t) && BARE_INLINE_MEDIA_BUDGET_PREFIX_RE.test(t)) body = t;
   else if (unrecoverableError(t) && t.toLowerCase().startsWith("this conversation was compacted natively by ")) body = t;
   else return null;
   const m = STATUS_RE.exec(body);
@@ -239,6 +260,7 @@ function explain(s: string, status?: number): [string, boolean | undefined] {
   if (unrecoverableError(s)) return [t("lib-api-errors.conversation_invalid"), false];
   if (agyQuotaLimit(s)) return [t("lib-usage-limit.short"), false];
   if (fixCode(s) === "safeguards") return [t("lib-api-errors.safeguards"), false];
+  if (inlineMediaBudgetError(s)) return [t("lib-api-errors.media_budget_exceeded"), false];
   if (imageLimitError(s)) return [t("lib-api-errors.images_too_large"), false];
   if (contextTooLongError(s)) return [t("lib-api-errors.context_too_long"), false];
   if (s.trimStart().startsWith("not logged in")) return [t("lib-api-errors.not_logged_in"), false];

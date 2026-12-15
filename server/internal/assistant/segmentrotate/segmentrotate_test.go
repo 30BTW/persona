@@ -800,3 +800,47 @@ func TestWorkflowProtocolsHandoffBoundedAndAntiSnowball(t *testing.T) {
 		t.Fatalf("rendered handoff with protocols violated invariants:\n%s", rendered)
 	}
 }
+
+func TestTrailingCompletedToolTurnsAndMediaBudgetHandoffFiltering(t *testing.T) {
+	const mediaErr = "resolving message[261] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824"
+	if !NeedsTrailingToolHandoff(proto.Session{TurnErrorCode: proto.TurnErrorMediaBudgetExceeded}) ||
+		!NeedsTrailingToolHandoff(proto.Session{TurnErrorAfterWork: true}) ||
+		!NeedsTrailingToolHandoff(proto.Session{TurnError: mediaErr}) ||
+		NeedsTrailingToolHandoff(proto.Session{}) {
+		t.Fatal("NeedsTrailingToolHandoff mismatch")
+	}
+
+	items := []proto.Item{
+		{ID: "i1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Inspect clips"},
+		{ID: "i2", Seq: 2, Role: "user", Kind: proto.KindImage, Image: &proto.Image{Mime: "image/jpeg", Data: "BASE64_OVERSIZED_IMAGE_MUST_NOT_APPEAR"}},
+		{ID: "i3", Seq: 3, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"ffprobe clip1.mov"}`)},
+		{ID: "i4", Seq: 4, Role: "assistant", Kind: proto.KindToolResult, ToolName: "Bash", Text: "duration=14.2s h264 1920x1080"},
+		{ID: "i5", Seq: 5, Role: "assistant", Kind: proto.KindText, Text: "API Error: " + mediaErr},
+	}
+	tail, _ := TrailingCompletedToolTurns(items)
+	if len(tail) != 2 || tail[0].Role != "tool_use" || !strings.Contains(tail[0].Text, "ffprobe clip1.mov") ||
+		tail[1].Role != "tool_result" || !strings.Contains(tail[1].Text, "duration=14.2s") {
+		t.Fatalf("TrailingCompletedToolTurns = %+v", tail)
+	}
+
+	summaryTurns, _ := SummaryTurns(items, 120000)
+	if len(summaryTurns) != 3 {
+		t.Fatalf("SummaryTurns should keep user + tool_use + tool_result while dropping image & mediaresolve error, got %+v", summaryTurns)
+	}
+
+	recent := append([]prompts.HandoffTurn{
+		{Role: "user", Text: "Inspect clips"},
+		{Role: "assistant", Text: "API Error: " + mediaErr},
+	}, tail...)
+	rendered := RenderBoundedHandoff("en", "gem-agy", "test-model", "Earlier summary.", recent, "", false, "What did ffprobe show?")
+	for _, want := range []string{"Earlier summary.", "ffprobe clip1.mov", "duration=14.2s h264 1920x1080", "What did ffprobe show?"} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("rendered handoff missing %q:\n%s", want, rendered)
+		}
+	}
+	for _, forbid := range []string{"BASE64_OVERSIZED_IMAGE_MUST_NOT_APPEAR", "mediaresolve: request inline media budget exceeded"} {
+		if strings.Contains(rendered, forbid) {
+			t.Errorf("rendered handoff leaked %q:\n%s", forbid, rendered)
+		}
+	}
+}

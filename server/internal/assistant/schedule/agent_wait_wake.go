@@ -82,6 +82,7 @@ func wakeRefusalPermanent(err error) bool {
 	}
 	text := err.Error()
 	if proto.UnrecoverableTurnErrorCode(text) != "" ||
+		assistantwire.InlineMediaBudgetErrorText(text) ||
 		assistantwire.ImageLimitErrorText(text) ||
 		assistantwire.ContextTooLongErrorText(text) ||
 		assistantwire.ToolSearchRefused(text) {

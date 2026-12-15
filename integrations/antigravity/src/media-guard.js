@@ -44,6 +44,22 @@ const bad = (mime, scan) => ({ ok: false, mime, reason: 'truncated', ...(scan ? 
 const hasCopy = (p, n) => { try { const s = lstatSync(p); return s.isFile() && s.size === n } catch { return false } }
 const at = (b, i, s) => b.subarray(i, i + s.length).toString('latin1') === s
 const isImage = (b) => (b[0] === 255 && b[1] === 216 && b[2] === 255) || at(b, 0, PNG) || at(b, 0, 'GIF87a') || at(b, 0, 'GIF89a') || (at(b, 0, 'RIFF') && at(b, 8, 'WEBP'))
+const QT_ATOMS = ['moov', 'mdat', 'wide', 'free', 'skip', 'pnot']
+const isInlineMedia = (b, path) =>
+  (b.length >= 8 && at(b, 4, 'ftyp')) ||
+  (b.length >= 8 && /\.(?:mov|qt)$/i.test(path) && QT_ATOMS.some((t) => at(b, 4, t))) ||
+  (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) ||
+  (b.length >= 12 && at(b, 0, 'RIFF') && (at(b, 8, 'AVI ') || at(b, 8, 'WAVE'))) ||
+  (b.length >= 4 && at(b, 0, 'FLV\x01')) ||
+  (b.length >= 8 && b[0] === 0x30 && b[1] === 0x26 && b[2] === 0xb2 && b[3] === 0x75 && b[4] === 0x8e && b[5] === 0x66 && b[6] === 0xcf && b[7] === 0x11) ||
+  (b.length >= 4 && at(b, 0, 'OggS')) ||
+  (b.length >= 4 && at(b, 0, 'fLaC')) ||
+  (b.length >= 12 && at(b, 0, 'FORM') && (at(b, 8, 'AIFF') || at(b, 8, 'AIFC'))) ||
+  (b.length >= 4 && ((at(b, 0, 'ID3') && b[3] >= 2 && b[3] <= 4) || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0 && /\.(?:mp3|aac)$/i.test(path)))) ||
+  (b.length >= 4 && b[0] === 0 && b[1] === 0 && b[2] === 1 && (b[3] === 0xba || b[3] === 0xb3)) ||
+  (b.length >= 5 && at(b, 0, '%PDF-')) ||
+  (b.length >= 4 && (at(b, 0, 'II*\x00') || at(b, 0, 'MM\x00*'))) ||
+  (b.length >= 10 && at(b, 0, 'BM') && b[6] === 0 && b[7] === 0 && b[8] === 0 && b[9] === 0 && /\.bmp$/i.test(path))
 
 function readRange(fd, buf, off, end, read) {
   while (off < end) {
@@ -86,7 +102,7 @@ function inspectImage(buf) {
     : { ok: true }
 }
 
-function readImageFile(path, read = readSync) {
+function readMediaFile(path, read = readSync) {
   const fd = openSync(path, 'r')
   try {
     const st = fstatSync(fd)
@@ -94,12 +110,16 @@ function readImageFile(path, read = readSync) {
     const headLen = Math.min(st.size, 12)
     const head = Buffer.alloc(headLen)
     const headOff = readRange(fd, head, 0, headLen, read)
-    if (!isImage(head.subarray(0, headOff))) return
-    if (st.size > MAX_READ_BYTES) return { size: st.size, oversized: true }
-    if (headOff < headLen || st.size === headLen) return { buf: head.subarray(0, headOff), size: st.size }
-    const buf = Buffer.alloc(st.size)
-    head.copy(buf, 0, 0, headOff)
-    return { buf: buf.subarray(0, readRange(fd, buf, headOff, st.size, read)), size: st.size }
+    const h = head.subarray(0, headOff)
+    if (isImage(h)) {
+      if (st.size > MAX_READ_BYTES) return { kind: 'image', size: st.size, oversized: true }
+      if (headOff < headLen || st.size === headLen) return { kind: 'image', buf: h, size: st.size }
+      const buf = Buffer.alloc(st.size)
+      head.copy(buf, 0, 0, headOff)
+      return { kind: 'image', buf: buf.subarray(0, readRange(fd, buf, headOff, st.size, read)), size: st.size }
+    }
+    if (isInlineMedia(h, path)) return { kind: 'media', size: st.size }
+    return
   } finally {
     closeSync(fd)
   }
@@ -170,19 +190,31 @@ function writeBudget(file, count, bytes) {
   }
 }
 
-function checkImageBudget(path, size, state, convKey, limits) {
-  if (!convKey || typeof state !== 'string' || !state) return PASS
+function budgetDeny(path, size, kind, count, bytes, maxImages, maxBytes) {
+  if (kind === 'image') {
+    return {
+      decision: 'deny',
+      reason: `${path} (${fmtBytes(size)}) would exceed this conversation's image payload budget (${count}/${maxImages} images, ${fmtBytes(bytes)}/${fmtBytes(maxBytes)}). Loading too many large images or mixed inline media into one Antigravity conversation causes 24 MiB inline media budget errors or 10-minute model stream idle timeouts. Do not read more full-resolution images here: inspect them in a short-lived subagent, downscale or combine them into a smaller contact sheet, or start a fresh context.`,
+    }
+  }
+  return {
+    decision: 'deny',
+    reason: `${path} (${fmtBytes(size)}) would exceed this conversation's inline media payload budget (${count}/${maxImages} media files, ${fmtBytes(bytes)}/${fmtBytes(maxBytes)}). Loading large videos, audio, PDFs, or mixed media into one Antigravity conversation exceeds the 24 MiB inline media limit and blocks later prompts and /compact. Do not read this file directly here: extract metadata, text, or smaller frames with shell tools, use a short-lived subagent, or start a fresh context.`,
+  }
+}
+
+function checkMediaBudget(path, size, kind, state, convKey, limits) {
   const { maxImages, maxBytes } = limits
+  if (!convKey || typeof state !== 'string' || !state) {
+    return size > maxBytes ? budgetDeny(path, size, kind, 0, 0, maxImages, maxBytes) : PASS
+  }
   try {
     mkdirSync(state, { recursive: true, mode: 0o700 })
     const file = budgetFile(state, convKey)
     return withBudgetLock(`${file}.lock`, () => {
       const { count, bytes } = readBudget(file)
       if (count + 1 > maxImages || bytes + size > maxBytes) {
-        return {
-          decision: 'deny',
-          reason: `${path} (${fmtBytes(size)}) would exceed this conversation's image payload budget (${count}/${maxImages} images, ${fmtBytes(bytes)}/${fmtBytes(maxBytes)}). Loading too many large images into one Antigravity conversation causes 10-minute model stream idle timeouts. Do not read more full-resolution images here: inspect them in a short-lived subagent, downscale or combine them into a smaller contact sheet, or start a fresh context.`,
-        }
+        return budgetDeny(path, size, kind, count, bytes, maxImages, maxBytes)
       }
       writeBudget(file, count + 1, bytes + size)
       return PASS
@@ -207,18 +239,18 @@ function decide(payload, state, read = readSync, opts) {
   try {
     const args = payload?.toolCall?.args || {}
     const path = ['Path', 'AbsolutePath', 'path', 'file_path'].map((k) => args[k]).find((v) => typeof v === 'string' && v)
-    const img = path && readImageFile(path, read)
-    if (!img) return PASS
+    const media = path && readMediaFile(path, read)
+    if (!media) return PASS
     const env = opts?.env ?? process.env
     const limits = {
       maxImages: posInt(opts?.maxImages ?? env?.PERSONA_AGY_MEDIA_MAX_IMAGES, MEDIA_BUDGET_DEFAULTS.maxImages),
       maxBytes: posInt(opts?.maxBytes ?? env?.PERSONA_AGY_MEDIA_MAX_BYTES, MEDIA_BUDGET_DEFAULTS.maxBytes),
     }
     const convKey = conversationKey(payload, env)
-    if (img.oversized) return checkImageBudget(path, img.size, state, convKey, limits)
-    const buf = img.buf
+    if (media.kind !== 'image' || media.oversized) return checkMediaBudget(path, media.size, media.kind, state, convKey, limits)
+    const buf = media.buf
     const found = inspectImage(buf)
-    if (found.ok) return found.mime ? checkImageBudget(path, buf.length, state, convKey, limits) : PASS
+    if (found.ok) return found.mime ? checkMediaBudget(path, buf.length, 'image', state, convKey, limits) : PASS
     let reason = `${path} is a ${found.mime} picture that is ${found.reason === 'truncated' ? 'cut short (truncated)' : 'damaged'}. The model service rejects it, and in this conversation it would fail every later request, so it was not opened. The file is kept unchanged. Tell the user the picture is incomplete and go on without it.`
     if (found.scan && typeof state === 'string' && state) {
       try {

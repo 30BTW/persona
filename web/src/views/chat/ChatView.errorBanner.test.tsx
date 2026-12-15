@@ -102,6 +102,7 @@ const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { sta
 let bodies: { client_msg_id: string; text: string; images?: { mime: string; data: string }[] }[];
 let compactCalls: string[];
 let clearCalls: string[];
+let switchCalls: { url: string; body: Record<string, unknown> }[];
 let reply: () => Response;
 let host: HTMLDivElement;
 let root: Root;
@@ -141,6 +142,7 @@ beforeEach(() => {
   bodies = [];
   compactCalls = [];
   clearCalls = [];
+  switchCalls = [];
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/compact") && init?.method === "POST") {
@@ -150,6 +152,17 @@ beforeEach(() => {
     if (url.endsWith("/assistant/main/clear") && init?.method === "POST") {
       clearCalls.push(url);
       return Promise.resolve(json({ ok: true }));
+    }
+    if (url.includes("/assistant/conversations/c1/segments")) {
+      return Promise.resolve(json({ enabled: true, epoch: 1 }));
+    }
+    if (url.endsWith("/assistant/conversations/c1/switch") && init?.method === "POST") {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      switchCalls.push({ url, body });
+      return Promise.resolve(json({ operation_id: body.operation_id, phase: "preparing", epoch: 1 }));
+    }
+    if (url.includes("/assistant/conversations/c1/switch/")) {
+      return Promise.resolve(json({ operation_id: "op", phase: "active", expected_epoch: 1 }));
     }
     if (!url.endsWith("/messages") || !init?.body) return Promise.resolve(json({}));
     bodies.push(JSON.parse(String(init.body)));
@@ -773,5 +786,93 @@ describe("context-too-long Compact and send again (#24951)", () => {
     expect(banner()!.querySelector('[data-testid="compact-and-resend"]')).toBeNull();
     expect(button(banner(), "重试")).toBeUndefined();
     expect(button(banner(), "修复")).toBeUndefined();
+  });
+});
+
+describe("inline media budget exceeded lossless clean-context recovery (#32515)", () => {
+  const MEDIA_BUDGET = "resolving message[261] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824";
+  const TITLE = "这个对话里的视频、图片或附件总量超出了模型单次请求上限。";
+  const clickRecovery = async (btn: HTMLButtonElement) => {
+    await act(async () => { btn.click(); await Promise.resolve(); });
+    await flush();
+  };
+
+  it("rotates to a fresh clean segment and resends a plain-text follow-up without calling /compact", async () => {
+    captured.features = ["assistant_compact", "assistant_segments"];
+    captured.session = { ...IDLE, assistant: true, agent: "agy", turn_error_kind: "user", turn_error_code: "media_budget_exceeded" };
+    transcript.items = [msg("u1", 1, "user", "总结一下刚才的视频内容"), msg("e1", 2, "assistant", MEDIA_BUDGET)];
+    await draw(true);
+    expect(banner()!.textContent).toContain(TITLE);
+    const btn = banner()!.querySelector<HTMLButtonElement>('[data-testid="compact-and-resend"]');
+    expect(btn?.textContent).toBe("在干净上下文中继续");
+    expect(button(banner(), "重试")).toBeUndefined();
+    expect(button(banner(), "修复")).toBeUndefined();
+
+    await clickRecovery(btn!);
+    expect(compactCalls).toEqual([]);
+    expect(switchCalls).toHaveLength(1);
+    expect(switchCalls[0].body.fresh_segment).toBe(true);
+    expect(bodies.map((b) => b.text)).toEqual(["总结一下刚才的视频内容"]);
+  });
+
+  it("preserves completed tool outputs and rotates cleanly WITHOUT resending when the failed turn already ran tools", async () => {
+    captured.features = ["assistant_compact", "assistant_segments"];
+    captured.session = {
+      ...IDLE,
+      assistant: true,
+      agent: "agy",
+      turn_error_kind: "user",
+      turn_error_code: "media_budget_exceeded",
+      turn_error_after_work: true,
+    };
+    transcript.items = [
+      msg("u1", 1, "user", "提取视频信息并写入笔记"),
+      { id: "tu1", seq: 2, role: "assistant", kind: "tool_use", tool_name: "Bash", tool_use_id: "call-1", tool_input: { command: "ffprobe clip.mov" } } as Item,
+      { id: "tr1", seq: 3, role: "assistant", kind: "tool_result", tool_name: "Bash", tool_use_id: "call-1", text: "duration=14.2s" } as Item,
+      msg("e1", 4, "assistant", MEDIA_BUDGET),
+    ];
+    await draw(true);
+    expect(banner()!.textContent).toContain(TITLE);
+    const btn = banner()!.querySelector<HTMLButtonElement>('[data-testid="compact-and-resend"]');
+    expect(btn?.textContent).toBe("在干净上下文中继续");
+
+    await clickRecovery(btn!);
+    expect(compactCalls).toEqual([]);
+    expect(switchCalls).toHaveLength(1);
+    expect(switchCalls[0].body.fresh_segment).toBe(true);
+    // Completed tool actions must NOT be re-triggered by resending the original user prompt.
+    expect(bodies).toEqual([]);
+    expect(toast).toHaveBeenCalledWith("已切换到干净上下文并带入文本摘要，已完成的操作已保留，不会重复执行。", "ok");
+  });
+
+  it("falls back automatically to fresh-segment recovery when /compact itself fails with mediaresolve in context summarization", async () => {
+    captured.features = ["assistant_compact", "assistant_segments"];
+    captured.session = { ...IDLE, assistant: true, agent: "agy", turn_error_code: "context_too_long" };
+    transcript.items = [msg("u1", 1, "user", "继续整理结论"), msg("e1", 2, "assistant", "API Error: 400 prompt length 900000 exceeds max length 200000")];
+    await draw(true);
+    const btn = banner()!.querySelector<HTMLButtonElement>('[data-testid="compact-and-resend"]');
+    expect(btn?.textContent).toBe("压缩并重发");
+
+    await clickRecovery(btn!);
+    expect(compactCalls).toHaveLength(1);
+    expect(switchCalls).toEqual([]);
+    expect(bodies).toEqual([]);
+
+    // Native /compact fails during pre-invocation hook: context summarization with the exact same mediaresolve error.
+    captured.session = {
+      ...captured.session,
+      compaction: {
+        state: "failed",
+        started_at: "2026-12-07T12:00:00Z",
+        finished_at: "2026-12-07T12:00:02Z",
+        error: "pre-invocation hook: context summarization: " + MEDIA_BUDGET,
+      },
+    };
+    act(() => upsertSession(captured.session!));
+    await flush();
+
+    expect(switchCalls).toHaveLength(1);
+    expect(switchCalls[0].body.fresh_segment).toBe(true);
+    expect(bodies.map((b) => b.text)).toEqual(["继续整理结论"]);
   });
 });

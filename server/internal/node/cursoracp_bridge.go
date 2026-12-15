@@ -2309,13 +2309,10 @@ func classifyCursorACPTurnError(err error) (text, kind, code string, cause proto
 	case proto.CLIErrorSignedOut:
 		return text, proto.TurnErrorUser, proto.TurnErrorNotLoggedIn, proto.StopUnknown
 	}
+	if code := assistantwire.ClassifyUserTurnErrorCode(text); code != "" {
+		return text, proto.TurnErrorUser, code, proto.StopUnknown
+	}
 	switch {
-	case assistantwire.AuthErrorText(text):
-		return text, proto.TurnErrorUser, proto.TurnErrorAuthFailed, proto.StopUnknown
-	case assistantwire.ContextTooLongErrorText(text):
-		return text, proto.TurnErrorUser, proto.TurnErrorContextTooLong, proto.StopUnknown
-	case assistantwire.ImageLimitErrorText(text):
-		return text, proto.TurnErrorUser, proto.TurnErrorImagesTooLarge, proto.StopUnknown
 	default:
 		return text, proto.TurnErrorTransient, "", proto.StopTransientError
 	}
