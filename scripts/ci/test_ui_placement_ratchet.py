@@ -167,7 +167,7 @@ class GuardTests(unittest.TestCase):
         return status, stdout.getvalue() + stderr.getvalue()
 
     def git(self, *args):
-        return subprocess.check_output(["git", "-C", str(self.root), *args], text=True).strip()
+        return subprocess.check_output(["git", "-C", str(self.root), *args], encoding="utf-8").strip()
 
     def commit(self, title):
         self.git("add", "-A")
@@ -203,7 +203,7 @@ class GuardTests(unittest.TestCase):
                 for result in (output, "\n".join(failures)):
                     self.assertIn(path, result)
                     self.assertIn("ui-placement-ok:", result)
-            self.assertEqual(json.loads((self.root / FROZEN).read_text()), {})
+            self.assertEqual(json.loads((self.root / FROZEN).read_text(encoding="utf-8")), {})
 
     def test_legacy_targets_survive_formatting_comment_order_and_unrelated_edits(self):
         self.regions("migrated")
@@ -314,7 +314,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(self.run_guard()[0], 1)
         self.write(HOST, "")
         self.assertEqual(self.run_guard("--update")[0], 0)
-        self.assertEqual(json.loads((self.root / FROZEN).read_text()), {})
+        self.assertEqual(json.loads((self.root / FROZEN).read_text(encoding="utf-8")), {})
 
     def test_baseline_edits_cannot_authorize_new_markers(self):
         self.git("init", "-qb", "main")
@@ -346,7 +346,7 @@ class GuardTests(unittest.TestCase):
         self.assertIn(f"{parity.BEHAVIOR}: mobile scopes", "\n".join(failures))
 
     def test_incomplete_or_inconsistent_behavior_cannot_pass(self):
-        original = (self.root / parity.BEHAVIOR).read_text()
+        original = (self.root / parity.BEHAVIOR).read_text(encoding="utf-8")
         for change, diagnostic in (
             (lambda data: data["web"]["choices"].pop(), "six distinct"),
             (lambda data: data["web"]["entry_choices"].pop(), "Web entry choices"),
@@ -522,7 +522,7 @@ class GuardTests(unittest.TestCase):
         code, out = self.run_guard("--update")
         self.assertEqual(code, 1)
         self.assertIn(f"{HOST}:2: raw/<button>", out)
-        self.assertEqual(json.loads((self.root / ratchet.BASELINE_REL).read_text()), self.baseline)
+        self.assertEqual(json.loads((self.root / ratchet.BASELINE_REL).read_text(encoding="utf-8")), self.baseline)
 
     def test_legacy_sidebar_blocks_a_same_size_substitution_and_dynamic_lists(self):
         self.write(ratchet.SIDEBAR, 'const TOP_PAGES = new Set([/* old */ "home",\n "surprise",]);\n')
@@ -572,7 +572,7 @@ class GuardTests(unittest.TestCase):
                 self.git("restore", "--source", base, path)
 
     def test_cache_monitor_requires_one_summary_card(self):
-        manifest = json.loads((self.root / CACHE_MONITOR).read_text())
+        manifest = json.loads((self.root / CACHE_MONITOR).read_text(encoding="utf-8"))
         ui = manifest["contributes"]["ui"]
         card = next(entry for entry in ui if entry["placement"] == "overview_card")
         extra = dict(card, id="extra")
@@ -609,7 +609,7 @@ class GuardTests(unittest.TestCase):
     def test_update_drops_stale_allowances_and_legacy_removals(self):
         self.write(ratchet.OVERVIEW, 'const SECTIONS = [] as const;\nconst ALWAYS_SHOWN = [];\n')
         self.assertEqual(self.run_guard("--update")[0], 0)
-        self.assertNotIn(ratchet.OVERVIEW, json.loads((self.root / ratchet.BASELINE_REL).read_text()))
+        self.assertNotIn(ratchet.OVERVIEW, json.loads((self.root / ratchet.BASELINE_REL).read_text(encoding="utf-8")))
 
     def test_merge_gate_blocks_a_default_even_if_the_pr_edits_its_baseline(self):
         self.git("init", "-qb", "main")

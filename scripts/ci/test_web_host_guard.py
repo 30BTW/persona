@@ -67,7 +67,7 @@ class WebHostTests(unittest.TestCase):
         loaded = set()
 
         def read(paths):
-            files = {path: (ROOT / path).read_text() for path in paths if (ROOT / path).is_file()}
+            files = {path: (ROOT / path).read_text(encoding="utf-8") for path in paths if (ROOT / path).is_file()}
             loaded.update(files)
             return files
 
@@ -282,7 +282,7 @@ class WebHostTests(unittest.TestCase):
             root = Path(directory).resolve()
 
             def git(*args):
-                return subprocess.check_output(['git', '-C', str(root), *args], text=True, timeout=30).strip()
+                return subprocess.check_output(['git', '-C', str(root), *args], encoding="utf-8", timeout=30).strip()
 
             def commit(path, content):
                 (root / path).write_text(content, encoding='utf-8')
@@ -292,7 +292,7 @@ class WebHostTests(unittest.TestCase):
 
             git('init', '-q', '-b', 'base')
             (root / CHAT).mkdir(parents=True)
-            commit(guard.LOCK, (ROOT / guard.LOCK).read_text())
+            commit(guard.LOCK, (ROOT / guard.LOCK).read_text(encoding="utf-8"))
             commit(HOST, header())
             initial = commit(CHILD, 'export default () => null;')
             base = commit(HOST, header('<Shell />', imports='import Shell from "./Shell";'))

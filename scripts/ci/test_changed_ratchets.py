@@ -71,13 +71,13 @@ class RepositoryCase(unittest.TestCase):
         self.git("checkout", "-q", "-b", "change")
 
     def git(self, *args):
-        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True, text=True,
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True, encoding="utf-8",
                               timeout=30).stdout.strip()
 
     def write(self, path, text):
         file = self.repo / path
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(text)
+        file.write_text(text, encoding="utf-8")
 
     def baselines(self, sleeps=None, fonts=None):
         if sleeps is not None:
@@ -558,9 +558,9 @@ class DomainCarryTests(RepositoryCase):
             raise AssertionError("TestDomainCarry ran")
         self.calls.append(server)
         for side in ("base", "merged"):
-            self.trees[side] = {str(path.relative_to(Path(work, side))): path.read_text()
+            self.trees[side] = {str(path.relative_to(Path(work, side))): path.read_text(encoding="utf-8")
                                 for path in Path(work, side).rglob("*") if path.is_file()}
-        self.trees["renames"] = Path(work, "renames").read_text()
+        self.trees["renames"] = Path(work, "renames").read_text(encoding="utf-8")
         if isinstance(self.carry, Exception):
             raise self.carry
         return self.carry
@@ -844,7 +844,7 @@ class DomainCarryTests(RepositoryCase):
             self.assertIn("does not read as a carry", str(raised.exception))
 
     def read(self, path):
-        return (self.repo / path).read_text()
+        return (self.repo / path).read_text(encoding="utf-8")
 
 
 class DomainCarryRunnerTests(unittest.TestCase):
@@ -862,7 +862,7 @@ class DomainCarryRunnerTests(unittest.TestCase):
         """run_domain_carry with go, if script, a shell script that logs its directory and arguments."""
         if script is not None:
             go = self.dir / "bin" / "go"
-            go.write_text("#!/bin/sh\necho \"$PWD $*\" > '{0}'\n".format(self.dir / "log") + script)
+            go.write_text("#!/bin/sh\necho \"$PWD $*\" > '{0}'\n".format(self.dir / "log") + script, encoding="utf-8")
             go.chmod(0o755)
         with mock.patch.dict(os.environ, {"PATH": str(self.dir / "bin")}):
             return changed_ratchets.run_domain_carry(str(self.dir / "server"), str(self.dir / "work"))
@@ -883,7 +883,7 @@ class DomainCarryRunnerTests(unittest.TestCase):
     def test_its_carry_is_read_from_the_work_directory(self):
         text = self.run_with("printf '1\\tinternal/x internal/y\\t\\t\\t\\n' > \"$8/carry.txt\"\n")
         self.assertEqual(text, "1\tinternal/x internal/y\t\t\t\n")
-        self.assertEqual((self.dir / "log").read_text(), "{0} test -count=1 -run ^TestDomainCarry$ "
+        self.assertEqual((self.dir / "log").read_text(encoding="utf-8"), "{0} test -count=1 -run ^TestDomainCarry$ "
                          "./internal/archguard/ -args -domain-carry {1}\n".format(self.dir / "server",
                                                                                    self.dir / "work"))
 
@@ -922,7 +922,7 @@ class CoreUIGovernanceTests(CommandCase):
 
     def seed_header(self, source=HEADER):
         self.write(web.HOST, source)
-        self.write(web.LOCK, (ROOT / web.LOCK).read_text())
+        self.write(web.LOCK, (ROOT / web.LOCK).read_text(encoding="utf-8"))
 
     def test_unrelated_components_need_neither_host_guard_nor_typescript(self):
         self.write("web/src/views/chat/Preview.tsx", 'export const Preview = () => <span>ChatView</span>;')
@@ -970,7 +970,7 @@ class CoreUIGovernanceTests(CommandCase):
     def test_wrong_local_compiler_version_is_not_a_pass(self):
         def seed():
             self.seed_header()
-            lock = json.loads((self.repo / web.LOCK).read_text())
+            lock = json.loads((self.repo / web.LOCK).read_text(encoding="utf-8"))
             lock["packages"]["node_modules/typescript"]["version"] = "0.0.1"
             self.write(web.LOCK, json.dumps(lock))
 
@@ -1020,7 +1020,7 @@ class CoreUIGovernanceTests(CommandCase):
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_header_edits_and_contextual_jump_31265_pass_but_a_lost_anchor_does_not(self):
-        source = (ROOT / web.HOST).read_text()
+        source = (ROOT / web.HOST).read_text(encoding="utf-8")
         self.on_main(lambda: self.seed_header(source))
         self.git("merge", "-q", "main")
         self.write(web.HOST, '''function TaskCoveredByBanner() { if (!targetId) return null;
@@ -1055,9 +1055,9 @@ class CoreUIGovernanceTests(CommandCase):
         self.git("merge", "-q", "main")
         for path, (wrapper, action, _) in hosts.items():
             self.write(path, '\n' + wrapper % action.replace('old()', 'log(); save()'))
-        self.write(android, (self.repo / android).read_text() +
+        self.write(android, (self.repo / android).read_text(encoding="utf-8") +
                    '\nfun Tray() { wait.watch?.let { IconButton(onClick = check) {} } }')
-        self.write(native.INDEX, (self.repo / native.INDEX).read_text() +
+        self.write(native.INDEX, (self.repo / native.INDEX).read_text(encoding="utf-8") +
                    '\n@Builder approval() { if (this.canClarify()) Button(label).onClick(ask) }')
         self.commit("Reformat callbacks and add contextual actions outside native headers")
         code, _, error = self.ui()
@@ -1072,7 +1072,7 @@ class CoreUIGovernanceTests(CommandCase):
                                     for line in error.splitlines()), error)
 
     def check_single_native_action(self, path, anchor):
-        source = (ROOT / path).read_text()
+        source = (ROOT / path).read_text(encoding="utf-8")
         self.on_main(lambda: self.write(path, source))
         self.git("merge", "-q", "main")
         self.edit(path, anchor, anchor + '\n            IconButton(onClick = onExtra) { Icon(image) }')
@@ -1092,7 +1092,7 @@ class CoreUIGovernanceTests(CommandCase):
             "actions = {")
 
     def test_migrated_host_cannot_silently_drop_a_native_builder(self):
-        self.on_main(lambda: self.write(placement.REGIONS_REL, (ROOT / placement.REGIONS_REL).read_text()))
+        self.on_main(lambda: self.write(placement.REGIONS_REL, (ROOT / placement.REGIONS_REL).read_text(encoding="utf-8")))
         self.git("merge", "-q", "main")
         regions = registry.read_json(self.repo / placement.REGIONS_REL)
         regions["conversation.message-footer"]["nativeActionBuilders"]["MessageActionBar.kt"].remove("QuickActionRow")
@@ -1198,7 +1198,7 @@ class CoreUIGovernanceTests(CommandCase):
         files = (file.relative_to(root).as_posix() for directory in registry.INPUT_DIRS
                  for file in (root / directory).iterdir() if file.is_file())
         for path in registry.input_paths(files):
-            self.write(path, (root / path).read_text())
+            self.write(path, (root / path).read_text(encoding="utf-8"))
         regions = registry.read_json(root / registry.REGIONS)
         regions["extensions.demo"] = {"status": "migrated", "hosts": {"web": [WEB]}}
         self.write(registry.REGIONS, json.dumps(regions))
@@ -1211,7 +1211,7 @@ class CoreUIGovernanceTests(CommandCase):
             self.write("web/" + page, f"Entry: {page}")
 
     def edit(self, path, old, new):
-        text = (self.repo / path).read_text()
+        text = (self.repo / path).read_text(encoding="utf-8")
         self.assertIn(old, text)
         self.write(path, text.replace(old, new, 1))
 
@@ -1369,7 +1369,7 @@ class CoreUIGovernanceTests(CommandCase):
         self.git("merge", "-q", "main")
         chat = placement.parity.CATALOG + "recommendation_chat.go"
         header = placement.parity.ANDROID_HEADER
-        catalog, android = ((self.repo / path).read_text() for path in (chat, header))
+        catalog, android = ((self.repo / path).read_text(encoding="utf-8") for path in (chat, header))
         self.write("scripts/ci/ui_governance/policy.py", "raise SystemExit(0)\n")
         for default in ("hidden", "more", "pinned"):
             with self.subTest(default=default):
@@ -1395,8 +1395,8 @@ class CoreUIGovernanceTests(CommandCase):
         self.git("merge", "-q", "main")
         catalog = placement.parity.CATALOG + "recommendation_chat.go"
         header = "web/src/views/chat/conversation-header-placements.ts"
-        go_source = (self.repo / catalog).read_text()
-        web_source = (self.repo / header).read_text().replace('if (compact && item.id === CONVERSATION_CHAT_WIDTH) continue;', '')
+        go_source = (self.repo / catalog).read_text(encoding="utf-8")
+        web_source = (self.repo / header).read_text(encoding="utf-8").replace('if (compact && item.id === CONVERSATION_CHAT_WIDTH) continue;', '')
         for value in ("hidden", "more"):
             self.write(catalog, go_source.replace('web(ConversationTasks, pinned),',
                        f'web(ConversationTasks, pinned), web("core/conversation.chat-width", {value}),'))
@@ -1419,7 +1419,7 @@ class CoreUIGovernanceTests(CommandCase):
         self.git("merge", "-q", "main")
         catalog = placement.parity.CATALOG + "recommendation_navigation.go"
         sidebar = "web/src/views/sidebar-placements.ts"
-        go_source, web_source = ((self.repo / path).read_text() for path in (catalog, sidebar))
+        go_source, web_source = ((self.repo / path).read_text(encoding="utf-8") for path in (catalog, sidebar))
         self.write(catalog, go_source.replace('"core/navigation.theme", pinned', '"core/navigation.theme", /* unchanged */  pinned'))
         self.write(sidebar, web_source + '\nexport const unrelated = "more";\n')
         self.commit("Reformat the catalog and edit unrelated client logic")
@@ -1440,14 +1440,14 @@ class CoreUIGovernanceTests(CommandCase):
 
         def mismatch():
             self.seed_parity()
-            self.write(path, (self.repo / path).read_text().replace('"find"', '"findd"'))
+            self.write(path, (self.repo / path).read_text(encoding="utf-8").replace('"find"', '"findd"'))
 
         self.on_main(mismatch)
         self.git("merge", "-q", "main")
-        self.write(path, (self.repo / path).read_text() + "\n")
+        self.write(path, (self.repo / path).read_text(encoding="utf-8") + "\n")
         self.commit("Keep an existing registration mismatch")
         self.assertEqual(self.ui()[0], 0)
-        self.write(placement.parity.APPLE_PROCESS, (self.repo / placement.parity.APPLE_PROCESS).read_text().replace(
+        self.write(placement.parity.APPLE_PROCESS, (self.repo / placement.parity.APPLE_PROCESS).read_text(encoding="utf-8").replace(
             "[.answer]", "[.answer, .workSteps]"))
         self.commit("Add an unsupported registration")
         code, _, error = self.ui()
@@ -1469,7 +1469,7 @@ class CoreUIGovernanceTests(CommandCase):
         guard = "scripts/ci/ui_placement_ratchet.py"
         self.on_main(self.seed_parity)
         self.git("merge", "-q", "main")
-        self.write(guard, (self.repo / guard).read_text() + "\n")
+        self.write(guard, (self.repo / guard).read_text(encoding="utf-8") + "\n")
         self.commit("Edit the guard alone")
         code, output, _ = self.ui()
         self.assertEqual(code, 0)
@@ -1488,9 +1488,9 @@ class CoreUIGovernanceTests(CommandCase):
     def seed_workflow_guards(self):
         for script in (ROOT / "scripts/ci").rglob("*.py"):
             if not script.name.startswith("test_"):
-                self.write(script.relative_to(ROOT), script.read_text())
+                self.write(script.relative_to(ROOT), script.read_text(encoding="utf-8"))
         for path in ("scripts/test/core_paths.py", "scripts/test/module_classification.py"):
-            self.write(path, (ROOT / path).read_text())
+            self.write(path, (ROOT / path).read_text(encoding="utf-8"))
 
     def test_sparse_workflow_checks_the_merge_after_main_advances(self):
         self.write("docs/example.md", "A guide")
@@ -1547,7 +1547,7 @@ class CoreUIGovernanceTests(CommandCase):
             self.seed_parity()
             self.seed_registry()
             self.seed_header()
-            self.write(web.PARSER.relative_to(ROOT), web.PARSER.read_text())
+            self.write(web.PARSER.relative_to(ROOT), web.PARSER.read_text(encoding="utf-8"))
             self.write("unrelated.bin", "A root blob the UI gate must not fetch.\n")
             self.write("web/src/untouched.ts", "export const unrelated = 1;")
             self.seed_workflow_guards()
@@ -1584,7 +1584,7 @@ class CoreUIGovernanceTests(CommandCase):
     def run_sparse_workflow(self, pr_head, web_mount=False, unrelated=()):
         import yaml
 
-        workflow = yaml.load((ROOT / ".github/workflows/ui-governance.yml").read_text(), Loader=yaml.BaseLoader)
+        workflow = yaml.load((ROOT / ".github/workflows/ui-governance.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         checkout_step, step = workflow["jobs"]["governance"]["steps"]
         inputs = checkout_step["with"]
 
@@ -1603,7 +1603,7 @@ class CoreUIGovernanceTests(CommandCase):
             else:
                 env["PERSONA_UI_FETCH_TYPESCRIPT"] = step["env"]["PERSONA_UI_FETCH_TYPESCRIPT"]
             result = subprocess.run(["bash", "-c", step["run"]], cwd=checkout, env=env, capture_output=True,
-                                    text=True, timeout=30)
+                                    encoding="utf-8", timeout=30)
             self.assertFalse((checkout / "web").exists())
             self.assertFalse((checkout / registry.LEDGER).exists())
             objects = self.git("-C", str(checkout), "rev-list", "--objects", "--missing=print", "HEAD")

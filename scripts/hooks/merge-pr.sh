@@ -162,7 +162,8 @@ body = open(body_path, encoding="utf-8").read()
 lines = list(re.finditer(r"startup-preload: first screen[^\n]*?;\s*(-?[\d,]+) B left under FIRST_SCREEN_BUDGET \([A-Za-z0-9-]+\)[^\n]*", body))
 if not lines:
     raise SystemExit(0)
-source = subprocess.run(["git", "-C", root, "show", f"{head}:web/src/startup-preload.ts"], capture_output=True, text=True).stdout
+source = subprocess.run(["git", "-C", root, "show", f"{head}:web/src/startup-preload.ts"], capture_output=True,
+                        encoding="utf-8").stdout
 threshold = re.search(r"export const FIRST_SCREEN_LOW_ROOM = ([\d_]+);", source)
 if not threshold:
     raise SystemExit(0)

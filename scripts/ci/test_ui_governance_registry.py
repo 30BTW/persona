@@ -38,10 +38,10 @@ class RegistryTests(unittest.TestCase):
                 (registry.CATALOG, 'const UI_LABS', 'const\n UI_LABS'),
                 ('web/vite.public.config.ts', 'new URL("./public-share"', "new URL( './public-share'"),
             ):
-                text = (ROOT / path).read_text()
+                text = (ROOT / path).read_text(encoding="utf-8")
                 self.assertIn(old, text)
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
-                (root / path).write_text(text.replace(old, new))
+                (root / path).write_text(text.replace(old, new), encoding="utf-8")
             for path in registry.input_paths(file.relative_to(ROOT).as_posix() for directory in registry.INPUT_DIRS
                                              for file in (ROOT / directory).iterdir() if file.is_file()):
                 if not (root / path).exists():

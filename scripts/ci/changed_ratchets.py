@@ -880,7 +880,8 @@ def run_domain_carry(server, work):
         raise CheckError("changed ratchets: go is not on PATH, so the records the moves carried in the domain counts "
                          "cannot be counted; run merge-pr.sh where Go is installed")
     try:
-        result = subprocess.run(DOMAIN_CARRY + [work], cwd=server, capture_output=True, text=True, timeout=GO_TIMEOUT)
+        result = subprocess.run(DOMAIN_CARRY + [work], cwd=server, capture_output=True, encoding="utf-8", errors="replace",
+                                timeout=GO_TIMEOUT)
     except subprocess.TimeoutExpired:
         raise CheckError("changed ratchets: TestDomainCarry ran over {0} s".format(GO_TIMEOUT))
     except OSError as error:

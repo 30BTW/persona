@@ -122,13 +122,13 @@ class CliTests(unittest.TestCase):
     def run_cli(self, state, *args):
         with tempfile.TemporaryDirectory() as d:
             gh = Path(d) / "gh"
-            gh.write_text("#!" + sys.executable + "\n" + FAKE_GH)
+            gh.write_text("#!" + sys.executable + "\n" + FAKE_GH, encoding="utf-8")
             gh.chmod(0o755)
-            (Path(d) / "state.json").write_text(json.dumps(dict(state, pr=state.get("pr", {"labels": state["labels"], "body": state["body"]}))))
+            (Path(d) / "state.json").write_text(json.dumps(dict(state, pr=state.get("pr", {"labels": state["labels"], "body": state["body"]}))), encoding="utf-8")
             env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], FAKE_GH_STATE=str(Path(d) / "state.json"),
                        FAKE_GH_LOG=str(Path(d) / "log"))
             return subprocess.run([sys.executable, str(ROOT / "scripts/hooks/core-change-check.py"), *args], env=env,
-                                  capture_output=True, text=True, timeout=60)
+                                  capture_output=True, encoding="utf-8", timeout=60)
 
     def test_cli_verdicts(self):
         r = self.run_cli({"labels": [], "body": "", "files": rows(CORE)}, "9")
@@ -155,12 +155,12 @@ class CliTests(unittest.TestCase):
     def test_the_fake_serves_one_page_without_paginate(self):
         # The fake itself: no --paginate means one page, like the real CLI (so a script that forgets it fails above).
         with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "gh").write_text("#!" + sys.executable + "\n" + FAKE_GH)
+            (Path(d) / "gh").write_text("#!" + sys.executable + "\n" + FAKE_GH, encoding="utf-8")
             (Path(d) / "gh").chmod(0o755)
-            (Path(d) / "state.json").write_text(json.dumps({"files": rows(*[f"f{i:03d}" for i in range(250)])}))
+            (Path(d) / "state.json").write_text(json.dumps({"files": rows(*[f"f{i:03d}" for i in range(250)])}), encoding="utf-8")
             env = dict(os.environ, FAKE_GH_STATE=str(Path(d) / "state.json"), FAKE_GH_LOG=str(Path(d) / "log"))
             def call(*a):
-                return subprocess.run([str(Path(d) / "gh"), "api", *a], env=env, capture_output=True, text=True)
+                return subprocess.run([str(Path(d) / "gh"), "api", *a], env=env, capture_output=True, encoding="utf-8")
             jq = ["--jq", '.[] | [.filename, (.previous_filename // "")] | @tsv']
             url = "repos/o/r/pulls/9/files?per_page=100"
             self.assertEqual(len(call(url, *jq).stdout.split()), 100)

@@ -154,7 +154,7 @@ def unresolved(root, sources, markdown):
 
 def git_files(root, *pathspecs):
     listed = subprocess.run(["git", "ls-files", "-z", "--", *pathspecs], cwd=root, check=True,
-                            capture_output=True, text=True).stdout
+                            capture_output=True, encoding="utf-8").stdout
     return [name for name in listed.split("\0") if name]
 
 
@@ -212,9 +212,9 @@ class DocSectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="doc-sections-") as directory:
             root = Path(directory)
             (root / "docs").mkdir()
-            (root / "docs/sample-guide.md").write_text(doc)
+            (root / "docs/sample-guide.md").write_text(doc, encoding="utf-8")
             for number, (line, missed) in enumerate(cases):
-                (root / f"case{number}.go").write_text(f"// see {line}\n")
+                (root / f"case{number}.go").write_text(f"// see {line}\n", encoding="utf-8")
                 with self.subTest(line=line):
                     self.assertEqual(missed, bool(unresolved(root, [f"case{number}.go"], ["docs/sample-guide.md"])))
             misses = unresolved(root, [f"case{number}.go" for number in range(len(cases))], ["docs/sample-guide.md"])
@@ -243,15 +243,15 @@ class DocSectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="doc-sections-moved-") as directory:
             root = Path(directory)
             (root / "docs/protocol").mkdir(parents=True)
-            (root / "docs/protocol/big.md").write_text(big)
-            (root / "docs/protocol/later.md").write_text(later)
+            (root / "docs/protocol/big.md").write_text(big, encoding="utf-8")
+            (root / "docs/protocol/later.md").write_text(later, encoding="utf-8")
             # Without its moved-from line, part.md's sections and later.md's after it do not count for big.md.
             moved_from = "<!-- moved-from: docs/protocol/big.md -->\n"
             with_marker = {number for number, (_, missed) in enumerate(cases) if missed}
             for marker, missed in (("", {2, 3, 4, 5, 6, 7}), (moved_from, with_marker)):
-                (root / "docs/protocol/part.md").write_text(marker + part)
+                (root / "docs/protocol/part.md").write_text(marker + part, encoding="utf-8")
                 for number, (line, _) in enumerate(cases):
-                    (root / f"case{number}.go").write_text(f"// see {line}\n")
+                    (root / f"case{number}.go").write_text(f"// see {line}\n", encoding="utf-8")
                     with self.subTest(marker=marker, line=line):
                         self.assertEqual(number in missed, bool(unresolved(root, [f"case{number}.go"], markdown)))
 
@@ -259,9 +259,9 @@ class DocSectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="doc-sections-known-") as directory:
             root = Path(directory)
             (root / "docs").mkdir()
-            (root / "docs/big.md").write_text("# Big\n\n## Moved part\n\nMoved to [part.md](part.md).\n")
+            (root / "docs/big.md").write_text("# Big\n\n## Moved part\n\nMoved to [part.md](part.md).\n", encoding="utf-8")
             (root / "docs/part.md").write_text('<!-- moved-from: docs/big.md "Moved part" -->\n'
-                                               "# Part\n\n## Moved part\n")
+                                               "# Part\n\n## Moved part\n", encoding="utf-8")
             moves = test_doc_paths.DocMoves.read(root, ["docs/big.md", "docs/part.md"])
             # A drifted name inside the lines that moved: reported from part.md, listed under big.md.
             misses = [("docs/part.md", 7, "docs/other.md", "Old name")]

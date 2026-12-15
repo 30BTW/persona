@@ -53,7 +53,7 @@ from urllib.parse import unquote, urlsplit
 from xml.parsers.expat import ExpatError
 
 ROOT = subprocess.run(["git", "-C", os.environ.get("PERSONA_PRIVACY_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
+                       "rev-parse", "--show-toplevel"], capture_output=True, encoding="utf-8", check=True).stdout.strip()
 HOME = os.path.expanduser("~")
 # Environment variables that name a build config, current name first (config_values reads each one set).
 CONFIG_ENV = ("PERSONA_CONFIG", "JARVIS_CONFIG")
@@ -114,7 +114,7 @@ def strings(o, key=()):
 
 def example_values():
     try:
-        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.example.json")) as source:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.example.json"), encoding="utf-8") as source:
             return {v for _, v in strings(json.load(source))}
     except (OSError, ValueError):
         return set()
@@ -174,7 +174,7 @@ def public_profile_labels():
     for path, function in sources:
         try:
             source = subprocess.run(["git", "-C", source_root, "show", "origin/main:" + path],
-                                    capture_output=True, text=True, timeout=10)
+                                    capture_output=True, encoding="utf-8", timeout=10)
         except (OSError, subprocess.TimeoutExpired):
             continue
         if source.returncode == 0:
@@ -198,7 +198,7 @@ def config_values():
         if any(os.path.normcase(os.path.basename(p)) == "hub.json" for p in (path, os.path.realpath(path))):
             continue
         try:
-            with open(path) as source:
+            with open(path, encoding="utf-8") as source:
                 cfg = json.load(source)
         except (OSError, ValueError):
             continue
@@ -264,7 +264,7 @@ def word_list():
     for brand in ("persona", "jarvis"):
         name = os.path.join(brand, "private-words.txt")
         try:
-            with open(os.path.join(base, name)) as source:
+            with open(os.path.join(base, name), encoding="utf-8") as source:
                 for n, line in enumerate(source, 1):
                     line = line.strip()
                     if not line or line.startswith("#"):
@@ -282,7 +282,7 @@ def word_list():
             pass
     local = os.path.join(ROOT, "CLAUDE.local.md")
     if os.path.exists(local):
-        for span in re.findall(r"`([^`\n]{4,})`", open(local).read()):
+        for span in re.findall(r"`([^`\n]{4,})`", open(local, encoding="utf-8").read()):
             if private_looking(span):  # hosts, addresses, accounts, ids; not prose, repo paths or commands
                 out.setdefault(span.strip(), set()).add("CLAUDE.local.md")
     return out, waived
@@ -400,7 +400,7 @@ def public_admin_lines():
     """Exact published references by path; missing/unreadable evidence grants no exception."""
     try:
         base = subprocess.run(["git", "-C", ROOT, "rev-parse", "--verify", "origin/main^{commit}"],
-                              capture_output=True, check=True, text=True, timeout=10).stdout.strip()
+                              capture_output=True, check=True, encoding="utf-8", timeout=10).stdout.strip()
         regular = regular_governance_files(base)
         published = git_file_data(list(regular), base + ":")
         # The reference line sits among .github/CODEOWNERS's generated owner block, so only a whole line is
@@ -439,7 +439,7 @@ def module_paths():
     out = []
     for f in git("ls-files", "-z", "--", "*go.mod").decode().split("\0"):
         if f:
-            m = re.search(r"^module\s+(\S+)", open(os.path.join(ROOT, f)).read(), re.M)
+            m = re.search(r"^module\s+(\S+)", open(os.path.join(ROOT, f), encoding="utf-8").read(), re.M)
             if m:
                 out.append(m.group(1).split("/")[0:3])
     return re.compile("|".join(re.escape("/".join(p)) for p in out), re.I) if out else None
@@ -1067,7 +1067,7 @@ def merge_new_lines(parents, target=None, *, whole_mode_changes=False, whole_bin
 
 def git_config(key):
     """The value Git uses for key ("" when unset)."""
-    result = subprocess.run(["git", "-C", ROOT, "config", "--get", key], capture_output=True, text=True)
+    result = subprocess.run(["git", "-C", ROOT, "config", "--get", key], capture_output=True, encoding="utf-8")
     if result.returncode == 1:
         return ""
     result.check_returncode()
@@ -1078,7 +1078,7 @@ def comment_string():
     """The string git starts comment lines with, read from its config by git itself (core.commentChar or
     core.commentString, the one set last; `auto` gives `#`)."""
     commented = subprocess.run(["git", "-C", ROOT, "stripspace", "--comment-lines"], input="x\n", capture_output=True,
-                               text=True, check=True).stdout
+                               encoding="utf-8", check=True).stdout
     comment = commented.rpartition(" x\n")[0]
     if not comment:  # an empty prefix would skip every line
         sys.exit("privacy_check: cannot tell git's comment string")
@@ -1275,7 +1275,7 @@ def main():
         if path is not None and not os.path.isfile(path):
             sys.exit("privacy_check: %s %s is not a file; scan did not complete" % (name, path))
     if message is not None:
-        lines.extend(enumerate(open(message).read().splitlines(), 1))
+        lines.extend(enumerate(open(message, encoding="utf-8").read().splitlines(), 1))
     if commit_msg is not None:
         lines.extend(commit_msg_lines(commit_msg))
     for n, line in lines:
