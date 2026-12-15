@@ -65,6 +65,41 @@ const SUPERVISION_ERROR_CODE = 'assistant_supervision_runtime'
 const INTERRUPT_SETTLE_MS = 10_000
 const THOUGHT_PUSH_MS = 150
 const DEFAULT_ACP_IDLE_MS = 5 * 60_000
+const DEFAULT_CHECK_TIMEOUT_MS = 75_000
+
+const NON_UNSUPPORTED_ERROR_RE = /\b(timed?\s*out|timeout|aborted|cancelled|canceled|closed|exited|spawn|enoent|epipe|econnreset|econnrefused|permission|unauthorized|forbidden|auth(?:entication)?|credential|rate\s*limit|quota|network|socket|disconnected|internal\s+error|service\s+unavailable|provider\s+unavailable)\b/i
+const UNSUPPORTED_EFFORT_MESSAGE_RE = new RegExp([
+  '(?:unsupported|unknown|invalid|unrecognized|not\\s+found|not\\s+supported|unavailable|missing|no\\s+such)\\s+(?:config(?:uration)?\\s*)?(?:option|id|key|variant|effort|reasoning(?:_effort)?|thought_level)',
+  '(?:config(?:uration)?\\s*option|configId|variant|effort|reasoning(?:_effort)?|thought_level)[^.\\n]{0,80}(?:not\\s+supported|unsupported|unknown|invalid|not\\s+found|unavailable|not\\s+available|does\\s+not\\s+exist|not\\s+allowed|not\\s+valid)',
+  'does\\s+not\\s+support[^.\\n]{0,60}(?:variant|effort|reasoning|thinking|thought_level|config(?:uration)?\\s*option)',
+  'invalid\\s+(?:value|variant|effort)[^.\\n]{0,60}(?:config(?:uration)?\\s*option|variant|effort|reasoning|thought_level)',
+  '(?:config(?:uration)?\\s*option|variant|effort)\\s+(?:is\\s+)?(?:not\\s+supported|unsupported|unknown|invalid|unavailable)',
+].join('|'), 'i')
+const UNSUPPORTED_OPTION_ID_RE = /(?:unsupported|unknown|invalid|unrecognized|not\s+found|not\s+supported|unavailable|missing|no\s+such)\s+(?:config(?:uration)?\s*)?(?:option|id|key)|(?:config(?:uration)?\s*option|configId)[^.\n]{0,80}(?:not\s+supported|unsupported|unknown|invalid|not\s+found|unavailable|does\s+not\s+exist)/i
+
+function errorDetailText(err) {
+  const parts = []
+  if (typeof err?.message === 'string' && err.message) parts.push(err.message)
+  if (typeof err?.data === 'string' && err.data) parts.push(err.data)
+  else if (err?.data && typeof err.data === 'object') {
+    for (const key of ['message', 'detail', 'error', 'reason']) {
+      if (typeof err.data[key] === 'string' && err.data[key]) parts.push(err.data[key])
+    }
+  }
+  return parts.join(' ')
+}
+
+function isUnsupportedEffortError(err) {
+  if (!err || err.name === 'AbortError') return false
+  const text = errorDetailText(err)
+  if (NON_UNSUPPORTED_ERROR_RE.test(text)) return false
+  if (err.code === -32601) return true
+  if (err.code === -32602) {
+    if (/\bsession(?:Id|_id)?\b[^.\n]{0,40}\b(not\s+found|invalid|unknown|missing|closed)\b/i.test(text)) return false
+    return true
+  }
+  return UNSUPPORTED_EFFORT_MESSAGE_RE.test(text)
+}
 
 /**
  * Build the child env for `opencode acp`, ensuring `bash`, `edit`, and `write` always route
@@ -127,6 +162,7 @@ export function buildAcpEnv(baseEnv = process.env) {
  *   now?: () => number,
  *   acp?: OpencodeAcpClient,
  *   acpIdleMs?: number,
+ *   checkTimeoutMs?: number,
  *   mcpProxy?: ReturnType<typeof createMcpProxy>,
  *   assistantAcpFactory?: (options: object) => OpencodeAcpClient,
  *   policyStore?: ReturnType<typeof createSupervisionStore>,
@@ -169,6 +205,9 @@ export function createOpencodeCompanion(options = {}) {
   // Sessions created or actively driven by this companion over ACP.
   const live = new Map()
   const closedSessions = new Set()
+  const checkTurns = new Map()
+  const checkSessions = new Set()
+  const activeChecks = new Set()
 
   let db
   let dbFailedAt = 0
@@ -205,6 +244,11 @@ export function createOpencodeCompanion(options = {}) {
       ? handlePermissionRequest(params)
       : { outcome: { outcome: 'cancelled' } }
     client.on('update', (params) => {
+      const checkTurn = !worker && params?.sessionId ? checkTurns.get(params.sessionId) : null
+      if (checkTurn) {
+        onCheckUpdate(checkTurn, params.update)
+        return
+      }
       if (accepts(client, worker, params?.sessionId)) onAcpUpdate(params)
     })
     if (worker) client.on('process', (pid) => {
@@ -227,7 +271,7 @@ export function createOpencodeCompanion(options = {}) {
   connectAcp(sharedAcp)
 
   function isAcpBusy() {
-    if (sharedAcp.busy) return true
+    if (sharedAcp.busy || checkTurns.size > 0 || activeChecks.size > 0) return true
     for (const s of live.values()) {
       if (!s.assistant && (s.running || s.queued > 0 || s.asks.size > 0)) return true
     }
@@ -293,6 +337,7 @@ export function createOpencodeCompanion(options = {}) {
     close,
     models,
     modes,
+    check,
     hasLocalClient: () => false,
   }, {
     runtime: runtimeId,
@@ -541,11 +586,17 @@ export function createOpencodeCompanion(options = {}) {
     if (currentModel) s.model = currentModel
     const { configId: effortConfigId, currentEffort, efforts: acpEfforts } = parseAcpEffortOptions(configOptions)
     if (effortConfigId) {
+      const effortOpt = configOptions.find((c) => c && c.id === effortConfigId)
+      s.configOptionsKnown = true
       s.effortConfigId = effortConfigId
       s.acpEfforts = acpEfforts
+      s.effortOptionsKnown = Array.isArray(effortOpt?.options)
       s.effort = currentEffort
     } else if (currentModel || acpModels.length > 0) {
+      s.configOptionsKnown = true
+      s.effortConfigId = ''
       s.acpEfforts = []
+      s.effortOptionsKnown = false
       s.effort = ''
     }
     const modeOpt = configOptions.find((c) => c && (c.id === 'mode' || c.category === 'mode'))
@@ -556,6 +607,60 @@ export function createOpencodeCompanion(options = {}) {
     if (acpModels.length > 0 && catalog.length === 0) {
       publishCatalog(acpModels, currentModel)
     }
+  }
+
+  function catalogEntryForModel(modelId) {
+    if (!modelId) return null
+    return catalog.find((m) => m.id === modelId) || null
+  }
+
+  function inspectEffortSupport(s, normalizedEffort) {
+    if (s.effortConfigId) {
+      if (s.acpEfforts.length > 0) {
+        if (s.acpEfforts.includes(normalizedEffort)) return { supported: true }
+        return {
+          supported: false,
+          reason: `ACP ${s.effortConfigId} options [${s.acpEfforts.join(', ')}] do not include "${normalizedEffort}"`,
+        }
+      }
+      if (s.effortOptionsKnown) {
+        return {
+          supported: false,
+          reason: `ACP ${s.effortConfigId} exposes no supported effort values`,
+        }
+      }
+      return { supported: 'unknown' }
+    }
+
+    const catalogEntry = catalogEntryForModel(s.model)
+    const catalogEfforts = Array.isArray(catalogEntry?.efforts) ? catalogEntry.efforts : []
+    if (s.configOptionsKnown) {
+      if (catalogEfforts.includes(normalizedEffort)) return { supported: 'unknown' }
+      return {
+        supported: false,
+        reason: catalogEfforts.length > 0
+          ? `ACP configOptions omit variant/effort and catalog efforts [${catalogEfforts.join(', ')}] do not include "${normalizedEffort}"`
+          : 'ACP configOptions expose no variant/effort option for this model',
+      }
+    }
+
+    if (catalogEntry) {
+      if (catalogEfforts.length === 0) {
+        return {
+          supported: false,
+          reason: `model "${s.model}" exposes no effort variants in catalog`,
+        }
+      }
+      if (!catalogEfforts.includes(normalizedEffort)) {
+        return {
+          supported: false,
+          reason: `model "${s.model}" catalog efforts [${catalogEfforts.join(', ')}] do not include "${normalizedEffort}"`,
+        }
+      }
+      return { supported: true }
+    }
+
+    return { supported: 'unknown' }
   }
 
   // ---- read-only database (supports both 1.x session/message/part and 2.x session_v2/session_message) ----
@@ -786,6 +891,8 @@ export function createOpencodeCompanion(options = {}) {
       effort: effort || '',
       effortConfigId: '',
       acpEfforts: [],
+      configOptionsKnown: false,
+      effortOptionsKnown: false,
       assistant,
       memoryDir: '',
       startedByPersona,
@@ -881,6 +988,22 @@ export function createOpencodeCompanion(options = {}) {
       s.lastText = assistantPreview(s.activeText) ?? s.lastText
       s.hasAssistant = true
       s.activeText = ''
+    }
+  }
+
+  function onCheckUpdate(turn, upd) {
+    if (!turn || !upd) return
+    switch (upd.sessionUpdate) {
+      case 'agent_message_chunk': {
+        const txt = upd.content?.text
+        if (typeof txt === 'string' && txt) turn.text += txt
+        break
+      }
+      case 'config_option_update': {
+        const { currentModel } = parseAcpModelOptions(upd.configOptions)
+        if (currentModel) turn.model = currentModel
+        break
+      }
     }
   }
 
@@ -1037,7 +1160,7 @@ export function createOpencodeCompanion(options = {}) {
     }
     const absorbed = policyStore.absorbed()
     for (const r of await dbRows()) {
-      if (seenIds.has(r.id) || closedSessions.has(r.id) || absorbed.has(r.id)) continue
+      if (seenIds.has(r.id) || closedSessions.has(r.id) || checkSessions.has(r.id) || absorbed.has(r.id)) continue
       seenIds.add(r.id)
       const directory = r.directory || ''
       const model = parseSessionModelJson(r.model)
@@ -1156,7 +1279,7 @@ export function createOpencodeCompanion(options = {}) {
       } else {
         const absorbed = policyStore.absorbed()
         for (const r of historyDbRows(d)) {
-          if (!r?.id || seenIds.has(r.id) || absorbed.has(r.id)) continue
+          if (!r?.id || seenIds.has(r.id) || absorbed.has(r.id) || checkSessions.has(r.id)) continue
           seenIds.add(r.id)
           rows.push(historyRowFromDb(r))
         }
@@ -1167,7 +1290,7 @@ export function createOpencodeCompanion(options = {}) {
       complete = false
       // Degrade to the last capped live catalog rather than answering an empty source.
       for (const r of listCache.rows) {
-        if (!r?.id || seenIds.has(r.id)) continue
+        if (!r?.id || seenIds.has(r.id) || checkSessions.has(r.id)) continue
         seenIds.add(r.id)
         rows.push(historyRowFromDb(r))
       }
@@ -1183,6 +1306,7 @@ export function createOpencodeCompanion(options = {}) {
   }
 
   async function sessionContent(id) {
+    if (checkSessions.has(id)) throw new RpcError(`opencode 里没有这个会话（${id}）`, 'not_found')
     const s = live.get(id)
     const dbData = await readChainItems(id, clientMsgIdLookup(s))
     if (s && (s.running || !dbData || dbData.items.length < s.liveItems.length)) {
@@ -1536,7 +1660,7 @@ export function createOpencodeCompanion(options = {}) {
     s.loadedGeneration = acp.generation
   }
 
-  async function applySessionConfig(s, { model, effort, permission_mode, forceModel = false, forceEffort = false, forceMode = false, isCancelled }, acp = s.worker?.acp || sharedAcp) {
+  async function applySessionConfig(s, { model, effort, permission_mode, forceModel = false, forceEffort = false, forceMode = false, strictEffort = false, isCancelled }, acp = s.worker?.acp || sharedAcp) {
     if (permission_mode) {
       assertSessionOpen(s.id)
       if (isCancelled?.()) return
@@ -1580,6 +1704,13 @@ export function createOpencodeCompanion(options = {}) {
           throw new RpcError(`opencode 切换模型失败（${resolved.id}）：${err.message}`, 'opencode')
         }
         assertSessionOpen(s.id)
+        if (!Array.isArray(res?.configOptions) && resolved.id !== s.model) {
+          s.configOptionsKnown = false
+          s.effortConfigId = ''
+          s.acpEfforts = []
+          s.effortOptionsKnown = false
+          s.effort = ''
+        }
         applyConfigOptions(s, res?.configOptions, { preserveMode: true })
         s.model = resolved.id
       }
@@ -1593,12 +1724,47 @@ export function createOpencodeCompanion(options = {}) {
         throw new RpcError(`不支持的思考深度 "${effort}"`, 'bad_request')
       }
       if (forceEffort || normalizedEffort !== s.effort) {
+        const support = inspectEffortSupport(s, normalizedEffort)
+        if (support.supported === false) {
+          if (strictEffort) {
+            throw new RpcError(
+              `OpenCode model "${s.model || 'default'}" does not support reasoning effort "${normalizedEffort}" (${support.reason})`,
+              'unsupported',
+            )
+          }
+          if (!s.effortConfigId) {
+            s.effort = ''
+          } else if (s.effort && !s.acpEfforts.includes(s.effort)) {
+            s.effort = ''
+          }
+          log(`persona: opencode skipping unsupported effort "${normalizedEffort}" for model "${s.model || 'default'}": ${support.reason}`)
+          return
+        }
         const configId = s.effortConfigId || 'variant'
         let res
         try {
           res = await acp.setConfigOption(s.native, configId, normalizedEffort)
         } catch (err) {
           assertSessionOpen(s.id)
+          if (isUnsupportedEffortError(err)) {
+            const detail = errorDetailText(err)
+            if (!s.effortConfigId || err.code === -32601 || UNSUPPORTED_OPTION_ID_RE.test(detail)) {
+              s.effortConfigId = ''
+              s.acpEfforts = []
+              s.effortOptionsKnown = false
+              s.effort = ''
+            } else if (s.effort === normalizedEffort || (s.acpEfforts.length > 0 && !s.acpEfforts.includes(s.effort))) {
+              s.effort = ''
+            }
+            if (strictEffort) {
+              throw new RpcError(
+                `OpenCode model "${s.model || 'default'}" does not support reasoning effort "${normalizedEffort}": ${err.message}`,
+                'unsupported',
+              )
+            }
+            log(`persona: opencode effort "${normalizedEffort}" unsupported via ACP "${configId}" for model "${s.model || 'default'}": ${err.message}; continuing without setting effort`)
+            return
+          }
           throw new RpcError(`opencode 切换思考深度失败（${normalizedEffort}）：${err.message}`, 'opencode')
         }
         assertSessionOpen(s.id)
@@ -1742,7 +1908,7 @@ export function createOpencodeCompanion(options = {}) {
       const meta = await readDbSessionMeta(id)
       if (meta && isAssistantDir(meta.directory || home, home)) throw new RpcError('OpenCode could not read which session this conversation runs on. Nothing was sent.', SUPERVISION_ERROR_CODE)
     }
-    if (nativeOwner.has(id) || policyStore.absorbed().has(id)) throw new RpcError(`opencode 里没有这个会话（${id}）`, 'not_found')
+    if (nativeOwner.has(id) || checkSessions.has(id) || policyStore.absorbed().has(id)) throw new RpcError(`opencode 里没有这个会话（${id}）`, 'not_found')
     const dbData = await readChainItems(id)
     if (!dbData) throw new RpcError(`opencode 里没有这个会话（${id}）`, 'not_found')
     const cwd = dbData.meta.directory || home
@@ -2007,17 +2173,176 @@ export function createOpencodeCompanion(options = {}) {
     const s = await resolveSession(params.session_id)
     if (s.policyFlight) throw new RpcError('Follow-up instructions are changing; try again shortly', 'busy')
     if (!s.assistant) cancelAcpIdleStop()
+    const hasModel = typeof params.model === 'string' && Boolean(params.model.trim())
+    const hasPermissionMode = typeof params.permission_mode === 'string' && Boolean(params.permission_mode.trim())
     try {
       await withSessionWorker(s, async (acp) => {
         await ensureLoaded(s, acp)
         await applySessionConfig(s, {
-          model: params.model, effort: params.effort, permission_mode: params.permission_mode,
+          model: params.model,
+          effort: params.effort,
+          permission_mode: params.permission_mode,
+          strictEffort: !hasModel && !hasPermissionMode,
         }, acp)
       })
       listCache.at = 0
       rt.sessionsChanged(0)
     } finally {
       if (!s.assistant) scheduleAcpIdleStop()
+    }
+  }
+
+  function withDeadline(promise, ms, signal) {
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason instanceof Error ? signal.reason : new RpcError('OpenCode availability check aborted', 'closed'))
+    }
+    let timer
+    let onAbort
+    return new Promise((resolvePromise, rejectPromise) => {
+      const cleanup = () => {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+      }
+      if (signal) {
+        onAbort = () => {
+          cleanup()
+          rejectPromise(signal.reason instanceof Error ? signal.reason : new RpcError('OpenCode availability check aborted', 'closed'))
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+      }
+      timer = setTimeout(() => {
+        cleanup()
+        rejectPromise(new RpcError('OpenCode availability check timed out', 'timeout'))
+      }, Math.max(1, ms))
+      timer.unref?.()
+      Promise.resolve(promise).then(
+        (val) => { cleanup(); resolvePromise(val) },
+        (err) => { cleanup(); rejectPromise(err) },
+      )
+    })
+  }
+
+  async function check(params = {}) {
+    if (stopped) throw new RpcError('opencode companion stopped', 'closed')
+    const cwd = typeof params?.cwd === 'string' && params.cwd.trim() ? resolve(params.cwd.trim()) : ''
+    const prompt = typeof params?.prompt === 'string' ? params.prompt.trim() : ''
+    if (!cwd || !prompt) {
+      throw new RpcError('OpenCode availability check requires a temporary directory and prompt', 'bad_request')
+    }
+    const rawTimeout = typeof params?.timeout_ms === 'number' && Number.isFinite(params.timeout_ms) && params.timeout_ms > 0
+      ? params.timeout_ms
+      : (typeof params?.timeout === 'number' && Number.isFinite(params.timeout) && params.timeout > 0
+        ? params.timeout
+        : (options.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS))
+    const timeoutMs = Math.max(1, Math.floor(rawTimeout))
+    const started = Date.now()
+    const deadline = started + timeoutMs
+    const remaining = () => {
+      const left = deadline - Date.now()
+      if (left <= 0) throw new RpcError('OpenCode availability check timed out', 'timeout')
+      return left
+    }
+
+    const reqModel = typeof params?.model === 'string' ? params.model.trim() : ''
+    let chosenModel = null
+    const ac = new AbortController()
+    activeChecks.add(ac)
+    cancelAcpIdleStop()
+    let probeId = ''
+    let promptStarted = false
+    let promptDone = false
+    try {
+      if (reqModel) {
+        if (catalog.length === 0) {
+          try { await withDeadline(models(), remaining(), ac.signal) } catch (err) {
+            if (err instanceof RpcError && (err.code === 'timeout' || err.code === 'closed')) throw err
+          }
+        }
+        if (catalog.length > 0) {
+          chosenModel = resolveModel(reqModel, catalog)
+        }
+      }
+
+      await withDeadline(sharedAcp.ensureStarted(remaining()), remaining(), ac.signal)
+      if (stopped) throw new RpcError('opencode companion stopped', 'closed')
+
+      const newSessionPromise = sharedAcp.newSession({ cwd, mcpServers: [] }, remaining())
+      let created
+      try {
+        created = await withDeadline(newSessionPromise, remaining(), ac.signal)
+      } catch (err) {
+        void newSessionPromise.then((late) => {
+          const lateId = typeof late?.sessionId === 'string' ? late.sessionId.trim() : ''
+          if (lateId && !live.has(lateId) && !nativeOwner.has(lateId)) {
+            checkSessions.add(lateId)
+            if (checkSessions.size > 500) checkSessions.delete(checkSessions.values().next().value)
+            void sharedAcp.closeSession(lateId).catch(() => {})
+          }
+        }, () => {})
+        throw err
+      }
+
+      const rawProbeId = typeof created?.sessionId === 'string' ? created.sessionId.trim() : ''
+      if (!rawProbeId) throw new RpcError('opencode ACP did not return a check session ID', 'opencode')
+      if (live.has(rawProbeId) || nativeOwner.has(rawProbeId)) {
+        throw new RpcError('opencode ACP returned an already-owned session for availability check', 'opencode')
+      }
+      probeId = rawProbeId
+      checkSessions.add(probeId)
+      if (checkSessions.size > 500) checkSessions.delete(checkSessions.values().next().value)
+
+      const { models: acpModels, currentModel } = parseAcpModelOptions(created?.configOptions)
+      if (acpModels.length > 0 && catalog.length === 0) {
+        publishCatalog(acpModels, currentModel)
+      }
+      if (reqModel && !chosenModel) {
+        chosenModel = resolveModel(reqModel, catalog)
+      }
+      const probe = { text: '', model: currentModel || '' }
+      checkTurns.set(probeId, probe)
+
+      const targetModel = chosenModel?.id || (explicitDefaultModel && explicitDefaultModel !== probe.model ? explicitDefaultModel : '')
+      if (targetModel && (chosenModel ? targetModel !== probe.model : true)) {
+        const res = await withDeadline(sharedAcp.setConfigOption(probeId, 'model', targetModel, remaining()), remaining(), ac.signal)
+        const updated = parseAcpModelOptions(res?.configOptions)
+        probe.model = updated.currentModel || targetModel
+      }
+
+      if (stopped) throw new RpcError('opencode companion stopped', 'closed')
+      promptStarted = true
+      const res = await withDeadline(
+        sharedAcp.prompt(probeId, [{ type: 'text', text: prompt }], remaining(), ac.signal),
+        remaining(),
+        ac.signal,
+      )
+      promptDone = true
+      if (res?.stopReason !== 'end_turn') {
+        throw new RpcError(`OpenCode availability check ended with ${res?.stopReason || 'no stop reason'}`, 'opencode')
+      }
+      const answer = probe.text.trim()
+      if (!answer) {
+        throw new RpcError('OpenCode availability check returned no answer', 'opencode')
+      }
+      return {
+        ok: true,
+        agent: 'opencode',
+        ...(probe.model ? { model: probe.model } : {}),
+        answer: answer.slice(0, 400),
+        millis: Math.max(0, Date.now() - started),
+      }
+    } catch (err) {
+      if (err instanceof RpcError) throw err
+      throw new RpcError(err?.message ?? String(err), 'opencode')
+    } finally {
+      activeChecks.delete(ac)
+      if (probeId) {
+        checkTurns.delete(probeId)
+        if (promptStarted && !promptDone) {
+          try { sharedAcp.cancel(probeId) } catch {}
+        }
+        await sharedAcp.closeSession(probeId).catch(() => {})
+      }
+      if (!stopped) scheduleAcpIdleStop()
     }
   }
 
@@ -2088,6 +2413,9 @@ export function createOpencodeCompanion(options = {}) {
   async function stopCompanion() {
     stopped = true
     cancelAcpIdleStop()
+    for (const ac of activeChecks) ac.abort(new RpcError('opencode companion stopped', 'closed'))
+    activeChecks.clear()
+    checkTurns.clear()
     clearInterval(assistantReaper)
     assistantReaper = null
     for (const s of live.values()) {

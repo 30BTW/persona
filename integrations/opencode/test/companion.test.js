@@ -212,6 +212,7 @@ test('companion advertises launchers/models/assistant without supervision_policy
   assert.equal(n.hello.launcher, 'opencode')
   assert.equal(n.hello.caps.start, true)
   assert.equal(n.hello.caps.models, true)
+  assert.equal(n.hello.caps.check, true)
   assert.equal(n.hello.caps.assistant, true)
   assert.equal(n.hello.caps.readonly, true)
   assert.equal(n.hello.caps.model, true)
@@ -2494,4 +2495,396 @@ test('live user turns with images share a single seq across text and image parts
       ['8#0', 8, 'assistant', 'text'],
     ],
   )
+})
+
+test('launchers.check runs an isolated ACP probe with default or explicit model, cancels permissions, and leaves no session residue', async (t) => {
+  const n = await startFakeNode(t)
+  const db = fakeV1Db()
+  db.session('ses_existing', { directory: '/w/app', title: 'Existing session' })
+  const acp = new FakeAcpClient()
+  const companion = createTestCompanion({
+    socketPath: n.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    acpIdleMs: 0,
+    openDb: db.openDb,
+    acp,
+    discoverModels: async () => [
+      { providerID: 'opencode-go', id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
+      { providerID: 'openai', id: 'gpt-5', name: 'GPT-5' },
+    ],
+  })
+  t.after(() => companion.stop())
+  await companion.start()
+  await n.ready
+
+  assert.equal(n.hello.caps.check, true)
+  await until('existing disk session listed', () => n.last('runtime.sessions')?.sessions?.some((s) => s.session_id === 'ses_existing'))
+  const pushesBefore = n.all('runtime.sessions').length
+
+  // 1) Default model probe: denies any tool permission without asking the phone, returns answer, and hides probe from DB/live/history.
+  let permissionReply
+  const probeIds = []
+  acp.onNewSession = async ({ sessionId, cwd }) => {
+    probeIds.push(sessionId)
+    // Simulate opencode persisting the probe session into opencode.db.
+    db.session(sessionId, { directory: cwd, title: 'Probe session' })
+  }
+  acp.onPrompt = async (sessionId, _blocks, client) => {
+    permissionReply = await client.onPermissionRequest({
+      sessionId,
+      toolCall: { toolCallId: 'tc_probe', kind: 'execute', title: 'bash', rawInput: { command: 'pwd' } },
+      options: [{ optionId: 'once', kind: 'allow_once', name: 'Allow' }],
+    })
+    client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '  CHECK_' } } })
+    client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'OK  ' } } })
+    return { stopReason: 'end_turn' }
+  }
+
+  const defCheck = await n.peer.call('launchers.check', { cwd: '/tmp/persona-check-1', prompt: 'Reply CHECK_OK' })
+  assert.equal(defCheck.ok, true)
+  assert.equal(defCheck.agent, 'opencode')
+  assert.equal(defCheck.model, 'opencode-go/claude-sonnet-4-6')
+  assert.equal(defCheck.answer, 'CHECK_OK')
+  assert.equal(typeof defCheck.millis, 'number')
+  assert.ok(defCheck.millis >= 0)
+  assert.deepEqual(permissionReply, { outcome: { outcome: 'cancelled' } })
+  assert.equal(n.asked.length, 0)
+  assert.equal(companion.live.size, 0)
+  assert.equal(acp.loadedSessions.size, 0)
+  assert.equal(acp.calls.filter((c) => c[0] === 'newSession')[0][1].mcpServers.length, 0)
+  assert.equal(acp.calls.filter((c) => c[0] === 'setConfigOption').length, 0)
+  assert.deepEqual(acp.calls.filter((c) => c[0] === 'closeSession').map((c) => c[1].sessionId), [probeIds[0]])
+  assert.equal(n.all('runtime.sessions').length, pushesBefore, 'launchers.check must not trigger sessionsChanged pushes')
+
+  // 2) Explicit model probe: switches model via ACP and cleans up cleanly.
+  acp.calls.length = 0
+  const explicitCheck = await n.peer.call('launchers.check', {
+    launcher: 'opencode',
+    cwd: '/tmp/persona-check-2',
+    prompt: 'Reply CHECK_OK',
+    model: 'openai/gpt-5',
+  })
+  assert.equal(explicitCheck.ok, true)
+  assert.equal(explicitCheck.model, 'openai/gpt-5')
+  assert.equal(explicitCheck.answer, 'CHECK_OK')
+  assert.deepEqual(
+    acp.calls.filter((c) => c[0] === 'setConfigOption').map((c) => [c[1].configId, c[1].value]),
+    [['model', 'openai/gpt-5']],
+  )
+  assert.deepEqual(acp.calls.filter((c) => c[0] === 'closeSession').map((c) => c[1].sessionId), [probeIds[1]])
+  assert.equal(companion.live.size, 0)
+  assert.equal(acp.loadedSessions.size, 0)
+
+  // Probe sessions must not pollute runtime.sessions or sessions.history even if persisted in opencode.db.
+  await companion.runtime.pushNow()
+  const listedIds = (n.last('runtime.sessions')?.sessions ?? []).map((s) => s.session_id)
+  assert.deepEqual(listedIds, ['ses_existing'])
+  const hist = await n.peer.call('sessions.history', {
+    since: new Date(0).toISOString(),
+    until: new Date(Date.now() + 60_000).toISOString(),
+    limit: 20,
+  })
+  assert.deepEqual(hist.rows.map((s) => s.session_id), ['ses_existing'])
+})
+
+test('launchers.check honors configured default model and rejects cleanly on bad params, missing model, ACP failure, and timeout', async (t) => {
+  const n = await startFakeNode(t)
+  const acp = new FakeAcpClient()
+  const companion = createTestCompanion({
+    socketPath: n.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    model: 'openai/gpt-5',
+    acpIdleMs: 0,
+    openDb: fakeV1Db().openDb,
+    acp,
+    discoverModels: async () => [
+      { providerID: 'opencode-go', id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' },
+      { providerID: 'openai', id: 'gpt-5', name: 'GPT-5' },
+    ],
+  })
+  t.after(() => companion.stop())
+  await companion.start()
+  await n.ready
+
+  // 1) Missing required params reject with bad_request before touching ACP.
+  await assert.rejects(n.peer.call('launchers.check', { prompt: 'Reply OK' }), (err) => err.code === 'bad_request')
+  await assert.rejects(n.peer.call('launchers.check', { cwd: '/tmp/probe' }), (err) => err.code === 'bad_request')
+  assert.equal(acp.calls.length, 0)
+
+  // 2) Default check applies configured explicit default model when ACP default differs.
+  const configuredDefault = await n.peer.call('launchers.check', { cwd: '/tmp/probe-default', prompt: 'Reply OK' })
+  assert.equal(configuredDefault.ok, true)
+  assert.equal(configuredDefault.model, 'openai/gpt-5')
+  assert.deepEqual(
+    acp.calls.filter((c) => c[0] === 'setConfigOption').map((c) => [c[1].configId, c[1].value]),
+    [['model', 'openai/gpt-5']],
+  )
+
+  // 3) Unknown bare model rejects with bad_request without creating a probe session.
+  acp.calls.length = 0
+  await assert.rejects(
+    n.peer.call('launchers.check', { cwd: '/tmp/probe-bad', prompt: 'Reply OK', model: 'missing-model' }),
+    (err) => err.code === 'bad_request',
+  )
+  assert.equal(acp.calls.filter((c) => c[0] === 'newSession').length, 0)
+
+  // 4) Unavailable qualified model rejects and closes the temporary probe session without prompting.
+  acp.calls.length = 0
+  const origSetConfig = acp.setConfigOption.bind(acp)
+  acp.setConfigOption = async (sessionId, configId, value) => {
+    if (configId === 'model' && value === 'openai/unavailable') {
+      throw new Error('Model unavailable: openai/unavailable')
+    }
+    return origSetConfig(sessionId, configId, value)
+  }
+  await assert.rejects(
+    n.peer.call('launchers.check', { cwd: '/tmp/probe-unavail', prompt: 'Reply OK', model: 'openai/unavailable' }),
+    /Model unavailable/,
+  )
+  assert.equal(acp.calls.filter((c) => c[0] === 'prompt').length, 0)
+  assert.equal(acp.calls.filter((c) => c[0] === 'closeSession').length, 1)
+  assert.equal(companion.live.size, 0)
+  acp.setConfigOption = origSetConfig
+
+  // 5) ACP prompt error rejects and cancels + closes the probe session.
+  acp.calls.length = 0
+  acp.onPrompt = async () => {
+    throw new Error('Provider unavailable')
+  }
+  await assert.rejects(
+    n.peer.call('launchers.check', { cwd: '/tmp/probe-err', prompt: 'Reply OK' }),
+    /Provider unavailable/,
+  )
+  assert.equal(acp.calls.filter((c) => c[0] === 'cancel').length, 1)
+  assert.equal(acp.calls.filter((c) => c[0] === 'closeSession').length, 1)
+  assert.equal(companion.live.size, 0)
+
+  // 6) Empty answer or non-end_turn stopReason rejects and closes the probe session.
+  acp.calls.length = 0
+  acp.onPrompt = async () => ({ stopReason: 'end_turn' })
+  await assert.rejects(
+    n.peer.call('launchers.check', { cwd: '/tmp/probe-empty', prompt: 'Reply OK' }),
+    /returned no answer/,
+  )
+  assert.equal(acp.calls.filter((c) => c[0] === 'closeSession').length, 1)
+
+  acp.calls.length = 0
+  acp.onPrompt = async (sessionId, _blocks, client) => {
+    client.emit('update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'partial' } } })
+    return { stopReason: 'cancelled' }
+  }
+  await assert.rejects(
+    n.peer.call('launchers.check', { cwd: '/tmp/probe-stop', prompt: 'Reply OK' }),
+    /ended with cancelled/,
+  )
+  assert.equal(acp.calls.filter((c) => c[0] === 'closeSession').length, 1)
+
+  // 7) Timeout rejects with code "timeout", cancels the prompt, and closes the probe session.
+  acp.calls.length = 0
+  let releaseHungPrompt
+  acp.onPrompt = () => new Promise((resolvePrompt) => { releaseHungPrompt = resolvePrompt })
+  t.after(() => releaseHungPrompt?.({ stopReason: 'cancelled' }))
+  await assert.rejects(
+    n.peer.call('launchers.check', { cwd: '/tmp/probe-timeout', prompt: 'Reply OK', timeout_ms: 40 }),
+    (err) => err.code === 'timeout' && /timed out/i.test(err.message),
+  )
+  assert.equal(acp.calls.filter((c) => c[0] === 'cancel').length, 1)
+  assert.equal(acp.calls.filter((c) => c[0] === 'closeSession').length, 1)
+  assert.equal(companion.live.size, 0)
+  assert.equal(acp.loadedSessions.size, 0)
+})
+
+test('companion gracefully falls back when ACP effort/variant is unsupported via metadata or RPC error, keeps explicit modes strict, and never swallows real failures', async (t) => {
+  const n = await startFakeNode(t)
+  const logs = []
+  const acp = new FakeAcpClient()
+  const modelEffortMap = {
+    'acme-plan/synth-lite': ['low', 'high'],
+    'acme-plan/plain-chat': [],
+  }
+  acp.configModels = [
+    { value: 'acme-plan/synth-lite', name: 'Synth Lite' },
+    { value: 'acme-plan/plain-chat', name: 'Plain Chat' },
+  ]
+  const buildConfigOptions = (st) => {
+    const opts = [
+      { id: 'mode', category: 'mode', currentValue: st.mode, options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }] },
+      { id: 'model', category: 'model', currentValue: st.model, options: acp.configModels },
+    ]
+    const levels = modelEffortMap[st.model] || []
+    if (levels.length > 0) {
+      opts.push({
+        id: 'effort',
+        category: 'thought_level',
+        currentValue: st.effort,
+        options: levels.map((value) => ({ value })),
+      })
+    }
+    return opts
+  }
+  let omitConfigOptions = false
+  let effortError = null
+  acp.newSession = async ({ cwd, mcpServers }) => {
+    acp.calls.push(['newSession', { cwd, mcpServers }])
+    const sessionId = `ses_eff_${acp.nextId++}`
+    acp.loadedSessions.add(sessionId)
+    const st = { mode: 'build', model: 'acme-plan/plain-chat', effort: '' }
+    acp.sessionState.set(sessionId, st)
+    return omitConfigOptions ? { sessionId } : { sessionId, configOptions: buildConfigOptions(st) }
+  }
+  acp.setConfigOption = async (sessionId, configId, value) => {
+    acp.calls.push(['setConfigOption', { sessionId, configId, value }])
+    if (configId === 'variant' || configId === 'effort') {
+      if (effortError) throw effortError
+    }
+    const st = acp.sessionState.get(sessionId) || { mode: 'build', model: 'acme-plan/plain-chat', effort: '' }
+    if (configId === 'model') {
+      st.model = value
+      st.effort = modelEffortMap[value]?.includes('low') ? 'low' : ''
+    } else if (configId === 'mode') {
+      st.mode = value
+    } else if (configId === 'effort' || configId === 'variant') {
+      st.effort = value
+    }
+    acp.sessionState.set(sessionId, st)
+    return omitConfigOptions ? {} : { configOptions: buildConfigOptions(st) }
+  }
+
+  const companion = createTestCompanion({
+    socketPath: n.path,
+    retryMs: 20,
+    pushDelayMs: 5,
+    home: '/home/u',
+    acpIdleMs: 0,
+    openDb: fakeV1Db().openDb,
+    acp,
+    log: (msg) => logs.push(msg),
+    discoverModels: async () => [
+      { providerID: 'acme-plan', id: 'synth-lite', name: 'Synth Lite', variants: [{ id: 'low' }, { id: 'high' }] },
+      { providerID: 'acme-plan', id: 'plain-chat', name: 'Plain Chat' },
+    ],
+  })
+  t.after(() => companion.stop())
+  await companion.start()
+  await n.ready
+
+  // 1) Metadata-based skip on start: model without variant/effort option skips setConfigOption and completes prompt cleanly.
+  acp.calls.length = 0
+  logs.length = 0
+  const plainStart = await n.peer.call('session.start', {
+    cwd: '/w/app',
+    model: 'acme-plan/plain-chat',
+    effort: 'high',
+    prompt: 'hello plain',
+  })
+  const plainSid = plainStart.session.session_id
+  await until('plain start turn settled', () => !companion.live.get(plainSid)?.running)
+  assert.equal(plainStart.session.effort, undefined)
+  assert.equal(companion.live.get(plainSid).turnError, '')
+  assert.equal(acp.calls.filter((c) => c[0] === 'setConfigOption' && (c[1].configId === 'variant' || c[1].configId === 'effort')).length, 0)
+  assert.equal(acp.calls.filter((c) => c[0] === 'prompt').length, 1)
+  assert.ok(logs.some((m) => m.includes('skipping unsupported effort "high"')))
+
+  // 2) Explicit standalone session.modes({ effort }) on a non-reasoning model rejects cleanly with code "unsupported".
+  await assert.rejects(
+    n.peer.call('session.modes', { session_id: plainSid, effort: 'high' }),
+    (err) => err.code === 'unsupported',
+  )
+
+  // 3) Combined session.modes({ model, effort }) switches to a reasoning model, then back to a non-reasoning model gracefully.
+  acp.calls.length = 0
+  await n.peer.call('session.modes', { session_id: plainSid, model: 'acme-plan/synth-lite', effort: 'high' })
+  assert.equal(companion.live.get(plainSid).model, 'acme-plan/synth-lite')
+  assert.equal(companion.live.get(plainSid).effort, 'high')
+  assert.equal(companion.live.get(plainSid).effortConfigId, 'effort')
+
+  // 4) Send with an unsupported effort level ("xhigh" not in ["low","high"]) skips setting, preserves actual supported effort ("high"), and delivers the prompt.
+  acp.calls.length = 0
+  logs.length = 0
+  await n.peer.call('session.send', { session_id: plainSid, text: 'keep going', effort: 'xhigh' })
+  await until('send with unsupported effort settled', () => !companion.live.get(plainSid)?.running)
+  assert.equal(companion.live.get(plainSid).effort, 'high')
+  assert.equal(companion.live.get(plainSid).turnError, '')
+  assert.equal(acp.calls.filter((c) => c[0] === 'setConfigOption').length, 0)
+  assert.equal(acp.calls.filter((c) => c[0] === 'prompt').length, 1)
+  assert.ok(logs.some((m) => m.includes('skipping unsupported effort "xhigh"')))
+
+  // Standalone session.modes({ effort: 'xhigh' }) on synth-lite rejects with code "unsupported".
+  await assert.rejects(
+    n.peer.call('session.modes', { session_id: plainSid, effort: 'xhigh' }),
+    (err) => err.code === 'unsupported',
+  )
+
+  // Combined session.modes({ model: 'plain-chat', effort: 'high' }) clears stale effortConfigId/acpEfforts/effort without failing.
+  acp.calls.length = 0
+  await n.peer.call('session.modes', { session_id: plainSid, model: 'acme-plan/plain-chat', effort: 'high' })
+  assert.equal(companion.live.get(plainSid).model, 'acme-plan/plain-chat')
+  assert.equal(companion.live.get(plainSid).effortConfigId, '')
+  assert.deepEqual(companion.live.get(plainSid).acpEfforts, [])
+  assert.equal(companion.live.get(plainSid).effort, '')
+
+  // 5) ACP RPC unsupported error fallback when configOptions were omitted (unknown metadata): start & send degrade gracefully; standalone modes rejects "unsupported".
+  omitConfigOptions = true
+  acp.calls.length = 0
+  logs.length = 0
+  effortError = Object.assign(new Error('Unknown config option: variant'), { code: -32602 })
+  const rpcFallbackStart = await n.peer.call('session.start', {
+    cwd: '/w/app',
+    effort: 'high',
+    prompt: 'hello unknown meta',
+  })
+  const fallbackSid = rpcFallbackStart.session.session_id
+  await until('rpc fallback start turn settled', () => !companion.live.get(fallbackSid)?.running)
+  assert.equal(companion.live.get(fallbackSid).effort, '')
+  assert.equal(companion.live.get(fallbackSid).turnError, '')
+  assert.equal(acp.calls.filter((c) => c[0] === 'setConfigOption' && c[1].configId === 'variant').length, 1)
+  assert.equal(acp.calls.filter((c) => c[0] === 'prompt').length, 1)
+  assert.ok(logs.some((m) => m.includes('unsupported via ACP "variant"')))
+
+  // Standalone session.modes({ effort }) still rejects with "unsupported" when ACP returns -32602 for variant.
+  await assert.rejects(
+    n.peer.call('session.modes', { session_id: fallbackSid, effort: 'medium' }),
+    (err) => err.code === 'unsupported',
+  )
+
+  // Message-based unsupported error (without -32602) also degrades cleanly on send.
+  effortError = new Error('Config option "variant" is not supported for this model')
+  acp.calls.length = 0
+  await n.peer.call('session.send', { session_id: fallbackSid, text: 'second turn', effort: 'medium' })
+  await until('rpc fallback send turn settled', () => !companion.live.get(fallbackSid)?.running)
+  assert.equal(companion.live.get(fallbackSid).turnError, '')
+  assert.equal(acp.calls.filter((c) => c[0] === 'prompt').length, 1)
+
+  // 6) Negative tests: real ACP/process/timeout/permission/session errors must NEVER be swallowed on start, send, or modes.
+  for (const realErr of [
+    new Error('opencode acp session/set_config_option timed out after 60000ms'),
+    new Error('opencode acp exited (exit code 1)'),
+    new Error('Permission denied'),
+    Object.assign(new Error('Invalid params: session not found'), { code: -32602 }),
+    Object.assign(new Error('Internal error'), { code: -32603 }),
+  ]) {
+    effortError = realErr
+    await assert.rejects(
+      n.peer.call('session.start', { cwd: '/w/app', effort: 'high' }),
+      (err) => err.code === 'opencode' && err.message.includes(realErr.message),
+      `start must propagate real error: ${realErr.message}`,
+    )
+    await assert.rejects(
+      n.peer.call('session.modes', { session_id: fallbackSid, effort: 'high' }),
+      (err) => err.code === 'opencode' && err.message.includes(realErr.message),
+      `modes must propagate real error: ${realErr.message}`,
+    )
+  }
+
+  // Real error during send surfaces in turnError and does not deliver prompt.
+  effortError = new Error('opencode acp session/set_config_option timed out after 60000ms')
+  acp.calls.length = 0
+  await n.peer.call('session.send', { session_id: fallbackSid, text: 'must fail', effort: 'high' })
+  await until('real send error settled', () => !companion.live.get(fallbackSid)?.running)
+  assert.match(companion.live.get(fallbackSid).turnError, /timed out/)
+  assert.equal(acp.calls.filter((c) => c[0] === 'prompt').length, 0)
 })
