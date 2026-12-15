@@ -2266,7 +2266,7 @@ func (s *Service) cardStateChanged(ix proto.Interaction) {
 		if machine == "" {
 			return
 		}
-		s.todoRunsChanged(machine)
+		s.todoRunsChanged(machine, true)
 	}
 	notify(mid)
 	if under != "" {

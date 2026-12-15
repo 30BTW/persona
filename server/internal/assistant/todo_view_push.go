@@ -280,10 +280,8 @@ func (s *Service) todoViewSettled() {
 
 // ---- the runs ----
 
-// todoRunsChanged: what the apps get of machine's sessions may have changed (its node's list, a card, a turn seen).
-// When an open to-do has a run there, the views of those with one are worked out again once todoViewSettle passed
-// (todoRunsRecheck).
-func (s *Service) todoRunsChanged(machine string) {
+// todoRunsChanged schedules a recheck for open to-dos with runs on machine after its list, cards, or seen turns change.
+func (s *Service) todoRunsChanged(machine string, refreshTree bool) {
 	if s.runCtx().Err() != nil || !s.todoRunsOn(machine) { // before b.mu: the to-dos' lock is never taken under it
 		return
 	}
@@ -295,7 +293,9 @@ func (s *Service) todoRunsChanged(machine string) {
 	b.machines[machine] = true
 	s.todoViewSettleLocked()
 	b.mu.Unlock()
-	s.directionTreeSoon()
+	if refreshTree {
+		s.directionTreeSoon()
+	}
 }
 
 // todoRunsOn: an open to-do has an active run on machine (activeBySession, as the direction tree reads it).
