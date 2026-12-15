@@ -17,11 +17,23 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+// followupCompact reports whether a follow-up into machine/sid should ask the runtime to compact before the text
+// goes in: the conversation's latest reply filled most of its context window, so a message sent into it as it is can
+// be refused by the model service (a bare 400) and replayed for nothing. A runtime that cannot compact ignores the
+// ask, and a conversation whose context is unknown or has headroom keeps the send exactly as before.
+func (c *Component) followupCompact(ctx context.Context, machine, sid string) bool {
+	sess, ok := c.host.Session(ctx, machine, sid)
+	return ok && proto.ContextNearlyFull(int(sess.ContextTokens), int(sess.ContextWindow))
+}
+
 // Task-specific wire parameters and execution evidence stay together; runTask owns the scheduling lifecycle.
 func (c *Component) taskSourceParams(ctx context.Context, t Task, text, cwd string, lang i18n.Lang) (map[string]any, error) {
 	params := map[string]any{"session_id": t.SessionID, "text": text, "message_source": TaskMessageSource(t), "permission_mode": t.PermissionMode, "resume_only": true}
 	if cwd != "" {
 		params["cwd"], params["task_execution"] = cwd, true
+	}
+	if c.followupCompact(ctx, t.MachineID, t.SessionID) {
+		params["compact_if_full"] = true
 	}
 	err := c.host.SendModel(ctx, t.MachineID, t.SessionID, params, lang)
 	params["model_source"] = modelhttp.Source{Role: "routine", Todo: t.TodoID, Routine: t.ID}.Safe()
@@ -29,9 +41,18 @@ func (c *Component) taskSourceParams(ctx context.Context, t Task, text, cwd stri
 }
 
 func TaskResumeParams(t Task, text string, ex TaskExecution) map[string]any {
+	return TaskResumeParamsFor(t, text, ex, false)
+}
+
+// TaskResumeParamsFor is TaskResumeParams with the compaction fallback: compactIfFull asks the node to compact a
+// nearly full conversation with the runtime's own command before the text goes in (a followupCompact result).
+func TaskResumeParamsFor(t Task, text string, ex TaskExecution, compactIfFull bool) map[string]any {
 	params := map[string]any{"model_source": modelhttp.Source{Role: "routine", Todo: t.TodoID, Routine: t.ID}, "session_id": t.RunSessionID, "text": text, "message_source": TaskMessageSource(t), "permission_mode": t.PermissionMode, "resume_only": true, "cwd": ex.Cwd, "task_execution": true}
 	if ex.LegacyCompatible {
 		params[devicewire.LegacyTaskExecution] = true
+	}
+	if compactIfFull {
+		params["compact_if_full"] = true
 	}
 	return params
 }
@@ -70,7 +91,7 @@ func (c *Component) startBriefingInNativeSession(ctx context.Context, task, snap
 		return sess, false, errors.New("briefing startup did not identify a session on the selected machine")
 	}
 	task.RunSessionID = sess.SessionID
-	params := TaskResumeParams(task, text, ex)
+	params := TaskResumeParamsFor(task, text, ex, c.followupCompact(ctx, sess.MachineID, sess.SessionID))
 	if dispatch.onceID != "" {
 		params["once_id"] = dispatch.onceID
 	}

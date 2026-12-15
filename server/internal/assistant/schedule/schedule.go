@@ -2993,9 +2993,10 @@ func (c *Component) OneOffFailed(ctx context.Context, t Task, run ScheduleRun) {
 // failed is (watchScheduledRun), and it is tried once more after runRetryDelay, as the task is then (deleted: not). A
 // failed retry is told too, and not tried again. A repeating task runs again at its next time and has its streak notice
 // (#4658); Run now is answered in the app. Deterministic configuration refusals keep the failure notice but do not
-// retry the unchanged parameters automatically.
+// retry the unchanged parameters automatically, and neither does a refusal that proves the same request cannot
+// succeed (a bare 400, a context overflow: permanentPreDeliveryRefusal).
 func (c *Component) oneOffNotStarted(ctx context.Context, t Task, run ScheduleRun, cause error) {
-	retry := !taskConfigurationRefusal(cause)
+	retry := oneOffRetryAllowed(cause)
 	if t.PreparedBriefing && c.briefing != nil {
 		c.briefing.NotStarted(ctx, t, run, retry && !run.Retried)
 		return
@@ -3005,6 +3006,12 @@ func (c *Component) oneOffNotStarted(ctx context.Context, t Task, run ScheduleRu
 		return
 	}
 	c.scheduleNotStartedRetry(run)
+}
+
+// oneOffRetryAllowed reports whether a confirmed pre-delivery failure of a one-off is worth the single automatic
+// retry: not a structured configuration refusal, and not a refusal that proves the unchanged request cannot succeed.
+func oneOffRetryAllowed(cause error) bool {
+	return !taskConfigurationRefusal(cause) && !permanentPreDeliveryRefusal(cause)
 }
 
 // SessionBusy: the conversation is on a foreground turn, or it stopped waiting for the user on something it raised

@@ -284,6 +284,21 @@ func ClassifyTransientErrorText(text string) string {
 	return ""
 }
 
+// permanentPreDeliveryRefusal reports whether a confirmed-unsent pre-delivery failure is one the same request cannot
+// get past: the model service refused it as it is (a bare 400 / INVALID_ARGUMENT, a context or token overflow, an
+// image it cannot take, an authentication or sign-in refusal, a cancel). A one-off follow-up is then not replayed:
+// it would send the unchanged request again and be refused again, which is how a high-context scheduled follow-up
+// looped on a bare 400 (#32334).
+func permanentPreDeliveryRefusal(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := err.Error()
+	return proto.UnrecoverableTurnErrorCode(text) != "" || assistantwire.ContextTooLongErrorText(text) ||
+		assistantwire.ImageLimitErrorText(text) || modelretry.Permanent(text) ||
+		containsAnyFold(text, []string{"invalid argument", "invalid_argument", "invalid media", "invalid_media"})
+}
+
 // isTransientPreDeliveryError reports whether a confirmed-unsent pre-delivery error should be retried with bounded
 // exponential backoff. Offline/missing-device, busy-defer, configuration refusals, cancellations, and bare transport
 // sentinels already owned by other paths return false.
