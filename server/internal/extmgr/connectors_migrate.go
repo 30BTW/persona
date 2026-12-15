@@ -61,7 +61,9 @@ func (h *Manager) removeExtensionConnector(id string) {
 	ch := h.connectorChange(id)
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	if id == githubwire.ID {
+	if id == mailID {
+		h.connectors.RemoveAndWait(id)
+	} else if id == githubwire.ID {
 		h.connectors.RemoveAndWait(id)
 		h.clearGitHubExtToken()
 	} else if id == imessagewire.ID {
@@ -84,6 +86,9 @@ func (h *Manager) removeExtensionConnector(id string) {
 func (h *Manager) hasOwnConnector(id string) bool {
 	// A compiled GitHub module keeps the shared sign-in and preferences across an extension uninstall
 	// even when the module is switched off and the registry slot is empty.
+	if id == mailID {
+		return true
+	}
 	if id == githubwire.ID {
 		_, compiled := builtinext.LookupProgram(id)
 		return compiled

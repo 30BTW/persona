@@ -703,7 +703,8 @@ func (h *Manager) SyncModules(modules moduleswitch.Set) {
 	defer h.moduleUpdates.Unlock()
 	h.moduleSwitch.Store(&modules)
 	if h.startedNow() {
-		if h.syncGitHubConnector() && h.opts.MCPToolsChanged != nil {
+		mailChanged := h.syncMailConnector()
+		if (h.syncGitHubConnector() || mailChanged) && h.opts.MCPToolsChanged != nil {
 			h.opts.MCPToolsChanged()
 		}
 	}

@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/emersion/go-smtp"
+
+	"github.com/nwverse/persona/sdk/go/mailwire"
 )
 
 // SMTP uses the host's proxy, credential grant and diagnostic sinks.
@@ -26,7 +28,7 @@ func NewSMTP(dial func(context.Context, string, string, *tls.Config) (*smtp.Clie
 	return &SMTP{dial: dial, auth: auth, loginError: loginError, logf: logf}
 }
 
-var ErrMaybeSent = errors.New("the server got the message but did not answer it, so it may have gone")
+var ErrMaybeSent = mailwire.ErrMaybeSent
 
 func smtpEndpoint(a *MailAccount) (string, string) {
 	security := a.SMTPSecurity

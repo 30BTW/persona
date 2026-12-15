@@ -422,7 +422,7 @@ func (h *Manager) inboxConfigView(ctx context.Context) (assistantwire.InboxConfi
 	out.Agent.SessionReuseWindowMinutes = &reuseMins
 	out.LarkAccount = h.inboxLarkAccount(ctx)
 	out.AgentPrefixes, out.AgentPrefixesUnreadable = h.inboxAgentPrefixes()
-	if h.mail != nil {
+	if h.mailAvailable() {
 		out.Translate = h.mailTargets(ctx)
 	}
 	return out, nil
@@ -453,7 +453,7 @@ func cloneReplyPolicyConfig(in *assistantwire.InboxReplyPolicyConfig) *assistant
 // InboxMailFlagsMost of them; more is refused rather than read in part, which would look like mail gone).
 func (h *Manager) inboxMailFlags(ctx context.Context, ask assistantwire.InboxMailFlagsAsk) (assistantwire.InboxMailFlags, error) {
 	out := assistantwire.InboxMailFlags{Seen: []uint32{}, Unseen: []uint32{}}
-	if h.mail == nil {
+	if !h.mailAvailable() {
 		return out, i18n.ErrEnglish("inbox-errors.mail_unconfigured")
 	}
 	if len(ask.UIDs) > assistantwire.InboxMailFlagsMost {
@@ -479,7 +479,7 @@ func (h *Manager) inboxMailFlags(ctx context.Context, ask assistantwire.InboxMai
 // inboxMailBody is one mail read in full, peeking (it stays unread): its text part, else its HTML as plain text
 // (readable text, paragraphs and links kept, when the ref asks: translation).
 func (h *Manager) inboxMailBody(ctx context.Context, ref assistantwire.InboxMailRef) (assistantwire.InboxMailMessage, error) {
-	if h.mail == nil {
+	if !h.mailAvailable() {
 		return assistantwire.InboxMailMessage{}, i18n.ErrEnglish("inbox-errors.mail_unconfigured")
 	}
 	round := h.startMailSync(inboxMailPoll)

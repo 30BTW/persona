@@ -10,10 +10,8 @@ import (
 //go:embed module.json
 var manifest []byte
 
-// Module is the mail module (docs/architecture/core-and-modules.md "Provider seams"). The extension manager serves its
-// routes, tools and settings through its port (internal/extmgr/mailport), where the composition root provides Open;
-// it registers nothing with the kernel yet, which serves no hub_routes or mcp_tools (#13844), and its module.json
-// declares no slot.
+// Module keeps the original settings target and feature metadata. The
+// composition root registers Mail as a standard extension alongside it.
 type Module struct{}
 
 // Info is the embedded manifest (module.json, checked against schema/module.schema.json).
@@ -25,5 +23,5 @@ func (Module) Info() modapi.Info {
 	return info
 }
 
-// Register adds nothing: what mail adds reaches the core through the extension manager's port.
+// Register adds no kernel slots.
 func (Module) Register(modapi.Host) error { return nil }

@@ -90,3 +90,14 @@ func TestManagerWithoutMail(t *testing.T) {
 		t.Errorf("GET /api/v1/mail/accounts without mail: %d %v, want 404", code, body)
 	}
 }
+
+// Tests that inject an in-memory account service use a local connector.
+// Production only registers the standard program via attachExtensions.
+func (h *Manager) registerConnectors() {
+	if h.mail != nil {
+		if err := h.addConnector(mailConnector{h: h}); err != nil {
+			h.logf("mail fixture: %v", err)
+		}
+	}
+	h.registerConfiguredConnectors()
+}

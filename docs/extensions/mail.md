@@ -1,6 +1,6 @@
 # Mail
 
-`server/internal/modules/mail` (a feature module: `persona_without_mail` builds the manager without it; `docs/architecture/core-and-modules.md` "Provider seams"): lets both Claude and the App send and receive the user's email. It uses standard IMAP + SMTP with no third-party relay service.
+Mail connects the app and Assistant to the user's accounts over IMAP and SMTP. The built-in connector and its official market package run the same program in `server/extensions/mail/program`. The `persona_without_mail` build omits the embedded program.
 Gmail uses "Sign In with Google" (OAuth2 + XOAUTH2) and additionally supports searching with Gmail search syntax (`X-GM-RAW`). Credentials are encrypted with the manager's `secret.key` (AES-GCM) and stored in the Postgres `mail_accounts` table; only the key stays on disk, in the manager's own directory, and a legacy `mail_accounts.json` found in the data directory is imported once and renamed. See "Credential storage" below.
 
 ## Capabilities
@@ -232,6 +232,18 @@ without it, SMTP infers from the port (465 = TLS, 587/25 = STARTTLS, anything el
 An address can have only one account. Adding the same address again (case differences included) makes the hub check for duplicates first, skip the connection test, and immediately return 409 (`ErrAccountExists`),
 asking you to delete the existing account first; to change servers or the authorization code, delete and re-add. It checks again after the test, to block two requests adding at the same time (#1766).
 
+## Connector handoff
+
+The manager keeps the existing Mail settings address, HTTP routes, approval cards and delivery ledger. It runs one
+Mail program through the standard connector registry. The program owns the IMAP sessions and handles account
+operations, message reads, export, sending and moves. The manager retires the old process before enabling a
+replacement. An interrupted archive read leaves the previous cursor in place. Inbox preferences, subscriptions,
+folder keys and attachment references keep the same account and connector IDs.
+
+An official upgrade must have a verified built-in predecessor, a trusted market signature and the same connector
+contract. A matching name alone grants no access to the account table. Disabling Mail or uninstalling the package
+with retained data stops the worker. Restoring it reads the existing accounts. Rollback uses the same handoff.
+
 ## Credential storage
 
 | File | Permissions | Contents |
@@ -240,6 +252,8 @@ asking you to delete the existing account first; to change servers or the author
 | Postgres `mail_accounts` table | — | Non-sensitive fields such as host, port, display name (jsonb); `password_enc` (password) and `oauth_enc` (OAuth provider, client ID and refresh token) are ciphertext |
 
 - Algorithm AES-256-GCM, with a random 12-byte nonce prepended to the ciphertext, the whole thing base64.
+- A verified worker receives rows re-encrypted in memory for a Mail-specific key over its private process pipe.
+  The manager keeps the master key. Starting, replacing or rolling back a worker leaves stored ciphertext untouched.
 - Every save re-encrypts with a new nonce (the same plaintext never produces the same ciphertext).
 - The whole set of accounts is replaced in one transaction.
 - When moving machines / reinstalling the hub, if `secret.key` is lost, every password has to be re-entered.

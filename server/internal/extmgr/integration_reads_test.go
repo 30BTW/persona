@@ -32,7 +32,7 @@ func (m integrationMail) ListAccounts() ([]mailwire.MailAccount, error) {
 
 func TestIntegrationServiceRegistrationsDoNotReadMailAccounts(t *testing.T) {
 	needsMailModule(t)
-	h := newTestManager(t)
+	h := newTestManagerWithModules(t, moduleswitch.Set{})
 	reads := 0
 	h.mail = integrationMail{accounts: []mailwire.MailAccount{{Status: "ok"}}, onRead: func() { reads++ }}
 	services := h.IntegrationServiceRegistrations(t.Context())

@@ -2,206 +2,75 @@ package mail
 
 import (
 	"context"
-	"log"
-	"net/http"
-	"net/url"
+	"encoding/json"
 	"path/filepath"
-	"sync"
-	"time"
 
-	"github.com/emersion/go-imap/v2/imapclient"
-	_ "github.com/emersion/go-message/charset" // register GBK etc. charset decoders
-
-	portable "github.com/nwverse/persona/server/extensions/mail"
+	"github.com/nwverse/persona/server/extensions/mail/program"
+	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/mailwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const (
-	// networkTimeout bounds every single network operation (dial, command).
-	networkTimeout = 20 * time.Second
-	// idleTimeout closes a cached IMAP connection that has been unused this long. It is longer than the mail rounds
-	// (the inbox's every 3 minutes, the knowledge base's every 6), so a round reuses the last one's login instead of
-	// a fresh TCP + TLS + LOGIN per account; RFC 3501 servers keep an idle session at least 30 minutes.
-	idleTimeout = 10 * time.Minute
-	// defaultMaxConnAge proactively rotates a cached IMAP connection before servers enforce a hard session age limit
-	// (commonly 2 hours) on actively polled accounts that never sit idle long enough for idleTimeout (#22224).
-	defaultMaxConnAge = 45 * time.Minute
-	// sweepInterval is how often idle connections are checked.
-	sweepInterval = 30 * time.Second
+type (
+	Records    = mailwire.Records
+	AccountRow = mailwire.AccountRow
 )
 
-// Service is the mail module. One Service per hub process.
-type Service struct {
-	dir   string
-	store *store
-
-	// accountMu serializes candidate capture, persistence and publication. Network
-	// verification happens before taking it; readers see only committed accounts.
-	accountMu accountCommitMutex
-	mu        sync.Mutex
-	accts     portable.Accounts // by ID, as loaded from disk
-	conns     map[string]*conn  // by account ID
-	// loginErr is why an account's last login was refused, by ID (account_health.go); in memory only.
-	loginErr map[string]string
-	opMu     map[string]accountLock // per-account IMAP serialization (imap.go)
-
-	stop     chan struct{}
-	stopOnce sync.Once
-	wg       sync.WaitGroup
-
-	// now is swappable in tests.
-	now func() time.Time
-	// imapDial and sendMail are swappable in tests; nil means the real network.
-	imapDial    func(a *MailAccount) (*imapclient.Client, error)
-	oauth       *portable.OAuth
-	googleProxy *url.URL                   // hub.json google.proxy for Gmail traffic (proxy.go), nil = direct
-	googleHTTP  *http.Client               // talks to Google's OAuth and Gmail API endpoints
-	access      map[string]*portable.Grant // access tokens, by account ID
-	// verify replaces the IMAP + SMTP login check of new accounts in tests.
-	verify func(ctx context.Context, a *MailAccount) error
-	// scan bounds one page of a local header search, fetch a page's summary fetch; tests shrink them.
-	scan  localScan
-	fetch pageFetch
-	// probe is when a cached connection is checked before it is reused; tests shrink it.
-	probe connProbe
-	// maxConnAge is the maximum age of a cached IMAP connection before proactive rotation; zero uses defaultMaxConnAge.
-	maxConnAge time.Duration
-	// sendMail delivers a rendered message over SMTP; nil uses the real network.
-	sendMail func(ctx context.Context, a *MailAccount, from string, to []string, raw []byte) error
-	// beforeBatchChunk runs before each write chunk in moveMessagesChecked; tests use it to synchronize disconnects.
-	beforeBatchChunk func(chunk int, c *imapclient.Client)
-}
-
-// accountCommitMutex has a usable zero value, including for Services without a
-// store. A channel lets concurrency tests wait for blocked writers deterministically.
-type accountCommitMutex struct {
-	once sync.Once
-	ch   chan struct{}
-}
-
-func (m *accountCommitMutex) Lock() {
-	m.once.Do(func() { m.ch = make(chan struct{}, 1) })
-	m.ch <- struct{}{}
-}
-
-func (m *accountCommitMutex) Unlock() { <-m.ch }
-
-// New creates a Service. Accounts live in recs; dataDir holds the encryption key (secret.key).
-func New(dataDir string, recs Records) (*Service, error) {
-	return NewWithKey(dataDir, filepath.Join(dataDir, "secret.key"), recs)
-}
-
-// NewWithKey is New with the encryption key at keyPath (a manager's own secret.key, not its data directory's).
-func NewWithKey(dataDir, keyPath string, recs Records) (*Service, error) {
-	st, err := openStore(dataDir, keyPath, recs)
+// Open imports the legacy sealed file when the connector first loads its accounts.
+// With a hosted runtime the bridge never opens accounts or runs a sweeper.
+func Open(cfg mailwire.Config) (mailwire.Service, error) {
+	st, err := openStore(cfg.DataDir, cfg.SecretKey, cfg.Store)
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{
-		dir:        dataDir,
-		store:      st,
-		accts:      make(map[string]*MailAccount),
-		conns:      make(map[string]*conn),
-		loginErr:   make(map[string]string),
-		googleHTTP: httpClient,
-		access:     make(map[string]*portable.Grant),
-		stop:       make(chan struct{}),
-		now:        time.Now,
-		scan:       defaultLocalScan,
-		fetch:      defaultPageFetch,
-		probe:      defaultConnProbe,
+	if cfg.Runtime != nil {
+		return cfg.Runtime, nil
 	}
-	s.oauth = portable.NewOAuth(st.box, func() time.Time { return s.now() }, func(ms bool) (*http.Client, string) {
-		if ms {
-			return httpClient, microsoftTokenURL
-		}
-		return s.googleHTTP, googleTokenURL
-	})
-	accounts, err := st.load()
+	s, err := program.Open(cfg.DataDir, cfg.Store, st.box)
 	if err != nil {
 		return nil, err
 	}
-	for _, a := range accounts {
-		s.accts[a.ID.String()] = a
+	s.SetGoogleClientID(cfg.GoogleClientID)
+	s.SetMicrosoft(cfg.MicrosoftClientID, cfg.MicrosoftRedirect)
+	if err := s.SetGoogleProxy(cfg.GoogleProxy); err != nil {
+		s.Close()
+		return nil, err
 	}
-	s.wg.Add(1)
-	go s.sweep()
-	return s, nil
+	return &Service{s}, nil
 }
 
-// SetGoogleClientID enables "Sign in with Google" for Gmail with an iOS OAuth client ID.
-func (s *Service) SetGoogleClientID(id string) { s.oauth.SetGoogleClientID(id) }
+// Service adapts the program to callers that supply a Records fixture directly.
+type Service struct{ *program.Service }
 
-// Close closes every cached connection and stops the idle sweeper.
-func (s *Service) Close() error {
-	s.stopOnce.Do(func() {
-		s.accountMu.Lock()
-		defer s.accountMu.Unlock()
-		close(s.stop)
-	})
-	s.wg.Wait()
-	s.mu.Lock()
-	for _, g := range s.access {
-		g.Retire()
-	}
-	clear(s.access)
-	clear(s.accts)
-	conns := s.conns
-	s.conns = make(map[string]*conn)
-	s.mu.Unlock()
-	for _, c := range conns {
-		c.c.Close()
-	}
-	return nil
+func New(dir string, store mailwire.Store) (mailwire.Service, error) {
+	return Open(mailwire.Config{DataDir: dir, SecretKey: filepath.Join(dir, "secret.key"), Store: store})
 }
 
-// sweep closes IMAP connections that have been idle for too long.
-func (s *Service) sweep() {
-	defer s.wg.Done()
-	t := time.NewTicker(sweepInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-s.stop:
-			return
-		case <-t.C:
-		}
-		s.sweepOnce()
+func (*Service) Tools() []proto.Tool {
+	var tools []proto.Tool
+	for _, t := range (*program.Service)(nil).Tools() {
+		tools = append(tools, proto.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
 	}
+	return tools
 }
 
-func (s *Service) connMaxAge() time.Duration {
-	if s.maxConnAge > 0 {
-		return s.maxConnAge
-	}
-	return defaultMaxConnAge
+type approvalFunc = func(context.Context, string, json.RawMessage) bool
+
+func (s *Service) Call(ctx context.Context, name string, args json.RawMessage, approve approvalFunc) proto.ToolResult {
+	result, _ := s.CallRef(ctx, name, args, approve)
+	return result
 }
 
-// sweepOnce closes every idle cached connection that has been unused past idleTimeout or alive past maxConnAge.
-// Connections whose account currently holds its IMAP lock are skipped so in-flight commands are not interrupted.
-func (s *Service) sweepOnce() {
-	now := s.now()
-	maxAge := s.connMaxAge()
-	s.mu.Lock()
-	var stale []*conn
-	for id, c := range s.conns {
-		if now.Sub(c.lastUsed) <= idleTimeout && !c.aged(now, maxAge) {
-			continue
-		}
-		l := s.opMu[id]
-		if l != nil && !l.tryAcquire() {
-			continue
-		}
-		stale = append(stale, c)
-		delete(s.conns, id)
-		if l != nil {
-			l.release()
-		}
-	}
-	s.mu.Unlock()
-	for _, c := range stale {
-		c.c.Close()
-	}
+func (s *Service) CallRef(ctx context.Context, name string, args json.RawMessage, approve approvalFunc) (proto.ToolResult, string) {
+	r, ref := s.Service.CallRef(program.WithLanguage(ctx, string(i18n.From(ctx))), name, args, approve)
+	return proto.TextResult(r.Content[0].Text, r.IsError), ref
 }
 
-// logf is a thin indirection so tests can silence output.
-var logf = func(format string, args ...any) { log.Printf(format, args...) }
+func (s *Service) CallApprovedSend(ctx context.Context, args json.RawMessage, approve approvalFunc) (proto.ToolResult, string) {
+	r, ref := s.Service.CallApprovedSend(program.WithLanguage(ctx, string(i18n.From(ctx))), args, approve)
+	return proto.TextResult(r.Content[0].Text, r.IsError), ref
+}
+
+func (s *Service) PrepareMove(ctx context.Context, args json.RawMessage) (string, mailwire.PreparedMove, error) {
+	return s.Service.PrepareMove(program.WithLanguage(ctx, string(i18n.From(ctx))), args)
+}

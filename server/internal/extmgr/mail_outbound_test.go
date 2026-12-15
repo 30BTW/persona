@@ -40,15 +40,14 @@ func receiptSMTP(t *testing.T, ack bool) (int, *atomic.Int32, <-chan string) {
 			if err != nil {
 				return
 			}
-			attempts.Add(1)
-			serveSubmission(conn, ack, messages)
+			serveSubmission(conn, ack, messages, &attempts)
 
 		}
 	}()
 	return ln.Addr().(*net.TCPAddr).Port, &attempts, messages
 }
 
-func serveSubmission(conn net.Conn, ack bool, messages chan<- string) {
+func serveSubmission(conn net.Conn, ack bool, messages chan<- string, attempts *atomic.Int32) {
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
 	c := textproto.NewConn(conn)
@@ -58,8 +57,13 @@ func serveSubmission(conn net.Conn, ack bool, messages chan<- string) {
 		if err != nil {
 			return
 		}
+		// Ignore empty TCP probes. Count every SMTP greeting, including retries.
+		if strings.TrimSpace(line) == "" {
+			return
+		}
 		switch strings.Fields(line)[0] {
 		case "EHLO":
+			attempts.Add(1)
 			c.PrintfLine("250-example.com")
 			c.PrintfLine("250 AUTH PLAIN")
 		case "AUTH":
@@ -82,7 +86,13 @@ func serveSubmission(conn net.Conn, ack bool, messages chan<- string) {
 		}
 	}
 }
+
 func outboundMailbox(t *testing.T, port int) (Mail, *imapmemserver.User, uint32) {
+	t.Helper()
+	return outboundMailboxWithSession(t, port, nil)
+}
+
+func outboundMailboxWithSession(t *testing.T, port int, wrap func(*imapserver.Conn, imapserver.Session) imapserver.Session) (Mail, *imapmemserver.User, uint32) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -107,8 +117,12 @@ func outboundMailbox(t *testing.T, port int) (Mail, *imapmemserver.User, uint32)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := imapserver.New(&imapserver.Options{InsecureAuth: true, Caps: imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}}, NewSession: func(*imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
-		return mem.NewSession(), nil, nil
+	srv := imapserver.New(&imapserver.Options{InsecureAuth: true, Caps: imap.CapSet{imap.CapIMAP4rev1: {}, imap.CapMove: {}}, NewSession: func(conn *imapserver.Conn) (imapserver.Session, *imapserver.GreetingData, error) {
+		session := mem.NewSession()
+		if wrap != nil {
+			session = wrap(conn, session)
+		}
+		return session, nil, nil
 	}})
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { srv.Close() })

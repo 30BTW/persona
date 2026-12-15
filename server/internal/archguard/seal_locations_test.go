@@ -38,9 +38,9 @@ func TestPlacesThatSealAreKnown(t *testing.T) {
 		"internal/extmgr/extension_market_routes.go":                 1, // plugin_markets.token_sealed
 		"internal/extension/registry_settings.go":                    1, // plugin_secrets
 		"internal/modules/mail/store.go":                             1, // the manager key with rotation fallback
-		"extensions/mail/store.go":                                   2, // mail_accounts.password_enc and oauth_enc
-		"extensions/mail/oauth.go":                                   1, // the OAuth state, in the sign-in URL only
-		"extensions/mail/microsoft.go":                               1, // mail.microsoft_client
+		"internal/extmgr/mailport/store.go":                          2, // rewrap mail_accounts and mail.microsoft_client for the process pipe and back
+		"extensions/mail/store.go":                                   1, // transport box for accounts, Microsoft settings and sign-in state
+		"extensions/mail/program/box.go":                             1, // AES-GCM with only the derived Mail key
 		"internal/devices/sharing.go":                                2, // its box and sealShareToken: agent_shares.token_sealed
 		// other keys
 		"internal/assistant/knowledge/kb_owner.go":             1, // handles.key's cipher for the owner record

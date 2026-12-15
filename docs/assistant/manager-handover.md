@@ -456,7 +456,7 @@ until then it counts as unregistered.
 | `BusHub.DeviceCall`, `AppCall`, `NotifyRequest`, `Tell`, `Broadcast`, `Snapshot`, and the outbox's `sendPush`, `sendBroadcast` and `handOver` (`server/internal/assistant/bus.go`, `server/internal/assistant/outbox.go`) | everything to the hub, including the in-process `localDeviceCall` and `localAppCall` |
 | `devices.Devices.CallNode` and the devices' send paths (`server/internal/devices/devices.go`) | session start and send, `node.configure`, the resource queue, idle-compact settings, codexq, bundle review, model runs through a node |
 | The `ai` client (`server/internal/ai/ai.go`) | paid model calls made over HTTP |
-| Mail sending (`server/internal/modules/mail/send.go`) | SMTP |
+| Mail sending (`server/extensions/mail/program/send.go`) | SMTP |
 | extmgr's outbound calls and the extension host's RPC write (`server/internal/extension/host/host.go`) | connectors, bots, Feishu/Lark transport, transcription, extension RPC |
 | Background leases (`ManagerBackgroundLease`) | inbox routing, triage and progress jobs, which stop renewing while frozen |
 

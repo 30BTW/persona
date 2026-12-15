@@ -76,7 +76,7 @@ func (s *OAuth) sealState(st oauthState) (OAuthNonce, error) {
 	if err != nil {
 		return "", err
 	}
-	enc, err := s.box.Seal(string(plain))
+	enc, err := seal(s.box, string(plain))
 	if err != nil {
 		return "", err
 	}

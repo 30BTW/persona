@@ -53,7 +53,7 @@ func (h *Manager) addStandardBuiltin(reg *extension.Registry, desc builtinext.St
 		return err
 	}
 	off := builtinext.ProgramOff(h.modules(), desc.Subcommand)
-	if off && manifest.ID != githubwire.ID {
+	if off && manifest.ID != githubwire.ID && manifest.ID != mailID {
 		reg.HoldModule(manifest.ID, true)
 		return nil
 	}

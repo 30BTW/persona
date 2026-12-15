@@ -54,7 +54,7 @@ func TestBuiltinReadToolsFollowItemByItem(t *testing.T) {
 		return filepath.Join("..", "connector", "conformance", "imessagetest", "testdata", "readjson", f+".json")
 	}
 	ml := func(f string) string {
-		return filepath.Join("..", "modules", "mail", "testdata", "readjson", f+".json")
+		return filepath.Join("..", "..", "extensions", "mail", "program", "testdata", "readjson", f+".json")
 	}
 	fields := func(id, thread, title, sender, at, body, link string) *connector.SubscriptionFields {
 		return &connector.SubscriptionFields{ID: id, Thread: thread, Title: title, Sender: sender, Time: at, Body: body, Link: link}

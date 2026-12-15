@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/imessagewire"
@@ -35,8 +36,13 @@ func (h *Manager) builtinMarketUpgrade(rec extension.MarketRecord, entry *extens
 			return false
 		}
 	}
-	if m.ID == githubwire.ID && (!githubHandoff(m) || !reflect.DeepEqual(old.Full.Connectors(), m.Connectors()) || !old.Record.Granted.Covers(m.Permissions)) {
-		return false
+	if m.ID == githubwire.ID || m.ID == mailID {
+		if m.ID == mailID && !mailHandoff(m) || m.ID == githubwire.ID && !githubHandoff(m) {
+			return false
+		}
+		if !reflect.DeepEqual(old.Full.Connectors(), m.Connectors()) || !old.Record.Granted.Covers(m.Permissions) {
+			return false
+		}
 	}
 	if m.ID == imessagewire.ID && !archivedReaderHandoff(m, old.Record.Config) {
 		return false
@@ -203,6 +209,44 @@ func (h *Manager) trustedGitHub(rec extension.Record, m *extension.Manifest) boo
 	return officialPackage(rec, func(id string) (string, bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), moduleMarketWait)
 		defer cancel()
+		market, ok := h.moduleMarket(ctx, id)
+		return market.Spec, ok && market.ID == id && market.HasTrustedSignature()
+	})
+}
+
+// Reserve both the installation and connector names, including in a build
+// without the embedded program. Neither name grants access to a mailbox.
+func claimsMail(m *extension.Manifest) bool {
+	return m.ID == mailID || slices.Contains(m.Items("connectors"), mailID)
+}
+
+func mailHandoff(m *extension.Manifest) bool {
+	if m == nil || m.ID != mailID || !m.Runtime.SpeaksRPC() || m.Runtime.HTTP || m.Runtime.IsDeno() || m.Node != nil || len(m.Contributes) != 1 {
+		return false
+	}
+	items := m.Connectors()
+	if len(items) != 1 || items[0].ID != mailID || items[0].SendsAsUser {
+		return false
+	}
+	expected := mailConnector{}.Manifest()
+	expected.InboxSwitch = false
+	expected.Proxy = true
+	expected.Capabilities = append(expected.Capabilities, connector.CapStatus)
+	slices.Sort(expected.Capabilities)
+	allowed := extension.Permissions{Network: []string{"oauth2.googleapis.com", "gmail.googleapis.com", "login.microsoftonline.com", "imap.gmail.com", "smtp.gmail.com", "outlook.office365.com", "smtp.office365.com"}}
+	return reflect.DeepEqual(connectorManifest(items[0]), expected) && allowed.Covers(m.Permissions) && len(m.Secrets) == 0 && len(m.HostIntegrations) == 0 && len(m.Tools) == 0 && m.Auth == nil
+}
+
+// A fresh installation may supply public contributions but may not inherit
+// historical account secrets. Require the registry's verified predecessor.
+func (h *Manager) trustedMail(ctx context.Context, p *extension.Extension) bool {
+	if p == nil || !p.Record.Enabled || p.Record.Remote != nil || !p.Record.TrustedBuiltin() || !h.extensions.reg.ContributionProvider(ctx, p) || !mailHandoff(p.Manifest) || !p.Record.Granted.Covers(p.Full.Permissions) {
+		return false
+	}
+	if p.Record.Source == extension.SourceBuiltin {
+		return p.Record.UsesPublicRuntime()
+	}
+	return officialPackage(p.Record, func(id string) (string, bool) {
 		market, ok := h.moduleMarket(ctx, id)
 		return market.Spec, ok && market.ID == id && market.HasTrustedSignature()
 	})

@@ -805,7 +805,7 @@ func (h *Manager) startConnectors(ctx context.Context) {
 	if h.cfg.Lark.CLI != nil {
 		h.larkCLIRecovery.preferencesUnread.Store(true)
 	}
-	h.registerConnectors()
+	h.registerConfiguredConnectors()
 	h.attachExtensions(ctx) // the plugins' connectors, after the hub's own: those ids are taken
 	h.migrateIMessage(ctx)  // manager.json's imessage.machine into Settings › Extensions › Messages, once (imessage_extension.go)
 	h.applyIMessage()       // Messages on the Mac picked there, else manager.json's
@@ -813,13 +813,8 @@ func (h *Manager) startConnectors(ctx context.Context) {
 	h.connectors.Start(db.Background(ctx), h.connectorChanged, h.logf) // GitHub's old muted repositories move when the manager connects
 }
 
-// registerConnectors registers the connectors hub.json sets up.
-func (h *Manager) registerConnectors() {
-	if h.mail != nil {
-		if err := h.addConnector(mailConnector{h}); err != nil {
-			h.logf("mail connector: %v", err)
-		}
-	}
+// registerConfiguredConnectors registers the connectors hub.json sets up.
+func (h *Manager) registerConfiguredConnectors() {
 	// lark-cli is a separate source from the optional Lark gateway extension. It
 	// is deliberately absent when lark.cli is unset, preserving existing hubs.
 	if h.cfg.Lark.CLI != nil && cliport.Available(h.modules()) {

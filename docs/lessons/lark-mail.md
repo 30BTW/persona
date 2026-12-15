@@ -391,3 +391,12 @@ or returning an access token. In tests, block the exchange until deletion comple
   Test both disconnects with a listener that accepts another connection so an accidental resubmission is visible.
 - Keep the approval input separate from the caller's buffer and the card. For files, check the original part
   digest and filename before opening SMTP. A filename alone cannot distinguish two parts in the same message.
+
+## Mail connector replacement (#31852)
+
+An idle handoff can hide two workers reading the same mailbox. Block IMAP `LIST` during the switch, observe the
+old socket close before the next login, and check that the interrupted read returns the original cursor. Retry
+against the same subscription and folder keys. An empty account list must preserve the cursor byte for byte.
+
+Keep one `ErrMaybeSent` identity from SMTP through the program. Two errors with the same text can take different
+branches in `errors.Is` and drop the Message-ID before the manager records the outcome.

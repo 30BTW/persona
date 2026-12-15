@@ -135,7 +135,7 @@ func (s *OAuth) SetMicrosoftClientID(ctx context.Context, recs Settings, key, id
 	}
 	v := SealedSetting{}
 	if id != "" {
-		enc, err := s.box.Seal(id)
+		enc, err := seal(s.box, id)
 		if err != nil {
 			return err
 		}

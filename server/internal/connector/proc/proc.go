@@ -43,8 +43,17 @@ func (l Link) call(ctx context.Context, method string, params, out any) error {
 	return err
 }
 
+// HostBridge keeps host-owned approvals, subscription projections and sync
+// health on the original connector address during a process cutover.
+type HostBridge interface {
+	connector.RefActions
+	connector.ReadJSON
+	connector.Archive
+}
+
 // Config is how to run the program.
 type Config struct {
+	Bridge HostBridge
 	// ID and Name are the connector's before the program says (while it starts, or cannot).
 	ID, Name string
 	// Manifest is what the program declares, known before it ever runs: a connector switched off from the start

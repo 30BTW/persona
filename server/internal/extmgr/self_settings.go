@@ -155,7 +155,7 @@ func (h *Manager) selfSettings(ctx context.Context) []selfSetting {
 				return strconv.Itoa(state.SessionReuseWindowMinutes), err
 			},
 			set: h.setInboxTwinSessionReuseSetting})
-	if h.mail != nil {
+	if h.mailAvailable() {
 		out = append(out, selfSetting{key: "mail.accounts", title: ss(l, "title_mail"),
 			about: "the user's mail accounts: Persona reads them in the inbox and mail_* use them. add connects (IMAP and SMTP) before saving; " +
 				"the password is typed on the phone, never pass one. Gmail: with Google sign-in set up it is added in the app (Sign In with Google); otherwise a Gmail address with an app password (not the Google password; needs 2-Step Verification, made at myaccount.google.com/apppasswords) is typed in the app's Add Mail Account page. If the hub machine cannot reach Gmail, an admin sets google.proxy (http://[user:pass@]host:port or socks5://[user:pass@]host:port) in manager.json and restarts the hub",
@@ -482,7 +482,7 @@ func (h *Manager) getMailAccounts(context.Context) (string, error) {
 func (h *Manager) addMailAccount(_ context.Context, v json.RawMessage) (*selfChange, error) {
 	l := h.userLang()
 	var guide func(lang, email string) string
-	if h.mail != nil {
+	if h.mailAvailable() {
 		guide = h.mail.PasswordGuide
 	}
 	req, summary, err := mailAccountRequest(l, v, guide)

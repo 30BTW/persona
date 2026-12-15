@@ -9,18 +9,31 @@ import (
 	"strings"
 	"time"
 
+	sdk "github.com/nwverse/persona/sdk/go/mailwire"
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connector/serve"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/mailport"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// mailConnector is mail as a connector (docs/plans/plan-connectors.md "3. Migration"): so far what goes into the knowledge
-// base, by one cursor per mailbox (the newest UID archived, see Changes), its inbox, its tools and mail_send through the gate;
-// Settings › Connectors draws its row from the connectors list (?all=1, migration M3–M6).
-type mailConnector struct{ h *Manager }
+// mailConnector keeps the manager's approval and receipt boundaries. The
+// service used by the registry is pinned to one verified installation.
+type mailConnector struct {
+	h       *Manager
+	service Mail
+}
+
+func (c mailConnector) backend() Mail {
+	if c.service != nil {
+		return c.service
+	}
+	return c.h.mail
+}
 
 // kbMailPoll is how often the knowledge base asks mail for changes (its manifest's Poll).
 const kbMailPoll = 6 * time.Minute
@@ -52,101 +65,46 @@ func (mailConnector) Manifest() connector.Manifest {
 	}
 }
 
-// Limit full-text reads across the entire poll. Other messages use their snippet.
-const mailArchiveReads = 10
-
-// Changes is mail newer than the last UID archived per mailbox, oldest first, one chat per account and
-// correspondent (mail-<account>-<address>); subject + text, 4 000 characters. An account that cannot be read is
-// skipped this time. A partial read returns safe progress along with a short error code.
-func (c mailConnector) Changes(ctx context.Context, cursor string, _ int) ([]connector.ChatBatch, string, bool, error) {
-	round := c.h.startMailSync(kbMailPoll)
-	defer func() { c.h.saveMailSync(ctx, round) }()
-	accounts, err := c.h.mail.ListAccounts()
-	inventoryCode := confirmedMailReadError(err)
-	round.note(connectorwire.SyncArchiveAccounts, "", inventoryCode)
-	if err != nil {
-		return nil, cursor, false, mailArchiveReadError(inventoryCode)
-	}
-	round.listed(accounts)
-	archive := c.h.mail.OpenArchive(cursor)
-	var batches []connector.ChatBatch
-	var readErr mailArchiveReadError
-	more := false
-	for _, a := range accounts {
-		boxes, err := c.h.mail.IntakeMailboxes(ctx, a.ID.String())
-		folderCode := confirmedMailReadError(err)
-		round.note(connectorwire.SyncArchiveFolders, a.ID, folderCode)
-		if err != nil {
-			readErr = readErr.with(folderCode)
-			boxes = []string{"INBOX"} // Keep collecting INBOX while folder discovery is unavailable.
-		}
-		var summaries, gaps mailArchiveReadError
-		completeGap := true
-		for _, box := range boxes {
-			page, err := archive.ReadFolder(ctx, a.ID, box)
-			if err != nil {
-				return nil, cursor, false, err
-			}
-			first, gap := confirmedMailReadError(page.FirstErr), confirmedMailReadError(page.GapErr)
-			summaries, gaps = summaries.with(first), gaps.with(gap)
-			readErr = readErr.with(first).with(gap)
-			completeGap = completeGap && first == "" && !page.More
-			for _, m := range page.Messages {
-				batches = append(batches, archiveMessage(ctx, archive, a, box, m.Summary, m.Receipt, len(batches) < mailArchiveReads, &round))
-			}
-			more = more || page.More
-		}
-		if summaries != "" || folderCode == "" && len(boxes) > 0 {
-			round.note(connectorwire.SyncArchiveSummaries, a.ID, connectorwire.SyncReadCode(summaries))
-		}
-		if gaps != "" || folderCode == "" && completeGap {
-			round.note(connectorwire.SyncArchiveGap, a.ID, connectorwire.SyncReadCode(gaps))
-		}
-		accountCode := mailArchiveReadError(folderCode).with(connectorwire.SyncReadCode(summaries)).with(connectorwire.SyncReadCode(gaps))
-		if accountCode != "" || completeGap {
-			round.note(connectorwire.SyncArchiveAccount, a.ID, connectorwire.SyncReadCode(accountCode))
-		}
-		readErr = readErr.with(round.code(connectorwire.SyncArchiveAccount, a.ID))
-	}
-	next := archive.Cursor(readErr == "")
-	if readErr != "" {
-		return batches, next, more, readErr
-	}
-	return batches, next, more, nil
+// hostedMail pins the gate to the process that listed the action. A stale
+// connector must never forward an approved write to a replacement process.
+type hostedMail struct {
+	mailConnector
+	client *mailport.Client
 }
-
 type mailArchiveReadError connectorwire.SyncReadCode
 
 func (e mailArchiveReadError) Error() string { return "mail archive read: " + string(e) }
 
-func (e mailArchiveReadError) with(code connectorwire.SyncReadCode) mailArchiveReadError {
-	if e == "" || code == connectorwire.SyncReadLoginRefused {
-		return mailArchiveReadError(code)
+func (c hostedMail) Changes(ctx context.Context, cursor string, limit int) ([]connector.ChatBatch, string, bool, error) {
+	round := c.h.startMailSync(kbMailPoll)
+	var out struct {
+		serve.ChangesResult
+		Accounts []mailwire.MailAccountID
+		Notes    []sdk.SyncNote
+		Failure  connectorwire.SyncReadCode
 	}
-	return e
+	if err := c.client.Invoke(ctx, "archive.changes", wire.ConnectorChangesParams{Cursor: cursor, Limit: limit}, &out); err != nil {
+		return nil, cursor, false, err
+	}
+	err := c.h.recordArchive(ctx, round, out.Accounts, out.Notes, out.Failure)
+	return out.Batches, out.Next, out.More, err
 }
 
-func archiveMessage(ctx context.Context, archive mailwire.Archive, a mailwire.MailAccount, box string, m mailwire.MailSummary, id string, readFull bool, round *mailSyncRound) connector.ChatBatch {
-	text := m.Snippet
-	if readFull && round.code(connectorwire.SyncArchiveAccount, a.ID) != connectorwire.SyncReadLoginRefused {
-		full, err := archive.GetMessage(ctx, a.ID.String(), m.UID, box)
-		if full != nil && strings.TrimSpace(full.Text) != "" {
-			text = full.Text
+func (h *Manager) recordArchive(ctx context.Context, round mailSyncRound, accounts []mailwire.MailAccountID, notes []sdk.SyncNote, failure connectorwire.SyncReadCode) error {
+	for _, n := range notes {
+		if n.Stage == string(connectorwire.SyncArchiveAccounts) && n.Code == "" {
+			round.accounts = make([]connectorwire.SyncSubject, len(accounts))
+			for i, id := range accounts {
+				round.accounts[i] = connectorwire.SyncSubject(id)
+			}
 		}
-		round.noteBody(connectorwire.SyncArchiveBody, connectorwire.SyncArchiveAccount, a.ID, full, err)
+		round.note(connectorwire.SyncStage(n.Stage), n.Account, connectorwire.SyncReadCode(n.Code))
 	}
-	at, _ := time.Parse(time.RFC3339, m.Date)
-	addr, name := strings.ToLower(m.From.Email), m.From.Name
-	if name == "" {
-		name = addr
+	h.saveMailSync(ctx, round)
+	if failure != "" {
+		return mailArchiveReadError(failure)
 	}
-	return connector.ChatBatch{
-		Chat: kb.SourceChat{ID: a.ID.String() + "-" + addr, Name: name + " · 邮件", Kind: "mail"},
-		Messages: []kb.SourceMessage{{ID: id, SenderID: addr, SenderName: name, At: at, Type: "TEXT",
-			SenderHandles: []kb.Handle{{Kind: kb.HandleEmail, Value: addr}},
-			Mine:          strings.EqualFold(addr, a.Email),
-			Text:          "【" + m.Subject + "】" + clip(strings.TrimSpace(text), 4000)}},
-	}
+	return nil
 }
 
 func isMailAction(name string) bool { return name == mailwire.ToolSend || name == mailwire.ToolMove }
@@ -154,7 +112,7 @@ func isMailAction(name string) bool { return name == mailwire.ToolSend || name =
 // Tools are mail's read tools. Writes go through the connector gate.
 func (c mailConnector) Tools() []proto.Tool {
 	var out []proto.Tool
-	for _, t := range c.h.mail.Tools() {
+	for _, t := range c.backend().Tools() {
 		if !isMailAction(t.Name) {
 			out = append(out, t)
 		}
@@ -164,7 +122,7 @@ func (c mailConnector) Tools() []proto.Tool {
 
 func (c mailConnector) Actions() []proto.Tool {
 	var out []proto.Tool
-	for _, t := range c.h.mail.Tools() {
+	for _, t := range c.backend().Tools() {
 		if isMailAction(t.Name) {
 			out = append(out, t)
 		}
@@ -173,7 +131,7 @@ func (c mailConnector) Actions() []proto.Tool {
 }
 
 func (c mailConnector) Call(ctx context.Context, name string, args json.RawMessage) (string, error) {
-	return toolText(c.h.mail.Call(ctx, name, args, nil))
+	return toolText(c.backend().Call(ctx, name, args, nil))
 }
 
 var _ connector.ReadJSON = mailConnector{}
@@ -181,7 +139,7 @@ var _ connector.ReadJSON = mailConnector{}
 // CallJSON is connector.ReadJSON: mail_accounts and mail_search as JSON for subscriptions (mailwire.Service.CallJSON),
 // mail_read as its text.
 func (c mailConnector) CallJSON(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, bool, error) {
-	return c.h.mail.CallJSON(ctx, name, args)
+	return c.backend().CallJSON(ctx, name, args)
 }
 
 // mailMoveCall carries the prepared move from Describe to DoRef within this connector call. The registry invokes
@@ -200,7 +158,7 @@ func (c mailConnector) Describe(ctx context.Context, name string, args json.RawM
 		if call == nil {
 			return act, "", mailMoveNeedsApproval(ctx)
 		}
-		summary, move, err := c.h.mail.PrepareMove(ctx, args)
+		summary, move, err := c.backend().PrepareMove(ctx, args)
 		if err != nil {
 			return act, "", mailMoveError(ctx, err)
 		}
@@ -208,7 +166,7 @@ func (c mailConnector) Describe(ctx context.Context, name string, args json.RawM
 		call.summary = summary
 		return act, summary, nil
 	}
-	summary, err := c.h.mail.SendSummary(args)
+	summary, err := c.backend().SendSummary(args)
 	return act, summary, err
 }
 
@@ -271,7 +229,7 @@ func (c mailConnector) DoRef(ctx context.Context, name string, args json.RawMess
 	}
 	var res proto.ToolResult
 	var messageID string
-	sender, ok := c.h.mail.(mailAttachmentSender)
+	sender, ok := c.backend().(mailAttachmentSender)
 	if mailHasAttachments(name, args) {
 		trace, _ := ctx.Value(sentTraceKey{}).(*sentTrace)
 		if !ok || trace == nil || trace.card == "" || trace.answeredBy != "" || !connector.ConfirmsEach(ctx) {
@@ -284,7 +242,7 @@ func (c mailConnector) DoRef(ctx context.Context, name string, args json.RawMess
 	} else if name == mailwire.ToolSend && ok {
 		res, messageID = sender.CallApprovedSend(ctx, args, nil)
 	} else {
-		res, messageID = c.h.mail.CallRef(ctx, name, args, nil)
+		res, messageID = c.backend().CallRef(ctx, name, args, nil)
 	}
 	text, err := toolText(res)
 	return connector.DoResult{Text: text, MessageRef: messageID}, err
@@ -327,4 +285,92 @@ func toolText(r proto.ToolResult) (string, error) {
 		return "", errors.New(b.String())
 	}
 	return b.String(), nil
+}
+
+const mailID = "mail"
+
+// The manager's stable service follows the currently admitted installation.
+// Connector actions and archive calls additionally pin their original runtime.
+func (h *Manager) mailClient(bound *hubExtension) *mailport.Client {
+	return mailport.NewClient(func(ctx context.Context, method string, in, out any) error {
+		ps := h.extensions
+		if ps == nil || h.connectors == nil || !h.connectors.Enabled(mailID) {
+			return mailport.ErrUnavailable
+		}
+		hp := ps.runtimeAt(mailID)
+		if hp == nil || bound != nil && bound != hp || hp.proc == nil || len(hp.conns) != 1 || h.connectors.Get(mailID) != hp.conns[0] {
+			return mailport.ErrUnavailable
+		}
+		p := ps.reg.SnapshotExact(mailID)
+		if !h.trustedMail(ctx, p) || !hp.recordUpdatedAt.Equal(p.Record.UpdatedAt) {
+			return mailport.ErrUnavailable
+		}
+		err := hp.proc.Call(ctx, method, in, out)
+		// Keep an acknowledged write even if retirement raced its reply.
+		// Stale archive reads cannot publish a new checkpoint.
+		if err == nil && method == "connector.archive.changes" && ps.runtimeAt(mailID) != hp {
+			return mailport.ErrUnavailable
+		}
+		return err
+	})
+}
+
+func (h *Manager) mailAvailable() bool {
+	if _, hosted := h.mail.(*mailport.Client); hosted {
+		return h.connectors != nil && h.connectors.Enabled(mailID) && h.connectors.Get(mailID) != nil
+	}
+	return h.mail != nil
+}
+
+func (h *Manager) startMail() {
+	_, ok := h.store.(mailStore)
+	if !ok {
+		return
+	}
+	h.mail = h.mailClient(nil)
+}
+
+// Import old sealed files on first load, including when the module was
+// disabled at manager startup. Never create a second service in the manager.
+func (h *Manager) importLegacyMail(db mailStore) error {
+	if open := mailport.Factory(h.modules()); open != nil {
+		_, err := open(mailwire.Config{DataDir: h.cfg.dir, SecretKey: h.secretKeyPath(), Store: db, Runtime: h.mail})
+		return err
+	}
+	return nil
+}
+
+func (ps *extensions) mailStoreCall(ctx context.Context, hp *hubExtension, p *extension.Extension, method string, raw json.RawMessage) (any, error) {
+	h := ps.h
+	db, ok := h.store.(mailStore)
+	if !ok || h.mail == nil || !h.trustedMail(ctx, p) {
+		return nil, extension.ErrIdentity
+	}
+	ch := h.connectorChange(mailID)
+	ch.mu.Lock()
+	defer ch.mu.Unlock()
+	if ps.runtimeAt(mailID) != hp || !hp.proc.OwnsInvocation(ctx) || !h.connectors.Enabled(mailID) || !sameExtensionRevision(ps.reg.SnapshotExact(mailID), p) {
+		return nil, extension.ErrIdentity
+	}
+	if method == "mailstore.load" {
+		if err := h.importLegacyMail(db); err != nil {
+			return nil, err
+		}
+	}
+	cfg := sdk.RuntimeConfig{GoogleClientID: sdk.OAuthClientID(h.cfg.Google.ClientID), GoogleProxy: h.cfg.Google.Proxy, MicrosoftClientID: sdk.OAuthClientID(h.cfg.Microsoft.ClientID), MicrosoftRedirect: h.cfg.Microsoft.RedirectURI}
+	return mailport.StoreCall(ctx, db, h.secret, cfg, method, raw)
+}
+
+func (h *Manager) syncMailConnector() bool {
+	if h.ctx == nil || h.ctx.Err() != nil || h.extensions == nil {
+		return false
+	}
+	reg := h.extensions.reg
+	off := !h.modules().On(mailID)
+	if reg == nil || reg.ModuleHeld(mailID) == off {
+		return false
+	}
+	reg.HoldModule(mailID, off)
+	h.extensions.apply(h.ctx, mailID)
+	return true
 }

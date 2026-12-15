@@ -15,6 +15,10 @@ type Box interface {
 	Open(string) (string, error)
 }
 
+// The worker uses the Mail transport key for credentials, Microsoft
+// settings and OAuth state. Only the host seals persistent columns.
+func seal(box Box, value string) (string, error) { return box.Seal(value) }
+
 type AccountRow = wire.AccountRow
 
 // accountFile is the legacy on-disk JSON shape (mail_accounts.json), imported once into Records.
@@ -143,7 +147,7 @@ func EncodeAccount(box Box, a *MailAccount) (AccountRow, error) {
 		Status:       a.Status,
 	}
 	if a.Auth != AuthOAuth2 && a.Password != "" {
-		enc, err := box.Seal(a.Password)
+		enc, err := seal(box, a.Password)
 		if err != nil {
 			return AccountRow{}, fmt.Errorf("mail: encrypt password: %w", err)
 		}
@@ -154,7 +158,7 @@ func EncodeAccount(box Box, a *MailAccount) (AccountRow, error) {
 		if err != nil {
 			return AccountRow{}, err
 		}
-		enc, err := box.Seal(string(plain))
+		enc, err := seal(box, string(plain))
 		if err != nil {
 			return AccountRow{}, fmt.Errorf("mail: encrypt oauth: %w", err)
 		}
