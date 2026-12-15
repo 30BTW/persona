@@ -369,8 +369,8 @@ func TestRoomMeetingArtifactsAndReadDocTools(t *testing.T) {
 		case strings.HasPrefix(rawURL, "https://docs.example.com/docx/"):
 			return recordingwire.CaptureDoc{
 				Title:          "Release Checklist (Live)",
-				URL:            rawURL,
-				Content:        "Live doc body: target cutover is Monday 10:00.",
+				URL:            "https://docs.example.com/docx/Resolved01",
+				Content:        "Live doc body: target cutover is Monday 10:00.\n[用户原话] private remark", // i18n-ignore: stored profile marker
 				UsedOwnerToken: allowOwnerFallback,
 			}, true, nil
 		}
@@ -379,7 +379,7 @@ func TestRoomMeetingArtifactsAndReadDocTools(t *testing.T) {
 
 	// Captured artifact #1 passes allowOwnerFallback=true and succeeds.
 	docRes := r.s.RoomToolCall(ctx, meetingRec, toolMeetingReadDoc, json.RawMessage(`{"artifact":1}`))
-	if docRes.IsError || !strings.Contains(docRes.Content[0].Text, "target cutover is Monday 10:00") {
+	if docRes.IsError || !strings.Contains(docRes.Content[0].Text, "target cutover is Monday 10:00") || strings.Contains(docRes.Content[0].Text, "private remark") {
 		t.Fatalf("meeting_read_doc(artifact:1) = %+v", docRes)
 	}
 	if len(sawFallback) == 0 || !sawFallback[len(sawFallback)-1] {
@@ -440,6 +440,16 @@ func TestRoomMeetingArtifactsAndReadDocTools(t *testing.T) {
 	badRes := r.s.RoomToolCall(ctx, meetingRec, toolMeetingReadDoc, json.RawMessage(`{"url":"https://untrusted.example.org/secret"}`))
 	if !badRes.IsError {
 		t.Fatalf("meeting_read_doc(untrusted) = %+v, want error", badRes)
+	}
+
+	// The reader can resolve a shared link to a different URL. Match the resolved token too,
+	// including a category-only restriction and a namespaced document ID.
+	if err := r.engine().Store.PutItem(&kb.Item{Kind: kb.KindDoc, ID: "wiki/resolved01", Title: "Health notes", Category: "health"}); err != nil {
+		t.Fatal(err)
+	}
+	resolved := r.s.RoomToolCall(ctx, meetingRec, toolMeetingReadDoc, json.RawMessage(`{"artifact":1}`))
+	if !resolved.IsError || !strings.Contains(resolved.Content[0].Text, sensitiveMeetingDocReason) {
+		t.Fatalf("resolved sensitive document: %+v", resolved)
 	}
 }
 

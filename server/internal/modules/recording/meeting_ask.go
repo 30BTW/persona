@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/kbwire"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,7 +15,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -219,7 +219,8 @@ func (s *Recordings) askRoute() {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		a, done, err := s.askStart(r.Context(), e, id, req, string(i18n.FromRequest(r).Or(s.lang(r.Context()))))
+		store := writersOf(e)
+		a, done, err := s.askStart(r.Context(), store, id, req, string(i18n.FromRequest(r).Or(s.lang(r.Context()))))
 		switch {
 		case errors.Is(err, errOpIDReused):
 			apierr.WriteCode(w, http.StatusConflict, codeOpIDReused, i18n.Err("assistant-meeting.op_id_reused"))
@@ -245,7 +246,7 @@ func (s *Recordings) askRoute() {
 			case <-r.Context().Done():
 			}
 			hold.Stop()
-			if now, ok := s.askNow(e, id, a.ID); ok {
+			if now, ok := s.askNow(store, id, a.ID); ok {
 				a = now
 			}
 		}
@@ -260,20 +261,20 @@ func (s *Recordings) askRoute() {
 }
 
 // asksRead is recording id's live log and its stored upload, its questions settled (settleAsksLocked).
-func (s *Recordings) asksRead(e *kb.Engine, id string) (recordingwire.Live, recordingwire.Recording, error) {
+func (s *Recordings) asksRead(w *writers.Writers, id string) (recordingwire.Live, recordingwire.Recording, error) {
 	b := &s.asks
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	l, rec, err := writersOf(e).LiveRead(id)
+	l, rec, err := w.LiveRead(id)
 	if err == nil {
-		s.settleAsksLocked(e, rec, &l)
+		s.settleAsksLocked(w, rec, &l)
 	}
 	return l, rec, err
 }
 
 // askNow is question askID of recording id as it is now.
-func (s *Recordings) askNow(e *kb.Engine, id, askID string) (recordingwire.LiveAsk, bool) {
-	l, _, err := s.asksRead(e, id)
+func (s *Recordings) askNow(w *writers.Writers, id, askID string) (recordingwire.LiveAsk, bool) {
+	l, _, err := s.asksRead(w, id)
 	if err != nil {
 		return recordingwire.LiveAsk{}, false
 	}
@@ -288,17 +289,17 @@ func (s *Recordings) askNow(e *kb.Engine, id, askID string) (recordingwire.LiveA
 // process is not answering them (it restarted meanwhile), in l and, when it can, in the live log. s.asks.mu is held.
 // In a room meeting such a question is taken up again instead (meeting_room_ask.go): its attempt may be in the room,
 // whose turn settles it, and one never sent goes again under the same id.
-func (s *Recordings) settleAsksLocked(e *kb.Engine, rec recordingwire.Recording, l *recordingwire.Live) {
+func (s *Recordings) settleAsksLocked(w *writers.Writers, rec recordingwire.Recording, l *recordingwire.Live) {
 	id := rec.ID
 	running := s.asks.running[string(id)]
 	stale := func(a recordingwire.LiveAsk) bool { return a.State == askPending && running[a.ID] == nil }
 	if !slices.ContainsFunc(l.Asks, stale) {
 		return
 	}
-	if rec.RoomMeeting() && !e.Store.ReadOnly() {
+	if rec.RoomMeeting() && !w.ReadOnly() {
 		for _, a := range l.Asks {
 			if stale(a) && a.Via != recordingwire.AskViaMaterial {
-				s.askRunLocked(e, string(id), a) // the room's: taken up again
+				s.askRunLocked(w, string(id), a) // the room's: taken up again
 			}
 		}
 		running = s.asks.running[string(id)]
@@ -311,10 +312,10 @@ func (s *Recordings) settleAsksLocked(e *kb.Engine, rec recordingwire.Recording,
 		}
 	}
 	settle(l.Asks)
-	if e.Store.ReadOnly() {
+	if w.ReadOnly() {
 		return // shown as interrupted; written once it can be
 	}
-	if _, err := writersOf(e).LiveUpdate(string(id), func(l *recordingwire.Live, _ recordingwire.Recording) error { settle(l.Asks); return nil }); err != nil {
+	if _, err := w.LiveUpdate(string(id), func(l *recordingwire.Live, _ recordingwire.Recording) error { settle(l.Asks); return nil }); err != nil {
 		s.logf("recording %s: interrupted questions: %v", id, err)
 	}
 }
@@ -330,16 +331,16 @@ func failAsk(a recordingwire.LiveAsk, why string) recordingwire.LiveAsk {
 // one goes on and is tried again), kbwire.ErrReadOnly, recordingwire.ErrNotAttending, errAsksFull, errAskBusy. done is closed once
 // the answer is stored (nil when nothing is answering it). lang is the request's language, for a recording without
 // its own.
-func (s *Recordings) askStart(ctx context.Context, e *kb.Engine, id string, req askRequest, lang string) (a recordingwire.LiveAsk, done <-chan struct{}, err error) {
+func (s *Recordings) askStart(ctx context.Context, w *writers.Writers, id string, req askRequest, lang string) (a recordingwire.LiveAsk, done <-chan struct{}, err error) {
 	b := &s.asks
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	l, rec, err := writersOf(e).LiveRead(id)
+	l, rec, err := w.LiveRead(id)
 	if err != nil {
 		return a, nil, err
 	}
 	id = string(rec.ID)
-	s.settleAsksLocked(e, rec, &l)
+	s.settleAsksLocked(w, rec, &l)
 	retry := false
 	var failed recordingwire.LiveAsk
 	if i := slices.IndexFunc(l.Asks, func(x recordingwire.LiveAsk) bool { return strings.EqualFold(x.ID, req.ID) }); i >= 0 {
@@ -360,7 +361,7 @@ func (s *Recordings) askStart(ctx context.Context, e *kb.Engine, id string, req 
 		kept--
 	}
 	switch {
-	case !s.meetingWritable(ctx, e):
+	case s.kbReadOnly(ctx) || w.ReadOnly():
 		return a, nil, kbwire.ErrReadOnly // and no model call
 	case !rec.Answering(): // off, or a room that only takes notes (#8851)
 		return a, nil, recordingwire.ErrNotAttending
@@ -396,7 +397,7 @@ func (s *Recordings) askStart(ctx context.Context, e *kb.Engine, id string, req 
 	if roomDown {
 		a = failAsk(a, askRoomUnavailble)
 	}
-	if _, err := writersOf(e).LiveUpdate(id, func(l *recordingwire.Live, r recordingwire.Recording) error {
+	if _, err := w.LiveUpdate(id, func(l *recordingwire.Live, r recordingwire.Recording) error {
 		if !r.Answering() {
 			return recordingwire.ErrNotAttending // an upload turned it off, or to notes, meanwhile
 		}
@@ -414,12 +415,12 @@ func (s *Recordings) askStart(ctx context.Context, e *kb.Engine, id string, req 
 	if roomDown {
 		return a, nil, nil
 	}
-	return a, s.askRunLocked(e, id, a), nil
+	return a, s.askRunLocked(w, id, a), nil
 }
 
 // askRunLocked starts answering question a of recording id in the background; the channel closed once its answer is
 // stored. s.asks.mu is held.
-func (s *Recordings) askRunLocked(e *kb.Engine, id string, a recordingwire.LiveAsk) chan struct{} {
+func (s *Recordings) askRunLocked(w *writers.Writers, id string, a recordingwire.LiveAsk) chan struct{} {
 	b := &s.asks
 	ch := make(chan struct{})
 	if b.running == nil {
@@ -429,7 +430,7 @@ func (s *Recordings) askRunLocked(e *kb.Engine, id string, a recordingwire.LiveA
 		b.running[id] = map[string]chan struct{}{}
 	}
 	b.running[id][a.ID] = ch
-	go s.answerAsk(e, id, a, ch)
+	go s.answerAsk(w, id, a, ch)
 	return ch
 }
 
@@ -446,24 +447,24 @@ func sameAt(a, b *float64) bool {
 // answerAsk answers question a of recording id and stores the answer (or why it failed), then closes done. It runs
 // past the request, at most askTimeout; if the service stops first nothing is stored, and the question reads as
 // interrupted after the restart.
-func (s *Recordings) answerAsk(e *kb.Engine, id string, a recordingwire.LiveAsk, done chan struct{}) {
+func (s *Recordings) answerAsk(w *writers.Writers, id string, a recordingwire.LiveAsk, done chan struct{}) {
 	defer func() {
 		s.asks.finished(id, a.ID, done)
 		close(done)
 	}()
 	var out recordingwire.LiveAsk
 	ctx := s.runCtx()
-	if _, rec, err := writersOf(e).LiveRead(id); err == nil && rec.RoomMeeting() {
-		out = s.answerInRoom(ctx, e, id, a) // the room answers it (meeting_room_ask.go)
+	if _, rec, err := w.LiveRead(id); err == nil && rec.RoomMeeting() {
+		out = s.answerInRoom(ctx, w, id, a) // the room answers it (meeting_room_ask.go)
 	} else {
 		tctx, cancel := context.WithTimeout(ctx, s.tm().askTimeout)
-		out = s.answerMeetingAsk(tctx, e, id, a)
+		out = s.answerMeetingAsk(tctx, w, id, a)
 		cancel()
 	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return
 	}
-	_, err := writersOf(e).LiveUpdate(id, func(l *recordingwire.Live, _ recordingwire.Recording) error {
+	_, err := w.LiveUpdate(id, func(l *recordingwire.Live, _ recordingwire.Recording) error {
 		i := slices.IndexFunc(l.Asks, func(x recordingwire.LiveAsk) bool { return x.ID == a.ID })
 		if i < 0 || l.Asks[i].State != askPending || !l.Asks[i].AskedAt.Equal(a.AskedAt) {
 			return errAskGone
@@ -495,7 +496,7 @@ type meetingReply struct {
 
 // answerMeetingAsk is question a of recording id answered from the meeting material, or failed. A heard question first
 // waits for the live sentences up to the tap, and is what was said in the heardSeconds before it.
-func (s *Recordings) answerMeetingAsk(ctx context.Context, e *kb.Engine, id string, a recordingwire.LiveAsk) recordingwire.LiveAsk {
+func (s *Recordings) answerMeetingAsk(ctx context.Context, w *writers.Writers, id string, a recordingwire.LiveAsk) recordingwire.LiveAsk {
 	failed := func(why string) recordingwire.LiveAsk {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			why = askModelTimeout
@@ -505,7 +506,7 @@ func (s *Recordings) answerMeetingAsk(ctx context.Context, e *kb.Engine, id stri
 	question := a.Question
 	var heard []recordingwire.LiveSegment
 	if a.QuestionSource == askHeard {
-		l, err := s.awaitHeard(ctx, writersOf(e), id, a)
+		l, err := s.awaitHeard(ctx, w, id, a)
 		if err != nil {
 			return failed(askModelError)
 		}
@@ -518,7 +519,7 @@ func (s *Recordings) answerMeetingAsk(ctx context.Context, e *kb.Engine, id stri
 		}
 		question = strings.Join(texts, " ")
 	}
-	m, err := writersOf(e).MeetingMaterial(id, question)
+	m, err := w.MeetingMaterial(id, question)
 	if err != nil {
 		return failed(askModelError)
 	}
@@ -692,7 +693,7 @@ func answerSources(m recordingwire.MeetingMaterial, named []json.RawMessage) []r
 			ref = cmp.Or(obj.ID, obj.Slug)
 		}
 		ref = strings.TrimSpace(ref)
-		ref = strings.TrimPrefix(strings.TrimPrefix(ref, recordingwire.KindRecording+"/"), kb.KindProject+"/")
+		ref = strings.TrimPrefix(strings.TrimPrefix(ref, recordingwire.KindRecording+"/"), askProjectKind+"/")
 		if ref == "" {
 			continue
 		}
@@ -702,7 +703,7 @@ func answerSources(m recordingwire.MeetingMaterial, named []json.RawMessage) []r
 			}
 			for _, p := range em.Projects {
 				if p.Slug == ref {
-					add(recordingwire.AskSource{Kind: kb.KindProject, ID: p.Slug, Name: p.Name})
+					add(recordingwire.AskSource{Kind: askProjectKind, ID: p.Slug, Name: p.Name})
 				}
 			}
 		}

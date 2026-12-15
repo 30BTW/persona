@@ -101,7 +101,7 @@ func (s *Recordings) meetingRoutes() {
 			return
 		}
 		from, hasFrom, fromOK := liveFrom(r)
-		l, rec, err := s.asksRead(e, r.PathValue("id"))
+		l, rec, err := s.asksRead(writersOf(e), r.PathValue("id"))
 		if err != nil {
 			writeMeetingError(w, err)
 			return

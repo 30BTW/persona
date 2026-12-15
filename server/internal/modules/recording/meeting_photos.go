@@ -226,7 +226,7 @@ func photoQueued(rec recordingwire.Recording, l recordingwire.Live, now time.Tim
 	return !ended
 }
 
-// roomPhotos gives recording id's ready room what it is to get of the photos (e.PhotosForRoom, the caller's read), one
+// roomPhotos gives recording id's ready room what it is to get of the photos (PhotosForRoom, the caller's read), one
 // message a look: first a photo the owner deleted after it went in (withdraw, also while the role is off), else the
 // oldest photo queued for it (queued, none unless the room attends and the meeting has not ended): the image, its words
 // and the request for meeting_photo_note. An ask goes first (the caller's gate, and the room's one-ask slot held while
@@ -234,7 +234,7 @@ func photoQueued(rec recordingwire.Recording, l recordingwire.Live, now time.Tim
 // read now when nil). A message whose sends failed photoSendTries times holds neither the batch nor the messages after
 // it: it is tried again first at every look, then the next one goes. When to look again; false when nothing was sent
 // and the batch may go.
-func (s *Recordings) roomPhotos(ctx context.Context, e *kb.Engine, id string, r recordingwire.Recording, now time.Time, queued []recordingwire.Photo, withdraw []recordingwire.PhotoRef, rd *roomRead) (time.Time, bool) {
+func (s *Recordings) roomPhotos(ctx context.Context, store roomStore, id string, r recordingwire.Recording, now time.Time, queued []recordingwire.Photo, withdraw []recordingwire.PhotoRef, rd *roomRead) (time.Time, bool) {
 	if len(withdraw) == 0 && len(queued) == 0 {
 		return time.Time{}, false
 	}
@@ -284,11 +284,11 @@ func (s *Recordings) roomPhotos(ctx context.Context, e *kb.Engine, id string, r 
 			text = prompts.RenderMeetingRoomPhotoWithdrawn(prompts.MeetingRoomPhotoWithdrawn{N: m.w.N})
 		} else {
 			p := m.p
-			mime, data, err := e.PhotoImage(id, p.N)
+			mime, data, err := store.photoImage(id, p.N)
 			if err == nil {
 				// Forwarded before it goes: a send whose answer is lost leaves a photo the room may have, which a delete
 				// withdraws there and the room may note.
-				err = writersOf(e).PhotoSending(id, p.N)
+				err = store.writers.PhotoSending(id, p.N)
 			}
 			switch {
 			case errors.Is(err, recordingwire.ErrPhotoNotFound):
@@ -303,11 +303,11 @@ func (s *Recordings) roomPhotos(ctx context.Context, e *kb.Engine, id string, r 
 		sent, n := s.roomSendPhoto(ctx, target.ref, m.msgID, text, src, images)
 		switch {
 		case sent && m.w != nil:
-			if err := writersOf(e).PhotoWithdrawn(id, m.w.N); err != nil {
+			if err := store.writers.PhotoWithdrawn(id, m.w.N); err != nil {
 				s.logf("meeting %s: photo %d withdrawn: %v", short(id), m.w.N, err)
 			}
 		case sent:
-			if err := writersOf(e).PhotoForwarded(id, m.p.N); err != nil {
+			if err := store.writers.PhotoForwarded(id, m.p.N); err != nil {
 				s.logf("meeting %s: photo %d forwarded: %v", short(id), m.p.N, err)
 			}
 		case n < photoSendTries:

@@ -475,6 +475,19 @@ func TestMeetingRoomAskResumes(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// A read-only reopen shows the interruption without resuming the turn or settling it on disk.
+	r.f.mu.Lock()
+	r.f.hello.KB = &KBSettings{ReadOnly: true}
+	r.f.mu.Unlock()
+	if asks := r.asksOf(meetingRec); len(asks) != 1 || asks[0]["error"] != askInterrupted {
+		t.Fatalf("read-only view: %v", asks)
+	}
+	if l, _, err := writersOf(r.engine()).LiveRead(meetingRec); err != nil || len(l.Asks) != 1 || l.Asks[0].State != askPending {
+		t.Fatalf("read-only log: %+v, %v", l.Asks, err)
+	}
+	r.f.mu.Lock()
+	r.f.hello.KB = &KBSettings{}
+	r.f.mu.Unlock()
 	r.asksOf(meetingRec) // a read takes it up
 	r.idle()
 	asks := r.asksOf(meetingRec)

@@ -10,7 +10,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -30,6 +31,14 @@ const followupTranscriptRunes = 100000
 // followupPhotoRunes is how much of the photos' recognized text the seed holds, the earliest photos' first; the rest
 // is cut (kb_get has it whole).
 const followupPhotoRunes = 20000
+
+// Read the minutes, remaining photos and transcript of record from the store that owns the follow-up.
+type followupStore struct {
+	writers     *writers.Writers
+	readMinutes func(recordingwire.ID) (*recordingwire.Minutes, error)
+	photoTexts  func(string) []recordingwire.PhotoText
+	segments    func(string) []kbwire.RecordingSegment
+}
 
 // followupRoute is POST /api/v1/recordings/{id}/followup.
 func (s *Recordings) followupRoute(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +62,8 @@ func (s *Recordings) followupRoute(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusBadRequest, err)
 		return
 	}
-	m, rec, err := writersOf(e).MeetingRead(id)
+	store := followupOf(e)
+	m, rec, err := store.writers.MeetingRead(id)
 	if err != nil {
 		writeMeetingError(w, err)
 		return
@@ -64,13 +74,13 @@ func (s *Recordings) followupRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	// A trimmed recording keeps chars in meta.json with its transcript gone, so its only material is its minutes (an
 	// all-day one past recording_days keeps its recap and no minutes: nothing to seed a follow-up with).
-	case (rec.Chars == 0 || rec.Trimmed()) && !writersOf(e).HasMinutes(string(rec.ID)):
+	case (rec.Chars == 0 || rec.Trimmed()) && !store.writers.HasMinutes(string(rec.ID)):
 		apierr.WriteCode(w, http.StatusConflict, codeNoMaterial, i18n.Err("assistant-meeting.no_material"))
 		return
 	}
 	ctx, cancel := meetingSendCtx(r)
 	defer cancel()
-	conv, created, err := s.followupSend(ctx, e, string(rec.ID), msg)
+	conv, created, err := s.followupSend(ctx, store, string(rec.ID), msg)
 	if err != nil {
 		writeSendError(w, err)
 		return
@@ -99,10 +109,11 @@ func meetingRunning(rec recordingwire.Recording, m recordingwire.Meeting, now ti
 
 // followupSend sends msg to recording id's follow-up, making it with msg the first time; the follow-up and whether
 // this call made it.
-func (s *Recordings) followupSend(ctx context.Context, e *kb.Engine, id string, msg meetingMessage) (recordingwire.ConvView, bool, error) {
+func (s *Recordings) followupSend(ctx context.Context, store followupStore, id string, msg meetingMessage) (recordingwire.ConvView, bool, error) {
 	unlock := s.meetLocks.lock(id)
 	defer unlock()
-	m, rec, err := writersOf(e).MeetingRead(id)
+	w := store.writers
+	m, rec, err := w.MeetingRead(id)
 	if err != nil {
 		return recordingwire.ConvView{}, false, err
 	}
@@ -116,14 +127,14 @@ func (s *Recordings) followupSend(ctx context.Context, e *kb.Engine, id string, 
 		found.OpID = f.OpID // the call that made it
 		switch {
 		case ok && f.OpID == opID:
-			s.followupSet(e, id, &found)
+			s.followupSet(w, id, &found)
 			return recordingwire.ConvView{MachineID: found.MachineID.String(), SessionID: found.SessionID.String()}, true, nil
 		case ok:
 			m.Followup = &found
-			s.followupSet(e, id, &found)
+			s.followupSet(w, id, &found)
 		case f.OpID != opID:
 			m.Followup = nil
-			s.followupSet(e, id, nil)
+			s.followupSet(w, id, nil)
 		}
 	}
 	if f := m.Followup; f != nil && !f.Pending && f.SessionID != "" {
@@ -152,10 +163,10 @@ func (s *Recordings) followupSend(ctx context.Context, e *kb.Engine, id string, 
 	}
 	want := meetingSessionID(id, partFollowup)
 	pending := &recordingwire.MeetingFollowup{MachineID: wireids.MachineID(machine), SessionID: wireids.SessionID(want), Pending: true, OpID: opID}
-	if !s.followupSet(e, id, pending) {
+	if !s.followupSet(w, id, pending) {
 		return recordingwire.ConvView{}, false, errors.New("the meeting could not be written")
 	}
-	text := s.followupSeed(ctx, e, rec, m, msg.Text)
+	text := s.followupSeed(ctx, store, rec, m, msg.Text)
 	sess, err := s.startSignedIn(ctx, StartParams{Text: text, Images: msg.Images, Origin: OriginMeetingFollowup, OriginRef: id, MachineID: machine,
 		NewSessionID: want, ClientMsgID: msgID})
 	if err != nil {
@@ -163,13 +174,13 @@ func (s *Recordings) followupSend(ctx context.Context, e *kb.Engine, id string, 
 	}
 	s.titleFixed(sess.MachineID, sess.SessionID, rec.StartedAt, titleMeeting, feedMeetingName(rec, s.location(ctx)))
 	made := &recordingwire.MeetingFollowup{MachineID: wireids.MachineID(sess.MachineID), SessionID: wireids.SessionID(sess.SessionID), OpID: opID}
-	s.followupSet(e, id, made)
+	s.followupSet(w, id, made)
 	return recordingwire.ConvView{MachineID: sess.MachineID, SessionID: sess.SessionID}, true, nil
 }
 
 // followupSet writes recording id's follow-up (nil: none); false when it could not be written.
-func (s *Recordings) followupSet(e *kb.Engine, id string, f *recordingwire.MeetingFollowup) bool {
-	if _, err := writersOf(e).MeetingUpdate(id, func(m *recordingwire.Meeting, _ recordingwire.Recording) error { m.Followup = f; return nil }); err != nil {
+func (s *Recordings) followupSet(w *writers.Writers, id string, f *recordingwire.MeetingFollowup) bool {
+	if _, err := w.MeetingUpdate(id, func(m *recordingwire.Meeting, _ recordingwire.Recording) error { m.Followup = f; return nil }); err != nil {
 		s.logf("meeting %s: follow-up: %v", short(id), err)
 		return false
 	}
@@ -192,7 +203,7 @@ func (s *Recordings) followupFound(ctx context.Context, id string, f *recordingw
 
 // followupSeed is the follow-up's first message: the meeting's material in a context block (prompts/meeting/
 // followup_seed.md), then the owner's text.
-func (s *Recordings) followupSeed(ctx context.Context, e *kb.Engine, rec recordingwire.Recording, m recordingwire.Meeting, text string) string {
+func (s *Recordings) followupSeed(ctx context.Context, store followupStore, rec recordingwire.Recording, m recordingwire.Meeting, text string) string {
 	loc := s.location(ctx)
 	d := prompts.MeetingFollowupSeed{Title: feedMeetingName(rec, loc), Started: rec.StartedAt.In(loc).Format("2006-01-02 15:04 MST"),
 		RecordingID: string(rec.ID), Trimmed: rec.Trimmed(), Text: text}
@@ -202,7 +213,7 @@ func (s *Recordings) followupSeed(ctx context.Context, e *kb.Engine, rec recordi
 	if m.Private != nil {
 		d.PrivateSet, d.Private = true, *m.Private
 	}
-	if mins, err := e.Store.ReadMinutes(string(rec.ID)); err == nil {
+	if mins, err := store.readMinutes(rec.ID); err == nil {
 		d.Minutes = strings.TrimSpace(mins.Markdown)
 	}
 	if rec.Trimmed() {
@@ -211,7 +222,7 @@ func (s *Recordings) followupSeed(ctx context.Context, e *kb.Engine, rec recordi
 	// The photos still listed: their words after the minutes, the room's notes on them with the room thread. One the
 	// owner deleted is in neither (a follow-up made before keeps its copy).
 	budget := followupPhotoRunes
-	for _, p := range meetingPhotos(e.PhotoTexts(string(rec.ID))) {
+	for _, p := range meetingPhotos(store.photoTexts(string(rec.ID))) {
 		if n := utf8.RuneCountInString(p.Text); n > budget {
 			p.Text, d.PhotosCut = cutRunes(p.Text, budget), true
 		}
@@ -223,7 +234,7 @@ func (s *Recordings) followupSeed(ctx context.Context, e *kb.Engine, rec recordi
 			d.Notes = append(d.Notes, p)
 		}
 	}
-	if l, _, err := writersOf(e).LiveRead(string(rec.ID)); err == nil {
+	if l, _, err := store.writers.LiveRead(string(rec.ID)); err == nil {
 		d.Topics = meetingTopics(l.Topics)
 		for _, h := range l.Highlights { // at their place in the transcript below
 			d.Highlights = append(d.Highlights, prompts.MeetingHighlight{At: meetingClock(h.At), Text: oneLine(h.Text)})
@@ -239,7 +250,7 @@ func (s *Recordings) followupSeed(ctx context.Context, e *kb.Engine, rec recordi
 		}
 	}
 	var lines []string
-	for _, sg := range recordingwire.MeetingLines(e.Store.RecordingSegments(string(rec.ID))) { // Persona's echo is not the meeting's (#5905)
+	for _, sg := range recordingwire.MeetingLines(store.segments(string(rec.ID))) { // Persona's echo is not the meeting's (#5905)
 		lines = append(lines, "["+meetingClock(sg.Start)+"] "+oneLine(sg.Text))
 	}
 	d.Transcript, d.Cut = cutMiddle(strings.Join(lines, "\n"), followupTranscriptRunes)

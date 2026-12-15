@@ -101,7 +101,7 @@ func TestMeetingTopics(t *testing.T) {
 	// The follow-up's seed lists them.
 	rec, _ := r.engine().Store.Recording(meetingRec)
 	m, _, _ := writersOf(r.engine()).MeetingRead(meetingRec)
-	if seed := r.s.followupSeed(context.Background(), r.engine(), *rec, m, "Draft the email."); !strings.Contains(seed, "- open: Hiring") {
+	if seed := r.s.followupSeed(context.Background(), followupOf(r.engine()), *rec, m, "Draft the email."); !strings.Contains(seed, "- open: Hiring") {
 		t.Fatalf("seed %s", seed)
 	}
 
@@ -277,7 +277,7 @@ func TestMeetingHighlights(t *testing.T) {
 
 	// The follow-up's seed lists them, at their place in the transcript.
 	m, _, _ := writersOf(r.engine()).MeetingRead(meetingRec)
-	if seed := r.s.followupSeed(context.Background(), r.engine(), *rec, m, "Draft the email."); !strings.Contains(seed,
+	if seed := r.s.followupSeed(context.Background(), followupOf(r.engine()), *rec, m, "Draft the email."); !strings.Contains(seed,
 		"- [0:05] The export cap stays for this release.\n- [1:01] Open: who owns the hiring plan?") {
 		t.Fatalf("seed %s", seed)
 	}

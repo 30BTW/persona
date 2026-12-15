@@ -7,14 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/kb"
-	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/recordingwire"
@@ -32,7 +32,7 @@ const (
 // beside roomPhotos. An ask always goes first (the caller's gate and the room's one-ask turn slot).
 // Like photos, an artifact whose sends fail photoSendTries times lets batches proceed and is retried
 // under the same idempotent client_msg_id ("artifact-<n>-v<version>").
-func (s *Recordings) roomArtifacts(ctx context.Context, e *kb.Engine, id string, r recordingwire.Recording, now time.Time, queued []recordingwire.RoomArtifact, rd *roomRead) (time.Time, bool) {
+func (s *Recordings) roomArtifacts(ctx context.Context, store roomStore, id string, r recordingwire.Recording, now time.Time, queued []recordingwire.RoomArtifact, rd *roomRead) (time.Time, bool) {
 	if len(queued) == 0 {
 		return time.Time{}, false
 	}
@@ -78,7 +78,7 @@ func (s *Recordings) roomArtifacts(ctx context.Context, e *kb.Engine, id string,
 		a := m.art
 		var images []proto.Image
 		if a.HasImage {
-			mime, data, err := e.ArtifactImage(id, a.N)
+			mime, data, err := store.artifactImage(id, a.N)
 			if err != nil {
 				if !errors.Is(err, recordingwire.ErrArtifactNotFound) {
 					s.logf("meeting %s: artifact %d image: %v", short(id), a.N, err)
@@ -112,7 +112,7 @@ func (s *Recordings) roomArtifacts(ctx context.Context, e *kb.Engine, id string,
 		sent, n := s.roomSendPhoto(ctx, target.ref, m.msgID, text, src, images)
 		switch {
 		case sent:
-			if err := writersOf(e).ArtifactForwarded(id, a.N, a.Version); err != nil {
+			if err := store.writers.ArtifactForwarded(id, a.N, a.Version); err != nil {
 				s.logf("meeting %s: artifact %d forwarded: %v", short(id), a.N, err)
 			}
 			return now.Add(feedBusyPoll), true
@@ -127,14 +127,14 @@ func (s *Recordings) roomArtifacts(ctx context.Context, e *kb.Engine, id string,
 
 // artifactsTool serves the room's meeting_artifacts tool: lists all shared artifacts captured in this
 // meeting or returns the full stored content of one artifact when n is specified.
-func artifactsTool(e *kb.Engine, recording string, args json.RawMessage, lang string) proto.ToolResult {
+func artifactsTool(w *writers.Writers, recording string, args json.RawMessage, lang string) proto.ToolResult {
 	var a struct {
 		N *int `json:"n"`
 	}
 	if len(args) > 0 && json.Unmarshal(args, &a) != nil {
 		return proto.TextResult("n must be a positive integer artifact number", true)
 	}
-	arts, _, err := writersOf(e).Artifacts(recording)
+	arts, _, err := w.Artifacts(recording)
 	if err != nil {
 		return proto.TextResult("this meeting's shared artifacts are not available now", true)
 	}
@@ -220,12 +220,13 @@ func formatArtifactFull(art recordingwire.Artifact, lang string) string {
 
 const sensitiveMeetingDocReason = "document is marked sensitive and cannot be opened in a meeting"
 
-// docSensitiveInKB reports whether any URL matches a knowledge-base document marked sensitive
-// (explicit Sensitive flag or a sensitive category such as health or finance).
-func docSensitiveInKB(e *kb.Engine, urls ...string) bool {
-	if e == nil || e.Store == nil {
-		return false
-	}
+// Only the IDs and URLs of sensitive documents are needed to check an owner-authorized read.
+type meetingDocs struct {
+	sensitiveDocs         iter.Seq2[string, string]
+	withoutPrivateProfile func(string) string
+}
+
+func (docs meetingDocs) sensitive(urls ...string) bool {
 	var cleanURLs, tokens []string
 	for _, raw := range urls {
 		raw = strings.TrimSpace(raw)
@@ -240,19 +241,15 @@ func docSensitiveInKB(e *kb.Engine, urls ...string) bool {
 	if len(cleanURLs) == 0 {
 		return false
 	}
-	for _, entry := range e.List(kb.KindDoc, "") {
-		it, ok := e.Store.Item(kb.KindDoc, entry.ID)
-		if !ok || (!it.Sensitive && !kbwire.IsSensitiveCategory(it.Category)) {
-			continue
-		}
+	for id, docURL := range docs.sensitiveDocs {
 		for _, u := range cleanURLs {
-			if it.URL != "" && recordingwire.SameArtifactURL(it.URL, u) {
+			if docURL != "" && recordingwire.SameArtifactURL(docURL, u) {
 				return true
 			}
 		}
 		for _, tok := range tokens {
-			if strings.EqualFold(it.ID, tok) || strings.HasSuffix(strings.ToLower(it.ID), ":"+strings.ToLower(tok)) ||
-				strings.HasSuffix(strings.ToLower(it.ID), "/"+strings.ToLower(tok)) {
+			if strings.EqualFold(id, tok) || strings.HasSuffix(strings.ToLower(id), ":"+strings.ToLower(tok)) ||
+				strings.HasSuffix(strings.ToLower(id), "/"+strings.ToLower(tok)) {
 				return true
 			}
 		}
@@ -298,7 +295,7 @@ func artifactAllowsOwnerFallback(art recordingwire.Artifact) bool {
 // in read-only mode via the capture module's registered CaptureDocReader. Owner user-token fallback is
 // permitted only when the requested document matches a screen-shared artifact or an owner-posted chat link
 // captured in this meeting; links posted by other participants and arbitrary URLs use only the bot's identity.
-func (s *Recordings) readDocTool(ctx context.Context, e *kb.Engine, recording string, args json.RawMessage) proto.ToolResult {
+func (s *Recordings) readDocTool(ctx context.Context, w *writers.Writers, docs meetingDocs, recording string, args json.RawMessage) proto.ToolResult {
 	var a struct {
 		URL      string `json:"url"`
 		Artifact *int   `json:"artifact"`
@@ -306,7 +303,7 @@ func (s *Recordings) readDocTool(ctx context.Context, e *kb.Engine, recording st
 	if json.Unmarshal(args, &a) != nil {
 		return proto.TextResult("provide url (a cloud document link) or artifact (an artifact number)", true)
 	}
-	arts, _, artsErr := writersOf(e).Artifacts(recording)
+	arts, _, artsErr := w.Artifacts(recording)
 	rawURL := strings.TrimSpace(a.URL)
 	allowOwner := false
 	if rawURL == "" && a.Artifact != nil {
@@ -342,7 +339,7 @@ func (s *Recordings) readDocTool(ctx context.Context, e *kb.Engine, recording st
 			}
 		}
 	}
-	_, rec, _ := writersOf(e).MeetingRead(recording)
+	_, rec, _ := w.MeetingRead(recording)
 	doc, ok, err := s.readCaptureDoc(ctx, rec, rawURL, allowOwner)
 	if err != nil {
 		return proto.TextResult(readDocShortError(err), true)
@@ -351,10 +348,10 @@ func (s *Recordings) readDocTool(ctx context.Context, e *kb.Engine, recording st
 		return proto.TextResult("this URL is not a supported cloud document or wiki link", true)
 	}
 	if doc.UsedOwnerToken {
-		if docSensitiveInKB(e, rawURL, doc.URL) {
+		if docs.sensitive(rawURL, doc.URL) {
 			return proto.TextResult(sensitiveMeetingDocReason, true)
 		}
-		doc.Content = kb.WithoutPrivateProfile(doc.Content)
+		doc.Content = docs.withoutPrivateProfile(doc.Content)
 	}
 	content := strings.TrimSpace(doc.Content)
 	if content != "" {

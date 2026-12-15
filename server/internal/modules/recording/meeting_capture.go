@@ -197,7 +197,8 @@ func (c capturePort) AskFromCaptions(ctx context.Context, id, askID string, at f
 	if err != nil {
 		return recordingwire.LiveAsk{}, err
 	}
-	a, done, err := c.s.askStart(ctx, e, id, askRequest{ID: askID, At: &at, Captions: true}, string(c.s.lang(ctx)))
+	w := writersOf(e)
+	a, done, err := c.s.askStart(ctx, w, id, askRequest{ID: askID, At: &at, Captions: true}, string(c.s.lang(ctx)))
 	if err != nil {
 		return a, err
 	}
@@ -207,7 +208,7 @@ func (c capturePort) AskFromCaptions(ctx context.Context, id, askID string, at f
 		case <-ctx.Done():
 		}
 	}
-	if now, ok := c.s.askNow(e, id, a.ID); ok {
+	if now, ok := c.s.askNow(w, id, a.ID); ok {
 		a = now
 	}
 	return a, nil
@@ -402,11 +403,12 @@ func (c capturePort) UpsertArtifact(ctx context.Context, id string, in recording
 		return recordingwire.Artifact{}, false, kbwire.ErrReadOnly
 	}
 	if in.UsedOwnerToken {
-		if docSensitiveInKB(e, in.URL) {
+		docs := meetingDocsOf(e)
+		if docs.sensitive(in.URL) {
 			in.Content = ""
 			in.UnreadableReason = sensitiveMeetingDocReason
 		} else if in.Content != "" {
-			in.Content = kb.WithoutPrivateProfile(in.Content)
+			in.Content = docs.withoutPrivateProfile(in.Content)
 		}
 	}
 	art, material, err := writersOf(e).ArtifactUpsert(id, in)

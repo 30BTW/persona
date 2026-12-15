@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/kbwire"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"path"
 	"slices"
 	"strings"
@@ -15,10 +13,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/modules/recording/writers"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -89,10 +88,16 @@ func meetingEnd(r recordingwire.Recording, l recordingwire.Live, now time.Time) 
 	return at, !now.Before(at)
 }
 
+// A room reads images from the same knowledge base that tracks their delivery.
+type roomStore struct {
+	writers                   *writers.Writers
+	photoImage, artifactImage func(id string, n int) (string, []byte, error)
+}
+
 // roomLook is attendLook for a room meeting: it moves the room along (starting it, retrying it, ending it) and feeds
 // it what is due; when to look again (zero: when it next changes).
-func (s *Recordings) roomLook(ctx context.Context, e *kb.Engine, id string, l recordingwire.Live, r recordingwire.Recording, now time.Time) time.Time {
-	w := writersOf(e)
+func (s *Recordings) roomLook(ctx context.Context, store roomStore, id string, l recordingwire.Live, r recordingwire.Recording, now time.Time) time.Time {
+	w := store.writers
 	room := r.Conv.Room
 	endAt, ended := meetingEnd(r, l, now)
 	var next time.Time
@@ -138,9 +143,9 @@ func (s *Recordings) roomLook(ctx context.Context, e *kb.Engine, id string, l re
 		return feedEarliest(s.roomStart(ctx, w, id, now), next)
 	case recordingwire.RoomReady:
 		if ended {
-			return s.roomEnding(ctx, e, id, l, r, now)
+			return s.roomEnding(ctx, store, id, l, r, now)
 		}
-		return feedEarliest(s.roomFeed(ctx, e, id, l, r, now, false), next)
+		return feedEarliest(s.roomFeed(ctx, store, id, l, r, now, false), next)
 	}
 	return time.Time{} // ended, deleted: nothing more until the sweep deletes it
 }
@@ -372,8 +377,8 @@ func guestAgentRefused(err error) bool {
 // soon. A room started with lean batches gets one at most every two minutes, the lists only at the boundaries, and its
 // scheduled compaction (meeting_room_lean.go), which holds the photos and the batch while it may run. When to look
 // again; with end, zero once the end batch went (or there was none to send) and no photo message is left failing.
-func (s *Recordings) roomFeed(ctx context.Context, e *kb.Engine, id string, l recordingwire.Live, r recordingwire.Recording, now time.Time, end bool) (next time.Time) {
-	w := writersOf(e)
+func (s *Recordings) roomFeed(ctx context.Context, store roomStore, id string, l recordingwire.Live, r recordingwire.Recording, now time.Time, end bool) (next time.Time) {
+	w := store.writers
 	room := r.Conv.Room
 	lean := room.Batching >= recordingwire.RoomBatchingLean
 	if !r.Attending() {
@@ -385,13 +390,13 @@ func (s *Recordings) roomFeed(ctx context.Context, e *kb.Engine, id string, l re
 				return at
 			}
 		}
-		next, _ = s.roomPhotos(ctx, e, id, r, now, nil, withdraw, nil)
+		next, _ = s.roomPhotos(ctx, store, id, r, now, nil, withdraw, nil)
 		return next
 	}
 	if roomAskWaiting(l) {
 		// An ask a restart left pending is taken up again here too (settleAsksLocked), not only when the asks are
 		// read: a phone that only streams lines reads none, and the batches, the end batch too, would wait for it.
-		if fresh, _, err := s.asksRead(e, id); err == nil {
+		if fresh, _, err := s.asksRead(w, id); err == nil {
 			l = fresh
 		}
 	}
@@ -433,7 +438,7 @@ func (s *Recordings) roomFeed(ctx context.Context, e *kb.Engine, id string, l re
 	if at, held := s.roomRole(ctx, w, id, r, now, rd); held {
 		return at
 	}
-	photos, held := s.roomPhotos(ctx, e, id, r, now, queued, withdraw, rd)
+	photos, held := s.roomPhotos(ctx, store, id, r, now, queued, withdraw, rd)
 	if held {
 		return photos // the batch waits for the photo's turn
 	}
@@ -441,7 +446,7 @@ func (s *Recordings) roomFeed(ctx context.Context, e *kb.Engine, id string, l re
 	if len(queued) > 0 || len(withdraw) > 0 {
 		rd = nil // a photo message may have gone: the next send reads the room's row again
 	}
-	artifacts, artHeld := s.roomArtifacts(ctx, e, id, r, now, artQueued, rd)
+	artifacts, artHeld := s.roomArtifacts(ctx, store, id, r, now, artQueued, rd)
 	if artHeld {
 		return artifacts // the batch waits for the shared artifact's turn
 	}
@@ -548,8 +553,8 @@ func roomAskWaiting(l recordingwire.Live) bool {
 // roomEnding ends a ready room at the meeting's end: with the role on, it gets the end batch and turns ended once
 // that turn ends, feedEndWait after the end at the latest (an end batch not delivered by then is dropped); with the
 // role off at once.
-func (s *Recordings) roomEnding(ctx context.Context, e *kb.Engine, id string, l recordingwire.Live, r recordingwire.Recording, now time.Time) time.Time {
-	w := writersOf(e)
+func (s *Recordings) roomEnding(ctx context.Context, store roomStore, id string, l recordingwire.Live, r recordingwire.Recording, now time.Time) time.Time {
+	w := store.writers
 	room := r.Conv.Room
 	if room.EndingAt.IsZero() {
 		if rm, ok := s.roomSet(w, id, func(rm *recordingwire.MeetingRoom) { rm.EndingAt = now }); ok {
@@ -572,7 +577,7 @@ func (s *Recordings) roomEnding(ctx context.Context, e *kb.Engine, id string, l 
 		}
 		return feedEarliest(now.Add(feedBusyPoll), deadline)
 	}
-	next := s.roomFeed(ctx, e, id, l, r, now, true)
+	next := s.roomFeed(ctx, store, id, l, r, now, true)
 	if l2, _, err := w.LiveRead(id); err == nil && l2.EndFed && l2.FedTo == nil {
 		return done() // nothing was ever said to it: no end to tell
 	}

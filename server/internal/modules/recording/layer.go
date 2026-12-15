@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/recordingwire"
 
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -64,6 +65,37 @@ func writersOf(e *kb.Engine) *writers.Writers {
 // Bind the transcript read and writes to the same knowledge base for a live or final pass.
 func transcriptionOf(e *kb.Engine) transcriptionStore {
 	return transcriptionStore{read: kb.RecordingCore(e), writers: writersOf(e), hubTranscript: e.HubTranscript}
+}
+
+const askProjectKind = kb.KindProject
+
+func followupOf(e *kb.Engine) followupStore {
+	return followupStore{
+		writers:     writersOf(e),
+		readMinutes: kb.RecordingCore(e).ReadMinutes,
+		photoTexts:  e.PhotoTexts,
+		segments:    e.Store.RecordingSegments,
+	}
+}
+
+func meetingDocsOf(e *kb.Engine) meetingDocs {
+	return meetingDocs{
+		withoutPrivateProfile: kb.WithoutPrivateProfile,
+		sensitiveDocs: func(yield func(id, url string) bool) {
+			if e == nil || e.Store == nil {
+				return
+			}
+			for _, entry := range e.List(kb.KindDoc, "") {
+				it, ok := e.Store.Item(kb.KindDoc, entry.ID)
+				if !ok || (!it.Sensitive && !kbwire.IsSensitiveCategory(it.Category)) {
+					continue
+				}
+				if !yield(it.ID, it.URL) {
+					return
+				}
+			}
+		},
+	}
 }
 
 func (s *Recordings) FinalPasses(ctx context.Context) { s.finalPasses(ctx) }

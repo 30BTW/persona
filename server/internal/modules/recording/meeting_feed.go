@@ -205,7 +205,8 @@ func (s *Recordings) attendLook(ctx context.Context, id string) time.Time {
 		s.logf("meeting %s: %v", short(id), err)
 		return now.Add(feedRetry)
 	case r.RoomMeeting():
-		return s.roomLook(ctx, e, id, l, r, now) // its own room attends it (meeting_room.go)
+		store := roomStore{writers: w, photoImage: e.PhotoImage, artifactImage: e.ArtifactImage}
+		return s.roomLook(ctx, store, id, l, r, now) // its own room attends it (meeting_room.go)
 	case l.EndFed:
 		return time.Time{} // later changes are stored but feed nothing
 	}

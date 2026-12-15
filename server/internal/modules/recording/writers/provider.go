@@ -289,6 +289,9 @@ func (w *Writers) EarlierMaterial(rawID, query string) ([]EarlierMeeting, error)
 	return w.engine().EarlierMaterial(rawID, query)
 }
 
+// ReadOnly reports whether the store behind these writers was opened read-only.
+func (w *Writers) ReadOnly() bool { return w.core.ReadOnly() }
+
 // HasMinutes: recording id has minutes that can be read.
 func (w *Writers) HasMinutes(id string) bool { return w.store().HasMinutes(id) }
 
