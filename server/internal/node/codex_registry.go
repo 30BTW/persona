@@ -59,8 +59,9 @@ type codexRegistry struct {
 	desktopAsks        map[string]codexSource
 	unknownDesktopAsks map[string]bool
 	remotes            map[string]*codexRemote
-	retries            map[string]codexRetry // server id -> attempts that did not connect (codex_backoff.go)
-	daemonRestarts     map[string]time.Time  // canonical home -> last idle restart attempt, under mu
+	retries            map[string]codexRetry   // server id -> attempts that did not connect (codex_backoff.go)
+	rejects            map[string]*codexReject // endpoint -> refused handshakes not yet logged (codex_reject_log.go)
+	daemonRestarts     map[string]time.Time    // canonical home -> last idle restart attempt, under mu
 	report             func(proto.CodexConfig)
 	// handed: the hub handed this connection the inventory it keeps for the computer (node.configure's codex, every
 	// connection: devices.connected). Until then the registry is a new Node's, without the threads the user joined, the

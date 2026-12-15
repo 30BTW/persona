@@ -296,13 +296,16 @@ func (c *codexRemote) run() {
 		c.n.codices.setRemoteDiag(c.spec.Endpoint, diag)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.ctx, 10*time.Second)
-	socket, resp, err := websocket.Dial(ctx, target, &websocket.DialOptions{HTTPClient: client})
-	cancel()
-	if resp != nil && resp.Body != nil {
-		resp.Body.Close()
-	}
+	socket, status, returned, err := dialCodex(c.ctx, target, client)
 	if err != nil {
+		if status != 0 {
+			c.n.codices.mu.Lock()
+			lines := c.n.codices.noteRejected(c.spec.Endpoint, status, returned)
+			c.n.codices.mu.Unlock()
+			for _, l := range lines {
+				fmt.Fprintf(os.Stderr, "node: %s\n", l)
+			}
+		}
 		diag := codexDiagUnreachable
 		if c.spec.Endpoint == codexControlEndpoint(c.spec.Home) && codexDaemonSocketGone(c.spec.Home) != nil {
 			diag = codexDiagSocketGone
@@ -312,8 +315,11 @@ func (c *codexRemote) run() {
 	}
 	socket.SetReadLimit(64 << 20)
 	c.mu.Lock()
-	c.socket = socket
+	c.socket = socket // before any other wait, so a concurrent close() closes it
 	c.mu.Unlock()
+	c.n.codices.mu.Lock()
+	c.n.codices.noteReached(c.spec.Endpoint) // the handshake was accepted: later refusals start a new count
+	c.n.codices.mu.Unlock()
 	wire := &codexConn{pending: map[int64]chan codexReply{}, ended: c.done}
 	wire.writeMessage = func(b []byte) error {
 		ctx, cancel := context.WithTimeout(c.ctx, 10*time.Second)
@@ -337,7 +343,7 @@ func (c *codexRemote) run() {
 			}
 		}
 	}()
-	ctx, cancel = context.WithTimeout(c.ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(c.ctx, 15*time.Second)
 	var init struct {
 		CodexHome string `json:"codexHome"`
 	}
@@ -1869,4 +1875,24 @@ func (c *codexRemote) message(m codexMessage) {
 func remoteInteractionID(machine, instance, generation, thread string, id json.RawMessage) string {
 	h := sha256.Sum256([]byte(machine + "\x00" + instance + "\x00" + generation + "\x00" + thread + "\x00" + codexRequestKey(id)))
 	return "codex-" + hex.EncodeToString(h[:])
+}
+
+// dialCodex opens the WebSocket to an app-server endpoint through validateCodexEndpoint's target and client. status is
+// the HTTP status of a refused handshake (0 when none came back); returned is when the dial returned, taken before any
+// lock so a refusal is dated when it happened. The client is made per attempt, so its idle connections are closed
+// here: a refused handshake's connection would otherwise sit in that unreachable pool for the life of the process,
+// one per retry (5 s for a WebSocket endpoint, codex_backoff.go).
+func dialCodex(ctx context.Context, target string, client *http.Client) (socket *websocket.Conn, status int, returned time.Time, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	socket, resp, err := websocket.Dial(ctx, target, &websocket.DialOptions{HTTPClient: client})
+	returned = time.Now()
+	cancel()
+	if resp != nil && resp.Body != nil {
+		resp.Body.Close()
+	}
+	client.CloseIdleConnections() // a hijacked (successful) WebSocket is not idle, so it is kept
+	if err != nil && resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+		status = resp.StatusCode
+	}
+	return socket, status, returned, err
 }
