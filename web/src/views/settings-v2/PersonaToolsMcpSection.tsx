@@ -637,7 +637,8 @@ export function PersonaToolsMcpSection({
                                         extension_id: srv.extension_id,
                                         pin_mode: nextMode,
                                       };
-                                  void onSaveMCPServer(update, Boolean(srv.pin_override));
+                                  // The parent reports a failed save; consume only the otherwise-unhandled rejection here.
+                                  void onSaveMCPServer(update, Boolean(srv.pin_override)).catch(() => undefined);
                                 }}
                               />
 

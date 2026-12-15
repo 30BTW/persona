@@ -9,6 +9,7 @@ import { api, ApiError, errorText } from "../../lib/api";
 import { adoptConversation, sendToSession } from "../../lib/outbox";
 import { baseName, sessionTitle, stateOf } from "../../lib/format";
 import { agentDraft, connectorReference, draftWithAgent, isLark, itemKey, itemPath, itemRequest, keepDropped, sendReply, useDroppedChanges, setDone, unsentReplies, type InboxHandoff, type InboxItem } from "../../lib/inbox";
+import { generatedReplies } from "./draft-cache";
 import { conversationChoices, conversationChoicesInMenu, sessionTargetPath, startTarget, storedHandOffTarget, type ConversationChoice, type HandOffTarget } from "../../lib/inbox-handoff";
 import { docChangeKey, docChangeLine, HANDOFF_PRESETS, handOffContext, handOffMessage, keptChanges, openInboxConversation, recordHandOff } from "../../lib/inbox-page";
 import { hasFinePointer } from "../../lib/viewport";
@@ -81,10 +82,10 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
   const key = itemKey(item);
   const agentText = agentDraft(item);
   const [draftMode, setDraftMode] = useState<"quick" | "agent">("quick");
-  const [text, setText] = useState(() => unsentReplies.get(key) ?? agentText ?? "");
+  const [text, setText] = useState(() => unsentReplies.get(key) ?? agentText ?? generatedReplies.get(key) ?? "");
   const [instruction, setInstruction] = useState("");
   // with nothing to show yet it drafts as it opens (below): busy from the first frame, so the text is not offered before it
-  const [loading, setLoading] = useState(() => !unsentReplies.has(key) && !agentText);
+  const [loading, setLoading] = useState(() => !unsentReplies.has(key) && !agentText && !generatedReplies.has(key));
   const [error, setError] = useState("");
   const larkCLI = item.source === "larkcli" && !!item.connector?.can_reply;
   // unticked proposed changes are kept with the text: the item's draft card shows and sends the same
@@ -218,6 +219,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
   // Save as text changes (the draft card shows it): navigation can unmount without onClose, and sendReply owns
   // clearing/restoring on send.
   const keepText = (value: string) => {
+    generatedReplies.delete(key);
     unsentReplies.set(key, value);
     setText(value);
   };
@@ -231,7 +233,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
     disabled: loading || readOnly,
   });
 
-  const load = async (ask: string) => {
+  const load = async (ask: string, automatic = false) => {
     const request = ++generation.current;
     tone.reset();
     setLoading(true);
@@ -239,7 +241,13 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
       const r = await api<{ text?: string }>(`${itemPath(item.id)}/draft`, { method: "POST", json: { instruction: ask }, headers: itemRequest(item) });
       if (request !== generation.current) return;
       tone.reset();
-      keepText(r.text ?? "");
+      const value = r.text ?? "";
+      if (automatic) {
+        generatedReplies.set(key, value);
+        setText(value);
+      } else {
+        keepText(value);
+      }
       setInstruction("");
       setError("");
     } catch (e) {
@@ -249,8 +257,17 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
     }
   };
 
+  // New AI text supersedes only an untouched generation; a real edit or accepted rewrite stays in unsentReplies.
   useEffect(() => {
-    if (!unsentReplies.has(key) && !agentText) void load("");
+    if (!agentText || unsentReplies.has(key)) return;
+    generatedReplies.delete(key);
+    generation.current++;
+    setText(agentText);
+    setLoading(false);
+  }, [key, agentText]);
+
+  useEffect(() => {
+    if (!unsentReplies.has(key) && !agentText && !generatedReplies.has(key)) void load("", true);
     return () => {
       generation.current++;
     };
@@ -305,6 +322,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
 
   const cancel = () => {
     // Like manual mail, Cancel discards; incidental dismissal keeps the reply and the unticked changes.
+    generatedReplies.delete(key);
     unsentReplies.delete(key);
     keepDropped(key, []);
     onClose();
@@ -318,6 +336,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
           if (isSenderInvalidationCode(code)) invalidateInboxSenders(item.id, item.manager);
         }
       : undefined;
+    generatedReplies.delete(key);
     void sendReply(item, text.trim(), kept, undefined, selectedSender, onSendError);
     onClose();
   };

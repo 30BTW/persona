@@ -277,6 +277,10 @@ describe("catalogs", () => {
     }
   });
 
+  it("names Inbox correctly in Simplified Chinese", () => {
+    expect(source["settings-ui-layout"].scene_inbox).toBe("收件箱");
+  });
+
   it("keeps Persona untranslated", () => {
     for (const [ns, cat] of Object.entries(source)) {
       for (const [k, v] of Object.entries(cat)) {

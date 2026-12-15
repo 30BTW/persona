@@ -646,10 +646,11 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
       error={shownProblem("name") ?? (isNew ? launcherNameProblem(f.name) : undefined)} hint={isNew ? t("settings-providerwizard.startup_id_hint") : t("settings-providerwizard.startup_id_fixed")} />
   );
 
+  // A busy save owns the dialog: closing it cannot strand an unanswered create/update or reopen over its result.
   return (
     <Dialog
       open={existing !== null}
-      onClose={onClose}
+      onClose={() => busy || onClose()}
       width={580}
       title={isNew ? t("settings-providerwizard.title_new") : t("settings-providerwizard.title_edit", { name: old ? providerTitle(old) : "" })}
       footer={
@@ -662,7 +663,7 @@ export function ProviderWizard({ existing, onClose, onSaved, draft = null, link 
           </>
         ) : (
           <>
-            <Button tone="quiet" onClick={onClose}>
+            <Button tone="quiet" disabled={busy} onClick={onClose}>
               {t("common.cancel")}
             </Button>
             <span className="flex-1" />

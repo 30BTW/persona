@@ -23,6 +23,11 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
+vi.mock("../../ui/atoms", async (original) => ({
+  ...await original<typeof import("../../ui/atoms")>(),
+  toast: vi.fn(),
+}));
+
 import { initI18n } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { MANAGER_HEADER, setRosterDefault } from "../../lib/manager-choice";
@@ -30,6 +35,7 @@ import { resetSavedPrompts } from "../../lib/saved-prompts";
 import { writeSettingsFocusMode } from "../../lib/settings/focus-mode";
 import { writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { getState, reset } from "../../lib/store";
+import { toast } from "../../ui/atoms";
 import { SettingsV2Shell } from "./SettingsV2Shell";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -97,6 +103,7 @@ function installHubFetch(opts?: {
   onMcpPut?: (body: Record<string, unknown>) => Promise<Response> | Response | undefined;
   onCliCapabilities?: (launcher: string | null, machineId: string | null) => Promise<Response> | Response | undefined;
   onInspect?: (params: URLSearchParams) => Promise<Response> | Response | undefined;
+  extPinOverride?: string;
 }) {
   const requests: { method: string; path: string; manager: string | null; body?: Record<string, unknown> }[] = [];
   let assistantCalls = 0;
@@ -121,6 +128,7 @@ function installHubFetch(opts?: {
       command: "search-mcp",
       enabled: true,
       pin_mode: "default",
+      ...(opts?.extPinOverride ? { pin_override: opts.extPinOverride } : {}),
       env_keys: [],
       has_secrets: false,
     },
@@ -611,6 +619,7 @@ beforeEach(async () => {
     assistant: { manager: "assistant", machine_id: "mac-studio", settings_v2: true },
   });
   await initI18n("en");
+  vi.mocked(toast).mockClear();
   installMockObservers(1052);
 
   appShell = document.createElement("div");
@@ -1226,6 +1235,43 @@ describe("Settings v2 SkillsPage", () => {
         }),
       }),
     );
+  });
+
+  it("reports a failed MCP pin-clear PUT and skips the success-only usage refresh", async () => {
+    const unhandled: Event[] = [];
+    const onUnhandled = (event: Event) => {
+      unhandled.push(event);
+      event.preventDefault();
+    };
+    window.addEventListener("unhandledrejection", onUnhandled);
+    try {
+      const { requests } = installHubFetch({
+        extPinOverride: "pinned",
+        onPinningPut: (body) => body.kind === "mcp_server" ? json({ error: "pin clear failed" }, 500) : undefined,
+      });
+      history.replaceState(null, "", "/settings?tab=skills");
+      await act(async () => {
+        root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+      });
+      await flush();
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="cap-tab-mcp"]')!.click());
+      await flush();
+      const usageCalls = () => requests.filter((r) => r.path.startsWith("/api/v1/assistant/capabilities/usage?")).length;
+      const before = usageCalls();
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-cap-pin-opt="ext-search:folded"]')!.click());
+      await flush();
+
+      expect(toast).toHaveBeenCalledWith(expect.stringContaining("pin clear failed"), "error");
+      expect(requests).toContainEqual(expect.objectContaining({
+        method: "PUT",
+        path: "/api/v1/assistant/capabilities/pinning",
+        body: { kind: "mcp_server", name: "ext-search", mode: "default" },
+      }));
+      expect(usageCalls()).toBe(before);
+      expect(unhandled).toEqual([]);
+    } finally {
+      window.removeEventListener("unhandledrejection", onUnhandled);
+    }
   });
 
   it("renders shared skill pinned summaries and CLI 3 sub-views (Skills / Built-in Tools / Local MCP) with search", async () => {

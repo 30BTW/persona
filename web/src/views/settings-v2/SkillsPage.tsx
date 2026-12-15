@@ -395,7 +395,7 @@ function SkillsPageInner({ manager, onOpenWriteBoundary }: { manager: string; on
         const nextState = await putManagedMCPServer(manager, update);
         setMcpState(nextState);
         if (clearOverride) {
-          await putCapabilityPinning(manager, { kind: "mcp_server", name: update.name, mode: "default" }).catch(() => {});
+          await putCapabilityPinning(manager, { kind: "mcp_server", name: update.name, mode: "default" });
         }
         setUsageTick((n) => n + 1);
       } catch (e) {
