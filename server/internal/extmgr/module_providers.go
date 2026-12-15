@@ -168,11 +168,39 @@ func moduleProviderOn(m modapi.ExtensionModule, rec extension.Record, sw modules
 }
 
 // marketSpec is the spec of market id as the manager keeps it, false when there is none or the markets cannot be
-// read. It reads the markets once (marketsLoad) and takes only the markets' lock, never the registry's with it.
+// read. Every extension tool list may need it to decide the package's Agents tools. Concurrent first reads share one
+// store load, including one that fails and leaves the cache unloaded, instead of serially repeating the same slow I/O.
+// DoChan keeps each caller's own bound even when another caller supplied the shared load's context.
 func (h *Manager) marketSpec(id string) (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), moduleMarketWait)
 	defer cancel()
-	return h.marketSpecFor(ctx, id)
+	ms := h.marketsState()
+	if ms == nil {
+		return "", false
+	}
+	// Do not queue behind the store load before joining its flight: marketsLoad holds this lock during the I/O.
+	if ms.mu.TryLock() {
+		if ms.loaded {
+			state := ms.byID[id]
+			ms.mu.Unlock()
+			if state == nil {
+				return "", false
+			}
+			return state.rec.Spec, true
+		}
+		ms.mu.Unlock()
+	}
+	loading := ms.loading.DoChan("markets", func() (any, error) { return nil, h.marketsLoad(ctx) })
+	select {
+	case <-ctx.Done():
+		return "", false
+	case result := <-loading:
+		if result.Err != nil {
+			return "", false
+		}
+	}
+	market, ok := h.moduleMarket(ctx, id)
+	return market.Spec, ok
 }
 
 func (h *Manager) marketSpecFor(ctx context.Context, id string) (string, bool) {
