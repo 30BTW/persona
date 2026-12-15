@@ -1,7 +1,7 @@
 // The assistant's card renderer (docs/assistant/assistant-views.md), loaded on demand by ui/AssistantCard.tsx only when
 // a reply actually contains a ```persona-view / ```persona-card block or a feed mounts a LiveCard. Keeping this module
 // and its static imports (lib/assistant-view.ts, lib/assistant-html.ts, views/extensions/view-sections-lazy.tsx) out of
-// the cold first screen reduces first-screen bytes without adding anything to IDLE_TIER_BUDGET.
+// the cold first screen reduces first-screen bytes. ViewBody and ExtensionChart still use their registered idle preload.
 import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { assistantView, cardText } from "../lib/assistant-view";
 import { assistantCardSummary, blockKey, blockOf, cardKnown, cardTooLarge, checkCard } from "../lib/assistant-blocks";

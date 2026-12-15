@@ -8,7 +8,7 @@
 // assistant-card-actions.ts, re-exported here, so the first screen's chat can read them without the rest of this file.
 
 import { isObject, openTarget } from "./assistant-card-actions";
-import { KNOWN_ITEMS } from "./extension-ui";
+import { KNOWN_ITEMS } from "./extension-ui-known-items";
 import { isForbiddenProtoKey, SET_ACTION_KEYS_MOST, validateDataModel, validateExprNode } from "./view-expr";
 
 export { cardReply, openTarget, type CardReply, type OpenTarget } from "./assistant-card-actions";

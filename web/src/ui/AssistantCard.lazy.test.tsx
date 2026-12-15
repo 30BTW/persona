@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /// <reference types="node" />
 // AssistantCard.tsx stays a thin first-screen shell: its renderer body (AssistantCardBody.tsx) and heavy static
-// dependencies load on demand when a message renders a card or a feed mounts a LiveCard, outside the idle tier.
+// dependencies load on demand when a message renders a card or a feed mounts a LiveCard.
 import { readFileSync } from "node:fs";
 import { act, useContext } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -48,7 +48,7 @@ const staticImports = (code: string) =>
     .map((m) => m[1]);
 
 describe("AssistantCard thin first-screen shell", () => {
-  it("keeps rendering body and heavy static dependencies off the first screen and outside the idle tier", () => {
+  it("keeps rendering body and heavy static dependencies off the first screen", () => {
     const shell = read("./AssistantCard.tsx");
     const imports = staticImports(shell);
     for (const forbidden of [
@@ -67,6 +67,15 @@ describe("AssistantCard thin first-screen shell", () => {
     expect(shell).toContain('lazyPage(() => import("./AssistantCardBody").then((m) => m.AssistantCardBody))');
     expect(shell).toContain('lazyPage(() => import("./AssistantCardBody").then((m) => m.LiveCardBody))');
     expect(idleImports(shell)).toEqual([]);
+  });
+
+  it("reads known item names through the lightweight module, not the full extension renderer", async () => {
+    const imports = staticImports(read("../lib/assistant-blocks.ts"));
+    expect(imports).toContain("./extension-ui-known-items");
+    expect(imports).not.toContain("./extension-ui");
+    const light = await import("../lib/extension-ui-known-items");
+    const full = await import("../lib/extension-ui");
+    expect(full.KNOWN_ITEMS).toBe(light.KNOWN_ITEMS);
   });
 
   it("preserves exported constants, contexts, and HtmlRuntime default", () => {

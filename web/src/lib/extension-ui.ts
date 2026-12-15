@@ -12,6 +12,7 @@ import { stampedHeaders } from "./manager-choice";
 import type { ScopedAssistantClient } from "./scoped-assistant-api";
 import { extRoot } from "./extension-api";
 import { colorOf } from "./extension-ui-colors";
+import { KNOWN_ITEMS } from "./extension-ui-known-items";
 import { imageLoadable, isImagePath } from "./extension-ui-v6";
 import { readV6 } from "./extension-ui-v6-read";
 import { isHttps, isObject, readAction, readPush } from "./extension-ui-read";
@@ -788,16 +789,7 @@ export function extensionSettingsIntent(url: string, extension: string): Extensi
 // ── reading what the hub sent (UI version 2) ─────────────
 
 /** The item types the web draws; any other is skipped (an extension newer than the web). */
-export const KNOWN_ITEMS: readonly string[] = [
-  "text", "metric", "progress", "row", "button", "link", "field", "divider", "chart", "stat_grid", "segmented",
-  "markdown", "table", "empty", "loading", // UI version 3
-  "header", "breadcrumb", "file_tree", "code", "diff", "comment_thread", "composer", // UI version 4
-  "image", "grid", "carousel", // UI version 6
-  "graph", // UI version 10
-  "scene", // UI version 11
-  "map", // UI version 12
-  "cell_strip", "matrix_grid", "diagram", "formula", "control_bar", // UI version 14
-];
+export { KNOWN_ITEMS } from "./extension-ui-known-items";
 
 /** An item the web can draw: a known type with what it needs to be drawn at all (a chart with points, a grid with stats). */
 function drawable(it: unknown): it is UIItem {

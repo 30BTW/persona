@@ -1,7 +1,7 @@
 // Thin first-screen shell for assistant cards (docs/assistant/assistant-views.md): keeps the exported constants,
 // contexts and openTargetOf in place while deferring the card renderer (ui/AssistantCardBody.tsx) and its static
 // dependencies (lib/assistant-view.ts, lib/assistant-html.ts, lib/assistant-views.ts, lib/extension-ui.ts) off the
-// cold first screen and outside the idle preload tier.
+// cold first screen. ViewBody and ExtensionChart use the idle preload below, while the card body itself loads on intent.
 // Keeps the side-effect import of views/extensions/view-sections-lazy.tsx on the first screen so ViewBody and
 // ExtensionChart stay registered for the idle preload (#3614) and Rollup keeps ExtensionChart out of the admin chunk
 // with zero impact on IDLE_TIER_BUDGET.
