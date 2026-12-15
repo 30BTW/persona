@@ -6,7 +6,7 @@ import { useChatContext } from "./chat-context";
 import { useExpanded } from "./expanded";
 import { useReveal } from "./search-reveal";
 import { ago, clock } from "../../lib/format";
-import { retryable, compactResendKind, CONTEXT_TOO_LONG_CODE, MEDIA_BUDGET_CODE, type APIErrorInfo } from "../../lib/api-errors";
+import { retryable, compactResendKind, CONTEXT_STALLED_CODE, CONTEXT_TOO_LONG_CODE, MEDIA_BUDGET_CODE, type APIErrorInfo } from "../../lib/api-errors";
 import type { RecoveryExhaustedView } from "../../lib/model-fallback";
 import { runAction, turnErrorFix, type TurnFix } from "../../lib/readiness";
 import { wakeSummary } from "../../lib/tasks";
@@ -407,19 +407,22 @@ function UsageLimitLine({ text, onDismiss }: { text: string; onDismiss?: () => v
  *  signed in, a wrong key, a model that is not there) says so instead, with "Fix it" (docs/assistant/onboarding.md 4.4). */
 function APIErrorCard({ info, count, at, onRetry, onEditLastMessage, onCompactAndResend, compactingToResend, fix, turnErrorCode, onDismiss, exhausted }: { info: APIErrorInfo; count: number; at?: string; onRetry?: () => void; onEditLastMessage?: () => void; onCompactAndResend?: () => void; compactingToResend?: boolean; fix?: TurnFix | null; turnErrorCode?: string; onDismiss?: () => void; exhausted?: RecoveryExhaustedView | null }) {
   const compactKind = compactResendKind(info.code, turnErrorCode);
-  const mediaBudgetExceeded = compactKind === MEDIA_BUDGET_CODE;
-  const contextTooLong = compactKind === CONTEXT_TOO_LONG_CODE;
-  // The image card is one plain sentence; context-too-long and media-budget cards explain the safe recovery path.
-  const sub = compactKind
-    ? mediaBudgetExceeded
-      ? t(onCompactAndResend ? "lib-api-errors.media_budget_exceeded_hint" : "lib-api-errors.media_budget_exceeded_new_chat_hint")
-      : contextTooLong
-        ? t("lib-api-errors.context_too_long_hint")
-        : ""
-    : fix ? fix.detail : info.transient === true ? t("chat-lines.api_transient") : info.transient === false ? t("chat-lines.api_permanent") : "";
-  const reason = compactKind
-    ? t(mediaBudgetExceeded ? "lib-api-errors.media_budget_exceeded" : contextTooLong ? "lib-api-errors.context_too_long" : "lib-api-errors.images_too_large")
-    : fix ? fix.title : info.reason || t("chat-lines.reply_failed");
+  const freshContext = compactKind === MEDIA_BUDGET_CODE || compactKind === CONTEXT_STALLED_CODE;
+  let reason = fix ? fix.title : info.reason || t("chat-lines.reply_failed");
+  let sub = fix ? fix.detail : info.transient === true ? t("chat-lines.api_transient") : info.transient === false ? t("chat-lines.api_permanent") : "";
+  if (compactKind === CONTEXT_STALLED_CODE) {
+    reason = t("lib-api-errors.context_stalled");
+    sub = t(onCompactAndResend ? "lib-api-errors.context_stalled_hint" : "lib-api-errors.context_stalled_new_chat_hint");
+  } else if (compactKind === MEDIA_BUDGET_CODE) {
+    reason = t("lib-api-errors.media_budget_exceeded");
+    sub = t(onCompactAndResend ? "lib-api-errors.media_budget_exceeded_hint" : "lib-api-errors.media_budget_exceeded_new_chat_hint");
+  } else if (compactKind === CONTEXT_TOO_LONG_CODE) {
+    reason = t("lib-api-errors.context_too_long");
+    sub = t("lib-api-errors.context_too_long_hint");
+  } else if (compactKind) {
+    reason = t("lib-api-errors.images_too_large");
+    sub = "";
+  }
   // An exhausted recovery chain says why every model failed and when the configured one recovers (#7824). The cause
   // and the reset time stay on the card's face; the tried-model list goes under "Error details" only.
   const exhaustedLines = exhausted
@@ -448,7 +451,7 @@ function APIErrorCard({ info, count, at, onRetry, onEditLastMessage, onCompactAn
           {onCompactAndResend && (
             <Button tone="primary" icon="layers" size="sm" className="touch-hit" busy={compactingToResend} testId="compact-and-resend" onClick={onCompactAndResend}>
               {t(
-                mediaBudgetExceeded
+                freshContext
                   ? (compactingToResend ? "chat-lines.continuing_clean_context" : "chat-lines.continue_clean_context")
                   : (compactingToResend ? "chat-lines.compacting_to_resend" : "chat-lines.compact_and_resend"),
               )}

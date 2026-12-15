@@ -197,6 +197,13 @@ func DeliveryQueuedGap(elapsed, lookGap, maxWait time.Duration) time.Duration {
 	return gap
 }
 
+// HoldForSession keeps supervision out of a stalled context and avoids continuing
+// a request the runtime may still be holding. Recheck on the next session update.
+func HoldForSession(row *proto.Session, supervision, continuation bool) bool {
+	return supervision && row.TurnErrorCode == proto.TurnErrorContextStalled ||
+		continuation && row.Status == proto.StatusBlocked
+}
+
 // DecisionWaiting reports whether a queued relay waits on a decision.
 func DecisionWaiting(tool, state, askAnswerTool, superviseTool, noticeTool string, urgent, standalonePermission bool) bool {
 	switch tool {

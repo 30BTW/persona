@@ -7,7 +7,23 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestHoldForSession(t *testing.T) {
+	row := proto.Session{Status: proto.StatusIdle, TurnErrorCode: proto.TurnErrorContextStalled}
+	if !HoldForSession(&row, true, false) || HoldForSession(&row, false, false) {
+		t.Fatal("a stalled context should hold only supervision")
+	}
+	row.TurnErrorCode = ""
+	if HoldForSession(&row, true, false) {
+		t.Fatal("supervision must resume after recovery")
+	}
+	row.Status = proto.StatusBlocked
+	if !HoldForSession(&row, false, true) || HoldForSession(&row, true, false) {
+		t.Fatal("a blocked request should hold only its continuation")
+	}
+}
 
 func TestRelayRankInWithUrgentPriority(t *testing.T) {
 	if !(RankAnswer < RankDecision && RankDecision < RankUrgentP0 && RankUrgentP0 < RankUrgent &&

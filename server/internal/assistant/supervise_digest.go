@@ -837,8 +837,8 @@ func digestRelayMsg(kept []superviseSignal, now time.Time) relayMsg {
 // directRelayBlocked reports whether msg can't go into conversation to directly now and has to queue instead: c is
 // the node's session for to (listed: it has one).
 func (s *Service) directRelayBlocked(ctx context.Context, machine string, c proto.Session, listed bool, to string, msg relayMsg) bool {
-	return !listed || c.Starting || s.relayReplacing(to) || s.relayHasUnresolvedSupervision(to) ||
-		s.directionClearInProgress(ctx, machine, to) ||
+	return !listed || c.Starting || supervisequeue.HoldForSession(&c, msg.Tool == superviseTool, msg.Continuation) ||
+		s.relayReplacing(to) || s.relayHasUnresolvedSupervision(to) || s.directionClearInProgress(ctx, machine, to) ||
 		!msg.Interject && (c.Status == proto.StatusWorking || s.relayWaits(to, msg))
 }
 

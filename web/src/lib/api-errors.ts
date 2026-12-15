@@ -42,6 +42,9 @@ export const IMAGE_LIMIT_CODE = "images_too_large";
  *  accumulated media files (video, audio, PDF, or images) in a conversation exceeding the 24 MiB inline payload limit. */
 export const MEDIA_BUDGET_CODE = "media_budget_exceeded";
 
+// Only the runtime knows that multiple attempts failed without a reply.
+export const CONTEXT_STALLED_CODE = "context_stalled";
+
 const INLINE_MEDIA_BUDGET_RE =
   /mediaresolve[^.\n]{0,120}(?:inline media budget exceeded|media exceeds limit)|request inline media budget exceeded|inline media budget exceeded/i;
 
@@ -160,11 +163,12 @@ export function contextTooLongError(text?: string | null): boolean {
 }
 
 /** The recovery kind named by the chat line's parsed code or the session's `turn_error_code`, if either names one:
- *  inline media budget exceeded, context too long (#24951), or image limits (#13045). */
+ *  repeated timeouts, inline media budget exceeded, context too long (#24951), or image limits (#13045). */
 export function compactResendKind(
   lineCode?: string | null,
   sessionCode?: string | null,
-): typeof MEDIA_BUDGET_CODE | typeof IMAGE_LIMIT_CODE | typeof CONTEXT_TOO_LONG_CODE | null {
+): typeof CONTEXT_STALLED_CODE | typeof MEDIA_BUDGET_CODE | typeof IMAGE_LIMIT_CODE | typeof CONTEXT_TOO_LONG_CODE | null {
+  if (sessionCode === CONTEXT_STALLED_CODE || lineCode === CONTEXT_STALLED_CODE) return CONTEXT_STALLED_CODE;
   if (lineCode === MEDIA_BUDGET_CODE || sessionCode === MEDIA_BUDGET_CODE) return MEDIA_BUDGET_CODE;
   if (lineCode === CONTEXT_TOO_LONG_CODE || sessionCode === CONTEXT_TOO_LONG_CODE) return CONTEXT_TOO_LONG_CODE;
   if (lineCode === IMAGE_LIMIT_CODE || sessionCode === IMAGE_LIMIT_CODE) return IMAGE_LIMIT_CODE;

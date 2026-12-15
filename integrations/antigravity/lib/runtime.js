@@ -29,7 +29,7 @@ import {
   MAX_SHARED_ADMISSION_WAIT_MS,
   resolveSharedAcpMax,
 } from "./start-gate.js";
-import{createTurnLiveTracker,turnOutputTokensFromSteps,turnRetryFromSteps}from"./live-tps.js";import{createSessionStateStore}from"./session-state.js";import{createSummaryStateStore,isAgentIntroducedHead,isOrcaWorkerHead}from"./summary-db.js";import{createFileVersions}from"./file-versions.js";import{fileMtimeMs,historyMs,scanBrainIds}from"./history.js";import{backgroundRow,backgroundStart,extractBackground}from"./background.js";import{daemonBinary,mcpServers,contextOpening,fileTagPattern}from"./compat.js";import{MCP_SERVER_NAMES,wirePackageName}from"../../runtime-sdk/lib/compat.js";import{createHash,randomBytes}from"node:crypto";import{closeSync,constants,existsSync,lstatSync,mkdirSync,openSync,readdirSync,readFileSync,readSync,realpathSync,statSync,writeFileSync}from"node:fs";import{homedir}from"node:os";import{isAbsolute,basename,join,resolve}from"node:path";import"node:sqlite";import{setTimeout as delay}from"node:timers/promises";import{pathToFileURL}from"node:url";import{createRuntime,installCurrent,interactionId,isPagePrompt,page,RpcError,snippet,summaryOf,verifyPackage}from"../../runtime-sdk/index.js";import{isAssistantDir}from"../../runtime-sdk/lib/identity.js";import{AgyAcpClient,sweepOrphanLaunchDirs}from"./acp.js";import{createCompatProbe,incompatibleError}from"./probe.js";import{readMediaImage}from"./media.js";import{discoverModels,EFFORT_SUFFIX,isOrchestratorModel,mapModels}from"./models.js";import{acpErrorLog,acpModelId,isAuthenticationRequired,isInlineMediaBudgetError,isInterruptedErrorText,nativeErrorStep,streamedErrorInfo}from"./errors.js";import{clearMediaBudget,GUARD_PLUGIN}from"./media-guard.js";import{credentialStampReader}from"./sign-in.js";import{quotaFromUsageCli,usageAccountFromQuota}from"./usage.js";import{API_KEY_METHOD,discoverProviderModels,geminiKeyMode,redactLog}from"./provider.js";import{AgyAcpPool,isNativeOAuthChannel,NativeOAuthRecovery,NATIVE_UNSET,normalizeChannel}from"./pool.js";import{isPolicyDir,parsePolicyVersion,POLICY_DIR_NAME,policyDigest,policyDirOf,policyTemplateKey,readPolicy,readPolicyMeta,removePolicy,splitPolicy,splitPolicyNotes,SUPERVISION_ERROR_CODE,sweepOrphanPolicies,syncPolicy}from"./policy.js";import{buildInboxAgyArgs,GUEST_POLICY_ERROR_CODE,INBOX_ORIGIN,INBOX_PERMISSION_MODES,INBOX_POLICY_ERROR_CODE,isGuestToolAllowed,isInboxKnowledgeReadAllowed,isInboxOwnStepsReadAllowed,isInboxPersonaMcpAllowed,isInboxPersonaMcpEnvelope,isInboxToolPermissionDenied,isIsolatedPersonaMcpSchemaReadAllowed,normalizeGuestPolicy,normalizeInboxPolicy,removeInboxSettings,SAFE_TOKEN_RE,writeGuestSettings,writeInboxSettings}from"./inbox-policy.js";import{HUGE_TRANSCRIPT_READ_BYTES,agyModeToPersona,captureTranscriptCursor,cleanAssistantText,cleanUserText,clearCheckpointIndexes,clearExtOutputSizeCache,completedReply,externalOutputMetaOf,finishTurnDuration,forkReplyPosition,forkStepIndex,getCachedTranscriptSteps,getCheckpointIndex,getTranscriptRawCheckpoints,hasCachedItems,hasCachedTranscript,hydrateExternalSizesAsync,hydrateExternalSizesSync,insertTurnDuration,isCompactCommand,isObservedWake,isUpdateStepsTool,itemWeight,LABEL,LIVE_TOOL_USE_ID,MAX_TRANSCRIPT_CACHE_BYTES,abortErr,beginHighWork,clearPagingBrain,makeWorkCtrl,mapElicitationAnswer,mapElicitationRequest,mapPermissionToolCall,hasExternalOutput,nativeWorking,normalizePriority,personaModeToAgy,pinPagingBrain,promoteWorkCtrl,lookupCachedItem,PREFIX,protectActiveTranscript,protectBrainDir,readCheckpointSliceAsync,readTranscript,readTranscriptAsync,readTranscriptDeltaAsync,readTranscriptDeltaSync,releaseColdTranscriptCaches,rememberObservedWake,RUNTIME,saveCheckpointIndex,captureStepIds,stepWeight,stepsMaxSeq,stepsPrefixMatchesIds,stepsToItems,stepsToItemsAsync,stepsWeightRange,transcriptState,transcriptStateEvidence,transcriptStateFromEvidence,transcriptVersion,touchTranscriptRevision,verifiedTranscriptVersion,workspacePathOf}from"./map.js";const UNKNOWN_MODEL=/\bunknown model\b|\bmodel_not_found\b/i,ACCOUNT_TROUBLE=/\b(?:quota|RESOURCE_EXHAUSTED)\b/i,SIGNED_IN_AGAIN="the Antigravity CLI signed in again",ACCOUNT_TROUBLE_REASON="agy reported a quota or sign-in error",SIGNED_OUT=/\b(?:signed out|logged out|not signed in|not logged in|(?:log|sign)[ -]?in required|please (?:sign|log)[ -]?in|invalid_grant|re-?authenticat\w*|refresh[ _-]?token\b.*\b(?:expired|revoked|invalid)|(?:expired|revoked|invalid) refresh[ _-]?token|revoked\b.*\b(?:log[ -]?in|credentials?))\b/i,AUTO_REFUSAL_NOTICE="agy \u62D2\u7EDD\u4E86 Auto \u6A21\u5F0F\uFF0C\u5DF2\u6539\u7531 Persona \u81EA\u52A8\u6279\u51C6\u6743\u9650\u8BF7\u6C42",AUTO_MODE_REFUSAL=/\bauto(?:\s+mode)?\b.*\b(?:not available|unavailable|unsupported|disabled|not rolled out|sandbox)\b|\b(?:invalid|unknown|unsupported)\s+mode(?:\s*id)?\b/i,AGY_NO_AUTO_MODES=["default","acceptEdits","plan","bypassPermissions"],MODE_NOTICE_STEP="PERSONA_MODE_NOTICE",HISTORY_EPOCH=".persona-history-epoch",STEERED_INPUTS=".persona-steered-inputs",SESSION_MODE=".persona-permission-mode",SESSION_MODEL=".persona-model",PERSONA_DRIVEN=".persona-driven",VALID_MODES=new Set(["default","acceptEdits","plan","auto","bypassPermissions"]),RUNTIME_ID_RE=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/,LAUNCHER_RE=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/,PREFIX_RE=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/,ASSISTANT_FOR_RE=/^[A-Za-z_][A-Za-z0-9_-]*$/,newToken=()=>randomBytes(4).toString("hex");function previewTitle(preview){const line=cleanUserText(preview).split(/\s*\n/)[0];if(/^Content of \S+:$/.test(line)||contextOpening(line))return"";const chars=[...line];return chars.length>60?chars.slice(0,60).join("").trimEnd()+"\u2026":chars.join("")}
+import{createTurnLiveTracker,turnOutputTokensFromSteps,turnRetryFromSteps}from"./live-tps.js";import{createSessionStateStore}from"./session-state.js";import{createSummaryStateStore,isAgentIntroducedHead,isOrcaWorkerHead}from"./summary-db.js";import{createFileVersions}from"./file-versions.js";import{fileMtimeMs,historyMs,scanBrainIds}from"./history.js";import{backgroundRow,backgroundStart,extractBackground}from"./background.js";import{daemonBinary,mcpServers,contextOpening,fileTagPattern}from"./compat.js";import{MCP_SERVER_NAMES,wirePackageName}from"../../runtime-sdk/lib/compat.js";import{createHash,randomBytes}from"node:crypto";import{closeSync,constants,existsSync,lstatSync,mkdirSync,openSync,readdirSync,readFileSync,readSync,realpathSync,statSync,writeFileSync}from"node:fs";import{homedir}from"node:os";import{isAbsolute,basename,join,resolve}from"node:path";import"node:sqlite";import{setTimeout as delay}from"node:timers/promises";import{pathToFileURL}from"node:url";import{createRuntime,installCurrent,interactionId,isPagePrompt,page,RpcError,snippet,summaryOf,verifyPackage}from"../../runtime-sdk/index.js";import{isAssistantDir}from"../../runtime-sdk/lib/identity.js";import{AgyAcpClient,sweepOrphanLaunchDirs}from"./acp.js";import{createCompatProbe,incompatibleError}from"./probe.js";import{readMediaImage}from"./media.js";import{discoverModels,EFFORT_SUFFIX,isOrchestratorModel,mapModels}from"./models.js";import{acpErrorLog,acpModelId,isAuthenticationRequired,isInlineMediaBudgetError,isInterruptedErrorText,nativeErrorStep,streamedErrorInfo}from"./errors.js";import{clearMediaBudget,GUARD_PLUGIN}from"./media-guard.js";import{credentialStampReader}from"./sign-in.js";import{quotaFromUsageCli,usageAccountFromQuota}from"./usage.js";import{API_KEY_METHOD,discoverProviderModels,geminiKeyMode,redactLog}from"./provider.js";import{AgyAcpPool,isNativeOAuthChannel,NativeOAuthRecovery,NATIVE_UNSET,normalizeChannel}from"./pool.js";import{isPolicyDir,parsePolicyVersion,POLICY_DIR_NAME,policyDigest,policyDirOf,policyTemplateKey,readPolicy,readPolicyMeta,removePolicy,splitPolicy,splitPolicyNotes,SUPERVISION_ERROR_CODE,sweepOrphanPolicies,syncPolicy}from"./policy.js";import{buildInboxAgyArgs,GUEST_POLICY_ERROR_CODE,INBOX_ORIGIN,INBOX_PERMISSION_MODES,INBOX_POLICY_ERROR_CODE,isGuestToolAllowed,isInboxKnowledgeReadAllowed,isInboxOwnStepsReadAllowed,isInboxPersonaMcpAllowed,isInboxPersonaMcpEnvelope,isInboxToolPermissionDenied,isIsolatedPersonaMcpSchemaReadAllowed,normalizeGuestPolicy,normalizeInboxPolicy,removeInboxSettings,SAFE_TOKEN_RE,writeGuestSettings,writeInboxSettings}from"./inbox-policy.js";import{HUGE_TRANSCRIPT_READ_BYTES,agyModeToPersona,captureTranscriptCursor,cleanAssistantText,cleanUserText,clearCheckpointIndexes,clearExtOutputSizeCache,completedReply,repeatedStreamTimeout,stalledContextError,externalOutputMetaOf,finishTurnDuration,forkReplyPosition,forkStepIndex,getCachedTranscriptSteps,getCheckpointIndex,getTranscriptRawCheckpoints,hasCachedItems,hasCachedTranscript,hydrateExternalSizesAsync,hydrateExternalSizesSync,insertTurnDuration,isCompactCommand,isObservedWake,isUpdateStepsTool,itemWeight,LABEL,LIVE_TOOL_USE_ID,MAX_TRANSCRIPT_CACHE_BYTES,abortErr,beginHighWork,clearPagingBrain,makeWorkCtrl,mapElicitationAnswer,mapElicitationRequest,mapPermissionToolCall,hasExternalOutput,nativeWorking,normalizePriority,personaModeToAgy,pinPagingBrain,promoteWorkCtrl,lookupCachedItem,PREFIX,protectActiveTranscript,protectBrainDir,readCheckpointSliceAsync,readTranscript,readTranscriptAsync,readTranscriptDeltaAsync,readTranscriptDeltaSync,releaseColdTranscriptCaches,rememberObservedWake,RUNTIME,saveCheckpointIndex,captureStepIds,stepWeight,stepsMaxSeq,stepsPrefixMatchesIds,stepsToItems,stepsToItemsAsync,stepsWeightRange,transcriptState,transcriptStateEvidence,transcriptStateFromEvidence,transcriptVersion,touchTranscriptRevision,verifiedTranscriptVersion,workspacePathOf}from"./map.js";const UNKNOWN_MODEL=/\bunknown model\b|\bmodel_not_found\b/i,ACCOUNT_TROUBLE=/\b(?:quota|RESOURCE_EXHAUSTED)\b/i,SIGNED_IN_AGAIN="the Antigravity CLI signed in again",ACCOUNT_TROUBLE_REASON="agy reported a quota or sign-in error",SIGNED_OUT=/\b(?:signed out|logged out|not signed in|not logged in|(?:log|sign)[ -]?in required|please (?:sign|log)[ -]?in|invalid_grant|re-?authenticat\w*|refresh[ _-]?token\b.*\b(?:expired|revoked|invalid)|(?:expired|revoked|invalid) refresh[ _-]?token|revoked\b.*\b(?:log[ -]?in|credentials?))\b/i,AUTO_REFUSAL_NOTICE="agy \u62D2\u7EDD\u4E86 Auto \u6A21\u5F0F\uFF0C\u5DF2\u6539\u7531 Persona \u81EA\u52A8\u6279\u51C6\u6743\u9650\u8BF7\u6C42",AUTO_MODE_REFUSAL=/\bauto(?:\s+mode)?\b.*\b(?:not available|unavailable|unsupported|disabled|not rolled out|sandbox)\b|\b(?:invalid|unknown|unsupported)\s+mode(?:\s*id)?\b/i,AGY_NO_AUTO_MODES=["default","acceptEdits","plan","bypassPermissions"],MODE_NOTICE_STEP="PERSONA_MODE_NOTICE",HISTORY_EPOCH=".persona-history-epoch",STEERED_INPUTS=".persona-steered-inputs",SESSION_MODE=".persona-permission-mode",SESSION_MODEL=".persona-model",PERSONA_DRIVEN=".persona-driven",VALID_MODES=new Set(["default","acceptEdits","plan","auto","bypassPermissions"]),RUNTIME_ID_RE=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/,LAUNCHER_RE=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/,PREFIX_RE=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/,ASSISTANT_FOR_RE=/^[A-Za-z_][A-Za-z0-9_-]*$/,newToken=()=>randomBytes(4).toString("hex");function previewTitle(preview){const line=cleanUserText(preview).split(/\s*\n/)[0];if(/^Content of \S+:$/.test(line)||contextOpening(line))return"";const chars=[...line];return chars.length>60?chars.slice(0,60).join("").trimEnd()+"\u2026":chars.join("")}
 // A person's Stop is acknowledged once agy took the cancel, not when the turn finishes: the app unlocks at once and the
 // next status push settles the row. Programmatic callers (agent_interrupt, session.close, recovery) keep the full wait.
 const INTERACTIVE_INTERRUPT_SETTLE_MS = 450;
@@ -1197,7 +1197,7 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     return true;
   }
   function pollForegroundTurn(rawId, pid, turn, acp, exported, now) {
-    const native = activeTurns.get(pid).nativePrompt;
+    const runner = activeTurns.get(pid), native = runner.nativePrompt;
     if (turn.cancelled) {
       if (now >= turn.cancelDeadline) {
         turn.cancelUnconfirmed = true;
@@ -1208,12 +1208,15 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     if (permissionAsks.get(rawId)?.size || rewinding.has(pid) || turn.bgSettledIndex !== undefined) return;
     const verdict = work.foreground(acp, rawId, turn, exported, now, readConversationStates,
       () => backgroundTasks(rawId, exported.steps));
-    if (!verdict) return;
+    const stalled = verdict?.kind === "unknown" && turn.previousDeadline ||
+      exported.branch === turn.exportBranch && repeatedStreamTimeout(exported.steps, turn.exportedBaseMax);
+    if (!verdict && !stalled) return;
     turn.live?.end();
-    if (verdict.kind === "done") {
+    if (verdict?.kind === "done") {
       const completion = verdict.reply;
       rememberForeground(rawId, completion);
       turn.bgSettledIndex = completion.index;
+      turn.previousDeadline = false;
       turn.yielded = false;
       promptFailures.delete(rawId);
       turn.streamingText = completion.replyText;
@@ -1222,15 +1225,17 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     } else {
       turn.yielded = true;
       rt.streamEnd(pid);
-      if (verdict.kind === "unknown") {
+      if (stalled || verdict.kind === "unknown") {
         markStaleWorking(rawId);
-        promptFailures.set(rawId, { input: inputKey(rawId, exported), fields: {
+        promptFailures.set(rawId, { input: inputKey(rawId, exported), deadlineIndex: maxStepIndex(exported.steps), fields: {
           turn_error: unknownOutcomeText(),
           turn_error_kind: "user", turn_error_after_work: promptWork(turn, []),
+          ...stalled && stalledContextError,
         } });
+        if (stalled) runner.parkQueue = turn.failed = true;
       }
     }
-    native.settle();
+    native.settle(!runner.parkQueue);
     rt.sessionsChanged(0);
   }
   function sessionBackground(rawId, steps, native, status) {
@@ -4099,6 +4104,9 @@ function prepareLiveTurn(rawId, turn) {
   const baseRaw = readTranscript(brainDirOf(rawId), true);
   const base = exportedTranscriptOf(rawId, baseRaw);
   const curMax = maxStepIndex(base.steps);
+  const previous = promptFailures.get(rawId);
+  turn.previousDeadline = previous?.deadlineIndex !== undefined && previous.input === inputKey(rawId, base) &&
+    !completedReply(lastRelevantStep(base.steps, previous.deadlineIndex) ?? {});
   const pending = unexportedTurns.get(rawId);
   const priorPending = pending && !pendingReplaced(pending, base.steps, curMax) ? pending.steps : [];
   const baseMax = maxStepIndex([...base.steps, ...priorPending]);
@@ -4263,6 +4271,7 @@ async function runQueue(rawId, pid, runner, entry) {
         break;
       }
       if (abandoned()) break;
+      if (queueHead(pid) && repeatedStreamTimeout(exportedTranscriptOf(rawId).steps, runner.turn?.exportedBaseMax)) break;
       syncTranscriptAppend(rawId);
       const done = runner.turn;
       let followUp;
@@ -4415,8 +4424,8 @@ prepared||(earlyPrepared||startLive(),turn.pollTimer=setInterval(() => {
     const probe = !turn.yielded && phase;
     const delta = !probe && turn.liveSteps.length && pollTurnExportDeltaSync(rawId, turn);
     const candidate = due && delta && lastRelevantStep(delta.steps, turn.exportedBaseMax);
-    const verifyReply = candidate && completedReply(candidate);
-    const snapshot = delta && !verifyReply ? { exported: { steps: delta.steps, branch: turn.exportBranch } } : readTurnExport(rawId);
+    const verifyTail = candidate && (completedReply(candidate) || candidate.type === "ERROR_MESSAGE");
+    const snapshot = delta && !verifyTail ? { exported: { steps: delta.steps, branch: turn.exportBranch } } : readTurnExport(rawId);
     const { steps } = snapshot.exported;
     calibrateTurnLive(rawId, turn, snapshot.exported);
     syncLiveWake(rawId, pid, turn, false, snapshot, snapshot.raw ? 0 : turn.exportBaseInputs);

@@ -242,3 +242,14 @@ func TestMediaBudgetExceededClassification(t *testing.T) {
 		t.Fatal("PermanentUserError(media_budget_exceeded) = false, want true")
 	}
 }
+
+func TestContextStalledRequiresRuntimeEvidence(t *testing.T) {
+	row := proto.Session{TurnError: "API error (attempt 1): request failed: stream idle timeout (10m0s): context deadline exceeded"}
+	if SessionTurnErrorCode(row) == proto.TurnErrorContextStalled {
+		t.Fatal("a single timeout stalled the conversation")
+	}
+	row.TurnErrorCode, row.TurnErrorKind = proto.TurnErrorContextStalled, proto.TurnErrorUser
+	if SessionTurnErrorCode(row) != proto.TurnErrorContextStalled || TurnErrorTransient(row) {
+		t.Fatal("a stalled conversation must keep its recovery code and stop automatic retries")
+	}
+}

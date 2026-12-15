@@ -238,6 +238,66 @@ function shellStart(fx, stepIndex, task, bytes = '', daemon = false) {
   return log
 }
 
+test('two ten-minute idle timeouts release the turn without feeding queued work to the stalled prompt (#31201)', async (t) => {
+  const fx = await startHeldPrompt(t)
+  const timeout = step_index => ({ step_index, type: 'ERROR_MESSAGE', status: 'DONE',
+    error: 'API error (attempt 1): request failed: stream idle timeout (10m0s): context deadline exceeded' })
+  fx.exportSteps(input(2), timeout(3), timeout(4))
+  assert.equal((await fx.send('pending follow-up')).queued, true)
+  fx.poll(FOREGROUND_LIMIT_MS)
+  await until('the stalled conversation offers recovery', () => fx.row()?.turn_error_code === 'context_stalled')
+  assert.equal(fx.row().turn_error_kind, 'user')
+  assert.equal(fx.row().status, 'idle')
+  assert.equal(fx.receipt(), '')
+  assert.deepEqual((await fx.node.peer.call('session.queue.edit', { session_id: SESSION, keep: [] })).queue, ['pending follow-up'])
+  assert.equal(fx.calls().filter(method => method === 'session/prompt').length, 1)
+  assert.ok(!fx.calls().includes('session/cancel'))
+})
+
+test('a retry can time out after the foreground was already released (#31201)', async (t) => {
+  const fx = await startHeldPrompt(t)
+  const error = { type: 'ERROR_MESSAGE', status: 'DONE', error: 'API error (attempt 1): request failed: stream idle timeout (10m0s)' }
+  fx.exportSteps(input(2), { ...error, step_index: 3 })
+  fx.poll(FOREGROUND_LIMIT_MS)
+  await until('first deadline', () => fx.row()?.turn_error === unknownOutcomeText())
+  assert.equal(fx.row().turn_error_code, undefined)
+  fx.exportSteps({ ...error, step_index: 4, error: error.error.replace('attempt 1', 'attempt 2') })
+  fx.poll(4 * 60_000)
+  await until('the second timeout ends the retry', () => fx.row()?.turn_error_code === 'context_stalled')
+  assert.equal(fx.calls().filter(method => method === 'session/prompt').length, 1)
+})
+
+test('a second foreground deadline without a confirmed reply offers a fresh context (#31201)', async (t) => {
+  const fx = await startHeldPrompt(t)
+  fx.exportSteps(input(2))
+  fx.poll(FOREGROUND_LIMIT_MS)
+  await until('first deadline', () => fx.row()?.turn_error === unknownOutcomeText())
+  assert.equal(fx.row().turn_error_code, undefined)
+  fx.poll(FOREGROUND_LIMIT_MS)
+  assert.equal(fx.row().turn_error_code, undefined, 'polling one expired request is not a second failure')
+  await fx.send('try again')
+  await until('second prompt', () => fx.calls().filter(method => method === 'session/prompt').length === 2)
+  fx.exportSteps(input(3, 'try again'))
+  fx.poll(FOREGROUND_LIMIT_MS)
+  await until('second deadline', () => fx.row()?.turn_error_code === 'context_stalled')
+  assert.equal(fx.row().turn_error_kind, 'user')
+  assert.equal(fx.receipt(), '')
+})
+
+test('a late reply separates two foreground deadlines on the same session (#31201)', async (t) => {
+  const fx = await startHeldPrompt(t)
+  fx.exportSteps(input(2))
+  fx.poll(FOREGROUND_LIMIT_MS)
+  await until('first deadline', () => fx.row()?.turn_error === unknownOutcomeText())
+  fx.exportSteps(reply(3))
+  await fx.send('next question')
+  await until('next prompt', () => fx.calls().filter(method => method === 'session/prompt').length === 2)
+  fx.exportSteps(input(4, 'next question'))
+  fx.poll(FOREGROUND_LIMIT_MS)
+  await until('another unknown outcome', () => fx.row()?.turn_error === unknownOutcomeText() && fx.row()?.status === 'idle')
+  assert.equal(fx.row().turn_error_code, undefined)
+})
+
 test('112 identical silent-shell observations release the foreground at 16 minutes without a cancel', async (t) => {
   const logs = []
   const fx = await startHeldPrompt(t, { probe: PROBE_MS, log: line => logs.push(line) })

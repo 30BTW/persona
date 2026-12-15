@@ -123,6 +123,10 @@ func SessionTurnErrorCode(c proto.Session) string {
 			return proto.TurnErrorModelFallbackUnavailable
 		}
 	}
+	// Only the runtime can distinguish repeated timeouts from a single slow request.
+	if c.TurnErrorCode == proto.TurnErrorContextStalled && c.TurnErrorKind == proto.TurnErrorUser {
+		return c.TurnErrorCode
+	}
 	// Preserve the runtime's own runtime_step_desync (#18239): its words match no other code.
 	if code == "" && RuntimeStepDesync(c) {
 		return proto.TurnErrorRuntimeStepDesync
@@ -162,7 +166,7 @@ func SignedOut(c proto.Session) bool {
 // agent's record says so).
 func UserTurnError(code string) bool {
 	switch code {
-	case proto.TurnErrorNotLoggedIn, proto.TurnErrorAuthFailed, proto.TurnErrorModelRoute, proto.TurnErrorModelFallbackUnavailable, proto.TurnErrorImagesTooLarge, proto.TurnErrorMediaBudgetExceeded, proto.TurnErrorContextTooLong:
+	case proto.TurnErrorNotLoggedIn, proto.TurnErrorAuthFailed, proto.TurnErrorModelRoute, proto.TurnErrorModelFallbackUnavailable, proto.TurnErrorImagesTooLarge, proto.TurnErrorMediaBudgetExceeded, proto.TurnErrorContextStalled, proto.TurnErrorContextTooLong:
 		return true
 	}
 	return false

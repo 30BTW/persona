@@ -607,6 +607,8 @@ const (
 	// in-place /compact context summarization fail with the same budget error; recovery moves to a clean context with a
 	// text-only handoff without mutating the original native transcript.
 	TurnErrorMediaBudgetExceeded = "media_budget_exceeded"
+	// TurnErrorContextStalled marks repeated timeouts without a confirmed reply in this segment.
+	TurnErrorContextStalled = "context_stalled"
 	// TurnErrorContextTooLong: the conversation's input (prompt, messages or tool history) exceeds the model or
 	// gateway's context-length ceiling, including gateway forms such as "prompt length <N> exceeds max length <M>"
 	// (#24951). Compacting the conversation or starting a new one is the recovery; the node also heals a trailing

@@ -789,13 +789,29 @@ describe("context-too-long Compact and send again (#24951)", () => {
   });
 });
 
-describe("inline media budget exceeded lossless clean-context recovery (#32515)", () => {
+describe("clean-context recovery for stalled or oversized conversations", () => {
   const MEDIA_BUDGET = "resolving message[261] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824";
   const TITLE = "这个对话里的视频、图片或附件总量超出了模型单次请求上限。";
   const clickRecovery = async (btn: HTMLButtonElement) => {
     await act(async () => { btn.click(); await Promise.resolve(); });
     await flush();
   };
+
+  it.each([true, false])("rotates a stalled conversation without replaying uncertain work (exported error %s)", async (exported) => {
+    captured.features = ["assistant_compact", "assistant_segments"];
+    const raw = exported ? "API Error: API error (attempt 2): request failed: stream idle timeout (10m0s)" : "Result unconfirmed.";
+    captured.session = { ...IDLE, assistant: true, agent: "agy", turn_error: raw, turn_error_kind: "user", turn_error_code: "context_stalled" };
+    transcript.items = [msg("u1", 1, "user", "Send the report")];
+    if (exported) transcript.items.push(msg("e1", 2, "assistant", raw));
+    await draw(true);
+    expect(banner()!.textContent).toContain("这段对话已连续超时");
+    expect(button(banner(), "重试")).toBeUndefined();
+    await clickRecovery(banner()!.querySelector<HTMLButtonElement>('[data-testid="compact-and-resend"]')!);
+    expect(switchCalls).toHaveLength(1);
+    expect(switchCalls[0].body.fresh_segment).toBe(true);
+    expect(compactCalls).toEqual([]);
+    expect(bodies).toEqual([]);
+  });
 
   it("rotates to a fresh clean segment and resends a plain-text follow-up without calling /compact", async () => {
     captured.features = ["assistant_compact", "assistant_segments"];

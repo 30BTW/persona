@@ -844,3 +844,18 @@ func TestTrailingCompletedToolTurnsAndMediaBudgetHandoffFiltering(t *testing.T) 
 		}
 	}
 }
+
+func TestStalledContextHandoffKeepsWorkWithoutTimeoutNoise(t *testing.T) {
+	const timeout = "API Error: API error (attempt 1): request failed: stream idle timeout (10m0s): context deadline exceeded"
+	items := []proto.Item{
+		{Role: "user", Kind: proto.KindText, Text: "Check the report"},
+		{Role: "assistant", Kind: proto.KindToolResult, Text: "Report saved"},
+		{Role: "assistant", Kind: proto.KindText, Text: timeout},
+	}
+	tail, _ := TrailingCompletedToolTurns(items)
+	summary, _ := SummaryTurns(items, 4096)
+	if !NeedsTrailingToolHandoff(proto.Session{TurnErrorCode: proto.TurnErrorContextStalled}) ||
+		len(tail) != 1 || tail[0].Text != "Report saved" || len(summary) != 2 {
+		t.Fatalf("tail = %+v, summary = %+v", tail, summary)
+	}
+}

@@ -9,7 +9,7 @@
 //   dropping attachments or degrading to a generic prompt.
 // - Sessions that do not support compaction (Codex, Antigravity Desktop, other runtimes, external hosts, botmux,
 //   offline, read-only, or hubs without `assistant_compact`) are not offered a broken action.
-import { compactResendKind, IMAGE_LIMIT_CODE, MEDIA_BUDGET_CODE, isRetryText } from "./api-errors";
+import { compactResendKind, CONTEXT_STALLED_CODE, IMAGE_LIMIT_CODE, MEDIA_BUDGET_CODE, isRetryText } from "./api-errors";
 import { replaceContextBlocks } from "./compatibility";
 import { isAgyCompanion } from "./composer-commands";
 import { sessionCan, activityOf } from "./format";
@@ -88,10 +88,8 @@ export function compactResendSupport(session: Session | undefined, opts: Compact
   }
   if (!sessionCan(session, "send")) return { supported: false, mode: null };
   const isAssistant = Boolean(opts.assistant || session.assistant);
-  if (opts.errorKind === MEDIA_BUDGET_CODE) {
-    // When inline media exceeds Antigravity's 24 MiB request limit, native `/compact` fails in the same
-    // pre-invocation media resolution step; recover by rotating an Assistant conversation to a clean segment
-    // with a text-only handoff (without mutating the old transcript).
+  if (opts.errorKind === MEDIA_BUDGET_CODE || opts.errorKind === CONTEXT_STALLED_CODE) {
+    // In-place compaction would ask the same stalled or oversized context for another reply.
     if (isAssistant && opts.hubSupportsAssistantSegments) {
       return { supported: true, mode: "assistant-fresh-segment" };
     }

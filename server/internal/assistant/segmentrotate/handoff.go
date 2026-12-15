@@ -240,6 +240,11 @@ func BoundWorkflowProtocols(raw string) string {
 	return clean
 }
 
+func handoffError(role, text string) bool {
+	return assistantwire.InlineMediaBudgetErrorText(text) ||
+		role == "assistant" && strings.HasPrefix(text, "API Error:") && strings.Contains(text, "stream idle timeout (10m0s)")
+}
+
 // HandoffTurnFromItem converts one transcript proto.Item into a bounded prompts.HandoffTurn for segment summary input.
 func HandoffTurnFromItem(item proto.Item) (prompts.HandoffTurn, bool, bool) {
 	switch item.Kind {
@@ -251,7 +256,7 @@ func HandoffTurnFromItem(item proto.Item) (prompts.HandoffTurn, bool, bool) {
 			return prompts.HandoffTurn{}, false, true
 		}
 		text := strings.TrimSpace(transcript.StripInjected(item.Text))
-		if text == "" || assistantwire.InlineMediaBudgetErrorText(text) {
+		if text == "" || handoffError(item.Role, text) {
 			return prompts.HandoffTurn{}, false, false
 		}
 		return prompts.HandoffTurn{Role: item.Role, Text: text}, true, false
@@ -295,7 +300,7 @@ func HandoffTurnFromItem(item proto.Item) (prompts.HandoffTurn, bool, bool) {
 // to carry completed tool outputs after an interrupted/media-budget-failed turn.
 func NeedsTrailingToolHandoff(row proto.Session) bool {
 	return row.TurnErrorAfterWork ||
-		row.TurnErrorCode == proto.TurnErrorMediaBudgetExceeded ||
+		row.TurnErrorCode == proto.TurnErrorMediaBudgetExceeded || row.TurnErrorCode == proto.TurnErrorContextStalled ||
 		assistantwire.InlineMediaBudgetErrorText(row.TurnError)
 }
 
@@ -315,7 +320,7 @@ func TrailingCompletedToolTurns(items []proto.Item) ([]prompts.HandoffTurn, bool
 			if it.Role == "user" {
 				break
 			}
-			if it.Role == "assistant" && !assistantwire.InlineMediaBudgetErrorText(it.Text) && strings.TrimSpace(it.Text) != "" {
+			if it.Role == "assistant" && !handoffError(it.Role, it.Text) && strings.TrimSpace(it.Text) != "" {
 				break
 			}
 			continue
@@ -464,7 +469,7 @@ func BoundHandoff(fromLauncher, fromModel, summary string, recent []prompts.Hand
 		cleaned := make([]prompts.HandoffTurn, 0, len(recent))
 		for _, t := range recent {
 			text := SanitizeText(t.Text)
-			if text == "" || assistantwire.InlineMediaBudgetErrorText(text) {
+			if text == "" || handoffError(t.Role, text) {
 				continue
 			}
 			if len(text) > RecentTurnMaxBytes {

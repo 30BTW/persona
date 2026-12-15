@@ -46,14 +46,23 @@ func TestImageLimitReadinessDoesNotBlock(t *testing.T) {
 }
 
 func TestMediaBudgetExceededReadinessDoesNotBlock(t *testing.T) {
-	if Blocks(ReadinessStep{State: StepProblem, Code: proto.TurnErrorMediaBudgetExceeded}) {
-		t.Fatal("media_budget_exceeded must not hold the main conversation in setup mode")
+	checkChatRecovery(t, proto.TurnErrorMediaBudgetExceeded)
+}
+
+func TestContextStalledReadinessDoesNotBlock(t *testing.T) {
+	checkChatRecovery(t, proto.TurnErrorContextStalled)
+}
+
+func checkChatRecovery(t *testing.T, code string) {
+	t.Helper()
+	if Blocks(ReadinessStep{State: StepProblem, Code: code}) {
+		t.Fatalf("%s must not hold the main conversation in setup mode", code)
 	}
 	s := New(nil)
 	titles := map[string]bool{}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		st := s.readinessStep(lang, StepModel, StepProblem, proto.TurnErrorMediaBudgetExceeded, "mac", "agy", "")
-		if st.Title == "" || strings.Contains(st.Title, "media_budget_exceeded") || st.Detail == "" || strings.Contains(st.Detail, "media_budget_exceeded") {
+		st := s.readinessStep(lang, StepModel, StepProblem, code, "mac", "agy", "")
+		if st.Title == "" || strings.Contains(st.Title, code) || st.Detail == "" || strings.Contains(st.Detail, code) {
 			t.Errorf("%s: missing localization: %q / %q", lang, st.Title, st.Detail)
 		}
 		if st.Action != nil {

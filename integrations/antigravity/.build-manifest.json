@@ -40,9 +40,9 @@
       "outSha256": "10a242b57a79b6c0a6979f85c02d79d20cb0affa239c2dc21d674dc06d8e29e1"
     },
     "src/media-guard.js": {
-      "srcSha256": "75228a54604698d93f807997098e8b77d712b3612155ad502656009879d9271a",
+      "srcSha256": "4b0a46b92a452924fd5226f03a7b997458f996ee09c8e314b9a1aea58c81f934",
       "out": "lib/media-guard.js",
-      "outSha256": "5ce8489a8d89921f4faaf34ecfb2336de220b34c9de6e5f26bbb7d0e564b107f"
+      "outSha256": "5eee2b1f00fe78ace01b63e19653688379f07151c391a5646bc0680a17d25c62"
     },
     "src/media.ts": {
       "srcSha256": "9a126805e4c7595227baf140196ba1ac5c4002ca02e7398e4ecf16689f5f4597",

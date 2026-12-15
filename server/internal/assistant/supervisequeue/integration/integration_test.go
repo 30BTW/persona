@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
@@ -547,6 +548,34 @@ func (s acceptanceUnavailableStore) Setting(ctx context.Context, key string, out
 		return false, errors.New("acceptance temporarily unavailable")
 	}
 	return s.backlogStore.Setting(ctx, key, out)
+}
+
+func TestStalledContextHoldsSupervisionUntilRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := newBacklogStore(false)
+		const id = "lead-conv"
+		st.seedSetting("assistant.settings", map[string]any{"machine_id": "server", "main": id})
+		st.seedSetting(relaySettingKey, map[string]any{
+			"queue": map[string][]map[string]any{id: {{
+				"from": "supervise", "tool": "supervise", "text": "Check progress", "at": time.Now().UTC(),
+			}}},
+		})
+		svc, hub := newBacklogService(st, proto.Session{SessionID: id, MachineID: "server", Assistant: true,
+			Status: proto.StatusIdle, TurnErrorCode: proto.TurnErrorContextStalled, TurnErrorKind: proto.TurnErrorUser})
+		refresh := func() {
+			svc.SessionsChanged(t.Context(), assistant.DeviceSessions{MachineID: "server", Sessions: hub.sessions})
+			synctest.Wait()
+		}
+		refresh()
+		if queueLenFor(st, id) != 1 || len(hub.snapshotSends()) != 0 {
+			t.Fatal("the queued digest must wait for recovery")
+		}
+		hub.sessions[0].TurnErrorCode, hub.sessions[0].TurnErrorKind = "", ""
+		refresh()
+		if queueLenFor(st, id) != 0 || len(hub.snapshotSends()) != 1 {
+			t.Fatal("the recovered conversation must receive the queued digest once")
+		}
+	})
 }
 
 func TestServiceBacklogRetryingSiblingDoesNotHoldValidHead(t *testing.T) {

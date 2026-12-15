@@ -458,7 +458,10 @@ test('cumulative per-conversation image budget enforces count and byte caps, iso
   const bigJpg = Buffer.concat([jpeg.subarray(0, jpeg.length - 2), Buffer.alloc(600, 0x11), Buffer.from([0xff, 0xd9])])
   const bigFile = join(dir, 'big.jpg')
   writeFileSync(bigFile, bigJpg)
-  const overBytes = decide({ conversationId: convA, toolCall: { name: 'read_file', args: { Path: bigFile } } }, state, undefined, { maxImages: 8, maxBytes: 500 })
+  let inspected = 0
+  const overBytes = decide({ conversationId: convA, toolCall: { name: 'read_file', args: { Path: bigFile } } }, state,
+    (...args) => { const n = readSync(...args); inspected += n; return n }, { maxImages: 8, maxBytes: 500 })
+  assert.equal(inspected, 12, 'an image larger than the entire budget needs only a header check')
   assert.equal(overBytes.decision, 'deny')
   assert.match(overBytes.reason, /image payload budget/)
 
@@ -485,6 +488,56 @@ test('cumulative per-conversation image budget enforces count and byte caps, iso
   assert.match(hugeRes.reason, /image payload budget/)
   assert.equal(MEDIA_BUDGET_DEFAULTS.maxImages, 8)
   assert.equal(MEDIA_BUDGET_DEFAULTS.maxBytes, 6 << 20)
+})
+
+test('three batches of valid JPEGs share the byte limit across read_file and view_file (#31201)', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-image-batches-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'photo.jpg')
+  const conversationId = '11111111-2222-4333-8444-555555555555'
+  const read = name => decide({ conversationId, toolCall: { name, args: { Path: file } } }, dir, undefined, { env: {} })
+  const photo = size => writeFileSync(file, Buffer.concat([jpeg.subarray(0, -2), Buffer.alloc(size - jpeg.length), jpeg.subarray(-2)]))
+  photo(900 * 1024)
+  const batch = (n, name) => Array.from({ length: n }, () => read(name).decision)
+  assert.deepEqual(batch(3, 'read_file'), ['ask', 'ask', 'ask'])
+  assert.deepEqual(batch(5, 'view_file'), ['ask', 'ask', 'ask', 'deny', 'deny'])
+  assert.deepEqual(batch(6, 'read_file'), Array(6).fill('deny'))
+  // Six full-size images fit. Rejected reads leave exactly enough room for the smaller seventh.
+  photo(MEDIA_BUDGET_DEFAULTS.maxBytes - 6 * 900 * 1024)
+  assert.equal(read('read_file').decision, 'ask')
+  photo(jpeg.length)
+  assert.equal(read('read_file').decision, 'deny')
+})
+
+test('a busy budget never admits an uncounted image or loses the current reservation (#31201)', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-image-lock-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'photo.jpg')
+  writeFileSync(file, jpeg)
+  const conversationId = '11111111-2222-4333-8444-555555555555'
+  const lock = join(dir, conversationId + '.budget.lock')
+  writeFileSync(lock, '')
+  const read = () => decide({ conversationId, toolCall: { name: 'read_file', args: { Path: file } } }, dir, undefined, { maxImages: 1 })
+  assert.equal(read().decision, 'deny')
+  assert.ok(existsSync(lock))
+  rmSync(lock)
+  assert.equal(read().decision, 'ask')
+  assert.equal(read().decision, 'deny')
+})
+
+test('an unreadable reservation cannot reset the image budget (#31201)', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-image-budget-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'photo.jpg')
+  const conversationId = '11111111-2222-4333-8444-555555555555'
+  const budget = join(dir, conversationId + '.budget')
+  writeFileSync(file, jpeg)
+  writeFileSync(budget, '2 ')
+  const read = () => decide({ conversationId, toolCall: { name: 'read_file', args: { Path: file } } }, dir)
+  assert.equal(read().decision, 'deny')
+  assert.equal(readFileSync(budget, 'utf8'), '2 ')
+  clearMediaBudget(dir, conversationId)
+  assert.equal(read().decision, 'ask')
 })
 
 test('parallel media-guard hooks serialize per-conversation image budget enforcement without races (#31201)', async (t) => {
