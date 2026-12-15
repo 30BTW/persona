@@ -413,6 +413,7 @@ go server/internal/assistant/sessionspatch core
 go server/internal/assistant/settingcard core
 go server/internal/assistant/settings core
 go server/internal/assistant/settings/integration core
+go server/internal/assistant/settingsmeta core
 go server/internal/assistant/sharedelegation core
 go server/internal/assistant/sharedresources core
 go server/internal/assistant/sidebar core
