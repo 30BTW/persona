@@ -88,6 +88,7 @@ internal object PhoneToolCatalog {
     private fun integer(description: String, min: Int, max: Int) = buildJsonObject {
         put("type", "integer"); put("description", description); put("minimum", min); put("maximum", max)
     }
+    private fun number(description: String) = buildJsonObject { put("type", "number"); put("description", description) }
     private fun boolean(description: String) = buildJsonObject { put("type", "boolean"); put("description", description) }
     private fun array(description: String, items: JsonObject) = buildJsonObject {
         put("type", "array"); put("description", description); put("items", items)
@@ -210,6 +211,38 @@ internal object PhoneToolCatalog {
                 "timezone and the timestamp of the fix (ISO 8601). Waits at most 15 seconds for a fix. Only call this when " +
                 "the user asks something that needs their location.",
             PhoneSource.Location, foreground = true),
+        // Places from the phone's geocoder and directions handed to the maps app (MapsTool.kt); iOS uses MapKit.
+        tool("phone_location_search",
+            "Find a place by name or address (an office building, a street address, a shop) and return candidates with " +
+                "name, address, latitude and longitude, nearest to the phone first when its location is known. Use it " +
+                "to get the coordinates of a place the user names, then confirm the right one with the user.",
+            PhoneSource.Location, mapOf(
+                "query" to string("Name or address to look for."),
+                "limit" to integer("Maximum number of places, default 5, max 10.", 1, 10),
+            ), listOf("query")),
+        tool("phone_maps_search_nearby",
+            "Search places near the user (or near the latitude / longitude given), such as \"quiet cafe\" or " +
+                "\"pharmacy\", with Apple Maps. Returns each place's name, address, latitude, longitude, distance in " +
+                "meters from the search center, category, phone and website, nearest first, and the source. Apple Maps " +
+                "does not give opening hours to apps: say so instead of guessing. Use phone_maps_navigate to hand one " +
+                "to Maps.",
+            PhoneSource.Location, mapOf(
+                "query" to string("What to look for, e.g. quiet cafe."),
+                "latitude" to number("Search center latitude. Default: the phone's current location."),
+                "longitude" to number("Search center longitude. Default: the phone's current location."),
+                "radius_meters" to integer("How far around the center to look, default 1500, 100–50000.", 100, 50_000),
+                "limit" to integer("Maximum number of places, default 8, max 20.", 1, 20),
+            ), listOf("query")),
+        tool("phone_maps_navigate",
+            "Open directions to a place in the Apple Maps app, with a transport mode. Navigation then runs in Maps, " +
+                "not in Persona: tell the user Maps has opened, do not say you are navigating. Persona must be open on " +
+                "the iPhone.",
+            PhoneSource.Location, mapOf(
+                "latitude" to number("Destination latitude."),
+                "longitude" to number("Destination longitude."),
+                "name" to string("Destination name shown in Maps."),
+                "mode" to string("driving (default), walking or transit.", listOf("driving", "walking", "transit")),
+            ), listOf("latitude", "longitude"), foreground = true),
         tool("phone_health_summary",
             "Summarize the user's health data per day. Metrics: steps, distance (meters), " +
                 "active_energy, resting_energy, dietary_energy (kcal, daily totals), " +

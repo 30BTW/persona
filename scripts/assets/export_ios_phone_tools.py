@@ -10,8 +10,8 @@ PhoneToolCatalogTest compares against.
     python3 scripts/assets/export_ios_phone_tools.py --check   # exit 1 if the fixture is out of date
 
 Tools of iOS-only sources (reminders and the iPhone system integrations: alarms, messages, shortcuts, media, home),
-write-only health tools (phone_health_write_sample), the locked-iPhone health snapshot (phone_health_watch), and the iPhone-only maps and place-search tools are left
-out. Descriptions are exported verbatim: any sentence an iPhone declares that Android does not yet is listed by name
+write-only health tools (phone_health_write_sample), the locked-iPhone health snapshot (phone_health_watch), and the iPhone-only route tool (phone_maps_route)
+are left out. Descriptions are exported verbatim: any sentence an iPhone declares that Android does not yet is listed by name
 in PhoneToolCatalogTest, never trimmed here.
 """
 import argparse
@@ -29,9 +29,9 @@ IOS_ONLY_TOOLS = {
     "phone_health_write_sample",
     # The on-device snapshot of watched types (#13740): the hub never wakes an Android phone, so it has nothing to keep.
     "phone_health_watch",
-    "phone_maps_search_nearby", "phone_maps_navigate", "phone_maps_route",
-    # Android has no place search yet (the fixture never had it; --check failed on main before #2281).
-    "phone_location_search",
+    # Android's maps tools search with the phone's geocoder and hand directions to the maps app (#4050); it works out no
+    # route itself.
+    "phone_maps_route",
 }
 
 
@@ -96,7 +96,7 @@ def schema_property(call):
         desc = multiline(desc_raw[3:-3]) if desc_raw.startswith('"""') else swift_string(desc_raw[1:-1])
         item_call = m.group(2).strip()
         return {"type": "array", "description": desc, "items": schema_property(item_call)}
-    m = re.fullmatch(r'Schema\.(string|integer|boolean)\(\s*"((?:[^"\\]|\\.)*)"\s*(.*)\)', call, re.S)
+    m = re.fullmatch(r'Schema\.(string|integer|number|boolean)\(\s*"((?:[^"\\]|\\.)*)"\s*(.*)\)', call, re.S)
     if not m:
         raise ValueError("unsupported schema: %s" % call)
     kind, description, rest = m.group(1), swift_string(m.group(2)), m.group(3)

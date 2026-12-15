@@ -496,6 +496,89 @@
   "required": [],
   "source": "location"
  },
+ "phone_location_search": {
+  "description": "Find a place by name or address (an office building, a street address, a shop) and return candidates with name, address, latitude and longitude, nearest to the phone first when its location is known. Use it to get the coordinates of a place the user names, then confirm the right one with the user.",
+  "properties": {
+   "limit": {
+    "description": "Maximum number of places, default 5, max 10.",
+    "maximum": 10,
+    "minimum": 1,
+    "type": "integer"
+   },
+   "query": {
+    "description": "Name or address to look for.",
+    "type": "string"
+   }
+  },
+  "required": [
+   "query"
+  ],
+  "source": "location"
+ },
+ "phone_maps_navigate": {
+  "description": "Open directions to a place in the Apple Maps app, with a transport mode. Navigation then runs in Maps, not in Persona: tell the user Maps has opened, do not say you are navigating. Persona must be open on the iPhone.",
+  "properties": {
+   "latitude": {
+    "description": "Destination latitude.",
+    "type": "number"
+   },
+   "longitude": {
+    "description": "Destination longitude.",
+    "type": "number"
+   },
+   "mode": {
+    "description": "driving (default), walking or transit.",
+    "enum": [
+     "driving",
+     "walking",
+     "transit"
+    ],
+    "type": "string"
+   },
+   "name": {
+    "description": "Destination name shown in Maps.",
+    "type": "string"
+   }
+  },
+  "required": [
+   "latitude",
+   "longitude"
+  ],
+  "source": "location"
+ },
+ "phone_maps_search_nearby": {
+  "description": "Search places near the user (or near the latitude / longitude given), such as \"quiet cafe\" or \"pharmacy\", with Apple Maps. Returns each place's name, address, latitude, longitude, distance in meters from the search center, category, phone and website, nearest first, and the source. Apple Maps does not give opening hours to apps: say so instead of guessing. Use phone_maps_navigate to hand one to Maps.",
+  "properties": {
+   "latitude": {
+    "description": "Search center latitude. Default: the phone's current location.",
+    "type": "number"
+   },
+   "limit": {
+    "description": "Maximum number of places, default 8, max 20.",
+    "maximum": 20,
+    "minimum": 1,
+    "type": "integer"
+   },
+   "longitude": {
+    "description": "Search center longitude. Default: the phone's current location.",
+    "type": "number"
+   },
+   "query": {
+    "description": "What to look for, e.g. quiet cafe.",
+    "type": "string"
+   },
+   "radius_meters": {
+    "description": "How far around the center to look, default 1500, 100–50000.",
+    "maximum": 50000,
+    "minimum": 100,
+    "type": "integer"
+   }
+  },
+  "required": [
+   "query"
+  ],
+  "source": "location"
+ },
  "phone_notify": {
   "description": "Post a notification on the phone. Use it to tell the user about something that happened while they were not looking (a long task finished, a build failed). delay_seconds schedules it a few seconds or minutes later; omit it to notify immediately. The first call asks for notification permission. Returns whether the notification was scheduled.",
   "properties": {
