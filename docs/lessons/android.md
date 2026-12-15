@@ -254,10 +254,10 @@ written for a device may assume `/`:
 - **androidx `FileProvider` counts a file as inside a root only when its path starts with the root plus `/`**
   (`SimplePathStrategy.belongsToRoot`). On Windows `getUriForFile` finds no root ("Failed to find configured root that
   contains") and every open or delete through the provider throws "Resolved path jumped beyond configured root": 48
-  `:feature:chat` tests failed. The module registers `ShadowFileProviderPathStrategy` for all its tests in
-  `src/test/resources/persona/feature/chat/robolectric.properties`; it hands androidx's own check both paths with `\`
-  written as `/`, and passes them unchanged where the separator already is `/`. Another module whose tests go through a
-  `FileProvider` on Windows needs the same registration.
+  `:feature:chat` tests failed. `ShadowFileProviderPathStrategy` hands androidx's own check both paths with `\` written
+  as `/`, and passes them unchanged where the separator already is `/`. It was first registered for `:feature:chat`
+  alone, and 23 tests in `:feature:agents`, `:feature:files`, `:feature:assistant` and `:app` kept failing on Windows
+  the same way (#33144); it now sits with the shared shadows described next, so every module's tests have it.
 - **The framework's `AtomicFile` cannot replace its file on Windows** (#32501): `finishWrite` moves `<name>.new` over the
   file with `File.renameTo`, which on Windows refuses an existing target, and only logs `E/AtomicFile: Failed to rename …`.
   So under Robolectric every write after the first was dropped and the file kept its first contents (`AdaptiveProbeTest`
@@ -265,8 +265,8 @@ written for a device may assume `/`:
   the file, so product code is fine. `ShadowAtomicFile` moves the file over the target on Windows and calls the
   framework's own `rename` everywhere else. It lives in `android/build-logic/robolectric-shadows`, which the Android
   conventions compile into every module's tests and register for every `persona.*` test (`persona/robolectric.properties`;
-  Robolectric adds up the shadows of every package level). Put a shadow there when framework code misbehaves on a host
-  for every module; an androidx class that only one module's tests reach can keep its shadow in that module.
+  Robolectric adds up the shadows of every package level). Put a host shadow there, for framework and androidx classes
+  alike: a shadow kept in one module is missed by the next module whose tests reach the same class.
 - **Compare a host path as a `File`, not as text**: a `file:` URI of a Windows path reads `file:///C:%5C…%5CDownload/name`,
   so `endsWith("/Download/name")` never matches; `File(URI(uri.toString()))` is the file on every host.
 - **SQLite cannot open a database whose path is over 260 characters on Windows** (#33147), even with long paths switched

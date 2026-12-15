@@ -1,4 +1,4 @@
-package persona.feature.chat
+package persona.robolectric
 
 import java.io.File
 import org.robolectric.annotation.Implementation
@@ -20,7 +20,9 @@ import org.robolectric.util.reflector.Reflector.reflector
  *
  * The shadow still runs androidx's own check. Where the host separator is `/` (Linux and macOS, so CI) it hands the
  * paths over unchanged; elsewhere it first writes the host separator as `/` in both, which on Windows does not change
- * which file a path names. Registered for every test of the module in `resources/persona/feature/chat/robolectric.properties`.
+ * which file a path names. Every Android module's tests are registered for it in
+ * `build-logic/robolectric-shadows/resources/persona/robolectric.properties`: the tests of several modules share files
+ * through a `FileProvider` (#33144).
  */
 @Implements(className = "androidx.core.content.FileProvider\$SimplePathStrategy", isInAndroidSdk = false)
 class ShadowFileProviderPathStrategy {
