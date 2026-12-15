@@ -2845,6 +2845,25 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   and a decision's lifetime through two hooks; the card decisions' filters, scope, tags and expiry, the tool's
   refusals, recall and memory section, and a recorded decision with its quotes and their spaces are the component's
   own tests, on a fake `Host`.
+- **The automatic compaction's run** is `assistant/autocompact` (#7891, #14686, `docs/assistant/assistant.md`
+  "Post-turn idle automatic compaction for the main conversation and direction leads"), a sibling of
+  `assistant/maincompact`, whose policy, transcript-load evaluation and per-session book it runs for the main
+  conversation and the direction leads: the notes of input and turn ends, the session lists it watches, the schedule
+  after a turn settles, the compaction before a preemptible relay, the attempt, the idle check (the session row,
+  queued relays, a meeting turn, a pending question or fleet interaction) and the node calls. It moved with the codemod
+  (`server/scripts/assistant_extract/autocompact.map` has the replay command, which runs after the commit that gave
+  the run a file of its own, and the hand edits). It holds no state of its own: the book is the `Service`'s
+  `mainAutoCompact` field, so the root makes the component at each call over it through `s.autoCompact()` and the
+  `Service` gains no field. The root keeps `main_auto_compact.go` for its side: the accessor, the `Host` adapter, the
+  setting parsers (which the settings call), `compactRole` and the conversations `mainAutoCompactSessions` tracks on
+  a machine (their `cfg.Leaders` reads are frozen in `supervision_sites.txt`), the relay check over a `relayMsg`, and
+  one-line forwarders that keep `service.go` and `start.go` unchanged. Its `Host` embeds nothing: it names the
+  `platform.Base` methods it uses (`Call`, `Logf`), the settings at one read (the policy, and the root's `compactRole`
+  for a conversation, asked only when needed), the decorated session row, whether background work runs, the relay
+  queue, a meeting turn, the pending questions and fleet interactions, the settle delay and the supervision that
+  waited. The root's compaction tests run it through a whole `Service`; the role gates, the schedule, each thing that
+  holds a conversation back, the compaction before a relay, the session lists and the node calls are the component's
+  own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

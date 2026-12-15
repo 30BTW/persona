@@ -724,6 +724,13 @@ var movedClusters = []struct {
 	// and entryTagDirectionPrefix name); the rest were Service methods, which the check does not read.
 	{"assistant", "assistant/entrysources", []string{"entries_sources.go"}, []string{"interactionTodoID",
 		"entrySourceID", "cardDecisionDefaultTTL"}},
+	// The automatic compaction's run (#7891, #14686): the notes of input and turn ends, the session lists, the
+	// schedule, the compaction before a relay, the attempt and the idle check of the main conversation and the
+	// direction leads, a component over the Service's maincompact book. The run left main_auto_compact.go for
+	// autocompact.go in the move's preparation commit and moved whole, so the row's prefix is that file by its full
+	// name. The root keeps main_auto_compact.go for its side, so the row lists the one top-level name of the set that
+	// left, maincompact's Host adapter; the rest were Service methods, which the check does not read.
+	{"assistant", "assistant/autocompact", []string{"autocompact.go"}, []string{"mainAutoCompactHost"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"
