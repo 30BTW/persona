@@ -151,26 +151,33 @@ func TestTrimmedCommandsExcludeOptionalPackages(t *testing.T) {
 	lark := []string{"extensions/lark", "internal/modules/lark"}
 	engines := []string{"extensions/engines-extra", "internal/modules/engines-extra"}
 	mail := []string{"extensions/mail"}
+	imessage := []string{"extensions/imessage"}
+	history := []string{"extensions/knowledge-history", "internal/knowledgeuihost/historyadapt"}
 	for tag, excluded := range map[string][]string{
-		"persona_without_github":        github,
-		"persona_without_engines_extra": engines,
-		"persona_without_lark":          lark,
-		"persona_without_mail":          mail,
-		"persona_core_only":             slices.Concat(engines, github, lark, mail),
+		"persona_without_github":            github,
+		"persona_without_engines_extra":     engines,
+		"persona_without_lark":              lark,
+		"persona_without_mail":              mail,
+		"persona_without_imessage":          imessage,
+		"persona_without_knowledge_history": history,
+		"persona_without_knowledge_ui":      history,
+		"persona_core_only":                 slices.Concat(engines, github, lark, mail, imessage, history),
 	} {
-		cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-tags", tag, "./cmd/...")
-		cmd.Dir = filepath.Join("..", "..")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("go list with %s: %v\n%s", tag, err, out)
-		}
-		for _, dep := range strings.Fields(string(out)) {
-			for _, pkg := range excluded {
-				if under(dep, modulePath+pkg) {
-					t.Errorf("%s includes %s: keep imports of %s behind its build tag", tag, dep, pkg)
+		t.Run(tag, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-tags", tag, "./cmd/...")
+			cmd.Dir = filepath.Join("..", "..")
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("go list with %s: %v\n%s", tag, err, out)
+			}
+			for _, dep := range strings.Fields(string(out)) {
+				for _, pkg := range excluded {
+					if under(dep, modulePath+pkg) {
+						t.Errorf("%s includes %s: keep imports of %s behind its build tag", tag, dep, pkg)
+					}
 				}
 			}
-		}
+		})
 	}
 }
 

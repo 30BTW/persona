@@ -1,4 +1,4 @@
-"""Incremental checks for the native conversation and navigation hosts (#28869)."""
+"""Incremental checks for native conversation, task and navigation hosts (#28869)."""
 import json
 from pathlib import Path
 import sys
@@ -7,13 +7,15 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ui_governance import native_host_guard as guard, parity
+from ui_governance import native_host_guard as guard, parity, ratchet
 
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAT = 'apple/Persona/Views/Chat/ChatView.swift'
 SCREEN = parity.ANDROID_CHAT + 'ChatScreen.kt'
 CHROME = parity.ANDROID_CHAT + 'ChatChrome.kt'
+FOOTER = parity.ANDROID_CHAT + 'MessageActionBar.kt'
+TASKS = 'android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/'
 ETS = 'harmony/entry/src/main/ets/'
 INDEX = ETS + 'pages/Index.ets'
 SHORTCUTS = ETS + 'components/ConversationHeaderShortcuts.ets'
@@ -60,6 +62,14 @@ class NativeHosts(unittest.TestCase):
                 if region.startswith('conversation.'):
                     self.assertIn(root, files)
 
+    def test_registered_native_builders_resolve_to_live_action_regions(self):
+        regions = ratchet.parse_regions(read(ratchet.REGIONS_REL))
+        for path, scopes in ratchet.native_action_builders(regions).items():
+            with self.subTest(path=path):
+                source = guard.Source(read(path), Path(path).suffix[1:])
+                found = {scope for _, _, scope in guard.regions(path, source)}
+                self.assertLessEqual(scopes, found)
+
     def test_real_apple_toolbar_menu_and_action_factory(self):
         self.mutate(CHAT, 'ToolbarItemGroup(placement: .topBarTrailing) {', ' Button(action: extra) { Text(name) }', 'Button')
         self.mutate(CHAT, 'var moreMenuItems: some View {', ' Button("Extra") { open() }', 'Button')
@@ -89,6 +99,34 @@ class NativeHosts(unittest.TestCase):
         self.blocked(SCREEN, app_bar(button), app_bar(button + menu), 'DropdownMenuItem')
         self.blocked(SCREEN, app_bar(menu), app_bar(menu.replace('::open', '::close')), 'close')
         self.assertEqual(guard.compare({}, {SCREEN: 'Body { ' + button + menu + ' }'}), [])
+
+    def test_message_bars_and_task_toolbars(self):
+        button = 'IconButton(onClick = onExtra) { Icon(image) }\n'
+        self.mutate(FOOTER, 'val buttons: @Composable () -> Unit = {', button, 'IconButton')
+        self.mutate(FOOTER, 'for (button in actions) key(button.placement) {',
+                    'QuickActionIconButton(onClick = onExtra)', 'QuickActionIconButton')
+        for name in ('CoreTasksScreen.kt', 'CoreTaskDetailScreen.kt'):
+            self.mutate(TASKS + name, 'actions = {', button, 'IconButton')
+        self.mutate(TASKS + 'CoreTaskDetailScreen.kt', 'val actions = placement.menu(buildList {',
+                    '\nadd(null to JAction(label, onClick = onExtra))', 'JAction')
+        self.assertEqual(guard.compare({}, {
+            FOOTER: 'fun ReplyFooterMetadata() { ' + button + ' }',
+            TASKS + 'CoreTasksScreen.kt': 'JListPage(actions = {}) { item { ' + button + ' } }',
+        }), [])
+
+    def test_apple_and_harmony_message_and_task_actions(self):
+        swift = ' Button(action: extra) { Text(name) }'
+        self.mutate(guard.VIEWS + 'Chat/MessageMenu.swift', 'ForEach(actions) { action in', swift, 'Button')
+        self.mutate('apple/Persona/Features/TasksKernel/CoreTasksListView.swift', '.pageToolbar {', swift, 'Button')
+        self.mutate('apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift',
+                    'ToolbarItem(placement: .primaryAction) {', swift, 'Button')
+        button = 'Button(label).onClick(run)\n'
+        self.mutate(ETS + 'components/ConversationMessageFooter.ets', 'build() {', button, 'Button')
+        tasks = ETS + 'components/CoreTasksView.ets'
+        self.mutate(tasks, "if (this.boardPlacement.visibility.get('core/tasks.board-find') === 'more') {",
+                    button, 'Button')
+        self.mutate(tasks, 'ForEach(this.topTaskActions()', button, 'Button', before=True)
+        self.assertEqual(guard.compare({}, {tasks: '@Builder detailBody() { Row() { ' + button + ' } }'}), [])
 
     def test_android_new_enum_cases_must_explicitly_hide(self):
         path = parity.ANDROID_HEADER

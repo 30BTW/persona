@@ -113,10 +113,8 @@ if [ "$lane" = all ] || [ "$lane" = core-node ]; then
 fi
 if [ "$lane" = all ] || [ "$lane" = managers ]; then
   if [ -d server/extensions/github ] || [ -d server/extensions/imessage ]; then
-    # A trimmed Manager registers no built-in Messages program. The node still
-    # accepts an official handoff, but neither command graph links the reader. One line, like every step here:
-    # scripts/ci/test_ci.py and test_server_module_steps.py read the scheduled steps one line each.
-    ci_run 'Messages stays out of trimmed commands' 180 bash -ec 'cd server; for t in persona_without_imessage persona_core_only; do deps=$(go list -deps -tags "$t" ./cmd/...); if grep -F "/server/extensions/imessage" <<<"$deps"; then exit 1; fi; done'
+    # Keep the managers lane's Messages check on the same dependency rules as the full archguard run.
+    ci_run 'Messages stays out of trimmed commands' 180 bash -ec 'cd server; go test -count=1 -run "^TestTrimmedCommandsExcludeOptionalPackages$/^(persona_without_imessage|persona_core_only)$" ./internal/archguard'
     GOFLAGS="$TEST_GOFLAGS" ci_run 'Builds without the connector modules' 900 bash -c 'cd server && for t in persona_without_github persona_without_imessage; do go test -tags "$t" -count=1 -timeout=6m ./internal/githubwire/... ./internal/imessagewire/... ./internal/connector/... ./cmd/persona-node/... && go test -tags "$t" -count=1 -timeout=6m -run "GitHub|IMessage|Connector|Inbox|Sent|Recall|Golden|Subscription|Market|Audit" ./internal/extmgr/ && go test -tags "$t" -count=1 -timeout=6m -run "TestCI|TestIMessage|Builtin|LocalConnector" ./internal/assistant/ ./internal/assistant/owndb/ ./internal/node/ || exit 1; done'
   fi
 fi

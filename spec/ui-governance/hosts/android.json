@@ -376,7 +376,9 @@
       "platform": "android",
       "status": "migrated",
       "files": [
-        "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt"
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt",
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTaskDetailScreen.kt",
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksPanes.kt"
       ]
     },
     {

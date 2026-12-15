@@ -1071,6 +1071,37 @@ class CoreUIGovernanceTests(CommandCase):
                 self.assertTrue(any(line.startswith(path + ':') and '1 new ' + kind in line
                                     for line in error.splitlines()), error)
 
+    def check_single_native_action(self, path, anchor):
+        source = (ROOT / path).read_text()
+        self.on_main(lambda: self.write(path, source))
+        self.git("merge", "-q", "main")
+        self.edit(path, anchor, anchor + '\n            IconButton(onClick = onExtra) { Icon(image) }')
+        self.commit("Add a standalone action")
+        for code, _, error in (self.ui(), self.run_main("--head", "change")):
+            self.assertEqual(code, 1, error)
+            self.assertIn(path + ":", error)
+            self.assertIn("1 new IconButton", error)
+
+    def test_message_footer_only_change(self):
+        self.check_single_native_action(placement.parity.ANDROID_CHAT + "MessageActionBar.kt",
+                                        "val buttons: @Composable () -> Unit = {")
+
+    def test_task_toolbar_only_change(self):
+        self.check_single_native_action(
+            "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt",
+            "actions = {")
+
+    def test_migrated_host_cannot_silently_drop_a_native_builder(self):
+        self.on_main(lambda: self.write(placement.REGIONS_REL, (ROOT / placement.REGIONS_REL).read_text()))
+        self.git("merge", "-q", "main")
+        regions = registry.read_json(self.repo / placement.REGIONS_REL)
+        regions["conversation.message-footer"]["nativeActionBuilders"]["MessageActionBar.kt"].remove("QuickActionRow")
+        self.write(placement.REGIONS_REL, json.dumps(regions))
+        self.commit("Remove one action builder but keep the host migrated")
+        code, _, error = self.ui()
+        self.assertEqual(code, 1, error)
+        self.assertIn("MessageActionBar.kt loses its native action guard for QuickActionRow", error)
+
     def test_native_parse_errors_and_host_conflicts_require_retry(self):
         self.write(native.INDEX, '@Builder phoneHeader() {')
         self.commit("Unbalanced native host")

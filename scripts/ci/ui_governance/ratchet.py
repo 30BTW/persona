@@ -85,8 +85,21 @@ def parse_regions(text):
     return regions
 
 
-def migrated_hosts(regions):
+def migrated_web_hosts(regions):
     return {path for region in regions.values() if region["status"] == "migrated" for path in region["hosts"]["web"]}
+
+
+def native_action_builders(regions):
+    """Only named builders in migrated regions opt into native action checks."""
+    builders = defaultdict(set)
+    for name, region in regions.items():
+        for file, scopes in region.get("nativeActionBuilders", {}).items():
+            hosts = {path for paths in region["hosts"].values() for path in paths if Path(path).name == file}
+            if (region["status"] != "migrated" or len(hosts) != 1 or not file.endswith((".swift", ".kt", ".ets"))
+                    or not isinstance(scopes, list) or not scopes or not all(isinstance(s, str) and s for s in scopes)):
+                raise PlacementError(f"{REGIONS_REL}: {name} needs one migrated native host and builders for {file}")
+            builders[hosts.pop()].update(scopes)
+    return builders
 
 
 def required_sources(active):
@@ -231,7 +244,8 @@ def check(root, base_ref=None, update=False):
     baseline = limits_for({rel: (root / rel).read_text(encoding="utf-8") for rel in (BASELINE_REL, FROZEN)})
     covers = core_web((root / CLASSIFICATION).read_text(encoding="utf-8"))
     regions = parse_regions((root / REGIONS_REL).read_text(encoding="utf-8"))
-    active = migrated_hosts(regions)
+    active = migrated_web_hosts(regions)
+    native = native_action_builders(regions)
     actual = scan(root, active, covers, baseline)
     limits = baseline
     problems = check_parity(root)
@@ -241,7 +255,7 @@ def check(root, base_ref=None, update=False):
         if BASELINE_REL in previous:
             prior = limits_for(previous, base.texts(baseline) if FROZEN not in previous else None)
             problems.extend(baseline_raises(prior, baseline))
-            previous_active = migrated_hosts(parse_regions(previous[REGIONS_REL]))
+            previous_active = migrated_web_hosts(parse_regions(previous[REGIONS_REL]))
             previous_covers = core_web(previous[CLASSIFICATION])
             problems.extend(f"{REGIONS_REL}: {p} loses its migrated guard" for p in sorted(previous_active - active)
                             if (root / p).is_file())
@@ -264,7 +278,8 @@ def check(root, base_ref=None, update=False):
         for rel, entries in reduced.items():
             (root / rel).write_text(json.dumps(entries, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if not problems:
-        print(f"UI placement ratchet: {len(regions)} regions, {len(active)} migrated Web hosts, 0 violations")
+        print(f"UI placement ratchet: {len(regions)} regions, {len(active)} migrated Web hosts, "
+              f"{len(native)} native hosts with registered action builders, 0 violations")
     return problems
 
 

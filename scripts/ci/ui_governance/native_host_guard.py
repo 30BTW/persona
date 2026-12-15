@@ -1,16 +1,17 @@
-"""Compare native Core shell entries, not every button in a native source file.
+"""Compare actions in native Core shell, message and task hosts.
 
-The host ledgers name the roots; BUILDERS also names the concrete factories they
-delegate to. Anonymous controls are counted by surface and kind. Named targets,
+The placement inventory names migrated action builders. Shell hosts also have
+delegated factories. Anonymous controls are counted by surface and kind. Named targets,
 IDs and placement keys distinguish substitutions without comparing closure bodies.
 compare() takes two path-to-text snapshots. check() reads the relevant Git blobs
 for a changed_ratchets.Change, including the result of merging onto the base.
 """
 from collections import Counter
 from functools import lru_cache
+from pathlib import Path
 import re
 
-from . import parity
+from . import parity, ratchet
 from .lexical import closing_tokens, literal
 
 
@@ -22,7 +23,7 @@ CHROME = parity.ANDROID_CHAT + 'ChatChrome.kt'
 AGENT_MENU = VIEWS + 'Chats/AgentActionMenu.swift'
 FACTORY = ETS + 'components/RemovalActions.ets'
 
-BUILDERS = {
+SHELL_BUILDERS = {
     VIEWS + 'Chat/ChatView.swift': {
         'moreMenu', 'moreMenuItems', 'legacyMoreMenuItems', 'hostedMenuItems', 'hostedMenuActions', 'sessionTitleControl',
         'pinnedAgentShortcut', 'headerRowOne', 'devChrome', 'sideHeader', 'sideHeaderRows', 'headerBack',
@@ -57,6 +58,11 @@ BUILDERS = {
     ETS + 'components/ShellHoverDeck.ets': {'build'},
     FACTORY: {'buildWave40ChatActions'},
 }
+# Use the inventory shipped with the trusted checker, even when checking a different checkout.
+INVENTORY = Path(__file__).resolve().parents[3] / ratchet.REGIONS_REL
+BUILDERS = ratchet.native_action_builders(ratchet.parse_regions(INVENTORY.read_text(encoding='utf-8')))
+for path, scopes in SHELL_BUILDERS.items():
+    BUILDERS[path].update(scopes)
 PLACEMENTS = {'apple': parity.APPLE_HEADER, 'android': parity.ANDROID_HEADER, 'harmony': parity.HARMONY_CHAT}
 PATHS = set(BUILDERS) | set(PLACEMENTS.values())
 
@@ -196,33 +202,53 @@ def placements(path, source):
                 yield words[index + 1], literal(words[index + 3:index + 4]), words[index + 1] in hidden
 
 
+def task_toolbar(source, start, scope):
+    """Only the inline action row, excluding Harmony task content, forms and retry states."""
+    layout, marker = ('Row', 'boardPlacement') if scope == 'listPane' else ('Flex', 'topTaskActions')
+    for pos in range(start + 1, source.ends[start]):
+        if source.words[pos] == layout:
+            body = source.after(pos + 1, '(')
+            if source.words[body] == '{' and marker in source.words[body:source.ends[body]]:
+                yield body + 1, source.ends[body], scope
+
+
 def regions(path, source):
     """Only declarations and actual action slots, never the body of a chat screen."""
     words = source.words
+    builders = BUILDERS[path]
+    slot_owners = {name.partition('.')[0] for name in builders if '.' in name}
     for index, word in enumerate(words[:-1]):
         previous = words[index - 1] if index else ''
-        if word in BUILDERS[path] and (previous in ('struct', 'func', 'fun', 'var', 'get') or
-                                       path.endswith('.ets') and previous != '.' and words[index + 1] == '('):
+        if word in builders and (previous in ('struct', 'func', 'fun', 'var', 'get') or
+                                 path.endswith('.ets') and previous != '.' and words[index + 1] == '('):
             if word == 'navigationItems':
                 start = words.index('listOf', index) + 1
             else:
                 start = source.body(index)
-            if start is not None:
+            if start is None:
+                continue
+            if word in ('listPane', 'detailBody'):
+                yield from task_toolbar(source, start, word)
+            else:
                 yield start + 1, source.ends[start], word
-        if path.endswith('.swift') and word in ('ToolbarItem', 'ToolbarItemGroup', 'toolbar'):
+        if path.endswith('.swift') and (word in ('ToolbarItem', 'ToolbarItemGroup', 'toolbar')
+                                        or word == 'pageToolbar' and word in builders):
             start = source.after(index + 1, '(')
             if words[start:start + 1] == ['{']:
-                yield index, source.ends[start] + 1, 'toolbar'
+                yield index, source.ends[start] + 1, 'pageToolbar' if word == 'pageToolbar' else 'toolbar'
         if not path.endswith('.kt'):
             continue
         if path == CHROME and words[index:index + 4] == ['optional', '=', 'buildMap', '{']:
             yield index + 4, source.ends[index + 3], 'optional'
-        if previous == 'fun' or word not in ('TopAppBar', 'CenterAlignedTopAppBar', 'JTopBar', 'ChatTopBar', 'ChatActionsSheet'):
+        app_bar = word in ('TopAppBar', 'CenterAlignedTopAppBar', 'JTopBar', 'ChatTopBar', 'ChatActionsSheet')
+        if previous == 'fun' or not (app_bar or word in slot_owners):
             continue
         if words[index + 1] == '(':
             for first, end in source.arguments(index + 1):
-                if words[first] in ('actions', 'navigationIcon') and words[first + 1] == '=':
-                    yield first + 2, end, word + '.' + words[first]
+                slot = word + '.' + words[first]
+                if words[first + 1] == '=' and (slot in builders or
+                                                app_bar and words[first] in ('actions', 'navigationIcon')):
+                    yield first + 2, end, slot
         start = source.after(index + 1, '(')
         if word in ('ChatTopBar', 'JTopBar') and words[start:start + 1] == ['{']:
             yield start + 1, source.ends[start], word + '.actions'
@@ -274,7 +300,8 @@ def control(source, index):
 CONTROLS = {
     'Button', 'NavigationLink', 'Tab', 'ShellCircleButton', 'ShellPersonaButton', 'IconButton', 'IconToggleButton',
     'JIconButton', 'JButton', 'TextButton', 'CompactSidebarIconButton', 'DropdownMenuItem', 'JAction', 'NavItem',
-    'NavigationBarItem', 'PhoneIconButton', 'MenuItem', 'onClick',
+    'NavigationBarItem', 'PhoneIconButton', 'MenuItem', 'onClick', 'QuickActionIconButton', 'barButton',
+    'messageShortcut', 'secondaryAction', 'taskPlacementButton',
 }
 FILTERED = {'collectChatActions', 'buildWave40ChatActions'}
 COLLECTIONS = FILTERED | {'menus', 'destinationMenuItems', 'pinnedChatActions', 'placedChatMenuActions',
@@ -392,8 +419,8 @@ def check(change):
     touched = PATHS.intersection(change.touched)
     if not touched:
         return []
-    paths = touched | {PLACEMENTS[path.split('/')[0]] for path in touched}
-    paths.update(path for path in BUILDERS if PLACEMENTS[path.split('/')[0]] in touched)
+    paths = touched | {PLACEMENTS[path.split('/')[0]] for path in touched if path in SHELL_BUILDERS}
+    paths.update(path for path in SHELL_BUILDERS if PLACEMENTS[path.split('/')[0]] in touched)
     before = change.repo.blobs(change.base, sorted(paths))
     after = {**before, **change.as_merged(sorted(touched))}
 

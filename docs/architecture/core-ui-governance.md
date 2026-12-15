@@ -83,8 +83,10 @@ The PR workflow, the merge hook and the PR watcher's `semantic_only` profile sha
 4. **Web conversation header.** A TypeScript syntax tree identifies toolbar mounts, overflow entries and actions
    supplied by callers. The guard follows local components, lazy imports and re-exports. Wrapping an unregistered
    sibling of `ChatHeaderActions` in `Suspense` does not make it a registered placement.
-5. **Native hosts.** A lightweight reader compares controls in named Apple, Android and HarmonyOS header, menu
-   and navigation builders, including delegated factories. A placement definition change rechecks its consumers.
+5. **Native hosts.** A lightweight reader compares controls in named Apple, Android and HarmonyOS header, menu,
+   navigation, message bar and task toolbar builders. The inventory lists registered files under `hosts`.
+   A region marked `migrated` activates its Web checks. For message bars and task toolbars, `nativeActionBuilders`
+   selects the native builders or slots to check in those files. A placement definition change rechecks its consumers.
    A hidden binding covers its intended action, not an extra copy or an unrelated button.
 
 ## Maintaining a change
@@ -99,7 +101,8 @@ The PR workflow, the merge hook and the PR watcher's `semantic_only` profile sha
   data-dependent jumps outside the guarded slots do not require a new registration. Remove obsolete exemptions and
   run `python3 scripts/ci/ui_placement_ratchet.py --update` to retire allowances, never to create room.
 - **Extract a host component:** keep `CALLERS` and `CHILDREN` in `web_host_guard.py` aligned with the reachable header
-  sources, or update `BUILDERS` in `native_host_guard.py` for a new native factory. Run the corresponding host tests
+  sources. Update `SHELL_BUILDERS` in `native_host_guard.py` for a new native shell factory or `nativeActionBuilders`
+  in the inventory for a message or task action (for example, `JListPage.actions`). Run the corresponding host tests
   and the [incremental check](../operations/testing.md#hosted-ci). Check the effective output, not just ID parity.
 
 Runtime owners remain authoritative for user state. Keep `UIPlacementEntry` in the [wire schema](../../schema/wire/ui-placements.schema.json)

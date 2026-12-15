@@ -474,7 +474,8 @@
       "platform": "ios",
       "status": "migrated",
       "files": [
-        "apple/Persona/Views/Assistant/Tasks/SupervisionViews.swift"
+        "apple/Persona/Views/Assistant/Tasks/SupervisionViews.swift",
+        "apple/Persona/Features/TasksKernel/CoreTasksListView.swift"
       ]
     },
     {
@@ -483,7 +484,8 @@
       "status": "migrated",
       "files": [
         "apple/Persona/Views/Assistant/Tasks/SupervisionViews.swift",
-        "apple/Persona/Views/Todos/TodoDetailView.swift"
+        "apple/Persona/Views/Todos/TodoDetailView.swift",
+        "apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift"
       ]
     },
     {

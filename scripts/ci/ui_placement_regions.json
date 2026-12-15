@@ -281,6 +281,12 @@
   },
   "conversation.message-footer": {
     "status": "migrated",
+    "nativeActionBuilders": {
+      "MessageMenu.swift": ["MessageActionBar", "MessagePinnedActions", "row"],
+      "MessageActionBar.kt": ["ReplyActionFooter", "UserBubbleActionBar", "PendingMessageFooter", "QuickActionRow"],
+      "ConversationMessageFooter.ets": ["build", "messageShortcut"],
+      "PhoneMessageLift.ets": ["build", "barButton"]
+    },
     "hosts": {
       "web": [
         "web/src/views/chat/MessageActions.tsx",
@@ -297,7 +303,8 @@
       ],
       "harmony": [
         "harmony/entry/src/main/ets/components/PhoneMessageLift.ets",
-        "harmony/entry/src/main/ets/pages/Index.ets"
+        "harmony/entry/src/main/ets/pages/Index.ets",
+        "harmony/entry/src/main/ets/components/ConversationMessageFooter.ets"
       ]
     }
   },
@@ -1150,6 +1157,11 @@
   },
   "tasks.board-toolbar-and-modes": {
     "status": "migrated",
+    "nativeActionBuilders": {
+      "CoreTasksListView.swift": ["pageToolbar"],
+      "CoreTasksScreen.kt": ["JListPage.actions"],
+      "CoreTasksView.ets": ["filterBar", "listPane"]
+    },
     "hosts": {
       "web": [
         "web/src/views/tasks/TasksBasicPage.tsx",
@@ -1160,7 +1172,8 @@
         "web/src/core/TasksSlots.tsx"
       ],
       "ios": [
-        "apple/Persona/Views/Assistant/Tasks/SupervisionViews.swift"
+        "apple/Persona/Views/Assistant/Tasks/SupervisionViews.swift",
+        "apple/Persona/Features/TasksKernel/CoreTasksListView.swift"
       ],
       "android": [
         "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt"
@@ -1173,6 +1186,13 @@
   },
   "tasks.detail-toolbar-and-handoff": {
     "status": "migrated",
+    "nativeActionBuilders": {
+      "CoreTaskDetailView.swift": ["toolbarContent", "quickActionsBar"],
+      "TodoDetailView.swift": ["pageToolbar", "bottomButtons"],
+      "CoreTaskDetailScreen.kt": ["JListPage.actions", "CoreTaskDetailMenu", "CoreTaskDetailHeaderCard"],
+      "CoreTasksPanes.kt": ["CoreTaskDetailScreen.trailingHeaderActions"],
+      "CoreTasksView.ets": ["taskActions", "taskPlacementButton", "detailBody"]
+    },
     "hosts": {
       "web": [
         "web/src/views/tasks/TaskDetailView.tsx",
@@ -1184,10 +1204,13 @@
       ],
       "ios": [
         "apple/Persona/Views/Assistant/Tasks/SupervisionViews.swift",
-        "apple/Persona/Views/Todos/TodoDetailView.swift"
+        "apple/Persona/Views/Todos/TodoDetailView.swift",
+        "apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift"
       ],
       "android": [
-        "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt"
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt",
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTaskDetailScreen.kt",
+        "android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksPanes.kt"
       ],
       "harmony": [
         "harmony/entry/src/main/ets/components/CoreTasksView.ets",

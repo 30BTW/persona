@@ -496,11 +496,18 @@ def ui_placement_failures(change):
         if placement.FROZEN not in previous:
             initial = {path: data.decode("utf-8") for path, data in change.repo.blobs(change.base, list(allowed)).items()}
         before = placement.limits_for(previous, initial)
-        old_active = placement.migrated_hosts(placement.parse_regions(previous[placement.REGIONS_REL]))
-        active = placement.migrated_hosts(placement.parse_regions(config[placement.REGIONS_REL]))
+        old_regions = placement.parse_regions(previous[placement.REGIONS_REL])
+        regions = placement.parse_regions(config[placement.REGIONS_REL])
+        old_active = placement.migrated_web_hosts(old_regions)
+        active = placement.migrated_web_hosts(regions)
         old_covers = placement.core_web(previous[placement.CLASSIFICATION])
         covers = placement.core_web(config[placement.CLASSIFICATION])
         failures = placement.baseline_raises(before, allowed)
+        if placement.REGIONS_REL in change.touched:
+            builders = placement.native_action_builders(regions)
+            for path, scopes in placement.native_action_builders(old_regions).items():
+                for scope in sorted(scopes - builders.get(path, set())):
+                    failures.append(f"{placement.REGIONS_REL}: {path} loses its native action guard for {scope}")
         if check_parity:
             failures.extend(ui_parity_failures(change))
         edited = {p for p in before.keys() | allowed.keys() if before.get(p) != allowed.get(p)}
