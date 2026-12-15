@@ -2314,6 +2314,10 @@ nonisolated struct APIClient: Sendable {
         /// Whether this hub and manager support ordinary conversation pins (#31269).
         /// Missing or null decodes as `false`; clients gate pin UI and writes strictly on `true`.
         @DefaultFalse var conversationPinsSupported: Bool = false
+        /// Whether ordinary conversation pins and direction supervision are orthogonal (#32533):
+        /// conversation-backed direction leads can be pinned/unpinned independently without ending supervision.
+        /// Missing or null decodes as `false`; clients gate the 2-section orthogonal UI strictly on `true`.
+        @DefaultFalse var conversationPinsOrthogonal: Bool = false
         enum CodingKeys: String, CodingKey {
             case launcher, cwd, conversations, timezone, main, leaders, manager, dashboards
             case defaultPermissionMode = "default_permission_mode"
@@ -2354,6 +2358,16 @@ nonisolated struct APIClient: Sendable {
             case followDefaultsAcrossAgents = "follow_defaults_across_agents"
             case pinnedConversations = "pinned_conversations"
             case conversationPinsSupported = "conversation_pins_supported"
+            case conversationPinsOrthogonal = "conversation_pins_orthogonal"
+        }
+
+        /// Strips read-only conversation pin capability flags before saving to or restoring from local disk snapshots
+        /// (#32533) so a cached snapshot from a newer hub never leaks capability bits on reload or hub downgrade.
+        func strippingReadOnlyPinCapabilities() -> AssistantState {
+            var copy = self
+            copy.conversationPinsSupported = false
+            copy.conversationPinsOrthogonal = false
+            return copy
         }
 
         /// Whether conversation `id` is the built-in background supervisor (#5083): listed with the scheduled tasks'

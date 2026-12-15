@@ -777,7 +777,8 @@ final class AppModel {
             saveSnapshot()
             #if os(iOS)
             if oldValue?.main != assistantConfig?.main || oldValue?.leaders != assistantConfig?.leaders
-                || oldValue?.pinnedConversations != assistantConfig?.pinnedConversations {
+                || oldValue?.pinnedConversations != assistantConfig?.pinnedConversations
+                || oldValue?.conversationPinsOrthogonal != assistantConfig?.conversationPinsOrthogonal {
                 HomeWidgetWriter.shared.schedule()
             }
             #endif
@@ -2214,6 +2215,7 @@ final class AppModel {
                 st.leaders = current.leaders
                 st.pinnedConversations = current.pinnedConversations
                 st.conversationPinsSupported = current.conversationPinsSupported
+                st.conversationPinsOrthogonal = current.conversationPinsOrthogonal
             }
             // Unchanged settings tell no reader (and write no snapshot): the tree's pushes used to read them again.
             if st != assistantConfig { assistantConfig = st }
@@ -2329,13 +2331,20 @@ final class AppModel {
     /// Whether the currently shown hub and manager support ordinary conversation pins (#31269).
     var conversationPinsSupported: Bool { assistantConfig?.conversationPinsSupported == true }
 
-    /// The hub's last acknowledged ordinary pinned conversations for the shown manager, excluding main,
-    /// background supervisor, and active directions.
+    /// Whether the currently shown hub and manager support orthogonal pins and directions (#32533):
+    /// conversation-backed direction leads share the Pinned list with ordinary chats and can be pinned or unpinned
+    /// without affecting direction supervision.
+    var conversationPinsOrthogonal: Bool {
+        assistantConfig?.conversationPinsSupported == true && assistantConfig?.conversationPinsOrthogonal == true
+    }
+
+    /// The hub's last acknowledged pinned conversations for the shown manager, excluding main and background supervisor
+    /// (and, on legacy non-orthogonal hubs, active directions).
     var savedPinnedConversations: [APIClient.AssistantState.ConversationPin] {
         guard conversationPinsSupported else { return [] }
         let main = assistantConfig?.main
         let background = assistantConfig?.backgroundSupervisor
-        let leaders = Set(savedAssistantLeaders)
+        let leaders = conversationPinsOrthogonal ? Set<String>() : Set(savedAssistantLeaders)
         var seen = Set<String>()
         return (assistantConfig?.pinnedConversations ?? []).filter { pin in
             let id = pin.conversationId
@@ -2343,11 +2352,12 @@ final class AppModel {
         }
     }
 
-    /// The shown manager's ordinary pinned conversations in newest-pinned-first order, with per-manager pending
-    /// optimistic mutations applied and role-mutually-exclusive with main, background supervisor, and directions.
+    /// The shown manager's pinned conversations in newest-pinned-first order, with per-manager pending optimistic
+    /// mutations applied. Main and background supervisor remain excluded; active directions are allowed when
+    /// `conversationPinsOrthogonal == true` and excluded on legacy hubs (#31269, #32533).
     var pinnedConversations: [APIClient.AssistantState.ConversationPin] {
         guard conversationPinsSupported else { return [] }
-        var excluded = Set(assistantLeaders)
+        var excluded = conversationPinsOrthogonal ? Set<String>() : Set(assistantLeaders)
         if let main = assistantConfig?.main, !main.isEmpty { excluded.insert(main) }
         if let background = assistantConfig?.backgroundSupervisor, !background.isEmpty { excluded.insert(background) }
         return conversationPinsPending.effectivePins(savedPinnedConversations, in: conversationOrderScope, excluding: excluded)
@@ -2363,16 +2373,24 @@ final class AppModel {
         !id.isEmpty && conversationPinsPending.isPending(id, in: conversationOrderScope)
     }
 
-    /// Pins an ordinary conversation for navigation without granting direction supervision (#31269).
+    private func resolvedPinMachineID(for id: String, override machineID: String? = nil) -> String {
+        if let machineID, !machineID.isEmpty { return machineID }
+        if let rowMachine = assistantConfig?.conversations.first(where: { $0.sessionID == id })?.machineID,
+           !rowMachine.isEmpty {
+            return rowMachine
+        }
+        return assistantConfig?.machineID ?? ""
+    }
+
+    /// Pins a conversation for navigation (#31269, #32533). When `conversationPinsOrthogonal == true`, active
+    /// conversation-backed direction leads can be pinned identically to ordinary chats without altering supervision.
     /// Applies optimistic state scoped to the selected manager and rolls back on failure.
     func pinConversation(_ id: String, machineID: String? = nil) async {
         guard let api, conversationPinsSupported, !id.isEmpty,
-              id != assistantConfig?.main, !isBackgroundSupervisor(id), !assistantLeaders.contains(id) else { return }
+              id != assistantConfig?.main, !isBackgroundSupervisor(id),
+              conversationPinsOrthogonal || !assistantLeaders.contains(id) else { return }
         let scope = conversationOrderScope
-        let resolvedMachine = machineID?.isEmpty == false ? machineID!
-            : (assistantConfig?.conversations.first { $0.sessionID == id }?.machineID.isEmpty == false
-                ? assistantConfig?.conversations.first { $0.sessionID == id }?.machineID ?? ""
-                : assistantConfig?.machineID ?? "")
+        let resolvedMachine = resolvedPinMachineID(for: id, override: machineID)
         let pin = APIClient.AssistantState.ConversationPin(conversationId: id, machineId: resolvedMachine)
         let token = conversationPinsPending.begin(.pin(pin), id: id, in: scope)
         Haptics.tap()
@@ -2459,21 +2477,56 @@ final class AppModel {
         return apiError.status == 409 || apiError.status == 410 || apiError.status == 404
     }
 
-    /// Makes conversation `id` a direction on the hub, or ends it (#4331): the hub's new list is read back, and an
-    /// error is shown as it is.
+    /// Makes conversation `id` a direction on the hub, or ends it (#4331, #32533): the hub's new list is read back,
+    /// and an error is shown as it is. In orthogonal mode, promoting a non-pinned chat defaults to pinning it
+    /// optimistically while ending a direction preserves its current pin state.
     func setDirectionLead(_ id: String, _ lead: Bool) async {
         guard let api else { return }
         let scope = conversationOrderScope
+        let orthogonal = conversationPinsOrthogonal
+        let shouldDefaultPin = lead && orthogonal && !id.isEmpty
+            && id != assistantConfig?.main && !isBackgroundSupervisor(id) && !isConversationPinned(id)
+        let optimisticPin = shouldDefaultPin
+            ? APIClient.AssistantState.ConversationPin(conversationId: id, machineId: resolvedPinMachineID(for: id))
+            : nil
+        let pinToken = optimisticPin.map { conversationPinsPending.begin(.pin($0), id: id, in: scope) }
         LeaderOrderArrange.shared.clearPending(in: scope)
         Haptics.tap()
         do {
             if lead { try await api.makeDirection(id) } else { try await api.endDirection(id) }
-            if lead { conversationPinsPending.clear(id: id, in: scope) }
-            assistantRoleSnapshotSequence &+= 1
-            await refreshAssistant()
-            toast = Toast(lead ? String(localized: "Direction Set [Conversation Pins]")
-                               : String(localized: "Direction Ended [Conversation Pins]"), style: .success)
-        } catch { show(error) }
+            if showsPage(of: api), var cfg = assistantConfig {
+                if lead {
+                    var leaders = cfg.leaders ?? []
+                    if !leaders.contains(id) { leaders.append(id) }
+                    cfg.leaders = leaders
+                    if let optimisticPin,
+                       !cfg.pinnedConversations.contains(where: { $0.conversationId == id }) {
+                        cfg.pinnedConversations.insert(optimisticPin, at: 0)
+                    }
+                } else {
+                    cfg.leaders?.removeAll { $0 == id }
+                }
+                assistantRoleSnapshotSequence &+= 1
+                assistantConfig = cfg
+            } else {
+                assistantRoleSnapshotSequence &+= 1
+            }
+            if let pinToken {
+                conversationPinsPending.finish(id: id, token: pinToken, in: scope)
+            } else if lead && !orthogonal {
+                conversationPinsPending.clear(id: id, in: scope)
+            }
+            if showsPage(of: api) {
+                await refreshAssistant()
+                toast = Toast(lead ? String(localized: "Direction Set [Conversation Pins]")
+                                   : String(localized: "Direction Ended [Conversation Pins]"), style: .success)
+            }
+        } catch {
+            if let pinToken {
+                conversationPinsPending.finish(id: id, token: pinToken, in: scope)
+            }
+            show(error)
+        }
     }
 
     func setSidebarConversationTreeEnabled(_ enabled: Bool) {
@@ -2523,7 +2576,7 @@ final class AppModel {
         if roleSnapshotBeforeTree == assistantRoleSnapshotSequence,
            ids != savedAssistantLeaders, var cfg = assistantConfig {
             let pinnedIDs = Set(cfg.pinnedConversations.map(\.conversationId))
-            if ids.contains(where: { pinnedIDs.contains($0) }) {
+            if !cfg.conversationPinsOrthogonal && ids.contains(where: { pinnedIDs.contains($0) }) {
                 if followLeaders { await refreshAssistant() }
                 return
             }
@@ -7190,10 +7243,10 @@ final class AppModel {
             try values.encode(machines, forKey: .machines)
             try values.encode(sessions.map { NativeSessionEnvelope(session: $0) }, forKey: .sessions)
             try values.encode(interactions, forKey: .interactions)
-            try values.encodeIfPresent(assistant, forKey: .assistant)
+            try values.encodeIfPresent(assistant?.strippingReadOnlyPinCapabilities(), forKey: .assistant)
             try values.encodeIfPresent(managers, forKey: .managers)
             try values.encodeIfPresent(defaultManager, forKey: .defaultManager)
-            try values.encodeIfPresent(picked, forKey: .picked)
+            try values.encodeIfPresent(picked?.strippingReadOnlyPinCapabilities(), forKey: .picked)
             try values.encodeIfPresent(pickedManager, forKey: .pickedManager)
         }
     }
@@ -7232,14 +7285,16 @@ final class AppModel {
             allMachines += snap.machines.map { var m = $0; m.group = g; return m }
             allSessions += snap.sessions.map { var s = $0; s.group = g; return s }
             allInteractions += snap.interactions.map { var i = $0; i.group = g; return i }
-            if let a = snap.assistant { assistantByGroup[g] = a }
+            if let a = snap.assistant { assistantByGroup[g] = a.strippingReadOnlyPinCapabilities() }
             // The roster and the current assistant's settings as they were: the pages start on the assistant picked
             // before, not on the default until the hub's roster is read again.
             if let managers = snap.managers, managerRosters[g] == nil {
                 managerRosters[g] = ManagerRoster(managers: managers, defaultID: snap.defaultManager)
                 rostersKept.insert(g)
             }
-            if let a = snap.picked, let m = snap.pickedManager { assistantByManager[Self.managerKey(g, m)] = a }
+            if let a = snap.picked, let m = snap.pickedManager {
+                assistantByManager[Self.managerKey(g, m)] = a.strippingReadOnlyPinCapabilities()
+            }
         }
         machines = allMachines
         sessionsByMachine = Dictionary(grouping: allSessions.filter { $0.deleted != true }, by: \.machineRef)

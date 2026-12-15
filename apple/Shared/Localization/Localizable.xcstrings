@@ -326461,6 +326461,397 @@
           }
         }
       }
+    },
+    "Active direction [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active direction"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在の方向"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前为独立方向"
+          }
+        }
+      }
+    },
+    "As a direction, this chat tracks its own tasks and defaults to pinned. You can unpin it anytime without ending the direction. [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As a direction, this chat tracks its own tasks and defaults to pinned. You can unpin it anytime without ending the direction."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向にすると、このチャットが始めたタスクを単独で追跡し、既定でピン留めされます。方向を終了せずにいつでもピン留めを外せます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设为方向后，这个对话会单独跟进它安排的任务并默认置顶；之后可随时取消置顶，不影响方向运行。"
+          }
+        }
+      }
+    },
+    "Direction [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direction"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向設定"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向归属"
+          }
+        }
+      }
+    },
+    "Directions Only [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Directions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向のみ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅看方向"
+          }
+        }
+      }
+    },
+    "Direction… [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direction…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向設定…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向归属…"
+          }
+        }
+      }
+    },
+    "File under a direction [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File under a direction"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既存の方向にまとめる"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归入已有方向"
+          }
+        }
+      }
+    },
+    "Filter directions [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter directions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向を絞り込む"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筛选方向"
+          }
+        }
+      }
+    },
+    "Keep this chat on its own, neither a direction nor filed under one. [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep this chat on its own, neither a direction nor filed under one."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向にもせず、どの方向にも属さない通常のチャットとして扱います。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持普通独立对话，不作为方向，也不归入任何方向。"
+          }
+        }
+      }
+    },
+    "Make Direction [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Make Direction"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向にする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设为方向"
+          }
+        }
+      }
+    },
+    "No active directions [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No active directions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進行中の方向はありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无进行中的方向"
+          }
+        }
+      }
+    },
+    "Organizes this chat under an existing direction and prevents auto-archiving. [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Organizes this chat under an existing direction and prevents auto-archiving."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既存の方向の下に整理し、自動アーカイブを防ぎます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将对话归入已有方向下整理，并防止被自动归档。"
+          }
+        }
+      }
+    },
+    "Promote a chat to a direction to track its tasks and filed sessions here. [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Promote a chat to a direction to track its tasks and filed sessions here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャットを方向に設定すると、ここで方向と配下のタスクを一覧できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将对话设为方向后，可在此统一查看所有方向及其跟进的任务。"
+          }
+        }
+      }
+    },
+    "Promote this chat to supervise its own tasks and filed sessions. [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Promote this chat to supervise its own tasks and filed sessions."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このチャットを方向にし、独自のタスクと関連セッションを追跡します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "升级为独立方向，单独跟进它安排的任务与关联会话。"
+          }
+        }
+      }
+    },
+    "Standalone chat [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standalone chat"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立したチャット"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立对话"
+          }
+        }
+      }
+    },
+    "Standalone direction [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standalone direction"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立した方向にする"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设为独立方向"
+          }
+        }
+      }
+    },
+    "Supervises its own tasks and filed sessions. Pinning or unpinning never affects this direction. [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supervises its own tasks and filed sessions. Pinning or unpinning never affects this direction."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配下のタスクと関連セッションを監督しています。ピン留めの有無は方向に影響しません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在独立跟进其下属任务与关联会话。置顶或取消置顶不会影响方向状态。"
+          }
+        }
+      }
+    },
+    "This chat stops being a direction. Open tasks will try to return to the main chat's supervision; nothing is closed or deleted, and its current pin state stays unchanged. [Direction Membership]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This chat stops being a direction. Open tasks will try to return to the main chat's supervision; nothing is closed or deleted, and its current pin state stays unchanged."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このチャットは方向ではなくなります。進行中のタスクはメインチャットの監督への引き継ぎを試みます。終了や削除はされず、現在のピン留め状態も維持されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束方向后，进行中的任务会尝试交回主对话跟进，对话与任务不会被关闭或删除，当前的置顶状态也会保持不变。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

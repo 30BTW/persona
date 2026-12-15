@@ -158,6 +158,66 @@ final class ConversationSidebarTests: XCTestCase {
         XCTAssertEqual(rows(legacy["recent"]).compactMap { $0["id"]?.asString }, ["recent-1", "pin-b", "pin-a"])
     }
 
+    func testOrthogonalPinsCollapseToTwoSectionsAndPreserveDirectionTreesInPinnedAndRecent() throws {
+        let expanded = try value(#"""
+        {"directions":[
+            {"id":"main","secretary":true},
+            {"id":"lead-pin","name":"Roadmap","counts":{"needs_you":1},"tasks":[{"id":"pin-dir-task"}]},
+            {"id":"lead-recent","name":"Quiet ops","counts":{"needs_you":2},"tasks":[{"id":"recent-dir-task"}]},
+            {"id":"outside-dir","name":"External","external":true,"machine_id":"box","session_id":"ext","tasks":[{"id":"ext-task"}]}
+        ],"conversations":[{"id":"chat-pin","running":true,"tasks":[{"id":"chat-pin-task"}]}]}
+        """#)
+        let conversations = [
+            try value(#"{"session_id":"main","assistant":true,"title":"Main"}"#),
+            try value(#"{"session_id":"bg","assistant":true,"title":"Background"}"#),
+            try value(#"{"session_id":"lead-pin","assistant":true,"title":"Lead pin raw","updated_at":"2026-01-01T10:00:00Z"}"#),
+            try value(#"{"session_id":"lead-recent","assistant":true,"title":"Lead recent raw","updated_at":"2026-01-01T08:00:00Z"}"#),
+            try value(#"{"session_id":"chat-pin","assistant":true,"title":"Pinned Chat","updated_at":"2026-01-02T10:00:00Z"}"#),
+            try value(#"{"session_id":"recent-1","assistant":true,"title":"Recent 1","updated_at":"2026-01-03T10:00:00Z"}"#),
+        ]
+        let orthogonalRoster = Value.record([
+            "machine_id": .string("hub"),
+            "main": .string("main"),
+            "background_supervisor": .string("bg"),
+            "leaders": .list([.string("lead-pin"), .string("lead-recent"), .string("outside-dir")]),
+            "conversation_pins_supported": .bool(true),
+            "conversation_pins_orthogonal": .bool(true),
+            "pinned_conversations": .list([
+                .record(["conversation_id": .string("main"), "machine_id": .string("hub")]),
+                .record(["conversation_id": .string("bg"), "machine_id": .string("hub")]),
+                .record(["conversation_id": .string("lead-pin"), "machine_id": .string("hub")]),
+                .record(["conversation_id": .string("chat-pin"), "machine_id": .string("hub")]),
+            ]),
+            "conversations": .list(conversations),
+        ])
+
+        let projected = fields(project(classic: expanded, expanded: expanded, enabled: true, assistant: orthogonalRoster))
+        // Standalone Directions section is omitted in orthogonal mode.
+        XCTAssertEqual(rows(projected["directions"]), [])
+        // Pinned contains pinned direction + pinned ordinary chat (server order) + outside direction.
+        let pinned = rows(projected["pinned"])
+        XCTAssertEqual(pinned.compactMap { $0["id"]?.asString }, ["lead-pin", "chat-pin", "outside-dir"])
+        XCTAssertEqual(pinned[0]["title"], .string("Roadmap"))
+        XCTAssertEqual(pinned[0]["isDirection"], .bool(true))
+        XCTAssertEqual(rows(pinned[0]["tasks"]).map { $0["id"] }, [.string("pin-dir-task")])
+        XCTAssertEqual(pinned[1]["isDirection"], .bool(false))
+        XCTAssertEqual(rows(pinned[1]["tasks"]).map { $0["id"] }, [.string("chat-pin-task")])
+        XCTAssertEqual(pinned[2]["isDirection"], .bool(true))
+        XCTAssertEqual(pinned[2]["path"], .string("/s/box/ext"))
+        // Recent contains ordinary recent + unpinned direction with direction flag & expandable tasks.
+        let recent = rows(projected["recent"])
+        XCTAssertEqual(recent.compactMap { $0["id"]?.asString }, ["recent-1", "lead-recent"])
+        XCTAssertEqual(recent[1]["title"], .string("Quiet ops"))
+        XCTAssertEqual(recent[1]["isDirection"], .bool(true))
+        XCTAssertEqual(rows(recent[1]["tasks"]).map { $0["id"] }, [.string("recent-dir-task")])
+
+        // Classic tree off still keeps unpinned conversation-backed directions visible in Recent.
+        let treeOff = fields(project(classic: expanded, expanded: expanded, enabled: false, assistant: orthogonalRoster))
+        XCTAssertEqual(rows(treeOff["directions"]), [])
+        XCTAssertEqual(rows(treeOff["pinned"]).compactMap { $0["id"]?.asString }, ["lead-pin", "chat-pin", "outside-dir"])
+        XCTAssertEqual(rows(treeOff["recent"]).compactMap { $0["id"]?.asString }, ["lead-recent"])
+    }
+
     private func value(_ json: String) throws -> Value { try ValueJSON.value(data: Data(json.utf8)) }
 
     private func fields(_ value: Value?) -> LoomRecord {
