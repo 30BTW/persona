@@ -29,6 +29,10 @@ test("all browser extension locales (en, zh_CN, ja) define the exact same non-em
   );
   const enKeys = Object.keys(loaded.en).sort();
   assert.ok(enKeys.length > 0);
+  const popup = readFileSync(join(root, "popup.html"), "utf8");
+  for (const [, key] of popup.matchAll(/data-i18n="([^"]+)"/g)) {
+    assert.ok(loaded.en[key], `popup label ${key} needs a translation`);
+  }
   for (const loc of locales) {
     const keys = Object.keys(loaded[loc]).sort();
     assert.deepEqual(keys, enKeys, `locale ${loc} keys differ from en`);

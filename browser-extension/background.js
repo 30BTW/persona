@@ -3,7 +3,7 @@ import { listAnnotationDestinations, prepareDelivery, submitDelivery } from "./l
 // url-rules.js installs globalThis.PersonaUrlRules (no ESM exports) so the same
 // file also runs as a classic content script; import it for its side effect.
 import "./lib/url-rules.js";
-import { saveUrlRules, readState, toggleShowSelectionButton } from "./lib/storage.js";
+import { STORAGE_KEYS, saveUrlRules, readState, toggleShowSelectionButton } from "./lib/storage.js";
 
 const { appendRule, hostRuleForUrl } = globalThis.PersonaUrlRules;
 
@@ -18,8 +18,15 @@ function msg(key, substitutions) {
   }
 }
 
-function registerContextMenu() {
+let menuVersion = 0;
+async function registerContextMenu() {
+  const version = ++menuVersion;
+  const state = await readState().catch(() => null);
+  if (version !== menuVersion) return;
+  // An update can leave menus registered by the previous version.
   chrome.contextMenus.removeAll(() => {
+    // A later switch change may already have removed these entries.
+    if (version !== menuVersion || !state?.contextMenusEnabled) return;
     chrome.contextMenus.create({
       id: CONTEXT_MENU_ID,
       title: msg("contextMenuSend"),
@@ -34,12 +41,10 @@ function registerContextMenu() {
   });
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  registerContextMenu();
-});
-
-chrome.runtime.onStartup.addListener(() => {
-  registerContextMenu();
+chrome.runtime.onInstalled.addListener(registerContextMenu);
+chrome.runtime.onStartup.addListener(registerContextMenu);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[STORAGE_KEYS.contextMenusEnabled]) return registerContextMenu();
 });
 
 async function disableOnSite(pageUrl) {
@@ -53,10 +58,11 @@ async function disableOnSite(pageUrl) {
   return { ok: true, rule: hostRule, mode: "blacklist", rulesText: nextText };
 }
 
-chrome.contextMenus.onClicked.addListener((info, tab) => {
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (!(await readState()).contextMenusEnabled) return;
   if (info.menuItemId === DISABLE_SITE_MENU_ID) {
     const pageUrl = info.pageUrl || tab?.url || "";
-    void disableOnSite(pageUrl);
+    await disableOnSite(pageUrl);
     return;
   }
   if (info.menuItemId !== CONTEXT_MENU_ID || !tab?.id) return;
@@ -82,15 +88,11 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
 // same chord in shells that deliver commands late; collapse toggles within 600ms.
 let lastToggleAt = 0;
 async function runTogglePersona() {
+  if (!(await readState()).inPageHotkeys) return null;
   const now = Date.now();
   if (now - lastToggleAt < 600) return null;
   lastToggleAt = now;
-  const enabled = await toggleShowSelectionButton();
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tab?.id) {
-    chrome.tabs.sendMessage(tab.id, { type: "persona.enabledChanged", enabled }, () => void chrome.runtime.lastError);
-  }
-  return enabled;
+  return toggleShowSelectionButton();
 }
 
 if (chrome.commands?.onCommand) {
@@ -101,6 +103,8 @@ if (chrome.commands?.onCommand) {
         return;
       }
       if (command === "annotate-page") {
+        const { inPageHotkeys, annotateEnabled } = await readState();
+        if (!inPageHotkeys || !annotateEnabled) return;
         const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (tab?.id) {
           chrome.tabs.sendMessage(tab.id, { type: "persona.startAnnotation" }, () => void chrome.runtime.lastError);
@@ -202,30 +206,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "persona.getSettings") {
     readState()
-      .then((state) => {
-        sendResponse({
-          connected: Boolean(state.hubUrl && state.token),
-          hubName: state.hubName,
-          hubUrl: state.hubUrl,
-          showSelectionButton: state.showSelectionButton,
-          annotateEnabled: state.annotateEnabled,
-          inPageHotkeys: state.inPageHotkeys,
-          urlRulesMode: state.urlRulesMode,
-          urlRules: state.urlRules,
-        });
-      })
-      .catch(() => {
-        sendResponse({
-          connected: false,
-          hubName: "",
-          hubUrl: "",
-          showSelectionButton: true,
-          annotateEnabled: true,
-          inPageHotkeys: true,
-          urlRulesMode: "blacklist",
-          urlRules: "",
-        });
-      });
+      .then(({ showSelectionButton, annotateEnabled, inPageHotkeys, contextMenusEnabled, urlRulesMode, urlRules, hubUrl }) =>
+        sendResponse({ showSelectionButton, annotateEnabled, inPageHotkeys, contextMenusEnabled, urlRulesMode, urlRules, hubUrl }))
+      .catch(() => sendResponse(null));
     return true;
   }
 

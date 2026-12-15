@@ -37,17 +37,14 @@ test("popup CTA closes only after res.ok and renders a retryable failure otherwi
   assert.doesNotMatch(popup, /sendMessage\([^)]*startAnnotationFromPopup[\s\S]{0,200}?\(\)\s*=>\s*\{[^}]*window\.close\(\)/);
 });
 
-test("off-state CTA stays clickable (aria-disabled) and explains instead of a dead native-disabled click", () => {
-  // Mac pass found that setting the native `disabled` property made the greyed
-  // CTA swallow clicks, so the promised inline guidance was unreachable.
-  assert.doesNotMatch(popup, /pickElementBtn\.disabled\s*=/);
-  assert.match(popup, /setAttribute\(\s*["']aria-disabled["']/);
-  assert.match(popup, /removeAttribute\(\s*["']disabled["']\s*\)/);
-  // The click handler branches on the switch and shows the disabled hint.
-  const launchStart = popup.indexOf("function launchPickerForActiveTab");
-  const launchBody = popup.slice(launchStart, launchStart + 700);
-  assert.match(launchBody, /!toggleAnnotateBtn\.checked/);
-  assert.match(launchBody, /popupPickElementDisabledHint/);
+test("popup starts with no page tool selected or advertised and keeps one-shot comments available", () => {
+  const html = readFileSync(join(root, "popup.html"), "utf8");
+  assert.doesNotMatch(html, /type="checkbox"[^>]*\bchecked/);
+  assert.match(html, /id="pick-element-btn"[^>]*\bhidden/);
+  assert.match(html, /class="shortcuts-card"[^>]*\bhidden/);
+  assert.match(html, /id="comment-selection-form"[\s\S]*?type="submit"/);
+  assert.match(popup, /pickElementBtn.hidden = !toggleAnnotateBtn.checked/);
+  assert.match(popup, /shortcutsCard.hidden = !toggleInPageHotkeys.checked/);
 });
 
 test("quick annotation and text selection use the same frozen delivery as drafts", () => {
