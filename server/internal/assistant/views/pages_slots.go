@@ -78,6 +78,13 @@ func declaredPageSlots(page *db.AssistantPageRow) pageSlots {
 	return slots
 }
 
+// pageHasRoutineData says whether page p has anything a routine may ever update: a watch or a keyed text or metric
+// item. Without one, every grant leaves the routine nothing (EffectivePageSlots).
+func pageHasRoutineData(p *db.AssistantPageRow) bool {
+	slots := declaredPageSlots(p)
+	return slots.Reading || len(slots.Items) > 0
+}
+
 func EffectivePageSlots(page *db.AssistantPageRow, raw json.RawMessage) (pageSlots, error) {
 	declared := declaredPageSlots(page)
 	if len(raw) == 0 {

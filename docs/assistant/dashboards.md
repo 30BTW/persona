@@ -325,7 +325,11 @@ A kept page's footer (phase 1's, the hub's own) adds, before Pin / Rename / Remo
   leaves reading history and alerts alone. Revoking access cancels the check and clears the pending request on disk.
   A run that ends without an update leaves "The check didn't update the page". A failed check offers **Retry**.
   A page accepts up to six checks an hour, one at a time. The tap, run start and update are timed separately
-  (principle 7) and logged once a day as tap to start and start to reading, p50 / p95 / max (`pageRefreshDayLine`);
+  (principle 7) and logged once a day as tap to start and start to reading, p50 / p95 / max (`pageRefreshDayLine`).
+  A page with neither a watch nor a keyed `text` / `metric` item gives its routine nothing to update, so every refresh
+  would be refused: its footer has no Refresh now and says why instead (`persona.refresh_note`). A refused refresh is
+  `403 no_grant` with the reason in the owner's language (nothing to update, not allowed to update, or the page changed
+  meanwhile), and the manager logs every refused pages request with its status, code and reason;
 - **Pause updates** (`persona.pause`): the page is paused by the owner; the routine's runs are skipped and every write
   is refused (`paused_by_owner`) until **Resume updates** (`persona.resume`). Paused, the footer says "Updates paused"
   and has no Refresh now. Any kept page has Pause updates, with a routine or not;
