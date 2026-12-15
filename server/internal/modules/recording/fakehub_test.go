@@ -991,7 +991,7 @@ func testLogf(t testing.TB) func(string, ...any) {
 	}
 }
 
-// ---- the hub's knowledge base, interaction queue and inbox, as the tools on them call them (tools_apps.go) ----
+// ---- the hub's knowledge base, interaction queue and inbox, as the tools on them call them (kbtools, tools_apps.go) ----
 
 // appAnswer is a test's answer to an app method's params. It runs under the fake's lock.
 type appAnswer func(params json.RawMessage) (any, error)

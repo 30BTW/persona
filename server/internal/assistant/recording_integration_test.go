@@ -19,6 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1004,7 +1005,7 @@ func TestMeetingRoomTools(t *testing.T) {
 	earlierRec.Meeting = &recordingwire.MeetingRef{Kind: kb.KindMeeting, ID: "lark-minutes-probe1"}
 	metaRaw, _ := json.Marshal(earlierRec)
 	_ = os.WriteFile(e.Store.Path(kb.KindRecording, earlier, "meta.json"), metaRaw, 0o600)
-	if !strings.Contains(r.s.recordingsAt(ctx, e, kb.KindMeeting, "lark-minutes-probe1"), earlier) || strings.Contains(r.s.recordingsAt(meetingtools.WithRoomScope(ctx), e, kb.KindMeeting, "lark-minutes-probe1"), earlier) {
+	if !strings.Contains(kbtools.New(kbToolsHost{r.s}).RecordingsAtForTest(ctx, e, kb.KindMeeting, "lark-minutes-probe1"), earlier) || strings.Contains(kbtools.New(kbToolsHost{r.s}).RecordingsAtForTest(meetingtools.WithRoomScope(ctx), e, kb.KindMeeting, "lark-minutes-probe1"), earlier) {
 		t.Fatal("recordingsAt must include the recording for owner scope and drop the private recording under room scope")
 	}
 	// R2-B4 & Q3: calendar reads return busy/free times only (iPhone payload); autonomy grants main-sess but refuses the room.

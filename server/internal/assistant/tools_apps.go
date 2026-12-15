@@ -5,15 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
-	"github.com/nwverse/persona/server/internal/assistant/knowledge"
-	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
+	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -22,178 +19,10 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The tools on the knowledge base, which is the assistant's own (kb_*, kb.go), and on what the hub keeps: its
-// interaction queue (interaction_answer) and its inbox (inbox_draft), apps that take and return data (app.call
-// interactions / inbox). The arguments, the rules and what the model reads are here.
-
-// ---- kb_* (prompts/mcp/kb) ----
-
-func (s *Service) toolKB(ctx context.Context, name string, args json.RawMessage) (string, error) {
-	e, err := s.knowledge.Get(ctx)
-	if err != nil {
-		return "", err
-	}
-	switch name {
-	case "kb_search":
-		a := struct {
-			Query    string `json:"query"`
-			Kind     string `json:"kind"`
-			Messages *bool  `json:"messages"`
-			Limit    int    `json:"limit"`
-		}{}
-		_ = json.Unmarshal(args, &a)
-		if a.Limit <= 0 {
-			a.Limit = 40
-		}
-		messages, limit := a.Messages == nil || *a.Messages, min(a.Limit, 200)
-		var skipPath func(rel string) bool
-		if isOutwardReader(ctx) {
-			skipPath = knowledge.DocSkipPath(e, knowledge.DocSensitive)
-		}
-		if meetingtools.IsRoomScope(ctx) {
-			skipPath = meetingtools.SkipKBPath(e, skipPath)
-		}
-		var out string
-		switch {
-		case a.Kind == "":
-			out = e.SearchTieredText(a.Query, messages, limit, skipPath, profileSkip(ctx)...)
-		case knowledge.RPCKind(a.Kind):
-			out = e.SearchKindText(a.Query, a.Kind, messages, limit, skipPath, profileSkip(ctx)...)
-		default:
-			return "", fmt.Errorf("kind %q: one of projects, chats, people, docs, meetings, events, recordings, topics", a.Kind)
-		}
-		if out == "" {
-			// A neutral, localized line: it can be relayed to the owner, so it never names the store's disk path.
-			l := s.lang(ctx)
-			if strings.TrimSpace(a.Query) == "" {
-				return i18n.T(l, "assistant-kb_tools.search_empty_no_query"), nil
-			}
-			return i18n.T(l, "assistant-kb_tools.search_empty", i18n.Args{"query": a.Query}), nil
-		}
-		return out, nil
-	case "kb_list":
-		var a struct {
-			Kind, Tag string
-			Limit     int
-		}
-		_ = json.Unmarshal(args, &a)
-		if a.Limit <= 0 {
-			a.Limit = 30
-		}
-		items := e.List(a.Kind, a.Tag)
-		if a.Kind == kb.KindDoc && isOutwardReader(ctx) {
-			filtered := items[:0]
-			for _, it := range items {
-				if !knowledge.DocSensitive(it.Sensitive, it.Category) {
-					filtered = append(filtered, it)
-				}
-			}
-			items = filtered
-		}
-		if meetingtools.IsRoomScope(ctx) {
-			items = meetingtools.FilterRoomKBItems(e, a.Kind, items)
-		}
-		if a.Kind == kb.KindRecording {
-			items = s.recordingLines(ctx, e, items, a.Limit)
-		}
-		if len(items) > a.Limit {
-			items = items[:a.Limit]
-		}
-		if a.Kind == kb.KindMeeting || a.Kind == kb.KindEvent { // when it is (or was), so "last week's" can be told
-			loc := s.location(ctx)
-			for i, x := range items {
-				if !x.Updated.IsZero() {
-					items[i].Extra = strings.TrimSpace(x.Updated.In(loc).Format("2006-01-02 15:04") + " " + x.Extra)
-				}
-			}
-		}
-		if len(items) == 0 {
-			return i18n.T(s.lang(ctx), "assistant-kb_tools.list_empty"), nil
-		}
-		var b strings.Builder
-		lang := s.lang(ctx)
-		for _, x := range items {
-			if (a.Kind == kb.KindTopic || a.Kind == kb.KindPerson) && x.Importance == "" && x.Relevance == 0 {
-				fmt.Fprintf(&b, "- %s · %s %s %s%s", x.ID, x.Name,
-					strings.Join(x.Tags, ","), x.Extra, prefix(" — ", x.OneLine))
-			} else {
-				fmt.Fprintf(&b, "- %s · %s [%s 相关%d] %s %s%s", x.ID, x.Name, orDash(x.Importance), x.Relevance,
-					strings.Join(x.Tags, ","), x.Extra, prefix(" — ", x.OneLine))
-			}
-			knowledge.WriteProjectReview(&b, lang, x.ProjectMode, x.Freshness, x.Sources, true)
-			b.WriteByte('\n')
-		}
-		return b.String(), nil
-	case "kb_get":
-		var a struct {
-			Kind        string `json:"kind"`
-			ID          string `json:"id"`
-			Section     string `json:"section"`
-			From        string `json:"from"`
-			To          string `json:"to"`
-			RecentChars *int   `json:"recent_chars"`
-			Limit       int    `json:"limit"`
-			MaxBytes    int    `json:"max_bytes"`
-			Offset      int    `json:"offset"`
-		}
-		_ = json.Unmarshal(args, &a)
-		outward := isOutwardReader(ctx)
-		allowEntity := meetingtools.KBEntityAllow(ctx, e, a.Kind, outward, knowledge.DocSensitive)
-		return knowledge.RenderKBGetTool(
-			e, a.Kind, a.ID, a.Section, a.From, a.To, a.RecentChars,
-			a.Limit, a.MaxBytes, a.Offset, outward, allowEntity, s.location(ctx), s.lang(ctx),
-			func(id string, m *kb.Minutes) string { return s.minutesActionLines(ctx, id, m) },
-			func(id string, rc *kb.DayRecap) string { return s.recapActionLines(ctx, id, rc) },
-			func(kind, id string) string { return s.recordingsAt(ctx, e, kind, id) },
-		)
-	case "kb_update":
-		if e.Store.ReadOnly() {
-			return "", kb.ErrReadOnly
-		}
-		var a struct {
-			Kind string `json:"kind"`
-			ID   string `json:"id"`
-			kb.UserUpdate
-		}
-		if err := knowledge.DecodeParams(name, args, &a); err != nil {
-			return "", err
-		}
-		if err := kb.ValidateTimelineAckPayload(args); err != nil {
-			return "", err
-		}
-		if a.AckTimelineThrough == nil && a.LockLists == nil { // a removal keeps out just that link; locking a whole list is the user's choice in the app
-			a.LockLists = new(false)
-		}
-		if check := kbWriteCheckOf(ctx); check != nil {
-			if text := kbUpdateText(args); text != "" {
-				if err := check(text); err != nil {
-					return "", err
-				}
-			}
-		}
-		ignored := kb.UserUnsupported(a.Kind, a.UserUpdate)
-		var undo *kb.UserUpdate
-		if a.Kind == kb.KindProject {
-			undo = e.TreeUndo(a.ID, a.UserUpdate)
-		}
-		id, err := e.ApplyUser(a.Kind, a.ID, a.UserUpdate)
-		if err != nil {
-			return "", err
-		}
-		if a.Unmerge {
-			return "Unmerged " + a.Kind + "/" + id + ".", nil
-		}
-		out := "Saved " + a.Kind + "/" + id + "."
-		for _, f := range ignored { // said, so the model does not take a dropped field for written
-			out += "\nNot saved: " + f.Field + " (" + f.Reason + ")."
-		}
-		if a.Kind == kb.KindProject && (a.Parent != nil || a.Milestones != nil || a.Milestone != nil) {
-			out += knowledge.ProjectTreeSaved(e, id, undo)
-		}
-		return out, nil
-	}
-	return "", fmt.Errorf("unknown tool %s", name)
-}
+// The tools on what the hub keeps: its interaction queue (interaction_answer) and its inbox (inbox_draft), apps that
+// take and return data (app.call interactions / inbox). The arguments, the rules and what the model reads are here.
+// The tools on the knowledge base (kb_*) are internal/assistant/kbtools's; the root's side of them is here too: toolKB,
+// their Host adapter and kb_list's rank of an entry.
 
 func orDash(s string) string {
 	if s == "" {
@@ -202,11 +31,56 @@ func orDash(s string) string {
 	return s
 }
 
-func prefix(p, s string) string {
-	if s == "" {
-		return ""
+// ---- kb_* (internal/assistant/kbtools) ----
+
+// toolKB runs kb tool name (kb_search, kb_list, kb_get or kb_update) with args (internal/assistant/kbtools); tools.go
+// and fleet_events.go call it. The tools hold no state, so each call makes them on the Service, a Service a test builds
+// as a literal too.
+func (s *Service) toolKB(ctx context.Context, name string, args json.RawMessage) (string, error) {
+	return kbtools.New(kbToolsHost{s}).Tool(ctx, name, args)
+}
+
+// kbToolsHost is the kb tools' Host: the Service it forwards to, held in a field (platform_host.go says why). It
+// answers the two platform.Base methods the Host names itself rather than embedding the whole base.
+type kbToolsHost struct{ s *Service }
+
+var _ kbtools.Host = kbToolsHost{}
+
+func (h kbToolsHost) Lang(ctx context.Context) i18n.Lang          { return h.s.lang(ctx) }
+func (h kbToolsHost) Location(ctx context.Context) *time.Location { return h.s.location(ctx) }
+
+func (h kbToolsHost) Knowledge(ctx context.Context) (*kb.Engine, error) {
+	return h.s.knowledge.Get(ctx)
+}
+
+func (h kbToolsHost) OutwardReader(ctx context.Context) bool { return isOutwardReader(ctx) }
+
+// CheckWrite runs the check withKBWriteCheck gave ctx (tools.go) on the words kb_update args write.
+func (h kbToolsHost) CheckWrite(ctx context.Context, args json.RawMessage) error {
+	if check := kbWriteCheckOf(ctx); check != nil {
+		if text := kbUpdateText(args); text != "" {
+			return check(text)
+		}
 	}
-	return p + s
+	return nil
+}
+
+func (h kbToolsHost) MinutesActionLines(ctx context.Context, id string, m *kb.Minutes) string {
+	return h.s.minutesActionLines(ctx, id, m)
+}
+
+func (h kbToolsHost) RecapActionLines(ctx context.Context, id string, rc *kb.DayRecap) string {
+	return h.s.recapActionLines(ctx, id, rc)
+}
+
+func (h kbToolsHost) ListRank(importance string, relevance int) string {
+	return kbListRank(importance, relevance)
+}
+
+// kbListRank is how kb_list shows an entry's importance and relevance (the Host's ListRank). It stays in this file
+// with its Chinese label, which the i18n ratchet counts here (internal/i18n/hardcoded-baseline.json).
+func kbListRank(importance string, relevance int) string {
+	return fmt.Sprintf("[%s 相关%d]", orDash(importance), relevance)
 }
 
 // ---- interaction_answer (prompts/mcp/agents) ----
@@ -623,60 +497,4 @@ func (s *Service) toolInboxDraft(ctx context.Context, self string, args json.Raw
 		return "", fmt.Errorf("change %+v is not one the item lists (ref, field and one of its values)", *refused)
 	}
 	return "The draft is in the user's inbox; they will send it. You're done.", nil
-}
-
-// recordingsAt is what kb_get adds to calendar item kind/id (meetings or events, id as stored): the recordings matched
-// to it (kb.Engine.RecordingsAt: by time, as their calendar item or their imported meeting, #8872, or one of its other
-// join entries, #28748), which hold its minutes; "" when there are none.
-func (s *Service) recordingsAt(ctx context.Context, e *kb.Engine, kind, id string) string {
-	var at []kb.Entry
-	for _, r := range e.RecordingsAt(kind, id) {
-		if meetingtools.IsRoomScope(ctx) && !meetingtools.RoomRecordingAllowed(e, string(r.ID)) {
-			continue
-		}
-		at = append(at, kb.Entry{Kind: kb.KindRecording, ID: string(r.ID), Name: r.Name, Updated: r.StartedAt})
-	}
-	if len(at) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("\nRecorded at it (kb_get kind=recordings for the minutes and the transcript):\n")
-	for _, x := range s.recordingLines(ctx, e, at, 10) {
-		fmt.Fprintf(&b, "- %s · %s %s\n", x.ID, x.Name, x.Extra)
-	}
-	return b.String()
-}
-
-// recordingLines is kb_list's first limit recordings newest first (what "the meeting just now" asks for), each saying
-// when it started, for how long, and whether it has minutes.
-func (s *Service) recordingLines(ctx context.Context, e *kb.Engine, items []kb.Entry, limit int) []kb.Entry {
-	loc := s.location(ctx)
-	sort.SliceStable(items, func(i, j int) bool { return items[i].Updated.After(items[j].Updated) })
-	items = items[:min(limit, len(items))]
-	for i, x := range items {
-		r, ok := e.Store.Recording(x.ID)
-		if !ok {
-			continue
-		}
-		extra := r.StartedAt.In(loc).Format("2006-01-02 15:04") + " " + strconv.Itoa(int(r.Duration/60)) + "min " + r.Device
-		switch r.MinutesState {
-		case kb.MinutesReady:
-			extra += " minutes"
-		case kb.MinutesPending:
-			extra += " minutes-pending"
-		case kb.MinutesFailed:
-			extra += " minutes-failed"
-		}
-		if r.Kind == kb.RecordingDay { // an all-day recording (kb_day.go): its recap, not minutes
-			extra += " all-day"
-			if r.RecapState != "" {
-				extra += " recap-" + string(r.RecapState)
-			}
-		}
-		if r.Trimmed() {
-			extra += " transcript-expired"
-		}
-		items[i].Extra = extra
-	}
-	return items
 }

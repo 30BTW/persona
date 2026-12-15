@@ -116,6 +116,8 @@ var componentHooks = []struct {
 	{"internal/assistant/feed/hooks.go", 1},
 	// the root's ledger tests: the node's answer to the same-machine proof (#7891)
 	{"internal/assistant/entries/hooks.go", 1},
+	// the root's meeting room test: the recordings at a calendar item (#7891)
+	{"internal/assistant/kbtools/hooks.go", 1},
 }
 
 const componentHooksHint = "move the test that needs it into the component's own package and delete the hook " +

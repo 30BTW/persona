@@ -2791,6 +2791,20 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   component. The root's ledger tests run it through a whole `Service` and answer the proof's node ping through the
   hook `SetNodeDialForTest`; the routes' answers and refusals, the paging past hidden entries, the proof, the wrong
   mark and its notice, the grant and the deliveries are the component's own tests, on a fake `Host`.
+- **The kb tools** are `assistant/kbtools` (#7891): `kb_search`, `kb_list`, `kb_get` and `kb_update`, the tools on
+  the assistant's own knowledge base, with their arguments, their rules and what the model reads of them.
+  `tools_apps.go`'s kb part moved with the codemod (`server/scripts/assistant_extract/kbtools.map` has the replay
+  command, which runs after the commit that gave that part a file of its own, and the hand edits). It holds no state,
+  so the root makes it at each call and the `Service` gains no field. The root's side stays in `tools_apps.go`, so the
+  root gains no source file: `toolKB`, the forwarder `tools.go` and `fleet_events.go` call, the `Host` adapter, and
+  `kb_list`'s rank of an entry (`kbListRank`), whose Chinese label the i18n hardcoded baseline counts there. Its
+  `Host` embeds nothing: it names the `platform.Base` methods it uses (`Lang`, `Location`), the open knowledge base,
+  whether the caller writes to other people, the conversation's check of what a `kb_update` writes (`tools.go`'s
+  `withKBWriteCheck`), what a meeting's minutes and a day's recap led to (`recording_todos.go`) and that rank. The
+  root's kb tool tests run the tools through a whole `Service` and reach the recordings at a calendar item through
+  `hooks.go`; the lists, the searches, the recordings at an item, the reads under a meeting room's scope and by a
+  conversation that writes to other people, a project's review state, the write check, the links a removal locks,
+  the unmerge and the project tree's answers are the component's own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

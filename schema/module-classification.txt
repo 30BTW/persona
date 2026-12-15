@@ -280,6 +280,7 @@ go server/internal/assistant/inturn core
 go server/internal/assistant/isolatedreview core
 go server/internal/assistant/kblark core
 go server/internal/assistant/kbsent core
+go server/internal/assistant/kbtools core
 go server/internal/assistant/keptwatch core
 go server/internal/assistant/keptwatch/integration core
 go server/internal/assistant/kernel core

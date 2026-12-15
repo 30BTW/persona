@@ -694,6 +694,13 @@ var movedClusters = []struct {
 	// top-level names that left (entriesStore is the package's Ledger, entriesQuery stays unexported); the rest were
 	// Service methods, which the check does not read.
 	{"assistant", "assistant/entries", nil, []string{"entriesStore", "entriesQuery"}},
+	// The kb tools (#7891): kb_search, kb_list, kb_get and kb_update, a component that holds no state. tools_apps.go
+	// stays, with the interaction and inbox tools and the root's side of the kb tools (toolKB, the Host adapter and
+	// kbListRank, whose Chinese label the i18n baseline counts there); the kb part left it through kbtools.go, which
+	// the move's preparation split off, so that name, by its full name, is the row's prefix. It lists the set's own
+	// top-level names that left, prefix and outward_reader.go's profileSkip; the rest were Service methods, which the
+	// check does not read.
+	{"assistant", "assistant/kbtools", []string{"kbtools.go"}, []string{"prefix", "profileSkip"}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

@@ -75,12 +75,3 @@ func outwardText(outward bool, text string) string {
 	}
 	return kb.WithoutPrivateProfile(text)
 }
-
-// profileSkip is what kb_search passes over for the conversation of ctx: the lines of the private parts of
-// profiles for one that writes to other people, so they do not take up its limit; nothing for the others.
-func profileSkip(ctx context.Context) []func(string) bool {
-	if isOutwardReader(ctx) {
-		return []func(string) bool{kb.PrivateProfileLine}
-	}
-	return nil
-}
