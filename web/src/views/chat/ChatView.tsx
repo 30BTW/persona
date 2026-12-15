@@ -242,7 +242,7 @@ import { codedFailure, knownAction, refreshReadiness, type CodedFailure } from "
 import { FALLBACK_UNAVAILABLE, recoveryExhausted } from "../../lib/model-fallback";
 import { BASE } from "../../lib/base";
 import { usageLimitLabel } from "../../lib/usage-limit";
-import { displayLines, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, retainFeedConversation, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useEarlierFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
+import { displayLines, getFeedState, loadedFrom, loadBeforeClearFeed, loadFeed, loadToday, preloadRoutedAnswer, retainFeedConversation, routeTodoId, sendRouted, setFeedClearFloor, setRoute, startOfDay, useEarlierFeed, useFeed, type DisplayLine, type FeedItem } from "../../lib/feed";
 import { foldsLeaderChatBackground, foldsMainChatBackground } from "../../lib/main-chat-fold";
 import { splitBackgroundActivity } from "../../lib/quiet-activity";
 import { CardConversation } from "../../ui/AssistantCard";
@@ -2602,6 +2602,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const send = useCallback((out: Outgoing) => sendNow.current(out), []);
   // Keep one-click /compact aligned with the composer's send preconditions (no active task route, no setup gate block).
   const hasTaskRoute = useFeed((s) => Boolean(s.routes[sid]));
+  useEffect(() => {
+    if (assistant && hasTaskRoute) void preloadRoutedAnswer();
+  }, [assistant, hasTaskRoute]);
   const compactSession = useCallback(async (): Promise<boolean> => {
     if (blockedRef.current) {
       blockedRef.current.onClick?.();
