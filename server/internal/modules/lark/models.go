@@ -5,12 +5,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// botModels uses the main conversation's persistent model pick, shared with the apps. What it reads and changes is the
-// core's, asked for the assistant (its launcher purpose).
 func (s core) botModels(ctx context.Context, f FeishuFeatures, messageID, cmd, model, root, parent string) {
 	l := s.botLang(ctx)
 	note := func(key string, args ...i18n.Args) {
@@ -20,43 +18,62 @@ func (s core) botModels(ctx context.Context, f FeishuFeatures, messageID, cmd, m
 		note("main_off")
 		return
 	}
-	main, machine := s.h.MainChat(ctx)
 	t := s.botTargetFor(root, parent)
-	if t.Kind != targetMain && !(t.Kind == targetPersona && main != "" && t.SessionID == main && (t.MachineID == "" || t.MachineID == machine)) {
-		note("model_main_only")
+	if t.Kind != targetMain && t.Kind != targetPersona {
+		note("model_unavailable")
 		return
 	}
-	if main == "" {
-		note("model_no_main")
+	rt, err := s.h.ResolveTarget(ctx, t)
+	if err != nil {
+		note("model_unavailable")
 		return
 	}
+	if rt.IsNew {
+		note("model_new")
+		return
+	}
+	t.MachineID, t.SessionID = rt.Machine, rt.Session.SessionID
 	if cmd == "/modelchange" && model == "" {
 		note("model_change_usage")
 		return
 	}
-	launcher, current, effort, err := s.h.MainModel(ctx, machine, main, l)
+	ctx = i18n.With(ctx, l)
+	cat, err := s.h.SessionModelCatalog(ctx, assistantwire.ChatModelQuery{IncludeListed: true, Target: t, Lang: string(l), Candidate: model})
 	if err != nil {
-		note("model_error", i18n.Args{"error": err.Error()})
-		return
-	}
-	res, err := s.h.LauncherModels(ctx, machine, launcher)
-	if err != nil {
-		note("model_error", i18n.Args{"error": err.Error()})
+		note("model_error", i18n.Args{"error": i18n.Localize(err, l)})
 		return
 	}
 	if cmd == "/modelchange" {
-		if !s.h.ListsModel(res, model) {
+		if !cat.CandidateListed {
 			note("model_change_unknown", i18n.Args{"model": model})
 			return
 		}
-		err = s.h.PickModel(ctx, main, machine, proto.ModelPick{Launcher: launcher, Model: model, Effort: effort}, l)
+		result, err := s.h.SwitchSessionModel(ctx, assistantwire.ChatModelSwitchReq{Target: t, MessageID: assistantwire.ChatMessageID(messageID), ListedLauncher: cat.Launcher, Patch: assistantwire.ChatModelPatch{Model: model}})
 		if err != nil {
-			note("model_error", i18n.Args{"error": err.Error()})
+			note("model_error", i18n.Args{"error": i18n.Localize(err, l)})
 			return
 		}
-		note("model_change_done", i18n.Args{"model": model})
+		switch result.Outcome {
+		case assistantwire.ChatSwitched:
+			note("model_change_done", i18n.Args{"model": model})
+		case assistantwire.ChatQueued:
+			note("model_queued")
+		case assistantwire.ChatSwitching:
+			note("model_switching")
+		default:
+			key := result.ReasonKey
+			if key == "" {
+				key = "assistant-feishu_cards.model_refused"
+			}
+			text := i18n.T(l, key)
+			for _, alt := range result.Alternatives {
+				text += "\n• " + strings.TrimSpace(alt.Runtime+" "+alt.Model+" "+alt.Effort)
+			}
+			s.botNote(ctx, messageID, text)
+		}
 		return
 	}
+	launcher, current, res := cat.Launcher, cat.Current.Model, cat.Listed
 	var b strings.Builder
 	b.WriteString(i18n.T(l, "assistant-feishu_cards.model_list_title"))
 	fmt.Fprintf(&b, "\n%s", i18n.T(l, "assistant-feishu_cards.model_list_launcher", i18n.Args{"launcher": launcher}))

@@ -1,12 +1,12 @@
 package lark
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -25,31 +25,21 @@ func TestBotModelsListsAndReplacesRemovedExternalModel(t *testing.T) {
 	var pickErr error
 	var mainErr error
 
-	s.ch().mainModel = func(_ context.Context, machine, main string, _ i18n.Lang) (string, string, string, error) {
-		if machine != "server" || main != "main" {
-			t.Fatalf("unexpected MainModel target %s/%s", machine, main)
+	s.ch().catalog = func(q assistantwire.ChatModelQuery) (assistantwire.ChatModelCatalog, error) {
+		if q.Target.MachineID != "server" || q.Target.SessionID != "main" {
+			t.Fatalf("target = %+v", q)
 		}
-		if mainErr != nil {
-			return "", "", "", mainErr
-		}
-		return saved.Launcher, saved.Model, saved.Effort, nil
+		return assistantwire.ChatModelCatalog{Launcher: saved.Launcher, Current: proto.ExecutionSpec{Model: saved.Model, Effort: saved.Effort}, Listed: proto.LauncherModels{Models: available}, CandidateListed: q.Candidate == available[0].ID}, mainErr
 	}
-	s.ch().launcherModels = func(_ context.Context, machine, launcher string) (proto.LauncherModels, error) {
-		if machine != "server" || launcher != extLauncher {
-			t.Fatalf("unexpected LauncherModels call %s/%s", machine, launcher)
-		}
-		return proto.LauncherModels{Agent: "claude", Models: available}, nil
-	}
-	s.ch().pickModel = func(_ context.Context, main, machine string, pick proto.ModelPick, _ i18n.Lang) error {
+	s.ch().switchModel = func(q assistantwire.ChatModelSwitchReq) (assistantwire.ChatModelSwitchResult, error) {
 		pickCalls++
-		if main != "main" || machine != "server" {
-			t.Fatalf("unexpected PickModel target %s/%s", machine, main)
+		if q.Target.SessionID != "main" || q.Target.MachineID != "server" || q.ListedLauncher != extLauncher || q.MessageID != "om_model" || q.Patch.Effort != "" {
+			t.Fatalf("unexpected switch %+v", q)
 		}
-		if pickErr != nil {
-			return pickErr
+		if pickErr == nil {
+			saved.Model = q.Patch.Model
 		}
-		saved = pick
-		return nil
+		return assistantwire.ChatModelSwitchResult{Outcome: assistantwire.ChatSwitched}, pickErr
 	}
 
 	var notes []string
@@ -106,20 +96,16 @@ func TestBotModelsListsAndReplacesRemovedExternalModel(t *testing.T) {
 		t.Fatalf("saved pick after replacement = %+v", saved)
 	}
 
-	// MainModel refusal surfaces model_error without querying LauncherModels or PickModel.
+	// A failed catalog lookup prevents a switch.
 	mainErr = i18n.Err("external-adapter.credentials_missing")
 	beforePick := pickCalls
-	s.ch().launcherModels = func(context.Context, string, string) (proto.LauncherModels, error) {
-		t.Fatal("LauncherModels should not run after MainModel error")
-		return proto.LauncherModels{}, nil
-	}
 	got = run("/modellist")
-	if !strings.Contains(got, mainErr.Error()) || pickCalls != beforePick {
-		t.Fatalf("MainModel error on /modellist: note=%q pickCalls=%d", got, pickCalls)
+	if !strings.Contains(got, i18n.Localize(mainErr, s.chat().botLang(ctx))) || pickCalls != beforePick {
+		t.Fatalf("catalog error on /modellist: note=%q pickCalls=%d", got, pickCalls)
 	}
 	got = run("/modelchange vendor/model-two")
-	if !strings.Contains(got, mainErr.Error()) || pickCalls != beforePick {
-		t.Fatalf("MainModel error on /modelchange: note=%q pickCalls=%d", got, pickCalls)
+	if !strings.Contains(got, i18n.Localize(mainErr, s.chat().botLang(ctx))) || pickCalls != beforePick {
+		t.Fatalf("catalog error on /modelchange: note=%q pickCalls=%d", got, pickCalls)
 	}
 }
 
@@ -129,13 +115,20 @@ func TestModelChangeRememberedCustom(t *testing.T) {
 	s.ch().main = "main"
 	s.chat().setBotCurrent(botTarget{Kind: targetMain})
 	const id = "vendor/sample-custom"
-	s.ch().launcherModels = func(context.Context, string, string) (proto.LauncherModels, error) {
-		return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: id, Custom: true}}}, nil
+	s.chat().setBotCurrent(botTarget{Kind: targetPersona, SessionID: "side", MachineID: "server"})
+	s.ch().catalog = func(q assistantwire.ChatModelQuery) (assistantwire.ChatModelCatalog, error) {
+		if q.Target.SessionID != "side" {
+			t.Fatalf("catalog target %+v", q)
+		}
+		return assistantwire.ChatModelCatalog{Launcher: "claude", Listed: proto.LauncherModels{Models: []proto.AgentModel{{ID: id, Custom: true}}}, CandidateListed: q.Candidate == id}, nil
 	}
 	var saved proto.ModelPick
-	s.ch().pickModel = func(_ context.Context, _, _ string, pick proto.ModelPick, _ i18n.Lang) error {
-		saved = pick
-		return nil
+	s.ch().switchModel = func(q assistantwire.ChatModelSwitchReq) (assistantwire.ChatModelSwitchResult, error) {
+		if q.Target.SessionID != "side" {
+			t.Fatalf("switch target %+v", q)
+		}
+		saved = proto.ModelPick{Launcher: q.ListedLauncher, Model: q.Patch.Model}
+		return assistantwire.ChatModelSwitchResult{Outcome: assistantwire.ChatSwitched}, nil
 	}
 	var note struct{ Text string }
 	f.answerApp(AppFeishu, FeishuText, func(raw json.RawMessage) (any, error) {
@@ -154,5 +147,43 @@ func TestModelChangeRememberedCustom(t *testing.T) {
 	run("/modelchange " + id)
 	if saved.Model != id || saved.Launcher != "claude" {
 		t.Fatalf("selection = %+v, note = %q", saved, note.Text)
+	}
+}
+
+func TestBotModelsReceiptsAndTarget(t *testing.T) {
+	f := newFakeHub()
+	s := newTestService(t, f)
+	s.ch().main = "main"
+	s.chat().setBotCurrent(botTarget{Kind: targetMain})
+	s.chat().rememberBotThread("parent", botTarget{Kind: targetPersona, MachineID: "server", SessionID: "selected"}, "")
+	f.answerApp(AppFeishu, FeishuText, func(json.RawMessage) (any, error) { return struct{}{}, nil })
+	s.ch().catalog = func(q assistantwire.ChatModelQuery) (assistantwire.ChatModelCatalog, error) {
+		if q.Target.SessionID != "selected" {
+			t.Fatal(q.Target)
+		}
+		return assistantwire.ChatModelCatalog{Launcher: "gw", CandidateListed: true}, nil
+	}
+	for outcome, key := range map[assistantwire.ChatSwitchOutcome]string{assistantwire.ChatQueued: "model_queued", assistantwire.ChatSwitching: "model_switching", assistantwire.ChatRefused: "model_refused"} {
+		s.ch().switchModel = func(q assistantwire.ChatModelSwitchReq) (assistantwire.ChatModelSwitchResult, error) {
+			if q.Target.SessionID != "selected" || q.MessageID != "om_change" {
+				t.Fatal(q)
+			}
+			return assistantwire.ChatModelSwitchResult{Outcome: outcome}, nil
+		}
+		s.chat().botModels(t.Context(), FeishuFeatures{Main: true}, "om_change", "/modelchange", "m1", "", "parent")
+		notes := f.appParams(AppFeishu, FeishuText)
+		if len(notes) == 0 || notes[len(notes)-1]["text"] != i18n.T(s.chat().botLang(t.Context()), "assistant-feishu_cards."+key) {
+			t.Fatalf("%s: %v", outcome, notes)
+		}
+	}
+}
+
+func TestBotModelsUnsetHooks(t *testing.T) {
+	s := newTestService(t, newFakeHub())
+	if got, err := s.SessionModelCatalog(t.Context(), assistantwire.ChatModelQuery{}); err != nil || got.Launcher != "" {
+		t.Fatal(got, err)
+	}
+	if got, err := s.SwitchSessionModel(t.Context(), assistantwire.ChatModelSwitchReq{}); err != nil || got.Outcome != "" {
+		t.Fatal(got, err)
 	}
 }

@@ -187,3 +187,55 @@ const (
 	DecisionSeen     = "seen"      // this message was noted before
 	DecisionTodoGone = "todo_gone" // the to-do is gone
 )
+
+// ChatModelQuery addresses a resolved conversation, or its prospective first turn.
+type ChatModelQuery struct {
+	IncludeListed bool // request the live launcher list for legacy model commands
+	Target        ChatTarget
+	Lang          string
+	Candidate     string // optional model to check against the current launcher's list
+}
+
+type ChatModelAlias struct {
+	Name string
+	Spec proto.ExecutionSpec
+}
+
+type ChatModelCatalog struct {
+	Current                     proto.ExecutionSpec
+	Launcher                    string
+	Default, Running, Switching bool
+	Listed                      proto.LauncherModels
+	CandidateListed             bool
+	Choices                     []proto.CombinationVerdict
+	Aliases                     []ChatModelAlias
+	Efforts                     []string
+}
+
+// ChatModelPatch leaves unspecified dimensions to the execution resolver.
+type ChatModelPatch proto.ExecutionSpec
+
+type ChatMessageID string
+
+type ChatModelSwitchReq struct {
+	Target         ChatTarget
+	MessageID      ChatMessageID
+	Patch          ChatModelPatch
+	Reset          bool
+	ListedLauncher string // the legacy command stays on this connection
+}
+
+type ChatSwitchOutcome string
+
+const (
+	ChatSwitched  ChatSwitchOutcome = "switched"
+	ChatSwitching ChatSwitchOutcome = "switching"
+	ChatQueued    ChatSwitchOutcome = "queued"
+	ChatRefused   ChatSwitchOutcome = "refused"
+)
+
+type ChatModelSwitchResult struct {
+	Outcome      ChatSwitchOutcome
+	ReasonKey    string
+	Alternatives []proto.ExecutionSpec
+}

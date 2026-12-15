@@ -139,7 +139,7 @@ func (s core) readSend(ctx context.Context, ev botcard.MessageEvent, task string
 	} else if ask := readAsk(task); ask != "" {
 		ext[readAskKey] = ask
 	}
-	if err := s.h.StartRun(ctx, rt, t, msg.MessageID, text, nil, channelProbe(task, msg.MessageID), reaction, ext); err != nil {
+	if err := s.h.StartRun(ctx, rt, t, msg.MessageID, text, nil, channelProbe(task, msg.MessageID), reaction, ext, nil); err != nil {
 		if reaction != "" {
 			s.botUnreact(context.WithoutCancel(ctx), msg.MessageID, reaction)
 		}

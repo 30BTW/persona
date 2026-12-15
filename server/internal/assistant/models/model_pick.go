@@ -158,12 +158,14 @@ func (s *Component) ReadModelPick(ctx context.Context, machine, sid string) (Mod
 	return p, ok && p.MachineID == machine, nil
 }
 
+type ChatSendModel func(context.Context, string, string, map[string]any, i18n.Lang) error
+
 // BotMainModel resolves the main conversation's launcher, model and effort for Lark bot model commands
 // (/modellist, /modelchange). Unlike sendModel, a persisted external pick does not require its previously
 // selected model to remain in the connection's catalog, so the owner can list currently available models and
 // explicitly choose a replacement; external scope, connection usability and agent-kind checks still apply.
 // Non-external conversations delegate to sendModel unchanged.
-func (c *Component) BotMainModel(ctx context.Context, machine, sid string, lang i18n.Lang, sendModel func(context.Context, string, string, map[string]any, i18n.Lang) error) (string, string, string, error) {
+func (c *Component) BotMainModel(ctx context.Context, machine, sid string, lang i18n.Lang, sendModel ChatSendModel) (string, string, string, error) {
 	pick, ok, err := c.ReadModelPick(ctx, machine, sid)
 	if err != nil {
 		return "", "", "", err
@@ -1423,16 +1425,24 @@ func (c *Component) ModelPickRoutes() {
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-model_pick.err_invalid_id"))
 			return
 		}
-		var dropped ModelPick
-		var had bool
-		if err := c.UpdateModelPick(r.Context(), id, func(p ModelPick, has bool) (*ModelPick, bool) {
-			dropped, had = p, has
-			return nil, has
-		}); err != nil {
+		if err := c.ResetConversationPick(r.Context(), id); err != nil {
 			apierr.Write(w, http.StatusInternalServerError, err)
 			return
 		}
-		c.pickDroppedUnpin(r.Context(), id, dropped, had) // the pin goes with the pick it pinned (model_pick_pins.go)
 		apierr.WriteJSON(w, map[string]any{"ok": true})
 	})
+}
+
+// ResetConversationPick uses logicalUpdatePick for active segments and releases any pin on the old pick.
+func (c *Component) ResetConversationPick(ctx context.Context, id string) error {
+	var dropped ModelPick
+	var had bool
+	if err := c.UpdateModelPick(ctx, id, func(p ModelPick, has bool) (*ModelPick, bool) {
+		dropped, had = p, has
+		return nil, has
+	}); err != nil {
+		return err
+	}
+	c.pickDroppedUnpin(ctx, id, dropped, had)
+	return nil
 }

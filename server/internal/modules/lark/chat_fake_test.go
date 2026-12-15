@@ -63,15 +63,15 @@ type chatData struct {
 	interrupt      func(ctx context.Context, rt assistantwire.ChatResolved) (string, string)
 	findInterrupt  func(match func(*channel.Run) bool) func(proto.Session, func(string) string)
 	resolutionText func(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string
-	mainModel      func(ctx context.Context, machine, main string, l i18n.Lang) (string, string, string, error)
-	launcherModels func(ctx context.Context, machine, launcher string) (proto.LauncherModels, error)
-	pickModel      func(ctx context.Context, main, machine string, pick proto.ModelPick, l i18n.Lang) error
+	catalog        func(assistantwire.ChatModelQuery) (assistantwire.ChatModelCatalog, error)
+	switchModel    func(assistantwire.ChatModelSwitchReq) (assistantwire.ChatModelSwitchResult, error)
 
 	guest *guestFake
 }
 
 // startedRun is a run the chat asked the core to start for a message (Host.StartRun).
 type startedRun struct {
+	start     *proto.ExecutionSpec
 	rt        assistantwire.ChatResolved
 	t         assistantwire.ChatTarget
 	messageID string
@@ -214,10 +214,10 @@ func (s *Service) Allowed(l i18n.Lang, f assistantwire.FeishuFeatures, t assista
 	return nil
 }
 
-func (s *Service) StartRun(_ context.Context, rt assistantwire.ChatResolved, t assistantwire.ChatTarget, messageID, text string, images []proto.Image, probe, reaction string, ext map[string]string) error {
+func (s *Service) StartRun(_ context.Context, rt assistantwire.ChatResolved, t assistantwire.ChatTarget, messageID, text string, images []proto.Image, probe, reaction string, ext map[string]string, start *proto.ExecutionSpec) error {
 	d := s.ch()
 	s.tmu.Lock()
-	d.started = append(d.started, startedRun{rt: rt, t: t, messageID: messageID, text: text, images: images, probe: probe,
+	d.started = append(d.started, startedRun{rt: rt, t: t, start: start, messageID: messageID, text: text, images: images, probe: probe,
 		reaction: reaction, ext: ext})
 	s.tmu.Unlock()
 	return nil
@@ -338,34 +338,17 @@ func (s *Service) PendingQuestion(ix proto.Interaction) string { return strings.
 
 func (s *Service) MainChat(context.Context) (string, string) { return s.ch().main, "server" }
 
-func (s *Service) MainModel(ctx context.Context, machine, main string, l i18n.Lang) (string, string, string, error) {
-	if fn := s.ch().mainModel; fn != nil {
-		return fn(ctx, machine, main, l)
+func (s *Service) SessionModelCatalog(_ context.Context, q assistantwire.ChatModelQuery) (assistantwire.ChatModelCatalog, error) {
+	if fn := s.ch().catalog; fn != nil {
+		return fn(q)
 	}
-	return "claude", "", "", nil
+	return assistantwire.ChatModelCatalog{}, nil
 }
-
-func (s *Service) LauncherModels(ctx context.Context, machine, launcher string) (proto.LauncherModels, error) {
-	if fn := s.ch().launcherModels; fn != nil {
-		return fn(ctx, machine, launcher)
+func (s *Service) SwitchSessionModel(_ context.Context, q assistantwire.ChatModelSwitchReq) (assistantwire.ChatModelSwitchResult, error) {
+	if fn := s.ch().switchModel; fn != nil {
+		return fn(q)
 	}
-	return proto.LauncherModels{}, nil
-}
-
-func (s *Service) ListsModel(res proto.LauncherModels, model string) bool {
-	for _, m := range res.Models {
-		if m.ID == model {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Service) PickModel(ctx context.Context, main, machine string, pick proto.ModelPick, l i18n.Lang) error {
-	if fn := s.ch().pickModel; fn != nil {
-		return fn(ctx, main, machine, pick, l)
-	}
-	return nil
+	return assistantwire.ChatModelSwitchResult{}, nil
 }
 
 // EndedText is the core's endedText.

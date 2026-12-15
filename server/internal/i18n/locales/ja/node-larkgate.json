@@ -18,7 +18,7 @@
   "gateway_deny_rule": "現在の権限ルールではこの操作は許可されていません。",
   "gateway_deny_compound_write": "この書き込み操作は他のコマンドと組み合わされているためブロックしました。確認して承認できるよう、単独のコマンドとして実行してください。",
   "gateway_approval_needed": "この操作を実行する前に、あなたの承認が必要です。",
-  "readonly_required": "このコマンドが読み取り専用か確認できませんでした。",
+  "readonly_required": "Persona はこのコマンドが読み取り専用か確認できませんでした。",
   "readonly_unavailable": "ノードの Lark CLI 設定を確認してください。",
   "readonly_offline": "実行されませんでした。最新版の personad が動作しているか確認するか、別の端末で本来の lark-cli を実行してください。",
   "readonly_hint": "読み取り専用コマンドは直接実行できます。書き込みやダウンロードには Persona 管理下のセッションで承認を求めるか、管理者に書き込み可能なタスクを依頼するか、別の端末で本来の lark-cli を実行してください。",

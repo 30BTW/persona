@@ -332,7 +332,7 @@ func (s core) botSendIn(ctx context.Context, ev *botcard.MessageEvent, content b
 			ext[assistantwire.FeishuTopicMayOpenTodo] = topic.Pairing
 		}
 	}
-	if err := s.h.StartRun(ctx, rt, t, msg.MessageID, text, images, botProbe(in.Text, in), reaction, ext); err != nil {
+	if err := s.h.StartRun(ctx, rt, t, msg.MessageID, text, images, botProbe(in.Text, in), reaction, ext, nil); err != nil {
 		return err
 	}
 	started = true

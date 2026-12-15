@@ -219,10 +219,10 @@ func (h larkHost) Allowed(l i18n.Lang, f FeishuFeatures, t botTarget) error {
 	return botAllowed(l, f, t)
 }
 
-func (h larkHost) StartRun(ctx context.Context, rt assistantwire.ChatResolved, t botTarget, messageID, text string, images []proto.Image, probe, reaction string, ext map[string]string) error {
+func (h larkHost) StartRun(ctx context.Context, rt assistantwire.ChatResolved, t botTarget, messageID, text string, images []proto.Image, probe, reaction string, ext map[string]string, start *proto.ExecutionSpec) error {
 	r := resolvedTarget{machine: rt.Machine, machineName: rt.MachineName, session: rt.Session, label: rt.Label, secondary: rt.Secondary,
 		main: rt.Main, isNew: rt.IsNew}
-	return h.s.startBotRun(ctx, r, t, messageID, text, images, probe, reaction, ext)
+	return h.s.startBotRun(ctx, r, t, messageID, text, images, probe, reaction, ext, start)
 }
 
 func (h larkHost) Hello(ctx context.Context) Hello        { return h.s.hello(ctx) }
@@ -311,30 +311,12 @@ func (h larkHost) MainChat(ctx context.Context) (string, string) {
 	return cfg.Main, cfg.mainRouteMachine()
 }
 
-// The main conversation's model, read and changed for the assistant (its launcher purpose).
-
-func (h larkHost) MainModel(ctx context.Context, machine, main string, l i18n.Lang) (string, string, string, error) {
-	return h.s.models().BotMainModel(models.WithLauncherPurpose(ctx, "assistant"), machine, main, l, h.s.sendModel)
+func (h larkHost) SessionModelCatalog(ctx context.Context, q assistantwire.ChatModelQuery) (assistantwire.ChatModelCatalog, error) {
+	return h.s.models().SessionExecutionView(ctx, q, h.s.spaceConversationDispatch(ctx, q.Target.Space), h.s.sendModel)
 }
 
-func (h larkHost) LauncherModels(ctx context.Context, machine, launcher string) (proto.LauncherModels, error) {
-	ctx = models.WithLauncherPurpose(ctx, "assistant")
-	listCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	res, err := h.s.models().AskLauncherModels(listCtx, machine, launcher, false)
-	if err != nil {
-		return proto.LauncherModels{}, err
-	}
-	return h.s.models().WithCustomModels(ctx, machine, launcher, res), nil
-}
-
-func (h larkHost) ListsModel(res proto.LauncherModels, model string) bool {
-	return models.ListsModel(res, model)
-}
-
-func (h larkHost) PickModel(ctx context.Context, main, machine string, pick proto.ModelPick, l i18n.Lang) error {
-	_, err := h.s.models().PickModelWithSource(models.WithLauncherPurpose(ctx, "assistant"), main, machine, pick, l, assistantwire.ModelPickSourceChat)
-	return err
+func (h larkHost) SwitchSessionModel(ctx context.Context, q assistantwire.ChatModelSwitchReq) (assistantwire.ChatModelSwitchResult, error) {
+	return h.s.convswitch().ChatSwitch(ctx, q)
 }
 
 // ---- the cards' presses and typed answers ----

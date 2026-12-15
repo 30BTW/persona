@@ -46,6 +46,8 @@ const (
 
 // ConversationSwitchItem is one conversation's switch in a batch: its before-image, its target and how it went.
 type ConversationSwitchItem struct {
+	ListedPick     bool                         `json:"listed_pick,omitempty"`
+	ResetPick      bool                         `json:"reset_pick,omitempty"`
 	Machine        string                       `json:"machine"`
 	ConversationID string                       `json:"conversation_id"`
 	ExpectedEpoch  int64                        `json:"expected_epoch"`
@@ -782,6 +784,21 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, st ports.Logi
 		item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the conversation changed independently; its newer settings were left untouched"
 		return true
 	}
+	if row.Archived && strings.HasPrefix(item.OperationID, "fb_sw_") {
+		item.Outcome, item.Phase = Refused, "rejected"
+		return true
+	}
+	if item.ResetPick {
+		if err := s.host.Models().ResetConversationPick(ctx, item.ConversationID); err != nil {
+			if conversationSwitchBusyError(err) {
+				return false
+			}
+			item.Outcome, item.Phase, item.Reason = Refused, "rejected", err.Error()
+		} else {
+			item.Outcome, item.Phase = Switched, "accepted"
+		}
+		return true
+	}
 	if item.FreshSegment && batch.AutoFresh == nil {
 		if row.Archived || c != nil && (c.Deleted || c.Switch != nil) {
 			item.Outcome, item.Phase, item.Reason = Refused, "rejected", "the conversation is no longer available for a fresh segment"
@@ -811,7 +828,13 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, st ports.Logi
 			return true
 		}
 	}
-	if level := s.host.Models().ExecDecl(ctx).ClassifySwitch(current, target); !item.FreshSegment && level != models.SwitchHandoff {
+	level := s.host.Models().ExecDecl(ctx).ClassifySwitch(current, target)
+	// An external adapter or remembered custom ID can lack a declared execution edge.
+	// An explicitly listed replacement on that same launcher still uses its validated pick.
+	if item.ListedPick && level == models.SwitchHandoff && target.Launcher == current.Launcher && target.Machine == current.Machine {
+		level = models.SwitchLive
+	}
+	if !item.FreshSegment && level != models.SwitchHandoff {
 		if done, handoff := s.runConversationSwitchInPlace(ctx, item, level, row.Agent); !handoff {
 			return done
 		}
@@ -856,10 +879,11 @@ func (s *Component) runConversationSwitchItem(ctx context.Context, st ports.Logi
 // on the conversation as its pick does, so the next turn runs on it in the same session and epoch, and the computer
 // switches the running process or restarts it on the same session. No summary is made, so it is switched at once.
 func (c *Component) runConversationSwitchInPlace(ctx context.Context, item *ConversationSwitchItem, level proto.SwitchLevel, agent string) (done, handoff bool) {
-	_, err := c.host.Models().PickModelWithSource(ctx, item.ConversationID, item.Machine, proto.ModelPick{
-		Runtime: item.Target.Runtime, Channel: item.Target.Channel, Launcher: item.Target.Launcher,
-		Model: item.Target.Model, Effort: item.Target.Effort,
-	}, c.host.Lang(ctx), assistantwire.ModelPickSourceSwitch)
+	pick := proto.ModelPick{Runtime: item.Target.Runtime, Channel: item.Target.Channel, Launcher: item.Target.Launcher, Model: item.Target.Model, Effort: item.Target.Effort}
+	if item.ListedPick {
+		pick.Runtime, pick.Channel = "", ""
+	}
+	_, err := c.host.Models().PickModelWithSource(ctx, item.ConversationID, item.Machine, pick, c.host.Lang(ctx), assistantwire.ModelPickSourceSwitch)
 	if conversationSwitchBusyError(err) {
 		item.Outcome, item.Phase = Queued, ""
 		return false, false

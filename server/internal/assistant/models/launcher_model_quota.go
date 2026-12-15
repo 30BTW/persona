@@ -49,6 +49,10 @@ func (c *Component) FallbackRestoreBlocked(ctx context.Context, machine, launche
 }
 
 func (c *Component) ModelQuotaUnavailable(ctx context.Context, machine, launcher, model string) (LauncherHealth, bool) {
+	return c.modelQuotaUnavailable(ctx, machine, launcher, model, true)
+}
+
+func (c *Component) modelQuotaUnavailable(ctx context.Context, machine, launcher, model string, allowFetch bool) (LauncherHealth, bool) {
 	h, _ := c.LauncherHealth(ctx, machine, launcher)
 	if _, blocked := h.AgyModelQuota(model); blocked {
 		return h, true
@@ -57,7 +61,7 @@ func (c *Component) ModelQuotaUnavailable(ctx context.Context, machine, launcher
 		return h, false
 	}
 	rows := c.cachedLauncherModelRows(ctx, machine, launcher)
-	if len(rows) == 0 {
+	if allowFetch && len(rows) == 0 {
 		if res, err := c.AskLauncherModels(ctx, machine, launcher, false); err == nil {
 			rows = res.Models
 		}

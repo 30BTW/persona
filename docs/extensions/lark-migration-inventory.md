@@ -50,7 +50,7 @@ Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `e
 | B-L04 | Content and search | larksync/drive.go, larksync/content.go, larksync/search_docs.go, larksync/search_messages.go, larksync/members.go | Drive, Wiki, document, minutes and message search windows, linked content and member names follow the binding's current scope. |
 | B-L04 | Content and search | extmgr/lark_docs.go | Preserve the read-only document route, selected CLI profile, links and response projection. |
 | B-L05 | Sync bindings | larksync/service.go, larksync/service_store.go, larksync/service_auth.go, larksync/service_connector.go, larksync/service_register.go, larksync/service_routes.go, extmgr/larksync_host.go | One service per manager owns settings, registration, sealed pending grants, routes, index and archive publication. Drain before reusing checkpoints. |
-| B-L06 | Bot transport | feishubot/api.go, feishubot/conn.go, feishubot/configure.go, feishubot/register.go, feishubot/user_access.go | One current connection per chat bot. Preserve app identity, grant source, event checks, multipart assembly and callback acknowledgements. |
+| B-L06 | Bot transport | feishubot/api.go, feishubot/conn.go, feishubot/configure.go, feishubot/register.go, feishubot/user_access.go, feishubot/document_comment.go | One current connection per chat bot. Preserve app identity, grant source, event checks, multipart assembly and callback acknowledgements. |
 | B-L06 | Bot transport | extmgr/lark_events.go | Publish committed sync metadata once through the subscribed and permitted event path. This file does not consume bot frames. |
 | B-L07 | Interaction receipts | ask_cards.go, asks.go, card_actions.go, answer.go, message.go, text_answer.go | Claim a message or interaction once, keep old card IDs answerable, reconcile reconnects and reject stale presses. |
 | B-L07 | Interaction receipts | read.go, read_held.go, screen_card.go, second_opinion_card.go | Preserve private review of held group answers, screen rendering and one in-flight review per target. |
@@ -62,7 +62,7 @@ Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `e
 | B-L10 | Thread bindings | handoff.go, guest.go, guest_cot.go | Keep one reply authority per handoff or guest turn. Preserve owner decisions, tool scopes and timeouts. |
 | B-L11 | Workbench projections | board.go, layer_board.go, workbench.go, workbench_pin.go, companions.go | One board refresh and pinned workbench per layer. Use the host's task and supervision projections. Stop workbench updates when disabled. |
 | B-L11 | Workbench projections | agent_digest.go, task_digest.go, agent_block_coalesce.go, nudge.go | Coalesce agent and task notices by session or task, edit repeated blocks in place and retain nudge keys. |
-| B-L12a | Chat dispatch | layer.go, chat.go, chat_state.go, commands.go, menu.go, models.go, forward_note.go, stop.go | One chat book and ordered input queue per layer. Preserve pairing, current target, menu claims, forwarded notes and stop ownership. |
+| B-L12a | Chat dispatch | layer.go, chat.go, chat_state.go, commands.go, menu.go, models.go, forward_note.go, stop.go | One chat book and ordered input queue per layer. Preserve pairing, current target, menu claims, forwarded notes and stop ownership. Ask Assistant for the selected conversation’s catalog and switch result. Keep first-turn choices out of stored targets. |
 | B-L12b | Turn streaming | core.go, progress.go, stream.go, turn.go, cot.go, cot_worker.go, timings.go, feishubot/cot.go | One writer per run and agent message. Keep the selected worker or synchronous cursor through fold, recall, restart and final answer. Drain workers before replacement. |
 | B-L12c | Push delivery | push.go, card_design.go, feishubot/source_answer.go | One keyed push or mirror destination per notice. Keep retry state, result card limits and inline or file fallback on the same delivery. |
 | B-L13 | Provider activation | module.go, all/lark.go, all/node/lark.go | Switch the module, assistant layer and node providers together only after every domain has drained. Verify disabled, pruned, upgrade and rollback paths. |
@@ -104,6 +104,7 @@ B-L06 owns frame intake in `feishubot/conn.go`. The existing `botEventFrom` disp
 | Step | Site | Entries | Event or action and ownership check |
 | --- | --- | --- | --- |
 | B-L07 | extmgr/bots_chat.go | botEventFrom/botcard.EventMessage | `im.message.receive_v1` enters the ordered queue after a message claim. Check sender and destination before dispatch. |
+| B-L07 | extmgr/bots_chat.go | botEventFrom/larkcommentwire.EventType | Queue document comments from the official connection with the app and event identities. |
 | B-L07 | extmgr/bots_chat.go | botEventFrom/botcard.EventCardAction | `card.action.trigger` requires the current message and owner. Keep the interaction ID and answer receipt for retries. |
 | B-L12a | extmgr/bots_chat.go | botEventFrom/botcard.EventRecalled | `im.message.recalled_v1` refers to the original message and run. |
 | B-L12a | extmgr/bots_chat.go | botEventFrom/botcard.EventBotMenu | `application.bot.menu_v6` uses the menu event ID in message order. |
@@ -252,6 +253,7 @@ the node's confirmation path for suspected outbound writes.
 | B-L06 | feishubot/api.go | Client.Pin, Client.Unpin, Client.Pins, Client.ChatKind, Client.Recall, Client.UpdateCard, Client.Message, Client.UserName, Client.Resource | Maintain pins, read resources and update or recall the identified message. |
 | B-L08 | feishubot/api.go | Client.BotJoin, Client.BotLeave, Client.BotEvents, Client.MeetingGet, Client.RealtimeEndpoint, Client.RealtimeEndpointAsUser | Use the reserved meeting session and its chosen audio identity. |
 | B-L06 | feishubot/api.go | flexInt64.UnmarshalJSON, flexString.UnmarshalJSON, flexID.UnmarshalJSON | Decode compatible event fields. |
+| B-L06 | feishubot/document_comment.go | Client.ReadDocumentComment, Client.ReplyDocumentComment | Read and reply to the targeted document comment through the bot client. |
 | B-L06 | feishubot/conn.go | NewConn, Conn.State, Conn.Run | Run one connection and acknowledge each assembled callback. |
 | B-L06 | feishubot/register.go | NewRegistrar, Registrar.WithHost, Registrar.Begin, Registrar.BeginWith, Registrar.Poll | Register one app or add scopes to that app, then poll its ticket. |
 | B-L06 | feishubot/configure.go | Client.AutoConfigure, Client.ConfigureMeeting | Configure callbacks and meeting scopes for that app. |

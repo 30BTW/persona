@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -409,47 +410,34 @@ func TestConversationsSwitchExplicitTargetMachinePlan(t *testing.T) {
 	s.directionsSync(ctx)
 
 	// Validation rejects target_machine_id with restore_batch_id or batch_id.
-	invalidRestore := conversationsSwitchArgs{RestoreBatchID: "b1", TargetMachine: "box"}
-	if err := invalidRestore.validate(false); err == nil {
+	invalidRestore := convswitch.ConversationsSwitchArgs{RestoreBatchID: "b1", TargetMachine: "box"}
+	if err := convswitch.ValidateArgs(&invalidRestore, false); err == nil {
 		t.Fatal("validate accepted target_machine_id with restore_batch_id")
 	}
-	invalidStatus := conversationsSwitchArgs{BatchID: "b1", TargetMachine: "box"}
-	if err := invalidStatus.validate(true); err == nil {
+	invalidStatus := convswitch.ConversationsSwitchArgs{BatchID: "b1", TargetMachine: "box"}
+	if err := convswitch.ValidateArgs(&invalidStatus, true); err == nil {
 		t.Fatal("validate accepted target_machine_id with batch_id")
 	}
 
 	// Explicit target_machine_id via HTTP preview plans a cross-machine switch from server -> box.
-	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversation-switches",
-		bytes.NewBufferString(`{"conversation_ids":["lead-server"],"launcher":"claude","target_machine_id":"box","preview":true}`)))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("HTTP preview explicit target: %d %s", rec.Code, rec.Body)
+	preview := func(body string) convswitch.ConversationSwitchReport {
+		t.Helper()
+		code, raw := conversationSwitchTestCall(t, s, http.MethodPost, "/api/v1/assistant/conversation-switches", "", body)
+		return conversationSwitchTestDecode(t, code, raw)
 	}
-	var report conversationSwitchReport
-	if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
-		t.Fatal(err)
-	}
-	if len(report.Items) != 1 || report.Items[0].Outcome != conversationSwitchReady ||
+	report := preview(`{"conversation_ids":["lead-server"],"launcher":"claude","target_machine_id":"box","preview":true}`)
+	if len(report.Items) != 1 || report.Items[0].Outcome != convswitch.Ready ||
 		report.Items[0].Machine != "server" || report.Items[0].Before.Machine != "server" || report.Items[0].Target.Machine != "box" {
 		t.Fatalf("explicit target report = %+v", report)
 	}
-	summaryArgs := conversationsSwitchArgs{ConversationIDs: []string{"lead-server"}, Launcher: "claude", TargetMachine: "box"}
-	if summary := conversationSwitchSummary(report.Items, summaryArgs); !strings.Contains(summary, "→ box") {
+	summaryArgs := convswitch.ConversationsSwitchArgs{ConversationIDs: []string{"lead-server"}, Launcher: "claude", TargetMachine: "box"}
+	if summary := convswitch.SwitchSummary(report.Items, summaryArgs); !strings.Contains(summary, "→ box") {
 		t.Fatalf("conversationSwitchSummary missing target machine: %s", summary)
 	}
 
 	// Omitted machine_id and target_machine_id resolves a non-hub leader on box and keeps it on box by default.
-	rec = httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversation-switches",
-		bytes.NewBufferString(`{"conversation_ids":["lead-box"],"launcher":"claude","preview":true}`)))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("HTTP preview non-hub leader: %d %s", rec.Code, rec.Body)
-	}
-	var sameReport conversationSwitchReport
-	if err := json.Unmarshal(rec.Body.Bytes(), &sameReport); err != nil {
-		t.Fatal(err)
-	}
-	if len(sameReport.Items) != 1 || sameReport.Items[0].Outcome != conversationSwitchReady ||
+	sameReport := preview(`{"conversation_ids":["lead-box"],"launcher":"claude","preview":true}`)
+	if len(sameReport.Items) != 1 || sameReport.Items[0].Outcome != convswitch.Ready ||
 		sameReport.Items[0].Machine != "box" || sameReport.Items[0].Before.Machine != "box" || sameReport.Items[0].Target.Machine != "box" {
 		t.Fatalf("non-hub default target report = %+v", sameReport)
 	}

@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"time"
@@ -15,7 +16,7 @@ import (
 
 // startBotRun sends text (with its pictures) for the owner's message messageID into the target's conversation, or
 // starts one, and starts the run that answers it. ext are the run's channel values besides the reaction.
-func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarget, messageID, text string, images []proto.Image, probe, reaction string, ext map[string]string) error {
+func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarget, messageID, text string, images []proto.Image, probe, reaction string, ext map[string]string, start *proto.ExecutionSpec) error {
 	run := &channel.Run{ID: "fb_" + messageID, Channel: channel.Feishu, ReplyTo: messageID, Started: time.Now().UTC(), Label: rt.label,
 		Probe: probe, Ext: ext}
 	if run.Ext == nil {
@@ -41,7 +42,15 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 		}()
 	}
 	if rt.isNew {
-		sess, err := s.Start(ctx, StartParams{Text: text, Images: images, Main: rt.main, Space: t.Space, Origin: OriginChannel, OriginRef: channel.Feishu})
+		p := StartParams{Text: text, Images: images, Main: rt.main, Space: t.Space, Origin: OriginChannel, OriginRef: channel.Feishu}
+		if start != nil {
+			var err error
+			p, err = s.models().ChatStart(ctx, cmp.Or(rt.machine, s.settings(ctx).MachineID), p, *start, s.spaceConversationDispatch(ctx, t.Space))
+			if err != nil {
+				return err
+			}
+		}
+		sess, err := s.Start(ctx, p)
 		if err != nil {
 			return err
 		}

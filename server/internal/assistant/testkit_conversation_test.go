@@ -995,31 +995,8 @@ var (
 	_ logicalSegmentInputStore = (*memConvSwitchTerminalStore)(nil)
 )
 
-type conversationSwitchTestExecution struct {
-	Machine        string `json:"machine"`
-	Launcher       string `json:"launcher"`
-	Model          string `json:"model"`
-	Effort         string `json:"effort"`
-	PermissionMode string `json:"permission_mode"`
-}
-
-type conversationSwitchTestItem struct {
-	Machine        string                          `json:"machine"`
-	ConversationID string                          `json:"conversation_id"`
-	ExpectedEpoch  int64                           `json:"expected_epoch"`
-	Before         conversationSwitchTestExecution `json:"before"`
-	Target         conversationSwitchTestExecution `json:"target"`
-	OperationID    string                          `json:"operation_id"`
-	Outcome        string                          `json:"outcome"`
-	Reason         string                          `json:"reason"`
-}
-
-type conversationSwitchTestReport struct {
-	BatchID   string                       `json:"batch_id"`
-	Preview   bool                         `json:"preview"`
-	RestoreOf string                       `json:"restore_of"`
-	Items     []conversationSwitchTestItem `json:"items"`
-}
+type conversationSwitchTestItem = convswitch.ConversationSwitchItem
+type conversationSwitchTestReport = convswitch.ConversationSwitchReport
 
 type conversationSwitchTestRig struct {
 	s *Service
@@ -2776,28 +2753,6 @@ func titleInputForTest(user, reply, hint string) prompts.SessionTitleInput {
 func elapse(d time.Duration) {
 	<-time.After(d)
 	synctest.Wait()
-}
-
-// The switch book's names (internal/assistant/convswitch) as the root's direction-machine test still spells them,
-// which keeps that test's file as it is.
-
-// conversationsSwitchArgs is a batch switch's arguments (convswitch.ConversationsSwitchArgs).
-type conversationsSwitchArgs convswitch.ConversationsSwitchArgs
-
-// validate trims a's fields and checks them (convswitch.ValidateArgs).
-func (a *conversationsSwitchArgs) validate(status bool) error {
-	return convswitch.ValidateArgs((*convswitch.ConversationsSwitchArgs)(a), status)
-}
-
-// conversationSwitchReport is a batch's report (convswitch.ConversationSwitchReport).
-type conversationSwitchReport = convswitch.ConversationSwitchReport
-
-// conversationSwitchReady is an item that can switch now (convswitch.Ready).
-const conversationSwitchReady = convswitch.Ready
-
-// conversationSwitchSummary is what the owner confirms for items (convswitch.SwitchSummary).
-func conversationSwitchSummary(items []convswitch.ConversationSwitchItem, a conversationsSwitchArgs) string {
-	return convswitch.SwitchSummary(items, convswitch.ConversationsSwitchArgs(a))
 }
 
 // toneTestHost is a tone cards Host and store over one fixed set, for the tone card tests: only what resolving a place
