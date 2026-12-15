@@ -30,7 +30,7 @@ import { timeNs } from "./times";
 import { MountReferences } from "./mount-references";
 
 export type TaskWorkspace = "new" | "none" | { existing: string } | { new: { branch?: string } };
-export interface TaskWorkspaceResolved { machine: string; path: string; branch?: string; workspace_id?: string; created?: boolean }
+export interface TaskWorkspaceResolved { machine: string; path: string; branch?: string; workspace_id?: string; created?: boolean; reused?: boolean }
 
 export type PlanTaskDispatchReason =
   | "only"
@@ -58,10 +58,21 @@ export interface PlanTask {
   title: string;
   prompt: string;
   machine: string;
+  machine_policy?: string;
+  placement_constraints?: {
+    os?: string;
+    capabilities?: string[];
+    require_hub?: boolean;
+    workload?: string;
+    candidate_machines?: string[];
+  };
   cwd: string;
   workspace?: TaskWorkspace;
+  workspace_inferred?: boolean;
   workspace_resolved?: TaskWorkspaceResolved;
   launcher?: string;
+  host?: string;
+  pool?: string;
   model?: string;
   /** The hub's resolved launch, available before the Agent session appears. */
   resolved?: {

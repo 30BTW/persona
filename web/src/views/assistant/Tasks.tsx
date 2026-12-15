@@ -194,7 +194,7 @@ function place(todo: Todo, lead?: Session, machines: Machine[] = getState().mach
     // No agent (yet, or ever): where the plan meant it to run.
     const planned = todo.plan_id ? plans[todo.plan_id]?.tasks.find((t) => t.todo_id === todo.id) : undefined;
     if (planned) {
-      parts.push(machineName(planned.machine));
+      if (planned.machine) parts.push(machineName(planned.machine));
       parts.push(planned.cwd.split("/").filter(Boolean).at(-1) ?? planned.cwd);
     }
   }
