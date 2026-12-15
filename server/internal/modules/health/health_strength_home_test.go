@@ -191,55 +191,6 @@ func TestStrengthHomeRecordsAgreeWithDailyWorkingSets(t *testing.T) {
 	}
 }
 
-func TestStrengthHomeChartHTTPVersionsAndUndo(t *testing.T) {
-	s, d, ctx := strengthHarness(t)
-	setSettings(t, s, func(settings *Settings) { settings.Timezone = "Pacific/Kiritimati" })
-	e := createStrengthExercise(t, s, ctx, "stack")
-	loc := s.h.Location(ctx)
-	y, m, day := time.Now().In(loc).AddDate(0, 0, -1).Date()
-	recordedAt := time.Date(y, m, day, 0, 30, 0, 0, loc)
-	rows := []assistantwire.StrengthSet{
-		{ID: healthIntakeUUID("home-chart-baseline"), ExerciseID: e.ID, At: recordedAt.AddDate(0, 0, -8).UTC(), Weight: 30, Reps: 10},
-		{ID: healthIntakeUUID("home-chart-work"), ExerciseID: e.ID, At: recordedAt.UTC(), Weight: 30, Reps: 10},
-		{ID: healthIntakeUUID("home-chart-record"), ExerciseID: e.ID, At: recordedAt.UTC(), Weight: 40, Reps: 10},
-		{ID: healthIntakeUUID("home-chart-warmup"), ExerciseID: e.ID, At: recordedAt.UTC(), Weight: 50, Reps: 10, Warmup: true},
-	}
-	if _, err := d.HealthStrengthSetAdd(ctx, rows); err != nil {
-		t.Fatal(err)
-	}
-	before := strengthPageHTTP(t, s, strengthPageState{Page: "strength.home"}, "", nil, 11)
-	if dates := strengthHomeRecordDates(*before.View); len(dates) != 1 || dates[0] != recordedAt.Format("2006-01-02") {
-		t.Fatalf("before undo: expected the new record, got %v", dates)
-	}
-	chart := strengthHomeChartInView(t, *before.View)
-	if !slices.ContainsFunc(chart.Series[0].Points, func(point wire.ChartPoint) bool {
-		return point.Label == recordedAt.Format("01-02") && point.Value == 2
-	}) {
-		t.Fatalf("before undo: expected two working sets on the record date, got %+v", chart.Series[0].Points)
-	}
-	if _, _, err := d.HealthStrengthSetUndo(ctx, rows[2].ID); err != nil {
-		t.Fatal(err)
-	}
-	for _, version := range []int{1, 2, 5, 6, 11} {
-		res := strengthPageHTTP(t, s, strengthPageState{Page: "strength.home"}, "", nil, version)
-		if version == 1 {
-			// The real core's version fitting is covered by TestHealthStrengthHomeChartFitsVersions.
-			continue
-		}
-		chart := strengthHomeChartInView(t, *res.View)
-		total := 0.0
-		for _, point := range chart.Series[0].Points {
-			total += point.Value
-		}
-		if total != 1 {
-			t.Fatalf("v%d counted warm-up or undone set: %g", version, total)
-		}
-		if dates := strengthHomeRecordDates(*res.View); len(dates) != 0 {
-			t.Fatalf("v%d kept an undone record: %v", version, dates)
-		}
-	}
-}
-
 func TestStrengthRecentRecordsOrdersSameDayNewestFirst(t *testing.T) {
 	loc := time.UTC
 	now := time.Date(2026, 11, 2, 20, 0, 0, 0, loc)

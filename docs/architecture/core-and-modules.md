@@ -549,8 +549,7 @@ platform compiles cannot hide a violation (`TestModuleGuardsSeeEveryBuild` prove
   through the kernel, never imported. Each module directory has a `module.json` whose id is the directory's name.
   Known exceptions are debt in `testdata/module_services.txt`, which only shrinks (a stale line fails): `<module id>
   <core package>` for any of the module's files, `<module id> (test) <core package>` for its tests only, no wildcards.
-  The Health module exercises the real water intake SQL in tests (`health (test) internal/db`). Recording
-  still uses the knowledge base's storage handle (`recording internal/kb`). The assistant, hub and extension
+  Recording still uses the knowledge base's storage handle (`recording internal/kb`). The assistant, hub and extension
   host are never listed.
 - **`TestLibrariesAreLeaves`**: the leaf libraries (`testdata/libraries.txt`) are the core's packages a module may use
   that hold no state and own no feature (localization, the extension SDK, small helpers). Each depends only on the
@@ -839,8 +838,10 @@ which the kernel announces while it is loaded (it left `modapi.ClientModules` wi
   Tell Health (#14714, `server/internal/assistant/healthtell`) also belongs to the core, alongside workout uploads:
   it stores receipts and controls Health conversations, their delivery and their training-chat pointer. Its route
   and `health_tell` capability remain available when the Health data module is absent or switched off.
-- **Tests**: the module's tests run on a fake core (`fakecore_test.go`); the water import's acceptance also runs on the
-  real SQL (`health (test) internal/db` in `module_services.txt`). The core's tests of how the module meets the rest of
+- **Tests**: the module's tests run on a fake core (`fakecore_test.go`). The composition root in
+  `server/internal/modules/all` tests the registered Health layer against PostgreSQL for archive uploads, strength
+  training, item settings and water imports. Both suites run the same water import and unknown item checks from
+  `server/internal/modules/health/intaketest`. The core's tests of how the module meets the rest of
   the manager (the tool's space guard, the intake page fitted for older apps, the push outbox, the module's absence)
   stay in `server/internal/assistant/health_module_test.go` and skip without the module (`needsHealthModule`).
 - **With the module absent** (`persona_without_health`, `persona_core_only`, or switched off in the `modules` row) the

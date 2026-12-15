@@ -4,7 +4,6 @@ package all
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,11 +20,8 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
-	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/modules/health"
 )
 
 // The Health module's offline exercise library (#31095) as each app gets it. The module draws its sections, and its own
@@ -33,34 +29,24 @@ import (
 // healthHost does). Every version fits without an error. Below UI 14 the muscle map falls back to text; below 15 the
 // frames stay out and the steps wait behind a button; at 15 the two frames are local images and a control shows the steps.
 func TestHealthOfflineLibraryFitsOlderApps(t *testing.T) {
-	url := os.Getenv("PERSONA_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("PERSONA_TEST_DATABASE_URL not set")
-	}
-	ctx := i18n.With(t.Context(), i18n.En)
-	d, err := db.Open(ctx, url, db.ManagerSet)
-	if err != nil {
+	host, ctx := strengthHost(t)
+	host.dir, host.atlas = filepath.Join(t.TempDir(), "catalog"), true
+	const key = "barbell_bench_press"
+	writeOfflineLibrary(t, host.dir, "Barbell_Bench_Press_-_Medium_Grip", key)
+	s, d := serveHealth(t, offlineLibraryHost{host}), host.d
+	e := createStrengthExercise(t, s, ctx, "stack")
+	id := e.ID
+	e.Setting, e.CatalogKey = "Seat 4", key
+	// The direct save updates personal fields. The explicit link writes the catalog key.
+	if _, _, err := d.HealthStrengthExerciseSave(ctx, e); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(d.Close)
-	if err := d.PutSetting(ctx, "health.items", map[string]any{"items": []string{"strength"}, "revision": 1}); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(t.TempDir(), "catalog")
-	writeOfflineLibrary(t, dir, "Barbell_Bench_Press_-_Medium_Grip", "barbell_bench_press")
-	s := health.New(offlineLibraryHost{t: t, d: d, dir: dir}, func(string) (int64, bool) { return 0, false })
-	id := randomUUID()
-	if _, _, err := d.HealthStrengthExerciseSave(ctx, assistantwire.StrengthExercise{ID: id, Name: "Bench " + id[24:], Setting: "Seat 4"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := d.HealthStrengthExerciseLink(ctx, id, "", "barbell_bench_press"); err != nil {
+	if _, err := d.HealthStrengthExerciseLink(ctx, id, "", key); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.HealthStrengthSetAdd(ctx, []assistantwire.StrengthSet{{ID: randomUUID(), ExerciseID: id, At: time.Now().Add(-time.Minute), Weight: 40, Reps: 8}}); err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	s.Routes(func(pattern string, fn http.HandlerFunc) { mux.HandleFunc(pattern, fn) })
 	readPage := func(version int, state, action string) string {
 		body, err := json.Marshal(wire.UIRequest{State: state, Action: action,
 			Context: &wire.UIContext{Locale: "en", UIVersion: version}})
@@ -71,7 +57,7 @@ func TestHealthOfflineLibraryFitsOlderApps(t *testing.T) {
 		r.Header.Set(assistantwire.RoleHeader, "full")
 		r.Header.Set(assistantwire.HealthCatalogHeader, "1")
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, r)
+		s.ServeHTTP(w, r)
 		if w.Code != http.StatusOK {
 			t.Fatalf("v%d %q did not fit: %d %s", version, action, w.Code, w.Body)
 		}
@@ -118,6 +104,28 @@ func TestHealthOfflineLibraryFitsOlderApps(t *testing.T) {
 				!strings.Contains(got, `"id":"exercise:`+id+`","push"`) || strings.Contains(got, `"type":"diagram"`) {
 				t.Fatalf("v%d lost the dashboard contract: %s", version, got)
 			}
+		}
+	})
+	t.Run("removing the library keeps personal records", func(t *testing.T) {
+		out, err := strengthCall(s, ctx, `{"action":"draft","sets":[{"exercise":"`+id+`","weight":40,"reps":8}]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var draft struct{ Draft, Card string }
+		if err := json.Unmarshal([]byte(out), &draft); err != nil {
+			t.Fatal(err)
+		}
+		readPage(15, `{"page":"strength.overview"}`, "offline_remove")
+		if _, err := os.Stat(host.dir); !os.IsNotExist(err) {
+			t.Fatal("library was not removed", err)
+		}
+		exercises, err := d.HealthStrengthExercises(ctx, false)
+		sets, setsErr := d.HealthStrengthSets(ctx, assistantwire.StrengthSetFilter{Exercise: id})
+		saved, draftErr := d.HealthStrengthDraft(ctx, draft.Draft)
+		card, cardErr := d.AssistantView(ctx, "training", draft.Card)
+		if err != nil || len(exercises) != 1 || exercises[0].CatalogKey != key || exercises[0].Setting != "Seat 4" ||
+			setsErr != nil || len(sets) != 1 || draftErr != nil || saved == nil || saved.Revision != 1 || cardErr != nil || card.Version != 1 {
+			t.Fatal("removing public data changed personal records")
 		}
 	})
 }
@@ -168,46 +176,9 @@ func randomUUID() string {
 	return "00000000-0000-4000-8000-" + hex.EncodeToString(b)
 }
 
-// offlineLibraryHost is the core's side of the Health module for these page requests: the manager's database as its
-// stores, the library directory, and the core's own page fitting.
-type offlineLibraryHost struct {
-	t   *testing.T
-	d   *db.DB
-	dir string
-}
+type offlineLibraryHost struct{ *healthTestHost }
 
-func (h offlineLibraryHost) Logf(format string, args ...any) { h.t.Logf(format, args...) }
-func (h offlineLibraryHost) Settings() healthhost.Settings {
-	st, _ := any(h.d).(healthhost.Settings)
-	return st
-}
-func (h offlineLibraryHost) IntakeStore() healthhost.IntakeStore {
-	st, _ := any(h.d).(healthhost.IntakeStore)
-	return st
-}
-func (h offlineLibraryHost) StrengthStore() healthhost.StrengthStore {
-	st, _ := any(h.d).(healthhost.StrengthStore)
-	return st
-}
-func (h offlineLibraryHost) StrengthAtlasEnabled(context.Context) bool               { return true }
-func (h offlineLibraryHost) CatalogDirectory() string                                { return h.dir }
-func (h offlineLibraryHost) RunCtx() context.Context                                 { return h.t.Context() }
-func (h offlineLibraryHost) CardShown(context.Context, assistantwire.StrengthCard)   {}
-func (h offlineLibraryHost) CardChanged(context.Context, assistantwire.StrengthCard) {}
-func (h offlineLibraryHost) PageLink(context.Context, string, string) string         { return "" }
-func (h offlineLibraryHost) ImportStore() healthhost.ImportStore                     { return nil }
-func (h offlineLibraryHost) ArchiveStore() healthhost.ArchiveStore                   { return nil }
-func (h offlineLibraryHost) WaterExtensions() healthhost.WaterExtensions             { return nil }
-func (h offlineLibraryHost) Event(context.Context, map[string]any)                   {}
-func (h offlineLibraryHost) Lang(context.Context) i18n.Lang                          { return i18n.En }
-func (h offlineLibraryHost) Timezone(context.Context) string                         { return "" }
-func (h offlineLibraryHost) Location(context.Context) *time.Location                 { return time.UTC }
-func (h offlineLibraryHost) Standby(context.Context) bool                            { return false }
-func (h offlineLibraryHost) QuietPush(context.Context) bool                          { return false }
-func (h offlineLibraryHost) UIVersion() int                                          { return extension.UIVersion }
-func (h offlineLibraryHost) Notify(context.Context, assistantwire.Notification) (assistantwire.NotifyResult, error) {
-	return assistantwire.NotifyResult{}, nil
-}
+func (h offlineLibraryHost) UIVersion() int { return extension.UIVersion }
 
 // FitPage is the core's: the view fitted to the extension page slot for the app's UI version.
 func (h offlineLibraryHost) FitPage(view *wire.View, version int, l i18n.Lang) error {

@@ -340,7 +340,12 @@ func catalogPage(t *testing.T, s *Service, state, action, lang string, version i
 }
 
 func TestOfflineCatalogPageAndMedia(t *testing.T) {
-	s, db, ctx := strengthHarness(t)
+	ctx := i18n.With(t.Context(), i18n.En)
+	st := &memStrengthArchiveStore{}
+	if err := st.PutSetting(ctx, healthItemsKey, healthItemsSetting{Items: []string{"strength"}, Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	s := newServiceOn(t, newFakeHub(), st)
 	host := &offlinePageHost{Host: s.h, ctx: ctx, changed: make(chan struct{}, 32)}
 	s.h = host
 	dir := filepath.Join(t.TempDir(), "health-assets", "catalog")
@@ -360,14 +365,10 @@ func TestOfflineCatalogPageAndMedia(t *testing.T) {
 	e := createStrengthExercise(t, s, ctx, "stack")
 	e.Setting = "Seat 4"
 	e.CatalogKey = testOfflineKey
-	if _, _, err := db.HealthStrengthExerciseSave(ctx, e); err != nil {
+	if _, _, err := st.HealthStrengthExerciseSave(ctx, e); err != nil {
 		t.Fatal(err)
 	}
-	// The direct save updates personal fields. The explicit link writes the catalog key.
-	if _, err := db.HealthStrengthExerciseLink(ctx, e.ID, "", testOfflineKey); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.HealthStrengthSetAdd(ctx, []assistantwire.StrengthSet{
+	if _, err := st.HealthStrengthSetAdd(ctx, []assistantwire.StrengthSet{
 		{ID: healthIntakeUUID("catalog-history"), ExerciseID: e.ID, At: time.Now().Add(-time.Minute), Weight: 40, Reps: 8},
 	}); err != nil {
 		t.Fatal(err)
@@ -530,12 +531,11 @@ func TestOfflineCatalogPageAndMedia(t *testing.T) {
 	if w := catalogPage(t, s, overview, "offline_remove", "en", 15, true); w.Code != 200 {
 		t.Fatalf("uninstall: %s", w.Body)
 	}
-	exercises, err := db.HealthStrengthExercises(ctx, false)
-	sets, setsErr := db.HealthStrengthSets(ctx, assistantwire.StrengthSetFilter{Exercise: e.ID})
-	saved, draftErr := db.HealthStrengthDraft(ctx, draft.Draft)
-	card, cardErr := db.AssistantView(ctx, "training", draft.Card)
+	exercises, err := st.HealthStrengthExercises(ctx, false)
+	sets, setsErr := st.HealthStrengthSets(ctx, assistantwire.StrengthSetFilter{Exercise: e.ID})
+	saved, draftErr := st.HealthStrengthDraft(ctx, draft.Draft)
 	if err != nil || len(exercises) != 1 || exercises[0].CatalogKey != testOfflineKey || exercises[0].Setting != "Seat 4" ||
-		setsErr != nil || len(sets) != 1 || draftErr != nil || saved == nil || saved.Revision != 1 || cardErr != nil || card.Version != 1 {
+		setsErr != nil || len(sets) != 1 || draftErr != nil || saved == nil || saved.Revision != 1 || saved.CardID != draft.Card || saved.CardVersion != 1 {
 		t.Fatal("removing public data changed personal records")
 	}
 }
