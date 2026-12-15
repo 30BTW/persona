@@ -188,7 +188,7 @@ var (
 		"verification required", "account suspended", "account disabled",
 		"token revoked", "key revoked", "revoked",
 		"permission denied", "access denied", "forbidden", "permission_error",
-		"invalid_request", "invalid request",
+		"invalid_request", "invalid request", "invalid_argument",
 		"model_not_found", "model not found", "model does not exist",
 		"there's an issue with the selected model",
 		"context length", "context window", "context_length", "prompt is too long", "too many tokens",

@@ -606,10 +606,16 @@ func (s *Service) sweepAgentWaits(ctx context.Context, now time.Time) {
 			r = latest
 			w = r.AgentWait
 			if err := s.sendAgentWaitWake(ctx, t, r); err != nil {
-				fallback := !errors.Is(err, errAgentWaitTransient)
+				refused := errors.Is(err, schedule.ErrWakeRefused)
+				fallback := refused || !errors.Is(err, errAgentWaitTransient)
 				if _, _, uerr := s.updateAgentWait(ctx, t.ID, r.At, func(p *TaskReview) bool {
 					p.AgentWait.LastError = clip(err.Error(), 500)
-					p.AgentWait.NextAttemptAt = now.Add(time.Minute).UTC()
+					// A refusal the same request cannot get past is recorded once and not retried; the supervisor is
+					// told below and the wait stops waking (#32334).
+					p.AgentWait.NextAttemptAt = time.Time{}
+					if !refused {
+						p.AgentWait.NextAttemptAt = now.Add(time.Minute).UTC()
+					}
 					return true
 				}); uerr != nil {
 					s.logf("wait_until: task %s: record wake failure: %v", t.ID, uerr)

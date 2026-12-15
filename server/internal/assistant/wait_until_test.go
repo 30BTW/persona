@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -378,6 +379,61 @@ func TestSweepAgentWaitsReleasesWakeMutexOnStoreError(t *testing.T) {
 				t.Fatalf("wake mutex leaked after store error: review=%+v", r)
 			}
 		})
+	}
+}
+
+// A wake refused for a permanent cause is reported once and not replayed (#32334): the same request cannot get past it,
+// so the wait records the cause and stops instead of looping on it.
+func TestAgentWaitPermanentWakeRefusalIsNotReplayed(t *testing.T) {
+	s, f, task := newWaitUntilFixture(t)
+	expireWaitUntil(t, s, task.ID)
+	sends := 0
+	f.beforeNodeCall("session.send", func(context.Context, DeviceCall) error {
+		sends++
+		return errors.New("400 INVALID_ARGUMENT: messages: text content blocks must be non-empty")
+	})
+	s.sweepAgentWaits(context.Background(), time.Now()) // records the timeout outcome
+	s.agentWaitWg.Wait()
+	s.sweepAgentWaits(context.Background(), time.Now()) // the wake itself
+	s.agentWaitWg.Wait()
+	park := todoNow(s, task.ID).Supervision.parking()
+	if park == nil || park.AgentWait == nil {
+		t.Fatalf("wait gone: %+v", park)
+	}
+	if !park.AgentWait.Fallback || !park.AgentWait.NextAttemptAt.IsZero() {
+		t.Fatalf("a permanent refusal still retries: %+v", park.AgentWait)
+	}
+	if !strings.Contains(park.AgentWait.LastError, "INVALID_ARGUMENT") {
+		t.Fatalf("last error = %q", park.AgentWait.LastError)
+	}
+	s.sweepAgentWaits(context.Background(), time.Now().Add(2*time.Minute))
+	s.agentWaitWg.Wait()
+	if sends != 1 {
+		t.Fatalf("replayed a permanent refusal: %d sends", sends)
+	}
+}
+
+// The ordinary retry stays: a transient upstream refusal keeps its one-minute retry (#32334).
+func TestAgentWaitTransientWakeRefusalKeepsRetrying(t *testing.T) {
+	s, f, task := newWaitUntilFixture(t)
+	expireWaitUntil(t, s, task.ID)
+	sends := 0
+	f.beforeNodeCall("session.send", func(context.Context, DeviceCall) error {
+		sends++
+		return errors.New("429 rate limit exceeded")
+	})
+	s.sweepAgentWaits(context.Background(), time.Now()) // records the timeout outcome
+	s.agentWaitWg.Wait()
+	s.sweepAgentWaits(context.Background(), time.Now()) // the wake itself
+	s.agentWaitWg.Wait()
+	park := todoNow(s, task.ID).Supervision.parking()
+	if park == nil || park.AgentWait == nil || park.AgentWait.Fallback || park.AgentWait.NextAttemptAt.IsZero() {
+		t.Fatalf("a transient refusal stopped retrying: %+v", park.AgentWait)
+	}
+	s.sweepAgentWaits(context.Background(), time.Now().Add(2*time.Minute))
+	s.agentWaitWg.Wait()
+	if sends != 2 {
+		t.Fatalf("transient wake attempts = %d, want 2", sends)
 	}
 }
 

@@ -34,6 +34,8 @@ func TestClassifyTransientErrorText(t *testing.T) {
 		{"permanent 401 missing api key", "API Error: 401 missing api key", ""},
 		{"permanent 401 revoked", "API Error: 401 token revoked", ""},
 		{"permanent 401 not logged in", "Not logged in (401) - Please run /login", ""},
+		{"permanent bare invalid argument", "INVALID_ARGUMENT", ""},
+		{"permanent 400 invalid argument", "400 INVALID_ARGUMENT: messages: text content blocks must be non-empty", ""},
 		{"transient 429", "API Error: 429 Too Many Requests", "429"},
 		{"transient rate limit text", "rate_limit exceeded, slow down", "429"},
 		{"permanent 429 quota exhausted", "API Error: 429 quota_exhausted", ""},

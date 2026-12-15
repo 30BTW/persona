@@ -406,6 +406,10 @@ the new snapshot decides whether the record still belongs to the pane's Agent.
   evidence only, not deployment or proof that a real account-sealed conversation has disappeared from Needs you.
 - Keep permanent compaction errors separate from retryable tool-search refusals when merging error handling.
   Preserve both wire codes and both failed-turn tests; loading all tools can fix tool search, not account-sealed context.
+- A scheduled wake into a nearly full Agent conversation asks that runtime to compact first, as `agent_send` does, and
+  its send then waits past the compaction (15 minutes, not the ordinary 90 seconds). A refusal that names a permanent
+  cause (a bare 400 or `INVALID_ARGUMENT`, an input context overflow, an image limit, a sign-in) records the cause once
+  and stops the wake, instead of replaying the unchanged request every minute (#32334).
 
 
 ## A deferred action on an agent belongs to its process, not its session id (#10296)
