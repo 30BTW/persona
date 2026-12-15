@@ -29,6 +29,7 @@ type agyParsed struct {
 	file             os.FileInfo
 	length           int // complete lines only
 	digest           hash.Hash
+	digestSum        [32]byte
 	fold             agyFold
 	head, tail       [32]byte
 	hasData          bool
@@ -168,12 +169,10 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 		n.agyForgetSnapshot(key)
 		return empty, nil, errors.New("unrecognized Antigravity transcript format")
 	}
-	rev := primary.fold.revision(primary.length, [32]byte(primary.digest.Sum(nil)))
+	rev := primary.fold.revision(primary.length, primary.digestSum)
 	if fullFile != nil && slices.ContainsFunc(steps, agyNeedsFullText) {
 		if !fullChecked {
 			full, _, _, err = readAgyExport(root, agyFullTranscriptPath, fullFile, conversation, lastFull, agyRevision{}, now, allowAppend)
-		} else {
-			err = nil
 		}
 		if err != nil {
 			files.full = nil // Retry the optional source on the next poll.
@@ -321,7 +320,7 @@ func readAgyExport(root *os.Root, source string, info os.FileInfo, conversation 
 		if last != nil && last.length <= len(fullRaw) && os.SameFile(info, last.file) {
 			parsed.digest.Write(fullRaw[:last.length])
 			lastHash = parsed.digest.Sum(nil)
-			if bytes.Equal(lastHash, last.digest.Sum(nil)) {
+			if bytes.Equal(lastHash, last.digestSum[:]) {
 				parsed.length, parsed.fold, parsed.hasData = last.length, last.fold, last.hasData
 				raw = fullRaw[last.length:]
 				if len(raw) == 0 {
@@ -349,6 +348,7 @@ func readAgyExport(root *os.Root, source string, info os.FileInfo, conversation 
 		parsed.hasData = parsed.hasData || len(bytes.TrimSpace(raw)) > 0
 		parsed.length += len(raw)
 	}
+	parsed.digest.Sum(parsed.digestSum[:0])
 	return parsed, prefixChanged, unchanged, nil
 }
 

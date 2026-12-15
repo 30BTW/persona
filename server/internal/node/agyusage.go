@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"math"
 	"os"
@@ -629,30 +630,21 @@ func (n *Node) forgetMissingAgyMeta(key string, cached *agyMetaEntry, err error)
 	}
 }
 
-func (n *Node) agySnapshotSteps(snapKey, rel string, info os.FileInfo, now time.Time) ([]agyStep, bool, bool) {
-	if fileChangeTime(info).IsZero() && !agyExportReusable(info, now) {
-		return nil, false, false
-	}
+func (n *Node) agyVerifiedSnapshot(snapKey, rel string) *agyParsed {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.agySnapshots == nil {
-		return nil, false, false
+		return nil
 	}
-	snap, ok := n.agySnapshots.peek(snapKey)
-	if !ok || snap == nil || snap.files == nil {
-		return nil, false, false
+	if snap, _ := n.agySnapshots.peek(snapKey); snap != nil && snap.files != nil {
+		if p := snap.primary; snap.files.source == rel && p != nil && !p.unverifiedAppend {
+			return p
+		}
+		if p := snap.full; rel == agyFullTranscriptPath && p != nil && !p.unverifiedAppend {
+			return p
+		}
 	}
-	var parsed *agyParsed
-	if snap.files.source == rel {
-		parsed = snap.primary
-	} else if rel == agyFullTranscriptPath {
-		parsed = snap.full
-	}
-	if parsed == nil || parsed.unverifiedAppend || !sameAgyExport(info, parsed.file) {
-		return nil, false, false
-	}
-	completeRead := parsed.length > 0 && int64(parsed.length) == info.Size()
-	return parsed.fold.steps, completeRead, true
+	return nil
 }
 
 func (n *Node) readAgyTranscriptMeta(dir, conversation string, now time.Time, rel, key string, cached *agyMetaEntry, files agyMetaFiles) (agySessionMeta, bool) {
@@ -682,15 +674,22 @@ func (n *Node) readAgyTranscriptMeta(dir, conversation string, now time.Time, re
 		return cached.meta, true
 	}
 
-	steps, completeRead, fromSnap := n.agySnapshotSteps(filepath.Join(dir, conversation), rel, info, now)
-	if !fromSnap {
+	var steps []agyStep
+	var completeRead bool
+	if parsed := n.agyVerifiedSnapshot(filepath.Join(dir, conversation), rel); parsed != nil && agyExportReusable(info, now) && sameAgyExport(info, parsed.file) {
+		steps, completeRead = parsed.fold.steps, parsed.length > 0 && int64(parsed.length) == info.Size()
+	} else {
 		raw, err := root.ReadFile(rel)
 		if err != nil {
 			return agySessionMeta{}, false
 		}
 		end := bytes.LastIndexByte(raw, '\n') + 1
 		completeRead = end > 0 && end == len(raw) && int64(end) == info.Size()
-		steps = parseAgyStepsMeta(raw[:end], conversation)
+		if parsed != nil && parsed.length == end && sha256.Sum256(raw[:end]) == parsed.digestSum {
+			steps = parsed.fold.steps
+		} else {
+			steps = parseAgyStepsMeta(raw[:end], conversation)
+		}
 	}
 	usage := extractAgyUsage(steps)
 	usage.turn = summarizeAgyTurn(steps)

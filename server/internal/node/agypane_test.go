@@ -1790,8 +1790,7 @@ func TestAgyPerfOptimizationsPreserveSemantics(t *testing.T) {
 
 	// 3. Unsettled agyRead unchanged reuse, TextLang pre-marking, same-second rewrite detection, and meta snapshot reuse.
 	dir := t.TempDir()
-	logPath := agyTestFile(t, dir, conv, string(raw))
-	recent := time.Now()
+	logPath, recent := agyTestFile(t, dir, conv, string(raw)), time.Now()
 	if err := os.Chtimes(logPath, recent, recent); err != nil {
 		t.Fatal(err)
 	}
@@ -1802,26 +1801,25 @@ func TestAgyPerfOptimizationsPreserveSemantics(t *testing.T) {
 	}
 	defer root.Close()
 	key := filepath.Join(dir, conv)
-	h1, _, err := n.agyRead(root, key, conv, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h2, _, err := n.agyRead(root, key, conv, nil)
-	if err != nil || h1.token != h2.token || len(h1.items) != len(h2.items) {
-		t.Fatalf("unsettled unchanged agyRead mismatch: err=%v tok1=%q tok2=%q", err, h1.token, h2.token)
+	h1, _, err1 := n.agyRead(root, key, conv, nil)
+	h2, _, err2 := n.agyRead(root, key, conv, nil)
+	if err1 != nil || err2 != nil || h1.token != h2.token || len(h1.items) != len(h2.items) {
+		t.Fatalf("unsettled unchanged agyRead mismatch: err1=%v err2=%v tok1=%q tok2=%q", err1, err2, h1.token, h2.token)
 	}
 	if metaSnap, ok := n.agyTranscriptMetaIn(dir, conv, recent.Add(100*time.Millisecond).UTC(), agyTranscriptPath); !ok || metaSnap.outputTokens != 200 || metaSnap.turn.activity == "" {
 		t.Fatalf("meta from warm snapshot = (%+v, %v)", metaSnap, ok)
 	}
-	// Same-second, same-size in-place rewrite with restored mtime must still invalidate cached history.
+	// Same-second, same-size in-place rewrite with restored mtime must invalidate both snapshot meta reuse and agyRead cache.
 	rewritten := strings.Replace(string(raw), "All checks passed cleanly.", "Different reply text here.", 1)
 	if len(rewritten) != len(raw) {
 		t.Fatalf("test fixture must keep equal length")
 	}
 	agyTestWrite(t, logPath, rewritten)
 	_ = os.Chtimes(logPath, recent, recent)
-	h3, _, err := n.agyRead(root, key, conv, nil)
-	if err != nil || h3.token == h1.token {
+	if metaRewrite, ok := n.agyTranscriptMetaIn(dir, conv, recent.Add(200*time.Millisecond).UTC(), agyTranscriptPath); !ok || !strings.Contains(metaRewrite.turn.lastText, "Different reply text here.") {
+		t.Fatalf("same-second rewrite not detected by agyTranscriptMetaIn: (%+v, %v)", metaRewrite, ok)
+	}
+	if h3, _, err := n.agyRead(root, key, conv, nil); err != nil || h3.token == h1.token {
 		t.Fatalf("same-second rewrite not detected: err=%v tok1=%q tok3=%q", err, h1.token, h3.token)
 	}
 }
