@@ -9,7 +9,7 @@ import { Button, cx, Dialog, EASE, IconButton, Loading, Menu, Spinner, toast, us
 import { Icon } from "../../ui/icons";
 import { Group, Pill } from "./SettingsParts";
 import { MODELS_VIEW_PARAM } from "./models-pages";
-import { ChannelAliasNote, ChannelAliasPill, launcherWriteFailed } from "./ChannelAliasNote";
+import { ChannelAliasNote, ChannelAliasPill, editInChannels, launcherWriteFailed } from "./ChannelAliasNote";
 import { LauncherQuota } from "./LauncherQuota";
 import { hubHasExt } from "../../lib/extension-api";
 import { hostOf, type ProviderView } from "../../lib/providers";
@@ -163,6 +163,8 @@ export function Models() {
     }
     if (!l) return toast(t("settings-providerpaste.provider_missing", { name }), "error");
     setLink(null);
+    // a channel's alias is edited on its channel: the wizard would only be refused (err_alias_read_only)
+    if (l.channel) return (closeWizard(), editInChannels(l.channel));
     setEditDraft(draft);
     setEditing(l);
   };
@@ -293,7 +295,8 @@ export function Models() {
         onChanged={() => void load()}
         onEdit={(l) => {
           setOpen(null);
-          setEditing(l);
+          if (l.channel) editInChannels(l.channel);
+          else setEditing(l);
         }}
         onCopyLink={(l) => {
           setOpen(null);
