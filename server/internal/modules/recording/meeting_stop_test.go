@@ -25,7 +25,7 @@ func (m *meetingFixture) stored(id string) recordingwire.Recording {
 // nowIDs are the meetings GET …?now=1 says record now.
 func (m *meetingFixture) nowIDs() []string {
 	var out []string
-	for _, r := range m.s.recordingsNow(m.engine(), time.Now()) {
+	for _, r := range m.s.recordingsNow(writersOf(m.engine()), time.Now()) {
 		out = append(out, r.ID)
 	}
 	return out

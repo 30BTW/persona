@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/modules/recording/writers"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,7 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/modules/recording/writers"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // All-day recordings and their daily recap (#4741; writers/recording_day.go, modules/recording/writers/day_recap.go): the phone's appends
@@ -141,12 +140,12 @@ func dayUpload(u recordingwire.RecordingUpload) bool {
 }
 
 // dayRecording is recording rawID when it is a day recording.
-func dayRecording(e *kb.Engine, rawID string) (*recordingwire.Recording, bool) {
-	id, ok := recordingwire.RecordingID(rawID)
+func dayRecording(read minutesReader, rawID string) (*recordingwire.Recording, bool) {
+	id, ok := recordingwire.ParseID(rawID)
 	if !ok {
 		return nil, false
 	}
-	r, ok := e.Store.Recording(id)
+	r, ok := read.Recording(id)
 	if !ok || r.Kind != recordingwire.RecordingDay {
 		return nil, false
 	}
@@ -277,17 +276,17 @@ func (s *Recordings) kbOwnerLanguage() i18n.Lang { return s.lang(s.runCtx()) }
 // and notes that name the day and the clock time it was said in the recording's own zone. The knowledge base records
 // each with its action as that version has it (who, what and when it was said), so a recap written again meanwhile
 // gets it only on the same task said at the same time (writers.Writers.SetDayRecapTodos).
-func (s *Recordings) dayRecapTodos(ctx context.Context, e *kb.Engine, rec *recordingwire.Recording, version int, actions []string) ([]any, *recordingwire.DayRecap, error) {
+func (s *Recordings) dayRecapTodos(ctx context.Context, e *recordingRequest, rec *recordingwire.Recording, version int, actions []string) ([]any, *recordingwire.DayRecap, error) {
 	s.minutesMu.Lock()
 	defer s.minutesMu.Unlock()
-	rc, err := e.ReadDayRecap(string(rec.ID))
+	rc, err := e.readDayRecap(string(rec.ID))
 	if err != nil {
 		return nil, nil, err
 	}
 	if rc.Version != version {
 		return nil, nil, writers.ErrMinutesStale
 	}
-	note := s.dayRecapTodoNotes(ctx, e, rec, rc)
+	note := s.dayRecapTodoNotes(ctx, recordingwire.RecordingZone(rec, e.read.Zone()), rec, rc)
 	out, made, _, err := s.actionTodos(ctx, rc.Actions, actions, todosOfRecap, string(rec.ID), version, note)
 	var confirmed []recordingwire.MinutesAction // the actions made to-dos, as this version has them
 	for _, a := range rc.Actions {
@@ -298,20 +297,20 @@ func (s *Recordings) dayRecapTodos(ctx context.Context, e *kb.Engine, rec *recor
 	}
 	if err != nil {
 		if made != nil { // those made so far are recorded all the same, as minutesTodos records them
-			if _, serr := writersOf(e).SetDayRecapTodos(string(rec.ID), version, confirmed); serr != nil {
+			if _, serr := e.writers.SetDayRecapTodos(string(rec.ID), version, confirmed); serr != nil {
 				s.logf("assistant: recap to-dos of %s: %v", rec.ID, serr)
 			}
 		}
 		return out, nil, err
 	}
-	rc, err = writersOf(e).SetDayRecapTodos(string(rec.ID), version, confirmed)
+	rc, err = e.writers.SetDayRecapTodos(string(rec.ID), version, confirmed)
 	return out, rc, err
 }
 
 // dayRecapTodoNotes is what a to-do made of an action of recap rc of day recording rec says: the day, the clock time
 // it was said in the recording's zone, the deadline as said, the recording's page.
-func (s *Recordings) dayRecapTodoNotes(ctx context.Context, e *kb.Engine, rec *recordingwire.Recording, rc *recordingwire.DayRecap) func(recordingwire.MinutesAction) string {
-	loc, l, link := e.Store.RecordingZone(rec), s.lang(ctx), recordingLink(s.webBase(ctx), string(rec.ID))
+func (s *Recordings) dayRecapTodoNotes(ctx context.Context, loc *time.Location, rec *recordingwire.Recording, rc *recordingwire.DayRecap) func(recordingwire.MinutesAction) string {
+	l, link := s.lang(ctx), recordingLink(s.webBase(ctx), string(rec.ID))
 	day := cmp.Or(rc.Day, rec.Day)
 	return func(a recordingwire.MinutesAction) string {
 		clock := rec.StartedAt.Add(time.Duration(a.At * float64(time.Second))).In(loc).Format("15:04")

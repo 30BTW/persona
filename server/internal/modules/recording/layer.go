@@ -17,7 +17,21 @@ import (
 
 // Routes registers the module's HTTP routes; engine is the knowledge base for a route.
 func (s *Recordings) Routes(engine func(http.ResponseWriter, *http.Request) *kb.Engine) {
-	s.recordingRoutes(engine)
+	s.recordingRoutes(func(w http.ResponseWriter, r *http.Request) *recordingRequest {
+		e := engine(w, r)
+		if e == nil {
+			return nil
+		}
+		return &recordingRequest{
+			sync:         e,
+			read:         kb.RecordingCore(e),
+			readDayRecap: e.ReadDayRecap,
+			writers:      writersOf(e),
+			put: func(id string, u recordingwire.RecordingUpload) (recordingwire.RecordingPut, error) {
+				return s.putKBRecording(e, id, u)
+			},
+		}
+	})
 }
 
 // AudioSocket serves GET /api/v1/recordings/{id}/audio.

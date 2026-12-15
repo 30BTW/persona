@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,8 +11,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/modules/recording/writers"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 )
 
 // The phone's recording sync (docs/protocol/protocol.md "Recording sync", writers/recordings.go): transcripts into the knowledge base,
@@ -50,12 +49,32 @@ func (s *Recordings) backgroundFromRequest(request context.Context, fn func(cont
 	}()
 }
 
-func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Request) *kb.Engine) {
+// The host owns retention and deletion, including tombstones for uploads that arrive late.
+type recordingSync interface {
+	AudioDays() int
+	RecordingDays() int
+	DeleteRecording(rawID string, now time.Time) (bool, error)
+	RecordingProvider() recordingwire.Provider
+}
+
+// recordingAccess binds each request to one knowledge base after the host checks access.
+// A nil result means the host already answered the request.
+type recordingAccess func(http.ResponseWriter, *http.Request) *recordingRequest
+
+type recordingRequest struct {
+	sync         recordingSync
+	read         minutesReader
+	readDayRecap func(rawID string) (*recordingwire.DayRecap, error)
+	writers      *writers.Writers
+	put          func(id string, u recordingwire.RecordingUpload) (recordingwire.RecordingPut, error)
+}
+
+func (s *Recordings) recordingRoutes(access recordingAccess) {
 	s.handle("PUT /api/v1/recordings/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var u recordingwire.RecordingUpload
 		// The transcript is at most 4 MB of text; JSON escaping and the segments' numbers on top.
 		if err := s.decodeLargeBody(w, r, &u, 16<<20); err != nil {
-			if engine(w, r) != nil { // a knowledge base that is off or read-only answers first, as before
+			if access(w, r) != nil { // a knowledge base that is off or read-only answers first, as before
 				apierr.Write(w, http.StatusBadRequest, err)
 			}
 			return
@@ -65,11 +84,11 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 			s.putSpaceRecordingRoute(w, r, u)
 			return
 		}
-		e := engine(w, r)
+		e := access(w, r)
 		if e == nil {
 			return
 		}
-		put, err := s.putKBRecording(e, r.PathValue("id"), u)
+		put, err := e.put(r.PathValue("id"), u)
 		status := put.Status
 		var full recordingwire.DayFullError
 		switch {
@@ -130,11 +149,11 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 				return
 			}
 		}
-		e := engine(w, r)
+		e := access(w, r)
 		if e == nil {
 			return
 		}
-		deleted, err := e.DeleteRecording(r.PathValue("id"), time.Now())
+		deleted, err := e.sync.DeleteRecording(r.PathValue("id"), time.Now())
 		switch {
 		case errors.Is(err, recordingwire.ErrBadRecording):
 			apierr.Write(w, http.StatusBadRequest, err)
@@ -144,7 +163,7 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 			return
 		}
 		if deleted { // its room goes with it (meeting_room.go); the retention pass asks again if the node is away
-			s.backgroundFromRequest(r.Context(), func(ctx context.Context) { s.RoomsSweep(ctx, e.RecordingProvider()) })
+			s.backgroundFromRequest(r.Context(), func(ctx context.Context) { s.RoomsSweep(ctx, e.sync.RecordingProvider()) })
 			s.hubStop(r.PathValue("id"), codeRecordingDeleted) // its audio socket and job (meeting_transcribe.go)
 		}
 		apierr.WriteJSON(w, map[string]any{"deleted": deleted})
@@ -154,7 +173,7 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 		if !meetingCaller(w, r) {
 			return
 		}
-		e := engine(w, r)
+		e := access(w, r)
 		if e == nil {
 			return
 		}
@@ -169,7 +188,7 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-meeting.bad_title"))
 			return
 		}
-		rec, err := writersOf(e).RenameRecording(r.PathValue("id"), *in.Title, time.Now())
+		rec, err := e.writers.RenameRecording(r.PathValue("id"), *in.Title, time.Now())
 		switch {
 		case errors.Is(err, writers.ErrBadTitle):
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-meeting.bad_title"))
@@ -188,16 +207,16 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 		apierr.WriteJSON(w, out)
 	})
 	s.handle("GET /api/v1/recordings", func(w http.ResponseWriter, r *http.Request) {
-		e := engine(w, r)
+		e := access(w, r)
 		if e == nil {
 			return
 		}
 		// ?now=1: only the meetings some device records now (recordings_now.go), for a computer's Meetings page
 		if r.URL.Query().Get("now") == "1" {
-			apierr.WriteJSON(w, map[string]any{"now": s.recordingsNow(e, time.Now())})
+			apierr.WriteJSON(w, map[string]any{"now": s.recordingsNow(e.writers, time.Now())})
 			return
 		}
-		kept, deleted := writersOf(e).RecordingStates()
+		kept, deleted := e.writers.RecordingStates()
 		// Those saved into a track are listed too (with space), so the phone sends them no more than the others.
 		if more, gone := s.spaceRecordingStates(r.Context()); len(more)+len(gone) > 0 {
 			kept, deleted = append(kept, more...), append(deleted, gone...)
@@ -207,15 +226,15 @@ func (s *Recordings) recordingRoutes(engine func(http.ResponseWriter, *http.Requ
 		// days is the audio window: the phone deletes its own copies (audio and text) older than it. Phones take only
 		// 1–365 there, so forever and longer windows are said as 365; audio_days is the window itself (0: forever)
 		// and text_days how long the knowledge base keeps the text (0: forever, #16412).
-		audio := e.AudioDays()
+		audio := e.sync.AudioDays()
 		days := audio
 		if days <= 0 || days > maxPhoneDays {
 			days = maxPhoneDays
 		}
-		apierr.WriteJSON(w, map[string]any{"days": days, "audio_days": audio, "text_days": e.RecordingDays(),
+		apierr.WriteJSON(w, map[string]any{"days": days, "audio_days": audio, "text_days": e.sync.RecordingDays(),
 			"recordings": kept, "deleted": deleted})
 	})
-	s.minutesRoutes(engine)
+	s.minutesRoutes(access)
 	s.meetingRoutes()
 	s.handoffRoutes() // a meeting handed to an Agent after it (#8852)
 	s.dayRoutes()
