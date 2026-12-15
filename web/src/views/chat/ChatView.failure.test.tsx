@@ -303,7 +303,7 @@ describe("the working chat's outgoing queue", () => {
   const sending = (row: Element) => row.querySelector('[role="status"]');
   const previews = (row: Element) => [...row.querySelectorAll("[data-queue-photo-thumb]")].map((img) => img.getAttribute("src"));
   const preview = (i: number) => `data:image/png;base64,${photos[i].data}`;
-  const bodies: { text: string; client_msg_id: string }[] = [];
+  const bodies: { text: string; client_msg_id: string; steer?: boolean }[] = [];
   const replies: ((r: Response) => void)[] = [];
   const editQueue = vi.fn<(keep: number[]) => Response | Promise<Response>>();
   let previousSession: Session | undefined;
@@ -436,6 +436,58 @@ describe("the working chat's outgoing queue", () => {
       expect(host.querySelector('[data-user-bubble]')?.textContent).toContain(text);
     }
     expect(bodies).toHaveLength(1);
+    expect(bodies[0].steer).toBe(true);
+  });
+
+  it("sends steer: true on busy Agent sessions when interject_background is enabled and never calls /interrupt", async () => {
+    captured.assistant = { machine_id: "hub", conversations: [], interject_background: true };
+    await open({ ...working, agent: "claude", capabilities: { send: true, queue_edit: true, queue_send_now: true } });
+    const sent = sendFromBox({ text: "Change course now", images: [] });
+    await flush();
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].steer).toBe(true);
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith("/interrupt"))).toBe(false);
+    await finish(0, sent, json({ ok: true }));
+    expect(rows()).toHaveLength(0);
+    expect(host.querySelector('[data-user-bubble]')?.textContent).toContain("Change course now");
+  });
+
+  it("applies single-message Cmd/Ctrl+Enter reverse overrides (Queue -> steer:true, Steer -> steer:false)", async () => {
+    captured.assistant = { machine_id: "hub", conversations: [], interject_background: false };
+    await open({ ...working, agent: "codex", space_kind: "codex_app", capabilities: { send: true, queue_send_now: true } });
+    const steerOnce = sendFromBox({ text: "Steer this once", images: [], followUpOverride: "immediate" });
+    await flush();
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].steer).toBe(true);
+    expect(rows()).toHaveLength(0);
+    await finish(0, steerOnce, json({ ok: true }));
+
+    captured.assistant = { machine_id: "hub", conversations: [], interject_background: true };
+    await open({ ...working, agent: "codex", space_kind: "codex_app", capabilities: { send: true, queue_send_now: true } });
+    const queueOnce = sendFromBox({ text: "Queue this once", images: [], followUpOverride: "queue" });
+    await flush();
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].steer).toBe(false);
+    expect(rows().map((row) => row.textContent)).toEqual([expect.stringContaining("Queue this once")]);
+    await finish(1, queueOnce, json({ ok: true, queued: true }));
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith("/interrupt"))).toBe(false);
+  });
+
+  it.each<[string, Partial<Session>]>([
+    ["needs_you", { status: "blocked", state: "needs_you" }],
+    ["pending_interactions", { pending_interactions: 1 }],
+    ["pending_switch", { pending_switch: { launcher: "codex" } }],
+    ["bypass_pending", { bypass_pending: true }],
+    ["compaction", { compaction: { state: "running", started_at: "2026-11-13T01:00:01Z" } }],
+  ])("never sends steer: true while %s is active even with interject_background and override", async (_reason, patch) => {
+    captured.assistant = { machine_id: "hub", conversations: [], interject_background: true };
+    await open({ ...working, ...patch, capabilities: { send: true, queue_edit: true, queue_send_now: true } });
+    const sent = sendFromBox({ text: "Keep queued safely", images: [], followUpOverride: "immediate" });
+    await flush();
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0].steer).toBeUndefined();
+    expect(rows().map((row) => row.textContent)).toEqual([expect.stringContaining("Keep queued safely")]);
+    await finish(0, sent, json({ ok: true, queued: true }));
   });
 
   it("reveals a new send past the queue's fold and keeps it visible after confirmation", async () => {

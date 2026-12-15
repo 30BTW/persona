@@ -1075,7 +1075,7 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
         </Row>
       </Group>
 
-      {/* Follow-up messages while replying (#3278, #23266): Queue (false, default) or Send immediately (true); hidden on older hubs. */}
+      {/* Unified follow-up delivery mode across Assistant and Agents (#3278, #23266, #32511): Queue (false, default) or Steer (true); hidden on older hubs. */}
       {typeof info?.interject_background === "boolean" && (
         <Group footer={t("settings-assistantsettings.follow_up_behavior_footer")} anchor="follow-up-behavior">
           <Row label={t("settings-assistantsettings.follow_up_behavior")}>

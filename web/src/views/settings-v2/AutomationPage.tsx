@@ -524,6 +524,7 @@ function AutomationPageInner({
               />
             </Row>
           )}
+          {/* Unified follow-up delivery mode across Assistant and Agents (#32511): false = Queue (default), true = Steer. */}
           {typeof info.interject_background === "boolean" && (
             <Row
               anchor="follow-up-behavior"

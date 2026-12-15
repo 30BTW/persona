@@ -284,6 +284,46 @@ describe.sequential("composer keyboard sending without a reliable pointer query"
     await press({ ctrlKey: true });
     expect(onSendNow).not.toHaveBeenCalled();
   });
+
+  it("uses single-message followUpOverride on Ctrl/Cmd+Enter when canSteer is enabled", async () => {
+    const onSend = vi.fn(async (_m: Outgoing) => true);
+    const onSendNow = vi.fn();
+    mount({ working: true, deliveryMode: "queue", canSteer: true, onSend, onSendNow });
+    await type("Steer this once");
+    await press({ ctrlKey: true });
+    expect(onSend).toHaveBeenLastCalledWith({ text: "Steer this once", images: [], followUpOverride: "immediate" });
+    expect(onSendNow).not.toHaveBeenCalled();
+
+    mount({ working: true, deliveryMode: "immediate", canSteer: true, onSend, onSendNow });
+    await type("Queue this once");
+    await press({ metaKey: true });
+    expect(onSend).toHaveBeenLastCalledWith({ text: "Queue this once", images: [], followUpOverride: "queue" });
+    expect(onSendNow).not.toHaveBeenCalled();
+  });
+
+  it("renders a quiet follow-up mode toggle only when followUpMode is passed and toggles without stealing focus", async () => {
+    const onToggle = vi.fn();
+    mount({ working: false, deliveryMode: "send" });
+    expect(host.querySelector('[data-testid="composer-follow-up-mode"]')).toBeNull();
+
+    mount({ working: true, deliveryMode: "queue", canSteer: true, followUpMode: { steer: false, onToggle } });
+    const pill = host.querySelector<HTMLButtonElement>('[data-testid="composer-follow-up-mode"]')!;
+    expect(pill).not.toBeNull();
+    expect(pill.getAttribute("aria-pressed")).toBe("false");
+    expect(pill.getAttribute("data-follow-up-mode")).toBe("queue");
+    act(() => {
+      box().focus();
+      pill.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      pill.click();
+    });
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(box());
+
+    mount({ working: true, deliveryMode: "immediate", canSteer: true, followUpMode: { steer: true, onToggle } });
+    const steerPill = host.querySelector<HTMLButtonElement>('[data-testid="composer-follow-up-mode"]')!;
+    expect(steerPill.getAttribute("aria-pressed")).toBe("true");
+    expect(steerPill.getAttribute("data-follow-up-mode")).toBe("immediate");
+  });
 });
 
 it("resizes the picker highlight to the active row and places it immediately on hover", async () => {

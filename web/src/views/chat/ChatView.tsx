@@ -3,7 +3,7 @@ import { useAssistantIdentity } from "../../lib/assistant-identity";
 import { useRpgRoleIcons, type RpgRole } from "../../ui/RpgRoleIcon";
 import { useAssistantTitle, useManagerOffline } from "../ManagerParts";
 import { SessionDetailNotice } from "../../ui/SessionDetailNotice";
-import { defaultManager, LinkManager, useShownManager } from "../../lib/manager-choice";
+import { defaultManager, LinkManager, MANAGER_HEADER, useShownManager } from "../../lib/manager-choice";
 import { ReviewSourceContext } from "../../ui/review-source-context";
 import { decisionLaterKey } from "../../lib/assistant-entries";
 import { usePromptCacheExpired } from "../../lib/prompt-cache";
@@ -196,7 +196,15 @@ import { appArchiveDeps, archiveAgent, archiveOffers, offerSessionDelete, useArc
 import { isUltracodeQueued, lostShown, ultracodeQueueDone } from "../../lib/ultracode";
 import { ChatActionsContext, liveValue, registerChatActions, type ChatActions } from "./chat-actions";
 import { preloadQueuePanel, QueueStrip } from "./QueueStrip";
-import { agentQueuesFollowUp, followUpDeliveryMode, type FollowUpDeliveryMode } from "./follow-up-delivery";
+import {
+  agentQueuesFollowUp,
+  canSteerFollowUp,
+  followUpDeliveryMode,
+  followUpSendPlan,
+  isFollowUpSafetyGuarded,
+  type FollowUpDeliveryMode,
+  type FollowUpDeliveryOptions,
+} from "./follow-up-delivery";
 import type { QueueCandidate, QueueSnapshot } from "./queue-entries";
 import type { KeptWork } from "./UndeliveredBubbles";
 import { acceptQueuedIds, ownQueuedSlice, partitionPendingForRender, promoteDequeuedToHandoff, removeWithdrawnQueuedIds, setQueuedRemoving } from "./queue-handoff";
@@ -844,6 +852,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // the main conversation's setup gate, for deliver (defined before the gate is)
   const blockedRef = useRef<ReadinessGate["blocked"]>(undefined);
   const deliveryModeRef = useRef<FollowUpDeliveryMode>("send");
+  const followUpOptionsRef = useRef<FollowUpDeliveryOptions>({
+    assistant: false, interject: false, backgroundEnded: false, heldBackground: false, cardWaits: false,
+  });
   const [pending, setPending] = useState<Pending[]>(() => {
     const launch = Object.values(getState().launches).find((l) => l.phase === "ready" && l.machineId === mid && l.session?.session_id === sid);
     const out = launch?.outgoing;
@@ -2282,8 +2293,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         setPinSendEpoch((n) => n + 1);
       }
       const flight = beginMessageSend(mid, sid, id, out.text);
-      const queueing = deliveryModeRef.current === "queue" && !out.sendNow && !out.edit && !meta?.afterRewind &&
-        (out.images.length > 0 || !/^\/(compact|exit|quit)$/.test(out.text.trim()));
+      const controlOrEdit = Boolean(out.edit || meta?.afterRewind) ||
+        (out.images.length === 0 && /^\/(compact|exit|quit)$/.test(out.text.trim()));
+      const initialPlan = followUpSendPlan(row, {
+        ...followUpOptionsRef.current,
+        override: out.followUpOverride,
+        sendNow: out.sendNow,
+        controlOrEdit,
+      });
+      const queueing = initialPlan.queueing;
       const p: Pending = { id, raw: out.text, images: out.images, at: Date.now(), posting: true, queueing,
         msg: { id: `pending:${id}`, ...parseUserText(out.text), images: out.images.map((image, i) => ({ id: `pending:${id}#${i}`, seq: 0, role: "user", kind: "image", image })) } };
       // a new try: an earlier failure's card no longer applies (its bubble stays, with Retry)
@@ -2319,6 +2337,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           cancelBeforePost.current.delete(id);
           if (!flight.current()) return Promise.resolve(undefined);
           const latest = getSession(mid, sid);
+          const sendPlan = followUpSendPlan(latest ?? row, {
+            ...followUpOptionsRef.current,
+            override: out.followUpOverride,
+            sendNow: out.sendNow,
+            controlOrEdit,
+          });
           const queued = latest?.queued ?? [];
           const before = latest?.queued_relayed ? queued.slice(0, -latest.queued_relayed) : queued;
           setPending((ps) => ps.map((x) => x.id === id ? { ...x, before } : x));
@@ -2337,6 +2361,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               launcher,
               model,
               apply_switch: !assistant && row?.pending_switch ? true : undefined,
+              steer: sendPlan.steer,
               edit_group_id: meta?.editGroupId || undefined,
               reuse_images_from_item_id: meta?.reuseImagesFromItemId || undefined,
             },
@@ -4116,7 +4141,41 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const claudeVersion = useStore((s) => isAssistantMode && session?.agent === "claude"
     ? s.machines.find((m) => m.id === displayMachineId)?.claude_version : undefined);
   const activeManager = mainCache?.manager || session?.manager || shownManager;
-  const interject = assistantInfo?.interject_background === true && (assistantInfo.manager || shownManager) === activeManager;
+  const [interjectOverride, setInterjectOverride] = useState<{ manager: string; value: boolean } | null>(null);
+  const [interjectSaving, setInterjectSaving] = useState(false);
+  const interjectBusyRef = useRef(false);
+  const interjectAvailable = typeof assistantInfo?.interject_background === "boolean" && (assistantInfo.manager || shownManager) === activeManager;
+  const interject = interjectAvailable && (
+    interjectOverride?.manager === activeManager
+      ? interjectOverride.value
+      : assistantInfo.interject_background === true
+  );
+  const interjectStateRef = useRef({ available: false, value: false, manager: shownManager });
+  interjectStateRef.current = { available: interjectAvailable, value: interject, manager: activeManager };
+  const toggleFollowUpMode = useCallback(() => {
+    const { available, value, manager } = interjectStateRef.current;
+    if (!available || interjectBusyRef.current) return;
+    const next = !value;
+    interjectBusyRef.current = true;
+    setInterjectSaving(true);
+    setInterjectOverride({ manager, value: next });
+    void api<{ manager?: string; interject_background?: boolean }>("/assistant", {
+      method: "PUT",
+      json: { interject_background: next },
+      headers: { [MANAGER_HEADER]: manager },
+    }).then(async (r) => {
+      if ((r.manager && r.manager !== manager) || r.interject_background !== next) {
+        throw new Error(t("chat-composer.follow_up_toggle_unconfirmed"));
+      }
+      await Promise.resolve(refreshAssistant()).catch(() => {});
+    }).catch((e) => {
+      toast(t("chat-composer.follow_up_toggle_failed", { error: errorText(e) }), "error");
+    }).finally(() => {
+      interjectBusyRef.current = false;
+      setInterjectSaving(false);
+      setInterjectOverride((cur) => (cur?.manager === manager && cur.value === next ? null : cur));
+    });
+  }, []);
   const nextOptions = !isAssistantMode ? undefined : skillLauncher || legacyModel
     ? { launcher: skillLauncher, model: legacyModel }
     : session?.model_pick ?? (mainSetup ? {
@@ -4125,11 +4184,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       effort: mainSetup.effort,
       permissionMode: mainSetup.permission_mode,
     } : undefined);
-  const deliveryMode = followUpDeliveryMode(session, {
+  const followUpOptions: FollowUpDeliveryOptions = {
     assistant: isAssistantMode, interject, backgroundEnded: !foreground, heldBackground: waitsForBackground, cardWaits,
     next: nextOptions, claudeVersion,
-  });
+  };
+  const deliveryMode = followUpDeliveryMode(session, followUpOptions);
+  const canSteer = canSteerFollowUp(session, followUpOptions);
+  const followUpSafetyGuarded = isFollowUpSafetyGuarded(session, followUpOptions);
   deliveryModeRef.current = deliveryMode;
+  followUpOptionsRef.current = followUpOptions;
   useEffect(() => {
     if (deliveryMode === "queue") void preloadQueuePanel().catch(() => {});
   }, [deliveryMode]);
@@ -4266,6 +4329,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     return registerChatActions(mid, sid, { actions, onAddCommentImages: commentImagePicker });
   }, [notFound, mid, sid, actions, commentImagePicker]);
   const composerBlocked = gate.blocked ?? noRowBlock;
+  const showFollowUpToggle = canSteer && (isAssistantMode || Boolean(session && agentQueuesFollowUp(session))) &&
+    interjectAvailable && !readOnlySession && !composerDisabled && !composerBlocked;
+  const followUpMode = useMemo(
+    () => (showFollowUpToggle ? { steer: interject, busy: interjectSaving, onToggle: toggleFollowUpMode } : undefined),
+    [showFollowUpToggle, interject, interjectSaving, toggleFollowUpMode],
+  );
   const composerPlaceholder = offlineLine || (
     waitsFirst ? t("chat-chatview.codex_first_placeholder") :
     refusedNoRow ? t(gone ? "chat-chatview.session_gone_placeholder" : "chat-chatview.connecting_placeholder") :
@@ -4983,8 +5052,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               working={foregroundWorking}
               needsYou={state === "needs_you" && deliveryMode === "queue"}
               deliveryMode={deliveryMode}
+              canSteer={canSteer}
+              followUpMode={followUpMode}
               onSend={send}
-              onSendNow={session && (session.capabilities?.queue_send_now ?? (assistant || (((session.agent === "claude" || session.agent === "agy" || session.agent === "codex")) && session.source_kind !== "runtime"))) ? sendQueueNow : undefined}
+              onSendNow={!followUpSafetyGuarded && session && (session.capabilities?.queue_send_now ?? (assistant || (((session.agent === "claude" || session.agent === "agy" || session.agent === "codex")) && session.source_kind !== "runtime"))) ? sendQueueNow : undefined}
               disabled={composerDisabled}
               onEditLastMessage={onEditLastMessage}
               loadingDraft={editingLast}
