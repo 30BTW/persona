@@ -68,10 +68,7 @@ func G1Refusal(f ReviewFacts, enabled bool) error {
 	if !demand {
 		return nil
 	}
-	if hasLandingEvidence(landingEvidence{
-		taskPRURL: f.taskPRURL, link: f.link, links: f.links, checks: f.checks,
-		prURLPattern: f.prURLPattern, otherReview: f.otherReviewLink,
-	}) {
+	if f.hasLandingEvidence() {
 		return nil
 	}
 	if f.followUpTodoID != "" && f.deferredScope != "" {
@@ -85,10 +82,7 @@ func G2Refusal(f ReviewFacts, enabled bool) error {
 	if !enabled {
 		return nil
 	}
-	if hasLandingEvidence(landingEvidence{
-		taskPRURL: f.taskPRURL, link: f.link, links: f.links, checks: f.checks,
-		prURLPattern: f.prURLPattern, otherReview: f.otherReviewLink,
-	}) {
+	if f.hasLandingEvidence() {
 		return nil
 	}
 	if f.followUpTodoID != "" && f.deferredScope != "" {

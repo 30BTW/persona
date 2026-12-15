@@ -1,7 +1,6 @@
 package acceptlanding
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -20,33 +19,34 @@ func gapReport(field, value string) string {
 }
 
 func TestHasLandingEvidence(t *testing.T) {
-	checks := []assistantwire.ReviewCheck{{Criterion: "c", Met: true}}
-	in := func(mod func(*landingEvidence)) landingEvidence {
-		x := landingEvidence{checks: checks, prURLPattern: func(s string) bool { return strings.Contains(s, "/pull/") }, otherReview: func(s string) bool { return false }}
-		if mod != nil {
-			mod(&x)
-		}
-		return x
-	}
-	if hasLandingEvidence(in(nil)) {
+	facts := guardFacts(func(f *ReviewFacts) {
+		f.otherReviewLink = func(s string) bool { return s == "https://example.com/reviews/1" }
+	})
+	if facts.hasLandingEvidence() {
 		t.Fatal("empty delivery must have no landing evidence")
 	}
-	if !hasLandingEvidence(in(func(x *landingEvidence) { x.taskPRURL = "https://github.com/o/r/pull/7" })) {
+	if !facts.Delivery("https://github.com/o/r/pull/7", "", nil, nil).hasLandingEvidence() {
 		t.Fatal("task PRURL must count")
 	}
-	if !hasLandingEvidence(in(func(x *landingEvidence) { x.link = "https://github.com/o/r/pull/8" })) {
+	if !facts.Delivery("", "https://github.com/o/r/pull/8", nil, nil).hasLandingEvidence() {
 		t.Fatal("review link PR must count")
+	}
+	if facts.Delivery("", "https://example.com/docs", nil, nil).hasLandingEvidence() {
+		t.Fatal("an unrelated link must not count")
+	}
+	if !facts.Delivery("", "", []string{"https://example.com/reviews/1"}, nil).hasLandingEvidence() {
+		t.Fatal("a non-PR review in the link list must count")
 	}
 	withArtifact := []assistantwire.ReviewCheck{{Criterion: "c", Met: true, Artifacts: []assistantwire.CriterionArtifact{{
 		Kind: assistantwire.CriterionArtifactKindPr, URL: "https://github.com/o/r/pull/9",
 	}}}}
-	if !hasLandingEvidence(in(func(x *landingEvidence) { x.checks = withArtifact })) {
+	if !facts.Delivery("", "", nil, withArtifact).hasLandingEvidence() {
 		t.Fatal("pr criterion artifact must count")
 	}
 	deployArtifact := []assistantwire.ReviewCheck{{Criterion: "c", Met: true, Artifacts: []assistantwire.CriterionArtifact{{
 		Kind: assistantwire.CriterionArtifactKindDeploy, Build: "b-1",
 	}}}}
-	if !hasLandingEvidence(in(func(x *landingEvidence) { x.checks = deployArtifact })) {
+	if !facts.Delivery("", "", nil, deployArtifact).hasLandingEvidence() {
 		t.Fatal("deploy criterion artifact must count")
 	}
 }

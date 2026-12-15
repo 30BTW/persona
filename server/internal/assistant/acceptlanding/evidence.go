@@ -86,36 +86,23 @@ func DeclinesGap(text, gap string) bool {
 	return false
 }
 
-// landingEvidence is the root-owned delivery facts the existence check needs.
-type landingEvidence struct {
-	taskPRURL    string
-	link         string
-	links        []string
-	checks       []assistantwire.ReviewCheck
-	prURLPattern func(string) bool
-	otherReview  func(string) bool
-}
-
 // hasLandingEvidence reports whether the review already cites an external
 // landing artifact (PR/review URL or pr/deploy criterion artifact). Merge/live
 // state is enforced by the delivery gate; this is existence only.
-func hasLandingEvidence(in landingEvidence) bool {
-	if strings.TrimSpace(in.taskPRURL) != "" {
+func (f ReviewFacts) hasLandingEvidence() bool {
+	if strings.TrimSpace(f.taskPRURL) != "" {
 		return true
 	}
-	if in.link != "" && in.prURLPattern(in.link) {
+	if f.link != "" && (f.prURLPattern(f.link) || f.otherReviewLink(f.link)) {
 		return true
 	}
-	if in.link != "" && in.otherReview(in.link) {
-		return true
-	}
-	for _, u := range in.links {
+	for _, u := range f.links {
 		u = strings.TrimSpace(u)
-		if u != "" && (in.prURLPattern(u) || in.otherReview(u)) {
+		if u != "" && (f.prURLPattern(u) || f.otherReviewLink(u)) {
 			return true
 		}
 	}
-	for _, c := range in.checks {
+	for _, c := range f.checks {
 		for _, art := range c.Artifacts {
 			switch art.Kind {
 			case assistantwire.CriterionArtifactKindPr, assistantwire.CriterionArtifactKindDeploy:
