@@ -54,6 +54,7 @@ type profileEditOptions struct {
 	save        profileSave
 	check       func(Settings) error
 	sideRowOnly func(Settings) bool // the JSON profile was checked but not written
+	leaders     func(*[]string, settings.ProfileEdit) error
 }
 
 var errAssistantSettingsUnread = errors.New("the assistant's settings could not be read")
@@ -687,6 +688,11 @@ func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings
 		if err := fn(v, write); err != nil {
 			return err
 		}
+		if edit.leaders != nil {
+			if err := edit.leaders(&v.Leaders, write); err != nil {
+				return err
+			}
+		}
 		v.PinnedConversations = v.ordinaryPins()
 		if proto.IsExternalLauncher(v.Launcher) {
 			return i18n.Err("external-adapter.purpose_unsupported")
@@ -700,8 +706,9 @@ func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings
 	if collided {
 		s.tags.Unpair() // still under change, never take the book lock while holding prefs.mu
 	}
-	if !slices.Equal(previous.Leaders, v.Leaders) || previous.Main != v.Main || previous.BackgroundSupervisor != v.BackgroundSupervisor {
-		s.directions.seats.ProfileChanged(v.Main, v.BackgroundSupervisor, v.Leaders)
+	after := v.Leaders
+	if !slices.Equal(previous.Leaders, after) || previous.Main != v.Main || previous.BackgroundSupervisor != v.BackgroundSupervisor {
+		s.directions.seats.ProfileChanged(v.Main, v.BackgroundSupervisor, after)
 	}
 	gateChanged = floor != deliveryGateOf(v)
 	notify = !slices.Equal(previous.ordinaryPins(), v.PinnedConversations)

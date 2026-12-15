@@ -49,3 +49,22 @@ func End(leaders *[]string, id string) bool {
 	*leaders = slices.DeleteFunc(slices.Clone(*leaders), func(leader string) bool { return leader == id })
 	return true
 }
+
+// Replace atomically swaps oldID with newID in-place in leaders so the direction keeps its exact slot
+// without ever leaving the active leaders list empty or briefly dropping oldID before newID is added.
+func Replace(leaders *[]string, oldID, newID string) error {
+	if oldID == "" || newID == "" || oldID == newID {
+		return ErrRole
+	}
+	idx := slices.Index(*leaders, oldID)
+	if idx < 0 {
+		return ErrStale
+	}
+	if slices.Contains(*leaders, newID) {
+		return ErrRole
+	}
+	next := slices.Clone(*leaders)
+	next[idx] = newID
+	*leaders = next
+	return nil
+}

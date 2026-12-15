@@ -9,6 +9,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -206,18 +207,7 @@ func (s *Service) setDirectionAutoReviewPolicySetting(ctx context.Context, id, n
 }
 
 func directionPolicyLabel(l i18n.Lang, p assistantwire.AutoReviewPolicy) string {
-	switch p {
-	case assistantwire.AutoReviewPolicyOff:
-		return settings.DiffLabel(l, "direction_review_off")
-	case assistantwire.AutoReviewPolicyOnDemand:
-		return settings.DiffLabel(l, "direction_review_on_demand")
-	case assistantwire.AutoReviewPolicyBeforeLeader:
-		return settings.DiffLabel(l, "direction_review_before_leader")
-	case assistantwire.AutoReviewPolicyInherit:
-		return settings.DiffLabel(l, "direction_review_inherit")
-	default:
-		return settings.DiffLabel(l, "unspecified")
-	}
+	return convpins.DirectionPolicyLabel(l, p)
 }
 
 func (s *Service) directionApprovalNames(ctx context.Context, cfg Settings, before, after []string) map[string]string {

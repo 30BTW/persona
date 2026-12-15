@@ -1240,3 +1240,39 @@ func (s *Service) retireDeliveredAgentSendReplyWakes(list []superviseSignal) {
 		s.signal(g)
 	}
 }
+
+func (s *Service) retargetAgentSendWaits(oldSupervisor, newSupervisor string, todoIDs map[string]bool) {
+	if oldSupervisor == "" || newSupervisor == "" || oldSupervisor == newSupervisor || len(todoIDs) == 0 {
+		return
+	}
+	w := &s.tasks.agentSendWaits
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for todoID := range todoIDs {
+		oldKey, newKey := agentSendWaitKey{oldSupervisor, todoID}, agentSendWaitKey{newSupervisor, todoID}
+		if batch, ok := w.batches[oldKey]; ok {
+			delete(w.batches, oldKey)
+			if existing := w.batches[newKey]; existing != nil {
+				if existing.targets == nil {
+					existing.targets = map[SessionRef]*agentSendWaitTarget{}
+				}
+				for ref, target := range batch.targets {
+					if _, has := existing.targets[ref]; !has {
+						existing.targets[ref] = target
+					}
+				}
+			} else {
+				w.batches[newKey] = batch
+			}
+		}
+		if at, ok := w.todoHandledAt[oldKey]; ok {
+			delete(w.todoHandledAt, oldKey)
+			if at.After(w.todoHandledAt[newKey]) {
+				if w.todoHandledAt == nil {
+					w.todoHandledAt = map[agentSendWaitKey]time.Time{}
+				}
+				w.todoHandledAt[newKey] = at
+			}
+		}
+	}
+}

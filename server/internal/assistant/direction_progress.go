@@ -6,14 +6,10 @@ import (
 
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
-	"net/http"
-
-	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -71,52 +67,24 @@ func (s *Service) setDirectionName(ctx context.Context, id, name, by string) err
 	return nil
 }
 
-// toolDirectionName is direction_name: the secretary names a direction.
 func (s *Service) toolDirectionName(ctx context.Context, self string, args json.RawMessage) (string, error) {
-	var a struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(args, &a); err != nil {
-		return "", fmt.Errorf("arguments: %v", err)
-	}
-	if !s.isMain(ctx, self) {
-		return "", errors.New("only the main conversation names directions")
-	}
-	if err := s.setDirectionName(ctx, strings.TrimSpace(a.ID), a.Name, directionByAssistant); err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(a.Name) == "" {
-		return fmt.Sprintf("Direction %s has no name of its own now: it shows its project's name, else its title.", a.ID), nil
-	}
-	return fmt.Sprintf("Direction %s is called “%s” now (the app and the work-log extension show it).", a.ID, clip(oneLine(a.Name), directionNameMost)), nil
+	return convpins.ToolDirectionName(ctx, self, args, s.isMain,
+		func(ctx context.Context, id, name string) error {
+			return s.setDirectionName(ctx, id, name, directionByAssistant)
+		},
+		func(name string) string { return clip(oneLine(name), directionNameMost) },
+	)
 }
 
 func normalizeLeaderProgress(a directionProgressInput, at time.Time) (leaderProgress, error) {
 	return supervisequeue.NormalizeProgress(a, at)
 }
 
-// toolLeaderProgress is leader_progress: a leader reports its direction's progress at the goal level.
 func (s *Service) toolLeaderProgress(ctx context.Context, self string, args json.RawMessage) (string, error) {
-	var a directionProgressInput
-	if err := json.Unmarshal(args, &a); err != nil {
-		return "", fmt.Errorf("arguments: %v", err)
-	}
-	if !s.supervisionRoleOf(ctx, self).IsLeader() {
-		return "", errors.New("only an active supervisor reports progress")
-	}
-	p, err := normalizeLeaderProgress(a, time.Now().UTC())
-	if err != nil {
-		return "", err
-	}
-	told, err := s.leaderProgressReport(ctx, self, p)
-	if err != nil {
-		return "", err
-	}
-	if !told {
-		return "Kept as the supervisor's latest progress (this hub tells no extensions).", nil
-	}
-	return "Reported as the supervisor's latest progress: an extension that keeps the work log (if one is installed) shows it.", nil
+	return convpins.ToolLeaderProgress(ctx, self, args,
+		func(ctx context.Context, id string) bool { return s.supervisionRoleOf(ctx, id).IsLeader() },
+		normalizeLeaderProgress, s.leaderProgressReport,
+	)
 }
 
 // leaderProgressReport keeps p as leader lead's latest and tells the extensions that subscribe (false: this hub tells
@@ -181,31 +149,15 @@ func (s *Service) leaderProgressReport(ctx context.Context, lead string, p leade
 	return true, nil
 }
 
-// directionNameRoutes: the owner names a direction.
 func (s *Service) directionNameRoutes() {
-	s.handle("PUT /api/v1/assistant/directions/{id}/name", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) {
-			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change directions"))
-			return
-		}
-		var in struct {
-			Name string `json:"name"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		err := s.setDirectionName(r.Context(), r.PathValue("id"), in.Name, directionByUser)
-		switch {
-		case errors.Is(err, errNoDirection):
-			apierr.Write(w, http.StatusNotFound, err)
-			return
-		case err != nil:
-			apierr.Write(w, http.StatusServiceUnavailable, err)
-			return
-		}
-		apierr.WriteJSON(w, map[string]any{"name": clip(oneLine(in.Name), directionNameMost)})
-	})
+	convpins.DirectionNameRoute(
+		s.handle,
+		func(ctx context.Context, id, name string) error {
+			return s.setDirectionName(ctx, id, name, directionByUser)
+		},
+		func(name string) string { return clip(oneLine(name), directionNameMost) },
+		func(err error) bool { return errors.Is(err, errNoDirection) },
+	)
 }
 
 // directionOf is a copy of direction id's record, nil when it has none or the records cannot be read.
