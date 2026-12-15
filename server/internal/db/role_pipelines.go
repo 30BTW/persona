@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// TodoRolePipelineRow is a to-do's saved multi-role stage pipeline (docs/assistant/todos.md "Collaboration roles").
+// TodoRolePipelineRow is a to-do's saved multi-role stage pipeline (docs/assistant/collaboration-roles.md "Collaboration roles").
 // Pipeline is the manager's own JSON document; Revision is the compare-and-set counter every write advances.
 type TodoRolePipelineRow struct {
 	TodoID    string          `json:"todo_id"`

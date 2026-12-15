@@ -154,23 +154,112 @@ type TaskList struct {
 	NextCursor TaskPageCursor `json:"next_cursor,omitempty"`
 }
 
+// RolePipelineState: A to-do pipeline's lifecycle state.
+// A value this side does not know keeps its raw string and is not Valid.
+type RolePipelineState string
+
+const (
+	RolePipelineStateReady         RolePipelineState = "ready"
+	RolePipelineStateRunning       RolePipelineState = "running"
+	RolePipelineStateRework        RolePipelineState = "rework"
+	RolePipelineStatePendingReview RolePipelineState = "pending_review"
+	RolePipelineStateCompleted     RolePipelineState = "completed"
+	RolePipelineStateNeedsUser     RolePipelineState = "needs_user"
+	RolePipelineStateCancelled     RolePipelineState = "cancelled"
+)
+
+// RolePipelineStates are the values of RolePipelineState, in order.
+var RolePipelineStates = []RolePipelineState{RolePipelineStateReady, RolePipelineStateRunning, RolePipelineStateRework, RolePipelineStatePendingReview, RolePipelineStateCompleted, RolePipelineStateNeedsUser, RolePipelineStateCancelled}
+
+// Valid reports whether v is one of RolePipelineStates.
+func (v RolePipelineState) Valid() bool {
+	switch v {
+	case RolePipelineStateReady, RolePipelineStateRunning, RolePipelineStateRework, RolePipelineStatePendingReview, RolePipelineStateCompleted, RolePipelineStateNeedsUser, RolePipelineStateCancelled:
+		return true
+	}
+	return false
+}
+
+// UnmarshalJSON keeps any string; one that is not Valid is reported to TaskCoreWireUnknownEnum.
+func (v *RolePipelineState) UnmarshalJSON(data []byte) error {
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*v = RolePipelineState(raw)
+	if !v.Valid() && TaskCoreWireUnknownEnum != nil {
+		TaskCoreWireUnknownEnum("RolePipelineState", raw)
+	}
+	return nil
+}
+
+// RolePipelineStageKind: the capability kind of one pipeline stage or collaboration role.
+// A value this side does not know keeps its raw string and is not Valid.
+type RolePipelineStageKind string
+
+const (
+	RolePipelineStageKindInvestigate RolePipelineStageKind = "investigate"
+	RolePipelineStageKindDesign      RolePipelineStageKind = "design"
+	RolePipelineStageKindImplement   RolePipelineStageKind = "implement"
+	RolePipelineStageKindVerify      RolePipelineStageKind = "verify"
+	RolePipelineStageKindReview      RolePipelineStageKind = "review"
+	RolePipelineStageKindCustom      RolePipelineStageKind = "custom"
+)
+
+// RolePipelineStageKinds are the values of RolePipelineStageKind, in order.
+var RolePipelineStageKinds = []RolePipelineStageKind{RolePipelineStageKindInvestigate, RolePipelineStageKindDesign, RolePipelineStageKindImplement, RolePipelineStageKindVerify, RolePipelineStageKindReview, RolePipelineStageKindCustom}
+
+// Valid reports whether v is one of RolePipelineStageKinds.
+func (v RolePipelineStageKind) Valid() bool {
+	switch v {
+	case RolePipelineStageKindInvestigate, RolePipelineStageKindDesign, RolePipelineStageKindImplement, RolePipelineStageKindVerify, RolePipelineStageKindReview, RolePipelineStageKindCustom:
+		return true
+	}
+	return false
+}
+
+// UnmarshalJSON keeps any string; one that is not Valid is reported to TaskCoreWireUnknownEnum.
+func (v *RolePipelineStageKind) UnmarshalJSON(data []byte) error {
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*v = RolePipelineStageKind(raw)
+	if !v.Valid() && TaskCoreWireUnknownEnum != nil {
+		TaskCoreWireUnknownEnum("RolePipelineStageKind", raw)
+	}
+	return nil
+}
+
+// CollaborationRoleSlug: the @slug that names a built-in or custom collaboration role.
+type CollaborationRoleSlug string
+
+// String returns the ID as it is on the wire.
+func (v CollaborationRoleSlug) String() string { return string(v) }
+
+// RolePipelineStageID: A stage's stable identifier within one pipeline.
+type RolePipelineStageID string
+
+// String returns the ID as it is on the wire.
+func (v RolePipelineStageID) String() string { return string(v) }
+
 type RolePipelineSummarySwap struct {
-	FromRole string `json:"from_role"`
-	ToRole   string `json:"to_role"`
+	FromRole CollaborationRoleSlug `json:"from_role"`
+	ToRole   CollaborationRoleSlug `json:"to_role"`
 }
 
 type RolePipelineSummaryStage struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Role     string `json:"role"`
-	Runtime  string `json:"runtime,omitempty"`
-	Done     bool   `json:"done,omitempty"`
-	Current  bool   `json:"current,omitempty"`
-	SentBack bool   `json:"sent_back,omitempty"`
+	ID       RolePipelineStageID   `json:"id"`
+	Kind     RolePipelineStageKind `json:"kind"`
+	Role     CollaborationRoleSlug `json:"role"`
+	Runtime  string                `json:"runtime,omitempty"`
+	Done     bool                  `json:"done,omitempty"`
+	Current  bool                  `json:"current,omitempty"`
+	SentBack bool                  `json:"sent_back,omitempty"`
 }
 
 type RolePipelineSummary struct {
-	State           string                     `json:"state"`
+	State           RolePipelineState          `json:"state"`
 	Current         int                        `json:"current"`
 	Total           int                        `json:"total"`
 	ReworkRounds    int                        `json:"rework_rounds"`

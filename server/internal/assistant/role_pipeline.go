@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -16,11 +15,12 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The multi-role stage pipeline (docs/assistant/todos.md "Collaboration roles", Labs: collaboration_roles). One
+// The multi-role stage pipeline (docs/assistant/collaboration-roles.md "Collaboration roles", Labs: collaboration_roles). One
 // ordered document per to-do, kept in Postgres and served to the apps. A stage's agent reports through
 // report_to_supervisor (head, artifact_ref, verdict); the manager accepts a receipt only when the stage's contract
 // holds, advances to the next stage, or sends the work back for at most max_rework_rounds rounds. The final stage's
@@ -120,23 +120,23 @@ func (s *Service) collaborationRoles(ctx context.Context) []assistantwire.Collab
 	bySlug := make(map[string]int, len(base)+len(configs))
 	out := make([]assistantwire.CollaborationRole, 0, len(base)+len(configs))
 	for _, r := range base {
-		bySlug[strings.ToLower(r.Role)] = len(out)
+		bySlug[strings.ToLower(string(r.Role))] = len(out)
 		out = append(out, r)
 	}
 	for _, cfg := range configs {
-		slug := strings.ToLower(strings.TrimSpace(cfg.Role))
+		slug := strings.ToLower(strings.TrimSpace(string(cfg.Role)))
 		if !roleSlug.MatchString(slug) {
 			continue
 		}
 		if slug == "@codeinsight" || slug == "@dev" || slug == "@fast" || slug == "@review" {
-			cfg.Role = slug
+			cfg.Role = assistantwire.CollaborationRoleSlug(slug)
 		}
 		idx, exists := bySlug[slug]
 		var r assistantwire.CollaborationRole
 		if exists {
 			r = out[idx]
 		} else {
-			r = assistantwire.CollaborationRole{Role: slug, Kind: assistantwire.RoleStageCustom, Capability: assistantwire.RoleStageCustom,
+			r = assistantwire.CollaborationRole{Role: assistantwire.CollaborationRoleSlug(slug), Kind: assistantwire.RoleStageCustom, Capability: assistantwire.RoleStageCustom,
 				DefaultKind: assistantwire.RoleStageCustom, Runtime: "claude", Custom: true}
 		}
 		if n := strings.TrimSpace(cfg.Name); n != "" {
@@ -148,12 +148,12 @@ func (s *Service) collaborationRoles(ctx context.Context) []assistantwire.Collab
 		if a := strings.TrimSpace(cfg.Avoid); a != "" {
 			r.Avoid = a
 		}
-		kind := strings.TrimSpace(cfg.Kind)
+		kind := strings.TrimSpace(string(cfg.Kind))
 		if kind == "" {
 			kind = strings.TrimSpace(cfg.Capability)
 		}
 		if roleStageKind(kind) {
-			r.Kind, r.Capability, r.DefaultKind = kind, kind, kind
+			r.Kind, r.Capability, r.DefaultKind = assistantwire.RolePipelineStageKind(kind), kind, assistantwire.RolePipelineStageKind(kind)
 		}
 		if rt := strings.TrimSpace(cfg.Runtime); rt != "" {
 			r.Runtime = rt
@@ -165,15 +165,15 @@ func (s *Service) collaborationRoles(ctx context.Context) []assistantwire.Collab
 			r.DelegationMode = d
 		}
 		if cfg.ReadOnly != nil {
-			r.ReadOnly = *cfg.ReadOnly
+			r.ReadOnly = bool(*cfg.ReadOnly)
 		}
 		if cfg.Worktree != nil {
-			r.Worktree = *cfg.Worktree
+			r.Worktree = bool(*cfg.Worktree)
 		}
 		if cfg.DefaultContract != nil {
 			r.DefaultContract = *cfg.DefaultContract
 		} else if contractIsZero(r.DefaultContract) {
-			r.DefaultContract = roleContractForKind(r.Kind)
+			r.DefaultContract = roleContractForKind(string(r.Kind))
 		}
 		if r.ReadOnly || r.Kind == assistantwire.RoleStageReview || r.Kind == assistantwire.RoleStageVerify {
 			r.ReadOnly, r.Worktree = true, false
@@ -190,14 +190,14 @@ func (s *Service) collaborationRoles(ctx context.Context) []assistantwire.Collab
 
 func collaborationRoleFor(roles []assistantwire.CollaborationRole, role string) (assistantwire.CollaborationRole, bool) {
 	for _, r := range roles {
-		if strings.EqualFold(r.Role, role) {
+		if strings.EqualFold(string(r.Role), role) {
 			return r, true
 		}
 	}
 	return assistantwire.CollaborationRole{}, false
 }
 
-var roleSlug = regexp.MustCompile(`^@[a-z][a-z0-9-]{0,31}$`)
+var roleSlug = lazyre.New(`^@[a-z][a-z0-9-]{0,31}$`)
 
 // rolePipelineOn is the Labs switch that gates every route and every automatic advance.
 func (s *Service) rolePipelineOn(ctx context.Context) bool {
@@ -240,13 +240,13 @@ func defaultRoleStageTemplateFor(roles []assistantwire.CollaborationRole) []assi
 		}
 	}
 	out := make([]assistantwire.RolePipelineStage, 0, 3)
-	add := func(r *assistantwire.CollaborationRole, kind, prompt string) {
+	add := func(r *assistantwire.CollaborationRole, kind assistantwire.RolePipelineStageKind, prompt string) {
 		if r == nil {
 			return
 		}
 		contract := r.DefaultContract
 		if contractIsZero(contract) {
-			contract = roleContractForKind(kind)
+			contract = roleContractForKind(string(kind))
 		}
 		out = append(out, assistantwire.RolePipelineStage{ID: assistantwire.RolePipelineStageID(r.Role), Kind: kind, Role: r.Role, Runtime: r.Runtime, Model: r.Model,
 			ReadOnly: r.ReadOnly, Worktree: r.Worktree && !r.ReadOnly, Prompt: prompt, Contract: contract})
@@ -304,17 +304,17 @@ func normalizeRolePipeline(todoID string, title string, in assistantwire.RolePip
 	stages := make([]assistantwire.RolePipelineStage, 0, len(in.Stages))
 	for i, st := range in.Stages {
 		pos := i + 1
-		st.Role = strings.ToLower(strings.TrimSpace(st.Role))
-		if !roleSlug.MatchString(st.Role) {
+		st.Role = assistantwire.CollaborationRoleSlug(strings.ToLower(strings.TrimSpace(string(st.Role))))
+		if !roleSlug.MatchString(string(st.Role)) {
 			return nil, fmt.Errorf("%w: stage %d needs a role such as @dev", errRolePipelineInvalid, pos)
 		}
-		role, known := collaborationRoleFor(roles, st.Role)
+		role, known := collaborationRoleFor(roles, string(st.Role))
 		if !known {
 			return nil, fmt.Errorf("%w: stage %d role %s is not in the configured collaboration roles", errRolePipelineInvalid, pos, st.Role)
 		}
-		kind := strings.TrimSpace(st.Kind)
+		kind := strings.TrimSpace(string(st.Kind))
 		if kind == "" {
-			kind = role.Kind
+			kind = string(role.Kind)
 		}
 		if kind == "" {
 			kind = role.Capability
@@ -325,7 +325,7 @@ func normalizeRolePipeline(todoID string, title string, in assistantwire.RolePip
 		if !roleStageKind(kind) {
 			return nil, fmt.Errorf("%w: stage %d kind must be investigate, design, implement, verify, review or custom", errRolePipelineInvalid, pos)
 		}
-		st.Kind = kind
+		st.Kind = assistantwire.RolePipelineStageKind(kind)
 		if role.ReadOnly {
 			if st.Worktree || kind == assistantwire.RoleStageImplement {
 				return nil, fmt.Errorf("%w: stage %d role %s is read-only and cannot write in a worktree", errRolePipelineInvalid, pos, st.Role)
@@ -625,7 +625,7 @@ func rolePipelineSummaryOf(p *assistantwire.RolePipeline) *assistantwire.RolePip
 		if (p.State == assistantwire.RolePipelinePendingReview || p.State == assistantwire.RolePipelineCompleted) && i == p.Current {
 			done = true
 		}
-		stages[i] = assistantwire.RolePipelineSummaryStage{ID: string(st.ID), Kind: st.Kind, Role: st.Role, Runtime: st.Runtime,
+		stages[i] = assistantwire.RolePipelineSummaryStage{ID: st.ID, Kind: st.Kind, Role: st.Role, Runtime: st.Runtime,
 			Done: done, Current: live && i == p.Current, SentBack: sentBack[i]}
 	}
 	lastHead := ""
@@ -1231,7 +1231,7 @@ func (s *Service) roleStageMessage(ctx context.Context, t Todo, p *assistantwire
 		rework = &p.Reworks[len(p.Reworks)-1]
 	}
 	prompt := prompts.RoleStagePrompt{
-		Language: string(s.lang(ctx)), Index: stageIndex + 1, Total: len(p.Stages), Role: stage.Role, Kind: stage.Kind,
+		Language: string(s.lang(ctx)), Index: stageIndex + 1, Total: len(p.Stages), Role: string(stage.Role), Kind: string(stage.Kind),
 		Prompt: stage.Prompt, Commit: stage.Contract.Commit, Artifact: stage.Contract.Artifact, Verdict: stage.Contract.Verdict,
 	}
 	if rework != nil {
@@ -1500,16 +1500,16 @@ func (s *Service) rolePipelineRoutes() {
 		seen := make(map[string]bool, len(in.Roles))
 		for i := range in.Roles {
 			cfg := &in.Roles[i]
-			cfg.Role = strings.ToLower(strings.TrimSpace(cfg.Role))
-			if !roleSlug.MatchString(cfg.Role) {
+			cfg.Role = assistantwire.CollaborationRoleSlug(strings.ToLower(strings.TrimSpace(string(cfg.Role))))
+			if !roleSlug.MatchString(string(cfg.Role)) {
 				apierr.Write(w, http.StatusBadRequest, fmt.Errorf("role %d needs a slug such as @architect", i+1))
 				return
 			}
-			if seen[cfg.Role] {
+			if seen[string(cfg.Role)] {
 				apierr.Write(w, http.StatusBadRequest, fmt.Errorf("role %s appears twice", cfg.Role))
 				return
 			}
-			seen[cfg.Role] = true
+			seen[string(cfg.Role)] = true
 			cfg.Name = strings.TrimSpace(cfg.Name)
 			if cfg.Name == "" {
 				apierr.Write(w, http.StatusBadRequest, fmt.Errorf("role %s needs a name", cfg.Role))
@@ -1517,14 +1517,14 @@ func (s *Service) rolePipelineRoutes() {
 			}
 			capability := strings.TrimSpace(cfg.Capability)
 			if capability == "" {
-				capability = strings.TrimSpace(cfg.Kind)
+				capability = strings.TrimSpace(string(cfg.Kind))
 			}
 			if capability != "" && !roleStageKind(capability) {
 				apierr.Write(w, http.StatusBadRequest, fmt.Errorf("role %s capability must be investigate, design, implement, verify, review or custom", cfg.Role))
 				return
 			}
-			readonly := cfg.ReadOnly != nil && *cfg.ReadOnly
-			if readonly && ((cfg.Worktree != nil && *cfg.Worktree) || capability == assistantwire.RoleStageImplement) {
+			readonly := cfg.ReadOnly != nil && bool(*cfg.ReadOnly)
+			if readonly && ((cfg.Worktree != nil && bool(*cfg.Worktree)) || capability == assistantwire.RoleStageImplement) {
 				apierr.Write(w, http.StatusBadRequest, fmt.Errorf("role %s is read-only and cannot write in a worktree", cfg.Role))
 				return
 			}
@@ -1544,8 +1544,8 @@ func (s *Service) rolePipelineRoutes() {
 // hotSwapRole changes the current stage's role in place: no new session, so the workspace, worktree and permission
 // ceiling stay. The handoff message carries the previous stage's compact result to the agent already working.
 func (s *Service) hotSwapRole(ctx context.Context, todoID string, in assistantwire.RolePipelineHotSwapRequest, now time.Time) (*assistantwire.RolePipeline, error) {
-	in.Role = strings.TrimSpace(in.Role)
-	if !roleSlug.MatchString(in.Role) {
+	in.Role = assistantwire.CollaborationRoleSlug(strings.TrimSpace(string(in.Role)))
+	if !roleSlug.MatchString(string(in.Role)) {
 		return nil, fmt.Errorf("%w: role must be @name", errRolePipelineInvalid)
 	}
 	p, err := s.loadRolePipeline(ctx, todoID)
@@ -1567,7 +1567,7 @@ func (s *Service) hotSwapRole(ctx context.Context, todoID string, in assistantwi
 	}
 	stage := &p.Stages[idx]
 	from := stage.Role
-	role, known := collaborationRoleFor(s.collaborationRoles(ctx), in.Role)
+	role, known := collaborationRoleFor(s.collaborationRoles(ctx), string(in.Role))
 	if !known {
 		return nil, fmt.Errorf("%w: role %s is not in the configured collaboration roles", errRolePipelineInvalid, in.Role)
 	}
@@ -1577,7 +1577,7 @@ func (s *Service) hotSwapRole(ctx context.Context, todoID string, in assistantwi
 	if stage.Worktree && !role.Worktree {
 		return nil, fmt.Errorf("%w: %s does not support an isolated worktree", errRolePipelineInvalid, in.Role)
 	}
-	if strings.EqualFold(from, in.Role) && in.Runtime == "" && in.Model == "" && in.Launcher == "" {
+	if strings.EqualFold(string(from), string(in.Role)) && in.Runtime == "" && in.Model == "" && in.Launcher == "" {
 		return p, nil
 	}
 	stage.Role = in.Role
@@ -1625,7 +1625,7 @@ func (s *Service) hotSwapRole(ctx context.Context, todoID string, in assistantwi
 				return saved, nil
 			}
 			message := prompts.RenderRoleHotSwap(prompts.RoleHotSwapPrompt{
-				Language: string(s.lang(ctx)), Index: idx + 1, Total: len(p.Stages), FromRole: from, ToRole: in.Role,
+				Language: string(s.lang(ctx)), Index: idx + 1, Total: len(p.Stages), FromRole: string(from), ToRole: string(in.Role),
 				Summary: summary, Findings: strings.Join(findings, "; "), Reason: swap.Reason, Prompt: stage.Prompt,
 			})
 			var sent agentSendReply

@@ -214,17 +214,133 @@ data class TaskList(
     @SerialName("next_cursor") val nextCursor: TaskPageCursor? = null,
 )
 
+/**
+ * A to-do pipeline's lifecycle state. A value this app does not know decodes to Unknown with the raw value, and
+ * encodes back as it came.
+ */
+@Serializable(with = RolePipelineStateSerializer::class)
+sealed interface RolePipelineState {
+    val raw: String
+
+    data object Ready : RolePipelineState { override val raw: String = "ready" }
+    data object Running : RolePipelineState { override val raw: String = "running" }
+    data object Rework : RolePipelineState { override val raw: String = "rework" }
+    data object PendingReview : RolePipelineState { override val raw: String = "pending_review" }
+    data object Completed : RolePipelineState { override val raw: String = "completed" }
+    data object NeedsUser : RolePipelineState { override val raw: String = "needs_user" }
+    data object Cancelled : RolePipelineState { override val raw: String = "cancelled" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : RolePipelineState
+
+    companion object {
+        val ALL: List<RolePipelineState> = listOf(RolePipelineState.Ready, RolePipelineState.Running, RolePipelineState.Rework, RolePipelineState.PendingReview, RolePipelineState.Completed, RolePipelineState.NeedsUser, RolePipelineState.Cancelled)
+
+        fun of(raw: String): RolePipelineState = when (raw) {
+            "ready" -> RolePipelineState.Ready
+            "running" -> RolePipelineState.Running
+            "rework" -> RolePipelineState.Rework
+            "pending_review" -> RolePipelineState.PendingReview
+            "completed" -> RolePipelineState.Completed
+            "needs_user" -> RolePipelineState.NeedsUser
+            "cancelled" -> RolePipelineState.Cancelled
+            else -> RolePipelineState.Unknown(raw)
+        }
+    }
+}
+
+object RolePipelineStateSerializer : KSerializer<RolePipelineState> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.RolePipelineState", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): RolePipelineState {
+        val raw = decoder.decodeString()
+        val value = RolePipelineState.of(raw)
+        if (value is RolePipelineState.Unknown) TaskCoreWireDefects.unknownEnum?.invoke("RolePipelineState", raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: RolePipelineState) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * The capability kind of one pipeline stage or collaboration role. A value this app does not know decodes to Unknown
+ * with the raw value, and encodes back as it came.
+ */
+@Serializable(with = RolePipelineStageKindSerializer::class)
+sealed interface RolePipelineStageKind {
+    val raw: String
+
+    data object Investigate : RolePipelineStageKind { override val raw: String = "investigate" }
+    data object Design : RolePipelineStageKind { override val raw: String = "design" }
+    data object Implement : RolePipelineStageKind { override val raw: String = "implement" }
+    data object Verify : RolePipelineStageKind { override val raw: String = "verify" }
+    data object Review : RolePipelineStageKind { override val raw: String = "review" }
+    data object Custom : RolePipelineStageKind { override val raw: String = "custom" }
+
+    /** A value this app does not know, kept as it came. */
+    data class Unknown(override val raw: String) : RolePipelineStageKind
+
+    companion object {
+        val ALL: List<RolePipelineStageKind> = listOf(RolePipelineStageKind.Investigate, RolePipelineStageKind.Design, RolePipelineStageKind.Implement, RolePipelineStageKind.Verify, RolePipelineStageKind.Review, RolePipelineStageKind.Custom)
+
+        fun of(raw: String): RolePipelineStageKind = when (raw) {
+            "investigate" -> RolePipelineStageKind.Investigate
+            "design" -> RolePipelineStageKind.Design
+            "implement" -> RolePipelineStageKind.Implement
+            "verify" -> RolePipelineStageKind.Verify
+            "review" -> RolePipelineStageKind.Review
+            "custom" -> RolePipelineStageKind.Custom
+            else -> RolePipelineStageKind.Unknown(raw)
+        }
+    }
+}
+
+object RolePipelineStageKindSerializer : KSerializer<RolePipelineStageKind> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("persona.core.contracts.generated.RolePipelineStageKind", PrimitiveKind.STRING)
+
+    override fun deserialize(decoder: Decoder): RolePipelineStageKind {
+        val raw = decoder.decodeString()
+        val value = RolePipelineStageKind.of(raw)
+        if (value is RolePipelineStageKind.Unknown) TaskCoreWireDefects.unknownEnum?.invoke("RolePipelineStageKind", raw)
+        return value
+    }
+
+    override fun serialize(encoder: Encoder, value: RolePipelineStageKind) {
+        encoder.encodeString(value.raw)
+    }
+}
+
+/**
+ * The @slug that names a built-in or custom collaboration role. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class CollaborationRoleSlug(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * A stage's stable identifier within one pipeline. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class RolePipelineStageID(val raw: String) {
+    override fun toString(): String = raw
+}
+
 @Serializable
 data class RolePipelineSummarySwap(
-    @SerialName("from_role") val fromRole: String,
-    @SerialName("to_role") val toRole: String,
+    @SerialName("from_role") val fromRole: CollaborationRoleSlug,
+    @SerialName("to_role") val toRole: CollaborationRoleSlug,
 )
 
 @Serializable
 data class RolePipelineSummaryStage(
-    val id: String,
-    val kind: String,
-    val role: String,
+    val id: RolePipelineStageID,
+    val kind: RolePipelineStageKind,
+    val role: CollaborationRoleSlug,
     val runtime: String? = null,
     val done: Boolean? = null,
     val current: Boolean? = null,
@@ -233,7 +349,7 @@ data class RolePipelineSummaryStage(
 
 @Serializable
 data class RolePipelineSummary(
-    val state: String,
+    val state: RolePipelineState,
     val current: Int,
     val total: Int,
     @SerialName("rework_rounds") val reworkRounds: Int,

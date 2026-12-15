@@ -96,13 +96,37 @@
         "next_cursor": {"$ref": "#/$defs/TaskPageCursor", "description": "Omitted on the last page."}
       }
     },
+    "RolePipelineState": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["ready", "running", "rework", "pending_review", "completed", "needs_user", "cancelled"],
+      "description": "A to-do pipeline's lifecycle state."
+    },
+    "RolePipelineStageKind": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["investigate", "design", "implement", "verify", "review", "custom"],
+      "description": "The capability kind of one pipeline stage or collaboration role."
+    },
+    "CollaborationRoleSlug": {
+      "type": "string",
+      "x-id": "CollaborationRoleSlug",
+      "description": "The @slug that names a built-in or custom collaboration role."
+    },
+    "RolePipelineStageID": {
+      "type": "string",
+      "x-id": "RolePipelineStageID",
+      "description": "A stage's stable identifier within one pipeline."
+    },
     "RolePipelineSummarySwap": {
       "type": "object",
       "additionalProperties": false,
       "required": ["from_role", "to_role"],
       "properties": {
-        "from_role": {"type": "string"},
-        "to_role": {"type": "string"}
+        "from_role": {"$ref": "#/$defs/CollaborationRoleSlug"},
+        "to_role": {"$ref": "#/$defs/CollaborationRoleSlug"}
       }
     },
     "RolePipelineSummaryStage": {
@@ -110,9 +134,9 @@
       "additionalProperties": false,
       "required": ["id", "kind", "role"],
       "properties": {
-        "id": {"type": "string"},
-        "kind": {"type": "string"},
-        "role": {"type": "string"},
+        "id": {"$ref": "#/$defs/RolePipelineStageID"},
+        "kind": {"$ref": "#/$defs/RolePipelineStageKind"},
+        "role": {"$ref": "#/$defs/CollaborationRoleSlug"},
         "runtime": {"type": "string"},
         "done": {"type": "boolean"},
         "current": {"type": "boolean"},
@@ -124,7 +148,7 @@
       "additionalProperties": false,
       "required": ["state", "current", "total", "rework_rounds", "max_rework_rounds", "stages", "updated_at"],
       "properties": {
-        "state": {"type": "string"},
+        "state": {"$ref": "#/$defs/RolePipelineState"},
         "current": {"type": "integer"},
         "total": {"type": "integer"},
         "rework_rounds": {"type": "integer"},

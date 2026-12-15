@@ -30,7 +30,9 @@ var todoRolePipelineRoutes = []string{
 	RouteTodoRolePipelineRoleConfig,
 }
 
-// The stage kinds. A stage's contract follows from its kind unless stated.
+// The stage kinds. The closed set is the generated RolePipelineStageKind (schema/wire/task-core.schema.json); these
+// untyped constants keep the manager's call sites and the plain-string Capability field assignable. A stage's contract
+// follows from its kind unless stated.
 const (
 	RoleStageInvestigate = "investigate" // read-only; hands on an artifact reference
 	RoleStageDesign      = "design"      // reads and writes a design/plan artifact
@@ -40,25 +42,47 @@ const (
 	RoleStageCustom      = "custom"      // a user-defined role's own capability
 )
 
-// The pipeline states.
+// The pipeline states. RolePipelineState and the RolePipelineState* constants are generated from the schema;
+// RolePipelineStateRework is that generated constant. The short RolePipeline* names below stay untyped so they assign
+// to both the typed State fields and any plain-string helper.
 const (
 	RolePipelineReady         = "ready"          // created, no stage started
 	RolePipelineRunning       = "running"        // a stage's agent works
-	RolePipelineStateRework   = "rework"         // a review sent the work back; the prior stage runs again
 	RolePipelinePendingReview = "pending_review" // the final stage's receipt satisfied its contract
 	RolePipelineCompleted     = "completed"      // the owner/supervisor accepted the pending result
 	RolePipelineNeedsUser     = "needs_user"     // blocked, or rework rounds ran out
 	RolePipelineCancelled     = "cancelled"
 )
 
-// The receipt kinds and verdicts.
-const (
-	RoleReceiptDone    = "done"
-	RoleReceiptBlocked = "blocked"
+// RoleReceiptKind is the closed set of a stage receipt's outcome (distinct from RolePipelineStageKind).
+type RoleReceiptKind string
 
+const (
+	RoleReceiptDone    RoleReceiptKind = "done"
+	RoleReceiptBlocked RoleReceiptKind = "blocked"
+)
+
+// Valid reports whether k is a known receipt kind.
+func (k RoleReceiptKind) Valid() bool {
+	return k == RoleReceiptDone || k == RoleReceiptBlocked
+}
+
+// The receipt verdicts (the Verdict field stays a free wire string; the manager validates the closed pair).
+const (
 	RoleVerdictPass    = "pass"
 	RoleVerdictChanges = "changes"
 )
+
+// OptionalBool is a saved role flag with three states: a nil pointer inherits the role default, while a non-nil
+// pointer forces true or false. It is a named type (not *bool) so the wire ratchet counts it as a typed contract.
+// Its JSON form is unchanged: omitted when nil, otherwise the boolean.
+type OptionalBool bool
+
+// OptionalBoolPtr returns an OptionalBool pointer to v.
+func OptionalBoolPtr(v bool) *OptionalBool {
+	b := OptionalBool(v)
+	return &b
+}
 
 // RolePipelineStageContract is what a stage's receipt must carry to be accepted.
 type RolePipelineStageContract struct {
@@ -74,15 +98,13 @@ type RolePipelineStageContract struct {
 }
 
 // RolePipelineStage is one ordered stage of a to-do's pipeline.
-type RolePipelineStageID string
-
 type RolePipelineStage struct {
-	ID       RolePipelineStageID `json:"id"`
-	Kind     string              `json:"kind"`
-	Role     string              `json:"role"` // @codeinsight, @dev, @fast, @review …
-	Runtime  string              `json:"runtime,omitempty"`
-	Model    string              `json:"model,omitempty"`
-	Launcher string              `json:"launcher,omitempty"`
+	ID       RolePipelineStageID   `json:"id"`
+	Kind     RolePipelineStageKind `json:"kind"`
+	Role     CollaborationRoleSlug `json:"role"` // @codeinsight, @dev, @fast, @review …
+	Runtime  string                `json:"runtime,omitempty"`
+	Model    string                `json:"model,omitempty"`
+	Launcher string                `json:"launcher,omitempty"`
 	// Worktree: the stage runs in an isolated worktree (implement's default).
 	Worktree bool `json:"worktree,omitempty"`
 	// ReadOnly: the stage may only read (investigate's default).
@@ -94,14 +116,14 @@ type RolePipelineStage struct {
 // RolePipelineReceipt is one stage's report. A manager accepts it only when the stage's contract holds; the
 // commit/artifact evidence is kept with the attempt.
 type RolePipelineReceipt struct {
-	StageIndex  int      `json:"stage_index"`
-	Kind        string   `json:"kind"`
-	Head        string   `json:"head,omitempty"`
-	ArtifactRef string   `json:"artifact_ref,omitempty"`
-	Verdict     string   `json:"verdict,omitempty"`
-	Summary     string   `json:"summary,omitempty"`
-	Findings    []string `json:"findings,omitempty"`
-	Evidence    []string `json:"evidence,omitempty"`
+	StageIndex  int             `json:"stage_index"`
+	Kind        RoleReceiptKind `json:"kind"`
+	Head        string          `json:"head,omitempty"`
+	ArtifactRef string          `json:"artifact_ref,omitempty"`
+	Verdict     string          `json:"verdict,omitempty"`
+	Summary     string          `json:"summary,omitempty"`
+	Findings    []string        `json:"findings,omitempty"`
+	Evidence    []string        `json:"evidence,omitempty"`
 	// ReworkToStage: an explicit earlier stage a changes verdict returns to. Omitted: the nearest preceding
 	// commit-producing stage, else the stage before it.
 	ReworkToStage *int `json:"rework_to_stage,omitempty"`
@@ -109,18 +131,18 @@ type RolePipelineReceipt struct {
 
 // RolePipelineAttempt is one receipt and what the manager decided about it.
 type RolePipelineAttempt struct {
-	StageIndex  int       `json:"stage_index"`
-	Role        string    `json:"role"`
-	Kind        string    `json:"kind"`
-	Round       int       `json:"round"`
-	Head        string    `json:"head,omitempty"`
-	ArtifactRef string    `json:"artifact_ref,omitempty"`
-	Verdict     string    `json:"verdict,omitempty"`
-	Summary     string    `json:"summary,omitempty"`
-	Findings    []string  `json:"findings,omitempty"`
-	Accepted    bool      `json:"accepted"`
-	Reason      string    `json:"reason,omitempty"`
-	At          time.Time `json:"at"`
+	StageIndex  int                   `json:"stage_index"`
+	Role        CollaborationRoleSlug `json:"role"`
+	Kind        RoleReceiptKind       `json:"kind"`
+	Round       int                   `json:"round"`
+	Head        string                `json:"head,omitempty"`
+	ArtifactRef string                `json:"artifact_ref,omitempty"`
+	Verdict     string                `json:"verdict,omitempty"`
+	Summary     string                `json:"summary,omitempty"`
+	Findings    []string              `json:"findings,omitempty"`
+	Accepted    bool                  `json:"accepted"`
+	Reason      string                `json:"reason,omitempty"`
+	At          time.Time             `json:"at"`
 }
 
 // RolePipelineRework is one bounded round back to a prior stage, carrying the review's findings and the evidence
@@ -139,15 +161,15 @@ type RolePipelineRework struct {
 // RolePipelineHotSwap is one in-task role switch: the current stage's role changes without a new session, so the
 // workspace, the worktree and the permission ceiling stay.
 type RolePipelineHotSwap struct {
-	StageIndex  int       `json:"stage_index"`
-	FromRole    string    `json:"from_role"`
-	ToRole      string    `json:"to_role"`
-	Runtime     string    `json:"runtime,omitempty"`
-	Model       string    `json:"model,omitempty"`
-	Launcher    string    `json:"launcher,omitempty"`
-	Reason      string    `json:"reason,omitempty"`
-	HandoffSent bool      `json:"handoff_sent"`
-	At          time.Time `json:"at"`
+	StageIndex  int                   `json:"stage_index"`
+	FromRole    CollaborationRoleSlug `json:"from_role"`
+	ToRole      CollaborationRoleSlug `json:"to_role"`
+	Runtime     string                `json:"runtime,omitempty"`
+	Model       string                `json:"model,omitempty"`
+	Launcher    string                `json:"launcher,omitempty"`
+	Reason      string                `json:"reason,omitempty"`
+	HandoffSent bool                  `json:"handoff_sent"`
+	At          time.Time             `json:"at"`
 }
 
 // RolePipeline is one to-do's pipeline document (the durable row's body).
@@ -158,7 +180,7 @@ type RolePipeline struct {
 	Title           string                `json:"title,omitempty"`
 	Stages          []RolePipelineStage   `json:"stages"`
 	MaxReworkRounds int                   `json:"max_rework_rounds"`
-	State           string                `json:"state"`
+	State           RolePipelineState     `json:"state"`
 	Current         int                   `json:"current"`
 	ReworkRounds    int                   `json:"rework_rounds"`
 	Attempts        []RolePipelineAttempt `json:"attempts,omitempty"`
@@ -216,23 +238,23 @@ type RolePipelineReceiptRequest struct {
 // RolePipelineHotSwapRequest is POST /api/v1/todos/{id}/pipeline/hot-swap: the role (and optional runtime, model or
 // launcher) the current stage switches to, in place.
 type RolePipelineHotSwapRequest struct {
-	StageIndex int    `json:"stage_index,omitempty"`
-	Role       string `json:"role"`
-	Runtime    string `json:"runtime,omitempty"`
-	Model      string `json:"model,omitempty"`
-	Launcher   string `json:"launcher,omitempty"`
-	Reason     string `json:"reason,omitempty"`
+	StageIndex int                   `json:"stage_index,omitempty"`
+	Role       CollaborationRoleSlug `json:"role"`
+	Runtime    string                `json:"runtime,omitempty"`
+	Model      string                `json:"model,omitempty"`
+	Launcher   string                `json:"launcher,omitempty"`
+	Reason     string                `json:"reason,omitempty"`
 }
 
 // RolePipelineDecision is the manager's answer about one receipt.
 type RolePipelineDecision struct {
-	Accepted    bool   `json:"accepted"`
-	Reason      string `json:"reason,omitempty"`
-	Rework      bool   `json:"rework,omitempty"`
-	NextStage   int    `json:"next_stage"`
-	WaitReview  bool   `json:"wait_review,omitempty"`
-	State       string `json:"state"`
-	ReworkRound int    `json:"rework_round,omitempty"`
+	Accepted    bool              `json:"accepted"`
+	Reason      string            `json:"reason,omitempty"`
+	Rework      bool              `json:"rework,omitempty"`
+	NextStage   int               `json:"next_stage"`
+	WaitReview  bool              `json:"wait_review,omitempty"`
+	State       RolePipelineState `json:"state"`
+	ReworkRound int               `json:"rework_round,omitempty"`
 }
 
 // RolePipelineResponse is the pipeline read and every write's answer.
@@ -244,13 +266,13 @@ type RolePipelineResponse struct {
 // CollaborationRole is one resolved role of the catalog (Settings › Models › Collaboration roles): the display name
 // and the runtime/model a stage using it starts on by default.
 type CollaborationRole struct {
-	Role            string                    `json:"role"`
+	Role            CollaborationRoleSlug     `json:"role"`
 	Name            string                    `json:"name"`
 	Purpose         string                    `json:"purpose"`
 	Avoid           string                    `json:"avoid,omitempty"`
-	Kind            string                    `json:"kind"`
+	Kind            RolePipelineStageKind     `json:"kind"`
 	Capability      string                    `json:"capability"`
-	DefaultKind     string                    `json:"default_kind"`
+	DefaultKind     RolePipelineStageKind     `json:"default_kind"`
 	Runtime         string                    `json:"runtime"`
 	Model           string                    `json:"model,omitempty"`
 	DelegationMode  string                    `json:"delegation_mode,omitempty"`
@@ -263,17 +285,17 @@ type CollaborationRole struct {
 // CollaborationRoleConfig is the owner's saved definition of one collaboration role. Nil capability fields are the
 // defaults of the slug's generic role, or of its capability when the slug is new.
 type CollaborationRoleConfig struct {
-	Role            string                     `json:"role"`
+	Role            CollaborationRoleSlug      `json:"role"`
 	Name            string                     `json:"name"`
 	Purpose         string                     `json:"purpose"`
 	Avoid           string                     `json:"avoid,omitempty"`
-	Kind            string                     `json:"kind,omitempty"`
+	Kind            RolePipelineStageKind      `json:"kind,omitempty"`
 	Capability      string                     `json:"capability,omitempty"`
 	Runtime         string                     `json:"runtime,omitempty"`
 	Model           string                     `json:"model,omitempty"`
 	DelegationMode  string                     `json:"delegation_mode,omitempty"`
-	ReadOnly        *bool                      `json:"readonly,omitempty"`
-	Worktree        *bool                      `json:"worktree,omitempty"`
+	ReadOnly        *OptionalBool              `json:"readonly,omitempty"`
+	Worktree        *OptionalBool              `json:"worktree,omitempty"`
 	DefaultContract *RolePipelineStageContract `json:"default_contract,omitempty"`
 }
 

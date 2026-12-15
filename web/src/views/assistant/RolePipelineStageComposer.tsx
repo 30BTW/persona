@@ -150,7 +150,7 @@ export default function RolePipelineStageComposer({
         {stages.map((stage, i) => {
           const role = byRole.get(stage.role);
           return (
-            <div key={`${stage.id}-${i}`} data-composer-stage={i} className="flex min-w-0 flex-col gap-1 rounded-[8px] bg-inset p-2">
+            <div key={`${stage.id}-${i}`} data-composer-stage={i} className="flex min-w-0 flex-col gap-1 rounded-control bg-inset p-2">
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="w-4 shrink-0 text-center text-xs text-ink-3">{i + 1}</span>
                 <select aria-label={t("role-pipeline.composer_role")} value={stage.role} onChange={(e) => {

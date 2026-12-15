@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Todo } from "../../lib/todos";
-import type { RolePipelineSummary } from "../../lib/task-core-wire";
+import { collaborationRoleSlug, rolePipelineStageID, type RolePipelineSummary } from "../../lib/task-core-wire";
 
 const api = vi.hoisted(() => vi.fn());
 vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../lib/api")>()), api }));
@@ -27,8 +27,8 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 const summary = (over: Partial<RolePipelineSummary> = {}): RolePipelineSummary => ({
   state: "rework", current: 1, total: 2, rework_rounds: 1, max_rework_rounds: 2,
   stages: [
-    { id: "investigate", kind: "investigate", role: "@codeinsight", done: true },
-    { id: "implement", kind: "implement", role: "@dev", current: true, sent_back: true },
+    { id: rolePipelineStageID("investigate"), kind: "investigate", role: collaborationRoleSlug("@codeinsight"), done: true },
+    { id: rolePipelineStageID("implement"), kind: "implement", role: collaborationRoleSlug("@dev"), current: true, sent_back: true },
   ],
   last_head: "0123456789abcdef", last_finding: "the regression test is missing",
   updated_at: "2026-12-14T01:00:00Z", ...over,
@@ -53,9 +53,9 @@ it("clears the orange sent-back stage and stale finding once the review has pass
   const passed: RolePipelineSummary = {
     state: "pending_review", current: 1, total: 2, rework_rounds: 1, max_rework_rounds: 2,
     stages: [
-      { id: "implement", kind: "implement", role: "@dev", done: true },
+      { id: rolePipelineStageID("implement"), kind: "implement", role: collaborationRoleSlug("@dev"), done: true },
       // An older manager could still project the historical marker: the rail must not paint it while not reworking.
-      { id: "review", kind: "review", role: "@review", done: true, sent_back: true },
+      { id: rolePipelineStageID("review"), kind: "review", role: collaborationRoleSlug("@review"), done: true, sent_back: true },
     ],
     last_finding: "the regression test is missing", updated_at: "2026-12-14T01:00:00Z",
   };

@@ -341,11 +341,164 @@ public nonisolated struct TaskList: Codable, Hashable, Sendable {
     }
 }
 
-public nonisolated struct RolePipelineSummarySwap: Codable, Hashable, Sendable {
-    public var fromRole: String
-    public var toRole: String
+/// A to-do pipeline's lifecycle state.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum RolePipelineState: Codable, Hashable, Sendable {
+    case ready
+    case running
+    case rework
+    case pendingReview
+    case completed
+    case needsUser
+    case cancelled
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
 
-    public init(fromRole: String = "", toRole: String = "") {
+    public static let all: [RolePipelineState] = [.ready, .running, .rework, .pendingReview, .completed, .needsUser, .cancelled]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "ready": self = .ready
+        case "running": self = .running
+        case "rework": self = .rework
+        case "pending_review": self = .pendingReview
+        case "completed": self = .completed
+        case "needs_user": self = .needsUser
+        case "cancelled": self = .cancelled
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .ready: "ready"
+        case .running: "running"
+        case .rework: "rework"
+        case .pendingReview: "pending_review"
+        case .completed: "completed"
+        case .needsUser: "needs_user"
+        case .cancelled: "cancelled"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+        if case .unknown = self { TaskCoreWireDefects.unknownEnum?("RolePipelineState", raw) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// The capability kind of one pipeline stage or collaboration role.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum RolePipelineStageKind: Codable, Hashable, Sendable {
+    case investigate
+    case design
+    case implement
+    case verify
+    case review
+    case custom
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [RolePipelineStageKind] = [.investigate, .design, .implement, .verify, .review, .custom]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "investigate": self = .investigate
+        case "design": self = .design
+        case "implement": self = .implement
+        case "verify": self = .verify
+        case "review": self = .review
+        case "custom": self = .custom
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .investigate: "investigate"
+        case .design: "design"
+        case .implement: "implement"
+        case .verify: "verify"
+        case .review: "review"
+        case .custom: "custom"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+        if case .unknown = self { TaskCoreWireDefects.unknownEnum?("RolePipelineStageKind", raw) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// The @slug that names a built-in or custom collaboration role.
+/// It encodes as the bare string.
+public nonisolated struct CollaborationRoleSlug: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// A stage's stable identifier within one pipeline.
+/// It encodes as the bare string.
+public nonisolated struct RolePipelineStageID: RawRepresentable, Codable, Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public var description: String { rawValue }
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+public nonisolated struct RolePipelineSummarySwap: Codable, Hashable, Sendable {
+    public var fromRole: CollaborationRoleSlug
+    public var toRole: CollaborationRoleSlug
+
+    public init(fromRole: CollaborationRoleSlug = CollaborationRoleSlug(""), toRole: CollaborationRoleSlug = CollaborationRoleSlug("")) {
         self.fromRole = fromRole
         self.toRole = toRole
     }
@@ -357,21 +510,21 @@ public nonisolated struct RolePipelineSummarySwap: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.fromRole = try c.decode(String.self, forKey: .fromRole)
-        self.toRole = try c.decode(String.self, forKey: .toRole)
+        self.fromRole = try c.decode(CollaborationRoleSlug.self, forKey: .fromRole)
+        self.toRole = try c.decode(CollaborationRoleSlug.self, forKey: .toRole)
     }
 }
 
 public nonisolated struct RolePipelineSummaryStage: Codable, Hashable, Sendable {
-    public var id: String
-    public var kind: String
-    public var role: String
+    public var id: RolePipelineStageID
+    public var kind: RolePipelineStageKind
+    public var role: CollaborationRoleSlug
     public var runtime: String?
     public var done: Bool?
     public var current: Bool?
     public var sentBack: Bool?
 
-    public init(id: String = "", kind: String = "", role: String = "", runtime: String? = nil, done: Bool? = nil, current: Bool? = nil, sentBack: Bool? = nil) {
+    public init(id: RolePipelineStageID = RolePipelineStageID(""), kind: RolePipelineStageKind = .unknown(""), role: CollaborationRoleSlug = CollaborationRoleSlug(""), runtime: String? = nil, done: Bool? = nil, current: Bool? = nil, sentBack: Bool? = nil) {
         self.id = id
         self.kind = kind
         self.role = role
@@ -393,9 +546,9 @@ public nonisolated struct RolePipelineSummaryStage: Codable, Hashable, Sendable 
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try c.decode(String.self, forKey: .id)
-        self.kind = try c.decode(String.self, forKey: .kind)
-        self.role = try c.decode(String.self, forKey: .role)
+        self.id = try c.decode(RolePipelineStageID.self, forKey: .id)
+        self.kind = try c.decode(RolePipelineStageKind.self, forKey: .kind)
+        self.role = try c.decode(CollaborationRoleSlug.self, forKey: .role)
         self.runtime = try c.decodeIfPresent(String.self, forKey: .runtime)
         self.done = try c.decodeIfPresent(Bool.self, forKey: .done)
         self.current = try c.decodeIfPresent(Bool.self, forKey: .current)
@@ -404,7 +557,7 @@ public nonisolated struct RolePipelineSummaryStage: Codable, Hashable, Sendable 
 }
 
 public nonisolated struct RolePipelineSummary: Codable, Hashable, Sendable {
-    public var state: String
+    public var state: RolePipelineState
     public var current: Int
     public var total: Int
     public var reworkRounds: Int
@@ -416,7 +569,7 @@ public nonisolated struct RolePipelineSummary: Codable, Hashable, Sendable {
     public var lastSwap: RolePipelineSummarySwap?
     public var updatedAt: String
 
-    public init(state: String = "", current: Int = 0, total: Int = 0, reworkRounds: Int = 0, maxReworkRounds: Int = 0, stages: [RolePipelineSummaryStage] = [], lastHead: String? = nil, lastArtifact: String? = nil, lastFinding: String? = nil, lastSwap: RolePipelineSummarySwap? = nil, updatedAt: String = "") {
+    public init(state: RolePipelineState = .unknown(""), current: Int = 0, total: Int = 0, reworkRounds: Int = 0, maxReworkRounds: Int = 0, stages: [RolePipelineSummaryStage] = [], lastHead: String? = nil, lastArtifact: String? = nil, lastFinding: String? = nil, lastSwap: RolePipelineSummarySwap? = nil, updatedAt: String = "") {
         self.state = state
         self.current = current
         self.total = total
@@ -446,7 +599,7 @@ public nonisolated struct RolePipelineSummary: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.state = try c.decode(String.self, forKey: .state)
+        self.state = try c.decode(RolePipelineState.self, forKey: .state)
         self.current = try c.decode(Int.self, forKey: .current)
         self.total = try c.decode(Int.self, forKey: .total)
         self.reworkRounds = try c.decode(Int.self, forKey: .reworkRounds)

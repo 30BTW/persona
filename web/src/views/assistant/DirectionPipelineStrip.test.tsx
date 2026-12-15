@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Todo } from "../../lib/todos";
-import type { RolePipelineSummary } from "../../lib/task-core-wire";
+import { collaborationRoleSlug, rolePipelineStageID, type RolePipelineSummary } from "../../lib/task-core-wire";
 
 vi.mock("../../lib/api", async (orig) => ({ ...(await orig<typeof import("../../lib/api")>()), api: vi.fn() }));
 import { getState } from "../../lib/store";
@@ -24,7 +24,7 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const summary = (state: RolePipelineSummary["state"], role: string): RolePipelineSummary => ({
   state, current: 1, total: 2, rework_rounds: state === "rework" ? 1 : 0, max_rework_rounds: 2,
-  stages: [{ id: "a", kind: "implement", role, current: true }, { id: "b", kind: "review", role: "@review" }],
+  stages: [{ id: rolePipelineStageID("a"), kind: "implement", role: collaborationRoleSlug(role), current: true }, { id: rolePipelineStageID("b"), kind: "review", role: collaborationRoleSlug("@review") }],
   last_finding: state === "rework" ? "missing test" : undefined,
   updated_at: "2026-12-14T01:00:00Z",
 });

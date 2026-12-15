@@ -1015,7 +1015,7 @@ func (s *Service) pureReadOnlyRolePipeline(ctx context.Context, t PlanTask) bool
 		return false
 	}
 	for _, st := range in.Stages {
-		role, ok := collaborationRoleFor(s.collaborationRoles(ctx), st.Role)
+		role, ok := collaborationRoleFor(s.collaborationRoles(ctx), string(st.Role))
 		if !ok {
 			return false
 		}

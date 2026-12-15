@@ -11,6 +11,7 @@ import {
   type CollaborationRole, type RolePipeline, type RolePipelineStage,
 } from "../../lib/role-pipeline";
 import { Button, Loading, Menu, useMenu, toast } from "../../ui/atoms";
+import { DisclosureButton } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
 
 const RolePipelineStageComposer = lazy(() => import("./RolePipelineStageComposer"));
@@ -221,12 +222,8 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
             <Icon name="arrowLeftRight" size={11} />
           </button>
         )}
-        <button type="button" data-role-pipeline-details-toggle aria-expanded={details}
-          aria-label={t(details ? "role-pipeline.collapse" : "role-pipeline.details")}
-          onClick={() => setDetails((v) => !v)}
-          className="touch-hit shrink-0 rounded-full px-1 py-0.5 text-xs text-ink-2 hover:bg-hover sm:px-1.5">
-          <span className="hidden sm:inline">{t(details ? "role-pipeline.collapse" : "role-pipeline.details")} </span><span aria-hidden>{details ? "▴" : "▾"}</span>
-        </button>
+        <DisclosureButton kind="details" open={details} onToggle={() => setDetails((v) => !v)}
+          data-role-pipeline-details-toggle className="shrink-0" />
       </div>
       {swap.anchor && (
         <Menu anchor={swap.anchor} onClose={swap.close} width={260} items={roles.map((r) => ({

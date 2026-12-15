@@ -140,15 +140,83 @@ export interface TaskList {
   next_cursor?: TaskPageCursor;
 }
 
+/**
+ * A to-do pipeline's lifecycle state.
+ */
+export type RolePipelineState = "ready" | "running" | "rework" | "pending_review" | "completed" | "needs_user" | "cancelled";
+export const ROLE_PIPELINE_STATES: readonly RolePipelineState[] = ["ready", "running", "rework", "pending_review", "completed", "needs_user", "cancelled"];
+
+/** A RolePipelineState this app does not know, kept as it came. */
+export interface UnknownRolePipelineState {
+  unknown: string;
+}
+
+/** A raw RolePipelineState: one this app knows, or UnknownRolePipelineState with the raw value. */
+export function parseRolePipelineState(raw: string): RolePipelineState | UnknownRolePipelineState {
+  const known = ROLE_PIPELINE_STATES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const hook = TaskCoreWireDefects.unknownEnum;
+  if (hook !== null) {
+    hook("RolePipelineState", raw);
+  }
+  const unknown: UnknownRolePipelineState = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * The capability kind of one pipeline stage or collaboration role.
+ */
+export type RolePipelineStageKind = "investigate" | "design" | "implement" | "verify" | "review" | "custom";
+export const ROLE_PIPELINE_STAGE_KINDS: readonly RolePipelineStageKind[] = ["investigate", "design", "implement", "verify", "review", "custom"];
+
+/** A RolePipelineStageKind this app does not know, kept as it came. */
+export interface UnknownRolePipelineStageKind {
+  unknown: string;
+}
+
+/** A raw RolePipelineStageKind: one this app knows, or UnknownRolePipelineStageKind with the raw value. */
+export function parseRolePipelineStageKind(raw: string): RolePipelineStageKind | UnknownRolePipelineStageKind {
+  const known = ROLE_PIPELINE_STAGE_KINDS.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const hook = TaskCoreWireDefects.unknownEnum;
+  if (hook !== null) {
+    hook("RolePipelineStageKind", raw);
+  }
+  const unknown: UnknownRolePipelineStageKind = { unknown: raw };
+  return unknown;
+}
+
+/**
+ * The @slug that names a built-in or custom collaboration role.
+ */
+export type CollaborationRoleSlug = string & { readonly __brand: "CollaborationRoleSlug" };
+/** A CollaborationRoleSlug from its raw string. */
+export function collaborationRoleSlug(raw: string): CollaborationRoleSlug {
+  return raw as CollaborationRoleSlug;
+}
+
+/**
+ * A stage's stable identifier within one pipeline.
+ */
+export type RolePipelineStageID = string & { readonly __brand: "RolePipelineStageID" };
+/** A RolePipelineStageID from its raw string. */
+export function rolePipelineStageID(raw: string): RolePipelineStageID {
+  return raw as RolePipelineStageID;
+}
+
 export interface RolePipelineSummarySwap {
-  from_role: string;
-  to_role: string;
+  from_role: CollaborationRoleSlug;
+  to_role: CollaborationRoleSlug;
 }
 
 export interface RolePipelineSummaryStage {
-  id: string;
-  kind: string;
-  role: string;
+  id: RolePipelineStageID;
+  kind: RolePipelineStageKind;
+  role: CollaborationRoleSlug;
   runtime?: string;
   done?: boolean;
   current?: boolean;
@@ -156,7 +224,7 @@ export interface RolePipelineSummaryStage {
 }
 
 export interface RolePipelineSummary {
-  state: string;
+  state: RolePipelineState;
   current: number;
   total: number;
   rework_rounds: number;
