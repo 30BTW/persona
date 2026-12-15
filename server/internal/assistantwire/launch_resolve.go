@@ -402,13 +402,15 @@ type LaunchSwapNoteInput struct {
 
 // LaunchFailureContext provides caller context for formatting a launch.Fail into a wire/RPC error.
 type LaunchFailureContext struct {
-	Lang                string   `json:"lang,omitempty"`
-	Asked               string   `json:"asked,omitempty"`
-	RawModel            string   `json:"raw_model,omitempty"`
-	AgentLabel          string   `json:"agent_label,omitempty"`
-	ReadonlyLaunchers   []string `json:"readonly_launchers,omitempty"`
-	CallerCeilingSource string   `json:"caller_ceiling_source,omitempty"`
-	EntryPoint          string   `json:"entry_point,omitempty"`
+	CollaborationRoles   bool     `json:"collaboration_roles,omitempty"`
+	ReadonlyAliasBlocked bool     `json:"readonly_alias_blocked,omitempty"`
+	Lang                 string   `json:"lang,omitempty"`
+	Asked                string   `json:"asked,omitempty"`
+	RawModel             string   `json:"raw_model,omitempty"`
+	AgentLabel           string   `json:"agent_label,omitempty"`
+	ReadonlyLaunchers    []string `json:"readonly_launchers,omitempty"`
+	CallerCeilingSource  string   `json:"caller_ceiling_source,omitempty"`
+	EntryPoint           string   `json:"entry_point,omitempty"`
 }
 
 // LaunchPairCatalogInput carries one machine's hydrated (runtime, channel) supply into launchadapt.

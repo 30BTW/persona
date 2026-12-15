@@ -57,10 +57,6 @@
               "type": "boolean",
               "description": "default false; no project/direction memory in prompt"
             },
-            "pool": {
-              "type": "string",
-              "description": "id/alias"
-            },
             "machine": {
               "type": "string",
               "description": "omit for auto placement"

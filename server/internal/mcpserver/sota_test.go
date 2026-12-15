@@ -243,9 +243,9 @@ func testSOTAThroughAntigravityProxy(t *testing.T, scene toolfold.Scene, lang st
 			taskFields := typed["properties"].(map[string]any)["tasks"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
 			fields := len(taskFields) + len(typed["properties"].(map[string]any))
 			// Count both agent_notes in each task and preview_parents at the top level, and role_pipeline in each task (the
-			// role-dispatch schema renders with collaboration roles on).
-			if !reflect.DeepEqual(typed, expected) || fields != 52 {
-				t.Fatalf("the proxy did not preserve the 52-field typed schema (got %d fields)", fields)
+			// role-dispatch schema renders with collaboration roles on and execution pools off).
+			if !reflect.DeepEqual(typed, expected) || fields != 51 {
+				t.Fatalf("the proxy did not preserve the 51-field typed schema (got %d fields)", fields)
 			}
 		}
 	}

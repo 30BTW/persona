@@ -51,11 +51,11 @@ wait_seconds only observes one immediate task dispatch inline ≤50s: completed(
             "type": "boolean",
             "description": "default false; no project/direction memory in prompt"
           },
-          "pool": {
+{{if .ExecutionPools}}          "pool": {
             "type": "string",
             "description": "id/alias"
           },
-          "machine": {
+{{end}}          "machine": {
             "type": "string",
             "description": "omit for auto placement"
           },

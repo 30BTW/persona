@@ -727,7 +727,7 @@ func launcherForPair(machine MachineFact, rt RuntimeDecl, ch ChannelDecl, asked 
 		alias := unwrapLauncherAlias(asked.val)
 		if b, ok := facts.findLauncher(alias); ok && b.runtime == rt.name && b.channel == ch.name {
 			choice := launcherChoice{alias: asked.val, readonly: readonly(alias)}
-			if !choice.blocksReadonly() || isExplicitSource(asked.src) {
+			if !choice.blocksReadonly() || isPinnedSource(asked.src) {
 				return choice
 			}
 		}

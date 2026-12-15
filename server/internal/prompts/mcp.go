@@ -32,6 +32,7 @@ type MCPData struct {
 	Lang                 string
 	InheritSpawnDefaults bool
 	CollaborationRoles   bool
+	ExecutionPools       bool
 	Sota                 bool
 	// CoveredByTask renders the covered_by_todo_id argument into task_review (#31238). Default false keeps the
 	// historical schema byte-for-byte; the assistant passes the owner's covered_by_task setting.
@@ -233,6 +234,18 @@ func LocalizeTool(t MCPTool, lang string) MCPTool {
 
 func sameMCPDefinition(a, b MCPTool) bool {
 	return a.Description == b.Description && bytes.Equal(a.InputSchema, b.InputSchema)
+}
+
+// TaskPlanWithPools includes the pool argument only for a hub with execution pools enabled.
+func TaskPlanWithPools(lang string, roles bool) MCPTool {
+	if lang == "zh-Hans" {
+		lang = "" // Match the canonical Chinese catalog, including shared schema fragments.
+	}
+	tool, err := renderMCPTool("task_plan", roleTools["task_plan"], MCPData{Lang: lang, CollaborationRoles: roles, ExecutionPools: true})
+	if err != nil {
+		panic(err)
+	}
+	return tool
 }
 
 // TaskReviewTool renders the task_review definition with the covered_by_todo_id argument included only when the

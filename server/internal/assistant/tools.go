@@ -87,14 +87,14 @@ func (s *Service) Tools(ctx context.Context) []proto.Tool {
 		cfg = s.settings(ctx)
 	}
 	tools := prompts.WireTools(toolNames, cfg.collaborationRolesOn())
-	if coveredByTaskOn(cfg) {
-		// The default-off covered_by_task switch adds covered_by_todo_id to task_review's schema (#31238).
-		for i := range tools {
-			if tools[i].Name == "task_review" {
-				tr := prompts.TaskReviewTool(s.toolLanguage(ctx), true)
-				tools[i].Description, tools[i].InputSchema = tr.Description, tr.InputSchema
-				break
-			}
+	for i := range tools {
+		switch {
+		case tools[i].Name == "task_plan" && s.poolsOn():
+			plan := prompts.TaskPlanWithPools(s.toolLanguage(ctx), cfg.collaborationRolesOn())
+			tools[i].Description, tools[i].InputSchema = plan.Description, plan.InputSchema
+		case tools[i].Name == "task_review" && coveredByTaskOn(cfg):
+			tr := prompts.TaskReviewTool(s.toolLanguage(ctx), true)
+			tools[i].Description, tools[i].InputSchema = tr.Description, tr.InputSchema
 		}
 	}
 	// The history importer's tools are listed while its module is in the build and switched on. The importer's own

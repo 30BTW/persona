@@ -514,3 +514,43 @@ func TestTaskPlanExplicitTierFailClosedWhenUnhealthy(t *testing.T) {
 		}
 	})
 }
+
+func TestTaskPlanReadonlyOrderedRoleDispatch(t *testing.T) {
+	for _, tier := range []string{"review", ""} {
+		t.Run("tier="+tier, func(t *testing.T) {
+			store := &tierPlanStore{MemStore: &platformtest.MemStore{}}
+			hub := &tierFailClosedHub{launchers: []proto.Launcher{
+				{Name: "agy-first", Agent: "agy", Source: "zshrc"},
+				{Name: "codex-open", Agent: "codex", Source: "zshrc", ReadonlyUnsupported: true},
+				{Name: "codex", Agent: "codex", Source: "zshrc"},
+				{Name: "claude", Agent: "claude", Source: "builtin"},
+			}}
+			profile := models.ModelProfile{ID: "economy", Name: "Economy", DefaultRole: "review", Tiers: map[string]models.ModelTier{
+				"review": {Launcher: "agy-first", CandidatePolicy: models.CandidatePolicyOrdered, Candidates: []models.TierCandidate{
+					{Launcher: "agy-first"}, {Launcher: "codex-open"}, {Launcher: "codex"},
+				}},
+			}}
+			for key, value := range map[string]any{
+				models.ModelProfilesKey:     models.ModelProfiles{Profiles: []models.ModelProfile{profile}},
+				models.ModelProfileStateKey: models.ModelProfileState{Active: profile.ID},
+				"assistant":                 map[string]bool{"collaboration_roles": true},
+			} {
+				if err := store.PutSetting(t.Context(), key, value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
+			id, _ := planAndStart(t, svc, map[string]any{
+				"title": "Audit", "prompt": "Audit the login flow", "tier": tier, "machine": "box", "cwd": "/work", "readonly": true, "capability": "readonly",
+			})
+			plan := waitForPlan(t, svc, id, func(p assistant.TaskPlan) bool { return len(p.Tasks) == 1 && p.Tasks[0].Dispatch != nil })
+			task := plan.Tasks[0]
+			if task.Dispatch.Candidate != 2 || task.Dispatch.Tier != "review" || task.Tier != tier || !task.Readonly || task.Capability != "readonly" {
+				t.Fatalf("unexpected dispatch: %+v", task)
+			}
+			if starts := hub.started(); len(starts) != 1 || starts[0]["launcher"] != "codex" || starts[0]["permission_mode"] != "plan" || starts[0]["enforce_readonly"] != true {
+				t.Fatalf("expected only a sandboxed Codex start, got %+v", starts)
+			}
+		})
+	}
+}

@@ -240,9 +240,9 @@ func TestReadonlyCodexLauncherPreflight(t *testing.T) {
 	facts.Caller = assistantwire.LaunchCallerInput{Ceiling: "full"}
 	in := assistantwire.LaunchResolveInput{Draft: assistantwire.LaunchDraftInput{Machine: "m1", Launcher: "gw-codex", ReadonlyWork: true}, Facts: facts}
 	_, fail := kitoutcome.Unpack(launchadapt.ResolveDraft(launchadapt.DraftFromTaskPlan, in))
-	err := formatLaunchFailure(fail, i18n.En, in.Draft.Launcher, "", &d)
+	err := formatLaunchFailure(fail, i18n.En, in.Draft.Launcher, "", &d, assistantwire.LaunchFailureContext{})
 	var refusal *rpc.Error
-	if !errors.As(err, &refusal) || refusal.Code != "readonly_unsupported" || !strings.HasSuffix(refusal.Message, "launchers: codex") {
+	if !errors.As(err, &refusal) || refusal.Code != "readonly_unsupported" || !strings.HasSuffix(refusal.Message, "launchers: codex") || !strings.Contains(refusal.Message, "options for gw-codex") {
 		t.Fatalf("unexpected preflight refusal: %v", err)
 	}
 	in.Draft.Launcher = ""
@@ -650,6 +650,63 @@ func TestResolveLaunchInitializesRuntimeCatalog(t *testing.T) {
 	d := ExecDecl{Aliases: []ExecAlias{{Name: "agy", Spec: proto.ExecutionSpec{Runtime: "agy", Channel: "example"}}}}
 	if !c.loadChannelModels(t.Context(), &d, "server", "agy", "example", "") || len(d.agyCatalogs[execModelScope{machine: "server", launcher: "agy"}]) != 1 {
 		t.Fatal("missing runtime catalog")
+	}
+}
+
+func TestOrderedRoleReadonlyFallback(t *testing.T) {
+	c, h := newRoleLaunchComponent(t,
+		proto.Launcher{Name: "agy-first", Agent: "agy", Source: "zshrc"},
+		proto.Launcher{Name: "codex-open", Agent: "codex", Source: "zshrc", ReadonlyUnsupported: true},
+		proto.Launcher{Name: "claude-open", Agent: "claude", Source: "zshrc", ReadonlyUnsupported: true},
+	)
+	candidates := []TierCandidate{{Launcher: "agy-first"}, {Launcher: "codex-open"}, {Launcher: "codex"}, {Launcher: "claude"}}
+	for _, tc := range []struct {
+		name  string
+		draft assistantwire.LaunchDraftInput
+		count int
+		want  int
+	}{
+		{"named role", assistantwire.LaunchDraftInput{Preset: "dev", ReadonlyWork: true}, 4, 2},
+		{"default role", assistantwire.LaunchDraftInput{Capability: "readonly"}, 4, 2},
+		{"explicit model", assistantwire.LaunchDraftInput{Preset: "dev", Model: "chosen", Capability: "readonly"}, 4, 2},
+		{"all incompatible", assistantwire.LaunchDraftInput{Preset: "dev", ReadonlyWork: true}, 2, -1},
+		{"single candidate", assistantwire.LaunchDraftInput{Preset: "dev", Capability: "readonly"}, 1, -1},
+		{"pinned alias", assistantwire.LaunchDraftInput{Preset: "dev", Launcher: "codex-open", ReadonlyWork: true}, 4, -1},
+		{"pinned Claude alias", assistantwire.LaunchDraftInput{Launcher: "claude-open", Capability: "readonly"}, 4, -1},
+		{"write allowed", assistantwire.LaunchDraftInput{Preset: "dev", Capability: "workspace"}, 4, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tier := ModelTier{CandidatePolicy: CandidatePolicyOrdered, Candidates: slices.Clone(candidates[:tc.count])}
+			tier.Normalize()
+			putRoleLaunchProfile(t, h, map[string]ModelTier{"dev": tier})
+			tc.draft.Machine = "box"
+			req := LaunchResolveReq{Lang: i18n.En, Draft: tc.draft, TaskDispatch: true, FailClosedReadonly: true, EntryPoint: "task_plan", DraftFn: launchadapt.DraftFromTaskPlan}
+			if tc.draft.Preset == "" {
+				req.EntryPoint, req.DraftFn = "agent_start", launchadapt.DraftFromAgentStart
+			} else if tc.draft.ReadonlyWork {
+				req.FailClosedReadonly = false // Task preflight runs before the dispatch gate.
+			}
+			wire, pick, err := c.ResolveLaunch(t.Context(), req)
+			if tc.want < 0 {
+				var refusal *rpc.Error
+				if !errors.As(err, &refusal) || refusal.Code != "readonly_unsupported" || !strings.Contains(refusal.Message, "role") || strings.Contains(err.Error(), "launchers:") {
+					t.Fatalf("expected role-specific read-only refusal, got %v, %+v", err, wire)
+				}
+				if alias := tc.draft.Launcher; alias != "" && !strings.Contains(refusal.Message, "options for "+alias) {
+					t.Fatalf("alias refusal blamed the runtime: %s", refusal.Message)
+				}
+				return
+			}
+			if err != nil || pick == nil || pick.Candidate != tc.want || wire.LegacyLauncher != candidates[tc.want].Launcher || wire.Preset != "dev" {
+				t.Fatalf("launch = %+v, pick = %+v, err = %v", wire, pick, err)
+			}
+			if tc.want > 0 && !strings.Contains(FormatLaunchNotices(wire, i18n.En), "agy-first, codex-open") {
+				t.Fatalf("missing read-only switch notice: %+v", wire.Notices)
+			}
+			if tc.want > 0 && (wire.Capability != "readonly" || !wire.SwappedLauncher() || pick.Args["effort_routing_note"] != nil || tc.draft.Model != "" && wire.EffectiveModel() != tc.draft.Model) {
+				t.Fatalf("fallback lost the request or reported the wrong reason: %+v, %+v", wire, pick)
+			}
+		})
 	}
 }
 

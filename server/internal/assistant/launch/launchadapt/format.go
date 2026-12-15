@@ -346,6 +346,15 @@ func formatReadonlyFailure(d assistantwire.LaunchFailureDetail, c assistantwire.
 	if c.EntryPoint != "" && c.EntryPoint != "task_plan" {
 		key = "assistant-tasks.readonly_launcher_unsupported_dispatch"
 	}
+	if c.CollaborationRoles {
+		key = "assistant-tasks.readonly_role_unsupported"
+		if c.ReadonlyAliasBlocked {
+			key = "assistant-tasks.readonly_role_alias_blocked"
+		}
+		alts = nil
+	} else if c.ReadonlyAliasBlocked {
+		key = "assistant-tasks.readonly_alias_blocked"
+	}
 	slices.Sort(alts)
 	alts = slices.Compact(alts)
 	launchers := strings.Join(alts, ", ")
@@ -393,7 +402,7 @@ func FormatNotices(r assistantwire.ResolvedLaunchWire, langCode string) assistan
 		switch n.Kind {
 		case "pair_switched_readonly":
 			parts = append(parts, i18n.T(lang, "assistant-execution.notice_pair_switched_readonly", i18n.Args{
-				"skipped": skipped, "runtime": r.Runtime, "channel": r.Channel,
+				"skipped": cmp.Or(skipped, n.Original), "runtime": r.Runtime, "channel": r.Channel,
 			}))
 		case "pair_switched_unhealthy":
 			parts = append(parts, i18n.T(lang, "assistant-execution.notice_pair_switched_unhealthy", i18n.Args{
