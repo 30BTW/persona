@@ -375,6 +375,20 @@ func (h *runtimeConn) agent() string {
 	return h.hello.Runtime
 }
 
+// agyCompanion: h is an Antigravity CLI companion (integrations/antigravity companion.mjs), built-in or external (a
+// second agy account with a runtime id and launcher of its own): it runs agy and its hello says which companion it is
+// (companion_source). A start naming host agy may go to it (startRuntimeIn); Antigravity Desktop and other runtimes
+// running agy declare no companion source.
+func (h *runtimeConn) agyCompanion() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	agent := h.hello.Agent
+	if agent == "" {
+		agent = h.hello.Runtime
+	}
+	return h.ready && agent == agyAgent && strings.TrimSpace(h.hello.CompanionSource) != ""
+}
+
 // helloLauncher is the launcher its hello offers for the new-session form ("" when it names none).
 func (h *runtimeConn) helloLauncher() string {
 	h.mu.Lock()

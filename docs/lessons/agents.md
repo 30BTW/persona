@@ -2850,3 +2850,14 @@ Checked against cursor-agent 2026.12.04 and herdr 0.9.5 while linking Persona's 
   drawn.** A first message typed then (agent.prompt) stays in the box unsent, with or without `--trust` / `--force`,
   and the first-message check cannot tell that draft from one the user is writing, so it gives up as a timeout. The
   start waits until herdr calls Cursor idle (about 4 s) before typing (`waitCursorReady`, `workagent_first.go`).
+
+## Host agy means any Antigravity CLI companion, not only the runtime with id agy (#32589)
+
+A computer can run several Antigravity companions on the runtime socket: the built-in one (runtime id `agy`) and
+external `companion.mjs --runtime <id> --launcher <name>` processes, for example a second agy account. All of them run
+terminal-less agy sessions, so a start naming host `agy` with an external companion's own launcher belongs on that
+companion. Checking `h.id() == "agy"` in `startRuntimeIn` turned those starts into `launcher_incompatible` while the
+hub, which judges host `agy` by the launcher's agent, kept sending them. A retry with the same launcher then failed
+the same way, because `task_retry` keeps the task's host. Tell a companion by its hello (agent `agy` plus
+`companion_source`, `runtimeConn.agyCompanion`), not by its id. Antigravity Desktop runs agy too but declares no
+companion source, and a shell wrapper never resolves to a runtime, so both stay off host `agy`.
