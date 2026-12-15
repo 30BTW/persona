@@ -446,8 +446,7 @@ func cardLockCount(h *inboxHub) int {
 	return h.Service.inbox.cardSends.len()
 }
 
-// A card's "Send" lock is let go once its send is over: the long-running assistant keeps none for the cards it
-// sent.
+// A card's "Send" lock is let go once its send is over: the long-running assistant keeps none for the cards it sent.
 func TestCardSendLockReleased(t *testing.T) {
 	h, rc, _ := cardHub(t)
 	draft(t, h, "在修了")

@@ -75,9 +75,7 @@ final class TasksKernelGAUITests: XCTestCase {
     }
 
     @MainActor func testSingleHomeCoreTasksWhenPersonalTodosOff() async throws {
-        guard let hub = ProcessInfo.processInfo.environment["PERSONA_SINGLE_HOME_HUB"] else {
-            throw XCTSkip("needs scripts/mock/mock_hub.py with MOCK_CORE_TASKS=1 MOCK_PERSONAL_TODOS=off (PERSONA_SINGLE_HOME_HUB)")
-        }
+        let hub = try UITestHub.url("PERSONA_SINGLE_HOME_HUB", flags: "MOCK_CORE_TASKS=1 MOCK_PERSONAL_TODOS=off")
         _ = try await call(hub, "/mock/reset")
 
         let app = launch(hub, args: ["-tab", "assistant", "-openShellPage", "todos", "-openPersonalTodos", "YES"])
@@ -89,9 +87,8 @@ final class TasksKernelGAUITests: XCTestCase {
     }
 
     @MainActor func testOlderHubShowsReadOnlyUpgradeGuidance() async throws {
-        guard let hub = ProcessInfo.processInfo.environment["PERSONA_LEGACY_HUB"] else {
-            throw XCTSkip("needs default scripts/mock/mock_hub.py without MOCK_CORE_TASKS (PERSONA_LEGACY_HUB)")
-        }
+        // The plain mock: no MOCK_CORE_TASKS, so the hub lacks tasks_contracts_v1 like an older one.
+        let hub = try UITestHub.url("PERSONA_LEGACY_HUB")
         _ = try await call(hub, "/mock/reset")
 
         let app = launch(hub, args: ["-tab", "assistant", "-openShellPage", "todos"])

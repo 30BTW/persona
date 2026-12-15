@@ -25,6 +25,7 @@ var listedDrops = map[string]string{
 	"external_route_of":       "bookkeeping: the source version reserved for scoped routing",
 	"triaged_at":              "bookkeeping: Last when it was triaged",
 	"body_of":                 "bookkeeping: Last when a mail's full text was read",
+	"mail_receipts":           "bookkeeping: Message-ID receipts that keep a renumbered folder from replaying old mail",
 	"judged_at":               "bookkeeping: Last when model 2 looked at it",
 	"folder_of":               "bookkeeping: Last when the model was asked for its folder",
 	"rules":                   "the item's own triage rules, from its connector",

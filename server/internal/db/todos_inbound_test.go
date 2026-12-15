@@ -186,6 +186,7 @@ reference task_workspace_tasks.task_id
 reference task_workspace_utterances.task_id
 reference todo_appointments.projected_todo_id
 reference todo_blockers.target_ref
+reference todo_role_pipelines.todo_id
 reference todo_source_keys.todo_id
 reference todos.after_ids
 reference todos.covered_by

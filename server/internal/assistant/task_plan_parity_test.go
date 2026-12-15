@@ -77,7 +77,8 @@ func TestTaskPlanSchemaStructAndDocParity(t *testing.T) {
 	// Every JSON field of planTaskIn (PlanTask and taskContractInput) is in exactly one bucket: the schema, hub-owned
 	// (taskPlanFrom always clears or sets it; supervisor comes from the top-level task_plan.supervisor), or left out of
 	// the default schema (blocked_by_pr, changed_files, force_parallel, write_prefixes: behind todos_v2; force_machine,
-	// force_reason: the audited blocked-verdict override; unlock_contracts, unlock_stage: saved-plan history).
+	// force_reason: the audited blocked-verdict override; unlock_contracts, unlock_stage: saved-plan history;
+	// role_pipeline: in the schema only while the collaboration_roles Labs switch is on).
 	structFields := collectJSONStructFields(reflect.TypeFor[planTaskIn]())
 	hubOwned := map[string]bool{}
 	for _, f := range strings.Fields(`attach_from backend_start_digest brief caller_permission close_tab_on_accept
@@ -91,7 +92,7 @@ func TestTaskPlanSchemaStructAndDocParity(t *testing.T) {
 		hubOwned[f] = true
 	}
 	nonSchema := map[string]bool{}
-	for _, f := range strings.Fields("blocked_by_pr changed_files force_machine force_parallel force_reason unlock_contracts unlock_stage write_prefixes") {
+	for _, f := range strings.Fields("blocked_by_pr changed_files force_machine force_parallel force_reason role_pipeline unlock_contracts unlock_stage write_prefixes") {
 		nonSchema[f] = true
 	}
 	for field := range structFields {
