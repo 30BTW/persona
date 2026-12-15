@@ -15,7 +15,7 @@ import { agentName } from "../../lib/agent-kind";
 import { cx } from "../atoms";
 import { Icon, type IconName } from "../icons";
 import { RowPrice } from "./Price";
-import { ProviderMark } from "./ProviderMark";
+import { isDirectApiEngine, ProviderMark } from "./ProviderMark";
 import { SpeedMark } from "./SpeedMark";
 
 // the row's small square buttons, shown under the pointer, on keyboard focus and always without hover
@@ -99,7 +99,7 @@ export function Row({ row, second, describes, asButton, dense, showPrice, routeT
       {speed !== "fast" && speedName}
     </span>
   );
-  const setupTitle = [agentName(provider.engine, provider.engineLabel), effort && effortTitle(effort), speedName].filter(Boolean).join(" · ");
+  const setupTitle = [isDirectApiEngine(provider.engine, provider.direct) ? t("ui-modelpanel.direct_api") : agentName(provider.engine, provider.engineLabel), effort && effortTitle(effort), speedName].filter(Boolean).join(" · ");
   const off = Boolean(model.unavailable) || Boolean(blocked) || Boolean(frozen);
   // the running model's row stays reachable while picks are off: its Customize still opens the flyout (effort, Fast), so it
   // is not announced as disabled (its pick is a no-op anyway, and Enter does nothing while blocked)
@@ -173,7 +173,7 @@ export function Row({ row, second, describes, asButton, dense, showPrice, routeT
     >
       <div className="flex min-w-0 items-center gap-2">
         <span className="flex size-[18px] shrink-0 items-center justify-center text-ink-2">
-          <ProviderMark engine={provider.engine} label={provider.engineLabel} size={16} />
+          <ProviderMark engine={provider.engine} label={provider.engineLabel} direct={provider.direct} size={16} />
         </span>
         <span ref={nameEl} title={row.kind === "typed" ? model.id : cut ? name : undefined} className={cx("min-w-0 truncate leading-5 font-medium", model.custom && stars && "font-mono")}>{name}</span>
         {row.latest && <span data-row-latest className="shrink-0 text-submeta leading-5 text-ink-3">{t("ui-modelpanel.latest")}</span>}

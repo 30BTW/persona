@@ -299,13 +299,37 @@ describe("the panel's providers", () => {
       ["relay", "relay", "claude", ""],
       ["team-api", "Team API", "claude", ""],
       ["codex", "Codex", "codex", ""],
-      ["gpt-direct", "GPT direct", "claude", "直连 API 用的是 Responses 协议，跑不了主对话"],
+      ["gpt-direct", "GPT direct", "api", "直连 API 用的是 Responses 协议，跑不了主对话"],
       ["far-gw", "far-gw", "claude", "这个服务商不对这台电脑开放"],
     ]);
-    expect(providers.find((p) => p.id === "gpt-direct")!.models).toBeNull();
+    expect(providers.find((p) => p.id === "gpt-direct")).toMatchObject({ engine: "api", direct: true, models: null });
     // the provider it runs on is the one whose models switch "at once" (Recommended); its row is the default's model
     expect(state).toEqual({ current: { provider: "claude", model: "opus", effort: "high" }, recommended: ["claude"] });
     expect(providers.find((p) => p.id === "codex")).toMatchObject({ loading: true, models: null });
+  });
+
+  it("keeps unavailable direct API providers on engine 'api' with direct: true instead of falling back to Claude Code", () => {
+    const mixed: AssistantLaunchers = {
+      launchers: [
+        { name: "claude", source: "builtin" },
+        { name: "opencode-rt", source: "opencode", display_name: "OpenCode", agent: "opencode", assistant: true },
+      ],
+      def: { provider: "claude" },
+      unavailable: [
+        { name: "opencode", display_name: "opencode", kind: "api", agent: "", api: "chat", code: "api_protocol", reason: "Chat Completions API cannot run main chat" },
+      ],
+    };
+    const { providers } = assistantPanel(assistantSetup(chat({ isMain: true }), mixed), mixed, listOf, {});
+    expect(providers.find((p) => p.id === "opencode-rt")).toMatchObject({ engine: "opencode", name: "OpenCode" });
+    expect(providers.find((p) => p.id === "opencode-rt")?.direct).toBeUndefined();
+    expect(providers.find((p) => p.id === "opencode")).toMatchObject({
+      id: "opencode",
+      name: "opencode",
+      engine: "api",
+      direct: true,
+      models: null,
+      unavailable: "Chat Completions API cannot run main chat",
+    });
   });
 
   it("a Paseo provider that can't run it is off as that provider, never 'paseo' (#8142)", () => {

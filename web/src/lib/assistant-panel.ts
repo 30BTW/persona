@@ -130,10 +130,20 @@ export function assistantPanel(setup: AssistantSetup, info: AssistantLaunchers |
       ...(claude ? { loading: e.loading || (e.list === undefined && !e.error), error: e.error } : { unavailable: t("chat-modelpill.provider_gone") }),
     });
   }
-  // what can't run it, a Paseo provider among them: that provider is its engine, never "paseo" (#8142)
+  // what can't run it, a Paseo provider among them: that provider is its engine, never "paseo" (#8142); a direct API
+  // provider carries no runtime agent and stays "api" rather than falling back to Claude Code.
   for (const u of info?.unavailable ?? []) {
     if (providers.some((p) => p.id === u.name)) continue;
-    providers.push({ id: u.name, name: providerTitle(u), engine: agentId(providerAgent(u.agent || "claude", u.name)), models: null, unavailable: u.reason, ...(u.resets_at ? { unavailableUntil: u.resets_at } : {}), ...(u.kind === "api" ? { direct: true } : {}) });
+    const direct = u.kind === "api";
+    providers.push({
+      id: u.name,
+      name: providerTitle(u),
+      engine: direct ? "api" : agentId(providerAgent(u.agent || "claude", u.name)),
+      models: null,
+      unavailable: u.reason,
+      ...(u.resets_at ? { unavailableUntil: u.resets_at } : {}),
+      ...(direct ? { direct: true } : {}),
+    });
   }
 
   const own = providers.find((p) => p.id === setup.provider);

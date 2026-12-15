@@ -5,7 +5,8 @@ import { modelCount, type PanelProvider, type PanelState } from "../../lib/model
 import { weeklyQuota, quotaReset, type LauncherQuotaAnswer } from "../../lib/quota";
 import { cx } from "../atoms";
 import { Icon } from "../icons";
-import { ProviderMark } from "./ProviderMark";
+import { DirectApiTag } from "./DirectApiTag";
+import { isDirectApiEngine, ProviderMark } from "./ProviderMark";
 
 export function LauncherRow({
   provider: p,
@@ -34,6 +35,7 @@ export function LauncherRow({
 }) {
   const quota = weeklyQuota(answer);
   const current = state.current?.provider === p.id;
+  const direct = isDirectApiEngine(p.engine, p.direct);
   const why = p.unavailable || p.locked;
   const label = p.name;
   const shown = channel || p.name;
@@ -43,7 +45,7 @@ export function LauncherRow({
   const detail = current
     ? ""
     : [
-        channel ? (channel !== p.name ? p.name : "") : agentName(p.engine, p.engineLabel),
+        channel ? (channel !== p.name ? p.name : "") : direct ? t("ui-modelpanel.direct_api") : agentName(p.engine, p.engineLabel),
         p.defaultModel || t("chat-modelpill.default_model"),
         p.models !== null && t("ui-modelpanel.model_count", { count: modelCount(p.models) }),
       ]
@@ -78,10 +80,11 @@ export function LauncherRow({
             frozen && "cursor-not-allowed opacity-50",
           )}
         >
-          <ProviderMark engine={p.engine} label={p.engineLabel} size={16} />
+          <ProviderMark engine={p.engine} label={p.engineLabel} direct={p.direct} size={16} />
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-1.5 text-meta font-medium">
               <span className="min-w-0 truncate">{shown}</span>
+              <DirectApiTag engine={p.engine} direct={p.direct} />
               {/* folded, why it can't take a pick is a mark and a tooltip, not a line under every such launcher (#12315) */}
               {why && !expanded && <Icon name="info" size={12} className="shrink-0 text-ink-3" />}
               {(current || p.isDefault) && <span className="shrink-0 text-submeta text-ink-3">{current ? t("ui-modelpanel.current_launcher") : t("ui-modelpanel.default_launcher")}</span>}

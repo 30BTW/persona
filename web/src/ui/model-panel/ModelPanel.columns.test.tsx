@@ -760,3 +760,113 @@ it("keeps the current launcher visible and hides an unavailable launcher on only
   expect(side("claude")).not.toBeNull();
   expect(document.querySelector("[data-panel-hidden-launchers]")).toBeNull();
 });
+
+describe("direct API provider visual distinction", () => {
+  const opencodeRuntime: PanelProvider = {
+    id: "opencode-rt",
+    name: "OpenCode",
+    engine: "opencode",
+    models: [{ id: "opencode/model-a", name: "Model A", efforts: [] }],
+  };
+  const opencodeDirect: PanelProvider = {
+    id: "opencode-api",
+    name: "opencode",
+    engine: "api",
+    direct: true,
+    models: null,
+    unavailable: "Chat Completions direct API cannot run main chat",
+  };
+  const claudeRelay: PanelProvider = {
+    id: "claude-relay",
+    name: "Team Claude",
+    engine: "claude",
+    models: [{ id: "sonnet", name: "Sonnet", efforts: [] }],
+  };
+
+  it("separates direct API providers from Claude Code in LauncherColumn with generic API mark and API badge, and preserves both in HiddenLaunchersButton", async () => {
+    act(() => root.render(
+      <ModelPanel
+        anchor={anchor}
+        onClose={vi.fn()}
+        providers={[claude, claudeRelay, opencodeRuntime, opencodeDirect]}
+        state={{ current: { provider: "claude", model: "opus" }, recommended: ["claude"] }}
+        scope="assistant"
+        machineId="machine-direct"
+        onPick={vi.fn()}
+      />,
+    ));
+    await flush();
+
+    // Direct API gets its own launcher group ("api"), never merged into Claude Code ("claude") or OpenCode ("opencode").
+    expect([...document.body.querySelectorAll<HTMLElement>("[data-panel-launcher-group]")].map((g) => g.dataset.panelLauncherGroup)).toEqual(["claude", "opencode", "api"]);
+    expect(document.body.querySelector('[data-panel-launcher-group="claude"] [data-panel-side="opencode-api"]')).toBeNull();
+    expect(document.body.querySelector('[data-panel-launcher-group="api"] [data-panel-side="opencode-api"]')).not.toBeNull();
+
+    // Direct API shows generic API icon + API badge; same-named OpenCode runtime keeps its own brand mark and no API badge.
+    const directBtn = side("opencode-api");
+    expect(directBtn.querySelector('[data-agent-mark="api"]')).not.toBeNull();
+    expect(directBtn.querySelector('[data-agent-mark="claude"]')).toBeNull();
+    expect(directBtn.querySelector("[data-direct-api-badge]")?.textContent).toBe(t("ui-modelpanel.direct_api_badge"));
+
+    const runtimeBtn = side("opencode-rt");
+    expect(runtimeBtn.querySelector('[data-agent-mark="opencode"]')).not.toBeNull();
+    expect(runtimeBtn.querySelector("[data-direct-api-badge]")).toBeNull();
+
+    // Hide both direct API and OpenCode runtime, then verify the hidden-launchers restore menu distinguishes them.
+    act(() => document.querySelector<HTMLButtonElement>('[data-panel-hide-launcher="opencode-api"]')!.click());
+    act(() => document.querySelector<HTMLButtonElement>('[data-panel-hide-launcher="opencode-rt"]')!.click());
+    await flush();
+    act(() => document.querySelector<HTMLButtonElement>("[data-panel-hidden-launchers]")!.click());
+    await flush();
+
+    const menuItems = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const directItem = menuItems.find((el) => el.querySelector('[data-agent-mark="api"]'));
+    const runtimeItem = menuItems.find((el) => el.querySelector('[data-agent-mark="opencode"]'));
+    expect(directItem).toBeDefined();
+    expect(directItem?.textContent).toContain("opencode");
+    expect(directItem?.textContent).toContain(t("ui-modelpanel.direct_api_badge"));
+    expect(runtimeItem).toBeDefined();
+    expect(runtimeItem?.textContent).toContain("OpenCode");
+    expect(runtimeItem?.textContent).not.toContain(t("ui-modelpanel.direct_api_badge"));
+  });
+
+  it("renders generic API icon, API badge, and Direct API summary in narrow LauncherRow without saying Claude Code", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const localRoot = createRoot(host);
+    try {
+      act(() => localRoot.render(
+        <div>
+          <LauncherRow
+            provider={opencodeDirect}
+            state={{ current: { provider: "claude", model: "opus" }, recommended: [] }}
+            expanded={false}
+            frozen={false}
+            onToggle={vi.fn()}
+          />
+          <LauncherRow
+            provider={opencodeRuntime}
+            state={{ current: { provider: "claude", model: "opus" }, recommended: [] }}
+            expanded={false}
+            frozen={false}
+            onToggle={vi.fn()}
+          />
+        </div>,
+      ));
+      const directRow = host.querySelector<HTMLButtonElement>('[data-panel-launcher="opencode-api"]')!;
+      expect(directRow.querySelector('[data-agent-mark="api"]')).not.toBeNull();
+      expect(directRow.querySelector('[data-agent-mark="claude"]')).toBeNull();
+      expect(directRow.querySelector("[data-direct-api-badge]")?.textContent).toBe(t("ui-modelpanel.direct_api_badge"));
+      expect(directRow.textContent).toContain(t("ui-modelpanel.direct_api"));
+      expect(directRow.textContent).not.toContain("Claude Code");
+
+      const runtimeRow = host.querySelector<HTMLButtonElement>('[data-panel-launcher="opencode-rt"]')!;
+      expect(runtimeRow.querySelector('[data-agent-mark="opencode"]')).not.toBeNull();
+      expect(runtimeRow.querySelector("[data-direct-api-badge]")).toBeNull();
+      expect(runtimeRow.textContent).toContain("OpenCode");
+    } finally {
+      act(() => localRoot.unmount());
+      host.remove();
+    }
+  });
+});

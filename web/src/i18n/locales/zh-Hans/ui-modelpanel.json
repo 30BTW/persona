@@ -105,5 +105,7 @@
   "hide_launcher": "在选择器中隐藏 {provider}",
   "hidden_launchers": "已隐藏（{count}）",
   "restore_launcher": "恢复显示",
-  "restore_all_launchers": "恢复全部隐藏项"
+  "restore_all_launchers": "恢复全部隐藏项",
+  "direct_api": "直接 API",
+  "direct_api_badge": "API"
 }
