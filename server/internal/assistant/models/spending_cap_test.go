@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -136,5 +137,37 @@ func TestModelsSpendingCapRoutesPushAndCircuitIsolation(t *testing.T) {
 	}
 	if !snap.Daily.Breached || !snap.Daily.OwnerNotified || snap.Daily.Calls != 1 {
 		t.Fatalf("unexpected GET snapshot: %+v", snap.Daily)
+	}
+}
+
+type cardSourceCaptureHost struct {
+	Host
+	sources []string
+}
+
+func (h *cardSourceCaptureHost) Push(ctx context.Context, n assistantwire.Notification) {
+	h.sources = append(h.sources, platform.CardSource(ctx))
+	h.Host.Push(ctx, n)
+}
+
+func TestNotifySpendingCapTagsCardSourceContext(t *testing.T) {
+	f := newFakeHub().withMachine()
+	f.ownModels = true
+	s := newServiceOn(t, f, newMemStoreL3())
+	rec := &cardSourceCaptureHost{Host: s.host}
+	s.host = rec
+
+	now := time.Date(2026, 7, 12, 10, 0, 0, 0, time.UTC)
+	s.notifySpendingCap(context.Background(), assistantwire.SpendingCapNotice{
+		Window:      assistantwire.SpendingCapWindowDaily,
+		PeriodStart: now,
+		ResetsAt:    now.Add(24 * time.Hour),
+		Metric:      assistantwire.SpendingCapMetricCalls,
+		Action:      assistantwire.SpendingCapActionStop,
+		UsedCalls:   1,
+		LimitCalls:  1,
+	})
+	if len(rec.sources) != 1 || rec.sources[0] != platform.CardSourceSpendingCap {
+		t.Fatalf("push card sources = %v, want [%q]", rec.sources, platform.CardSourceSpendingCap)
 	}
 }

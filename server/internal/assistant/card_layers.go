@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/devicecontrol"
@@ -89,29 +90,30 @@ const (
 	cardManagerQuestion    = "manager_question"   // another question card of the manager's own tools
 	cardToolPermission     = "tool_permission"    // an approval card of the manager's own tools (ask)
 	cardTier1Fallback      = "tier1_fallback_tainted"
-	cardSettingsChange     = "settings_change"      // persona_settings (settings_tool.go, extmgr self_settings.go)
-	cardRepositoryAdd      = "repository_add"       // repository_add_tool.go
-	cardSubscriptionSave   = "subscription_save"    // extmgr subscription_tools.go
-	cardDeviceControl      = "device_control"       // extmgr: iPhone, computer or browser control asked on the phone
-	cardExtensionApproval  = "extension_approval"   // extmgr: any other approval of an extension in this process
-	cardParkWatchApproval  = "park_watch_approval"  // park_watch_route.go: a watch command a task's internal reviewer checks first
-	cardNotifyUser         = "notify_user"          // tools.go: notify_user
-	cardNotifyScheduled    = "notify_scheduled"     // tools.go: notify_user from an owner-subscribed scheduled or watch task
-	cardNotifyOwnerAsked   = "notify_owner_asked"   // tools.go: notify_user verified by a one-time owner_quote in the conversation
-	cardUrgentCall         = "urgent_call"          // urgentcall/urgent_call_tool.go
-	cardDecisionDeadline   = "decision_deadline"    // decision_deadline.go: an ask_user decision past its deadline
-	cardScheduleFailed     = "schedule_failed"      // schedule.go: a scheduled run failed
-	cardScheduleSkipped    = "schedule_skipped"     // schedule.go tellWaitingSkip
-	cardScheduleStreak     = "schedule_streak"      // schedule_streak.go
-	cardScheduleRecovered  = "schedule_recovered"   // schedule_failure_notices.go
-	cardScheduleLimitRetry = "schedule_limit_retry" // schedule_limit_retry.go
-	cardStaleTodoOwner     = "stale_todo_owner"     // stale_todo_owner.go: the configurable stale-to-do owner escalation (#25944)
-	cardOwnerAccepted      = "owner_accepted"       // supervise_review.go pushOwnerAccepted: work the owner asked for is accepted (#27015)
-	cardMemoryMerge        = "memory_merge"         // memorymerge_wire.go TellMerged (memorymerge/memory_merge.go)
-	cardCaptureSorted      = "capture_sorted"       // capture_sort.go
-	cardKBHistory          = "kb_history"           // kbhistory_service.go
-	cardKBOutage           = "kb_outage"            // knowledge_wire.go: a prolonged knowledge base outage
-	cardUntagged           = "untagged"             // a push no source was named for
+	cardSettingsChange     = "settings_change"              // persona_settings (settings_tool.go, extmgr self_settings.go)
+	cardRepositoryAdd      = "repository_add"               // repository_add_tool.go
+	cardSubscriptionSave   = "subscription_save"            // extmgr subscription_tools.go
+	cardDeviceControl      = "device_control"               // extmgr: iPhone, computer or browser control asked on the phone
+	cardExtensionApproval  = "extension_approval"           // extmgr: any other approval of an extension in this process
+	cardParkWatchApproval  = "park_watch_approval"          // park_watch_route.go: a watch command a task's internal reviewer checks first
+	cardNotifyUser         = "notify_user"                  // tools.go: notify_user
+	cardNotifyScheduled    = "notify_scheduled"             // tools.go: notify_user from an owner-subscribed scheduled or watch task
+	cardNotifyOwnerAsked   = "notify_owner_asked"           // tools.go: notify_user verified by a one-time owner_quote in the conversation
+	cardUrgentCall         = "urgent_call"                  // urgentcall/urgent_call_tool.go
+	cardDecisionDeadline   = "decision_deadline"            // decision_deadline.go: an ask_user decision past its deadline
+	cardScheduleFailed     = "schedule_failed"              // schedule.go: a scheduled run failed
+	cardScheduleSkipped    = "schedule_skipped"             // schedule.go tellWaitingSkip
+	cardScheduleStreak     = "schedule_streak"              // schedule_streak.go
+	cardScheduleRecovered  = "schedule_recovered"           // schedule_failure_notices.go
+	cardScheduleLimitRetry = "schedule_limit_retry"         // schedule_limit_retry.go
+	cardStaleTodoOwner     = "stale_todo_owner"             // stale_todo_owner.go: the configurable stale-to-do owner escalation (#25944)
+	cardOwnerAccepted      = "owner_accepted"               // supervise_review.go pushOwnerAccepted: work the owner asked for is accepted (#27015)
+	cardMemoryMerge        = "memory_merge"                 // memorymerge_wire.go TellMerged (memorymerge/memory_merge.go)
+	cardCaptureSorted      = "capture_sorted"               // capture_sort.go
+	cardKBHistory          = "kb_history"                   // kbhistory_service.go
+	cardKBOutage           = "kb_outage"                    // knowledge_wire.go: a prolonged knowledge base outage
+	cardSpendingCap        = platform.CardSourceSpendingCap // models/spending_cap.go: global spending-cap threshold crossed (#32095)
+	cardUntagged           = "untagged"                     // a push no source was named for
 
 	// Per-why_owner decision and ask_escalate sources.
 	cardDecisionDirection        = "decision_direction"         // todo_ask.go pushDecision: why_owner priority or acceptance
@@ -168,6 +170,7 @@ var cardCategories = map[string]int{
 	cardPlanMoney:                cardCatMoney,
 	cardSettingsMoney:            cardCatMoney,
 	cardOwnerMoney:               cardCatMoney,
+	cardSpendingCap:              cardCatMoney, // a spend threshold the owner set, pushed P0
 	cardPlanIrreversible:         cardCatIrreversible,
 	cardDecisionIrreversible:     cardCatIrreversible,
 	cardAskEscalatedIrreversible: cardCatIrreversible,
@@ -274,17 +277,14 @@ func cardPushLevelForSource(source string, ix proto.Interaction) string {
 func decisionCardSource(whyOwner string) string  { return cardpolicy.DecisionCardSource(whyOwner) }
 func escalatedCardSource(whyOwner string) string { return cardpolicy.EscalatedCardSource(whyOwner) }
 
-type cardSourceKey struct{}
-
-// withCard is ctx for a push (push, pushResult) or a card (ask) made at source.
+// withCard is ctx for a push (push, pushResult) or a card (ask) made at source, shared via platform.
 func withCard(ctx context.Context, source string) context.Context {
-	return context.WithValue(ctx, cardSourceKey{}, source)
+	return platform.WithCardSource(ctx, source)
 }
 
 // cardSourceOf is the source withCard put on ctx, "" for none.
 func cardSourceOf(ctx context.Context) string {
-	s, _ := ctx.Value(cardSourceKey{}).(string)
-	return s
+	return platform.CardSource(ctx)
 }
 
 func settingsDecisionCardSource(class proto.DecisionClass) string {

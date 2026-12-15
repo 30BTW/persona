@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -33,19 +34,18 @@ func cardSourceConsts(t *testing.T) map[string]string {
 		if !ok || g.Tok != token.CONST {
 			continue
 		}
-		out := map[string]string{}
-		holds := false
+		out, holds := map[string]string{}, false
 		for _, sp := range g.Specs {
 			vs := sp.(*ast.ValueSpec)
 			for i, n := range vs.Names {
-				if n.Name == "cardSecretForm" {
-					holds = true
+				holds = holds || n.Name == "cardSecretForm"
+				if i >= len(vs.Values) {
+					continue
 				}
-				if i < len(vs.Values) {
-					if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-						v, _ := strconv.Unquote(lit.Value)
-						out[n.Name] = v
-					}
+				if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					out[n.Name], _ = strconv.Unquote(lit.Value)
+				} else if sel, ok := vs.Values[i].(*ast.SelectorExpr); ok && sel.Sel.Name == "CardSourceSpendingCap" {
+					out[n.Name] = platform.CardSourceSpendingCap
 				}
 			}
 		}

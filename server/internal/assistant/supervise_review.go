@@ -1495,7 +1495,7 @@ func (s *Service) ReworkOwner(ctx context.Context, id, reason string) error {
 		return true
 	})
 	if err == nil {
-		s.push(ctx, Notification{Title: "Task needs you", Body: reason}) // i18n-ignore: ladder owner exit
+		s.push(withCard(ctx, cardOwnerDirection), Notification{Title: "Task needs you", Body: reason}) // i18n-ignore: ladder owner exit
 	}
 	return err
 }

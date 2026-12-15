@@ -7,11 +7,17 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/spendcap"
 )
+
+// withCard tags a push's card-ledger source through the shared platform context key the assistant root reads.
+func withCard(ctx context.Context, source string) context.Context {
+	return platform.WithCardSource(ctx, source)
+}
 
 // SpendingCapRoutes wires the process-wide spending cap limiter with Persona's
 // model catalog/reference pricing, timezone, owner push notification, and
@@ -121,7 +127,7 @@ func (c *Component) notifySpendingCap(ctx context.Context, notice assistantwire.
 		RelatedKey: "spending_cap:" + notice.Window,
 		GateClass:  assistantwire.PushGateUrgent,
 	}
-	c.host.Push(ctx, n)
+	c.host.Push(withCard(ctx, platform.CardSourceSpendingCap), n)
 	c.host.Event(ctx, map[string]any{
 		"type":   assistantwire.EventSpendingCapExceeded,
 		"notice": notice,

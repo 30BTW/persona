@@ -28,10 +28,10 @@ var managerMessageTypes = map[string]bool{
 	"model_profile": true, "navigation": true, "task_plan": true, "todos": true, "workspace_board": true, "workspace_board_settings": true, "conversation_topics": true,
 	"resources": true, "meeting_live": true, "urgent_call": true, "health_intake": true, "health_strength": true,
 	"health_items": true, "assistant_pages": true, "assistant_labs_seen": true, "assistant_settings": true, "assistant_notifications": true, "assistant_watches": true,
-	"timeline_highlights":   true,
-	"ui_placements_changed": true,
+	"timeline_highlights": true, "ui_placements_changed": true,
 	"assistant_tray":        true, // a conversation's tray changed (assistant conversation_tray.go, #25810)
 	"live_calls":            true, // the calls going on now changed (assistant live_calls.go, #21320)
+	"spending_cap_exceeded": true, // the assistant's spending-cap limiter crossed a threshold (models/spending_cap.go)
 	// its extensions' manager
 	"agents": true, "agents.prefs": true, "inbox": true, "mail_accounts": true, "messaging": true,
 	"extension_auth": true, "extension_operation": true, "extension_ui": true, "plugin_ui": true,
