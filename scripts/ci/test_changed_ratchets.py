@@ -424,6 +424,29 @@ class BaselineRaiseTests(RepositoryCase):
         self.assertEqual(self.raised(), ["scripts/test/apple_module_refs_baseline.json: adds "
                                          "apple/Persona/App/Signpost.swift = 1"])
 
+    def test_internal_temp_cannot_admit_a_module_in_the_same_change(self):
+        inventory = "server/internal/archguard/testdata/internal_temp.txt"
+        voice = "voice internal/modules/voice\n"
+        self.on_main(lambda: self.write(inventory, voice))
+        self.git("merge", "-q", "main")
+        self.write("server/internal/modules/weather/module.json", '{"id":"weather"}')
+        self.write("server/internal/modules/weather/module.go", """package weather
+import "github.com/nwverse/persona/server/internal/modapi"
+type Module struct{}
+func (Module) Register(modapi.Host) error { return nil }
+""")
+        self.write(inventory, voice + "weather internal/modules/weather\n")
+        self.commit("Add a temporary implementation and list it")
+        self.assertEqual(self.raised(), [inventory + ': adds "weather internal/modules/weather"'])
+
+        self.write(inventory, "voice internal/modules/voice/alias\n")
+        self.commit("Move the allowance")
+        self.assertEqual(self.raised(), [inventory + ': adds "voice internal/modules/voice/alias"'])
+
+        self.write(inventory, "# All retired\n")
+        self.commit("Remove the last entry")
+        self.assertEqual(self.raised(), [])
+
     def test_lines_list_items_and_lint_issues_never_grow(self):
         self.write(SHOTS, "# only shrinks\ndocs/a.png\ndocs/c.png\n")
         self.json("scripts/ci/migration_enum_baseline.json", {"hub": ["devices.kind", "devices.role"]})

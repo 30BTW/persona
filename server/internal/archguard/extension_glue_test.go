@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -34,7 +35,7 @@ func scanExtensionGlue(t *testing.T, pkg string, files map[string][]byte) extens
 			continue
 		case "extmgr":
 			for _, prefix := range []string{"cache_monitor", "github", "imessage", "iphone", "lark", "mail", "voice", "volc"} {
-				if strings.HasPrefix(name, prefix) {
+				if strings.HasPrefix(filepath.Base(name), prefix) {
 					glue.businessFiles = append(glue.businessFiles, name)
 					break
 				}
@@ -216,12 +217,23 @@ func extensionGlueAdded(t *testing.T, baseline string, now, base []string) []str
 	return added
 }
 
+func scanExtensionPackage(t *testing.T, root, pkg string) extensionGlue {
+	t.Helper()
+	dir := filepath.Join(root, pkg)
+	files := readRootGoFiles(t, dir)
+	if pkg == "extmgr" {
+		// Keep paths relative to extmgr so a move cannot reuse a root file's allowance.
+		maps.Copy(files, readHostWidthFiles(t, dir))
+	}
+	return scanExtensionGlue(t, pkg, files)
+}
+
 func TestExtensionGlueOnlyShrinks(t *testing.T) {
 	mergeBase := domainMergeBase(t)
-	scan := func(pkg string) extensionGlue {
-		return scanExtensionGlue(t, pkg, readRootGoFiles(t, filepath.Join(serverDir, "internal", pkg)))
-	}
-	modapi, builtinext, extmgr := scan("modapi"), scan("builtinext"), scan("extmgr")
+	root := filepath.Join(serverDir, "internal")
+	modapi := scanExtensionPackage(t, root, "modapi")
+	builtinext := scanExtensionPackage(t, root, "builtinext")
+	extmgr := scanExtensionPackage(t, root, "extmgr")
 	if !slices.Equal(builtinext.standard, standardExtensionAPI) {
 		t.Error(guardDiagnostic(t.Name(), fmt.Sprintf("builtinext standard API is frozen: added %q, missing %q",
 			missing(builtinext.standard, standardExtensionAPI), missing(standardExtensionAPI, builtinext.standard)),
@@ -231,6 +243,7 @@ func TestExtensionGlueOnlyShrinks(t *testing.T) {
 		pkg, baseline string
 		got           []string
 	}{
+		{"modules", "internal_temp.txt", scanInternalTemp(t, os.DirFS(serverDir))},
 		{"modapi", "modapi_host.txt", modapi.names},
 		{"builtinext", "builtinext_providers.txt", builtinext.names},
 		{"modapi", "modapi_ports.txt", modapi.ports},
@@ -254,6 +267,22 @@ func TestExtensionGlueOnlyShrinks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestExtensionGlueMovedBusinessFile(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "extmgr", "nested")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const name = "voice_extra_windows.go"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("package nested"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	got := scanExtensionPackage(t, root, "extmgr")
+	if added := missing(got.businessFiles, []string{name}); !slices.Equal(added, []string{"nested/" + name}) {
+		t.Fatalf("business file moved into a subpackage: got %q", added)
 	}
 }
 

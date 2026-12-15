@@ -26,8 +26,8 @@ Unlike the other ratchets, a conflict in a UI input is a check error. Use --ui-o
 still fails, including a baseline for an advisory check.
 
 Every other count baseline the change edits is held to never rising (#22564): any file with "baseline" in its name
-(.json or .txt), the prompt sizes and Android lint's baseline, read as counts by baseline_counts below. No entry may
-rise and no new entry, line or list item may appear; a renamed source file keeps its entry, and new entries keyed by a
+(.json or .txt), the internal_temp inventory, prompt sizes and Android lint's baseline. No entry may rise and no new
+entry, line or list item may appear; a renamed source file keeps its entry, and new entries keyed by a
 path may take only what other paths' entries of the same metric gave up in the same change (a split or a move). A
 metric the file never had (a new count kept per path, {"<path>": {"<new metric>": n}}) is a new ratchet and starts free. The
 prompt sizes keep their own rule: the pieces' total and each role's fixed prefix never grow (docs/assistant/prompts.md).
@@ -555,6 +555,7 @@ PROMPT_SIZES = "server/internal/assistant/testdata/prompt_sizes.json"
 LINT_BASELINE = re.compile(r"(^|/)lint-baseline\.xml$")
 BASELINE_NAME = re.compile(r"(^|/)[^/]*baseline[^/]*\.(json|txt)$", re.IGNORECASE)
 DOMAIN_LAYERS = "server/internal/archguard/testdata/domain_layers/baseline.txt"
+INTERNAL_TEMP = "server/internal/archguard/testdata/internal_temp.txt"
 LIST_ITEM = "[]"  # the key under which a leaf stands for an item of a list (or a line of a text baseline)
 
 
@@ -562,7 +563,7 @@ def is_baseline(path):
     """Whether a path is a count baseline the generic never-raise check reads."""
     if path in OWN_CHECK or NOT_COUNTS.search(path):
         return False
-    return path == PROMPT_SIZES or bool(LINT_BASELINE.search(path) or BASELINE_NAME.search(path))
+    return path in (PROMPT_SIZES, INTERNAL_TEMP) or bool(LINT_BASELINE.search(path) or BASELINE_NAME.search(path))
 
 
 def domain_counts(text):
