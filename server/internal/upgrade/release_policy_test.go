@@ -46,6 +46,7 @@ func TestUpgradeInventory(t *testing.T) {
 		}
 	}
 	t.Logf("upgrade/candidate.go: recommendedBridgeVersion=%q", p.RecommendedBridge)
+	t.Logf("%s: run TestRetirementInventory for consumers and evidence, TestRetirementGuards for removal checks", retirementFile)
 }
 
 func TestReleaseTransition(t *testing.T) {

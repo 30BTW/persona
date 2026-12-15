@@ -143,6 +143,8 @@ jq -r .notes "$DIST/latest.json"
   both languages with the staged version and inspect the text from an older app. Keep the official download
   available at the immutable tag. After **stable publication**, record online upgrades, service versions,
   reconnects, reads and writes with the actual signed-off artifacts, including an N-1 installation.
+- [ ] Before raising the client minimum, run the [retirement checks](../protocol/rolling-upgrade-compatibility.md#retirement-checks)
+  and review outstanding consumers and evidence. A forecast does not authorize removal.
 - [ ] **Open PR 10 separately only after Bridge Stable ships and passes online acceptance.** Repeat the
   N-1, split database and recovery checks for its specific step. Never ship it together with
   [#30273](https://github.com/nwverse/persona/issues/30273) PR B4 (`MinClientProtocol=2`).

@@ -18,9 +18,11 @@
 //
 // # Deprecate an API or field
 //
-// Record its provider, exact identifier, consumers and removal conditions in
-// the rolling-upgrade checklist. Mark the adapter deprecated, migrate callers
-// and keep the old path until the conditions hold. Test against reintroduction.
+// Add a stable ID to testdata/retirements.json. Mark just the legacy adapter
+// deprecated. Run TestRetirementInventory to locate providers, consumers and
+// missing evidence. TestRetirementGuards uses CurrentReleasePolicy and the
+// merge base even when the inventory projects a higher client minimum.
+// Retain removed entries to catch reintroduction. See CLAUDE.md for commands.
 //
 // # Prepare a higher minimum client protocol
 //

@@ -1,0 +1,280 @@
+{
+  "schema": 1,
+  "keep": [
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_auto_seen", "type": "Settings", "symbol": "TodosV2AutoSeen"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_auto_seen", "type": "assistantView", "symbol": "TodosV2AutoSeen"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_pending_review_sla_hours", "type": "Settings", "symbol": "TodosV2PendingReviewSLAHours"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_pending_review_sla_hours", "type": "assistantView", "symbol": "TodosV2PendingReviewSLAHours"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_can_wait_sla_hours", "type": "Settings", "symbol": "TodosV2CanWaitSLAHours"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_can_wait_sla_hours", "type": "assistantView", "symbol": "TodosV2CanWaitSLAHours"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_fold_children", "type": "Settings", "symbol": "TodosV2FoldChildren"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_fold_children", "type": "assistantView", "symbol": "TodosV2FoldChildren"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_quiet_hours", "type": "Settings", "symbol": "TodosV2QuietHours"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_quiet_hours", "type": "assistantView", "symbol": "TodosV2QuietHours"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_digest_window_minutes", "type": "Settings", "symbol": "TodosV2DigestWindowMinutes"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2_digest_window_minutes", "type": "assistantView", "symbol": "TodosV2DigestWindowMinutes"},
+    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "TodosV2AutoSeen:", "count": 1},
+    {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "v.TodosV2AutoSeen", "count": 1},
+    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "TodosV2PendingReviewSLAHours:", "count": 1},
+    {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "v.TodosV2PendingReviewSLAHours", "count": 1},
+    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "TodosV2CanWaitSLAHours:", "count": 1},
+    {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "v.TodosV2CanWaitSLAHours", "count": 1},
+    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "TodosV2FoldChildren:", "count": 1},
+    {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "v.TodosV2FoldChildren", "count": 1},
+    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "TodosV2QuietHours:", "count": 1},
+    {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "v.TodosV2QuietHours", "count": 1},
+    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "TodosV2DigestWindowMinutes:", "count": 1},
+    {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "v.setAttentionDigest(*in.TodosV2DigestWindowMinutes", "count": 1},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2", "type": "Settings", "symbol": "TodosV2"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "integrations_v2", "type": "Settings", "symbol": "IntegrationsV2"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "settings_v2", "type": "Settings", "symbol": "SettingsV2"},
+    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "tasks_kernel", "type": "Settings", "symbol": "TasksKernel"},
+    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "settingshape.Preserving[Settings]", "count": 1},
+    {"file": "server/internal/assistant/profile.go", "match": "symbol", "value": "UnmarshalLabsPreference", "count": 1},
+    {"file": "server/internal/assistant/profile.go", "match": "symbol", "value": "MarshalLabsPreference", "count": 1},
+    {"file": "server/internal/assistant/settings/copy.go", "match": "symbol", "value": "UnmarshalLabsPreference", "count": 1},
+    {"file": "server/internal/assistant/settings/copy.go", "match": "symbol", "value": "MarshalLabsPreference", "count": 1},
+    {"file": "server/internal/assistant/integrationscompat/integrations_compat.go", "match": "symbol", "value": "ChannelExpectedRevision", "count": 1},
+    {"file": "server/internal/assistant/channels_routes.go", "match": "symbol", "value": "ChannelExpectedRevision", "count": 1}
+  ],
+  "items": [
+    {
+      "id": "assistant.todos-v2-boolean",
+      "kind": "wire-field",
+      "requires": {"min_client_protocol": 2, "verified_bridge": true, "evidence": ["historical-versions", "external-consumers", "five-client-coverage"]},
+      "providers": [
+        {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2", "type": "assistantView", "symbol": "TodosV2"},
+        {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "TodosV2: true", "count": 1},
+        {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "in.TodosV2", "count": 2},
+        {"file": "server/internal/assistant/settings/labs_seen.go", "match": "literal", "value": "todos_v2_graduated", "count": 1},
+        {"file": "server/internal/assistant/settings/labs_seen.go", "match": "symbol", "value": "todosV2", "count": 4}
+      ],
+      "consumers": [
+        {"match": "json-key", "value": "todos_v2"},
+        {"match": "symbol", "value": "TodosV2"},
+        {"match": "symbol", "value": "todosV2"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.integrations-v2-boolean",
+      "kind": "wire-field",
+      "requires": {"min_client_protocol": 2, "verified_bridge": true, "evidence": ["historical-versions", "external-consumers", "five-client-coverage"]},
+      "providers": [
+        {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "integrations_v2", "type": "assistantView", "symbol": "IntegrationsV2"},
+        {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "IntegrationsV2: integrationscompat.IntegrationsV2CompatibilityValue", "count": 1},
+        {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "in.IntegrationsV2", "count": 2},
+        {"file": "server/internal/assistant/integrationscompat/integrations_compat.go", "match": "symbol", "value": "IntegrationsV2CompatibilityValue", "count": 2},
+        {"file": "server/internal/assistant/integrationscompat/integrations_compat.go", "match": "symbol", "value": "AcceptIntegrationsV2Write", "count": 1},
+        {"file": "server/internal/assistant/settings/labs_seen.go", "match": "symbol", "value": "AcceptIntegrationsV2Write", "count": 1},
+        {"file": "server/internal/assistant/integrationscompat/integrations_compat.go", "match": "literal", "value": "integrations_v2_graduated", "count": 1},
+        {"file": "server/internal/assistant/settings/labs_seen.go", "match": "symbol", "value": "integrationsV2", "count": 2}
+      ],
+      "consumers": [
+        {"match": "json-key", "value": "integrations_v2"},
+        {"match": "symbol", "value": "IntegrationsV2"},
+        {"match": "symbol", "value": "integrationsV2"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.settings-v2-boolean",
+      "kind": "wire-field",
+      "requires": {"min_client_protocol": 2, "verified_bridge": true, "evidence": ["historical-versions", "external-consumers", "five-client-coverage"]},
+      "providers": [
+        {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "settings_v2", "type": "assistantView", "symbol": "SettingsV2"},
+        {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "SettingsV2: true", "count": 1},
+        {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "in.SettingsV2", "count": 2},
+        {"file": "server/internal/assistant/settings/labs_seen.go", "match": "literal", "value": "settings_v2_graduated", "count": 1},
+        {"file": "server/internal/assistant/settings/labs_seen.go", "match": "literal", "value": "settings_v2", "count": 1}
+      ],
+      "consumers": [
+        {"match": "json-key", "value": "settings_v2"},
+        {"match": "symbol", "value": "SettingsV2"},
+        {"match": "symbol", "value": "settingsV2"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.expected-todos-v2",
+      "kind": "wire-field",
+      "requires": {"after": ["assistant.todos-v2-boolean"], "min_client_protocol": 2, "verified_bridge": true, "evidence": ["historical-versions", "external-consumers", "write-contract"]},
+      "providers": [
+        {"file": "server/internal/assistant/profile_write.go", "match": "json-key", "value": "expected_todos_v2", "symbol": "ExpectedTodosV2"},
+        {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "in.ExpectedTodosV2", "count": 1},
+        {"file": "server/internal/assistant/settings/labs_seen.go", "match": "symbol", "value": "expectedTodosV2", "count": 3}
+      ],
+      "consumers": [
+        {"match": "json-key", "value": "expected_todos_v2"},
+        {"match": "symbol", "value": "ExpectedTodosV2"},
+        {"match": "symbol", "value": "expectedTodosV2"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.expected-integrations-v2",
+      "kind": "wire-field",
+      "requires": {"after": ["assistant.integrations-v2-boolean"], "min_client_protocol": 2, "verified_bridge": true, "evidence": ["historical-versions", "external-consumers", "write-contract"]},
+      "providers": [
+        {"file": "server/internal/assistant/profile_write.go", "match": "json-key", "value": "expected_integrations_v2", "symbol": "ExpectedIntegrationsV2"},
+        {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "in.ExpectedIntegrationsV2", "count": 1},
+        {"file": "server/internal/assistant/settings/labs_seen.go", "match": "symbol", "value": "expectedIntegrationsV2", "count": 2}
+      ],
+      "consumers": [
+        {"match": "json-key", "value": "expected_integrations_v2"},
+        {"match": "symbol", "value": "ExpectedIntegrationsV2"},
+        {"match": "symbol", "value": "expectedIntegrationsV2"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.legacy-todos-get",
+      "kind": "api",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "mixed-list-migration", "protocol-guarantee"]},
+      "providers": [
+        {"file": "server/internal/assistant/todos.go", "match": "route", "value": "GET /api/v1/todos"},
+        {"file": "server/internal/assistantwire/bus.go", "match": "route", "value": "GET /api/v1/todos"}
+      ],
+      "consumers": [
+        {"match": "route", "value": "GET /api/v1/todos"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.legacy-todos-post",
+      "kind": "api",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "mixed-list-migration", "protocol-guarantee"]},
+      "providers": [
+        {"file": "server/internal/assistant/todos.go", "match": "route", "value": "POST /api/v1/todos"},
+        {"file": "server/internal/assistantwire/bus.go", "match": "route", "value": "POST /api/v1/todos"}
+      ],
+      "consumers": [
+        {"match": "route", "value": "POST /api/v1/todos"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.tasks-kernel",
+      "kind": "wire-field",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "protocol-guarantee"]},
+      "providers": [
+        {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "tasks_kernel", "type": "assistantView", "symbol": "TasksKernel"},
+        {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "TasksKernel: true", "count": 1},
+        {"file": "server/internal/assistant/profile_write.go", "match": "json-key", "value": "tasks_kernel", "symbol": "TasksKernel"},
+        {"file": "server/internal/assistant/profile_write.go", "match": "json-key", "value": "expected_tasks_kernel", "symbol": "ExpectedTasksKernel"},
+        {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "in.TasksKernel", "count": 2},
+        {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "in.ExpectedTasksKernel", "count": 1},
+        {"file": "server/internal/assistant/settings/labs_seen.go", "match": "literal", "value": "tasks_kernel_graduated", "count": 1},
+        {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "jsonHasKey(raw, \"tasks_kernel\")", "count": 1},
+        {"file": "server/internal/assistant/settings/labs_seen.go", "match": "symbol", "value": "expectedTasksKernel", "count": 3}
+      ],
+      "consumers": [
+        {"match": "json-key", "value": "tasks_kernel"},
+        {"match": "json-key", "value": "expected_tasks_kernel"},
+        {"match": "symbol", "value": "expectedTasksKernel"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "hub.push-ln-mode-get",
+      "kind": "api",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "client-replacement"]},
+      "providers": [
+        {"file": "server/internal/hub/push_grading.go", "match": "route", "value": "GET /api/v1/push/ln-mode"}
+      ],
+      "consumers": [
+        {"match": "route", "value": "GET /api/v1/push/ln-mode"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "hub.push-ln-mode-put",
+      "kind": "api",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "client-replacement"]},
+      "providers": [
+        {"file": "server/internal/hub/push_grading.go", "match": "route", "value": "PUT /api/v1/push/ln-mode"}
+      ],
+      "consumers": [
+        {"match": "route", "value": "PUT /api/v1/push/ln-mode"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.model-led-bundle-get",
+      "kind": "api",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "mcp", "cli", "extensions"]},
+      "providers": [
+        {"file": "server/internal/assistantwire/model_led_bundle.go", "match": "route", "value": "GET /api/v1/assistant/settings/model-led-bundle"},
+        {"file": "server/internal/assistantwire/model_led_bundle.go", "match": "symbol", "value": "RouteModelLedBundlePreview", "count": 2},
+        {"file": "server/internal/assistant/settings/model_led_retired.go", "match": "symbol", "value": "RouteModelLedBundlePreview", "count": 1}
+      ],
+      "consumers": [
+        {"match": "route", "value": "GET /api/v1/assistant/settings/model-led-bundle"},
+        {"match": "symbol", "value": "RouteModelLedBundlePreview"},
+        {"match": "literal", "value": "assistant.model_led_bundle"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.model-led-bundle-post",
+      "kind": "api",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "mcp", "cli", "extensions"]},
+      "providers": [
+        {"file": "server/internal/assistantwire/model_led_bundle.go", "match": "route", "value": "POST /api/v1/assistant/settings/model-led-bundle"},
+        {"file": "server/internal/assistantwire/model_led_bundle.go", "match": "symbol", "value": "RouteModelLedBundleApply", "count": 2},
+        {"file": "server/internal/assistant/settings/model_led_retired.go", "match": "symbol", "value": "RouteModelLedBundleApply", "count": 1}
+      ],
+      "consumers": [
+        {"match": "route", "value": "POST /api/v1/assistant/settings/model-led-bundle"},
+        {"match": "symbol", "value": "RouteModelLedBundleApply"},
+        {"match": "literal", "value": "assistant.model_led_bundle"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    },
+    {
+      "id": "assistant.model-led-storage",
+      "kind": "storage",
+      "requires": {"evidence": ["historical-versions", "external-consumers", "restore-window-closed"]},
+      "providers": [
+        {"file": "server/internal/assistant/service_run.go", "match": "symbol", "value": "retireModelLedPolicy", "count": 1},
+        {"file": "server/internal/assistant/orchestration_policy.go", "match": "symbol", "value": "RetireStoredModelLed", "count": 1},
+        {"file": "server/internal/assistant/settings/model_led_retired.go", "match": "symbol", "value": "RetireStoredModelLed", "count": 1},
+        {"file": "server/internal/assistant/settings/model_led_retired.go", "match": "symbol", "value": "RetireModelLedPolicy", "count": 1},
+        {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "symbol", "value": "RetireModelLedPolicy", "count": 1},
+        {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "literal", "value": "+ OrchestrationGuided +", "count": 1},
+        {"file": "server/internal/assistant/settings/orchestration_policy.go", "match": "literal", "value": "\"model_led\"", "count": 1}
+      ],
+      "consumers": [
+        {"match": "literal", "value": "\"model_led\""},
+        {"match": "symbol", "value": "RetireStoredModelLed"}
+      ],
+      "evidence": [],
+      "state": "deprecated",
+      "removed_in": ""
+    }
+  ]
+}

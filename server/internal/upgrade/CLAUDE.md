@@ -12,9 +12,8 @@ snapshot printed by `TestReleasePolicySnapshot`. Keep decisions and bilingual te
 
 1. **Add an incompatible step.** Append immutable SQL and register the step in `db.MigrationSteps`.
    Check the catalog freeze, multi-hop planning and fresh versus upgraded schemas. Leave activation off.
-2. **Deprecate an interface or field.** Record the provider, consumers and removal conditions in the
-   [compatibility checklist](../../../docs/protocol/rolling-upgrade-compatibility.md). Mark the adapter
-   deprecated, migrate consumers before removal and retain regression tests.
+2. **Deprecate an interface or field.** Register providers, consumers and conditions in [retirements.json](testdata/retirements.json).
+   Mark the adapter with `Deprecated:` and its ID. Follow the [retirement checks](../../../docs/protocol/rolling-upgrade-compatibility.md#retirement-checks).
 3. **Raise the client minimum.** Verify bridge adoption, five-client coverage, signed links, refusal and
    recovery. Change the floor in `proto` separately and check against the previous stable snapshot.
 4. **Publish a bridge or activate a cutover.** Follow the [release checklist](../../../docs/operations/hub-update.md#bridge-stable-release-readiness-checklist).
@@ -31,7 +30,8 @@ and matching PostgreSQL tools on PATH.
 (
   set -e
   cd server
-  go test -count=1 -v ./internal/upgrade -run '^TestUpgradeInventory$'
+  go test -count=1 -v ./internal/upgrade -run '^Test(UpgradeInventory|Retirement)'
+  UPGRADE_AUDIT_MIN_CLIENT=2 go test -count=1 -v ./internal/upgrade -run '^TestRetirementInventory$'
   go test -count=1 -race ./internal/upgrade/...
   go test -count=1 ./cmd/personad -run '^TestRelease'
   go test -count=1 ./internal/archguard -run 'TestUpgradeImports|TestControlledMigration|TestContractsArePure'

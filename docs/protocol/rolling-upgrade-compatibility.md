@@ -6,12 +6,49 @@
 
 `client_protocol = 2` means the client no longer depends on the legacy `todos_v2`, `integrations_v2` or
 `settings_v2` wire fields. It handles runtime admission refusals and asks for confirmation before a Hub upgrade
-that would disconnect clients. Web, Android, HarmonyOS, iOS and native macOS have completed this work. Web,
-Android and HarmonyOS now advertise protocol 2; the two Apple clients roll out the declaration separately.
+that would disconnect clients. Web, Android, HarmonyOS, iOS and native macOS all advertise protocol 2.
+The Apple declarations are in [RequestClientMetadata.swift](../../apple/Shared/RequestClientMetadata.swift)
+and [HubCompatibility.swift](../../apple/Mac/Sources/PersonaMacKit/HubCompatibility.swift).
 
 `min_hub_protocol = 1` keeps these clients compatible with an N-1 Hub. The Hub still advertises `Protocol = 1`
 and leaves `MinClientProtocol = 0`, so older clients remain admitted. Raising `MinClientProtocol` to `2` and
 removing the legacy server fields require a separate cutover after real upgrade checks on all five clients.
+
+## Retirement checks
+
+For maintainers preparing a compatibility change, the [retirement ledger](../../server/internal/upgrade/testdata/retirements.json)
+records the exact providers, consumer selectors and required evidence. Run these checks from `server/`
+with `origin/main` fetched. CI can supply the base commit through `CI_BASE_SHA`.
+
+```sh
+go test -count=1 -v ./internal/upgrade -run '^TestRetirementInventory$'
+UPGRADE_AUDIT_MIN_CLIENT=2 go test -count=1 -v ./internal/upgrade -run '^TestRetirementInventory$'
+go test -count=1 ./internal/upgrade -run '^TestRetirementGuards$'
+```
+
+The second command forecasts a higher minimum. Both checks enforce the compiled policy. A protocol 2
+forecast still requires a verified stable bridge, five-client coverage and evidence for historical versions
+and external consumers. The two `expected_*` write checks also depend on their respective flag retirements.
+Keep the six `todos_v2_*` preferences, channel revision checks, saved Labs values and rollback decoding
+under `keep`. A provider can specify a Go type, field and exact count to distinguish a response from storage.
+
+Protocol 2 makes no promise about the mixed `/api/v1/todos` collection or `tasks_kernel`. Migrate callers
+and establish the protocol guarantee separately. Check GET and POST independently. Replace the old
+`/push/ln-mode` calls before removing the aliases. Verify MCP, CLI and extension usage of the retired
+model-led bundle separately. Keep the stored `model_led` to `guided` conversion until old data can no
+longer be restored.
+
+For each new item, use a stable ID and `deprecated` state. Scan by method and route, exact JSON key,
+symbol, nested JSON configuration path or literal. Check reported locations, including shipped generated
+code and shared path constants whose verb is unknown. Review dynamically constructed routes, runtime
+configuration, deployed clients, third-party integrations, private scripts and remote tools manually.
+For each required check, record an `evidence` entry with the matching `check` and an HTTPS `url` to the
+reviewed result. Reviewers verify the evidence itself. An empty scan alone cannot establish readiness.
+
+Once all conditions hold and no consumers remain, remove only the named providers in a reviewed change.
+Set `state` to `removed`, record the release in `removed_in` and keep the selectors to block reintroduction.
+The guard compares with the merge base and follows Git file renames under the same ID. Keep runtime
+preflight rules separate from this source audit.
 
 ## Persona chat totals (#26180)
 
@@ -105,7 +142,7 @@ their existing redacted representation without a structured diff.
 A GA Manager returns `settings_v2: true` in every assistant profile and successful `PUT` or `PATCH` receipt from
 `/api/v1/assistant`, including `labs_seen` receipts. Older Web, iOS, and HarmonyOS clients can use the same field
 to choose the Settings layout. Current Web, iOS, Android, and HarmonyOS clients open their Settings home without
-waiting for the profile. iOS still decodes the optional field for mixed-version responses.
+waiting for the profile.
 [#27231](https://github.com/nwverse/persona/issues/27231)
 
 | Operation | Mixed-version behavior |

@@ -17,8 +17,12 @@ import (
 )
 
 // Older clients still read this field to choose their Settings view.
+//
+// Deprecated: Only the profile flag needs this value (assistant.integrations-v2-boolean).
 const IntegrationsV2CompatibilityValue = true
 
+// Deprecated: Keep the old flag and write check for older clients
+// (assistant.integrations-v2-boolean and assistant.expected-integrations-v2).
 func AcceptIntegrationsV2Write(w http.ResponseWriter, requested, expected *bool) bool {
 	if requested == nil {
 		return true
