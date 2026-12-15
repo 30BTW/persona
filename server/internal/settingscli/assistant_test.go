@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 func fixture(t *testing.T, handle http.HandlerFunc) func(...string) (string, error) {
@@ -71,6 +74,56 @@ func TestProtectedSettings(t *testing.T) {
 	}
 }
 
+func TestSharedLabsParity(t *testing.T) {
+	profile := struct {
+		assistantwire.UILabs
+		Rewind bool `json:"workspace_checkpoint_rewind"`
+	}{}
+	run := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Error("preview wrote to the hub")
+		}
+		json.NewEncoder(w).Encode(profile)
+	})
+	ids := settings.UILabIDs()
+	for _, args := range [][]string{{"labs", "--json"}, {"ls", "--labs", "--bool-only", "--json"}} {
+		out, err := run(args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []struct{ Key, Group, Access string }
+		if err := json.Unmarshal([]byte(out), &rows); err != nil {
+			t.Fatal(err)
+		}
+		groups := map[string]string{}
+		for _, row := range rows {
+			if row.Access != "editable" {
+				t.Errorf("%s: %s", row.Key, row.Access)
+			}
+			groups[row.Key] = row.Group
+		}
+		if len(groups) != len(ids)+1 || groups["workspace_checkpoint_rewind"] != "Assistant" {
+			t.Fatalf("%v: %s", args, out)
+		}
+		for _, id := range ids {
+			if groups[id] != "UI" {
+				t.Errorf("%v: missing UI Lab %s", args, id)
+			}
+		}
+	}
+	for _, id := range ids {
+		for _, tc := range []struct {
+			op   string
+			want any
+		}{{"enable", true}, {"disable", false}, {"unset", nil}} {
+			got, err := run(tc.op, id, "--json")
+			if err != nil || !strings.Contains(got, `"expected_ui_labs":{"`+id+`":null}`) || !strings.Contains(got, `"after":`+encoded(tc.want)) {
+				t.Errorf("%s %s: %s (%v)", tc.op, id, got, err)
+			}
+		}
+	}
+}
+
 func TestSettingsInspectionAndPreview(t *testing.T) {
 	run := fixture(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
@@ -105,6 +158,7 @@ func TestSettingsInspectionAndPreview(t *testing.T) {
 
 func TestSettingsApply(t *testing.T) {
 	for _, tc := range []struct{ args, initial, patch, saved, wantError string }{
+		{"enable labs.workspace_checkpoint_rewind", `"workspace_checkpoint_rewind":false`, `{"expected_workspace_checkpoint_rewind":false,"workspace_checkpoint_rewind":true}`, `{"workspace_checkpoint_rewind":true}`, ""},
 		{"enable labs.work_guide", `"work_guide":false`, `{"expected_work_guide":false,"work_guide":true}`, `{"work_guide":true}`, ""},
 		{"enable labs.rpg_role_icons", `"rpg_role_icons":null`, `{"expected_ui_labs":{"rpg_role_icons":null},"rpg_role_icons":true}`, `{"rpg_role_icons":true}`, ""},
 		{"enable labs.focused_directions", `"focused_directions":null`, `{"expected_ui_labs":{"focused_directions":null},"focused_directions":true}`, `{"focused_directions":true}`, ""},

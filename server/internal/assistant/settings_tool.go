@@ -683,6 +683,7 @@ func (s *Service) labsOwnSettings() []ownSetting {
 		catalog.Density(func(v *Settings) *string { return &v.VisualAnswersDensity }),
 		catalog.Bool("intelligent_ui_v1", func(v *Settings) **bool { return &v.IntelligentUIV1 }, false),
 		catalog.Bool("visual_answers_lane2b", func(v *Settings) **bool { return &v.VisualAnswersLane2B }, false),
+		catalog.Bool("workspace_checkpoint_rewind", func(v *Settings) **bool { return &v.WorkspaceCheckpointRewind }, false),
 		catalog.Approval(func(v *Settings) **bool { return &v.AutoApproveReversibleSettings }),
 	)
 	result := make([]ownSetting, 0, len(entries))
@@ -703,7 +704,6 @@ func (s *Service) prepareLabsChange(lab settings.LabChange[Settings]) (*ownChang
 		return nil, errors.New("no database on this hub")
 	}
 	before, after := lab.Preview()
-	applied := lab.Applied()
 	change := &ownChange{decisionClass: proto.DecisionInPerson, applyChecksProposal: true, proposalDigest: lab.Digest(),
 		preview: &settingChangePreview{before: before, after: after}, cardText: lab.CardText,
 		apply: func(ctx context.Context) (string, error) {
@@ -716,13 +716,13 @@ func (s *Service) prepareLabsChange(lab settings.LabChange[Settings]) (*ownChang
 			}
 			broadcastSettingsChanged(ctx, s)
 			s.settingsChanged(ctx)
-			return applied, nil
+			return lab.Applied(), nil
 		},
 	}
 	if before, after, current, reversible := lab.Reversible(); reversible {
 		change.decisionClass = proto.DecisionOwnerKnows
 		change.reversible = &reversibleSetting{before: before, after: after, current: current, assign: func(v *Settings) error { lab.Assign(v); return nil },
-			applied: applied, afterSave: func(ctx context.Context) { broadcastSettingsChanged(ctx, s) }}
+			applied: lab.Applied(), afterSave: func(ctx context.Context) { broadcastSettingsChanged(ctx, s) }}
 	}
 	return change, nil
 }

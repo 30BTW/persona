@@ -10,8 +10,8 @@
 Use the catalog's exact key and advertised actions for shared changes. Identify the assistant, hub, or device affected and explain when the change takes effect. For a risky change use the setting owner's phone card, or direct the owner to its Settings control when the tool cannot request it.
 
 In Settings under Safety approvals, the owner can let the Assistant change reversible settings directly. The switch
-`assistant.auto_approve_reversible_settings` is off by default. Changes to the switch itself and `labs.visual_answers_lane2b`
-always need the owner's explicit confirmation.
+`assistant.auto_approve_reversible_settings` is off by default. Changes to the switch itself, `labs.visual_answers_lane2b`,
+and `labs.workspace_checkpoint_rewind` always need the owner's explicit confirmation.
 
 With the switch enabled, Tier 1 Labs changes are recorded in decision history with the original saved value. To undo
 one, use the exact restore arguments in that decision, including an unset value when recorded. Read the current value

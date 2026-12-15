@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/clitext"
 )
 
@@ -32,15 +33,18 @@ func protected(key string) bool {
 	return sensitive(key)
 }
 
+var uiLabIDs = settings.UILabIDs()
+
 // Only classify Labs advertised by the assistant profile. Browser preferences stay local.
 func labGroup(key string) string {
-	switch key {
-	case "focused_directions", "task_detail_tabs", "rpg_role_icons":
+	if slices.Contains(uiLabIDs, key) {
 		return "UI"
+	}
+	switch key {
 	case "visual_answers_density", "intelligent_ui_v1", "visual_answers_lane2b":
 		return "Visual answers"
 	case "work_guide", "agents_highlights", "timeline_highlights", "readable_work_rows", "collaboration_roles",
-		"covered_by_task", "worktree_build_cache", "health_strength_atlas", "sidebar_derived_nav":
+		"covered_by_task", "worktree_build_cache", "health_strength_atlas", "sidebar_derived_nav", "workspace_checkpoint_rewind":
 		return "Assistant"
 	case "tasks_kernel", "settings_v2", "todos_v2", "integrations_v2":
 		return "Graduated"

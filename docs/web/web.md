@@ -2768,13 +2768,14 @@ assistant's settings omit the field. The renderer choice itself is still per bro
 lightweight `web/src/lib/labs-catalog.ts` and assistant state. The configuration forms load only when needed.
 
 The selected assistant shares **Keep the sidebar in place**, **New To verify drawer**, **New to-do details**,
-**Clearer task reviews** and **Code projects** across Web and desktop. Older hubs omit the fields and Web keeps
+**Clearer task reviews**, **Code projects**, **Focus on active directions**, **Tabs in task details**,
+**RPG pixel role icons** and the main chat context menu preference across Web and desktop. Older hubs omit the fields and Web keeps
 the browser's existing choices. An upgraded hub sends null until a choice is saved. Web honors an existing browser
 opt-in until the hub stores an explicit value, which then takes precedence. The Code projects lens selection stays local.
 
 In Settings under Safety approvals, owners can let Assistant change reversible display preferences and Labs directly.
 This is off by default. Assistant records each direct change in decision history with its original value for undo.
-The Web sandbox for visual answers and changes to the permission itself still require owner confirmation.
+Workspace checkpoint rewind, the Web sandbox for visual answers, and changes to the permission itself still require owner confirmation.
 
 **Keep the sidebar in place** (#21604,
 `web/src/lib/labs-sidebar-keep-place.ts`), off by default. On, opening an Agent from a to-do group in the sidebar holds the

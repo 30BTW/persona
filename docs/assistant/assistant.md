@@ -700,7 +700,7 @@ says it cannot be fully undone; any other says it can be set back.
 In Settings under Safety approvals the owner can enable `assistant.auto_approve_reversible_settings`. This permission
 defaults to off. It lets Assistant change allowlisted settings, including Tier 1 Labs, directly. Every such change
 records the stored value for undo and checks that the setting and permission still match before saving.
-The Web sandbox for visual answers and changes to this permission require explicit owner approval.
+Workspace checkpoint rewind, the Web sandbox for visual answers, and changes to this permission require explicit owner approval.
 Settings that grant authority (`assistant.rulebooks`, whose writers then
 write rules without a card, standing authorizations), credentials, outward identity and the irreversible ones keep their
 card; the context lines make it one informed tap rather than a question back. The hub's own settings (`app.tool
