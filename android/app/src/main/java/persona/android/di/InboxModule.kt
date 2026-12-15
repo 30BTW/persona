@@ -262,6 +262,8 @@ class InboxDataOwner @Inject constructor(
         override val personaOutbox = observe(emptyList<OutboxMessage>()) { it.inbox.personaOutbox }
         override val entries = observe(emptyList<InboxEntry>()) { it.inbox.entries }
         override val connectionState = runtime.state
+        override val subscriptionsShown = observe(false) { it.inbox.subscriptionsShown }
+        override val inboxSourcesShown = observe(false) { it.inbox.inboxSourcesShown }
         override val preferences = current.flatMapLatest { repositories ->
             repositories?.data?.listPreferences?.data?.map { saved ->
                 saved[stringPreferencesKey("inbox")]?.let { JsonCodec.decodeFromString<InboxPreferences>(it) }
@@ -292,6 +294,7 @@ class InboxDataOwner @Inject constructor(
         override suspend fun loadNewer(feedId: String) = use { it.inbox.loadNewer(feedId) }
         override suspend fun latestConversation(feedId: String) = use { it.inbox.latestConversation(feedId) }
         override suspend fun markVisible(feedId: String, messages: List<LarkMessage>) = use { it.inbox.markVisible(feedId, messages) }
+        override suspend fun markLatestRead(feedId: String) = use { it.inbox.markLatestRead(feedId) }
         override suspend fun setDone(itemId: String, done: Boolean) = use { it.inbox.setDone(itemId, done) }
         override suspend fun item(itemId: String) = use { repositories ->
             repositories.inbox.item(itemId)?.inGroup(repositories.names)
@@ -427,6 +430,7 @@ class InboxDataOwner @Inject constructor(
             use { it.assistant.applyAssistantConfig(owner, config) }
         override suspend fun beginConversationArchive(session: SessionKey, archived: Boolean) =
             use { it.assistant.beginConversationArchive(session, archived) }
+        override suspend fun mainConversationOrNull(manager: String) = use { it.assistant.mainConversationOrNull(manager) }
         override suspend fun mainConversationOf(manager: String) = use { it.assistant.mainConversationOf(manager) }
         override suspend fun startConversation() = use { it.assistant.startConversation() }
         override suspend fun startConversation(launcher: String) = use { it.assistant.startConversation(launcher) }

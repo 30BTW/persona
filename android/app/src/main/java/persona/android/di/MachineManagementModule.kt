@@ -358,6 +358,7 @@ object MachineManagementModule {
         ) = api().uploadUiFiles(extension, ui, files, onProgress)
         override fun iconPath(value: String) = runCatching { api().iconPath(value) }.getOrNull()
         override suspend fun icon(path: String) = api().icon(path)
+        override suspend fun uiImage(path: String) = api().uiImage(path)
         override suspend fun markets() = api().markets()
         override suspend fun addMarket(spec: String, token: String?) = api().addMarket(spec, token)
         override suspend fun removeMarket(id: String) = api().removeMarket(id)
@@ -381,6 +382,8 @@ object MachineManagementModule {
             .flatMapLatest { hub -> hub?.connection?.events ?: emptyFlow() }.filterIsInstance<ExtensionAuthEvent>()
         override suspend fun auth(id: String) = api().auth(id)
         override suspend fun authStep(id: String, step: String, values: Map<String, String>) = api().authStep(id, step, values)
+        override suspend fun authStep(id: String, step: String, values: Map<String, String>, callbackUrl: String?) =
+            api().authStep(id, step, values, callbackUrl)
         override suspend fun authLogout(id: String) = api().authLogout(id)
     }
 

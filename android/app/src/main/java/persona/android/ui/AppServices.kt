@@ -412,11 +412,21 @@ internal class OnlyWithRoute(private val delegate: KnowledgeRepository, private 
     override suspend fun search(query: String) = routed { delegate }.search(query)
     override suspend fun entry(kind: KnowledgeKind, id: String) = routed { delegate }.entry(kind, id)
     override suspend fun update(kind: KnowledgeKind, id: String, update: KnowledgeUpdate) = routed { delegate }.update(kind, id, update)
+    override suspend fun makeMinutes(id: String) = routed { delegate }.makeMinutes(id)
+    override suspend fun addMinutesTodos(id: String, version: Int, actions: List<String>) =
+        routed { delegate }.addMinutesTodos(id, version, actions)
     override suspend fun handOff(id: String, request: MeetingHandoffRequest) = routed { delegate }.handOff(id, request)
     override suspend fun topicsCurationEnabled() = routed { delegate }.topicsCurationEnabled()
     override suspend fun setTopicsCurationEnabled(enabled: Boolean) = routed { delegate }.setTopicsCurationEnabled(enabled)
     override suspend fun liveMeetingRoom(id: String) = routed { delegate }.liveMeetingRoom(id)
     override suspend fun setMeetingAttendance(id: String, role: MeetingAttendanceRole) = routed { delegate }.setMeetingAttendance(id, role)
+    override suspend fun putRecording(id: String, upload: RecordingUploadRequest) = routed { delegate }.putRecording(id, upload)
+    override suspend fun putRecordingAudio(id: String, atSeconds: Double, pcm16Bytes: ByteArray) =
+        routed { delegate }.putRecordingAudio(id, atSeconds, pcm16Bytes)
+    override suspend fun appendRecordingSegments(id: String, append: RecordingSegmentsAppendRequest) =
+        routed { delegate }.appendRecordingSegments(id, append)
+    override suspend fun recordingStates() = routed { delegate }.recordingStates()
+    override suspend fun deleteRecording(id: String) = routed { delegate }.deleteRecording(id)
     override suspend fun stopRecording(id: String) = routed { delegate }.stopRecording(id)
     override suspend fun recordingsNow() = routed { delegate }.recordingsNow()
     override suspend fun larkUpcomingMeetings() = routed { delegate }.larkUpcomingMeetings()
