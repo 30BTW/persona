@@ -330,4 +330,40 @@ func TestCodexAssistantSpeedFollowsLiveSwitchAndExplicitModel(t *testing.T) {
 		}
 		<-done
 	})
+
+	t.Run("explicit default overrides priority inherited from codex config", func(t *testing.T) {
+		n := codexTestNode(t)
+		cwd := t.TempDir()
+		_, c, f := newFakeCodex(t, n, cwd)
+		f.results["thread/start"] = map[string]any{
+			"thread":      map[string]any{"id": testThread},
+			"model":       "fast-capable",
+			"serviceTier": "priority",
+		}
+		f.results["model/list"] = map[string]any{"data": []any{
+			map[string]any{"model": "fast-capable", "serviceTiers": []proto.ServiceTier{{ID: "priority", Name: "Fast"}}},
+		}}
+		if err := c.start(t.Context(), "", cwd, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.setSpeed(t.Context(), "default"); err != nil {
+			t.Fatalf("setSpeed(default) failed: %v", err)
+		}
+		requests := f.sent("thread/settings/update")
+		if len(requests) != 1 {
+			t.Fatalf("speed requests = %v, want 1", requests)
+		}
+		var params map[string]any
+		if err := json.Unmarshal(requests[0].Params, &params); err != nil {
+			t.Fatal(err)
+		}
+		if len(params) != 2 || params["threadId"] != testThread || params["serviceTier"] != "default" {
+			t.Fatalf("speed update params = %v, want threadId=%q serviceTier=default", params, testThread)
+		}
+		var row proto.Session
+		c.speedRow(&row)
+		if row.ServiceTier != "default" {
+			t.Fatalf("ServiceTier = %q, want %q", row.ServiceTier, "default")
+		}
+	})
 }

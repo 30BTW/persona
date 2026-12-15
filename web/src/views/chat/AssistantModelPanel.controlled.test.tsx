@@ -374,7 +374,7 @@ describe("AssistantModelPanel with controlled props", () => {
     expect(onPickServiceTier).toHaveBeenCalledWith("ultrafast");
 
     await expect(mocks.panelProps!.onApplyCurrent?.({ speed: "standard" })).resolves.toBe(true);
-    expect(onPickServiceTier).toHaveBeenLastCalledWith(undefined);
+    expect(onPickServiceTier).toHaveBeenLastCalledWith("default");
 
     const backBtn = host.querySelector<HTMLButtonElement>("[data-pick-strip] button")!;
     act(() => backBtn.click());

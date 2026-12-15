@@ -1104,9 +1104,11 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     : undefined;
   const speedOptions = startSpeedOptions(speedModel);
   const speedKey = speedOptions && JSON.stringify([mid, startHost, listLauncher, speedModel?.id]);
-  const speed = speedOptions?.some(({ id }) => id === speedChoice?.value) && speedChoice?.key === speedKey
+  const explicitSpeed = speedOptions?.some(({ id }) => id === speedChoice?.value) && speedChoice?.key === speedKey
     ? speedChoice?.value
-    : "standard";
+    : undefined;
+  const speed = explicitSpeed ?? "standard";
+  const fasterServiceTier = speed !== "standard" ? startSpeedTier(speedModel, speed) : undefined;
   useEffect(() => {
     setSpeedChoice((choice) => choice?.key === speedKey ? choice : undefined);
   }, [speedKey]);
@@ -1120,7 +1122,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   // form only checks that this start still keeps the default
   const orcaChat = launchersOf === mid && !desktopStart && !projectDocument ? opensAsOrcaChat(defaultOpens, {
     launcher, tier: Boolean(tier), model, host: opensIn, mode: claudeModes ? effectiveClaudeMode : "",
-    ultracode: ultracodeShown && !ultracodeBlocked && ultracode, serviceTier: startSpeedTier(speedModel, speed),
+    ultracode: ultracodeShown && !ultracodeBlocked && ultracode, serviceTier: fasterServiceTier,
   }) : null;
 
   // The recent setups' cards (#2134): not when another page opened the sheet on a folder of its own (a space's or a
@@ -1275,10 +1277,10 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       : undefined;
     // what every start of this sheet goes with (each run of a comparison too)
     const launcherDefaultEffort = agent === "agy" && !startIsOrchestrator && !!launcher && !picks.effort;
-    const serviceTier = startSpeedTier(speedModel, speed);
+    const serviceTier = explicitSpeed || launcher || picks.model ? startSpeedTier(speedModel, speed) : undefined;
     const target = {
       ...(explicitRoute ? executionRoute : {}),
-      launcher: explicitRoute ? "" : projectDocument || desktopStart || serviceTier ? listLauncher : launcher,
+      launcher: explicitRoute ? "" : projectDocument || desktopStart || fasterServiceTier || explicitSpeed ? listLauncher : launcher,
       ...picks,
       ...(startIsOrchestrator ? { effort: undefined, orchestrator: startOrchestrator } : explicitRoute ? { model: model || undefined, effort: effort || undefined } : {}),
       serviceTier,

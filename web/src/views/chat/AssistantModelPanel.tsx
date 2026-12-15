@@ -659,7 +659,7 @@ function AssistantModelPanelView({
     }
     if (!chat.session) {
       const row = list?.models.find((m) => m.id === config.model);
-      setDraftServiceTier(startServiceTier ? startSpeedTier(row, config.speed) : undefined);
+      setDraftServiceTier(startServiceTier ? startSpeedTier(row, config.speed ?? "standard") : undefined);
     }
     return true;
   };

@@ -757,6 +757,14 @@ describe("Codex start speed", () => {
     }
   });
 
+  it("sends default service_tier when a fast-capable Codex model is picked at Standard speed (#32546)", async () => {
+    offerSpeed(true, true);
+    await open();
+    await pick("model:codex\ngpt-5.5");
+    start();
+    expect(launched[0]).toMatchObject({ launcher: "codex", model: "gpt-5.5", serviceTier: "default" });
+  });
+
   it("clears a tier when the user switches to a model with no tiers", async () => {
     offerSpeed(true, true);
     await open();
