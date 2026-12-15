@@ -20,7 +20,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -1180,11 +1180,11 @@ func (m *memLogicalInlineStore) PutConversationSummary(ctx context.Context, mach
 	return m.hist.PutConversationSummary(ctx, machine, sid, history, rev, summary)
 }
 
-func (m *memLogicalInlineStore) ConversationItems(ctx context.Context, machine, sid, history string, afterSeq, beforeSeq, limit int, desc bool) ([]conversationlog.Item, error) {
+func (m *memLogicalInlineStore) ConversationItems(ctx context.Context, machine, sid, history string, afterSeq, beforeSeq, limit int, desc bool) ([]logwire.Item, error) {
 	return m.hist.ConversationItems(ctx, machine, sid, history, afterSeq, beforeSeq, limit, desc)
 }
 
-func (m *memLogicalInlineStore) ConversationItem(ctx context.Context, machine, sid, history, itemID string) (*conversationlog.Item, error) {
+func (m *memLogicalInlineStore) ConversationItem(ctx context.Context, machine, sid, history, itemID string) (*logwire.Item, error) {
 	return m.hist.ConversationItem(ctx, machine, sid, history, itemID)
 }
 
@@ -1220,7 +1220,7 @@ func TestLogicalMultiSegmentInlineViewUnlockWhileWorking(t *testing.T) {
 			Epoch:     2,
 			History:   "logical-h2",
 			Revision:  20,
-			Segments:  []conversationlog.Segment{seg1, seg2},
+			Segments:  []logwire.Segment{seg1, seg2},
 		}
 
 		hist := newMemHistoryStore()

@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logread"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -38,8 +39,8 @@ func prepareLogicalSwitch(t *testing.T, d *DB) ConversationSwitch {
 	return op
 }
 
-func switchTestTarget(segment, session, history string) conversationlog.Segment {
-	return conversationlog.Segment{ID: segment, MachineID: "target-machine", SessionID: session, Engine: "codex", SourceHistory: history}
+func switchTestTarget(segment, session, history string) logwire.Segment {
+	return logwire.Segment{ID: segment, MachineID: "target-machine", SessionID: session, Engine: "codex", SourceHistory: history}
 }
 
 func TestLastAutoFreshSegmentRequiresAcceptedVisibleOperation(t *testing.T) {
@@ -171,7 +172,7 @@ func TestLogicalConversationFirstTurnRejectionRestoresSourceAtNewEpoch(t *testin
 	if err := d.BeginConversationSwitch(ctx, c.MachineID, c.SessionID, op); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, c.MachineID, c.SessionID, op.OperationID, conversationlog.Segment{ID: "third", MachineID: "target-machine", SessionID: "next-chat", Engine: "agy"}, SegmentRoute{}, 110); err != nil {
+	if err := d.PrepareConversationSegment(ctx, c.MachineID, c.SessionID, op.OperationID, logwire.Segment{ID: "third", MachineID: "target-machine", SessionID: "next-chat", Engine: "agy"}, SegmentRoute{}, 110); err != nil {
 		t.Fatal(err)
 	}
 	c, err = d.LogicalConversation(ctx, c.MachineID, c.SessionID)
@@ -249,7 +250,7 @@ func TestLogicalConversationIdleAcceptanceKeepsHandoffForNextInput(t *testing.T)
 	if err := d.PutConversationHandoff(ctx, "root-machine", "root-chat", next.OperationID, json.RawMessage(`{"summary":"second summary"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", next.OperationID, conversationlog.Segment{ID: "third", MachineID: "target-machine", SessionID: "third-chat", Engine: "claude"}, SegmentRoute{}, 120); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", next.OperationID, logwire.Segment{ID: "third", MachineID: "target-machine", SessionID: "third-chat", Engine: "claude"}, SegmentRoute{}, 120); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.ActivateConversationSegment(ctx, "root-machine", "root-chat", next.OperationID, 2); err != nil {
@@ -268,7 +269,7 @@ func TestLogicalConversationIdleAcceptanceKeepsHandoffForNextInput(t *testing.T)
 	if err := d.PutConversationHandoff(ctx, "root-machine", "root-chat", last.OperationID, json.RawMessage(`{"summary":"third summary"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", last.OperationID, conversationlog.Segment{ID: "fourth", MachineID: "target-machine", SessionID: "fourth-chat", Engine: "codex"}, SegmentRoute{}, 130); err != nil {
+	if err := d.PrepareConversationSegment(ctx, "root-machine", "root-chat", last.OperationID, logwire.Segment{ID: "fourth", MachineID: "target-machine", SessionID: "fourth-chat", Engine: "codex"}, SegmentRoute{}, 130); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.ActivateConversationSegment(ctx, "root-machine", "root-chat", last.OperationID, 3); err != nil {
@@ -395,8 +396,8 @@ func TestLogicalConversationOverflowAndInteractionFence(t *testing.T) {
 	if err := d.BeginConversationSwitch(ctx, "m", "s", op); err != nil {
 		t.Fatal(err)
 	}
-	target := conversationlog.Segment{ID: "two", MachineID: "m2", SessionID: "s2", Engine: "pi"}
-	if err := d.PrepareConversationSegment(ctx, "m", "s", "op", target, SegmentRoute{}, conversationlog.MaxLogicalSeq); !errors.Is(err, conversationlog.ErrSequenceOverflow) {
+	target := logwire.Segment{ID: "two", MachineID: "m2", SessionID: "s2", Engine: "pi"}
+	if err := d.PrepareConversationSegment(ctx, "m", "s", "op", target, SegmentRoute{}, logread.MaxLogicalSeq); !errors.Is(err, logread.ErrSequenceOverflow) {
 		t.Fatalf("overflow accepted: %v", err)
 	}
 	c, err := d.LogicalConversation(ctx, "m", "s")

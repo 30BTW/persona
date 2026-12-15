@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 )
@@ -46,9 +46,9 @@ func TestProjectMachines(t *testing.T) {
 	physical := map[string]devices.Summary{offline.ID: offline, online.ID: online}
 	summary := func(id string) (devices.Summary, bool) { m, ok := physical[id]; return m, ok }
 	conversation := func(root, host, state string) db.LogicalConversation {
-		var segment conversationlog.Segment
+		var segment logwire.Segment
 		segment.MachineID, segment.State = host, state
-		return db.LogicalConversation{MachineID: root, Segments: []conversationlog.Segment{segment}}
+		return db.LogicalConversation{MachineID: root, Segments: []logwire.Segment{segment}}
 	}
 	rows := []db.LogicalConversation{
 		conversation("laptop", "mac", "active"),

@@ -12,7 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -65,7 +65,7 @@ func TestCrossEpochReconcilerQueriesOriginalDispatchAndDoesNotAcceptNewSwitch(t 
 			})
 			active := logicalFixtureTarget("agy")
 			active.ID, active.SessionID, active.State = "new-segment", "new-session", "active"
-			c := &db.LogicalConversation{MachineID: "server", SessionID: "side-chat", Epoch: 4, Segments: []conversationlog.Segment{active}, Switch: &db.ConversationSwitch{OperationID: "new-switch", Phase: "active"}}
+			c := &db.LogicalConversation{MachineID: "server", SessionID: "side-chat", Epoch: 4, Segments: []logwire.Segment{active}, Switch: &db.ConversationSwitch{OperationID: "new-switch", Phase: "active"}}
 			input := db.ConversationInput{ClientMsgID: "lost-reply", Epoch: 3, State: "in_doubt", DispatchEpoch: 3, DispatchSegment: "old-segment", DispatchMachine: "server", DispatchSession: "original-session"}
 			s.userSpoke(c.SessionID, input.ClientMsgID)
 			if err := s.reconcileLogicalInput(ctx, overrideDB(st.DB, st), c, active, input); err != nil {
@@ -132,7 +132,7 @@ func TestSourceReceiptDoesNotAcceptAnAlreadyPreparingUpgradeSwitch(t *testing.T)
 	})
 	active := logicalFixtureTarget("agy")
 	active.ID, active.SessionID, active.State = "source", "original-session", "active"
-	c := &db.LogicalConversation{MachineID: "server", SessionID: "side-chat", Epoch: 3, Segments: []conversationlog.Segment{active}, Switch: &db.ConversationSwitch{OperationID: "pre-upgrade-prepared", ExpectedEpoch: 3, TargetSegment: "prepared-target", Phase: "prepared"}}
+	c := &db.LogicalConversation{MachineID: "server", SessionID: "side-chat", Epoch: 3, Segments: []logwire.Segment{active}, Switch: &db.ConversationSwitch{OperationID: "pre-upgrade-prepared", ExpectedEpoch: 3, TargetSegment: "prepared-target", Phase: "prepared"}}
 	input := db.ConversationInput{ClientMsgID: "source-reply-lost", Epoch: 3, State: "in_doubt", DispatchEpoch: 3, DispatchSegment: "source", DispatchMachine: "server", DispatchSession: "original-session"}
 	if err := s.reconcileLogicalInput(t.Context(), overrideDB(st.DB, st), c, active, input); err != nil {
 		t.Fatal(err)

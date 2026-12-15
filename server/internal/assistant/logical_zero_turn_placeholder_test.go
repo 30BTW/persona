@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -81,7 +81,7 @@ func setupZeroTurnPlaceholderRig(t *testing.T, earlierFrozen int, missingMode st
 	}
 	// Mirrors logical_switch.go: PrepareConversationSegment stores an empty SourceHistory
 	// before the prepared target segment has produced its first transcript turn.
-	var targetSeg conversationlog.Segment
+	var targetSeg logwire.Segment
 	targetSeg.ID = "seg-two"
 	targetSeg.MachineID = "server"
 	targetSeg.SessionID = "prepared-zero-turn"

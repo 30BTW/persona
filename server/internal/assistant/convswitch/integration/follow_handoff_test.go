@@ -20,7 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -100,8 +100,8 @@ func (s *handoffTestStore) LogicalConversations(context.Context) ([]db.LogicalCo
 	return out, nil
 }
 
-func makeTestSegment(id string, ordinal int, machine, sid, engine, launcher, model, effort, history, state string) conversationlog.Segment {
-	var s conversationlog.Segment
+func makeTestSegment(id string, ordinal int, machine, sid, engine, launcher, model, effort, history, state string) logwire.Segment {
+	var s logwire.Segment
 	s.ID, s.Ordinal, s.MachineID, s.SessionID = id, ordinal, machine, sid
 	s.Engine, s.Launcher, s.Model, s.Effort = engine, launcher, model, effort
 	s.SourceHistory, s.State = history, state
@@ -114,7 +114,7 @@ func (s *handoffTestStore) AdoptConversationAliases(_ context.Context, machine, 
 	if _, exists := s.convs[[2]string{machine, sid}]; !exists {
 		s.convs[[2]string{machine, sid}] = &db.LogicalConversation{
 			MachineID: machine, SessionID: sid, Epoch: 1,
-			Segments: []conversationlog.Segment{
+			Segments: []logwire.Segment{
 				makeTestSegment(segID, 1, machine, sid, engine, "", "", "", history, "active"),
 			},
 		}
@@ -182,7 +182,7 @@ func (s *handoffTestStore) ReleaseConversationLease(context.Context, *db.Convers
 func (s *handoffTestStore) CheckConversationEpoch(ctx context.Context, m, id string, _ int64) (*db.LogicalConversation, error) {
 	return s.LogicalConversation(ctx, m, id)
 }
-func (s *handoffTestStore) PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, db.SegmentRoute, int) error {
+func (s *handoffTestStore) PrepareConversationSegment(context.Context, string, string, string, logwire.Segment, db.SegmentRoute, int) error {
 	return nil
 }
 func (s *handoffTestStore) ActivateConversationSegment(context.Context, string, string, string, int64) error {
@@ -415,7 +415,7 @@ func TestMultiStageSecondAutoFollowHandoffAndBidirectionalRuntime(t *testing.T) 
 	}
 	store.putConv(&db.LogicalConversation{
 		MachineID: "server", SessionID: "lead-multi", Epoch: 2,
-		Segments: []conversationlog.Segment{
+		Segments: []logwire.Segment{
 			makeTestSegment("seg-1", 1, "server", "lead-multi", "agy|runtime:agy", "agy", "", "", "", "retired"),
 			makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "active"),
 		},
@@ -444,7 +444,7 @@ func TestMultiStageSecondAutoFollowHandoffAndBidirectionalRuntime(t *testing.T) 
 	}
 	store.putConv(&db.LogicalConversation{
 		MachineID: "server", SessionID: "lead-multi", Epoch: 3,
-		Segments: []conversationlog.Segment{
+		Segments: []logwire.Segment{
 			makeTestSegment("seg-1", 1, "server", "lead-multi", "agy|runtime:agy", "agy", "", "", "", "retired"),
 			makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "retired"),
 			makeTestSegment("seg-3", 3, "server", "phys-agy", "agy|runtime:agy", "agy", "", "", "", "active"),
@@ -572,7 +572,7 @@ func TestMultiStageDirectionPinAppliesAndNeverHandsOff(t *testing.T) {
 		}
 		store.putConv(&db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-pinned", Epoch: 2,
-			Segments: []conversationlog.Segment{
+			Segments: []logwire.Segment{
 				makeTestSegment("seg-1", 1, "server", "lead-pinned", "codex", "codex", "", "", "", "retired"),
 				makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "active"),
 			},
@@ -606,7 +606,7 @@ func TestMultiStageDirectionPinAppliesAndNeverHandsOff(t *testing.T) {
 		}
 		store.putConv(&db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-pinned", Epoch: 2,
-			Segments: []conversationlog.Segment{
+			Segments: []logwire.Segment{
 				makeTestSegment("seg-1", 1, "server", "lead-pinned", "codex", "codex", "", "", "", "retired"),
 				makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "active"),
 			},
@@ -638,7 +638,7 @@ func TestMultiStageFollowDefaultsBoundaries(t *testing.T) {
 		}
 		store.putConv(&db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-multi", Epoch: 2,
-			Segments: []conversationlog.Segment{
+			Segments: []logwire.Segment{
 				makeTestSegment("seg-1", 1, "server", "lead-multi", "codex", "codex", "", "", "", "retired"),
 				makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "claude-explicit", "medium", "", "active"),
 			},
@@ -667,7 +667,7 @@ func TestMultiStageFollowDefaultsBoundaries(t *testing.T) {
 			}
 			store.putConv(&db.LogicalConversation{
 				MachineID: "server", SessionID: "side-multi", Epoch: 2,
-				Segments: []conversationlog.Segment{
+				Segments: []logwire.Segment{
 					makeTestSegment("seg-1", 1, "server", "side-multi", "codex", "codex", "", "", "", "retired"),
 					makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "active"),
 				},
@@ -703,7 +703,7 @@ func TestMultiStageFollowDefaultsBoundaries(t *testing.T) {
 		}
 		store.putConv(&db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-multi", Epoch: 2,
-			Segments: []conversationlog.Segment{
+			Segments: []logwire.Segment{
 				makeTestSegment("seg-1", 1, "server", "lead-multi", "codex", "codex", "", "", "", "retired"),
 				makeTestSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "", "", "", "active"),
 			},

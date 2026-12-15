@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -45,7 +45,7 @@ func (fakeHost) IsGuest(context.Context, string, string) bool { return false }
 
 func (fakeHost) IsStopping() bool { return false }
 
-func (fakeHost) IsZeroTurnPreparedSegment(context.Context, *db.LogicalConversation, conversationlog.Segment) bool {
+func (fakeHost) IsZeroTurnPreparedSegment(context.Context, *db.LogicalConversation, logwire.Segment) bool {
 	return false
 }
 
@@ -101,12 +101,8 @@ func (r *receiptStore) LastAutoFreshSegment(_ context.Context, machine, sid stri
 	return r.ordinal, r.err
 }
 
-// segment is a segment at ordinal in state, built as the documented zero and its fields (the domain out-literal
-// ratchet counts the literals of conversationlog's types across the packages that import it).
-func segment(ordinal int, state string) conversationlog.Segment {
-	var s conversationlog.Segment
-	s.Ordinal, s.Offset, s.State = ordinal, ordinal*100, state
-	return s
+func segment(ordinal int, state string) logwire.Segment {
+	return logwire.Segment{Ordinal: ordinal, Offset: ordinal * 100, State: state}
 }
 
 // The last rotation's receipt (the logical switch view's last_auto_fresh_segment) is read from the switch receipts
@@ -116,7 +112,7 @@ func segment(ordinal int, state string) conversationlog.Segment {
 func TestLastSegmentReadsTheReceiptsOfARotatedConversation(t *testing.T) {
 	conversation := func(floor, active int) *db.LogicalConversation {
 		return &db.LogicalConversation{MachineID: "mac", SessionID: "main", ClearFloorOrdinal: floor,
-			Segments: []conversationlog.Segment{segment(active-1, "retired"), segment(active, "active")}}
+			Segments: []logwire.Segment{segment(active-1, "retired"), segment(active, "active")}}
 	}
 	for _, tc := range []struct {
 		name    string
@@ -134,7 +130,7 @@ func TestLastSegmentReadsTheReceiptsOfARotatedConversation(t *testing.T) {
 		{name: "first segment", rotates: true, c: conversation(0, 1)},
 		{name: "at the clear floor", rotates: true, c: conversation(4, 4)},
 		{name: "no active segment", rotates: true, c: &db.LogicalConversation{MachineID: "mac", SessionID: "main",
-			Segments: []conversationlog.Segment{segment(3, "retired")}}},
+			Segments: []logwire.Segment{segment(3, "retired")}}},
 		{name: "receipts unreadable", rotates: true, c: conversation(1, 4), err: errors.New("receipts down"),
 			asked: []string{"mac/main floor 1 active 4 operations []"}},
 	} {

@@ -11,7 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -239,7 +239,7 @@ func TestDefaultPermissionLogicalUsesExecutionMachine(t *testing.T) {
 	if err := d.PutConversationHandoff(ctx, "server", "side-chat", "operation", json.RawMessage(`{"summary":"summary"}`)); err != nil {
 		t.Fatal(err)
 	}
-	segment := conversationlog.Segment{ID: "two", MachineID: "other", SessionID: "target-chat", Engine: "claude", Launcher: "shared"}
+	segment := logwire.Segment{ID: "two", MachineID: "other", SessionID: "target-chat", Engine: "claude", Launcher: "shared"}
 	if err := d.PrepareConversationSegment(ctx, "server", "side-chat", "operation", segment, db.SegmentRoute{}, 6); err != nil {
 		t.Fatal(err)
 	}

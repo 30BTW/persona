@@ -18,6 +18,7 @@ internal/changelogwire
 internal/cliwire
 internal/collabwire
 internal/connectorwire
+internal/conversationlog/logwire
 internal/devicewire
 internal/dialogwire
 internal/extension/hostmodule

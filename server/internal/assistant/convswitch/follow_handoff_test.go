@@ -7,7 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -34,8 +34,8 @@ func TestFollowHandoffsHoldAFailedTargetForAWhile(t *testing.T) {
 	}
 }
 
-func testSegment(id string, ordinal int, machine, sid, engine, launcher, state string) conversationlog.Segment {
-	var s conversationlog.Segment
+func testSegment(id string, ordinal int, machine, sid, engine, launcher, state string) logwire.Segment {
+	var s logwire.Segment
 	s.ID, s.Ordinal, s.MachineID, s.SessionID = id, ordinal, machine, sid
 	s.Engine, s.Launcher, s.State = engine, launcher, state
 	return s
@@ -52,7 +52,7 @@ func TestPlanFollowHandoffMultiStageUsesActiveSegmentNotRoot(t *testing.T) {
 		}
 		lc := &db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-multi", Epoch: 2,
-			Segments: []conversationlog.Segment{
+			Segments: []logwire.Segment{
 				testSegment("seg-1", 1, "server", "lead-multi", "agy|runtime:agy", "agy", "retired"),
 				testSegment("seg-2", 2, "worker-b", "phys-claude", "claude", "claude", "active"),
 			},
@@ -72,7 +72,7 @@ func TestPlanFollowHandoffMultiStageUsesActiveSegmentNotRoot(t *testing.T) {
 		rootRow := proto.Session{SessionID: "lead-multi", MachineID: "server", Assistant: true, Agent: "claude", Launcher: "claude"}
 		lc := &db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-multi", Epoch: 2,
-			Segments: []conversationlog.Segment{
+			Segments: []logwire.Segment{
 				testSegment("seg-1", 1, "server", "lead-multi", "claude", "claude", "retired"),
 				testSegment("seg-2", 2, "server", "phys-agy", "agy|runtime:agy", "agy", "active"),
 			},
@@ -92,7 +92,7 @@ func TestPlanFollowHandoffMultiStageUsesActiveSegmentNotRoot(t *testing.T) {
 		lc := &db.LogicalConversation{
 			MachineID: "server", SessionID: "lead-multi", Epoch: 2,
 			Switch: &db.ConversationSwitch{OperationID: "in-flight", Phase: "preparing"},
-			Segments: []conversationlog.Segment{
+			Segments: []logwire.Segment{
 				testSegment("seg-2", 2, "server", "phys-claude", "claude", "claude", "active"),
 			},
 		}
@@ -159,7 +159,7 @@ func TestPlanFollowHandoffSupportsRuntimeBidirectionalAndRejectsExternal(t *test
 	}
 	extSeg := &db.LogicalConversation{
 		MachineID: "server", SessionID: "chat-ext-seg", Epoch: 2,
-		Segments: []conversationlog.Segment{
+		Segments: []logwire.Segment{
 			testSegment("seg-2", 2, "server", "phys-ext", "claude|external:"+extName, extName, "active"),
 		},
 	}
@@ -276,7 +276,7 @@ func TestPlanFollowHandoffWithSourceCrossesSameKindRuntimeBoundary(t *testing.T)
 	// Multi-stage active segment uses segment engine runtime identity.
 	lc := &db.LogicalConversation{
 		MachineID: "server", SessionID: "main", Epoch: 2,
-		Segments: []conversationlog.Segment{
+		Segments: []logwire.Segment{
 			testSegment("seg-1", 1, "server", "main", "claude", "claude", "retired"),
 			testSegment("seg-2", 2, "server", "phys-rt", "claude|runtime:runtime", "runtime", "active"),
 		},

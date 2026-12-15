@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -48,7 +48,7 @@ func TestObserveReadSourceSkipsUnchangedAndToleratesSwitchBusy(t *testing.T) {
 		MachineID: "server",
 		SessionID: "single-chat",
 		History:   "logical-h1",
-		Segments:  []conversationlog.Segment{seg},
+		Segments:  []logwire.Segment{seg},
 	}
 
 	makeStore := func(observeErr error) *errObserveLogicalStore {
@@ -160,7 +160,7 @@ func TestRetiredFrozenSegmentServesDurableHistoryWithoutLiveRead(t *testing.T) {
 		MachineID: "server",
 		SessionID: "retired-chat",
 		History:   "logical-h1",
-		Segments:  []conversationlog.Segment{seg1, seg2},
+		Segments:  []logwire.Segment{seg1, seg2},
 	}
 
 	histStore := newMemHistoryStore()
@@ -239,7 +239,7 @@ func TestBeginLogicalSwitchRefusesUnhealthyTargetLauncher(t *testing.T) {
 		Store: newMemHistoryStore(),
 		conv: &db.LogicalConversation{
 			MachineID: "server", SessionID: "switch-chat", Epoch: 1, History: "logical-switch", Revision: 1,
-			Segments: []conversationlog.Segment{seg},
+			Segments: []logwire.Segment{seg},
 		},
 	}
 	s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))

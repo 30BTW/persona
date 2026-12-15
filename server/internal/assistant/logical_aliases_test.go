@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -185,7 +185,7 @@ func TestLogicalTransportProjectionDoesNotInventPhysicalReachability(t *testing.
 		if err := st.BeginConversationSwitch(ctx, p.root, p.source, db.ConversationSwitch{OperationID: "switch", ExpectedEpoch: 1, SourceSegment: p.source, Request: json.RawMessage(`{}`)}); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.PrepareConversationSegment(ctx, p.root, p.source, "switch", conversationlog.Segment{ID: p.session, MachineID: p.target, SessionID: p.session, Engine: "codex"}, db.SegmentRoute{}, 1); err != nil {
+		if err := st.PrepareConversationSegment(ctx, p.root, p.source, "switch", logwire.Segment{ID: p.session, MachineID: p.target, SessionID: p.session, Engine: "codex"}, db.SegmentRoute{}, 1); err != nil {
 			t.Fatal(err)
 		}
 		if err := st.ActivateConversationSegment(ctx, p.root, p.source, "switch", 1); err != nil {

@@ -17,7 +17,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -393,7 +393,7 @@ func TestDevicesListCacheItemsRelay(t *testing.T) {
 				seg := reloadSegment("one", 1, "main-chat", "claude", "claude", "active")
 				seg.SourceHistory = "h1"
 				logical := &memLogicalStore{convs: map[[2]string]*db.LogicalConversation{
-					{"server", "main-chat"}: {MachineID: "server", SessionID: "main-chat", History: variant.history, Epoch: 1, Segments: []conversationlog.Segment{seg}},
+					{"server", "main-chat"}: {MachineID: "server", SessionID: "main-chat", History: variant.history, Epoch: 1, Segments: []logwire.Segment{seg}},
 				}}
 				s.setStore(func() Store {
 					return struct {

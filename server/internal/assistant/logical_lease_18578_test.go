@@ -22,7 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -649,7 +649,7 @@ func TestLogicalLeaseDualServiceConcurrentStress(t *testing.T) {
 					wg.Wait()
 					t.Fatalf("BeginConversationSwitch(%s): %v", opID, err)
 				}
-				var target conversationlog.Segment
+				var target logwire.Segment
 				target.ID = targetSegID
 				target.MachineID = "server"
 				target.SessionID = targetSessID

@@ -25,7 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -811,7 +811,7 @@ type memLogicalStore struct {
 	convs map[[2]string]*db.LogicalConversation
 }
 
-func newMemLogicalFixture(t *testing.T, active conversationlog.Segment) (*Service, *fakeHub, *memLogicalStore) {
+func newMemLogicalFixture(t *testing.T, active logwire.Segment) (*Service, *fakeHub, *memLogicalStore) {
 	t.Helper()
 	s, f := pickFixture(t)
 	st := &memLogicalStore{
@@ -819,7 +819,7 @@ func newMemLogicalFixture(t *testing.T, active conversationlog.Segment) (*Servic
 		convs: map[[2]string]*db.LogicalConversation{
 			{"server", "main"}: {
 				MachineID: "server", SessionID: "main", Epoch: 2,
-				Segments: []conversationlog.Segment{
+				Segments: []logwire.Segment{
 					reloadSegment("one", 1, "main", "claude", "claude", "retired"),
 					active,
 				},
@@ -834,12 +834,9 @@ func newMemLogicalFixture(t *testing.T, active conversationlog.Segment) (*Servic
 	return svc, f, st
 }
 
-// reloadSegment is one segment of a conversation on the machine "server", built from the documented zero (archguard's
-// out-literal rule, as placeholderSegment is); a case that needs a model or an effort sets it on the result.
-func reloadSegment(id string, ordinal int, session, engine, launcher, state string) conversationlog.Segment {
-	var s conversationlog.Segment
-	s.ID, s.Ordinal, s.MachineID, s.SessionID, s.Engine, s.Launcher, s.State = id, ordinal, "server", session, engine, launcher, state
-	return s
+// reloadSegment builds a segment on "server". Tests can set the model and effort on the result.
+func reloadSegment(id string, ordinal int, session, engine, launcher, state string) logwire.Segment {
+	return logwire.Segment{ID: id, Ordinal: ordinal, MachineID: "server", SessionID: session, Engine: engine, Launcher: launcher, State: state}
 }
 func (m *memLogicalStore) LogicalConversation(_ context.Context, machine, session string) (*db.LogicalConversation, error) {
 	m.mu.Lock()
@@ -849,7 +846,7 @@ func (m *memLogicalStore) LogicalConversation(_ context.Context, machine, sessio
 		return nil, nil
 	}
 	cp := *c
-	cp.Segments = append([]conversationlog.Segment(nil), c.Segments...)
+	cp.Segments = append([]logwire.Segment(nil), c.Segments...)
 	return &cp, nil
 }
 func (m *memLogicalStore) LogicalConversations(_ context.Context) ([]db.LogicalConversation, error) {
@@ -858,7 +855,7 @@ func (m *memLogicalStore) LogicalConversations(_ context.Context) ([]db.LogicalC
 	out := make([]db.LogicalConversation, 0, len(m.convs))
 	for _, c := range m.convs {
 		cp := *c
-		cp.Segments = append([]conversationlog.Segment(nil), c.Segments...)
+		cp.Segments = append([]logwire.Segment(nil), c.Segments...)
 		out = append(out, cp)
 	}
 	return out, nil
@@ -892,7 +889,7 @@ func (m *memLogicalStore) ReleaseConversationLease(context.Context, *db.Conversa
 func (m *memLogicalStore) BeginConversationSwitch(context.Context, string, string, db.ConversationSwitch) error {
 	return nil
 }
-func (m *memLogicalStore) PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, db.SegmentRoute, int) error {
+func (m *memLogicalStore) PrepareConversationSegment(context.Context, string, string, string, logwire.Segment, db.SegmentRoute, int) error {
 	return nil
 }
 func (m *memLogicalStore) ActivateConversationSegment(context.Context, string, string, string, int64) error {

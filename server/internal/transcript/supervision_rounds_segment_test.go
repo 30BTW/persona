@@ -11,13 +11,13 @@ import (
 // These fixtures exercise AssistantReplyDelivery against the item shape a
 // rotated logical segment presents to the transcript layer: every item id and
 // every reference to a projected item carries the "segment:<segment-id>:"
-// prefix that conversationlog.Segment.Project writes for an ordinal>1 segment.
+// prefix that logread.Project writes for an ordinal>1 segment.
 // The runtime's agy_turn_end record links the round input by that same
-// projected id once Segment.Project rewrites turn_duration.user_item_id; if the
+// projected id once logread.Project rewrites turn_duration.user_item_id; if the
 // link stayed physical, supervisionRoundClosed compares mismatched ids and
 // scans past the round's own close. The projection rewrite itself (including
 // the TurnDuration link and copy-on-write) is locked in
-// internal/conversationlog/segments_test.go.
+// internal/conversationlog/logread/segments_test.go.
 func projectedSupervisionFixture(t *testing.T) (conv string, turn proto.TaskResultTurnID, items []proto.Item, wake1, reply1, dur1, wake2 proto.Item) {
 	t.Helper()
 	const segPrefix = "segment:seg-active:"

@@ -15,7 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -102,7 +102,7 @@ func (h *recoveryHost) IsGuest(context.Context, string, string) bool            
 func (h *recoveryHost) MeetingTurnNow(string, string) bool                        { return h.meeting }
 func (h *recoveryHost) HasPendingMainInteraction(string, string) bool             { return h.question }
 func (h *recoveryHost) ConversationSwitchBusy(string, string, proto.Session) bool { return h.busy }
-func (h *recoveryHost) IsZeroTurnPreparedSegment(context.Context, *db.LogicalConversation, conversationlog.Segment) bool {
+func (h *recoveryHost) IsZeroTurnPreparedSegment(context.Context, *db.LogicalConversation, logwire.Segment) bool {
 	return h.prepared
 }
 func (h *recoveryHost) ExecutionNow(machine string, row proto.Session, _ *db.LogicalConversation) models.ConversationExecution {
@@ -273,7 +273,7 @@ func TestCompactionRecoveryRechecksCurrentState(t *testing.T) {
 				row := failedSession(time.Now(), invalidArgument)
 				h.SetSessions("box", row)
 				h.store.conversation = &db.LogicalConversation{MachineID: "box", SessionID: "chat", Epoch: 2,
-					Segments: []conversationlog.Segment{active}}
+					Segments: []logwire.Segment{active}}
 				block(h)
 				New(h).ObserveCompactions("box", []proto.Session{row})
 				synctest.Wait()

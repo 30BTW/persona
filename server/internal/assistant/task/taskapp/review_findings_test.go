@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -132,12 +132,12 @@ func TestFindingsTakeoverPolicy(t *testing.T) {
 		if decided, allowed, _, _, _, _ := ResolveLogicalTakeoverTarget(switching, nil, "box", "dir1"); !decided || allowed {
 			t.Fatalf("in-flight switch = (%v, %v), want (true, false)", decided, allowed)
 		}
-		var activeSeg conversationlog.Segment
+		var activeSeg logwire.Segment
 		activeSeg.ID, activeSeg.Ordinal, activeSeg.MachineID, activeSeg.SessionID, activeSeg.State = "s2", 2, "remote", "agy-seg-2", "active"
 		switched := &db.LogicalConversation{
 			MachineID: "box", SessionID: "dir1",
 			Switch:   &db.ConversationSwitch{Phase: "active"},
-			Segments: []conversationlog.Segment{activeSeg},
+			Segments: []logwire.Segment{activeSeg},
 			Routes:   map[string]db.SegmentRoute{"s2": {Runtime: "agy"}},
 		}
 		if decided, allowed, check, m, id, rt := ResolveLogicalTakeoverTarget(switched, nil, "box", "dir1"); decided || allowed || !check || m != "remote" || id != "agy-seg-2" || rt != "agy" {

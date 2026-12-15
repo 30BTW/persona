@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/undeliveredbg"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/conversationlog/logread"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -682,13 +683,7 @@ func (s *Service) loadLogicalHighlightItemMeta(ctx context.Context, st conversat
 		var segIDs []string
 		rawToPublic := map[string]string{}
 		for _, id := range ids {
-			segID, itemID, ok := proto.ParseSegmentItemID(id)
-			if seg.Ordinal <= 1 {
-				if !ok {
-					segIDs = append(segIDs, id)
-					rawToPublic[id] = id
-				}
-			} else if ok && segID == seg.ID && seg.ItemID(itemID) == id {
+			if itemID, ok := seg.SourceItemID(id); ok {
 				segIDs = append(segIDs, itemID)
 				rawToPublic[itemID] = id
 			}
@@ -698,7 +693,7 @@ func (s *Service) loadLogicalHighlightItemMeta(ctx context.Context, st conversat
 		}
 		found := loadPhysicalHighlightItemMeta(ctx, st, seg.MachineID, seg.SessionID, "", segIDs)
 		for rawID, summary := range found {
-			pubSeq, err := seg.Seq(summary.Seq)
+			pubSeq, err := logread.Seq(seg, summary.Seq)
 			if err != nil {
 				continue
 			}

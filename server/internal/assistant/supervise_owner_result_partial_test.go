@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -160,15 +160,15 @@ func (s *durableLogicalTestStore) PutConversationPage(ctx context.Context, p db.
 	return s.hist.PutConversationPage(ctx, p)
 }
 
-func (s *durableLogicalTestStore) ConversationItems(ctx context.Context, machine, sid, history string, from, through, limit int, newest bool) ([]conversationlog.Item, error) {
+func (s *durableLogicalTestStore) ConversationItems(ctx context.Context, machine, sid, history string, from, through, limit int, newest bool) ([]logwire.Item, error) {
 	return s.hist.ConversationItems(ctx, machine, sid, history, from, through, limit, newest)
 }
 
-func (s *durableLogicalTestStore) ConversationItemsContaining(ctx context.Context, machine, sid, history string, after, through int, needle []byte, limit int) ([]conversationlog.Item, error) {
+func (s *durableLogicalTestStore) ConversationItemsContaining(ctx context.Context, machine, sid, history string, after, through int, needle []byte, limit int) ([]logwire.Item, error) {
 	return s.hist.ConversationItemsContaining(ctx, machine, sid, history, after, through, needle, limit)
 }
 
-func (s *durableLogicalTestStore) ConversationItem(ctx context.Context, machine, sid, history, id string) (*conversationlog.Item, error) {
+func (s *durableLogicalTestStore) ConversationItem(ctx context.Context, machine, sid, history, id string) (*logwire.Item, error) {
 	return s.hist.ConversationItem(ctx, machine, sid, history, id)
 }
 
@@ -420,7 +420,7 @@ func TestOwnerResultRetiredFrozenSegmentWithTruncatedToolResult(t *testing.T) {
 		SessionID: "conv1",
 		History:   "logical-h2",
 		Epoch:     2,
-		Segments:  []conversationlog.Segment{retired, active},
+		Segments:  []logwire.Segment{retired, active},
 	}
 	st := &durableLogicalTestStore{
 		memLogicalStore: &memLogicalStore{

@@ -15,7 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -368,7 +368,7 @@ type autoFreshSegmentReceiptStore interface {
 }
 
 // LastSegment returns the last accepted automatic segment after the clear floor, even after a later manual switch.
-func (s *Component) LastSegment(ctx context.Context, c *db.LogicalConversation) (conversationlog.Segment, bool) {
+func (s *Component) LastSegment(ctx context.Context, c *db.LogicalConversation) (logwire.Segment, bool) {
 	if ordinal := s.lastSegmentOrdinal(ctx, c); ordinal > 1 {
 		for _, seg := range c.Segments {
 			if seg.Ordinal == ordinal && (seg.State == "active" || seg.State == "retired") {
@@ -376,7 +376,7 @@ func (s *Component) LastSegment(ctx context.Context, c *db.LogicalConversation) 
 			}
 		}
 	}
-	var none conversationlog.Segment
+	var none logwire.Segment
 	return none, false
 }
 

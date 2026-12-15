@@ -9,7 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -130,9 +130,9 @@ func (o DBOverride) ConversationHistory(ctx context.Context, machine string, ses
 	return o.DB.ConversationHistory(ctx, machine, session)
 }
 
-func (o DBOverride) ConversationItems(ctx context.Context, machine string, session string, history string, after int, through int, limit int, newest bool) ([]conversationlog.Item, error) {
+func (o DBOverride) ConversationItems(ctx context.Context, machine string, session string, history string, after int, through int, limit int, newest bool) ([]logwire.Item, error) {
 	if f, ok := o.over.(interface {
-		ConversationItems(context.Context, string, string, string, int, int, int, bool) ([]conversationlog.Item, error)
+		ConversationItems(context.Context, string, string, string, int, int, int, bool) ([]logwire.Item, error)
 	}); ok {
 		return f.ConversationItems(ctx, machine, session, history, after, through, limit, newest)
 	}

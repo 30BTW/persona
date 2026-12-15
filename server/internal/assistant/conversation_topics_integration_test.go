@@ -18,7 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/topics"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -370,7 +370,7 @@ func TestConversationTopicsOrdinarySingleSegmentLifecycleAndSwitchInheritance(t 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var nextSeg conversationlog.Segment
+	var nextSeg logwire.Segment
 	nextSeg.ID = "seg-two"
 	nextSeg.Ordinal = 2
 	nextSeg.MachineID = "server"

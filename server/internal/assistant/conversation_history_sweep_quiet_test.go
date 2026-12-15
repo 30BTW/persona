@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -532,7 +532,7 @@ func newPendingSweep(t *testing.T, n int, pending ...string) (*Service, *pending
 	for i := range n {
 		id := fmt.Sprintf("chat-%d", i)
 		st.rows = append(st.rows, db.LogicalConversation{MachineID: "server", SessionID: id, Epoch: 1,
-			Segments: []conversationlog.Segment{reloadSegment("seg-"+id, 1, id, "claude", "claude", "active")}})
+			Segments: []logwire.Segment{reloadSegment("seg-"+id, 1, id, "claude", "claude", "active")}})
 	}
 	for _, id := range pending {
 		st.pending[[2]string{"server", id}] = true

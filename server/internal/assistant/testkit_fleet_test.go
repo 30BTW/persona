@@ -32,7 +32,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sharedresources"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/chatsearch"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -4002,7 +4002,7 @@ func (s *logicalRouteMemStore) BeginConversationSwitch(ctx context.Context, m, i
 	return s.logical.BeginConversationSwitch(ctx, m, id, sw)
 }
 
-func (s *logicalRouteMemStore) PrepareConversationSegment(ctx context.Context, m, id, op string, seg conversationlog.Segment, route db.SegmentRoute, frozen int) error {
+func (s *logicalRouteMemStore) PrepareConversationSegment(ctx context.Context, m, id, op string, seg logwire.Segment, route db.SegmentRoute, frozen int) error {
 	return s.logical.PrepareConversationSegment(ctx, m, id, op, seg, route, frozen)
 }
 
@@ -4241,7 +4241,7 @@ func (st *logicalSpaceMemStore) BeginConversationSwitch(context.Context, string,
 	return nil
 }
 
-func (st *logicalSpaceMemStore) PrepareConversationSegment(context.Context, string, string, string, conversationlog.Segment, db.SegmentRoute, int) error {
+func (st *logicalSpaceMemStore) PrepareConversationSegment(context.Context, string, string, string, logwire.Segment, db.SegmentRoute, int) error {
 	return nil
 }
 
@@ -4283,11 +4283,9 @@ func (st *logicalSpaceMemStore) ResolveConversationInput(context.Context, string
 	return nil
 }
 
-// placeholderSegment is one segment of switchedLogical, built from the documented zero (archguard's out-literal rule).
-func placeholderSegment(id string, ordinal int, machine, session, engine, state string) conversationlog.Segment {
-	var s conversationlog.Segment
-	s.ID, s.Ordinal, s.MachineID, s.SessionID, s.Engine, s.State = id, ordinal, machine, session, engine, state
-	return s
+// placeholderSegment is one segment of switchedLogical.
+func placeholderSegment(id string, ordinal int, machine, session, engine, state string) logwire.Segment {
+	return logwire.Segment{ID: id, Ordinal: ordinal, MachineID: machine, SessionID: session, Engine: engine, State: state}
 }
 
 // agyTurn is a conversation switched from Claude Code (segment one, frozen at line 6) to agy (segment two, from
@@ -4454,8 +4452,8 @@ func logicalPair(t *testing.T, engine string, source ...string) (*Service, *fake
 	return s, f, d, c
 }
 
-func logicalFixtureTarget(engine string) conversationlog.Segment {
-	return conversationlog.Segment{ID: "two", MachineID: "server", SessionID: "target-chat", Engine: engine, SourceHistory: "h2", Launcher: engine, Model: "target-model", Effort: "medium"}
+func logicalFixtureTarget(engine string) logwire.Segment {
+	return logwire.Segment{ID: "two", MachineID: "server", SessionID: "target-chat", Engine: engine, SourceHistory: "h2", Launcher: engine, Model: "target-model", Effort: "medium"}
 }
 
 func activatePair(t *testing.T, d *db.DB) *db.LogicalConversation {

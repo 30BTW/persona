@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -1923,10 +1923,10 @@ func TestMainFindingsTakeoverForUnavailableParentSupervisor(t *testing.T) {
 		{SessionID: "side2", MachineID: "server", Cwd: asstDir, Assistant: true, Status: proto.StatusIdle},
 	}
 	baseLC := func(segID, launcher, runtime string) db.LogicalConversation {
-		var s1, s2 conversationlog.Segment
+		var s1, s2 logwire.Segment
 		s1.ID, s1.Ordinal, s1.MachineID, s1.SessionID, s1.SourceHistory, s1.SourceRevision, s1.State = "s1", 1, "server", "dir1", "h1", 1, "retired"
 		s2.ID, s2.Ordinal, s2.MachineID, s2.SessionID, s2.Launcher, s2.SourceHistory, s2.SourceRevision, s2.State = "s2", 2, "server", segID, launcher, "h2", 1, "active"
-		c := db.LogicalConversation{MachineID: "server", SessionID: "dir1", Epoch: 2, Segments: []conversationlog.Segment{s1, s2}}
+		c := db.LogicalConversation{MachineID: "server", SessionID: "dir1", Epoch: 2, Segments: []logwire.Segment{s1, s2}}
 		if runtime != "" {
 			c.Routes = map[string]db.SegmentRoute{"s2": {Runtime: runtime}}
 		}

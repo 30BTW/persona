@@ -163,8 +163,7 @@ func newConversationTopics22454Harness(t *testing.T) *conversationTopics22454Har
 	s.conversationTopicWorkers.Now = func() time.Time { return fixedNow }
 	model := &conversationTopicIntegrationModelTP1{}
 	s.conversationTopicJSON = model
-	// Build the logical conversation from wire JSON (the same seam the existing topic model-wire tests use) so the
-	// test does not construct the strict conversationlog.Segment value by literal.
+	// Decode the logical conversation as the topic model receives it.
 	var logical db.LogicalConversation
 	if err := json.Unmarshal([]byte(`{"machine_id":"server","session_id":"side-chat","history":"h1","epoch":1,"projection_version":1,"segments":[{"id":"seg-1","ordinal":1,"machine_id":"server","session_id":"side-chat","source_history":"h1","state":"active"}]}`), &logical); err != nil {
 		t.Fatal(err)

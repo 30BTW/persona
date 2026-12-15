@@ -1,4 +1,4 @@
-package conversationlog
+package logread
 
 import (
 	"encoding/json"
@@ -7,19 +7,20 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestSegmentProjectionKeepsLegacyIdentityAndPhysicalLineOffsets(t *testing.T) {
 	end := 100 // Only two normalized items, but one hundred physical lines.
-	first := Segment{ID: "one", Ordinal: 1, FrozenEnd: &end}
-	second := Segment{ID: "two", Ordinal: 2, Offset: end}
+	first := logwire.Segment{ID: "one", Ordinal: 1, FrozenEnd: &end}
+	second := logwire.Segment{ID: "two", Ordinal: 2, Offset: end}
 	physical := proto.Item{ID: "line1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "same words", SourceFingerprint: "record"}
-	legacy, ok, err := first.Project(physical, "root", "chat", "h1")
+	legacy, ok, err := Project(first, physical, "root", "chat", "h1")
 	if err != nil || !ok || legacy.ID != physical.ID || legacy.Seq != 1 || legacy.SourceFingerprint != "record" {
 		t.Fatalf("changed the first segment: %+v %v", legacy, err)
 	}
-	next, ok, err := second.Project(physical, "root", "chat", "h1")
+	next, ok, err := Project(second, physical, "root", "chat", "h1")
 	if err != nil || !ok || next.ID == legacy.ID || next.Seq != 101 || !proto.PositionalItemID(next.ID) {
 		t.Fatalf("overlapping segment identity: %+v %v", next, err)
 	}
@@ -29,18 +30,18 @@ func TestSegmentProjectionKeepsLegacyIdentityAndPhysicalLineOffsets(t *testing.T
 	}
 	// Filling a missing earlier physical line changes no later cursor.
 	physical.Seq = 50
-	if _, ok, err := first.Project(physical, "root", "chat", "h1"); err != nil || !ok {
+	if _, ok, err := Project(first, physical, "root", "chat", "h1"); err != nil || !ok {
 		t.Fatal(err)
 	}
-	if next, _, _ := second.Project(proto.Item{ID: "later", Seq: 1}, "root", "chat", "h1"); next.Seq != 101 {
+	if next, _, _ := Project(second, proto.Item{ID: "later", Seq: 1}, "root", "chat", "h1"); next.Seq != 101 {
 		t.Fatal(next.Seq)
 	}
 	for _, kind := range []string{"title", "wake", "queued"} {
-		if _, ok, err := first.Project(proto.Item{ID: kind, Seq: 101, Wake: kind == "wake", Queued: kind == "queued"}, "root", "chat", "h1"); err != nil || ok {
+		if _, ok, err := Project(first, proto.Item{ID: kind, Seq: 101, Wake: kind == "wake", Queued: kind == "queued"}, "root", "chat", "h1"); err != nil || ok {
 			t.Fatalf("retired tail projected: %s %v", kind, err)
 		}
 	}
-	from, through, err := second.Span(0, 0)
+	from, through, err := Span(second, 0, 0)
 	if err != nil || from != 100 || through != 100 {
 		t.Fatalf("missing empty boundary bridge: %d %d %v", from, through, err)
 	}
@@ -50,25 +51,25 @@ func TestSegmentProjectionKeepsLegacyIdentityAndPhysicalLineOffsets(t *testing.T
 // is the empty span at its end, so the batch still reaches its reader, never an error.
 func TestSegmentSpanPastTheSourceEndIsEmptyAtTheEnd(t *testing.T) {
 	end := 100
-	retired := Segment{ID: "one", Ordinal: 1, FrozenEnd: &end}
-	active := Segment{ID: "two", Ordinal: 2, Offset: end}
-	if from, through, err := active.Span(9, 4); err != nil || from != 104 || through != 104 {
+	retired := logwire.Segment{ID: "one", Ordinal: 1, FrozenEnd: &end}
+	active := logwire.Segment{ID: "two", Ordinal: 2, Offset: end}
+	if from, through, err := Span(active, 9, 4); err != nil || from != 104 || through != 104 {
 		t.Fatalf("cursor past the end: %d %d %v", from, through, err)
 	}
-	if from, through, err := retired.Span(120, 90); err != nil || from != 90 || through != 90 {
+	if from, through, err := Span(retired, 120, 90); err != nil || from != 90 || through != 90 {
 		t.Fatalf("cursor past a retired source's end: %d %d %v", from, through, err)
 	}
 	for _, span := range [][2]int{{-1, 4}, {4, -1}} {
-		if _, _, err := active.Span(span[0], span[1]); err == nil {
+		if _, _, err := Span(active, span[0], span[1]); err == nil || err.Error() != "invalid source span" {
 			t.Fatalf("negative span %v accepted", span)
 		}
 	}
 }
 
 func TestSegmentProjectionPreservesEmptyToolViews(t *testing.T) {
-	var s Segment
+	var s logwire.Segment
 	for _, views := range [][]wire.View{nil, {}} {
-		got, ok, err := s.Project(proto.Item{ToolViews: views}, "root", "chat", "h1")
+		got, ok, err := Project(s, proto.Item{ToolViews: views}, "root", "chat", "h1")
 		if err != nil || !ok || len(got.ToolViews) != 0 || (got.ToolViews == nil) != (views == nil) {
 			t.Fatalf("projected %#v as %#v (ok=%v, err=%v)", views, got.ToolViews, ok, err)
 		}
@@ -76,7 +77,7 @@ func TestSegmentProjectionPreservesEmptyToolViews(t *testing.T) {
 }
 
 func TestSegmentProjectionRewritesReferencesWithoutMutatingSource(t *testing.T) {
-	s := Segment{ID: "second", Ordinal: 2, Offset: 100, MachineID: "physical"}
+	s := logwire.Segment{ID: "second", Ordinal: 2, Offset: 100, MachineID: "physical"}
 	lat, lon := 39.9, 116.3
 	view := wire.View{Fallback: "Route", Sections: []wire.Section{{Items: []wire.Component{{Type: wire.ComponentMap, Markers: []wire.MapMarker{{ID: "p1", Lat: &lat, Lon: &lon, Label: "A"}}}}}}}
 	it := proto.Item{ID: "tool", Seq: 2, Stored: &proto.StoredItem{MachineID: "physical", SessionID: "private", History: "source", ItemID: "tool"},
@@ -85,7 +86,7 @@ func TestSegmentProjectionRewritesReferencesWithoutMutatingSource(t *testing.T) 
 			Images:    []proto.FoldImage{{ItemID: "picture", Machine: "camera", Version: "second"}},
 			ToolViews: []proto.FoldToolView{{ItemID: "res1", ToolUseID: "use1", Tool: "amap_route", View: view}}}}
 	before, _ := json.Marshal(it)
-	got, ok, err := s.Project(it, "logical-machine", "logical-chat", "logical-history")
+	got, ok, err := Project(s, it, "logical-machine", "logical-chat", "logical-history")
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
@@ -112,14 +113,14 @@ func TestSegmentProjectionRewritesReferencesWithoutMutatingSource(t *testing.T) 
 }
 
 func TestSegmentProjectionRejectsInt32Overflow(t *testing.T) {
-	s := Segment{ID: "boundary", Ordinal: 2, Offset: MaxLogicalSeq - 1}
-	if seq, err := s.Seq(1); err != nil || seq != MaxLogicalSeq {
+	s := logwire.Segment{ID: "boundary", Ordinal: 2, Offset: MaxLogicalSeq - 1}
+	if seq, err := Seq(s, 1); err != nil || seq != MaxLogicalSeq {
 		t.Fatalf("last safe cursor %d %v", seq, err)
 	}
-	if _, err := s.Seq(2); !errors.Is(err, ErrSequenceOverflow) {
+	if _, err := Seq(s, 2); !errors.Is(err, ErrSequenceOverflow) || err.Error() != "conversation sequence exceeds the supported range" {
 		t.Fatalf("overflow accepted: %v", err)
 	}
-	if _, err := s.Seq(-1); err == nil {
+	if _, err := Seq(s, -1); err == nil {
 		t.Fatal("negative cursor accepted")
 	}
 }
@@ -132,7 +133,7 @@ func TestSegmentProjectionRejectsInt32Overflow(t *testing.T) {
 // longer equals the projected round start and supervision round closure scans
 // past the round's own close.
 func TestSegmentProjectionRewritesTurnDurationUserItemID(t *testing.T) {
-	seg := Segment{ID: "seg-active", Ordinal: 2, Offset: 1000}
+	seg := logwire.Segment{ID: "seg-active", Ordinal: 2, Offset: 1000}
 	physicalUID := "1001@0123456789abcdef0123456789abcdef#0"
 	src := proto.Item{
 		ID:   "2002@fedcba9876543210fedcba9876543210#turn_duration",
@@ -147,7 +148,7 @@ func TestSegmentProjectionRewritesTurnDurationUserItemID(t *testing.T) {
 		},
 	}
 
-	got, ok, err := seg.Project(src, "node-box", "logical-conversation", "history-2")
+	got, ok, err := Project(seg, src, "node-box", "logical-conversation", "history-2")
 	if err != nil || !ok {
 		t.Fatalf("Project: ok=%v err=%v", ok, err)
 	}
@@ -171,8 +172,8 @@ func TestSegmentProjectionRewritesTurnDurationUserItemID(t *testing.T) {
 	}
 
 	// Ordinal 1 (and an empty ordinal) keeps physical item identity.
-	first := Segment{ID: "seg-first", Ordinal: 1}
-	gotFirst, ok, err := first.Project(src, "node-box", "conversation", "history-1")
+	first := logwire.Segment{ID: "seg-first", Ordinal: 1}
+	gotFirst, ok, err := Project(first, src, "node-box", "conversation", "history-1")
 	if err != nil || !ok {
 		t.Fatalf("ordinal-1 Project: ok=%v err=%v", ok, err)
 	}
@@ -182,7 +183,7 @@ func TestSegmentProjectionRewritesTurnDurationUserItemID(t *testing.T) {
 }
 
 func TestSegmentProjectionRewritesTaskNoteToolUseID(t *testing.T) {
-	seg := Segment{ID: "seg-active", Ordinal: 2, Offset: 1000}
+	seg := logwire.Segment{ID: "seg-active", Ordinal: 2, Offset: 1000}
 	exitCode := 0
 	src := proto.Item{
 		ID:   "line12#0",
@@ -200,7 +201,7 @@ func TestSegmentProjectionRewritesTaskNoteToolUseID(t *testing.T) {
 		},
 	}
 
-	got, ok, err := seg.Project(src, "node-box", "logical-conversation", "history-2")
+	got, ok, err := Project(seg, src, "node-box", "logical-conversation", "history-2")
 	if err != nil || !ok {
 		t.Fatalf("Project: ok=%v err=%v", ok, err)
 	}
@@ -232,14 +233,14 @@ func TestSegmentProjectionRewritesTaskNoteToolUseID(t *testing.T) {
 		Kind: proto.KindNotice,
 		Task: &proto.TaskNote{Kind: "monitor", Status: "event", Title: "watch", TaskID: "mon_1"},
 	}
-	gotNoTool, ok, err := seg.Project(noToolSrc, "node-box", "logical-conversation", "history-2")
+	gotNoTool, ok, err := Project(seg, noToolSrc, "node-box", "logical-conversation", "history-2")
 	if err != nil || !ok || gotNoTool.Task == nil || gotNoTool.Task == noToolSrc.Task || gotNoTool.Task.ToolUseID != "" {
 		t.Fatalf("Project without ToolUseID: %+v (ok=%v err=%v)", gotNoTool.Task, ok, err)
 	}
 
 	// Ordinal 1 keeps physical ToolUseID while still avoiding pointer aliasing.
-	first := Segment{ID: "seg-first", Ordinal: 1}
-	gotFirst, ok, err := first.Project(src, "node-box", "conversation", "history-1")
+	first := logwire.Segment{ID: "seg-first", Ordinal: 1}
+	gotFirst, ok, err := Project(first, src, "node-box", "conversation", "history-1")
 	if err != nil || !ok {
 		t.Fatalf("ordinal-1 Project: ok=%v err=%v", ok, err)
 	}
@@ -248,5 +249,27 @@ func TestSegmentProjectionRewritesTaskNoteToolUseID(t *testing.T) {
 	}
 	if gotFirst.Task == src.Task {
 		t.Fatal("ordinal-1 Project shared the Task pointer with the source item")
+	}
+}
+
+func TestProjectedFoldGolden(t *testing.T) {
+	const raw = `{"id":"f","seq":1,"role":"assistant","kind":"fold","fold":{"items":2,"tools":1,"thoughts":1,"errors":0,"tool_names":[],"until":"0001-01-01T00:00:00Z","through_seq":2,"through_id":"r","latest_thinking":{"id":"hidden","seq":3,"role":"assistant","kind":"thinking"},"changes":null,"tool_views":[{"item_id":"r","tool_use_id":"t","tool":"read","view":{"sections":null,"fallback":"ok"}}]}}`
+	const want = `{"id":"segment:b:f","seq":11,"role":"assistant","kind":"fold","fold":{"items":2,"tools":1,"thoughts":1,"errors":0,"tool_names":[],"until":"0001-01-01T00:00:00Z","through_seq":12,"through_id":"segment:b:r","changes":null,"tool_views":[{"item_id":"segment:b:r","tool_use_id":"segment:b:t","tool":"read","view":{"sections":null,"fallback":"ok"}}]}}`
+	var it proto.Item
+	if err := json.Unmarshal([]byte(raw), &it); err != nil {
+		t.Fatal(err)
+	}
+	end := 2
+	s := logwire.Segment{ID: "b", Ordinal: 2, Offset: 10, FrozenEnd: &end}
+	out, ok, err := Project(s, it, "root", "chat", "h")
+	if !ok || err != nil {
+		t.Fatalf("project fold: %v %v", ok, err)
+	}
+	if got, err := json.Marshal(out); err != nil || string(got) != want {
+		t.Fatalf("projected %s, err %v", got, err)
+	}
+	out.Fold.ToolViews[0].View.Fallback = "changed"
+	if got, err := json.Marshal(it); err != nil || string(got) != raw {
+		t.Fatalf("changed original fold: %s, err %v", got, err)
 	}
 }

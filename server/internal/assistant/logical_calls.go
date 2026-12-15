@@ -14,7 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -645,7 +645,7 @@ func marshalLogicalInput(ctx context.Context, method string, p map[string]any) (
 	return json.Marshal(queued)
 }
 
-func cloneLogicalParams(p map[string]any, active conversationlog.Segment) map[string]any {
+func cloneLogicalParams(p map[string]any, active logwire.Segment) map[string]any {
 	out := make(map[string]any, len(p))
 	for k, v := range p {
 		out[k] = v
@@ -814,7 +814,7 @@ func (s *Service) resolveLogicalSendModel(ctx context.Context, machine, session 
 	return true, nil
 }
 
-func (s *Service) sendOnLogicalPin(ctx context.Context, machine, sid string, p map[string]any, a conversationlog.Segment, pin models.ModelPick, lang i18n.Lang) error {
+func (s *Service) sendOnLogicalPin(ctx context.Context, machine, sid string, p map[string]any, a logwire.Segment, pin models.ModelPick, lang i18n.Lang) error {
 	if err := s.models().ModelPickRefusal(ctx, pin.MachineID, pin.Launcher, lang, true); err != nil {
 		return err
 	}
@@ -831,7 +831,7 @@ func (s *Service) sendOnLogicalPin(ctx context.Context, machine, sid string, p m
 // (UseEffort), so an effort or model changed after a cross-engine switch (epoch >= 2) was saved but did not run, and a
 // runtime and channel spec was never projected onto its channel's wire model. A binding already fingerprinted by its
 // caller (a Lark /agent purpose) is left as it is.
-func (s *Service) finishLogicalSendModel(ctx context.Context, p map[string]any, a conversationlog.Segment, route db.SegmentRoute) error {
+func (s *Service) finishLogicalSendModel(ctx context.Context, p map[string]any, a logwire.Segment, route db.SegmentRoute) error {
 	if fp, _ := p["model_fingerprint"].(string); fp != "" {
 		return nil
 	}

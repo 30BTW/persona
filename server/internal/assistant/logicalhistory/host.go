@@ -19,7 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -86,7 +86,7 @@ type Host interface {
 	Supervises(ctx context.Context, id string) bool
 	// UnwrittenSegmentReadable says whether a segment whose source answered with no transcript or no generation reads
 	// as an empty span (its first message is still being delivered) rather than refusing the whole conversation.
-	UnwrittenSegmentReadable(ctx context.Context, c *db.LogicalConversation, seg conversationlog.Segment) bool
+	UnwrittenSegmentReadable(ctx context.Context, c *db.LogicalConversation, seg logwire.Segment) bool
 }
 
 // Component is logical history, with the branches' book: the edit groups a send names for a while, and the branches

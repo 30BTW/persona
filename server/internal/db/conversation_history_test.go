@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logread"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -52,7 +53,7 @@ func TestConversationHistoryDurabilityReplayOrderAndGeneration(t *testing.T) {
 	}
 	defer restarted.Close()
 	h, err := restarted.ConversationHistory(ctx, "box", "chat")
-	if err != nil || h == nil || h.TailSeq == nil || *h.TailSeq != 10 || !conversationlog.Covers(h.Coverage, 0, 10) {
+	if err != nil || h == nil || h.TailSeq == nil || *h.TailSeq != 10 || !logread.Covers(h.Coverage, 0, 10) {
 		t.Fatalf("durable coverage %+v, %v", h, err)
 	}
 	rows, err := restarted.ConversationItems(ctx, "box", "chat", "h1", 0, 10, 1, false)
@@ -91,7 +92,7 @@ func TestConversationHistoryPartialEmptyAndBoundedUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, err := d.ConversationHistory(ctx, "box", "chat")
-	if err != nil || conversationlog.Covers(h.Coverage, 0, 20) {
+	if err != nil || logread.Covers(h.Coverage, 0, 20) {
 		t.Fatalf("tail called complete: %+v %v", h, err)
 	}
 	rows, err := d.ConversationItems(ctx, "box", "chat", "h1", 0, 20, 100, false)
@@ -99,7 +100,7 @@ func TestConversationHistoryPartialEmptyAndBoundedUpgrade(t *testing.T) {
 		t.Fatalf("overflow not referenced: %+v %v", rows, err)
 	}
 	raw, _ := json.Marshal(rows[0].Item)
-	if len(raw) > conversationlog.MaxItemBytes || rows[0].SourceBytes < 100000 {
+	if len(raw) > logwire.MaxItemBytes || rows[0].SourceBytes < 100000 {
 		t.Fatal("unbounded stored payload or lost source size")
 	}
 	p.FromSeq, p.ThroughSeq, p.Tail = 0, 10, false
@@ -110,7 +111,7 @@ func TestConversationHistoryPartialEmptyAndBoundedUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, err = d.ConversationHistory(ctx, "box", "chat")
-	if err != nil || !conversationlog.Covers(h.Coverage, 0, 20) {
+	if err != nil || !logread.Covers(h.Coverage, 0, 20) {
 		t.Fatalf("prefix did not reconcile: %+v %v", h, err)
 	}
 	// A complete item upgrades a truncated page, and replay cannot downgrade it.
@@ -195,7 +196,7 @@ func TestConversationHistoryNonTailOlderRevisionMergesWithoutLosingTail(t *testi
 		t.Fatalf("older non-tail backfill rejected: %v", err)
 	}
 	h, err := d.ConversationHistory(ctx, "box", "chat")
-	if err != nil || h == nil || h.Revision != 200 || h.TailSeq == nil || *h.TailSeq != 10 || !conversationlog.Covers(h.Coverage, 0, 10) {
+	if err != nil || h == nil || h.Revision != 200 || h.TailSeq == nil || *h.TailSeq != 10 || !logread.Covers(h.Coverage, 0, 10) {
 		t.Fatalf("unexpected history after non-tail backfill: %+v %v", h, err)
 	}
 	// A zero-revision non-tail write must never downgrade the stored revision or drop tail_seq.
@@ -230,7 +231,15 @@ func TestConversationHistoryKeepsJSONToolBytesIncludingNUL(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Item.Text != it.Text || string(rows[0].Item.ToolInput) != string(it.ToolInput) {
 		t.Fatalf("tool bytes changed or JSONB rejected an escaped NUL: %+v %v", rows, err)
 	}
-	if _, err := d.pool.Exec(ctx, `UPDATE conversation_items SET payload=$1`, []byte(strings.Repeat("x", conversationlog.MaxItemBytes+1))); err == nil {
+	const want = `{"id":"tool-result","seq":1,"role":"user","kind":"tool_result","text":"literal \\u0000 and NUL \u0000 stay distinct","tool_input":{"literal":"\\u0000","nul":"\u0000","number":9007199254740993}}`
+	var stored []byte
+	if err := d.pool.QueryRow(ctx, `SELECT payload FROM conversation_items WHERE item_id='tool-result'`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if string(stored) != want || rows[0].SourceBytes != len(want) || !rows[0].Complete {
+		t.Fatalf("stored %s, source bytes %d, complete %v", stored, rows[0].SourceBytes, rows[0].Complete)
+	}
+	if _, err := d.pool.Exec(ctx, `UPDATE conversation_items SET payload=$1`, []byte(strings.Repeat("x", logwire.MaxItemBytes+1))); err == nil {
 		t.Fatal("database did not enforce the payload ceiling")
 	}
 }
@@ -262,7 +271,7 @@ func TestConversationHighlightsFilterAndFence(t *testing.T) {
 	defer rows.Close()
 	var ids []string
 	for rows.Next() {
-		row, err := scanConversationItem(rows)
+		row, err := logread.ScanItem(rows)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +309,7 @@ func TestConversationSummaryIsBoundedAndGenerationFenced(t *testing.T) {
 	if err := d.PutConversationSummary(ctx, "box", "chat", "h1", 9, "stale"); !errors.Is(err, ErrConversationHistoryChanged) {
 		t.Fatalf("stale summary accepted: %v", err)
 	}
-	if err := d.PutConversationSummary(ctx, "box", "chat", "h1", 10, strings.Repeat("x", conversationlog.MaxItemBytes+1)); err == nil {
+	if err := d.PutConversationSummary(ctx, "box", "chat", "h1", 10, strings.Repeat("x", logwire.MaxItemBytes+1)); err == nil {
 		t.Fatal("unbounded summary")
 	}
 	p.ExpectedHistory, p.History = "h1", "h2"

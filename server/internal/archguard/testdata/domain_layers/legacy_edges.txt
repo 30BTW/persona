@@ -22,11 +22,5 @@ internal/chatsearch imports internal/prompts
 internal/chatsearch imports internal/proto
 internal/chatsearch imports internal/transcript
 internal/chatsearch imports unicode/utf16
-internal/conversationlog imports encoding/json
-internal/conversationlog imports errors
-internal/conversationlog imports internal/proto
-internal/db (test) imports internal/conversationlog
-internal/db imports internal/conversationlog
-internal/hub (test) imports internal/conversationlog
 internal/tokenuse imports encoding/json
 internal/tokenuse imports time

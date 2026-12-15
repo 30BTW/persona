@@ -28,7 +28,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/tonecards"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logread"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -411,13 +412,13 @@ type memHistoryStore struct {
 	*fleetMem
 	mu      sync.Mutex
 	history map[searchKey]*db.ConversationHistory
-	items   map[searchKey]map[string]conversationlog.Item
+	items   map[searchKey]map[string]logwire.Item
 }
 
 func newMemHistoryStore() *memHistoryStore {
 	return &memHistoryStore{
 		fleetMem: newFleetMem(), history: map[searchKey]*db.ConversationHistory{},
-		items: map[searchKey]map[string]conversationlog.Item{},
+		items: map[searchKey]map[string]logwire.Item{},
 	}
 }
 
@@ -429,7 +430,7 @@ func (m *memHistoryStore) ConversationHistory(_ context.Context, machine, sid st
 		return nil, nil
 	}
 	cp := *h
-	cp.Coverage = append([]conversationlog.Range(nil), h.Coverage...)
+	cp.Coverage = append([]logwire.Range(nil), h.Coverage...)
 	if h.TailSeq != nil {
 		v := *h.TailSeq
 		cp.TailSeq = &v
@@ -448,16 +449,16 @@ func (m *memHistoryStore) PutConversationPage(_ context.Context, p db.Conversati
 		}
 		h = &db.ConversationHistory{MachineID: p.MachineID, SessionID: p.SessionID, History: p.History}
 		m.history[k] = h
-		m.items[k] = map[string]conversationlog.Item{}
+		m.items[k] = map[string]logwire.Item{}
 	}
 	h.Revision = p.Revision
-	h.Coverage = conversationlog.MergeRanges(h.Coverage, conversationlog.Range{From: p.FromSeq, Through: p.ThroughSeq})
+	h.Coverage = logread.MergeRanges(h.Coverage, logwire.Range{From: p.FromSeq, Through: p.ThroughSeq})
 	if p.Tail {
 		v := p.ThroughSeq
 		h.TailSeq = &v
 	}
 	for _, it := range p.Items {
-		row, err := conversationlog.Bound(it)
+		row, err := logread.Bound(it)
 		if err != nil {
 			return err
 		}
@@ -466,7 +467,7 @@ func (m *memHistoryStore) PutConversationPage(_ context.Context, p db.Conversati
 	return nil
 }
 
-func (m *memHistoryStore) ConversationItems(_ context.Context, machine, sid, history string, from, through, limit int, newest bool) ([]conversationlog.Item, error) {
+func (m *memHistoryStore) ConversationItems(_ context.Context, machine, sid, history string, from, through, limit int, newest bool) ([]logwire.Item, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := searchKey{machine, sid}
@@ -474,7 +475,7 @@ func (m *memHistoryStore) ConversationItems(_ context.Context, machine, sid, his
 	if h == nil || h.History != history {
 		return nil, nil
 	}
-	out := make([]conversationlog.Item, 0, len(m.items[k]))
+	out := make([]logwire.Item, 0, len(m.items[k]))
 	for _, row := range m.items[k] {
 		if row.Item.Seq > from && row.Item.Seq <= through {
 			out = append(out, row)
@@ -491,7 +492,7 @@ func (m *memHistoryStore) ConversationItems(_ context.Context, machine, sid, his
 	return out, nil
 }
 
-func (m *memHistoryStore) ConversationItemsContaining(_ context.Context, machine, sid, history string, after, through int, needle []byte, limit int) ([]conversationlog.Item, error) {
+func (m *memHistoryStore) ConversationItemsContaining(_ context.Context, machine, sid, history string, after, through int, needle []byte, limit int) ([]logwire.Item, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := searchKey{machine, sid}
@@ -502,7 +503,7 @@ func (m *memHistoryStore) ConversationItemsContaining(_ context.Context, machine
 	if len(needle) == 0 || through <= after || limit <= 0 {
 		return nil, nil
 	}
-	var out []conversationlog.Item
+	var out []logwire.Item
 	for _, row := range m.items[k] {
 		if row.Item.Seq <= after || row.Item.Seq > through {
 			continue
@@ -527,7 +528,7 @@ func (m *memHistoryStore) ConversationItemsContaining(_ context.Context, machine
 	return out, nil
 }
 
-func (m *memHistoryStore) ConversationItem(_ context.Context, machine, sid, history, itemID string) (*conversationlog.Item, error) {
+func (m *memHistoryStore) ConversationItem(_ context.Context, machine, sid, history, itemID string) (*logwire.Item, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := searchKey{machine, sid}
@@ -734,7 +735,7 @@ func (m *memConvSwitchTerminalStore) AdoptConversationAliases(_ context.Context,
 	}
 	m.convs[[2]string{machine, session}] = &db.LogicalConversation{
 		MachineID: machine, SessionID: session, Epoch: 1,
-		Segments: []conversationlog.Segment{
+		Segments: []logwire.Segment{
 			reloadSegment(segID, 1, session, engine, "sub", "active"),
 		},
 	}

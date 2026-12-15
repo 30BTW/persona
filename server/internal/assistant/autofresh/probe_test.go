@@ -11,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -27,9 +27,9 @@ func (s *probeStore) ConversationHistory(context.Context, string, string) (*db.C
 	return s.history, nil
 }
 
-func (s *probeStore) ConversationItems(_ context.Context, _, _, _ string, _, _, limit int, _ bool) ([]conversationlog.Item, error) {
+func (s *probeStore) ConversationItems(_ context.Context, _, _, _ string, _, _, limit int, _ bool) ([]logwire.Item, error) {
 	s.limits = append(s.limits, limit)
-	rows := make([]conversationlog.Item, 3)
+	rows := make([]logwire.Item, 3)
 	for i := range rows {
 		rows[i].Item.Compact = &proto.Compact{Trigger: "auto"}
 	}

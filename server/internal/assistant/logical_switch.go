@@ -20,7 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistant/undeliveredbg"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -826,7 +826,7 @@ func (s *Service) restoreLogicalSource(ctx context.Context, c *db.LogicalConvers
 // then on it refuses a restore or a send from an earlier epoch (its MinSegmentEpoch), such as one a manager paused
 // past its lease's TTL sends late. Best effort: a node from before treats it as the retire it already applied, and
 // an unreachable node keeps the retirement mark, which refuses sends anyway.
-func (s *Service) sealLogicalSource(ctx context.Context, source conversationlog.Segment, epoch int64) {
+func (s *Service) sealLogicalSource(ctx context.Context, source logwire.Segment, epoch int64) {
 	sealCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	_, _ = s.logicalPhysical(switchProtocolPhysical(sealCtx, epoch), source.MachineID, "assistant.segment.retire", map[string]any{"session_id": source.SessionID, "superseded_at_epoch": epoch})
@@ -1038,7 +1038,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 		if err != nil {
 			return err
 		}
-		var prepared conversationlog.Segment
+		var prepared logwire.Segment
 		prepared.ID = randomHex(16)
 		prepared.MachineID = p.MachineID
 		prepared.SessionID = targetSession
@@ -1132,7 +1132,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 }
 
 // logicalSwitchTail asks for a proven physical end. A reserved empty session can lack a transcript.
-func (s *Service) logicalSwitchTail(ctx context.Context, c *db.LogicalConversation, source conversationlog.Segment, allowOffline bool) (int, error) {
+func (s *Service) logicalSwitchTail(ctx context.Context, c *db.LogicalConversation, source logwire.Segment, allowOffline bool) (int, error) {
 	var tail historyPage
 	var tailSeq int
 	err := s.logicalHistory().PhysicalCall(ctx, source.MachineID, DeviceSessionItems, map[string]any{"session_id": source.SessionID, "limit": 1, "lazy_images": true}, &tail)
@@ -1158,7 +1158,7 @@ func (s *Service) logicalSwitchTail(ctx context.Context, c *db.LogicalConversati
 	return tailSeq, nil
 }
 
-func (s *Service) isZeroTurnEmptyTail(ctx context.Context, c *db.LogicalConversation, source conversationlog.Segment, tail historyPage, err error, allowOfflineSource bool) bool {
+func (s *Service) isZeroTurnEmptyTail(ctx context.Context, c *db.LogicalConversation, source logwire.Segment, tail historyPage, err error, allowOfflineSource bool) bool {
 	emptyPage := err == nil && (tail.ToSeq == nil || *tail.ToSeq == 0) && len(tail.Items) == 0
 	missingTranscript := err != nil && isMissingTranscriptErr(err)
 	offlineAllowed := allowOfflineSource && err != nil && (errors.Is(busError(err), apierr.ErrOffline) || errors.Is(busError(err), rpc.ErrClosed) || s.machinePhysicallyOffline(ctx, source.MachineID))
@@ -1183,7 +1183,7 @@ func (s *Service) conversationSwitchConfigDir(ctx context.Context, engine, reque
 	return binding.ConfigDir, nil
 }
 
-func (s *Service) beginZeroTurnRecoverySwitch(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, active conversationlog.Segment) (*db.LogicalConversation, error) {
+func (s *Service) beginZeroTurnRecoverySwitch(ctx context.Context, st logicalConversationStore, c *db.LogicalConversation, active logwire.Segment) (*db.LogicalConversation, error) {
 	launcher := active.Launcher
 	if launcher == "" {
 		launcher = proto.AssistantEngineKind(active.Engine)
@@ -1617,7 +1617,7 @@ func forwardLogicalHandoff(prev json.RawMessage, from, to string) (json.RawMessa
 	return segmentrotate.ForwardHandoff(prev, from, to)
 }
 
-func (h *mainHandoff) setPreviousSession(a conversationlog.Segment, target string, source mainHandoff) {
+func (h *mainHandoff) setPreviousSession(a logwire.Segment, target string, source mainHandoff) {
 	if a.MachineID == "" || a.MachineID != target {
 		return
 	}

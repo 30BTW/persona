@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -31,9 +31,9 @@ func TestLogicalIndexOutage(t *testing.T) {
 				}
 				return nil, errRead
 			}
-			var segment conversationlog.Segment
+			var segment logwire.Segment
 			segment.MachineID, segment.SessionID = "mac", "segment"
-			return []db.LogicalConversation{{MachineID: "mac", SessionID: "logical", Segments: []conversationlog.Segment{segment}}}, nil
+			return []db.LogicalConversation{{MachineID: "mac", SessionID: "logical", Segments: []logwire.Segment{segment}}}, nil
 		}
 		read := func(lastGood bool) ([]db.LogicalConversation, map[[2]string]*db.LogicalConversation, error) {
 			return book.Read(lastGood, load, logf)
@@ -127,13 +127,13 @@ func TestLogicalIndexOutage(t *testing.T) {
 func TestLogicalIndexApplyRevisionsSequentialRootsStayAligned(t *testing.T) {
 	var book fleetinventory.Index
 	rows := []db.LogicalConversation{
-		{MachineID: "mac", SessionID: "a", Revision: 1, Segments: []conversationlog.Segment{
+		{MachineID: "mac", SessionID: "a", Revision: 1, Segments: []logwire.Segment{
 			revisionSegment("a-active", "a-sid", "active", 2),
 		}},
-		{MachineID: "mac", SessionID: "b", Revision: 3, Segments: []conversationlog.Segment{
+		{MachineID: "mac", SessionID: "b", Revision: 3, Segments: []logwire.Segment{
 			revisionSegment("b-active", "b-sid", "active", 4),
 		}},
-		{MachineID: "mac", SessionID: "c", Revision: 5, Segments: []conversationlog.Segment{
+		{MachineID: "mac", SessionID: "c", Revision: 5, Segments: []logwire.Segment{
 			revisionSegment("c-active", "c-sid", "active", 6),
 		}},
 	}
@@ -172,8 +172,8 @@ func TestLogicalIndexApplyRevisionsSequentialRootsStayAligned(t *testing.T) {
 	}
 }
 
-func revisionSegment(id, session, state string, revision int64) conversationlog.Segment {
-	var segment conversationlog.Segment
+func revisionSegment(id, session, state string, revision int64) logwire.Segment {
+	var segment logwire.Segment
 	segment.ID, segment.MachineID, segment.SessionID = id, "mac", session
 	segment.State, segment.SourceRevision = state, revision
 	return segment
@@ -237,12 +237,12 @@ func TestLogicalIndexApplyRevisionsKeepsStructureAndOldSnapshot(t *testing.T) {
 		{
 			MachineID: "mac", SessionID: "logical", Epoch: 4, History: "logical:h", Revision: 1, UpdatedAt: activity,
 			Routes: map[string]db.SegmentRoute{"active": {Runtime: "runtime"}}, Switch: switchState,
-			Segments: []conversationlog.Segment{
+			Segments: []logwire.Segment{
 				revisionSegment("active", "active-sid", "active", 3),
 				revisionSegment("retired", "old-sid", "retired", 7),
 			},
 		},
-		{MachineID: "mac", SessionID: "other", Revision: 2, Segments: []conversationlog.Segment{
+		{MachineID: "mac", SessionID: "other", Revision: 2, Segments: []logwire.Segment{
 			revisionSegment("other-active", "other-sid", "active", 4),
 		}},
 	}
@@ -286,7 +286,7 @@ func TestLogicalIndexApplyRevisionsKeepsStructureAndOldSnapshot(t *testing.T) {
 
 	rows = []db.LogicalConversation{{
 		MachineID: "mac", SessionID: "logical", Epoch: 5, History: "logical:h2", Revision: 10, Deleted: false,
-		Segments: []conversationlog.Segment{
+		Segments: []logwire.Segment{
 			revisionSegment("new-active", "new-sid", "active", 1),
 		},
 	}}

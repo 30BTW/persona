@@ -16,7 +16,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/durablehistory"
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logread"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -163,7 +164,7 @@ func TestDurableHistoryLegacyTailCoverageAndIncompleteReferences(t *testing.T) {
 		t.Fatalf("legacy source %+v", p)
 	}
 	h, err := database.ConversationHistory(t.Context(), "server", "side-chat")
-	if err != nil || h == nil || conversationlog.Covers(h.Coverage, 0, 6) {
+	if err != nil || h == nil || logread.Covers(h.Coverage, 0, 6) {
 		t.Fatalf("partial tail misrepresented %+v %v", h, err)
 	}
 	rt.mu.Lock()
@@ -236,7 +237,7 @@ type gatedHistoryStore struct {
 	entered, release chan struct{}
 }
 
-func (st gatedHistoryStore) ConversationItems(ctx context.Context, machine, sid, history string, after, through, limit int, newest bool) ([]conversationlog.Item, error) {
+func (st gatedHistoryStore) ConversationItems(ctx context.Context, machine, sid, history string, after, through, limit int, newest bool) ([]logwire.Item, error) {
 	rows, err := st.DB.ConversationItems(ctx, machine, sid, history, after, through, limit, newest)
 	close(st.entered)
 	select {
@@ -406,7 +407,7 @@ func TestDurableHistoryObservationLockContentionDoesNotBackOff(t *testing.T) {
 	active.SourceHistory = "h1"
 	st := newLogicalHistoryMemStore(db.LogicalConversation{
 		MachineID: "server", SessionID: "main-chat", Epoch: 1, History: "h1",
-		Segments: []conversationlog.Segment{active},
+		Segments: []logwire.Segment{active},
 	})
 	observations, revisionErr := 0, db.ErrConversationSwitchBusy
 	st.observe = func() error { observations++; return revisionErr }
@@ -679,7 +680,7 @@ func TestConversationHistoryOfflineIdleProbeBackoff(t *testing.T) {
 	f.setSessions("server", offlineSess, activeSess, partialSess)
 	readHistory(t, s, partialSess.SessionID, map[string]any{"turns": 1, "lazy_images": true})
 	partialBefore, err := st.ConversationHistory(t.Context(), "server", partialSess.SessionID)
-	if err != nil || partialBefore == nil || partialBefore.TailSeq == nil || conversationlog.Covers(partialBefore.Coverage, 0, *partialBefore.TailSeq) {
+	if err != nil || partialBefore == nil || partialBefore.TailSeq == nil || logread.Covers(partialBefore.Coverage, 0, *partialBefore.TailSeq) {
 		t.Fatalf("expected partial coverage seed, got %+v %v", partialBefore, err)
 	}
 	durablehistory.MarkProbed(s.durableHistory(), "server", partialSess.SessionID, now.Add(-2*time.Minute))
@@ -691,7 +692,7 @@ func TestConversationHistoryOfflineIdleProbeBackoff(t *testing.T) {
 		t.Fatalf("uncovered offline session did not sync immediately: reads %d -> %d", beforePartial, got)
 	}
 	partialAfter, err := st.ConversationHistory(t.Context(), "server", partialSess.SessionID)
-	if err != nil || partialAfter == nil || partialAfter.TailSeq == nil || !conversationlog.Covers(partialAfter.Coverage, 0, *partialAfter.TailSeq) {
+	if err != nil || partialAfter == nil || partialAfter.TailSeq == nil || !logread.Covers(partialAfter.Coverage, 0, *partialAfter.TailSeq) {
 		t.Fatalf("uncovered offline session was not fully backfilled: %+v %v", partialAfter, err)
 	}
 }
@@ -715,11 +716,11 @@ func (m *deadlineHistoryStore) PutConversationPage(ctx context.Context, page db.
 	return nil
 }
 
-func (m *deadlineHistoryStore) ConversationItems(ctx context.Context, _, _, _ string, _, _, _ int, _ bool) ([]conversationlog.Item, error) {
+func (m *deadlineHistoryStore) ConversationItems(ctx context.Context, _, _, _ string, _, _, _ int, _ bool) ([]logwire.Item, error) {
 	return nil, ctx.Err()
 }
 
-func (m *deadlineHistoryStore) ConversationItem(ctx context.Context, _, _, _, _ string) (*conversationlog.Item, error) {
+func (m *deadlineHistoryStore) ConversationItem(ctx context.Context, _, _, _, _ string) (*logwire.Item, error) {
 	return nil, ctx.Err()
 }
 
@@ -1040,7 +1041,7 @@ type stalledItemsStore struct {
 	stalled int
 }
 
-func (st *stalledItemsStore) ConversationItems(ctx context.Context, _, _, _ string, _, _, _ int, _ bool) ([]conversationlog.Item, error) {
+func (st *stalledItemsStore) ConversationItems(ctx context.Context, _, _, _ string, _, _, _ int, _ bool) ([]logwire.Item, error) {
 	st.mu.Lock()
 	st.stalled++
 	st.mu.Unlock()

@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logread"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -20,7 +21,7 @@ var ErrConversationHistoryChanged = errors.New("conversation history changed dur
 type ConversationHistory struct {
 	MachineID, SessionID, History string
 	Revision                      int64
-	Coverage                      []conversationlog.Range
+	Coverage                      []logwire.Range
 	TailSeq                       *int
 	Summary                       string
 	SummaryKnown                  bool
@@ -76,7 +77,7 @@ func prepareConversationPageRows(p ConversationPage) ([]preparedConversationItem
 		if it.Seq <= p.FromSeq || it.Seq > p.ThroughSeq || it.Fold != nil {
 			return nil, false, errors.New("conversation page contains an out-of-range or folded item")
 		}
-		row, err := conversationlog.Bound(it)
+		row, err := logread.Bound(it)
 		if err != nil {
 			return nil, false, err
 		}
@@ -144,7 +145,7 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 		if old != p.ExpectedHistory {
 			return ErrConversationHistoryChanged
 		}
-		var ranges []conversationlog.Range
+		var ranges []logwire.Range
 		if err := json.Unmarshal(coverage, &ranges); err != nil {
 			return err
 		}
@@ -166,7 +167,7 @@ func (d *DB) PutConversationPage(ctx context.Context, p ConversationPage) error 
 				return err
 			}
 		}
-		ranges = conversationlog.MergeRanges(ranges, conversationlog.Range{From: p.FromSeq, Through: p.ThroughSeq})
+		ranges = logread.MergeRanges(ranges, logwire.Range{From: p.FromSeq, Through: p.ThroughSeq})
 		if len(ranges) > 128 {
 			return errors.New("too many disjoint conversation ranges; synchronize the missing prefix")
 		}
@@ -257,12 +258,12 @@ func conversationItemsQuery(newest bool) string {
 
 // ConversationItems returns bounded ordered rows of the expected generation.
 // A changed generation is an error, never a mixture of old and new items.
-func (d *DB) ConversationItems(ctx context.Context, machine, session, history string, after, through, limit int, newest bool) ([]conversationlog.Item, error) {
+func (d *DB) ConversationItems(ctx context.Context, machine, session, history string, after, through, limit int, newest bool) ([]logwire.Item, error) {
 	if limit <= 0 || limit > 10000 {
 		return nil, errors.New("conversation item limit must be between 1 and 10000")
 	}
 	query := conversationItemsQuery(newest)
-	var out []conversationlog.Item
+	var out []logwire.Item
 	err := d.readConversationHistory(ctx, machine, session, history, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, query, machine, session, history, after, through, limit)
 		if err != nil {
@@ -270,7 +271,7 @@ func (d *DB) ConversationItems(ctx context.Context, machine, session, history st
 		}
 		defer rows.Close()
 		for rows.Next() {
-			row, err := scanConversationItem(rows)
+			row, err := logread.ScanItem(rows)
 			if err != nil {
 				return err
 			}
@@ -292,39 +293,6 @@ func (d *DB) readConversationHistory(ctx context.Context, machine, session, hist
 		}
 		return read(tx)
 	})
-}
-
-func scanConversationItem(rows pgx.Rows) (conversationlog.Item, error) {
-	var row conversationlog.Item
-	var raw []byte
-	if err := rows.Scan(&raw, &row.Complete, &row.SourceBytes); err != nil {
-		return row, err
-	}
-	err := json.Unmarshal(raw, &row.Item)
-	return row, err
-}
-
-// UserInputRowSafe reports whether a stored row retains the fields needed for input positions. Plain
-// metadata can omit answer text, while highlights also inspect legacy supervision.
-func UserInputRowSafe(row conversationlog.Item, plainMetadata bool) bool {
-	if row.Item.Fold != nil {
-		return false
-	}
-	if row.Complete {
-		return true
-	}
-	it := row.Item
-	lazyImageOnly := it.Kind == proto.KindImage && it.FullSize == 0 && row.SourceBytes <= conversationlog.MaxItemBytes
-	if it.Role == "user" && (it.Kind == proto.KindText || it.Kind == proto.KindImage) && it.ToolUseID == "" {
-		return lazyImageOnly
-	}
-	if plainMetadata {
-		return true
-	}
-	if it.Role == "assistant" && it.Kind == proto.KindText && it.ToolUseID == "" {
-		return false
-	}
-	return true
 }
 
 // conversationHighlightsQuery selects candidates for the compact timeline, in source order.
@@ -363,24 +331,15 @@ func (d *DB) ConversationHighlights(ctx context.Context, machine, session, histo
 	for i, tool := range tools {
 		patterns[i] = "%" + tool
 	}
-	index := transcript.NewCompactHighlightIndex(pending, starred)
+	var index *transcript.CompactHighlightIndex
 	err := d.readConversationHistory(ctx, machine, session, history, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, conversationHighlightsQuery, machine, session, through, patterns, pending, starred)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			row, err := scanConversationItem(rows)
-			if err != nil {
-				return err
-			}
-			if !UserInputRowSafe(row, false) {
-				return errors.New("incomplete highlight data")
-			}
-			index.Add([]proto.Item{row.Item})
-		}
-		return rows.Err()
+		index, err = logread.Highlights(rows, pending, starred)
+		return err
 	})
 	if err != nil {
 		return proto.UserInputIndex{}, err
@@ -392,14 +351,14 @@ func (d *DB) ConversationHighlights(ctx context.Context, machine, session, histo
 // in (after, through] whose stored JSON payload contains needle, ordered newest-first.
 // It scans conversation_items_sequence backwards without a join so Postgres cannot pick a
 // nested-loop semi-join when table statistics lag behind a new or busy conversation.
-func (d *DB) ConversationItemsContaining(ctx context.Context, machine, session, history string, after, through int, needle []byte, limit int) ([]conversationlog.Item, error) {
+func (d *DB) ConversationItemsContaining(ctx context.Context, machine, session, history string, after, through int, needle []byte, limit int) ([]logwire.Item, error) {
 	if limit <= 0 || limit > 1000 {
 		return nil, errors.New("conversation item search limit must be between 1 and 1000")
 	}
 	if len(needle) == 0 || through <= after {
 		return nil, nil
 	}
-	var out []conversationlog.Item
+	var out []logwire.Item
 	err := d.readConversationHistory(ctx, machine, session, history, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT payload,complete,source_bytes FROM conversation_items
 			WHERE machine_id=$1 AND session_id=$2 AND seq>$3 AND seq<=$4 AND position($5::bytea in payload)>0
@@ -410,7 +369,7 @@ func (d *DB) ConversationItemsContaining(ctx context.Context, machine, session, 
 		}
 		defer rows.Close()
 		for rows.Next() {
-			row, err := scanConversationItem(rows)
+			row, err := logread.ScanItem(rows)
 			if err != nil {
 				return err
 			}
@@ -432,7 +391,7 @@ func dropConversationHistoryTx(ctx context.Context, tx pgx.Tx, machine, session 
 // PutConversationSummary checkpoints the source engine's compaction result, without
 // calling a model. Both generation and revision must still match the source read.
 func (d *DB) PutConversationSummary(ctx context.Context, machine, session, history string, revision int64, summary string) error {
-	if len(summary) > conversationlog.MaxItemBytes {
+	if len(summary) > logwire.MaxItemBytes {
 		return errors.New("conversation summary exceeds item limit")
 	}
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
@@ -488,8 +447,8 @@ func (d *DB) ConversationItemMeta(ctx context.Context, machine, session, history
 	return out, rows.Err()
 }
 
-func (d *DB) ConversationItem(ctx context.Context, machine, session, history, id string) (*conversationlog.Item, error) {
-	var row conversationlog.Item
+func (d *DB) ConversationItem(ctx context.Context, machine, session, history, id string) (*logwire.Item, error) {
+	var row logwire.Item
 	var raw []byte
 	err := d.pool.QueryRow(ctx, `SELECT i.payload,i.complete,i.source_bytes FROM conversation_items i
 		JOIN conversation_histories h USING(machine_id,session_id)

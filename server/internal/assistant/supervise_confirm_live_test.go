@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -119,7 +119,7 @@ func TestDirectSupervisionConfirmBypassesStaleHistoryCache(t *testing.T) {
 			Epoch:     2,
 			History:   "logical-h2",
 			Revision:  50,
-			Segments:  []conversationlog.Segment{retired, active},
+			Segments:  []logwire.Segment{retired, active},
 		}
 		store := newLogicalHistoryMemStore(logicalConv)
 		s, f := newQuietServiceOn(t, store)

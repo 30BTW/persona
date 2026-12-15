@@ -23,7 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -54,7 +54,7 @@ type Host interface {
 	// IsStopping says whether the assistant is shutting down.
 	IsStopping() bool
 	// IsZeroTurnPreparedSegment says whether seg is a segment a switch prepared that has taken no model turn yet.
-	IsZeroTurnPreparedSegment(ctx context.Context, c *db.LogicalConversation, seg conversationlog.Segment) bool
+	IsZeroTurnPreparedSegment(ctx context.Context, c *db.LogicalConversation, seg logwire.Segment) bool
 	// LogicalHistory is the logical history, whose physical call reads a segment's items from its machine.
 	LogicalHistory() *logicalhistory.Component
 	// MainAutoCompact is the main conversation's automatic compaction book: whether one runs, and when its last input

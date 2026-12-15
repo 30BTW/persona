@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -23,7 +23,7 @@ func newClearPreflightFixture(t *testing.T, row proto.Session, turnState map[str
 					MachineID: "server",
 					SessionID: "lead-chat",
 					Epoch:     1,
-					Segments: []conversationlog.Segment{
+					Segments: []logwire.Segment{
 						reloadSegment("seg-1", 1, "lead-chat", "agy", "agy", "active"),
 					},
 				},

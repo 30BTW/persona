@@ -15,7 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -310,7 +310,7 @@ func TestLogicalSwitchNonTimeoutRejectedNoticesAreIdempotent(t *testing.T) {
 			MachineID: "server",
 			SessionID: "fresh-chat",
 			Epoch:     1,
-			Segments:  []conversationlog.Segment{reloadSegment("seg-1", 1, "fresh-chat", "claude", "sub", "active")},
+			Segments:  []logwire.Segment{reloadSegment("seg-1", 1, "fresh-chat", "claude", "sub", "active")},
 			Switch:    op,
 		}
 		st.convs[[2]string{"server", "fresh-chat"}] = c
@@ -455,7 +455,7 @@ func TestLogicalSwitchNonTimeoutRejectedNoticesAreIdempotent(t *testing.T) {
 			MachineID: "server",
 			SessionID: "fresh-chat",
 			Epoch:     2,
-			Segments: []conversationlog.Segment{
+			Segments: []logwire.Segment{
 				reloadSegment("seg-1", 1, "fresh-chat", "claude", "sub", "retired"),
 				reloadSegment("seg-2", 2, "prepared-chat-1", "codex", "fallback", "active"),
 			},
@@ -520,7 +520,7 @@ func TestLogicalSwitchNonTimeoutRejectedNoticesAreIdempotent(t *testing.T) {
 			MachineID: "server",
 			SessionID: "fresh-chat",
 			Epoch:     2,
-			Segments: []conversationlog.Segment{
+			Segments: []logwire.Segment{
 				reloadSegment("seg-1", 1, "fresh-chat", "claude", "sub", "retired"),
 				active,
 			},

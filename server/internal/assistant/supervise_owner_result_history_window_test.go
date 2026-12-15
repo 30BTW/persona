@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -29,7 +29,7 @@ func newCountingOwnerResultStore() *countingOwnerResultStore {
 	return &countingOwnerResultStore{ownerResultDurableStore: newOwnerResultDurableStore()}
 }
 
-func (s *countingOwnerResultStore) ConversationItems(ctx context.Context, machine, sid, history string, from, through, limit int, newest bool) ([]conversationlog.Item, error) {
+func (s *countingOwnerResultStore) ConversationItems(ctx context.Context, machine, sid, history string, from, through, limit int, newest bool) ([]logwire.Item, error) {
 	s.itemCalls.Add(1)
 	return s.ownerResultDurableStore.ConversationItems(ctx, machine, sid, history, from, through, limit, newest)
 }
@@ -193,7 +193,7 @@ func TestOwnerResultHistoryOlderThan32TurnsLogicalRetiredSegment(t *testing.T) {
 			frozenEnd := seq - 1
 			retired.FrozenEnd = &frozenEnd
 			active.Offset = frozenEnd
-			conv.Segments = []conversationlog.Segment{retired, active}
+			conv.Segments = []logwire.Segment{retired, active}
 
 			activeItems, activeSeq := appendFillerTurns(nil, 1, after.Add(time.Minute), 40, "act")
 			f.setSessions("server",
@@ -251,7 +251,7 @@ func TestOwnerResultHistoryOlderThan32TurnsLogicalRetiredSegment(t *testing.T) {
 		frozenEnd := seq - 1
 		retired.FrozenEnd = &frozenEnd
 		active.Offset = frozenEnd
-		conv.Segments = []conversationlog.Segment{retired, active}
+		conv.Segments = []logwire.Segment{retired, active}
 
 		// Persist ONLY the retired frozen segment in durable DB; active segment lives only on the node.
 		activeItems, _ := appendFillerTurns(nil, 1, after.Add(time.Minute), 40, "act-live")
@@ -579,7 +579,7 @@ func TestOwnerResultHistoryOlderThan32TurnsRefusalInvariants(t *testing.T) {
 		frozenEnd := seq - 1
 		retired.FrozenEnd = &frozenEnd
 		active.Offset = frozenEnd
-		conv.Segments = []conversationlog.Segment{retired, active}
+		conv.Segments = []logwire.Segment{retired, active}
 
 		activeItems, activeSeq := appendFillerTurns(nil, 1, after.Add(time.Minute), 40, "act")
 		f.setSessions("server",

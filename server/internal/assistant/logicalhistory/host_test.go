@@ -11,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -82,7 +82,7 @@ func (fakeHost) SupersedeQuotes(context.Context, string, []string) {}
 
 func (fakeHost) Supervises(context.Context, string) bool { return false }
 
-func (fakeHost) UnwrittenSegmentReadable(context.Context, *db.LogicalConversation, conversationlog.Segment) bool {
+func (fakeHost) UnwrittenSegmentReadable(context.Context, *db.LogicalConversation, logwire.Segment) bool {
 	return false
 }
 

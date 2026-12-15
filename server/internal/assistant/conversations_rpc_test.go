@@ -12,7 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -257,7 +257,7 @@ func TestExtensionConversationsAndMessagesHidePrivateSegments(t *testing.T) {
 	second.Offset, second.SourceHistory = 1, "history-segment-two"
 	var c db.LogicalConversation
 	c.MachineID, c.SessionID, c.Epoch, c.History = "server", "root-chat", 1, "logical:test"
-	c.Segments = []conversationlog.Segment{first, second}
+	c.Segments = []logwire.Segment{first, second}
 	st := &memLogicalStore{Store: s.store(), convs: map[[2]string]*db.LogicalConversation{
 		{"server", "root-chat"}: &c,
 	}}

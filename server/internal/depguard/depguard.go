@@ -37,8 +37,8 @@ var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hub/clientop"
 // modelretry is the classification of a model failure's text (temporary, permanent, an upstream 5xx, an exhausted
 // account) and the retry delays: pure functions, no store, route, process or model call. transcript uses the
 // classification to mark a turn's upstream errors (#13465).
-// conversationlog bounds normalized item DTOs and merges source-position ranges;
-// it owns no store, route, process or model call. The shared database uses these types. larksyncwire is the Lark
+// conversationlog merges coverage and projects cursors. Its logwire records and logread reader let the shared
+// database store bounded items and read them in a caller-owned snapshot. larksyncwire is the Lark
 // sync's types and dedup rules (Decide, MergeSources): pure values, no store, route or network call; the shared
 // database's sync tables use them. modapi is the stdlib-only module contract shared by prompts, hub and manager
 // without pulling in any manager business package. wireids holds generated stdlib-free contract wire ID types shared
@@ -62,7 +62,8 @@ var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hub/clientop"
 // well-formedness checks every store runs): the shared database's NodeGraphStore uses it, and the graph kernel
 // (internal/nodegraph, application) stays out of the hub.
 var Shared = []string{"internal/acceptloop", "internal/agentviewwire", "internal/aiwire", "internal/apierr", "internal/approval", "internal/assistantwire",
-	"internal/bus", "internal/buswire", "internal/changelogwire", "internal/channel", "internal/clitext", "internal/compat", "internal/connectorwire", "internal/conversationlog", "internal/cronrule", "internal/db",
+	"internal/bus", "internal/buswire", "internal/changelogwire", "internal/channel", "internal/clitext", "internal/compat", "internal/connectorwire", "internal/conversationlog",
+	"internal/conversationlog/logread", "internal/conversationlog/logwire", "internal/cronrule", "internal/db",
 	"internal/devicewire", "internal/dialogwire", "internal/errreport", "internal/extwire", "internal/i18n",
 	"internal/identity", "internal/kbwire", "internal/larksyncwire", "internal/lazyre", "internal/link", "internal/linkwire", "internal/mailwire", "internal/managerconf", "internal/memtrim", "internal/modapi", "internal/modelretry", "internal/netaddr",
 	"internal/netproxy", "internal/nodegraphwire", "internal/nodeproto", "internal/operations/backup", "internal/osproc", "internal/pgdocker", "internal/preview", "internal/procinfo", "internal/procs", "internal/prompts",

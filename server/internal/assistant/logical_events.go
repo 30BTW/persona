@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
+	"github.com/nwverse/persona/server/internal/conversationlog/logread"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -149,8 +150,8 @@ func (s *Service) NodeEvent(machine, event string, raw json.RawMessage) bool {
 		}
 		if !histguard.ProjectItemsPayload(p, page.Items, page.FromSeq, page.ToSeq, page.CommittedToSeq, a.Offset, c.History, c.ClearFloorSeq,
 			func(it proto.Item) (proto.Item, bool, error) {
-				return a.Project(it, c.MachineID, c.SessionID, c.History)
-			}, a.Span) {
+				return logread.Project(a, it, c.MachineID, c.SessionID, c.History)
+			}, func(from, to int) (int, int, error) { return logread.Span(a, from, to) }) {
 			return false
 		}
 	}

@@ -9,7 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -143,7 +143,7 @@ func (h logicalHistoryHost) Supervises(ctx context.Context, id string) bool {
 	return h.s.supervises(ctx, id)
 }
 
-func (h logicalHistoryHost) UnwrittenSegmentReadable(ctx context.Context, c *db.LogicalConversation, seg conversationlog.Segment) bool {
+func (h logicalHistoryHost) UnwrittenSegmentReadable(ctx context.Context, c *db.LogicalConversation, seg logwire.Segment) bool {
 	return h.s.isUnwrittenSegmentReadable(ctx, c, seg)
 }
 
@@ -154,7 +154,7 @@ func (h logicalHistoryHost) UnwrittenSegmentReadable(ctx context.Context, c *db.
 // component would add a root test line. physicalHistoryCall, logicalHistoryPage and logicalFullItem serve the topics
 // component's adapter (topics_wire.go), and logicalPageLimit, a one-line copy over histguard's, the root's topics
 // test (conversation_topics_test.go), until those files are next edited.
-func visibleSegments(c *db.LogicalConversation) []conversationlog.Segment {
+func visibleSegments(c *db.LogicalConversation) []logwire.Segment {
 	return logicalhistory.VisibleSegments(c)
 }
 func (s *Service) physicalHistoryCall(ctx context.Context, machine, method string, p any, out any) error {

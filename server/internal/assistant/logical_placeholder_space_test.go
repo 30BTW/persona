@@ -12,7 +12,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -23,7 +23,7 @@ func switchedLogical(machine, rootID, activeSegID string) db.LogicalConversation
 		SessionID: rootID,
 		Epoch:     2,
 		Revision:  200,
-		Segments: []conversationlog.Segment{
+		Segments: []logwire.Segment{
 			placeholderSegment("seg-1", 1, machine, rootID, "claude", "retired"),
 			placeholderSegment("seg-2", 2, machine, activeSegID, "codex", "active"),
 		},

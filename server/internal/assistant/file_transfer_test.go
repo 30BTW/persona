@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -104,7 +104,7 @@ func TestFileTransferLogicalConversationNodeRequest(t *testing.T) {
 	ft.d.machines["mac"].name = "Workstation"
 	conv := db.LogicalConversation{
 		MachineID: "retired-root", SessionID: "logical-chat", Epoch: 2, History: "logical:1",
-		Segments: []conversationlog.Segment{
+		Segments: []logwire.Segment{
 			placeholderSegment("seg-1", 1, "retired-root", "logical-chat", "", "retired"),
 			placeholderSegment("seg-2", 2, "mac", "active-seg", "", "active"),
 		},

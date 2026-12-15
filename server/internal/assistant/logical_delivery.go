@@ -8,7 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -33,7 +33,7 @@ func (s *Service) logicalBlockedInput(ctx context.Context, st logicalSwitchStore
 	return input
 }
 
-func (s *Service) reconcileLogicalInput(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, active conversationlog.Segment, input db.ConversationInput) error {
+func (s *Service) reconcileLogicalInput(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, active logwire.Segment, input db.ConversationInput) error {
 	delivery, ok := st.(logicalDeliveryStore)
 	if !ok {
 		return logicalRefusal(ctx, "unavailable")

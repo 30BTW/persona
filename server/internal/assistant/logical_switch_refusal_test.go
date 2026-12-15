@@ -14,7 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/conversationlog"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -35,7 +35,7 @@ func switchRaceFixture(t *testing.T, op *db.ConversationSwitch) (*Service, *fake
 	seg.Launcher, seg.SourceHistory = "fake-source", "h-switch-1"
 	st := newLogicalHistoryMemStore(db.LogicalConversation{
 		MachineID: "server", SessionID: "switch-chat", Epoch: 1, History: "logical-switch", Revision: 1,
-		Segments: []conversationlog.Segment{seg}, Switch: op,
+		Segments: []logwire.Segment{seg}, Switch: op,
 	})
 	race := &switchRace{}
 	st.epochRace = func() error {
