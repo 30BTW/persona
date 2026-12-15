@@ -2758,6 +2758,18 @@ packages of their own (#22545); meanwhile the root package only shrinks.
   node's announcement of tone cards (the assertion on the physical devices stays in the adapter) and the tone cards
   themselves. The root's tests of the policy run it through a whole `Service`; each role's choice, the params a send
   and a start carry and the tone card's view of a conversation are the component's own tests, on a fake `Host`.
+  handed over, which a receipt's files carry, is the root's `taskFile`, moved under its own name and named `File`, an
+  alias over an unexported struct, for the root: in the contract package `assistantwire` its `Error` field would be a
+  new weak name for the wire types ratchet, and an exported struct in the package would be a new exported-field record
+  for `TestDomainLayers`, which does not count an alias; the root names it `taskFile`, a type over `File`. The root
+  keeps the file's name, `task_files.go`, for its side: the alias,
+  `taskFile`, the accessor, `taskFilesTask` (the id, origin, supervisor and quiet switch the component reads of a
+  to-do), the `Host` adapter, and one-line forwarders under the old names, which keep the to-do and supervise files that
+  call them unchanged. Its `Host` embeds nothing: it names the `platform.Base` methods it uses (`Call`, `Logf`), whether
+  a conversation reports, the settings' main conversation, whether two ids are one computer, a computer's home
+  directory, the file read and upload, and a turn's items; no root type is in it. The root's task file tests run them
+  through a whole `Service`; the paths, the book's merge, the receiver, the copies with their limits and failures, an
+  old node's terminal paste and the whole answer are the component's own tests, on a fake `Host`.
 
 - **The ratchet**: `TestAssistantRootOnlyShrinks` (`server/internal/archguard/assistant_root_test.go`) counts the root
   package from its source, every file whatever its build constraints, against

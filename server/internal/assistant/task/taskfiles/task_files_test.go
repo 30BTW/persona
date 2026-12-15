@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -206,19 +205,19 @@ func TestPaths(t *testing.T) {
 func TestLocalAndPrompt(t *testing.T) {
 	long := strings.Repeat("x", 200)
 	for _, tc := range []struct {
-		f      assistantwire.TaskFile
+		f      File
 		local  string
 		prompt prompts.TaskFile
 	}{
-		{assistantwire.TaskFile{Name: "manual.md", Path: "/home/me/manual.md", Local: "/x/manual.md", Size: 9},
+		{File{Name: "manual.md", Path: "/home/me/manual.md", Local: "/x/manual.md", Size: 9},
 			"/x/manual.md", prompts.TaskFile{Name: "manual.md", Path: "/x/manual.md"}},
-		{assistantwire.TaskFile{Name: "a.md", Path: "/home/me/a.md"},
+		{File{Name: "a.md", Path: "/home/me/a.md"},
 			"/home/me/a.md", prompts.TaskFile{Name: "a.md", Path: "/home/me/a.md"}},
-		{assistantwire.TaskFile{Name: "b.zip", Path: "/home/me/b.zip", Error: "over 100 MB"},
+		{File{Name: "b.zip", Path: "/home/me/b.zip", Error: "over 100 MB"},
 			"/home/me/b.zip", prompts.TaskFile{Name: "b.zip", Path: "/home/me/b.zip", Error: "over 100 MB"}},
-		{assistantwire.TaskFile{Name: "c.md", Path: "/home/me/c.md", Local: "/x/c.md", Error: "an earlier try"},
+		{File{Name: "c.md", Path: "/home/me/c.md", Local: "/x/c.md", Error: "an earlier try"},
 			"/x/c.md", prompts.TaskFile{Name: "c.md", Path: "/x/c.md"}},
-		{assistantwire.TaskFile{Name: "d.md", Path: "/home/me/d.md", Error: long},
+		{File{Name: "d.md", Path: "/home/me/d.md", Error: long},
 			"/home/me/d.md", prompts.TaskFile{Name: "d.md", Path: "/home/me/d.md", Error: textfmt.Clip(long, 160)}},
 	} {
 		same(t, "local of "+tc.f.Name, Local(tc.f), tc.local)
@@ -227,31 +226,31 @@ func TestLocalAndPrompt(t *testing.T) {
 	if got := textfmt.Clip(long, 160); got == long {
 		t.Fatalf("a 200-rune error is not clipped: %q", got)
 	}
-	files := []assistantwire.TaskFile{{Name: "b", Path: "/b", Error: "gone"}, {Name: "a", Path: "/a", Local: "/x/a"}}
+	files := []File{{Name: "b", Path: "/b", Error: "gone"}, {Name: "a", Path: "/a", Local: "/x/a"}}
 	same(t, "prompts", Prompts(files), []prompts.TaskFile{{Name: "b", Path: "/b", Error: "gone"}, {Name: "a", Path: "/x/a"}})
 	same(t, "prompts of none", Prompts(nil), []prompts.TaskFile{})
 }
 
 func TestBookKeepsWhatEachTaskHandedOver(t *testing.T) {
 	var b Book
-	same(t, "an unknown task", b.Now("t"), []assistantwire.TaskFile(nil))
-	same(t, "a keep without a task", b.Keep("", []assistantwire.TaskFile{{Name: "a", Path: "/a"}}), []assistantwire.TaskFile(nil))
-	same(t, "after a keep without a task", b.Now(""), []assistantwire.TaskFile(nil))
+	same(t, "an unknown task", b.Now("t"), []File(nil))
+	same(t, "a keep without a task", b.Keep("", []File{{Name: "a", Path: "/a"}}), []File(nil))
+	same(t, "after a keep without a task", b.Now(""), []File(nil))
 
-	got := b.Keep("t", []assistantwire.TaskFile{{Name: "a", Path: "/a", Error: "no node"}, {Name: "b", Path: "/b", Local: "/x/b"}})
-	want := []assistantwire.TaskFile{{Name: "a", Path: "/a", Error: "no node"}, {Name: "b", Path: "/b", Local: "/x/b"}}
+	got := b.Keep("t", []File{{Name: "a", Path: "/a", Error: "no node"}, {Name: "b", Path: "/b", Local: "/x/b"}})
+	want := []File{{Name: "a", Path: "/a", Error: "no node"}, {Name: "b", Path: "/b", Local: "/x/b"}}
 	same(t, "first keep", got, want)
 
 	// A copy replaces a failed entry, a failure never replaces a copy, and a new path comes last.
-	got = b.Keep("t", []assistantwire.TaskFile{{Name: "a2", Path: "/a", Local: "/x/a", Size: 3}, {Name: "b", Path: "/b", Error: "gone"},
+	got = b.Keep("t", []File{{Name: "a2", Path: "/a", Local: "/x/a", Size: 3}, {Name: "b", Path: "/b", Error: "gone"},
 		{Name: "d", Path: "/d"}})
-	want = []assistantwire.TaskFile{{Name: "a2", Path: "/a", Local: "/x/a", Size: 3}, {Name: "b", Path: "/b", Local: "/x/b"},
+	want = []File{{Name: "a2", Path: "/a", Local: "/x/a", Size: 3}, {Name: "b", Path: "/b", Local: "/x/b"},
 		{Name: "d", Path: "/d"}}
 	same(t, "second keep", got, want)
 
 	// A later copy replaces an earlier one, and a failure replaces an entry that has no copy.
-	got = b.Keep("t", []assistantwire.TaskFile{{Name: "b", Path: "/b", Local: "/x/b2"}, {Name: "d", Path: "/d", Error: "over"}})
-	want = []assistantwire.TaskFile{{Name: "a2", Path: "/a", Local: "/x/a", Size: 3}, {Name: "b", Path: "/b", Local: "/x/b2"},
+	got = b.Keep("t", []File{{Name: "b", Path: "/b", Local: "/x/b2"}, {Name: "d", Path: "/d", Error: "over"}})
+	want = []File{{Name: "a2", Path: "/a", Local: "/x/a", Size: 3}, {Name: "b", Path: "/b", Local: "/x/b2"},
 		{Name: "d", Path: "/d", Error: "over"}}
 	same(t, "third keep", got, want)
 
@@ -262,7 +261,7 @@ func TestBookKeepsWhatEachTaskHandedOver(t *testing.T) {
 	got[0].Name = "changed"
 	b.Now("t")[1].Name = "changed"
 	same(t, "after the answers changed", b.Now("t"), want)
-	same(t, "another task", b.Now("u"), []assistantwire.TaskFile(nil))
+	same(t, "another task", b.Now("u"), []File(nil))
 }
 
 // The one book is kept and read by every task's turn that ends, each on its own goroutine. A keep or a read without the
@@ -274,20 +273,20 @@ func TestBookIsSharedByTurnsThatEndAtOnce(t *testing.T) {
 		wg.Go(func() {
 			p := fmt.Sprintf("/f%02d", i)
 			for range 200 {
-				b.Keep(fmt.Sprintf("t%d", i%2), []assistantwire.TaskFile{{Name: p, Path: p}})
+				b.Keep(fmt.Sprintf("t%d", i%2), []File{{Name: p, Path: p}})
 				b.Now(fmt.Sprintf("t%d", i%2))
 			}
 		})
 	}
 	wg.Wait()
 	for task := range 2 {
-		var want []assistantwire.TaskFile
+		var want []File
 		for i := task; i < 16; i += 2 {
 			p := fmt.Sprintf("/f%02d", i)
-			want = append(want, assistantwire.TaskFile{Name: p, Path: p})
+			want = append(want, File{Name: p, Path: p})
 		}
 		got := b.Now(fmt.Sprintf("t%d", task))
-		slices.SortFunc(got, func(x, y assistantwire.TaskFile) int { return strings.Compare(x.Path, y.Path) })
+		slices.SortFunc(got, func(x, y File) int { return strings.Compare(x.Path, y.Path) })
 		same(t, fmt.Sprintf("files of t%d", task), got, want)
 	}
 }
@@ -331,7 +330,7 @@ func TestDeliverCopiesWhatTheReplyNames(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	got := tf.Deliver(ctx, task, "box", "server", "Here:\nfile: ~/a.md\nfile: /abs/b.png\n")
-	want := []assistantwire.TaskFile{
+	want := []File{
 		{Name: "n-a.md", Path: "~/a.md", Local: "/up/file/n-a.md", Size: int64(len(a))},
 		{Name: "n-b.png", Path: "/abs/b.png", Local: "/up/file/n-b.png", Size: int64(len(b))},
 	}
@@ -344,7 +343,7 @@ func TestDeliverCopiesWhatTheReplyNames(t *testing.T) {
 
 	// A later turn that names a file again does not copy it again, and answers everything handed over so far.
 	got = tf.Deliver(t.Context(), task, "box", "server", "file: /abs/b.png\nfile: /abs/c.md\n")
-	want = append(want, assistantwire.TaskFile{Name: "n-c.md", Path: "/abs/c.md", Local: "/up/file/n-c.md", Size: 1})
+	want = append(want, File{Name: "n-c.md", Path: "/abs/c.md", Local: "/up/file/n-c.md", Size: 1})
 	same(t, "files of the second turn", got, want)
 	ops = []op{{Kind: "same", Args: []string{"box", "server"}}, {Kind: "home", Machine: "box"}}
 	ops = append(ops, copied("box", "/abs/c.md", "server", c, "/up/file/n-c.md")...)
@@ -354,7 +353,7 @@ func TestDeliverCopiesWhatTheReplyNames(t *testing.T) {
 	same(t, "files of a turn without files", tf.Deliver(t.Context(), task, "box", "server", "All done."), want)
 	same(t, "host calls of a turn without files", h.take(), []op(nil))
 	same(t, "another task", tf.Deliver(t.Context(), NewTask("todo_2", "conv1", "", false), "box", "server", "ok"),
-		[]assistantwire.TaskFile(nil))
+		[]File(nil))
 	same(t, "host calls for another task", h.take(), []op(nil))
 }
 
@@ -374,7 +373,7 @@ func TestDeliverCopiesNothingWhereTheFilesAlreadyAre(t *testing.T) {
 				files: map[string][]byte{"box:/home/me/a.md": []byte("a")}}
 			got := New(h, &Book{}).Deliver(t.Context(), NewTask("todo_1", "conv1", "", false), tc.from, tc.to,
 				"file: ~/a.md\nfile: /tmp/b.md\n")
-			same(t, "files", got, []assistantwire.TaskFile{{Name: "a.md", Path: "~/a.md"}, {Name: "b.md", Path: "/tmp/b.md"}})
+			same(t, "files", got, []File{{Name: "a.md", Path: "~/a.md"}, {Name: "b.md", Path: "/tmp/b.md"}})
 			same(t, "host calls", h.take(), tc.ops)
 		})
 	}
@@ -390,7 +389,7 @@ func TestDeliverSaysWhyAFileDidNotCome(t *testing.T) {
 
 	// No home known: a path is read as the reply wrote it.
 	got := tf.Deliver(t.Context(), task, "box", "server", "file: /gone.md\nfile: /a.md\nfile: ~/c.md\n")
-	want := []assistantwire.TaskFile{
+	want := []File{
 		{Name: "gone.md", Path: "/gone.md", Error: "no such file: /gone.md"},
 		{Name: "a.md", Path: "/a.md", Error: "disk full"},
 		{Name: "c.md", Path: "~/c.md", Error: "no such file: ~/c.md"},
@@ -407,7 +406,7 @@ func TestDeliverSaysWhyAFileDidNotCome(t *testing.T) {
 	// A failed entry is tried again when a later turn names the file, and its copy takes the entry's place.
 	h.uploadErr = nil
 	got = tf.Deliver(t.Context(), task, "box", "server", "file: /a.md\n")
-	want[1] = assistantwire.TaskFile{Name: "n-a.md", Path: "/a.md", Local: "/up/file/n-a.md", Size: 1}
+	want[1] = File{Name: "n-a.md", Path: "/a.md", Local: "/up/file/n-a.md", Size: 1}
 	same(t, "files after a later turn", got, want)
 	same(t, "host calls of the later turn", h.take(), append([]op{{Kind: "same", Args: []string{"box", "server"}},
 		{Kind: "home", Machine: "box"}}, copied("box", "/a.md", "server", data, "/up/file/n-a.md")...))
@@ -418,7 +417,7 @@ func TestDeliverToAnOldNodePastesIntoTheTerminal(t *testing.T) {
 	h := &fakeHost{files: map[string][]byte{"box:/a.md": data},
 		uploadErr: map[string]error{proto.UploadDestFile: errors.New(`Unknown upload destination "file"`)}}
 	got := New(h, &Book{}).Deliver(t.Context(), NewTask("todo_1", "conv1", "", false), "box", "server", "file: /a.md")
-	same(t, "files", got, []assistantwire.TaskFile{{Name: "n-a.md", Path: "/a.md", Local: "/up/terminal/n-a.md", Size: 1}})
+	same(t, "files", got, []File{{Name: "n-a.md", Path: "/a.md", Local: "/up/terminal/n-a.md", Size: 1}})
 	same(t, "host calls", h.take(), []op{
 		{Kind: "same", Args: []string{"box", "server"}}, {Kind: "home", Machine: "box"},
 		{Kind: "read", Machine: "box", Args: []string{"/a.md"}, Live: true, Bound: 90 * time.Second},
@@ -435,7 +434,7 @@ func TestDeliverKeepsToTheSizeLimits(t *testing.T) {
 	got := New(h, &Book{}).Deliver(t.Context(), NewTask("todo_1", "conv1", "", false), "box", "server",
 		"file: /big\nfile: /one\nfile: /two\nfile: /three\n")
 	over := fmt.Sprintf("over %d MB", taskFilesMostBytes>>20)
-	same(t, "files", got, []assistantwire.TaskFile{
+	same(t, "files", got, []File{
 		{Name: "big", Path: "/big", Error: over},
 		{Name: "n-one", Path: "/one", Local: "/up/file/n-one", Size: taskFileMostBytes},
 		{Name: "n-two", Path: "/two", Local: "/up/file/n-two", Size: taskFileMostBytes},
@@ -457,7 +456,7 @@ func TestDeliverKeepsToTheSizeLimits(t *testing.T) {
 		nameErr: map[string]error{"n-one": errors.New("disk full")}}
 	got = New(h, &Book{}).Deliver(t.Context(), NewTask("todo_1", "conv1", "", false), "box", "server",
 		"file: /one\nfile: /two\nfile: /rest\n")
-	same(t, "files after a failed upload", got, []assistantwire.TaskFile{
+	same(t, "files after a failed upload", got, []File{
 		{Name: "one", Path: "/one", Error: "disk full"},
 		{Name: "n-two", Path: "/two", Local: "/up/file/n-two", Size: taskFileMostBytes},
 		{Name: "rest", Path: "/rest", Error: over},

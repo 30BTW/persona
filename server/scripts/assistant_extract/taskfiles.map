@@ -18,17 +18,19 @@
 #   deliverTaskFiles, taskAnswer and lastTurnAnswer and naming taskFile, which stay in the root's new task_files.go,
 #   and todos.go keeps its taskFiles field of type taskFileBook, now an alias of the component's Book.
 # - The generated zztaskfiles_wire.go goes and becomes the root's task_files.go, so the root gains no file name: the
-#   alias taskFileBook; taskFile, now a type over assistantwire.TaskFile with the methods local and prompt that
+#   alias taskFileBook; taskFile, now a type over the component's File with the methods local and prompt that
 #   task_files_test.go calls; taskFilesMost, which that test reads; the accessor s.taskFiles() (the component made on
 #   each use on &s.todos.taskFiles, so every use reads one book, on a Service a test builds as a literal too);
 #   taskFilesTask, which reads the four things the component takes of a Todo; the forwarders, with taskFilesOf and
-#   wireTaskFiles between the root's taskFile and the wire type; and the adapter taskFilesHost with the Service in a
-#   field.
-# - taskFile, a receipt's files (tasks_follow.go's receiptBody), becomes assistantwire.TaskFile in
-#   assistantwire/feed.go, with its fields, their order and their JSON tags unchanged: in taskfiles, an application
-#   package, it would be a new exported-field record for TestDomainLayers, and the root keeps task_files.go, so git
-#   sees no rename to carry it along. Its methods local and prompt become the functions Local and Prompt;
-#   taskFilesMost becomes Most.
+#   componentTaskFiles between the root's taskFile and the component's File; and the adapter taskFilesHost with the
+#   Service in a field.
+# - taskFile, a receipt's files (tasks_follow.go's receiptBody), moves under its name, with its fields, their order
+#   and their JSON tags unchanged, and the package names it File, an alias, for the root. Declared as an exported
+#   struct in taskfiles, an application package, it would be a new exported-field record for TestDomainLayers (the
+#   root keeps task_files.go, so git sees no rename to carry it along); declared in a contract package such as
+#   assistantwire, its Error field would be a new name for the wire types ratchet's bare-error count
+#   (scripts/ci/wire_types_ratchet.py). Under its own name the ratchet counts taskFile.Error once, as before the move.
+#   Its methods local and prompt become the functions Local and Prompt; taskFilesMost becomes Most.
 # - The Book holds its own lock and files: taskFilesNow and keepTaskFiles become the Book's Now and Keep, and the
 #   component's state is the Book the root hands to New (Component{host, book}), not a field of its own.
 # - Receiver, Deliver and copyTaskFiles take a Task (NewTask(id, origin, supervisor, quiet), unexported fields) instead

@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/taskfiles"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -18,25 +17,25 @@ import (
 // writes.
 type taskFileBook = taskfiles.Book
 
-// taskFile is one file a task handed over, assistantwire.TaskFile under the root's name: a receipt (tasks_follow.go), a
+// taskFile is one file a task handed over, the component's File under the root's name: a receipt (tasks_follow.go), a
 // quiet notice (quiet.go) and a task notice (supervise_events.go) carry it.
-type taskFile assistantwire.TaskFile
+type taskFile taskfiles.File
 
 // taskFilesMost is how many files one turn hands over (task_files_test.go).
 const taskFilesMost = taskfiles.Most
 
 // local is where the conversation finds f: its copy, else the original (task_files_test.go).
-func (f taskFile) local() string { return taskfiles.Local(assistantwire.TaskFile(f)) }
+func (f taskFile) local() string { return taskfiles.Local(taskfiles.File(f)) }
 
 // prompt is f as a notice or a supervision message lists it (task_files_test.go).
-func (f taskFile) prompt() prompts.TaskFile { return taskfiles.Prompt(assistantwire.TaskFile(f)) }
+func (f taskFile) prompt() prompts.TaskFile { return taskfiles.Prompt(taskfiles.File(f)) }
 
 // taskFilePaths are the files reply hands over (task_cancel_untouched.go).
 func taskFilePaths(reply string) []string { return taskfiles.Paths(reply) }
 
 // taskFilePrompts is files as a notice or a supervision message lists them (quiet.go, supervise_digest.go).
 func taskFilePrompts(files []taskFile) []prompts.TaskFile {
-	return taskfiles.Prompts(wireTaskFiles(files))
+	return taskfiles.Prompts(componentTaskFiles(files))
 }
 
 // taskFiles is the Service's task files. They hold no state but the to-do book's taskFiles field, so each use makes
@@ -60,7 +59,7 @@ func (s *Service) taskFilesNow(id string) []taskFile { return taskFilesOf(s.todo
 
 // keepTaskFiles merges files into task id's list and answers it (task_cancel_untouched_test.go).
 func (s *Service) keepTaskFiles(id string, files []taskFile) []taskFile {
-	return taskFilesOf(s.todos.taskFiles.Keep(id, wireTaskFiles(files)))
+	return taskFilesOf(s.todos.taskFiles.Keep(id, componentTaskFiles(files)))
 }
 
 // taskReceiver is the conversation told of task t's result, whose computer its files are copied to
@@ -86,7 +85,7 @@ func (s *Service) lastTurnAnswer(ctx context.Context, machine, sid string) strin
 }
 
 // taskFilesOf is files under the root's name; nil when there are none.
-func taskFilesOf(files []assistantwire.TaskFile) []taskFile {
+func taskFilesOf(files []taskfiles.File) []taskFile {
 	var out []taskFile
 	for _, f := range files {
 		out = append(out, taskFile(f))
@@ -94,11 +93,11 @@ func taskFilesOf(files []assistantwire.TaskFile) []taskFile {
 	return out
 }
 
-// wireTaskFiles is files as the component takes them; nil when there are none.
-func wireTaskFiles(files []taskFile) []assistantwire.TaskFile {
-	var out []assistantwire.TaskFile
+// componentTaskFiles is files as the component takes them; nil when there are none.
+func componentTaskFiles(files []taskFile) []taskfiles.File {
+	var out []taskfiles.File
 	for _, f := range files {
-		out = append(out, assistantwire.TaskFile(f))
+		out = append(out, taskfiles.File(f))
 	}
 	return out
 }

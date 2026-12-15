@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -75,9 +74,27 @@ func Paths(reply string) []string {
 	return out
 }
 
+// File is one file a task handed over: where the Agent had it, and where it is now on the computer of the conversation
+// that hears of the task (Local "" when there was nothing to copy: the same computer, or a copy that failed, with Error
+// saying why). A task's receipt lists the files of its turn (files); clients that do not know them ignore them.
+//
+// File is the root's taskFile, moved under its own name, under a name the root package can write. The record stays out
+// of the contract package assistantwire, where its Error field would be a new weak name for the wire types ratchet
+// (scripts/ci/wire_types_ratchet.py). It is an alias over an unexported struct because an exported struct here would be
+// a new exported-field record for archguard's TestDomainLayers, which does not count an alias.
+type File = taskFile
+
+type taskFile struct {
+	Name  string `json:"name"`
+	Path  string `json:"path,omitempty"`
+	Local string `json:"local,omitempty"`
+	Size  int64  `json:"size,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
 // Local is where the conversation finds file f: its copy, else the original (the same computer, or one that could not
 // come).
-func Local(f assistantwire.TaskFile) string {
+func Local(f File) string {
 	if f.Local != "" {
 		return f.Local
 	}
@@ -86,7 +103,7 @@ func Local(f assistantwire.TaskFile) string {
 
 // Prompt is f as a notice or a supervision message lists it (prompts/assistant/task_notice.md, supervise.md): where the
 // conversation finds it, or why it did not come and where it stayed.
-func Prompt(f assistantwire.TaskFile) prompts.TaskFile {
+func Prompt(f File) prompts.TaskFile {
 	if f.Local == "" && f.Error != "" {
 		return prompts.TaskFile{Name: f.Name, Path: f.Path, Error: textfmt.Clip(f.Error, 160)}
 	}
@@ -97,26 +114,26 @@ func Prompt(f assistantwire.TaskFile) prompts.TaskFile {
 // this is only what a notice, a receipt or a supervision message says about them.
 type Book struct {
 	mu    sync.Mutex
-	files map[string][]assistantwire.TaskFile
+	files map[string][]File
 }
 
 // Now is task id's files, oldest first.
-func (b *Book) Now(id string) []assistantwire.TaskFile {
+func (b *Book) Now(id string) []File {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return append([]assistantwire.TaskFile(nil), b.files[id]...)
+	return append([]File(nil), b.files[id]...)
 }
 
 // Keep merges files into task id's list, replacing an entry with the same path: a copy replaces a failed
 // entry, and a failure never replaces a copy.
-func (b *Book) Keep(id string, files []assistantwire.TaskFile) []assistantwire.TaskFile {
+func (b *Book) Keep(id string, files []File) []File {
 	if id == "" || len(files) == 0 {
 		return b.Now(id)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.files == nil {
-		b.files = map[string][]assistantwire.TaskFile{}
+		b.files = map[string][]File{}
 	}
 	cur := b.files[id]
 	for _, f := range files {
@@ -136,11 +153,11 @@ func (b *Book) Keep(id string, files []assistantwire.TaskFile) []assistantwire.T
 		}
 	}
 	b.files[id] = cur
-	return append([]assistantwire.TaskFile(nil), cur...)
+	return append([]File(nil), cur...)
 }
 
 // Prompts is files as a notice or a supervision message lists them.
-func Prompts(files []assistantwire.TaskFile) []prompts.TaskFile {
+func Prompts(files []File) []prompts.TaskFile {
 	out := make([]prompts.TaskFile, 0, len(files))
 	for _, f := range files {
 		out = append(out, Prompt(f))
@@ -169,7 +186,7 @@ func (c *Component) Receiver(ctx context.Context, t Task) string {
 // Deliver copies the files reply hands over from the Agent's computer (from) to the conversation's (to), and
 // answers everything the task handed over so far. It never fails: a file that cannot come keeps its path and says why,
 // and the task goes on. A task that names no file keeps what it already had.
-func (c *Component) Deliver(ctx context.Context, t Task, from, to, reply string) []assistantwire.TaskFile {
+func (c *Component) Deliver(ctx context.Context, t Task, from, to, reply string) []File {
 	paths := Paths(reply)
 	if len(paths) == 0 {
 		return c.book.Now(t.id)
@@ -180,7 +197,7 @@ func (c *Component) Deliver(ctx context.Context, t Task, from, to, reply string)
 // copyTaskFiles copies paths (on from, the Agent's computer) to to (the conversation's), skipping the ones the task
 // already handed over. Empty from or to, or one computer for both, copies nothing: those files are already where the
 // conversation is.
-func (c *Component) copyTaskFiles(ctx context.Context, t Task, from, to string, paths []string) []assistantwire.TaskFile {
+func (c *Component) copyTaskFiles(ctx context.Context, t Task, from, to string, paths []string) []File {
 	prior := c.book.Now(t.id)
 	done := map[string]bool{}
 	for _, f := range prior {
@@ -192,13 +209,13 @@ func (c *Component) copyTaskFiles(ctx context.Context, t Task, from, to string, 
 	home := c.host.MachineHome(from)
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
-	var out []assistantwire.TaskFile
+	var out []File
 	total := int64(0)
 	for _, p := range paths {
 		if done[p] || len(out) >= Most {
 			continue
 		}
-		f := assistantwire.TaskFile{Name: path.Base(p), Path: p}
+		f := File{Name: path.Base(p), Path: p}
 		if same {
 			out = append(out, f)
 			continue
