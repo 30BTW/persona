@@ -52,8 +52,11 @@ import persona.core.contracts.ArtifactsApiException
 import persona.core.contracts.api.ArtifactsApi
 import persona.core.designsystem.AppStyle
 import persona.core.designsystem.PersonaTheme
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.Locale
+import persona.core.contracts.ArtifactLimits
+import persona.core.domain.artifacts.DraftPublishOutcome
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -161,6 +164,64 @@ class PublishedPagesScreenTest {
         }
         rule.waitForIdle()
         rule.onNodeWithText("Web publishing is not configured").assertIsDisplayed()
+    }
+
+    @Test
+    fun boundedUploadReaderRejectsOversizedStreamsAndComputesLimit() {
+        val small = ByteArray(1024) { 42 }
+        val read = readBoundedBytes(ByteArrayInputStream(small), 1024L)
+        assertEquals(1024, read?.size)
+
+        val tooBig = ByteArray(1025) { 42 }
+        assertEquals(null, readBoundedBytes(ByteArrayInputStream(tooBig), 1024L))
+
+        assertEquals(DEFAULT_MAX_UPLOAD_BYTES, effectiveUploadLimitBytes(ArtifactConfig()))
+        assertEquals(5_000_000L, effectiveUploadLimitBytes(ArtifactConfig(limits = ArtifactLimits(maxSiteBytes = 5_000_000L))))
+        assertEquals(
+            HARD_MAX_UPLOAD_BYTES,
+            effectiveUploadLimitBytes(ArtifactConfig(limits = ArtifactLimits(maxSiteBytes = 999_000_000L))),
+        )
+    }
+
+    @Test
+    fun pendingDraftReviewSheetSupportsAutoUpdateOptIn() {
+        var publishedAutoUpdate: Boolean? = null
+        val detail = ArtifactDraftDetailResponse(
+            draft = ArtifactDraft(
+                draftId = "drf_opt_1",
+                title = "Live Metrics",
+                status = ArtifactDraftStatus.Pending,
+                revision = 1,
+                contentSha256 = "sha_1",
+                networkLevel = ArtifactNetworkLevel.Standard,
+                allowAutoUpdateOptIn = true,
+                sourceKind = ArtifactSourceKind.AgentSession,
+                sourceMachineName = "Workstation",
+                sourceSessionTitle = "Metrics Runner",
+            ),
+            previewUrl = "https://pages.example.com/p/opt_1/",
+        )
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                PendingDraftReviewSheet(
+                    initialDetail = detail,
+                    onOpenPreview = {},
+                    onPublish = { _, _, autoUpdate ->
+                        publishedAutoUpdate = autoUpdate
+                        DraftPublishOutcome.Published(Artifact(artifactId = "art_opt_1", title = "Live Metrics"))
+                    },
+                    onDecline = {},
+                    onPublished = {},
+                    onDeclined = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("artifact-draft-auto-update").assertIsDisplayed().performClick()
+        rule.onNodeWithText("Publish").performClick()
+        rule.waitForIdle()
+        assertEquals(true, publishedAutoUpdate)
     }
 
     @Test

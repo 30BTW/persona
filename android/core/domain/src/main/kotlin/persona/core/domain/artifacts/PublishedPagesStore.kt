@@ -90,7 +90,15 @@ class PublishedPagesStore(
             }
             val (listRes, drafts) = coroutineScope {
                 val listDeferred = async { api.listArtifacts() }
-                val draftsDeferred = async { runCatching { api.listDrafts() }.getOrDefault(emptyList()) }
+                val draftsDeferred = async {
+                    try {
+                        api.listDrafts()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: ArtifactsApiException) {
+                        emptyList()
+                    }
+                }
                 listDeferred.await() to draftsDeferred.await()
             }
             mutableState.update {
@@ -138,10 +146,14 @@ class PublishedPagesStore(
         withBusy(artifactId) { api.mintPreviewToken(artifactId).previewUrl }
 
     suspend fun fetchOwnerOpenUrl(artifact: Artifact): String = withBusy(artifact.artifactId) {
-        runCatching { api.mintOwnerSession(artifact.artifactId).claimUrl }
-            .getOrNull()
-            ?.takeIf(String::isNotBlank)
-            ?: api.getArtifactLink(artifact.artifactId).url
+        val claimUrl = try {
+            api.mintOwnerSession(artifact.artifactId).claimUrl
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: ArtifactsApiException) {
+            null
+        }
+        claimUrl?.takeIf(String::isNotBlank) ?: api.getArtifactLink(artifact.artifactId).url
     }
 
     suspend fun extendExpiry(artifact: Artifact, days: Int): Artifact = withBusy(artifact.artifactId) {
@@ -255,7 +267,13 @@ class PublishedPagesStore(
             throw cancelled
         } catch (error: ArtifactsApiException) {
             if (error.isDraftChanged) {
-                val refreshed = runCatching { api.getDraft(draft.draftId) }.getOrNull()
+                val refreshed = try {
+                    api.getDraft(draft.draftId)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: ArtifactsApiException) {
+                    null
+                }
                 if (refreshed != null) {
                     mutableState.update { state ->
                         state.copy(

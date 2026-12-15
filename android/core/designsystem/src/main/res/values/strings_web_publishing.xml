@@ -117,6 +117,7 @@
     <string name="designsystem_web_publishing_pick_file">Choose .html or .zip file</string>
     <string name="designsystem_web_publishing_replace_file">Replace file</string>
     <string name="designsystem_web_publishing_invalid_file_type">Choose a single .html file or a .zip static site archive.</string>
+    <string name="designsystem_web_publishing_file_too_large">File exceeds the maximum upload size (%1$s).</string>
     <string name="designsystem_web_publishing_field_title">Title</string>
     <string name="designsystem_web_publishing_field_title_placeholder">My published page</string>
     <string name="designsystem_web_publishing_field_summary">Summary (optional)</string>

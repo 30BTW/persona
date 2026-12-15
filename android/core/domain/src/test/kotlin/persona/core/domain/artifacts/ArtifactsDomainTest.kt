@@ -1,5 +1,6 @@
 package persona.core.domain.artifacts
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import persona.core.contracts.Artifact
 import persona.core.contracts.ArtifactConfig
@@ -32,6 +34,7 @@ import persona.core.contracts.ArtifactsApiException
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.api.ArtifactsApi
 import persona.core.contracts.api.ConnectionState
+import persona.core.contracts.api.HubCodedFailure
 import persona.core.contracts.api.HubConnection
 
 class ArtifactsDomainTest {
@@ -191,6 +194,80 @@ class ArtifactsDomainTest {
         assertTrue(store.state.value.pendingDrafts.isEmpty())
     }
 
+    @Test
+    fun originSecurityRejectsAllAlternateHubOrigins() {
+        val hubOrigins = setOf("https://hub.example.com", "https://hub-alt.example.net:8443")
+        assertFalse(
+            ArtifactOriginSecurity.isSafePreviewUrl(
+                "https://hub-alt.example.net:8443/p/tok/",
+                hubOrigins = hubOrigins,
+            ),
+        )
+        assertFalse(
+            ArtifactOriginSecurity.isSafeClaimUrl(
+                "https://hub-alt.example.net:8443/s/tok/__persona/claim?c=abc",
+                hubOrigins = hubOrigins,
+            ),
+        )
+        assertTrue(
+            ArtifactOriginSecurity.isSafePreviewUrl(
+                "https://pages.example.com/p/tok/",
+                hubOrigins = hubOrigins,
+                allowedPublishingOrigin = "https://pages.example.com",
+            ),
+        )
+    }
+
+    @Test
+    fun storePropagatesCancellationAndPairingExpiredInsteadOfSwallowing() = runBlocking {
+        val expiredFailure = object : java.io.IOException("PairingExpired"), HubCodedFailure {
+            override val status: Int = 401
+            override val code: String = "unauthorized"
+        }
+        val expiredApi = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            ownerSessionFailure = expiredFailure,
+        )
+        val store = PublishedPagesStore(expiredApi)
+        try {
+            store.fetchOwnerOpenUrl(Artifact(artifactId = "art_1", title = "Demo"))
+            fail("Expected 401 HubCodedFailure to propagate")
+        } catch (expected: java.io.IOException) {
+            assertEquals(401, (expected as? HubCodedFailure)?.status)
+        }
+
+        val cancellingOwnerApi = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            ownerSessionFailure = CancellationException("cancelled"),
+        )
+        try {
+            PublishedPagesStore(cancellingOwnerApi).fetchOwnerOpenUrl(Artifact(artifactId = "art_1", title = "Demo"))
+            fail("Expected CancellationException")
+        } catch (_: CancellationException) {
+            // Expected structured cancellation propagation.
+        }
+
+        val cancellingDraftsApi = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            listDraftsFailure = CancellationException("cancelled drafts"),
+        )
+        try {
+            PublishedPagesStore(cancellingDraftsApi).load()
+            fail("Expected CancellationException from listDrafts")
+        } catch (_: CancellationException) {
+            // Expected structured cancellation propagation.
+        }
+
+        val fallbackApi = FakeArtifactsApi(
+            config = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com"),
+            ownerSessionFailure = ArtifactsApiException("not_found", "Older hub", 404),
+        )
+        assertEquals(
+            "https://pages.example.com/s/art_1/",
+            PublishedPagesStore(fallbackApi).fetchOwnerOpenUrl(Artifact(artifactId = "art_1", title = "Demo")),
+        )
+    }
+
     private class FakeConnection : HubConnection {
         override val state = MutableStateFlow(ConnectionState.Online)
         override val events = MutableSharedFlow<ServerEvent>(extraBufferCapacity = 4)
@@ -201,6 +278,8 @@ class ArtifactsDomainTest {
     private class FakeArtifactsApi(
         private val config: ArtifactConfig = ArtifactConfig(),
         private val configFailure: Throwable? = null,
+        private val listDraftsFailure: Throwable? = null,
+        private val ownerSessionFailure: Throwable? = null,
         private val artifacts: MutableList<Artifact> = mutableListOf(),
         private val drafts: MutableList<ArtifactDraft> = mutableListOf(),
         private var failFirstPublishWithDraftChanged: Boolean = false,
@@ -256,7 +335,10 @@ class ArtifactsDomainTest {
             return updated
         }
 
-        override suspend fun listDrafts(): List<ArtifactDraft> = drafts.toList()
+        override suspend fun listDrafts(): List<ArtifactDraft> {
+            listDraftsFailure?.let { throw it }
+            return drafts.toList()
+        }
 
         override suspend fun getDraft(draftId: String): ArtifactDraftDetailResponse {
             val updated = drafts.first { it.draftId == draftId }.copy(revision = 2, contentSha256 = "sha_new")
@@ -302,10 +384,12 @@ class ArtifactsDomainTest {
             return d
         }
 
-        override suspend fun mintOwnerSession(artifactId: String): ArtifactOwnerSessionResponse =
-            ArtifactOwnerSessionResponse(
+        override suspend fun mintOwnerSession(artifactId: String): ArtifactOwnerSessionResponse {
+            ownerSessionFailure?.let { throw it }
+            return ArtifactOwnerSessionResponse(
                 publicUrl = "https://pages.example.com/s/$artifactId/",
                 claimUrl = "https://pages.example.com/s/$artifactId/__persona/claim?c=code1",
             )
+        }
     }
 }

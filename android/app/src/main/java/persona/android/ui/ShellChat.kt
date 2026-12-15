@@ -169,16 +169,30 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
     val translationPrefs = translationSettings?.prefs?.collectAsStateWithLifecycle()?.value
     // ultracode's quota line (#582) reads this chat's hub
     val ambientArtifactsHost = persona.feature.chat.LocalArtifactsChatHost.current
-    val chatArtifactsHost = remember(wiring?.artifacts, ambientArtifactsHost, navigator) {
-        val api = wiring?.artifacts
+    val currentWiring = wiring
+    val chatArtifactsHost = remember(currentWiring?.artifacts, currentWiring?.artifactsHubOrigins, currentWiring?.scope?.path, ambientArtifactsHost, navigator) {
+        val api = currentWiring?.artifacts
+        val groupScopePath = currentWiring?.scope?.path.orEmpty()
         when {
-            api != null -> persona.feature.chat.ArtifactsChatHost(
-                api = api,
-                hubOrigin = ambientArtifactsHost?.hubOrigin.orEmpty(),
-                publishingOrigin = ambientArtifactsHost?.publishingOrigin.orEmpty(),
-                onOpenPublishedPages = { navigator.navigate(PublishedPagesRoute) },
-                onOpenExternalUrl = ambientArtifactsHost?.onOpenExternalUrl,
-            )
+            api != null -> {
+                val sameHub = ambientArtifactsHost != null &&
+                    (ambientArtifactsHost.hubScopePath.isBlank() || ambientArtifactsHost.hubScopePath == groupScopePath)
+                val groupOrigins = currentWiring.artifactsHubOrigins
+                persona.feature.chat.ArtifactsChatHost(
+                    api = api,
+                    hubOrigin = if (sameHub) ambientArtifactsHost.hubOrigin else "",
+                    hubOrigins = {
+                        buildSet {
+                            addAll(groupOrigins())
+                            if (sameHub) addAll(ambientArtifactsHost.currentHubOrigins())
+                        }
+                    },
+                    hubScopePath = groupScopePath,
+                    publishingOrigin = if (sameHub) ambientArtifactsHost.publishingOrigin else "",
+                    onOpenPublishedPages = { navigator.navigate(PublishedPagesRoute) },
+                    onOpenExternalUrl = ambientArtifactsHost?.onOpenExternalUrl,
+                )
+            }
             else -> ambientArtifactsHost
         }
     }

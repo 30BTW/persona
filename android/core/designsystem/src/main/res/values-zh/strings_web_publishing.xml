@@ -117,6 +117,7 @@
     <string name="designsystem_web_publishing_pick_file">选择 .html 或 .zip 文件</string>
     <string name="designsystem_web_publishing_replace_file">更换文件</string>
     <string name="designsystem_web_publishing_invalid_file_type">请选择单个 .html 文件或静态站点 .zip 压缩包。</string>
+    <string name="designsystem_web_publishing_file_too_large">文件超过上传大小上限（%1$s）。</string>
     <string name="designsystem_web_publishing_field_title">标题</string>
     <string name="designsystem_web_publishing_field_title_placeholder">我的已发布网页</string>
     <string name="designsystem_web_publishing_field_summary">说明（可选）</string>

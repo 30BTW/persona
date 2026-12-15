@@ -117,6 +117,7 @@
     <string name="designsystem_web_publishing_pick_file">.html または .zip を選択</string>
     <string name="designsystem_web_publishing_replace_file">ファイルを変更</string>
     <string name="designsystem_web_publishing_invalid_file_type">単一の .html ファイル、または静的サイトの .zip を選択してください。</string>
+    <string name="designsystem_web_publishing_file_too_large">ファイルがアップロード上限（%1$s）を超えています。</string>
     <string name="designsystem_web_publishing_field_title">タイトル</string>
     <string name="designsystem_web_publishing_field_title_placeholder">公開ページ</string>
     <string name="designsystem_web_publishing_field_summary">概要（任意）</string>

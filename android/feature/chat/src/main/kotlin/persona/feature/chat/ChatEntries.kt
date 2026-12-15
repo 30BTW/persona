@@ -95,6 +95,8 @@ data class ChatAppBindings(
     val terminalPanes: TerminalPanes? = null,
     /** Web Publishing API scoped to this hub group's connection; null when unavailable. */
     val artifacts: ArtifactsApi? = null,
+    /** Normalized Hub origins (primary + alternates) belonging to this hub group for preview origin isolation. */
+    val artifactsHubOrigins: () -> Set<String> = { emptySet() },
 )
 
 interface ChatWiringSource {
@@ -327,16 +329,30 @@ fun ChatDestination(
     val translationPrefs = translationSettings?.prefs?.collectAsStateWithLifecycle()?.value
     val managerGroup = persona.core.designsystem.LocalManagerGroup.current
     val existingArtifactsHost = LocalArtifactsChatHost.current
-    val resolvedArtifactsHost = remember(wiring?.artifacts, existingArtifactsHost, navigator) {
-        val api = wiring?.artifacts
+    val currentWiring = wiring
+    val resolvedArtifactsHost = remember(currentWiring?.artifacts, currentWiring?.artifactsHubOrigins, currentWiring?.scope?.path, existingArtifactsHost, navigator) {
+        val api = currentWiring?.artifacts
+        val groupScopePath = currentWiring?.scope?.path.orEmpty()
         when {
-            api != null -> ArtifactsChatHost(
-                api = api,
-                hubOrigin = existingArtifactsHost?.hubOrigin.orEmpty(),
-                publishingOrigin = existingArtifactsHost?.publishingOrigin.orEmpty(),
-                onOpenPublishedPages = { navigator.navigate(persona.core.navigation.PublishedPagesRoute) },
-                onOpenExternalUrl = existingArtifactsHost?.onOpenExternalUrl,
-            )
+            api != null -> {
+                val sameHub = existingArtifactsHost != null &&
+                    (existingArtifactsHost.hubScopePath.isBlank() || existingArtifactsHost.hubScopePath == groupScopePath)
+                val groupOrigins = currentWiring.artifactsHubOrigins
+                ArtifactsChatHost(
+                    api = api,
+                    hubOrigin = if (sameHub) existingArtifactsHost.hubOrigin else "",
+                    hubOrigins = {
+                        buildSet {
+                            addAll(groupOrigins())
+                            if (sameHub) addAll(existingArtifactsHost.currentHubOrigins())
+                        }
+                    },
+                    hubScopePath = groupScopePath,
+                    publishingOrigin = if (sameHub) existingArtifactsHost.publishingOrigin else "",
+                    onOpenPublishedPages = { navigator.navigate(persona.core.navigation.PublishedPagesRoute) },
+                    onOpenExternalUrl = existingArtifactsHost?.onOpenExternalUrl,
+                )
+            }
             else -> existingArtifactsHost
         }
     }

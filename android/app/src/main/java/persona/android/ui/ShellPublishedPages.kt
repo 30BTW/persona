@@ -50,14 +50,17 @@ internal fun PublishedPagesHost(
         ArtifactsAvailabilityStore(api = api, connection = session.connection, scope = hostScope)
     }
     val availabilityState by availability.state.collectAsStateWithLifecycle()
-    val hubOrigin = remember(session.identity) {
-        session.hubAddresses().firstNotNullOfOrNull { ArtifactOriginSecurity.normalizeOrigin(it) }.orEmpty()
+    val hubOriginsProvider = remember(session) {
+        {
+            session.hubAddresses().mapNotNull { ArtifactOriginSecurity.normalizeOrigin(it) }.toSet()
+        }
     }
-    val chatHost = remember(api, hubOrigin, availabilityState.publicOrigin) {
+    val chatHost = remember(api, session.identity, hubOriginsProvider, availabilityState.publicOrigin) {
         api?.let {
             ArtifactsChatHost(
                 api = it,
-                hubOrigin = hubOrigin,
+                hubOrigins = hubOriginsProvider,
+                hubScopePath = session.identity,
                 publishingOrigin = availabilityState.publicOrigin,
             )
         }
@@ -76,12 +79,14 @@ internal fun EntryProviderScope<NavKey>.shellPublishedPagesEntry(
 ) {
     entry<PublishedPagesRoute> {
         val onBack = if (LocalIsSidebarRoot.current) null else navigator::back
-        val hubOrigin = remember(session.identity) {
-            session.hubAddresses().firstNotNullOfOrNull { ArtifactOriginSecurity.normalizeOrigin(it) }.orEmpty()
+        val hubOriginsProvider = remember(session) {
+            {
+                session.hubAddresses().mapNotNull { ArtifactOriginSecurity.normalizeOrigin(it) }.toSet()
+            }
         }
         PublishedPagesScreen(
             api = session.artifactsApi.takeUnless { session.demo != null },
-            hubOrigin = hubOrigin,
+            hubOrigins = hubOriginsProvider,
             onBack = onBack,
         )
     }

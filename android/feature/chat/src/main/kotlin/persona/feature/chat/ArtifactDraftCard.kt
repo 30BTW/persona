@@ -75,10 +75,18 @@ import persona.core.designsystem.R as DesignR
 data class ArtifactsChatHost(
     val api: ArtifactsApi,
     val hubOrigin: String = "",
+    val hubOrigins: () -> Set<String> = { emptySet() },
+    val hubScopePath: String = "",
     val publishingOrigin: String = "",
     val onOpenPublishedPages: () -> Unit = {},
     val onOpenExternalUrl: ((String) -> Unit)? = null,
-)
+) {
+    /** All normalized Hub origins known for this pairing (primary + LAN/WAN alternates). */
+    fun currentHubOrigins(): Set<String> = buildSet {
+        if (hubOrigin.isNotBlank()) add(hubOrigin)
+        addAll(hubOrigins())
+    }
+}
 
 /** Ambient Web Publishing host provided by the active Hub group's chat and shell scopes. */
 val LocalArtifactsChatHost = staticCompositionLocalOf<ArtifactsChatHost?> { null }
@@ -122,6 +130,31 @@ fun ArtifactDraftCard(
     var draftChangedNotice by remember(interactionId) { mutableStateOf(false) }
     var publishedArtifact by remember(interactionId) { mutableStateOf<Artifact?>(null) }
     var declined by remember(interactionId) { mutableStateOf(false) }
+    var resolvedPublishingOrigin by remember(host?.api, host?.publishingOrigin) {
+        mutableStateOf(host?.publishingOrigin.orEmpty())
+    }
+    var publishingOriginResolved by remember(host?.api, host?.publishingOrigin) {
+        mutableStateOf(host == null || host.publishingOrigin.isNotBlank())
+    }
+
+    LaunchedEffect(host?.api, host?.publishingOrigin) {
+        if (host != null && resolvedPublishingOrigin.isBlank()) {
+            try {
+                val cfg = host.api.getConfig()
+                if (cfg.enabled) {
+                    ArtifactOriginSecurity.normalizeOrigin(cfg.publicOrigin)?.let { origin ->
+                        resolvedPublishingOrigin = origin
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Older hubs (404/405) or transient failures still enforce Hub origin isolation.
+            } finally {
+                publishingOriginResolved = true
+            }
+        }
+    }
 
     LaunchedEffect(interactionId, initialPayload) {
         draft = initialPayload
@@ -140,14 +173,9 @@ fun ArtifactDraftCard(
     val publishedToastText = stringResource(DesignR.string.designsystem_web_publishing_published_toast)
     val linkCopiedText = stringResource(DesignR.string.designsystem_web_publishing_link_copied)
 
-    fun openSafeUrl(rawUrl: String) {
-        if (rawUrl.isBlank()) {
-            errorMessage = previewUnavailableText
-            return
-        }
-        val hubOrigin = host?.hubOrigin.orEmpty()
-        val allowedOrigin = host?.publishingOrigin.orEmpty()
-        if (!ArtifactOriginSecurity.isSafePreviewUrl(rawUrl, hubOrigin = hubOrigin, allowedPublishingOrigin = allowedOrigin)) {
+    fun openValidatedUrl(rawUrl: String, allowedOrigin: String) {
+        val hubOrigins = host?.currentHubOrigins().orEmpty()
+        if (!ArtifactOriginSecurity.isSafePreviewUrl(rawUrl, hubOrigins = hubOrigins, allowedPublishingOrigin = allowedOrigin)) {
             errorMessage = unsafeOriginText
             return
         }
@@ -159,6 +187,34 @@ fun ArtifactDraftCard(
             runCatching { uriHandler.openUri(rawUrl) }
                 .onFailure { errorMessage = it.message ?: previewUnavailableText }
         }
+    }
+
+    fun openSafeUrl(rawUrl: String) {
+        if (rawUrl.isBlank()) {
+            errorMessage = previewUnavailableText
+            return
+        }
+        if (host != null && !publishingOriginResolved && resolvedPublishingOrigin.isBlank()) {
+            scope.launch {
+                try {
+                    val cfg = host.api.getConfig()
+                    if (cfg.enabled) {
+                        ArtifactOriginSecurity.normalizeOrigin(cfg.publicOrigin)?.let { origin ->
+                            resolvedPublishingOrigin = origin
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Fall back to Hub origin isolation when config cannot be fetched.
+                } finally {
+                    publishingOriginResolved = true
+                }
+                openValidatedUrl(rawUrl, resolvedPublishingOrigin)
+            }
+            return
+        }
+        openValidatedUrl(rawUrl, resolvedPublishingOrigin)
     }
 
     val published = publishedArtifact
@@ -353,15 +409,16 @@ fun ArtifactDraftCard(
                         } catch (error: ArtifactsApiException) {
                             if (error.isDraftChanged) {
                                 draftChangedNotice = true
-                                runCatching { api.getDraft(draft.draftId) }
-                                    .onSuccess { latest ->
-                                        val refreshed = latest.toConfirmCardPayload()
-                                        draft = refreshed
-                                        if (!refreshed.allowAutoUpdateOptIn) autoUpdate = false
-                                    }
-                                    .onFailure { reloadErr ->
-                                        errorMessage = reloadErr.message ?: error.message
-                                    }
+                                try {
+                                    val latest = api.getDraft(draft.draftId)
+                                    val refreshed = latest.toConfirmCardPayload()
+                                    draft = refreshed
+                                    if (!refreshed.allowAutoUpdateOptIn) autoUpdate = false
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (reloadErr: Exception) {
+                                    errorMessage = reloadErr.message ?: error.message
+                                }
                             } else {
                                 errorMessage = error.serverMessage ?: error.message
                             }
@@ -689,15 +746,16 @@ private fun ArtifactExpiryUpdateNote(
 }
 
 @Composable
-private fun ArtifactAutoUpdateOptInRow(
+fun ArtifactAutoUpdateOptInRow(
     checked: Boolean,
     isAgentSession: Boolean,
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = PersonaTheme.palette
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(PersonaTheme.shapes.controlShape)
             .clickable(enabled = enabled, role = Role.Checkbox) { onCheckedChange(!checked) }

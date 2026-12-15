@@ -67,6 +67,7 @@ import persona.core.designsystem.R as DesignR
 fun PublishedPagesScreen(
     api: ArtifactsApi?,
     hubOrigin: String = "",
+    hubOrigins: () -> Set<String> = { emptySet() },
     onBack: (() -> Unit)? = null,
     onOpenExternalUrl: ((String) -> Unit)? = null,
 ) {
@@ -94,6 +95,7 @@ fun PublishedPagesScreen(
         store = store,
         state = state,
         hubOrigin = hubOrigin,
+        hubOrigins = hubOrigins,
         onBack = onBack,
         onOpenExternalUrl = onOpenExternalUrl,
     )
@@ -104,6 +106,7 @@ internal fun PublishedPagesScreenContent(
     store: PublishedPagesStore,
     state: PublishedPagesState,
     hubOrigin: String = "",
+    hubOrigins: () -> Set<String> = { emptySet() },
     onBack: (() -> Unit)? = null,
     onOpenExternalUrl: ((String) -> Unit)? = null,
 ) {
@@ -130,7 +133,6 @@ internal fun PublishedPagesScreenContent(
     val republishedToastText = stringResource(DesignR.string.designsystem_web_publishing_republished_toast)
     val publishedToastText = stringResource(DesignR.string.designsystem_web_publishing_published_toast)
     val draftDeclinedText = stringResource(DesignR.string.designsystem_web_publishing_draft_declined)
-    val restoredTemplate = stringResource(DesignR.string.designsystem_web_publishing_restored_toast, 0)
 
     fun reportFailure(error: Throwable) {
         val message = when {
@@ -141,14 +143,38 @@ internal fun PublishedPagesScreenContent(
         feedback?.notice(message, FeedbackStyle.Error)
     }
 
+    fun launchAction(block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                reportFailure(error)
+            }
+        }
+    }
+
     fun openSafeUrl(rawUrl: String, allowClaim: Boolean) {
         if (rawUrl.isBlank()) {
             actionError = previewUnavailableText
             return
         }
         val allowedOrigin = state.config?.publicOrigin.orEmpty()
-        val safe = ArtifactOriginSecurity.isSafePreviewUrl(rawUrl, hubOrigin = hubOrigin, allowedPublishingOrigin = allowedOrigin) ||
-            (allowClaim && ArtifactOriginSecurity.isSafeClaimUrl(rawUrl, hubOrigin = hubOrigin, allowedPublishingOrigin = allowedOrigin))
+        val allHubOrigins = hubOrigins()
+        val safe = ArtifactOriginSecurity.isSafePreviewUrl(
+            rawUrl,
+            hubOrigin = hubOrigin,
+            allowedPublishingOrigin = allowedOrigin,
+            hubOrigins = allHubOrigins,
+        ) || (
+            allowClaim && ArtifactOriginSecurity.isSafeClaimUrl(
+                rawUrl,
+                hubOrigin = hubOrigin,
+                allowedPublishingOrigin = allowedOrigin,
+                hubOrigins = allHubOrigins,
+            )
+            )
         if (!safe) {
             actionError = unsafeOriginText
             feedback?.notice(unsafeOriginText, FeedbackStyle.Error)
@@ -171,63 +197,49 @@ internal fun PublishedPagesScreenContent(
         runCatching { context.startActivity(Intent.createChooser(intent, title)) }.onFailure(::reportFailure)
     }
 
-    val cardActions = remember(store, state.config, hubOrigin, onOpenExternalUrl) {
+    val cardActions = remember(store, state.config, hubOrigin, hubOrigins, onOpenExternalUrl) {
         PublishedPageCardActions(
             onOpenPage = { artifact ->
-                scope.launch {
-                    runCatching { store.fetchOwnerOpenUrl(artifact) }
-                        .onSuccess { url -> openSafeUrl(url, allowClaim = true) }
-                        .onFailure(::reportFailure)
+                launchAction {
+                    val url = store.fetchOwnerOpenUrl(artifact)
+                    openSafeUrl(url, allowClaim = true)
                 }
             },
             onCopyLink = { artifact ->
-                scope.launch {
-                    runCatching { store.fetchShareLink(artifact.artifactId) }
-                        .onSuccess { url ->
-                            actionError = null
-                            copy(url, linkCopiedText)
-                        }
-                        .onFailure(::reportFailure)
+                launchAction {
+                    val url = store.fetchShareLink(artifact.artifactId)
+                    actionError = null
+                    copy(url, linkCopiedText)
                 }
             },
             onShareLink = { artifact ->
-                scope.launch {
-                    runCatching { store.fetchShareLink(artifact.artifactId) }
-                        .onSuccess { url ->
-                            actionError = null
-                            shareUrl(url, artifact.title)
-                        }
-                        .onFailure(::reportFailure)
+                launchAction {
+                    val url = store.fetchShareLink(artifact.artifactId)
+                    actionError = null
+                    shareUrl(url, artifact.title)
                 }
             },
             onOpenPreview = { artifact ->
-                scope.launch {
-                    runCatching { store.fetchPreviewUrl(artifact.artifactId) }
-                        .onSuccess { url -> openSafeUrl(url, allowClaim = false) }
-                        .onFailure(::reportFailure)
+                launchAction {
+                    val url = store.fetchPreviewUrl(artifact.artifactId)
+                    openSafeUrl(url, allowClaim = false)
                 }
             },
             onExtendExpiry = { artifact -> extendingArtifact = artifact },
             onDisableAutoUpdate = { artifact ->
-                scope.launch {
-                    runCatching { store.disableAutoUpdate(artifact) }
-                        .onSuccess {
-                            actionError = null
-                            feedback?.notice(autoUpdateOffText, FeedbackStyle.Success)
-                        }
-                        .onFailure(::reportFailure)
+                launchAction {
+                    store.disableAutoUpdate(artifact)
+                    actionError = null
+                    feedback?.notice(autoUpdateOffText, FeedbackStyle.Success)
                 }
             },
             onOpenVersions = { artifact -> versionsArtifact = artifact },
             onRevoke = { artifact -> revokingArtifact = artifact },
             onRepublish = { artifact ->
-                scope.launch {
-                    runCatching { store.republish(artifact, 7) }
-                        .onSuccess {
-                            actionError = null
-                            feedback?.notice(republishedToastText, FeedbackStyle.Success)
-                        }
-                        .onFailure(::reportFailure)
+                launchAction {
+                    store.republish(artifact, 7)
+                    actionError = null
+                    feedback?.notice(republishedToastText, FeedbackStyle.Success)
                 }
             },
             onCopyUrl = { url -> copy(url, linkCopiedText) },
@@ -329,17 +341,14 @@ internal fun PublishedPagesScreenContent(
                         PendingDraftRowCard(
                             draft = draft,
                             onReview = {
-                                scope.launch {
-                                    runCatching { store.loadDraftDetail(draft.draftId) }
-                                        .onSuccess { reviewDraft = it }
-                                        .onFailure(::reportFailure)
+                                launchAction {
+                                    reviewDraft = store.loadDraftDetail(draft.draftId)
                                 }
                             },
                             onDecline = {
-                                scope.launch {
-                                    runCatching { store.declineDraft(draft) }
-                                        .onSuccess { feedback?.notice(draftDeclinedText, FeedbackStyle.Info) }
-                                        .onFailure(::reportFailure)
+                                launchAction {
+                                    store.declineDraft(draft)
+                                    feedback?.notice(draftDeclinedText, FeedbackStyle.Info)
                                 }
                             },
                         )
@@ -389,13 +398,10 @@ internal fun PublishedPagesScreenContent(
             artifact = target,
             busy = state.busyArtifactId == target.artifactId,
             onSelectDays = { days ->
-                scope.launch {
-                    runCatching { store.extendExpiry(target, days) }
-                        .onSuccess {
-                            extendingArtifact = null
-                            feedback?.notice(expiryUpdatedText, FeedbackStyle.Success)
-                        }
-                        .onFailure(::reportFailure)
+                launchAction {
+                    store.extendExpiry(target, days)
+                    extendingArtifact = null
+                    feedback?.notice(expiryUpdatedText, FeedbackStyle.Success)
                 }
             },
             onDismiss = { extendingArtifact = null },
@@ -408,7 +414,7 @@ internal fun PublishedPagesScreenContent(
             loadVersions = store::loadVersions,
             onRestore = { art, version ->
                 store.restoreVersion(art, version)
-                val restoredText = restoredTemplate.replace("v0", "v$version")
+                val restoredText = context.getString(DesignR.string.designsystem_web_publishing_restored_toast, version)
                 feedback?.notice(restoredText, FeedbackStyle.Success)
             },
             onDismiss = { versionsArtifact = null },
@@ -420,13 +426,10 @@ internal fun PublishedPagesScreenContent(
             artifact = target,
             busy = state.busyArtifactId == target.artifactId,
             onConfirm = {
-                scope.launch {
-                    runCatching { store.revoke(target) }
-                        .onSuccess {
-                            revokingArtifact = null
-                            feedback?.notice(revokedToastText, FeedbackStyle.Success)
-                        }
-                        .onFailure(::reportFailure)
+                launchAction {
+                    store.revoke(target)
+                    revokingArtifact = null
+                    feedback?.notice(revokedToastText, FeedbackStyle.Success)
                 }
             },
             onDismiss = { revokingArtifact = null },
@@ -460,8 +463,8 @@ internal fun PublishedPagesScreenContent(
         PendingDraftReviewSheet(
             initialDetail = detail,
             onOpenPreview = { url -> openSafeUrl(url, allowClaim = false) },
-            onPublish = { current, choice ->
-                store.publishDraft(current.draft, choice, autoUpdate = false)
+            onPublish = { current, choice, autoUpdate ->
+                store.publishDraft(current.draft, choice, autoUpdate = autoUpdate)
             },
             onDecline = { current ->
                 store.declineDraft(current.draft)

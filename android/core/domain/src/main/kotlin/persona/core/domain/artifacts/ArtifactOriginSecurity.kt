@@ -44,8 +44,9 @@ object ArtifactOriginSecurity {
         rawUrl: String?,
         hubOrigin: String = "",
         allowedPublishingOrigin: String = "",
+        hubOrigins: Collection<String> = emptyList(),
     ): Boolean {
-        val parsed = parseSafeExternalOriginUrl(rawUrl, hubOrigin, allowedPublishingOrigin) ?: return false
+        val parsed = parseSafeExternalOriginUrl(rawUrl, hubOrigin, allowedPublishingOrigin, hubOrigins) ?: return false
         val path = parsed.rawPath.orEmpty()
         val parts = path.split("/")
         if (parts.size < 3) return false
@@ -62,8 +63,9 @@ object ArtifactOriginSecurity {
         rawUrl: String?,
         hubOrigin: String = "",
         allowedPublishingOrigin: String = "",
+        hubOrigins: Collection<String> = emptyList(),
     ): Boolean {
-        val parsed = parseSafeExternalOriginUrl(rawUrl, hubOrigin, allowedPublishingOrigin) ?: return false
+        val parsed = parseSafeExternalOriginUrl(rawUrl, hubOrigin, allowedPublishingOrigin, hubOrigins) ?: return false
         val path = parsed.rawPath.orEmpty()
         val parts = path.split("/")
         if (parts.size != 5 || parts[1] != "s" || parts[3] != "__persona" || parts[4] != "claim") return false
@@ -76,6 +78,7 @@ object ArtifactOriginSecurity {
         rawUrl: String?,
         hubOrigin: String,
         allowedPublishingOrigin: String,
+        hubOrigins: Collection<String>,
     ): URI? {
         val raw = rawUrl ?: return null
         if (raw.isEmpty() || hasAsciiControl(raw)) return null
@@ -95,8 +98,13 @@ object ArtifactOriginSecurity {
         if (scheme != "https" && scheme != "http") return null
         if (!parsed.rawUserInfo.isNullOrEmpty()) return null
         val candidateOrigin = normalizeOrigin(trimmed) ?: return null
-        val forbiddenHubOrigin = normalizeOrigin(hubOrigin)
-        if (forbiddenHubOrigin != null && candidateOrigin == forbiddenHubOrigin) return null
+        val forbiddenHubOrigins = buildSet {
+            normalizeOrigin(hubOrigin)?.let(::add)
+            for (origin in hubOrigins) {
+                normalizeOrigin(origin)?.let(::add)
+            }
+        }
+        if (candidateOrigin in forbiddenHubOrigins) return null
         val expectedOrigin = normalizeOrigin(allowedPublishingOrigin)
         if (allowedPublishingOrigin.isNotBlank() && (expectedOrigin == null || candidateOrigin != expectedOrigin)) {
             return null

@@ -148,7 +148,21 @@ internal suspend fun createChatWiring(
         translation = HttpTranslationTransport(connection),
         translationSettings = translationSettings,
         skillCatalog = HttpSkillCatalogApi(connection, ::current),
-        artifacts = HttpArtifactsApi(connection, ::current))
+        artifacts = HttpArtifactsApi(connection, ::current),
+        artifactsHubOrigins = {
+            buildSet {
+                connection.route.value?.endpoint?.url?.let {
+                    persona.core.domain.artifacts.ArtifactOriginSecurity.normalizeOrigin(it)?.let(::add)
+                }
+                persona.core.domain.artifacts.ArtifactOriginSecurity.normalizeOrigin(data.credentials.hubAddress)?.let(::add)
+                for (address in data.credentials.candidateAddresses) {
+                    persona.core.domain.artifacts.ArtifactOriginSecurity.normalizeOrigin(address)?.let(::add)
+                }
+                for (address in connection.knownAddresses()) {
+                    persona.core.domain.artifacts.ArtifactOriginSecurity.normalizeOrigin(address)?.let(::add)
+                }
+            }
+        })
 }
 
 /** Resolve each operation against the current route and reject late replies from a previous route. */

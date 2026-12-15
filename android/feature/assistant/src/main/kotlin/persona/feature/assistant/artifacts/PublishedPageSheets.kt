@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,6 +38,7 @@ import persona.core.contracts.Artifact
 import persona.core.contracts.ArtifactConfig
 import persona.core.contracts.ArtifactDraftDetailResponse
 import persona.core.contracts.ArtifactNetworkLevel
+import persona.core.contracts.ArtifactSourceKind
 import persona.core.contracts.ArtifactVersion
 import persona.core.designsystem.JButton
 import persona.core.designsystem.JButtonKind
@@ -63,6 +66,7 @@ import persona.core.domain.artifacts.isOnline
 import persona.core.domain.artifacts.normalizeDraftExpiryChoice
 import persona.core.domain.artifacts.normalizeExpiryDays
 import persona.core.domain.artifacts.normalizeNetworkLevel
+import persona.feature.chat.ArtifactAutoUpdateOptInRow
 import persona.feature.chat.ArtifactDraftMetadataRow
 import persona.feature.chat.ArtifactExpirySelector
 import persona.feature.chat.ArtifactOriginLine
@@ -73,6 +77,36 @@ import persona.feature.chat.artifactNetworkHint
 import persona.feature.chat.artifactNetworkLabel
 import persona.feature.chat.formatArtifactTimestamp
 import persona.core.designsystem.R as DesignR
+
+internal const val DEFAULT_MAX_UPLOAD_BYTES = 20L * 1024L * 1024L
+internal const val HARD_MAX_UPLOAD_BYTES = 50L * 1024L * 1024L
+
+internal fun effectiveUploadLimitBytes(config: ArtifactConfig): Long {
+    val serverLimit = config.limits.maxSiteBytes
+    return if (serverLimit > 0L) minOf(serverLimit, HARD_MAX_UPLOAD_BYTES) else DEFAULT_MAX_UPLOAD_BYTES
+}
+
+internal fun readBoundedBytes(input: InputStream, maxBytes: Long): ByteArray? {
+    if (maxBytes <= 0L) return null
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    var total = 0L
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        if (read == 0) continue
+        total += read
+        if (total > maxBytes) return null
+        output.write(buffer, 0, read)
+    }
+    return output.toByteArray()
+}
+
+private sealed interface PickedUploadOutcome {
+    data class Ok(val file: PickedUploadFile) : PickedUploadOutcome
+    data object InvalidType : PickedUploadOutcome
+    data class TooLarge(val maxBytes: Long) : PickedUploadOutcome
+}
 
 private val UploadNetworkOptions = listOf(
     ArtifactNetworkLevel.Offline,
@@ -358,17 +392,26 @@ internal fun ArtifactUploadSheet(
 
     val invalidTypeText = stringResource(DesignR.string.designsystem_web_publishing_invalid_file_type)
     val untitledFallback = stringResource(DesignR.string.designsystem_web_publishing_untitled_page)
+    val maxUploadBytes = remember(config) { effectiveUploadLimitBytes(config) }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             error = null
-            val loaded = withContext(Dispatchers.IO) { readPickedUploadFile(context, uri) }
-            if (loaded == null) {
-                error = invalidTypeText
-            } else {
-                picked = loaded
-                if (title.isBlank()) title = defaultTitleFromFileName(loaded.displayName)
+            when (val outcome = withContext(Dispatchers.IO) { readPickedUploadFile(context, uri, maxUploadBytes) }) {
+                is PickedUploadOutcome.Ok -> {
+                    picked = outcome.file
+                    if (title.isBlank()) title = defaultTitleFromFileName(outcome.file.displayName)
+                }
+                PickedUploadOutcome.InvalidType -> {
+                    error = invalidTypeText
+                }
+                is PickedUploadOutcome.TooLarge -> {
+                    error = context.getString(
+                        DesignR.string.designsystem_web_publishing_file_too_large,
+                        formatArtifactBytes(outcome.maxBytes),
+                    )
+                }
             }
         }
     }
@@ -526,20 +569,42 @@ internal fun ArtifactUploadSheet(
     }
 }
 
-private fun readPickedUploadFile(context: android.content.Context, uri: Uri): PickedUploadFile? {
+private fun readPickedUploadFile(
+    context: android.content.Context,
+    uri: Uri,
+    maxBytes: Long,
+): PickedUploadOutcome {
     val resolver = context.contentResolver
-    val displayName = runCatching {
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) cursor.getString(0) else null
+    var displayName: String? = null
+    var reportedSize: Long? = null
+    try {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) displayName = cursor.getString(nameIdx)
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) reportedSize = cursor.getLong(sizeIdx)
+            }
         }
-    }.getOrNull()
+    } catch (_: Exception) {
+        // File metadata columns are optional across document providers.
+    }
     val mime = runCatching { resolver.getType(uri) }.getOrNull()
-    val contentType = inferUploadContentType(displayName, mime) ?: return null
-    val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: return null
-    if (bytes.isEmpty()) return null
+    val contentType = inferUploadContentType(displayName, mime) ?: return PickedUploadOutcome.InvalidType
+    val knownSize = reportedSize
+    if (knownSize != null && knownSize > maxBytes) {
+        return PickedUploadOutcome.TooLarge(maxBytes)
+    }
+    val stream = runCatching { resolver.openInputStream(uri) }.getOrNull() ?: return PickedUploadOutcome.InvalidType
+    val bytes = try {
+        stream.use { readBoundedBytes(it, maxBytes) }
+    } catch (_: Exception) {
+        return PickedUploadOutcome.InvalidType
+    } ?: return PickedUploadOutcome.TooLarge(maxBytes)
+    if (bytes.isEmpty()) return PickedUploadOutcome.InvalidType
     val name = displayName?.takeIf(String::isNotBlank)
         ?: if (contentType == "application/zip") "site.zip" else "index.html"
-    return PickedUploadFile(displayName = name, contentType = contentType, bytes = bytes)
+    return PickedUploadOutcome.Ok(PickedUploadFile(displayName = name, contentType = contentType, bytes = bytes))
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -547,7 +612,7 @@ private fun readPickedUploadFile(context: android.content.Context, uri: Uri): Pi
 internal fun PendingDraftReviewSheet(
     initialDetail: ArtifactDraftDetailResponse,
     onOpenPreview: (String) -> Unit,
-    onPublish: suspend (ArtifactDraftDetailResponse, Int?) -> DraftPublishOutcome,
+    onPublish: suspend (ArtifactDraftDetailResponse, Int?, Boolean) -> DraftPublishOutcome,
     onDecline: suspend (ArtifactDraftDetailResponse) -> Unit,
     onPublished: (Artifact) -> Unit,
     onDeclined: () -> Unit,
@@ -559,6 +624,7 @@ internal fun PendingDraftReviewSheet(
     var expiryChoice by remember(initialDetail.draft.draftId) {
         mutableStateOf(normalizeDraftExpiryChoice(initialDetail.draft.suggestedExpiryDays, isUpdate))
     }
+    var autoUpdate by remember(initialDetail.draft.draftId) { mutableStateOf(false) }
     var busy by remember { mutableStateOf<String?>(null) }
     var draftChanged by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -620,6 +686,14 @@ internal fun PendingDraftReviewSheet(
                 enabled = busy == null,
                 onSelect = { expiryChoice = it },
             )
+            if (detail.draft.allowAutoUpdateOptIn) {
+                ArtifactAutoUpdateOptInRow(
+                    checked = autoUpdate,
+                    isAgentSession = detail.draft.sourceKind == ArtifactSourceKind.AgentSession,
+                    enabled = busy == null,
+                    onCheckedChange = { autoUpdate = it },
+                )
+            }
             error?.let { err ->
                 Text(text = err, style = PersonaTheme.type.caption, color = PersonaTheme.palette.danger.text)
             }
@@ -659,11 +733,14 @@ internal fun PendingDraftReviewSheet(
                         draftChanged = false
                         scope.launch {
                             try {
-                                when (val outcome = onPublish(detail, expiryChoice)) {
+                                when (val outcome = onPublish(detail, expiryChoice, detail.draft.allowAutoUpdateOptIn && autoUpdate)) {
                                     is DraftPublishOutcome.Published -> onPublished(outcome.artifact)
                                     is DraftPublishOutcome.DraftChanged -> {
                                         draftChanged = true
-                                        outcome.refreshed?.let { detail = it }
+                                        outcome.refreshed?.let {
+                                            detail = it
+                                            if (!it.draft.allowAutoUpdateOptIn) autoUpdate = false
+                                        }
                                     }
                                     is DraftPublishOutcome.Failed -> {
                                         error = outcome.error.message ?: outcome.error::class.simpleName

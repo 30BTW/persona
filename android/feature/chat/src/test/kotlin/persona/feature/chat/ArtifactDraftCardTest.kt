@@ -220,6 +220,72 @@ class ArtifactDraftCardTest {
     }
 
     @Test
+    fun lazilyResolvesGroupPublishingOriginAndBlocksAlternateHubOrigin() {
+        val hubBApi = FakeChatArtifactsApi(publicOrigin = "https://pages-b.example.com")
+        val openedUrls = mutableListOf<String>()
+        var currentPayload by mutableStateOf(
+            ArtifactConfirmCardPayload(
+                draftId = "drf_b_ok",
+                revision = 1,
+                contentSha256 = "sha_b",
+                previewUrl = "https://pages-b.example.com/p/b_tok/",
+                title = "Hub B Draft",
+            ),
+        )
+        // Simulate merged-mode Hub B: publishingOrigin is empty (not inherited from Hub A),
+        // and hubOrigins lists both Hub B's public and LAN addresses.
+        val hostB = ArtifactsChatHost(
+            api = hubBApi,
+            hubOrigins = { setOf("https://hub-b.example.com", "https://hub-b-alt.example.net:8080") },
+            hubScopePath = "hub-b",
+            publishingOrigin = "",
+            onOpenExternalUrl = { openedUrls += it },
+        )
+
+        rule.setContent {
+            PersonaTheme(darkTheme = false, style = AppStyle.Glass) {
+                ArtifactDraftCard(
+                    interactionId = currentPayload.draftId,
+                    initialPayload = currentPayload,
+                    hostOverride = hostB,
+                )
+            }
+        }
+        rule.waitForIdle()
+
+        // Hub B's own publishing origin is allowed via lazy getConfig().
+        rule.onNodeWithTag("artifact-draft-preview").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("https://pages-b.example.com/p/b_tok/"), openedUrls)
+
+        // Hub B's alternate address must be rejected even when preview path looks valid.
+        rule.runOnIdle {
+            currentPayload = currentPayload.copy(
+                draftId = "drf_b_alt",
+                previewUrl = "https://hub-b-alt.example.net:8080/p/b_tok/",
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("artifact-draft-preview").performClick()
+        rule.waitForIdle()
+        assertEquals(1, openedUrls.size)
+        rule.onNodeWithTag("artifact-draft-error").assertIsDisplayed()
+
+        // Hub A's publishing origin must also be rejected for Hub B's draft.
+        rule.runOnIdle {
+            currentPayload = currentPayload.copy(
+                draftId = "drf_a_origin",
+                previewUrl = "https://pages-a.example.com/p/a_tok/",
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("artifact-draft-preview").performClick()
+        rule.waitForIdle()
+        assertEquals(1, openedUrls.size)
+        rule.onNodeWithTag("artifact-draft-error").assertIsDisplayed()
+    }
+
+    @Test
     fun captureDraftCard360dpLightDarkLocalesWhenRequested() {
         val outDirPath = (System.getenv("PERSONA_24820_SHOTS_DIR") ?: System.getProperty("PERSONA_24820_SHOTS_DIR"))
             ?.takeIf(String::isNotBlank) ?: return
@@ -309,11 +375,12 @@ class ArtifactDraftCardTest {
 
     private class FakeChatArtifactsApi(
         private var failFirstPublishWith409: Boolean = false,
+        private val publicOrigin: String = "https://pages.example.com",
     ) : ArtifactsApi {
         val publishRequests = mutableListOf<ArtifactDraftPublishRequest>()
         val declined = mutableListOf<Pair<String, Long>>()
 
-        override suspend fun getConfig() = ArtifactConfig(enabled = true, publicOrigin = "https://pages.example.com")
+        override suspend fun getConfig() = ArtifactConfig(enabled = true, publicOrigin = publicOrigin)
         override suspend fun listArtifacts() = ArtifactListResponse()
         override suspend fun getArtifactLink(id: String) = ArtifactLinkResponse("https://pages.example.com/s/$id/")
         override suspend fun mintPreviewToken(id: String) = ArtifactPreviewTokenResponse("https://pages.example.com/p/$id/")
