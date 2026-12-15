@@ -197,7 +197,7 @@ import { permissionsCommand } from "../../lib/permissions-command";
 import { agentMenuLayout, isSpatialUi, openAgentSpatial } from "../AgentMenus";
 import { ChatSidebarButton } from "../ShellSwitch";
 import { appArchiveDeps, archiveAgent, archiveOffers, offerSessionDelete, useArchived } from "../../lib/agent-archives";
-import { isUltracodeQueued, lostShown, ultracodeQueueDone } from "../../lib/ultracode";
+import { isUltracodeQueued, lostShown, ultracodeQueueDone } from "../../lib/ultracode-reads";
 import { ChatActionsContext, liveValue, registerChatActions, type ChatActions } from "./chat-actions";
 import { preloadQueuePanel, QueueStrip } from "./QueueStrip";
 import {

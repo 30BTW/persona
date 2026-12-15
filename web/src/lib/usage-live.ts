@@ -1,6 +1,6 @@
-// What lib/ultracode.ts, which every first screen loads, builds its quota line from: which accounts are live, how old a
-// sample is, a window's length and the caution level. Their own file so that the rest of usage-windows.ts (the
-// sidebar's bars, pins and refresh, the usage settings) loads with the pages that draw it, not on the first screen.
+// What lib/ultracode.ts builds its quota line from: which accounts are live, how old a sample is, a window's length and
+// the caution level. Their own file so that the rest of usage-windows.ts (the sidebar's bars, pins and refresh, the
+// usage settings) loads with the pages that draw it, not with the ultracode switch.
 import { formatRelative } from "../i18n";
 import type { UsageAccount, UsageWindow } from "./usage-windows";
 

@@ -88,8 +88,8 @@ vi.mock("../assistant/Tasks", () => ({
 
 // the wait for an ultracode change to go through (#3428): the test says when
 const ultra = vi.hoisted(() => ({ release: undefined as ((through: boolean) => void) | undefined }));
-vi.mock("../../lib/ultracode", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../../lib/ultracode")>(),
+vi.mock("../../lib/ultracode-reads", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../lib/ultracode-reads")>(),
   ultracodeQueueDone: () => new Promise<boolean>((resolve) => (ultra.release = resolve)),
 }));
 

@@ -33,7 +33,7 @@ import { turnErrorFix, type TurnFix } from "../../lib/readiness";
 import { launchModelForSession } from "../../lib/new-agent";
 import { speedId, startSpeedTier } from "../../lib/session-speed";
 import { getSession, hubHas, useStore } from "../../lib/store";
-import { CODEX_ULTRA, ultracodeOn } from "../../lib/ultracode";
+import { CODEX_ULTRA, ultracodeOn } from "../../lib/ultracode-reads";
 import type { AssistantInfo, Session } from "../../lib/types";
 import { cx, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
