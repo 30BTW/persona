@@ -313,7 +313,14 @@ private struct ChannelRoutingEditorContent: View {
     let editor: IntegrationEditorState
     let base: IntegrationSettings
 
-    @State private var snapshot: ChannelSettingsSnapshot?
+    @State private var snapshot: ChannelSettingsSnapshot
+
+    init(store: IntegrationsStore, editor: IntegrationEditorState, base: IntegrationSettings) {
+        self.store = store
+        self.editor = editor
+        self.base = base
+        _snapshot = State(initialValue: ChannelSettingsSnapshot(settings: base))
+    }
 
     private var editDisabled: Bool {
         base.readOnly || editor.conflict != nil || editor.activity != .idle
@@ -325,7 +332,7 @@ private struct ChannelRoutingEditorContent: View {
     }
 
     private var effectiveEnabled: Bool {
-        draftPatch.enabled ?? snapshot?.enabled ?? true
+        draftPatch.enabled ?? snapshot.enabled
     }
 
     private var effectiveTargetTag: String {
@@ -336,156 +343,169 @@ private struct ChannelRoutingEditorContent: View {
             case .conversation(let m, let s): return "c:\(m)/\(s)"
             }
         }
-        return snapshot?.savedTarget.tag ?? "main"
+        return snapshot.savedTarget.tag
     }
 
     private var effectiveThreadMode: ChannelThreadMode {
-        draftPatch.threadMode ?? snapshot?.threadMode ?? .channelDefault
+        draftPatch.threadMode ?? snapshot.threadMode ?? .channelDefault
     }
 
     private var effectiveIdleHours: Int {
-        draftPatch.threadIdleHours ?? snapshot?.threadIdleHours ?? 0
+        draftPatch.threadIdleHours ?? snapshot.threadIdleHours ?? 0
     }
 
     var body: some View {
         Group {
-            if let snapshot {
-                Section {
-                    Toggle(isOn: Binding(
-                        get: { effectiveEnabled },
-                        set: { value in
-                            var next = draftPatch
-                            next.enabled = value == snapshot.enabled ? nil : value
-                            commit(next)
-                        }
-                    )) {
-                        Text("Enabled").lineLimit(1)
+            Section {
+                Toggle(isOn: Binding(
+                    get: { effectiveEnabled },
+                    set: { value in
+                        var next = draftPatch
+                        next.enabled = value == snapshot.enabled ? nil : value
+                        commit(next)
                     }
-                    .disabled(editDisabled)
-                    .accessibilityIdentifier("integration-channel-enabled")
-                } header: {
-                    SettingsHeading(snapshot.name)
+                )) {
+                    Text("Enabled").lineLimit(1)
                 }
+                .disabled(editDisabled)
+                .accessibilityIdentifier("integration-channel-enabled")
+            } header: {
+                SettingsHeading(snapshot.name)
+            }
 
-                Section {
-                    Picker(selection: Binding(
-                        get: { effectiveTargetTag },
-                        set: { tag in
-                            guard let destination = ChannelTargetKindSelection.fromTag(tag) else { return }
-                            var next = draftPatch
-                            next.target = destination == snapshot.savedTarget.destination ? nil : destination
-                            commit(next)
-                        }
-                    )) {
-                        Text("Main Chat").tag("main")
-                        Text("New chat (starts with the next message)").tag("new")
-                        ForEach(conversationChoices(snapshot: snapshot)) { choice in
-                            Text(choice.title).lineLimit(1).tag(choice.tag)
-                        }
-                        if case .agent(let agentTitle) = snapshot.savedTarget {
-                            Text(agentTitle?.isEmpty == false ? "Agent · " + agentTitle! : String(localized: "An agent"))
-                                .lineLimit(1)
-                                .tag("agent")
-                        }
-                    } label: {
-                        Text("Send Messages To").lineLimit(1)
+            Section {
+                Picker(selection: Binding(
+                    get: { effectiveTargetTag },
+                    set: { tag in
+                        guard let destination = ChannelTargetKindSelection.fromTag(tag) else { return }
+                        var next = draftPatch
+                        next.target = destination == snapshot.savedTarget.destination ? nil : destination
+                        commit(next)
                     }
-                    .disabled(editDisabled)
-                    .accessibilityIdentifier("integration-channel-target")
+                )) {
+                    Text("Main Chat").tag("main")
+                    Text("New chat (starts with the next message)").tag("new")
+                    ForEach(conversationChoices(snapshot: snapshot)) { choice in
+                        Text(choice.title).lineLimit(1).tag(choice.tag)
+                    }
+                    if case .agent(let agentTitle) = snapshot.savedTarget {
+                        Text(agentTitle?.isEmpty == false ? "Agent · " + agentTitle! : String(localized: "An agent"))
+                            .lineLimit(1)
+                            .tag("agent")
+                    }
+                } label: {
+                    Text("Send Messages To").lineLimit(1)
+                }
+                .disabled(editDisabled)
+                .accessibilityIdentifier("integration-channel-target")
 
-                    if let overrideMode = snapshot.targetOverrideMode {
-                        HStack(alignment: .top, spacing: Theme.Space.s) {
-                            ThemedIcon(Theme.Icon.info)
-                                .foregroundStyle(Theme.accent)
-                            Text(ChannelSettingsSnapshot.targetOverrideDescription(overrideMode))
-                                .font(Theme.Font.label)
-                                .foregroundStyle(.secondary)
+                if let overrideMode = snapshot.targetOverrideMode {
+                    HStack(alignment: .top, spacing: Theme.Space.s) {
+                        ThemedIcon(Theme.Icon.info)
+                            .foregroundStyle(Theme.accent)
+                        Text(ChannelSettingsSnapshot.targetOverrideDescription(overrideMode))
+                            .font(Theme.Font.label)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityIdentifier("integration-channel-target-override")
+                }
+            } header: {
+                SettingsHeading(String(localized: "Saved Default Destination [Integrations Channel]"))
+            }
+
+            if snapshot.supportsThreadMode || snapshot.supportsThreadIdleHours {
+                Section {
+                    if snapshot.supportsThreadMode {
+                        Picker(selection: Binding(
+                            get: { effectiveThreadMode },
+                            set: { mode in
+                                var next = draftPatch
+                                next.threadMode = mode == snapshot.threadMode ? nil : mode
+                                if mode == .channelDefault {
+                                    next.threadIdleHours = nil
+                                }
+                                commit(next)
+                            }
+                        )) {
+                            ForEach(ChannelThreadMode.all, id: \.self) { mode in
+                                Text(ChannelSettingsSnapshot.threadModeTitle(mode)).tag(mode)
+                            }
+                            if case .unknown = effectiveThreadMode {
+                                Text(ChannelSettingsSnapshot.threadModeTitle(effectiveThreadMode)).tag(effectiveThreadMode)
+                            }
+                        } label: {
+                            Text("Thread Routing [Integrations Channel]").lineLimit(1)
                         }
-                        .accessibilityIdentifier("integration-channel-target-override")
+                        .disabled(editDisabled)
+                        .accessibilityIdentifier("integration-channel-thread-mode")
+                    }
+
+                    if snapshot.showsThreadIdleHours(for: effectiveThreadMode) {
+                        Stepper(value: Binding(
+                            get: { effectiveIdleHours },
+                            set: { hours in
+                                var next = draftPatch
+                                let savedHours = snapshot.threadIdleHours ?? 0
+                                next.threadIdleHours = hours == savedHours ? nil : hours
+                                commit(next)
+                            }
+                        ), in: 0...ChannelSettingsSnapshot.maxThreadIdleHours) {
+                            LabeledContent(String(localized: "Thread Idle Hours [Integrations Channel]")) {
+                                Text(verbatim: "\(effectiveIdleHours)")
+                                    .font(Theme.Font.body.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .disabled(editDisabled)
+                        .accessibilityIdentifier("integration-channel-idle-hours")
                     }
                 } header: {
-                    SettingsHeading(String(localized: "Saved Default Destination [Integrations Channel]"))
-                }
-
-                if snapshot.supportsThreadMode || snapshot.supportsThreadIdleHours {
-                    Section {
+                    SettingsHeading(String(localized: "Threads [Integrations Channel]"))
+                } footer: {
+                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                         if snapshot.supportsThreadMode {
-                            Picker(selection: Binding(
-                                get: { effectiveThreadMode },
-                                set: { mode in
-                                    var next = draftPatch
-                                    next.threadMode = mode == snapshot.threadMode ? nil : mode
-                                    commit(next)
-                                }
-                            )) {
-                                Text(ChannelSettingsSnapshot.threadModeTitle(.channelDefault)).tag(ChannelThreadMode.channelDefault)
-                                Text(ChannelSettingsSnapshot.threadModeTitle(.perGroupAndTopic)).tag(ChannelThreadMode.perGroupAndTopic)
-                                Text(ChannelSettingsSnapshot.threadModeTitle(.perTopic)).tag(ChannelThreadMode.perTopic)
-                            } label: {
-                                Text("Thread Routing [Integrations Channel]").lineLimit(1)
-                            }
-                            .disabled(editDisabled)
-                            .accessibilityIdentifier("integration-channel-thread-mode")
+                            Text(ChannelSettingsSnapshot.threadModeDescription(effectiveThreadMode))
                         }
-
-                        if snapshot.supportsThreadIdleHours {
-                            Stepper(value: Binding(
-                                get: { effectiveIdleHours },
-                                set: { hours in
-                                    var next = draftPatch
-                                    next.threadIdleHours = hours == snapshot.threadIdleHours ? nil : hours
-                                    commit(next)
-                                }
-                            ), in: 0...87600) {
-                                LabeledContent(String(localized: "Thread Idle Hours [Integrations Channel]")) {
-                                    Text(verbatim: "\(effectiveIdleHours)")
-                                        .font(Theme.Font.body.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .disabled(editDisabled)
-                            .accessibilityIdentifier("integration-channel-idle-hours")
+                        if snapshot.showsThreadIdleHours(for: effectiveThreadMode) {
+                            Text("0 uses the default 30-day inactivity window. [Integrations Channel]")
                         }
-                    } header: {
-                        SettingsHeading(String(localized: "Threads [Integrations Channel]"))
-                    }
-                }
-
-                if !snapshot.features.isEmpty {
-                    Section {
-                        ForEach(snapshot.features) { feature in
-                            let currentValue = draftPatch.features?[feature.id] ?? feature.enabled
-                            Toggle(isOn: Binding(
-                                get: { currentValue },
-                                set: { on in
-                                    var next = draftPatch
-                                    var map = next.features ?? [:]
-                                    if on == feature.enabled {
-                                        map.removeValue(forKey: feature.id)
-                                    } else {
-                                        map[feature.id] = on
-                                    }
-                                    next.features = map.isEmpty ? nil : map
-                                    commit(next)
-                                }
-                            )) {
-                                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                                    Text(feature.title).lineLimit(1)
-                                    if let desc = feature.description, !desc.isEmpty {
-                                        Text(desc).font(Theme.Font.label).foregroundStyle(.secondary)
-                                    }
-                                }
-                            }
-                            .disabled(editDisabled)
-                            .accessibilityIdentifier("integration-channel-feature-\(feature.id)")
-                        }
-                    } header: {
-                        SettingsHeading(String(localized: "Features"))
                     }
                 }
             }
+
+            if !snapshot.features.isEmpty {
+                Section {
+                    ForEach(snapshot.features) { feature in
+                        let currentValue = draftPatch.features?[feature.id] ?? feature.enabled
+                        Toggle(isOn: Binding(
+                            get: { currentValue },
+                            set: { on in
+                                var next = draftPatch
+                                var map = next.features ?? [:]
+                                if on == feature.enabled {
+                                    map.removeValue(forKey: feature.id)
+                                } else {
+                                    map[feature.id] = on
+                                }
+                                next.features = map.isEmpty ? nil : map
+                                commit(next)
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                                Text(feature.title).lineLimit(1)
+                                if let desc = feature.description, !desc.isEmpty {
+                                    Text(desc).font(Theme.Font.label).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .disabled(editDisabled)
+                        .accessibilityIdentifier("integration-channel-feature-\(feature.id)")
+                    }
+                } header: {
+                    SettingsHeading(String(localized: "Features"))
+                }
+            }
         }
-        .onAppear { snapshot = ChannelSettingsSnapshot(settings: base) }
         .onChange(of: base) { _, newBase in snapshot = ChannelSettingsSnapshot(settings: newBase) }
     }
 

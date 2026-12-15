@@ -17780,6 +17780,29 @@
         }
       }
     },
+    "0 uses the default 30-day inactivity window. [Integrations Channel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0 uses the default 30-day inactivity window."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0 の場合は既定の 30 日間の無操作タイムアウトが使われます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设为 0 表示使用默认的 30 天空闲超时窗口。"
+          }
+        }
+      }
+    },
     "1 Action Needs You [Lock Screen Preview]": {
       "extractionState": "manual",
       "localizations": {
@@ -22033,6 +22056,29 @@
         }
       }
     },
+    "All messages follow the saved default destination above. [Integrations Channel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All messages follow the saved default destination above."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのメッセージが上の保存済み既定先に届きます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有消息均发送至上方保存的默认去向。"
+          }
+        }
+      }
+    },
     "Allow access": {
       "localizations": {
         "en": {
@@ -23532,6 +23578,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Active routing override: each group, direct chat, and topic uses its own conversation instead of the saved default destination. [Integrations Channel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active routing override: each group, direct chat, and topic uses its own conversation instead of the saved default destination."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のルーティング上書きが有効です：保存済みの既定先ではなく、グループ・DM・トピックごとに個別の会話へ振り分けられます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前路由覆盖生效：每个群聊、每个私聊及其中每个话题都会使用独立对话，优先于上方保存的默认去向。"
+          }
+        }
+      }
     },
     "Active routing override: messages are grouped by chat and topic instead of the saved default destination. [Integrations Channel]": {
       "extractionState": "manual",
@@ -45561,6 +45630,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "输入框工具"
+          }
+        }
+      }
+    },
+    "Configured on a newer assistant version. Choose a mode above to change it. [Integrations Channel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configured on a newer assistant version. Choose a mode above to change it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "より新しいアシスタントで設定されたモードです。上から別の方式を選ぶと変更できます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该模式来自更新版本的助手。在上方选择任意模式即可更改。"
           }
         }
       }
@@ -77015,6 +77107,29 @@
       },
       "extractionState": "manual"
     },
+    "Custom routing mode [Integrations Channel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom routing mode"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カスタムルーティング方式"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义路由模式"
+          }
+        }
+      }
+    },
     "Customize the current assistant’s shortcuts.": {
       "localizations": {
         "en": {
@@ -89149,6 +89264,29 @@
         }
       }
     },
+    "Each group and each direct message shares one chat, and each topic gets its own. For channels that act as you in other people's chats. [Integrations Channel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each group and each direct message shares one chat, and each topic gets its own. For channels that act as you in other people's chats."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グループも DM もチャットごとに 1 つのチャットを共有し、各トピックには専用チャットを作ります。あなた本人として他の人のチャットで使うチャネル向けです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每个群聊、每个私聊各自共享一段对话，每个话题再各自独立。适合以你本人身份在别人会话里使用的频道。"
+          }
+        }
+      }
+    },
     "Each meeting recording starts with this. To change it for one meeting, pick another on the Recordings page before you start.": {
       "extractionState": "manual",
       "localizations": {
@@ -89308,6 +89446,52 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Each topic gets its own chat, regular groups share one chat per group, and direct messages use the default destination. [Integrations Channel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each topic gets its own chat, regular groups share one chat per group, and direct messages use the default destination."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "各トピックに専用チャットを作り、通常のグループはグループごとに 1 つのチャットを共有、DM は既定先を使います。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每个话题各自建立独立对话，普通群聊按群共享一段对话，私聊仍跟随默认去向。"
+          }
+        }
+      }
+    },
+    "Each topic gets its own chat; regular groups and direct messages follow the default destination. [Integrations Channel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each topic gets its own chat; regular groups and direct messages follow the default destination."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "トピックごとに専用チャットを作り、通常のグループと DM は既定先に従います。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅话题消息各自建立独立对话，普通群聊与私聊均跟随默认去向。"
+          }
+        }
+      }
     },
     "Earlier": {
       "localizations": {
@@ -175139,6 +175323,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Per chat & topic [Integrations Channel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per chat & topic"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャットとトピックごと"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按会话与话题"
+          }
+        }
+      }
     },
     "Per group & topic [Integrations Channel]": {
       "extractionState": "manual",
