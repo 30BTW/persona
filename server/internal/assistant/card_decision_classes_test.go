@@ -625,7 +625,7 @@ func TestMemoryStandingBytesAndExtensionSettingsZeroCategoryZero(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = e.s.toolPersonaSettings(callCtx, ToolCall{MachineID: "server", SessionID: "conv1"}, rawArgs)
+		_ = e.s.toolPersonaSettings(outsideDataTurn(callCtx), ToolCall{MachineID: "server", SessionID: "conv1"}, rawArgs)
 	}()
 	var memIX proto.Interaction
 	waitFor(t, "memory standing bytes card pushed", func() bool {

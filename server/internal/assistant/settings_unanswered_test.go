@@ -22,7 +22,7 @@ const interjectKey = "assistant.interject_background"
 func setFrom(s *Service, session string) chan string {
 	done := make(chan string, 1)
 	go func() {
-		r := s.Tool(context.Background(), ToolCall{Name: "persona_settings", MachineID: "mac", SessionID: session,
+		r := s.Tool(outsideDataTurn(context.Background()), ToolCall{Name: "persona_settings", MachineID: "mac", SessionID: session,
 			Arguments: json.RawMessage(`{"action":"set","key":"` + interjectKey + `","value":true}`)})
 		done <- r.Content[0].Text
 	}()

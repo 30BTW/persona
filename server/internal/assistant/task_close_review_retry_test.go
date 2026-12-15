@@ -55,7 +55,7 @@ func testReviewActivityRetry(t *testing.T, worker bool) {
 							"machine": "box", "cwd": "/code/app", "readonly": true, "why": "The files are here.",
 							"done_when": []string{"The result is checked"},
 						}}})
-						if _, err := s.toolTaskPlan(ctx, "conv1", raw); err != nil {
+						if _, err := s.toolTaskPlan(outsideDataTurn(ctx), "conv1", raw); err != nil {
 							t.Fatal(err)
 						}
 						waitFor(t, "the task's Agent", func() bool { return len(onlyTodo(s).Agents) == 1 })

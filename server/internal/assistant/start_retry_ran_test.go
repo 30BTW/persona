@@ -56,7 +56,7 @@ func TestRetryOnAnotherLauncherOfATaskWhoseLauncherWasChosenForIt(t *testing.T) 
 			}
 			f.setFailStart(c.failure)
 			args, _ := json.Marshal(map[string]any{"tasks": []map[string]any{task}})
-			res, err := s.toolTaskPlan(ctx, conv, args)
+			res, err := s.toolTaskPlan(outsideDataTurn(ctx), conv, args)
 			if err != nil {
 				t.Fatal(err)
 			}

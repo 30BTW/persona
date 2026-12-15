@@ -866,9 +866,7 @@ func TestTaskFinishedWhileItsAgentStarts(t *testing.T) {
 	s.startPlanTask("plan_x", "conv1", 0, PlanTask{Title: todo.Title, Prompt: "修好并补测试", Machine: "box",
 		Cwd: "/code/app", Permission: "bypassPermissions", TodoID: todo.ID}, false)
 
-	f.mu.Lock()
-	starts := len(f.starts)
-	f.mu.Unlock()
+	starts := len(startsOf(f))
 	if starts != 1 {
 		t.Fatalf("session.start calls = %d", starts)
 	}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
@@ -713,6 +714,7 @@ func stoppedTaskLeader(t *testing.T) (*Service, *fakeHub, Todo) {
 }
 
 var planIDRe = regexp.MustCompile(`plan_[0-9a-f]+`)
+var outsideDataTurn = autonomy.WithExternalDataTurnContext // in such a turn a plan waits for Start, a setting for its card (#32259)
 
 // leaderPlanArgs is a main-conversation task_plan for one writable task leader.
 func leaderPlanArgs(role string) json.RawMessage {
@@ -741,7 +743,7 @@ func workerArgs(extra map[string]any) json.RawMessage {
 func startTaskLeader(t *testing.T, s *Service, f *fakeHub) Todo {
 	t.Helper()
 	ctx := context.Background()
-	res, err := s.toolTaskPlan(ctx, "conv1", leaderPlanArgs("leader"))
+	res, err := s.toolTaskPlan(outsideDataTurn(ctx), "conv1", leaderPlanArgs("leader"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -886,6 +888,7 @@ func repositoryDuplicateService(t *testing.T, links ...string) (*Service, *fakeH
 	database := taskRecoveryDatabase(t) // a copy of the migrated template: these tests are about the plan, not the schema
 	s, f := newQuietServiceOn(t, database)
 	s.briefsOptional = false
+	s.autonomyEngine().MarkExternalDataTurn("server", "conv1", "outside data", time.Time{}) // plans wait for Start
 	todo, err := s.createTodo(t.Context(), "Repair the parser", "Existing work", "conv1", "")
 	if err != nil {
 		t.Fatal(err)
@@ -1066,7 +1069,7 @@ func restartTask(extra map[string]any) json.RawMessage {
 // planRestartTask plans task in conv1 and answers its plan's id.
 func planRestartTask(t *testing.T, s *Service, extra map[string]any) string {
 	t.Helper()
-	res, err := s.toolTaskPlan(context.Background(), "conv1", restartTask(extra))
+	res, err := s.toolTaskPlan(outsideDataTurn(context.Background()), "conv1", restartTask(extra))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1077,10 +1080,8 @@ func planRestartTask(t *testing.T, s *Service, extra map[string]any) string {
 // until its start is over, and answers the to-do and what its session.start carried.
 func startRestartPlan(t *testing.T, s *Service, f *fakeHub, id string, failure error) (string, map[string]any) {
 	t.Helper()
-	f.mu.Lock()
-	f.failStart = failure
-	before := len(f.starts)
-	f.mu.Unlock()
+	f.setFailStart(failure)
+	before := len(startsOf(f))
 	if _, err := s.startPlan(context.Background(), id, nil, false); err != nil {
 		t.Fatal(err)
 	}
@@ -1273,7 +1274,7 @@ func dispatchTerminalTaskOn(t *testing.T, store Store, optIn, receipt bool) (*Se
 	})
 	const args = `{"tasks":[{"title":"Finish a synthetic task","prompt":"Write a task receipt","machine":"box","cwd":"/work",
 		"close_tab_on_accept":true,"terminal_cleanup":"closed","terminal_target":{"machine":"claimed"}}]}`
-	res, err := s.toolTaskPlan(t.Context(), "conv1", json.RawMessage(args))
+	res, err := s.toolTaskPlan(outsideDataTurn(t.Context()), "conv1", json.RawMessage(args))
 	if err != nil {
 		t.Fatal(err)
 	}

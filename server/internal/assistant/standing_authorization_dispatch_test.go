@@ -110,7 +110,7 @@ func TestStandingAuthorizationTaskPlanReadsAtStart(t *testing.T) {
 			s, f := newQuietServiceOn(t, database)
 			t.Cleanup(func() { settleService(t, s) })
 			task := PlanTask{Title: "Fix the login crash", Prompt: "Fix the login crash and test the change.", Machine: "box", Cwd: "/code/app", Permission: "bypassPermissions"}
-			if _, err := s.toolTaskPlan(t.Context(), "conv1", readonlyTaskArgs(t, task)); err != nil {
+			if _, err := s.toolTaskPlan(outsideDataTurn(t.Context()), "conv1", readonlyTaskArgs(t, task)); err != nil {
 				t.Fatal(err)
 			}
 			plans, err := s.conversationPlans(t.Context(), "conv1")
