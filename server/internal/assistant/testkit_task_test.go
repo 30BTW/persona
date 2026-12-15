@@ -623,14 +623,14 @@ func startEstimateTask(t *testing.T, st Store, over map[string]any) (*Service, *
 }
 
 type taskHandoffTestHub struct {
-	Hub
+	Hub       Hub
 	info      map[string]proto.NodeInfo
 	infoErr   error
 	infoWait  bool
 	infoCalls []string
 }
 
-func (h *taskHandoffTestHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+func (h *taskHandoffTestHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Method == "node.info" {
 		h.Hub.(*fakeHub).mu.Lock()
 		h.infoCalls = append(h.infoCalls, p.Device)

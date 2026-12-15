@@ -127,12 +127,12 @@ func TestTaskReviewDismissalAnswerUndoesIt(t *testing.T) {
 }
 
 type dismissalSlowSendHub struct {
-	Hub
+	Hub     Hub
 	entered chan struct{}
 	release chan struct{}
 }
 
-func (h *dismissalSlowSendHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+func (h *dismissalSlowSendHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if p.Method == DeviceSessionSend {
 		close(h.entered)
 		select {
@@ -158,7 +158,7 @@ func TestTaskReviewDismissalSlowAcceptDoesNotBlockTodoList(t *testing.T) {
 			}}
 			e.f.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "worker", Status: proto.StatusIdle}}
 			h := &dismissalSlowSendHub{Hub: e.f, entered: make(chan struct{}), release: make(chan struct{})}
-			e.s.hub = h
+			e.s.hub = &hubOver{Hub: e.f, deviceCall: h.deviceCall}
 			a, _ := e.s.askCopy("task")
 			body, _ := json.Marshal(map[string]string{"asked_at": a.AskedAt.Format(time.RFC3339Nano), "option": option})
 			accepted := make(chan int, 1)

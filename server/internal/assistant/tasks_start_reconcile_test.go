@@ -75,24 +75,24 @@ func reconcileHub(t *testing.T, inBubble bool, machines ...string) (*Service, *f
 	if !inBubble { // the fake's own slowStart, which holds every device call until the start's context ends
 		return newStorelessService(t, f), f
 	}
-	return newServiceOnOpts(t, f, nil, Options{Hub: ctxStartHub{f}}), f
+	return newServiceOnOpts(t, f, nil, Options{Hub: ctxStartHub(f)}), f
 }
 
-// ctxStartHub is f whose slowStart session.start waits out its context outside the fake's lock: a goroutine queued on
+// ctxStartHub returns f with a slowStart session.start that waits out its context outside the fake's lock: a goroutine queued on
 // that lock (tellInboxNeedsYou's Tell) is not durably blocked, so a bubble's clock would never reach the deadline.
-type ctxStartHub struct{ Hub }
-
-func (h ctxStartHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	if p.Method != DeviceSessionStart {
-		return h.Hub.DeviceCall(ctx, p)
-	}
-	spent, cancel := context.WithCancel(ctx)
-	cancel() // the fake records the start and runs onStart; a slowStart then answers at once, with spent's own error
-	if out, err := h.Hub.DeviceCall(spent, p); err != spent.Err() {
-		return out, err
-	}
-	<-ctx.Done()
-	return nil, ctx.Err()
+func ctxStartHub(f Hub) *hubOver {
+	return &hubOver{Hub: f, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+		if p.Method != DeviceSessionStart {
+			return f.DeviceCall(ctx, p)
+		}
+		spent, cancel := context.WithCancel(ctx)
+		cancel() // the fake records the start and runs onStart; a slowStart then answers at once, with spent's own error
+		if out, err := f.DeviceCall(spent, p); err != spent.Err() {
+			return out, err
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
 }
 
 func startReconcileTask(t *testing.T, s *Service, machine, policy string) Todo {

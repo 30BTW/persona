@@ -22,9 +22,11 @@ import (
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
-type workspaceCallDeadlineHub struct {
-	Hub
-	observe func(context.Context, DeviceCall)
+func workspaceCallDeadlineHub(hub Hub, observe func(context.Context, DeviceCall)) *hubOver {
+	return &hubOver{Hub: hub, deviceCall: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+		observe(ctx, call)
+		return hub.DeviceCall(ctx, call)
+	}}
 }
 
 func TestTaskPlanContainerUsesOnDemandRepoMirrors(t *testing.T) {
@@ -72,7 +74,7 @@ func testTaskPlanContainerMirrorPrepare(t *testing.T, inline bool) {
 		}
 		return result, nil
 	}
-	setHub(h.s, workspaceCallDeadlineHub{Hub: h.f, observe: func(ctx context.Context, call DeviceCall) {
+	setHub(h.s, workspaceCallDeadlineHub(h.f, func(ctx context.Context, call DeviceCall) {
 		if inline && call.Method == repositorywire.MethodRepoMirrorEnsure {
 			t.Error("workspace dispatch sent a standalone mirror ensure")
 		}
@@ -86,7 +88,7 @@ func testTaskPlanContainerMirrorPrepare(t *testing.T, inline bool) {
 				t.Errorf("prepare deadline leaves %v, want %v for refresh plus fallback", time.Until(deadline), want)
 			}
 		}
-	}})
+	}))
 
 	ctx := t.Context()
 	args := `{"tasks":[{"title":"Prepare workspace","prompt":"Update the repositories","role":"worker","machine":"box","permission":"bypassPermissions","done_when":["Tests pass"],"workspace":{"container":{"selected_repo_ids":["repo_web","repo_api"]}}}]}`
@@ -123,11 +125,6 @@ func testTaskPlanContainerMirrorPrepare(t *testing.T, inline bool) {
 	}
 }
 
-func (h workspaceCallDeadlineHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
-	h.observe(ctx, call)
-	return h.Hub.DeviceCall(ctx, call)
-}
-
 func TestTaskDispatchPreparesWorkspaceOnNode(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -155,7 +152,7 @@ func TestTaskDispatchPreparesWorkspaceOnNode(t *testing.T) {
 			t.Cleanup(database.Close)
 			st := repositorystore.New(database)
 			h := newWorkspaceTestHarness(t, st)
-			setHub(h.s, workspaceCallDeadlineHub{Hub: h.f, observe: func(ctx context.Context, call DeviceCall) {
+			setHub(h.s, workspaceCallDeadlineHub(h.f, func(ctx context.Context, call DeviceCall) {
 				if call.Method != taskworkspace.MethodPrefix+"prepare" {
 					return
 				}
@@ -167,7 +164,7 @@ func TestTaskDispatchPreparesWorkspaceOnNode(t *testing.T) {
 				if tc.boundCount == 0 && left > taskworkspace.RPCTimeout {
 					t.Errorf("local prepare budget increased to %v", left)
 				}
-			}})
+			}))
 			h.f.nodes["task.workspace.capabilities"] = func(string, json.RawMessage) (any, error) {
 				return taskworkspace.Capabilities{Capability: taskworkspace.Capability, Start: true, LocalGit: true, EmptyRepositories: true}, nil
 			}

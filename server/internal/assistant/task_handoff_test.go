@@ -53,7 +53,7 @@ func taskHandoffTestFixture(t *testing.T, agent string) (*Service, *fakeHub, *ta
 		"box": {OS: "linux", Executable: "/opt/task tools/persona-node"},
 	}}
 	s := newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
-	s.hub = h
+	s.hub = &hubOver{Hub: f, deviceCall: h.deviceCall}
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.test-runner"})
 	return s, f, h
 }
@@ -336,7 +336,7 @@ func TestTaskHandoffUsesFinalDetourFamilyAndMachine(t *testing.T) {
 			h := &taskHandoffTestHub{Hub: f, info: map[string]proto.NodeInfo{
 				"l4": {Executable: "/wrong/personad"}, "server": {Executable: "/actual node/persona-node"},
 			}}
-			s.hub = h
+			s.hub = &hubOver{Hub: f, deviceCall: h.deviceCall}
 			s.models().HealthRound(context.Background(), true)
 			args := json.RawMessage(`{"machine":"l4","cwd":"/home/me/code/app","prompt":"Inspect the regression"}`)
 			if tool == "task_plan" {
@@ -361,7 +361,7 @@ func TestTaskHandoffDefaultFallbackUsesFittedAlias(t *testing.T) {
 			f.devices[1].ClaudeVersion = ""
 			f.zshrc["l4"] = []proto.Launcher{{Name: "code-alias", Agent: "codex", Source: "zshrc"}}
 			h := &taskHandoffTestHub{Hub: f, info: map[string]proto.NodeInfo{"l4": {Executable: "/fitted/node"}}}
-			s.hub = h
+			s.hub = &hubOver{Hub: f, deviceCall: h.deviceCall}
 			args := json.RawMessage(`{"machine":"l4","cwd":"/home/me/code","prompt":"Inspect the regression"}`)
 			if tool == "task_plan" {
 				args = json.RawMessage(`{"tasks":[{"title":"Inspect","machine":"l4","cwd":"/home/me/code","prompt":"Inspect the regression","role":"worker","user_requested":true}]}`)
@@ -385,7 +385,7 @@ func TestTaskHandoffDetourIncludesLegacyWorkMachine(t *testing.T) {
 		"box":    {{Name: "work", Agent: "claude"}},
 	}
 	h := &taskHandoffTestHub{Hub: f, info: map[string]proto.NodeInfo{"server": {Executable: "/work/persona-node"}}}
-	s.hub = h
+	s.hub = &hubOver{Hub: f, deviceCall: h.deviceCall}
 	s.models().HealthRound(context.Background(), true)
 	delegationMachineTrust(t, s, "server", "work")
 	prompt := taskHandoffTestCall(t, s, f, "agent_start", json.RawMessage(`{"machine":"l4","cwd":"/home/me/code/app","prompt":"Inspect the regression"}`))
@@ -415,7 +415,7 @@ func TestTaskHandoffPaseoKeepsBridgedMCP(t *testing.T) {
 		t.Run(tool, func(t *testing.T) {
 			s, f := paseoFitHub(t)
 			h := &taskHandoffTestHub{Hub: f, info: map[string]proto.NodeInfo{"pbox": {Executable: "/paseo/node"}}}
-			s.hub = h
+			s.hub = &hubOver{Hub: f, deviceCall: h.deviceCall}
 			args := json.RawMessage(`{"machine":"pbox","cwd":"/home/me/code","prompt":"Inspect the regression"}`)
 			if tool == "task_plan" {
 				args = json.RawMessage(`{"tasks":[{"title":"Inspect","machine":"pbox","cwd":"/home/me/code","prompt":"Inspect the regression","role":"worker","user_requested":true}]}`)

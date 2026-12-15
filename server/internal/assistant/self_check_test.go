@@ -79,12 +79,12 @@ func (s *selfCheckTodoReloadStore) ListTodoSources(context.Context) (map[string]
 }
 
 type helloSwitchHub struct {
-	Hub
+	Hub     Hub
 	calls   atomic.Int32
 	onHello func(n int, h *Hello)
 }
 
-func (h *helloSwitchHub) Hello(ctx context.Context) (Hello, error) {
+func (h *helloSwitchHub) hello(ctx context.Context) (Hello, error) {
 	out, err := h.Hub.Hello(ctx)
 	n := int(h.calls.Add(1))
 	if err == nil && h.onHello != nil {
@@ -952,7 +952,7 @@ func TestSelfCheckAutoReviewBlockedAdvisoryAndLowNoise(t *testing.T) {
 					}
 				},
 			}
-			s := newServiceOnOpts(t, baseHub, st, Options{Hub: switchingHub})
+			s := newServiceOnOpts(t, baseHub, st, Options{Hub: &hubOver{Hub: baseHub, hello: switchingHub.hello}})
 			s.todos.mu.Lock()
 			s.todos.todos = map[string]*Todo{
 				"t-blk": {ID: "t-blk", Title: "Blocked review", Supervision: &Supervision{

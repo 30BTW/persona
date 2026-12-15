@@ -1251,7 +1251,7 @@ func TestStaleHistoryReadAnswersBeforeStoring(t *testing.T) {
 	var upgrades atomic.Int64
 	// The fake hub answers node calls under its own lock, so a slow node is held up in front of it.
 	s, _, database, rt := historyFixtureWithHub(t, testLogf(t), func(inner Hub) Hub {
-		return &firstToolsTimingHub{Hub: inner, beforeCall: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+		return &hubOver{Hub: inner, deviceCall: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 			if call.Method != "session.item" {
 				return inner.DeviceCall(ctx, call)
 			}
@@ -1320,7 +1320,7 @@ func TestHistorySharedReadReadsOnce(t *testing.T) {
 	gate := make(chan struct{})
 	var reads atomic.Int64
 	s, _, _, _ := historyFixtureWithHub(t, testLogf(t), func(inner Hub) Hub {
-		return &firstToolsTimingHub{Hub: inner, beforeCall: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+		return &hubOver{Hub: inner, deviceCall: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 			if call.Method == DeviceSessionItems {
 				reads.Add(1)
 				select {

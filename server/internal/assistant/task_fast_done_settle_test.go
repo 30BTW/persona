@@ -872,14 +872,14 @@ func TestFastDoneReportDuplicateTurnEndedIdempotent(t *testing.T) {
 }
 
 type blockingSessionsHub struct {
-	Hub
+	Hub     Hub
 	armed   atomic.Bool
 	once    sync.Once
 	entered chan struct{}
 	ctxErr  chan error
 }
 
-func (b *blockingSessionsHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+func (b *blockingSessionsHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	if b.armed.Load() && p.Method == DeviceSessionsList && p.Device == "box" {
 		b.once.Do(func() { close(b.entered) })
 		<-ctx.Done()
@@ -909,7 +909,7 @@ func TestStopTaskSettleTimersCancelsBlockedCallback(t *testing.T) {
 			entered: make(chan struct{}),
 			ctxErr:  make(chan error, 1),
 		}
-		s := newServiceOnOpts(t, f, nil, Options{Hub: bh})
+		s := newServiceOnOpts(t, f, nil, Options{Hub: &hubOver{Hub: f, deviceCall: bh.deviceCall}})
 		t.Cleanup(func() {
 			if q := s.fleet.q.ch; q != nil {
 				close(q)

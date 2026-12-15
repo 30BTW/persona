@@ -118,7 +118,7 @@ func TestSpaceFirstMessageContextDuringStart(t *testing.T) {
 			const sid = "00000000-0000-4000-8000-000000000757"
 			var cwd string
 			queried := false
-			s.hub = &firstToolsTimingHub{Hub: hub, beforeCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+			s.hub = &hubOver{Hub: hub, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 				if p.Method == DeviceAssistantPrepare {
 					var in struct {
 						Dir string `json:"dir"`
@@ -195,7 +195,7 @@ func TestSpaceConcurrentStartsContextIsolation(t *testing.T) {
 
 	entered := make(chan string, 2)
 	release := make(chan struct{})
-	s.hub = &firstToolsTimingHub{Hub: hub, beforeCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+	s.hub = &hubOver{Hub: hub, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 		if p.Method == DeviceAssistantPrepare {
 			var in struct {
 				Dir string `json:"dir"`
@@ -287,7 +287,7 @@ func TestSpaceFailedStartClearsInFlightSpace(t *testing.T) {
 	ctx := context.Background()
 	s, hub, _ := spaceMDService(t)
 	refused := errors.New("runtime refused to start")
-	s.hub = &firstToolsTimingHub{Hub: hub, beforeCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+	s.hub = &hubOver{Hub: hub, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 		if p.Method == DeviceAssistantPrepare {
 			var in struct {
 				Dir string `json:"dir"`

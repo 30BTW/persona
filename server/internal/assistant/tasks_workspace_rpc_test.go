@@ -824,17 +824,17 @@ func waitForWaiters[T any](t *testing.T, cache *taskMetaCache[T], key string, wa
 func newBlockingService(t *testing.T, bh *blockingHub) *Service {
 	t.Helper()
 	st := &memStore{}
-	return withSettings(t, bh.Hub.(*fakeHub), New(Options{Hub: bh, Store: func() Store { return st }, Logf: testLogf(t)}))
+	return withSettings(t, bh.Hub.(*fakeHub), New(Options{Hub: &hubOver{Hub: bh.Hub, deviceCall: bh.deviceCall}, Store: func() Store { return st }, Logf: testLogf(t)}))
 }
 
-// blockingHub wraps fakeHub to allow holding specific node RPCs open without holding fakeHub.mu.
+// blockingHub's deviceCall, handed to a hubOver over fakeHub, holds specific node RPCs open without holding fakeHub.mu.
 type blockingHub struct {
-	Hub
+	Hub    Hub
 	mu     sync.Mutex
 	onCall func(ctx context.Context, p DeviceCall) (json.RawMessage, bool, error)
 }
 
-func (b *blockingHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+func (b *blockingHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 	b.mu.Lock()
 	hook := b.onCall
 	b.mu.Unlock()

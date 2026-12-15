@@ -142,13 +142,13 @@ func TestTaskReceiptRecheckRestoredAfterRestart(t *testing.T) {
 // receiptSettleHub proves that the replaced manager's recheck has read its long settle delay and cannot write the
 // receipt while the replacement is being tested. The delay is changed only after that read, so there is no timing race.
 type receiptSettleHub struct {
-	Hub
+	Hub   Hub
 	armed atomic.Bool
 	once  sync.Once
 	read  chan struct{}
 }
 
-func (h *receiptSettleHub) Hello(ctx context.Context) (Hello, error) {
+func (h *receiptSettleHub) hello(ctx context.Context) (Hello, error) {
 	hello, err := h.Hub.Hello(ctx)
 	if h.armed.Load() && hello.DoneDelayMS > 0 {
 		h.once.Do(func() { close(h.read) })
@@ -177,7 +177,7 @@ func testTaskReceiptRecheckRestoredAfterRestart(t *testing.T, st Store) {
 	f.hello.DoneDelayMS = int64(time.Hour / time.Millisecond)
 	f.mu.Unlock()
 	hub := &receiptSettleHub{Hub: f, read: make(chan struct{})}
-	setHub(first, hub)
+	setHub(first, &hubOver{Hub: f, hello: hub.hello})
 	hub.armed.Store(true)
 	first.taskTurnEndedAfter(ctx, "box", "s1", time.Now().Add(-time.Second)) // overdue: restore promptly
 	select {

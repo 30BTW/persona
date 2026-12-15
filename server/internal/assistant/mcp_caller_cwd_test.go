@@ -25,7 +25,7 @@ func TestSpaceFirstToolsBeforeSessionPublication(t *testing.T) {
 			const sid = "00000000-0000-4000-8000-000000000123"
 			var cwd, revision string
 			queried := false
-			s.hub = &firstToolsTimingHub{Hub: hub, beforeCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+			s.hub = &hubOver{Hub: hub, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 				if p.Method == DeviceAssistantPrepare {
 					var in struct {
 						Dir string `json:"dir"`
@@ -231,7 +231,7 @@ func TestHomeTerminalReadListingAndGate(t *testing.T) {
 		return toolListed(tools, hometerm.ToolName)
 	}
 	var first map[string]any
-	s.hub = &firstToolsTimingHub{Hub: hub, beforeCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+	s.hub = &hubOver{Hub: hub, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 		if p.Method != DeviceAssistantSend || first != nil {
 			return hub.DeviceCall(ctx, p)
 		}

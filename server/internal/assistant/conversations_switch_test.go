@@ -991,7 +991,7 @@ type conversationSwitchTestHold struct {
 
 func conversationSwitchTestHoldOn(r *conversationSwitchTestRig, method string) *conversationSwitchTestHold {
 	h := &conversationSwitchTestHold{inner: r.s.hub, method: method, entered: make(chan struct{}), release: make(chan struct{})}
-	r.s.hub = &firstToolsTimingHub{Hub: r.s.hub, beforeCall: h.call}
+	r.s.hub = &hubOver{Hub: r.s.hub, deviceCall: h.call}
 	return h
 }
 
@@ -1145,7 +1145,7 @@ func TestConversationSwitchBatchLeavesPoolAvailable(t *testing.T) {
 	release := make(chan struct{})
 	var waiting, peak atomic.Int32
 	r := newConversationSwitchTestRigWithHub(t, func(inner Hub) Hub {
-		return &firstToolsTimingHub{Hub: inner, beforeCall: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+		return &hubOver{Hub: inner, deviceCall: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 			if call.Method == "assistant.segment.prepare" {
 				n := waiting.Add(1)
 				defer waiting.Add(-1)
@@ -1243,7 +1243,7 @@ func TestConversationSwitchCancelWhileWaitingForPreparation(t *testing.T) {
 			defer cancel()
 			entered, release := make(chan struct{}), make(chan struct{})
 			r := newConversationSwitchTestRigWithHub(t, func(inner Hub) Hub {
-				return &firstToolsTimingHub{Hub: inner, beforeCall: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+				return &hubOver{Hub: inner, deviceCall: func(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 					if call.Method != method {
 						return inner.DeviceCall(ctx, call)
 					}

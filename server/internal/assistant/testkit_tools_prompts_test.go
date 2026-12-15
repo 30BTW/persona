@@ -160,15 +160,6 @@ func (f *prStatusProvider) RepositoryPRStatus(_ context.Context, provider, canon
 	return repository.ReviewStatus{State: f.prState}, nil
 }
 
-type firstToolsTimingHub struct {
-	Hub
-	beforeCall func(context.Context, DeviceCall) (json.RawMessage, error)
-}
-
-func (h *firstToolsTimingHub) DeviceCall(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
-	return h.beforeCall(ctx, p)
-}
-
 const promptSizeBaseline = "testdata/prompt_sizes.json"
 
 // fixedPrefixKey starts the keys of the per-role fixed prefixes: what every request of a role's conversation carries

@@ -24,11 +24,11 @@ import (
 
 // Interleave another Manager call after registration, before the first prepare reaches Node.
 type heldWorkspacePrepareHub struct {
-	Hub
+	Hub           Hub
 	beforePrepare func()
 }
 
-func (h *heldWorkspacePrepareHub) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+func (h *heldWorkspacePrepareHub) deviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
 	if call.Method == "task.workspace.prepare" && h.beforePrepare != nil {
 		before := h.beforePrepare
 		h.beforePrepare = nil
@@ -147,7 +147,7 @@ func TestBackendWorkspaceManagerRecoveryAndLegacyCompatibility(t *testing.T) {
 	}
 	s, _ := repositoryService(t, database)
 	transport := &heldWorkspacePrepareHub{Hub: f}
-	setHub(s, transport)
+	setHub(s, &hubOver{Hub: f, deviceCall: transport.deviceCall})
 	w := placeDo(s, "", "POST", repoBase, `{"url":"https://github.com/example/web"}`)
 	var catalog struct{ Repository RepositoryBinding }
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &catalog) != nil {
@@ -212,7 +212,7 @@ func TestBackendWorkspaceManagerRecoveryAndLegacyCompatibility(t *testing.T) {
 	}
 	restarted := newKBServiceOn(t, f, s.store())
 	restartTransport := &heldWorkspacePrepareHub{Hub: f}
-	setHub(restarted, restartTransport)
+	setHub(restarted, &hubOver{Hub: f, deviceCall: restartTransport.deviceCall})
 	view, err := restarted.managedWorkspace().Inspect(t.Context(), id, "op_example")
 	if err != nil || view.Observation() == nil || view.Observation().State != "ready" {
 		t.Fatal(view, err)

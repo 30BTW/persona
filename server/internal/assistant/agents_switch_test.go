@@ -383,9 +383,9 @@ func holdFirstSwitch(t *testing.T, ft *fleetTest) (started <-chan struct{}, rele
 	t.Cleanup(release)
 	var calls atomic.Int32
 	inner := ft.s.hub
-	ft.s.hub = &firstToolsTimingHub{
+	ft.s.hub = &hubOver{
 		Hub: inner,
-		beforeCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
+		deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 			if p.Method == DeviceSessionSwitch && calls.Add(1) == 1 {
 				close(chStarted)
 				<-chRelease
