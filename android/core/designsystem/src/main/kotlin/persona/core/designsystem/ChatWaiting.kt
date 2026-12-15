@@ -77,7 +77,7 @@ fun DayLine(date: LocalDate, modifier: Modifier = Modifier) {
 fun TypingLine(text: String, modifier: Modifier = Modifier) {
     val loading = currentTurnLoadingStyle()
     if (!loading.isDefault) {
-        TurnLoadingLine(text, loading, modifier)
+        TurnLoadingLine(text, loading, modifier, working = false)
         return
     }
     val palette = PersonaTheme.palette
