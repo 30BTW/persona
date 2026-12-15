@@ -243,26 +243,24 @@ struct TasksKernelPlaceView: View {
         }
     }
 
-    /// What decides whether a requested to-do can be pushed now: the request, and what the side needs to show it.
-    private var detailReadiness: String {
-        "\(requested.detail ?? "")|\(effectiveSurface.rawValue)|\(session.state)|\(session.resolvedManager?.rawValue ?? "")|\(session.personalStore != nil)|\(session.coreStore != nil)"
+    private var detailReadiness: TasksKernelRouting.DetailRoute? {
+        guard session.state == .active, session.discoveryLoaded else { return nil }
+        return TasksKernelRouting.detailRoute(
+            for: requested, manager: session.resolvedManager,
+            hasCoreStore: session.coreStore != nil, hasPersonalStore: session.personalStore != nil
+        )
     }
 
     /// A to-do a link, the widget or Overview asked for (`TodosSurfaceRequest.detail`): pushed on its side from the
     /// workspace itself (its destinations are there), once the side can show it — Tasks once the place knows its
     /// assistant, Personal To-dos once its module is up. Taken only once pushed.
     private func pushRequestedDetail() {
-        guard session.state == .active, let id = requested.detail, session.discoveryLoaded else { return }
-        switch effectiveSurface {
-        case .core:
-            guard let manager = session.resolvedManager, session.coreStore != nil else { return }
-            requested.detail = nil
-            pushedCoreTask = CoreTaskDetailRoute(address: TaskAddress(manager: manager, id: TaskID(id)))
-        case .personal:
-            guard session.personalStore != nil else { return }
-            requested.detail = nil
-            pushedPersonalTodo = PersonalTodoDetailRoute(itemID: PersonalTodoID(rawValue: id))
+        guard let route = detailReadiness else { return }
+        switch route {
+        case .core(let task): pushedCoreTask = task
+        case .personal(let todo): pushedPersonalTodo = todo
         }
+        requested.detail = nil
     }
 
     private func openDelegatedCoreTask(_ address: TaskAddress) {

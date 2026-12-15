@@ -436,6 +436,37 @@ struct TasksKernelSessionTests {
         #expect(readOnlyWrites.isEmpty)
     }
 
+    @Test func personalDetailWaitsForPersonalStoreWhileCoreIsMounted() {
+        let request = TodosSurfaceRequest()
+        request.surface = .personal
+        request.detail = "item-1"
+        func route(hasPersonalStore: Bool) -> TasksKernelRouting.DetailRoute? {
+            TasksKernelRouting.detailRoute(for: request, manager: TaskManagerID("work"),
+                                          hasCoreStore: true, hasPersonalStore: hasPersonalStore)
+        }
+
+        #expect(route(hasPersonalStore: false) == nil)
+        #expect(request.detail == "item-1")
+        #expect(route(hasPersonalStore: true) == .personal(PersonalTodoDetailRoute(itemID: PersonalTodoID(rawValue: "item-1"))))
+    }
+
+    @Test func coreDetailWaitsForCoreStoreAndManagerWhilePersonalIsMounted() {
+        let request = TodosSurfaceRequest()
+        request.surface = .core
+        request.detail = "item-1"
+        let manager = TaskManagerID("work")
+        func route(hasCoreStore: Bool, manager: TaskManagerID?) -> TasksKernelRouting.DetailRoute? {
+            TasksKernelRouting.detailRoute(for: request, manager: manager,
+                                          hasCoreStore: hasCoreStore, hasPersonalStore: true)
+        }
+
+        #expect(route(hasCoreStore: false, manager: manager) == nil)
+        #expect(route(hasCoreStore: true, manager: nil) == nil)
+        #expect(request.detail == "item-1")
+        let address = TaskAddress(manager: manager, id: TaskID("item-1"))
+        #expect(route(hasCoreStore: true, manager: manager) == .core(CoreTaskDetailRoute(address: address)))
+    }
+
     @Test func routingAndFormattingHelpersStayDeterministic() {
         #expect(TasksKernelRouting.resolveState(hasTransport: false, core: .readWrite, personal: .available) == .upgradeRequired)
         #expect(TasksKernelRouting.resolveState(hasTransport: true, core: .readWrite, personal: .unavailable) == .active)

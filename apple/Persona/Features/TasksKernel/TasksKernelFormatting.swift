@@ -59,6 +59,27 @@ nonisolated enum TasksKernelRouting {
         }
     }
 
+    enum DetailRoute: Equatable {
+        case core(CoreTaskDetailRoute)
+        case personal(PersonalTodoDetailRoute)
+    }
+
+    /// A detail ID belongs to the requested side even when the workspace is showing the other list.
+    @MainActor static func detailRoute(
+        for request: TodosSurfaceRequest, manager: TaskManagerID?,
+        hasCoreStore: Bool, hasPersonalStore: Bool
+    ) -> DetailRoute? {
+        guard let id = request.detail else { return nil }
+        switch request.surface {
+        case .core:
+            guard let manager, hasCoreStore else { return nil }
+            return .core(CoreTaskDetailRoute(address: TaskAddress(manager: manager, id: TaskID(id))))
+        case .personal:
+            guard hasPersonalStore else { return nil }
+            return .personal(PersonalTodoDetailRoute(itemID: PersonalTodoID(rawValue: id)))
+        }
+    }
+
     /// Whether the Core Tasks page offers the List / Board switch for Task Workspace.
     static func showsWorkspaceBoard(workspaceAccess: TaskModuleAccess, hasWorkspaceStore: Bool) -> Bool {
         workspaceAccess == .available && hasWorkspaceStore
