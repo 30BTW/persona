@@ -211,12 +211,9 @@ func (h *Manager) trustedGitHub(rec extension.Record, m *extension.Manifest) boo
 }
 
 func (h *Manager) signedOfficialPackage(rec extension.Record) bool {
-	return officialPackage(rec, func(id string) (string, bool) {
-		ctx, cancel := context.WithTimeout(context.Background(), moduleMarketWait)
-		defer cancel()
-		market, ok := h.moduleMarket(ctx, id)
-		return market.Spec, ok && market.ID == id && market.HasTrustedSignature()
-	})
+	ctx, cancel := context.WithTimeout(context.Background(), moduleMarketWait)
+	defer cancel()
+	return officialPackage(rec, h.signedMarketSpec(ctx))
 }
 
 // Reserve both the installation and connector names, including in a build
@@ -269,8 +266,5 @@ func (h *Manager) trustedMail(ctx context.Context, p *extension.Extension) bool 
 	if p.Record.Source == extension.SourceBuiltin {
 		return p.Record.UsesPublicRuntime()
 	}
-	return officialPackage(p.Record, func(id string) (string, bool) {
-		market, ok := h.moduleMarket(ctx, id)
-		return market.Spec, ok && market.ID == id && market.HasTrustedSignature()
-	})
+	return officialPackage(p.Record, h.signedMarketSpec(ctx))
 }

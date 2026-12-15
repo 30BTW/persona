@@ -33,7 +33,7 @@ func (manager *Manager) DiscoverTaskOffers(ctx context.Context, query string, ki
 func (manager *Manager) discover(ctx context.Context, query offerQuery) []extwire.TaskOffer {
 	lang := manager.contextLang(ctx)
 	query.keyword = strings.ToLower(strings.TrimSpace(query.keyword))
-	snapshots, dormant := manager.extensions.reg.CatalogSnapshots()
+	snapshots, dormant, _ := manager.extensions.reg.CatalogSnapshots()
 	installed := make(map[string]*extension.Extension, len(snapshots)+len(dormant))
 	for _, current := range snapshots {
 		installed[current.Record.ID] = current

@@ -228,7 +228,7 @@ func TestProviderFreshOfficialPostgres(t *testing.T) {
 		if err := h.ProjectModuleAliases(ctx, &view); err != nil || !slices.Contains(view.HotReload, reviewAlias) || slices.Contains(view.Disabled, reviewAlias) == enabled || len(view.Loaded) != 0 {
 			t.Fatalf("alias: %+v, %v", view, err)
 		}
-		provider := h.integrationModuleProvider(ctx, slot.provider)
+		provider := capabilityExtensionAt(t, h, reviewAlias).Provider
 		if !provider.Official || !provider.HotAlias || provider.Loaded {
 			t.Fatalf("catalog: %+v", provider)
 		}
@@ -414,7 +414,7 @@ func TestProviderIsolationPostgres(t *testing.T) {
 			if err := h.ProjectModuleAliases(ctx, &view); err != nil || view.Unavailable[reviewAlias] != reason || len(view.Unavailable) != 1 || !slices.Equal(view.HotReload, []string{healthy}) || len(view.Enabled)+len(view.Loaded) != 0 {
 				t.Fatalf("projection: %+v %v", view, err)
 			}
-			if p := h.integrationModuleProvider(ctx, reg.SnapshotExact(reviewAlias)); p.HotAlias || p.Official || p.Loaded {
+			if p := capabilityExtensionAt(t, h, reviewAlias).Provider; p.HotAlias || p.Official || p.Loaded {
 				t.Fatalf("invalid provider: %+v", p)
 			}
 			if _, err := h.BuiltinInstallation(ctx, reviewAlias); !errors.Is(err, extension.ErrIdentity) {

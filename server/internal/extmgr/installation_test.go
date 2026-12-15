@@ -170,6 +170,45 @@ func TestInstallationAliasTracksReadiness(test *testing.T) {
 	check(false, false)
 }
 
+func TestModuleAliasDuringSettingsWrite(t *testing.T) {
+	ctx := t.Context()
+	h := newTestManager(t)
+	h.opts.BuiltinModuleAliases = []string{standardID}
+	h.extensions = newExtensionsWith(h.cfg.dir, nil, h.logf, h)
+	store := &auditHookStore{extensionStore: newExtensionStore()}
+	reg := extension.NewRegistry(h.extensions.root, store, nil, 0)
+	h.extensions.reg = reg
+	if err := h.addStandardBuiltin(reg, standardFixture()); err != nil {
+		t.Fatal(err)
+	}
+	reg.GetExact(standardID).Record.InstalledAt = time.Now()
+	slot, err := h.BuiltinInstallation(ctx, standardID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The registry audits a switch after publishing the row but before closing the write epoch.
+	checked := false
+	store.onAudit = func(_, _ string) {
+		checked = true
+		if _, err := h.BuiltinInstallation(ctx, standardID); !errors.Is(err, ErrNoProvider) {
+			t.Fatalf("installation during switch: %v", err)
+		}
+		view := assistantwire.ModuleSwitchView{}
+		if err := h.ProjectModuleAliases(ctx, &view); err != nil || view.Unavailable[standardID] != assistantwire.CapabilityReasonCodeReadFailed {
+			t.Fatalf("switch during write: %+v, %v", view, err)
+		}
+		if p := capabilityExtensionAt(t, h, standardID).Provider; p.HotAlias || p.Official || p.Loaded {
+			t.Fatalf("catalog during switch: %+v", p)
+		}
+	}
+	if err := slot.SetEnabled(ctx, false, "test"); err != nil || !checked {
+		t.Fatalf("switch did not reach the audit hook: %v", err)
+	}
+	if p := capabilityExtensionAt(t, h, standardID).Provider; !p.HotAlias || !p.Official || p.Loaded {
+		t.Fatalf("disabled alias after switch: %+v", p)
+	}
+}
+
 func TestModuleAliasIsolatesBrokenBootstrap(test *testing.T) {
 	manager := newTestManager(test)
 	manager.opts.BuiltinModuleAliases = []string{standardID}

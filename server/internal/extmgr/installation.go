@@ -34,7 +34,8 @@ func (manager *Manager) BuiltinInstallation(ctx context.Context, id string) (Ins
 	if !manager.ready(ctx) || manager.extensions == nil {
 		return Installation{}, storage.ErrUnavailable
 	}
-	slot, reason := manager.snapshotBuiltinInstallation(ctx, id)
+	provider, epoch := manager.extensions.reg.SnapshotExactWithSettingsEpoch(id)
+	slot, reason := manager.verifiedInstallation(ctx, provider, epoch)
 	if reason == assistantwire.CapabilityReasonCodeModuleLoadFailed {
 		return Installation{}, extension.ErrIdentity
 	}
@@ -60,11 +61,11 @@ func ResolveInstallation(ctx context.Context, source any, id string) (Installati
 // running process. A restart can change the process without changing the package.
 func BindInstallation(ctx context.Context, source any, id string) (Installation, bool) {
 	slot, ok := ResolveInstallation(ctx, source, id)
-	if !ok || !slot.Enabled() || ctx.Err() != nil {
+	if !ok || ctx.Err() != nil {
 		return Installation{}, false
 	}
-	slot.runtime = slot.host.extensions.runtimeAt(id)
-	if slot.runtime == nil || slot.runtime.proc == nil || slot.host.extensions.reg.SettingsMoved(id, slot.epoch) {
+	slot.runtime = slot.currentRuntime()
+	if slot.runtime == nil {
 		return Installation{}, false
 	}
 	slot.generation = slot.runtime.proc.Generation()
@@ -80,10 +81,26 @@ func (slot Installation) Current(ctx context.Context) bool {
 	return err == nil && live.Enabled() && slot.SamePackage(live) && slot.epoch == live.epoch && slot.activeRuntime() != nil
 }
 
+// currentRuntime also admits a starting or lazy program. Readiness and
+// the process generation matter once the caller needs a serving run.
+func (slot Installation) currentRuntime() *hubExtension {
+	if !slot.Enabled() {
+		return nil
+	}
+	row, programs := slot.provider.Record, slot.host.extensions
+	runtime := programs.runtimeAt(row.ID)
+	if runtime == nil || runtime.proc == nil ||
+		!runtime.recallNotBefore.Equal(row.InstalledAt) || !runtime.recordUpdatedAt.Equal(row.UpdatedAt) ||
+		runtime.settingsEpoch != nil && *runtime.settingsEpoch != slot.epoch ||
+		programs.reg.SettingsMoved(row.ID, slot.epoch) {
+		return nil
+	}
+	return runtime
+}
+
 func (slot Installation) activeRuntime() *hubExtension {
-	row := slot.provider.Record
-	runtime := slot.host.aliasRuntime(row)
-	if runtime == nil || !slot.matchesRun(runtime) || slot.host.extensions.reg.SettingsMoved(row.ID, slot.epoch) {
+	runtime := slot.currentRuntime()
+	if runtime == nil || !runtime.proc.Ready() || !slot.matchesRun(runtime) {
 		return nil
 	}
 	return runtime
@@ -97,8 +114,7 @@ func (slot Installation) matchesRun(runtime *hubExtension) bool {
 
 // The caller checks manager availability. Keep the reason tied to the same
 // snapshot as the switch, without exposing a raw bootstrap error to clients.
-func (manager *Manager) snapshotBuiltinInstallation(ctx context.Context, id string) (Installation, assistantwire.CapabilityReasonCode) {
-	provider, epoch := manager.extensions.reg.SnapshotExactWithSettingsEpoch(id)
+func (manager *Manager) verifiedInstallation(ctx context.Context, provider *extension.Extension, epoch uint64) (Installation, assistantwire.CapabilityReasonCode) {
 	switch {
 	case epoch%2 != 0 || provider == nil:
 		return Installation{}, assistantwire.CapabilityReasonCodeReadFailed
@@ -134,7 +150,7 @@ func (slot Installation) ArchiveGeneration() *time.Time {
 func (slot Installation) Enabled() bool { return slot.provider != nil && slot.provider.Record.Enabled }
 
 func (manager *Manager) SwitchModuleAlias(ctx context.Context, change assistantwire.ModuleSwitchUpdate, actor string) error {
-	if manager == nil || !slices.Contains(manager.opts.BuiltinModuleAliases, change.Module) || !change.State.Valid() {
+	if manager == nil || !manager.isModuleAlias(change.Module) || !change.State.Valid() {
 		return extension.ErrIdentity
 	}
 	slot, err := manager.BuiltinInstallation(ctx, change.Module)
@@ -149,7 +165,7 @@ func (manager *Manager) ReplaceModuleAliases(ctx context.Context, approved exten
 		return errAssistantOffline
 	}
 	for id := range changes {
-		if !slices.Contains(manager.opts.BuiltinModuleAliases, id) {
+		if !manager.isModuleAlias(id) {
 			return extension.ErrIdentity
 		}
 	}
@@ -236,11 +252,8 @@ func (slot *Installation) dispatch(out http.ResponseWriter, req *http.Request, p
 	}
 	row, programs := slot.provider.Record, slot.host.extensions
 	unlock := programs.lockRuntime(row.ID)
-	runtime := programs.runtimeAt(row.ID)
-	if !row.Enabled || runtime == nil || runtime.proc == nil || runtime.proxy == nil ||
-		!runtime.recallNotBefore.Equal(row.InstalledAt) || !runtime.recordUpdatedAt.Equal(row.UpdatedAt) ||
-		runtime.settingsEpoch != nil && *runtime.settingsEpoch != slot.epoch ||
-		programs.reg.SettingsMoved(row.ID, slot.epoch) {
+	runtime := slot.currentRuntime()
+	if runtime == nil || runtime.proxy == nil {
 		unlock()
 		return storage.ErrStale
 	}

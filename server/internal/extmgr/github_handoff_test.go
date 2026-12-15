@@ -341,6 +341,11 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 	second := check(extension.SourceInstalled, "2.0.0")
 	checkModuleConnectorCatalog(t, h, id, extension.SourceInstalled)
 	installed := reg.SnapshotExact(id)
+	attached := installed.Record
+	attached.Remote = &extension.Remote{Package: true, RPCSocket: "/run/github.sock"}
+	if !officialPackage(attached, h.marketSpec) || h.trustedGitHub(attached, installed.Full) {
+		t.Fatal("an attached official package must retain its provenance without receiving GitHub credentials")
+	}
 	for _, alter := range []func(*extension.Record){
 		func(r *extension.Record) { r.MarketKey = "untrusted" },
 		func(r *extension.Record) { r.Origin = "dir:github" },

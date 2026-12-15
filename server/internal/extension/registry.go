@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -606,7 +607,9 @@ func (r *Registry) Snapshots() []*Extension {
 }
 
 // CatalogSnapshots includes the installed packages whose module switch currently holds their settings dormant.
-func (r *Registry) CatalogSnapshots() ([]*Extension, []Record) {
+// Capture the settings epochs under the same lock so a catalog read cannot
+// pair an installation with its replacement's settings.
+func (r *Registry) CatalogSnapshots() ([]*Extension, []Record, map[string]uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var dormant []Record
@@ -615,7 +618,7 @@ func (r *Registry) CatalogSnapshots() ([]*Extension, []Record) {
 			dormant = append(dormant, snapshotExtension(&Extension{Record: row}).Record)
 		}
 	}
-	return r.snapshotsLocked(), dormant
+	return r.snapshotsLocked(), dormant, maps.Clone(r.settingsEpoch)
 }
 
 func (r *Registry) snapshotsLocked() []*Extension {

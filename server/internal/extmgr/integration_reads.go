@@ -41,7 +41,7 @@ func (h *Manager) CapabilityExtensions(ctx context.Context) ([]assistantwire.Int
 	if !h.ready(ctx) || h.extensions == nil || h.extensions.loadFailed.Load() {
 		return nil, errAssistantOffline
 	}
-	snapshots, dormant := h.extensions.reg.CatalogSnapshots()
+	snapshots, dormant, epochs := h.extensions.reg.CatalogSnapshots()
 	out := make([]assistantwire.IntegrationExtensionRead, 0, len(snapshots)+len(dormant))
 	for _, p := range snapshots {
 		// The module's connector already represents its standard built-in in the catalog.
@@ -55,7 +55,7 @@ func (h *Manager) CapabilityExtensions(ctx context.Context) ([]assistantwire.Int
 		item := integrationExtension(p, view)
 		item.Blocker = h.extensions.capabilityBlocker(p, view.NodeStatus)
 		item.Categories = p.Full.CatalogCategories()
-		item.Provider = h.integrationModuleProvider(ctx, p)
+		item.Provider = h.integrationModuleProvider(ctx, p, epochs[id])
 		if item.Provider.HotAlias && p.Record.Enabled && !item.Provider.Loaded && item.Availability.State == assistantwire.IntegrationStateAvailable {
 			item.Availability = integrationUnavailable(assistantwire.IntegrationReasonNotConnected)
 		}
@@ -66,7 +66,7 @@ func (h *Manager) CapabilityExtensions(ctx context.Context) ([]assistantwire.Int
 			ID: assistantwire.IntegrationResourceID(row.ID), Origin: assistantwire.IntegrationOriginInstalledExtension,
 			Availability: assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateModuleOff},
 			Dormant:      true, ReadOnly: true,
-			Provider: h.integrationModuleProvider(ctx, &extension.Extension{Record: row}),
+			Provider: h.installedModuleProvider(ctx, &extension.Extension{Record: row}),
 		}
 		if manifest, err := extension.Parse(row.Manifest); err == nil {
 			item.Name, item.Description = manifest.Name, manifest.Description
@@ -109,16 +109,6 @@ func integrationExtension(p *extension.Extension, v ExtensionView) assistantwire
 	return item
 }
 
-func (h *Manager) aliasRuntime(row extension.Record) *hubExtension {
-	runtime := h.extensions.runtimeAt(row.ID)
-	if !row.Enabled || runtime == nil || runtime.proc == nil || !runtime.recallNotBefore.Equal(row.InstalledAt) ||
-		!runtime.recordUpdatedAt.Equal(row.UpdatedAt) || !runtime.proc.Ready() ||
-		runtime.settingsEpoch != nil && h.extensions.reg.SettingsMoved(row.ID, *runtime.settingsEpoch) {
-		return nil
-	}
-	return runtime
-}
-
 func (h *Manager) ProjectModuleAliases(ctx context.Context, view *assistantwire.ModuleSwitchView) error {
 	return h.SnapshotModuleAliases(ctx, view, nil)
 }
@@ -132,7 +122,8 @@ func (h *Manager) SnapshotModuleAliases(ctx context.Context, view *assistantwire
 		return errAssistantOffline
 	}
 	for _, id := range h.opts.BuiltinModuleAliases {
-		if _, compiled := builtinext.LookupProgram(id); !compiled && h.extensions.reg.GetExact(id) == nil {
+		provider, epoch := h.extensions.reg.SnapshotExactWithSettingsEpoch(id)
+		if _, compiled := builtinext.LookupProgram(id); !compiled && provider == nil {
 			continue
 		}
 		set := func(values []string, present bool) []string {
@@ -143,7 +134,7 @@ func (h *Manager) SnapshotModuleAliases(ctx context.Context, view *assistantwire
 			}
 			return values
 		}
-		slot, reason := h.snapshotBuiltinInstallation(ctx, id)
+		slot, reason := h.verifiedInstallation(ctx, provider, epoch)
 		if reason != "" {
 			if approved != nil {
 				return extension.ErrIdentity
@@ -166,16 +157,18 @@ func (h *Manager) SnapshotModuleAliases(ctx context.Context, view *assistantwire
 		}
 		view.Disabled = set(view.Disabled, !slot.Enabled())
 		view.Enabled = set(view.Enabled, slot.Enabled() && slices.Contains(view.OptIn, id))
-		view.Loaded = set(view.Loaded, h.aliasRuntime(slot.provider.Record) != nil)
+		view.Loaded = set(view.Loaded, slot.activeRuntime() != nil)
 		view.HotReload = set(view.HotReload, true)
 	}
 	return nil
 }
 
-func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Extension) assistantwire.IntegrationModuleProvider {
+func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Extension, epoch uint64) assistantwire.IntegrationModuleProvider {
 	row := p.Record
-	if slices.Contains(h.opts.BuiltinModuleAliases, row.ID) && h.extensions.reg.ContributionProvider(ctx, p) {
-		return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(row.ID), Official: true, Loaded: h.aliasRuntime(row) != nil, HotAlias: true}
+	if h.isModuleAlias(row.ID) {
+		if slot, reason := h.verifiedInstallation(ctx, p, epoch); reason == "" {
+			return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(row.ID), Official: true, Loaded: slot.activeRuntime() != nil, HotAlias: true}
+		}
 	}
 	switch row.Source {
 	case extension.SourceBuiltin:
@@ -198,13 +191,18 @@ func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Ex
 			return assistantwire.IntegrationModuleProvider{Module: "voice"}
 		}
 	case extension.SourceInstalled:
-		spec := func(id string) (string, bool) { return h.marketSpecFor(ctx, id) }
-		for _, module := range modapi.ExtensionModules() {
-			if approvedModuleProvider(module, row, spec) {
-				// A held record has no loaded manifest and cannot serve yet.
-				loaded := p.Full != nil && p.Problem == "" && h.moduleProviderOn(module, p)
-				return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(module.ID), Official: true, Loaded: loaded}
-			}
+		return h.installedModuleProvider(ctx, p)
+	}
+	return assistantwire.IntegrationModuleProvider{}
+}
+
+func (h *Manager) installedModuleProvider(ctx context.Context, p *extension.Extension) assistantwire.IntegrationModuleProvider {
+	spec := func(id string) (string, bool) { return h.marketSpecFor(ctx, id) }
+	for _, module := range modapi.ExtensionModules() {
+		if approvedModuleProvider(module, p.Record, spec) {
+			// A held record has no loaded manifest and cannot serve yet.
+			loaded := p.Full != nil && p.Problem == "" && h.moduleProviderOn(module, p)
+			return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(module.ID), Official: true, Loaded: loaded}
 		}
 	}
 	return assistantwire.IntegrationModuleProvider{}
