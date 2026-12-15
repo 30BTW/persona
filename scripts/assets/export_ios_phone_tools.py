@@ -17,6 +17,7 @@ in PhoneToolCatalogTest, never trimmed here.
 import argparse
 import json
 import os
+from pathlib import PurePath
 import re
 import sys
 
@@ -195,7 +196,7 @@ def main():
     os.makedirs(os.path.dirname(FIXTURE), exist_ok=True)
     with open(FIXTURE, "w", encoding="utf-8") as f:
         f.write(text)
-    print("wrote %s (%d tools)" % (os.path.relpath(FIXTURE, ROOT), text.count('"source"')))
+    print("wrote %s (%d tools)" % (PurePath(os.path.relpath(FIXTURE, ROOT)).as_posix(), text.count('"source"')))
     return 0
 
 

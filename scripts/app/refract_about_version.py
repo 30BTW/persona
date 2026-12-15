@@ -402,7 +402,7 @@ def validate_production_exclusion(android: Path, identifiers: tuple[str, ...], m
             continue
         code = kotlin_code_only(production.read_text(encoding="utf-8"))
         if any(identifier in code for identifier in identifiers):
-            fail(f"{message}: {relative}")
+            fail(f"{message}: {relative.as_posix()}")
 
 
 def main() -> int:
@@ -475,7 +475,7 @@ def main() -> int:
                 run(cli, "generate", GENERATED.parent, work / "schema-only")
                 if GENERATED.read_bytes() != first_generation:
                     fail("Pinned generation is not deterministic")
-                print(f"Generated {GENERATED.relative_to(ROOT)} with pinned source {lock['commit']}")
+                print(f"Generated {GENERATED.relative_to(ROOT).as_posix()} with pinned source {lock['commit']}")
             print(f"Refract About Version {args.mode}: PASSED ({lock['commit']}); Android-only, no runtime")
     except (ValueError, OSError, subprocess.SubprocessError, json.JSONDecodeError, tarfile.TarError,
             urllib.error.URLError) as error:

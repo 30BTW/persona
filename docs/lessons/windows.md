@@ -42,6 +42,12 @@ Read this before changing the Windows node (#1090), or developing or testing `pe
   compared. Git Bash's `$(…)` drops only the last line's `\r`, so a script that reads several printed lines with `read`
   keeps a `\r` on every other one (a path then names nothing). A helper whose output a script reads calls
   `sys.stdout.reconfigure(newline="\n")` (#32355).
+- **A repository path a script prints or looks up goes through `.as_posix()`**: `str(p.relative_to(root))`,
+  `os.path.relpath()` and `os.path.join()` use `\` on Windows, so a checker's findings read differently there and an
+  allowlist or baseline written with `/` stops matching (a file it lists shows up as a new violation), and
+  `git show <rev>:<path>` finds nothing. Keep the host path for opening the file; name it with
+  `p.relative_to(root).as_posix()` or `PurePath(os.path.relpath(path, root)).as_posix()`, and sort paths by that
+  string, not as `Path` objects, which compare case-insensitively on Windows (#9841, #32455).
 
 ## Processes and shells
 

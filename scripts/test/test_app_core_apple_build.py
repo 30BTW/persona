@@ -498,7 +498,7 @@ class LinuxAppleCoreBuildTests(Harness):
                                                 for s in slices)))
             for entry in plist['AvailableLibraries']:
                 self.assertEqual(list(entry), sorted(entry), 'keys in the order Xcode writes them')
-            self.assertEqual(sorted(str(p.relative_to(dest)) for p in dest.rglob('*')), sorted(
+            self.assertEqual(sorted(p.relative_to(dest).as_posix() for p in dest.rglob('*')), sorted(
                 ['Info.plist'] + [s + suffix for s in slices for suffix in (
                     '', '/libpersona_core.a', '/Headers', '/Headers/persona_core.h', '/Headers/module.modulemap')]))
             for identifier in slices:
