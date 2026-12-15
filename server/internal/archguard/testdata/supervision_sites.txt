@@ -146,7 +146,6 @@ internal/assistant/direction_outside_test.go|TestOutsideDirectionWriteFailuresAr
 internal/assistant/direction_outside_test.go|TestOutsideDirectionWriteFailuresAreNotSuccess|Leaders|d90848b660b246ed|2 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/direction_pins_host.go|(modelsHost).DirectionLeads|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/direction_progress.go|(*Service).directionNames|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
-internal/assistant/direction_progress.go|(*Service).directionNames|Leaders|9621e248903a9261|2 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/direction_progress_test.go|TestDirectionNameIsToldOnce|Leaders|bc101e2c8c02768e|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/direction_progress_test.go|TestDirectionNameIsToldOnce|Leaders|bc101e2c8c02768e|2 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/direction_sessions.go|(*Service).directionSpecialSessions|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
@@ -350,7 +349,6 @@ internal/assistant/route_test.go|TestDirectionLimit|Leaders|6c16390e37873fcd|1 e
 internal/assistant/route_test.go|TestDirectionOffersWithoutAnActiveOffer|Leaders|418e49ea548eaa88|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/route_test.go|TestNewChatDoesNotAskForADirection|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
 internal/assistant/schedule_failure_notices_test.go|TestFailureAndRecoveryNoticesUseTheTaskOriginSession|Leaders|6c16390e37873fcd|1 existing fixture or compatibility assertion; new supervision tests use registry-backed roles
-internal/assistant/service.go|(*Service).snapshot|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/session_titles.go|(*Service).cachedDirectionTitle|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/session_titles.go|(*Service).feishuDirections|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
 internal/assistant/session_titles.go|(*Service).resolveInteractionSessionTitleCore|Leaders|9621e248903a9261|1 existing Leaders projection, validation or legacy direction routing; new decisions use the supervisor registry
