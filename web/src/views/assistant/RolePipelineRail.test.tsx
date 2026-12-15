@@ -25,7 +25,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  Object.assign(getState(), { assistant: { manager: "assistant", collaboration_roles: true, conversations: [] } });
+  Object.assign(getState(), { assistant: { manager: "assistant", collaboration_roles: true, conversations: [] }, sessions: {} });
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
@@ -73,4 +73,41 @@ it("draws nothing while the Labs switch is off", async () => {
   await act(async () => { root.render(<RolePipelineRail todoId="todo_1" />); });
   expect(host.textContent).toBe("");
   expect(reads.pipeline).not.toHaveBeenCalled();
+});
+
+// #33033: the document stays `running` when the stage's Agent stops on an error (no receipt). The capsule says the
+// task's own status then, as the task's row and header do, instead of a green-dot Running.
+const linked = (): Todo => ({
+  ...task(true), created_at: "2026-12-14T01:00:00Z", updated_at: "2026-12-14T01:00:00Z",
+  agents: [{ machine_id: "mac_1", session_id: "s1", linked_at: "2026-12-14T01:00:00Z" }],
+} as unknown as Todo);
+const stageSession = (over: Record<string, unknown>) => ({
+  machine_id: "mac_1", session_id: "s1", title: "", cwd: "/code", updated_at: "2026-12-14T01:00:00Z", ...over,
+});
+
+it("says the task is interrupted, not Running, when the stage's Agent stopped on a sign-in error", async () => {
+  reads.pipeline.mockResolvedValue(running);
+  Object.assign(getState(), {
+    todos: [linked()],
+    sessions: { mac_1: [stageSession({ state: "unread", status: "unread", turn_error: "Not logged in · Please run /login" })] },
+  });
+  await act(async () => { root.render(<RolePipelineRail todoId="todo_1" />); });
+  const capsule = host.querySelector("[data-role-pipeline-state]");
+  expect(capsule?.getAttribute("data-role-pipeline-state")).toBe("running");
+  expect(capsule?.getAttribute("data-role-pipeline-stopped")).toBe("interrupted");
+  expect(capsule?.textContent).toContain("已中断");
+  expect(capsule?.textContent).not.toContain("运行中");
+  expect(capsule?.querySelector(".bg-accent-ink")).toBeNull(); // no running dot
+  expect(host.querySelector('[data-role-stage="0"]')?.getAttribute("data-role-stage-stopped")).toBe("interrupted");
+  expect(host.querySelector('[data-role-stage="0"]')?.textContent).toContain("!");
+});
+
+it("goes back to Running once the stage's Agent works again", async () => {
+  reads.pipeline.mockResolvedValue(running);
+  Object.assign(getState(), { todos: [linked()], sessions: { mac_1: [stageSession({ state: "working", status: "working" })] } });
+  await act(async () => { root.render(<RolePipelineRail todoId="todo_1" />); });
+  const capsule = host.querySelector("[data-role-pipeline-state]");
+  expect(capsule?.getAttribute("data-role-pipeline-stopped")).toBeNull();
+  expect(capsule?.textContent).toContain("运行中");
+  expect(capsule?.querySelector(".bg-accent-ink")).not.toBeNull();
 });

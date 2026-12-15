@@ -13,6 +13,7 @@ import {
 import { Button, Loading, Menu, useMenu, toast } from "../../ui/atoms";
 import { DisclosureButton } from "../../ui/Disclosure";
 import { Icon } from "../../ui/icons";
+import { useStoppedStage } from "./role-pipeline-status";
 
 
 function contractLabels(stage: RolePipelineStage): string[] {
@@ -148,6 +149,9 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
 
   const attempts = useMemo(() => pipeline?.attempts ?? [], [pipeline]);
   const lastRework = pipeline?.reworks?.at(-1);
+  // The stage's Agent may have stopped (an error, a usage limit) with no receipt: the capsule then says the task's own
+  // status, as its row and header do, instead of the document's Running (#33033).
+  const stopped = useStoppedStage(taskId, taskManager, pipeline?.state);
   if (!on || !taskId) return null;
   // Nothing applicable: no pipeline, and the store already says so. Return null before any loading state paints.
   if (knownNoPipeline && !pipeline) { return null; }
@@ -159,7 +163,8 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
 
   const active = pipeline.state === "running" || pipeline.state === "rework" || pipeline.state === "ready";
   const rework = pipeline.state === "rework" || pipeline.state === "needs_user";
-  const statusTone = pipeline.state === "rework" || pipeline.state === "needs_user"
+  const stop = stopped?.stop;
+  const statusTone = stopped ? (stopped.red ? "bg-red-tint text-red" : "bg-orange-tint/70 text-orange") : pipeline.state === "rework" || pipeline.state === "needs_user"
     ? "bg-orange-tint/70 text-orange"
     : pipeline.state === "pending_review" || pipeline.state === "completed" ? "bg-green-tint text-green"
       : pipeline.state === "cancelled" ? "bg-field text-ink-3" : "bg-field text-ink-2";
@@ -173,11 +178,14 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
             const accepted = attempts.some((a) => a.stage_index === i && a.accepted);
             const current = i === pipeline.current && active;
             const sentBack = rework && lastRework?.from_stage === i;
-            const glyph = sentBack ? "!" : accepted ? "✓" : current ? "●" : "○";
-            const glyphTone = sentBack ? "text-orange" : accepted ? "text-green" : current ? (rework ? "text-orange" : "text-accent-ink") : "text-ink-3";
+            const halted = current && stopped !== undefined;
+            const glyph = sentBack || halted ? "!" : accepted ? "✓" : current ? "●" : "○";
+            const glyphTone = halted ? (stopped.red ? "text-red" : "text-orange") : sentBack ? "text-orange" : accepted ? "text-green"
+              : current ? (rework ? "text-orange" : "text-accent-ink") : "text-ink-3";
             return (
               <span key={stage.id} className="flex shrink-0 items-center gap-1">
-                <span data-role-stage={i} data-role-stage-current={current || undefined} className="inline-flex items-center gap-1 text-xs">
+                <span data-role-stage={i} data-role-stage-current={current || undefined} data-role-stage-stopped={halted ? stop : undefined}
+                  className="inline-flex items-center gap-1 text-xs">
                   <span className={`text-xs ${glyphTone}`} aria-hidden>{glyph}</span>
                   <span className={current ? "font-medium text-ink" : accepted ? "text-ink-2" : "text-ink-3"}>{stage.role}</span>
                 </span>
@@ -187,9 +195,10 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid }: {
           })}
         </div>
         <span data-role-pipeline-state={pipeline.state} data-role-pipeline-passed={pipeline.state === "pending_review" || undefined}
+          data-role-pipeline-stopped={stop}
           className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs ${statusTone}`}>
-          {(pipeline.state === "running" || pipeline.state === "pending_review" || pipeline.state === "completed") && <span aria-hidden className={`size-1.5 rounded-full ${pipeline.state === "running" ? "bg-accent-ink" : "bg-green"}`} />}
-          <span className="truncate">{stateLabel(pipeline)}</span>
+          {!stop && (pipeline.state === "running" || pipeline.state === "pending_review" || pipeline.state === "completed") && <span aria-hidden className={`size-1.5 rounded-full ${pipeline.state === "running" ? "bg-accent-ink" : "bg-green"}`} />}
+          <span className="truncate">{stopped?.label ?? stateLabel(pipeline)}</span>
           {stateHead(pipeline) && <span className="hidden sm:inline"> · {stateHead(pipeline)}</span>}
         </span>
         {active && (

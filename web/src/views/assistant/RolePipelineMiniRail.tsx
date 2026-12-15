@@ -8,9 +8,11 @@ import { refreshTodos, useStore } from "../../lib/store";
 import type { RolePipelineSummary } from "../../lib/task-core-wire";
 import { cx, Menu, toast, useMenu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+import { useStoppedStage, type StoppedStage } from "./role-pipeline-status";
 
-const stageTone = (done: boolean, current: boolean, sentBack: boolean, rework: boolean) =>
-  sentBack ? "border-orange/40 bg-orange-tint text-orange"
+const stageTone = (done: boolean, current: boolean, sentBack: boolean, rework: boolean, stopped?: StoppedStage) =>
+  stopped ? (stopped.red ? "border-red/30 bg-red-tint text-red" : "border-orange/40 bg-orange-tint text-orange")
+    : sentBack ? "border-orange/40 bg-orange-tint text-orange"
     : current ? (rework ? "border-orange/50 bg-orange-tint text-orange" : "border-accent/30 bg-accent-tint/40 text-ink")
       : done ? "border-green/30 bg-green-tint text-ink-2"
         : "border-line bg-inset text-ink-3";
@@ -50,6 +52,8 @@ export default function RolePipelineMiniRail({ todo, className }: { todo: RolePi
     }).catch((err) => toast(errorText(err), "error")).finally(() => setBusy(false));
   }, [menu, todo.id, todo.manager]);
 
+  // A stage whose Agent stopped without a receipt shows the task's own status, as the stage line does (#33033).
+  const stopped = useStoppedStage(todo.id, todo.manager, summary?.state);
   if (!on || !summary) return null;
   const rework = summary.state === "rework" || summary.state === "needs_user";
   const active = summary.state === "running" || summary.state === "rework";
@@ -63,14 +67,24 @@ export default function RolePipelineMiniRail({ todo, className }: { todo: RolePi
     <section data-role-pipeline-mini={summary.state} aria-label={t("role-pipeline.mini_title")} className={cx("mt-1 flex min-w-0 flex-col gap-1", className)}>
       <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
         <Icon name="workflow" size={12} className="shrink-0 text-ink-3" />
-        {summary.stages.map((stage, i) => (
-          <span key={`${stage.id}-${i}`} className="flex items-center gap-1">
-            <span data-mini-stage={i} className={cx("whitespace-nowrap rounded-full border px-1.5 py-px", stageTone(!!stage.done, !!stage.current, rework && !!stage.sent_back, rework))}>
-              {rework && stage.sent_back ? "!" : stage.done ? "✓" : stage.current ? "●" : "○"} {stage.role}
+        {summary.stages.map((stage, i) => {
+          const halted = stage.current ? stopped : undefined;
+          return (
+            <span key={`${stage.id}-${i}`} className="flex items-center gap-1">
+              <span data-mini-stage={i} data-mini-stage-stopped={halted?.stop}
+                className={cx("whitespace-nowrap rounded-full border px-1.5 py-px", stageTone(!!stage.done, !!stage.current, rework && !!stage.sent_back, rework, halted))}>
+                {(rework && stage.sent_back) || halted ? "!" : stage.done ? "✓" : stage.current ? "●" : "○"} {stage.role}
+              </span>
+              {i < summary.stages.length - 1 && <span className="text-ink-3" aria-hidden>→</span>}
             </span>
-            {i < summary.stages.length - 1 && <span className="text-ink-3" aria-hidden>→</span>}
+          );
+        })}
+        {stopped && (
+          <span data-role-pipeline-mini-stopped={stopped.stop}
+            className={cx("whitespace-nowrap rounded-full border px-1.5 py-px font-medium", stopped.red ? "border-red/30 bg-red-tint text-red" : "border-orange/40 bg-orange-tint text-orange")}>
+            {stopped.label}
           </span>
-        ))}
+        )}
         {summary.state === "rework" && summary.max_rework_rounds > 0 && (
           <span data-role-pipeline-mini-rework className="whitespace-nowrap rounded-full border border-orange/50 bg-orange-tint px-1.5 py-px font-medium text-orange">
             {t("role-pipeline.rework_count", { count: summary.rework_rounds, max: summary.max_rework_rounds })}

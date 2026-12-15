@@ -63,6 +63,11 @@ task detail). A task without a pipeline draws nothing at all: no banner, no empt
 already says it has none, no loading strip and no pipeline request. The plan card keeps the "single Agent / role
 pipeline" choice, and `task_plan.role_pipeline` can start one directly.
 
+When the current stage's Agent of an active pipeline stops without a receipt (cut off by an error, held by a usage
+limit, or never started), the stage line, the compact rail and the direction card say the task's own status in the
+task's word and tone, as the task's row and header do, and mark that stage stopped. The document itself stays
+`running`: nothing is inferred from an Agent stopping, and the pipeline's own word returns when the Agent continues.
+
 Upgrading an open single-Agent task by hand is a low-frequency secondary action: with the Labs switch on, its `⋯`
 menu offers **Run as a role pipeline…**, which opens a dialog with the stage composer. If the task already has a
 running Agent, the dialog says that starting sends Stage 1's instructions to that same Agent; the Start button is the
