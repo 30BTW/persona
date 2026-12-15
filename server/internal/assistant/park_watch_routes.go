@@ -50,14 +50,23 @@ func (a watchControlAdapter) PutWatch(ctx context.Context, row db.ParkWatchRow) 
 	return a.st.PutParkWatch(ctx, row)
 }
 func (a watchControlAdapter) StopLedger(ctx context.Context, id string, parkAt time.Time) error {
-	_, _, err := a.s.updateSupervision(ctx, id, func(v *Supervision) bool {
+	cancelledWait := false
+	_, changed, err := a.s.updateSupervision(ctx, id, func(v *Supervision) bool {
 		held := v.parking()
 		if held == nil || !held.At.Equal(parkAt) {
 			return false
 		}
 		held.WatchStopped = true
+		if held.AgentWait != nil && held.AgentWait.Outcome == "" {
+			held.AgentWait.Outcome = agentWaitOutcomeCancelled
+			held.ParkEndedAt = time.Now().UTC()
+			cancelledWait = true
+		}
 		return true
 	})
+	if err == nil && changed && cancelledWait {
+		a.s.startAgentWaitSweep(ctx, time.Now())
+	}
 	return err
 }
 func (a watchControlAdapter) ControlWatch(ctx context.Context, id string, parkAt time.Time, stop bool, now time.Time) (bool, error) {

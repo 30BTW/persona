@@ -838,6 +838,9 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 				r.ParkEndedAt = v.UpdatedAt
 				if i+1 < len(v.Reviews) {
 					r.ParkEndedAt = v.Reviews[i+1].At
+					if r.AgentWait != nil && taskapp.FenceSupersededAgentWait(r.AgentWait.Outcome, r.AgentWait.WakeSentAt, r.Until, r.ParkEndedAt) {
+						r.WatchStopped, r.AgentWait.Outcome, r.AgentWait.WakeSentAt = true, agentWaitOutcomeCancelled, r.ParkEndedAt
+					}
 				}
 				break
 			}
