@@ -316,7 +316,7 @@ export const LarkComposer = forwardRef<LarkComposerHandle, LarkComposerProps>(fu
               <span className="shrink-0 font-medium text-ink">{t("inbox-larkthread.quoted_sender", { name: replyTo.sender_name ?? "" })}</span>
               <span className="truncate text-ink-3">{replyTo.text || t("inbox-larkthread.quoted_message")}</span>
             </div>
-            {/* ui-placement-ok: clears the active reply quote in the Lark composer */}
+            {/* clears the active reply quote in the Lark composer */}
             <button
               type="button"
               onClick={onClearReply}
@@ -357,7 +357,7 @@ export const LarkComposer = forwardRef<LarkComposerHandle, LarkComposerProps>(fu
                   e.target.value = "";
                 }}
               />
-              {/* ui-placement-ok: module-owned Lark reply attachment control (pending in module phase) */}
+              {/* module-owned Lark reply attachment control (pending in module phase) */}
               <button
                 type="button"
                 onClick={() => picker.current?.click()}
@@ -397,7 +397,7 @@ export const LarkComposer = forwardRef<LarkComposerHandle, LarkComposerProps>(fu
               compact ? "min-h-[32px]" : "min-h-[36px]",
             )}
           />
-          {/* ui-placement-ok: host-protected core Lark reply send action (core/inbox.reply-delivery) */}
+          {/* host-protected core Lark reply send action (core/inbox.reply-delivery) */}
           <Button
             tone="accent"
             busy={sending}

@@ -3,8 +3,8 @@
 ## Must
 
 - Use design tokens and named font sizes such as `text-sm`. Add a missing token to the design system first.
-- Follow Core UI governance. Give each new optional shortcut one stable ID across the Go catalog,
-  `spec/ui-governance/core/` and `web/src/lib/ui-placements-registry.ts`. Render it in its registered slot.
+- Give each optional shortcut one stable ID in the Go catalog and `web/src/lib/ui-placements-registry.ts`.
+  Register shared slot bindings in `spec/ui-governance/slots.json` and render each shortcut in its slot.
 - Ship `en`, `zh-Hans` and `ja` together in `web/src/i18n/locales/`. Use plain language in Assistant.
   Keep specialist terms in Agents or advanced settings.
 

@@ -507,10 +507,10 @@ ratchet count the base alone and refuses a failure the base does not have. Lower
 current `main`; when `main` moves before the merge, drop the lowering commit, rebase and run
 `python3 scripts/ci/lower_baselines.py --only assistant-root` again.
 
-## Freeze placement exceptions by target, not line or file total (#28869)
+## Check changes to controls across Core UI (#28869)
 
-A new component outside the migrated host inventory could sign its own `ui-placement-ok:` comment (#31234), while
-the same guard counted a conditional link to a related task as a permanent toolbar action (#31265). Check comments
-across Web Core, but keep raw-action checks scoped to migrated hosts. The frozen inventory counts comments and
-their protected targets separately: removing just a comment must neither create an action nor authorize another
-comment. Use `python3 scripts/ci/ui_placement_ratchet.py --update` to drop unused allowances, not to add one.
+A new Web component could once exempt its own controls with a comment (#31234). The same check mistook
+a conditional link to a related task for a permanent toolbar action (#31265). Compare the actual actions
+and visibility in both Git trees, including controls outside declared slots. Before removing an obsolete
+inventory, run the [trusted base checker](../architecture/core-ui-governance.md#incremental-enforcement)
+against the proposed deletion. The PR workflow uses the base revision of that checker.

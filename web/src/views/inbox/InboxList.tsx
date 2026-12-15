@@ -634,7 +634,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
   // `core/inbox.filters` is hidden so Inbox settings and cleanup remain reachable.
   const protectedToolbarActions = (
     <div className="flex shrink-0 items-center gap-1.5" data-ui-protected="true" data-inbox-protected-actions>
-      {/* ui-placement-ok: keeps bulk cleanup reachable regardless of filter placement */}
+      {/* keeps bulk cleanup reachable regardless of filter placement */}
       <button
         type="button"
         disabled={cleanAllDisabled}
@@ -650,7 +650,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
         {t("inbox-inboxlist.clean_all")}
         {scope && <span className="text-ink-3">{scope}</span>}
       </button>
-      {/* ui-placement-ok: keeps the Inbox settings menu reachable */}
+      {/* keeps the Inbox settings menu reachable */}
       <IconButton icon="more" label={t("inbox-inboxlist.more")} onClick={more.open} active={Boolean(more.anchor)} />
     </div>
   );
@@ -677,7 +677,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
                   <Icon name="search" size={13} stroke={2} className="shrink-0 text-ink-3" />
                   <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("inbox-inboxlist.search_placeholder")} aria-label={t("inbox-inboxlist.search_label")} className="min-w-0 flex-1 bg-transparent text-[12.5px] text-ink outline-none placeholder:text-ink-3" />
                   {query &&
-                    // ui-placement-ok: clears the current search field
+                    // clears the current search field
                     <IconButton icon="x" label={t("inbox-inboxlist.clear")} size={20} iconSize={11} onClick={() => setQuery("")} />}
                 </label>
               );
@@ -711,21 +711,21 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
           )}
         </div>
         {more.anchor && (
-          // ui-placement-ok: menu for host-owned Inbox cleanup and settings
+          // menu for host-owned Inbox cleanup and settings
           <Menu anchor={more.anchor} onClose={more.close} align="right" width={240}
             items={[
-              // ui-placement-ok: keeps bulk cleanup in Inbox overflow
+              // keeps bulk cleanup in Inbox overflow
               { key: "clean-all", label: t("inbox-inboxlist.clean_all"), hint: scope || undefined, icon: "check", disabled: cleanAllDisabled, onSelect: runBulk },
-              // ui-placement-ok: opens Inbox mute settings
+              // opens Inbox mute settings
               { key: "muted", label: t("inbox-inboxlist.muted_list"), icon: "bellOff", divider: true, onSelect: () => setMutesOpen(true) },
-              // ui-placement-ok: opens Inbox rule settings
+              // opens Inbox rule settings
               { key: "rules", label: t("inbox-inboxlist.rules_list"), icon: "target", onSelect: () => setRulesOpen(true) },
-              // ui-placement-ok: opens Inbox folder settings
+              // opens Inbox folder settings
               { key: "folders", label: t("inbox-folders.settings_menu"), icon: "folder", onSelect: () => setFoldersOpen(true) },
               // source subscriptions (#2041): every subscription, with the Inbox's other settings
               // with inbox_sources (#5278): every source of the Inbox, Settings' Inbox Sources (one home for them)
               ...(subscriptionsShown ? [
-                // ui-placement-ok: opens Inbox source management
+                // opens Inbox source management
                 { key: "subscriptions", label: sourcesShown ? t("inbox-inboxlist.sources") : t("inbox-inboxlist.subscriptions"), icon: "loop" as const,
                 onSelect: () => navigate(sourcesShown ? integrationHref({ kind: "data-flow" }) : subscriptionsHref()) }] : []),
             ]} />
@@ -744,7 +744,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
         {ready && failed && !empty && (
           <div className="mt-4 flex items-start gap-2" data-inbox-read-failed>
             <p className="min-w-0 flex-1 text-[12.5px] break-words text-red">{error}</p>
-            {/* ui-placement-ok: retries the Inbox read while rows are visible */}
+            {/* retries the Inbox read while rows are visible */}
             <Button tone="secondary" size="sm" icon="retry" busy={loading} onClick={() => void reloadInbox()} className="touch-hit">
               {loading ? t("inbox-inboxlist.retrying") : t("inbox-inboxlist.retry")}
             </Button>
@@ -759,7 +759,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
             <p className="text-[13.5px] font-medium text-ink">{t("inbox-inboxlist.failed_title")}</p>
             <p className="max-w-80 text-[12.5px] text-ink-3">{t("inbox-inboxlist.failed_hint")}</p>
             <p className="max-w-80 text-[11.5px] break-words text-ink-3">{error}</p>
-            {/* ui-placement-ok: retries the Inbox read from the empty state */}
+            {/* retries the Inbox read from the empty state */}
             <Button tone="secondary" icon="retry" busy={loading} onClick={() => void reloadInbox()} className="mt-2">
               {loading ? t("inbox-inboxlist.retrying") : t("inbox-inboxlist.retry")}
             </Button>
@@ -775,7 +775,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
             <p className="max-w-80 text-[12.5px] leading-relaxed text-ink-3">{t("inbox-inboxlist.no_sources_hint")}</p>
             <div className="mt-2 flex flex-wrap justify-center gap-1.5">
               {unconnected.offers.map((o, i) => (
-                // ui-placement-ok: connects a source from the Inbox setup state
+                // connects a source from the Inbox setup state
                 <Button key={o.id} tone={i === 0 ? "primary" : "secondary"} icon={i === 0 ? "plus" : undefined} onClick={() => navigate(o.href)}>
                   {t("inbox-inboxlist.no_sources_connect", { name: o.name })}
                 </Button>
@@ -798,10 +798,10 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
             {/* a chosen section's: where the rest are, or (Done) what comes to it */}
             {(emptyKind !== "section" || choice !== "all") && <p className={cx("text-[12.5px] text-ink-3", emptyKind !== "caught_up" && "max-w-80")} data-inbox-empty-hint>{emptyKind === "scoped" ? t("inbox-scopes.empty_hint") : t(emptyKind === "section" ? (choice === "done" ? "inbox-inboxlist.empty_done_hint" : "inbox-inboxlist.empty_section_hint") : emptyKind === "caught_up" ? emptyDoneHint : emptyKind === "filtered" ? "inbox-inboxlist.empty_filtered_hint" : "inbox-inboxlist.empty_no_match_hint")}</p>}
             {emptyCleared &&
-              // ui-placement-ok: clears narrowing from the filtered empty state
+              // clears narrowing from the filtered empty state
               <Button tone="secondary" onClick={clearFilters} className="mt-2 touch-hit">{t(emptyKind === "filtered" ? "inbox-inboxlist.clear_filters" : "inbox-inboxlist.clear_search")}</Button>}
             {emptyKind === "scoped" &&
-              // ui-placement-ok: returns to all channels from the scoped empty state
+              // returns to all channels from the scoped empty state
               <Button tone="secondary" onClick={() => chooseScope(null)} className="mt-2 touch-hit">{t("inbox-scopes.all")}</Button>}
           </div>
         )}
@@ -878,9 +878,9 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
                 <Section k="done" title={t("inbox-inboxlist.done")} count={more ? { text: `${doneCount}+`, label: `${doneCount}+` } : sectionCount(doneCount, 0)} open={sectionOpen(group, "done")} onToggle={choice === "all" ? () => toggle(group, "done") : undefined}
                   menu={dg.length > 1 ? [
                     ...dg.map((g) => ({ key: `jump:${g.key}`, label: g.title, hint: g.plus ? `${g.count}+` : String(g.count), onSelect: () => jumpTo(group, g.key) })),
-                    // ui-placement-ok: folds the existing groups in Done
+                    // folds the existing groups in Done
                     { key: "fold-all", label: t("inbox-inboxlist.fold_all"), divider: true, onSelect: () => dg.forEach((g) => putGroupFold(`${group}|done|${g.key}`, false)) },
-                    // ui-placement-ok: unfolds the existing groups in Done
+                    // unfolds the existing groups in Done
                     { key: "unfold-all", label: t("inbox-inboxlist.unfold_all"), onSelect: () => dg.forEach((g) => putFold(`${group}|done|${g.key}`, true)) },
                   ] : undefined}>
                   {dg.map((g) => {
@@ -906,41 +906,41 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
       {editing && <DraftDialog item={editing} onClose={() => setEditing(null)} />}
     </div>
     {picking && pickMenu && toolbarPlacement.showSelectionActions && (
-      // ui-placement-ok: actions on the current Inbox selection
+      // actions on the current Inbox selection
       <Menu anchor={pickMenu.anchor ?? null} point={pickMenu.point} onClose={() => setPickMenu(null)} width={224} items={[
-        // ui-placement-ok: completes the selected Inbox items
+        // completes the selected Inbox items
         { key: "done", label: t("inbox-inboxlist.mark_done_title"), icon: "check", onSelect: markChosenDone },
         ...(mergeable ? [
-          // ui-placement-ok: merges items in the active Inbox selection
+          // merges items in the active Inbox selection
           { key: "merge", label: t("inbox-inboxlist.merge"), icon: "merge" as const, onSelect: mergeChosen },
         ] : []),
         ...(offerTaskLinkBulk ? [
-          // ui-placement-ok: links the selected items to an existing task
+          // links the selected items to an existing task
           { key: "link-task", label: t("inbox-task-link.menu_link_existing"), icon: "link" as const, onSelect: () => openLinkTaskDialog(chosen, clearSelection) },
-          // ui-placement-ok: creates a task from the selected items
+          // creates a task from the selected items
           { key: "create-task", label: t("inbox-task-link.menu_create_task"), icon: "plus" as const, onSelect: () => openCreateTaskDialog(chosen, clearSelection) },
         ] : []),
         ...(offerTodo ? [
-          // ui-placement-ok: creates a to-do from the selected items
+          // creates a to-do from the selected items
           { key: "todo", label: t("inbox-inboxlist.todo_add_short"), icon: "todo" as const, onSelect: todoChosen },
         ] : []),
-        // ui-placement-ok: exits Inbox selection mode
+        // exits Inbox selection mode
         { key: "stop", label: t("inbox-inboxlist.stop_selecting"), divider: true, onSelect: () => onPicked?.(null) },
       ]} />
     )}
     {picking && toolbarPlacement.showSelectionActions && (
       <div role="toolbar" aria-label={t("inbox-inboxlist.selection")} data-pick-bar data-ui-placement={INBOX_SELECTION_ACTIONS} className="shrink-0 border-t border-line bg-inset px-3 py-2.5 sm:px-4 max-sm:pb-[calc(10px+env(safe-area-inset-bottom))]">
         <div className="mx-auto flex max-w-[760px] items-center gap-2">
-          {/* ui-placement-ok: changes the current Inbox selection */}
+          {/* changes the current Inbox selection */}
           <Button tone="quiet" onClick={pickAll} disabled={!shownOpen.length || fullPending}>{allChosen ? t("inbox-inboxlist.deselect_all") : t("inbox-inboxlist.select_all")}</Button>
           <span className="min-w-0 flex-1 truncate text-label text-ink-3 tabular-nums" aria-live="polite">{chosenElsewhere ? t("inbox-inboxlist.picked_hidden", { count: chosen.length, hidden: chosenFolded }) : chosenFolded ? t("inbox-inboxlist.picked_folded", { count: chosen.length, folded: chosenFolded }) : t("inbox-inboxlist.selected_count", { count: chosen.length })}</span>
           {/* Merge, Link task and Add to to-dos: a label on a wide bar, only the icon on a phone */}
-          {/* ui-placement-ok: merges items in the active Inbox selection */}
+          {/* merges items in the active Inbox selection */}
           <Button tone="secondary" icon="merge" disabled={!mergeable} onClick={mergeChosen} className="max-sm:hidden">{t("inbox-inboxlist.merge")}</Button>
-          {/* ui-placement-ok: merges selected Inbox items on narrow screens */}
+          {/* merges selected Inbox items on narrow screens */}
           <IconButton icon="merge" label={t("inbox-inboxlist.merge")} disabled={!mergeable} onClick={mergeChosen} size={32} className="sm:hidden" />
           {offerTaskLinkBulk && <>
-            {/* ui-placement-ok: opens task actions for the current selection */}
+            {/* opens task actions for the current selection */}
             <Button
               tone="secondary"
               icon="link"
@@ -956,7 +956,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
               {t("inbox-task-link.action_short")}
               <Icon name="chevron" size={11} className="-mr-0.5 text-ink-3" />
             </Button>
-            {/* ui-placement-ok: opens task actions for the current selection on narrow screens */}
+            {/* opens task actions for the current selection on narrow screens */}
             <IconButton
               icon="link"
               label={t("inbox-task-link.action_short")}
@@ -970,7 +970,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
               className="sm:hidden"
             />
             {taskBulkMenu.anchor && (
-              // ui-placement-ok: task choices for the current Inbox selection
+              // task choices for the current Inbox selection
               <Menu
                 anchor={taskBulkMenu.anchor}
                 onClose={taskBulkMenu.close}
@@ -982,12 +982,12 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
             )}
           </>}
           {offerTodo && <>
-            {/* ui-placement-ok: creates a to-do from the current selection */}
+            {/* creates a to-do from the current selection */}
             <Button tone="secondary" icon="todo" disabled={!chosen.length} onClick={todoChosen} className="max-sm:hidden">{t("inbox-inboxlist.todo_add_short")}</Button>
-            {/* ui-placement-ok: creates a to-do from the current selection on narrow screens */}
+            {/* creates a to-do from the current selection on narrow screens */}
             <IconButton icon="todo" label={t("inbox-inboxlist.todo_add_short")} disabled={!chosen.length} onClick={todoChosen} size={32} className="sm:hidden" />
           </>}
-          {/* ui-placement-ok: completes the active Inbox selection */}
+          {/* completes the active Inbox selection */}
           <Button tone="primary" icon="check" disabled={!chosen.length} onClick={markChosenDone}>{t("inbox-inboxlist.mark_done_title")}</Button>
         </div>
       </div>
@@ -1046,7 +1046,7 @@ function Section({ k, title, count, open, onToggle, action, menu, children }: { 
     <section className="mt-4" data-section={k}>
       <div className="flex items-center gap-2 px-1 pb-1">
         {onToggle ? (
-          // ui-placement-ok: folds the Inbox section in place
+          // folds the Inbox section in place
           <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
             {head}
             <Icon name="chevronRight" size={11} stroke={2.4} className="text-ink-3 transition-transform duration-200" style={{ transform: open ? "rotate(90deg)" : undefined }} />
@@ -1055,20 +1055,20 @@ function Section({ k, title, count, open, onToggle, action, menu, children }: { 
           <h3 className="flex min-w-0 flex-1 items-center gap-1.5">{head}</h3>
         )}
         {action && (
-          // ui-placement-ok: completes the local Inbox section action
+          // completes the local Inbox section action
           <button type="button" disabled={action.disabled} onClick={action.run} className="h-6 rounded-[6px] px-1.5 text-[11.5px] whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:opacity-45">
             {action.label}
           </button>
         )}
         {menu && (
-          // ui-placement-ok: jumps between Done groups
+          // jumps between Done groups
           <button type="button" onClick={jump.open} aria-haspopup="menu" aria-expanded={Boolean(jump.anchor)} className="inline-flex h-6 items-center gap-0.5 rounded-[6px] px-1.5 text-[11.5px] whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink">
             {t("inbox-inboxlist.jump_to")}
             <Icon name="chevron" size={10} stroke={2.4} />
           </button>
         )}
         {menu && jump.anchor &&
-          // ui-placement-ok: lists local Done group navigation choices
+          // lists local Done group navigation choices
           <Menu anchor={jump.anchor} onClose={jump.close} align="right" width={220} items={menu} />}
       </div>
       {/* the clip pulled out by 2px with 2px of padding inside: the rows stay put and a focused one's 1.5px ring is not
@@ -1101,7 +1101,7 @@ type DoneGroup = InboxGroup & { count: number; plus: boolean; more: boolean; ran
 function OlderButton({ busy, error, run }: { busy: boolean; error: string; run: () => void }) {
   return (
     <div className="flex items-center gap-2 px-1 pt-1">
-      {/* ui-placement-ok: loads older items for the current Done group */}
+      {/* loads older items for the current Done group */}
       <Button tone="quiet" busy={busy} onClick={run}>{busy ? t("inbox-inboxlist.loading_older") : t("inbox-inboxlist.load_older")}</Button>
       {error && <span className="min-w-0 truncate text-[11.5px] text-red" title={error}>{t("inbox-inboxlist.older_failed", { error })}</span>}
     </div>
@@ -1129,13 +1129,13 @@ function Group({ id, title, count, more, open, onToggle, pick, clear, children }
     <div data-group={id}>
       <div className="sticky top-0 z-10 -mx-1 flex items-center gap-1.5 bg-page/95 px-2 pt-2 pb-0.5 backdrop-blur-sm">
         {pick && (
-          // ui-placement-ok: selects the rows in this group
+          // selects the rows in this group
           <button type="button" role="checkbox" aria-checked={pick.state === "all" ? true : pick.state === "some" ? "mixed" : false} aria-label={t("inbox-inboxlist.pick_group", { name: title })} onClick={pick.run} className="touch-hit flex shrink-0 items-center">
             <GroupTick state={pick.state} />
           </button>
         )}
         {/* under the section's title (12px, medium), not as big (#2969) */}
-        {/* ui-placement-ok: folds the rows in this group */}
+        {/* folds the rows in this group */}
         <button type="button" onClick={() => onToggle(!open)} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11px] text-ink-2">
           <Icon name="chevronRight" size={10} stroke={2.4} className="shrink-0 text-ink-3 transition-transform duration-200" style={{ transform: open ? "rotate(90deg)" : undefined }} />
           <span className="truncate">{title}</span>
@@ -1161,13 +1161,13 @@ function GroupClearMenu({ clear }: { clear: GroupClear }) {
   const menu = useMenu();
   return (
     <>
-      {/* ui-placement-ok: opens the mark-seen choices for this group */}
+      {/* opens the mark-seen choices for this group */}
       <button type="button" onClick={menu.open} aria-haspopup="menu" aria-expanded={Boolean(menu.anchor)} data-group-clear className="touch-hit inline-flex h-6 shrink-0 items-center gap-0.5 rounded-[6px] px-1.5 text-submeta whitespace-nowrap text-ink-3 transition-colors hover:bg-hover hover:text-ink">
         {clear.label}
         <Icon name="chevron" size={10} stroke={2.4} />
       </button>
       {menu.anchor && (
-        // ui-placement-ok: marks the group or section seen
+        // marks the group or section seen
         <Menu anchor={menu.anchor} onClose={menu.close} align="right" width={288}
           items={clear.choices.map((c) => ({ key: c.key, label: c.label, detail: clear.scope, onSelect: () => void setAllDone(c.items, true) }))} />
       )}
@@ -1182,7 +1182,7 @@ function FilterMenu({ id, icon, header, name, label, on, items }: { id: "source"
   const menu = useMenu();
   return (
     <>
-      {/* ui-placement-ok: chooses an option within the projected Inbox filter */}
+      {/* chooses an option within the projected Inbox filter */}
       <button type="button" onClick={menu.open} aria-haspopup="menu" aria-expanded={Boolean(menu.anchor)} aria-label={label} title={label} data-filter-menu={id} data-on={on || undefined}
         className={cx("touch-hit inline-flex h-7 min-w-0 items-center gap-1.5 rounded-control px-2.5 text-label transition-colors duration-150",
           on ? "bg-accent/12 font-semibold text-accent-ink" : "bg-surface text-ink shadow-btn hover:bg-hover")}>
@@ -1192,7 +1192,7 @@ function FilterMenu({ id, icon, header, name, label, on, items }: { id: "source"
       </button>
       {/* each opens under its own button and stays over the list's column: Source from its start, Kind from its end */}
       {menu.anchor &&
-        // ui-placement-ok: lists the choices for the projected Inbox filter
+        // lists the choices for the projected Inbox filter
         <Menu anchor={menu.anchor} onClose={menu.close} align={id === "kind" ? "right" : "left"} width={224} header={header} items={items} />}
     </>
   );
@@ -1347,7 +1347,7 @@ const ItemRow = memo(function ItemRow({ it, stack, selected, showAccount, folder
       className={cx(ROW, "inbox-item-row group scroll-my-3 transition-[background-color,box-shadow,opacity] duration-150", pick && "after:left-[74px]", off && "opacity-45",
         filled ? "bg-accent/10 after:hidden" : !off && "hover:bg-hover")}>
       {pick ? (
-        // ui-placement-ok: toggles the current row in selection mode
+        // toggles the current row in selection mode
         <button type="button" role="checkbox" aria-checked={picked} className={cx(lines, "w-full text-left outline-offset-[-2px]")}>{head}</button>
       ) : off ? (
         <div inert className={lines}>{head}</div>
@@ -1407,7 +1407,7 @@ const ItemRow = memo(function ItemRow({ it, stack, selected, showAccount, folder
           tap was a slip. */}
       {!picking && <RowActions it={it} done={done} offerTodo={offerTodo} offerTaskLink={offerTaskLink} personalTodos={personalTodos} />}
       {menu &&
-        // ui-placement-ok: menu for the current Inbox item's actions
+        // menu for the current Inbox item's actions
         <Menu anchor={menu.anchor ?? null} point={menu.point} onClose={() => setMenu(null)} width={224} items={rowMenu(it, done, folder !== undefined, startPick && !done ? () => startPick(members) : undefined, offerTodo, offerTaskLink)} />}
     </div>
   );
@@ -1425,7 +1425,7 @@ function RowActions({ it, done, offerTodo, offerTaskLink, personalTodos }: { it:
   return (
     <div data-row-actions className="absolute top-1 right-1 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:opacity-100">
       {look && (
-        // ui-placement-ok: hands off the current Inbox item
+        // hands off the current Inbox item
         <button type="button" onClick={() => {
           setFindingTarget(true);
           void queueRowHandOff(it, look).catch((e) => toast(errorText(e), "error")).finally(() => setFindingTarget(false));
@@ -1434,7 +1434,7 @@ function RowActions({ it, done, offerTodo, offerTaskLink, personalTodos }: { it:
         </button>
       )}
       {offerTaskLink && (
-        // ui-placement-ok: opens the current item's task choices
+        // opens the current item's task choices
         <button
           type="button"
           onClick={(e) => {
@@ -1452,7 +1452,7 @@ function RowActions({ it, done, offerTodo, offerTaskLink, personalTodos }: { it:
         </button>
       )}
       {!done && offerTodo && (
-        // ui-placement-ok: opens the current item's to-do choices
+        // opens the current item's to-do choices
         <button
           type="button"
           onClick={(e) => {
@@ -1469,16 +1469,16 @@ function RowActions({ it, done, offerTodo, offerTaskLink, personalTodos }: { it:
           <Icon name="todo" size={12} stroke={2.2} />
         </button>
       )}
-      {/* ui-placement-ok: changes the current Inbox item's done state */}
+      {/* changes the current Inbox item's done state */}
       <button type="button" onClick={() => void markFromRow(it, !done)} aria-label={done ? t("inbox-inboxlist.move_back_title") : t("inbox-inboxlist.mark_done_title")}
         title={done ? t("inbox-inboxlist.move_back_title") : t("inbox-inboxlist.mark_done_title")} data-row-action={done ? "undone" : "done"} className={button}>
         {done ? <Glyph name="undo" size={12} stroke={2.2} /> : <Icon name="check" size={12} stroke={2.6} />}
       </button>
       {offerTaskLink && taskMenu.anchor &&
-        // ui-placement-ok: task choices for the current Inbox item
+        // task choices for the current Inbox item
         <Menu anchor={taskMenu.anchor} onClose={taskMenu.close} align="right" width={200} items={taskActionMenu([it])} />}
       {!done && offerTodo && due.anchor &&
-        // ui-placement-ok: to-do choices for the current Inbox item
+        // to-do choices for the current Inbox item
         <Menu anchor={due.anchor} onClose={due.close} align="right" width={216} items={dueMenu([it], { personalTodos })} />}
     </div>
   );
@@ -1490,32 +1490,32 @@ export function rowMenu(it: InboxItem, done: boolean, folders = false, select?: 
   const items: MenuItem[] = [
     done
       ?
-        // ui-placement-ok: restores the current Inbox item
+        // restores the current Inbox item
         { key: "undone", label: t("inbox-inboxlist.move_back"), icon: "inbox", onSelect: () => void setDone(it, false) }
       :
-        // ui-placement-ok: completes the current Inbox item
+        // completes the current Inbox item
         { key: "done", label: t("inbox-inboxlist.done"), icon: "check", onSelect: () => void markFromRow(it, true, true) }, // a menu pick: "Undo" on any screen (#4162)
   ];
   if (offerTaskLink) {
     items.push(
-      // ui-placement-ok: links the current Inbox item to an existing task
+      // links the current Inbox item to an existing task
       { key: "link-task", label: t("inbox-task-link.menu_link_existing"), icon: "link", onSelect: () => openLinkTaskDialog([it]) },
-      // ui-placement-ok: creates a task from the current Inbox item
+      // creates a task from the current Inbox item
       { key: "create-task", label: t("inbox-task-link.menu_create_task"), icon: "plus", onSelect: () => openCreateTaskDialog([it]) },
     );
   }
   if (!done && offerTodo) items.push(
-    // ui-placement-ok: creates a to-do from the current Inbox item
+    // creates a to-do from the current Inbox item
     { key: "todo", label: t("inbox-inboxlist.todo_add_short"), icon: "todo", onSelect: () => openTodoDialog([it]) });
   (it.mutes ?? []).forEach((m, i) => items.push({ key: `mute:${m.tag}:${m.value}`, label: muteTitle(m), detail: muteShortName(m), icon: "bellOff", divider: i === 0, onSelect: () => void muteItem(it, m) }));
   // then a rule for each (docs/assistant/inbox.md "Policies"): the tier its items get, what the AI twin does with them
   (it.mutes ?? []).forEach((m, i) => items.push({ key: `policy:${m.tag}:${m.value}`, label: policyMenuTitle(m), detail: muteShortName(m), icon: "target", divider: i === 0, onSelect: () => openPolicyDialog({ item: it, option: m, source: it.source }) }));
   if (folders) items.push(
-    // ui-placement-ok: opens the folder dialog for the current item
+    // opens the folder dialog for the current item
     { key: "folder", label: t("inbox-folders.move_menu"), hint: it.folder, icon: "folder", divider: true, onSelect: () => openFolderDialog(it) });
   // "Select": several rows at once, starting with this one (the list's own menu only)
   if (select) items.push(
-    // ui-placement-ok: starts selecting from the current item
+    // starts selecting from the current item
     { key: "select", label: t("inbox-inbox.select"), icon: "square", divider: true, onSelect: select });
   return items;
 }
@@ -1572,7 +1572,7 @@ function MutesDialog({ onClose }: { onClose: () => void }) {
           <span className="block truncate text-meta text-ink" title={m.name}>{m.name}</span>
           <span className="mt-0.5 block truncate text-submeta text-ink-3">{muteLine(m)}</span>
         </span>
-        {/* ui-placement-ok: removes one mute inside the mutes dialog */}
+        {/* removes one mute inside the mutes dialog */}
         <Button tone="quiet" busy={busy === key} disabled={busy !== null && busy !== key} onClick={() => void unmute(m)}>
           {t("inbox-inboxlist.unmute")}
         </Button>
@@ -1584,12 +1584,12 @@ function MutesDialog({ onClose }: { onClose: () => void }) {
   const empty = managers ? shownGroups?.length === 0 : list?.length === 0;
   return (
     <Dialog open onClose={onClose} title={t("inbox-inboxlist.muted_list")} width={420} footer={
-      // ui-placement-ok: closes the Inbox mutes dialog
+      // closes the Inbox mutes dialog
       <Button tone="primary" onClick={onClose}>{t("inbox-inboxlist.close")}</Button>}>
       {failed ? (
         <div className="flex flex-col items-start gap-2">
           <p className="text-meta break-words text-red">{t("inbox-inboxlist.mutes_load_failed", { error: failed })}</p>
-          {/* ui-placement-ok: retries the failed mutes read */}
+          {/* retries the failed mutes read */}
           <Button tone="secondary" icon="retry" onClick={load}>{t("inbox-inboxlist.retry")}</Button>
         </div>
       ) : (managers ? !groups : !list) ? (
@@ -1685,9 +1685,9 @@ function BulkConfirm({ confirm, onClose }: { confirm: { items: InboxItem[]; scop
       width={380}
       footer={
         <>
-          {/* ui-placement-ok: cancels the bulk cleanup confirmation */}
+          {/* cancels the bulk cleanup confirmation */}
           <Button tone="quiet" onClick={onClose}>{t("common.cancel")}</Button>
-          {/* ui-placement-ok: confirms bulk cleanup for the named items */}
+          {/* confirms bulk cleanup for the named items */}
           <Button
             tone="primary"
             icon="check"
@@ -1728,9 +1728,9 @@ function StaleActionConfirm({ confirm, now, onClose }: { confirm: { items: Inbox
       width={380}
       footer={
         <>
-          {/* ui-placement-ok: cancels the stale selection confirmation */}
+          {/* cancels the stale selection confirmation */}
           <Button tone="quiet" onClick={onClose}>{t("common.cancel")}</Button>
-          {/* ui-placement-ok: confirms the Inbox action for the remaining items */}
+          {/* confirms the Inbox action for the remaining items */}
           <Button
             tone="primary"
             icon="check"

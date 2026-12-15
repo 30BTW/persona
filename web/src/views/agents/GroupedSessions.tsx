@@ -264,7 +264,7 @@ function ComputerGroup<T>({ section, first, machine, ...p }: SectionProps<T> & {
     <div data-session-computer={section.machine} data-group-open={!folded}>
       <SidebarGroup className={first ? "mt-1" : "mt-3"} heading={
         <div className="group/sec relative flex select-none items-center gap-1 px-2 pb-1">
-          {/* ui-placement-ok: folds a computer's grouped section in place */}
+          {/* folds a computer's grouped section in place */}
           <button type="button" aria-expanded={!folded} onClick={toggle} className="touch-hit relative z-10 flex min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap text-left">
             <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", online ? "bg-green" : "bg-line-strong")} />
             <span className={cx("min-w-0 truncate text-label font-semibold", online ? "text-ink" : "text-ink-3")}>{p.machineName(section.machine)}</span>
@@ -360,10 +360,10 @@ function GroupSection<T>({ group, first, startsOpen, dimension, kind, scope, sou
         </>}
       </Section>
       {showMenu && menu && (
-        /* ui-placement-ok: projected core/agents.directory-group-actions menu */
+        /* projected core/agents.directory-group-actions menu */
         <Menu anchor={menu.at.anchor ?? null} point={menu.at.point} header={actionName} headerAsWritten onClose={() => setMenu(undefined)}
           items={[
-            // ui-placement-ok: projected core/agents.directory-group-actions close-space row
+            // projected core/agents.directory-group-actions close-space row
             { key: "close-space", label: t("close-space.menu"), icon: "x", danger: true,
               onSelect: () => openCloseSpace(menu.target, menu.scope) },
           ]} />
@@ -518,7 +518,7 @@ function GroupRows<T>({ group, dimension, scope, source, renderRow, onExcluded, 
       {nesting?.nested.has(row) ? <div data-nested-session className={SESSION_LIST_STYLE.nestedRow}>{renderRow(row, dimension, group)}</div> : renderRow(row, dimension, group)}
     </div>)}
     {page.loading && (!page.loaded || page.loadingMore) && !rows.length && <ListLoading />}
-    {page.error && <div className="px-2 py-1"><p role="alert" className="text-xs text-red">{page.error}</p>{/* ui-placement-ok: host-protected retry for failed section read */}<Button onClick={() => void list.retry().catch(() => {})}>{t("sidebar.retry")}</Button></div>}
+    {page.error && <div className="px-2 py-1"><p role="alert" className="text-xs text-red">{page.error}</p>{/* host-protected retry for failed section read */}<Button onClick={() => void list.retry().catch(() => {})}>{t("sidebar.retry")}</Button></div>}
     {page.loaded && !page.loading && !page.error && !visibleRows.length && <p className="px-2 py-1 text-xs text-ink-3">{t("sidebar.no_match")}</p>}
     {/* not hidden by a background refresh (only `loading`): on a busy fleet one is nearly always out, and the button
         vanished under the pointer (#9215). A click during one queues its page. */}

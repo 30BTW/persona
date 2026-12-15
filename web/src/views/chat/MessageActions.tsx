@@ -82,7 +82,7 @@ function messageActions(
 ): { actions: Action[]; inPlaceEdit: boolean } {
   if (editMeta?.imageOnly || !text.trim()) return { actions: [], inPlaceEdit: false };
   const out: Action[] = [
-    // ui-placement-ok: copy action bound by the message footer
+    // copy action bound by the message footer
     {
       key: "copy", label: t("chat-messageactions.copy"), icon: "copy",
       onSelect: copy,
@@ -90,7 +90,7 @@ function messageActions(
   ];
   if (chat?.canCompose) {
     out.push(
-      // ui-placement-ok: quote action bound by the message footer
+      // quote action bound by the message footer
       { key: "quote", label: t("chat-messageactions.quote"), icon: "quote", onSelect: () => runWithText(text, loadFull, (value) => sendDraft(chat.draftKey, { type: "quote", text: value, from: isUser ? t("chat-messageactions.me") : chat.speaker, ts, task })) },
     );
   }
@@ -104,7 +104,7 @@ function messageActions(
       (!editMeta.images?.length || chat.rewind.editInPlace),
     );
     out.push(
-      // ui-placement-ok: the message menu owns edits to the current message
+      // the message menu owns edits to the current message
       {
         key: "edit",
         label: t(inPlaceEdit ? "chat-messageactions.edit_in_place" : "chat-messageactions.edit"),
@@ -126,11 +126,11 @@ export function messageContextActions(text: string, chat: ChatActions | null, fo
   const out: Action[] = [];
   const send = chat.forward;
   if (send && forward) out.push(
-    // ui-placement-ok: forward action bound by the message footer
+    // forward action bound by the message footer
     { key: "forward", label: t("chat-forward.forward"), icon: "forward", onSelect: () => send(forward) },
   );
   if (chat.canCompose) out.push(
-    // ui-placement-ok: uses this message as context from the message menu
+    // uses this message as context from the message menu
     {
       key: "context", label: t("chat-messageactions.use_as_context"), icon: "clip",
       onSelect: () => runWithText(text, loadFull, (value) => addContext(chat.draftKey, newContext("context", title, "", value))),
@@ -262,7 +262,7 @@ export function MessageActions({
   const { actions: message, inPlaceEdit } = messageActions(chat, text, copyShown, Boolean(isUser), ts, task, pick, editText, { messageId, userMessage, images, imageOnly }, completeText);
   const actions = showTranslateInMenu ? [
     message[0],
-    // ui-placement-ok: translation row for the projected message action
+    // translation row for the projected message action
     {
       key: "translate", label: t(translation.shown ? "chat-messageactions.show_original" : "chat-messageactions.translate"), icon: "translate",
       onSelect: () => {
@@ -310,7 +310,7 @@ export function MessageActions({
         }
         if (canScrollToTop) {
           byId.set("core/message.scroll-to-top",
-            // ui-placement-ok: scroll-to-top action bound by the message footer
+            // scroll-to-top action bound by the message footer
             {
               key: "scroll-to-top",
               label: t("chat-messageactions.scroll_to_top"),
@@ -540,7 +540,7 @@ export function MessageActions({
             const { action: a, placementId } = entry;
             const isCopy = a.key === "copy";
             return (
-              // ui-placement-ok: renders projected footer actions and native message edits
+              // renders projected footer actions and native message edits
               <button
                 key={a.key}
                 type="button"
@@ -558,7 +558,7 @@ export function MessageActions({
             );
           })}
         {!footerPlacements.live && !side && !isUser && (
-          // ui-placement-ok: returns to the top of the transcript in bundled fallback
+          // returns to the top of the transcript in bundled fallback
           <button
             type="button"
             aria-label={t("chat-messageactions.scroll_to_top")}
@@ -570,7 +570,7 @@ export function MessageActions({
           </button>
         )}
         {hasMore && (
-          // ui-placement-ok: opens overflow for the message actions
+          // opens overflow for the message actions
           <button
             type="button"
             aria-label={t("chat-messageactions.more")}

@@ -146,7 +146,7 @@ export function InboxHandOffBar({ item, page, handOff, draft, field, control }: 
     const conversationOverflow = async () => {
       const rest = otherConversationChoices(await readHandoffConversations(item, page), named);
       return rest.length ? rest.map(conversationRow) : [
-        // ui-placement-ok: empty-state note inside the hand-off conversation target menu
+        // empty-state note inside the hand-off conversation target menu
         { key: "empty", label: t("inbox-quick.no_more_conversations"), note: true, onSelect: () => {} },
       ];
     };
@@ -156,16 +156,16 @@ export function InboxHandOffBar({ item, page, handOff, draft, field, control }: 
       ...named.map(conversationRow),
       ...(remaining.length || hasConversationOverflow(page)
         ? [
-            // ui-placement-ok: expands additional hand-off conversation targets
+            // expands additional hand-off conversation targets
             { key: "more-conversations", label: t("inbox-quick.more_conversations"), icon: "more" as const,
               children: hasConversationOverflow(page) ? conversationOverflow : remaining.map(conversationRow), onSelect: () => {} },
           ]
         : []),
-      // ui-placement-ok: starts a new Agent as the hand-off target
+      // starts a new Agent as the hand-off target
       { key: "new-agent", label: t("inbox-inboxdialogs.target_new_agent"), icon: "plus", divider: true, onSelect: newAgent },
       ...first.map(agentRow),
       ...(more.length ? [
-        // ui-placement-ok: expands additional hand-off Agent targets
+        // expands additional hand-off Agent targets
         { key: "more", label: t("inbox-quick.more_agents"), icon: "more" as const, children: more.map(agentRow), onSelect: () => {} },
       ] : []),
     ];
@@ -179,7 +179,7 @@ export function InboxHandOffBar({ item, page, handOff, draft, field, control }: 
         {handOff && (
           <div data-handoff-composer className="min-w-0 rounded-control border border-line bg-surface focus-within:border-accent">
             <div className="flex p-1">
-              {/* ui-placement-ok: selects the destination conversation or Agent for the hand-off composer */}
+              {/* selects the destination conversation or Agent for the hand-off composer */}
               <button type="button" onClick={menu.open} aria-haspopup="menu" aria-expanded={Boolean(menu.anchor)} data-handoff-target
                 aria-label={t("inbox-quick.target_label", { target: destination })}
                 className="inline-flex min-h-8 min-w-11 max-w-full items-center gap-1.5 rounded-control px-2 text-meta font-medium whitespace-nowrap text-ink transition-colors duration-150 hover:bg-hover pointer-coarse:min-h-11">
@@ -207,7 +207,7 @@ export function InboxHandOffBar({ item, page, handOff, draft, field, control }: 
                 aria-label={t("inbox-quick.field_label")}
                 className="block max-h-[120px] min-h-11 min-w-0 flex-1 resize-none bg-transparent px-3 py-3 text-meta leading-5 text-ink outline-none placeholder:text-ink-3" />
               {text.trim() ? (
-                // ui-placement-ok: host-protected Inbox hand-off composer send path (core/inbox.reply-delivery)
+                // host-protected Inbox hand-off composer send path (core/inbox.reply-delivery)
                 <button type="button" onClick={sendTyped} disabled={blocked} aria-label={t("inbox-inboxdialogs.send")} title={keys ? withKey(t("inbox-inboxdialogs.send"), keys) : t("inbox-inboxdialogs.send")}
                   className="flex size-11 shrink-0 items-center justify-center transition-[filter] duration-150 enabled:hover:brightness-105 disabled:opacity-45">
                   <span className="flex size-7 items-center justify-center rounded-full bg-accent-ink text-surface">
@@ -225,7 +225,7 @@ export function InboxHandOffBar({ item, page, handOff, draft, field, control }: 
             {handOff && presets.length > 0 && (
               <div role="group" aria-label={t("inbox-quick.quick_actions")} className="flex min-w-0 max-w-full flex-wrap gap-1.5">
                 {presets.map((p) => (
-                  // ui-placement-ok: sends a quick hand-off preset from the host-owned hand-off bar
+                  // sends a quick hand-off preset from the host-owned hand-off bar
                   <button key={p.id} type="button" disabled={blocked} data-handoff-chip={p.id} onClick={() => send({ preset: p })}
                     title={PRESET_KEYS[p.id] ? withKey(p.ask, PRESET_KEYS[p.id]) : p.ask} aria-keyshortcuts={PRESET_KEYS[p.id]}
                     className="inline-flex min-h-8 min-w-11 max-w-full items-center gap-1.5 rounded-full bg-surface px-3 text-tree-row font-medium whitespace-nowrap text-ink shadow-btn transition-colors duration-150 enabled:hover:bg-hover disabled:opacity-45 pointer-coarse:min-h-11">
@@ -236,7 +236,7 @@ export function InboxHandOffBar({ item, page, handOff, draft, field, control }: 
               </div>
             )}
             {draft && (
-              // ui-placement-ok: opens the host-protected reply draft dialog (core/inbox.reply-delivery)
+              // opens the host-protected reply draft dialog (core/inbox.reply-delivery)
               <button type="button" data-handoff-chip="draft" onClick={draft.open} title={withKey(draft.label, "R")} aria-keyshortcuts="R"
                 className="inline-flex min-h-8 min-w-11 max-w-full items-center gap-1.5 rounded-control border border-line px-2.5 text-tree-row font-medium whitespace-nowrap text-ink-2 transition-colors duration-150 hover:bg-hover hover:text-ink pointer-coarse:min-h-11">
                 <Icon name="pencil" size={12} stroke={2.1} className="shrink-0" />
@@ -247,7 +247,7 @@ export function InboxHandOffBar({ item, page, handOff, draft, field, control }: 
         )}
       </div>
       {menu.anchor &&
-        // ui-placement-ok: lists hand-off destination choices for the hand-off bar
+        // lists hand-off destination choices for the hand-off bar
         <Menu anchor={menu.anchor} onClose={menu.close} side="top" width={256} items={menuItems()} />}
     </div>
   );
@@ -272,7 +272,7 @@ function toastText(job: HandOffJob<InboxItem>): string {
 /** A word on a toast that does something. */
 function ToastButton({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
   return (
-    // ui-placement-ok: performs Undo, View, or Retry on an active hand-off toast
+    // performs Undo, View, or Retry on an active hand-off toast
     <button type="button" onClick={onClick} className="touch-hit ml-1 shrink-0 font-semibold whitespace-nowrap text-accent hover:underline">
       {children}
     </button>
@@ -302,7 +302,7 @@ export function HandOffToasts({ className }: { className?: string }) {
           {(job.phase === "queued" || job.phase === "sent") && <ToastButton onClick={() => handOffs.view(job.id)}>{t("inbox-quick.view")}</ToastButton>}
           {job.phase === "failed" && <ToastButton onClick={() => handOffs.retry(job.id)}>{t("inbox-quick.retry")}</ToastButton>}
           {(job.phase === "sent" || job.phase === "failed") && (
-            // ui-placement-ok: dismisses a settled hand-off toast
+            // dismisses a settled hand-off toast
             <button type="button" aria-label={t("ui-atoms.close")} title={t("ui-atoms.close")} onClick={() => handOffs.dismiss(job.id)}
               className="touch-hit -mr-1.5 ml-0.5 flex size-5 shrink-0 items-center justify-center rounded-[5px] text-tooltip-muted transition-colors duration-150 hover:bg-tooltip-border hover:text-tooltip-fg">
               <Icon name="x" size={12} stroke={2.2} />

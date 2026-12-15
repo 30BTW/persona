@@ -69,7 +69,7 @@ function useBeyond(ref: RefObject<HTMLElement | null>, key: string): { left: num
 function GroupingButton({ open, onClick }: { open: boolean; onClick: MouseEventHandler<HTMLButtonElement> }) {
   const label = t("inbox-inboxlist.grouping");
   return (
-    // ui-placement-ok: opens the local Inbox list grouping menu
+    // opens the local Inbox list grouping menu
     <button
       type="button"
       aria-label={label}
@@ -124,7 +124,7 @@ export function InboxBar({ entries, chosen, onPick, grouping, groupable, onGroup
     const name = barChoiceName(e.id);
     const n = e.count ?? 0;
     return (
-      // ui-placement-ok: selects the active Inbox section tab in the section bar
+      // selects the active Inbox section tab in the section bar
       <button
         key={e.id}
         ref={(el) => {
@@ -181,7 +181,7 @@ export function InboxBar({ entries, chosen, onPick, grouping, groupable, onGroup
         <GroupingButton open={Boolean(menu.anchor)} onClick={menu.open} />
       </div>
       {menu.anchor && groupable && (
-        // ui-placement-ok: lists Inbox list grouping options
+        // lists Inbox list grouping options
         <Menu anchor={menu.anchor} onClose={menu.close} align="right" width={180} header={t("inbox-inboxlist.grouping")}
           items={(["source", "channel", "time"] as const).filter((g) => g !== "channel" || channels || grouping === "channel").map((g) => ({
             key: g,

@@ -30,7 +30,7 @@ export function FolderBar({ items, folder, onPick, className = "mt-2.5" }: { ite
     <nav aria-label={t("inbox-folders.bar")} className={className} data-folder-bar data-ui-placement="core/inbox.folders">
       <ol className="flex min-w-0 flex-wrap items-center gap-0.5 text-label">
         <li className="flex items-center">
-          {/* ui-placement-ok: clears the filter inside the projected folder bar */}
+          {/* clears the filter inside the projected folder bar */}
           <button type="button" onClick={() => onPick("")} aria-current={!folder ? "page" : undefined}
             className={cx("inline-flex h-6 items-center gap-1.5 rounded-[6px] px-1.5 whitespace-nowrap transition-colors hover:bg-hover", !folder ? "font-medium text-ink" : "text-ink-3 hover:text-ink")}>
             <Icon name="folder" size={13} className="shrink-0" />
@@ -69,7 +69,7 @@ function Crumb({ name, current, onPick }: { name: string; current: boolean; onPi
   return (
     <li className="flex min-w-0 items-center">
       <Icon name="chevronRight" size={11} stroke={2.2} className="shrink-0 text-ink-3" />
-      {/* ui-placement-ok: selects a folder inside the projected folder bar */}
+      {/* selects a folder inside the projected folder bar */}
       <button type="button" onClick={onPick} aria-current={current ? "page" : undefined}
         className={cx("h-6 min-w-0 truncate rounded-[6px] px-1.5 whitespace-nowrap transition-colors hover:bg-hover", current ? "font-medium text-ink" : "text-ink-3 hover:text-ink")}>
         {name}
@@ -133,9 +133,9 @@ export function MoveFolderDialog({ item, onClose }: { item: InboxItem; onClose: 
     <Dialog open onClose={onClose} title={t("inbox-folders.move_title")} width={420}
       footer={
         <>
-          {/* ui-placement-ok: cancels the move-to-folder dialog */}
+          {/* cancels the move-to-folder dialog */}
           <Button tone="quiet" onClick={onClose}>{t("common.cancel")}</Button>
-          {/* ui-placement-ok: confirms the destination in the move-to-folder dialog */}
+          {/* confirms the destination in the move-to-folder dialog */}
           <Button tone="primary" icon="folder" busy={busy} disabled={!path} onClick={() => void move(path)}>{t("inbox-folders.move")}</Button>
         </>
       }>
@@ -151,7 +151,7 @@ export function MoveFolderDialog({ item, onClose }: { item: InboxItem; onClose: 
         <ul className="-mx-1 mt-2 flex flex-col" aria-label={t("inbox-folders.suggestions")}>
           {suggestions.map((f) => (
             <li key={f}>
-              {/* ui-placement-ok: fills the destination in the move-to-folder dialog */}
+              {/* fills the destination in the move-to-folder dialog */}
               <button type="button" onClick={() => setText(f)} className="flex w-full items-center gap-2 rounded-control px-1.5 py-1.5 text-left text-tree-row text-ink hover:bg-hover">
                 <Icon name="folder" size={13} className="shrink-0 text-ink-3" />
                 <span className="min-w-0 truncate">{f}</span>
@@ -161,9 +161,9 @@ export function MoveFolderDialog({ item, onClose }: { item: InboxItem; onClose: 
         </ul>
       )}
       <div className="mt-3 flex flex-wrap gap-1.5 border-t border-line pt-3">
-        {/* ui-placement-ok: restores automatic filing for this item */}
+        {/* restores automatic filing for this item */}
         <Button tone="secondary" icon="sparkles" disabled={busy || (!item.folder_by && !item.folder)} onClick={() => void move(null)}>{t("inbox-folders.auto")}</Button>
-        {/* ui-placement-ok: removes the current folder in the move-to-folder dialog */}
+        {/* removes the current folder in the move-to-folder dialog */}
         <Button tone="secondary" icon="x" disabled={busy || (item.folder_by === "user" && !item.folder)} onClick={() => void move("")}>{t("inbox-folders.none")}</Button>
       </div>
     </Dialog>
@@ -200,9 +200,9 @@ export function FolderSettingsDialog({ onClose }: { onClose: () => void }) {
     <Dialog open onClose={onClose} title={t("inbox-folders.settings_title")} width={460}
       footer={
         <>
-          {/* ui-placement-ok: cancels the folder settings dialog */}
+          {/* cancels the folder settings dialog */}
           <Button tone="quiet" onClick={onClose}>{t("common.cancel")}</Button>
-          {/* ui-placement-ok: saves the folder settings dialog */}
+          {/* saves the folder settings dialog */}
           <Button tone="primary" busy={busy} disabled={!settings} onClick={() => void save()}>{t("common.save")}</Button>
         </>
       }>

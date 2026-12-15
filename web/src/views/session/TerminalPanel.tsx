@@ -324,7 +324,7 @@ export function PaneTerminal({
           if (!headerCommands || !feed) return null;
           return (
             <span key={id} data-ui-placement={id} className="relative flex shrink-0">
-              {/* ui-placement-ok: projected core/terminal.shortcuts header trigger */}
+              {/* projected core/terminal.shortcuts header trigger */}
               <IconButton
                 icon="bolt"
                 label={t("session-terminal-keybar.shortcuts")}
@@ -355,7 +355,7 @@ export function PaneTerminal({
           if (!feed || !v || driving || typing) return null;
           return (
             <span key={id} data-ui-placement={id} className="inline-flex shrink-0 items-center">
-              {/* ui-placement-ok: projected core/terminal.wrap toggle */}
+              {/* projected core/terminal.wrap toggle */}
               <IconButton
                 icon="wrap"
                 label={v.wrap ? t("session-terminalpanel.wrap_on") : t("session-terminalpanel.wrap_off")}
@@ -368,14 +368,14 @@ export function PaneTerminal({
           if (!onFiles || !dir) return null;
           return (
             <span key={id} data-ui-placement={id} className={cx("inline-flex shrink-0 items-center", !compact && "max-lg:hidden")}>
-              {/* ui-placement-ok: projected core/terminal.files action */}
+              {/* projected core/terminal.files action */}
               <IconButton icon="folder" label={t("session-terminalpanel.files")} onClick={onFiles} />
             </span>
           );
         case TERMINAL_SETTINGS:
           return (
             <span key={id} data-ui-placement={id} className="inline-flex shrink-0 items-center">
-              {/* ui-placement-ok: projected core/terminal.settings action */}
+              {/* projected core/terminal.settings action */}
               <IconButton
                 icon="gear"
                 label={t("session-terminalpanel.settings")}
@@ -391,7 +391,7 @@ export function PaneTerminal({
         case TERMINAL_RECONNECT:
           return (
             <span key={id} data-ui-placement={id} className="inline-flex shrink-0 items-center">
-              {/* ui-placement-ok: projected core/terminal.reconnect action */}
+              {/* projected core/terminal.reconnect action */}
               <IconButton icon="retry" label={t("session-terminalpanel.reconnect")} onClick={() => feed?.retry()} disabled={!feed} />
             </span>
           );
@@ -405,12 +405,12 @@ export function PaneTerminal({
         if (vis[id] !== "more") continue;
         if (id === TERMINAL_SHORTCUTS && headerCommands && feed) {
           compactOverflowItems.push(
-            // ui-placement-ok: overflow row for tucked core/terminal.shortcuts
+            // overflow row for tucked core/terminal.shortcuts
             { key: "shortcuts", label: t("session-terminal-keybar.shortcuts"), icon: "bolt", disabled: !typing, onSelect: () => setHeaderShortcuts(true) },
           );
         } else if (id === TERMINAL_WRAP && feed && v && !driving && !typing) {
           compactOverflowItems.push(
-            // ui-placement-ok: projected core/terminal.wrap overflow row
+            // projected core/terminal.wrap overflow row
             {
               key: "wrap",
               label: v.wrap ? t("session-terminalpanel.wrap_on") : t("session-terminalpanel.wrap_off"),
@@ -421,17 +421,17 @@ export function PaneTerminal({
           );
         } else if (id === TERMINAL_FILES && onFiles && dir) {
           compactOverflowItems.push(
-            // ui-placement-ok: projected core/terminal.files overflow row
+            // projected core/terminal.files overflow row
             { key: "files", label: t("session-terminalpanel.files"), icon: "folder", onSelect: onFiles },
           );
         } else if (id === TERMINAL_SETTINGS) {
           compactOverflowItems.push(
-            // ui-placement-ok: projected core/terminal.settings overflow row
+            // projected core/terminal.settings overflow row
             { key: "settings", label: t("session-terminalpanel.settings"), icon: "gear", disabled: !feed, onSelect: () => setOptions(overflowAnchor.current) },
           );
         } else if (id === TERMINAL_RECONNECT) {
           compactOverflowItems.push(
-            // ui-placement-ok: projected core/terminal.reconnect overflow row
+            // projected core/terminal.reconnect overflow row
             { key: "reconnect", label: t("session-terminalpanel.reconnect"), icon: "retry", disabled: !feed, onSelect: () => feed?.retry() },
           );
         }
@@ -550,7 +550,7 @@ export function PaneTerminal({
                 <Icon name="info" size={13} className="shrink-0 text-ink-3" />
                 {/* a stream taken by another device says so; a terminal fitted to this panel says who took it (the hub's words: someone at the computer, Orca's phone app) */}
                 <span className="min-w-0 flex-1 truncate" title={v.note || undefined}>{v.why === "taken" && streaming ? t("session-terminalpanel.taken_elsewhere") : v.note}</span>
-                {/* ui-placement-ok: host-protected terminal control takeover button */}
+                {/* host-protected terminal control takeover button */}
                 <button
                   type="button"
                   onClick={() => feed.takeOver()}
@@ -569,7 +569,7 @@ export function PaneTerminal({
         )}
         {v?.paused && (
           <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
-            {/* ui-placement-ok: host-protected terminal live scroll resume button */}
+            {/* host-protected terminal live scroll resume button */}
             <button
               type="button"
               onClick={backToLatest}
@@ -610,7 +610,7 @@ export function PaneTerminal({
         />
       )}
       {menu && (
-        // ui-placement-ok: host-protected terminal clipboard and selection context menu
+        // host-protected terminal clipboard and selection context menu
         <Menu
           items={menuItems()}
           anchor={null}
@@ -638,11 +638,11 @@ export function PaneTerminal({
         title={t("session-terminalpanel.busy_title")}
         footer={
           <>
-            {/* ui-placement-ok: dialog watch-only confirmation choice */}
+            {/* dialog watch-only confirmation choice */}
             <Button tone="quiet" onClick={() => feed?.watchOnly()}>
               {t("session-terminalpanel.watch_only")}
             </Button>
-            {/* ui-placement-ok: dialog take-control confirmation choice */}
+            {/* dialog take-control confirmation choice */}
             <Button tone="primary" onClick={() => feed?.takeOver()}>
               {t("session-terminalpanel.take_control")}
             </Button>
@@ -659,11 +659,11 @@ export function PaneTerminal({
         title={t("session-terminalpanel.paste_title", { count: v?.pasting ? lineCount(v.pasting) : 0 })}
         footer={
           <>
-            {/* ui-placement-ok: dialog cancel multi-line paste */}
+            {/* dialog cancel multi-line paste */}
             <Button tone="quiet" onClick={() => feed?.confirmPaste(false)}>
               {t("common.cancel")}
             </Button>
-            {/* ui-placement-ok: dialog confirm multi-line paste */}
+            {/* dialog confirm multi-line paste */}
             <Button tone="primary" onClick={() => feed?.confirmPaste(true)}>
               {t("session-terminalpanel.paste")}
             </Button>
@@ -806,7 +806,7 @@ export function TerminalPanel({
       {standalone ? (
         <header data-terminal-header className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md">
           {onToggleSidebar && (
-            // ui-placement-ok: host-protected mobile sidebar drawer toggle
+            // host-protected mobile sidebar drawer toggle
             <IconButton icon="sidebar" label={t("shellswitch.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
           )}
           <span aria-hidden data-terminal-icon className="flex size-6 shrink-0 items-center justify-center rounded-[6px] border border-line bg-inset text-ink-2">
@@ -883,7 +883,7 @@ function ResumeLine({ mid, sid, closed }: { mid: string; sid: string; closed: bo
     <div role="status" data-resume-line className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-line bg-inset px-3 py-2 text-xs text-ink-2">
       <Icon name="stop" size={13} className="shrink-0 text-ink-3" />
       <span className="min-w-0 flex-1 basis-48 break-words">{t(closed ? "session-terminalpanel.stopped_closed" : "session-terminalpanel.stopped")}</span>
-      {/* ui-placement-ok: host-protected stopped agent resume recovery action */}
+      {/* host-protected stopped agent resume recovery action */}
       <Button tone="secondary" icon="play" busy={resume.phase === "resuming"} onClick={() => void resumeAgent(mid, sid)}>
         {t("session-terminalpanel.resume")}
       </Button>
@@ -924,7 +924,7 @@ function HistoryStatus({ v, scheme, onLoad }: { v: FeedView; scheme?: "light" | 
   }
   const text = t("session-terminalpanel.load_older");
   return (
-    // ui-placement-ok: projected core/terminal.history load-older trigger
+    // projected core/terminal.history load-older trigger
     <button
       type="button"
       data-history-status=""
@@ -987,7 +987,7 @@ function ModeSwitch({ v, onChange }: { v: FeedView; onChange: (drive: boolean) =
       {options.map(([label, value, title]) => {
         const busy = value && drive && starting;
         return (
-          // ui-placement-ok: host-protected active-pane Take control / View only mode toggle
+          // host-protected active-pane Take control / View only mode toggle
           <button
             key={label}
             type="button"

@@ -780,7 +780,7 @@ function ComposerPanelView({
   const row = (e: Entry, common: PickerButton) => {
     if (e.kind === "action") {
       return (
-        // ui-placement-ok: renders the composer's attachment and plan picker actions
+        // renders the composer's attachment and plan picker actions
         <button key={`action:${e.key}`} {...common} data-panel-action={e.key} aria-checked={e.checked === undefined ? undefined : e.checked} title={e.hint} className="relative flex h-9 w-full items-center gap-2 rounded-control px-2.5 text-left text-sm text-ink [@media(pointer:coarse)]:h-11">
           <Icon name={e.icon} size={14} stroke={2} className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">{e.label}</span>
@@ -793,7 +793,7 @@ function ComposerPanelView({
     if (r.kind === "role") {
       const handle = `@${r.handle}`;
       return (
-        // ui-placement-ok: picks a role within the composer picker
+        // picks a role within the composer picker
         <button {...common} title={[r.name, handle !== r.name && handle, r.detail].filter(Boolean).join(" · ")}
           className="relative flex h-11 w-full items-center gap-2 rounded-control px-2.5 text-left">
           <Icon name="sparkles" size={16} className="shrink-0 text-accent-ink" />
@@ -808,7 +808,7 @@ function ComposerPanelView({
     const folder = r.kind === "file" && r.dir;
     if (from !== "at") {
       return (
-        // ui-placement-ok: picks a resource within the composer picker
+        // picks a resource within the composer picker
         <button key={r.id} {...common} title={r.detail ? `${r.name} · ${r.detail}` : r.name} className="relative flex h-9 w-full items-center gap-2 rounded-control px-2.5 text-left text-sm text-ink [@media(pointer:coarse)]:h-11"
           aria-keyshortcuts={folder ? "ArrowRight" : undefined}
           onClick={(event) => {
@@ -828,7 +828,7 @@ function ComposerPanelView({
       ? [r.name, activeStatus ? stateName(activeStatus) : undefined, r.detail].filter(Boolean).join(", ")
       : r.detail ? `${r.name}, ${r.detail}` : undefined;
     return (
-      // ui-placement-ok: picks a resource within the composer picker
+      // picks a resource within the composer picker
       <button key={r.id} {...common} aria-label={optionAriaLabel} title={r.detail ? `${r.name} · ${r.detail}` : r.name} className="relative flex h-9 w-full items-center gap-2 rounded-control px-2.5 text-left text-sm text-ink [@media(pointer:coarse)]:h-11"
         aria-keyshortcuts={folder ? "ArrowRight" : undefined}
         onClick={(event) => {

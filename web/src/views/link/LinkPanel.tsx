@@ -75,29 +75,29 @@ function MoreMenu({ url, placement, onReload, canOpenTab = true }: {
   for (const id of placement.more) {
     if (id === WEB_PREVIEW_COPY_LINK) {
       items.push(
-        // ui-placement-ok: overflow row for projected web-preview copy-link action
+        // overflow row for projected web-preview copy-link action
         { key: "copy", label: t("link-linkpanel.copy_link"), icon: "link", onSelect: () => void copyText(url) },
       );
     } else if (id === WEB_PREVIEW_OPEN_TAB && canOpenTab) {
       items.push(
-        // ui-placement-ok: overflow row for projected web-preview open-tab action
+        // overflow row for projected web-preview open-tab action
         { key: "open-tab", label: t("link-linkpanel.open_tab"), icon: "external", onSelect: () => openTab(url) },
       );
     }
   }
   if (onReload) {
     items.push(
-      // ui-placement-ok: reader-local reload action (pending Lark reader placement)
+      // reader-local reload action (pending Lark reader placement)
       { key: "reload", label: t("link-linkpanel.reload"), icon: "retry" as const, onSelect: onReload },
     );
   }
   if (items.length === 0) return null;
   return (
     <>
-      {/* ui-placement-ok: overflow menu trigger for projected link-preview toolbar actions */}
+      {/* overflow menu trigger for projected link-preview toolbar actions */}
       <IconButton icon="more" label={t("link-linkpanel.more")} onClick={menu.open} active={Boolean(menu.anchor)} />
       {menu.anchor && (
-        /* ui-placement-ok: overflow menu for projected link-preview toolbar actions */
+        /* overflow menu for projected link-preview toolbar actions */
         <Menu
           anchor={menu.anchor}
           onClose={menu.close}
@@ -122,14 +122,14 @@ function PinnedLinkActions({ url, placement, includeOpenTab = true }: {
           if (!includeOpenTab) return null;
           return (
             <span key={id} data-ui-placement={id} className="inline-flex">
-              {/* ui-placement-ok: projected web-preview open-tab action */}
+              {/* projected web-preview open-tab action */}
               <IconButton icon="external" label={t("link-linkpanel.open_tab")} onClick={() => openTab(url)} />
             </span>
           );
         }
         return (
           <span key={id} data-ui-placement={id} className="inline-flex">
-            {/* ui-placement-ok: projected web-preview copy-link action */}
+            {/* projected web-preview copy-link action */}
             <IconButton icon="link" label={t("link-linkpanel.copy_link")} onClick={() => void copyText(url)} />
           </span>
         );
@@ -140,7 +140,7 @@ function PinnedLinkActions({ url, placement, includeOpenTab = true }: {
 
 function ContextButton({ onClick, label = t("link-linkpanel.context_whole") }: { onClick: () => void; label?: string }) {
   return (
-    /* ui-placement-ok: hands the opened reader document to the active conversation as context */
+    /* hands the opened reader document to the active conversation as context */
     <button
       type="button"
       aria-label={label}
@@ -157,7 +157,7 @@ function ContextButton({ onClick, label = t("link-linkpanel.context_whole") }: {
 function CommentsButton({ count, active, onClick }: { count: number; active: boolean; onClick: () => void }) {
   const label = count ? t("link-linkpanel.comments_open", { count }) : t("link-linkpanel.comments");
   return (
-    /* ui-placement-ok: opens Feishu document comments (pending Lark reader placement) */
+    /* opens Feishu document comments (pending Lark reader placement) */
     <button
       type="button"
       aria-label={label}
@@ -271,7 +271,7 @@ function DocPanel({ url, title, onClose }: { url: string; title?: string; onClos
           <>
             {/* the agent reads the document itself: the whole of it can go along even before (or without) it reading here */}
             {outline.length > 0 && (
-              /* ui-placement-ok: opens Feishu document outline dialog (pending Lark reader placement) */
+              /* opens Feishu document outline dialog (pending Lark reader placement) */
               <IconButton icon="list" label={t("link-linkpanel.outline")} active={showOutline} onClick={() => setShowOutline(true)} />
             )}
             {content && content.kind !== "unsupported" && hasComments && <CommentsButton count={openCount} active={showComments} onClick={() => (showComments ? setShowComments(false) : openComments())} />}
@@ -313,7 +313,7 @@ function DocPanel({ url, title, onClose }: { url: string; title?: string; onClos
       <Dialog open={showOutline} onClose={() => setShowOutline(false)} title={t("link-linkpanel.outline")} width={380}>
         <nav aria-label={t("link-linkpanel.outline")} className="-mx-2 max-h-[min(60vh,480px)] overflow-y-auto">
           {outline.map((o) => (
-            /* ui-placement-ok: jumps to a heading inside the local outline dialog */
+            /* jumps to a heading inside the local outline dialog */
             <button
               key={o.index}
               type="button"
@@ -350,7 +350,7 @@ function SummaryCard({ text }: { text: string }) {
         <Icon name="sparkles" size={13} className="shrink-0 text-accent-ink" />
         <span className="flex-1 text-tree-row font-semibold text-ink">{t("link-linkpanel.ai_summary")}</span>
         {long && (
-          /* ui-placement-ok: expands or collapses the cached AI summary card */
+          /* expands or collapses the cached AI summary card */
           <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="rounded px-1.5 py-0.5 text-label whitespace-nowrap text-accent-ink hover:bg-accent-tint">
             {open ? t("link-linkpanel.collapse") : t("link-linkpanel.expand")}
           </button>
@@ -412,12 +412,12 @@ function DocBody({
       {!content.copy && <p className="mt-4 text-label text-ink-3">{t("link-linkpanel.copy_forbidden")}</p>}
       <div className="mt-10 flex flex-wrap justify-center gap-2 border-t border-line pt-5">
         {comments && (comments.open > 0 || comments.writes) && (
-          /* ui-placement-ok: opens document comments from the reader footer */
+          /* opens document comments from the reader footer */
           <Button icon="chat" onClick={comments.onOpen}>
             {comments.open > 0 ? t("link-linkpanel.comment_count", { count: comments.open }) : t("link-linkpanel.write_comment")}
           </Button>
         )}
-        {/* ui-placement-ok: opens the original document link from the reader footer */}
+        {/* opens the original document link from the reader footer */}
         <Button icon="external" onClick={() => openTab(url)}>
           {t("link-linkpanel.open_tab")}
         </Button>
@@ -456,7 +456,7 @@ function Unsupported({ content, url }: { content: Extract<DocContent, { kind: "u
             <Icon name="arrowDown" size={14} stroke={2.1} /> {t("link-linkpanel.download")}
           </a>
         )}
-        {/* ui-placement-ok: fallback open-in-tab action for unsupported document types */}
+        {/* fallback open-in-tab action for unsupported document types */}
         <Button tone={fileHref ? "secondary" : "primary"} icon="external" onClick={() => openTab(url)}>
           {t("link-linkpanel.open_tab")}
         </Button>
@@ -476,11 +476,11 @@ function Failed({ message, onRetry, url }: { message: string; onRetry: () => voi
         <div className="mt-1 max-w-[340px] text-tree-row text-ink-2">{message}</div>
       </div>
       <div className="mt-1 flex flex-wrap justify-center gap-2">
-        {/* ui-placement-ok: retries failed link reader load */}
+        {/* retries failed link reader load */}
         <Button icon="retry" onClick={onRetry}>
           {t("link-linkpanel.retry")}
         </Button>
-        {/* ui-placement-ok: fallback open-in-tab action when reader fails */}
+        {/* fallback open-in-tab action when reader fails */}
         <Button tone="primary" icon="external" onClick={() => openTab(url)}>
           {t("link-linkpanel.open_tab")}
         </Button>
@@ -661,7 +661,7 @@ function WebPanel({ url, title, onClose }: { url: string; title?: string; onClos
           <div className="mt-1 flex flex-wrap justify-center gap-2">
             {copyVis !== "hidden" && (
               <span data-ui-placement={WEB_PREVIEW_COPY_LINK} className="inline-flex">
-                {/* ui-placement-ok: projected web-preview copy-link action */}
+                {/* projected web-preview copy-link action */}
                 <Button icon="link" onClick={() => void copyText(url)}>
                   {t("link-linkpanel.copy_link")}
                 </Button>
@@ -669,7 +669,7 @@ function WebPanel({ url, title, onClose }: { url: string; title?: string; onClos
             )}
             {web && openTabVis === "pinned" && (
               <span data-ui-placement={WEB_PREVIEW_OPEN_TAB} className="inline-flex">
-                {/* ui-placement-ok: projected web-preview open-tab action */}
+                {/* projected web-preview open-tab action */}
                 <Button tone="primary" icon="external" onClick={() => openTab(url)}>
                   {t("link-linkpanel.open_tab")}
                 </Button>
@@ -799,7 +799,7 @@ function Pickable({ enabled, onPick, onComment, snapshot, children }: { enabled:
 
 function PickButton({ onClick, label, title, children }: { onClick: () => void; label: string; title: string; children: React.ReactNode }) {
   return (
-    /* ui-placement-ok: selection-bar handoff action inside the document reader */
+    /* selection-bar handoff action inside the document reader */
     <button
       type="button"
       title={title}
@@ -829,11 +829,11 @@ function EditDialog({ editing, onClose }: { editing: ContextRef | null; onClose:
       footer={
         <>
           <span className="mr-auto truncate text-submeta text-ink-3">{t("link-linkpanel.send_to", { target: handoffLabel() })}</span>
-          {/* ui-placement-ok: cancels the AI-edit prompt dialog */}
+          {/* cancels the AI-edit prompt dialog */}
           <Button tone="quiet" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          {/* ui-placement-ok: sends the AI-edit prompt from the dialog */}
+          {/* sends the AI-edit prompt from the dialog */}
           <Button tone="primary" icon="send" onClick={send}>
             {t("link-linkpanel.send")}
           </Button>

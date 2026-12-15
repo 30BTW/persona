@@ -623,7 +623,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
         <header className="tasks-core-header">
           <div className="flex min-w-0 items-center gap-1.5">
             {onToggleSidebar && (
-              // ui-placement-ok: keeps the sidebar reachable on narrow Tasks screens
+              // keeps the sidebar reachable on narrow Tasks screens
               <IconButton icon="sidebar" label={t("app.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
             )}
             <h1 className="truncate text-card-title font-semibold tracking-[-0.01em] text-ink">
@@ -634,10 +634,10 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
             {hasWorkspaceSlot && !kernelUnavailable && (
               <TasksViewSwitcher mode="basic" onChange={chooseViewMode} />
             )}
-            {/* ui-placement-ok: refreshes the Core tasks list */}
+            {/* refreshes the Core tasks list */}
             <IconButton icon="retry" size={26} iconSize={14} label={t("tasks-core.refresh")} onClick={refreshList} />
             {!kernelUnavailable && canWriteList && (
-              // ui-placement-ok: opens the Core new-task creation composer
+              // opens the Core new-task creation composer
               <Button
                 tone="primary"
                 size="sm"
@@ -668,7 +668,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                   {filters.map((item, i) => {
                     const selected = filter === item.id;
                     return (
-                      // ui-placement-ok: switches between Active, Needs you, and Done task list filters
+                      // switches between Active, Needs you, and Done task list filters
                       <button
                         key={item.id}
                         type="button"
@@ -741,7 +741,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                     {quickCreating ? (
                       <Spinner size={12} />
                     ) : quickTitle.trim() ? (
-                      // ui-placement-ok: submits the inline quick-add task title
+                      // submits the inline quick-add task title
                       <IconButton
                         icon="enter"
                         size={24}
@@ -766,11 +766,11 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                   <h2 className="text-card-title font-semibold text-ink">{t("tasks-core.kernel_off_title")}</h2>
                   <p className="max-w-xs text-meta text-ink-2">{t("tasks-core.kernel_off_body")}</p>
                   <div className="flex flex-wrap items-center justify-center gap-2">
-                    {/* ui-placement-ok: opens settings when the tasks kernel is off */}
+                    {/* opens settings when the tasks kernel is off */}
                     <Button tone="primary" size="sm" onClick={() => navigate("/settings?tab=hub")}>
                       {t("tasks-core.open_labs")}
                     </Button>
-                    {/* ui-placement-ok: retries reading tasks when the kernel check fails */}
+                    {/* retries reading tasks when the kernel check fails */}
                     <Button tone="secondary" size="sm" icon="retry" onClick={refreshList}>
                       {t("tasks-core.retry")}
                     </Button>
@@ -785,7 +785,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                   <p className="max-w-xs text-meta text-ink-2">
                     {managerOffline ? t("tasks-core.offline_body") : errorText(listError)}
                   </p>
-                  {/* ui-placement-ok: retries loading the task list after an error */}
+                  {/* retries loading the task list after an error */}
                   <Button tone="secondary" size="sm" icon="retry" onClick={refreshList}>
                     {t("tasks-core.retry")}
                   </Button>
@@ -798,12 +798,12 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                   {words && (
                     <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
                       {searchLoadedOnly && canLoadMore && (
-                        // ui-placement-ok: loads additional task pages while searching loaded rows
+                        // loads additional task pages while searching loaded rows
                         <Button tone="primary" size="sm" busy={loadingMore} testId="tasks-search-load-more" onClick={() => void loadMore()}>
                           {t("tasks-core.load_more")}
                         </Button>
                       )}
-                      {/* ui-placement-ok: clears the active task search from the empty state */}
+                      {/* clears the active task search from the empty state */}
                       <Button
                         tone={searchLoadedOnly && canLoadMore ? "secondary" : "primary"}
                         size="sm"
@@ -835,7 +835,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
 
                         return (
                           <li key={key} className="tasks-core-list-item">
-                            {/* ui-placement-ok: selects a task row to open it in the split detail pane */}
+                            {/* selects a task row to open it in the split detail pane */}
                             <button
                               type="button"
                               className="tasks-core-row"
@@ -918,7 +918,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
                       <span className="min-w-0 truncate text-submeta text-ink-2">
                         {t("tasks-core.load_more_failed")}
                       </span>
-                      {/* ui-placement-ok: retries cursor pagination after a load-more failure */}
+                      {/* retries cursor pagination after a load-more failure */}
                       <Button
                         tone="secondary"
                         size="sm"

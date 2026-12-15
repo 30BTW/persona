@@ -65,8 +65,8 @@ for older sidebar, Overview and manifest defaults can only decrease.
    TypeScript syntax trees and native tokens describe local structure. Reviewers follow indirect dispatch
    and runtime conditions that static analysis cannot prove.
 
-The checker accepts the existing client map and a four-dimensional format. A top-level `slots` array
-contains records such as this illustrative supplier.
+The catalog has one top-level key, `slots`. Each record in this nonempty array must specify the client,
+surface, adapter and binding. This example registers a watchOS supplier.
 
 ```json
 {
@@ -86,9 +86,9 @@ contains records such as this illustrative supplier.
 ```
 
 Keep the client, surface, adapter, path and role together. Use the existing Web graph as the binding
-for the conversation header, including its named arrays, callers and renderers. The trusted reader must
-land before a catalog migration. Migrate declarations in a later change and clean up retired inputs
-separately. Never ship governance metadata in the Web bundle or change the
+for the conversation header, including its named arrays, callers and renderers. The
+[Web registry test](../../web/src/lib/ui-placements-registry.test.ts) compares declared host paths and
+entry IDs directly with their bindings. Never ship governance metadata in the Web bundle or change the
 [wire schema](../../schema/wire/ui-placements.schema.json) to carry it.
 
 ## Maintaining a change

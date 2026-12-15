@@ -221,7 +221,7 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
   const showSSH = canSSH && !busy && !code && !again && !confirm;
   let body: React.ReactNode;
   let footer: React.ReactNode = (
-    /* ui-placement-ok: closes the add-computer dialog */
+    /* closes the add-computer dialog */
     <Button tone="quiet" onClick={onClose}>
       {t("machines-addcomputer.close")}
     </Button>
@@ -279,12 +279,12 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
     );
     footer = (
       <>
-        {/* ui-placement-ok: cancels the add-computer form */}
+        {/* cancels the add-computer form */}
         <Button tone="quiet" onClick={onClose}>
           {t("machines-addcomputer.cancel")}
         </Button>
         {/* busy until the roster says whose the computer will be (the first moments after a reload) */}
-        {/* ui-placement-ok: submits the add-computer form */}
+        {/* submits the add-computer form */}
         <Button tone="primary" disabled={!trimmed} busy={busy || !rosterKnown} onClick={submit}>
           {t("machines-addcomputer.next")}
         </Button>
@@ -293,7 +293,7 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
   } else if (outcome === "confirmed" || stage === "connected") {
     body = <Result icon="check" tone="text-green" title={t("machines-addcomputer.confirmed", { name: shown })} hint={t("machines-addcomputer.confirmed_hint")} />;
     footer = (
-      /* ui-placement-ok: closes the add-computer dialog after confirmation */
+      /* closes the add-computer dialog after confirmation */
       <Button tone="primary" onClick={onClose}>{t("machines-addcomputer.done")}</Button>
     );
   } else if (outcome === "rejected" || stage === "gone") {
@@ -306,7 +306,7 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
       />
     );
     footer = (
-      /* ui-placement-ok: closes the add-computer dialog after rejection */
+      /* closes the add-computer dialog after rejection */
       <Button tone="primary" onClick={onClose}>{t("machines-addcomputer.done")}</Button>
     );
   } else if (stage === "joined" && machine) {
@@ -325,11 +325,11 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
     );
     footer = (
       <>
-        {/* ui-placement-ok: host-protected pairing rejection inside confirmation dialog */}
+        {/* host-protected pairing rejection inside confirmation dialog */}
         <Button tone="secondary" busy={answering === "reject"} disabled={!!answering} onClick={() => void answer("reject")}>
           {t("machines-addcomputer.reject")}
         </Button>
-        {/* ui-placement-ok: host-protected pairing confirmation inside confirmation dialog */}
+        {/* host-protected pairing confirmation inside confirmation dialog */}
         <Button tone="primary" busy={answering === "confirm"} disabled={!!answering} onClick={() => void answer("confirm")}>
           {t("machines-addcomputer.confirm")}
         </Button>
@@ -348,16 +348,16 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
     );
     footer = (
       <>
-        {/* ui-placement-ok: closes the offline confirmation dialog */}
+        {/* closes the offline confirmation dialog */}
         <Button tone="quiet" onClick={onClose}>
           {t("machines-addcomputer.close")}
         </Button>
-        {/* ui-placement-ok: host-protected removal of an unrecognised computer */}
+        {/* host-protected removal of an unrecognised computer */}
         <Button tone="secondary" busy={answering === "reject"} disabled={!!answering || busy} onClick={() => void answer("reject")}>
           {t("machines-addcomputer.remove")}
         </Button>
         {canAdd && (
-          /* ui-placement-ok: requests a fresh pairing link for the offline computer */
+          /* requests a fresh pairing link for the offline computer */
           <Button tone={machine?.error_code === "never_connected" ? "primary" : "secondary"} busy={busy} disabled={!!answering} onClick={() => void make({ machine: id })}>
             {t("machines-addcomputer.new_link")}
           </Button>
@@ -369,7 +369,7 @@ export function AddComputer({ open, onClose, onSSHAdded, again, confirm }: { ope
       <div className="flex flex-col items-center gap-3 py-8 text-center">
         <p className="text-meta text-ink-2">{t("machines-addcomputer.expired")}</p>
         {error && <p role="alert" className="text-tree-row text-red">{error}</p>}
-        {/* ui-placement-ok: generates a replacement pairing code after expiry */}
+        {/* generates a replacement pairing code after expiry */}
         <Button tone="primary" busy={busy} onClick={() => void make({ machine: id })}>
           {t("machines-addcomputer.new_code")}
         </Button>
@@ -485,12 +485,12 @@ function Instructions({
   for (const id of moreOrder) {
     if (id === DEVICES_COPY_SETUP) {
       macMoreItems.push(
-        // ui-placement-ok: overflow row for projected copy-setup action
+        // overflow row for projected copy-setup action
         { key: "copy-setup", label: t("machines-addcomputer.copy_link"), icon: "copy", onSelect: () => void copyText(code.pair_url) },
       );
     } else if (id === DEVICES_SHARE_SETUP && share) {
       macMoreItems.push(
-        // ui-placement-ok: overflow row for projected share-setup action
+        // overflow row for projected share-setup action
         { key: "share-setup", label: t("machines-addcomputer.share_link"), icon: "send", onSelect: shareAction },
       );
     }
@@ -511,7 +511,7 @@ function Instructions({
             id === DEVICES_COPY_SETUP ? (
               copyVis === "pinned" && (
                 <span key={id} data-ui-placement={DEVICES_COPY_SETUP} className="inline-flex">
-                  {/* ui-placement-ok: projected copy-setup action */}
+                  {/* projected copy-setup action */}
                   <Button icon="copy" onClick={() => void copyText(code.pair_url)}>
                     {t("machines-addcomputer.copy_link")}
                   </Button>
@@ -519,7 +519,7 @@ function Instructions({
               )
             ) : shareVis === "pinned" && share ? (
               <span key={id} data-ui-placement={DEVICES_SHARE_SETUP} className="inline-flex">
-                {/* ui-placement-ok: projected share-setup action */}
+                {/* projected share-setup action */}
                 <Button icon="send" onClick={shareAction}>
                   {t("machines-addcomputer.share_link")}
                 </Button>
@@ -528,10 +528,10 @@ function Instructions({
           )}
           {macMoreItems.length > 0 && (
             <>
-              {/* ui-placement-ok: overflow menu trigger for tucked setup copy/share actions */}
+              {/* overflow menu trigger for tucked setup copy/share actions */}
               <IconButton icon="more" label={t("machines-addcomputer.copy_link")} active={Boolean(macMenu.anchor)} onClick={macMenu.open} />
               {macMenu.anchor && (
-                /* ui-placement-ok: overflow menu for projected setup copy/share actions */
+                /* overflow menu for projected setup copy/share actions */
                 <Menu anchor={macMenu.anchor} onClose={macMenu.close} align="right" items={macMoreItems} />
               )}
             </>
@@ -563,7 +563,7 @@ function Command({ line, label, copyVis }: { line: string; label: string; copyVi
       <code className="min-w-0 flex-1 select-all break-all py-1 font-mono text-submeta leading-relaxed text-ink">{line}</code>
       {copyVis === "pinned" && (
         <span data-ui-placement={DEVICES_COPY_SETUP} className="inline-flex">
-          {/* ui-placement-ok: projected copy-setup command action */}
+          {/* projected copy-setup command action */}
           <Button icon="copy" onClick={() => void copyText(line)}>
             {label}
           </Button>
@@ -571,16 +571,16 @@ function Command({ line, label, copyVis }: { line: string; label: string; copyVi
       )}
       {copyVis === "more" && (
         <>
-          {/* ui-placement-ok: overflow menu trigger for tucked copy-setup command action */}
+          {/* overflow menu trigger for tucked copy-setup command action */}
           <IconButton icon="more" label={label} active={Boolean(menu.anchor)} onClick={menu.open} />
           {menu.anchor && (
-            /* ui-placement-ok: overflow menu for projected copy-setup command action */
+            /* overflow menu for projected copy-setup command action */
             <Menu
               anchor={menu.anchor}
               onClose={menu.close}
               align="right"
               items={[
-                // ui-placement-ok: overflow row for projected copy-setup command action
+                // overflow row for projected copy-setup command action
                 { key: "copy-command", label, icon: "copy", onSelect: () => void copyText(line) },
               ]}
             />
@@ -608,7 +608,7 @@ function TooMany({ machines, removing, onRemove }: { machines: Machine[]; removi
             <span className="shrink-0 text-submeta whitespace-nowrap text-ink-3">
               {neverConnected(m) ? t("machines-addcomputer.never_connected") : m.online ? t("machines-addcomputer.waiting_confirm") : t("machines-addcomputer.offline_short")}
             </span>
-            {/* ui-placement-ok: removes a blocking pending computer from the too-many-pending recovery list */}
+            {/* removes a blocking pending computer from the too-many-pending recovery list */}
             <Button tone="secondary" busy={removing === m.id} disabled={!!removing} onClick={() => onRemove(m)}>
               {t("machines-addcomputer.remove")}
             </Button>
@@ -641,7 +641,7 @@ function Failure({ text, onRetry }: { text: string; onRetry: () => void }) {
   return (
     <div className="flex flex-col items-center gap-3 py-6 text-center">
       <p role="alert" className="text-meta text-red">{text}</p>
-      {/* ui-placement-ok: retries failed pairing code request */}
+      {/* retries failed pairing code request */}
       <Button onClick={onRetry}>{t("machines-addcomputer.retry")}</Button>
     </div>
   );

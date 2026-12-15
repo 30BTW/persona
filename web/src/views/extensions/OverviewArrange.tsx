@@ -60,12 +60,12 @@ function EditHead({ onDone }: { onDone: () => void }) {
       </div>
       <div className="ml-auto flex items-center gap-2" data-ui-protected="true">
         {prefs.length > 0 && (
-          // ui-placement-ok: resets the host-protected Overview card arrangement editor
+          // resets the host-protected Overview card arrangement editor
           <Button tone="quiet" size="sm" onClick={reset}>
             {t("extensions-overviewarrange.reset")}
           </Button>
         )}
-        {/* ui-placement-ok: exits the host-protected Overview card arrangement editor */}
+        {/* exits the host-protected Overview card arrangement editor */}
         <Button tone="primary" size="sm" onClick={onDone}>
           {t("extensions-overviewarrange.done")}
         </Button>
@@ -142,9 +142,9 @@ function Arrows({ items, at, name }: { items: Items; at: number; name: string })
   const key = items[at]?.key ?? "";
   return (
     <>
-      {/* ui-placement-ok: reorders cards inside the host-protected Overview arrangement editor */}
+      {/* reorders cards inside the host-protected Overview arrangement editor */}
       <IconButton icon="up" label={t("extensions-overviewarrange.earlier", { name })} disabled={at <= 0} onClick={() => change(items, (l) => moveEntry(l, key, -1))} size={26} iconSize={13} />
-      {/* ui-placement-ok: reorders cards inside the host-protected Overview arrangement editor */}
+      {/* reorders cards inside the host-protected Overview arrangement editor */}
       <IconButton icon="arrowDown" label={t("extensions-overviewarrange.later", { name })} disabled={at === items.length - 1} onClick={() => change(items, (l) => moveEntry(l, key, 1))} size={26} iconSize={13} />
     </>
   );

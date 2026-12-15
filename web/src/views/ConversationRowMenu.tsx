@@ -414,7 +414,7 @@ export function ConversationRowMenuView({
   }
   if (items.length === 0) return null;
   return (
-    // ui-placement-ok: renders projected core/navigation.sidebar-conversation-menu items
+    // renders projected core/navigation.sidebar-conversation-menu items
     <Menu key={menuKey} anchor={at.anchor ?? null} point={at.point} onClose={onClose} align="right" width={200} items={items} />
   );
 }
@@ -650,7 +650,7 @@ function ConversationRowMenuBody({
 
   if (leader && !main && !builtIn && !orthogonalPins) {
     baseItems.unshift(
-      // ui-placement-ok: host-owned direction details shortcut
+      // host-owned direction details shortcut
       {
       key: "direction-detail",
       label: t("external-sources.direction_details"),
@@ -666,12 +666,12 @@ function ConversationRowMenuBody({
       if (isMenuCurrent()) groupMenu.choose(action);
     };
     const groupItems: MenuItem[] = [
-      // ui-placement-ok: projected through core/navigation.conversation-group
+      // projected through core/navigation.conversation-group
       { key: "group-new", label: t("conversation-groups.new_group"), icon: "tag", onSelect: pick({ kind: "new" }) },
     ];
     if (groupMenu.groups.length > 0) {
       groupItems.push(
-        // ui-placement-ok: projected through core/navigation.conversation-group
+        // projected through core/navigation.conversation-group
         {
         key: "group-move",
         label: t("conversation-groups.move_to_group"),
@@ -686,14 +686,14 @@ function ConversationRowMenuBody({
             checked: g.tag === groupMenu.group,
             onSelect: pick({ kind: "move", tag: g.tag }),
           })),
-          // ui-placement-ok: projected through core/navigation.conversation-group
+          // projected through core/navigation.conversation-group
           { key: "group-new-sub", label: t("conversation-groups.new_group"), icon: "tag", divider: true, onSelect: pick({ kind: "new" }) },
         ],
       });
     }
     if (groupMenu.group) {
       groupItems.push(
-        // ui-placement-ok: projected through core/navigation.conversation-group
+        // projected through core/navigation.conversation-group
         { key: "group-out", label: t("conversation-groups.remove_from_group"), icon: "logout", onSelect: pick({ kind: "move", tag: "" }) },
       );
     }
@@ -1086,13 +1086,13 @@ function useOrderItems(s: Session, order: readonly Session[] | undefined): MenuI
   if (index < 0) return [];
   const tip = t("conversation-order.hold_hint");
   return [
-    // ui-placement-ok: host-owned keyboard and touch fallback for row reordering
+    // host-owned keyboard and touch fallback for row reordering
     { key: "move-up", label: t("conversation-order.menu_move_up"), icon: "up", tip, disabled: index === 0, onSelect: () => step(s.session_id, -1) },
-    // ui-placement-ok: host-owned keyboard and touch fallback for row reordering
+    // host-owned keyboard and touch fallback for row reordering
     { key: "move-down", label: t("conversation-order.menu_move_down"), icon: "arrowDown", tip, disabled: index === rows.length - 1, onSelect: () => step(s.session_id, 1) },
     ...(saved?.length
       ? [
-          // ui-placement-ok: host-owned reset for manual row ordering
+          // host-owned reset for manual row ordering
           { key: "order-reset", label: t("conversation-order.order_reset"), icon: "clock" as const, onSelect: reset },
         ]
       : []),
@@ -1119,9 +1119,9 @@ function useLeaderOrderItems(
     void getSave()(next).catch(() => {});
   };
   return [
-    // ui-placement-ok: host-owned keyboard and touch fallback for pinned direction reordering
+    // host-owned keyboard and touch fallback for pinned direction reordering
     { key: "leader-move-up", label: t("conversation-order.menu_move_up"), icon: "up", tip, disabled: index === 0, onSelect: () => moveBy(-1) },
-    // ui-placement-ok: host-owned keyboard and touch fallback for pinned direction reordering
+    // host-owned keyboard and touch fallback for pinned direction reordering
     { key: "leader-move-down", label: t("conversation-order.menu_move_down"), icon: "arrowDown", tip, disabled: index === leaderOrder.length - 1, onSelect: () => moveBy(1) },
   ];
 }

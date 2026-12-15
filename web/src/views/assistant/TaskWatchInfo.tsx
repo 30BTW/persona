@@ -60,9 +60,9 @@ export function TaskWatchInfo({ todo, watch, condition, until, expanded }: {
         {observation.hit && <> · {t("task-wait.watch_hit")}</>}
       </> : t("task-wait.watch_pending")}</p>
       {watchStopped ? <p role="status">{t("task-wait.watch_stopped")}</p> : <div className="flex flex-wrap gap-2" aria-busy={!!busy}>
-        {/* ui-placement-ok: runs an immediate check inside projected core/tasks.watch-info */}
+        {/* runs an immediate check inside projected core/tasks.watch-info */}
         <Button className="pointer-coarse:min-h-11" testId="watch-check" disabled={!!busy || !watch.park_at} onClick={() => void controlWatch("check")}>{t(busy === "check" ? "task-wait.watch_checking" : "task-wait.watch_check")}</Button>
-        {/* ui-placement-ok: stops the active watch inside projected core/tasks.watch-info */}
+        {/* stops the active watch inside projected core/tasks.watch-info */}
         <Button className="pointer-coarse:min-h-11" testId="watch-stop" disabled={!!busy || !watch.park_at} onClick={() => void controlWatch("stop")}>{t(busy === "stop" ? "task-wait.watch_stopping" : "task-wait.watch_stop")}</Button>
       </div>}
       {watchError && noticeIdentity === watchIdentity.current && <p role="alert" className="text-red">{watchError}</p>}

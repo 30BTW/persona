@@ -64,7 +64,7 @@ export function SidebarSpaces({ route, reg, hover, activeKey, go, onNavigate, va
     ];
     return (
       <div data-ui-placement={NAV_SIDEBAR_SPACES} data-ui-variant={variant} className="my-1 flex items-center">
-        {/* ui-placement-ok: renders compact sidebar-spaces trigger */}
+        {/* renders compact sidebar-spaces trigger */}
         <button
           type="button"
           data-sidebar-spaces-trigger

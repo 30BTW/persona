@@ -343,7 +343,7 @@ export function SidePanelView({
   const back = canGoBack ? onBack : undefined;
   const expanded = expandedRoom !== undefined;
   const expandButton = onToggleExpanded && (
-    // ui-placement-ok: host-protected side-panel expand/restore control
+    // host-protected side-panel expand/restore control
     <IconButton
       icon={expanded ? "collapse" : "expand"}
       label={t(expanded ? "sidepanel.restore_split" : "sidepanel.expand_fullscreen")}
@@ -352,7 +352,7 @@ export function SidePanelView({
     />
   );
   const closeButton = (
-    // ui-placement-ok: host-protected side-panel close control
+    // host-protected side-panel close control
     <IconButton icon="x" label={t("sidepanel.close")} onClick={onClose} />
   );
   const row = workspace?.row(<>{expandButton}{closeButton}</>);
@@ -363,7 +363,7 @@ export function SidePanelView({
   const header = {
     back,
     backButton: back && (
-      // ui-placement-ok: host-protected side-panel stack back navigation
+      // host-protected side-panel stack back navigation
       <IconButton icon="arrowLeft" label={t("sidepanel.back")} onClick={back} />
     ),
     expandButton: row ? undefined : expandButton,

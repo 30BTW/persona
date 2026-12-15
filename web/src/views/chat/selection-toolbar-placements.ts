@@ -112,8 +112,7 @@ export function resolveSelectionToolbarPlacements(
   };
 }
 
-/** The selection's own comment field, a registered required entry of the same region (spec/ui-governance/core/message.json),
- *  drawn by the bar itself rather than projected. */
+/** CommentBar draws this required field directly alongside the projected selection actions. */
 export const SELECTION_SAVE_ENTRY = "protected/selection.save";
 
 /** A row of the menu over selected words (#31799): a projected toolbar entry or the comment field. */

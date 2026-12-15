@@ -71,7 +71,7 @@ export function AgentConversation({ id }: { id: string }) {
 function Header({ title, sub, avatar, onToggleSidebar }: { title: string; sub?: string; avatar?: AvatarSession; onToggleSidebar: () => void }) {
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
-      {/* ui-placement-ok: host-protected sidebar toggle */}
+      {/* host-protected sidebar toggle */}
       <IconButton icon="sidebar" label={t("agents-agentsview.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
       {avatar && <AgentAvatar s={avatar} size={28} />}
       <div className="min-w-0 flex-1">
@@ -101,7 +101,7 @@ function BoundedAgentList({ onToggleSidebar }: { onToggleSidebar: () => void }) 
           <AgentAvatar s={s} size={SESSION_LIST_METRICS.avatar} /><span className={SESSION_LIST_STYLE.personalTitle}>{s.title || t("lib-format.untitled_session")}</span>
           {s.unreadCount > 0 && <span className={SESSION_LIST_STYLE.personalBadge}>{s.unreadCount}</span>}
         </a>
-        {/* ui-placement-ok: host-protected personal agent pin toggle */}
+        {/* host-protected personal agent pin toggle */}
         <button type="button" aria-label={t(prefs.pins.includes(s.id) ? "agents-agentsview.unpin" : "agents-agentsview.pin")} onClick={() => updateAgentPrefs((x) => togglePin(x, s.id))} className={SESSION_LIST_STYLE.pinButton}><Icon name="pin" size={SESSION_LIST_METRICS.icon} /></button>
       </div>} />
       {loaded && !error && !sessions.length && hints.map((h) => <p key={h} className="mb-1 px-2 text-[13px] text-ink-3">{h}</p>)}
@@ -143,7 +143,7 @@ export function RemovedAgents() {
   if (!list.length) return null;
   return (
     <section className="mt-2 mb-4">
-      {/* ui-placement-ok: folds removed personal agents in place */}
+      {/* folds removed personal agents in place */}
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="mb-1.5 flex items-center gap-1.5 whitespace-nowrap rounded-[6px] px-1 text-[12px] font-medium text-ink-3 transition-colors hover:text-ink-2">
         <Icon name="archive" size={13} />
         {t("lib-agents.removed_count", { count: list.length })}
@@ -156,7 +156,7 @@ export function RemovedAgents() {
               <div key={s.id} className={SESSION_LIST_STYLE.personalRow}>
                 <AgentAvatar s={s} size={SESSION_LIST_METRICS.avatar} />
                 <span className="min-w-0 flex-1 truncate text-[13px] text-ink-2">{s.title || t("lib-format.untitled_session")}</span>
-                {/* ui-placement-ok: host-protected restore for removed personal agent */}
+                {/* host-protected restore for removed personal agent */}
                 <Button tone="quiet" onClick={() => void restoreAgentSession(s, personalHideDeps).then((ok) => ok && setList((x) => x.filter((y) => y.id !== s.id)))}>{t("agents-agentsview.restore")}</Button>
               </div>
             ))}
@@ -202,7 +202,7 @@ function LegacyAgentList({ onToggleSidebar }: { onToggleSidebar: () => void }) {
                   <span className={cx("min-w-0 flex-1 truncate text-[13px]", s.unreadCount ? "font-medium text-ink" : "text-ink-2")}>{s.title || t("lib-format.untitled_session")}</span>
                   {s.unreadCount > 0 && <span className={SESSION_LIST_STYLE.personalBadge}>{s.unreadCount}</span>}
                   <span className="shrink-0 text-[11px] text-ink-3">{s.rankTimeMs ? ago(new Date(s.rankTimeMs).toISOString()) : ""}</span>
-                  {/* ui-placement-ok: host-protected personal agent pin toggle */}
+                  {/* host-protected personal agent pin toggle */}
                   <button
                     type="button"
                     title={prefs.pins.includes(s.id) ? t("agents-agentsview.unpin") : t("agents-agentsview.pin")}
@@ -363,7 +363,7 @@ function AgentSessionView({ id, onToggleSidebar, embedded = false }: { id: strin
         <div className="mx-auto flex max-w-[760px] flex-col gap-3 px-5 py-6 sm:px-8">
           {hasMore && (
             <div className="flex justify-center">
-              {/* ui-placement-ok: host-protected transcript pagination */}
+              {/* host-protected transcript pagination */}
               <Button tone="quiet" busy={older} onClick={() => void loadOlder()}>{t("agents-agentsview.load_older")}</Button>
             </div>
           )}
@@ -380,11 +380,11 @@ function AgentSessionView({ id, onToggleSidebar, embedded = false }: { id: strin
                 {o.status === "failed" && (
                   <>
                     <span className="text-red">{o.error || t("agents-agentsview.send_failed")}</span>
-                    {/* ui-placement-ok: host-protected failed message retry */}
+                    {/* host-protected failed message retry */}
                     <button type="button" onClick={() => void deliver(o)} className="flex items-center gap-1 text-accent hover:underline">
                       <Icon name="retry" size={11} /> {t("agents-agentsview.retry")}
                     </button>
-                    {/* ui-placement-ok: host-protected failed message discard */}
+                    {/* host-protected failed message discard */}
                     <button type="button" onClick={() => commitOut(discardPersonalOutgoing(outgoingStore, outRef.current, o.clientId), false)} className="hover:text-ink-2">{t("agents-agentsview.discard")}</button>
                   </>
                 )}
@@ -413,7 +413,7 @@ function MissingAgent({ onToggleSidebar, embedded }: { onToggleSidebar: () => vo
           title={t("not-found.agent_title")}
           detail={t("not-found.agent_detail")}
           action={embedded ? undefined : (
-            /* ui-placement-ok: host-protected return link from missing conversation */
+            /* host-protected return link from missing conversation */
             <Button tone="secondary" icon="arrowLeft" onClick={() => navigate({ name: "agents" })}>{t("not-found.agent_back")}</Button>
           )}
         />
@@ -538,7 +538,7 @@ export function AgentComposer({ id, disabled, reason, onSend }: { id: string; di
           placeholder={disabled ? reason : t("agents-agentsview.composer_placeholder")}
           className="min-h-8 flex-1 resize-none bg-transparent px-1.5 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed"
         />
-        {/* ui-placement-ok: host-protected message send button */}
+        {/* host-protected message send button */}
         <IconButton icon="up" label={t("agents-agentsview.send")} disabled={disabled || !text.trim()} onClick={submit} />
       </div>
     </div>

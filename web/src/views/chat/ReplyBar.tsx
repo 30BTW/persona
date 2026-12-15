@@ -62,7 +62,7 @@ export function placeSideBar(row: HTMLElement, bar: HTMLElement, setBelow: (belo
 export function moreActions(itemId: string | undefined, fork: ((itemId: string) => void) | undefined, chat?: boolean): Action[] {
   if (!itemId || !fork || itemId.startsWith("line") || !itemId.includes("#")) return [];
   return [
-    // ui-placement-ok: fork action bound by the message footer
+    // fork action bound by the message footer
     { key: "fork", label: t(chat ? "chat-messageactions.fork_chat" : "chat-messageactions.fork"), icon: "fork", onSelect: () => fork(itemId) },
   ];
 }
@@ -129,9 +129,9 @@ export function SelectMessageText({ open, onClose, text, load, plain }: { open: 
       title={t("chat-messageactions.select_text")}
       footer={
         <>
-          {/* ui-placement-ok: closes the text-selection dialog */}
+          {/* closes the text-selection dialog */}
           <Button tone="quiet" onClick={onClose}>{t("chat-messageactions.done")}</Button>
-          {/* ui-placement-ok: copies the contents of the text-selection dialog */}
+          {/* copies the contents of the text-selection dialog */}
           <Button tone="primary" onClick={() => { void copyMessage(shown, plain); onClose(); }}>{t("chat-messageactions.copy_all")}</Button>
         </>
       }
@@ -146,7 +146,7 @@ export function SelectMessageText({ open, onClose, text, load, plain }: { open: 
 export function savePromptActions(text: string): Action[] {
   if (!text.trim()) return [];
   return [
-    // ui-placement-ok: saved-prompt action bound by the message footer
+    // saved-prompt action bound by the message footer
     {
       key: "save-prompt", label: t("chat-messageactions.save_as_prompt"), icon: "book",
       onSelect: () => import("../settings/SavedPromptDialog").then(
@@ -162,7 +162,7 @@ export function shareImageActions(chat: ChatActions | null, pick: ForwardPick | 
   const share = chat?.shareImage;
   if (!share || !pick || imageOnly || !text.trim()) return [];
   return [
-    // ui-placement-ok: share-image action bound by the message footer
+    // share-image action bound by the message footer
     { key: "share-image", label: t("chat-messageactions.share_image"), icon: "image", onSelect: () => share(pick) },
   ];
 }
@@ -179,7 +179,7 @@ function insertShareImage(items: Action[], share: Action[]): Action[] {
  *  menu, and for your own bubbles in ⋯. */
 export function deleteActions(onDelete: (() => void) | undefined): Action[] {
   return onDelete ? [
-    // ui-placement-ok: deletes the outbox message from its own menu
+    // deletes the outbox message from its own menu
     { key: "delete", label: t("chat-outboxbubbles.delete"), icon: "trash", danger: true, onSelect: onDelete },
   ] : [];
 }
@@ -209,7 +209,7 @@ export function rewindActions(
   const canCode = rewind.code !== false && !rewind.assistant;
   const checkpoint = canCode ? rewind.checkpoint : undefined;
   const codeChoice =
-    // ui-placement-ok: restores files and conversation from the rewind submenu
+    // restores files and conversation from the rewind submenu
     {
     key: "rewind-code",
     label: checkpoint ? t("rewind.code_checkpoint_and_conversation") : t("rewind.code_and_conversation"),
@@ -228,7 +228,7 @@ export function rewindActions(
     },
   };
   return [
-    // ui-placement-ok: rewind submenu for the current message
+    // rewind submenu for the current message
     {
       key: "rewind",
       label: t("rewind.menu"),
@@ -237,7 +237,7 @@ export function rewindActions(
       disabled: Boolean(blockText),
       onSelect: () => {},
       children: [
-        // ui-placement-ok: restores the conversation from the rewind submenu
+        // restores the conversation from the rewind submenu
         {
           key: "rewind-conversation",
           label: t("rewind.conversation"),
@@ -387,7 +387,7 @@ function useStarAction(origin: StarOrigin | undefined, text: string, ts: string 
   const allowed = useCanStar();
   if (!chat || !source || !allowed || !text.trim()) return [];
   return [
-    // ui-placement-ok: star action bound by the message footer
+    // star action bound by the message footer
     {
       key: "star", label: t(mark.id ? "starred.unstar" : "starred.star"), icon: "star", disabled: Boolean(mark.pending),
       onSelect: () => {
@@ -511,13 +511,13 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
   if (placements?.live) {
     const scrollAction: Action | undefined = onScrollToTop
       ? (
-        // ui-placement-ok: scroll-to-top action bound by the message footer
+        // scroll-to-top action bound by the message footer
         { key: "scroll-to-top", label: t("chat-messageactions.scroll_to_top"), icon: "arrowUp", onSelect: onScrollToTop }
       )
       : undefined;
     const selectAction: Action | undefined = !more && !imageOnly && Boolean(text.trim()) && isNoHover()
       ? (
-        // ui-placement-ok: opens native text selection from the message menu
+        // opens native text selection from the message menu
         { key: "select", label: t("chat-messageactions.select_text"), icon: "read", onSelect: onSelectText }
       )
       : undefined;
@@ -590,7 +590,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
   } else {
     primary = insertShareImage(basePrimary, shareActions);
     if (!more && !imageOnly && isNoHover()) primary.splice(1, 0,
-      // ui-placement-ok: opens native text selection from the bundled message menu
+      // opens native text selection from the bundled message menu
       { key: "select", label: t("chat-messageactions.select_text"), icon: "read", onSelect: onSelectText },
     );
     extras = [
@@ -609,7 +609,7 @@ export function MessageMenu({ anchor, onClose, primary: actions, itemId, text, r
   items.push(...pickActions);
   if (!items.length) return null;
   return (
-    // ui-placement-ok: renders the message menu with projected footer entries
+    // renders the message menu with projected footer entries
     <Menu
       anchor={anchor instanceof HTMLElement ? anchor : null}
       point={anchor instanceof HTMLElement ? undefined : anchor}
@@ -681,7 +681,7 @@ export function SideBarExtraButton({
   if (id === "core/message.pin") {
     if (!pinControl) return null;
     return (
-      // ui-placement-ok: projected pin action on the message bubble
+      // projected pin action on the message bubble
       <button
         type="button"
         data-ui-placement={id}
@@ -703,7 +703,7 @@ export function SideBarExtraButton({
     if (!onSelectText) return null;
     const label = t("chat-messageactions.select_text");
     return (
-      // ui-placement-ok: projected text-selection shortcut on the message bubble
+      // projected text-selection shortcut on the message bubble
       <button
         type="button"
         data-ui-placement={id}
@@ -720,7 +720,7 @@ export function SideBarExtraButton({
     if (!canRewindText || !rewind || !messageId) return null;
     const label = t("rewind.conversation");
     return (
-      // ui-placement-ok: projected conversation-rewind shortcut on the message bubble
+      // projected conversation-rewind shortcut on the message bubble
       <button
         type="button"
         data-ui-placement={id}
@@ -739,7 +739,7 @@ export function SideBarExtraButton({
     const label = t("rewind.code_and_conversation");
     return (
       <>
-        {/* ui-placement-ok: projected code-rewind shortcut with confirmation popover */}
+        {/* projected code-rewind shortcut with confirmation popover */}
         <button
           type="button"
           data-ui-placement={id}
@@ -754,14 +754,14 @@ export function SideBarExtraButton({
           <Icon name="undo" size={14} />
         </button>
         {confirmAnchor && (
-          // ui-placement-ok: confirmation menu for destructive projected code rewind
+          // confirmation menu for destructive projected code rewind
           <Menu
             anchor={confirmAnchor}
             onClose={() => setConfirmAnchor(null)}
             side="top"
             width={200}
             items={[
-              // ui-placement-ok: confirms file and conversation restoration from pinned shortcut
+              // confirms file and conversation restoration from pinned shortcut
               {
                 key: "rewind-code",
                 label,
@@ -785,7 +785,7 @@ export function SideBarExtraButton({
               : undefined;
   if (!action) return null;
   return (
-    // ui-placement-ok: renders a projected shortcut on the message bubble
+    // renders a projected shortcut on the message bubble
     <button
       type="button"
       data-ui-placement={id}
@@ -847,12 +847,12 @@ export function TouchReplyBar({ text = "", copy, menuOpen, onMore, ts, itemId, i
   if (!placements?.live) {
     return (
       <div data-reply-touch-bar className="mt-1 flex h-6 items-center gap-5">
-        {/* ui-placement-ok: bundled rendering for the registered copy action */}
+        {/* bundled rendering for the registered copy action */}
         <button type="button" aria-label={t("chat-messageactions.copy_reply")} title={t("chat-messageactions.copy")} onClick={copy} className={button}>
           <Icon name="copy" size={14} />
         </button>
         {translation && <ReplyTranslationButton translation={translation} touch />}
-        {/* ui-placement-ok: opens overflow for the bundled touch footer */}
+        {/* opens overflow for the bundled touch footer */}
         <button type="button" aria-label={t("chat-messageactions.more")} title={t("chat-messageactions.more")}
           aria-haspopup="menu" aria-expanded={menuOpen} onClick={(event) => onMore(event.currentTarget)} className={button}
         >
@@ -873,21 +873,21 @@ export function TouchReplyBar({ text = "", copy, menuOpen, onMore, ts, itemId, i
     switch (id) {
       case "core/message.copy":
         return (
-          // ui-placement-ok: projected copy action on the touch footer
+          // projected copy action on the touch footer
           <button key={id} type="button" data-ui-placement={id} aria-label={t("chat-messageactions.copy_reply")} title={t("chat-messageactions.copy")} onClick={copy} className={button}>
             <Icon name="copy" size={14} />
           </button>
         );
       case "core/message.fork":
         return branch ? (
-          // ui-placement-ok: projected fork action on the touch footer
+          // projected fork action on the touch footer
           <button key={id} type="button" data-ui-placement={id} aria-label={branch.label} title={branch.label} onClick={() => void branch.onSelect()} className={button}>
             <Icon name={branch.icon} size={14} />
           </button>
         ) : null;
       case "core/message.quote":
         return quoteAction ? (
-          // ui-placement-ok: projected quote action on the touch footer
+          // projected quote action on the touch footer
           <button key={id} type="button" data-ui-placement={id} aria-label={quoteAction.label} title={quoteAction.label} onClick={() => void quoteAction.onSelect()} className={button}>
             <Icon name={quoteAction.icon} size={14} />
           </button>
@@ -896,7 +896,7 @@ export function TouchReplyBar({ text = "", copy, menuOpen, onMore, ts, itemId, i
         return translation ? <ReplyTranslationButton key={id} translation={translation} touch /> : null;
       case "core/message.pin":
         return pinControl ? (
-          // ui-placement-ok: projected pin action on the touch footer
+          // projected pin action on the touch footer
           <button key={id} type="button" data-ui-placement={id} data-pin-toggle aria-pressed={pinControl.pinned} aria-label={pinControl.label} title={pinControl.label} onClick={pinControl.toggle}
             className={cx(button, pinControl.pinned && "text-accent-ink")}>
             <Icon name="pin" size={14} className={pinControl.pinned ? "fill-current" : undefined} />
@@ -904,56 +904,56 @@ export function TouchReplyBar({ text = "", copy, menuOpen, onMore, ts, itemId, i
         ) : null;
       case "core/message.forward":
         return forwardAction ? (
-          // ui-placement-ok: projected forward action on the touch footer
+          // projected forward action on the touch footer
           <button key={id} type="button" data-ui-placement={id} aria-label={forwardAction.label} title={forwardAction.label} onClick={() => void forwardAction.onSelect()} className={button}>
             <Icon name={forwardAction.icon} size={14} />
           </button>
         ) : null;
       case "core/message.share-image":
         return shareImageAction ? (
-          // ui-placement-ok: projected share-image action on the touch footer
+          // projected share-image action on the touch footer
           <button key={id} type="button" data-ui-placement={id} aria-label={shareImageAction.label} title={shareImageAction.label} onClick={() => void shareImageAction.onSelect()} className={button}>
             <Icon name={shareImageAction.icon} size={14} />
           </button>
         ) : null;
       case "core/message.star":
         return starAction ? (
-          // ui-placement-ok: projected star action on the touch footer
+          // projected star action on the touch footer
           <button key={id} type="button" data-ui-placement={id} aria-label={starAction.label} title={starAction.label} disabled={starAction.disabled} onClick={() => void starAction.onSelect()} className={button}>
             <Icon name={starAction.icon} size={14} />
           </button>
         ) : null;
       case "core/message.save-as-prompt":
         return savePromptAction ? (
-          // ui-placement-ok: projected saved-prompt action on the touch footer
+          // projected saved-prompt action on the touch footer
           <button key={id} type="button" data-ui-placement={id} aria-label={savePromptAction.label} title={savePromptAction.label} onClick={() => void savePromptAction.onSelect()} className={button}>
             <Icon name={savePromptAction.icon} size={14} />
           </button>
         ) : null;
       case "core/message.edit":
         return editAction ? (
-          // ui-placement-ok: projected edit action on the touch footer
+          // projected edit action on the touch footer
           <button key={id} type="button" data-ui-placement={id} aria-label={editAction.label} title={editAction.label} onClick={() => void editAction.onSelect()} className={button}>
             <Icon name={editAction.icon} size={14} />
           </button>
         ) : null;
       case "core/message.select-text":
         return onSelectText ? (
-          // ui-placement-ok: projected text-selection action on the touch footer
+          // projected text-selection action on the touch footer
           <button key={id} type="button" data-ui-placement={id} aria-label={t("chat-messageactions.select_text")} title={t("chat-messageactions.select_text")} onClick={onSelectText} className={button}>
             <Icon name="read" size={14} />
           </button>
         ) : null;
       case "core/message.use-as-context":
         return contextAction ? (
-          // ui-placement-ok: projected use-as-context action on the touch footer
+          // projected use-as-context action on the touch footer
           <button key={id} type="button" data-ui-placement={id} aria-label={contextAction.label} title={contextAction.label} onClick={() => void contextAction.onSelect()} className={button}>
             <Icon name={contextAction.icon} size={14} />
           </button>
         ) : null;
       case "core/message.delete":
         return deleteAction ? (
-          // ui-placement-ok: projected delete action on the touch footer
+          // projected delete action on the touch footer
           <button key={id} type="button" data-ui-placement={id} aria-label={deleteAction.label} title={deleteAction.label} onClick={() => void deleteAction.onSelect()} className={cx(button, "hover:text-red")}>
             <Icon name={deleteAction.icon} size={14} />
           </button>
@@ -968,7 +968,7 @@ export function TouchReplyBar({ text = "", copy, menuOpen, onMore, ts, itemId, i
   return (
     <div data-reply-touch-bar className="mt-1 flex h-6 items-center gap-5">
       {placements.pinned.map(renderPinnedTouch)}
-      {/* ui-placement-ok: opens overflow for the touch footer */}
+      {/* opens overflow for the touch footer */}
       <button type="button" aria-label={t("chat-messageactions.more")} title={t("chat-messageactions.more")}
         aria-haspopup="menu" aria-expanded={menuOpen} onClick={(event) => onMore(event.currentTarget)} className={button}
       >
@@ -1013,7 +1013,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
 
   const managedActions = new Map<MessageFooterEntryID, Action>();
   managedActions.set("core/message.copy",
-    // ui-placement-ok: copy menu row keyed by the footer placement ID
+    // copy menu row keyed by the footer placement ID
     { key: "copy", label: t("chat-messageactions.copy"), icon: "copy", onSelect: runCopy });
   if (branch) managedActions.set("core/message.fork", branch);
   for (const a of actions) {
@@ -1095,7 +1095,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
     switch (id) {
       case "core/message.copy":
         return (
-          // ui-placement-ok: projected inline copy action
+          // projected inline copy action
           <button
             key={id}
             type="button"
@@ -1110,7 +1110,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
         );
       case "core/message.fork":
         return branch ? (
-          // ui-placement-ok: projected inline fork action
+          // projected inline fork action
           <button key={id} type="button" data-ui-placement={id} aria-label={branch.label} title={branch.label} onClick={() => void branch.onSelect()} className={cx(BUTTON, "hover:text-ink")}>
             <Icon name={branch.icon} size={14} />
           </button>
@@ -1119,7 +1119,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
         return translation ? <ReplyTranslationButton key={id} translation={translation} /> : null;
       case "core/message.pin":
         return pinControl ? (
-          // ui-placement-ok: projected inline pin action
+          // projected inline pin action
           <button
             key={id}
             type="button"
@@ -1145,7 +1145,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
         const action = managedActions.get(id);
         if (!action) return null;
         return (
-          // ui-placement-ok: renders the selected inline footer placement
+          // renders the selected inline footer placement
           <button
             key={id}
             type="button"
@@ -1162,7 +1162,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
       }
       case "core/message.select-text":
         return onSelectText ? (
-          // ui-placement-ok: renders the projected inline text-selection placement
+          // renders the projected inline text-selection placement
           <button
             key={id}
             type="button"
@@ -1200,7 +1200,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
         placements.pinned.map(renderManagedInline)
       ) : (
         <>
-          {/* ui-placement-ok: bundled rendering for the registered copy action */}
+          {/* bundled rendering for the registered copy action */}
           <button
             type="button"
             aria-label={copyLabel}
@@ -1211,14 +1211,14 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
             <Icon name={copied ? "check" : "copy"} size={14} />
           </button>
           {branch && (
-            // ui-placement-ok: bundled rendering for the registered fork action
+            // bundled rendering for the registered fork action
             <button type="button" aria-label={branch.label} title={branch.label} onClick={() => void branch.onSelect()} className={cx(BUTTON, "hover:text-ink")}>
               <Icon name={branch.icon} size={14} />
             </button>
           )}
           {translation && <ReplyTranslationButton translation={translation} />}
           {pinControl && (
-            // ui-placement-ok: bundled rendering for the registered pin action
+            // bundled rendering for the registered pin action
             <button
               type="button"
               data-pin-toggle
@@ -1238,7 +1238,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
       {inlinePromote && chat?.promoteSideQuestion &&
         <button type="button" title={t("side-question.promote")} aria-label={t("side-question.promote")} onClick={chat.promoteSideQuestion} className={cx(BUTTON, "hover:text-ink")}><Icon name="fork" size={14} /></button>}
       {more.length > 0 && (
-        // ui-placement-ok: opens overflow for the reply footer
+        // opens overflow for the reply footer
         <button
           type="button"
           aria-label={moreLabel}
@@ -1258,7 +1258,7 @@ export function ReplyBar({ text, copy, plain, ts, itemId, isUser, pick, more: ac
       )}
       {usage && showTurnUsage && <TurnUsage usage={usage} ms={usageMs} ttftMs={ttftMs} persona={persona} model={model} onOpen={setCard} onPriced={onPriced} variant={placements?.turnUsageVariant} />}
       {menu &&
-        // ui-placement-ok: renders the projected footer overflow
+        // renders the projected footer overflow
         <Menu anchor={menu} onClose={() => setMenu(null)} items={more} width={more.some((a) => a.hint) ? 200 : 184} />}
     </div>
   );

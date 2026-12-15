@@ -613,33 +613,33 @@ export function useFileOps({ mid, cwd, path = cwd, workspace = cwd, onChanged }:
       const byId: Partial<Record<FileBrowserToolbarEntryID, MenuItem[]>> = {};
       if (vis[FILE_BROWSER_OPEN] !== "hidden") {
         byId[FILE_BROWSER_OPEN] = [
-          // ui-placement-ok: projected core/files.open row menu item
+          // projected core/files.open row menu item
           { key: "open", label: x.dir ? t("files-ops.open_folder") : t("files-ops.open"), icon: x.dir ? "folder" : "file", onSelect: open },
         ];
       }
       if (vis[FILE_BROWSER_DOWNLOAD] !== "hidden") {
         if (!x.dir) {
           byId[FILE_BROWSER_DOWNLOAD] = [
-            // ui-placement-ok: projected core/files.download row menu item
+            // projected core/files.download row menu item
             { key: "download", label: t("files-ops.download"), icon: "download", onSelect: () => download([x]) },
           ];
         } else if (canZip) {
           byId[FILE_BROWSER_DOWNLOAD] = [
-            // ui-placement-ok: projected core/files.download folder zip row menu item
+            // projected core/files.download folder zip row menu item
             { key: "download", label: t("files-ops.download_zip"), icon: "download", onSelect: () => download([x]) },
           ];
         }
       }
       if (x.dir && canUpload && vis[FILE_BROWSER_UPLOAD] !== "hidden") {
         byId[FILE_BROWSER_UPLOAD] = [
-          // ui-placement-ok: projected core/files.upload row menu item
+          // projected core/files.upload row menu item
           { key: "upload", label: t("files-ops.upload_here"), icon: "upload", onSelect: () => choose(x.path) },
         ];
       }
       if (canEdit) {
         if (vis[FILE_BROWSER_RENAME] !== "hidden") {
           byId[FILE_BROWSER_RENAME] = [
-            // ui-placement-ok: projected core/files.rename row menu item
+            // projected core/files.rename row menu item
             {
               key: "rename",
               label: t("files-ops.rename"),
@@ -670,7 +670,7 @@ export function useFileOps({ mid, cwd, path = cwd, workspace = cwd, onChanged }:
         }
         if (vis[FILE_BROWSER_MOVE] !== "hidden") {
           byId[FILE_BROWSER_MOVE] = [
-            // ui-placement-ok: projected core/files.move row menu item
+            // projected core/files.move row menu item
             { key: "move", label: t("files-ops.move"), icon: "arrowRight", onSelect: () => openMove([x]) },
           ];
         }
@@ -678,37 +678,37 @@ export function useFileOps({ mid, cwd, path = cwd, workspace = cwd, onChanged }:
           const copyRows: MenuItem[] = [];
           if (vis[FILE_BROWSER_COPY_TO] !== "hidden") {
             copyRows.push(
-              // ui-placement-ok: projected core/files.copy-to row menu item
+              // projected core/files.copy-to row menu item
               { key: "copy_to", label: t("files-ops.copy_to"), icon: "copy" as const, onSelect: () => openMove([x], true) },
             );
           }
           copyRows.push(
-            // ui-placement-ok: sibling duplicate file operation
+            // sibling duplicate file operation
             { key: "duplicate", label: t("files-ops.duplicate"), icon: "copy" as const, onSelect: () => duplicate([x]) },
           );
           if (canZip) {
             copyRows.push(
-              // ui-placement-ok: sibling compress file operation
+              // sibling compress file operation
               { key: "compress", label: t("files-ops.compress"), icon: "archive" as const, onSelect: () => compress([x]) },
             );
           }
           byId[FILE_BROWSER_COPY_TO] = copyRows;
         } else if (canZip) {
           byId[FILE_BROWSER_COPY_TO] = [
-            // ui-placement-ok: sibling compress file operation
+            // sibling compress file operation
             { key: "compress", label: t("files-ops.compress"), icon: "archive" as const, onSelect: () => compress([x]) },
           ];
         }
       }
       if (vis[FILE_BROWSER_COPY_PATH] !== "hidden") {
         byId[FILE_BROWSER_COPY_PATH] = [
-          // ui-placement-ok: projected core/files.copy-path row menu item
+          // projected core/files.copy-path row menu item
           { key: "copy", label: t("files-ops.copy_path"), icon: "copy", divider: !canEdit, onSelect: () => copyText(x.path) },
         ];
       }
       if (canEdit && vis[FILE_BROWSER_DELETE] !== "hidden") {
         byId[FILE_BROWSER_DELETE] = [
-          // ui-placement-ok: projected core/files.delete row menu item
+          // projected core/files.delete row menu item
           { key: "trash", label: t("files-ops.trash"), icon: "trash", danger: true, divider: true, onSelect: () => openTrash([x]) },
         ];
       }
@@ -850,11 +850,11 @@ function UploadTray({ uploads, operations, onCancel, onCancelRemote, onRetry }: 
                 )}
               </span>
               {u.state === "failed" && (
-                // ui-placement-ok: retries failed upload inside progress tray
+                // retries failed upload inside progress tray
                 <IconButton icon="retry" label={t("files-ops.upload_retry", { name: u.file.name })} onClick={() => onRetry(u)} size={26} iconSize={13} />
               )}
               {u.state !== "done" && (
-                // ui-placement-ok: cancels active upload inside progress tray
+                // cancels active upload inside progress tray
                 <IconButton icon="x" label={t("files-ops.upload_cancel", { name: u.file.name })} onClick={() => onCancel(u)} size={26} iconSize={13} />
               )}
             </li>
@@ -893,7 +893,7 @@ function RemoteOperationRow({ operation: op, onCancel }: { operation: RemoteOper
         <span className="mt-1 block truncate text-xs text-ink-3" title={detail}>{detail}</span>
       </span>
       {op.state !== "done" && (
-        // ui-placement-ok: cancels running remote file operation
+        // cancels running remote file operation
         <IconButton
           icon="x"
           label={t(op.kind === "copy" ? "files-ops.copy_cancel" : "files-ops.compress_cancel", { name: op.name })}
@@ -939,7 +939,7 @@ function PanelNotice({ notice, onDone }: { notice: Notice | null; onDone: (id: n
             {notice.text}
           </span>
           {notice.action && (
-            // ui-placement-ok: executes undo action on panel status notice
+            // executes undo action on panel status notice
             <Button
               tone="quiet"
               onClick={() => {
@@ -950,7 +950,7 @@ function PanelNotice({ notice, onDone }: { notice: Notice | null; onDone: (id: n
               {notice.action.label}
             </Button>
           )}
-          {/* ui-placement-ok: dismisses panel status notice */}
+          {/* dismisses panel status notice */}
           <IconButton icon="x" label={t("files-ops.dismiss")} onClick={() => onDone(notice.id)} size={24} iconSize={12} />
         </div>
       )}
@@ -970,13 +970,13 @@ function NameDialog({ ask }: { ask: NameAsk | null }) {
       title={t("files-ops.exists_title")}
       footer={
         <>
-          {/* ui-placement-ok: dialog skip confirmation choice */}
+          {/* dialog skip confirmation choice */}
           <Button tone="quiet" onClick={() => answer(null)}>
             {t("files-ops.skip")}
           </Button>
-          {/* ui-placement-ok: dialog keep-both confirmation choice */}
+          {/* dialog keep-both confirmation choice */}
           <Button onClick={() => answer("keep")}>{t("files-ops.keep_both")}</Button>
-          {/* ui-placement-ok: dialog replace confirmation choice */}
+          {/* dialog replace confirmation choice */}
           <Button tone="primary" onClick={() => answer("replace")}>
             {t("files-ops.replace")}
           </Button>
@@ -1042,11 +1042,11 @@ function MoveDialog({
       width={420}
       footer={
         <>
-          {/* ui-placement-ok: dialog cancel action */}
+          {/* dialog cancel action */}
           <Button tone="quiet" onClick={onClose} disabled={busy}>
             {t("files-ops.cancel")}
           </Button>
-          {/* ui-placement-ok: dialog confirm move/copy destination */}
+          {/* dialog confirm move/copy destination */}
           <Button tone="primary" onClick={() => onMove(at)} busy={busy} disabled={blocked || !listing?.dirs}>
             {intent.copy ? t("files-ops.copy_here") : t("files-ops.move_here")}
           </Button>
@@ -1054,7 +1054,7 @@ function MoveDialog({
       }
     >
       <div className="flex items-center gap-1 pb-2">
-        {/* ui-placement-ok: navigates to parent folder inside destination picker dialog */}
+        {/* navigates to parent folder inside destination picker dialog */}
         <IconButton icon="chevronLeft" label={t("files-ops.up")} onClick={() => setAt(parentOf(at))} disabled={at === "/"} iconSize={16} />
         <span className="min-w-0 flex-1 truncate text-tree-row font-medium text-ink" title={at} aria-live="polite">
           {shortPath(at) || "/"}
@@ -1074,7 +1074,7 @@ function MoveDialog({
             const path = joinPath(at, name);
             const self = targets.some((x) => x.dir && within(x.path, path));
             return (
-              // ui-placement-ok: opens a subfolder inside the move/copy picker dialog
+              // opens a subfolder inside the move/copy picker dialog
               <button
                 key={name}
                 type="button"
@@ -1110,11 +1110,11 @@ function TrashDialog({ targets, busy, onClose, onTrash }: { targets: OpTarget[] 
       width={400}
       footer={
         <>
-          {/* ui-placement-ok: dialog cancel action */}
+          {/* dialog cancel action */}
           <Button tone="quiet" onClick={onClose} disabled={busy}>
             {t("files-ops.cancel")}
           </Button>
-          {/* ui-placement-ok: dialog destructive confirm action */}
+          {/* dialog destructive confirm action */}
           <Button tone="danger" onClick={onTrash} busy={busy}>
             {t("files-ops.trash")}
           </Button>
@@ -1150,7 +1150,7 @@ export function SelectionBar({ ops, selected, onClear }: { ops: FileOps; selecte
     ...(vis[FILE_BROWSER_DOWNLOAD] !== "hidden" ? {
       [FILE_BROWSER_DOWNLOAD]: (
         <span key={FILE_BROWSER_DOWNLOAD} data-ui-placement={FILE_BROWSER_DOWNLOAD} className="inline-flex shrink-0 items-center">
-          {/* ui-placement-ok: projected core/files.download bulk action */}
+          {/* projected core/files.download bulk action */}
           <IconButton icon="download" label={t("files-ops.download")} onClick={() => ops.download(files)} disabled={!files.length} iconSize={14} />
         </span>
       ),
@@ -1158,7 +1158,7 @@ export function SelectionBar({ ops, selected, onClear }: { ops: FileOps; selecte
     ...(ops.canCopy && vis[FILE_BROWSER_COPY_TO] !== "hidden" ? {
       [FILE_BROWSER_COPY_TO]: (
         <span key={FILE_BROWSER_COPY_TO} data-ui-placement={FILE_BROWSER_COPY_TO} className="inline-flex shrink-0 items-center">
-          {/* ui-placement-ok: projected core/files.copy-to bulk action */}
+          {/* projected core/files.copy-to bulk action */}
           <IconButton icon="copy" label={t("files-ops.copy_to")} onClick={() => ops.copy(selected)} disabled={!selected.length} iconSize={14} />
         </span>
       ),
@@ -1166,7 +1166,7 @@ export function SelectionBar({ ops, selected, onClear }: { ops: FileOps; selecte
     ...(ops.canEdit && vis[FILE_BROWSER_MOVE] !== "hidden" ? {
       [FILE_BROWSER_MOVE]: (
         <span key={FILE_BROWSER_MOVE} data-ui-placement={FILE_BROWSER_MOVE} className="inline-flex shrink-0 items-center">
-          {/* ui-placement-ok: projected core/files.move bulk action */}
+          {/* projected core/files.move bulk action */}
           <IconButton icon="arrowRight" label={t("files-ops.move")} onClick={() => ops.move(selected)} disabled={!selected.length} iconSize={14} />
         </span>
       ),
@@ -1174,7 +1174,7 @@ export function SelectionBar({ ops, selected, onClear }: { ops: FileOps; selecte
     ...(ops.canEdit && vis[FILE_BROWSER_DELETE] !== "hidden" ? {
       [FILE_BROWSER_DELETE]: (
         <span key={FILE_BROWSER_DELETE} data-ui-placement={FILE_BROWSER_DELETE} className="inline-flex shrink-0 items-center">
-          {/* ui-placement-ok: projected core/files.delete bulk action */}
+          {/* projected core/files.delete bulk action */}
           <IconButton icon="trash" label={t("files-ops.trash")} onClick={() => ops.trash(selected)} disabled={!selected.length} iconSize={14} />
         </span>
       ),
@@ -1182,14 +1182,14 @@ export function SelectionBar({ ops, selected, onClear }: { ops: FileOps; selecte
   };
   return (
     <div role="toolbar" aria-label={t("files-ops.selection")} className="flex h-10 shrink-0 items-center gap-1 border-b border-line bg-inset px-2">
-      {/* ui-placement-ok: exits multi-selection mode */}
+      {/* exits multi-selection mode */}
       <IconButton icon="x" label={t("files-ops.clear_selection")} onClick={onClear} iconSize={14} />
       <span className="min-w-0 flex-1 truncate text-tree-row font-medium text-ink" aria-live="polite">
         {t("files-ops.selected", { count: selected.length })}
       </span>
       {placement.order.map((id) => governedButtons[id])}
       {ops.canZip && ops.canEdit && (
-        // ui-placement-ok: bulk compress action
+        // bulk compress action
         <IconButton icon="archive" label={t("files-ops.compress")} onClick={() => ops.compress(selected)} disabled={!selected.length} iconSize={14} />
       )}
     </div>
@@ -1259,18 +1259,18 @@ export function RowEnd({ ops, x, open }: { ops: RowOps | undefined; x: OpTarget;
     <span className="flex items-center pr-2 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
       {showOpen && (
         <span data-ui-placement={FILE_BROWSER_OPEN} className="inline-flex shrink-0 items-center [@media(hover:none)]:hidden">
-          {/* ui-placement-ok: projected core/files.open row shortcut */}
+          {/* projected core/files.open row shortcut */}
           <IconButton icon={x.dir ? "folder" : "file"} label={x.dir ? t("files-ops.open_folder") : t("files-ops.open")} onClick={open} size={26} iconSize={13} />
         </span>
       )}
       {showCopyPath && (
         <span data-ui-placement={FILE_BROWSER_COPY_PATH} className="inline-flex shrink-0 items-center [@media(hover:none)]:hidden">
-          {/* ui-placement-ok: projected core/files.copy-path row shortcut */}
+          {/* projected core/files.copy-path row shortcut */}
           <IconButton icon="copy" label={t("files-ops.copy_path")} onClick={() => copyText(x.path)} size={26} iconSize={13} />
         </span>
       )}
       {ops && (
-        // ui-placement-ok: opens the governed file row actions menu
+        // opens the governed file row actions menu
         <IconButton icon="more" label={t("files-ops.row_more", { name: x.name })} onClick={(e) => ops.menu(x, { anchor: e.currentTarget }, open)} size={26} iconSize={13} />
       )}
     </span>

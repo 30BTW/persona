@@ -4,8 +4,8 @@
 
 - Connect optional modules through `:core:moduleapi`. Only `:app` may depend on `:module:*`, and only
   `Modules.kt` in the app may name module code. Keep the app working with no modules.
-- Register optional Core UI actions under one stable ID in the Go catalog, `spec/ui-governance/core/` and
-  Android bindings. Use the registered slot and start every new placement scope `hidden`.
+- Give each optional Core UI action one stable ID in the Go catalog and Android bindings.
+  Register shared slots in `spec/ui-governance/slots.json`. Start every new placement scope `hidden`.
 - Ship `en`, `zh-Hans` and `ja` together in the owning module's `strings.xml` resources under `values`,
   `values-zh` and `values-ja`. Keep Assistant copy free of jargon.
 

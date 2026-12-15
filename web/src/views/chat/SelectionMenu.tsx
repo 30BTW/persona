@@ -1,8 +1,5 @@
-// The menu over selected words (#31799, Settings › Labs "Menu for selected words"): a renderer, like ui/atoms' Menu.
-// CommentBar builds every row from the registered core/message.selection-toolbar projection (selectionMenuEntries in
-// selection-toolbar-placements.ts) and the comment field's registered entry; this file names no action, label or
-// handler and adds no row (SelectionMenu.test.tsx holds that). It is not listed as a placement host
-// (scripts/ci/ui_placement_regions.json): its one Menu draws only entries CommentBar, the registered host, projected.
+// CommentBar owns the selection toolbar and supplies every row from its projection and the comment field.
+// SelectionMenu only renders those rows (SelectionMenu.test.tsx, #31799).
 import { Menu } from "../../ui/atoms";
 import type { IconName } from "../../ui/icons";
 import type { SelectionMenuEntryID } from "./selection-toolbar-placements";

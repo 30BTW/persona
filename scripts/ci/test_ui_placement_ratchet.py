@@ -85,31 +85,6 @@ class GuardTests(unittest.TestCase):
         path, = [path for path, text in catalog_sources(self.root).items() if before in text]
         self.replace(path, before, after)
 
-    @unittest.skipUnless((ROOT / "web/node_modules/typescript/lib/typescript.js").exists(), "requires trusted TypeScript")
-    def test_legacy_catalog_to_live_slots_in_git(self):
-        self.git("init", "-qb", "main")
-        legacy = {
-            "web": slots.local().web,
-            "apple": {"apple/Persona/Views/Chat/MessageMenu.swift": {"builders": ["actions"]}},
-            "macos": {"apple/Mac/Sources/PersonaMac/StatusMenu.swift": {"containers": ["update"]}},
-            "android": {
-                parity.ANDROID_CHAT + "ChatScreen.kt": {"builders": ["ChatPageTopBar"]},
-                parity.ANDROID_CHAT + "ChatUndeliveredBubble.kt": {"bindings": ["UndeliveredMarkButton"]},
-            },
-            "harmony": {"harmony/entry/src/main/ets/components/ShellHoverDeck.ets": {"containers": ["build"]}},
-        }
-        self.write(slots.PATH, json.dumps(legacy))
-        base = self.commit("Keep the legacy header graph and native slots")
-        self.write(slots.PATH, (ROOT / slots.PATH).read_text(encoding="utf-8"))
-        head = self.commit("Migrate the slot catalog")
-        for mode in ("--ui-only", "--pr-static"):
-            with self.subTest(mode=mode):
-                args = ["--root", str(self.root), "--base", base, "--head", head, mode]
-                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
-                    self.assertEqual(changed_ratchets.main(args), 0, errors.getvalue())
-        code, output = self.run_guard("--base", base)
-        self.assertEqual(code, 0, output)
-
     def test_page_controls_are_incremental_only(self):
         self.write("web/package-lock.json", (ROOT / "web/package-lock.json").read_text(encoding="utf-8"))
         self.git("init", "-qb", "main")
@@ -397,6 +372,22 @@ class GuardTests(unittest.TestCase):
 
 
 class InventoryTests(unittest.TestCase):
+    def test_rejects_client_maps_even_alongside_valid_slots(self):
+        live = json.loads((ROOT / slots.PATH).read_bytes())
+        client = {"watchos": {"menu.swift": {"builders": ["menuItems"]}}}
+        for data in (client, {**live, **client}, {"slots": []}):
+            with self.subTest(keys=list(data)), self.assertRaises(ValueError):
+                slots.Catalog(json.dumps(data))
+
+    def test_moving_a_binding_to_another_surface_or_adapter_loses_the_original_slot(self):
+        row = dict(client="watchos", surface="quick", adapter="swift",
+                   binding={"menu.swift": {"builders": ["menuItems"]}})
+        base = slots.Catalog(json.dumps({"slots": [row]}))
+        for change in ({"surface": "toolbar"}, {"adapter": "other"}):
+            with self.subTest(change=change):
+                candidate = slots.Catalog(json.dumps({"slots": [{**row, **change}]}))
+                self.assertIn("watchos / quick / swift / menu.swift / builders / menuItems", str(base.losses(candidate)))
+
     def test_slot_roles_survive_client_specific_adapters(self):
         data = json.loads((ROOT / slots.PATH).read_text(encoding="utf-8"))
         self.assertEqual(set(data), {"slots"})
@@ -445,8 +436,11 @@ class InventoryTests(unittest.TestCase):
         triples = {(key.host, key.region, key.entry_id) for key in expected}
         self.assertIn(("web", "core/conversation.header", "core/conversation.chat-width"), triples)
         self.assertEqual(len({region for _, region, _ in triples}), 42)
-        self.assertEqual(len({(region, entry) for _, region, entry in triples}), 356)
-        self.assertEqual(len(triples), 660)
+        self.assertEqual(len({(region, entry) for _, region, entry in triples}), 357)
+        self.assertEqual(len(triples), 661)
+        for size in ("compact", "regular"):
+            handoff = parity.Key("core/conversation.header", "core/conversation.direction-handoff", "web", size)
+            self.assertEqual(actual[handoff], parity.Default(True, "hidden"))
 
     def test_collaboration_is_opt_in_on_android_and_keeps_the_web_toolbar(self):
         defaults = parity.server_projection(catalog_sources(ROOT))

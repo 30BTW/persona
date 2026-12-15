@@ -212,7 +212,7 @@ export function MessageBar({ className, children }: { className: string; childre
   return (
     <div className={cx("absolute z-10 hidden items-center gap-0.5 rounded-[6px] border border-line bg-surface/95 px-1 py-0.5 shadow-hairline backdrop-blur-sm group-hover/msg:flex [@media(hover:none)]:flex", !open && "[@media(hover:none)]:px-0", className)}>
       <div className={cx("contents", !open && "[@media(hover:none)]:hidden")} onClick={() => setOpen(false)}>{children}</div>
-      {/* ui-placement-ok: toggles the touch message hover bar */}
+      {/* toggles the touch message hover bar */}
       <button type="button" aria-label={t("chat-messageactions.more")} title={t("chat-messageactions.more")} aria-expanded={open} onClick={() => setOpen(!open)} className="touch-hit hidden size-5 items-center justify-center rounded text-ink-3 [@media(hover:none)]:flex">
         <Icon name="more" size={12} />
       </button>
@@ -244,7 +244,7 @@ export function useFollowEnd(scroller: RefObject<HTMLElement | null>, follows: (
  *  widening the list's scroller (#3262). */
 export function Chip({ on, onClick, children, title }: { on: boolean; onClick: () => void; children: ReactNode; title?: string }) {
   return (
-    // ui-placement-ok: generic toggle chip primitive used inside projected filter bars
+    // generic toggle chip primitive used inside projected filter bars
     <button
       type="button"
       title={title}
@@ -294,7 +294,7 @@ export function DraftCard({ it, onEdit, onSend }: { it: InboxItem; onEdit: () =>
       </p>
       <p ref={textRef} className={cx("mt-1.5 text-tree-row leading-relaxed whitespace-pre-wrap text-ink", !open && "line-clamp-4")} data-draft-text>{text}</p>
       {long && (
-        // ui-placement-ok: expands or collapses the draft reply preview
+        // expands or collapses the draft reply preview
         <button
           type="button"
           onClick={(e) => {
@@ -315,10 +315,10 @@ export function DraftCard({ it, onEdit, onSend }: { it: InboxItem; onEdit: () =>
         </p>
       ))}
       <div className="mt-2.5 flex justify-end gap-2" data-ui-protected="true">
-        {/* ui-placement-ok: opens the draft reply editor before sending */}
+        {/* opens the draft reply editor before sending */}
         <Button tone="secondary" onClick={onEdit}>{t("inbox-inboxparts.edit")}</Button>
         {!readOnly &&
-          // ui-placement-ok: host-protected draft reply send path (core/inbox.reply-delivery)
+          // host-protected draft reply send path (core/inbox.reply-delivery)
           <Button tone="accent" icon="send" busy={sending} disabled={!text.trim() && !changes.length} onClick={() => { if (!readOnly) onSend(text.trim(), changes); }} title={t("inbox-inboxparts.send_draft")}>{t("inbox-inboxparts.send")}</Button>}
       </div>
     </div>
@@ -356,7 +356,7 @@ export function StatusMenu({ it, row, status, showName }: { it: InboxItem; row: 
   const value = status.value || t("inbox-inboxparts.status_unset");
   return (
     <>
-      {/* ui-placement-ok: renders projected core/inbox.detail-status control */}
+      {/* renders projected core/inbox.detail-status control */}
       <button
         type="button"
         data-ui-placement={INBOX_DETAIL_STATUS}
@@ -375,7 +375,7 @@ export function StatusMenu({ it, row, status, showName }: { it: InboxItem; row: 
         <Icon name="chevron" size={11} stroke={2.4} className="shrink-0 text-ink-3" />
       </button>
       {menu.anchor && (
-        // ui-placement-ok: status value choices for projected core/inbox.detail-status
+        // status value choices for projected core/inbox.detail-status
         <Menu
           anchor={menu.anchor}
           onClose={menu.close}

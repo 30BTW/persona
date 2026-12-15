@@ -1,4 +1,4 @@
-"""Shared JSX, collection and object lexemes for the placement checks."""
+"""Shared collection and object lexemes for the placement checks."""
 import re
 
 
@@ -7,7 +7,6 @@ LEXEME = re.compile(
     r"""|"(?:\\.|[^"\\\n])*"|(?<!\w)'(?:\\.|[^'\\\n])*'|\x60(?:\\[\s\S]|[^\\\x60])*\x60"""
     r"|[\w$.-]+|[^\s]"
 )
-NAME = re.compile(r"[A-Za-z_$][\w$.-]*")
 ID = r"""["']([\w:/.-]+)["']"""
 ARRAY = r"\[\s*(?:" + ID + r"\s*(?:,\s*" + ID + r"\s*)*,?)?\s*\]"
 
@@ -48,27 +47,6 @@ def object_fields(words, ends, names):
             field = delimiter + 1
         if fields:
             yield start, fields
-
-
-def opening(words, ends, start):
-    """Read just the direct attributes of a JSX opening, skipping nested expressions."""
-    attrs = {}
-    at = start
-    while at < len(words):
-        word = words[at]
-        if word == ">" or words[at:at + 2] == ["/", ">"]:
-            return at, attrs
-        if word == "{" and at in ends:
-            at = ends[at] + 1
-            continue
-        if not NAME.fullmatch(word):
-            break
-        at += 1
-        if words[at:at + 1] == ["="]:
-            value = at + 1
-            at = ends.get(value, value) + 1
-            attrs[word] = words[value + 1:at - 1] if value in ends else words[value:at]
-    return None, {}
 
 
 def literal(value):

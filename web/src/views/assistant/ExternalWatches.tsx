@@ -251,7 +251,7 @@ export function ExternalWatchesSection({
           <p role="alert" className="min-w-0 flex-1 break-words text-label text-red">
             {t("assistant-watches.load_failed", { error })}
           </p>
-          {/* ui-placement-ok: retries failed external watches load */}
+          {/* retries failed external watches load */}
           <Button tone="secondary" icon="retry" onClick={() => void load()}>
             {t("assistant-watches.retry")}
           </Button>
@@ -307,7 +307,7 @@ export function ExternalWatchesSection({
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    {/* ui-placement-ok: host-owned watch pause/resume status control */}
+                    {/* host-owned watch pause/resume status control */}
                     <Button
                       size="sm"
                       tone="secondary"
@@ -322,7 +322,7 @@ export function ExternalWatchesSection({
                     </Button>
                     {removeWatchVis === "pinned" && (
                       <span data-ui-placement={SCHEDULES_REMOVE_WATCH} className="inline-flex">
-                        {/* ui-placement-ok: projected remove-watch action */}
+                        {/* projected remove-watch action */}
                         <IconButton
                           icon="trash"
                           label={t("assistant-watches.delete_label", { title: watch.title })}
@@ -332,7 +332,7 @@ export function ExternalWatchesSection({
                       </span>
                     )}
                     {removeWatchVis === "more" && (
-                      /* ui-placement-ok: overflow menu trigger for tucked remove-watch action */
+                      /* overflow menu trigger for tucked remove-watch action */
                       <IconButton
                         icon="more"
                         label={t("assistant-watches.delete_label", { title: watch.title })}
@@ -351,13 +351,13 @@ export function ExternalWatchesSection({
       )}
 
       {removeWatchVis === "more" && watchMenu && (
-        /* ui-placement-ok: overflow menu for projected remove-watch action */
+        /* overflow menu for projected remove-watch action */
         <Menu
           anchor={watchMenu.anchor}
           onClose={() => setWatchMenu(null)}
           align="right"
           items={[
-            // ui-placement-ok: overflow row for projected remove-watch action
+            // overflow row for projected remove-watch action
             {
               key: "remove-watch",
               label: t("assistant-watches.delete_confirm"),
@@ -375,7 +375,7 @@ export function ExternalWatchesSection({
         title={t("assistant-watches.delete_title")}
         footer={
           <>
-            {/* ui-placement-ok: cancels the watch deletion confirmation dialog */}
+            {/* cancels the watch deletion confirmation dialog */}
             <Button
               className="min-h-11 whitespace-nowrap"
               disabled={deleting?.busy}
@@ -383,7 +383,7 @@ export function ExternalWatchesSection({
             >
               {t("common.cancel")}
             </Button>
-            {/* ui-placement-ok: confirms watch deletion inside the confirmation dialog */}
+            {/* confirms watch deletion inside the confirmation dialog */}
             <Button
               className="min-h-11 whitespace-nowrap"
               tone="danger"

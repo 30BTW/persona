@@ -131,7 +131,7 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   return (
     <div className="flex h-full flex-col" style={{ background: `radial-gradient(1000px 360px at 8% -10%, color-mix(in srgb, ${glow} 12%, transparent), transparent 72%)` }}>
       <header className="flex h-14 shrink-0 items-center gap-2 px-3 sm:px-4">
-        {/* ui-placement-ok: keeps the sidebar reachable on narrow Overview screens */}
+        {/* keeps the sidebar reachable on narrow Overview screens */}
         <IconButton icon="sidebar" label={t("home.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
         <span className="flex-1" />
         <a

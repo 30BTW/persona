@@ -188,7 +188,7 @@ export function AgentsDirectory({
               {filterChips.filter((c) => c.show).map((chip) => {
                 const selected = effectiveFilter === chip.id;
                 return (
-                  /* ui-placement-ok: projected core/agents.directory-filters chip */
+                  /* projected core/agents.directory-filters chip */
                   <button
                     key={chip.id}
                     type="button"
@@ -220,7 +220,7 @@ export function AgentsDirectory({
           {dirPlacements.toolbarOrder.map((id) => {
             if (id === AGENTS_DIR_TERMINAL_HISTORY) {
               return (
-                /* ui-placement-ok: projected core/agents.directory-terminal-history button */
+                /* projected core/agents.directory-terminal-history button */
                 <Button
                   key={id}
                   tone="secondary"
@@ -236,7 +236,7 @@ export function AgentsDirectory({
             }
             if (id === AGENTS_DIR_NEW_AGENT) {
               return (
-                /* ui-placement-ok: projected core/agents.directory-new-agent button */
+                /* projected core/agents.directory-new-agent button */
                 <Button
                   key={id}
                   tone="primary"
@@ -252,7 +252,7 @@ export function AgentsDirectory({
             }
             if (id === AGENTS_DIR_NEW_TERMINAL && panes) {
               return (
-                /* ui-placement-ok: projected core/agents.directory-new-terminal button */
+                /* projected core/agents.directory-new-terminal button */
                 <Button
                   key={id}
                   tone="secondary"
@@ -268,7 +268,7 @@ export function AgentsDirectory({
             }
             if (id === AGENTS_DIR_SHELL && panes) {
               return (
-                /* ui-placement-ok: projected core/agents.directory-shell button */
+                /* projected core/agents.directory-shell button */
                 <Button
                   key={id}
                   tone="secondary"
@@ -293,7 +293,7 @@ export function AgentsDirectory({
           <p className="text-card-title font-medium text-ink">{t("agentspage.dir_empty_title")}</p>
           <p className="mx-auto mt-1.5 max-w-md text-meta text-ink-3">{t("agentspage.dir_empty_body")}</p>
           <div className="mt-4 flex justify-center">
-            {/* ui-placement-ok: host-protected empty-state primary creation CTA */}
+            {/* host-protected empty-state primary creation CTA */}
             <Button tone="primary" icon="plus" onClick={onNewAgent} className="rounded-control whitespace-nowrap">
               {t("agentspage.new_agent")}
             </Button>
@@ -303,7 +303,7 @@ export function AgentsDirectory({
         <div className="rounded-card bg-surface px-5 py-8 text-center shadow-hairline">
           <p className="text-meta text-ink-2">{t("agentspage.dir_filter_empty")}</p>
           <div className="mt-3 flex justify-center">
-            {/* ui-placement-ok: host-protected reset button for empty filtered list */}
+            {/* host-protected reset button for empty filtered list */}
             <Button tone="secondary" size="sm" onClick={() => setFilter("all")} className="rounded-control whitespace-nowrap">
               {t("agentspage.dir_filter_all")}
             </Button>
@@ -409,7 +409,7 @@ export function AgentsDirectory({
                   {s.updated_at && (
                     <When at={s.updated_at} className="hidden text-submeta whitespace-nowrap text-ink-3 sm:inline" />
                   )}
-                  {/* ui-placement-ok: host-protected row overflow trigger */}
+                  {/* host-protected row overflow trigger */}
                   <IconButton
                     icon="more"
                     size={28}
@@ -428,7 +428,7 @@ export function AgentsDirectory({
 
       {paged && pagedSnap.hasMore && (
         <div className="mt-4 flex justify-center">
-          {/* ui-placement-ok: host-protected pagination button */}
+          {/* host-protected pagination button */}
           <Button
             tone="secondary"
             size="sm"

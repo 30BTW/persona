@@ -156,12 +156,12 @@ export function ArchiveView({ mid, cwd, file, onDownload, fallback }: ArchiveVie
         action={
           <div className="flex flex-wrap items-center justify-center gap-2">
             {copy.retryable && (
-              // ui-placement-ok: retries failed archive listing
+              // retries failed archive listing
               <Button icon="retry" onClick={() => setReloadTick((n) => n + 1)}>
                 {copy.reload ? t("session-files-archiveview.reload") : t("session-files-archiveview.retry")}
               </Button>
             )}
-            {/* ui-placement-ok: fallback download of archive file */}
+            {/* fallback download of archive file */}
             <Button icon="arrowDown" onClick={onDownload}>
               {t("session-files-archiveview.download_archive")}
             </Button>
@@ -203,7 +203,7 @@ export function ArchiveView({ mid, cwd, file, onDownload, fallback }: ArchiveVie
             : t("session-files-archiveview.empty_detail")
         }
         action={
-          // ui-placement-ok: fallback download for empty archive
+          // fallback download for empty archive
           <Button icon="arrowDown" onClick={onDownload}>
             {t("session-files-archiveview.download_archive")}
           </Button>
@@ -245,7 +245,7 @@ export function ArchiveView({ mid, cwd, file, onDownload, fallback }: ArchiveVie
         style={{ height: ROW_H }}
         className="group/arow flex items-center border-b border-line/50 px-3 text-tree-row text-ink transition-colors hover:bg-hover"
       >
-        {/* ui-placement-ok: archive tree directory toggle or entry preview activation */}
+        {/* archive tree directory toggle or entry preview activation */}
         <button
           type="button"
           onClick={() => {
@@ -306,7 +306,7 @@ export function ArchiveView({ mid, cwd, file, onDownload, fallback }: ArchiveVie
         <span className="ml-2 flex w-7 shrink-0 items-center justify-end">
           {readable && archiveDownloadVis === "pinned" && (
             <span data-ui-placement={FILE_ARCHIVE_ENTRY_DOWNLOAD} className="inline-flex shrink-0 items-center">
-              {/* ui-placement-ok: projected core/files.archive-entry-download row action */}
+              {/* projected core/files.archive-entry-download row action */}
               <IconButton
                 icon="arrowDown"
                 label={t("session-files-archiveview.download_entry")}
@@ -360,12 +360,12 @@ export function ArchiveView({ mid, cwd, file, onDownload, fallback }: ArchiveVie
             />
           ) : (
             <span data-ui-placement={FILE_ARCHIVE_FILTER} className="inline-flex shrink-0 items-center">
-              {/* ui-placement-ok: reveals tucked core/files.archive-filter search field */}
+              {/* reveals tucked core/files.archive-filter search field */}
               <IconButton icon="search" label={t("session-files-archiveview.filter_placeholder")} onClick={() => setFilterOpen(true)} size={26} iconSize={13} />
             </span>
           ))}
           {allFolders && allFolders.size > 0 && !filter.trim() && (
-            // ui-placement-ok: expands or collapses archive folders
+            // expands or collapses archive folders
             <Button
               onClick={() => setExpanded(allOpen ? new Set() : new Set(allFolders))}
             >
@@ -388,7 +388,7 @@ export function ArchiveView({ mid, cwd, file, onDownload, fallback }: ArchiveVie
           title={t("session-files-archiveview.no_matches")}
           detail={t("session-files-archiveview.no_matches_detail")}
           action={
-            // ui-placement-ok: clears empty search filter state
+            // clears empty search filter state
             <Button onClick={() => setFilter("")}>
               {t("session-files-archiveview.clear_filter")}
             </Button>
@@ -592,7 +592,7 @@ function ArchiveEntryPreview({
           : `${entryFile.mime || t("session-files-fileview.binary_file")}${entry.sizeKnown ? ` · ${bytes(entry.size)}` : ""} · ${t("session-files-archiveview.binary_entry_detail")}`
       }
       action={
-        // ui-placement-ok: fallback download for binary archive entry with no preview
+        // fallback download for binary archive entry with no preview
         <Button icon="arrowDown" onClick={downloadEntry}>
           {t("session-files-archiveview.download_entry")}
         </Button>
@@ -611,7 +611,7 @@ function ArchiveEntryPreview({
         action={
           <div className="flex flex-wrap items-center justify-center gap-2">
             {copy.retryable && (
-              // ui-placement-ok: retries failed archive entry read
+              // retries failed archive entry read
               <Button
                 icon="retry"
                 onClick={() => (copy.reload ? onReloadArchive() : setRetryTick((n) => n + 1))}
@@ -619,7 +619,7 @@ function ArchiveEntryPreview({
                 {copy.reload ? t("session-files-archiveview.reload") : t("session-files-archiveview.retry")}
               </Button>
             )}
-            {/* ui-placement-ok: fallback download of parent archive */}
+            {/* fallback download of parent archive */}
             <Button icon="arrowDown" onClick={onDownloadArchive}>
               {t("session-files-archiveview.download_archive")}
             </Button>
@@ -694,7 +694,7 @@ function ArchiveEntryPreview({
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="archive-entry-preview">
       <div className="flex min-h-10 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-1.5">
-        {/* ui-placement-ok: returns from archive entry preview to archive tree */}
+        {/* returns from archive entry preview to archive tree */}
         <Button icon="chevronLeft" onClick={onBack}>
           {t("session-files-archiveview.back_to_archive")}
         </Button>
@@ -756,7 +756,7 @@ function ArchiveEntryPreview({
         )}
         {downloadVisibility === "pinned" && (
           <span data-ui-placement={FILE_ARCHIVE_ENTRY_DOWNLOAD} className="inline-flex shrink-0 items-center">
-            {/* ui-placement-ok: projected core/files.archive-entry-download header action */}
+            {/* projected core/files.archive-entry-download header action */}
             <IconButton
               icon="arrowDown"
               label={t("session-files-archiveview.download_entry")}
@@ -766,16 +766,16 @@ function ArchiveEntryPreview({
         )}
         {downloadVisibility === "more" && (
           <span data-ui-placement={FILE_ARCHIVE_ENTRY_DOWNLOAD} className="inline-flex shrink-0 items-center">
-            {/* ui-placement-ok: overflow trigger for tucked core/files.archive-entry-download */}
+            {/* overflow trigger for tucked core/files.archive-entry-download */}
             <IconButton icon="more" label={t("session-files-fileview.more_actions")} onClick={entryMoreMenu.open} active={Boolean(entryMoreMenu.anchor)} />
             {entryMoreMenu.anchor && (
-              // ui-placement-ok: overflow menu for tucked core/files.archive-entry-download
+              // overflow menu for tucked core/files.archive-entry-download
               <Menu
                 anchor={entryMoreMenu.anchor}
                 onClose={entryMoreMenu.close}
                 align="right"
                 items={[
-                  // ui-placement-ok: projected core/files.archive-entry-download overflow row
+                  // projected core/files.archive-entry-download overflow row
                   { key: "download-entry", label: t("session-files-archiveview.download_entry"), icon: "arrowDown", onSelect: downloadEntry },
                 ]}
               />
@@ -885,7 +885,7 @@ function ArchiveCodeBody({ name, size, text }: { name: string; size: number; tex
             <span className="whitespace-nowrap">{lang.id}</span>
           </>
         )}
-        {/* ui-placement-ok: local code-line wrap toggle inside archive entry viewer */}
+        {/* local code-line wrap toggle inside archive entry viewer */}
         <button
           type="button"
           aria-label={t("ui-markdown.toggle_wrap")}

@@ -103,7 +103,7 @@ export function TaskSessionPane({ tabbed, panes, task, agent, detailId, railColl
   );
   // the task the session belongs to, said above its title while the detail is folded
   const eyebrow = detailFolded && task ? (
-    // ui-placement-ok: brings the folded task detail back from the session pane's header
+    // brings the folded task detail back from the session pane's header
     <button
       type="button"
       data-testid="tasks-session-task"
@@ -117,7 +117,7 @@ export function TaskSessionPane({ tabbed, panes, task, agent, detailId, railColl
   ) : undefined;
 
   const close = tabbed && (
-    // ui-placement-ok: folds the task conversation without unlinking its Agent
+    // folds the task conversation without unlinking its Agent
     <IconButton icon="x" size={32} iconSize={18} label={t("tasks-core.session_pane_close")}
       testId="tasks-session-close" onClick={() => setTaskSessionFolded(true)} />
   );
@@ -137,7 +137,7 @@ export function TaskSessionPane({ tabbed, panes, task, agent, detailId, railColl
             eyebrow,
             openPage: (
               <>
-                {/* ui-placement-ok: opens the session shown in the Tasks page's session pane as its own page */}
+                {/* opens the session shown in the Tasks page's session pane as its own page */}
                 <IconButton icon="arrowUpRight" label={t("sidepanel.open_agent_page")} testId="tasks-session-open-page" onClick={() => openFromPage(page)} />
                 {close}
               </>
@@ -198,7 +198,7 @@ function NoAgentBody({ task, onHandOver, onOpenTask }: { task: { id: string; man
         icon="agent"
         title={t("tasks-core.session_pane_empty")}
         action={onHandOver && (
-          // ui-placement-ok: the detail's own hand-off (core/tasks.handoff), offered where the task's session would be
+          // the detail's own hand-off (core/tasks.handoff), offered where the task's session would be
           <Button tone="primary" size="sm" icon="hand" testId="tasks-session-hand-over" onClick={onHandOver} className="whitespace-nowrap">
             {t("tasks-core.action_hand_over")}
           </Button>

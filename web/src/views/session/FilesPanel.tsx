@@ -473,13 +473,13 @@ export function FilesPanel({
   const gitVis = workspacePlacement.visibility[WORKSPACE_GIT];
   const newFolderItem: MenuItem | undefined = here_dir && hubHas(features, FILE_MKDIR_FEATURE) && newFolderVis !== "hidden"
     ? (
-        // ui-placement-ok: projected core/files.new-folder menu row
+        // projected core/files.new-folder menu row
         { key: "folder", label: t("files-new.new_folder"), icon: "folder" as const, onSelect: () => setNewKind("folder") }
       )
     : undefined;
   const newTextItem: MenuItem | undefined = here_dir && hubHas(features, FILE_WRITE_FEATURE) && newTextVis !== "hidden"
     ? (
-        // ui-placement-ok: projected core/files.new-text menu row
+        // projected core/files.new-text menu row
         { key: "text", label: t("files-new.new_text"), icon: "file" as const, onSelect: () => setNewKind("text") }
       )
     : undefined;
@@ -493,7 +493,7 @@ export function FilesPanel({
     .filter((item): item is MenuItem => Boolean(item));
   const uploadItem: MenuItem | undefined = ops.canUpload && here_dir && uploadVis !== "hidden"
     ? (
-        // ui-placement-ok: projected core/files.upload menu row
+        // projected core/files.upload menu row
         { key: "upload", label: t("files-ops.upload"), icon: "upload", onSelect: () => ops.choose(here_dir) }
       )
     : undefined;
@@ -508,7 +508,7 @@ export function FilesPanel({
   const gitAction: HeaderAction = {
     key: "git",
     node: (
-      // ui-placement-ok: projected core/files.workspace-git switcher
+      // projected core/files.workspace-git switcher
       <button
         type="button"
         data-ui-placement={WORKSPACE_GIT}
@@ -524,7 +524,7 @@ export function FilesPanel({
       </button>
     ),
     menu: [
-      // ui-placement-ok: overflow row for projected core/files.workspace-git switcher
+      // overflow row for projected core/files.workspace-git switcher
       { key: "git", label: "Git", icon: "git", hint: [sync, changes > 0 ? String(changes) : ""].filter(Boolean).join(" ") || undefined, onSelect: openGit },
     ],
   };
@@ -533,12 +533,12 @@ export function FilesPanel({
       key: "tree",
       node: (
         <span data-ui-placement={FILE_BROWSER_TREE} className="inline-flex shrink-0 items-center">
-          {/* ui-placement-ok: projected core/files.tree toggle */}
+          {/* projected core/files.tree toggle */}
           <IconButton icon="sidebar" label={t("files-tree.treeView")} active={tree} onClick={() => chooseView(tree ? "drill" : "tree")} />
         </span>
       ),
       menu: [
-        // ui-placement-ok: overflow row for projected core/files.tree toggle
+        // overflow row for projected core/files.tree toggle
         { key: "tree", label: t("files-tree.treeView"), checked: tree, onSelect: () => chooseView(tree ? "drill" : "tree") },
       ],
     },
@@ -546,12 +546,12 @@ export function FilesPanel({
       key: "hidden",
       node: (
         <span data-ui-placement={FILE_BROWSER_HIDDEN_FILES} className="inline-flex shrink-0 items-center">
-          {/* ui-placement-ok: projected core/files.hidden-files toggle */}
+          {/* projected core/files.hidden-files toggle */}
           <IconButton icon="eye" label={t("session-filespanel.show_hidden")} active={showHidden} onClick={() => setShowHidden(!showHidden)} />
         </span>
       ),
       menu: [
-        // ui-placement-ok: overflow row for projected core/files.hidden-files toggle
+        // overflow row for projected core/files.hidden-files toggle
         { key: "hidden", label: t("session-filespanel.show_hidden"), checked: showHidden, onSelect: () => setShowHidden(!showHidden) },
       ],
     },
@@ -560,7 +560,7 @@ export function FilesPanel({
         key: "new-folder",
         node: (
           <span data-ui-placement={FILE_BROWSER_NEW_FOLDER} className="inline-flex shrink-0 items-center">
-            {/* ui-placement-ok: projected core/files.new-folder action */}
+            {/* projected core/files.new-folder action */}
             <IconButton icon="folder" label={newFolderItem.label} onClick={() => setNewKind("folder")} />
           </span>
         ),
@@ -572,7 +572,7 @@ export function FilesPanel({
         key: "new-text",
         node: (
           <span data-ui-placement={FILE_BROWSER_NEW_TEXT} className="inline-flex shrink-0 items-center">
-            {/* ui-placement-ok: projected core/files.new-text action */}
+            {/* projected core/files.new-text action */}
             <IconButton icon="file" label={newTextItem.label} onClick={() => setNewKind("text")} />
           </span>
         ),
@@ -584,7 +584,7 @@ export function FilesPanel({
         key: "upload",
         node: (
           <span data-ui-placement={FILE_BROWSER_UPLOAD} className="inline-flex shrink-0 items-center">
-            {/* ui-placement-ok: projected core/files.upload action */}
+            {/* projected core/files.upload action */}
             <IconButton icon="upload" label={uploadItem.label} onClick={() => ops.choose(here_dir)} />
           </span>
         ),
@@ -600,35 +600,35 @@ export function FilesPanel({
   const moreItems: MenuItem[] = [
     ...(gitVis === "more" ? gitAction.menu : []),
     ...(showWorkbenchTree && canGoBackInViewer && backToPanel ? [
-      // ui-placement-ok: side-panel stack back navigation in narrow tree header
+      // side-panel stack back navigation in narrow tree header
       { key: "back", label: t("sidepanel.back"), icon: "arrowLeft" as const, onSelect: backToPanel },
     ] : []),
     ...(treeVis === "more" ? [
-      // ui-placement-ok: projected core/files.tree overflow row
+      // projected core/files.tree overflow row
       { key: "tree", label: t("files-tree.treeView"), checked: tree, onSelect: () => chooseView(tree ? "drill" : "tree") },
     ] : []),
     ...(hiddenVis === "more" ? [
-      // ui-placement-ok: projected core/files.hidden-files overflow row
+      // projected core/files.hidden-files overflow row
       { key: "hidden", label: t("session-filespanel.show_hidden"), checked: showHidden, onSelect: () => setShowHidden(!showHidden) },
     ] : []),
     ...(canTerminal ? [
-      // ui-placement-ok: host-owned open terminal in folder shortcut
+      // host-owned open terminal in folder shortcut
       { key: "terminal", label: t("files-nav.open_terminal"), icon: "terminal" as const, onSelect: () => void openTerminal(shown) },
     ] : []),
-    // ui-placement-ok: host-owned folder info dialog trigger
+    // host-owned folder info dialog trigger
     { key: "info", label: t("files-info.info"), icon: "info", onSelect: () => setInfo({ path: shown }) },
     ...(copyPathVis !== "hidden" ? [
-      // ui-placement-ok: projected core/files.copy-path overflow row
+      // projected core/files.copy-path overflow row
       { key: "copy", label: t("session-filespanel.copy_path"), icon: "copy" as const, onSelect: () => copyText(shown) },
     ] : []),
     ...(sessionFolder && shown !== sessionFolder ? [
-      // ui-placement-ok: host-owned jump to session root folder
+      // host-owned jump to session root folder
       { key: "session", label: t("files-nav.session_folder"), icon: "folder" as const, onSelect: () => go(sessionFolder) },
     ] : []),
-    // ui-placement-ok: host-owned directory reload action
+    // host-owned directory reload action
     { key: "reload", label: t("session-filespanel.reload"), icon: "retry", onSelect: () => setReloads((n) => n + 1) },
     ...fileActions.map((item, index) => ({ ...item, divider: index === 0 })),
-    // ui-placement-ok: host-owned multi-select mode toggle
+    // host-owned multi-select mode toggle
     { key: "select", label: t("files-ops.select"), checked: selecting, divider: fileActions.length === 0, onSelect: () => (selecting ? endSelect() : setSelection({ scope: ops.scope, items: new Map() })) },
   ];
   const workbenchHeaderItems: HeaderAction[] = [
@@ -640,7 +640,7 @@ export function FilesPanel({
     ...(newMenuItems.length > 0 ? [{
       key: "new",
       node: (
-        // ui-placement-ok: opens the governed new-folder/new-text menu
+        // opens the governed new-folder/new-text menu
         <IconButton icon="plus" label={t("files-new.new")} onClick={newMenu.open} active={Boolean(newMenu.anchor)} />
       ),
       menu: newMenuItems,
@@ -724,7 +724,7 @@ export function FilesPanel({
             <span className="min-w-0 flex-1 truncate text-label font-semibold text-ink" data-header-title>{t("session-filespanel.title")}</span>
             <HeaderActions items={workbenchHeaderItems} menu={moreItems} label={t("session-filespanel.more")} />
             {overlayTree && (
-              // ui-placement-ok: closes the compact file-tree overlay drawer
+              // closes the compact file-tree overlay drawer
               <IconButton icon="x" label={t("files-tree.hideTree")} onClick={() => setWorkbenchTree(false)} />
             )}
           </header>
@@ -744,7 +744,7 @@ export function FilesPanel({
           />
         )}
         {newMenu.anchor && (
-          // ui-placement-ok: dropdown container for governed new-item actions
+          // dropdown container for governed new-item actions
           <Menu
             anchor={newMenu.anchor}
             onClose={newMenu.close}
@@ -760,17 +760,17 @@ export function FilesPanel({
       </div>
       )}
       {rowMenu?.scope === ops.scope && (
-        // ui-placement-ok: row context menu backed by projected FileOps.rowItems
+        // row context menu backed by projected FileOps.rowItems
         <Menu
           items={beforeTrash(ops.rowItems(rowMenu.x, rowMenu.open), [
-            // ui-placement-ok: host-owned item info inspection dialog
+            // host-owned item info inspection dialog
             { key: "info", label: t("files-info.info"), icon: "info", divider: true, onSelect: () => setInfo({ path: rowMenu.x.path }) },
             ...(canChmod ? [
-              // ui-placement-ok: host-owned permissions dialog
+              // host-owned permissions dialog
               { key: "perm", label: t("files-perm.menu"), icon: "shield" as const, onSelect: () => setPerm({ path: rowMenu.x.path }) },
             ] : []),
             ...(canTerminal && rowMenu.x.dir ? [
-              // ui-placement-ok: host-owned open terminal in folder shortcut
+              // host-owned open terminal in folder shortcut
               { key: "terminal", label: t("files-nav.open_terminal"), icon: "terminal" as const, onSelect: () => void openTerminal(rowMenu.x.path) },
             ] : []),
           ])}
@@ -835,7 +835,7 @@ export function FilesPanel({
             readOnly={readOnly}
             leading={
               canShowTree ? (
-                // ui-placement-ok: workbench tree pane visibility toggle
+                // workbench tree pane visibility toggle
                 <IconButton
                   icon="sidebar"
                   label={showWorkbenchTree ? t("files-tree.hideTree") : t("files-tree.showTree")}
@@ -894,10 +894,10 @@ export function FilesPanel({
           <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-3">
             <span className="min-w-0 flex-1 truncate text-label font-semibold text-ink">{t("session-filespanel.title")}</span>
             {!compact && !wantsWorkbenchTree && (
-              // ui-placement-ok: pins the header tree popover beside the viewer
+              // pins the header tree popover beside the viewer
               <IconButton icon="sidebar" label={t("files-tree.pinToSide")} onClick={pinPopoverToSide} />
             )}
-            {/* ui-placement-ok: closes the header tree popover */}
+            {/* closes the header tree popover */}
             <IconButton icon="x" label={t("common.close")} onClick={closeHeaderPopover} />
           </div>
           <FilesBrowserContent {...sharedBrowserProps} stacked treeMode />
@@ -1052,7 +1052,7 @@ function FilesBrowserContent({
                   icon="folder"
                   title={here.listing.entries.length ? t("session-filespanel.only_hidden") : t("session-filespanel.empty_folder")}
                   action={here.listing.entries.length ? (
-                    // ui-placement-ok: empty-state recovery to reveal hidden files
+                    // empty-state recovery to reveal hidden files
                     <Button onClick={onShowHidden}>{t("session-filespanel.show_hidden")}</Button>
                   ) : undefined}
                 />
@@ -1064,7 +1064,7 @@ function FilesBrowserContent({
             </div>
           ) : here?.error ? (
             <Empty icon="folder" title={t("session-filespanel.open_failed")} detail={here.error} action={
-              // ui-placement-ok: retries failed directory listing
+              // retries failed directory listing
               <Button icon="retry" onClick={onReload}>{t("session-filespanel.retry")}</Button>
             } />
           ) : !dir ? (
@@ -1124,11 +1124,11 @@ function PathBar({ shown, home, session, writable, stacked, history, onBack, onF
   return (
     <div className={cx("flex shrink-0 border-b border-line px-2", stacked ? "flex-col pb-2" : "h-10 items-center gap-1.5")}>
       <div className={cx("flex shrink-0 items-center gap-0.5", stacked && "min-h-9 flex-wrap")}>
-        {/* ui-placement-ok: path history back navigation */}
+        {/* path history back navigation */}
         <IconButton icon="chevronLeft" label={t("files-nav.back")} onClick={onBack} disabled={!history.back.length} iconSize={16} />
-        {/* ui-placement-ok: path history forward navigation */}
+        {/* path history forward navigation */}
         <IconButton icon="chevronRight" label={t("files-nav.forward")} onClick={onForward} disabled={!history.forward.length} iconSize={16} />
-        {/* ui-placement-ok: parent folder navigation */}
+        {/* parent folder navigation */}
         <IconButton icon="up" label={t("session-filespanel.up")} onClick={() => up && go(up)} disabled={!up} iconSize={16} />
         {stacked && readOnlyChip}
       </div>
@@ -1138,7 +1138,7 @@ function PathBar({ shown, home, session, writable, stacked, history, onBack, onF
           return (
             <span key={s.path} className={cx("flex shrink-0 items-center gap-0.5", stacked && current && "max-w-full")}>
               {i > 0 && <Icon name="chevronRight" size={11} stroke={2.2} className="shrink-0 text-ink-3" />}
-              {/* ui-placement-ok: breadcrumb folder navigation */}
+              {/* breadcrumb folder navigation */}
               <button
                 type="button"
                 onClick={() => !current && go(s.path)}
@@ -1238,7 +1238,7 @@ function FindResults({ mid, dir, query, reloads, onOpen }: { mid: string; dir: s
   const error = scoped?.error ?? "";
   const hits = useMemo(() => (list ? searchNames(list.hits, query) : []), [list, query]);
   if (error) return <Empty icon="search" title={t("files-nav.find_failed")} detail={error} action={
-    // ui-placement-ok: retries failed filename search
+    // retries failed filename search
     <Button icon="retry" onClick={() => setRetry((n) => n + 1)}>{t("session-filespanel.retry")}</Button>
   } />;
   if (!list) return <div className="flex h-40 items-center justify-center"><Loading label={t("files-nav.finding")} /></div>;
@@ -1246,7 +1246,7 @@ function FindResults({ mid, dir, query, reloads, onOpen }: { mid: string; dir: s
     <div className="py-1" data-testid="files-find">
       <p className="px-4 py-1.5 text-[11.5px] text-ink-3">{t("files-nav.found", { name: fileName(dir) || dir, count: hits.length })}</p>
       {hits.map((h) => (
-        // ui-placement-ok: opens a file search result row
+        // opens a file search result row
         <button key={h.path} type="button" onClick={() => onOpen(h)} title={h.path} className="flex w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-hover">
           <FileGlyph name={hitName(h)} dir={h.dir} />
           <span className="min-w-0 flex-1">
@@ -1282,7 +1282,7 @@ function EntryRow({ mid, e, full, mark, marked, onOpen, ops }: { mid: string; e:
       }}
     >
       <RowCheck ops={ops} x={x} />
-      {/* ui-placement-ok: primary file or folder row activation */}
+      {/* primary file or folder row activation */}
       <button type="button" onClick={rowClick(ops, x, onOpen)} className={cx("flex min-w-0 flex-1 items-center gap-3 py-2 pr-2 text-left", ops?.selecting ? "pl-3" : "pl-4")} title={full}>
         <FileGlyph name={e.name} dir={e.dir} />
         <span className="min-w-0 flex-1">

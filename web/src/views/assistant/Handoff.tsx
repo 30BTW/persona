@@ -290,7 +290,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   };
   if (!interactive) return <div {...data} className={look}>{body}</div>;
   const card = (
-    // ui-placement-ok: opens the linked Agent session or task from its chat hand-off card
+    // opens the linked Agent session or task from its chat hand-off card
     <button
       type="button"
       {...data}
