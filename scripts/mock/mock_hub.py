@@ -17,6 +17,27 @@ from urllib.parse import urlparse, parse_qs, unquote
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from persona_identity import CONTEXT_TAG_PATTERN, FILE_TAG_PATTERN
 
+
+class TimeZoneDatabaseMissing(RuntimeError):
+    """Python has no IANA time zone database, so no zone can be read, UTC included (#32456). macOS and most Linux systems
+    have one; Windows has none of its own, only the tzdata package."""
+
+
+def zone_info(name):
+    """ZoneInfo(name), raising TimeZoneDatabaseMissing instead of ZoneInfoNotFoundError when there is no time zone
+    database at all: a caller's fallback for a zone it does not know (UTC, a 400) would otherwise stand in for every zone."""
+    try:
+        return ZoneInfo(name)
+    except ZoneInfoNotFoundError:
+        try:
+            ZoneInfo("UTC")
+        except ZoneInfoNotFoundError:
+            raise TimeZoneDatabaseMissing(
+                f"no time zone found for {name!r}: this Python has no IANA time zone database. Install the tzdata package "
+                "into the Python that runs the mock hub (python -m pip install -r scripts/ci/requirements.txt; tests start "
+                "it with python3 -I, which skips pip install --user)") from None
+        raise
+
 PORT = int(os.environ.get("PORT", "18760"))
 # MOCK_CHILD_SESSIONS=1 (#5120) builds on the Paseo computer: its agent's created agents are its children.
 if os.environ.get("MOCK_CHILD_SESSIONS"):
@@ -4390,6 +4411,11 @@ MINUTES_SHAPE_START = os.environ.get("MOCK_RECORDING_MINUTES_SHAPE", "legacy")
 if MINUTES_SHAPE_START not in MINUTES_SHAPES:
     sys.exit("mock hub: MOCK_RECORDING_MINUTES_SHAPE must be one of %s" % ", ".join(MINUTES_SHAPES))
 RECORDING_MINUTES = [os.environ.get("MOCK_RECORDING_MINUTES", "pending")]
+# The zone minutes give their clock times in (minutes_span, minutes_markdown and recording_minutes_debates_mock.py's
+# wrapper of it), as the hub's archive zone (server/internal/kb/zone.go Store.Zone: the user's saved zone, time.Local
+# until set). None: this machine's own. Tests set one here, not through TZ and time.tzset, which Windows does not have
+# (#32456).
+MINUTES_ZONE = None
 # Titles (#8873, docs/assistant/meeting-minutes.md "Titles (#8873)"): MOCK_RECORDING_TITLES=1, or POST /mock/recording_titles
 # {"on": true}, names a recording nobody named (no title, no calendar title) once it has 40 characters of text, as the hub's
 # live title does: the subject before a colon in its first line with one (导出：… → 导出), else its first line, at most 15
@@ -4508,7 +4534,7 @@ def day_result(rid, status, put=False, fallback=None):
 
 
 def day_clock(rec, seconds):
-    return (day_time(rec["started_at"]) + timedelta(seconds=seconds)).astimezone(ZoneInfo(rec["tz"])).strftime("%H:%M")
+    return (day_time(rec["started_at"]) + timedelta(seconds=seconds)).astimezone(zone_info(rec["tz"])).strftime("%H:%M")
 
 
 def day_action_key(action):
@@ -4542,7 +4568,7 @@ def day_recap(rid, rec, version):
     segs = sorted((s for s in rec["segments"] if s["text"] and s["start"] <= rec["coverage"]["to"]), key=lambda s: s["start"])
     groups, actions, used_todos = {}, [], set()
     for seg in segs:
-        hour = (day_time(rec["started_at"]) + timedelta(seconds=seg["start"])).astimezone(ZoneInfo(rec["tz"])).isoformat()[:13]
+        hour = (day_time(rec["started_at"]) + timedelta(seconds=seg["start"])).astimezone(zone_info(rec["tz"])).isoformat()[:13]
         kind = "meeting" if "会议" in seg["text"] or "meeting" in seg["text"].lower() else "outside"  # i18n-ignore: fixture keywords
         entry = groups.setdefault((hour, kind), {"from": seg["start"], "to": seg["end"], "kind": kind,
                                                 "title": seg["text"], "points": []})
@@ -4557,7 +4583,7 @@ def day_recap(rid, rec, version):
                 action["todo_id"] = min(matches, key=lambda t: abs(t["at"] - action["at"]))["todo_id"]
                 used_todos.add(action["todo_id"])
             actions.append(action)
-    cutoff = datetime.strptime(rec["day"], "%Y-%m-%d").replace(tzinfo=ZoneInfo(rec["tz"])) + timedelta(days=1, hours=6)
+    cutoff = datetime.strptime(rec["day"], "%Y-%m-%d").replace(tzinfo=zone_info(rec["tz"])) + timedelta(days=1, hours=6)
     reason = "complete" if rec.get("complete") else "cutoff" if datetime.now(timezone.utc) >= cutoff else ""
     covers = rec["coverage"]["to"]
     gaps = [{**g, "to": min(g["to"], covers)} for g in rec["coverage"]["gaps"] if g["from"] < covers]
@@ -4617,7 +4643,7 @@ def day_put(h, rid, raw):
         datetime.strptime(day, "%Y-%m-%d")
         zone = body.get("tz", ASSISTANT_CONFIG["timezone"])
         if not isinstance(zone, str): raise ValueError("invalid tz")
-        ZoneInfo(zone)
+        zone_info(zone)
         part = body.get("part", 1)
         if type(part) is not int or not 1 <= part <= 99: raise ValueError("invalid part")
         day_time(body["started_at"])
@@ -4737,10 +4763,10 @@ def recording_minutes_next(rid):
 
 def minutes_span(body):
     """`when`, `start` and `end` as the hub writes them (server/internal/modules/recording/writers/minutes.go `minutesWhen`, #4713): the recording's
-    own start to its end (`duration`, or `ended_at` when later; at least a minute) in the local zone. `when` adds the end's
+    own start to its end (`duration`, or `ended_at` when later; at least a minute) in MINUTES_ZONE. `when` adds the end's
     date when it is another day; `start` / `end` are RFC 3339 with the offset, whole seconds, for the apps to format."""
     def at(v):
-        try: return datetime.fromisoformat(str(v).replace("Z", "+00:00")).astimezone().replace(microsecond=0)
+        try: return datetime.fromisoformat(str(v).replace("Z", "+00:00")).astimezone(MINUTES_ZONE).replace(microsecond=0)
         except (TypeError, ValueError): return None
     start = at(body.get("started_at"))
     if not start: return {"when": None}
@@ -4968,13 +4994,13 @@ def minutes_overview(m, segs, lang):
 
 
 def minutes_markdown(m, body, lang, ov=None):
-    """minutes.md as the hub writes it (modules/recording/writers/minutes.go renderMinutes): with clock times in the local zone, sections with
+    """minutes.md as the hub writes it (modules/recording/writers/minutes.go renderMinutes): with clock times in MINUTES_ZONE, sections with
     nothing left out, the fixed words from the hub's kb-minutes.json in the minutes' language. With the overview ov (the
     overview shape's; a malformed one is never laid out) it follows the contract's "Markdown" (#6563): the headline, the
     core conclusions, the topics under their group headings (or as the sections with one untitled group) with decisions
     after "Decided: ", the action items and open questions as before with no checkbox, a literal * escaped in every text
     the minutes hold, then the AI note. Without one it is the legacy layout, byte for byte."""
-    try: start = datetime.fromisoformat(str(body.get("started_at")).replace("Z", "+00:00")).astimezone()
+    try: start = datetime.fromisoformat(str(body.get("started_at")).replace("Z", "+00:00")).astimezone(MINUTES_ZONE)
     except (TypeError, ValueError): start = None
     clock = lambda sec: "[" + ((start + timedelta(microseconds=math.trunc(sec * 1_000_000 if isinstance(sec, (int, float)) else 0)))
                                .strftime("%H:%M:%S") if start else "00:00:00") + "] "
@@ -6117,14 +6143,15 @@ def live_clock(rec, seconds):
     """The clock time a batch gives the moment `seconds` from recording rec's start, as the hub's kb.LiveClock: its
     started_at plus the seconds in the assistant's time zone now (Settings › Assistant), HH:MM. A batch's [HH:MM] and
     the minute a highlight's said_at names; offsets (the topics', a heard question's, the follow-up's) stay clock_of's.
-    A started_at the mock cannot read counts as 1970-01-01T00:00:00Z, a zone it does not know as UTC."""
+    A started_at the mock cannot read counts as 1970-01-01T00:00:00Z, a zone it does not know as UTC (no time zone
+    database at all is TimeZoneDatabaseMissing, not UTC)."""
     try:
         start = datetime.fromisoformat(str(rec.get("started_at") or "").replace("Z", "+00:00"))
     except ValueError:
         start = datetime(1970, 1, 1)
     if start.tzinfo is None: start = start.replace(tzinfo=timezone.utc)
     try:
-        zone = ZoneInfo(ASSISTANT_CONFIG.get("timezone") or "UTC")
+        zone = zone_info(ASSISTANT_CONFIG.get("timezone") or "UTC")
     except (ValueError, ZoneInfoNotFoundError):
         zone = timezone.utc
     return (start + timedelta(seconds=seconds)).astimezone(zone).strftime("%H:%M")
@@ -13423,10 +13450,11 @@ def inbox_done(query):
 
 def inbox_done_days(query):
     """GET /api/v1/inbox/done/days?tz=: the done items per calendar day in tz, newest day first (#2967); None: a bad zone."""
-    from zoneinfo import ZoneInfo
     tz = (query.get("tz") or [""])[0]
     try:
-        zone = ZoneInfo(tz) if tz and tz != "Local" else None
+        zone = zone_info(tz) if tz and tz != "Local" else None
+    except TimeZoneDatabaseMissing:
+        raise
     except Exception:
         zone = None
     if zone is None:
