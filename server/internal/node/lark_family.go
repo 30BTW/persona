@@ -9,7 +9,7 @@ import (
 )
 
 // Command-family grants generalize the exact-route "Always allow" key to the binary plus its top-level
-// domain (modules/lark/larkgate/family.go). They are stored globally by the manager and reused across
+// domain reported by the gate. They are stored globally by the manager and reused across
 // conversations. The outward-message boundary is absolute: a call that sends, replies to, forwards, comments
 // or mails never names a family key, and a card mixing such a call with family-allowed calls names no family
 // at all, so a granted family can never auto-approve a compound command that hides an outward message.
@@ -87,7 +87,7 @@ func larkCallOutboundMessage(c larkCall) bool {
 // larkCallBotExempt reports the single documented actor exemption: an exact im +messages-send/+messages-reply
 // shortcut whose last --as value is bot. Raw API calls, mail and comments cannot claim it.
 func larkCallBotExempt(c larkCall) bool {
-	if !c.CLI {
+	if !c.CLI || c.Method != "CLI" {
 		return false
 	}
 	r := larkGateRules()

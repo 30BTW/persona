@@ -12,7 +12,7 @@ import "strings"
 //
 // The node uses this for the owner-send red line: a true result can never name a command-family key, a session
 // Always key, or be auto-approved by Full access.
-func (g *Gate) IsOutboundEmit(method, path string) bool {
+func (g Classifier) IsOutboundEmit(method, path string) bool {
 	if g.IsMessageSend(method, path) {
 		return true
 	}

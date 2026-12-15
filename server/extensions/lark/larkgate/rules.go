@@ -3,73 +3,65 @@ package larkgate
 import (
 	"encoding/json"
 	"strings"
-
-	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
+// These values match the action boundaries in the node gate port.
 const (
-	boundaryOrdinary = 0
-	boundaryOutbound = 1
-	boundaryDeletion = 2
+	BoundaryOrdinary = 0
+	BoundaryOutbound = 1
+	BoundaryDeletion = 2
 	cliMissingRisk   = "missing"
 )
 
 type actionRule struct {
-	re       *lazyre.Regexp
+	matches  func(string) bool
 	what     string
 	boundary int
 }
 
 // larkActions holds only the module-specific lark-cli patterns.
 // Generic HTTP deletion, comment, mail and conversation-message patterns, plus the OpenAPI IM route,
-// stay in internal/node so generic CommandGate calls keep their confirmation boundary without the lark module.
+// stay in the host so generic calls keep their confirmation boundary when Lark is absent.
 var larkActions = []actionRule{
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /im/messages/delete`), "撤回消息", boundaryDeletion},
+	{routePattern(`^CLI /im/messages/delete`), "撤回消息", BoundaryDeletion},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /.*(?:/|\+|-)(?:delete|remove|trash|recall)(?:$|/|-)`), "删除", boundaryDeletion},
+	{routePattern(`^CLI /.*(?:/|\+|-)(?:delete|remove|trash|recall)(?:$|/|-)`), "删除", BoundaryDeletion},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /.*(?:comments|replies)/(?:create|reply)$`), "发表评论", boundaryOutbound},
+	{routePattern(`^CLI /.*(?:comments|replies)/(?:create|reply)$`), "发表评论", BoundaryOutbound},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /mail/.*(?:send|reply|forward)$`), "发邮件", boundaryOutbound},
+	{routePattern(`^CLI /mail/.*(?:send|reply|forward)$`), "发邮件", BoundaryOutbound},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /mail/\+.*(?:send|reply|forward)`), "发邮件", boundaryOutbound},
+	{routePattern(`^CLI /mail/\+.*(?:send|reply|forward)`), "发邮件", BoundaryOutbound},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /im/(?:messages/(?:create|reply|patch|update|send)|threads/forward)(?:/|$)`), "发消息", boundaryOutbound},
+	{routePattern(`^CLI /im/(?:messages/(?:create|reply|patch|update|send)|threads/forward)(?:/|$)`), "发消息", BoundaryOutbound},
 	// lark-cli commands: "CLI /<domain>/<command>"
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /im/\+messages-send`), "发消息", boundaryOutbound},
+	{routePattern(`^CLI /im/\+messages-send`), "发消息", BoundaryOutbound},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /im/\+messages-reply`), "回复消息", boundaryOutbound},
-	// Reaction create/add is an emit; `reactions/list` is a read (the risk read also short-circuits bypass) and
+	{routePattern(`^CLI /im/\+messages-reply`), "回复消息", BoundaryOutbound},
+	// Reaction create/add is an emit; `reactions/list` is a read and
 	// `reactions/delete` matches the deletion rule above.
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /im/reactions/(?:create|add)(?:/|$)`), "表情回复", boundaryOutbound},
+	{routePattern(`^CLI /im/reactions/(?:create|add)(?:/|$)`), "表情回复", BoundaryOutbound},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /im/(messages/(forward|merge_forward)|threads/forward)`), "转发消息", boundaryOutbound},
+	{routePattern(`^CLI /im/(messages/(forward|merge_forward)|threads/forward)`), "转发消息", BoundaryOutbound},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /im/messages/urgent`), "加急", boundaryOutbound},
+	{routePattern(`^CLI /im/messages/urgent`), "加急", BoundaryOutbound},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /im/`), "改群 / 会话", boundaryOrdinary},
+	{routePattern(`^CLI /im/`), "改群 / 会话", BoundaryOrdinary},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /(markdown|slides|whiteboard|mindnotes)`), "写文档", boundaryOrdinary},
+	{routePattern(`^CLI /(markdown|slides|whiteboard|mindnotes)`), "写文档", BoundaryOrdinary},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /task`), "改待办", boundaryOrdinary},
+	{routePattern(`^CLI /task`), "改待办", BoundaryOrdinary},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /approval`), "处理审批", boundaryOrdinary},
+	{routePattern(`^CLI /approval`), "处理审批", BoundaryOrdinary},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /calendar`), "建 / 改日程", boundaryOrdinary},
+	{routePattern(`^CLI /calendar`), "建 / 改日程", BoundaryOrdinary},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /(docs|sheets|wiki|drive|base)`), "写文档", boundaryOrdinary},
+	{routePattern(`^CLI /(docs|sheets|wiki|drive|base)`), "写文档", BoundaryOrdinary},
 	// i18n-ignore: node-side gate card wording matched by original text
-	{lazyre.New(`^CLI /mail`), "发 / 改邮件", boundaryOrdinary},
-}
-
-// Only the message send/reply shortcuts are documented to use the bot (plan-lark-cli.md).
-// Raw API calls, mail and comments cannot claim this exemption by passing --as bot.
-var botOutboundPaths = map[string]bool{
-	"/im/+messages-send":  true,
-	"/im/+messages-reply": true,
+	{routePattern(`^CLI /mail`), "发 / 改邮件", BoundaryOrdinary},
 }
 
 var cliBoolFlags = map[string]bool{
@@ -88,7 +80,7 @@ var cliValueFlags = map[string]bool{
 }
 
 // CLIRead reports whether a lark-cli call only reads (its own read/missing risk level, or GET/HEAD via lark-cli api).
-func (*Gate) CLIRead(method, risk string) bool {
+func (Classifier) CLIRead(method, risk string) bool {
 	if method == "CLI" {
 		return risk == "read" || risk == cliMissingRisk
 	}
@@ -96,42 +88,23 @@ func (*Gate) CLIRead(method, risk string) bool {
 }
 
 // ClassifyAction matches Feishu/Lark-specific action patterns for method and path.
-func (*Gate) ClassifyAction(method, path string) (what string, boundary int, matched bool) {
+func (Classifier) ClassifyAction(method, path string) (what string, boundary int, matched bool) {
 	target := method + " " + path
 	for _, a := range larkActions {
-		if a.re.MatchString(target) {
+		if a.matches(target) {
 			return a.what, a.boundary, true
 		}
 	}
-	return "", boundaryOrdinary, false
-}
-
-// CLIBypassSafe reports whether a lark-cli subcommand (Method == "CLI") may bypass phone confirmation.
-// Reads pass; deletion and outbound actions stay behind confirmation except documented --as bot message shortcuts;
-// other subcommands pass only when lark-cli explicitly reports Risk: write.
-func (g *Gate) CLIBypassSafe(path, risk string, args []string) bool {
-	if g.CLIRead("CLI", risk) {
-		return true
-	}
-	if _, boundary, ok := g.ClassifyAction("CLI", path); ok && boundary != boundaryOrdinary {
-		return boundary == boundaryOutbound && botOutboundPaths[path] && g.CLIBotActor(args)
-	}
-	return risk == "write"
+	return "", BoundaryOrdinary, false
 }
 
 // CLIBotActor reports whether args explicitly select --as bot under pflag's last-value rules.
-func (*Gate) CLIBotActor(args []string) bool {
+func (Classifier) CLIBotActor(args []string) bool {
 	return flagValue(args, "--as") == "bot"
 }
 
-// CLIBotOutbound reports the narrow documented exemption for an exact message send/reply shortcut run as
-// the app bot. Raw API calls, mail and comments never match the path allowlist, so --as bot cannot exempt them.
-func (g *Gate) CLIBotOutbound(path string, args []string) bool {
-	return botOutboundPaths[path] && g.CLIBotActor(args)
-}
-
 // ActorLabel is who a lark-cli write acts as on the phone card: the app's bot with --as bot, the user otherwise.
-func (g *Gate) ActorLabel(args []string) string {
+func (g Classifier) ActorLabel(args []string) string {
 	if g.CLIBotActor(args) {
 		return "以机器人身份" // i18n-ignore: node-side gate card wording matched by original text
 	}
@@ -139,13 +112,13 @@ func (g *Gate) ActorLabel(args []string) string {
 }
 
 // CLISummary renders the phone card text for a lark-cli write.
-func (g *Gate) CLISummary(method, _, risk string, args []string, what string) string {
+func (g Classifier) CLISummary(method, _, risk string, args []string, what string) string {
 	// i18n-ignore: node-side gate card wording matched by original text
 	return g.ActorLabel(args) + "在飞书上" + what + riskNote(method, risk) + "\n" + prettyBody("lark-cli "+shellJoin(args))
 }
 
 // DefaultTitle is the default service title shown on lark-cli permission cards.
-func (*Gate) DefaultTitle() string {
+func (Classifier) DefaultTitle() string {
 	return "飞书" // i18n-ignore: node-side gate card wording matched by original text
 }
 
@@ -211,7 +184,7 @@ func flagValue(flags []string, name string) string {
 				}
 				// An unknown or ambiguous flag followed by another dash token may be a value flag consuming that
 				// token as its value (so a later --as is not an option). Neither interpretation may retain an
-				// earlier bot identity as a bypass exemption.
+				// earlier bot identity.
 				if !cliValueFlags[key] && strings.HasPrefix(flags[i+1], "-") {
 					return ""
 				}

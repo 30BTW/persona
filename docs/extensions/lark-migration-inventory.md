@@ -19,11 +19,13 @@ and one active implementation for each operation below. A step names the PR acco
 ## File owners
 
 Paths are relative to `server/internal/modules/lark`. The prefixes `all/` and `extmgr/` refer to
-`server/internal/modules/all` and `server/internal/extmgr`. Each production file occurs once in this table.
+`server/internal/modules/all` and `server/internal/extmgr`. The prefix `extensions/lark/` refers to
+`server/extensions/lark`. Each production file occurs once in this table.
 
 | Step | State domain | Files | Responsibility and handoff |
 | --- | --- | --- | --- |
-| A-L02 | Command classification | larkgate/gate.go, larkgate/family.go, larkgate/rules.go, larkgate/outbound.go | Stateless route, risk, actor, family, outbound and card wording rules. Keep the node decision boundary below. |
+| A-L02 | Command classification | larkgate/gate.go | Adapt the classifier to the node port. Keep shortcut policy and access decisions on the host. |
+| A-L02 | Command classification | extensions/lark/larkgate/gate.go, extensions/lark/larkgate/family.go, extensions/lark/larkgate/rules.go, extensions/lark/larkgate/outbound.go | Classify routes, risk, actor hints, families and outbound actions. Render confirmation cards. |
 | A-L03 | CLI execution | larkcli/runner.go, larkcli/proc_unix.go, larkcli/proc_windows.go, larkcli/cliwire.go, larkcli/status_cache.go | Bound each subprocess invocation. Preserve cancellation, process cleanup, output decoding and profile-scoped cache invalidation. |
 | A-L03 | CLI execution | larkcli/image.go | Download a validated resource into private temporary storage and clean up on every outcome. |
 | A-L04 | Identity and login | larkauth/larkauth.go, larkauth/configure.go, larkauth/device.go, larkauth/token.go, larkcli/auth.go | OAuth redirect, challenge, device flow, identity, exchange, refresh and CLI expiry decoding. Keep the existing holder of each grant. |
@@ -112,7 +114,12 @@ ordered metadata pages to enabled subscribers with `lark.messages.read`, never b
 A-L02 may describe the parsed action, CLI read risk, family, candidate bot actor, possible outbound or deletion
 and confirmation wording. Preserve flag consumption and last-value rules. Only the exact IM send and reply shortcuts
 can match the bot shortcut test. A raw API call or comment cannot acquire that exemption with `--as bot`.
-A positive `CLIBypassSafe` is a classification input.
+The host checks the parsed method as well as the path because a raw API request can spell the same path as a
+shortcut. A positive `CLIBypassSafe` is a classification input.
+
+The server resolves the classifier through the local replacement in `server/go.mod`. The extension keeps its Go
+1.25 workspace in `server/extensions/lark/go.work` so it can be tested independently. The server workspace guard
+allows only the server and SDK as workspace members.
 
 The **node** in `server/internal/node/larkgate.go` derives session identity, mode, Inbox origin and space, remote
 and guest restrictions. Only the host calls `AccessFor` in `server/internal/node/larkgateport/access.go` to decide
@@ -126,11 +133,11 @@ the node's confirmation path for suspected outbound writes.
 
 | Step | Site | Entries | Responsibility |
 | --- | --- | --- | --- |
-| A-L02 | larkgate/gate.go | New | Create the node classifier. |
-| A-L02 | larkgate/family.go | Gate.CommandFamily, Gate.IsMessageSend | Identify a domain and flag broad IM sends. |
-| A-L02 | larkgate/outbound.go | Gate.IsOutboundEmit | Cover comments, reactions, edits and other outbound shortcuts. |
-| A-L02 | larkgate/rules.go | Gate.CLIRead, Gate.ClassifyAction, Gate.CLIBypassSafe, Gate.CLIBotActor, Gate.CLIBotOutbound | Classify routes, actor hints and risk for the host. |
-| A-L02 | larkgate/rules.go | Gate.ActorLabel, Gate.CLISummary, Gate.DefaultTitle | Describe the proposed action on the approval card. |
+| A-L02 | larkgate/gate.go | New, Gate.CLIBypassSafe, Gate.CLIBotOutbound | Adapt the classifier for the node and limit the bot exception to exact IM send and reply shortcuts. |
+| A-L02 | extensions/lark/larkgate/family.go | Classifier.CommandFamily, Classifier.IsMessageSend | Identify a domain and flag broad IM sends. |
+| A-L02 | extensions/lark/larkgate/outbound.go | Classifier.IsOutboundEmit | Cover comments, reactions, edits and other outbound shortcuts. |
+| A-L02 | extensions/lark/larkgate/rules.go | Classifier.CLIRead, Classifier.ClassifyAction, Classifier.CLIBotActor | Classify routes, actor hints and risk for the host. |
+| A-L02 | extensions/lark/larkgate/rules.go | Classifier.ActorLabel, Classifier.CLISummary, Classifier.DefaultTitle | Describe the proposed action on the approval card. |
 | A-L03 | larkcli/runner.go | New, NewRunner, Runner.Profile, Runner.Run, Runner.RunJSON, Runner.RunAs, Runner.CheckVersion | Use the configured executable, profile, identity and output bounds. |
 | A-L04 | larkcli/runner.go | Runner.BotOpenID, Runner.ConfigShow, Runner.InitProfile, Runner.RemoveProfile, Runner.AuthLogout, Runner.StartLogin, Runner.Profiles, LoginProcess.Info, LoginProcess.Poll, LoginProcess.Cancel | Bind login to the selected app and cancel the old process on replacement. |
 | B-L01 | larkcli/runner.go | Runner.ThreadRoot, Runner.ListChats, Runner.ListChatsAtMe, ChatListFromMessages, Runner.ListMessages, Runner.GetChat, Runner.GetChatAs, ValidOpenID, Runner.ListChatMembersAs, Runner.MessageChatIDAs, Runner.MessageAs, Runner.ListDirectChats, Runner.ListMessagesSince, Runner.SearchMessages | Read the selected chat, topic and message history. |
@@ -303,6 +310,6 @@ use. An extension cannot authorize itself or bypass the host's caller check.
 
 Run `go test -count=1 -run '^TestLarkMigrationInventory$' ./internal/modules/lark` from `server/`.
 List files once under a step and its exact state domain. List entries by site and separate names with a comma and
-space. Include exported module functions and methods, all functions in the nine host files, provider slots,
+space. Include exported module and extension functions and methods, all functions in the nine host files, provider slots,
 registration calls, routes and dispatch cases. The event switch alone is tracked in the shared bot handler.
 Update the tables in the same PR that moves or removes a source. Check both old and new paths before transferring state.

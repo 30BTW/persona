@@ -27,6 +27,7 @@ require (
 	github.com/nwverse/persona/server/extensions/github v0.0.0
 	github.com/nwverse/persona/server/extensions/imessage v0.0.0
 	github.com/nwverse/persona/server/extensions/knowledge-history v0.0.0
+	github.com/nwverse/persona/server/extensions/lark v0.0.0
 	github.com/nwverse/persona/server/extensions/mail v0.0.0
 	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/pion/rtcp v1.2.20
@@ -192,5 +193,7 @@ replace github.com/nwverse/persona/server/extensions/github => ./extensions/gith
 replace github.com/nwverse/persona/server/extensions/imessage => ./extensions/imessage
 
 replace github.com/nwverse/persona/server/extensions/knowledge-history => ./extensions/knowledge-history
+
+replace github.com/nwverse/persona/server/extensions/lark => ./extensions/lark
 
 replace github.com/nwverse/persona/server/extensions/mail => ./extensions/mail

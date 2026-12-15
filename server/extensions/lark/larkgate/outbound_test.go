@@ -8,7 +8,7 @@ import "testing"
 // `task +comment`, `mail +share-to-chat`, `im messages urgent_app`, `apps +chat`), which then gained family keys
 // and Full-access bypass.
 func TestIsOutboundEmitRealLarkCLICommands(t *testing.T) {
-	g := New()
+	g := Classifier{}
 	emit := []string{
 		// IM send/reply/forward and identity-specific urgent suffixes.
 		"/im/+messages-send",
@@ -69,7 +69,7 @@ func TestIsOutboundEmitRealLarkCLICommands(t *testing.T) {
 // TestIsNotOutboundEmitReadsAndDeletes keeps the owner's "everything but sending" policy: comment/reaction reads,
 // calendar responses, drafts that are not sent, share *settings* and deletion stay outside the emit boundary.
 func TestIsNotOutboundEmitReadsAndDeletes(t *testing.T) {
-	g := New()
+	g := Classifier{}
 	quiet := []string{
 		"/drive/+list-comments",
 		"/drive/+list-comments?page=1",

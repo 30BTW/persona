@@ -3,7 +3,7 @@ package larkgate
 import "testing"
 
 func TestCommandFamily(t *testing.T) {
-	g := New()
+	g := Classifier{}
 	for _, tc := range []struct {
 		method, path string
 		want         string
@@ -37,7 +37,7 @@ func TestCommandFamily(t *testing.T) {
 }
 
 func TestIsMessageSend(t *testing.T) {
-	g := New()
+	g := Classifier{}
 	send := []struct {
 		method, path string
 	}{
@@ -68,7 +68,7 @@ func TestIsMessageSend(t *testing.T) {
 }
 
 func TestIsNotMessageSend(t *testing.T) {
-	g := New()
+	g := Classifier{}
 	notSend := []struct {
 		method, path string
 	}{

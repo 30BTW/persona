@@ -89,31 +89,32 @@ func TestLarkMigrationInventory(t *testing.T) {
 		delete(owners, key)
 	}
 	// Walk source, including files excluded by build tags on this machine.
-	for _, root := range []string{"modules/lark", "extmgr", "modules/all"} {
-		err := fs.WalkDir(os.DirFS("../.."), root, func(src string, d fs.DirEntry, err error) error {
+	for _, root := range []string{"internal/modules/lark", "extensions/lark", "internal/extmgr", "internal/modules/all"} {
+		err := fs.WalkDir(os.DirFS("../../.."), root, func(src string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-			if root == "extmgr" && src != root && d.IsDir() {
+			if root == "internal/extmgr" && src != root && d.IsDir() {
 				return fs.SkipDir
 			}
 			if d.IsDir() || !strings.HasSuffix(src, ".go") || strings.HasSuffix(src, "_test.go") {
 				return nil
 			}
-			if root == "extmgr" && !strings.HasPrefix(d.Name(), "lark") && src != "extmgr/bots_chat.go" {
+			if root == "internal/extmgr" && !strings.HasPrefix(d.Name(), "lark") && src != "internal/extmgr/bots_chat.go" {
 				return nil
 			}
-			f, err := parser.ParseFile(token.NewFileSet(), "../../"+src, nil, parser.SkipObjectResolution)
+			f, err := parser.ParseFile(token.NewFileSet(), "../../../"+src, nil, parser.SkipObjectResolution)
 			if err != nil {
 				return err
 			}
-			if root == "modules/all" && src != "modules/all/lark.go" && src != "modules/all/node/lark.go" {
+			file := strings.TrimPrefix(strings.TrimPrefix(src, "internal/"), "modules/")
+			if root == "internal/modules/all" && file != "all/lark.go" && file != "all/node/lark.go" {
 				if importsLark(f) || strings.HasPrefix(d.Name(), "lark") {
 					t.Errorf("unexpected Lark composition root %s: keep one registration per port", src)
 				}
 				return nil
 			}
-			file := strings.TrimPrefix(strings.TrimPrefix(src, "modules/"), "lark/")
+			file = strings.TrimPrefix(file, "lark/")
 			if file != "extmgr/bots_chat.go" {
 				check(file)
 			}
