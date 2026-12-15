@@ -79,7 +79,7 @@
 | [assistant-conversation-pins](#assistant-conversation-pins) | `P2` | `feature` | `shipped` | `shipped` | `shipped` | `shipped` | `shipped` |
 | [new-conversation-call](#new-conversation-call) | `P2` | `feature` | `shipped` | `experiment` | `shipped` | `gap` | `gap` |
 | [lark-bot-token-source](#lark-bot-token-source) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
-| [lark-meeting-join](#lark-meeting-join) | `P2` | `feature` | `experiment` | `experiment` | `gap` | `gap` | `gap` |
+| [lark-meeting-join](#lark-meeting-join) | `P2` | `feature` | `experiment` | `experiment` | `experiment` | `gap` | `gap` |
 
 ## Item profiles
 
@@ -1332,10 +1332,10 @@
 4. **Client status**:
    - **Server** (`experiment`): Join by number with the invite's dedup, waiting for a meeting that has not started across restarts, per-call-site reasons, the owner's calendar through their grant, the one-line notice and lark_meeting_join (#32149).
    - **Web** (`experiment`): Feishu meeting choice on /meetings with the picker, the main button Let Persona join and the status card; the Feishu meeting bot named in the recording-elsewhere notice; en, zh-Hans and ja strings (#32149).
-   - **iOS** (`gap`): No Feishu meeting choice on the Meetings page yet; the recording-elsewhere notice names a lark recording as the phone. A separate iOS task builds against these routes.
+   - **iOS** (`experiment`): Feishu meeting row in Quick Start with picker (upcoming calendar meetings, Allow / grant_pending with grant_link, meeting number/link, optional SecretField password), Let Persona Join, status card (joining / joined / waiting / failed with hub retryable and action + Record on This Device Instead), 15s polling, lost-state check, relaunch persistence without password, and Recording Elsewhere naming device lark as Feishu meeting bot; en, zh-Hans and ja strings (#32149).
    - **Android** (`gap`): No Feishu meeting choice yet (#32151).
    - **Harmony** (`gap`): No Feishu meeting choice yet (#32152).
 5. **Exit bar**: Every client with a Meetings page sends the bot into a picked meeting by number or calendar event, shows each state, and never sends it unasked.
 6. **Evidence**:
    - Issues: [#32149](https://github.com/nwverse/persona/issues/32149), [#32151](https://github.com/nwverse/persona/issues/32151), [#32152](https://github.com/nwverse/persona/issues/32152)
-   - Paths: `server/internal/modules/lark/meetingbot/meeting_join.go`, `server/internal/extmgr/bots_meeting_join.go`, `schema/wire/lark-meeting-join.schema.json`, `docs/protocol/protocol.md`
+   - Paths: `server/internal/modules/lark/meetingbot/meeting_join.go`, `server/internal/extmgr/bots_meeting_join.go`, `schema/wire/lark-meeting-join.schema.json`, `apple/Packages/PersonaWire/Sources/PersonaWire/LarkMeetingJoinWire.swift`, `apple/Persona/Recording/LarkMeetingJoinModel.swift`, `apple/Persona/Recording/LarkMeetingJoinViews.swift`, `docs/protocol/protocol.md`

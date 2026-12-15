@@ -5,10 +5,10 @@
   "description": "The meeting bot joins one Feishu / Lark online meeting the owner picks in Persona, by its meeting number or from their Feishu calendar, without being invited from inside the meeting (docs/protocol/protocol.md \"Joining a Feishu meeting the owner picks\"). The hub reports the lark_meeting_join feature while it can. It never joins a meeting on its own because the owner is in it. The Swift, Kotlin and ArkTS types are not generated yet: the change that adds a client's reader adds its language to x-out (and drops it from x-guard) and runs scripts/gen/extension_schema.py.",
   "x-out": {
     "go": "server/internal/larkmeetingwire/meeting_join_gen.go",
-    "ts": "web/src/lib/lark-meeting-join-wire.ts"
+    "ts": "web/src/lib/lark-meeting-join-wire.ts",
+    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/LarkMeetingJoinWire.swift"
   },
   "x-guard": [
-    "swift",
     "kotlin",
     "arkts"
   ],

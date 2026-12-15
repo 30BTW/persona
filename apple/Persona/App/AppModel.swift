@@ -7300,6 +7300,9 @@ final class AppModel {
         healthReports = healthReports.filter { !gone.contains($0.key) }
         TodosV1.shared.forget(gone)
         TodoOutbox.forgetHubs(gone) // the To-dos list's writes on those hubs: never sent, and off the disk
+        #if os(iOS)
+        LarkMeetingJoinModel.shared.forget(groups: gone, in: stateFolder)
+        #endif
         if let k = openChat, gone.contains(k.group) { openChat = nil }
         if let k = assistantCurrent, gone.contains(k.group) { assistantCurrent = nil }
         for g in gone {
@@ -7350,6 +7353,7 @@ final class AppModel {
         TodoStore.shared.reload()
         SavedPromptStore.shared.forget()
         #if os(iOS)
+        LarkMeetingJoinModel.shared.syncHubState()
         refreshSavedPromptPlacements()
         #endif
         SavedPromptStore.shared.reload()

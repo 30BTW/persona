@@ -2606,8 +2606,8 @@ items:
         status: experiment
         note: "Feishu meeting choice on /meetings with the picker, the main button Let Persona join and the status card; the Feishu meeting bot named in the recording-elsewhere notice; en, zh-Hans and ja strings (#32149)."
       ios:
-        status: gap
-        note: No Feishu meeting choice on the Meetings page yet; the recording-elsewhere notice names a lark recording as the phone. A separate iOS task builds against these routes.
+        status: experiment
+        note: "Feishu meeting row in Quick Start with picker (upcoming calendar meetings, Allow / grant_pending with grant_link, meeting number/link, optional SecretField password), Let Persona Join, status card (joining / joined / waiting / failed with hub retryable and action + Record on This Device Instead), 15s polling, lost-state check, relaunch persistence without password, and Recording Elsewhere naming device lark as Feishu meeting bot; en, zh-Hans and ja strings (#32149)."
       android:
         status: gap
         note: "No Feishu meeting choice yet (#32151)."
@@ -2621,4 +2621,7 @@ items:
         - server/internal/modules/lark/meetingbot/meeting_join.go
         - server/internal/extmgr/bots_meeting_join.go
         - schema/wire/lark-meeting-join.schema.json
+        - apple/Packages/PersonaWire/Sources/PersonaWire/LarkMeetingJoinWire.swift
+        - apple/Persona/Recording/LarkMeetingJoinModel.swift
+        - apple/Persona/Recording/LarkMeetingJoinViews.swift
         - docs/protocol/protocol.md
