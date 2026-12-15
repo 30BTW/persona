@@ -20,6 +20,7 @@ const hub = vi.hoisted(() => ({
   revision: 0,
   saved: false,
   home: null as unknown,
+  homePending: null as Promise<void> | null,
 }));
 const state = () => ({ catalog: hub.catalog, items: [...hub.items], revision: hub.revision, saved: hub.saved });
 
@@ -33,7 +34,10 @@ vi.mock("../../lib/api", async (orig) => {
       if (path.startsWith("/assistant?space=health")) return { machine_id: "mac", conversations: [] };
       if (path.startsWith("/assistant/memory")) return { files: [] };
       if (path.endsWith("/health/reports")) return { reports: [] };
-      if (path === "/assistant/health/intake/ui?space=health") return structuredClone(hub.home);
+      if (path === "/assistant/health/intake/ui?space=health") {
+        await hub.homePending;
+        return structuredClone(hub.home);
+      }
       if (path.startsWith("/assistant/health/intake")) {
         return { water: { today: 750, goal: 2000, entries: [] }, protein: { today: 20, goal: 60, entries: [] }, days: [], zone: "UTC" };
       }
@@ -64,7 +68,10 @@ vi.mock("../../views/chat/ChatView", () => ({ ChatView: () => null }));
 
 import { Toasts } from "../../ui/atoms";
 import { strengthState } from "../../lib/health-intake-ui";
+import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
+import type { UIItem } from "../../lib/extension-ui";
 import { HealthWorkspace as Health } from "./HealthWorkspace";
+import { StrengthHomeCard } from "./HealthStrength";
 import { mergeItems, WEB_ITEMS_STRENGTH } from "./items";
 import { t } from "../../i18n";
 
@@ -75,7 +82,13 @@ vi.hoisted(() => {
 });
 
 const FIXTURES = join(__dirname, "../../../../scripts/mock/fixtures/health-strength-ui");
-const HOME = JSON.parse(readFileSync(join(FIXTURES, "health-strength-ui.en.v11.home.response.json"), "utf8")) as { view: { sections: { title?: string; items: { type: string; title?: string }[] }[] } };
+const HOME = JSON.parse(readFileSync(join(FIXTURES, "health-strength-ui.en.v11.home.response.json"), "utf8")) as { view: { sections: { title?: string; items: UIItem[] }[] } };
+function sparseHome(values: number[]) {
+  const home = structuredClone(HOME);
+  const chart = home.view.sections.flatMap((section) => section.items).find((item) => item.type === "chart")!;
+  chart.series![0].points = values.map((value, i) => ({ label: `12-${String(i + 8).padStart(2, "0")}`, value }));
+  return home;
+}
 // a name the hub's home card draws (its latest session)
 const DRAWN = HOME.view.sections[0].items.find((i) => i.title)!.title!;
 // the section its chart of the last seven days' working sets is in (#14713)
@@ -110,6 +123,7 @@ const byLabel = (scope: ParentNode, label: string) => scope.querySelector<HTMLBu
 const blocks = () => [...host.querySelectorAll<HTMLElement>('[data-testid="health-today-water"], [data-testid="health-today-protein"], [data-testid="health-today-strength"]')]
   .map((e) => e.dataset.testid!.replace("health-today-", ""));
 const card = () => host.querySelector<HTMLElement>('[data-testid="health-today-strength"]');
+const displayedSets = () => [...(card()?.querySelectorAll("tbody td") ?? [])].map((cell) => Number.parseFloat(cell.textContent ?? ""));
 const pageReads = () => hub.calls.filter((c) => c.path === "/assistant/health/intake/ui?space=health");
 const puts = () => hub.calls.filter((c) => c.method === "PUT");
 const openItemsEditor = async () => {
@@ -139,6 +153,7 @@ beforeEach(() => {
   ];
   owner(["water", "strength", "protein", "activity", "trends"], true, 2);
   hub.home = HOME;
+  hub.homePending = null;
   history.replaceState(null, "", "/health/new");
   // the card's chart draws once it knows its width
   vi.stubGlobal(
@@ -162,6 +177,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   act(() => root.unmount());
+  resetManagerChoice();
+  localStorage.clear();
   host.remove();
   document.body.innerHTML = "";
 });
@@ -220,17 +237,45 @@ describe("Strength training: the home card", () => {
   });
 
   it("is drawn again when the hub says strength training changed", async () => {
+    hub.home = sparseHome([0, 0, 3, 12, 0, 0, 0]);
     await render();
-    await vi.waitFor(() => expect(card()!.textContent).toContain(DRAWN), { timeout: 20000 });
+    await vi.waitFor(() => expect(displayedSets()).toEqual([0, 0, 3, 12, 0, 0, 0]), { timeout: 20000 });
     const before = pageReads().length;
+    hub.home = sparseHome([0, 0, 0, 14, 0, 0, 0]);
     vi.useFakeTimers();
     await emit("health_strength");
     await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
     vi.useRealTimers();
     await flush();
     expect(pageReads()).toHaveLength(before + 1);
+    expect(displayedSets()).toEqual([0, 0, 0, 14, 0, 0, 0]);
     // with the state the hub's last answer gave it
     expect(JSON.parse(String(pageReads().at(-1)!.json!.state))).toMatchObject({ page: "strength.home" });
+  });
+
+  it("restores the confirmed manager's sparse chart and replaces it when the fresh page arrives", async () => {
+    setRosterDefault("manager-a");
+    localStorage.setItem("persona.token", "test-session");
+    hub.home = sparseHome([0, 0, 0, 14, 0, 0, 0]);
+    const drawCard = async () => {
+      await act(async () => root.render(<StrengthHomeCard />));
+      await flush();
+    };
+    await drawCard();
+    await vi.waitFor(() => expect(displayedSets()).toEqual([0, 0, 0, 14, 0, 0, 0]));
+
+    await act(async () => root.render(null));
+    let finishRead!: () => void;
+    hub.homePending = new Promise<void>((resolve) => { finishRead = resolve; });
+    hub.home = sparseHome([0, 0, 3, 12, 0, 0, 0]);
+    await drawCard();
+    await vi.waitFor(() => expect(displayedSets()).toEqual([0, 0, 0, 14, 0, 0, 0]));
+
+    // A different default may draw the same URL. Its first load must never reuse the old manager's chart.
+    await act(async () => setRosterDefault("manager-b"));
+    expect(displayedSets()).toEqual([]);
+    await act(async () => finishRead());
+    await vi.waitFor(() => expect(displayedSets()).toEqual([0, 0, 3, 12, 0, 0, 0]));
   });
 });
 

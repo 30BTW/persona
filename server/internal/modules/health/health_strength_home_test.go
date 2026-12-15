@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -83,7 +84,7 @@ func TestStrengthHomeChartLocalDaysAndWorkingSets(t *testing.T) {
 							t.Fatal("recent days section title ignored the language", section.Title)
 						}
 					}
-					if chart.Title != i18n.T(lang, "assistant-health_strength.sets") || chart.Unit != i18n.T(lang, "assistant-health_strength.sets_unit") || chart.Series[0].Name != i18n.T(lang, "assistant-health_strength.sets") {
+					if chart.Title != i18n.T(lang, "assistant-health_strength.working_sets") || chart.Unit != i18n.T(lang, "assistant-health_strength.sets_unit") || chart.Series[0].Name != chart.Title {
 						t.Fatal("chart copy ignored the language", chart)
 					}
 					for i, point := range chart.Series[0].Points {
@@ -104,18 +105,119 @@ func TestStrengthHomeChartLocalDaysAndWorkingSets(t *testing.T) {
 	}
 }
 
+func strengthHomeRecordDates(view wire.View) []string {
+	var dates []string
+	for _, section := range view.Sections {
+		if section.Title == i18n.T(i18n.En, "assistant-health_strength.records") {
+			for _, item := range section.Items {
+				dates = append(dates, item.Subtitle)
+			}
+		}
+	}
+	return dates
+}
+
+func TestStrengthHomeRecordsAgreeWithDailyWorkingSets(t *testing.T) {
+	bench := assistantwire.StrengthExercise{ID: "bench", Name: "Bench press"}
+	squat := assistantwire.StrengthExercise{ID: "squat", Name: "Squat"}
+	for _, zone := range []string{"America/Los_Angeles", "Pacific/Kiritimati"} {
+		t.Run(zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Date(2026, 12, 14, 12, 0, 0, 0, loc).UTC()
+			// Store UTC timestamps whose calendar date differs from the owner's in both zones.
+			hour := 0
+			if zone == "America/Los_Angeles" {
+				hour = 23
+			}
+			day := func(d int) time.Time { return time.Date(2026, 12, d, hour, 30, 0, 0, loc).UTC() }
+			earlier := []assistantwire.StrengthSet{
+				{ExerciseID: bench.ID, At: day(4), Weight: 40, Reps: 5},
+				{ExerciseID: squat.ID, At: day(4), Weight: 50, Reps: 5},
+			}
+			var working []assistantwire.StrengthSet
+			for _, session := range []struct {
+				day, count int
+				exercise   string
+				weight     float64
+			}{
+				{11, 12, bench.ID, 60},
+				{10, 3, squat.ID, 70},
+			} {
+				for i := range session.count {
+					working = append(working, assistantwire.StrengthSet{ExerciseID: session.exercise, At: day(session.day).Add(-time.Duration(i) * time.Minute), Weight: session.weight, Reps: 5})
+				}
+			}
+			warmups := []assistantwire.StrengthSet{
+				{ExerciseID: bench.ID, At: day(11).Add(2 * time.Minute), Weight: 120, Reps: 5, Warmup: true},
+				{ExerciseID: bench.ID, At: day(11).Add(time.Minute), Weight: 110, Reps: 5, Warmup: true},
+			}
+			undone := assistantwire.StrengthSet{ExerciseID: bench.ID, At: day(12), Weight: 150, Reps: 5, DeletedAt: &now}
+			for _, tc := range []struct {
+				name    string
+				rows    []assistantwire.StrengthSet
+				values  [7]float64
+				records []string
+				summary string
+			}{
+				{"two days", slices.Concat([]assistantwire.StrengthSet{undone}, warmups, working, earlier), [7]float64{0, 0, 3, 12, 0, 0, 0}, []string{"2026-12-11", "2026-12-10"}, "2026-12-11 · Exercises: 1 · All sets: 14 · Working sets: 12 · Warm-up sets: 2"},
+				{"all warm-ups", slices.Concat(warmups, earlier), [7]float64{}, nil, "2026-12-11 · Exercises: 1 · All sets: 2 · Working sets: 0 · Warm-up sets: 2"},
+				{"no training", nil, [7]float64{}, nil, i18n.T(i18n.En, "assistant-health_strength.start_hint")},
+				{"only undone", []assistantwire.StrengthSet{undone}, [7]float64{}, nil, i18n.T(i18n.En, "assistant-health_strength.start_hint")},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					view := drawStrengthPage(strengthPageState{Page: "strength.home"}, []assistantwire.StrengthExercise{bench, squat}, tc.rows, nil, nil, now, loc, i18n.En, 14, true)
+					if err := wire.CheckView(&view); err != nil {
+						t.Fatal(err)
+					}
+					chart := strengthHomeChartInView(t, view)
+					for i, point := range chart.Series[0].Points {
+						label := fmt.Sprintf("12-%02d", 8+i)
+						if point.Label != label || point.Value != tc.values[i] {
+							t.Errorf("point %d = %+v, want %s=%g", i, point, label, tc.values[i])
+						}
+					}
+					if dates := strengthHomeRecordDates(view); !slices.Equal(dates, tc.records) {
+						t.Errorf("record dates = %v, want %v", dates, tc.records)
+					}
+					if summary := view.Sections[0].Items[0].Text; summary != tc.summary {
+						t.Errorf("session summary = %q, want %q", summary, tc.summary)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestStrengthHomeChartHTTPVersionsAndUndo(t *testing.T) {
 	s, d, ctx := strengthHarness(t)
+	setSettings(t, s, func(settings *Settings) { settings.Timezone = "Pacific/Kiritimati" })
 	e := createStrengthExercise(t, s, ctx, "stack")
-	now := time.Now().UTC().Add(-time.Minute)
-	var rows []assistantwire.StrengthSet
-	for i := range 3 {
-		rows = append(rows, assistantwire.StrengthSet{ID: healthIntakeUUID(fmt.Sprintf("home-chart-%d", i)), ExerciseID: e.ID, At: now, Weight: 40, Reps: 10, Warmup: i == 2})
+	loc := s.h.Location(ctx)
+	y, m, day := time.Now().In(loc).AddDate(0, 0, -1).Date()
+	recordedAt := time.Date(y, m, day, 0, 30, 0, 0, loc)
+	rows := []assistantwire.StrengthSet{
+		{ID: healthIntakeUUID("home-chart-baseline"), ExerciseID: e.ID, At: recordedAt.AddDate(0, 0, -8).UTC(), Weight: 30, Reps: 10},
+		{ID: healthIntakeUUID("home-chart-work"), ExerciseID: e.ID, At: recordedAt.UTC(), Weight: 30, Reps: 10},
+		{ID: healthIntakeUUID("home-chart-record"), ExerciseID: e.ID, At: recordedAt.UTC(), Weight: 40, Reps: 10},
+		{ID: healthIntakeUUID("home-chart-warmup"), ExerciseID: e.ID, At: recordedAt.UTC(), Weight: 50, Reps: 10, Warmup: true},
 	}
 	if _, err := d.HealthStrengthSetAdd(ctx, rows); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := d.HealthStrengthSetUndo(ctx, rows[1].ID); err != nil {
+	before := strengthPageHTTP(t, s, strengthPageState{Page: "strength.home"}, "", nil, 11)
+	if dates := strengthHomeRecordDates(*before.View); len(dates) != 1 || dates[0] != recordedAt.Format("2006-01-02") {
+		t.Fatalf("before undo: expected the new record, got %v", dates)
+	}
+	chart := strengthHomeChartInView(t, *before.View)
+	if !slices.ContainsFunc(chart.Series[0].Points, func(point wire.ChartPoint) bool {
+		return point.Label == recordedAt.Format("01-02") && point.Value == 2
+	}) {
+		t.Fatalf("before undo: expected two working sets on the record date, got %+v", chart.Series[0].Points)
+	}
+	if _, _, err := d.HealthStrengthSetUndo(ctx, rows[2].ID); err != nil {
 		t.Fatal(err)
 	}
 	for _, version := range []int{1, 2, 5, 6, 11} {
@@ -131,6 +233,9 @@ func TestStrengthHomeChartHTTPVersionsAndUndo(t *testing.T) {
 		}
 		if total != 1 {
 			t.Fatalf("v%d counted warm-up or undone set: %g", version, total)
+		}
+		if dates := strengthHomeRecordDates(*res.View); len(dates) != 0 {
+			t.Fatalf("v%d kept an undone record: %v", version, dates)
 		}
 	}
 }

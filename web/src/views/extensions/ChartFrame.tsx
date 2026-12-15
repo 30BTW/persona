@@ -2,7 +2,8 @@
 // apart from ExtensionChart so ViewBody can draw the same frame, with an empty plot of the same height, while the chart's
 // chunk loads (lib/lazy-page.ts): the item is as tall before the chunk arrives as after, and nothing below it moves.
 import type { ReactNode } from "react";
-import { seriesColors } from "../../lib/extension-ui-presentation";
+import { t } from "../../i18n";
+import { pointText, seriesColors } from "../../lib/extension-ui-presentation";
 import type { UIItem } from "../../lib/extension-ui";
 import { cx } from "../../ui/atoms";
 
@@ -17,6 +18,31 @@ export function plotHeight(compact?: boolean): number {
 /** The chart's mark kind: a line chart, or bars (the default). */
 export function chartKind(item: UIItem): "bar" | "line" {
   return item.kind === "line" ? "line" : "bar";
+}
+
+/** Tabular values for assistive technology, shared by both XY renderers. */
+export function ChartSeriesTable({ item, caption }: { item: UIItem; caption?: string }) {
+  const series = item.series ?? [];
+  const columns = series.map((s) => ({ ...s, unit: s.axis === "right" ? item.right_unit : item.unit }));
+  return (
+    <table>
+      {caption && <caption>{caption}</caption>}
+      <thead>
+        <tr>
+          <th scope="col">{item.title || t("extensions-extensionchart.label")}</th>
+          {columns.map((s, k) => <th key={k} scope="col">{s.name || s.unit || t("extensions-extensionchart.value")}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {series[0]?.points.map(({ label }, i) => (
+          <tr key={i}>
+            <th scope="row">{label}</th>
+            {columns.map((s, k) => <td key={k}>{s.points[i] ? pointText(s.points[i], s.unit) : ""}</td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 export function ChartFrame({ item, compact, colors, children }: { item: UIItem; compact?: boolean; colors?: string[]; children: ReactNode }) {

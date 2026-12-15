@@ -239,9 +239,11 @@ func TestStrengthMuscleDiagramContractAndHomeSize(t *testing.T) {
 			}
 			if page == "strength.home" && lang == i18n.En {
 				raw, err := json.Marshal(wire.ActionResult{View: &view})
-				if err != nil || len(raw) > 20*1024 || !strings.Contains(string(raw), "2 sets recorded") ||
-					!strings.Contains(string(raw), "Working sets") {
+				if err != nil || len(raw) > 20*1024 {
 					t.Fatalf("home response: %d B, %v", len(raw), err)
+				}
+				if summary := view.Sections[0].Items[0].Text; !strings.Contains(summary, "All sets: 2 · Working sets: 1 · Warm-up sets: 1") {
+					t.Fatalf("unexpected home summary: %q", summary)
 				}
 				t.Logf("strength.home with front and back diagram: %d B of a 20480 B test limit", len(raw))
 			}

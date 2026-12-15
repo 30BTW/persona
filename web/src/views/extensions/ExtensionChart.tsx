@@ -7,18 +7,19 @@
 // a slice's share) in a small card beside the crosshair, lines listed from the highest value down; the card, the
 // crosshair and the dots glide from label to label (#27942). A finger's tap or sideways drag leaves the read-out where it
 // lifts, until a tap outside the plot. A line far from zero hugs its values instead of starting at zero; its points
-// get dots when they are few enough to tell apart, its latest always. A compact chart (a card) draws no axis text: only the
-// marks and the first / last label. The geometry is in lib/extension-ui.ts, lib/extension-ui-v6.ts and
+// get dots when they are few enough to tell apart, its latest always. A compact chart hides the value axis and
+// usually shows only the first and last labels. A week of daily bars shows dates wherever they fit.
+// The geometry is in lib/extension-ui.ts, lib/extension-ui-v6.ts and
 // lib/extension-chart-shape.ts.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { centerLines, curvePath, dotsFit, readoutOrder, tipTransform, tipWidth } from "../../lib/extension-chart-shape";
+import { barPath, centerLines, curvePath, dotsFit, glide, readoutOrder, tipTransform, tipWidth } from "../../lib/extension-chart-shape";
 import { barSpans, chartExtent, compactNumber, edgeLabels, labelWidth, linear, niceTicks, pointText, valueAxis, seriesColors, sliceColors, stackedShare, thinLabels, type SharePart } from "../../lib/extension-ui-presentation";
 import type { ChartPoint, UIItem } from "../../lib/extension-ui";
 import { arcPath, areaBands, candleColors, candleExtent, candleOf, shareText, slices } from "../../lib/extension-ui-v6";
 import { t } from "../../i18n";
-import { cx, EASE } from "../../ui/atoms";
-import { ChartFrame, LABEL_H, plotHeight } from "./ChartFrame";
-import { GLIDE_MS, reducedMotion, useTween } from "../../ui/motion";
+import { cx } from "../../ui/atoms";
+import { ChartFrame, ChartSeriesTable, LABEL_H, plotHeight } from "./ChartFrame";
+import { useTween } from "../../ui/motion";
 import { useWidth } from "../../lib/use-width";
 import { dragAxis } from "../../lib/drawer";
 import { isV17Chart } from "../../lib/extension-chart-v17";
@@ -29,21 +30,6 @@ const TOP = 6;
 const VOL_GAP = 6; // between a candlestick's prices and its volume
 
 type XYKind = "bar" | "line" | "area" | "candlestick";
-
-/** The read-out's parts move to the hovered label with a short ease out; at once with reduced motion. Mounted on the
- *  first hover, they start in place. */
-const glide = (transform: string): React.CSSProperties => ({ transform, transition: reducedMotion() ? undefined : `transform ${GLIDE_MS}ms ${EASE}` });
-
-/** A bar from its base to its end, the free end rounded (square at the base). */
-function barPath(x: number, w: number, base: number, end: number, r: number, round: boolean): string {
-  const h = Math.abs(end - base);
-  const rr = round ? Math.min(r, w / 2, h) : 0;
-  if (end <= base) {
-    // grows up
-    return `M${x},${base}V${end + rr}Q${x},${end} ${x + rr},${end}H${x + w - rr}Q${x + w},${end} ${x + w},${end + rr}V${base}Z`;
-  }
-  return `M${x},${base}V${end - rr}Q${x},${end} ${x + rr},${end}H${x + w - rr}Q${x + w},${end} ${x + w},${end - rr}V${base}Z`;
-}
 
 const KIND_NAME: Record<string, () => string> = {
   bar: () => t("extensions-extensionchart.kind_bar"),
@@ -101,7 +87,7 @@ function ShareChart({ item, compact, shares }: { item: UIItem; compact?: boolean
         </div>
         {/* the same numbers as a table, for screen readers */}
         <div className="sr-only">
-          <SeriesTable item={item} />
+          <ChartSeriesTable item={item} />
         </div>
       </div>
     </ChartFrame>
@@ -116,6 +102,7 @@ function XYChart({ item, compact }: { item: UIItem; compact?: boolean }) {
   const stacked = (kind === "bar" || kind === "area") && !!item.stacked && series.length > 1;
   const labels = useMemo(() => (series[0]?.points ?? []).map((p) => p.label), [series]);
   const n = labels.length;
+  const compactWeek = compact === true && kind === "bar" && series.length === 1 && n === 7 && labels.every((label) => /^\d{2}-\d{2}$/.test(label));
   const colors = useMemo(() => seriesColors(series), [series]);
   const candles = candleColors(item.rising);
   const [box, width] = useWidth<HTMLDivElement>();
@@ -127,13 +114,13 @@ function XYChart({ item, compact }: { item: UIItem; compact?: boolean }) {
   // not tweened.
   const values = useMemo(() => series.flatMap((s) => s.points.map((p) => p.value)), [series]);
   const shape = `${kind}${stacked ? "+" : ""}\n${series.map((s) => s.points.length).join(",")}\n${labels.join("\n")}`;
-  // called for every kind, as the chart stays mounted when its kind changes; a candlestick jumps to its new numbers
-  const tween = useTween(values, shape, { jump: kind === "candlestick" ? () => true : undefined });
+  // A compact week redraws with its current counts. Old bars on the new scale can overflow the plot after an undo.
+  const tween = useTween(values, shape, { jump: () => kind === "candlestick" || compactWeek });
   const marks = useMemo(() => {
-    if (!tween || tween.length !== values.length) return series;
+    if (!tween) return series;
     let at = 0;
     return series.map((s) => ({ ...s, points: s.points.map((p) => ({ ...p, value: tween[at++] })) }));
-  }, [series, tween, values]);
+  }, [series, tween]);
 
   const banded = kind === "bar" || kind === "candlestick";
   const volume = kind === "candlestick" && n > 0 && (series[0]?.points ?? []).every((p) => typeof p.volume === "number");
@@ -162,7 +149,10 @@ function XYChart({ item, compact }: { item: UIItem; compact?: boolean }) {
     () => labels.map((_, i) => (banded ? band * (i + 0.5) : n === 1 ? plotW / 2 : pad + (i * (plotW - 2 * pad)) / (n - 1))),
     [labels, banded, band, n, plotW, pad],
   );
-  const shown = useMemo(() => (plotW > 0 ? (compact ? edgeLabels(labels, plotW, FONT) : thinLabels(labels, xs, plotW, FONT)) : []), [compact, labels, xs, plotW]);
+  const shown = useMemo(() => {
+    if (plotW <= 0) return [];
+    return compact && !compactWeek ? edgeLabels(labels, plotW, FONT) : thinLabels(labels, xs, plotW, FONT);
+  }, [compact, compactWeek, labels, xs, plotW]);
 
   // bars: a group's width, each bar at most 24px (compact 16px), 2px apart; a candle at most 12px
   const m = stacked ? 1 : series.length;
@@ -442,38 +432,9 @@ function XYChart({ item, compact }: { item: UIItem; compact?: boolean }) {
         {width === 0 && <div style={{ height: totalH }} />}
         {hover !== null && width > 0 && (kind === "candlestick" ? <CandleTip item={item} at={hover} x={xs[hover]} plotW={plotW} /> : <Tip item={item} at={hover} x={xs[hover]} plotW={plotW} colors={colors} kind={kind} stacked={stacked} />)}
         {/* the same numbers as a table, for screen readers (in a div: a table grows past sr-only's 1px) */}
-        <div className="sr-only">{kind === "candlestick" ? <CandleTable item={item} /> : <SeriesTable item={item} />}</div>
+        <div className="sr-only">{kind === "candlestick" ? <CandleTable item={item} /> : <ChartSeriesTable item={item} />}</div>
       </div>
     </ChartFrame>
-  );
-}
-
-function SeriesTable({ item }: { item: UIItem }) {
-  const series = item.series ?? [];
-  const labels = (series[0]?.points ?? []).map((p) => p.label);
-  return (
-    <table>
-      <thead>
-        <tr>
-          <th scope="col">{item.title || t("extensions-extensionchart.label")}</th>
-          {series.map((s, k) => (
-            <th key={k} scope="col">
-              {s.name || item.unit || t("extensions-extensionchart.value")}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {labels.map((l, i) => (
-          <tr key={i}>
-            <th scope="row">{l}</th>
-            {series.map((s, k) => (
-              <td key={k}>{s.points[i] ? pointText(s.points[i], item.unit) : ""}</td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }
 

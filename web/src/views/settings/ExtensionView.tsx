@@ -42,7 +42,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { PageBoundary } from "../PageBoundary";
 import { sendDraft } from "../../lib/drafts";
 import { feedCacheScope } from "../../lib/feed-cache";
-import { defaultKnown, defaultManager, messageManager, otherManager, useKnownDefault, useLinkManager } from "../../lib/manager-choice";
+import { confirmedDefaultManager, defaultKnown, defaultManager, messageManager, otherManager, useKnownDefault, useLinkManager } from "../../lib/manager-choice";
 import { clearKeptState, keepView, NATIVE_UI_VERSION, readKeptState, readKeptView } from "../../lib/extension-view-cache";
 import type { UIRowControl } from "../../lib/extension-ui-v6";
 import { ExtensionSetupNotice } from "./ExtensionSetupNotice";
@@ -483,7 +483,7 @@ export function LegacyExtensionUI({
   const selection = useRef(0);
   const targetKeyRef = useRef(targetKey);
   targetKeyRef.current = targetKey;
-  const [shownView, setShownView] = useState<{ key: string; view: UIView; manager?: string } | null>(null);
+  const [shownView, setShownView] = useState<{ key: string; view: UIView; manager?: string; cacheManager?: string } | null>(null);
   const shown = shownView?.key === targetKey ? shownView : null;
   const view = shown?.view ?? null;
   const viewNow = useRef(view);
@@ -507,6 +507,7 @@ export function LegacyExtensionUI({
   const nextSheetId = useRef(0);
   const [sheet, setSheet] = useState<{ id: number; ui: string; state?: string; title?: string; drawnTitle?: string } | null>(null);
   const viewManager = shown ? shown.manager : manager;
+  const cacheManager = shown?.cacheManager ?? viewManager;
   const linkManager = linkOwner ?? viewManager;
   const patchItems = (items: UIItem[]) => {
     setShownView((cur) => cur?.key === targetKey ? { ...cur, view: patchView(cur.view, items) } : cur);
@@ -605,6 +606,7 @@ export function LegacyExtensionUI({
     expectedId = stackRef.current.at(-1)?.id,
     expectedVisit = visitRef.current,
     expectedTarget = targetKeyRef.current,
+    cacheOwner?: string,
   ) => {
     const current = stackRef.current;
     const lastIdx = current.length - 1;
@@ -614,7 +616,7 @@ export function LegacyExtensionUI({
     setShownView((cur) => {
       const previous = keep && cur?.key === expectedTarget ? cur.view : null;
       const view = previous?.no_cache && !v.no_cache ? v : keepLoaded(previous, v);
-      return { key: expectedTarget, manager, view };
+      return { key: expectedTarget, manager, view, cacheManager: cacheOwner };
     });
     const before = keep ? viewNow.current : null;
     setEdits((old) => refreshedEdits(before, v, old));
@@ -650,14 +652,15 @@ export function LegacyExtensionUI({
     const expectedId = top.id;
     const expectedVisit = visitRef.current;
     const expectedTarget = targetKey;
-    // The reserved Health intake is the health space's own page (`?space=health`): it never takes the roster's
-    // default manager, whose header the hub would refuse (lib/extension-ui.ts leaves the request unstamped too).
-    const drawManager = extension === HEALTH_INTAKE_UI ? undefined : manager ?? (defaultKnown() ? defaultManager() : undefined);
+    // Health requests go to the default manager without a header. Its confirmed owner is only for the view cache.
+    const health = extension === HEALTH_INTAKE_UI;
+    const cacheOwner = health ? confirmedDefaultManager() : undefined;
+    const drawManager = health ? undefined : manager ?? (defaultKnown() ? defaultManager() : undefined);
     inFlightRef.current = true;
     setLoading(true);
     renderUI(extension, top.ui, context, stateRef.current, drawManager, client)
       .then((v) => mine === asked.current && isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)
-        && show(v, drawManager, keep === true, expectedKey, expectedId, expectedVisit, expectedTarget))
+        && show(v, drawManager, keep === true, expectedKey, expectedId, expectedVisit, expectedTarget, cacheOwner))
       .catch((e) => {
         if (mine !== asked.current || !isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) return;
         if (
@@ -732,12 +735,12 @@ export function LegacyExtensionUI({
   useEffect(() => {
     if (!view || !onView) return;
     if (view.no_cache) {
-      onView(view, UI_VERSION, viewManager, top.ui);
+      onView(view, UI_VERSION, cacheManager, top.ui);
     } else if (depth === 1) {
       const unchanged = Object.entries(fieldValues(view)).every(([name, value]) => (valuesNow.current[name] ?? value) === value);
-      if (unchanged) onView(view, UI_VERSION, viewManager);
+      if (unchanged) onView(view, UI_VERSION, cacheManager);
     }
-  }, [view, depth, top.ui, onView, viewManager]);
+  }, [view, depth, top.ui, onView, cacheManager]);
   useRefresh(active && !busy ? refreshDelay(view) : 0, drawnAt, () => {
     if (!busy && !inFlightRef.current) load(true);
   });
