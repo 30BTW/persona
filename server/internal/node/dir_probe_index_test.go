@@ -75,7 +75,7 @@ func TestClaudeDirWalksSkipBlockedConfigDirAndKeepHealthy(t *testing.T) {
 	}
 
 	n := &Node{home: home, dir: filepath.Join(home, ".persona"), cdirs: newClaudeDirs()}
-	n.cdirs.scan = func() map[int]procEnv { return nil }
+	n.cdirs.scan = func() map[int]procEnv { time.Sleep(dirProbeListWait); return nil } // sleep-ok: a process scan longer than the probe budget must not hide healthy directories
 	n.cdirs.scanChecked = func() (map[int]procEnv, bool) { return nil, true }
 	n.cdirs.mu.Lock()
 	n.cdirs.known = []string{blockedClaude}
