@@ -928,7 +928,7 @@ func (cr *compiledCommandGateRule) matchesAllow(req commandGateRuleRequest, effe
 		if isDevNullRedir(rd.target) {
 			continue
 		}
-		resolved := resolveExplicitFilePathWithHome(rd.target, req.cwd, req.home)
+		resolved := shellcmd.ShellPath(rd.target, resolveExplicitFilePathWithHome(rd.target, req.cwd, req.home))
 		if resolved == "" || isSensitiveAllowRedirTarget(rd.target, resolved, req) {
 			return false
 		}
@@ -1286,7 +1286,7 @@ func pathGlobMatchesAllow(pattern string, req commandGateRuleRequest, inv custom
 		if isDevNullRedir(rd.target) {
 			continue
 		}
-		resolved := resolveExplicitFilePathWithHome(rd.target, req.cwd, req.home)
+		resolved := shellcmd.ShellPath(rd.target, resolveExplicitFilePathWithHome(rd.target, req.cwd, req.home))
 		if resolved == "" || !strictPathMatchesGlob(pattern, resolved) || isSensitiveAllowRedirTarget(rd.target, resolved, req) {
 			return false
 		}
@@ -1346,7 +1346,7 @@ func pathGlobMatchesTightening(pattern string, req commandGateRuleRequest, inv c
 	// Inspect every file redirection target (literal, relative, symlinked, dangling symlink, or dynamic).
 	for _, rd := range inv.redirs {
 		if !rd.tightDynamic {
-			if candidate := resolveExplicitFilePath(rd.tightTarget, req.cwd); candidate != "" && loosePathMatchesGlob(pattern, candidate) {
+			if candidate := shellcmd.ShellPath(rd.tightTarget, resolveExplicitFilePath(rd.tightTarget, req.cwd)); candidate != "" && loosePathMatchesGlob(pattern, candidate) {
 				return criterionExact
 			}
 			continue
@@ -1354,7 +1354,7 @@ func pathGlobMatchesTightening(pattern string, req commandGateRuleRequest, inv c
 		// Dynamic redirection target: if static prefix itself already enters pattern (e.g. `/prod/"$FILE"`),
 		// treat as exact match; otherwise conservatively require confirmation so `"$OUT"` never silently bypasses.
 		if rd.tightStaticPrefix != "" {
-			if prefCand := resolveExplicitFilePath(rd.tightStaticPrefix, req.cwd); prefCand != "" {
+			if prefCand := shellcmd.ShellPath(rd.tightStaticPrefix, resolveExplicitFilePath(rd.tightStaticPrefix, req.cwd)); prefCand != "" {
 				if loosePathMatchesGlob(pattern, prefCand) || loosePathMatchesGlob(pattern, filepath.Join(prefCand, "__dynamic__")) {
 					return criterionExact
 				}
@@ -1543,11 +1543,11 @@ func allowScriptPathOf(call customRuleInvocation, cwd string) string {
 }
 
 func isDevNullRedir(rawTarget string) bool {
-	if rawTarget == "" || filepath.Clean(rawTarget) != "/dev/null" {
+	if !shellcmd.IsDevNull(rawTarget) { // a POSIX path on every host (#32708)
 		return false
 	}
-	resolved, ok := resolvePathWithDanglingSymlinks("/dev/null")
-	return ok && (resolved == "" || resolved == "/dev/null")
+	resolved, ok := resolvePathWithDanglingSymlinks("/dev/null") // no volume (Windows): Git Bash's NUL, whatever \dev\null is
+	return !filepath.IsAbs(rawTarget) || ok && (resolved == "" || resolved == "/dev/null")
 }
 
 func isSensitiveAllowRedirTarget(rawTarget, cleanTarget string, req commandGateRuleRequest) bool {

@@ -893,7 +893,7 @@ func safeRedirect(r string) bool {
 			continue
 		}
 		t = strings.TrimLeft(t, "0123456789&>")
-		t = filepath.Clean(t)
+		t = shellcmd.CleanPath(t) // a POSIX path on every host: filepath.Clean reads /dev/null as \dev\null on Windows
 		if t == "/dev/null" || strings.HasPrefix(t, "/tmp/") {
 			continue
 		}

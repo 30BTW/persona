@@ -540,6 +540,14 @@ func TestCommandGateRulesASTAntiBypass(t *testing.T) {
 		broadGlobRules := []proto.CommandGateRule{
 			{Name: "allow-broad", Executable: "git", PathGlob: filepath.ToSlash(base) + "/**", Action: proto.CommandGateActionAllow},
 		}
+		// A target from / is a POSIX path on every host, not one under cwd (#32708); /dev/null stays a discard.
+		for target, want := range map[string]bool{"/etc/profile": false, "/dev/stderr": false, "/work/out.log": false, "/dev/null": true, "/dev//null": true} {
+			got, ok := matchCommandGateRules(broadGlobRules, commandGateRuleRequest{rawCommand: "git status > " + target, cwd: allowedDir, home: home,
+				permissionMode: proto.ModeDefault, allowEligible: true})
+			if ok != want {
+				t.Fatalf("path_glob allow of a write to %q: got (%+v, %v), want match %v", target, got, ok, want)
+			}
+		}
 		if got, ok := matchCommandGateRules(broadGlobRules, commandGateRuleRequest{
 			rawCommand:     "git status > " + filepath.Join(allowedDir, "ok.log"),
 			cwd:            allowedDir,
@@ -729,6 +737,11 @@ func TestCommandGateRulesASTAntiBypass(t *testing.T) {
 		rules := []proto.CommandGateRule{
 			{Name: "deny-prod-glob", PathGlob: "/prod/**", Action: proto.CommandGateActionDeny},
 			{Name: "deny-force-re", Regex: `--force\b`, Action: proto.CommandGateActionDeny},
+		}
+		for _, cmd := range []string{"echo x > /prod/app.yaml", `echo x >> /prod//"$F"`} { // parsed: a POSIX path on every host (#32708)
+			if got, ok := matchCommandGateRules(rules, commandGateRuleRequest{rawCommand: cmd, cwd: "/tmp", permissionMode: proto.ModeBypass}); !ok || got.rule.Name != "deny-prod-glob" {
+				t.Fatalf("expected path_glob deny on %q, got (%+v, %v)", cmd, got, ok)
+			}
 		}
 		if got, ok := matchCommandGateRules(rules, commandGateRuleRequest{
 			rawCommand:     `if then; deploy /prod/app.yaml "unclosed`,
