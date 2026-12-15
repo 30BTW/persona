@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/devicecontrol"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/jobrunner"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -309,6 +310,10 @@ type Manager struct {
 
 	// schedules is the extension job arm/pause loop (#13402, schedules.go); created in New and started from Run.
 	schedules *scheduler
+	// jobRunner dispatches due pending storage queue jobs for queues that
+	// explicitly opt in with dispatch: true (extension_jobrunner.go). It stays
+	// disabled by default until explicitly enabled.
+	jobRunner *jobrunner.Runner
 
 	reportMu            sync.Mutex
 	reportSent          []byte
@@ -369,6 +374,7 @@ func New(opts Options) *Manager {
 	h.started = make(chan struct{})
 	h.stopped = make(chan struct{})
 	h.schedules = newScheduler(h)
+	h.jobRunner = h.newJobRunner()
 	h.extTokens.dropped = h.tellHubDropped
 	h.droppedWait = time.Second
 	h.avatars = newAvatars(cfg.dir, h.avatarDoH, opts.Logf)
