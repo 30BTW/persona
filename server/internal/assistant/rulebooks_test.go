@@ -47,7 +47,7 @@ func TestRulebookWriteWithdrawAndRead(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	h := &entriesHub{fakeHub: e.f}
+	h := &entriesHub{Hub: e.f}
 	e.s.hub = h
 	agent := assistantwire.WithEntriesWriter(ctx, "example-extension", false)
 	owner := assistantwire.WithEntriesWriter(ctx, "example-extension", true)
@@ -197,7 +197,7 @@ func TestRulebookWriteStrictUnknownFields(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	e.s.hub = &entriesHub{fakeHub: e.f}
+	e.s.hub = &entriesHub{Hub: e.f}
 	agent := assistantwire.WithEntriesWriter(ctx, "example-extension", false)
 	const method = assistantwire.MethodAssistantEntriesWrite
 
@@ -248,7 +248,7 @@ func TestFactbookRPCWiring(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	h := &entriesHub{fakeHub: e.f}
+	h := &entriesHub{Hub: e.f}
 	e.s.hub = h
 	agent := assistantwire.WithEntriesWriter(ctx, "example-extension", false)
 

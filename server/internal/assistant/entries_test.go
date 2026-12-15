@@ -23,7 +23,7 @@ import (
 )
 
 type entriesHub struct {
-	*fakeHub
+	Hub
 	events []assistantwire.AssistantEntriesChanged
 }
 
@@ -61,7 +61,7 @@ func TestEntriesHTTPRPCAndWrongEvent(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &httpOut); err != nil || w.Code != 200 || !reflect.DeepEqual(rpcOut, httpOut) {
 		t.Fatalf("HTTP != RPC: %d %s / %+v %v", w.Code, w.Body.String(), rpcOut, err)
 	}
-	h := &entriesHub{fakeHub: e.f}
+	h := &entriesHub{Hub: e.f}
 	e.s.hub = h
 	status, _ := serveJSON(t, e.s, "POST", "/api/v1/assistant/entries/entry-example/wrong", "", "")
 	if status != 200 || len(h.events) != 1 || h.events[0].ID != string(fixture.ID) || h.events[0].Status != "wrong" {
@@ -290,7 +290,7 @@ func TestEntriesAskUserAnswerIsQueryableAndModelQuotesStayInferred(t *testing.T)
 }
 
 type entriesAccessHub struct {
-	*fakeHub
+	Hub
 	allowed, personal bool
 }
 
@@ -305,7 +305,7 @@ func TestEntriesHTTPPersonalGrantRevocationAndCategories(t *testing.T) {
 	database := todoTestDB(t)
 	e := newTodoEnv(t, database)
 	ctx := context.Background()
-	h := &entriesAccessHub{fakeHub: e.f, allowed: true, personal: true}
+	h := &entriesAccessHub{Hub: e.f, allowed: true, personal: true}
 	e.s.hub = h
 	e.s.entriesDial = func(context.Context, any) ([]byte, error) {
 		return []byte(`{"ok":true,"machine_id":"a-different-computer"}`), nil
@@ -376,7 +376,7 @@ func TestEntriesExtensionCategoryFilteringPaginationAndUnknowns(t *testing.T) {
 	database := todoTestDB(t)
 	e := newTodoEnv(t, database)
 	ctx := context.Background()
-	h := &entriesAccessHub{fakeHub: e.f, allowed: true, personal: true}
+	h := &entriesAccessHub{Hub: e.f, allowed: true, personal: true}
 	e.s.hub = h
 	e.s.entriesDial = func(context.Context, any) ([]byte, error) {
 		return []byte(`{"ok":true,"machine_id":"a-different-computer"}`), nil
