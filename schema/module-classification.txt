@@ -604,6 +604,7 @@ go server/internal/extmgr/jobrunner core
 go server/internal/extmgr/mailhost core
 go server/internal/extmgr/nodecallback core
 go server/internal/extmgr/storage core
+go server/internal/extmgr/xcall core
 go server/internal/extwire core
 go server/internal/githubwire core
 go server/internal/imessagewire core
