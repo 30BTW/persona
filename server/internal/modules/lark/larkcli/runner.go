@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/lark/formats"
 	"github.com/nwverse/persona/server/extensions/lark/larkauth"
 	cli "github.com/nwverse/persona/server/extensions/lark/larkcli"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -586,16 +587,7 @@ const (
 // ("ou_" followed by 1..125 ASCII letters, digits, underscores, or hyphens,
 // with no leading or trailing whitespace).
 func ValidOpenID(id string) bool {
-	if !strings.HasPrefix(id, "ou_") || len(id) < 4 || len(id) > 128 || strings.TrimSpace(id) != id {
-		return false
-	}
-	for i := 3; i < len(id); i++ {
-		ch := id[i]
-		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-') {
-			return false
-		}
-	}
-	return true
+	return formats.ValidOpenID(id)
 }
 
 // ListChatMembersAs reads the member roster (`users[]` and `bots[]`) of an
@@ -1295,21 +1287,6 @@ func (r *Runner) SearchLimit(ctx context.Context, kind, query string, limit int)
 		args = append(args, "--page-size", fmt.Sprint(limit))
 	}
 	return r.rawSearch(ctx, args)
-}
-
-// marshalTextMessageContent encodes a Lark text message body as JSON so
-// SendTextAs and ReplyTextAs pass --msg-type text --content '{"text":...}'
-// instead of --text <value>. Real lark-cli treats a --text value starting with
-// "@" as a local file path (@file) and "-" as stdin, which both crashes on
-// leading plain-text @mentions and risks local file disclosure.
-func marshalTextMessageContent(text string) (string, error) {
-	b, err := json.Marshal(struct {
-		Text string `json:"text"`
-	}{Text: text})
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
 }
 
 // SendText sends a message as the bot identity. Structured Markdown renders as

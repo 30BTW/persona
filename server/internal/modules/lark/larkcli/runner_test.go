@@ -2,6 +2,7 @@ package larkcli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -171,13 +172,11 @@ func TestSendAndReplyTextAsAvoidAtFileAndStdinInjection(t *testing.T) {
 		"-",
 		`<at user_id="ou_synthetic_1">Alice &amp; Bob</at> hi`,
 	} {
-		wantContent, err := marshalTextMessageContent(text)
+		wantJSON, err := json.Marshal(map[string]string{"text": text})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(wantContent, `{"text":`) {
-			t.Fatalf("content %q must start with JSON object", wantContent)
-		}
+		wantContent := string(wantJSON)
 		if _, err := r.SendTextAs(context.Background(), "bot", "oc_example_dm", text, "send-safe-"+strconv.Itoa(i)); err != nil {
 			t.Fatalf("SendTextAs(%q) err = %v", text, err)
 		}
