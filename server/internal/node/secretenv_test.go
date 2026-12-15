@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -32,11 +33,22 @@ func handoffTestNode() *Node {
 	return n
 }
 
+// skipWhereStagingIsRefused skips the calling test when err is the node's refusal of every hand-off on Windows
+// (secretStageCall: personad launch stays alive as claude's parent there and would hold the values), as the secret.run
+// tests skip there. Any other error is left to the caller; TestSecretStageRefusesOnlyWindows checks the refusal.
+func skipWhereStagingIsRefused(t *testing.T, err error) {
+	t.Helper()
+	if runtime.GOOS == "windows" && strings.Contains(err.Error(), "not handed to Agents on Windows") {
+		t.Skip("secret.stage refuses Windows: hand-offs are not given to Agents there yet")
+	}
+}
+
 // stageForTest does what the manager does: a check for a key, then the values sealed to it.
 func stageForTest(t *testing.T, n *Node, env ...proto.SecretEnvVar) (proto.SecretStageResult, error) {
 	t.Helper()
 	out, err := n.secretStageCall(json.RawMessage(`{"check":true}`))
 	if err != nil {
+		skipWhereStagingIsRefused(t, err)
 		t.Fatalf("check: %v", err)
 	}
 	k := out.(proto.SecretStageResult)
@@ -608,6 +620,25 @@ func TestSecretStageNeedsAResidentNode(t *testing.T) {
 	n.keeper = nil
 	if _, err := n.secretStageCall(json.RawMessage(`{"check":true}`)); err == nil || !strings.Contains(err.Error(), "resident") {
 		t.Fatalf("one connection's node: %v", err)
+	}
+}
+
+// A resident node refuses hand-offs on Windows, Agent starts and fills alike (personad launch would hold the values
+// there); anywhere else it answers a check with a key. The tests that stage one skip on Windows
+// (skipWhereStagingIsRefused).
+func TestSecretStageRefusesOnlyWindows(t *testing.T) {
+	n := handoffTestNode()
+	for _, params := range []string{`{"check":true}`, `{"check":true,"fill":true}`} {
+		out, err := n.secretStageCall(json.RawMessage(params))
+		if runtime.GOOS == "windows" {
+			if err == nil || !strings.Contains(err.Error(), "not handed to Agents on Windows") {
+				t.Errorf("%s on Windows: %+v, %v; want the refusal", params, out, err)
+			}
+			continue
+		}
+		if k, ok := out.(proto.SecretStageResult); err != nil || !ok || k.Key == "" || k.KeyID == "" {
+			t.Errorf("%s: %+v, %v; want a key", params, out, err)
+		}
 	}
 }
 

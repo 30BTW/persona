@@ -63,6 +63,7 @@ func stageFillForTest(t *testing.T, n *Node, values ...string) (proto.SecretStag
 	t.Helper()
 	out, err := n.secretStageCall(json.RawMessage(`{"check":true,"fill":true}`))
 	if err != nil {
+		skipWhereStagingIsRefused(t, err)
 		t.Fatalf("check: %v", err)
 	}
 	k := out.(proto.SecretStageResult)
