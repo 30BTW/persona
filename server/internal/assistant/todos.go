@@ -1495,8 +1495,8 @@ func (s *Service) todoRoutes() {
 			Responsible           json.RawMessage         `json:"responsible"`
 			todoPlanIn
 		}
-		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
+		if err := decodeLargeBody(w, r, &in, proto.MessageBodyLimit); err != nil {
+			writeBodyErr(w, err, err)
 			return
 		}
 		images, imageStatus, err := parseTodoImages(in.Images)
