@@ -197,3 +197,20 @@ func TestListRowsAreEncodedOnlyForANewGeneration(t *testing.T) {
 		t.Fatalf("rows encoded %d times after a new generation", calls)
 	}
 }
+
+func TestRunningOf(t *testing.T) {
+	var tl Teller
+	if got := tl.RunningOf("main-chat"); got != nil {
+		t.Fatalf("before first round: %+v, want nil", got)
+	}
+	r, _ := fixtureRound(t, "steps_fold_under_their_parent")
+	tl.run(r)
+	if got := tl.RunningOf(""); got != nil {
+		t.Fatalf("empty conversation: %+v, want nil", got)
+	}
+	got := tl.RunningOf("main-chat")
+	want, ok := tl.Of("main-chat")
+	if !ok || got == nil || got.N != want.Entries.Running.N || len(got.Rows) != len(want.Entries.Running.Rows) {
+		t.Fatalf("RunningOf(main-chat) = %+v, want %+v", got, want.Entries.Running)
+	}
+}

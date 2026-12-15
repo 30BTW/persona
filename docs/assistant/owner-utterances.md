@@ -488,22 +488,24 @@ reads supervision's conclusions (`todo_get`) and does not review acceptance agai
 - **The card** ("While you were away", or "How your matters stand" when asked for; key `view_progress_<run>`) is drawn
   by code from what is stored, in this order: a status line; waiting for your decision; your messages with no answer;
   done, waiting for you to look; in progress; new tasks (each under a New task badge) and unsure sorting. A task's row
-  goes where its **to-do view** puts it (#23246; the host's `TaskViews`, the views the To-dos list has now, with the
-  to-dos they read), so the card counts the tasks the list and the main chat's chips count: waiting for your decision
-  while the view's section is `needs_you` (a quiet task left out, as the list's counts leave it out); in progress while
-  it is `working` or `waiting` (the counts' `in_progress`); done while its phase is `ready` (finished, nobody ticked it);
-  anywhere else (not started, put off, can wait) the task has no row but on the confirm page. The run's words stay as
-  each row's line. Under waiting for your decision come the run's decisions on those tasks (each row the question
-  itself with its options under it, opening its conversation), the lines an Agent waits on the owner for, and a row for
-  a task neither speaks for; a decision or line on a task that no longer needs the owner is handled and leaves the
-  card. In progress has one line a task, a stuck one (the run's word) under a Stuck badge in the caution tone. At most 5
-  rows a section, the rest on a page of their own. Each section has its icon and named color (blue your call, orange no
-  answer, green done, gray in progress, purple to sort), and the card carries its counts (`View.counts`, #23000): Your
-  call (by task), No reply, Done and To sort, each with its section's color and only when not zero, in the owner's
-  language. In progress is not counted: it asks nothing of the owner, and the main chat's chips count it with the
-  To-dos list's rule (#23240). The card's one entry number (`View.entry_count`, #25535) is what only it lists for the
-  owner's own hand, No reply plus To sort: the main chat's Summary capsule shows it (Your call is counted under Needs
-  you already, Done under the finished entries).
+  goes where its **to-do view** and the **main chat tray** put it (#23246, #23240, #25810 D6; the host's `TaskViews`,
+  which returns the views the To-dos list has now and the main chat tray's `running` entry), so the card matches the
+  To-dos list and the main chat's chips: waiting for your decision while the view's section is `needs_you` (a quiet task
+  left out, as the list's counts leave it out); in progress while the main chat tray's `running` entry counts the task's
+  group (one row per counted root, excluding parked, Persona reviewing, shelved and uncounted not-started tasks; falling
+  back to `working` or `waiting` before the manager's first tray round); done while its phase is `ready` (finished,
+  nobody ticked it); anywhere else (not started, put off, can wait, parked, under review, shelved) the task has no row
+  but on the confirm page. The run's words stay as each row's line. Under waiting for your decision come the run's
+  decisions on those tasks (each row the question itself with its options under it, opening its conversation), the lines
+  an Agent waits on the owner for, and a row for a task neither speaks for; a decision or line on a task that no longer
+  needs the owner is handled and leaves the card. In progress has one line a task group, a stuck one (the run's word)
+  under a Stuck badge in the caution tone. At most 5 rows a section, the rest on a page of their own. Each section has
+  its icon and named color (blue your call, orange no answer, green done, gray in progress, purple to sort), and the
+  card carries its counts (`View.counts`, #23000): Your call (by task), No reply, Done and To sort, each with its
+  section's color and only when not zero, in the owner's language. In progress is not in `View.counts`: it asks nothing
+  of the owner, and its rows follow the main chat tray's `running` entry (#23240, #25810 D6). The card's one entry
+  number (`View.entry_count`, #25535) is what only it lists for the owner's own hand, No reply plus To sort: the main
+  chat's Summary capsule shows it (Your call is counted under Needs you already, Done under the finished entries).
 - **Whether it still needs the owner's look** (`View.needs_look`, #23246) is the hub's, one answer on every device: true
   while a counted row (Your call, No reply, Done, To sort) is on the card that was not on it when an app of theirs last
   opened it, false once one does or when no counted row is left. A row is known by its section, words and link (a row

@@ -102,6 +102,19 @@ func (t *Teller) Of(conversation wireids.ConversationID) (assistantwire.Conversa
 	return assistantwire.ConversationTray{Epoch: t.epoch, Entries: empty}, true
 }
 
+// RunningOf returns conversation's last sorted In progress tray entry, or nil when conversation is empty or before a
+// round has sorted the trays (#23240, #25810 D6).
+func (t *Teller) RunningOf(conversation string) *assistantwire.ConversationTrayEntry {
+	if conversation == "" {
+		return nil
+	}
+	tr, ok := t.Of(wireids.ConversationID(conversation))
+	if !ok {
+		return nil
+	}
+	return tr.Entries.Running
+}
+
 // liveFor is how long after it closed a to-do still keeps its conversation's tray sorted: Finished lists it for a day.
 const liveFor = 25 * time.Hour
 

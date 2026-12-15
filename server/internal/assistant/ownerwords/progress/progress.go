@@ -72,8 +72,9 @@ type Host interface {
 	// false: a sort's close undone).
 	SetTaskDone(ctx context.Context, id string, done bool) error
 	// TaskViews are the to-do views of the tasks ids as the To-dos list has them now, by id (none for a task that is
-	// gone): the card places its task rows by them (#23246).
-	TaskViews(ctx context.Context, ids map[string]bool) (map[string]assistantwire.TodoSummary, error)
+	// gone), and the main chat tray's In progress entry (nil before the manager's first tray round): the card places its
+	// task rows by them (#23246, #23240, #25810 D6).
+	TaskViews(ctx context.Context, ids map[string]bool) (map[string]assistantwire.TodoSummary, *assistantwire.ConversationTrayEntry, error)
 	// AwaySetting is the module's stored setting the away threshold is read from, JSON; nil when never set.
 	AwaySetting(ctx context.Context) []byte
 	// HandToMain sends text to the main chat as the owner's request, once per key (a second call with the same key

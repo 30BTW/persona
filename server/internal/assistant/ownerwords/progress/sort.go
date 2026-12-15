@@ -758,7 +758,8 @@ func (p *Progress) undo(ctx context.Context, conversation, key, id string) error
 	gone := []sortEntry{e}
 	if e.Do == string(modapi.OwnerWordsSortCreate) {
 		views, err := withTimeout(ctx, func(ctx context.Context) (map[string]assistantwire.TodoSummary, error) {
-			return p.host.TaskViews(ctx, map[string]bool{e.Task: true})
+			v, _, err := p.host.TaskViews(ctx, map[string]bool{e.Task: true})
+			return v, err
 		})
 		if err != nil {
 			return err
