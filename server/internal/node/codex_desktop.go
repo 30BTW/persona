@@ -150,6 +150,25 @@ func (c *codexDesktop) request(method string, params any, target string) (codexD
 	}
 }
 
+// A desktop follower can only start a turn. Starting over a live turn can
+// deliver twice, so wait for the App's own turn record after its interrupt.
+func (n *Node) sendCodexDesktopFollowup(ctx context.Context, id string, src codexSource, text string, images []proto.Image, steer bool) error {
+	if steer && !n.steerBlocked(id) {
+		if working, _ := n.codexDesktopTurnState(ctx, src); working {
+			err := interruptForSteer(ctx, func(ctx context.Context) (bool, error) {
+				return false, n.interruptCodexDesktop(ctx, src)
+			}, func(ctx context.Context) bool {
+				busy, mark := n.codexDesktopTurnState(ctx, src)
+				return !busy && mark != ""
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return n.sendCodexDesktop(ctx, src, text, images)
+}
+
 // sendCodexDesktop runs a turn in a thread the Codex App has loaded.
 func (n *Node) sendCodexDesktop(ctx context.Context, src codexSource, text string, images []proto.Image) error {
 	// Refuse before saving attachments or holding a message behind a running turn on an unavailable App.

@@ -221,6 +221,7 @@ POST /api/v1/machines/{mid}/preview/grant
 POST /api/v1/machines/{mid}/preview/start
 POST /api/v1/machines/{mid}/processes/{pid}/kill
 POST /api/v1/machines/{mid}/services/action
+POST /api/v1/machines/{mid}/sessions/{sid}/send
 POST /api/v1/machines/{mid}/spaces/{wid}/rename
 POST /api/v1/machines/{mid}/storage/cleanup # machine storage relay (machine_storage.go)
 POST /api/v1/machines/{mid}/tabs/close

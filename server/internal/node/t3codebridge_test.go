@@ -2341,50 +2341,33 @@ func TestT3CodeSteerWithPicturesUsesAttachmentPath(t *testing.T) {
 	}
 }
 
-// runtimes_calls forwards steer: true on session.send to runtimes that declare caps.steer (as well as agy),
-// and omits it for runtimes that declare neither.
+// A Codex runtime's capabilities decide whether it receives a native steer
+// or an interrupt followed by an ordinary message.
 func TestRuntimeSteerCapForwarding(t *testing.T) {
 	n, _ := runtimeNode(t)
-	var mu sync.Mutex
-	seen := map[string]bool{}
-	start := func(id string, steerCap bool) {
-		caps := map[string]any{"send": true}
-		if steerCap {
-			caps["steer"] = true
-		}
+	for _, id := range []string{"withsteer", "nosteer"} {
+		native := id == "withsteer"
+		caps := map[string]any{"send": true, "interrupt": true, "steer": native}
 		rt := dialRuntime(t, n, map[string]any{"runtime": id, "agent": "codex", "caps": caps})
-		rt.peer.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
-			if method == "session.send" {
-				var p struct {
-					Steer bool `json:"steer"`
-				}
-				_ = json.Unmarshal(params, &p)
-				mu.Lock()
-				seen[id] = p.Steer
-				mu.Unlock()
-			}
-			return map[string]any{"ok": true}, nil
+		rt.mu.Lock()
+		rt.answer = func(method string, _ json.RawMessage) (any, error) {
+			return map[string]bool{"ok": true, "settled": method == "session.interrupt"}, nil
 		}
+		rt.mu.Unlock()
 		if err := rt.peer.Notify("runtime.sessions", map[string]any{
 			"sessions": []map[string]any{{"session_id": id + "-s1", "title": id, "status": proto.StatusWorking}},
 		}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, id+" listed", func() bool { return listed(t, n)[id+"-s1"].SessionID != "" })
-	}
-	start("withsteer", true)
-	start("nosteer", false)
-
-	for _, id := range []string{"withsteer", "nosteer"} {
 		if _, err := nodeCall(t, n, "session.send", map[string]any{
 			"session_id": id + "-s1", "text": "hello", "steer": true, "client_msg_id": "m-" + id,
 		}); err != nil {
 			t.Fatalf("session.send %s: %v", id, err)
 		}
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if !seen["withsteer"] || seen["nosteer"] {
-		t.Fatalf("forwarded steer = %v, want withsteer=true nosteer=false", seen)
+		sent, stops := rt.got("session.send"), rt.got("session.interrupt")
+		if len(sent) != 1 || runtimeAnswerFlag(sent[0], "steer") != native || len(stops) > 1 || (len(stops) == 0) != native {
+			t.Fatalf("%s got sends %s, interrupts %s", id, sent, stops)
+		}
 	}
 }

@@ -42,11 +42,11 @@ func (n *Node) editCodexQueue(ctx context.Context, id string, keep []int, expect
 	}
 	entry := entries[target]
 	for i, queued := range entries {
-		if queued.text() != expected[i] || (i != target && queued.text() == entry.text()) {
+		if queued.Text() != expected[i] || (i != target && queued.Text() == entry.Text()) {
 			return nil, changed()
 		}
 	}
-	if entry.ID == "" || entry.text() == "" || !entry.textOnly() {
+	if entry.ID == "" || entry.Text() == "" || !entry.TextOnly() {
 		return nil, refusal("queue_edit_unsupported", "This Codex queue entry cannot be safely withdrawn as text.", nil)
 	}
 

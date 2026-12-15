@@ -1871,6 +1871,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 				n.noteModelRouteUnavailable(id, launcher, execution.Model)
 				n.clearStalePersistedModel(id, launcher, execution.Model)
 			}
+			if maybeDelivered(err) {
+				return "", err // keep the uncertain receipt so a retry cannot send twice
+			}
 			return "", fmt.Errorf("send to %s: %w", p.agent, err)
 		}
 		n.state.clearStopAfterAssistantInput(id, previousStopAt)
@@ -1882,8 +1885,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 
 	// A model recovery's resend continues the failed turn its busy flag holds: no message of the owner's, so no
 	// interjection (#10178).
-	interject = interject && recovery == nil && !fresh && p.interjects()
 	midTurn := recovery == nil && !fresh && p.midTurn()
+	interject = interject && midTurn && !p.compactionInProgress() && !n.steerBlocked(id)
+	background := interject && p.interjects()
 	content := []map[string]any{}
 	if live != "" {
 		content = append(content, map[string]any{"type": "text", "text": live})
@@ -1899,7 +1903,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		content = append(content, map[string]any{"type": "text", "text": prompts.RenderAssistantSelectedSkills(skills)})
 	}
 	if midTurn {
-		content = append(content, interjectNote(interject))
+		content = append(content, interjectNote(background))
 	}
 	for _, img := range images {
 		content = append(content, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": img.Mime, "data": img.Data}})
@@ -1941,6 +1945,17 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 		if proto.IsExternalLauncher(launcher) && ctx.Err() != nil {
 			return "", externalAdapterError(ctx, ctx.Err())
+		}
+		if attempt == 1 && interject && !background && p.midTurn() {
+			if err := interruptForSteer(ctx, func(ctx context.Context) (bool, error) {
+				return false, p.control(ctx, map[string]any{"subtype": "interrupt"})
+			}, func(context.Context) bool {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				return !p.busy
+			}); err != nil {
+				return "", err
+			}
 		}
 		p.mu.Lock()
 		wasBusy := p.busy
@@ -2001,9 +2016,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			}
 		}
 		if werr == nil {
-			if interject {
+			if background {
 				n.backgroundForeground(p)
-			} else if a2aOpt.Interrupt && wasBusy {
+			} else if a2aOpt.Interrupt && wasBusy && !interject && !n.steerBlocked(id) {
 				n.interruptSendNowBestEffort(p)
 			}
 			break

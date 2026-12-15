@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
 // herdr's agent.prompt acknowledges terminal input, not an agy turn. A follow-up is delivered only when agy appends
@@ -208,7 +210,7 @@ func (n *Node) confirmAgySend(ctx context.Context, id, pane, text string, typedA
 		// While agy is busy, it buffers follow-ups in TUI memory and shows `<preview>... (alt+m to send immediately)`
 		// instead of appending USER_INPUT to transcript.jsonl immediately (#14871).
 		if screen, err := n.readPane(ctx, pane, "visible", 80); err == nil {
-			if lines := parseAgyQueuedLines(screen); agyScreenShowsQueued(lines, text, beforeQueued) {
+			if lines := nodekit.ParseAgyQueuedLines(screen); agyScreenShowsQueued(lines, text, beforeQueued) {
 				n.recordAgyQueued(id, pane, text, watch, lines)
 				return true, nil
 			}

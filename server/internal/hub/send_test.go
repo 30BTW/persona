@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/clientop/clientoptest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -396,18 +397,35 @@ func TestSendMessageAssistantOfflineReleasesClientOpAndRetriesWithSameID(t *test
 }
 
 func TestSendToAssistantReturnsDialogTerminal(t *testing.T) {
-	h, m, manager := undeliveredHub(t, func(context.Context) error {
-		return &rpc.Error{Code: "dialog_open", Message: "refused", Data: json.RawMessage(`{"delivered":"none","dialog":"Choose a workspace"}`)}
+	clientoptest.CheckSendRefusals(t, sendWithRefusal, "dialog_open")
+}
+
+func TestSteerRefusalLeavesMessageUnsent(t *testing.T) {
+	clientoptest.CheckSendRefusals(t, sendWithRefusal, "steer_interrupt_failed", "steer_timeout")
+}
+
+func sendWithRefusal(t *testing.T, body string, reject func() error) (*httptest.ResponseRecorder, int) {
+	t.Helper()
+	h, m, manager := undeliveredHub(t, func(context.Context) error { return reject() })
+	w := sendAs(h, m, body)
+	return w, len(manager.keeps())
+}
+
+func TestSessionSendSteer(t *testing.T) {
+	clientoptest.CheckSessionSendSteer(t, func(t *testing.T, row proto.Session, sends chan<- json.RawMessage) (http.Handler, string) {
+		h := newTestHub(t)
+		h.store = newSentStore()
+		pipeNodeRPC(t, h, "box", func(_ context.Context, method string, params json.RawMessage) (any, error) {
+			if method == "session.send" {
+				sends <- params
+			}
+			return map[string]bool{"ok": true}, nil
+		})
+		// Model a pending card that only the hub has seen so far.
+		m := h.machineByID("box")
+		m.mu.Lock()
+		m.sessions = []proto.Session{row}
+		m.mu.Unlock()
+		return h.routes(), h.cfg.Token
 	})
-	w := sendAs(h, m, `{"text":"Carry on","client_msg_id":"assistant-dialog"}`)
-	var out map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	if w.Code != http.StatusConflict || out["code"] != "dialog_open" || out["delivered"] != "none" || out["dialog"] != "Choose a workspace" || out["machine_id"] != "box" || out["session_id"] != "s1" {
-		t.Fatalf("response = %d %v, want 409 dialog_open with the dialog on box/s1", w.Code, out)
-	}
-	if len(manager.keeps()) != 0 {
-		t.Fatal("a definite refusal must not be queued again")
-	}
 }

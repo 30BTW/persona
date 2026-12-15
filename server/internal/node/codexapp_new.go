@@ -243,7 +243,7 @@ func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHi
 
 // A thread whose creation reached the desktop may have no rollout yet (for example, naming failed).
 // Keep its first-message retry on the owning App even before the normal catalog can recognize it.
-func (n *Node) sendCreatedCodexApp(ctx context.Context, id, text string, images []proto.Image) (bool, error) {
+func (n *Node) sendCreatedCodexApp(ctx context.Context, id, text string, images []proto.Image, steer bool) (bool, error) {
 	if n.state == nil {
 		return false, nil
 	}
@@ -271,7 +271,7 @@ func (n *Node) sendCreatedCodexApp(ctx context.Context, id, text string, images 
 	if err := n.finishCreatedCodexAppSettings(ctx, id, src); err != nil {
 		return true, err
 	}
-	return true, n.sendCodexDesktop(ctx, src, text, images)
+	return true, n.sendCodexDesktopFollowup(ctx, id, src, text, images, steer)
 }
 
 // finishCreatedCodexAppSettings recovers initial setup on the original native thread. Requested values are kept

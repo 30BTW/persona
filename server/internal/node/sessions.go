@@ -814,7 +814,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	}
 	n.attachSessionRoutes(out, agents)
 	if probe := n.foregroundStall.observe(out, now, func(s *proto.Session) bool {
-		return pass != nil && pass.unavailable[s.SessionID] || n.foregroundStallWaitsForInput(s.SessionID)
+		return pass != nil && pass.unavailable[s.SessionID] || n.waitsForInput(s.SessionID)
 	}); probe != nil {
 		go n.captureForegroundStall(probe)
 	}

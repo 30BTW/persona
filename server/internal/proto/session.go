@@ -132,6 +132,14 @@ func (s *Session) CanRefreshTerminalLauncher() bool {
 	return s.PaneID != "" && !s.Assistant && s.SourceKind == "" && (s.Agent == "claude" || s.Agent == "")
 }
 
+// BlocksSteer keeps follow-ups on the ordinary delivery path while a card or
+// session transition owns the current turn. The hub and node can see different
+// parts of this state during a send.
+func (s *Session) BlocksSteer() bool {
+	return s.State == StateNeedsYou || s.Status == StatusBlocked || s.PendingInteractions > 0 ||
+		s.PendingSwitch != nil || s.Compaction.Running()
+}
+
 // Unified agent states (docs/protocol/agent-states.md).
 const (
 	StateNeedsYou = "needs_you" // waiting for the user: a question, plan, permission or any TUI dialog

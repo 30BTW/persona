@@ -227,6 +227,11 @@ func (n *Node) normalizeRuntimeRowsWithForkDenied(h *runtimeConn, list []proto.S
 			continue
 		}
 		seen[s.SessionID] = true
+		// Preserve a runtime's wait as a blocked turn before clearing the
+		// manager-owned state and count. A follow-up must not cancel its card.
+		if s.Status == proto.StatusWorking && (s.State == proto.StateNeedsYou || s.PendingInteractions > 0) {
+			s.Status = proto.StatusBlocked
+		}
 		s.MachineID, s.State, s.PendingInteractions = "", "", 0 // the hub's to fill
 		// Started from Persona is the runtime's word for a session the hub started through it (Paseo keeps it on the
 		// agent's label, #8130): it outlives a node restart in the middle of a start, which the manager then adopts

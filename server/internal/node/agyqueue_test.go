@@ -6,48 +6,18 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func TestParseAgyQueuedLines(t *testing.T) {
-	screen := strings.Join([]string{
-		"  Running unit tests...",
-		"I need (something to send immediately) in prose",
-		"Also run the linter... (alt+m to send immediately)",
-		"❯ And check git diff (Alt+M to send immediately)",
-		"• Fix foo(bar) (opt+m to send immediately)",
-		"  ▸ Check the screenshot... (alt+m to send immediately)",
-		"▹ Review the logs... (alt+m to send immediately)",
-		"▶ Update the notes... (alt+m to send immediately)",
-		"‣ Compare ▸ and ▹... (alt+m to send immediately)",
-		"────────────────────────────────────────",
-	}, "\n")
-	want := []string{
-		"Also run the linter...",
-		"And check git diff",
-		"Fix foo(bar)",
-		"Check the screenshot...",
-		"Review the logs...",
-		"Update the notes...",
-		"Compare ▸ and ▹...",
-	}
-	if got := parseAgyQueuedLines(screen); !slices.Equal(got, want) {
-		t.Fatalf("parseAgyQueuedLines() = %q, want %q", got, want)
-	}
-	if got := parseAgyQueuedLines(idleScreen); len(got) != 0 {
-		t.Fatalf("idle screen parsed queued lines %q, want none", got)
-	}
-}
-
 func TestAgyQueueDeduplicatesMarkedPreview(t *testing.T) {
 	const prompt = "Check the screenshot carefully"
-	previews := parseAgyQueuedLines("▸ Check the screenshot... (alt+m to send immediately)")
+	previews := nodekit.ParseAgyQueuedLines("▸ Check the screenshot... (alt+m to send immediately)")
 	for _, tc := range []struct {
 		name string
 		text string

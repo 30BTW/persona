@@ -1,5 +1,12 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## Keep follow-ups behind a pending decision (#32511)
+
+The manager may already show a card when the node still sees a running turn. A local approval can also arrive
+before the manager hears about it. Check both views before steering or interrupting. A turn interrupt may only
+acknowledge the request, so wait for a settled reply or a resting status before sending the message. A lost
+native steer reply leaves delivery uncertain. Starting a second turn in that case can repeat the message.
+
 ## Check for a first message before adding machine rules (#30491)
 
 A launcher without a dedicated instruction channel can send standing rules as a user message and start a model turn.

@@ -122,7 +122,7 @@ func (n *Node) sendOrHoldCodexDesktop(ctx context.Context, src codexSource, m co
 			return codexDesktopUnavailable(ctx)
 		}
 	}
-	working, mark := n.codexDesktopTurnState(src)
+	working, mark := n.codexDesktopTurnState(ctx, src)
 	if len(t.held) > 0 || working || t.recentlyStarted(mark) {
 		m.lang = i18n.From(ctx)
 		t.held = append(t.held, m)
@@ -177,7 +177,7 @@ func (n *Node) deliverHeldCodexDesktop(t *codexDesktopThread) error {
 	defer tick.Stop()
 	for range tick.C {
 		t.send.Lock()
-		working, mark := n.codexDesktopTurnState(t.src)
+		working, mark := n.codexDesktopTurnState(context.Background(), t.src)
 		if working || t.recentlyStarted(mark) {
 			if time.Now().Before(deadline) {
 				t.send.Unlock()
@@ -241,16 +241,19 @@ func codexDesktopDeliveryError(ctx context.Context, err error) error {
 
 // codexDesktopTurnState: whether the App runs a turn in src's thread now, and a mark that changes whenever the App
 // writes to its turns (the rollout's size, or the history database's last turn). Not working when neither can be read.
-func (n *Node) codexDesktopTurnState(src codexSource) (bool, string) {
+func (n *Node) codexDesktopTurnState(ctx context.Context, src codexSource) (bool, string) {
 	if s := withoutGoneRollout(src, nil); s.path != "" {
 		status := n.codexDesktopTurn(s.path)
+		if status == proto.StatusUnknown {
+			return false, ""
+		}
 		size := int64(-1)
 		if v, ok := codexTurnMarks.Load(s.path); ok {
 			size = v.(codexTurnMark).size
 		}
 		return status == proto.StatusWorking, fmt.Sprintf("rollout:%d", size)
 	}
-	id, status, ok := codexHistoryLastTurn(src)
+	id, status, ok := codexHistoryLastTurn(ctx, src)
 	if !ok {
 		return false, ""
 	}
@@ -259,13 +262,13 @@ func (n *Node) codexDesktopTurnState(src codexSource) (bool, string) {
 
 // codexHistoryLastTurn reads the last turn of src's thread in the App's history database (chats whose rollout the App
 // deleted, codex_apphistory.go): its id and status ("inProgress" while it runs).
-var codexHistoryLastTurn = func(src codexSource) (id, status string, ok bool) {
+var codexHistoryLastTurn = func(ctx context.Context, src codexSource) (id, status string, ok bool) {
 	db := codexHistoryDBPath(src.home)
 	sqlite, err := exec.LookPath("sqlite3")
 	if db == "" || err != nil || !validID(src.thread) {
 		return "", "", false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	q := fmt.Sprintf("SELECT turn_id, status FROM thread_turns WHERE thread_id = '%s' ORDER BY rollout_ordinal DESC LIMIT 1", src.thread)
 	out, err := exec.CommandContext(ctx, sqlite, "-readonly", "-bail", "-noheader", "-list", "-separator", "\x1f", "-cmd", ".timeout 2000", codexDBTarget(db), q).Output()

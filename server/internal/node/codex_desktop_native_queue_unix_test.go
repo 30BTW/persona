@@ -169,7 +169,7 @@ func TestCodexNativeQueueUsesSourceHomeAndCLIFallback(t *testing.T) {
 				t.Fatalf("queue capability probe: %v", err)
 			}
 			ctx, queued := withSendQueued(context.WithValue(t.Context(), sendTraceKey{}, clientID))
-			if handled, err := n.sendCreatedCodexApp(ctx, id, "hello\nsecond line", nil); !handled || err != nil || !*queued {
+			if handled, err := n.sendCreatedCodexApp(ctx, id, "hello\nsecond line", nil, false); !handled || err != nil || !*queued {
 				t.Fatalf("handled=%t queued=%t err=%v", handled, *queued, err)
 			}
 			gotHome, err := os.ReadFile(filepath.Join(home, "help-home"))

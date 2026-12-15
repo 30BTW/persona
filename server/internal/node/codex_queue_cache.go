@@ -132,14 +132,6 @@ func (n *Node) codexBusyAppServerRoute(id string) bool {
 	return t.status == proto.StatusWorking || t.status == proto.StatusBlocked || t.turn != ""
 }
 
-// sendCodexQueuedAppServer delivers a busy terminal-route Codex follow-up through the
-// app-server persistent queue. sendCodexInput's busy branch performs thread/queue/add,
-// marks the withSendQueued receipt and warms/refreshes the queue projection itself. It must
-// be called only after the terminal route lease was checked and codexBusyAppServerRoute.
-func (n *Node) sendCodexQueuedAppServer(ctx context.Context, id, text string, images []proto.Image) error {
-	return n.sendCodex(ctx, id, text, images)
-}
-
 // refreshCodexQueueFromWire lists every queue page for one live remote and replaces the
 // cached projection. Called from the queue/changed notification and after queue mutations; it
 // coalesces per-thread refreshes and fences stale responses against newer writes/triggers
@@ -180,7 +172,7 @@ func listCodexQueueTexts(c *codexRemote, threadID string) ([]string, error) {
 	}
 	texts := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if tx := e.text(); tx != "" {
+		if tx := e.Text(); tx != "" {
 			texts = append(texts, tx)
 		}
 	}

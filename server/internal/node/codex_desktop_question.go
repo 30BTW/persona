@@ -113,7 +113,7 @@ func (n *Node) submitDesktopQuestion(ctx context.Context, session string, t *cod
 	t.send.Lock()
 	defer t.send.Unlock()
 	src := *card.desktop
-	working, mark := n.codexDesktopTurnState(src)
+	working, mark := n.codexDesktopTurnState(ctx, src)
 	// A follower start on a running turn may deliver twice. Only steer a pinned
 	// live owner. Otherwise the manager retains the first answer until idle.
 	var owner *codexRemote

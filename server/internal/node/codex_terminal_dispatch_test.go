@@ -96,7 +96,12 @@ func TestCodexTerminalQueueHelperAddsPersistentQueueAndProjects(t *testing.T) {
 	f.mu.Unlock()
 
 	ctx, queued := withSendQueued(context.WithValue(t.Context(), sendTraceKey{}, "cmid-1"))
-	if err := n.sendCodexQueuedAppServer(ctx, id, "terminal marker", nil); err != nil {
+	pane := "herdr:w1:p7"
+	n.mu.Lock()
+	n.agents = map[string]host.Agent{id: {Agent: "codex", PaneID: pane, AgentStatus: proto.StatusWorking}}
+	n.mu.Unlock()
+	ctx = withSessionRoute(ctx, proto.SessionRouteRef{Kind: proto.SessionRouteTerminal, ID: terminalRouteID(pane)})
+	if err := n.send(ctx, id, "terminal marker", nil, sendOpts{}); err != nil {
 		t.Fatal(err)
 	}
 	if !*queued {
@@ -108,6 +113,9 @@ func TestCodexTerminalQueueHelperAddsPersistentQueueAndProjects(t *testing.T) {
 	// The immediate append in the queue/add success path projects the row at once.
 	if got := n.codexQueuedTexts(remoteRaw); len(got) == 0 || got[len(got)-1] != "terminal marker" {
 		t.Fatalf("queue/add must warm the projection cache, got %v", got)
+	}
+	if err := n.send(ctx, id, "course correction", nil, sendOpts{Steer: true}); err != nil || f.count("turn/steer") != 1 || f.count("thread/queue/add") != 1 {
+		t.Fatalf("terminal steer: %v, requests = %v", err, f.sent("turn/steer"))
 	}
 }
 

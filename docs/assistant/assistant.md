@@ -819,17 +819,20 @@ A message sent while a Claude chat is still answering is written to the running 
 tool boundary: behind a long foreground command (a download without a timeout, a wait loop) the user waits minutes for any reaction. Codex
 merges such a message into the turn with `turn/steer` ("Codex" below); a Claude in a terminal pane has Send Now (#1097).
 
-- **Switch**: `interject_background` in the assistant's settings (`GET/PUT /api/v1/assistant`, `persona_settings` key
-  `assistant.interject_background`), **off by default** (**Queue**). All clients (Web, Android, and iPhone/iPad/Mac) show this as a
-  two-option **Follow-up messages** selector (**Queue (default)** vs **Send immediately**; hidden against older hubs that omit
-  `interject_background`). The manager adds `interject_background: true` to `assistant.send` and to the `session.send` parameters
-  it fills in (`SendParams`) while it is on (and node `assistant_runtime.go` translates `interject_background: true` into
-  `steer: true` on runtimes such as Antigravity). It decides for rounds the owner started: while off, Antigravity queues
-  follow-ups and Claude waits for the current foreground step; while on, Antigravity steers unchanged-option follow-ups into
-  the active turn immediately (marking steered user items `queued: true` so the active turn does not split) and Claude 2.1.139+
-  moves foreground work to the background. Users can also force immediate delivery on individual queued items via **Send now**
-  (`session.queue.send_now`), which prefers non-destructive steering on Antigravity when eligible and falls back to cancelling
-  the active turn when options change or an approval ask is open.
+- **Follow-up messages** uses one preference for Assistant and Agents. People can let the current reply finish
+  (**Queue**, the default) or ask to change course immediately (**Steer**). The setting is `interject_background`
+  on `GET/PUT /api/v1/assistant`, stored as `assistant.interject_background` and initially false. The manager applies
+  it to Assistant sends. Agent clients express the same preference or a one-message override with `steer` on
+  `session.send` ([protocol.md](../protocol/protocol.md) "Follow-up delivery"). In a Codex Assistant chat, omitting
+  the field preserves the existing mid-turn merge. Explicit `false` queues the message instead.
+- **While replying**, Codex can merge input into the running turn and Antigravity can steer an unchanged-option
+  follow-up. The Assistant companion also receives a short context note while working. Ordinary Agent messages
+  carry no Assistant note. Claude Code 2.1.139+ can move foreground work into the background. On other engines,
+  immediate delivery can stop the current work. The node waits for it to stop before sending the follow-up once.
+  If it cannot confirm the stop within three seconds, the message remains unsent and the user can retry.
+- **Waiting for a decision** takes precedence. A follow-up stays on the normal queue path while a question,
+  approval, switch or compaction is pending. **Send now** on an already queued item (`session.queue.send_now`)
+  remains a separate action.
 - **A round the owner did not start is always preempted** (#4926, `assistant/owner_preempt.go`). The default in one sentence:
   Persona answers you first when you write into a round you did not start. On a round of the background supervisor
   ([unified-entry.md](unified-entry.md) "Each round starts clean"), your message first waits for the round's turn to end, up to
@@ -838,7 +841,7 @@ merges such a message into the turn with `turn/steer` ("Codex" below); a Claude 
   started by a supervision message, a scheduled task or follow-up, another conversation's message (`conversation_send` /
   `conversation_new`) or a task's notice. Persona continuing the owner's own work (a usage-limit reset, a wake for what it waits on)
   is not such a round, as under "Background rounds", and neither is a message the manager writes for itself (a channel's "answer
-  again"). This case has no switch of its own: the moved work goes on and reports when done, so nothing is lost by it.
+  again"). This case has no switch of its own. Work moved to the background reports when it finishes.
   - **The mark.** The manager keeps one mark per conversation, in memory, for the message that started the round it is on. It is
     set when a background message goes into a conversation the last session list did not show working, and it lasts as long as the
     round: every message of the owner's during it preempts, and a message that failed to go out uses nothing up. It ends when a
@@ -861,8 +864,9 @@ merges such a message into the turn with `turn/steer` ("Codex" below); a Claude 
   in-flight foreground Bash command and subagent goes on in the background). The model then reads the message right after the tool that
   was running returns; the backgrounded work reports back as a task notification, as `run_in_background` does. 2.1.139 is the first
   release whose control protocol has `background_tasks`.
-- **Best effort**: an older or unknown version gets no control request; a refused or failed request is logged and the message
-  still waits for the next tool boundary, as before. An idle chat is unaffected.
+- **After delivery**, backgrounding is best effort. A refused request is logged and the message waits for the next
+  tool boundary. With an older or unknown version, Steer sends an `interrupt` control before the message and waits
+  for the turn result. A refusal or timeout leaves the message unsent. An idle chat is unaffected.
 - **The note goes with every mid-turn message** (#4883): whatever the switch and the version, a message that reaches a busy Claude on
   the CLI (`midTurn`) carries `prompts/assistant/interject.md`. It asks the model, before its next tool call, for one sentence in the
   user's language on what it is doing and how long it will take or what it waits for, then to answer the message; the sentence about

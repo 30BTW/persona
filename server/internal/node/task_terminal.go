@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -220,7 +221,7 @@ func (n *Node) taskTerminalAtRest(ctx context.Context, target devicewire.TaskTer
 		return err == nil && v.View == screen.CodexComposer && v.Draft == "" && len(v.Queued) == 0
 	}
 	text, err := n.dialogScreen(ctx, pane)
-	if err != nil || screen.DialogHead(text) != "" || offersSendNow(text) || n.allowDialog(id) != "" {
+	if err != nil || screen.DialogHead(text) != "" || nodekit.OffersSendNow(text) || n.allowDialog(id) != "" {
 		return false
 	}
 	// Claude's grey suggestion is no draft: on a plain screen (Orca) text in the box is probed (#19352), and a draft, or

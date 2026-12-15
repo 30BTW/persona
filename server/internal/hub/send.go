@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -95,30 +96,6 @@ func withoutControls(s string) string {
 	}, s)
 }
 
-// switchSendWait is how long the hub waits for a message carrying out a launcher switch: the node's checks before the
-// quit take at most a minute and the rest at most five (node/launcher_switch.go switchProbeWait, switchBudget); a
-// switch to the other engine also builds its handoff before the quit and takes five and a half minutes after it
-// (node/engine_switch.go engineSwitchBudget, #5054).
-const switchSendWait = 8 * time.Minute
-
-// sendWait is how long the hub waits for the node to take message p to session s (as listed; zero when not): 90
-// seconds; 5 minutes for one that is starting or not running (a resume, node's claudeStartWait, #1396); switchSendWait
-// for the user's message that carries out a switch to another launcher (apply_switch): it quits the agent and starts
-// it again, and brings it back on its own launcher when that fails. Decided by the request, not the cached row, which
-// may not show a switch picked a moment ago. A live terminal Claude send may resume on an updated provider too.
-func sendWait(p map[string]any, s proto.Session) time.Duration {
-	if apply, _ := p["apply_switch"].(bool); apply {
-		return switchSendWait
-	}
-	if s.Starting || s.Status == proto.StatusOffline {
-		return 5 * time.Minute
-	}
-	if s.CanRefreshTerminalLauncher() {
-		return proto.LauncherRefreshSendWait
-	}
-	return 90 * time.Second
-}
-
 type sendTimingKey struct{}
 
 type sendTiming struct {
@@ -143,6 +120,12 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 	p, ok := optionalObject(w, r, proto.MessageBodyLimit)
 	if !ok {
 		return
+	}
+	if raw, present := p["steer"]; present {
+		if _, ok := raw.(bool); !ok {
+			writeErrCode(w, http.StatusBadRequest, "invalid_steer", i18n.Err("hub-send.invalid_steer"))
+			return
+		}
 	}
 	if id, _ := p["client_msg_id"].(string); strings.HasPrefix(id, assistantwire.FirstMessageIDPrefix) || strings.HasPrefix(id, proto.A2ADeliveryPrefix) || strings.HasPrefix(id, proto.SegmentOnceIDPrefix) {
 		// Reserve first-message and internal relay IDs for server delivery.
@@ -272,7 +255,7 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 	// Receipt is not durable delivery. Keep the original flight alive even when
 	// the HTTP caller disconnects during manager preparation.
 	row, _ := m.session(sid)
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sendWait(p, row))
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), clientop.SendWait(p, row))
 	defer cancel()
 	rec := &bufferedResponse{header: http.Header{}, lang: h.requestLang(r)}
 	h.sendMessageOnce(rec, r.WithContext(ctx), m, p)
@@ -460,6 +443,11 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 		// One of the assistant's conversations: it says what the message runs on (and, the first one to a new main
 		// conversation started empty, what the old one left before it).
 		asked, _ := p["model"].(string)
+		// An explicit Queue choice overrides the saved preference for this
+		// message. The manager still decides whether the owner preempts a background round.
+		if p["steer"] == false {
+			p["interject_background"] = false
+		}
 		asSent = keepableMessage(p)
 		sendCtx := r.Context()
 		if !h.isMember() && !strict && !answerOnly(r) && !indirect && personSent(sendCtx) && !legacyAppOwner(sendCtx) && clientMsgID != "" {
@@ -532,7 +520,13 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 	if !terminal {
 		row, _ = m.session(sid)
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sendWait(p, row))
+	// The manager may already show a card that has not reached the node.
+	// Explicit Queue also overrides Codex Assistant's legacy mid-turn steer.
+	if row.BlocksSteer() {
+		p["steer"] = false
+		delete(p, "interject_background")
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), clientop.SendWait(p, row))
 	defer cancel()
 	id, _ := p["client_msg_id"].(string)
 	if ch := channel.FromClientMsgID(id, []string{"voice"}); ch != "" {

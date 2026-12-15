@@ -4,9 +4,51 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+// codexQueueEntry is one entry of a Codex app-server thread's persistent queue
+// (`thread/queue/list`). Only the fields the Send-now reconciliation uses are decoded.
+type codexQueueEntry struct {
+	ID    string `json:"id"`
+	Input []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"input"`
+}
+
+// Text returns the entry's concatenated text input. Codex stores one text item for an
+// owner follow-up; joining every text item keeps matching honest if that shape changes.
+func (e codexQueueEntry) Text() string {
+	out := ""
+	for _, in := range e.Input {
+		if in.Type == "text" && in.Text != "" {
+			if out != "" {
+				out += "\n"
+			}
+			out += in.Text
+		}
+	}
+	return out
+}
+
+// TextOnly reports whether every decoded input item is text. A submission that also carries an
+// image, skill mention or another typed item is not safe to steer as text and then delete whole.
+func (e codexQueueEntry) TextOnly() bool {
+	if len(e.Input) == 0 {
+		return false
+	}
+	for _, in := range e.Input {
+		if in.Type != "text" {
+			return false
+		}
+	}
+	return true
+}
+
+func (e codexQueueEntry) HasID() bool { return e.ID != "" }
 
 // codexQueueListPage is one `thread/queue/list` result page.
 type codexQueueListPage struct {
@@ -73,17 +115,17 @@ func (n *Node) sendCodexQueuedNow(ctx context.Context, id string) error {
 	}
 	if want == "" && len(entries) > 0 {
 		// The session snapshot may be stale right after a queue push; the persistent list is authoritative.
-		want = entries[0].text()
+		want = entries[0].Text()
 	}
-	entry, perr := planCodexQueuedNow(want, entries)
+	entry, perr := nodekit.PlanCodexQueuedNow(want, entries)
 	if perr != nil {
-		return perr
+		return refusal(perr.Code, perr.Message, nil)
 	}
 
 	if err := c.wire.call(ctx, "turn/steer", map[string]any{
 		"threadId":       t.id,
 		"expectedTurnId": turnID,
-		"input":          codexSteerInput(entry.text()),
+		"input":          codexSteerInput(entry.Text()),
 	}, nil); err != nil {
 		return err
 	}
@@ -109,7 +151,7 @@ func (n *Node) sendCodexQueuedNow(ctx context.Context, id string) error {
 	// thread/queue/changed or the cache TTL.
 	texts := make([]string, 0, len(after))
 	for _, e := range after {
-		if tx := e.text(); tx != "" {
+		if tx := e.Text(); tx != "" {
 			texts = append(texts, tx)
 		}
 	}
