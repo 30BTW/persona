@@ -192,6 +192,46 @@ interface SessionFiles {
      * hub refuses a diverged branch, local changes, no upstream or a failed sign-in, with its reason.
      */
     suspend fun pull(machineId: String, cwd: String): SessionGitPull = throw UnsupportedOperationException("pull")
+    /** Whether Git panel writes and branch PR operations work for [machineId] (its hub's `git_write` capability). */
+    fun writesGit(machineId: String): Boolean = false
+    /** `GET /api/v1/machines/{mid}/git/branches?cwd=`: local branches followed by remote-only branches, newest first. */
+    suspend fun branches(machineId: String, cwd: String): SessionGitBranches =
+        throw UnsupportedOperationException("branches")
+    /** `GET /api/v1/machines/{mid}/git/pr?cwd=`: the current branch's pull request, checks, and unresolved review threads. */
+    suspend fun pullRequest(machineId: String, cwd: String): SessionGitPullRequestAnswer =
+        throw UnsupportedOperationException("pullRequest")
+    /** `POST /api/v1/machines/{mid}/git/stage`: stages [paths] (`git add`) or unstages them (`git restore --staged`). */
+    suspend fun stage(machineId: String, cwd: String, paths: List<String>, unstage: Boolean = false): SessionGitWriteResult =
+        throw UnsupportedOperationException("stage")
+    /** `POST /api/v1/machines/{mid}/git/commit`: commits staged changes with [message] (hub waits up to 5 minutes). */
+    suspend fun commit(machineId: String, cwd: String, message: String): SessionGitWriteResult =
+        throw UnsupportedOperationException("commit")
+    /** `POST /api/v1/machines/{mid}/git/push`: pushes the current branch without forcing (hub waits up to 3 minutes). */
+    suspend fun push(machineId: String, cwd: String, setUpstream: Boolean = false): SessionGitWriteResult =
+        throw UnsupportedOperationException("push")
+    /** `POST /api/v1/machines/{mid}/git/switch`: switches to [branch] or creates it from [from] (empty = HEAD). */
+    suspend fun switchBranch(
+        machineId: String,
+        cwd: String,
+        branch: String,
+        create: Boolean = false,
+        from: String? = null,
+    ): SessionGitWriteResult = throw UnsupportedOperationException("switchBranch")
+    /** `POST /api/v1/machines/{mid}/git/stash`: lists, pushes, applies, pops, or drops stash entries. */
+    suspend fun stash(machineId: String, cwd: String, request: SessionGitStashRequest): SessionGitWriteResult =
+        throw UnsupportedOperationException("stash")
+    /** `POST /api/v1/machines/{mid}/git/pr`: opens a pull request for the current pushed branch (hub waits up to 2 minutes). */
+    suspend fun createPullRequest(
+        machineId: String,
+        cwd: String,
+        request: SessionGitPrCreateRequest,
+    ): SessionGitPullRequestAnswer = throw UnsupportedOperationException("createPullRequest")
+    /** `POST /api/v1/machines/{mid}/git/pr/merge`: merges a pull request or toggles auto-merge (hub waits up to 3 minutes). */
+    suspend fun mergePullRequest(
+        machineId: String,
+        cwd: String,
+        request: SessionGitPrMergeRequest,
+    ): SessionGitPullRequestAnswer = throw UnsupportedOperationException("mergePullRequest")
     /**
      * Whether [rename], [move], [trash] and [restore] work for [machineId] (its hub's `file_edit` feature). An unknown feature list
      * (an older hub's reply) offers them and lets the answer tell, as iOS `FolderEdits.available`.

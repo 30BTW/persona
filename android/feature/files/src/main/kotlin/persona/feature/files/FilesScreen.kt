@@ -67,6 +67,10 @@ fun SessionFilesScreen(
     machineOs: String? = null,
     /** Optional callback opening a terminal tab in [folder] (`POST /api/v1/machines/{mid}/panes`, `pane_cwd`). */
     onOpenTerminalHere: (suspend (folder: String) -> Unit)? = null,
+    /** Optional callback inserting formatted code-review notes into the active chat composer draft (never auto-sends). */
+    onInsertReviewText: ((String) -> Unit)? = null,
+    /** Optional initial stacked page (e.g. opening code review directly). */
+    initialSelection: FileSelection? = null,
 ) {
     val asked = initialPath?.trim()?.takeIf { it.isNotEmpty() }
     // A path from the conversation that names its machine fully can open before the session's folder is known.
@@ -85,14 +89,19 @@ fun SessionFilesScreen(
             val resources = LocalResources.current
             val controller = remember { FilesController(api, session.machineId, base, scope, { filesLoadError(resources, it) },
                 { resources.getString(if (it) R.string.files_git_pulled else R.string.files_git_pull_current) }, connection,
-                findUnsupported = { resources.getString(R.string.files_find_unsupported) }) }
+                findUnsupported = { resources.getString(R.string.files_find_unsupported) },
+                sessionId = session.sessionId,
+                parseRefusal = { parseGitWriteRefusal(resources, it) }) }
             val images = remember { MarkdownImages(api, session.machineId, base) }
             val downloads = rememberFileDownloadHandle(controller)
             val state by controller.state.collectAsStateWithLifecycle()
             var pane by rememberSaveable { mutableStateOf(if (asked != null) FilesPane.Files else initialPane) }
             var previewInfoTarget by remember { mutableStateOf<FileInfoTarget?>(null) }
             var previewPermTarget by remember { mutableStateOf<PermissionsTarget?>(null) }
-            LaunchedEffect(controller) { controller.start(asked, initialLine) }
+            LaunchedEffect(controller) {
+                controller.start(asked, initialLine)
+                if (asked == null && initialSelection != null) controller.push(initialSelection)
+            }
             DisposableEffect(context) {
                 val appCacheDir = context.cacheDir
                 onDispose {
@@ -122,6 +131,13 @@ fun SessionFilesScreen(
                     is FileSelection.CommitFile -> CommitFilePage(top, state, controller, back)
                     is FileSelection.Compare -> ComparePage(top, state, controller, back)
                     is FileSelection.ArchiveEntry -> ArchiveEntryPage(top, controller, images, back, downloads)
+                    is FileSelection.Review -> SessionReviewPage(state, controller, onInsertReviewText, back)
+                    FileSelection.Branches -> GitBranchesPage(state, controller, back)
+                    FileSelection.Stashes -> GitStashesPage(state, controller, back)
+                    FileSelection.PullRequest -> GitPullRequestDetailPage(state, controller, onInsertReviewText, back)
+                    FileSelection.CreatePullRequest -> GitPullRequestCreatePage(state, controller, back) {
+                        controller.preview(FileSelection.PullRequest)
+                    }
                     is FileSelection.File -> {
                         val openArchive = state.archive
                         if (openArchive != null) ArchiveBrowserPage(openArchive, controller, downloads, back)
@@ -572,6 +588,9 @@ private fun FilesBrowser(
         onOpenPermissions = { permissionsTarget = it },
         onDismissPermissions = { permissionsTarget = null },
     )
+    state.gitWriteRefusal?.let { refusal ->
+        GitWriteRefusalDialog(refusal, controller::dismissGitWriteRefusal)
+    }
 }
 
 @Composable

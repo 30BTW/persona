@@ -69,6 +69,8 @@ class HubSessionFiles internal constructor(
     private val longEditPost: suspend (String, String) -> Response = editPost,
     /** Streaming raw-body POST for `POST /api/v1/machines/{mid}/files?dest=dir` (`hub/upload.go`). */
     private val uploadPost: suspend (String, RequestBody) -> Response = { _, _ -> throw UnsupportedOperationException("upload") },
+    /** A JSON POST with an explicit read timeout in seconds (git writes and PR operations). */
+    private val postFor: suspend (String, String, Long) -> Response = { path, body, _ -> post(path, body) },
 ) : SessionFiles {
     constructor(connection: OkHttpHubConnection, decoding: CoroutineDispatcher = Dispatchers.Default) :
         this(
@@ -92,6 +94,7 @@ class HubSessionFiles internal constructor(
                     writeTimeoutSeconds = UPLOAD_TIMEOUT_SECONDS,
                 )
             },
+            { path, body, seconds -> connection.request(path, "POST", body.toRequestBody(JSON), readTimeoutSeconds = seconds) },
         )
 
     companion object {
@@ -113,6 +116,18 @@ class HubSessionFiles internal constructor(
         const val ARCHIVE_LIST_TIMEOUT_SECONDS = 65L
         /** Past the hub's 30 s budget for `fs/find` (aligned with web `INDEX_TIMEOUT_MS = 30_000`). */
         const val FIND_TIMEOUT_SECONDS = 35L
+        /** Past the hub's default 90 s proxy budget for `git/stage`, `git/switch`, and `git/stash`. */
+        const val GIT_WRITE_TIMEOUT_SECONDS = 100L
+        /** Past the hub's 5-minute budget for `git/commit` hooks (`server/internal/hub/git_routes.go`). */
+        const val GIT_COMMIT_TIMEOUT_SECONDS = 310L
+        /** Past the hub's 3-minute budget for `git/push` (`server/internal/hub/git_routes.go`). */
+        const val GIT_PUSH_TIMEOUT_SECONDS = 190L
+        /** Read timeout for `GET …/git/pr` (runs `gh pr view` and GraphQL review thread lookup on the node). */
+        const val GIT_PR_TIMEOUT_SECONDS = 65L
+        /** Past the hub's 2-minute budget for `git/pr` create (`server/internal/hub/git_routes.go`). */
+        const val GIT_PR_CREATE_TIMEOUT_SECONDS = 130L
+        /** Past the hub's 3-minute budget for `git/pr/merge` (`server/internal/hub/git_routes.go`). */
+        const val GIT_PR_MERGE_TIMEOUT_SECONDS = 190L
         private const val STREAM_BUFFER_BYTES = 64 * 1024
     }
 
@@ -248,6 +263,170 @@ class HubSessionFiles internal constructor(
             if (!response.isSuccessful) throw HubFailure.from(response)
             withContext(decoding) {
                 try { JsonCodec.decodeFromString<SessionGitPull>(requireNotNull(response.body).string()) }
+                catch (error: SerializationException) { throw HubFailure(HubError.Protocol, retryable = false, cause = error) }
+            }
+        }
+    }
+
+    override fun writesGit(machineId: String) = GIT_WRITE_FEATURE in features()
+
+    override suspend fun branches(machineId: String, cwd: String): SessionGitBranches =
+        get(machineId, "git/branches", cwd)
+
+    override suspend fun pullRequest(machineId: String, cwd: String): SessionGitPullRequestAnswer =
+        get(machineId, "git/pr", cwd, timeout = GIT_PR_TIMEOUT_SECONDS)
+
+    override suspend fun stage(
+        machineId: String,
+        cwd: String,
+        paths: List<String>,
+        unstage: Boolean,
+    ): SessionGitWriteResult {
+        require(machineId.isNotBlank() && cwd.isNotBlank() && paths.isNotEmpty() && paths.all(String::isNotBlank))
+        return postGit(
+            machineId = machineId,
+            operation = "stage",
+            timeoutSeconds = GIT_WRITE_TIMEOUT_SECONDS,
+            body = buildJsonObject {
+                put("cwd", cwd)
+                putJsonArray("paths") { paths.forEach { add(it) } }
+                if (unstage) put("unstage", true)
+            },
+        )
+    }
+
+    override suspend fun commit(machineId: String, cwd: String, message: String): SessionGitWriteResult {
+        require(machineId.isNotBlank() && cwd.isNotBlank() && message.isNotBlank())
+        return postGit(
+            machineId = machineId,
+            operation = "commit",
+            timeoutSeconds = GIT_COMMIT_TIMEOUT_SECONDS,
+            body = buildJsonObject {
+                put("cwd", cwd)
+                put("message", message)
+            },
+        )
+    }
+
+    override suspend fun push(machineId: String, cwd: String, setUpstream: Boolean): SessionGitWriteResult {
+        require(machineId.isNotBlank() && cwd.isNotBlank())
+        return postGit(
+            machineId = machineId,
+            operation = "push",
+            timeoutSeconds = GIT_PUSH_TIMEOUT_SECONDS,
+            body = buildJsonObject {
+                put("cwd", cwd)
+                if (setUpstream) put("set_upstream", true)
+            },
+        )
+    }
+
+    override suspend fun switchBranch(
+        machineId: String,
+        cwd: String,
+        branch: String,
+        create: Boolean,
+        from: String?,
+    ): SessionGitWriteResult {
+        require(machineId.isNotBlank() && cwd.isNotBlank() && branch.isNotBlank())
+        return postGit(
+            machineId = machineId,
+            operation = "switch",
+            timeoutSeconds = GIT_WRITE_TIMEOUT_SECONDS,
+            body = buildJsonObject {
+                put("cwd", cwd)
+                put("branch", branch)
+                if (create) put("create", true)
+                from?.takeIf(String::isNotBlank)?.let { put("from", it) }
+            },
+        )
+    }
+
+    override suspend fun stash(
+        machineId: String,
+        cwd: String,
+        request: SessionGitStashRequest,
+    ): SessionGitWriteResult {
+        require(machineId.isNotBlank() && cwd.isNotBlank() && request.op != SessionGitStashOp.UNKNOWN)
+        if (request.op in setOf(SessionGitStashOp.APPLY, SessionGitStashOp.POP, SessionGitStashOp.DROP)) {
+            val idx = request.index
+            require(idx != null && idx >= 0)
+            require(!request.oid.isNullOrBlank())
+        }
+        return postGit(
+            machineId = machineId,
+            operation = "stash",
+            timeoutSeconds = GIT_WRITE_TIMEOUT_SECONDS,
+            body = buildJsonObject {
+                put("cwd", cwd)
+                put("op", request.op.wire)
+                request.index?.let { put("index", it) }
+                request.oid?.takeIf(String::isNotBlank)?.let { put("oid", it) }
+                request.message?.takeIf(String::isNotBlank)?.let { put("message", it) }
+                if (request.untracked) put("untracked", true)
+            },
+        )
+    }
+
+    override suspend fun createPullRequest(
+        machineId: String,
+        cwd: String,
+        request: SessionGitPrCreateRequest,
+    ): SessionGitPullRequestAnswer {
+        require(machineId.isNotBlank() && cwd.isNotBlank() && request.title.isNotBlank())
+        return postGit(
+            machineId = machineId,
+            operation = "pr",
+            timeoutSeconds = GIT_PR_CREATE_TIMEOUT_SECONDS,
+            body = buildJsonObject {
+                put("cwd", cwd)
+                put("title", request.title)
+                put("body", request.body)
+                request.base?.takeIf(String::isNotBlank)?.let { put("base", it) }
+                if (request.draft) put("draft", true)
+            },
+        )
+    }
+
+    override suspend fun mergePullRequest(
+        machineId: String,
+        cwd: String,
+        request: SessionGitPrMergeRequest,
+    ): SessionGitPullRequestAnswer {
+        require(machineId.isNotBlank() && cwd.isNotBlank() && request.number > 0)
+        if (!request.autoOff) {
+            val method = request.method
+            require(method != null && method != SessionGitMergeMethod.UNKNOWN)
+        }
+        return postGit(
+            machineId = machineId,
+            operation = "pr/merge",
+            timeoutSeconds = GIT_PR_MERGE_TIMEOUT_SECONDS,
+            body = buildJsonObject {
+                put("cwd", cwd)
+                put("number", request.number)
+                if (request.autoOff) {
+                    put("auto_off", true)
+                } else {
+                    request.method?.let { put("method", it.wire) }
+                    if (request.auto) put("auto", true)
+                }
+            },
+        )
+    }
+
+    private suspend inline fun <reified T> postGit(
+        machineId: String,
+        operation: String,
+        timeoutSeconds: Long,
+        body: JsonObject,
+    ): T {
+        val path = HttpUrl.Builder().scheme("https").host("example.com")
+            .addPathSegments("api/v1/machines").addPathSegment(machineId).addPathSegments("git/$operation").build().encodedPath
+        return postFor(path, body.toString(), timeoutSeconds).use { response ->
+            if (!response.isSuccessful) throw HubFailure.from(response)
+            withContext(decoding) {
+                try { JsonCodec.decodeFromString<T>(requireNotNull(response.body).string()) }
                 catch (error: SerializationException) { throw HubFailure(HubError.Protocol, retryable = false, cause = error) }
             }
         }

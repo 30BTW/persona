@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -25,12 +26,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import persona.core.contracts.api.SessionGitCommit
 import persona.core.contracts.api.SessionGitFile
 import persona.core.designsystem.*
+import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcons
 import java.time.Instant
 
-/** The Git half: the branch against its upstream, the working tree's changes, the history (all read-only). */
+/** The Git half: branch & sync, write actions (when hub advertises `git_write`), PR card, review entry, changes, and history. */
 internal fun LazyListScope.gitBrowser(state: FilesState, controller: FilesController, includeHistory: Boolean) {
     val git = state.git
+    val writable = controller.writesGit
+    val reviewable = controller.reviewsChanges
     when {
         state.gitError && git == null -> item { RetryState(stringResource(R.string.files_git_failed), stringResource(R.string.files_error_connection), controller::refreshGit) }
         git == null -> item { Loading() }
@@ -39,33 +43,153 @@ internal fun LazyListScope.gitBrowser(state: FilesState, controller: FilesContro
             if (state.gitError) item { RetryState(stringResource(R.string.files_git_refresh_failed), stringResource(R.string.files_git_refresh_failed_message), controller::refreshGit) }
             if (state.gitLoading) item { JLinearProgress(null, Modifier.fillMaxWidth()) }
             item("branch") {
+                val feedback = LocalAppFeedback.current
+                val resources = LocalResources.current
                 JSectionHeader(git.branch ?: stringResource(R.string.files_git_detached),
                     action = if (git.upstream != null && !git.gone) ({ PullButton(git.behind, state, controller) }) else null)
                 JGroupItem(GroupPosition.Single) {
-                    JRow(git.upstream ?: stringResource(R.string.files_git_no_upstream), subtitle = git.root, leadingIcon = PhIcons.GitBranch, value = gitSync(LocalResources.current, git))
+                    JRow(
+                        title = git.upstream ?: stringResource(R.string.files_git_no_upstream),
+                        subtitle = git.root,
+                        leadingIcon = PhIcons.GitBranch,
+                        value = gitSync(LocalResources.current, git),
+                        onClick = if (writable) ({ controller.push(FileSelection.Branches) }) else null,
+                    )
+                }
+                if (writable || reviewable) {
+                    Spacer(Modifier.height(Tokens.Space.s))
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                    ) {
+                        if (reviewable) {
+                            JButton(
+                                text = stringResource(R.string.files_review_action),
+                                onClick = { controller.push(FileSelection.Review()) },
+                                modifier = Modifier.testTag("git-open-review"),
+                                kind = JButtonKind.Secondary,
+                                size = JButtonSize.Small,
+                                icon = PersonaIcons.pullRequest,
+                            )
+                        }
+                        if (writable) {
+                            JButton(
+                                text = stringResource(R.string.files_git_branches),
+                                onClick = { controller.push(FileSelection.Branches) },
+                                modifier = Modifier.testTag("git-open-branches"),
+                                kind = JButtonKind.Secondary,
+                                size = JButtonSize.Small,
+                                icon = PersonaIcons.gitBranch,
+                            )
+                            val stashesLabel = if (git.stashes > 0) {
+                                stringResource(R.string.files_git_stashes_count_label, git.stashes)
+                            } else {
+                                stringResource(R.string.files_git_stashes_title)
+                            }
+                            JButton(
+                                text = stashesLabel,
+                                onClick = { controller.push(FileSelection.Stashes) },
+                                modifier = Modifier.testTag("git-open-stashes"),
+                                kind = JButtonKind.Secondary,
+                                size = JButtonSize.Small,
+                                icon = PersonaIcons.archive,
+                            )
+                            GitPushButton(git = git, busyKey = state.gitWriteBusy) { setUpstream ->
+                                val branchName = git.branch.orEmpty()
+                                controller.pushBranch(setUpstream) {
+                                    feedback?.notice(
+                                        resources.getString(R.string.files_git_pushed, branchName),
+                                        FeedbackStyle.Success,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 state.pullMessage?.let { PullResult(it, state.pullFailed) }
+            }
+            if (writable) {
+                item("pr") {
+                    Spacer(Modifier.height(Tokens.Space.s))
+                    GitPullRequestCard(
+                        git = git,
+                        state = state,
+                        onOpenPr = { controller.push(FileSelection.PullRequest) },
+                        onCreatePr = { controller.push(FileSelection.CreatePullRequest) },
+                        onReloadPr = { controller.loadPullRequest(force = true) },
+                    )
+                }
             }
             item("changes") {
                 val (added, deleted) = GitDiffs.totals(git.files)
                 // The totals at the heading's far end, on its baseline (the heading's own trailing slot sits mid-row).
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     JSectionHeader(stringResource(R.string.files_git_changes), Modifier.weight(1f).alignByBaseline(), count = git.files.size)
                     if (added + deleted > 0) {
                         Text("+$added", Modifier.alignByBaseline(), style = PersonaTheme.type.micro, color = PersonaTheme.palette.diffAdd, maxLines = 1)
                         Spacer(Modifier.width(Tokens.Space.s))
-                        Text("−$deleted", Modifier.alignByBaseline().padding(end = rowPadding), style = PersonaTheme.type.micro,
+                        Text("−$deleted", Modifier.alignByBaseline().padding(end = if (writable && git.files.isNotEmpty()) Tokens.Space.xs else rowPadding), style = PersonaTheme.type.micro,
                             color = PersonaTheme.palette.diffDel, maxLines = 1)
+                    }
+                    if (writable && git.files.isNotEmpty()) {
+                        JButton(
+                            text = stringResource(if (git.allStaged) R.string.files_git_unstage_all else R.string.files_git_stage_all),
+                            onClick = { controller.toggleStageAll() },
+                            modifier = Modifier.testTag("git-stage-all"),
+                            kind = JButtonKind.Quiet,
+                            size = JButtonSize.Small,
+                            enabled = state.gitWriteBusy == null && !state.pulling,
+                            loading = state.gitWriteBusy == "stage:all",
+                        )
                     }
                 }
             }
             if (git.files.isEmpty()) item { JEmptyState(stringResource(R.string.files_git_clean), stringResource(R.string.files_git_clean_message)) }
             itemsIndexed(git.files, key = { _, it -> "file:${it.path}" }, contentType = { _, _ -> "change" }) { index, file ->
                 JGroupItem(GroupPosition.of(index, git.files.size)) {
-                    ChangeRow(file, stage = true) {
-                        val staged = file.staged && !file.unstaged
-                        // A document or picture compares its two versions (#2805) when the hub hands out old ones.
-                        controller.push(if (comparable(controller, file)) compareChange(file, staged) else FileSelection.Diff(file, staged))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (writable) {
+                            GitStageToggle(
+                                file = file,
+                                busy = state.gitWriteBusy != null || state.pulling,
+                                thisBusy = state.gitWriteBusy == "stage:${file.path}",
+                                onToggle = {
+                                    controller.stageFiles(
+                                        paths = listOf(file.path),
+                                        unstage = file.stageState == GitStageState.ALL,
+                                    )
+                                },
+                            )
+                        }
+                        Box(Modifier.weight(1f)) {
+                            ChangeRow(file, stage = true) {
+                                val staged = file.staged && !file.unstaged
+                                // A document or picture compares its two versions (#2805) when the hub hands out old ones.
+                                controller.push(if (comparable(controller, file)) compareChange(file, staged) else FileSelection.Diff(file, staged))
+                            }
+                        }
+                    }
+                }
+            }
+            if (writable && git.files.isNotEmpty()) {
+                item("commit") {
+                    val feedback = LocalAppFeedback.current
+                    val resources = LocalResources.current
+                    Spacer(Modifier.height(Tokens.Space.s))
+                    GitCommitCard(git = git, busyKey = state.gitWriteBusy) { message, clearMessage ->
+                        controller.commitChanges(message) { commit ->
+                            clearMessage()
+                            val short = commit?.shortHash ?: ""
+                            feedback?.notice(
+                                resources.getString(R.string.files_git_committed, short),
+                                FeedbackStyle.Success,
+                            )
+                        }
                     }
                 }
             }

@@ -310,6 +310,12 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                             closeFiles()
                             composer.focusRequest++
                         },
+                        onInsertReviewText = { reviewText ->
+                            composer.value = insertReviewText(composer.value, reviewText)
+                            editor?.changed(composer.draft)
+                            closeFiles()
+                            composer.focusRequest++
+                        },
                         initialPane = pane!!,
                         initialPath = openedPath,
                         initialLine = openedLine,

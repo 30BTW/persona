@@ -621,6 +621,23 @@ internal fun routedFiles(lookup: (machineId: String) -> SessionFiles?): SessionF
     override suspend fun log(machineId: String, cwd: String, skip: Int, limit: Int) = of(machineId).log(machineId, cwd, skip, limit)
     override suspend fun show(machineId: String, cwd: String, hash: String) = of(machineId).show(machineId, cwd, hash)
     override suspend fun pull(machineId: String, cwd: String) = of(machineId).pull(machineId, cwd)
+    override fun writesGit(machineId: String) = lookup(machineId)?.writesGit(machineId) == true
+    override suspend fun branches(machineId: String, cwd: String) = of(machineId).branches(machineId, cwd)
+    override suspend fun pullRequest(machineId: String, cwd: String) = of(machineId).pullRequest(machineId, cwd)
+    override suspend fun stage(machineId: String, cwd: String, paths: List<String>, unstage: Boolean) =
+        of(machineId).stage(machineId, cwd, paths, unstage)
+    override suspend fun commit(machineId: String, cwd: String, message: String) =
+        of(machineId).commit(machineId, cwd, message)
+    override suspend fun push(machineId: String, cwd: String, setUpstream: Boolean) =
+        of(machineId).push(machineId, cwd, setUpstream)
+    override suspend fun switchBranch(machineId: String, cwd: String, branch: String, create: Boolean, from: String?) =
+        of(machineId).switchBranch(machineId, cwd, branch, create, from)
+    override suspend fun stash(machineId: String, cwd: String, request: SessionGitStashRequest) =
+        of(machineId).stash(machineId, cwd, request)
+    override suspend fun createPullRequest(machineId: String, cwd: String, request: SessionGitPrCreateRequest) =
+        of(machineId).createPullRequest(machineId, cwd, request)
+    override suspend fun mergePullRequest(machineId: String, cwd: String, request: SessionGitPrMergeRequest) =
+        of(machineId).mergePullRequest(machineId, cwd, request)
     override suspend fun stat(machineId: String, cwd: String, paths: List<String>) = of(machineId).stat(machineId, cwd, paths)
     override fun readsFileInfo(machineId: String) = lookup(machineId)?.readsFileInfo(machineId) == true
     override suspend fun fileInfo(machineId: String, cwd: String, path: String) = of(machineId).fileInfo(machineId, cwd, path)
