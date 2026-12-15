@@ -1,29 +1,39 @@
 # Upgrade policy
 
-## Must
+Start with [doc.go](doc.go) and `TestUpgradeInventory`. Change the owning declaration and review the
+snapshot printed by `TestReleasePolicySnapshot`. Keep decisions and bilingual text in [release_policy.go](release_policy.go).
 
-- Preserve N-1 and bridge compatibility. Keep generation 1 readable and writable on both tracks.
-- Register controlled steps separately from activation. Reserve cutover for a dedicated review with evidence
-  from the stable bridge release, N-1 tests and a recovery drill.
+- Preserve N-1, format 1 and generation 1 reads and writes on both tracks during bridge preparation.
+- Never combine a higher `MinClientProtocol` or `MinAppBuild` with a higher database read or write minimum
+  or a new or advancing cutover in one PR or stable release.
 - Call `db.ApplyControlledMigration` only from `internal/upgrade` after preflight and explicit permission.
 
-## Must Not
+## Maintenance procedures
 
-- Never activate a cutover in `hub-preflight.json` in an ordinary PR. Keep format 1 for legacy launchers.
-- Never raise the minimum database generation and `MinClientProtocol` in the same PR or release.
+1. **Add an incompatible step.** Append immutable SQL and register the step in `db.MigrationSteps`.
+   Check the catalog freeze, multi-hop planning and fresh versus upgraded schemas. Leave activation off.
+2. **Deprecate an interface or field.** Record the provider, consumers and removal conditions in the
+   [compatibility checklist](../../../docs/protocol/rolling-upgrade-compatibility.md). Mark the adapter
+   deprecated, migrate consumers before removal and retain regression tests.
+3. **Raise the client minimum.** Verify bridge adoption, five-client coverage, signed links, refusal and
+   recovery. Change the floor in `proto` separately and check against the previous stable snapshot.
+4. **Publish a bridge or activate a cutover.** Follow the [release checklist](../../../docs/operations/hub-update.md#bridge-stable-release-readiness-checklist).
+   Use `bridge=self` and the same plan for manifest and verify. Pin the anchor only after N-1 acceptance.
+   Activate later with `bridge=required`, dedicated review, a [recovery drill](../../../docs/operations/testing.md#controlled-upgrade-cutover-drill),
+   stopped writers, a full backup and per-step permission.
 
 ## Verify
 
-From the repository root, run the caller guard and the race suite, including `TestPublishedHubPolicy`,
-`TestPublishedPolicyAndCandidateAgree` and `TestBridgePolicyFloors`. Set `PERSONA_TEST_DATABASE_URL` for database cases.
+From the repository root, use a disposable `PERSONA_TEST_DATABASE_URL` with database creation privileges
+and matching PostgreSQL tools on PATH.
 
 ```sh
-cd server &&
-go test ./internal/archguard -run TestControlledMigration &&
-go test -race ./internal/upgrade/...
+(
+  set -e
+  cd server
+  go test -count=1 -v ./internal/upgrade -run '^TestUpgradeInventory$'
+  go test -count=1 -race ./internal/upgrade/...
+  go test -count=1 ./cmd/personad -run '^TestRelease'
+  go test -count=1 ./internal/archguard -run 'TestUpgradeImports|TestControlledMigration|TestContractsArePure'
+)
 ```
-
-## Docs
-
-- [Hub preflight](../../../docs/operations/hub-update.md#opt-in-hub-preflight)
-- [Controlled cutover drill](../../../docs/operations/testing.md#controlled-upgrade-cutover-drill)

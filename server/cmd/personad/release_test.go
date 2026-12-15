@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,25 +121,35 @@ func TestReleaseManifestNeedsDirAndOut(t *testing.T) {
 	}
 }
 
-func TestReleaseManifestBetaChannel(t *testing.T) {
+func releaseFixture(t *testing.T, version string) (string, string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the binary is a shell script")
 	}
-	commit, err := exec.Command("git", "rev-parse", "HEAD").Output()
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
 	if err != nil {
 		t.Skip("not in a git checkout:", err)
 	}
 	dir := t.TempDir()
 	var buf bytes.Buffer
 	zw := gzip.NewWriter(&buf)
-	fmt.Fprintf(zw, "#!/bin/sh\necho 0.7.0-beta.1\necho 'channel release, build 202611170910'\n")
+	fmt.Fprintf(zw, "#!/bin/sh\necho %s\necho 'channel release, build 202611170910'\n", version)
 	zw.Close()
 	if err := os.WriteFile(filepath.Join(dir, "personad-"+runtime.GOOS+"-"+runtime.GOARCH+".gz"), buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return dir, strings.TrimSpace(string(commit))
+}
+
+func TestReleaseManifestBetaChannel(t *testing.T) {
+	dir, commit := releaseFixture(t, "0.7.0-beta.1")
 	out := filepath.Join(dir, "latest.json")
 	if err := runRelease([]string{"manifest", "--dir", dir, "--version", "0.7.0-beta.1", "--build", "202611170910",
-		"--commit", strings.TrimSpace(string(commit)), "--channel", "beta", "--out", out}); err != nil {
+		"--commit", commit, "--channel", "beta", "--out", out}); err != nil {
 		t.Fatal(err)
 	}
 	body, err := os.ReadFile(out)
@@ -248,5 +259,110 @@ func TestReleaseManifestAndVerifyRefuseAnotherBuild(t *testing.T) {
 	var ue usageError
 	if err := runRelease([]string{"verify"}); !errors.As(err, &ue) || !strings.Contains(err.Error(), "--dir") {
 		t.Fatalf("verify without --dir: %v", err)
+	}
+}
+
+func TestReleaseWithPlan(t *testing.T) {
+	dir, commit := releaseFixture(t, "0.10.0")
+	planDir := t.TempDir()
+	plan := filepath.Join(planDir, "release-plan.json")
+	previous, err := os.ReadFile("../../internal/upgrade/testdata/release-policy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(path string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseline := filepath.Join(planDir, "previous.json")
+	write(baseline, previous)
+	raw := fmt.Sprintf(`{
+		"schema":1, "version":"0.10.0", "channel":"release", "tag":"v0.10.0",
+		"commit":"%s","build":202611170910,"bridge":"self",
+		"previous_stable":{"tag":"v0.9.0","commit":"%s","policy":"previous.json","sha256":"%x"}
+	}`, commit, strings.Repeat("a", 40), sha256.Sum256(previous))
+	write(plan, []byte(raw))
+	out := filepath.Join(dir, "latest.json")
+	manifest := []string{"manifest", "--dir", dir, "--plan", plan, "--build", "202611170910", "--commit", commit, "--out", out, "--notes", "Saved trips."}
+	verify := []string{"verify", "--dir", dir, "--plan", plan}
+	for _, args := range [][]string{{"--channel", "beta"}, {"--version", "0.9.0"}, {"--notes", "vX.Y.Z"}, {"--plan", ""}} {
+		if err := runRelease(append(manifest, args...)); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid plan wrote manifest: %v", err)
+	}
+	if err := runRelease(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if err := runRelease(verify); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(body, &fields); err != nil {
+		t.Fatal(err)
+	}
+	notes, _ := fields["notes"].(string)
+	if fields["version"] != "0.10.0" || fields["channel"] != "release" || !strings.HasPrefix(notes, "Using a version older than v0.10.0?") || !strings.HasSuffix(notes, "\n\nSaved trips.") {
+		t.Fatalf("unexpected planned release %s", body)
+	}
+	for key, bad := range map[string]any{"version": "0.9.0", "channel": "beta", "notes": "Saved trips.", "build": 202611170911, "commit": strings.Repeat("b", 40)} {
+		original := fields[key]
+		fields[key] = bad
+		modified, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(out, modified)
+		if err := runRelease(verify); err == nil {
+			t.Errorf("verified incorrect %s", key)
+		}
+		fields[key] = original
+	}
+	write(out, body)
+	for _, tc := range []struct{ old, replacement string }{
+		{"previous_stable", "absent"}, {"v0.9.0", "v0.9.0-beta.1"}, {"v0.9.0", "v0.10.0"}, {strings.Repeat("a", 40), "short"},
+		{"previous.json", "missing.json"}, {"self", "required"}, {"v0.10.0", "v0.11.0"},
+	} {
+		write(plan, []byte(strings.Replace(raw, tc.old, tc.replacement, 1)))
+		if err := runRelease(verify); err == nil {
+			t.Errorf("accepted %s changed to %s", tc.old, tc.replacement)
+		}
+	}
+	write(plan, []byte(raw))
+	write(baseline, append(previous, '\n'))
+	if err := runRelease(verify); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("changed baseline: %v", err)
+	}
+	write(baseline, previous)
+	write(filepath.Join(dir, "personad-"+runtime.GOOS+"-"+runtime.GOARCH+".gz"), []byte("changed"))
+	if err := runRelease(verify); err == nil {
+		t.Fatal("verified corrupted download")
+	}
+}
+
+func TestReleaseBetaPlanSuppliesChannel(t *testing.T) {
+	dir, commit := releaseFixture(t, "0.10.0-beta.1")
+	plan := filepath.Join(dir, "release-plan.json")
+	if err := os.WriteFile(plan, []byte(`{"schema":1,"version":"0.10.0-beta.1","channel":"beta","bridge":"none"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "latest.json")
+	if err := runRelease([]string{"manifest", "--dir", dir, "--out", out, "--build", "202611170910", "--commit", commit, "--plan", plan, "--notes", "New search."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runRelease([]string{"verify", "--dir", dir, "--plan", plan}); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(out)
+	if err != nil || !bytes.Contains(body, []byte(`"notes": "New search."`)) {
+		t.Fatalf("beta notes %s: %v", body, err)
 	}
 }
