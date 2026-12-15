@@ -970,16 +970,17 @@ func TestTodoReopenAndTaskReopenWithResume(t *testing.T) {
 		}
 	})
 
-	t.Run("plain todo_reopen without resume stays unchanged", func(t *testing.T) {
+	t.Run("guided status-only reopen neither prompts nor starts a process", func(t *testing.T) {
 		env := setupClosedLeadTodo(t, proto.StopUnknown, false)
-		cardCh := make(chan proto.Interaction, 1)
-		go env.hub.answerNextCard(t, env.svc, true, nil, cardCh)
-
 		res, err := runToolJSON(t, env.svc, "lead0001", "todo_reopen", map[string]any{"id": env.todoID})
 		if err != nil {
 			t.Fatalf("plain todo_reopen failed: %v", err)
 		}
-		<-cardCh
+		select {
+		case ix := <-env.hub.ixCh:
+			t.Fatalf("unexpected approval for %s", ix.ToolName)
+		default:
+		}
 		if env.hub.startCount() != 0 || !strings.Contains(res, "Reopened:") {
 			t.Fatalf("res=%q starts=%d", res, env.hub.startCount())
 		}

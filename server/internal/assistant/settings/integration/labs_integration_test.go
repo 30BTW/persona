@@ -78,6 +78,7 @@ func TestLabsProfileOptionalValuesAndConflict(t *testing.T) {
 
 func TestLabsToolCatalogAndReversibleRestore(t *testing.T) {
 	s, hub, st := newLabsService(t, false)
+	seedGuidedOwner(t, st, "conv1")
 	ctx := t.Context()
 	if w := labsProfileRequest(t, s, http.MethodPut, assistantwire.AssistantID, "full", `{"auto_approve_reversible_settings":true}`); w.Code != http.StatusOK {
 		t.Fatalf("enable reversible settings: %s", w.Body)
@@ -162,6 +163,7 @@ func TestLabsAutomaticSaveRejectsConcurrentChanges(t *testing.T) {
 	for _, patch := range []string{`{"verify_drawer":false}`, `{"auto_approve_reversible_settings":false}`} {
 		t.Run(patch, func(t *testing.T) {
 			s, _, st := newLabsService(t, true)
+			seedGuidedOwner(t, st, "conv1")
 			st.resolvedInsertGate = make(chan struct{})
 			st.resolvedInsertStarted = make(chan struct{})
 			result := make(chan proto.ToolResult, 1)

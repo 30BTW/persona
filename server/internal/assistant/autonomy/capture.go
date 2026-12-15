@@ -3,7 +3,9 @@ package autonomy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
+	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -90,8 +92,11 @@ func ExecuteHubCard(ctx context.Context, engine *Engine, st SettingStore, caller
 	if !gate.Allowed() {
 		return proto.Resolution{}, false
 	}
-	if engine != nil && st != nil {
-		_, _ = engine.Record(ctx, st, NewCardAuditInput(caller, gate, ix))
+	if engine == nil || st == nil {
+		return proto.Resolution{}, false
+	}
+	if _, err := engine.Record(ctx, st, NewCardAuditInput(caller, gate, ix)); err != nil {
+		return proto.Resolution{}, false
 	}
 	return AutonomousCardResolution(proto.IxPermission), true
 }
@@ -103,8 +108,11 @@ func ExecuteAgentCard(ctx context.Context, engine *Engine, st SettingStore, call
 	if !gate.Allowed() {
 		return proto.Resolution{}, false
 	}
-	if engine != nil && st != nil {
-		_, _ = engine.Record(ctx, st, NewCardAuditInput(caller, gate, ix))
+	if engine == nil || st == nil {
+		return proto.Resolution{}, false
+	}
+	if _, err := engine.Record(ctx, st, NewCardAuditInput(caller, gate, ix)); err != nil {
+		return proto.Resolution{}, false
 	}
 	return AutonomousCardResolution(ix.Kind), true
 }
@@ -115,8 +123,11 @@ func ExecuteParkWatch(ctx context.Context, engine *Engine, st SettingStore, call
 	if !gate.Allowed() {
 		return false
 	}
-	if engine != nil && st != nil {
-		_, _ = engine.Record(ctx, st, NewAuditInput(caller, gate.ActionKind(), "park_watch", gate.Target(), command).WithBeforeAfter("watch_approval", "admitted"))
+	if engine == nil || st == nil {
+		return false
+	}
+	if _, err := engine.Record(ctx, st, NewAuditInput(caller, gate.ActionKind(), "park_watch", gate.Target(), command).WithBeforeAfter("watch_approval", "admitted")); err != nil {
+		return false
 	}
 	return true
 }
@@ -209,8 +220,11 @@ func ExecuteRoutineCheck(ctx context.Context, engine *Engine, st SettingStore, c
 	if !gate.Allowed() {
 		return proto.Resolution{}, false
 	}
-	if engine != nil && st != nil {
-		_, _ = engine.Record(ctx, st, NewAuditInput(caller, gate.ActionKind(), "schedule_routine", gate.Target(), params.Command).WithBeforeAfter("run_if_approval", "approved"))
+	if engine == nil || st == nil {
+		return proto.Resolution{}, false
+	}
+	if _, err := engine.Record(ctx, st, NewAuditInput(caller, gate.ActionKind(), "schedule_routine", gate.Target(), params.Command).WithBeforeAfter("run_if_approval", "approved")); err != nil {
+		return proto.Resolution{}, false
 	}
 	return AutonomousCardResolution(proto.IxPermission), true
 }
@@ -255,12 +269,6 @@ func ExecutePreparedCard(
 		}
 	}
 
-	autoRes := AutonomousCardResolution(proto.IxPermission)
-	text, err := op.Apply(ctx, autoRes)
-	if err != nil {
-		return approvalops.Outcome{}, err
-	}
-
 	target := gate.Target()
 	summary := ix.Summary
 	if IsRedactedAuditKind(gate.ActionKind()) {
@@ -270,6 +278,44 @@ func ExecutePreparedCard(
 		summary, _, _ = RedactedAuditSummary(gate.ActionKind(), ix.ToolName, target)
 	}
 	in := NewAuditInput(caller, gate.ActionKind(), ix.ToolName, target, summary)
+	if engine == nil || st == nil || !gate.Allowed() {
+		return approvalops.Outcome{}, ErrRollbackUnavailable
+	}
+	runtimePatch := op.ExtensionConfig != nil && gate.Reason() == "runtime_patch"
+	if runtimePatch {
+		in = NewAuditInput(caller, gate.ActionKind(), ix.ToolName, target, "Extension runtime settings")
+	}
+	entry, err := engine.Record(ctx, st, in.WithBeforeAfter("requested", "authorized"))
+	if err != nil {
+		return approvalops.Outcome{}, err
+	}
+	failed := func(cause error) (approvalops.Outcome, error) {
+		// A canceled request must not prevent finalizing an already recorded decision.
+		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if auditErr := engine.complete(finish, st, entry.ID, in.WithBeforeAfter("requested", "failed")); auditErr != nil {
+			return approvalops.Outcome{}, errors.Join(cause, auditErr)
+		}
+		return approvalops.Outcome{}, cause
+	}
+	if runtimePatch {
+		id, base, b, a := op.ExtensionConfig.Snapshot()
+		rev, err := op.ExtensionConfig.Commit(ctx)
+		if err != nil {
+			return failed(err)
+		}
+		spec := NewExtensionConfigRollbackSpec(id, base, rev, b, a)
+		if spec == nil {
+			return approvalops.Outcome{}, ErrRollbackUnavailable
+		}
+		err = engine.complete(ctx, st, entry.ID, in.WithRollback(spec).WithBeforeAfter("previous configuration", "updated"))
+		return approvalops.Outcome{Text: target + " updated."}, err
+	}
+	text, err := op.Apply(ctx, AutonomousCardResolution(proto.IxPermission))
+	if err != nil {
+		return failed(err)
+	}
+
 	var beforeSum, afterSum string
 	var spec *RollbackSpec
 
@@ -341,10 +387,8 @@ func ExecutePreparedCard(
 	}
 
 	in = in.WithBeforeAfter(beforeSum, afterSum).WithRollback(spec)
-	if engine != nil && st != nil {
-		if _, recErr := engine.Record(ctx, st, in); recErr != nil && hooks.logf != nil {
-			hooks.logf("autonomy audit %s (%s): %v", gate.ActionKind(), ix.ToolName, recErr)
-		}
+	if err := engine.complete(ctx, st, entry.ID, in); err != nil {
+		return approvalops.Outcome{Text: text}, err
 	}
 	return approvalops.Outcome{Text: text}, nil
 }

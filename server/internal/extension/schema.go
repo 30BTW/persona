@@ -577,7 +577,7 @@ func optionalField(f Field) Field {
 // allowance only to entry lists and plain object lists it cannot edit. Their saved values are still type-, identity-
 // and bounds-checked.
 func (s *Schema) CheckPreservingEntries(raw json.RawMessage) error {
-	if s.hasMeetingSwitch() {
+	if s.HasMeetingSwitch() {
 		var err error
 		raw, _, err = meetingDraft(raw)
 		if err != nil {

@@ -166,18 +166,14 @@ func putReversibleRaw(t *testing.T, st *fleetMem, tc reversibleSettingCase, raw 
 	var saved Settings
 	if raw != `null` {
 		switch tc.key {
-		case "assistant.main_background_folded":
-			var value bool
-			if err := json.Unmarshal([]byte(raw), &value); err != nil {
+		case "assistant.main_background_folded", "assistant.recent_task_chats":
+			target := &saved.MainBackgroundFolded
+			if tc.key == "assistant.recent_task_chats" {
+				target = &saved.RecentTaskChats
+			}
+			if err := json.Unmarshal([]byte(raw), target); err != nil {
 				t.Fatal(err)
 			}
-			saved.MainBackgroundFolded = &value
-		case "assistant.recent_task_chats":
-			var value bool
-			if err := json.Unmarshal([]byte(raw), &value); err != nil {
-				t.Fatal(err)
-			}
-			saved.RecentTaskChats = &value
 		case "assistant.briefing_waits":
 			saved.BriefingWaits = moduleValue(json.RawMessage(raw))
 		default:
@@ -202,15 +198,12 @@ type reversibleRestoreCall struct {
 func requireReversibleRestore(t *testing.T, rec db.InteractionRecord) reversibleRestoreCall {
 	t.Helper()
 	var audit struct {
-		Restore json.RawMessage `json:"restore"`
+		Restore reversibleRestoreCall `json:"restore"`
 	}
 	if err := json.Unmarshal(rec.Interaction.ToolInput, &audit); err != nil {
 		t.Fatal(err)
 	}
-	var restore reversibleRestoreCall
-	if err := json.Unmarshal(audit.Restore, &restore); err != nil {
-		t.Fatal(err)
-	}
+	restore := audit.Restore
 	if restore.Tool != "persona_settings" || restore.WhileSwitch != autoApproveReversibleSettingsKey || restore.Arguments.Action != "set" {
 		t.Fatalf("restore call = %+v", restore)
 	}
@@ -309,13 +302,28 @@ func TestBriefingWaitsExplicitDefaultNullNoopWhenSwitchOff(t *testing.T) {
 	}
 }
 
+func newTrustedReversibleService(t *testing.T) (*Service, *fleetMem) {
+	t.Helper()
+	f, st := newFakeHub().withMachine(), newFleetMem()
+	f.hello.Assistant.AutoApproveReversibleSettings = true
+	if err := st.PutSetting(t.Context(), originsKey, map[string]convOrigin{"conv1": {MachineID: "server", Origin: OriginUser, By: originByStart, At: time.Now().UTC()}}); err != nil {
+		t.Fatal(err)
+	}
+	return newServiceOn(t, f, st), st
+}
+
+func TestReversibleSettingUnverifiedSessionRequiresApproval(t *testing.T) {
+	s, _ := newReversibleSettingService(t, true)
+	requireReversibleApproval(t, s, "assistant.recent_task_chats", `true`, false)
+}
+
 func TestReversibleSettingsAutoApproveRestoreAndAudit(t *testing.T) {
 	for _, tc := range reversibleSettingCases {
 		t.Run(tc.key, func(t *testing.T) {
 			if tc.key == "assistant.briefing_waits" {
 				needsBriefingModule(t)
 			}
-			s, st := newReversibleSettingService(t, true)
+			s, st := newTrustedReversibleService(t)
 			requireAutomaticReversibleSet(t, s, tc.key, tc.value)
 			requireReversibleRaw(t, st, tc, tc.value)
 			recs := reversibleRecords(st)
@@ -409,10 +417,8 @@ func TestReversibleSettingsRestoreExplicitBeforeImages(t *testing.T) {
 			if tc.key == "assistant.briefing_waits" {
 				needsBriefingModule(t)
 			}
-			s, st := newReversibleSettingService(t, true)
-			if err := st.PutSetting(context.Background(), settingsKey, tc.initial); err != nil {
-				t.Fatal(err)
-			}
+			s, st := newTrustedReversibleService(t)
+			setSettings(t, s, func(v *Settings) { *v = tc.initial })
 			requireAutomaticReversibleSet(t, s, tc.key, tc.value)
 			requireReversibleRaw(t, st, tc.reversibleSettingCase, tc.value)
 			requireAutomaticReversibleSet(t, s, tc.key, tc.undo)
@@ -435,10 +441,8 @@ func TestReversibleNullClearsExplicitDefaults(t *testing.T) {
 			if tc.key == "assistant.briefing_waits" {
 				needsBriefingModule(t)
 			}
-			s, st := newReversibleSettingService(t, true)
-			if err := st.PutSetting(context.Background(), settingsKey, tc.initial); err != nil {
-				t.Fatal(err)
-			}
+			s, st := newTrustedReversibleService(t)
+			setSettings(t, s, func(v *Settings) { *v = tc.initial })
 			requireAutomaticReversibleSet(t, s, tc.key, `null`)
 			requireReversibleRaw(t, st, tc.reversibleSettingCase, `null`)
 			recs := reversibleRecords(st)
@@ -460,11 +464,7 @@ func TestReversibleNullClearsExplicitDefaults(t *testing.T) {
 }
 
 func TestReversibleSettingsAuditRestoreRoundTripsRawState(t *testing.T) {
-	defaults := []string{
-		`true`,
-		`false`,
-		`{"stalled_minutes":20,"silent_minutes":120,"orphan_minutes":10,"card_minutes":3,"max_rows":15}`,
-	}
+	defaults := []string{`true`, `false`, reversibleBriefingDefaultValue}
 	for i, setting := range reversibleSettingCases {
 		for _, tc := range []struct {
 			name   string
@@ -482,8 +482,9 @@ func TestReversibleSettingsAuditRestoreRoundTripsRawState(t *testing.T) {
 				if setting.key == "assistant.briefing_waits" {
 					needsBriefingModule(t)
 				}
-				s, st := newReversibleSettingService(t, true)
+				s, st := newTrustedReversibleService(t)
 				putReversibleRaw(t, st, setting, tc.before)
+				s.prefs.profile.Invalidate(nil)
 				requireAutomaticReversibleSet(t, s, setting.key, tc.after)
 				requireReversibleRaw(t, st, setting, tc.after)
 				recs := reversibleRecords(st)
@@ -511,7 +512,7 @@ func TestReversibleSettingsAuditRestoreRoundTripsRawState(t *testing.T) {
 }
 
 func TestAutomaticReversibleSettingRejectsConcurrentEdit(t *testing.T) {
-	s, st := newReversibleSettingService(t, true)
+	s, st := newTrustedReversibleService(t)
 	st.resolvedInsertGate = make(chan struct{})
 	started := make(chan struct{})
 	st.resolvedInsertStarted = started
@@ -548,7 +549,7 @@ func TestAutomaticReversibleSettingRejectsConcurrentEdit(t *testing.T) {
 }
 
 func TestAutomaticReversibleSettingFailsClosedWithoutHistory(t *testing.T) {
-	s, st := newReversibleSettingService(t, true)
+	s, st := newTrustedReversibleService(t)
 	st.resolvedInsertErr = errors.New("history unavailable")
 	r := callReversibleSetting(context.Background(), s, "assistant.recent_task_chats", `true`)
 	if !r.IsError || !strings.Contains(reversibleResultText(r), "history unavailable") {
@@ -561,7 +562,7 @@ func TestAutomaticReversibleSettingFailsClosedWithoutHistory(t *testing.T) {
 }
 
 func TestAutomaticReversibleSettingHistoryRecordsSaveFailure(t *testing.T) {
-	s, st := newReversibleSettingService(t, true)
+	s, st := newTrustedReversibleService(t)
 	st.FailPuts(errors.New("disk full"))
 	r := callReversibleSetting(context.Background(), s, "assistant.recent_task_chats", `true`)
 	if !r.IsError || !strings.Contains(reversibleResultText(r), "disk full") {
@@ -576,7 +577,7 @@ func TestAutomaticReversibleSettingHistoryRecordsSaveFailure(t *testing.T) {
 }
 
 func TestAutomaticReversibleSettingLeavesOutcomeUnknownWhenMarkingFails(t *testing.T) {
-	s, st := newReversibleSettingService(t, true)
+	s, st := newTrustedReversibleService(t)
 	st.resolvedOutcomeErr = errors.New("history outcome unavailable")
 	requireAutomaticReversibleSet(t, s, "assistant.recent_task_chats", `true`)
 	requireReversibleRaw(t, st, reversibleSettingCases[1], `true`)
@@ -587,22 +588,19 @@ func TestAutomaticReversibleSettingLeavesOutcomeUnknownWhenMarkingFails(t *testi
 	requireReversibleOutcome(t, recs[0], "attempted")
 }
 
-func TestAutomaticReversibleSettingMarksJustMeHistoryPrivate(t *testing.T) {
+func TestAutomaticReversibleSettingRequiresPrivateApprovalForJustMe(t *testing.T) {
 	needsRecordingModule(t) // a path of the recording module's
-	s, st := newReversibleSettingService(t, true)
+	s, st := newTrustedReversibleService(t)
 	s.justMeSent("server", "conv1")
 	s.justMeStarted("server", "conv1", true, false)
 	if !s.justMeNow("server", "conv1") {
 		t.Fatal("test turn is not marked Just me")
 	}
-	requireAutomaticReversibleSet(t, s, "assistant.recent_task_chats", `true`)
-	recs := reversibleRecords(st)
-	if len(recs) != 1 {
-		t.Fatalf("history records = %d, want one", len(recs))
+	ix := requireReversibleApproval(t, s, "assistant.recent_task_chats", `true`, false)
+	if !ix.Private || len(reversibleRecords(st)) != 0 {
+		t.Fatalf("expected private owner approval without automatic history: %+v", ix)
 	}
-	if !recs[0].Interaction.Private {
-		t.Error("Just me automatic decision is not Private")
-	}
+	recs := []db.InteractionRecord{{Interaction: ix}}
 	// A known non-health directory isolates the Private filter from the unknown-conversation fallback.
 	recs[0].Interaction.Cwd = t.TempDir()
 	if hidden := s.extensionHiddenCards(context.Background(), true, recs); len(hidden) != 1 || !hidden[0] {

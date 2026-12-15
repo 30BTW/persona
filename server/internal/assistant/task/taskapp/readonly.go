@@ -1,6 +1,7 @@
 package taskapp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -113,4 +114,19 @@ func CheckPlanBrief(title string, goal, continuesWhy *string, continues bool, do
 	}
 	return "", fmt.Errorf("%s needs %s; nothing was planned. Add them and call task_plan again (a task that takes over from another "+
 		"gives continues and continues_why instead and keeps that task's brief)", kind, strings.Join(missing, " and "))
+}
+
+// ReadonlyContinuationMode applies only to fresh dispatch. A running sandbox never changes mode.
+func ReadonlyContinuationMode(stopped, independent, supervisorWithinCeiling, trusted bool) bool {
+	return stopped && independent && supervisorWithinCeiling && trusted
+}
+
+type auditedStartKey struct{}
+
+func WithAuditedStart(ctx context.Context, machine string) context.Context {
+	return context.WithValue(ctx, auditedStartKey{}, machine)
+}
+func AuditedStartMachine(ctx context.Context) string {
+	m, _ := ctx.Value(auditedStartKey{}).(string)
+	return m
 }

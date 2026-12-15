@@ -41,6 +41,7 @@ func (h *sidebarDerivedTestHub) recordedEvents() []string {
 
 func TestSidebarDerivedNavSettingsHTTPAndTool(t *testing.T) {
 	store := newFleetTestStore()
+	seedGuidedOwner(t, store, "conv1")
 	hub := &sidebarDerivedTestHub{
 		fleetTestHub: newFleetTestHub(true, assistant.Device{ID: "server", Kind: "Computer", Online: true}),
 	}

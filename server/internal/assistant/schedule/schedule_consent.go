@@ -485,7 +485,7 @@ func (c *Component) confirmRecurringTask(ctx context.Context, req recurringConse
 }
 
 func (c *Component) fleetAutonomyRecurringEligible(ctx context.Context, req recurringConsentRequest) bool {
-	if c.fleetAutonomyAllowed == nil || c.fleetAutonomyAudit == nil || !c.host.Hello(ctx).Assistant.InternalFleetAutonomy {
+	if c.fleetAutonomyAllowed == nil || c.fleetAutonomyAudit == nil {
 		return false
 	}
 	if c.IsUnattended(ctx, req.MachineID, req.SessionID) {

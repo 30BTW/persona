@@ -329,20 +329,20 @@ var ErrSecretNotCleared = i18n.Err("extension-status.secret_not_cleared")
 // SetConfigClearing is SetConfig saying which secrets the change deleted. Entry-list removals and address changes
 // commit their secret deletions with the configuration. BoundSecrets retains its legacy fail-closed cleanup.
 func (r *Registry) SetConfigClearing(ctx context.Context, id string, raw json.RawMessage, actor string) (cleared []string, err error) {
-	return r.saveConfig(ctx, id, raw, actor, false, false, nil)
+	return r.saveConfig(ctx, id, raw, actor, false, false, nil, nil)
 }
 
 // SaveConfig commits a draft at its expected revision and checks it under the operation lock. An empty revision
 // never matches a saved configuration.
 func (r *Registry) SaveConfig(ctx context.Context, id string, raw json.RawMessage, actor string, preserveLists bool, expected string) ([]string, error) {
-	if program := r.Snapshot(id); program != nil && program.Schema.hasMeetingSwitch() {
+	if program := r.Snapshot(id); program != nil && program.Schema.HasMeetingSwitch() {
 		var err error
 		raw, _, err = meetingDraft(raw)
 		if err != nil {
 			return nil, err
 		}
 	}
-	return r.saveConfig(ctx, id, raw, actor, preserveLists, preserveLists, &expected)
+	return r.saveConfig(ctx, id, raw, actor, preserveLists, preserveLists, &expected, nil)
 }
 
 // SaveConfigPreserving commits a draft like SaveConfig while preserving secret entry lists and plain object lists
@@ -350,7 +350,7 @@ func (r *Registry) SaveConfig(ctx context.Context, id string, raw json.RawMessag
 func (r *Registry) SaveConfigPreserving(ctx context.Context, id string, raw json.RawMessage, actor string, preserveEntryLists, preserveObjectLists bool, expected string) ([]string, error) {
 	program := r.Snapshot(id)
 	var want *bool
-	if program != nil && program.Schema.hasMeetingSwitch() {
+	if program != nil && program.Schema.HasMeetingSwitch() {
 		var err error
 		raw, want, err = meetingDraft(raw)
 		if err != nil {
@@ -360,14 +360,21 @@ func (r *Registry) SaveConfigPreserving(ctx context.Context, id string, raw json
 			return nil, ErrSettingsMoved
 		}
 	}
-	cleared, err := r.saveConfig(ctx, id, raw, actor, preserveEntryLists, preserveObjectLists, &expected)
+	cleared, err := r.saveConfig(ctx, id, raw, actor, preserveEntryLists, preserveObjectLists, &expected, nil)
 	if err == nil && want != nil {
 		_, err = r.MeetingTranscription(ctx, program, want)
 	}
 	return cleared, err
 }
 
-func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessage, actor string, preserveEntryLists, preserveObjectLists bool, expected *string) (cleared []string, err error) {
+// SaveRuntimeConfig returns the exact commit revision while the operation lock is held.
+func (r *Registry) SaveRuntimeConfig(ctx context.Context, id string, raw json.RawMessage, expected string) (string, error) {
+	var committed string
+	_, err := r.saveConfig(ctx, id, raw, "assistant", true, true, &expected, &committed)
+	return committed, err
+}
+
+func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessage, actor string, preserveEntryLists, preserveObjectLists bool, expected *string, committed *string) (cleared []string, err error) {
 	p, err := r.editableSnapshot(id)
 	if err != nil {
 		return nil, err
@@ -399,6 +406,9 @@ func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessag
 	}
 	if err := r.stillChecked(p, checked); err != nil {
 		return nil, err
+	}
+	if committed != nil && (p.Schema.HasMeetingSwitch() || len(prepared.deleted) > 0 || (r.BoundSecrets != nil && len(r.BoundSecrets(p, r.Config(p), p.Schema.Effective(prepared.raw))) > 0)) {
+		return nil, ErrSettingsMoved
 	}
 	if expected != nil && sameJSON(prepared.raw, prepared.base) {
 		return nil, nil
@@ -457,6 +467,9 @@ func (r *Registry) saveConfig(ctx context.Context, id string, raw json.RawMessag
 	r.mu.Lock()
 	p.Record.Config = prepared.raw
 	p.Record.UpdatedAt = revision
+	if committed != nil {
+		*committed = configRevision(p)
+	}
 	r.mu.Unlock()
 	return finish(nil)
 }
@@ -793,7 +806,7 @@ var ErrSettingsMoved = i18n.Err("extension-status.settings_moved")
 // address is changing is given to the extension together with the proposed configuration.
 func (r *Registry) checkConfigSettings(ctx context.Context, p *Extension, prepared preparedConfig) (*settingsChecked, error) {
 	checked := &settingsChecked{config: r.Config(p), manifest: slices.Clone(p.Record.Manifest), provider: p}
-	if !p.Manifest.SettingsCheck || r.SettingsCheck == nil || p.Schema.hasMeetingSwitch() && sameJSON(prepared.raw, prepared.base) {
+	if !p.Manifest.SettingsCheck || r.SettingsCheck == nil || p.Schema.HasMeetingSwitch() && sameJSON(prepared.raw, prepared.base) {
 		return checked, nil
 	}
 	secrets, err := r.Secrets(ctx, p.Record.ID)

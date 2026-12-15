@@ -147,3 +147,11 @@ type AutonomousRollbackResponse struct {
 	Entry   AutonomousAuditEntry `json:"entry"`
 	Summary string               `json:"summary"`
 }
+
+// RiskTier identifies the risk class exchanged by settings, extensions and authorization.
+// This is distinct from the orchestration mode recorded in AutonomousAuditEntry.Tier.
+type RiskTier uint8
+
+// AuthDisposition names the authorization outcome shared by approval producers and consumers.
+// Zero denies execution.
+type AuthDisposition uint8

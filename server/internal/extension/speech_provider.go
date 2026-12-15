@@ -84,12 +84,13 @@ func (program *Extension) SpeechAllowed() bool {
 		len(program.Manifest.Items("speech"))+len(program.Manifest.Items("transcription")) > 0
 }
 
-func (schema *Schema) hasMeetingSwitch() bool {
+// HasMeetingSwitch reports whether configuration includes the host-owned meeting consent switch.
+func (schema *Schema) HasMeetingSwitch() bool {
 	return schema != nil && schema.speech != nil && schema.speech.MeetingTranscription != ""
 }
 
 func (schema *Schema) meetingForm(lang i18n.Lang) *Schema {
-	if !schema.hasMeetingSwitch() {
+	if !schema.HasMeetingSwitch() {
 		return schema
 	}
 	field := Field{Name: meetingSwitch, Type: "boolean", Title: permissionText(lang, "speech_meetings"), Confirm: permissionText(lang, "speech_meetings_confirm")}
@@ -97,7 +98,7 @@ func (schema *Schema) meetingForm(lang i18n.Lang) *Schema {
 }
 
 func (registry *Registry) meetingConfig(program *Extension, raw json.RawMessage) json.RawMessage {
-	if !program.Schema.hasMeetingSwitch() || registry.MeetingTranscription == nil {
+	if !program.Schema.HasMeetingSwitch() || registry.MeetingTranscription == nil {
 		return raw
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

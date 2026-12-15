@@ -1010,23 +1010,17 @@ func (s *Service) ownSettingActionExact(ctx context.Context, call ToolCall, o ow
 	if !class.Valid() {
 		class = proto.SettingDecisionClass(o.Key, action, false)
 	}
-	autoSwitch := ""
-	switch {
-	case action == "set" && !s.autonomousOrchestration(ctx) && s.reversibleSettingsEnabled(ctx) && reversibleSettingAutoApproved(o.Key) && change.reversible != nil:
-		autoSwitch = autoApproveReversibleSettingsKey
-	case (action == "set" || action == "add" || action == "remove") && change.reversible != nil && !sensitive &&
-		(class == proto.DecisionDirection || class == proto.DecisionOwnerKnows) &&
-		settings.InternalFleetAutoApproved(o.Key) && s.internalFleetAutonomyCallerOK(ctx, call.MachineID, call.SessionID):
-		autoSwitch = settings.InternalFleetAutonomyKey
-	}
-	if autoSwitch != "" {
-		return s.applyAutomaticReversibleSetting(ctx, call, o.Key, action, autoSwitch, class, cardSummary, change.reversible)
+	tier := settings.SettingRiskTier(o.Key, action, sensitive, class == proto.DecisionDirection || class == proto.DecisionOwnerKnows)
+	if _, ok := s.fleetStore().(resolvedInteractionInserter); ok && change.reversible != nil && tier == settings.Tier1InternalReversible &&
+		!s.autonomousOrchestration(ctx) && s.trustedInternalCaller(ctx, call.MachineID, call.SessionID) {
+		source := settings.ReversibleSource(o.Key, s.reversibleSettingsEnabled(ctx), s.hello(ctx).Assistant.InternalFleetAutonomy)
+		return s.applyAutomaticReversibleSetting(ctx, call, o.Key, action, source, class, cardSummary, change.reversible)
 	}
 	footer := settingcard.Text(ctx, l, title, o.Key, class, sensitive)
 	shown := settings.CardToolInput(toolName, o.Key, title, action, value, change.approvalPreview(l, title, footer, sensitive), sensitive)
 	card := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: call.MachineID, SessionID: call.SessionID,
 		Kind: proto.IxPermission, ToolName: toolName, Summary: cardSummary + footer,
-		ToolInput: shown, SessionTitle: "Persona",
+		ToolInput: shown, SessionTitle: "Persona", Private: s.justMeNow(call.MachineID, call.SessionID),
 		DecisionClass: class, CreatedAt: now, ExpiresAt: now.Add(settingCardWait)}
 	replacement := call.MachineID + "\x00" + call.SessionID + "\x00setting\x00" + o.Key
 	deniedText := "The user declined the change: nothing changed."
@@ -1063,16 +1057,19 @@ func (s *Service) ownSettingActionExact(ctx context.Context, call ToolCall, o ow
 	return settings.Confirm(ctx, settingsHost{s, s}, card, op)
 }
 
+func (s *Service) trustedInternalCaller(ctx context.Context, machine, session string) bool {
+	return s.autonomousCaller(ctx, machine, session).CanAudit() && !s.sessionSpacePolicyBlocked(ctx, machine, session) && s.eligibleInternalCaller(ctx, machine, session)
+}
 func (s *Service) internalFleetAutonomyCallerOK(ctx context.Context, machine, session string) bool {
-	if !s.hello(ctx).Assistant.InternalFleetAutonomy {
-		return false
-	}
+	return s.hello(ctx).Assistant.InternalFleetAutonomy && s.eligibleInternalCaller(ctx, machine, session)
+}
+func (s *Service) eligibleInternalCaller(ctx context.Context, machine, session string) bool {
 	space := s.agentCallerSpace(ctx, machine, session)
 	if space == "" {
 		space, _ = s.selfSpace(ctx, session)
 	}
 	return cardpolicy.FleetCallerEligible(cardpolicy.NewFleetCallerInput(
-		s.hello(ctx).Assistant.InternalFleetAutonomy, machine, session,
+		true, machine, session,
 		s.machineTrust(ctx, machine), s.schedule().IsUnattended(ctx, machine, session),
 		s.isGuest(ctx, machine, session), s.isInboxAgent(session) || s.isInboxModelCall(ctx, machine, session, ""),
 		s.isAsideModelCall(ctx, machine, session, ""), s.meetingTurnNow(machine, session), space,

@@ -122,18 +122,13 @@ func (s *Service) autonomousCaller(ctx context.Context, machine, session string)
 	}
 	eff := s.effective(ctx, cfg)
 	policy := orchestrationPolicyOf(eff)
-	if !settings.IsAutonomousOrchestration(policy) {
-		return autonomy.EvaluateCaller(autonomy.NewCallerContext(policy, machine, session))
-	}
 	if st := s.store(); st != nil {
 		var live Settings
 		if _, err := st.Setting(ctx, settingsKey, &live); err != nil {
 			return autonomy.EvaluateCaller(autonomy.NewCallerContext(policy, machine, session).WithTrustVerificationError(true))
 		}
 		eff = s.effective(ctx, live)
-		if policy = orchestrationPolicyOf(eff); !settings.IsAutonomousOrchestration(policy) {
-			return autonomy.EvaluateCaller(autonomy.NewCallerContext(policy, machine, session))
-		}
+		policy = orchestrationPolicyOf(eff)
 	}
 	if machine == "" || session == "" {
 		return autonomy.EvaluateCaller(autonomy.NewCallerContext(policy, machine, session).WithUnauthenticated(true))
@@ -155,7 +150,7 @@ func (s *Service) autonomousCaller(ctx context.Context, machine, session string)
 		}
 	}
 	cc = cc.WithTrustVerificationError(restrictions.failed || trustErr || originErr)
-	return autonomy.EvaluateCaller(cc.WithGuest(restrictions.guest).WithExternalWatchWake(restrictions.waking).
+	return autonomy.EvaluateCallerTrust(cc.WithGuest(restrictions.guest).WithExternalWatchWake(restrictions.waking).
 		WithExternalOrigin(restrictions.external).WithExternalDataTurn(restrictions.tainted).
 		WithRoles(isMain, isLeader, isBg, supervised).WithTrustedSchedule(sched).WithOwnerConversation(owner))
 }
@@ -249,13 +244,16 @@ func (s *Service) isPrivacySpaceOutbound(ctx context.Context, ix proto.Interacti
 	return s.ixPolicy(ctx, ix).ConfirmOutbound || s.sessionSpacePolicyBlocked(ctx, ix.MachineID, ix.SessionID)
 }
 
-func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, bool, error) {
+func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix *proto.Interaction, op approvalops.Operation) (approvalops.Outcome, bool, error) {
 	caller := s.autonomousCaller(ctx, ix.MachineID, ix.SessionID)
-	gate := autonomy.EvaluatePreparedCard(caller, ix, func() bool { return s.isPrivacySpaceOutbound(ctx, ix) }, func(cmd string) string { r, _ := classifyParkWatchCommand(cmd); return r })
+	gate := autonomy.EvaluatePreparedCard(caller, *ix, func() bool { return s.isPrivacySpaceOutbound(ctx, *ix) }, func(cmd string) string { r, _ := classifyParkWatchCommand(cmd); return r }, op)
 	if !gate.Allowed() {
+		if op.ExtensionConfig != nil && !caller.Trusted() {
+			autonomy.MarkTaintedFallback(ix)
+		}
 		return approvalops.Outcome{}, false, nil
 	}
-	out, err := autonomy.ExecutePreparedCard(ctx, s.autonomyEngine(), s.store(), caller, gate, ix, op, s.autonomyCaptureHooks())
+	out, err := autonomy.ExecutePreparedCard(ctx, s.autonomyEngine(), s.store(), caller, gate, *ix, op, s.autonomyCaptureHooks())
 	return out, true, err
 }
 
@@ -265,6 +263,11 @@ func (s *Service) tryAutonomousHubCard(ctx context.Context, ix proto.Interaction
 
 func (s *Service) tryAutonomousAgentCard(ctx context.Context, ix proto.Interaction, confirmsOutbound bool) (proto.Resolution, bool) {
 	return autonomy.ExecuteAgentCard(ctx, s.autonomyEngine(), s.store(), s.autonomousCaller(ctx, ix.MachineID, ix.SessionID), ix, ownerAuthLinkQuestion(ix), func() bool { return confirmsOutbound || s.isPrivacySpaceOutbound(ctx, ix) })
+}
+
+type autonomyPlanAudit struct {
+	caller autonomy.TrustDecision
+	gate   autonomy.GateDecision
 }
 
 func (s *Service) tryAutonomousPhoneWrite(ctx context.Context, machine, session, name string, args json.RawMessage) (*autonomyPlanAudit, bool) {
@@ -312,32 +315,17 @@ func (s *Service) clearAutonomyExternalTurn(machine, session string) {
 	s.autonomyEngine().ClearExternalDataTurn(s.canonical(machine), session)
 }
 
-type autonomyPlanAudit struct {
-	caller autonomy.TrustDecision
-	gate   autonomy.GateDecision
-}
-
-func (s *Service) tryAutonomousTaskPlan(ctx context.Context, machine, sessionID string, confirmsOutbound bool, ownerStep string, tasks []PlanTask) (*autonomyPlanAudit, bool) {
-	hasGate := slices.ContainsFunc(tasks, func(t PlanTask) bool { return t.RequestGate != "" })
-	caller := s.autonomousCaller(ctx, machine, sessionID)
-	gate := autonomy.EvaluateTaskPlan(caller, confirmsOutbound, ownerStep, hasGate)
+func (s *Service) tryAutonomousTaskPlan(ctx context.Context, machine, session string, outbound bool, step string, p *TaskPlan, eligible bool) bool {
+	caller := s.autonomousCaller(ctx, machine, session)
+	if !eligible && !caller.Allowed() {
+		return false
+	}
+	gate := autonomy.EvaluateTaskPlan(caller, outbound, step, slices.ContainsFunc(p.Tasks, func(t PlanTask) bool { return t.RequestGate != "" }))
 	if !gate.Allowed() {
-		return nil, false
+		return false
 	}
-	return &autonomyPlanAudit{caller: caller, gate: gate}, true
-}
-
-func (s *Service) recordAutonomousTaskPlan(ctx context.Context, audit *autonomyPlanAudit, started *TaskPlan) {
-	if audit == nil || started == nil || s.store() == nil {
-		return
-	}
-	var targets []string
-	for _, t := range started.Tasks {
-		targets = append(targets, fmt.Sprintf("%s:%s", t.Machine, t.Cwd))
-	}
-	_, _ = s.autonomyEngine().Record(ctx, s.store(),
-		autonomy.NewAuditInput(audit.caller, audit.gate.ActionKind(), "task_plan", started.ID, strings.Join(targets, ", ")).
-			WithBeforeAfter("plan_card", fmt.Sprintf("started %d task(s)", len(started.Tasks))))
+	_, err := s.autonomyEngine().Record(ctx, s.store(), autonomy.NewAuditInput(caller, gate.ActionKind(), "task_plan", p.ID, fmt.Sprintf("Authorize %d tasks", len(p.Tasks))))
+	return err == nil
 }
 
 func (s *Service) tryAutonomousParkWatch(ctx context.Context, ask parkWatchAsk, w *parkWatch) bool {
@@ -458,7 +446,7 @@ func (s *Service) autonomyRollbackHooks() autonomy.RollbackHooks {
 		func(ctx context.Context, action, taskID string, beforeRaw json.RawMessage, expectedAfterDigest string) error {
 			return s.schedule().RollbackTask(ctx, action, taskID, beforeRaw, expectedAfterDigest)
 		},
-	)
+	).WithExtensionConfig(s.ext)
 }
 
 // setOrchestrationPolicy is assistant.orchestration_policy's persona_settings write. A write of the retired model_led
