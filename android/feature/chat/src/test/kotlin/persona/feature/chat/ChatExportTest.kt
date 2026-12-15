@@ -420,6 +420,9 @@ class ChatExportTest {
 
     @Test
     fun mediaShareSharesSingleAndMultiplePngsViaFileProviderWithoutStoragePermission() {
+        // FileProvider keeps its folders in a static cache: without this, an earlier test's (deleted) cache folder in the
+        // same JVM is the only root it knows, and the share finds no root for this test's files (#32440).
+        useChatFileProvider(context)
         val folder = ChatExportRenderer.outputFolder(context).apply { mkdirs() }
         val file1 = File(folder, "Persona-1.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val file2 = File(folder, "Persona-2.png").apply { writeBytes(byteArrayOf(4, 5, 6)) }

@@ -116,6 +116,10 @@ nothing creates another one later. `Robolectric.setupContentProvider(FileProvide
 and `FileProvider.attachInfo` throws `Provider must grant uri permissions`. And before choosing a wait for a file a page deletes, read where it deletes:
 the camera's cancel callback does it at once on the main thread, while `discard` runs on `Dispatchers.IO`.
 
+A test that only shares a file needs the same setup (`useChatFileProvider` in `:feature:chat`): `getUriForFile` reads `sCache`, so after any
+earlier test in the same JVM had used the provider, `MediaShare.shareImageFiles` found no root for `ChatExportTest`'s PNGs and returned false. It
+showed only on Windows, where the test classes run in name order and `ChatComposerStateTest` comes first (#32440).
+
 ## Selecting a message's words in place: what `SelectionContainer` leaves to you (#4210 T5)
 
 `rememberSelectionState()` and `SelectionContainer(state, …)` are public in Compose Foundation 1.12: `selectAll()`, `clear()`
@@ -234,6 +238,25 @@ ran into these:
 - **Check the other hosts with stubs**: a change made for Windows should leave the macOS and Linux commands as they were.
   Running origin/main's script and the changed one with stub `cargo`, `rustup`, NDK tools and Python helpers that record
   their arguments and environment, then diffing the two records, shows that without an NDK or Rust installed.
+
+## Robolectric tests on a Windows host (#32440)
+
+Robolectric runs Android and androidx code on the host's `java.io.File`, whose paths use `\` on Windows, while code
+written for a device may assume `/`:
+
+- **androidx `FileProvider` counts a file as inside a root only when its path starts with the root plus `/`**
+  (`SimplePathStrategy.belongsToRoot`). On Windows `getUriForFile` finds no root ("Failed to find configured root that
+  contains") and every open or delete through the provider throws "Resolved path jumped beyond configured root": 48
+  `:feature:chat` tests failed. The module registers `ShadowFileProviderPathStrategy` for all its tests in
+  `src/test/resources/persona/feature/chat/robolectric.properties`; it hands androidx's own check both paths with `\`
+  written as `/`, and passes them unchanged where the separator already is `/`. Another module whose tests go through a
+  `FileProvider` on Windows needs the same registration.
+- **Compare a host path as a `File`, not as text**: a `file:` URI of a Windows path reads `file:///C:%5C…%5CDownload/name`,
+  so `endsWith("/Download/name")` never matches; `File(URI(uri.toString()))` is the file on every host.
+- **Robolectric cannot load its native runtime from a Maven repository path with a space**, the default under
+  `C:\Users\<first last>`: graphics tests fail with "Unable to load Robolectric native runtime library", caused by a
+  `NoSuchFileException` for the android-all jar under `…\<first>%20<last>\.m2\…`. Give the test JVM the same repository by
+  its 8.3 short path, for example `JAVA_TOOL_OPTIONS=-Dmaven.repo.local=<short path of %USERPROFILE%\.m2\repository>`.
 
 ## Reusing an onboarding checklist for ordinary settings (#5233)
 
