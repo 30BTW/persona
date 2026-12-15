@@ -586,7 +586,8 @@ def gofmt(src: str) -> str:
     exe = shutil.which("gofmt")
     if not exe:
         raise SchemaError("gofmt is not on PATH: the Go output is gofmt's")
-    r = subprocess.run([exe], input=src, capture_output=True, text=True)
+    # Bytes both ways: a text pipe would hand gofmt CRLF on Windows and decode in the locale's code page.
+    r = subprocess.run([exe], input=src.encode("utf-8"), capture_output=True)
     if r.returncode != 0:
-        raise SchemaError("gofmt: " + r.stderr.strip())
-    return r.stdout
+        raise SchemaError("gofmt: " + r.stderr.decode("utf-8", "replace").strip())
+    return r.stdout.decode("utf-8")

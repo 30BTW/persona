@@ -221,21 +221,27 @@ def run(cli: Path, mode: str, android_out: Path, harmony_out: Path, sources=(SOU
 
 
 def report_process_failure(error: subprocess.CalledProcessError) -> None:
-    """Preserve a failed CLI's own diagnostic instead of printing only its process status."""
+    """Preserve a failed CLI's own diagnostic instead of printing only its process status. A text diagnostic goes out
+    through stderr's byte buffer too, in stderr's encoding, so its lines end as the CLI's raw bytes do: a text stream
+    on Windows would end each with CRLF (#32508)."""
     diagnostics = error.stderr or error.stdout
     if not diagnostics:
         return
-    if isinstance(diagnostics, bytes):
-        # Raw source-build diagnostics must not be decoded or replaced with U+FFFD.
-        sys.stderr.flush()
-        sys.stderr.buffer.write(diagnostics)
-        if not diagnostics.endswith(b"\n"):
-            sys.stderr.buffer.write(b"\n")
-        sys.stderr.buffer.flush()
+    buffer = getattr(sys.stderr, "buffer", None)
+    if isinstance(diagnostics, str) and buffer is None:
+        # An in-memory stream has no bytes underneath and no line ends to translate.
+        sys.stderr.write(diagnostics)
+        if not diagnostics.endswith("\n"):
+            sys.stderr.write("\n")
         return
-    sys.stderr.write(diagnostics)
-    if not diagnostics.endswith("\n"):
-        sys.stderr.write("\n")
+    if isinstance(diagnostics, str):
+        diagnostics = diagnostics.encode(sys.stderr.encoding or "utf-8", sys.stderr.errors or "backslashreplace")
+    # Raw source-build diagnostics must not be decoded or replaced with U+FFFD.
+    sys.stderr.flush()
+    buffer.write(diagnostics)
+    if not diagnostics.endswith(b"\n"):
+        buffer.write(b"\n")
+    buffer.flush()
 
 
 def restore_reviewed_output(reviewed: bytes, generated: Path | None = None) -> None:

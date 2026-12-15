@@ -125,9 +125,9 @@ def load(schema_dir: Path, schema_files: list[str], *, shared: tuple[str, ...] =
     for f in shared:
         if f in schema_files or not (schema_dir / f).exists():
             continue
-        shared_docs[f] = json.loads((schema_dir / f).read_text()).get("$defs", {})
+        shared_docs[f] = json.loads((schema_dir / f).read_text(encoding="utf-8")).get("$defs", {})
     for f in schema_files:
-        doc = json.loads((schema_dir / f).read_text())
+        doc = json.loads((schema_dir / f).read_text(encoding="utf-8"))
         if not typed:
             doc = untyped(doc)
         sides[f] = doc.get("x-side", "")
@@ -425,7 +425,7 @@ def load_calls(defs: dict[str, Def], schema_dir: Path, schema_files: list[str]) 
     """The calls and events of the schema files' x-methods / x-events: what the generated tables say each one holds."""
     calls: dict[str, Call] = {}
     for f in schema_files:
-        doc = json.loads((schema_dir / f).read_text())
+        doc = json.loads((schema_dir / f).read_text(encoding="utf-8"))
         for key, event in (("x-methods", False), ("x-events", True)):
             for name, spec in doc.get(key, {}).items():
                 if name in calls:
