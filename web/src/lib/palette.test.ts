@@ -9,6 +9,7 @@ import {
   IDLE_PANES,
   inboxHits,
   orderGroups,
+  palettePlaces,
   placeHits,
   type PlaceInput,
   openPalette,
@@ -112,6 +113,15 @@ describe("context commands (the hook other modules register into)", () => {
   });
 });
 
+it("admits existing fixed places and new ones only when their owner opts in", () => {
+  const history: PlaceInput = { key: "history", title: "History", icon: "list", to: { name: "history" } };
+  const future = { ...history, key: "future", title: "New", words: "details" };
+  expect(palettePlaces([history, future]).map((p) => p.key)).toEqual(["history"]);
+  expect(palettePlaces([{ ...future, paletteEnabled: true }], () => "alias")).toEqual([
+    expect.objectContaining({ key: "future", words: "details alias" }),
+  ]);
+});
+
 describe("registered commands", () => {
   const all = new Set(SHORTCUTS.map((s) => s.id));
   const base = { bindings: bindingsOf({}), available: (id: string) => all.has(id), run: () => {}, machines: [] as { id: string; name: string }[], shortcuts: SHORTCUTS, scopeLabels: SCOPE_LABEL };
@@ -124,6 +134,17 @@ describe("registered commands", () => {
     expect(list.find((c) => c.id === "app:right-panel")).toMatchObject({ section: "会话页", chord: "Mod+B" });
     expect(list.find((c) => c.id === "app:collapse-tree")).toMatchObject({ section: "侧边栏", chord: "Mod+Alt+Shift+Up" });
   });
+  it("requires opt-in for new app commands, even with an available handler or a default chord", () => {
+    const extra = { id: "app:future", title: "Future", run: () => {} };
+    const shortcut = { ...SHORTCUTS[0], id: "future-shortcut" };
+    const input = { ...base, available: () => true, shortcuts: [shortcut], extra: [extra] };
+    expect(appCommands(input)).toEqual([]);
+    const chosen = appCommands({
+      ...input, shortcuts: [{ ...shortcut, paletteEnabled: true }], extra: [{ ...extra, paletteEnabled: true }],
+    });
+    expect(chosen.map((c) => c.id)).toEqual(["app:future-shortcut", "app:future"]);
+  });
+
   it("leaves out commands nothing handles", () => {
     const list = appCommands({ ...base, available: (id) => id === "settings" });
     expect(list.map((c) => c.id)).toEqual(["app:settings"]);

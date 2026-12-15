@@ -149,6 +149,7 @@ fun OverviewScreen(
             prefs = navState.entries,
             extensionOf = { it.extension },
             idOf = { it.id },
+            isExtensionSlot = { it.placement == "overview_card" },
         )
     }
     val runs = remember(arranged) { overviewRuns(arranged) }

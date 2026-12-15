@@ -128,6 +128,25 @@ describe("Overview's cards", () => {
     expect(hub.mounts).toEqual(["example-gateway/today", "example-quota/left", "example-today/needs"]);
   });
 
+  it("never mounts an optional Core card before opting in or after reset on an old hub", () => {
+    hub.synced = false;
+    hub.cards = [...CARDS, place("-pages", "future", "Optional"), place("-pages", "g_0123456789abcdef", "My page")];
+    draw();
+    expect(order()).toEqual([...savedCards.map((c) => c.extension + "/" + c.id), "-pages/g_0123456789abcdef"]);
+    draw(true);
+    expect(hub.mounts).not.toContain("-pages/future");
+    const toggle = () => byLabel(t("extensions-overviewarrange.show", { name: "Optional" }));
+    press(toggle());
+    expect(hub.mounts).toContain("-pages/future");
+    press(byText(t("extensions-overviewarrange.reset")));
+    draw();
+    expect(order()).not.toContain("-pages/future");
+    expect(order()).toContain("-pages/g_0123456789abcdef");
+    expect(saved.at(-1)).toEqual([]);
+    press(byText(t("extensions-overviewarrange.undo")));
+    expect(order()).toContain("-pages/future");
+  });
+
   it("a hidden card is not drawn, and its view is never asked for", () => {
     arrange(quotaHidden);
     draw();

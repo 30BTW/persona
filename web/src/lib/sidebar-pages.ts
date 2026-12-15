@@ -10,11 +10,13 @@
 // Single source of truth for visibility across the desktop sidebar, collapsed rail, phone drawer, and Settings ›
 // General › Sidebar pages: everyday built-in pages (`TOP_PAGES`) stay in the list by default; extension pages whose
 // manifest names an active group stay in that group while fewer than EXTENSION_CAP extension pages are in the list;
-// every other page (other built-in pages, Settings, feature-module pages, and ungrouped extension pages) waits under
+// every other eligible page (Settings, feature-module pages, and ungrouped extension pages) waits under
 // More until switched on or moved into a group. Settings remains reachable from More, the assistant menu, ⌘K, and the
 // mobile tab bar. More appears only while it holds pages.
 import { useSyncExternalStore } from "react";
 import { feedCacheScope, scopedKey } from "./feed-cache";
+import { isExtensionPage, sidebarPageEnabled } from "./sidebar-eligibility";
+export { sidebarPageEnabled } from "./sidebar-eligibility";
 import { isProtectedNavPage } from "./sidebar-display";
 
 const KEY = "sidebar.pages";
@@ -36,8 +38,6 @@ export type PageGroup = { id: string; title?: string };
 export type SidebarPrefs = { order: string[]; shown: string[]; hidden: string[]; more?: boolean; groups?: PageGroup[]; assign?: Record<string, string>; removed?: string[] };
 
 const NONE: SidebarPrefs = { order: [], shown: [], hidden: [] };
-
-const isExtensionPage = (k: string) => k.startsWith("p:");
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : []);
 
@@ -103,13 +103,17 @@ export function ordered(keys: readonly string[], order: readonly string[]): stri
 }
 
 /** A page entry (or bare key) accepted by `inList`. */
-export type SidebarPageLike = string | { k: string; group?: { id: string; title: string }; top?: boolean };
+export type SidebarPageLike = string | { k: string; modulePage?: boolean; group?: { id: string; title: string }; top?: boolean };
 
 /** Whether each page is in the sidebar list rather than waiting under More: explicit hidden/shown choices win, then a
  *  page assigned to a valid group stays in the list, then `TOP_PAGES`, then extension pages whose manifest names an
  *  active group while fewer than `EXTENSION_CAP` extension pages are in the list (counted in the order shown). */
 export function inList(pages: readonly SidebarPageLike[], prefs: SidebarPrefs): Set<string> {
-  const items: { k: string; group?: { id: string; title: string }; top?: boolean }[] = pages.map((p) => (typeof p === "string" ? { k: p } : p));
+  const items = pages.map((p) => (typeof p === "string" ? { k: p } : p)).filter((p) => sidebarPageEnabled(p, prefs));
+  return listedPages(items, prefs);
+}
+
+function listedPages(items: readonly Exclude<SidebarPageLike, string>[], prefs: SidebarPrefs): Set<string> {
   const ids = new Set(pageGroups(items, prefs).map((g) => g.id));
   const shown = new Set(prefs.shown);
   const hidden = new Set(prefs.hidden);
@@ -135,10 +139,11 @@ export function inList(pages: readonly SidebarPageLike[], prefs: SidebarPrefs): 
 /** The pages split as the sidebar draws them: the list, then what waits under More, both in the user's order; `keys`:
  *  every page's key in that order (what a move hands to `placePage`). */
 export function arrangePages<T extends { k: string; group?: { id: string; title: string } }>(pages: readonly T[], prefs: SidebarPrefs): { shown: T[]; more: T[]; keys: string[] } {
-  const byKey = new Map(pages.map((p) => [p.k, p]));
-  const keys = ordered(pages.map((p) => p.k), prefs.order);
+  const eligible = pages.filter((p) => sidebarPageEnabled(p, prefs));
+  const byKey = new Map(eligible.map((p) => [p.k, p]));
+  const keys = ordered(eligible.map((p) => p.k), prefs.order);
   const all = keys.map((k) => byKey.get(k)!);
-  const listed = inList(all, prefs);
+  const listed = listedPages(all, prefs);
   return { shown: all.filter((p) => listed.has(p.k)), more: all.filter((p) => !listed.has(p.k)), keys };
 }
 

@@ -8648,9 +8648,10 @@ every device of theirs follows it.
 - `overview` is how the user arranged Overview's extension cards (#9745, `overview_card`, `docs/extensions/extensions.md` "UI slots"),
   as the web keeps it (`web/src/lib/overview-cards.ts`): `[{"extension", "id", "hidden"?: true, "span"?: "half" | "full"}]`, the cards in
   the user's order, each named by its extension's id and its card's, hidden or not, and half a row (the default) or the whole row.
-  Which cards there are is the apps' business: a card the list does not name (an extension installed since) comes after the
-  named ones, half a row and shown, in the hub's order (by extension, then the manifest's); an entry naming a card that is not
-  there now is passed over and kept until the user saves another arrangement, which names only the cards there are then.
+  Web and Android keep unmentioned cards after the last named card in the editor, half a row in the hub's order.
+  New Core cards and sections stay hidden even with no saved layout or after Reset. Installed extensions retain
+  their original defaults on an empty layout. A saved page offered through Show on Overview is already a user
+  choice. Explicit visibility wins, and edits keep absent cards at their anchors.
   Overview's own sections (#10905) are entries of the same list, `{"section", "hidden"?: true}`, among the cards in the user's
   order: `needs_you`, `waiting_on_computer` (Stuck), `in_progress` (Tasks in progress), `working`, `unread` and `computers`, above
   the cards in that order by default (the cards last, #11147). A section has no card's fields, so it can never be taken for a card, nor a card for it.
@@ -8660,9 +8661,10 @@ every device of theirs follows it.
   the end, where the cards are by default. One naming a section the app does not have (a newer app's) is passed over and kept where it is
   when the app changes the arrangement. The web writes the sections only once one is moved or hidden, and from then all of
   them until Reset, so an arrangement of only cards still suits a default manager from before them.
-  The manager checks only the shape (at most 256 cards and sections, ids of the shape an extension's and a UI contribution's
-  have, `^[a-z0-9][a-z0-9_-]{0,31}$`, a section's `^[a-z][a-z0-9_]{0,31}$`, each card and section once, `span` of `half` or
-  `full`, and only on a card). `[]` is the default chosen (Reset), kept as such, sections included. A PUT whose list names
+  The manager checks the shape of at most 256 unique entries. Each card uses two extension-style ids matching
+  `^[a-z0-9][a-z0-9_-]{0,31}$` or the reserved Dashboard pair `-pages` and `^g_[0-9a-f]{16}$`.
+  A section's id matches `^[a-z][a-z0-9_]{0,31}$`. Only cards take `span`, either `half` or
+  `full`. `[]` is the default chosen (Reset), kept as such, sections included. A PUT whose list names
   cards and no section while the stored one names sections comes from an app that does not know them (#9745's web): the
   manager keeps the sections where they are and gives the cards the stored cards' places in the new order (one it did not
   have after the last of them; none: at the end, where the cards are by default), and stores and pushes that. Like the others, it is left out until stored, and an app hands

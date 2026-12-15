@@ -25,6 +25,7 @@ vi.hoisted(() => {
   })) as typeof window.matchMedia;
 });
 
+import * as sidebarParts from "../SidebarParts";
 import { initI18n } from "../../i18n";
 import { setPairedToken } from "../../lib/api";
 import { UI_PLACEMENTS_FEATURE } from "../../lib/early-contract";
@@ -2331,6 +2332,33 @@ describe("InterfaceLayoutPage runtime behavior", () => {
       },
     ]);
     for (const op of patches[0].operations) assertValidWireOp(op);
+  });
+
+  it("offers unchosen Core candidates in the hidden editor on an older hub and only places them on request", async () => {
+    const build = sidebarParts.buildSidebarPages;
+    vi.spyOn(sidebarParts, "buildSidebarPages").mockImplementation((input) => [
+      ...build(input), { k: "future", label: "Future", icon: "grid", to: { name: "home" } },
+    ]);
+    const fetchSpy = vi.fn(() => Promise.resolve(Response.json({})));
+    vi.stubGlobal("fetch", fetchSpy);
+    await act(async () => { root.render(<InterfaceLayoutPage />); });
+    await flush();
+    const restore = () => host.querySelector<HTMLButtonElement>('[data-restore-omitted-nav="future"]');
+    expect(host.querySelector('[data-ui-placement="nav:future"]')).toBeNull();
+    expect(restore()).not.toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await act(async () => { restore()!.click(); });
+    expect(getSidebarPrefs().shown).toContain("future");
+    expect(host.querySelector('[data-ui-placement="nav:future"]')).not.toBeNull();
+    await act(async () => { resetSidebarPrefs(); });
+    expect(restore()).not.toBeNull();
+    const select = host.querySelector<HTMLSelectElement>('[data-group-select="future"]')!;
+    await act(async () => {
+      select.value = "more";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(getSidebarPrefs().hidden).toContain("future");
+    expect(restore()).toBeNull();
   });
 
   it("renders 1:1 sidebar navigation parity (useTodosSplit tasks, custom groups, hidden pages) with zero fetches and supports Phase 7-0 sidebar Agents/Footer inline popovers & atomic adoption", async () => {
