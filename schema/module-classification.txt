@@ -152,6 +152,7 @@ go server/internal/assistant/askround core
 go server/internal/assistant/askround/askroundwire core
 go server/internal/assistant/askround/integration core
 go server/internal/assistant/attachments core
+go server/internal/assistant/attentiondecay core
 go server/internal/assistant/attentionmetrics core
 go server/internal/assistant/attentionmetrics/integration core
 go server/internal/assistant/attentionmode core
