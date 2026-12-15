@@ -2651,19 +2651,7 @@ final class AppModel {
         do {
             if let main = assistantMain { // an ended one is resumed by the hub
                 assistantCurrent = main
-                let retryKey = DirectSendRetryKey(key: main, text: text, imageFingerprints: [])
-                let id = directSendID(for: retryKey)
-                let socket = socket(main.group)
-                let steer = followUpSteer(main, text: text)
-                do {
-                    try await OpRetry.untilDelivered(keepTrying: { socket?.takesWrites == true }) {
-                        try await api.send(main, text: text, clientMsgID: id.uuidString, opID: id, steer: steer)
-                    }
-                    directSendRetries.sent(retryKey)
-                } catch {
-                    if Self.directSendDidNotDeliver(error) { directSendRetries.sent(retryKey) }
-                    throw error
-                }
+                try await sendDirect(api, main, text: text)
             } else {
                 // Settings not read yet: whether it has a main conversation is unknown, and a plain one replaces none.
                 let makesMain = assistantConfig != nil
@@ -6046,7 +6034,7 @@ final class AppModel {
         return settings?.interjectBackground
     }
 
-    /// Only the node chooses how to deliver a steer. Check live guards when dispatching, including outbox retries.
+    /// Check live guards before the first dispatch. The hub binds even an omitted steer to the operation ID.
     func followUpSteer(_ key: SessionKey, text: String, choice: Bool? = nil) -> Bool? {
         guard let row = latest(key), row.canSend, text != "/clear", text != "/compact",
               let preference = followUpPreference(for: row) else { return nil }
@@ -6242,17 +6230,40 @@ final class AppModel {
             }
         }
     }
-    private struct DirectSendRetryKey: Hashable {
-        var key: SessionKey
-        var text: String
-        var imageFingerprints: [String]
+    private enum DirectSendRetryKey: Hashable {
+        case message(SessionKey, String, [String])
+        case explicit(UUID)
     }
-    /// Failed direct sends (`askPersona`, `send`) whose delivery is uncertain keep their id on retry so the hub
-    /// deduplicates delivery; cleared once delivered or definitively refused without typing.
-    @ObservationIgnored private var directSendRetries = RetryIDs<DirectSendRetryKey>()
 
-    private func directSendID(for key: DirectSendRetryKey) -> UUID {
-        UUID(uuidString: directSendRetries.id(for: key)) ?? UUID()
+    private struct DirectSend {
+        let id: UUID
+        let delivery: FollowUpDelivery
+    }
+
+    /// Keep the operation through a lost reply, including when the caller supplied the ID.
+    @ObservationIgnored private var directSendRetries: [DirectSendRetryKey: DirectSend] = [:]
+
+    private func sendDirect(_ api: APIClient, _ key: SessionKey, text: String, images: [ImagePayload] = [],
+                            launcher: String? = nil, model: String? = nil, clientMsgID: UUID? = nil) async throws {
+        let retryKey = clientMsgID.map(DirectSendRetryKey.explicit) ?? .message(key, text, images.map {
+            DeviceCredentialTrade.fingerprint($0.mime + ":" + $0.data)
+        })
+        let op = directSendRetries[retryKey] ?? DirectSend(
+            id: clientMsgID ?? UUID(),
+            delivery: FollowUpDelivery(steer: followUpSteer(key, text: text), launcher: launcher, model: model)
+        )
+        directSendRetries[retryKey] = op
+        let socket = socket(key.group)
+        do {
+            try await OpRetry.untilDelivered(keepTrying: { socket?.takesWrites == true }) {
+                try await api.send(key, text: text, images: images, launcher: op.delivery.launcher, model: op.delivery.model,
+                                   clientMsgID: op.id.uuidString, opID: op.id, steer: op.delivery.steer)
+            }
+        } catch {
+            if Self.directSendDidNotDeliver(error) { directSendRetries[retryKey] = nil }
+            throw error
+        }
+        directSendRetries[retryKey] = nil
     }
 
     private nonisolated static func directSendDidNotDeliver(_ error: Error) -> Bool {
@@ -6268,20 +6279,12 @@ final class AppModel {
     func send(_ key: SessionKey, text: String, images: [ImagePayload] = [], haptic: Bool = true, clientMsgID: UUID? = nil) async -> Bool {
         guard allowSend(key), let api = api(key.group) else { return false }
         readiness.failure = nil // the refusal card goes with the next try
-        let retryKey = DirectSendRetryKey(key: key, text: text, imageFingerprints: images.map { DeviceCredentialTrade.fingerprint($0.mime + ":" + $0.data) })
-        let id = clientMsgID ?? directSendID(for: retryKey)
-        let steer = followUpSteer(key, text: text)
-        let socket = socket(key.group)
         do {
-            try await OpRetry.untilDelivered(keepTrying: { socket?.takesWrites == true }) {
-                try await api.send(key, text: text, images: images, launcher: assistantLaunchers[key], model: assistantModels[key],
-                                   clientMsgID: id.uuidString, opID: id, steer: steer)
-            }
-            if clientMsgID == nil { directSendRetries.sent(retryKey) }
+            try await sendDirect(api, key, text: text, images: images, launcher: assistantLaunchers[key],
+                                 model: assistantModels[key], clientMsgID: clientMsgID)
             if haptic { Haptics.tap() }
             return true
         } catch {
-            if clientMsgID == nil, Self.directSendDidNotDeliver(error) { directSendRetries.sent(retryKey) }
             show(error)
             return false
         }

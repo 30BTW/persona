@@ -61,8 +61,8 @@ public enum ConversationSidebar {
         }
 
         /// Use the same live rows and manager settings as the sidebar. Only the hub can choose a runtime strategy.
-        public func followUpSteer(machine: String, session: String, sessions: [Value], cardWaits: Bool) -> Value {
-            guard case .bool(let preference) = interjectBackground else { return .null }
+        public func followUpSteer(machine: String, session: String, text: String, sessions: [Value], cardWaits: Bool) -> Value {
+            guard text != "/clear", text != "/compact", case .bool(let preference) = interjectBackground else { return .null }
             let row = sessions.first {
                 $0.sidebarFields["machine_id"] == .string(machine) && $0.sidebarFields["session_id"] == .string(session)
             }?.sidebarFields
