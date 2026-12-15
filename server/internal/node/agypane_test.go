@@ -1515,6 +1515,17 @@ func TestAgyPaneWatchRebuildInitialPushesInPlaceUpdate(t *testing.T) {
 	if batch := hub.spans()[1]; batch.history != rewrittenHistory || batch.history == baseHistory || batch.n != 0 || batch.fromSeq != baseSeq || batch.toSeq != baseSeq {
 		t.Fatalf("rebuild after rewrite span = %+v, want lightweight reset to %q", batch, rewrittenHistory)
 	}
+	agyTestCall(t, n, "session.unwatch", agyTestRow, nil)
+	agyTestCall(t, n, "session.watch", agyTestRow, map[string]any{"since_seq": baseSeq, "history": strings.Replace(rewrittenHistory, "context-resources-v3", "context-resources-v2", 1)})
+	waitFor(t, "stale client history emits reset", func() bool { return len(hub.spans()) >= 3 })
+	if batch := hub.spans()[2]; batch.history != rewrittenHistory || batch.n != 0 || batch.fromSeq != baseSeq || batch.toSeq != baseSeq {
+		t.Fatalf("stale client history span = %+v, want lightweight reset to %q", batch, rewrittenHistory)
+	}
+	agyTestCall(t, n, "session.unwatch", agyTestRow, nil)
+	agyTestCall(t, n, "session.watch", agyTestRow, map[string]any{"since_seq": baseSeq, "history": rewrittenHistory})
+	if got := hub.spans(); len(got) != 3 {
+		t.Fatalf("matching client history emitted extra spans: %+v", got)
+	}
 }
 
 func TestAgyPaneColdInitialWatchWithSincePushesBoundedLastTurn(t *testing.T) {

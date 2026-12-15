@@ -438,10 +438,10 @@ func agyNotice(id string) agyHistory {
 }
 
 type agyWatch struct {
-	pane, fixedConv, history, conversation string
-	since                                  int
-	file                                   *agyPaneFiles
-	stepHashes                             map[int][32]byte
+	pane, fixedConv, history, clientHistory, conversation string
+	since                                                 int
+	file                                                  *agyPaneFiles
+	stepHashes                                            map[int][32]byte
 }
 
 type agyWatchBaseline struct {
@@ -511,7 +511,7 @@ func sameAgyFile(a, b os.FileInfo) bool {
 }
 
 func agyStepsHistory(conversation string) agyHistory {
-	return agyHistory{token: "agy-pane:" + conversation + ":steps:context-resources-v2:lazy-media:checkpoints:wakes:file-links:full-text:tool-headers"}
+	return agyHistory{token: "agy-pane:" + conversation + ":steps:context-resources-v3:lazy-media:checkpoints:wakes:file-links:full-text:tool-headers"}
 }
 
 func (n *Node) agyReadLock(conversation string) *sync.Mutex {
@@ -534,6 +534,7 @@ func agyOwnSteps(steps []agyStep) []agyStep {
 
 type agyPageParams struct {
 	ItemID            string   `json:"item_id"`
+	History           string   `json:"history,omitempty"`
 	SinceSeq          int      `json:"since_seq"`
 	BeforeSeq         int      `json:"before_seq"`
 	AfterSeq          *int     `json:"after_seq"`
@@ -827,7 +828,7 @@ func (n *Node) agyServeConversation(ctx context.Context, method, id, pane, fixed
 		return nil, err, true
 	}
 	if method == "session.watch" {
-		n.watchAgy(rpc.ConnContext(ctx), id, pane, fixedConv, p.SinceSeq)
+		n.watchAgy(rpc.ConnContext(ctx), id, pane, fixedConv, p.SinceSeq, p.History)
 		return okResult(nil), nil, true
 	}
 	convNow := func() string {
@@ -1006,14 +1007,14 @@ func (n *Node) agyPaneSessionInfo(id, pane string) map[string]any {
 	return info
 }
 
-func (n *Node) watchAgy(parent context.Context, id, pane, fixedConv string, since int) {
+func (n *Node) watchAgy(parent context.Context, id, pane, fixedConv string, since int, clientHistory string) {
 	n.mu.Lock()
 	if cur := n.watches[id]; cur != nil {
 		n.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(parent)
-	w := &watch{cancel: cancel, ctx: ctx, parent: parent, id: id, agy: &agyWatch{pane: pane, fixedConv: fixedConv, since: since}}
+	w := &watch{cancel: cancel, ctx: ctx, parent: parent, id: id, agy: &agyWatch{pane: pane, fixedConv: fixedConv, clientHistory: clientHistory, since: since}}
 	n.watches[id] = w
 	if !n.pumping {
 		n.pumping = true
@@ -1078,14 +1079,16 @@ func (n *Node) pollAgyPane(w *watch) {
 	if clientSince {
 		baseline, hasBaseline = n.agyWatchBaselineFor(w.id)
 	}
+	clientHistoryMismatch := initial && a.clientHistory != "" && a.clientHistory != h.token
 	reset := a.history != "" && a.history != h.token || since > h.seq ||
+		clientHistoryMismatch ||
 		(clientSince && hasBaseline && baseline.history != "" && baseline.history != h.token)
 	if reset {
 		a.stepHashes = nil
 		if convNow() != conversation {
 			return
 		}
-		if a.conversation == "" && conversation != "" && !hasBaseline && agyCanInlineInitialBind(h.items) {
+		if !clientHistoryMismatch && a.conversation == "" && conversation != "" && !hasBaseline && agyCanInlineInitialBind(h.items) {
 			// First bind from the placeholder notice to a tiny brand-new conversation:
 			// push its initial items once so echo-tagged first prompts land immediately.
 			if n.peer != nil {

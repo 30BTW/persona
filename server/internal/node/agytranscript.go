@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -410,44 +409,7 @@ const agySpace = `[` + agyJSWhitespace + `]`
 
 var agyUserRequest = lazyre.New(`(?s)<USER_REQUEST>` + agySpace + `*(.*?)` + agySpace + `*</USER_REQUEST>`)
 
-// agyViewErrors matches <persona-view-errors> blocks (bare context snapshots are stripped via compat.StripSnapshotBlocksUnicode
-// so bare literal tags inside attributed quote/forward blocks never steal the outer closing tag).
-var agyViewErrors = lazyre.New(`(?s)<persona-view-errors\b[^>]*>.*?</persona-view-errors>` + agySpace + `*`)
-
-// Keep s/S ASCII-only as in the companion's case-insensitive regexp (Go's (?i) would also match ſ).
-var agyContextEnd = lazyre.New(`^` + agySpace + `*(?i:</)(?:` + agyContextEndNames() + `)(?i:>)` + agySpace + `*`)
-
-func agyContextEndNames() string {
-	var alt []string
-	for _, n := range compat.ContextNames() {
-		var b strings.Builder
-		for _, r := range n {
-			switch {
-			case r == 's' || r == 'S':
-				b.WriteString(`[sS]`)
-			case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z':
-				b.WriteString(`(?i:` + string(r) + `)`)
-			default:
-				b.WriteString(regexp.QuoteMeta(string(r)))
-			}
-		}
-		alt = append(alt, b.String())
-	}
-	return strings.Join(alt, "|")
-}
-
-// Antigravity writes embedded ACP resources into USER_INPUT.content. Require the complete
-// Persona envelope, with a non-empty URI containing no whitespace, so a quoted label or
-// another URI scheme keeps its text. Workflow prompts carry the resource after the user
-// body. The close is found by depth, not the last close tag: literal context tags inside a
-// snapshot stay part of it, while a paragraph that starts after its first nested close is
-// kept as the user's text.
-var (
-	agyContextResourceLabel = lazyre.New(`Content of persona-context://[^\s<>]+:\r?\n`)
-	agyContextResourceOpen  = lazyre.New(`(?i)^<` + compat.ContextPattern() + `\b[^>]*>`)
-	agyContextResourceTag   = lazyre.New(`(?i)<` + compat.ContextPattern() + `\b[^>]*>|</` + compat.ContextPattern() + `\s*>`)
-	agyViewErrorsTrailing   = lazyre.New(`(?is)(?:^|\n)<persona-view-errors\b[^>]*>.*?</persona-view-errors>` + agySpace + `*$`)
-)
+var agyContextResourceOpen = lazyre.New(`(?i)^<` + compat.ContextPattern() + `\b[^>]*>`)
 
 func isAgyJSSpace(r rune) bool {
 	if r <= 0x20 {
@@ -602,114 +564,7 @@ func agySystemMessageMeta(raw string) (parentID, prompt string) {
 }
 
 func agyUserText(text string) string {
-	if strings.IndexByte(text, '<') < 0 {
-		return trimAgySpace(text)
-	}
-	if strings.Contains(text, "<USER_REQUEST>") {
-		if m := agyUserRequest.FindStringSubmatch(text); m != nil {
-			// Remove only the companion's paired editor buffer mentions, preserving ordinary file references.
-			text = strings.Replace(m[1], "@[/.persona-snapshot]@[/.persona-snapshot (editor contents)]", "", 1)
-		}
-	}
-	for {
-		clean := text
-		if strings.Contains(clean, "Content of persona-context://") {
-			clean = agyStripContextResources(clean)
-		}
-		if strings.IndexByte(clean, '<') >= 0 {
-			clean = agyViewErrorsTrailing.ReplaceAllString(clean, "")
-			clean = compat.StripSnapshotBlocksUnicode(clean)
-			clean = agyViewErrors.ReplaceAllString(clean, "")
-			clean = agyContextEnd.ReplaceAllString(clean, "")
-		}
-		if clean == text {
-			return trimAgySpace(text)
-		}
-		text = clean
-	}
-}
-
-func agyStripContextResources(text string) string {
-	for start := 0; start < len(text); {
-		label := agyContextResourceLabel.FindStringIndex(text[start:])
-		if label == nil {
-			break
-		}
-		at := start + label[0]
-		labelEnd := start + label[1]
-		if at > 0 && text[at-1] != '\n' {
-			start = labelEnd
-			continue
-		}
-		openAt := labelEnd
-		open := agyContextResourceOpen.FindStringIndex(text[openAt:])
-		if open == nil || open[0] != 0 {
-			start = openAt
-			continue
-		}
-		end, ok := agyContextResourceEnd(text, openAt, strings.TrimSpace(text[:at]) != "")
-		if !ok {
-			start = openAt
-			continue
-		}
-		before := strings.TrimRight(text[:at], "\r\n")
-		after := strings.TrimLeft(text[end:], "\r\n")
-		switch {
-		case before == "":
-			text = after
-		case after == "":
-			text = before
-		default:
-			text = before + "\n\n" + after
-		}
-		start = len(before)
-	}
-	return text
-}
-
-func agyContextResourceEnd(text string, open int, allowUserBoundary bool) (int, bool) {
-	depth, firstNestedClose := 0, -1
-	for _, tag := range agyContextResourceTag.FindAllStringIndex(text[open:], -1) {
-		start, end := open+tag[0], open+tag[1]
-		raw := strings.TrimSpace(text[start:end])
-		if strings.HasPrefix(raw, "</") {
-			depth--
-			if depth < 0 {
-				return 0, false
-			}
-			if depth == 1 && firstNestedClose < 0 {
-				firstNestedClose = end
-			}
-			if depth == 0 {
-				if allowUserBoundary && firstNestedClose >= 0 && agyContextResourceHasUserParagraph(text[firstNestedClose:end]) {
-					return firstNestedClose, true
-				}
-				return end, true
-			}
-		} else if !strings.HasSuffix(raw, "/>") {
-			depth++
-		}
-	}
-	return 0, false
-}
-
-// A nested close that is followed by a blank line and prose belongs to the user's own text,
-// not the snapshot: snapshots' literal context tags are tag-like or adjacent to their text.
-// Stopping at the nested close keeps ordinary prose rather than deleting it with the resource.
-func agyContextResourceHasUserParagraph(text string) bool {
-	blank := false
-	for _, line := range strings.Split(text, "\n")[1:] {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			blank = true
-			continue
-		}
-		if blank && !strings.HasPrefix(trimmed, "<") {
-			return true
-		}
-		blank = false
-	}
-	return false
+	return compat.CleanAgyUserText(text)
 }
 
 func agyToolOutput(text string) string {
