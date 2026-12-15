@@ -17,9 +17,9 @@ PERSONA_HOME) is read. The hub starts the persona-manager beside it, as an insta
 - every device command a module's node half provides (commandport.AddCommand in server/internal/modules/all/node) is
   an unknown subcommand of personad and persona-node, and their usage does not list it;
 - every connector a module registers on every hub (registered in server/internal/modules/all, ALWAYS_CONNECTORS)
-  is not in /api/v1/connectors?all=1, and its route (/api/v1/connectors/<id>/auth) answers 404;
+  is absent from /api/v1/connectors?all=1 and its account route answers 404;
 - every built-in extension a connector module adds (MODULE_EXTENSIONS) is not in /api/v1/extensions, and the routes
-  a module serves through its seam (MODULE_ROUTES: mail, recording) answer 404;
+  the manager serves for a module (MODULE_ROUTES: mail, recording) answer 404;
 - a module that is off keeps what the user has (#13430, docs/architecture/core-and-modules.md): two recordings a hub
   with the recording module wrote (a meeting with its transcript and minutes, and one whose minutes were still to be
   written) are in the knowledge base before the hub starts; without the module they are still listed, opened and
@@ -122,9 +122,9 @@ def node_commands():
 
 
 # Standard programs that expose a connector and its account route on first start.
-ALWAYS_CONNECTORS = {"github": "github"}
+ALWAYS_CONNECTORS = {"github": "github", "mail": "mail"}
 # Built-in modules registered as standard extensions that add a built-in extension row in /api/v1/extensions.
-MODULE_EXTENSIONS = {"imessage": "imessage", "volc": "volc"}
+MODULE_EXTENSIONS = {"imessage": "imessage", "mail": "mail", "volc": "volc"}
 
 _REGISTER_STANDARD_RE = re.compile(
     r"builtinext\.RegisterStandard\(\s*builtinext\.StandardExtension\{([^}]*)\}\s*\)",
@@ -133,7 +133,7 @@ _REGISTER_STANDARD_RE = re.compile(
 _STANDARD_MODULE_LITERAL_RE = re.compile(r'\bModule:\s*"([a-z0-9-]+)"')
 
 
-# A route a module serves through its provider seam (not the kernel's hub_routes), by module id: answered (not 404)
+# A route the manager serves for a module (not the kernel's hub_routes), by module id: answered (not 404)
 # while it is there, 404 once it is gone.
 MODULE_ROUTES = {"mail": "/api/v1/mail/accounts", "recording": "/api/v1/recordings"}
 
@@ -530,10 +530,12 @@ def expect(base, token, loaded, present, absent, programs, connectors, module_ex
             check((name in extensions) == want, f"extension {name} {what}: {sorted(extensions)}")
         for name in flat(connectors, ids):
             check((name in listed) == want, f"connector {name} {what}: {sorted(listed)}")
-            status, _ = http(f"{base}/api/v1/connectors/{name}/auth", token)
-            check(status == (200 if want else 404), f"/api/v1/connectors/{name}/auth: {status}")
+            # Mail keeps its account route for existing clients.
+            route = MODULE_ROUTES.get(name, f"/api/v1/connectors/{name}/auth")
+            status, _ = http(base + route, token)
+            check(status == (200 if want else 404), f"{route}: {status}")
         for id in ids:
-            if id in MODULE_ROUTES:
+            if id in MODULE_ROUTES and id not in connectors:
                 status, _ = http(base + MODULE_ROUTES[id], token)
                 check((status != 404) == want, f"{MODULE_ROUTES[id]} ({id}): {status}, want {'not ' if want else ''}404")
     if flags and (present or absent):

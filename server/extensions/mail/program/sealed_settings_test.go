@@ -1,4 +1,4 @@
-package mail
+package program
 
 import (
 	"reflect"
@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/sdk/go/mailwire"
 	portable "github.com/nwverse/persona/server/extensions/mail"
-	"github.com/nwverse/persona/server/internal/mailwire"
 )
 
 // The Outlook client ID is sealed in settings (microsoftClientSetting): the key rotation re-seals the field the contract

@@ -1048,7 +1048,7 @@ func ownerStyleMailMeta(row db.SentAsUser) (accountID, subject string) {
 }
 
 func ownerStyleStripMailSubjectPrefix(body string) string {
-	// mail_connector.go formats archived mail lines as "【<subject>】<body>".
+	// The Mail program formats archived mail lines as "【<subject>】<body>".
 	if !strings.HasPrefix(body, "【") { // i18n-ignore: KB mail archive subject wrapper
 		return ""
 	}
@@ -1069,7 +1069,7 @@ func ownerStyleRowMatchesTarget(chat *kb.Chat, row db.SentAsUser, chatTargets ma
 	if chat != nil && (chat.Source == "mail" || knowledge.ChatConnector(chat) == "mail") && row.Connector == "mail" {
 		lowerSourceID := strings.ToLower(chat.SourceID)
 		acct, _ := ownerStyleMailMeta(row)
-		// Owner-sent mails are archived by mail_connector under "<account_id>-<owner_email>"
+		// Owner-sent mails are archived by the Mail program under "<account_id>-<owner_email>"
 		// (Sent/self session), while sent_as_user records target.account_id + recipient emails.
 		// Match any row for the same mail account (or legacy row without account_id); Pass 2
 		// still requires timestamp proximity and exact/truncated subject+body agreement.

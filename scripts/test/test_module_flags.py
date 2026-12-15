@@ -2,7 +2,7 @@
 """Every module flag a client gates on is one a publishing hub announces (#14236, docs/architecture/core-and-modules.md).
 
 A hub that publishes module flags sends the marker "modules"; a client then turns a module with feature module.<id> off
-when the flag is missing. So each id a client gates needs a built-in server module whose module.json declares the
+when the flag is missing. So each id a client gates needs a built-in server module whose manifest or tagged metadata declares the
 feature, a place in modapi.ClientModules (server/internal/modapi/modapi.go), or a built-in module alias whose flag the
 manager adds while the alias's verified provider runs (settings.BuiltinModuleAliases: weekly-review, whose
 server half is a built-in extension since #30745). Without one the module vanishes from every client of a current hub.
@@ -51,7 +51,20 @@ def announced():
         info = json.loads(manifest.read_text(encoding="utf-8"))
         if info.get("feature") == "module." + info["id"]:
             ids.add(info["id"])
+    # A standard program can keep its service metadata in the tagged composition root.
+    # TestEveryBuiltinModuleAnnouncesItsFlag checks the actual registered values in Go.
+    for path in (ROOT / "server/internal/modules/all").glob("*.go"):
+        if not path.name.endswith("_test.go"):
+            ids.update(registered_features(path.read_text(encoding="utf-8")))
     return ids
+
+
+def registered_features(text):
+    for name in re.findall(r"modules\s*=\s*append\(modules,\s*(\w+)\{\}\)", text):
+        body = go_body(text, rf"\({name}\) Info\(\) modapi\.Info") or ""
+        identity = re.search(r'\bID:\s*"([a-z0-9-]+)"', body)
+        if identity and re.search(r'\bFeature:\s*"module\.' + re.escape(identity.group(1)) + '"', body):
+            yield identity.group(1)
 
 
 MANAGER_FEATURES = "server/internal/assistant/modules.go"
@@ -108,11 +121,22 @@ class ModuleFlags(unittest.TestCase):
         self.assertEqual([], alias_projected()[1], "the scan could not read these built-in module aliases "
                          "(settings.BuiltinModuleAliases): update alias_projected in this test")
 
+    def test_registered_metadata_needs_the_matching_feature(self):
+        source = """
+func (example) Info() modapi.Info {
+    return modapi.Info{ID: "sample", Feature: "module.sample"}
+}
+func init() { modules = append(modules, example{}) }
+"""
+        self.assertEqual(["sample"], list(registered_features(source)))
+        self.assertEqual([], list(registered_features(source.replace("module.sample", "module.wrong"))))
+        self.assertEqual([], list(registered_features(source.replace("example{}", "other{}"))))
+
     def test_every_gated_module_is_announced(self):
         known = announced() | client_only() | alias_projected()[0]
         missing = [f"{mid} ({where})" for mid, where in sorted(gated().items()) if mid not in known]
         self.assertEqual([], missing, "gated by a client but announced by no hub: give the server module a feature in its "
-                         "module.json or add the id to modapi.ClientModules (server/internal/modapi/modapi.go)")
+                         "manifest or registered metadata, or add the id to modapi.ClientModules (server/internal/modapi/modapi.go)")
 
     def test_no_id_is_both_built_in_and_client_only(self):
         self.assertEqual(set(), announced() & client_only(), "a built-in server module is still in modapi.ClientModules")

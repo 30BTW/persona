@@ -30,7 +30,7 @@ type sealedTable struct {
 }
 
 var sealedTables = []sealedTable{
-	{"mail_accounts", []string{"id"}, []string{"password_enc", "oauth_enc"}}, // internal/modules/mail
+	{"mail_accounts", []string{"id"}, []string{"password_enc", "oauth_enc"}}, // internal/extmgr/mailhost
 	{"connector_secrets", []string{"connector"}, []string{"sealed"}},         // internal/extmgr connectors
 	{"plugin_secrets", []string{"plugin", "name"}, []string{"sealed"}},       // internal/extension registry
 	{"extension_secrets", []string{"plugin", "key_name", "space_id"}, []string{"sealed"}},
@@ -66,7 +66,7 @@ var sealedSettings = []SealedSetting{
 	{Key: "launchers.managed", List: true, Fields: []string{"key_sealed", "headers_sealed", "env_sealed"}},     // internal/assistant storedLauncher
 	{Key: "launchers.machine_keys", List: true, Fields: []string{"key_sealed"}},                                // internal/assistant machineKey
 	{Key: "bots.feishu", Fields: []string{"secret_enc", "registration_device_enc", "registration_secret_enc"}}, // internal/extmgr FeishuBotSettings
-	{Key: mailwire.MicrosoftClientSetting, Fields: []string{mailwire.MicrosoftClientSealedField}},              // internal/modules/mail sealedSetting
+	{Key: mailwire.MicrosoftClientSetting, Fields: []string{mailwire.MicrosoftClientSealedField}},              // internal/extmgr/mailhost Microsoft setting
 	// internal/modules/lark/larksync: the user sync's primary-bot state, its extra bots and its bindings' user tokens.
 	{Key: larksyncwire.SettingPrefs, Fields: larksyncwire.SealedPrefsFields},
 	{Key: larksyncwire.SettingBots, List: true, Fields: larksyncwire.SealedBotsFields},

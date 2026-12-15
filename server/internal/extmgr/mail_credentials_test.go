@@ -3,25 +3,24 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/extmgr/mailport"
+	sdk "github.com/nwverse/persona/sdk/go/mailwire"
+	"github.com/nwverse/persona/server/internal/extmgr/mailhost"
 	"github.com/nwverse/persona/server/internal/mailwire"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/secretkey"
 )
 
 // The fixture uses pre-migration database and secret.key formats directly.
-// Opening a manager or disabling mail may not rewrite a single ciphertext.
+// Opening and closing the program may not rewrite a single ciphertext.
 func TestMailAccountsAcrossKeyRotationAndRestart(t *testing.T) {
 	ctx := t.Context()
-	factory := needsMailModule(t)
 	db := storagePostgres(t)
 	dir := t.TempDir()
 	key := filepath.Join(dir, "secret.key")
@@ -81,13 +80,8 @@ func TestMailAccountsAcrossKeyRotationAndRestart(t *testing.T) {
 	if _, err := secretkey.New(key).Open(rows[0].PasswordEnc); err == nil {
 		t.Fatal("fixture did not require a fallback key")
 	}
-	open := func() mailwire.Service {
-		s, err := factory(mailwire.Config{DataDir: dir, SecretKey: key, Store: db})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { s.(io.Closer).Close() })
-		return s
+	open := func() programFixture {
+		return openTestMail(t, dir, db)
 	}
 	s := open()
 	accounts, err := s.ListAccounts()
@@ -110,12 +104,12 @@ func TestMailAccountsAcrossKeyRotationAndRestart(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"client_id":"fixture-client"`) {
 		t.Fatal("Microsoft setting did not open with fallback key")
 	}
-	s.(io.Closer).Close()
+	s.Close()
 	if _, err := s.ExportAccount("one"); err == nil {
 		t.Fatal("closed service still exposed credentials")
 	}
-	if mailport.Factory(moduleswitch.Off("mail")) != nil || !reflect.DeepEqual(before, read()) {
-		t.Fatal("disabled module available or original rows rewritten")
+	if !reflect.DeepEqual(before, read()) {
+		t.Fatal("original rows rewritten")
 	}
 	restored := open()
 	if err := restored.DeleteAccount("one"); err != nil {
@@ -128,7 +122,7 @@ func TestMailAccountsAcrossKeyRotationAndRestart(t *testing.T) {
 	if got, err := secretkey.New(key).Open(after["two"].OAuthEnc); err != nil || got != oauth {
 		t.Fatal("normal write did not use the current key and historical OAuth JSON")
 	}
-	restored.(io.Closer).Close()
+	restored.Close()
 	again := open()
 	if list, err := again.ListAccounts(); err != nil || len(list) != 1 || list[0].ID != "two" {
 		t.Fatal("deleted login revived after restart")
@@ -136,7 +130,7 @@ func TestMailAccountsAcrossKeyRotationAndRestart(t *testing.T) {
 	if err := again.DeleteAccount("two"); err != nil {
 		t.Fatal(err)
 	}
-	again.(io.Closer).Close()
+	again.Close()
 	if list, err := open().ListAccounts(); err != nil || len(list) != 0 {
 		t.Fatal("deleted OAuth grant revived after restart")
 	}
@@ -171,7 +165,7 @@ func TestMailTransferResealsInPostgres(t *testing.T) {
 			t.Fatal("transfer lost identity or exposed credentials")
 		}
 	}
-	to.(io.Closer).Close()
+	to.Close()
 	rows, err := db.MailAccounts(ctx)
 	if err != nil || len(rows) != len(fixtures) {
 		t.Fatalf("read %d rows, %v", len(rows), err)
@@ -192,6 +186,91 @@ func TestMailTransferResealsInPostgres(t *testing.T) {
 		transfer, err := reopened.ExportAccount(row.ID)
 		if err != nil || !strings.Contains(string(transfer), want) {
 			t.Fatal("recipient could not recover its credential after restart")
+		}
+	}
+}
+
+// The manager key belongs to the host, even when its directory does not exist yet.
+func TestMailStoreKeyInANewDirectory(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "managers", "assistant", "secret.key")
+	load := func() error {
+		_, err := mailhost.StoreCall(t.Context(), dir, &mailRows{}, secretkey.NewWithFallback(path), sdk.RuntimeConfig{}, "mailstore.load", nil)
+		return err
+	}
+	if err := load(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 || info.Size() != 32 {
+		t.Fatalf("key mode %o, size %d", info.Mode().Perm(), info.Size())
+	}
+	if err := os.WriteFile(path, []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := load(); err == nil {
+		t.Fatal("loaded Mail with a five-byte key")
+	}
+}
+
+func TestMailLegacyFileImport(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	db := storagePostgres(t)
+	t.Cleanup(func() {
+		if err := db.ReplaceMailAccounts(context.Background(), nil); err != nil {
+			t.Error(err)
+		}
+	})
+	key := secretkey.NewWithFallback(filepath.Join(dir, "secret.key"))
+	sealed, err := key.Seal("fixture-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "mail_accounts.json")
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load := func() (any, error) {
+		return mailhost.StoreCall(ctx, dir, db, key, sdk.RuntimeConfig{}, "mailstore.load", nil)
+	}
+	write("{")
+	if _, err := load(); err == nil {
+		t.Fatal("accepted invalid legacy file")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("lost the original file after an import failure")
+	}
+	write(`{"accounts":[{"id":"one","email":"one@example.com","auth":"password","error":"private diagnostic","password_enc":"` + sealed + `"}]}`)
+	for _, stage := range []string{"first load", "restart", "interrupted rename"} {
+		if stage == "interrupted rename" {
+			write(`{"accounts":[{"id":"other"}]}`)
+		}
+		result, err := load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot := result.(sdk.AccountSnapshot)
+		if len(snapshot.Rows) != 1 || snapshot.Rows[0].ID != "one" {
+			t.Fatalf("%s: lost original account", stage)
+		}
+		if value, err := secretkey.OpenWith(snapshot.Config.Key, snapshot.Rows[0].PasswordEnc); err != nil || value != "fixture-password" {
+			t.Fatalf("%s: worker cannot open the credential", stage)
+		}
+		rows, err := db.MailAccounts(ctx)
+		if err != nil || len(rows) != 1 || rows[0].PasswordEnc != sealed || strings.Contains(string(rows[0].Data), sealed) || strings.Contains(string(rows[0].Data), "private diagnostic") {
+			t.Fatalf("%s: changed stored secret", stage)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s: legacy file remains", stage)
+		}
+		if _, err := os.Stat(path + ".migrated"); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

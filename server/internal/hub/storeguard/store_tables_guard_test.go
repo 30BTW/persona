@@ -259,7 +259,7 @@ func managerDirs(t *testing.T) []string {
 				len(dirs), internalPath(want))
 		}
 	}
-	return append(dirs, "../../devices", "../../extmgr", "../../extension", "../../mailwire", "../../modules/mail", "../../agents")
+	return append(dirs, "../../devices", "../../extmgr", "../../extension", "../../mailwire", "../../extmgr/mailhost", "../../agents")
 }
 
 // storeMethods are the methods of *db.DB that the interfaces declared in the non-test files of dir ask for.

@@ -38,7 +38,7 @@ older version can still use.
 | `handles.key` | [Manager migration](../../server/internal/managerconf/files.go) | Yes | Yes | Legacy knowledge-base identity key that can be copied into the built-in Manager. |
 | `devices.json` | [Hub migration](../../server/internal/hub/legacy.go) | Yes | Yes | Device registrations that a Hub may still import into Postgres. |
 | `phone_tools.json` | [Hub migration](../../server/internal/hub/legacy.go) | Yes | Yes | Phone tool declarations that a Hub may still import into Postgres. |
-| `mail_accounts.json` | [Manager mail store](../../server/internal/modules/mail/store.go) | Yes | Yes | Legacy mail credentials that a Manager may still import into Postgres. |
+| `mail_accounts.json` | [Manager mail store](../../server/internal/extmgr/mailhost/store.go) | Yes | Yes | Legacy mail credentials that a Manager may still import into Postgres. |
 | `managers/` | [Manager](../../server/internal/managerconf/managerconf.go) | Yes | Yes | Local Manager configurations, ownership, upgrade state, and keys paired with their database dumps. |
 | `assistant/` | [Manager and Node](../../server/internal/identity/paths.go) | Yes | Yes | The built-in Assistant's instructions, skills, and workspace state prepared by the Manager. |
 | `assistant-m-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]/` | [Manager and Node](../../server/internal/identity/paths.go) | Yes | Yes | Assistant workspace for another Manager on this computer. |
@@ -207,7 +207,7 @@ older deployment paths such as `releases/`, `deps/`, and `hub.json.bak-*` on exi
 | `hub.json.machines-kept-*` | [Hub machine ownership](../../server/internal/hub/machines_kept.go) | Yes | No | Past roster edits already have their own preimages. |
 | `devices.json.migrated` | [Hub migration](../../server/internal/hub/legacy.go) | Yes | No | Preimage of device registrations already imported into Postgres. |
 | `phone_tools.json.migrated` | [Hub migration](../../server/internal/hub/legacy.go) | Yes | No | Preimage of phone tools already imported into Postgres. |
-| `mail_accounts.json.migrated` | [Manager mail store](../../server/internal/modules/mail/store.go) | Yes | No | Preimage of mail credentials already imported into Postgres. |
+| `mail_accounts.json.migrated` | [Manager mail store](../../server/internal/extmgr/mailhost/store.go) | Yes | No | Preimage of mail credentials already imported into Postgres. |
 | `.persona-backup-previous-*/` | [Whole-install restore](../../server/internal/operations/backup/files.go) | Yes | No | Preimages left by a separate whole-install restore. |
 | `.persona-backup-stage-*/` | [Whole-install backup](../../server/internal/operations/backup/operator.go) | No | No | Private staging trees for the separate whole-install backup. |
 | `.persona-backup-publish-*` | [Whole-install backup](../../server/internal/operations/backup/bundle.go) | No | No | Temporary tar file for publishing a whole-install backup. |

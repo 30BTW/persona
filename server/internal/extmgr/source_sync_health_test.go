@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/mailwire"
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/subscriptionsui"
 )
 
@@ -28,7 +27,6 @@ type healthTestMail struct {
 	empty                             bool
 }
 
-func (*healthTestMail) Tools() []proto.Tool   { return nil }
 func (*healthTestMail) Handler() http.Handler { return http.NotFoundHandler() }
 
 func (m *healthTestMail) ListAccounts() ([]mailwire.MailAccount, error) {
@@ -76,14 +74,14 @@ func TestSourceSyncMailEnumeration(t *testing.T) {
 	if got := healthReadJSON(t, round); round.Mail != nil || !strings.Contains(got, `"mail_read_error":"failed"`) {
 		t.Errorf("account discovery failure was lost or became an empty account list: %s", got)
 	}
-	if _, _, _, err := (mailConnector{h: h}).Changes(ctx, "", 20); err == nil || strings.Contains(err.Error(), "private provider detail") {
+	if _, _, _, err := (mailFixture{h: h}).Changes(ctx, "", 20); err == nil || strings.Contains(err.Error(), "private provider detail") {
 		t.Errorf("archive discovery error = %v", err)
 	}
 	m.accountsErr, m.empty = nil, true
 	if round := h.readInbox(ctx, roundFull); round.Mail == nil || len(round.Mail.Accounts) != 0 {
 		t.Errorf("a successful empty list must be a complete round: %+v", round)
 	}
-	if _, _, _, err := (mailConnector{h: h}).Changes(ctx, "", 20); err != nil {
+	if _, _, _, err := (mailFixture{h: h}).Changes(ctx, "", 20); err != nil {
 		t.Errorf("empty mail archive: %v", err)
 	}
 }
@@ -104,7 +102,7 @@ func TestSourceSyncMailArchivePartial(t *testing.T) {
 				m.failOld = true
 			}
 			h := newBrokenMailHub(t, m)
-			archive := mailConnector{h: h}
+			archive := mailFixture{h: h}
 			batches, next, _, err := archive.Changes(ctx, before, 20)
 			if err == nil || strings.Contains(err.Error(), "private provider detail") {
 				t.Errorf("archive %s error = %v", phase, err)
@@ -258,7 +256,7 @@ func TestSourceSyncMailBodyDegradesWithoutBlocking(t *testing.T) {
 	m.add(1, 2)
 	h := newBrokenMailHub(t, m)
 	h.store = newMemStore()
-	batches, next, _, err := (mailConnector{h: h}).Changes(ctx, "", 20)
+	batches, next, _, err := (mailFixture{h: h}).Changes(ctx, "", 20)
 	if err != nil || len(batches) != 4 || cursorOf(t, next)["acc"] != 2 || !strings.Contains(batches[0].Messages[0].Text, "snippet") {
 		t.Fatalf("a missing body interrupted healthy pages: %d batches, %s, %v", len(batches), next, err)
 	}
@@ -274,7 +272,7 @@ func TestSourceSyncArchiveWindowAndLogin(t *testing.T) {
 	h.store = newMemStore()
 	now := time.Date(2026, 12, 3, 2, 0, 0, 0, time.UTC)
 	h.sourceSyncNow = func() time.Time { return now }
-	archive := mailConnector{h: h}
+	archive := mailFixture{h: h}
 	server := httptest.NewServer(h.routes())
 	defer server.Close()
 	check := func(want, exclude string) {
@@ -327,7 +325,7 @@ func TestSourceSyncBodyRejectsCredentialsImmediately(t *testing.T) {
 	m.add(1, 2)
 	h := newBrokenMailHub(t, m)
 	h.store = newMemStore()
-	c := mailConnector{h: h}
+	c := mailFixture{h: h}
 	batches, next, _, err := c.Changes(ctx, "", 20)
 	if len(batches) != 4 || cursorOf(t, next)["acc"] != 2 || err == nil {
 		t.Errorf("confirmed rejection must report a problem and preserve obtained summaries: %d batches, %s, %v", len(batches), next, err)

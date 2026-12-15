@@ -18,6 +18,5 @@ lark_reply.go
 larkcli_profile.go
 larkmeeting_host.go
 larksync_host.go
-mail_connector.go
 voice_extension.go
 voice_standin.go

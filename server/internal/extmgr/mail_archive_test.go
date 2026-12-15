@@ -71,7 +71,7 @@ func (m *pagedMail) GetMessage(context.Context, string, uint32, string) (*mailwi
 // archived in order and the cursor. The test with a failed gap expects a partial result.
 func archiveMail(t *testing.T, m *pagedMail, cursor string, calls int, wantPartial ...bool) ([]uint32, string, bool) {
 	t.Helper()
-	c := mailConnector{h: &Manager{mail: m}}
+	c := mailFixture{h: &Manager{mail: m}}
 	var uids []uint32
 	more := true
 	for i := 0; i < calls && more; i++ {
@@ -226,7 +226,7 @@ func TestMailArchiveHolePageFails(t *testing.T) {
 func TestMailArchiveUnreadableInbox(t *testing.T) {
 	m := &pagedMail{validity: 1}
 	m.add(1, 10)
-	c := mailConnector{h: &Manager{mail: failingMail{m}}}
+	c := mailFixture{h: &Manager{mail: failingMail{m}}}
 	batches, next, more, err := c.Changes(context.Background(), `{"acc":5,"acc#v":1}`, 20)
 	var partial mailArchiveReadError
 	if !errors.As(err, &partial) || len(batches) != 0 || more || next != `{"acc":5,"acc#v":1}` {
@@ -269,7 +269,7 @@ func (m *healthTestMail) OpenArchive(cursor string) mailwire.Archive {
 }
 
 // Exercise the same archive reader against injected account failures.
-func (c mailConnector) Changes(ctx context.Context, cursor string, _ int) ([]connector.ChatBatch, string, bool, error) {
+func (c mailFixture) Changes(ctx context.Context, cursor string, _ int) ([]connector.ChatBatch, string, bool, error) {
 	round := c.h.startMailSync(kbMailPoll)
 	out, err := program.CollectArchive(ctx, c.h.mail.(program.ArchiveSource), cursor)
 	if err != nil {

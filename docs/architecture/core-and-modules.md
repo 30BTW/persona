@@ -262,7 +262,6 @@ What switched off means, by seam (each port follows `Set.On`; a build without th
 | Seam | Module | While switched off |
 | --- | --- | --- |
 | Kernel slots (`settings`, `feature`, `hub_routes`, `mcp_tools`, `background_jobs`, schedule facts) | every module | Not loaded: no setting, route, tool or job, and its `module.<id>` flag is gone from the hello |
-| `server/internal/extmgr/mailport` | `mail` | Mail is not opened: the mail routes answer 404, no `mail_*` tool or mail connector, no `mail.accounts` setting |
 | `server/internal/builtinext` (`RegisterStandard`, `ProvideVoice`) | `volc`, `voice` | The built-in extension is not registered or started; no meeting transcribes with it |
 | `server/internal/builtinext` (`AddProgram`) | `volc`, `voice` | The extension host starts no `personad volc` / `personad voice`, a `hub.json` entry's included (`ProgramOff`: it fails as the unknown subcommand would). The subcommand stays in the binary |
 | `server/internal/botport` | `lark` | No bot client is made: the bot cannot be bound, registered or started |
@@ -383,20 +382,17 @@ keeps the default-on feature and its Settings target, not a second copy of the p
 With a module left out, its subcommand is unknown and the host registers no such built-in
 (`TestNoVolcWithoutItsModule`, `TestNoVoiceWithoutItsModule`). `scripts/ci/server.sh build` checks the reduced builds.
 
-Mail (`server/internal/modules/mail`, #13936) is the other kind: a service the extension manager runs in process
-(the `/api/v1/mail/` routes, the `mail_*` tools and the mail connector, the Inbox's mail, the `mail.accounts` setting).
-The manager reaches it through the contract `server/internal/mailwire` (the values both sides pass and the `Service`
-interface; the module aliases them) and the port `server/internal/extmgr/mailport`: the module's file in
-`server/internal/modules/all` provides `mail.Open` there in its `init`, and the manager opens mail with it when it runs.
-The port is a package of its own so the composition root need not import `extmgr`. With the module left out
-(`persona_without_mail`, `persona_core_only`) nothing is provided and the manager runs as with a mail service that
-failed to open: the mail routes answer 404, no `mail_*` tool or mail connector is offered, `persona_settings` has no
-`mail.accounts`, and everything else runs (`TestManagerWithoutMail`). The module registers nothing with the kernel and
-its `module.json` declares no slot; the run-time switch (the `modules` row) covers it through `mailport` ("The
-switch"). Its prompts (`server/internal/prompts/mcp/mail`) and locales (`mail-*`) stay in
-the core's trees until `prompt_sections` and `i18n_namespaces` are served. `scripts/ci/server.sh build` builds and
-tests the core, the modules, the guards and the manager's mail, inbox, connector and settings tests with
-`persona_core_only` and with `persona_without_mail`.
+Mail users keep the same accounts, Inbox choices, subscriptions and approval cards across upgrades (#31852).
+The tagged composition root in `server/internal/modules/all/mail.go` registers the original Settings target and
+`module.mail` feature alongside the standard program from `server/extensions/mail/program`. The built-in runs as
+`personad mail`. The verified official package runs the same program over stdio. Only the active installation
+opens IMAP connections. The Manager drains it before starting its replacement.
+
+The Manager forwards authenticated `/api/v1/mail/` requests through `server/internal/extmgr/mailhost`.
+It owns the account table and master key, the archive checkpoint, owner confirmations and delivery receipts.
+Without an active installation, Mail routes return 404 and the Manager offers neither `mail_*` tools nor the
+`mail.accounts` setting. The `persona_without_mail` and `persona_core_only` command graphs exclude the program.
+See [Mail](../extensions/mail.md) for handoff and credential storage.
 
 People who already use GitHub keep the same account, subscriptions, Inbox threads and archived conversations
 when they update the connector (#31852). The build-tagged composition root in `server/internal/modules/all/github.go`
@@ -442,8 +438,7 @@ the RPC error codes. With `persona_without_imessage` or `persona_core_only`, nei
 the extension. The node can accept an official handoff but advertises no built-in Messages reader.
 Without an active installation the Manager exposes no connector and returns 404 on `/api/v1/imessage`.
 
-The `lark` module (#13404) is of the same kind as mail: code the manager runs in process, which the extension host
-drives. The core declares what it needs of the Feishu / Lark bot's client in `server/internal/botport` (the client's REST calls,
+The `lark` module (#13404) runs in the manager process under the extension host. The core declares what it needs of the Feishu / Lark bot's client in `server/internal/botport` (the client's REST calls,
 the long connection, the device-code registration, as interfaces over the pure types of `server/internal/botcard`, a
 leaf library the core's cards are built with), and `server/internal/modules/all/lark.go` provides it from
 `server/internal/modules/lark/feishubot`. The lark-cli adapter and its connector (`server/internal/modules/lark/larkcli`,

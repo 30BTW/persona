@@ -19,7 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/mailwire"
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -217,7 +216,6 @@ type inboxMail struct {
 	lists atomic.Int32
 }
 
-func (*inboxMail) Tools() []proto.Tool   { return nil } // registering the mail connector lists them
 func (*inboxMail) Handler() http.Handler { return http.NotFoundHandler() }
 func (*inboxMail) ListAccounts() ([]mailwire.MailAccount, error) {
 	return []mailwire.MailAccount{{ID: "acc1", Email: "me@example.com"}}, nil
@@ -477,11 +475,11 @@ func TestMergeRoundsBounds(t *testing.T) {
 func TestInboxSourcesAnswerTheManager(t *testing.T) {
 	h := newTestManager(t)
 	ctx := context.Background()
-	// The mail's text is the mail module's (its HTML read as text).
+	// The Mail program converts the HTML to text.
 	m := &inboxMail{inboxOnlyMail: inboxOnlyMail{testMail(t)}, full: map[uint32]*mailwire.MailMessage{9: {MailSummary: mailwire.MailSummary{Subject: "季度汇报", MessageID: "<m9@example.com>",
 		From: mailwire.Address{Name: "HR", Email: "hr@example.com"}, Date: "2026-10-27T03:00:00Z"}, HTML: "<p>请周五前提交</p>"}}}
 	h.mail = m
-	h.connectors = connector.NewRegistry(nil)
+	registerMailFixture(t, h)
 	g := &groupingConnector{}
 	_ = h.addConnector(g)
 	h.cfg.Inbox.Rules = "  示例规则  "
@@ -666,6 +664,7 @@ func TestInboxMailReply(t *testing.T) {
 func TestInboxMailBodyPreservesUnknownAccount(t *testing.T) {
 	h := newTestManager(t)
 	h.mail = testMail(t) // No accounts: the lookup fails before any connection is attempted.
+	registerMailFixture(t, h)
 	_, handled, err := h.AppCall(context.Background(), assistantwire.AppCall{
 		AppID: assistantwire.AppInbox, Method: assistantwire.InboxMailBody,
 		Params: json.RawMessage(`{"account_id":"none","uid":1,"mailbox":"INBOX","readable":true}`),

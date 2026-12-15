@@ -41,7 +41,6 @@ var hardcodedDirs = []string{
 	"internal/modules/lark",
 	"internal/hub",
 	"internal/githubwire",
-	"internal/modules/mail",
 	"internal/mailwire",
 	"internal/quota",
 	"internal/update",

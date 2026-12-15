@@ -149,7 +149,7 @@ func TestStandardExtensionImports(t *testing.T) {
 func TestTrimmedCommandsExcludeOptionalPackages(t *testing.T) {
 	github := []string{"extensions/github", "internal/modules/github", "internal/extmgr/githubport"}
 	engines := []string{"extensions/engines-extra", "internal/modules/engines-extra"}
-	mail := []string{"extensions/mail", "internal/modules/mail"}
+	mail := []string{"extensions/mail"}
 	for tag, excluded := range map[string][]string{
 		"persona_without_github":        github,
 		"persona_without_engines_extra": engines,

@@ -254,7 +254,7 @@ type sendingMail struct {
 	id string
 }
 
-func (m *sendingMail) CallRef(_ context.Context, _ string, args json.RawMessage, _ func(context.Context, string, json.RawMessage) bool) (proto.ToolResult, string) {
+func (m *sendingMail) CallApprovedSend(_ context.Context, args json.RawMessage, _ func(context.Context, string, json.RawMessage) bool) (proto.ToolResult, string) {
 	var req mailwire.SendRequest
 	_ = json.Unmarshal(args, &req)
 	m.sent = append(m.sent, req)

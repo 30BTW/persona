@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/imessagewire"
+	"github.com/nwverse/persona/server/internal/mailwire"
 )
 
 // builtinMarketUpgrade checks the catalog offer and the final plan against the
@@ -220,6 +221,29 @@ func claimsMail(m *extension.Manifest) bool {
 	return m.ID == mailID || slices.Contains(m.Items("connectors"), mailID)
 }
 
+// The verified package must keep the exact read, write and archive capabilities.
+func mailManifest() connector.Manifest {
+	return connector.Manifest{
+		Capabilities:  []connector.Capability{connector.CapActions, connector.CapArchive, connector.CapStatus, connector.CapTools},
+		AgentTools:    []string{"mail_*"},
+		ConfirmAlways: []string{mailwire.ToolMove},
+		VisibleWrites: []connector.VisibleWritePolicy{
+			{
+				Action:            mailwire.ToolSend,
+				Audience:          connector.VisibleWriteAudienceHumanExternal,
+				Format:            connector.VisibleWriteFormatPlain,
+				VisibleTextFields: []string{"subject", "text", "html"},
+			},
+			{
+				Action:   mailwire.ToolMove,
+				Audience: connector.VisibleWriteAudienceOwnerInternal,
+			},
+		},
+		Poll:  kbMailPoll,
+		Proxy: true,
+	}
+}
+
 func mailHandoff(m *extension.Manifest) bool {
 	if m == nil || m.ID != mailID || !m.Runtime.SpeaksRPC() || m.Runtime.HTTP || m.Runtime.IsDeno() || m.Node != nil || len(m.Contributes) != 1 {
 		return false
@@ -228,13 +252,8 @@ func mailHandoff(m *extension.Manifest) bool {
 	if len(items) != 1 || items[0].ID != mailID || items[0].SendsAsUser {
 		return false
 	}
-	expected := mailConnector{}.Manifest()
-	expected.InboxSwitch = false
-	expected.Proxy = true
-	expected.Capabilities = append(expected.Capabilities, connector.CapStatus)
-	slices.Sort(expected.Capabilities)
 	allowed := extension.Permissions{Network: []string{"oauth2.googleapis.com", "gmail.googleapis.com", "login.microsoftonline.com", "imap.gmail.com", "smtp.gmail.com", "outlook.office365.com", "smtp.office365.com"}}
-	return reflect.DeepEqual(connectorManifest(items[0]), expected) && allowed.Covers(m.Permissions) && len(m.Secrets) == 0 && len(m.HostIntegrations) == 0 && len(m.Tools) == 0 && m.Auth == nil
+	return reflect.DeepEqual(connectorManifest(items[0]), mailManifest()) && allowed.Covers(m.Permissions) && len(m.Secrets) == 0 && len(m.HostIntegrations) == 0 && len(m.Tools) == 0 && m.Auth == nil
 }
 
 // A fresh installation may supply public contributions but may not inherit

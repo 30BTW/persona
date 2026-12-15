@@ -62,7 +62,7 @@ ci_run_step() {
                 if expanded:
                     for module in ("office", "screen-share", "phone-extra", "recording", "lark"):
                         (modules / module).mkdir()
-                    for extension in ("github", "imessage"):
+                    for extension in ("github", "imessage", "mail"):
                         (root / "server/extensions" / extension).mkdir()
                 with self.subTest(expanded=expanded):
                     together = actual_checks(trace("server.sh", "all"))
@@ -76,7 +76,13 @@ ci_run_step() {
                     self.assertTrue(all(n == 1 for n in together.values()))
                     where = {label: lane for lane, label, *_ in remote}
                     self.assertEqual(where["Core-only and module-less builds"], "node")
-                    self.assertEqual(where["Builds without the mail module"], "node")
+                    mail_step = "Builds without the mail module"
+                    self.assertEqual(where.get(mail_step), "node" if expanded else None)
+                    if expanded:
+                        cmd, = [cmd for _, label, _, _, cmd in remote if label == mail_step]
+                        for required in ("persona_without_mail", "go build -tags", "./internal/modules/all/...",
+                                         "./internal/mailwire/...", "./internal/extmgr/mailhost/..."):
+                            self.assertIn(required, cmd)
                     self.assertEqual(where["Builds without the speech modules"], "core-node")
                     self.assertEqual(where["Core-only hub smoke"], "build")
                     self.assertEqual(where["Core-only install from packages"], "core-other")

@@ -84,10 +84,11 @@ if [ "$lane" = all ] || [ "$lane" = node ]; then
   GOFLAGS="$TEST_GOFLAGS" ci_run 'Core-only and module-less builds' 900 bash -c 'cd server && for t in persona_without_briefing; do go test -tags "$t" -count=1 -timeout=6m ./internal/modapi/... ./extensions/briefing/... ./cmd/briefing/... ./internal/assistant/briefingadapt/... ./internal/assistant/kernel/... && go test -tags "$t" -count=1 -timeout=6m -run "Brief|Module|Setting|Routine|Facts|ScheduledConfiguration|NorthStar|Accept|Later|Golden" ./internal/assistant/ ./internal/assistant/convattention/ ./internal/assistant/webfonts/ || exit 1; done'
 fi
 if [ "$lane" = all ] || [ "$lane" = node ]; then
-  # Mail (docs/architecture/core-and-modules.md "Provider seams"): the extension manager reaches it through its port, so
-  # the core without it builds and the manager's mail, inbox, connector and settings tests pass (those of mail itself
-  # skip; TestManagerWithoutMail checks it is absent).
-  ci_run 'Builds without the mail module' 900 bash -c 'cd server && for t in persona_without_mail; do go test -tags "$t" -count=1 -timeout=6m ./internal/mailwire/... && go test -tags "$t" -count=1 -timeout=6m -run "Mail|Inbox|Connector|SelfSettings|Sent|Recall|Golden|SourceMove" ./internal/extmgr/ || exit 1; done'
+  # Mail metadata lives in the composition root, outside the module.json loop.
+  # Build this tag explicitly and check the standard program and the old client routes.
+  if [ -d server/extensions/mail ]; then
+    ci_run 'Builds without the mail module' 900 bash -ec 'cd server; t=persona_without_mail; go build -tags "$t" ./...; go test -tags "$t" -count=1 -timeout=6m ./internal/modules/all/... ./internal/mailwire/... ./internal/extmgr/mailhost/...; go test -tags "$t" -count=1 -timeout=6m -run "Mail|Inbox|Connector|SelfSettings|Sent|Recall|Golden|SourceMove" ./internal/extmgr/'
+  fi
   # Meeting recording (docs/architecture/core-and-modules.md "Recording"): left out, the server builds and the core's
   # tests of where it meets the module pass (the routes, capabilities and room tools are absent, the module's paths
   # skip); its own tests do not depend on the tags and run in the shards.

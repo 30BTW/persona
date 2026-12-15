@@ -74,7 +74,6 @@ internal/extension/serve
 internal/extension/sourcevalidate
 internal/extension/uistream
 internal/extmgr
-internal/extmgr/mailport
 internal/extmgr/storage
 internal/extwire
 internal/githubwire
@@ -119,7 +118,6 @@ internal/modules/lark
 internal/modules/lark/connector/larkcli
 internal/modules/lark/feishubot
 internal/modules/lark/larkcli
-internal/modules/mail
 internal/modules/office/office
 internal/modules/phone-extra
 internal/modules/phone-extra/iphone

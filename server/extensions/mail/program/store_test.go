@@ -2,6 +2,7 @@ package program
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -183,3 +184,70 @@ func TestFeishuProviderUsesFixedServers(t *testing.T) {
 }
 
 func buildAccount(r AddAccountRequest) (*MailAccount, error) { return portable.BuildAccount(r) }
+
+func TestEncryptedStoreRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	recs := newMemRecords()
+	s, err := newTestService(dir, recs)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+
+	a := &portable.MailAccount{
+		ID:       "acc_1",
+		Name:     "Gmail",
+		Email:    "me@example.com",
+		Provider: portable.ProviderGmail,
+		Auth:     portable.AuthPassword,
+		Username: "me@example.com",
+		Password: "fixture-π",
+		IMAPHost: "imap.gmail.com", IMAPPort: 993,
+		SMTPHost: "smtp.gmail.com", SMTPPort: 465, SMTPSecurity: "tls",
+		Status: "ok",
+	}
+	transfer, err := portable.EncodeTransfer(*a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ImportAccount(transfer); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	// What reaches the database must not contain the secrets in clear text.
+	raw := recs.dump()
+	if strings.Contains(raw, a.Password) {
+		t.Fatal("plaintext password in stored rows")
+	}
+
+	// Reload through a fresh Service: secrets must decrypt back.
+	s2, err := newTestService(dir, recs)
+	if err != nil {
+		t.Fatalf("New again: %v", err)
+	}
+	defer s2.Close()
+	data, err := s2.ExportAccount("acc_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := portable.DecodeTransfer(data)
+	if err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	if got.Password != a.Password {
+		t.Fatalf("password = %q, want %q", got.Password, a.Password)
+	}
+
+	// Public views never expose secrets.
+	pub := portable.PublicAccount(got)
+	if pub.Password != "" {
+		t.Fatalf("public() leaked secrets: %+v", pub)
+	}
+	b, err := json.Marshal(pub)
+	if err != nil {
+		t.Fatalf("marshal public: %v", err)
+	}
+	if strings.Contains(string(b), `"password":`) || strings.Contains(string(b), `"oauth":`) {
+		t.Fatalf("public JSON contains secret fields: %s", b)
+	}
+}

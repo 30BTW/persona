@@ -21,10 +21,9 @@ import (
 	"github.com/nwverse/persona/server/internal/secretkey"
 )
 
-// T4/T7: open encrypted account rows through the registered factory. Reopen
+// T4/T7: open encrypted account rows through the standard program. Reopen
 // after renumbering just one rule folder, then retry an unpublished page.
 func TestMailIMAPFolderCheckpointAcrossRestart(t *testing.T) {
-	factory := needsMailModule(t)
 	db := storagePostgres(t)
 	dir := t.TempDir()
 	key := filepath.Join(dir, "secret.key")
@@ -79,13 +78,9 @@ func TestMailIMAPFolderCheckpointAcrossRestart(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	open := func() mailConnector {
-		service, err := factory(mailwire.Config{DataDir: dir, SecretKey: key, Store: db})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { service.(io.Closer).Close() })
-		return mailConnector{h: &Manager{mail: service}}
+	open := func() mailFixture {
+		service := openTestMail(t, dir, db)
+		return mailFixture{h: &Manager{mail: service}}
 	}
 	c := open()
 	initial, cursor := receiptChanges(t, c, `{"one":1,"two":1}`, 2)

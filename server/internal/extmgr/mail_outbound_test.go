@@ -166,7 +166,7 @@ func TestMailSendAttachmentTargetsNeedSeparateApproval(t *testing.T) {
 	if _, err := h.mail.SendSummary(json.RawMessage(strings.Replace(args, `"acc1","mailbox"`, `"other","mailbox"`, 1))); err == nil {
 		t.Fatal("cross-account attachment accepted")
 	}
-	if res, _ := h.mail.CallRef(ctx, mailwire.ToolSend, json.RawMessage(args), nil); !res.IsError {
+	if res, _ := h.mail.CallApprovedSend(ctx, json.RawMessage(args), nil); !res.IsError {
 		t.Fatal("plain send grant released attachment")
 	}
 	yes := true
@@ -174,7 +174,7 @@ func TestMailSendAttachmentTargetsNeedSeparateApproval(t *testing.T) {
 		strings.Replace(args, "notes.pdf", "other.pdf", 1),
 		strings.Replace(args, msg.Attachments[0].ID.String(), "1-"+strings.Repeat("0", 64), 1),
 	} {
-		res, _ := h.mail.CallRef(ctx, mailwire.ToolSend, json.RawMessage(changed), func(context.Context, string, json.RawMessage) bool { return true })
+		res, _ := h.mail.CallApprovedSend(ctx, json.RawMessage(changed), func(context.Context, string, json.RawMessage) bool { return true })
 		if !res.IsError || attempts.Load() != 0 {
 			t.Fatal("a mismatched attachment reached SMTP")
 		}

@@ -12,7 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/extmgr/mailport"
 	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -45,23 +44,16 @@ func (h *Manager) readMail(ctx context.Context) (*assistantwire.InboxMailRead, c
 	}
 	// Add to Inbox off (#5307): no mail round, so the manager keeps the mail items it has; search, replies and the
 	// knowledge base go on.
-	if h.mail == nil || h.connectors.Get("mail") == nil || !h.connectors.Enabled("mail") || !h.connectors.Feeds("mail", connector.FeedInbox) {
+	if !h.mailAvailable() || !h.connectors.Feeds(mailID, connector.FeedInbox) {
 		return nil, ""
 	}
 	// Each folder read belongs to this run. If the process exits, discard
 	// partial pages and let the next round resume from the committed state.
-	if _, hosted := h.mail.(*mailport.Client); hosted {
-		hp := h.extensions.runtimeAt(mailID)
-		if hp == nil || hp.proc == nil {
-			return nil, ""
-		}
-		bound, release, ok := hp.proc.BindRun(ctx)
-		if !ok {
-			return nil, ""
-		}
-		defer release()
-		ctx = bound
+	ctx, release, ok := h.mail.BindRun(ctx)
+	if !ok {
+		return nil, ""
 	}
+	defer release()
 	round := h.startMailSync(inboxMailPoll)
 	accounts, err := h.mail.ListAccounts()
 	inventoryCode := confirmedMailReadError(err)

@@ -200,8 +200,6 @@
   "server/internal/mdns/run_test.go": 2,
   "server/internal/modules/lark/feishubot/conn_test.go": 1,
   "server/internal/modules/lark/feishubot/feishubot_test.go": 3,
-  "server/internal/modules/mail/imap_test.go": 2,
-  "server/internal/modules/mail/imaptest_test.go": 1,
   "server/internal/modules/voice/asks_test.go": 14,
   "server/internal/modules/voice/bound_test.go": 8,
   "server/internal/modules/voice/calllog_test.go": 1,

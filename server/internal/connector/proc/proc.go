@@ -46,7 +46,8 @@ func (l Link) call(ctx context.Context, method string, params, out any) error {
 // HostBridge keeps host-owned approvals, subscription projections and sync
 // health on the original connector address during a process cutover.
 type HostBridge interface {
-	connector.RefActions
+	Describe(context.Context, string, json.RawMessage) (connector.Action, string, error)
+	DoRef(context.Context, string, json.RawMessage) (connector.DoResult, error)
 	connector.ReadJSON
 	connector.Archive
 }

@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
-	"github.com/nwverse/persona/server/internal/extmgr/mailport"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -318,10 +317,7 @@ func identifyIntegrationConnector(c connector.Connector, row *assistantwire.Inte
 	if !row.Builtin || row.OwnerExtension != "" {
 		return
 	}
-	switch c.(type) {
-	case mailConnector:
-		row.Module = "mail"
-	case cliport.Connector:
+	if _, ok := c.(cliport.Connector); ok {
 		row.Module = "lark"
 	}
 }
@@ -382,7 +378,7 @@ func (h *Manager) IntegrationServiceRegistrations(ctx context.Context) []assista
 			return h.integrationMailAvailability(ctx), false
 		},
 	}
-	if mailport.Factory(h.modules()) == nil && (h.connectors == nil || h.connectors.Get(mailID) == nil) {
+	if !h.modules().On(mailID) || h.connectors == nil || h.connectors.Get(mailID) == nil {
 		mail.Availability.State, mail.Probe = assistantwire.IntegrationStateModuleOff, nil
 	}
 	services := []assistantwire.IntegrationServiceRegistration{bot, mail}

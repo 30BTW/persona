@@ -117,7 +117,7 @@ SERVER = {
     # without the module), and the lark-cli connector exists only where lark.cli is configured, which the test hub is not.
     # So what the gate sees of it is its hello flag and the manager's module list. The web app gates nothing on it.
     "lark": {},
-    "mail": {"routes": ["/api/v1/mail/accounts"]},
+    "mail": {"connectors": ["mail"], "extensions": ["mail"], "routes": ["/api/v1/mail/accounts"]},
     # its sessions run on the computers (internal/modules/all/node): nothing on the manager but its flag
     "screen-share": {},
     # opt-in (modapi.OptInModules): the on phase writes the enabled list first; off, the pool routes answer 404

@@ -18,8 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/extension"
-	"github.com/nwverse/persona/server/internal/extmgr/mailport"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/toolfold"
 	"github.com/nwverse/persona/server/internal/visiblewrite"
@@ -166,8 +164,8 @@ func TestVisibleWriteContractBuiltinConnectors(t *testing.T) {
 			t.Errorf("github connector manifest must declare \"#\" in Autolinks, got %v", gh.Manifest().Autolinks)
 		}
 	}
-	if mailport.Factory(moduleswitch.Set{}) != nil {
-		connectors = append(connectors, mailConnector{h: &Manager{mail: testMail(t)}})
+	if _, ok := builtinext.LookupProgram("mail"); ok {
+		connectors = append(connectors, mailFixture{h: &Manager{mail: testMail(t)}})
 	}
 	if _, ok := builtinext.LookupProgram("imessage"); ok {
 		connectors = append(connectors, newTestIMessage(t))

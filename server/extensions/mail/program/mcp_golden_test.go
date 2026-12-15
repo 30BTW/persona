@@ -1,4 +1,4 @@
-package mail
+package program
 
 import (
 	"encoding/json"

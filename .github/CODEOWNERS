@@ -67,7 +67,6 @@
 /server/internal/modules/execution-pools/
 /server/internal/modules/health/
 /server/internal/modules/lark/
-/server/internal/modules/mail/
 /server/internal/modules/office/
 /server/internal/modules/personal-todos/
 /server/internal/modules/phone-extra/

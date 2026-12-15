@@ -6,15 +6,24 @@ import (
 	standard "github.com/nwverse/persona/server/extensions/mail"
 	"github.com/nwverse/persona/server/extensions/mail/program"
 	"github.com/nwverse/persona/server/internal/builtinext"
-	"github.com/nwverse/persona/server/internal/extmgr/mailport"
-	"github.com/nwverse/persona/server/internal/modules/mail"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
-// Keep the original service settings target, feature and reload metadata.
+// Preserve the existing settings target, reload policy and feature announcement.
+type mailMetadata struct{}
+
+func (mailMetadata) Info() modapi.Info {
+	return modapi.Info{
+		ID: "mail", API: modapi.API, Origin: modapi.OriginBuiltin, Feature: "module.mail",
+		Title: "Mail", Categories: []string{"data"}, Tier: modapi.TierFeatured, HotReload: false,
+		HostTarget: &modapi.HostTarget{Kind: modapi.HostTargetService, ID: "mail"},
+	}
+}
+
+func (mailMetadata) Register(modapi.Host) error { return nil }
+
 func init() {
-	module := mail.Module{}
-	modules = append(modules, module)
-	mailport.Provide(module.Info().ID, mail.Open)
+	modules = append(modules, mailMetadata{})
 	builtinext.RegisterStandard(builtinext.StandardExtension{
 		Module: "mail", Subcommand: "mail", Summary: "Run the Mail connector",
 		Manifest: standard.Manifest, Run: program.Run, EnabledByDefault: true,

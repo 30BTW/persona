@@ -1,4 +1,4 @@
-package mailport
+package mailhost
 
 import (
 	"context"
@@ -16,8 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Client is the old service interface on the manager's verified connector
-// transport. Resolution is supplied by the manager, never by the package.
+// Client forwards authenticated calls to the installation selected by the manager.
 type Client struct {
 	invoke func(context.Context, string, any, any) error
 }
@@ -176,18 +175,6 @@ func (c *Client) ReadableText(html string) string { return c.text("mail.readable
 
 func (c *Client) PlainText(html string) string { return c.text("mail.plain", html) }
 
-func (c *Client) Tools() []proto.Tool {
-	var tools []proto.Tool
-	for _, method := range []string{"tools.list", "actions.list"} {
-		var out struct{ Tools []proto.Tool }
-		if err := c.Invoke(context.Background(), method, wire.Empty{}, &out); err != nil {
-			return nil
-		}
-		tools = append(tools, out.Tools...)
-	}
-	return tools
-}
-
 func params(ctx context.Context, name string, args json.RawMessage) sdk.Call {
 	return sdk.Call{ConnectorCallParams: wire.ConnectorCallParams{Contribution: "mail", Name: name, Args: args}, Language: string(i18n.From(ctx))}
 }
@@ -253,47 +240,13 @@ func (c *Client) CallApprovedSend(ctx context.Context, args json.RawMessage, fil
 		if err != nil {
 			return proto.TextResult(err.Error(), true), ""
 		}
+		if p.Files != "" && !files(ctx, p.Files, args) {
+			return proto.TextResult(i18n.T(i18n.From(ctx), "mail-errors.attachments_declined"), true), ""
+		}
 	}
-	return c.doApproved(ctx, mailwire.ToolSend, args, p, files)
-}
-
-func (c *Client) doApproved(ctx context.Context, name string, args json.RawMessage, p sdk.Approval, files approvalFunc) (proto.ToolResult, string) {
-	if p.Files != "" && (files == nil || !files(ctx, p.Files, args)) {
-		return proto.TextResult(i18n.T(i18n.From(ctx), "mail-errors.attachments_declined"), true), ""
-	}
-	out, err := c.apply(ctx, name, args, p.Token, p.Files != "")
+	out, err := c.apply(ctx, mailwire.ToolSend, args, p.Token, p.Files != "")
 	if err != nil {
 		return proto.TextResult(err.Error(), true), ""
 	}
 	return proto.TextResult(out.Text, out.Failed), out.MessageRef
-}
-
-func (c *Client) Call(ctx context.Context, name string, args json.RawMessage, approve approvalFunc) proto.ToolResult {
-	res, _ := c.CallRef(ctx, name, args, approve)
-	return res
-}
-
-func (c *Client) CallRef(ctx context.Context, name string, args json.RawMessage, approve approvalFunc) (proto.ToolResult, string) {
-	if name == mailwire.ToolMove || name == mailwire.ToolSend {
-		denied := "mail-errors.send_approval_required"
-		if name == mailwire.ToolMove {
-			denied = "mail-errors.move_approval_required"
-		}
-		if approve == nil {
-			return proto.TextResult(i18n.T(i18n.From(ctx), denied), true), ""
-		}
-		p, err := c.describe(ctx, name, args)
-		if err != nil {
-			return proto.TextResult(err.Error(), true), ""
-		}
-		if !approve(ctx, p.Summary, args) || ctx.Err() != nil {
-			return proto.TextResult(i18n.T(i18n.From(ctx), denied), true), ""
-		}
-		return c.doApproved(ctx, name, args, p, approve)
-	}
-	var out wire.ConnectorCallResult
-	if err := c.Invoke(ctx, "tools.call", params(ctx, name, args), &out); err != nil {
-		return proto.TextResult(err.Error(), true), ""
-	}
-	return proto.TextResult(out.Text, false), ""
 }

@@ -259,9 +259,10 @@ with retained data stops the worker. Restoring it reads the existing accounts. R
 - When moving machines / reinstalling the hub, if `secret.key` is lost, every password has to be re-entered.
 - `chmod 700` is recommended for the hub's `~/.persona` directory.
 
-The Mail extension handles the record format and sign-in flows. The manager supplies the database and the encryption
-box. During key rotation the box can read older rows with the fallback keys. Opening the account list leaves those
-rows untouched. The next normal save uses the current key.
+The manager imports a legacy `mail_accounts.json` on the first account load from a verified Mail program.
+It copies sealed fields into their original columns only when the account table is empty, then renames the file
+to `mail_accounts.json.migrated`. If a restart interrupted the rename, the existing rows take precedence.
+During rotation the manager can open older rows with fallback keys. The next normal save uses the current key.
 
 Each signed-in account has its own access token and refresh queue. Refresh requests omit `scope` to preserve the
 original consent. Deleting an account or replacing its login retires that queue and its connection, so a late

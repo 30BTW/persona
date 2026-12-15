@@ -189,8 +189,6 @@ internal/modules/lark/connector/larkcli app-exported-record 2
 internal/modules/lark/feishubot app-exported-record 2
 internal/modules/lark/larkcli app-exported-record 2
 internal/modules/lark/larkcli app-named-primitive 1
-internal/modules/mail app-exported-record 2
-internal/modules/mail app-named-primitive 1
 internal/modules/phone-extra/iphone app-exported-record 12
 internal/modules/phone-extra/iphonectl app-exported-record 34
 internal/modules/phone-extra/iphonectl app-named-primitive 3

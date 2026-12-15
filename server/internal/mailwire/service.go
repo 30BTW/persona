@@ -38,7 +38,7 @@ type (
 	Archive      = sdk.Archive
 )
 
-// Store is what the manager hands the mail module: the accounts' rows and the settings it keeps (the Outlook client
+// Store is the manager's Mail storage boundary: the accounts' rows and the settings it keeps (the Outlook client
 // ID).
 type Store interface {
 	Records
@@ -46,29 +46,10 @@ type Store interface {
 	PutSetting(ctx context.Context, key string, v any) error
 }
 
-// Config opens the mail module (Factory).
-type Config struct {
-	Runtime Service
-	// DataDir is the manager's directory; SecretKey the key file the passwords are sealed with.
-	DataDir, SecretKey string
-	Store              Store
-	// GoogleClientID and GoogleProxy are hub.json's google section (docs/extensions/mail.md).
-	GoogleClientID, GoogleProxy string
-	// MicrosoftClientID and MicrosoftRedirect are hub.json's microsoft section.
-	MicrosoftClientID, MicrosoftRedirect string
-}
-
-// Factory opens the mail module. The composition root provides it (internal/extmgr/mailport); a build without the
-// module (persona_without_mail, persona_core_only) has none, and the manager runs without mail.
-type Factory func(Config) (Service, error)
-
-// Service is the mail module as the extension manager uses it.
+// Service forwards existing manager calls to the active Mail program.
 type Service interface {
 	Handler() http.Handler
-	Tools() []proto.Tool
-	Call(ctx context.Context, name string, args json.RawMessage, approve func(ctx context.Context, summary string, input json.RawMessage) bool) proto.ToolResult
-	// CallRef is Call that also says the Message-ID of the mail mail_send handed to the transport ("" for anything else).
-	CallRef(ctx context.Context, name string, args json.RawMessage, approve func(ctx context.Context, summary string, input json.RawMessage) bool) (proto.ToolResult, string)
+	CallApprovedSend(ctx context.Context, args json.RawMessage, files func(context.Context, string, json.RawMessage) bool) (proto.ToolResult, string)
 	// CallJSON is a read tool's answer as JSON for subscriptions (connector.ReadJSON); ok is false for a tool without one.
 	CallJSON(ctx context.Context, name string, args json.RawMessage) (out json.RawMessage, ok bool, err error)
 	ListAccounts() ([]MailAccount, error)
