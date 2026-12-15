@@ -598,7 +598,6 @@
   "item_sidebar_agents_counts_desc": "Show needs-you, working, and unread count dots in the Agents header.",
   "item_sidebar_agents_display": "Agents Options Menu",
   "item_sidebar_agents_display_desc": "Show the … menu in the Agents header for grouping, sorting, and display options.",
-  "item_sidebar_agents_mark_all_seen": "Mark all as seen",
   "item_sidebar_agents_mark_all_seen_desc": "Mark the unread sessions in this list as seen.",
   "item_sidebar_agents_pinned_chip": "Pinned Agents Chip",
   "item_sidebar_agents_pinned_chip_desc": "Show the quick-access chip for pinned agents in the Agents header.",
