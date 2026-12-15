@@ -1157,31 +1157,6 @@ func TestT3CodeMappings(t *testing.T) {
 			t.Errorf("t3codeAgent(%q) = %q, want %q", in, got, want)
 		}
 	}
-	none, one := 0, 1
-	for _, c := range []struct {
-		status  string
-		items   int
-		pending *int
-		want    string
-	}{
-		{"idle", 0, nil, proto.StatusIdle},
-		{"idle", 3, nil, proto.StatusDone},
-		{"starting", 0, nil, proto.StatusWorking},
-		{"running", 4, &none, proto.StatusWorking},
-		// A run that asks keeps running in T3 Code: only the count says it waits on the user.
-		{"running", 4, &one, proto.StatusBlocked},
-		{"queued", 4, &one, proto.StatusBlocked},
-		// "waiting" is background work the run still holds, not the user's turn.
-		{"waiting", 4, &none, proto.StatusWorking},
-		{"waiting", 4, &one, proto.StatusBlocked},
-		// A server that does not count: "waiting" is the only sign left.
-		{"waiting", 3, nil, proto.StatusBlocked},
-		{"completed", 3, nil, proto.StatusDone},
-	} {
-		if got := t3codeStatus(c.status, c.items, c.pending); got != c.want {
-			t.Errorf("t3codeStatus(%q, %d, %v) = %q, want %q", c.status, c.items, c.pending, got, c.want)
-		}
-	}
 	if t3codeSessionID("") != "" || t3codeSessionID("thr_1") != "t3code-thr_1" || t3codeSessionID(strings.Repeat("x", 130)) != "" {
 		t.Error("t3codeSessionID")
 	}

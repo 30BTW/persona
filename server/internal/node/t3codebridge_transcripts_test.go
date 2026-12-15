@@ -452,3 +452,28 @@ func TestT3CodeThreadIdentityStaysTheNodes(t *testing.T) {
 		t.Errorf("todo_decisions with two rows naming the session: %s", line)
 	}
 }
+
+// A finished thread read in T3 Code since its latest run ended (thr-2) is listed idle, not done (node/t3codestatus).
+func TestT3CodeThreadReadInT3CodeIsListedIdle(t *testing.T) {
+	f := newFakeT3Code(t)
+	for _, id := range []string{"thr-1", "thr-2"} {
+		f.threads = append(f.threads, map[string]any{"threadId": id, "projectId": "proj-1", "title": id,
+			"status": "completed", "latestRunId": "run:" + id, "itemCount": 4, "updatedAt": "2026-12-04T10:00:00.000Z"})
+	}
+	useFakeT3Code(t, f)
+	sqliteWrite(t, filepath.Join(os.Getenv("T3CODE_HOME"), "userdata", t3codeStateDB), `
+CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT, payload_json TEXT NOT NULL);
+CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, completed_at TEXT);
+INSERT INTO orchestration_v2_projection_threads (thread_id, payload_json) VALUES
+  ('thr-1', '{"lastVisitedAt":"2026-12-04T09:00:00.000Z"}'), ('thr-2', '{"lastVisitedAt":"2026-12-04T10:05:00.000Z"}');
+INSERT INTO orchestration_v2_projection_runs VALUES ('run:thr-1', 'thr-1', '2026-12-04T10:00:00.000Z'),
+  ('run:thr-2', 'thr-2', '2026-12-04T10:00:00.000Z');`)
+	n, _ := runtimeNode(t)
+	if _, err := nodeCall(t, n, "engine.use", map[string]any{"engine": proto.EngineT3Code}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { n.runtimeHost.setT3CodeBridge(false) })
+	waitFor(t, "thr-1 listed done and thr-2, read in T3 Code since its run ended, idle", func() bool {
+		return listed(t, n)["t3code-thr-1"].Status == proto.StatusDone && listed(t, n)["t3code-thr-2"].Status == proto.StatusIdle
+	})
+}

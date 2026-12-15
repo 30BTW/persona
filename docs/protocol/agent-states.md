@@ -296,6 +296,10 @@ List order (the same for all three groupings): Needs you → Unread → Awaiting
 
 - Seen in herdr = the tab was focused on the computer (reads via the CLI don't count). Persona **does not** focus the tab to mark it seen (that would steal focus on the computer), so after you look on the phone,
   the green dot in herdr's sidebar on the computer is still there.
+- Seen in T3 Code = one of T3 Code's clients had the thread on screen (on the computer, in a visible window that has the focus) at or
+  after the end of its latest run: T3 Code's read watermark, which the bridge reads from its state database. The bridge lists such a
+  thread `idle`, not `done` (`docs/integrations/engines.md`, "T3 Code"). Seeing it in Persona does not move T3 Code's watermark, so
+  the thread is still Done there.
 - Seen in the App: opening the chat page, watching it finish on the chat page, swiping left in the list to **Mark as Seen**, **Mark All as Seen**, opening the session on the watch. The App sends WS `{"type":"seen"}`
   (when the connection is stuck, or the hub hasn't recorded it 5 seconds after the WS send, it sends `POST /api/v1/sessions/{mid}/{sid}/seen` instead), and the hub stores it in Postgres `session_views`.
   WS messages have no acknowledgment and are silently dropped on a half-open connection (#1588), so the App keeps reads the hub hasn't recorded yet in `SeenOutbox`: it counts as recorded only when a list from the hub has this session's

@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/node/t3codestatus"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -65,6 +66,8 @@ import (
 //     live, the row also names the background work T3 Code still holds, so a background command Stop ended is not
 //     shown running for ever (#31310). A thread on a Codex provider names its Codex thread the same way
 //     (codex_thread), so it is not listed again as Codex history.
+//   - A finished thread that was read in T3 Code since its latest run ended is listed idle, not done, so it is not
+//     Unread in Persona: T3 Code's read watermark of each thread is read from the same database (node/t3codestatus).
 //
 // What T3 Code does not let the bridge do stays in T3 Code: approvals (its MCP tools cannot answer one), rewinds,
 // worktree management and changing a running thread's mode or effort.
@@ -417,6 +420,7 @@ type t3codeBridge struct {
 	// (t3codeClaudeSessions); "" when not known. claude is what was read from it, used by refresh only.
 	stateDB string
 	claude  t3codeClaudeRead
+	visits  t3codestatus.Visits // which threads were read in T3 Code since their latest run ended, used by refresh only
 	// namesAtLaunch: T3 Code names a thread from its first message when its launch asks it to (t3_thread_launch's
 	// generateTitle, `t3 thread start --generate-title`, T3 Code 0.1.12 and later); read from tools/list when the bridge
 	// starts. Without it a thread is asked to name itself once launched (t3codebridge_titles.go).
@@ -482,6 +486,8 @@ type t3codeThreadListed struct {
 	pending *int
 	// effort is the thinking effort Persona started the thread with, which T3 Code does not list; "" when not known.
 	effort string
+	// read is whether the thread was read in T3 Code since its latest run ended (b.visits), set by refresh.
+	read bool
 }
 
 func newT3CodeBridge(mcp *t3codeMCP, conn net.Conn, logf func(string, ...any)) *t3codeBridge {
@@ -562,6 +568,11 @@ func (b *t3codeBridge) refresh(ctx context.Context) error {
 	b.readPending(ctx, threads)
 	b.readQueues(ctx, threads)
 	claude := b.claudeSessions(ctx, threads)
+	runs, statuses := make([]string, len(threads)), make([]string, len(threads))
+	for i, th := range threads {
+		runs[i], statuses[i] = th.LatestRunID, th.Status
+	}
+	b.visits.Refresh(ctx, runs, statuses, b.stateRows, b.logf)
 	defer b.syncQuestions(ctx, threads)
 	threadOf := map[string]string{}
 	byID := map[string]t3codeThreadListed{}
@@ -572,6 +583,7 @@ func (b *t3codeBridge) refresh(ctx context.Context) error {
 		if e := b.efforts[th.ThreadID]; e != nil {
 			th.effort, e.listed = e.level, true
 		}
+		th.read = b.visits.Read(th.LatestRunID)
 		row, sid := mapT3CodeThread(th, projects[th.ProjectID])
 		if sid == "" {
 			continue
@@ -612,6 +624,18 @@ func (b *t3codeBridge) refresh(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// stateRows answers q, a read-only query of the state database, as sqlite3's JSON rows; q goes to sqlite3 on its input.
+func (b *t3codeBridge) stateRows(ctx context.Context, q string) (rows json.RawMessage, err error) {
+	if b.stateDB == "" {
+		return nil, errors.New("T3 Code's state database is not known")
+	}
+	if _, err := os.Stat(b.stateDB); err != nil {
+		return nil, err // a server that keeps none: no sqlite3 is started to find that out
+	}
+	err = readSQLiteJSON(ctx, b.stateDB, strings.NewReader(q), &rows)
+	return rows, err
 }
 
 func (b *t3codeBridge) listProjects(ctx context.Context) (map[string]t3codeProject, error) {
@@ -734,33 +758,6 @@ func t3codeMode(runtimeMode, interactionMode string) string {
 	return ""
 }
 
-// t3codeStatus is the Persona status of a thread's status (idle, or its latest run's) and the approvals and questions
-// it waits on (nil: not known). A run that asks keeps running in T3 Code, so only the count says it waits on the user;
-// "waiting" is background work the run still holds (T3 Code's threadStatus). From a server that does not count, the
-// count is nil and "waiting" stays the only sign of one.
-func t3codeStatus(status string, items int, pending *int) string {
-	if pending != nil && *pending > 0 {
-		return proto.StatusBlocked
-	}
-	switch status {
-	case "preparing", "queued", "starting", "running":
-		return proto.StatusWorking
-	case "waiting":
-		if pending != nil {
-			return proto.StatusWorking
-		}
-		return proto.StatusBlocked
-	case "interrupted", "cancelled":
-		return proto.StatusInterrupted
-	case "completed", "failed", "rolled_back":
-		return proto.StatusDone
-	}
-	if items > 0 {
-		return proto.StatusDone
-	}
-	return proto.StatusIdle
-}
-
 func mapT3CodeThread(th t3codeThreadListed, p t3codeProject) (map[string]any, string) {
 	sid := t3codeSessionID(th.ThreadID)
 	if sid == "" {
@@ -779,7 +776,7 @@ func mapT3CodeThread(th t3codeThreadListed, p t3codeProject) (map[string]any, st
 		"session_id": sid,
 		"title":      title,
 		"cwd":        cwd,
-		"status":     t3codeStatus(th.Status, th.ItemCount, th.pending),
+		"status":     t3codestatus.Of(th.Status, th.ItemCount, th.pending, th.read),
 		"updated_at": updated,
 		"rev":        updated.UnixMilli(),
 		"agent":      t3codeAgent(th.ProviderInstanceID),
