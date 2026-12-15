@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -425,4 +426,206 @@ func WeatherExtension() {}`),
 			t.Fatalf("new builtinext exports: got %q, want %q", added, want)
 		}
 	})
+}
+
+// Use installation IDs, including legacy modules, rather than matching arbitrary
+// prose or payload fields. iPhone and Feishu are existing host-side names.
+func businessIDs(t *testing.T) []string {
+	ids := []string{"iphone", "feishu"}
+	for _, pattern := range []string{"extensions/*/manifest.json", modulesDir + "/*/module.json"} {
+		files, err := filepath.Glob(filepath.Join(serverDir, pattern))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range files {
+			ids = append(ids, filepath.Base(filepath.Dir(name)))
+		}
+	}
+	return ids
+}
+
+func businessName(ids []string, name string) bool {
+	// Check word starts (SendMail, githubwire, lark_tokens), not "mail" in Email.
+	for i, r := range name {
+		if i > 0 && (r < 'A' || r > 'Z') && !strings.ContainsRune("._-/:", rune(name[i-1])) {
+			continue
+		}
+		word := strings.ToLower(strings.ReplaceAll(name[i:], "_", "-"))
+		for _, id := range ids {
+			if strings.HasPrefix(word, id) || strings.HasPrefix(word, strings.ReplaceAll(id, "-", "")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Group entries by file for review, compare individual symbols so removing
+// a method never buys an allowance for a different one.
+func contractRows(t *testing.T, lines []string) []string {
+	t.Helper()
+	var rows []string
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			t.Fatalf("expected a file and symbols in %q", line)
+		}
+		for _, symbol := range fields[1:] {
+			rows = append(rows, fields[0]+" "+symbol)
+		}
+	}
+	return rows
+}
+
+func frozenContracts(t *testing.T, name string) []string {
+	t.Helper()
+	allowed := contractRows(t, readList(t, name))
+	if base, ok := testdataAtBase(t, domainMergeBase(t), name); ok {
+		if added := missing(allowed, contractRows(t, listLines(base))); len(added) > 0 {
+			t.Error(guardDiagnostic(t.Name(), fmt.Sprintf("testdata/%s adds %q", name, added),
+				"Remove the new exemptions and keep business logic in the extension"))
+		}
+	}
+	return allowed
+}
+
+func TestExtensionGlueBusinessContracts(t *testing.T) {
+	ids := businessIDs(t)
+	tree := newSourceTree(nil)
+	var rows []string
+	for _, root := range []string{"../sdk/go/mailwire", "internal/mailwire", "internal/extmgr", "internal/extension",
+		"../sdk/go/ext", "internal/assistantwire", "internal/assistant/lifecycle"} {
+		for _, file := range scanGoFiles(t, filepath.Join(serverDir, root)) {
+			if file.test {
+				continue
+			}
+			rel := path.Join(root, file.pkg, file.name)
+			if root != "internal/extmgr" && !strings.HasSuffix(root, "/mailwire") &&
+				file.name != "source_todos.go" && file.name != "lark_token_providers.go" {
+				continue
+			}
+			f, err := tree.parse(rel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows = append(rows, tree.businessGlue(t, path.Join("server", rel), f, ids)...)
+		}
+	}
+	slices.Sort(rows)
+	allowed := frozenContracts(t, "business_glue.txt")
+	for _, row := range missing(rows, allowed) {
+		t.Error(guardDiagnostic(t.Name(), "new business glue: "+row, "Keep the dependency or API in the extension"))
+	}
+	for _, row := range missing(allowed, rows) {
+		t.Error(guardDiagnostic(t.Name(), "obsolete business glue: "+row, "Remove it from testdata/business_glue.txt"))
+	}
+}
+
+func interfaceMember(field *ast.Field) string {
+	if len(field.Names) == 0 {
+		return receiverType(field.Type)
+	}
+	return field.Names[0].Name
+}
+
+// Freeze the legacy surfaces, not their implementations. Compatibility fixes
+// may still add optional fields, private helpers and decoding logic.
+func (tree *sourceTree) businessGlue(t *testing.T, file string, f *ast.File, ids []string) []string {
+	var rows []string
+	record := func(name string) { rows = append(rows, file+" "+name) }
+	manager := under(file, "server/internal/extmgr")
+	dedicated := !manager || under(file, "server/internal/extmgr/mailhost")
+	if manager {
+		for _, imp := range f.Imports {
+			p, _ := strconv.Unquote(imp.Path.Value)
+			rel, local := strings.CutPrefix(p, repoPath)
+			if local && (under(rel, "server/extensions") || under(rel, "server/internal/modules") || businessName(ids, rel)) {
+				record("import:" + rel)
+			}
+		}
+	}
+	for _, d := range declaredNames(f) {
+		name := d.node.(*ast.Ident)
+		if name.Name == "MarshalJSON" || name.Name == "UnmarshalJSON" {
+			continue
+		}
+		if name.IsExported() && (dedicated || businessName(ids, name.Name)) {
+			record(d.text)
+		}
+	}
+	for node := range ast.Preorder(f) {
+		switch n := node.(type) {
+		case *ast.TypeSpec:
+			iface, ok := n.Type.(*ast.InterfaceType)
+			if !ok {
+				continue
+			}
+			for _, field := range iface.Methods.List {
+				member := interfaceMember(field)
+				key := n.Name.Name + "." + member
+				if dedicated || businessName(ids, key) {
+					record(key)
+				}
+			}
+		case *ast.CallExpr:
+			// G03 guards the builtin registry. Also catch a manager introducing
+			// its own hardcoded registration under a different API.
+			if !manager || !strings.Contains(callName(n), "Register") {
+				continue
+			}
+			pkg, err := tree.pkg(strings.TrimPrefix(path.Dir(file), "server/"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, arg := range n.Args {
+				ast.Inspect(arg, func(node ast.Node) bool {
+					e, ok := node.(ast.Expr)
+					if !ok {
+						return true
+					}
+					id, known := tree.value(pkg, f, e)
+					if known && slices.Contains(ids, id) {
+						record(callName(n) + ":" + id)
+					}
+					return !known
+				})
+			}
+		case *ast.CaseClause:
+			for _, e := range n.List {
+				if lit, ok := e.(*ast.BasicLit); ok {
+					if method, _ := strconv.Unquote(lit.Value); strings.HasPrefix(method, "mailstore.") {
+						record(method)
+					}
+				}
+			}
+		}
+	}
+	return rows
+}
+
+func TestExtensionGlueBusinessBoundaries(t *testing.T) {
+	scan := func(file, src string) []string {
+		tree := newSourceTree(map[string]string{strings.TrimPrefix(file, "server/"): src})
+		return tree.businessGlue(t, file, parseGo(t, src), []string{"mail", "lark"})
+	}
+	const file = "server/internal/extmgr/nested/extra_windows.go"
+	got := scan(file, `package nested
+import m "github.com/nwverse/persona/sdk/go/mailwire"
+import _ "github.com/nwverse/persona/server/extensions/other"
+type Port interface { SendMail(); Generic() }
+type LarkReader interface { Fetch() }
+const provider = "mail"
+func start() { host.RegisterProvider(Descriptor{ID:provider}) }`)
+	want := []string{"import:sdk/go/mailwire", "import:server/extensions/other", "Port.SendMail", "LarkReader.Fetch", "host.RegisterProvider:mail"}
+	for _, key := range want {
+		if !slices.Contains(got, file+" "+key) {
+			t.Errorf("missed %q in %q", key, got)
+		}
+	}
+	const wire = "sdk/go/mailwire/service.go"
+	old := scan(wire, "package mailwire; type Service interface { Read() }; type Request struct{}")
+	now := scan(wire, "package mailwire; type Service interface { Read(); Write() }; type Request struct{ Optional string }; func decode() {}")
+	if added := missing(now, old); !slices.Equal(added, []string{wire + " Service.Write"}) {
+		t.Fatalf("new glue: %q", added)
+	}
 }
