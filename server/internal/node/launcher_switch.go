@@ -928,6 +928,9 @@ func (n *Node) liveBackground(path string, since time.Time) int {
 	}
 	sc.mu.Lock()
 	defer sc.mu.Unlock()
+	if sc.pending {
+		return 1
+	}
 	count := 0
 	for _, t := range sc.meta.Background {
 		switch {

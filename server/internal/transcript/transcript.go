@@ -388,6 +388,13 @@ func (m *Meta) applyCodexSettings(s CodexThreadSettings, at time.Time) string {
 	return previous
 }
 
+// NamingMarkers are the byte substrings ObserveNamingMetadata looks for in a transcript line.
+var NamingMarkers = [][]byte{
+	[]byte(`"custom-title"`), []byte(`"ai-title"`), []byte(`"usage"`), []byte(`"turn_context"`),
+	[]byte(`"compact_boundary"`), []byte(`"compacted"`), []byte(`"context_compacted"`),
+	[]byte(`"token_count"`), []byte(`"thread_settings_applied"`),
+}
+
 // ObserveNamingMetadata reads title provenance, usage and Codex turn settings during an existing incremental scan.
 // It never decodes message content (which can contain large screenshots or tool output).
 func (m *Meta) ObserveNamingMetadata(line []byte) {
@@ -419,7 +426,7 @@ func (m *Meta) ObserveNamingMetadata(line []byte) {
 			ThreadSettings *CodexThreadSettings `json:"thread_settings"` // thread_settings_applied (codex.go)
 		} `json:"payload"`
 	}
-	if json.Unmarshal(line, &e) != nil {
+	if unmarshalLine(line, &e) != nil {
 		return
 	}
 	switch e.Type {

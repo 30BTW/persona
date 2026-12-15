@@ -105,7 +105,7 @@ func (n *Node) searchClaudeCandidates(ctx context.Context) []searchCandidate {
 		assistant, ok := n.claudeCandidateAllowed(elig, id, base, p, st, inDesktop)
 		title, cwd, eligible := "", "", false
 		if ok && !assistant { // assistant_search already covers the assistant's own conversations (the plan's "Which sessions")
-			m := n.meta(p, st)
+			m := n.metaQuick(p, st)
 			title, cwd, eligible = n.claudeAgentEligible(elig, id, p, st, m, assistant, inDesktop)
 		}
 		searchCandidateCachePut(p, st, searchCandidateCacheEntry{id: id, title: title, cwd: cwd, eligible: eligible})

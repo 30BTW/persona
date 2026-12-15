@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/opencodeusage"
 	"github.com/nwverse/persona/server/internal/tokenuse"
 )
 
@@ -57,23 +57,19 @@ func opencodeAllowedRecords(ctx context.Context, db string, g *localUsageGuard, 
 	var ids []string
 	dirs := make(map[string]string)
 	for _, s := range sessions {
-		if opencodeSessionID(s.ID) && g.allowCwd(s.Directory) {
+		if opencodeusage.SessionIDValid(s.ID) && g.allowCwd(s.Directory) {
 			ids = append(ids, s.ID)
 			dirs[s.ID] = s.Directory
 		}
 	}
 	var records []tokenuse.Record
-	// Bound the command-line length. Read the current directory along with each step in case it changed since discovery.
+	// Bound the command-line length and fetch only in-window steps plus at most one metered predecessor per session.
 	for batch := range slices.Chunk(ids, 64) {
 		var rows []struct {
 			opencodeRow
 			Directory string `json:"directory"`
 		}
-		query := fmt.Sprintf(`SELECT steps.*, coalesce(session.directory, '') AS directory FROM (%s
-			AND session_id IN ('%s') AND time_created < %d) AS steps
-			JOIN session ON session.id = steps.session_id ORDER BY steps.time_created DESC, steps.rowid DESC`,
-			opencodeColumns, strings.Join(batch, "', '"), endMS)
-		if err := querySQLite(ctx, db, query, &rows); err != nil {
+		if err := querySQLite(ctx, db, opencodeusage.LocalBatchSQL(batch, startMS, endMS), &rows); err != nil {
 			return nil, err
 		}
 		for _, id := range batch {

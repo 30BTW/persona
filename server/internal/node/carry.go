@@ -176,6 +176,14 @@ func (s *bgSeen) note(f *os.File, st os.FileInfo, off int64) {
 	s.file, s.headLen, s.head = st, n, head
 }
 
+func (s *bgSeen) matches(f *os.File, st os.FileInfo, off int64) bool {
+	if f == nil || st == nil || s.file == nil || !os.SameFile(s.file, st) || st.Size() < off {
+		return false
+	}
+	head, ok := headSum(f, s.headLen)
+	return ok && head == s.head
+}
+
 // checkCarried is a carried scan's first use on the new connection (caller holds sc.mu): it keeps its offset and meta
 // only when f, the path opened now (st its Stat), is the file it read, not shorter than what it read, and starts with
 // the same bytes. f nil: the path could not be read. A scan whose big first read still runs is checked once it is done.
@@ -184,10 +192,8 @@ func (sc *bgScan) checkCarried(f *os.File, st os.FileInfo) {
 		return
 	}
 	sc.seen.carried = false
-	if f != nil && sc.seen.file != nil && os.SameFile(sc.seen.file, st) && st.Size() >= sc.off {
-		if head, ok := headSum(f, sc.seen.headLen); ok && head == sc.seen.head {
-			return
-		}
+	if sc.seen.matches(f, st, sc.off) {
+		return
 	}
 	sc.off, sc.meta, sc.seen = 0, transcript.Meta{}, bgSeen{}
 }

@@ -546,8 +546,33 @@ func readBoundedTurnLine(r *bufio.Reader, maxLen int, buf *[]byte) (line []byte,
 	}
 }
 
-// codexDesktopTurn follows turn boundaries across the entire rollout. After the first read, only appended
-// complete lines are read: a long running turn must not lose its start when it leaves a bounded tail window.
+func codexTurnLineStatus(line []byte) (string, bool) {
+	if !bytes.Contains(line, []byte(`"event_msg"`)) ||
+		(!bytes.Contains(line, []byte(`"task_started"`)) &&
+			!bytes.Contains(line, []byte(`"task_complete"`)) &&
+			!bytes.Contains(line, []byte(`"turn_aborted"`))) {
+		return "", false
+	}
+	var e struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Type string `json:"type"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(line, &e) != nil || e.Type != "event_msg" {
+		return "", false
+	}
+	switch e.Payload.Type {
+	case "task_started":
+		return proto.StatusWorking, true
+	case "task_complete", "turn_aborted":
+		return proto.StatusDone, true
+	}
+	return "", false
+}
+
+// codexDesktopTurn follows turn boundaries across the rollout. Cold uncompressed reads scan backward from EOF
+// until the latest task boundary; subsequent reads scan only appended complete lines from the saved offset.
 func (n *Node) codexDesktopTurn(path string) string {
 	st, err := os.Stat(path)
 	if err != nil {
@@ -570,6 +595,17 @@ func (n *Node) codexDesktopTurn(path string) string {
 		return proto.StatusUnknown
 	}
 	defer f.Close()
+	if !compressed && off == 0 {
+		off = eachLineBack(f, 0, st.Size(), codexDesktopTurnLineMax, func(line []byte) bool {
+			if next, ok := codexTurnLineStatus(line); ok {
+				status = next
+				return false
+			}
+			return true
+		})
+		codexTurnMarks.Store(path, codexTurnMark{size: st.Size(), status: status, offset: off, mtime: st.ModTime()})
+		return status
+	}
 	var reader *bufio.Reader
 	var zstLimit *io.LimitedReader
 	if compressed {
@@ -603,19 +639,8 @@ func (n *Node) codexDesktopTurn(path string) string {
 			off += nBytes
 		}
 		if !skipped {
-			var e struct {
-				Type    string `json:"type"`
-				Payload struct {
-					Type string `json:"type"`
-				} `json:"payload"`
-			}
-			if bytes.Contains(line, []byte(`"event_msg"`)) && json.Unmarshal(line, &e) == nil && e.Type == "event_msg" {
-				switch e.Payload.Type {
-				case "task_started":
-					status = proto.StatusWorking
-				case "task_complete", "turn_aborted":
-					status = proto.StatusDone
-				}
+			if next, ok := codexTurnLineStatus(line); ok {
+				status = next
 			}
 		}
 		if eof {
@@ -631,7 +656,42 @@ func (n *Node) codexDesktopTurn(path string) string {
 	return status
 }
 
-var codexTurnMarks sync.Map
+type codexTurnCache struct {
+	mu  sync.Mutex
+	lru *lru[string, codexTurnMark]
+}
+
+func (c *codexTurnCache) Load(path string) (any, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lru == nil {
+		return nil, false
+	}
+	v, ok := c.lru.get(path)
+	if !ok {
+		return nil, false
+	}
+	return v, true
+}
+
+func (c *codexTurnCache) Store(path string, mark codexTurnMark) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lru == nil {
+		c.lru = newLRU[string, codexTurnMark](1024)
+	}
+	c.lru.put(path, mark)
+}
+
+func (c *codexTurnCache) Delete(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lru != nil {
+		c.lru.delete(path)
+	}
+}
+
+var codexTurnMarks codexTurnCache
 
 // codexOrigin is where a rollout's thread came from, from its first line (session_meta): the Codex App writes
 // originator "Codex Desktop" or "codex_work_desktop" (source "vscode" for its chats, "exec" for its background runs, a thread_spawn object for

@@ -456,7 +456,7 @@ func TestBackgroundTasksReadPowerShellAsBash(t *testing.T) {
 	scan := func(tool string) []proto.BackgroundTask {
 		t.Helper()
 		foreground := call(tool, "tu-fg", `{"command":"go vet ./...","description":"Vet"}`)
-		if bgMatch().match([]byte(foreground)) {
+		if bgMatch().Match([]byte(foreground)) {
 			t.Fatalf("%s: a foreground call is read by the background scan", tool)
 		}
 		lines := []string{

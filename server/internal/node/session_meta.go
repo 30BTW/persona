@@ -185,6 +185,15 @@ func (n *Node) metaNow(path string, st os.FileInfo) quickMeta {
 }
 
 func (n *Node) meta(path string, st os.FileInfo) quickMeta {
+	return n.metaWithBG(path, st, true)
+}
+
+// metaQuick reads head+tail metadata without starting full-file bgScan work (for offline history and search discovery).
+func (n *Node) metaQuick(path string, st os.FileInfo) quickMeta {
+	return n.metaWithBG(path, st, false)
+}
+
+func (n *Node) metaWithBG(path string, st os.FileInfo, withBG bool) quickMeta {
 	n.mu.Lock()
 	m, ok := n.metas[path]
 	n.mu.Unlock()
@@ -201,7 +210,7 @@ func (n *Node) meta(path string, st os.FileInfo) quickMeta {
 		// Retention advances even when the transcript does not. The scan itself stays cached.
 		m.bgEnded = recentBackgroundEnded(m.bgEnded)
 		m.loop = activeLoop(m.loop, time.Now())
-		if m.bgWait { // the background read may be done now
+		if withBG && m.bgWait { // the background read may be done now
 			m.bg, m.loop, m.goal, m.bgWait = n.backgroundTasks(path)
 			m.wf, m.wfScript = n.bgWorkflows(path)
 			m.bgEnded = n.bgEnded(path)
@@ -233,13 +242,17 @@ func (n *Node) meta(path string, st os.FileInfo) quickMeta {
 		}
 	}
 	m.readAt = time.Now()
-	m.bg, m.loop, m.goal, m.bgWait = n.backgroundTasks(path)
-	m.wf, m.wfScript = n.bgWorkflows(path)
-	m.bgEnded = n.bgEnded(path)
-	m.ultracode, m.ultracodeAt = n.bgUltracode(path)
-	m.plan = n.bgPlan(path)
-	n.mergeModelFallback(path, &m)
-	n.mergeNamingMetadata(path, &m)
+	if withBG {
+		m.bg, m.loop, m.goal, m.bgWait = n.backgroundTasks(path)
+		m.wf, m.wfScript = n.bgWorkflows(path)
+		m.bgEnded = n.bgEnded(path)
+		m.ultracode, m.ultracodeAt = n.bgUltracode(path)
+		m.plan = n.bgPlan(path)
+		n.mergeModelFallback(path, &m)
+		n.mergeNamingMetadata(path, &m)
+	} else {
+		m.bgWait = true // a subsequent full n.meta call will populate bgScan state
+	}
 	n.mu.Lock()
 	current := n.metas[path]
 	m.toolLoop = current.toolLoop

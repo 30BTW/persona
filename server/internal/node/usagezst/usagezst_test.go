@@ -254,3 +254,33 @@ func TestWindowCapDecompressionLimitAndPoolRecovery(t *testing.T) {
 		t.Fatalf("HeadCwd after errors = %q, want /work/ok", cwd)
 	}
 }
+
+func TestStartOffsetFromLongLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	oldTS := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+	cutoff := oldTS.Add(24 * time.Hour)
+	newTS := cutoff.Add(time.Hour)
+	var b strings.Builder
+	// Prefix with old records.
+	for range 20 {
+		b.WriteString(`{"timestamp":"` + oldTS.Format(time.RFC3339) + `","type":"response_item","payload":{"text":"` + strings.Repeat("a", 64<<10) + `"}}` + "\n")
+	}
+	// A >512 KiB line (larger than StartOffsetFrom's 256 KiB probe window) right around the step-back boundary.
+	b.WriteString(`{"timestamp":"` + oldTS.Add(time.Hour).Format(time.RFC3339) + `","type":"response_item","payload":{"blob":"` + strings.Repeat("b", 600<<10) + `"}}` + "\n")
+	afterBig := int64(b.Len())
+	b.WriteString(`{"timestamp":"` + oldTS.Add(2*time.Hour).Format(time.RFC3339) + `","type":"event_msg","payload":{"type":"token_count"}}` + "\n")
+	for range 10 {
+		b.WriteString(`{"timestamp":"` + newTS.Format(time.RFC3339) + `","type":"response_item","payload":{"text":"` + strings.Repeat("c", 64<<10) + `"}}` + "\n")
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off, probed := usagezst.StartOffsetFrom(path, st.Size(), cutoff, 256<<10)
+	if off <= 0 || off > afterBig {
+		t.Fatalf("StartOffsetFrom = (%d, probed=%d), want > 0 and <= %d", off, probed, afterBig)
+	}
+}

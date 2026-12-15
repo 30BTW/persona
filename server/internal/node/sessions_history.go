@@ -282,7 +282,7 @@ func (n *Node) claudeHistory(q historywire.Query, ownedOnly bool) []sessionhisto
 	keep := n.keptSessions()
 	var out []sessionhistory.Item[historywire.Row]
 	for id, c := range newest {
-		m := n.meta(c.path, c.st)
+		m := n.metaQuick(c.path, c.st)
 		updated := lastUsed(m, c.st)
 		if !q.In(updated) || isLauncherCheckRun(c.path, m) {
 			continue
@@ -353,7 +353,7 @@ func (n *Node) codexHistory(q historywire.Query, ownedOnly bool) []sessionhistor
 		if n.isAssistantSession(id) || n.agentFiltered("codex", c.path) && !keep[id] || n.codexBlocked(id) {
 			continue
 		}
-		m := n.meta(c.path, c.st)
+		m := n.metaQuick(c.path, c.st)
 		updated := lastUsed(m, c.st)
 		if !q.In(updated) || !n.sessionScopeAllows(m.cwd) || n.restBlocked(id, m.cwd, keep) {
 			continue
