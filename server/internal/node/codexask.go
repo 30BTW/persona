@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -641,6 +642,15 @@ func (c *codexCards) hasOutsideAsk(session string) bool {
 }
 
 func (t *codexTail) read() bool {
+	if t.file != nil && t.off >= 0 {
+		if st, err := os.Stat(t.path); err == nil && st.Mode().IsRegular() &&
+			os.SameFile(st, t.file) && st.Size() == t.off &&
+			st.ModTime().Equal(t.file.ModTime()) &&
+			fileChangeTime(st).Equal(fileChangeTime(t.file)) &&
+			nodekit.SettledFileInfo(st, time.Now()) {
+			return true
+		}
+	}
 	f, err := os.Open(t.path)
 	if err != nil {
 		return false

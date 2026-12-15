@@ -49,6 +49,26 @@ func (n *Node) assistantCodexParent(home, parent string, pass *codexListPass) bo
 
 // A legacy id shared with another product must not redirect old outbox entries to that product.
 func (n *Node) codexBlocked(id string) bool {
+	return n.codexBlockedIn(id, nil)
+}
+
+func (n *Node) codexBlockedIn(id string, pass *codexListPass) bool {
+	if pass != nil {
+		if b, ok := pass.codexBlocked[id]; ok {
+			return b
+		}
+	}
+	blocked := n.computeCodexBlocked(id)
+	if pass != nil {
+		if pass.codexBlocked == nil {
+			pass.codexBlocked = make(map[string]bool)
+		}
+		pass.codexBlocked[id] = blocked
+	}
+	return blocked
+}
+
+func (n *Node) computeCodexBlocked(id string) bool {
 	r := n.codices
 	if r == nil || id == "" {
 		return false
@@ -62,7 +82,7 @@ func (n *Node) codexBlocked(id string) bool {
 	if blocked {
 		return true
 	}
-	if !known || !sameHome || src.thread != id || n.ownedAssistantSource(id) {
+	if !known || !sameHome || src.thread != id {
 		return false
 	}
 	n.mu.Lock()
@@ -70,6 +90,9 @@ func (n *Node) codexBlocked(id string) bool {
 	path := n.paths[id]
 	n.mu.Unlock()
 	if !otherFile && !(live && a.Agent != "codex") && !strings.Contains(path, "/projects/") {
+		return false
+	}
+	if n.ownedAssistantSource(id) {
 		return false
 	}
 	r.mu.Lock()

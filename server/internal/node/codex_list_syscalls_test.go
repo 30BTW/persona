@@ -288,186 +288,152 @@ func TestCodexSourceArchivedSkipsEvalSymlinks(t *testing.T) {
 	}
 }
 
-func TestPollArchiveStatHitExpiryAndInvalidation(t *testing.T) {
-	if !pollExistsOn {
-		t.Skip("the poll cache requires directory change times")
-	}
-	n := &Node{}
-	dir := t.TempDir()
-	zstPath := filepath.Join(dir, "rollout-a.jsonl.zst")
-	jsonlPath := filepath.Join(dir, "rollout-b.jsonl")
-	for _, p := range []string{zstPath, jsonlPath} {
-		if err := os.WriteFile(p, []byte("initial-bytes"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	old := time.Now().Add(-time.Hour)
-	for _, p := range []string{zstPath, jsonlPath, dir} {
-		if err := os.Chtimes(p, old, old); err != nil {
-			t.Fatal(err)
-		}
-	}
-	at := time.Now().Add(time.Hour)
+func TestCodexSessionsInEarlySkipsDBGuardians(t *testing.T) {
+	home := t.TempDir()
+	n := remoteTestNode(t)
+	n.configureCodex(proto.CodexConfig{Homes: []string{home}, LegacyHome: home})
+	const guardianID = "019a0000-0000-7000-8000-000000000701"
+	const normalID = "019a0000-0000-7000-8000-000000000702"
+	n.codices.mu.Lock()
+	n.codices.threads[guardianID] = codexSource{home: home, thread: guardianID}
+	n.codices.threads[normalID] = codexSource{home: home, thread: normalID}
+	n.codices.mu.Unlock()
 
-	// Pass 1 (cold): presence probe populates pollExists with settled regular-file FileInfo; archiveStat reuses p.stats.
-	pass, calls := countedPollExistsPass(t, n, at)
-	if _, err := resolveCodexRolloutPath(zstPath, pass); err != nil {
-		t.Fatalf("resolveCodexRolloutPath: %v", err)
-	}
-	st1, err := pass.archiveStat(zstPath)
-	if err != nil || st1.Size() != int64(len("initial-bytes")) || calls[zstPath] != 1 {
-		t.Fatalf("cold archiveStat = (%v, %v) with %d calls, want size %d and 1 call", st1, err, calls[zstPath], len("initial-bytes"))
-	}
+	guardianRow := codexAppThread{ID: guardianID, Source: `{"subagent":{"other":"guardian"}}`, Cwd: t.TempDir(), UpdatedAtMs: time.Now().UnixMilli()}
+	guardianRow.parsedOrigin, guardianRow.originParsed = guardianRow.computeOrigin(), true
+	normalRow := codexAppThread{ID: normalID, Source: "vscode", Title: "normal-chat", Cwd: t.TempDir(), UpdatedAtMs: time.Now().UnixMilli()}
+	normalRow.parsedOrigin, normalRow.originParsed = normalRow.computeOrigin(), true
+	codexAppDBs.Lock()
+	codexAppDBs.byHome[home] = &codexAppDB{at: time.Now(), byID: map[string]codexAppThread{guardianID: guardianRow, normalID: normalRow}}
+	codexAppDBs.Unlock()
+	t.Cleanup(func() {
+		codexAppDBs.Lock()
+		delete(codexAppDBs.byHome, home)
+		codexAppDBs.Unlock()
+	})
 
-	// Pass 2 (warm, +1s): 0 file stat/lstat calls for .jsonl.zst; plain .jsonl still stats fresh.
-	pass, calls = countedPollExistsPass(t, n, at.Add(time.Second))
-	if _, err := resolveCodexRolloutPath(zstPath, pass); err != nil {
-		t.Fatal(err)
-	}
-	st2, err := pass.archiveStat(zstPath)
-	if err != nil || st2.Size() != st1.Size() || !st2.ModTime().Equal(st1.ModTime()) || calls[zstPath] != 0 {
-		t.Fatalf("warm archiveStat = (%v, %v) with %d calls, want cached FileInfo with 0 calls", st2, err, calls[zstPath])
-	}
-	if _, err := pass.archiveStat(jsonlPath); err != nil || calls[jsonlPath] != 1 {
-		t.Fatalf("archiveStat on plain .jsonl made %d calls, want 1 (never cached)", calls[jsonlPath])
-	}
+	pass := newCodexListPass()
+	pass.paginated[home] = nil
+	pass.apps[home] = &codexAppState{projectless: map[string]bool{normalID: true}}
+	pass.looks[home] = &missLook{}
+	pass.checkedRolloutPaths = map[string]bool{home: true}
 
-	// Direct non-polling pass always stats .jsonl.zst fresh.
-	direct := newCodexListPass()
-	directCalls := 0
-	direct.statPath = func(p string) (os.FileInfo, error) {
-		if p == zstPath {
-			directCalls++
-		}
-		return os.Stat(p)
+	rows := n.codexSessionsIn(map[string]bool{}, pass)
+	if len(rows) != 1 || rows[0].SourceThreadID != normalID {
+		t.Fatalf("listed rows = %+v, want only %s", rows, normalID)
 	}
-	if _, err := direct.archiveStat(zstPath); err != nil || directCalls != 1 {
-		t.Fatalf("direct pass archiveStat made %d calls, want 1", directCalls)
+	if _, checked := pass.assistantRoutes[guardianID]; checked {
+		t.Fatal("guardian thread reached assistantSessionRoute instead of early-skipping")
 	}
-
-	// At pollExistsMaxAge (60s), cache expires and re-probes once.
-	pass, calls = countedPollExistsPass(t, n, at.Add(pollExistsMaxAge))
-	if _, err := pass.archiveStat(zstPath); err != nil || calls[zstPath] != 1 {
-		t.Fatalf("expired archiveStat made %d calls, want 1", calls[zstPath])
-	}
-
-	// Atomic replacement updates parent dir stamp and immediately exposes new size on the next pass.
-	staged := filepath.Join(t.TempDir(), "staged.zst")
-	const replacement = "replaced-archive-payload"
-	if err := os.WriteFile(staged, []byte(replacement), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(staged, zstPath); err != nil {
-		t.Fatal(err)
-	}
-	bump := old.Add(time.Minute)
-	if err := os.Chtimes(dir, bump, bump); err != nil {
-		t.Fatal(err)
-	}
-	pass, calls = countedPollExistsPass(t, n, at.Add(pollExistsMaxAge+time.Second))
-	st3, err := pass.archiveStat(zstPath)
-	if err != nil || st3.Size() != int64(len(replacement)) || calls[zstPath] != 1 {
-		t.Fatalf("post-replace archiveStat size=%v err=%v calls=%d, want %d with 1 call", st3, err, calls[zstPath], len(replacement))
-	}
-
-	// Replacing with a symlink must never cache FileInfo across passes.
-	target := filepath.Join(t.TempDir(), "real.zst")
-	if err := os.WriteFile(target, []byte("v1"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(zstPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, zstPath); err != nil {
-		t.Fatal(err)
-	}
-	bump = bump.Add(time.Minute)
-	if err := os.Chtimes(dir, bump, bump); err != nil {
-		t.Fatal(err)
-	}
-	pass, _ = countedPollExistsPass(t, n, at.Add(pollExistsMaxAge+2*time.Second))
-	if st, err := pass.archiveStat(zstPath); err != nil || st.Size() != 2 {
-		t.Fatalf("symlink archiveStat = (%v, %v), want size 2", st, err)
-	}
-	if err := os.WriteFile(target, []byte("v1-grown"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pass, calls = countedPollExistsPass(t, n, at.Add(pollExistsMaxAge+3*time.Second))
-	if st, err := pass.archiveStat(zstPath); err != nil || st.Size() != int64(len("v1-grown")) || calls[zstPath] == 0 {
-		t.Fatalf("symlink target growth after cache: st=%v err=%v calls=%d, want fresh stat of size %d", st, err, calls[zstPath], len("v1-grown"))
+	if _, checked := pass.assistantRoutes[normalID]; !checked {
+		t.Fatal("normal thread did not run assistantSessionRoute")
 	}
 }
 
-func TestPollArchiveStatUnsettledFileNotCached(t *testing.T) {
-	if !pollExistsOn {
-		t.Skip("the poll cache requires directory change times")
+func TestAssistantSessionRouteSkipsCodexTranscriptLookup(t *testing.T) {
+	home := t.TempDir()
+	n := remoteTestNode(t)
+	const codexID = "019a0000-0000-7000-8000-000000000801"
+	rollout := filepath.Join(home, "sessions", "2026", "12", "15", "rollout-2026-12-15T00-00-00-"+codexID+".jsonl")
+	n.codices.mu.Lock()
+	n.codices.threads[codexID] = codexSource{home: home, thread: codexID, path: rollout}
+	n.codices.mu.Unlock()
+
+	pass := newCodexListPass()
+	stats := 0
+	pass.statPath = func(p string) (os.FileInfo, error) { stats++; return os.Stat(p) }
+	if n.isAssistantSessionIn(codexID, pass) {
+		t.Fatal("non-assistant Codex session reported as assistant")
 	}
-	n := &Node{}
+	if stats != 0 {
+		t.Fatalf("non-assistant Codex session triggered %d stats, want 0", stats)
+	}
+	// An assistant-owned process must still be detected immediately.
+	n.procs[codexID] = &assistantProc{}
+	if !n.isAssistantSessionIn(codexID, newCodexListPass()) {
+		t.Fatal("assistant-owned Codex session was not detected")
+	}
+}
+
+func TestUltracodeRowOfflineSkipsAssistantProbe(t *testing.T) {
+	n := remoteTestNode(t)
+	const offlineID = "11111111-1111-4111-8111-111111111111"
+	const storedID = "22222222-2222-4222-8222-222222222222"
+	n.state.Sessions[storedID] = sessionState{StartedAt: time.Now().UTC(), Ultracode: &ultracodeRecord{Since: time.Now().UTC(), Value: ultraBool(true)}}
+
+	pass := newCodexListPass()
+	s1 := proto.Session{SessionID: offlineID, Agent: "claude", Status: proto.StatusOffline}
+	n.ultracodeRow(&s1, pass)
+	if _, checked := pass.assistantRoutes[offlineID]; checked {
+		t.Fatal("offline Claude session with no ultracode state probed isAssistantSessionIn")
+	}
+	if s1.Ultracode != nil || s1.UltracodePending || s1.UltracodeNote != "" {
+		t.Fatalf("unexpected ultracode fields on empty offline row: %+v", s1)
+	}
+
+	s2 := proto.Session{SessionID: storedID, Agent: "claude", Status: proto.StatusOffline}
+	n.ultracodeRow(&s2, pass)
+	if s2.Ultracode == nil || !*s2.Ultracode {
+		t.Fatalf("stored offline ultracode state not restored: %+v", s2)
+	}
+}
+
+func TestCodexTailStatFastPathPromptTitleAndDirStamps(t *testing.T) {
+	// 1. codexTail.read fast path skips re-reading settled unchanged file, reads new lines immediately.
 	dir := t.TempDir()
-	zstPath := filepath.Join(dir, "rollout-fresh.jsonl.zst")
-	if err := os.WriteFile(zstPath, []byte("part1"), 0o600); err != nil {
+	path := filepath.Join(dir, "rollout.jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"session_meta"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Parent directory is settled (1h old), but file mtime is within pollExistsSettle of the pass.
-	dirInfo, err := os.Stat(dir)
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	tail := &codexTail{path: path, off: -1}
+	if !tail.read() || tail.off <= 0 {
+		t.Fatalf("initial codexTail.read failed: off=%d", tail.off)
+	}
+	prevOff := tail.off
+	if !tail.read() || tail.off != prevOff {
+		t.Fatalf("unchanged codexTail.read changed off %d -> %d", prevOff, tail.off)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fileInfo, err := os.Lstat(zstPath)
-	if err != nil {
+	if _, err := f.WriteString(`{"type":"event_msg","payload":{"type":"agent_message","message":"hi"}}` + "\n"); err != nil {
+		f.Close()
 		t.Fatal(err)
 	}
-	settledDirTime := fileChangeTime(dirInfo)
-	if dirInfo.ModTime().After(settledDirTime) {
-		settledDirTime = dirInfo.ModTime()
-	}
-	// Make pass time > pollExistsSettle past dir, while file mtime is in the future (within settle window).
-	passAt := settledDirTime.Add(pollExistsSettle + time.Minute)
-	unsettledFileTime := passAt.Add(-pollExistsSettle / 2)
-	if err := os.Chtimes(zstPath, unsettledFileTime, unsettledFileTime); err != nil {
-		t.Fatal(err)
-	}
-	_ = fileInfo
-
-	// Keep dir stamp fixed as a settled directory while testing unsettled file behavior.
-	oldDir := passAt.Add(-time.Hour)
-	if err := os.Chtimes(dir, oldDir, oldDir); err != nil {
-		t.Fatal(err)
-	}
-	settledDir, err := os.Stat(dir)
-	if err != nil {
-		t.Fatal(err)
+	f.Close()
+	if !tail.read() || tail.off <= prevOff {
+		t.Fatalf("appended line not read by codexTail.read: off=%d prev=%d", tail.off, prevOff)
 	}
 
-	makePass := func(at time.Time) (*codexListPass, map[string]int) {
-		pass, calls := countedPollExistsPass(t, n, at)
-		origStat := pass.statPath
-		pass.statPath = func(p string) (os.FileInfo, error) {
-			if p == dir {
-				calls[p]++
-				return settledDir, nil
-			}
-			return origStat(p)
-		}
-		return pass, calls
+	// 2. untitled reuses cached promptTitle and still falls back when promptTitleSet is false.
+	var sCached proto.Session
+	untitled(&sCached, quickMeta{first: "ignored", promptTitle: "cached-title", promptTitleSet: true})
+	if sCached.Title != "cached-title" {
+		t.Fatalf("untitled cached title = %q, want cached-title", sCached.Title)
+	}
+	var sFallback proto.Session
+	untitled(&sFallback, quickMeta{first: "hello world"})
+	if sFallback.Title != "hello world" {
+		t.Fatalf("untitled fallback title = %q, want hello world", sFallback.Title)
 	}
 
-	pass, calls := makePass(passAt)
-	if _, err := resolveCodexRolloutPath(zstPath, pass); err != nil {
-		t.Fatal(err)
+	// 3. dirStampsIn short-circuits missing parent directories once per pass.
+	missingMonth := filepath.Join(dir, "sessions", "2026", "12")
+	dirs := []string{filepath.Join(missingMonth, "01"), filepath.Join(missingMonth, "02"), filepath.Join(missingMonth, "03")}
+	pass := newCodexListPass()
+	statCount := 0
+	pass.statPath = func(p string) (os.FileInfo, error) { statCount++; return os.Stat(p) }
+	stamps := dirStampsIn(dirs, pass)
+	if len(stamps) != 3 || stamps[0] != 0 || stamps[1] != 0 || stamps[2] != 0 {
+		t.Fatalf("dirStampsIn missing month = %v, want all zeros", stamps)
 	}
-	if calls[zstPath] != 1 {
-		t.Fatalf("cold lookup made %d probes, want 1", calls[zstPath])
-	}
-	// Because the file was unsettled at passAt, entry.info must stay nil; a later pass must re-lstat it
-	// even if enough time has elapsed that the old mtime would now look old.
-	if err := os.WriteFile(zstPath, []byte("part1-and-part2"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pass, calls = makePass(passAt.Add(10 * time.Second))
-	st, err := pass.archiveStat(zstPath)
-	if err != nil || st.Size() != int64(len("part1-and-part2")) || calls[zstPath] != 1 {
-		t.Fatalf("unsettled archive was cached: st=%v err=%v calls=%d, want size %d with 1 probe", st, err, calls[zstPath], len("part1-and-part2"))
+	if statCount != 1 {
+		t.Fatalf("dirStampsIn missing month made %d stats, want 1", statCount)
 	}
 }
 

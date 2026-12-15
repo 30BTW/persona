@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/link"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -99,10 +98,7 @@ func codexNumberedDB(home, prefix string) string {
 	return best
 }
 
-func codexHomeTag(home string) string {
-	h := sha256.Sum256([]byte(home))
-	return hex.EncodeToString(h[:6])
-}
+func codexHomeTag(home string) string { return nodekit.CodexHomeTag(home) }
 
 // codexAppHistoryEnabled reports whether the node can store App history in its state directory.
 func (n *Node) codexAppHistoryEnabled() bool {

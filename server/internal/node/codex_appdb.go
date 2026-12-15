@@ -53,6 +53,9 @@ type codexAppThread struct {
 	Effort string `json:"effort"`
 	// Terminal CLIs have no app-server stream: include the stored items of their running turn too.
 	includeRunning bool
+	// Pre-parsed origin computed once when read from SQLite so 1s list passes avoid repeating json.Unmarshal.
+	parsedOrigin codexOrigin
+	originParsed bool
 }
 
 func (t codexAppThread) updated() time.Time {
@@ -66,6 +69,13 @@ func (t codexAppThread) updated() time.Time {
 // its source is the rollout's session_meta source, a plain string ("vscode", "exec") or a subagent's object
 // (codexSourceObject), and every row read is the App's (readCodexAppThreads). It names no root and no start time.
 func (t codexAppThread) origin() codexOrigin {
+	if t.originParsed {
+		return t.parsedOrigin
+	}
+	return t.computeOrigin()
+}
+
+func (t codexAppThread) computeOrigin() codexOrigin {
 	ts := strings.TrimSpace(t.ThreadSource)
 	source := strings.TrimSpace(t.Source)
 	o := codexOrigin{
@@ -206,36 +216,61 @@ func readCodexArchivedIDs(ctx context.Context, db string) map[string]bool {
 	return out
 }
 
+// cachedCodexArchivedInDBMaps returns the immutable cached archived-id sets for home across both SQLite caches.
+// Callers in a list pass look up the sets once per home instead of locking both global caches per thread.
+func cachedCodexArchivedInDBMaps(home string) [2]map[string]bool {
+	if home == "" {
+		return [2]map[string]bool{}
+	}
+	var real string
+	var realResolved bool
+	lookup := func(byHome map[string]*codexAppDB) map[string]bool {
+		if c := byHome[home]; c != nil {
+			return c.archived
+		}
+		if len(byHome) == 0 {
+			return nil
+		}
+		if !realResolved {
+			real = realPath(home)
+			realResolved = true
+		}
+		var merged map[string]bool
+		for _, c := range byHome {
+			if c == nil || c.realHome != real || len(c.archived) == 0 {
+				continue
+			}
+			if merged == nil {
+				merged = c.archived
+				continue
+			}
+			cp := make(map[string]bool, len(merged)+len(c.archived))
+			for k, v := range merged {
+				cp[k] = v
+			}
+			for k, v := range c.archived {
+				cp[k] = v
+			}
+			merged = cp
+		}
+		return merged
+	}
+	codexAppDBs.Lock()
+	appArch := lookup(codexAppDBs.byHome)
+	codexAppDBs.Unlock()
+	codexPagedDBs.Lock()
+	pagedArch := lookup(codexPagedDBs.byHome)
+	codexPagedDBs.Unlock()
+	return [2]map[string]bool{appArch, pagedArch}
+}
+
 // cachedCodexArchivedInDB reports whether the cached state_*.sqlite snapshot for home marks thread archived.
 func cachedCodexArchivedInDB(home, thread string) bool {
 	if home == "" || thread == "" {
 		return false
 	}
-	check := func(byHome map[string]*codexAppDB) bool {
-		if c := byHome[home]; c != nil {
-			return c.archived[thread]
-		}
-		if len(byHome) == 0 {
-			return false
-		}
-		real := realPath(home)
-		for _, c := range byHome {
-			if c != nil && c.realHome == real && c.archived[thread] {
-				return true
-			}
-		}
-		return false
-	}
-	codexAppDBs.Lock()
-	hit := check(codexAppDBs.byHome)
-	codexAppDBs.Unlock()
-	if hit {
-		return true
-	}
-	codexPagedDBs.Lock()
-	hit = check(codexPagedDBs.byHome)
-	codexPagedDBs.Unlock()
-	return hit
+	maps := cachedCodexArchivedInDBMaps(home)
+	return maps[0][thread] || maps[1][thread]
 }
 
 // codexDBTarget is what sqlite3 -readonly is given to open the App's database at db. The App keeps its databases in WAL
@@ -365,6 +400,8 @@ func readCodexThreads(ctx context.Context, db, where string) (map[string]codexAp
 		r.RolloutPath = stripWinExtendedPath(r.RolloutPath)
 		r.Cwd = stripWinExtendedPath(r.Cwd)
 		r.includeRunning = r.Originator == "codex-tui" || strings.TrimSpace(r.Source) == "cli"
+		r.parsedOrigin = r.computeOrigin()
+		r.originParsed = true
 		byID[r.ID] = r
 	}
 	return byID, nil

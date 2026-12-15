@@ -20,26 +20,28 @@ import (
 
 // quickMeta is a cheap summary of a transcript read from its head and tail only.
 type quickMeta struct {
-	size         int64
-	mtime        time.Time
-	title        string
-	titleManual  bool
-	titleSource  string
-	outputTokens int
-	codex        bool
-	first        string
-	activity     time.Time // last real exchange, the tail's or the last before it; zero when unknown, never the first prompt's (#5896)
-	queue        []string
-	loop         *proto.LoopInfo
-	goalTurn     bool // latest Codex turn was a goal continuation (transcript.Meta.GoalTurn)
-	toolLoop     toolLoopScan
-	goal         *proto.GoalInfo        // from backgroundTasks too: a goal is often set at the start of a long transcript
-	plan         *proto.PlanInfo        // from the same scan (bgPlan): a TodoWrite is often far back in a long turn
-	bg           []proto.BackgroundTask // from backgroundTasks: the tail alone misses tasks started earlier in a long turn
-	bgEnded      []proto.BackgroundTask // recent shell / Monitor outcomes from the same scan
-	bgWait       bool                   // bg and loop are not known yet (a big first read is running)
-	wf           []proto.Workflow       // workflow runs, as the transcript tells them (bgWorkflows)
-	wfScript     map[string]string      // their script files by run id
+	size           int64
+	mtime          time.Time
+	title          string
+	titleManual    bool
+	titleSource    string
+	outputTokens   int
+	codex          bool
+	first          string
+	promptTitle    string // cached promptTitle(first), computed once when quickMeta is read
+	promptTitleSet bool
+	activity       time.Time // last real exchange, the tail's or the last before it; zero when unknown, never the first prompt's (#5896)
+	queue          []string
+	loop           *proto.LoopInfo
+	goalTurn       bool // latest Codex turn was a goal continuation (transcript.Meta.GoalTurn)
+	toolLoop       toolLoopScan
+	goal           *proto.GoalInfo        // from backgroundTasks too: a goal is often set at the start of a long transcript
+	plan           *proto.PlanInfo        // from the same scan (bgPlan): a TodoWrite is often far back in a long turn
+	bg             []proto.BackgroundTask // from backgroundTasks: the tail alone misses tasks started earlier in a long turn
+	bgEnded        []proto.BackgroundTask // recent shell / Monitor outcomes from the same scan
+	bgWait         bool                   // bg and loop are not known yet (a big first read is running)
+	wf             []proto.Workflow       // workflow runs, as the transcript tells them (bgWorkflows)
+	wfScript       map[string]string      // their script files by run id
 
 	agentIntroduced bool // Claude opening isSidechain or Agent Teams teamName/agentName (#19545)
 	// cwd: where the session runs. An agent's latest directory (Claude Code writes the shell's directory after each
@@ -273,6 +275,7 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 			m.cwd = start
 		}
 		m.first = head.FirstUser
+		m.promptTitle, m.promptTitleSet = promptTitle(m.first), true
 		m.surface = head.Surface
 		m.model, m.modelAt = head.Model, head.ModelAt
 		m.serviceTier, m.serviceTierAt = head.ServiceTier, head.ServiceTierAt
@@ -396,6 +399,11 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 	}
 	words := off > 0 && tm.LastText == "" && (!covered || rewound) // the words that stand come from before the tail
 	m.title, m.cwd, m.model, m.lastText, m.first, m.activity, m.queue = tm.Title, tm.Cwd, tm.Model, tm.LastText, head.FirstUser, tm.LastActivity, tm.Queue
+	if prev.promptTitleSet && prev.first == m.first {
+		m.promptTitle, m.promptTitleSet = prev.promptTitle, true
+	} else {
+		m.promptTitle, m.promptTitleSet = promptTitle(m.first), true
+	}
 	if m.activity.IsZero() {
 		// No exchange in the tail (a tool result or a request bigger than it, then only a recap, a title, a hook's
 		// summary): the last one before it. Never the head's, the session's first; none known leaves the file's time.
@@ -835,7 +843,11 @@ func untitled(s *proto.Session, m quickMeta) {
 	if s.Title != "" {
 		return
 	}
-	if title := promptTitle(m.first); title != "" {
+	title := m.promptTitle
+	if !m.promptTitleSet {
+		title = promptTitle(m.first)
+	}
+	if title != "" {
 		s.Title = title
 		if m.titleSource == "prompt" {
 			s.TitleSource = proto.TitleSourcePrompt

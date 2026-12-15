@@ -215,7 +215,7 @@ func (n *Node) findTranscriptPath(id string, pass *codexListPass) string {
 }
 
 func (n *Node) findOwnTranscriptPath(id string, pass *codexListPass) string {
-	if n.codexBlocked(id) {
+	if n.codexBlockedIn(id, pass) {
 		return ""
 	}
 	if src, ok := n.codexSource(id); ok && !n.ownedAssistantSource(id) {

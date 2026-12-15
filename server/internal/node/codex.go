@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/usagezst"
 )
 
@@ -64,8 +65,9 @@ type rolloutCache struct {
 		last       time.Time
 		suppressed int
 	}
-	older   []rolloutFile // rollouts in day directories before the window and archived ones, listed once a minute
-	olderAt time.Time
+	older         []rolloutFile // rollouts in day directories before the window and archived ones, listed once a minute
+	olderAt       time.Time
+	olderStaleZst nodekit.StaleZstDirCache // settled older dir -> compressed .jsonl.zst paths already past codexWindow
 	// misses are the ids rolloutPath globbed for and found nowhere: a thread with no rollout (an app-server thread that
 	// never wrote one, an App chat whose rollout Codex deleted) was globbed across all of
 	// history every second. A miss holds while the directories a new rollout appears in (missDirs) are unchanged; when
@@ -306,17 +308,25 @@ func rolloutsWithIndexIn(home string, pass *codexListPass) ([]codexRollout, map[
 }
 
 func scanRollouts(home string, pass *codexListPass, indexRun *codexHomeRun) ([]codexRollout, map[string]string, bool) {
+	snap, ok := scanRolloutsSnapshot(home, pass, indexRun)
+	if !ok || snap == nil {
+		return nil, nil, false
+	}
+	return snap.rollouts, snap.byID, true
+}
+
+func scanRolloutsSnapshot(home string, pass *codexListPass, indexRun *codexHomeRun) (*rolloutSnapshot, bool) {
 	c, snapshot := rolloutCacheFor(home).tryLockRolloutCache(home, pass, "scanRollouts")
 	if snapshot != nil {
-		return snapshot.rollouts, snapshot.byID, true
+		return snapshot, true
 	}
 	if c == nil {
-		return nil, nil, false
+		return nil, false
 	}
 	defer c.unlock()
 	now := time.Now()
 	if c.completed != nil && now.Sub(c.at) < rolloutScanInterval {
-		return c.completed.rollouts, c.completed.byID, true
+		return c.completed, true
 	}
 	c.refresh.Store(&rolloutRefresh{started: now, previous: c.completed, titles: c.titles.published.Load(), indexRun: indexRun})
 	defer c.refresh.Store(nil)
@@ -339,21 +349,35 @@ func scanRollouts(home string, pass *codexListPass, indexRun *codexHomeRun) ([]c
 		archived, _ := rolloutRefreshGlob(filepath.Join(home, "archived_sessions", "rollout-*.jsonl*"))
 		all = append(all, archived...)
 		c.older = c.older[:0]
+		olderDirs := map[string]bool{}
 		for _, p := range all {
-			if id := rolloutID(p); id != "" && !recent[filepath.Dir(p)] {
+			dir := filepath.Dir(p)
+			if id := rolloutID(p); id != "" && !recent[dir] {
 				c.older = append(c.older, rolloutFile{path: p, id: id})
+				olderDirs[dir] = true
 			}
 		}
+		c.olderStaleZst.Prune(olderDirs)
 		c.olderAt = now
 		c.relistMisses(all, look)
 		c.pruneMetas(files)
 	}
 	firstOlder := len(files)
 	files = append(files, c.older...)
+	staleZst := c.olderStaleZst.NewPass(now, codexWindow)
 	var out []codexRollout
 	for i, f := range files {
+		if i >= firstOlder && staleZst.Skip(f.path) {
+			continue
+		}
 		st, err := os.Stat(f.path)
-		if err != nil || (i >= firstOlder && now.Sub(st.ModTime()) > codexWindow) {
+		if err != nil {
+			continue
+		}
+		if i >= firstOlder && now.Sub(st.ModTime()) > codexWindow {
+			// Compressed .jsonl.zst archives are never appended to in place; once settled outside codexWindow
+			// in an unchanged settled parent directory, skip re-statting them on 5s rescans until the dir changes.
+			staleZst.Record(f.path)
 			continue
 		}
 		meta, ok := c.metas[f.path]
@@ -361,9 +385,9 @@ func scanRollouts(home string, pass *codexListPass, indexRun *codexHomeRun) ([]c
 			var whole bool
 			if meta, whole = readRolloutMeta(f.path); whole && meta.valid {
 				c.keepMeta(f.path, meta)
-			} else {
-				// Negative-cache by (size, mtime) so unchanged empty/malformed files are not re-opened every scan,
-				// while a brand-new rollout still being written re-reads as soon as bytes arrive.
+			} else if now.Sub(st.ModTime()) > pollExistsSettle {
+				// Negative-cache settled invalid/empty files by (size, mtime) so they are not re-opened every scan,
+				// while active brand-new rollouts always re-read immediately.
 				c.keepMeta(f.path, rolloutMeta{negSize: st.Size(), negMtime: st.ModTime()})
 			}
 		}
@@ -394,8 +418,9 @@ func scanRollouts(home string, pass *codexListPass, indexRun *codexHomeRun) ([]c
 	}
 	out = unique
 	c.at = now
-	c.publishCompleted(&rolloutSnapshot{rollouts: out, byID: byID, segments: segments})
-	return out, byID, true
+	snap := &rolloutSnapshot{rollouts: out, byID: byID, segments: segments}
+	c.publishCompleted(snap)
+	return snap, true
 }
 
 var rolloutRefreshGlob = filepath.Glob // the older-day and archive scan, replaceable in tests
@@ -973,7 +998,23 @@ func dirStamps(dirs []string) []int64 {
 
 func dirStampsIn(dirs []string, pass *codexListPass) []int64 {
 	out := make([]int64, len(dirs))
+	var parentMissing map[string]bool
 	for i, dir := range dirs {
+		if pass != nil && nodekit.CleanAbsolutePollPath(dir) {
+			parent := nodekit.PollParentDir(dir)
+			missing, checked := parentMissing[parent]
+			if !checked {
+				_, perr := pass.stat(parent)
+				missing = errors.Is(perr, os.ErrNotExist)
+				if parentMissing == nil {
+					parentMissing = make(map[string]bool, 4)
+				}
+				parentMissing[parent] = missing
+			}
+			if missing {
+				continue
+			}
+		}
 		st, err := pass.stat(dir)
 		if err == nil {
 			out[i] = st.ModTime().UnixNano()

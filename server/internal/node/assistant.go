@@ -20,6 +20,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/codexspare"
@@ -365,7 +366,7 @@ func (n *Node) assistantSessionRoute(id string, pass *codexListPass) (assistant 
 		}
 		defer func() {
 			if pass.assistantRoutes == nil {
-				pass.assistantRoutes = make(map[string]assistantRouteMemo)
+				pass.assistantRoutes = make(map[string]assistantRouteMemo, 64)
 			}
 			pass.assistantRoutes[id] = assistantRouteMemo{assistant: assistant, cwd: cwd}
 		}()
@@ -373,6 +374,7 @@ func (n *Node) assistantSessionRoute(id string, pass *codexListPass) (assistant 
 	n.mu.Lock()
 	_, ok := n.procs[id]
 	a := n.agents[id]
+	knownPath := n.paths[id]
 	n.mu.Unlock()
 	if ok || n.externalStarts.has(id) || n.isRoundFork(id) {
 		return true, ""
@@ -382,8 +384,10 @@ func (n *Node) assistantSessionRoute(id string, pass *codexListPass) (assistant 
 	if a.PaneID != "" {
 		return false, ""
 	}
+	var st sessionState
+	var hasState bool
 	if n.state != nil {
-		if st, ok := n.state.get(id); ok {
+		if st, hasState = n.state.get(id); hasState {
 			if (st.RuntimeAssistant && st.Pane == "") || n.roomStateIn(st, pass) {
 				return true, ""
 			}
@@ -402,8 +406,19 @@ func (n *Node) assistantSessionRoute(id string, pass *codexListPass) (assistant 
 	}
 	// Only this node's own assistant directories, under any spelling of its data directory: another Persona's on this
 	// computer have the same shape (#22961).
-	if p := n.transcriptPathIn(id, pass); p != "" && pass.ownPersona(n).assistantProject(filepath.Base(filepath.Dir(p))) {
-		return true, ""
+	// For a registered non-assistant Codex source without a runtime Claude transcript alias, findOwnTranscriptPath
+	// takes its codexSource branch and can only return a Codex rollout or codex-app-history path; skip that full
+	// lookup unless src.path itself lies in an assistant project directory.
+	checkTranscript := true
+	if !compat.IsAssistantTranscript(knownPath) && !(hasState && identity.IsAssistantDir(st.Cwd)) && n.runtimes.transcriptOf(id) == "" {
+		if src, isCodex := n.codexSource(id); isCodex {
+			checkTranscript = src.path != "" && pass.ownPersona(n).assistantProject(filepath.Base(filepath.Dir(src.path)))
+		}
+	}
+	if checkTranscript {
+		if p := n.transcriptPathIn(id, pass); p != "" && pass.ownPersona(n).assistantProject(filepath.Base(filepath.Dir(p))) {
+			return true, ""
+		}
 	}
 	// A conversation an agent runtime runs (assistant_runtime.go), listed before this node kept its state.
 	if s, _, ok := n.runtimes.rowOf(id); ok && identity.IsAssistantDir(s.Cwd) && !s.IsAssistantSubagent() {

@@ -348,10 +348,29 @@ func (n *Node) ultracodeHook(req sockRequest, in hookInput) {
 // row reads its transcript: an offline one shows what was last seen of its process, and no version of the past. pass
 // is the list's (codexListPass; nil: each lookup made again).
 func (n *Node) ultracodeRow(s *proto.Session, pass *codexListPass) {
-	if s.Agent != "claude" || n.isAssistantSessionIn(s.SessionID, pass) {
+	if s.Agent != "claude" {
 		return
 	}
 	running := s.PaneID != "" && s.Status != proto.StatusOffline
+	if !running && s.Ultracode == nil && s.UltracodeNote == "" && !s.UltracodePending && s.UltracodeLostAt == nil {
+		// An offline row with no in-memory or stored ultracode state leaves all fields zero and triggers no work.
+		// Check this before isAssistantSessionIn so offline Claude sessions do not stat transcript paths every list pass.
+		n.mu.Lock()
+		u := n.modes[s.SessionID].Ultracode
+		hasMem := u != nil && (u.ultracodeRecord != (ultracodeRecord{}) || u.note != "" || u.pending != nil || u.dirty)
+		n.mu.Unlock()
+		if !hasMem {
+			if n.state == nil || n.state.isLoading() {
+				return
+			}
+			if _, stored := n.state.ultracode(s.SessionID); !stored {
+				return
+			}
+		}
+	}
+	if n.isAssistantSessionIn(s.SessionID, pass) {
+		return
+	}
 	var m quickMeta
 	if running {
 		m = n.ultracodeMetaIn(s.SessionID, pass)

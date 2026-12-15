@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -812,22 +813,7 @@ func readCodexOriginHeader(path string, pass *codexListPass, useCache bool) code
 // spawned it (thread_spawn's parent_thread_id), or an approval review ({"other": "guardian"}). A rollout's session_meta
 // and the App's database row hold the same object.
 func codexSourceObject(raw json.RawMessage) (parent string, guardian, sub bool) {
-	var top struct {
-		Subagent json.RawMessage `json:"subagent"`
-	}
-	if json.Unmarshal(raw, &top) != nil || len(top.Subagent) == 0 || bytes.Equal(top.Subagent, []byte("null")) {
-		return "", false, false
-	}
-	var spawn struct {
-		ThreadSpawn struct {
-			Parent string `json:"parent_thread_id"`
-		} `json:"thread_spawn"`
-		Other string `json:"other"`
-	}
-	if top.Subagent[0] == '{' && json.Unmarshal(top.Subagent, &spawn) == nil {
-		parent, guardian = spawn.ThreadSpawn.Parent, spawn.Other == "guardian"
-	}
-	return parent, guardian, true
+	return nodekit.ParseCodexSourceObject(raw)
 }
 
 // codexThreadOrigin is where src's thread came from: its rollout's first line, or, once the App moved the rollout into
@@ -848,9 +834,12 @@ func codexAppOrigin(src codexSource) bool {
 	return codexAppOriginIn(src, nil)
 }
 
-func codexAppOriginIn(src codexSource, pass *codexListPass) bool {
-	o := codexThreadOriginIn(src, pass)
+func (o codexOrigin) isAppOrigin() bool {
 	return o.desktop && !o.exec && !o.sub && o.parent == "" && !o.guardian
+}
+
+func codexAppOriginIn(src codexSource, pass *codexListPass) bool {
+	return codexThreadOriginIn(src, pass).isAppOrigin()
 }
 
 // A shared app-server can stamp the node's initialize name on an App-created chat (#10438).

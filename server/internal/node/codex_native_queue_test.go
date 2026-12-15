@@ -167,9 +167,7 @@ INSERT INTO queued_items VALUES ('one','` + remoteRaw + `','{"UserInput":{"conte
 	}
 	t.Cleanup(func() {
 		codexNativeQueueQuery = origQuery
-		codexNativeQueueCache.Lock()
-		delete(codexNativeQueueCache.byHome, home)
-		codexNativeQueueCache.Unlock()
+		codexNativeQueueCache.Delete(home)
 	})
 
 	// First read queries SQLite once.
